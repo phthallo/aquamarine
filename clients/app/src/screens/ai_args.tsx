@@ -3,6 +3,7 @@ import type { Store } from "../store";
 import type { AiAction } from "../types";
 import { diffText } from "../text_diff";
 import { fmtDay, isoDate, parseTime } from "../format";
+import { taskDetail } from "../change_detail";
 import { addedNow } from "../note_log";
 import { SentArgs } from "./sent_args";
 
@@ -51,19 +52,9 @@ function readable(value: string, store: Store | undefined) {
   return at ? `${fmtDay(isoDate(at), today)} ${store ? store.clock(value) : value.slice(11, 16)}` : value;
 }
 
-// A task change in one line, as its row in a list would read: day and time,
-// project, tags. Ids and the note it came from are left out.
+// A task change in one line, as its row in a list would read.
 function taskLine(action: AiAction, store: Store | undefined) {
-  const a = action.arguments;
-  const text = (key: string) => (typeof a[key] === "string" && a[key] ? (a[key] as string) : null);
-  const at = text("scheduled_at"), due = text("due_on"), project = text("project_id");
-  const parts = [
-    action.tool === "tasks_update" && text("title") ? `“${text("title")}”` : null,
-    at ? readable(at, store) : due ? `due ${readable(due, store)}` : null,
-    project ? store?.projects.get(project)?.name ?? null : null,
-    Array.isArray(a.tags) && a.tags.length ? a.tags.map((t) => `#${String(t)}`).join(" ") : null
-  ].filter((p): p is string => !!p);
-  const line = parts.join(" · ");
+  const line = taskDetail(store, action).join(", ");
   return line.charAt(0).toUpperCase() + line.slice(1);
 }
 
@@ -72,7 +63,7 @@ function taskLine(action: AiAction, store: Store | undefined) {
 const hidden = (key: string, tool: string) => key === "id" || key.endsWith("_id") || key === "source_anchor"
   || ((key === "version" || key === "card_versions") && tool.startsWith("notes_"));
 
-const isTask = (action: AiAction) => !action.remote && (action.tool === "tasks_create" || action.tool === "tasks_update");
+export const isTask = (action: AiAction) => !action.remote && (action.tool === "tasks_create" || action.tool === "tasks_update");
 
 // The arguments listed by name: all of them for another server, else those
 // that neither the diff nor `hidden` covers.

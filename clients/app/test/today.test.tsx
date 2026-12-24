@@ -588,10 +588,7 @@ describe("today timeline", () => {
     await vi.waitFor(() => expect(row()).not.toBeNull());
     // The server saves a capture's tasks at once; this stand-in waits to be accepted.
     button(row()!, "Add task").click();
-    await vi.waitFor(() => expect(row()!.querySelector(".ai-more")).not.toBeNull());
-    row()!.querySelector<HTMLButtonElement>(".ai-more")!.click();
-    const details = row()!.querySelector(".ai-args")!.textContent!;
-    expect(details).toBe(`Tomorrow ${store.clock("2026-11-04T09:30:00Z")} · Aquamarine releases`);
+    await vi.waitFor(() => expect([...row()!.querySelectorAll(".detail")].map((line) => line.textContent)).toEqual([`tomorrow ${store.clock("2026-11-04T09:30:00Z")}`, expect.stringMatching(/^Aquamarine releases, linked to /)]));
     row()!.querySelector<HTMLButtonElement>(".name")!.click();
     expect(nav.task).toHaveBeenCalledWith("t-x1");
     screen.dispose!();

@@ -83,7 +83,13 @@
 .ai-item[data-status="applied"] .ai-decide { visibility: hidden; }
 .ai-item[data-status="applied"]:is(:hover, :focus-within) .ai-decide { visibility: visible; }
 @media (hover: none) { .ai-item[data-status="applied"] .ai-decide { visibility: visible; } }
-.ai-item .ai-args { flex-basis: 100%; }
+/* What the change sets, in one or two lines under the name. */
+.ai-item > .detail { order: 1; flex: 1 0 100%; min-width: 0; font-size: var(--text-xs); color: var(--ink-3); overflow-wrap: anywhere; }
+.ai-item > .detail + .detail { margin-top: -4px; }
+.ai-item > .uc-tick ~ .detail { padding-left: 24px; }
+.ai-item .ai-args { order: 1; flex-basis: 100%; }
+/* A phone's Add and Dismiss don't fit beside the name, so they go below that line. */
+:root[data-phone="on"] .ai-item[data-status="proposed"]:has(> .detail) > :is(.ai-decide, .ai-args) { order: 2; }
 /* The tray column is narrow: a title wraps to a second line before it's cut. */
 .tray-reply .ai-item .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .ai-more { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-3); font: inherit; cursor: pointer; }
@@ -123,7 +129,7 @@
 .ai-group-head > .ai-decide { margin-left: auto; }
 .ai-convo .ai-group-head > .ai-decide { margin-left: 0; }
 .ai-convo .ai-item { gap: 4px 8px; padding-block: 2px; }
-.ai-convo .ai-item:not([data-status="proposed"]):not(:has(> .ai-args)) { flex-wrap: nowrap; }
+.ai-convo .ai-item:not([data-status="proposed"]):not(:has(> :is(.ai-args, .detail))) { flex-wrap: nowrap; }
 .ai-convo .ai-item .name { flex: 0 1 auto; }
 /* Leaves the tick (16px) and the gap, so a long name wraps beside the tick. */
 .ai-convo .ai-item > .uc-tick + .name { max-width: calc(100% - 24px); }
@@ -140,7 +146,14 @@ p.wait-reason { margin: 0; }
 @container (width < 560px) { .tl-row.ai-pending > .wait-reason { grid-area: 2 / 3 / auto / -1; } }
 .ai-kind { flex: none; color: var(--ink-3); }
 /* Never narrower than its text: the date and buttons wrap under it instead. */
-.ai-item .ai-title { flex: none; max-width: calc(100% - 3rem); }
+.ai-item .ai-title { flex: none; max-width: calc(100% + 4px); }
+/* What wraps lines up with the title's text: the icons stand in the padding. */
+.ai-item:has(> .ai-title) { --icons: 21px; padding-left: var(--icons); }
+.ai-item:has(> .uc-tick + .ai-kind) { --icons: 43px; }
+.ai-convo .ai-item:has(> .ai-title) { --icons: 23px; }
+.ai-convo .ai-item:has(> .uc-tick + .ai-kind) { --icons: 47px; }
+.ai-item:has(> .ai-title) > :first-child { margin-left: calc(-1 * var(--icons)); }
+.ai-item > .ai-title ~ .detail { padding-left: 0; }
 :is(.ai-convo, .uc-sheet) .ai-item:has(> .ai-title) { flex-wrap: wrap; }
 .ai-item:has(> .ai-title) > .ai-decide { margin-left: auto; }
 /* The field and the hidden copy of its text share one grid cell, so the

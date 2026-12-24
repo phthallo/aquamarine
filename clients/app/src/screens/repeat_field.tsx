@@ -4,8 +4,6 @@ import { Field } from "./shared_fields";
 import { shiftDay, weekdayOf, type Freq, type Rule } from "../recurrence";
 import { DAYS, FREQS } from "../repeat";
 
-export { repeatText } from "../repeat";
-
 // How an event or task repeats: how often, on which weekdays for a weekly
 // one, and when it ends. `start` is the day it starts on, which a weekly
 // rule meets on unless other days are picked. A task's rule can't end
