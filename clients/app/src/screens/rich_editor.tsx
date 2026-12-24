@@ -4,7 +4,7 @@ import { Bold, ChevronDown, Code, Ellipsis, Heading1, Heading2, Heading3, Info, 
 import type { EditorState } from "prosemirror-state";
 import type { EditorView as RichView } from "prosemirror-view";
 import { schema, fromMarkdown, noteLinkNode, toMarkdown, type Parsed } from "../editor/markdown_doc";
-import { active, createState, createView, insertBlock, markRange, replaceState, runFormat, setLink, STEPS, type Format, type TableAction } from "../editor/rich";
+import { active, createState, createView, insertBlock, markRange, reopenState, replaceState, runFormat, setLink, STEPS, type Format, type TableAction } from "../editor/rich";
 import { markPulse } from "../editor/pulse";
 import { watchPastes, type PasteHost } from "../editor/paste";
 import { pasteOffersPlugin } from "../editor/paste_rich";
@@ -18,7 +18,7 @@ import { noteSuggestions, type SuggestSource } from "./note_suggestions";
 import { afterFrontmatter, splitFrontmatter } from "../markdown";
 import { render } from "../markdown_render";
 import type { NoteEdit } from "../attachments";
-import { firstLine, type AttachmentSource, type Open } from "./page_editor_common";
+import { firstLine, type AttachmentSource, type KeptEditors, type Open } from "./page_editor_common";
 import { NodeSelection, Plugin, Selection, TextSelection } from "prosemirror-state";
 import { splitBlock } from "prosemirror-commands";
 import { closeHistory } from "prosemirror-history";
@@ -114,7 +114,7 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 
 // Edit mode: the page formatted as it reads, edited in place. The
 // frontmatter is not part of the editor; the property fields above edit it.
-export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void; scroller?: () => HTMLElement | null | undefined; onDraftDiscard?: (hash: string) => void; findRef?: ((finder: Finder | null) => void) | undefined; onTop?: () => void }) {
+export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void; scroller?: () => HTMLElement | null | undefined; onDraftDiscard?: (hash: string) => void; findRef?: ((finder: Finder | null) => void) | undefined; onTop?: () => void; kept?: KeptEditors }) {
   let host!: HTMLDivElement;
   let view: RichView | undefined;
   let parsed: Parsed;
@@ -681,8 +681,11 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
   });
 
   onMount(() => {
-    parsed = fromMarkdown(rest);
-    view = createView(host, createState(parsed.doc, options), {
+    const kept = props.kept?.rich;
+    const same = !!kept?.undo && kept.rest === rest;
+    parsed = same ? kept!.parsed : fromMarkdown(rest);
+    const state = same ? reopenState(kept!.state, options) : kept ? replaceState(kept.state, parsed.doc, options) : createState(parsed.doc, options);
+    view = createView(host, state, {
       ...options,
       renderRaw: (source) => render(source, { exists: props.exists, attachment: props.attachments?.lookup }),
       onFiles: props.attachments ? addFiles : undefined,
@@ -768,7 +771,10 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     suggestions.outside(() => view!.updateState(replaceState(view!.state, doc, options)));
   }, { defer: true }));
 
-  onCleanup(() => view?.destroy());
+  onCleanup(() => {
+    if (view && props.kept) props.kept.rich = { state: view.state, parsed, rest, undo: !suggestions.undoRemoves() };
+    view?.destroy();
+  });
 
   const formatButton = (b: (typeof BUTTONS)[number][number], keys: boolean) => {
     const shortcut = () => (keys && keysOf(b.format) ? keyLabel(keysOf(b.format)!) : undefined);
