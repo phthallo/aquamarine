@@ -274,9 +274,9 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `settings.test.tsx`, `consent_rows.test.tsx`, `notifications.test.tsx`; contract `ai/workflows-send-after-outside-text`, `ai/workflows-web-fetch`; `cargo test -p aquamarine-core labels untrusted`; `node script/drive.mjs go settings/behaviour screenshot /tmp/x.png`
 
 ### Asking the AI
-- **Reach:** Ctrl/Cmd+J, the palette's "Ask AI" and the composer's "Ask AI" button. On a wide window Ctrl+J opens a card beside the record under the pointer or with focus, the pill at the bottom right takes other questions, and its crosshair drags onto any record (restored by the owner on 2026-12-19). On a narrow window or a phone the composer asks and the answer card shows above it.
+- **Reach:** Ctrl/Cmd+J, the palette's "Ask AI" and the composer's "Ask AI" button. On a wide window Ctrl+J opens a card beside the record under the pointer or with focus, the pill at the bottom right takes other questions, and its crosshair drags onto any record (restored by the owner on 2026-12-19). On a narrow window or a phone the composer asks and the answer card shows above it. "Open in AI" on an answer, or "AI chat" in the widget tray, shows the whole conversation as a widget.
 - **Route:** `go calendar`, point at an event and press Ctrl+J; at 390 px wide, `go today` and press Ctrl+J.
-- **Proof:** `ai_anchored.test.tsx` (wide), `ai_answer.test.tsx` and `ai.test.tsx` (narrow). Behaviour: [asking the AI](behaviour/ai/ai-bar.md).
+- **Proof:** `ai_anchored.test.tsx` (wide), `ai_answer.test.tsx` and `ai.test.tsx` (narrow), `ai_chat_widget.test.tsx` (the widget). Behaviour: [asking the AI](behaviour/ai/ai-bar.md).
 
 ### Change sets (AI answers)
 - **Reach:** a run with two or more changes shows them as one set in its answer; over 10, "Review" opens the list in a sheet.

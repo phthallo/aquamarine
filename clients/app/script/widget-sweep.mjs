@@ -70,7 +70,7 @@ const session = JSON.parse(readFileSync(sessionFile, "utf8"));
 // Under Keys only TUI and Retro bring CSS of their own (theme_styles.ts).
 const THEMES = ["default", "tui", "retro"];
 // "today" and "calendar-screen" are those screens in a tile, as screen widgets.
-const KINDS = ["week", "calendar", "counts", "week-report", "tasks", "recent", "projects", "tags", "toc", "links", "note", "task", "routine", "today", "calendar-screen"];
+const KINDS = ["week", "calendar", "counts", "week-report", "tasks", "recent", "projects", "tags", "toc", "links", "note", "task", "routine", "today", "calendar-screen", "ai-chat"];
 // Tiles side by side beside a main view: `per` of them take what `main` leaves.
 const SIZES = {
   tall: { viewport: { width: 1500, height: 900 }, per: 3, main: 0.25 },

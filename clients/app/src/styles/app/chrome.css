@@ -13,10 +13,6 @@
   .app > .content { grid-row: 3; grid-column: 1; padding-inline: var(--safe-left) var(--safe-right); }
   .app > .today-tray { grid-row: 4; grid-column: 1; }
   :root .app > .today-tray.docked { padding: 10px max(16px, var(--safe-right)) calc(8px + max(var(--kb-inset), var(--safe-bottom))) max(16px, var(--safe-left)); }
-  .app > .ai-bar { grid-row: 5; grid-column: 1; max-height: 55vh; padding-inline: var(--safe-left) var(--safe-right); }
-  /* Whichever of these is lowest keeps clear of the system's bar. */
-  .app > .ai-bar:has(~ .bottom-nav[hidden]) { padding-bottom: var(--safe-bottom); }
-  :root .app > .today-tray.docked:has(~ .ai-bar) { padding-bottom: calc(8px + var(--kb-inset)); }
   .app > .bottom-nav { grid-row: 7; grid-column: 1; }
   .mobile-bar .icon-btn { flex: none; }
   .mobile-bar .pane-switch-slot { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; }

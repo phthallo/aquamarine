@@ -70,7 +70,7 @@ The card shows no other state while the write is in flight. Opening the title op
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Closes the AI bar. The draft stays a draft. | Same. |
+| Escape | Closes the answer card, and leaves the AI chat widget open. The draft stays a draft. | Same. |
 | Click outside | No effect. | No effect. |
 | Navigate away | The draft stays a draft and shows on its note. | The write completes on the server. |
 | Switch workspace | The card is cleared. The draft stays on its note in the first workspace. | A write in flight completes on the server. |

@@ -485,19 +485,27 @@ describe("the answer card", () => {
     store.stop();
   });
 
-  it("opens the whole conversation from Open in AI, and Ctrl+J there closes it", async () => {
+  it("shows the conversation in the AI chat pane from Open in AI, where Ctrl+J goes to its box and Escape leaves it open", async () => {
     const { store } = await open();
     ctrlJ();
     await wait();
     type(box(), "plan my week");
     await vi.waitFor(() => expect(button(card()!, "Open in AI")).toBeTruthy());
     fireEvent.click(button(card()!, "Open in AI"));
-    const bar = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-bar") ?? Promise.reject(new Error("no conversation")));
-    expect(bar.textContent).toContain("plan my week");
-    bar.querySelector("textarea")!.focus();
+    const chat = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-chat") ?? Promise.reject(new Error("no conversation")));
+    expect(chat.closest(".leaf")!.classList.contains("pane-on")).toBe(true);
+    expect(chat.textContent).toContain("plan my week");
+    expect(document.querySelector(".today-tray")).toBeNull();
+    const input = chat.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+    await vi.waitFor(() => expect(document.activeElement).toBe(input));
+    input.blur();
     ctrlJ();
     await wait();
-    expect(document.querySelector(".ai-bar")).toBeNull();
+    expect(document.activeElement).toBe(input);
+    expect(document.querySelector(".today-tray")).toBeNull();
+    fireEvent.keyDown(input, { key: "Escape" });
+    await wait();
+    expect(chat.isConnected).toBe(true);
     store.stop();
   });
 
@@ -514,7 +522,7 @@ describe("the answer card", () => {
     let field = screen.getByLabelText("Write to today's note", { selector: "textarea" });
     if (where === "the whole conversation") {
       fireEvent.click(button(shown, "Open in AI"));
-      shown = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-bar") ?? Promise.reject(new Error("no conversation")));
+      shown = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-chat") ?? Promise.reject(new Error("no conversation")));
       field = within(shown).getByLabelText("Ask AI", { selector: "textarea" });
       await vi.waitFor(() => expect(button(shown, "Add task")).toBeTruthy());
     }
@@ -615,24 +623,28 @@ describe("AI on a canvas", () => {
       fireEvent.keyDown(document, { key: "j", ctrlKey: true });
       await vi.waitFor(() => expect(card()?.querySelector(".ai-sealed")).toBeTruthy());
       type(box(), "is this realistic?");
-      await vi.waitFor(() => expect(button(card()!, "Open in AI")).toBeTruthy());
+      await vi.waitFor(() => expect(card()!.querySelector<HTMLElement>(".ai-answer-foot")!.hidden).toBe(false));
       fireEvent.click(button(card()!, "Open in AI"));
-      const bar = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-bar") ?? Promise.reject(new Error("no conversation")));
-      await vi.waitFor(() => expect(button(bar, "New conversation")).toBeTruthy());
-      await vi.waitFor(() => expect(bar.querySelector(".ai-sealed")?.textContent).toBe("Encrypted. The text isn't sent.Send text too"));
-      const parts = () => [...within(bar).getByRole("group", { name: "Sent with the message" }).children].map((c) => c.textContent);
+      const chat = () => document.querySelector<HTMLElement>(".ai-chat")!;
+      await vi.waitFor(() => expect(chat()?.querySelector(".ai-sealed")?.textContent).toBe("Encrypted. The text isn't sent.Send text too"));
+      const parts = () => [...within(chat()).getByRole("group", { name: "Sent with the message" }).children].map((c) => c.textContent);
       expect(parts()).toEqual(["Note: Launch board"]);
 
-      fireEvent.click(button(bar, "New conversation"));
-      type(within(bar).getByLabelText<HTMLTextAreaElement>("Ask AI", { selector: "textarea" }), "and the date?");
+      await vi.waitFor(() => expect(chat().textContent).toContain("Book the venue first."), { timeout: 3000 });
+      fireEvent.keyDown(await screen.findByLabelText("Conversation"), { key: "Enter" });
+      const item = await screen.findByRole("menuitem", { name: "New conversation" });
+      item.focus();
+      fireEvent.keyDown(item, { key: "Enter" });
+      await vi.waitFor(() => expect(chat().querySelector(".ai-prompt")).toBeNull());
+      type(within(chat()).getByLabelText<HTMLTextAreaElement>("Ask AI", { selector: "textarea" }), "and the date?");
       await vi.waitFor(() => expect(runs()).toHaveLength(2));
       expect(runs()[1].body.context).toMatchObject({ page_id: "c1" });
       expect(runs()[1].body.context).not.toHaveProperty("selection");
 
-      fireEvent.click(button(bar, "Send text too"));
-      fireEvent.click(await vi.waitFor(() => button(bar, "Allow") ?? Promise.reject(new Error("no question"))));
+      fireEvent.click(button(chat(), "Send text too"));
+      fireEvent.click(await vi.waitFor(() => button(chat(), "Allow") ?? Promise.reject(new Error("no question"))));
       await vi.waitFor(() => expect(parts()).toEqual(["Selection: “Ship the beta”", "Note: Launch board"]));
-      expect(bar.querySelector(".ai-sealed")).toBeNull();
+      expect(chat().querySelector(".ai-sealed")).toBeNull();
     } finally {
       store.stop();
     }

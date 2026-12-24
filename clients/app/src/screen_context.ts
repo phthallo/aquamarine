@@ -22,9 +22,20 @@ export function keepScreenContext(route: string) {
   setContext({ route, context: collectContext(route, true) });
 }
 
+// Opening a pane beside the screen moves the screen in the document, which
+// drops its selection. What was selected counts until the next click or key.
+let held = false;
+export function holdScreenContext() {
+  held = true;
+  const release = () => { held = false; };
+  document.addEventListener("pointerdown", release, { capture: true, once: true });
+  document.addEventListener("keydown", release, { capture: true, once: true });
+}
+
 // Called once by the shell.
 export function trackScreenContext(route: () => string) {
   const track = () => {
+    if (held) return;
     if (!outsideAi(document.activeElement) && document.activeElement !== document.body) return;
     const anchor = document.getSelection()?.anchorNode;
     if (anchor && !outsideAi(anchor instanceof Element ? anchor : anchor.parentElement)) return;
@@ -36,6 +47,7 @@ export function trackScreenContext(route: () => string) {
   onCleanup(() => {
     document.removeEventListener("selectionchange", track);
     document.removeEventListener("focusin", track);
+    held = false;
     setContext(null);
   });
 }

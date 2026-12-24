@@ -577,7 +577,7 @@ export function DayTray(props: {
       <Show when={!archived()} fallback={<p class="tray-archived muted">This note is archived.</p>}>
         {/* Asking about a record shows what it is, and what is sent of it, before the first answer. */}
         <Show when={aiOn() && !anchoredAsk() && (answerShown() || (asking() && !!store().ai.thread.label))}>
-          <AnswerCard store={props.store} nav={props.nav} route={props.route ?? (() => "today")} onClose={() => { hideAnswer(); setAskMode(false); }} onOpen={(id) => props.nav.aiThread?.(id)} focusBox={() => input?.focus()} />
+          <AnswerCard store={props.store} nav={props.nav} route={props.route ?? (() => "today")} onClose={() => { hideAnswer(); setAskMode(false); }} onOpen={(id) => { hideAnswer(); setAskMode(false); props.nav.aiThread?.(id); }} focusBox={() => input?.focus()} />
         </Show>
         <Composer voice={personKey(store()) ?? ""} placeholder={answering()?.placeholder ?? (asking() ? askPlaceholder() : placeholder())} label={answering()?.label ?? (isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`)}
           ref={(el) => { input = el; watchHeight(el); el.addEventListener("focus", () => setFocused(true)); el.addEventListener("blur", () => setFocused(false)); }} onSend={(text) => answering()?.send(text) ?? run(text)} text={answering() ? box().answer : box().text} onChange={change} onTab={cycle}

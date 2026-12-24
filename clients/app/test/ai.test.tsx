@@ -102,7 +102,7 @@ describe("AI", () => {
     // With AI off the AI key opens search instead (palette.test.tsx); closed again here.
     fireEvent.keyDown(document, { key: "j", ctrlKey: true });
     await wait();
-    expect(document.querySelector(".ai-answer, .ai-bar")).toBeNull();
+    expect(document.querySelector(".ai-answer, .ai-chat")).toBeNull();
     // Only the waiting changes are read, which needs no model.
     expect(ai.filter((r: { method: string; path: string }) => !(r.method === "GET" && r.path === "/ai/actions"))).toEqual([]);
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
@@ -147,14 +147,14 @@ describe("AI", () => {
     // Open in AI shows the whole conversation, whose chips switch parts of the screen's context off.
     fireEvent.click(button(card, "Open in AI"));
     await wait();
-    const bar = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-bar") ?? Promise.reject(new Error("no conversation")));
-    const chips = () => [...bar.querySelectorAll<HTMLButtonElement>(".ai-chips .chip")];
+    const chat = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-chat") ?? Promise.reject(new Error("no conversation")));
+    const chips = () => [...chat.querySelectorAll<HTMLButtonElement>(".ai-chips .chip")];
     const taskChip = () => chips().find((c) => c.textContent === "1 task")!;
     await vi.waitFor(() => expect(taskChip()).toBeTruthy());
     // A reply carries the screen's context too, less the parts switched off.
     fireEvent.click(taskChip());
     expect(taskChip().getAttribute("aria-pressed")).toBe("false");
-    const reply = bar.querySelector("textarea")!;
+    const reply = chat.querySelector<HTMLTextAreaElement>(".composer textarea")!;
     fireEvent.input(reply, { target: { value: "and the brand" } });
     fireEvent.keyDown(reply, { key: "Enter" });
     await wait();

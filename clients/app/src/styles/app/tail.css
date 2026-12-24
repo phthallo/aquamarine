@@ -10,7 +10,6 @@
 :root[data-phone="on"] .app > .today-tray.docked::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: var(--radius-xl) var(--radius-xl) 0 0; background: var(--surface-2); box-shadow: var(--shadow); }
 /* Without the bottom bar under it, the sheet clears the keyboard and the inset itself. */
 :root[data-phone="on"][data-keyboard] .app > .today-tray.docked { padding-bottom: calc(8px + max(var(--kb-inset), var(--safe-bottom))); }
-:root[data-phone="on"][data-keyboard] .app > .today-tray.docked:has(~ .ai-bar) { padding-bottom: calc(8px + var(--kb-inset)); }
 :root[data-phone="on"][data-eink="on"] .app > .today-tray.docked::before { border: solid var(--ink); border-width: 1px 1px 0; box-shadow: none; }
 /* Halfway from the sheet to the page's colour, and all of it with the focus. */
 :root[data-phone="on"]:not([data-eink="on"]) .today-tray.docked .composer-box { background: color-mix(in srgb, var(--bg), var(--surface-2)); }

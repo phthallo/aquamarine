@@ -1,0 +1,153 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { Store } from "../src/store";
+import { ApiError } from "../src/api";
+import type { AiRun } from "../src/types";
+import type { Widget } from "../src/layout";
+import type { Nav } from "../src/screens/shell";
+import { AiChatWidget } from "../src/screens/ai_chat_widget";
+import { AiHistory } from "../src/screens/settings/ai_history";
+import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
+import { preload } from "./preload";
+
+vi.mock("../src/screens/confirm", async (original) => ({ ...(await original<object>()), confirm: async () => true }));
+
+beforeAll(() => preload("markdown_render"));
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+
+const run = (id: string, over: Partial<AiRun> = {}) => ({ id, conversation_id: "c1", prompt: `question ${id}`, reply: `answer ${id}`, status: "done", error: null, question: null, actions: [], ...over }) as AiRun;
+
+async function setup({ aiEnabled = true, conversation }: { aiEnabled?: boolean; conversation?: (id: string) => Promise<AiRun[]> } = {}) {
+  const ai = fakeAi(fakeServer({ aiEnabled }), []);
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+  await store.refresh();
+  store.setAiEnabled(aiEnabled);
+  const read = vi.spyOn(store.api, "aiConversation").mockImplementation(conversation ?? (async () => [run("r1"), run("r2")]));
+  const save = vi.fn();
+  const nav = { go: vi.fn(), task: vi.fn(), page: vi.fn() } as unknown as Nav;
+  const mount = (config: Widget) => {
+    const head = document.body.appendChild(document.createElement("header"));
+    return render(() => <AiChatWidget store={store} nav={nav} config={config} view={() => ({ route: "today", pageId: null })} tools={{ save }} size={() => "medium"} head={() => head} />);
+  };
+  return { store, ai, read, save, nav, mount };
+}
+
+const field = () => screen.getByLabelText<HTMLTextAreaElement>("Ask AI", { selector: "textarea" });
+const prompts = () => [...document.querySelectorAll(".ai-prompt")].map((p) => p.textContent);
+
+afterEach(() => {
+  cleanup();
+  document.body.replaceChildren();
+});
+
+describe("the AI chat widget", () => {
+  it("opens its saved conversation with every message shown in full", async () => {
+    const long = Array.from({ length: 60 }, (_, i) => `Line ${i}.`).join("\n\n");
+    const { store, read, save, mount } = await setup({ conversation: async () => [run("r1", { reply: long }), run("r2", { status: "cancelled" }), run("r3", { reply: long })] });
+    const config: Widget = { kind: "ai-chat", conversation: "c1" };
+    mount(config);
+    await vi.waitFor(() => expect(prompts()).toEqual(["question r1", "question r2", "question r3"]));
+    expect(read).toHaveBeenCalledWith("c1");
+    await vi.waitFor(() => expect(document.querySelectorAll(".ai-reply")[0]!.textContent).toContain("Line 59."));
+    expect(document.querySelector(".ai-reply.brief")).toBeNull();
+    expect(screen.queryByText("More")).toBeNull();
+    expect(screen.getByText("Stopped")).toBeTruthy();
+    expect(config.conversation).toBe("c1");
+    expect(save).not.toHaveBeenCalled();
+    store.stop();
+  });
+
+  it("starts a new conversation when the saved one no longer exists, and remembers the new one", async () => {
+    const { store, ai, mount } = await setup({ conversation: async () => { throw new ApiError(404, "not found"); } });
+    const config: Widget = { kind: "ai-chat", conversation: "gone" };
+    mount(config);
+    await vi.waitFor(() => expect(field().placeholder).toBe("Ask, or describe a change"));
+    expect(config.conversation).toBeUndefined();
+    fireEvent.input(field(), { target: { value: "plan my week" } });
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await vi.waitFor(() => expect(config.conversation).toBe("r1"));
+    expect(ai.requests.find((r) => r.method === "POST")!.body.conversation_id).toBeUndefined();
+    store.stop();
+  });
+
+  it("keeps a conversation opened while the saved one was loading, when that one turns out to be gone", async () => {
+    let gone!: () => void;
+    const { store, mount } = await setup({ conversation: () => new Promise((_, no) => { gone = () => no(new ApiError(404, "not found")); }) });
+    mount({ kind: "ai-chat", conversation: "gone" });
+    await vi.waitFor(() => expect(gone).toBeTypeOf("function"));
+    const opened = store.ai.openInChat();
+    gone();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(store.ai.chatId).toBe(opened.id);
+    store.stop();
+  });
+
+  it("goes on in a new conversation after the one it shows is deleted in History", async () => {
+    const { store, ai, mount } = await setup();
+    vi.spyOn(store.api, "aiConversations").mockResolvedValue([{ ...run("r1"), runs: 2 }]);
+    const remove = vi.spyOn(store.api, "deleteAiConversation").mockResolvedValue(undefined as never);
+    const config: Widget = { kind: "ai-chat", conversation: "c1" };
+    mount(config);
+    await vi.waitFor(() => expect(prompts()).toHaveLength(2));
+    fireEvent.input(field(), { target: { value: "and tomorrow" } });
+
+    render(() => <AiHistory store={store} />);
+    fireEvent.keyDown(await screen.findByLabelText("Conversation actions"), { key: "Enter" });
+    const item = await screen.findByRole("menuitem", { name: "Delete" });
+    item.focus();
+    fireEvent.keyDown(item, { key: "Enter" });
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledWith("r1"));
+    await vi.waitFor(() => expect(config.conversation).toBeUndefined());
+    expect(document.querySelector(".ai-chat .ai-prompt")).toBeNull();
+    expect(field().value).toBe("and tomorrow");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await vi.waitFor(() => expect(ai.requests.find((r) => r.method === "POST")!.body.conversation_id).toBeUndefined());
+    store.stop();
+  });
+
+  it("keeps the saved conversation when it can't be loaded, and loads it on Try again", async () => {
+    let down = true;
+    const { store, mount } = await setup({ conversation: async () => { if (down) throw new TypeError("Failed to fetch"); return [run("r1")]; } });
+    const config: Widget = { kind: "ai-chat", conversation: "c1" };
+    mount(config);
+    const again = await screen.findByText("Try again");
+    expect(config.conversation).toBe("c1");
+    down = false;
+    fireEvent.click(again);
+    await vi.waitFor(() => expect(prompts()).toEqual(["question r1"]));
+    store.stop();
+  });
+
+  it("keeps what is typed when the widget is closed and added again", async () => {
+    const { store, mount } = await setup();
+    const { unmount } = mount({ kind: "ai-chat", conversation: "c1" });
+    await vi.waitFor(() => expect(prompts()).toHaveLength(2));
+    fireEvent.input(field(), { target: { value: "half-typed" } });
+    unmount();
+    mount({ kind: "ai-chat" });
+    await vi.waitFor(() => expect(field().value).toBe("half-typed"));
+    expect(prompts()).toHaveLength(2);
+    store.stop();
+  });
+
+  it("asks elsewhere in a conversation of their own while the widget is open and after it is closed", async () => {
+    const { store, ai, mount } = await setup();
+    const { unmount } = mount({ kind: "ai-chat", conversation: "c1" });
+    await vi.waitFor(() => expect(prompts()).toHaveLength(2));
+    unmount();
+    await store.ai.ask("what is due", { screen: "tasks" });
+    expect(ai.requests.find((r) => r.method === "POST")!.body.conversation_id).toBeUndefined();
+    expect(store.ai.thread.id).not.toBe(store.ai.chatId);
+    store.stop();
+  });
+
+  it("reads no conversation while AI is off", async () => {
+    const { store, read, nav, mount } = await setup({ aiEnabled: false });
+    mount({ kind: "ai-chat", conversation: "c1" });
+    fireEvent.click(await screen.findByText("Settings"));
+    expect(nav.go).toHaveBeenCalledWith("settings/behaviour");
+    expect(read).not.toHaveBeenCalled();
+    store.stop();
+  });
+});

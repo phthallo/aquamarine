@@ -31,6 +31,8 @@ export interface Widget {
   // and filter over the saved view's.
   view_id?: string;
   view_patch?: Record<string, unknown>;
+  // The AI chat widget's conversation.
+  conversation?: string;
 }
 
 export interface Tab {
