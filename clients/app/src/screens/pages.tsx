@@ -477,6 +477,11 @@ function PageEditor(props: PageViewProps) {
     if (!title().trim() && titleField) { titleField.autofocus = true; titleField.focus(); }
     else { focusPending = true; focusWhenReady(); }
   }
+  function focusTitle() {
+    if (!titleField) return;
+    titleField.focus();
+    titleField.setSelectionRange(titleField.value.length, titleField.value.length);
+  }
 
   onMount(async () => {
     if (loading()) await load();
@@ -790,6 +795,11 @@ function PageEditor(props: PageViewProps) {
     commands,
     focusBody() {
       if (mode() === "read") return false;
+      // A note with nothing in it yet starts at its title.
+      if (!loading() && titleField && page()?.kind !== "canvas" && !title().trim() && !withoutFrontmatter(body()).trim()) {
+        titleField.focus();
+        return true;
+      }
       focusPending = true;
       focusWhenReady();
       return true;
@@ -1140,6 +1150,7 @@ function PageEditor(props: PageViewProps) {
           onBody={(next) => { setBody(next); changed(); }}
           onOpen={openLink}
           opened={openedProperties()}
+          onTop={focusTitle}
           ref={(focus) => { focusEditor = focus; focusWhenReady(); }}
           findRef={setFinder}
           suggestRef={(open) => { openSuggestion = open; }}
@@ -1354,7 +1365,7 @@ const VERDICT: Record<SuggestionVerdict, string> = { accepted: "Added", dismisse
 // Edit and source modes: the frontmatter fields above the editor. Tags,
 // category and date live in the frontmatter, so an edit in either place
 // shows in the other.
-function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string; file?: boolean }) => void; opened: NoteProperty[]; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void; findRef: (finder: Finder | null) => void; onAsked: () => void }) {
+function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string; file?: boolean }) => void; opened: NoteProperty[]; onTop: () => void; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void; findRef: (finder: Finder | null) => void; onAsked: () => void }) {
   const store = useStore(props.store);
   const linkTarget = createMemo(() => store().linkResolver());
   const host = () => hostFor(props.store);
@@ -1463,9 +1474,9 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
         </Show>}>
           <Show
             when={props.source}
-            fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} findRef={props.findRef} onDraftDiscard={discardDraft} />}
+            fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} findRef={props.findRef} onTop={props.onTop} onDraftDiscard={discardDraft} />}
           >
-            <SourceEditor body={props.body} onBody={typed} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} findRef={props.findRef} />
+            <SourceEditor body={props.body} onBody={typed} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} findRef={props.findRef} onTop={props.onTop} />
           </Show>
         </Suspense>
       </ErrorBoundary>

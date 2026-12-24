@@ -18,7 +18,7 @@ import { sourceTextBefore, sourceTriggerHint } from "../editor/source_trigger";
 import { COARSE, useMedia } from "../ui/responsive";
 
 // Source mode: the whole body, frontmatter included, as Markdown text.
-export function SourceEditor(props: { body: string; onBody: (body: string) => void; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void; findRef?: ((finder: Finder | null) => void) | undefined }) {
+export function SourceEditor(props: { body: string; onBody: (body: string) => void; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void; findRef?: ((finder: Finder | null) => void) | undefined; onTop?: () => void }) {
   let host!: HTMLDivElement;
   let view: SourceView | undefined;
   // Auto makes no records from lines that a replacement changed.
@@ -144,12 +144,25 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
     view.focus();
   }
 
+  // Up from the first line, as wrapped on screen.
+  function topKey(e: KeyboardEvent) {
+    if (e.key !== "ArrowUp" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || !view || !props.onTop) return false;
+    const { main } = view.state.selection;
+    if (!main.empty || view.state.doc.lineAt(main.head).number > 1) return false;
+    const first = view.coordsAtPos(0);
+    const caret = view.coordsAtPos(main.head, main.assoc < 0 ? -1 : 1);
+    if (!first || !caret || caret.top >= first.bottom) return false;
+    e.preventDefault();
+    props.onTop();
+    return true;
+  }
+
   onMount(() => {
     view = createSource(host, props.body, {
       placeholder: "Write in Markdown. [[Link]] notes, #tag lines, > [!note] callouts.",
       onChange: (doc) => { if (doc !== props.body) props.onBody(doc); },
       onFiles: props.attachments ? addFiles : undefined,
-      onKey: (e) => picker.key(e) || suggestions.key(e),
+      onKey: (e) => picker.key(e) || suggestions.key(e) || topKey(e),
       onCursor: (v) => picker.update(typed(v)),
       extensions: [find.extension, pasteOffersExtension(paste), sourceSuggestions(suggestions.hooks),
         // Only the lines near the window are drawn; the rest get their dots as they are scrolled to.
