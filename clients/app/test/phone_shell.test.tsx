@@ -345,6 +345,8 @@ describe("the phone shell", () => {
     store.error = "Unlock your keychain to sync";
     store.changed();
     await vi.waitFor(() => expect(root.querySelector(".sync-banner")?.textContent).toContain("Sync failed: Unlock your keychain to sync."));
+    // Announced once, from outside the row that writing mode hides.
+    expect([...root.querySelectorAll("[role=status]")].filter((el) => el.textContent!.includes("Sync failed")).map((el) => el.className)).toEqual(["sr-only"]);
 
     expect(root.querySelector(".bottom-nav")!.textContent).not.toContain("More");
     root.querySelector<HTMLElement>(".mobile-bar button[aria-label='More']")!.click();

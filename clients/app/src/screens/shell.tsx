@@ -1216,6 +1216,7 @@ export function Shell(props: { store: Store }) {
   };
   // Why the last sync failed, as a sentence. Offline says so on its own.
   const syncReason = () => {
+  const notSavedText = () => `${store().notSaved.length === 1 ? "1 change" : `${store().notSaved.length} changes`} not saved`;
     const st = store();
     if (st.offline || !st.error) return "";
     const text = String(st.error).trim();
@@ -1345,22 +1346,20 @@ export function Shell(props: { store: Store }) {
           </div>
         </header>
       </Show>
-      {/* The narrow banner below says it there; each row's notice is not a live region. */}
-      <Show when={!narrow()}>
-        <div class="sr-only" role="status">{store().notSaved.length ? `${store().notSaved.length === 1 ? "1 change" : `${store().notSaved.length} changes`} not saved` : ""}</div>
-      </Show>
+      {/* Also for the narrow banner below, which writing mode hides; each row's notice is not a live region. */}
+      <div class="sr-only" role="status">{narrow() && syncReason() ? `Sync failed: ${syncReason()}` : store().notSaved.length ? notSavedText() : ""}</div>
       <div class="sr-only" role="status">{connection()}</div>
       <Show when={narrow() && (syncReason() || store().notSaved.length)}>
-        <div class="sync-banner" role="status">
+        <div class="sync-banner">
           <Switch>
             <Match when={syncReason()}>
               <span>Sync failed: {syncReason()}</span>
               <Button size="sm" variant="ghost" onClick={async () => { await s.refresh(); line.show(); }}>Retry</Button>
             </Match>
-            <Match when={store().notSaved.length}>{(n) => <>
-              <span>{n() === 1 ? "1 change" : `${n()} changes`} not saved</span>
+            <Match when={store().notSaved.length}>
+              <span>{notSavedText()}</span>
               <Button size="sm" variant="ghost" onClick={showNotSaved}>Show</Button>
-            </>}</Match>
+            </Match>
           </Switch>
         </div>
       </Show>

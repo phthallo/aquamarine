@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { pageScreen } from "../src/screens/pages";
@@ -161,13 +161,16 @@ describe("a switch to read mode and back", () => {
     expect(text(selector)).toContain("Last");
   });
 
-  it.each(MODES)("keeps the link of a task added in %s mode when undo is pressed after it", async (mode, selector) => {
+  it.each(MODES.flatMap((m) => [[...m, 0], [...m, 31]] as const))("keeps the link of a task added in %s mode (%s) when undo is pressed after it, %i seconds later", async (mode, selector, seconds) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    onTestFinished(() => { vi.useRealTimers(); });
     const store = await open({ title: "Trip", body: "call the landlord on friday\n" });
     await show(mode, selector);
     (await el<HTMLButtonElement>(".sg-dots .mark-dot")).click();
     [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Add task")!.click();
     const linked = () => expect(store.pages.get("p1")!.body).toContain("](aquamarine:aquamarine/task-");
     await vi.waitFor(linked);
+    await vi.advanceTimersByTimeAsync(seconds * 1000);
     await show("Read", ".title-input");
     await show(mode, selector);
     for (let i = 0; i < 3; i++) press(selector, "z", { ctrlKey: true });
