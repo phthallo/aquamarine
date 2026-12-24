@@ -1744,6 +1744,11 @@ describe("page", () => {
   });
 
   async function writeTodo(tasks?: Autonomy, line = "call the landlord on friday") {
+    // On a real Thursday or Friday, the label for "friday" is "Tomorrow" or "Today".
+    if (!vi.isFakeTimers()) {
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 10, 0) });
+      onTestFinished(() => { vi.useRealTimers(); });
+    }
     const server = fakeServer({ pages: [{ id: "p1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
