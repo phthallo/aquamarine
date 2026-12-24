@@ -370,14 +370,15 @@ impl<'a> Client<'a> {
     }
 }
 
-/// The gem's error for a 4xx or 5xx answer it does not retry.
+/// The error for a 4xx or 5xx answer that is not retried.
 fn refused(status: u16, method: &str) -> Failure {
     message(match status {
         400 => format!("The {method} request is invalid"),
         401 => format!("You are unauthorized to make {method} requests"),
-        403 => format!("You are forbidden to make {method} requests"),
+        403 => "The service refused permission.".into(),
         404 => format!("The {method} request is not found"),
         422 => format!("The {method} request is unprocessable"),
+        429 => "The service allows no more requests for now. Try again later.".into(),
         _ => format!("Internal error handling {method} request"),
     })
 }
