@@ -1904,19 +1904,16 @@ pub(super) async fn summary(
             page(conn, account, &arg("from")).await?,
             page(conn, account, &arg("id")).await?
         ),
-        super::merges::TASKS_MERGE => format!(
-            "Merge task {} into {}",
-            named(
-                conn,
-                "tasks",
-                "title",
-                account,
-                &arg("from"),
-                "unknown task"
+        super::merges::TASKS_MERGE => {
+            let (from, into) = (arg("from"), arg("id"));
+            let (gone, kept) =
+                super::merges::task_differences(conn, account, zone, &from, &into).await?;
+            format!(
+                "Merge task {}{gone} into {}{kept}",
+                named(conn, "tasks", "title", account, &from, "unknown task").await?,
+                named(conn, "tasks", "title", account, &into, "unknown task").await?
             )
-            .await?,
-            named(conn, "tasks", "title", account, &arg("id"), "unknown task").await?
-        ),
+        }
         super::merges::TAGS_MERGE => format!(
             "Merge tag {} into {}",
             quoted(&format!("#{}", arg("from"))),

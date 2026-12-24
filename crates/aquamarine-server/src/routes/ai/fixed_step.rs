@@ -27,6 +27,9 @@ const WAITS: &[&str] = &[
     "notes_publish",
     "notes_unpublish",
     "projects_archive",
+    super::merges::NOTES_MERGE,
+    super::merges::TASKS_MERGE,
+    super::merges::TAGS_MERGE,
 ];
 
 /// Whether a fixed step's change waits for the member although its

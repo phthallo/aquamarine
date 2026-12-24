@@ -5,11 +5,12 @@ use std::collections::{HashMap, HashSet};
 
 use aquamarine_core::note_agents::{self, Homes, Neighbour, TagUse};
 use chrono::{NaiveDateTime, TimeDelta};
+use chrono_tz::Tz;
 use serde_json::json;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::super::merges::{NOTES_MERGE, TAGS_MERGE, TASKS_MERGE};
+use super::super::merges::{NOTES_MERGE, TAGS_MERGE, TASKS_MERGE, task_differences};
 use super::{MINE, Proposal, Run};
 use aquamarine_core::markdown::note_link;
 
@@ -99,6 +100,7 @@ pub(super) async fn find_merges(
     by: (Uuid, Uuid),
     run: &Run,
     now: NaiveDateTime,
+    zone: Tz,
 ) -> Result<Vec<Proposal>, ApiError> {
     let (member, account) = by;
     let since = run.previous;
@@ -169,7 +171,21 @@ pub(super) async fn find_merges(
         });
     }
     let left = MERGES_A_RUN - out.len();
-    out.extend(task_merges(conn, by, run, now, left).await?);
+    for (into, from) in task_merges(conn, by, run, now, left).await? {
+        let ids = (into.0.to_string(), from.0.to_string());
+        let (gone, kept) = task_differences(conn, account, zone, &ids.1, &ids.0).await?;
+        out.push(Proposal {
+            tool: TASKS_MERGE,
+            summary: format!(
+                "Merge task “{}”{gone} into “{}”{kept}",
+                from.1.trim(),
+                into.1.trim()
+            ),
+            args: json!({ "id": ids.0, "from": ids.1 }),
+            may_save: true,
+            margin_only: false,
+        });
+    }
     Ok(out)
 }
 
@@ -265,28 +281,31 @@ fn note_pairs(notes: &[Candidate], since: Option<NaiveDateTime>) -> Vec<(usize, 
     out
 }
 
-/// G17 for tasks: open, non-repeating tasks with the same title.
+/// An open task's id, title, parent, and when it was made and changed.
+type OpenTask = (Uuid, String, Option<Uuid>, NaiveDateTime, NaiveDateTime);
+
+/// G17 for tasks: open, non-repeating tasks with the same title, as the one
+/// that stays and the one merged into it.
 async fn task_merges(
     conn: &mut PgConnection,
     by: (Uuid, Uuid),
     run: &Run,
     now: NaiveDateTime,
     left: usize,
-) -> Result<Vec<Proposal>, ApiError> {
+) -> Result<Vec<(OpenTask, OpenTask)>, ApiError> {
     let (member, account) = by;
     if left == 0 {
         return Ok(Vec::new());
     }
-    let rows: Vec<(Uuid, String, Option<Uuid>, NaiveDateTime, NaiveDateTime)> =
-        sqlx::query_as(&format!(
-            "SELECT id, title, parent_id, created_at, updated_at FROM tasks WHERE account_id = $1 \
+    let rows: Vec<OpenTask> = sqlx::query_as(&format!(
+        "SELECT id, title, parent_id, created_at, updated_at FROM tasks WHERE account_id = $1 \
          AND status NOT IN ('done', 'wont_do') AND COALESCE(recurrence, '') = '' \
          AND btrim(title) <> '' \
          ORDER BY updated_at DESC LIMIT {READ}"
-        ))
-        .bind(account)
-        .fetch_all(&mut *conn)
-        .await?;
+    ))
+    .bind(account)
+    .fetch_all(&mut *conn)
+    .await?;
     let busy = others_wrote(conn, account, member, "Task", now).await?;
     let asked = proposed_pairs(conn, account, run, TASKS_MERGE, ("id", "from")).await?;
     let words: Vec<usize> = rows
@@ -317,13 +336,7 @@ async fn task_merges(
             {
                 continue;
             }
-            out.push(Proposal {
-                tool: TASKS_MERGE,
-                summary: format!("Merge task “{}” into “{}”", from.1.trim(), into.1.trim()),
-                args: json!({ "id": into.0.to_string(), "from": from.0.to_string() }),
-                may_save: true,
-                margin_only: false,
-            });
+            out.push((into.clone(), from.clone()));
             if out.len() >= left {
                 return Ok(out);
             }

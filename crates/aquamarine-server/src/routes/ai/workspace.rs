@@ -941,7 +941,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             super::merges::TASKS_MERGE,
             "write:tasks",
-            "Merge the task `from` into the task `id`: its notes, tags and subtasks move to `id`, tasks it blocked wait on `id`, and `from` is deleted.",
+            "Merge the task `from` into the task `id`: its notes, tags and subtasks move to `id`, tasks it blocked wait on `id`, and `from` is deleted. `id` also gets the date, project and assignee that it lacks; `not_kept` in the result has the values of `from` that are lost, such as its repeat.",
             json!({
                 "id": { "type": "string", "description": "The task that stays" },
                 "from": { "type": "string", "description": "The task merged into it, then deleted" },
