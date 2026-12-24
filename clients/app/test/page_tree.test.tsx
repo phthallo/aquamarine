@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, onTestFinished, vi } from "vitest";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -473,6 +473,34 @@ describe("page tree", () => {
     item("Watch page")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     item("Watch page")?.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(server.state.webWatches.map((w: { url: string }) => w.url)).toEqual(["https://www.example.com/tents"]));
+    store.stop();
+  });
+
+  it("marks a note changed elsewhere as soon as its change arrives, and asks for no marks while nothing changes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const note = { id: "n1", title: "Plan", kind: "page", parent_id: null, body: "", tags: [], updated_at: "2026-11-01T00:00:00Z" };
+    const server = fakeServer({ pages: [note] });
+    let asked = 0;
+    let unseen: { id: string; writer_kind: string }[] = [];
+    const fetch: typeof server.fetch = (url: string, init?: RequestInit) => {
+      if (!String(url).includes("/records/unseen")) return server.fetch(url, init);
+      asked += 1;
+      return Promise.resolve(new Response(JSON.stringify({ pages: unseen }), { headers: { "content-type": "application/json" } }));
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const root = document.createElement("div");
+    document.body.append(root);
+    onTestFinished(render(() => <PageTree store={store} nav={nav} />, root));
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(asked).toBe(1);
+
+    unseen = [{ id: "n1", writer_kind: "agent" }];
+    server.change("Page", { ...note, updated_at: "2026-11-02T00:00:00Z" });
+    await store.sync();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(root.querySelector('[href="#/page/n1"] .tree-changed')?.getAttribute("data-writer")).toBe("agent");
     store.stop();
   });
 });

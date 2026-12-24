@@ -73,6 +73,11 @@ export abstract class StoreSync extends StoreSession {
   private tellRuns(id: string | null) {
     for (const tell of [...this.runWatch]) tell(id);
   }
+  // Told when a note was changed somewhere other than on this device.
+  readonly noteWatch = new Set<() => void>();
+  private tellNotes() {
+    for (const tell of [...this.noteWatch]) tell();
+  }
   private needsAsked = false;
 
   // Proposals and `GET /needs` asked again, once for a burst of run ends.
@@ -190,6 +195,7 @@ export abstract class StoreSync extends StoreSession {
       const pages = await allPages;
       if (this.stale(generation)) return;
       this.takePages(pages);
+      this.tellNotes();
       this.notesIn();
       // The lists above hold no extension records, and the feed won't bring
       // the ones before the new cursor.
@@ -444,6 +450,8 @@ export abstract class StoreSync extends StoreSession {
       Task: this.tasks, Project: this.projects, Page: this.pages, Routine: this.routines, FocusSession: this.focusSessions, Notification: this.notifications
     } as Record<string, Map<string, any>>)[type];
     if (!map) return type === "CalendarEvent" || type === "RoutineRun";
+    // This device's own save comes back with the time it already has.
+    if (type === "Page" && record && record.updated_at !== this.pages.get(id)?.updated_at) this.tellNotes();
     const touchesToday = type !== "FocusSession" && type !== "Notification";
     // A record with a write still waiting keeps the local version; the
     // flush brings the server's answer.

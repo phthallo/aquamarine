@@ -77,7 +77,7 @@ Pressing the button counts the note's changes as seen for this member (`POST /re
 
 ### The Notes tree dot
 
-A note with unseen changes from the last 30 days shows a 7 px dot in the writer's hue after its title in the Notes tree. Screen readers hear "Unseen changes". The app fetches the dots when the tree shows, when the window comes back, and once a minute while the tree is visible. On e-ink the dot is an ink ring.
+A note with unseen changes from the last 30 days shows a 7 px dot in the writer's hue after its title in the Notes tree. Screen readers hear "Unseen changes". The app fetches the dots when the tree shows, when the window comes back, and when a note changed elsewhere, at most once a minute. It also fetches them every 10 minutes while the window is visible, because a change seen on another device sends no notice. On e-ink the dot is an ink ring.
 
 ## Modifiers
 
