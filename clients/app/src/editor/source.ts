@@ -1,9 +1,9 @@
-import { EditorState, EditorSelection, Prec, RangeSetBuilder, StateField, Transaction, type Extension } from "@codemirror/state";
+import { EditorState, EditorSelection, Prec, RangeSetBuilder, StateField, Transaction, type EditorStateConfig, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, keymap, placeholder, type Command, type DecorationSet, type KeyBinding, type ViewUpdate } from "@codemirror/view";
 import { regions } from "../columns";
 import { calloutHeader, calloutType } from "../callout";
 import { lines, matches } from "../text_merge";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyField, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { indentUnit, syntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { toggleInline, setHeading, toggleBlock, insertLink, type Edit } from "./format";
@@ -136,13 +136,19 @@ function libraryKeys(pressed: () => KeyboardEvent | null): KeyBinding[] {
   });
 }
 
+// A closing editor's text and selection, for `kept` of the next, and with
+// `undo` its undo list. `syncSource` then brings in text changed since.
+const KEPT = { history: historyField };
+export const keepSource = (view: EditorView, undo: boolean): unknown => view.state.toJSON(undo ? KEPT : {});
+
 // `onFiles`: files pasted or dropped in; `at` is where a drop landed.
-export function createSource(parent: HTMLElement, doc: string, options: { placeholder: string; onChange: (doc: string) => void; onKey?: (event: KeyboardEvent) => boolean; onCursor?: (view: EditorView) => void; onFiles?: ((files: File[], at: number | null) => void) | undefined; extensions?: Extension[] }) {
+export function createSource(parent: HTMLElement, doc: string, options: { placeholder: string; onChange: (doc: string) => void; onKey?: (event: KeyboardEvent) => boolean; onCursor?: (view: EditorView) => void; onFiles?: ((files: File[], at: number | null) => void) | undefined; extensions?: Extension[]; kept?: unknown }) {
   const files = (data: DataTransfer | null) => (data ? [...data.files] : []);
   let pressed: KeyboardEvent | null = null;
+  const open = (config: EditorStateConfig) => (options.kept ? EditorState.fromJSON(options.kept, config, KEPT) : EditorState.create(config));
   return new EditorView({
     parent,
-    state: EditorState.create({
+    state: open({
       doc,
       extensions: [
         ...(options.extensions ?? []),
@@ -204,7 +210,7 @@ function changed(at: number, old: string, next: string) {
 
 // Replaces the text with `doc` by changing only what differs in each run of
 // changed lines, so the cursor and the match that find shows stay put. The
-// editor keeps every line break as \n.
+// editor keeps every line break as \n. Undo leaves these changes in place.
 export function syncSource(view: EditorView, doc: string) {
   const current = view.state.doc.toString();
   const text = doc.replace(/\r\n?/g, "\n");
@@ -230,5 +236,5 @@ export function syncSource(view: EditorView, doc: string) {
     next = same + 1;
   });
   run(b.length);
-  view.dispatch({ changes, annotations: Transaction.remote.of(true) });
+  view.dispatch({ changes, annotations: [Transaction.remote.of(true), Transaction.addToHistory.of(false)] });
 }

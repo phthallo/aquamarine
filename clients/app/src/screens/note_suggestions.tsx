@@ -3308,5 +3308,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     arriving = true;
     try { load(); } finally { arriving = false; }
   };
-  return { hooks, key, view, outside, holdsFocus, close: () => close(false), scrolled, measure: measureSoon, openAtCaret: () => { edit.focus(); openAtCaret(); } };
+  // Whether the editor's own undo or redo adds or removes a task made here.
+  // Another editor doesn't know those tasks, so it can't take over the list.
+  const undoRemoves = () => unlinked.length > 0 || autos.some((a) => a.made?.type === "task" && a.link);
+  return { hooks, key, view, outside, undoRemoves, holdsFocus, close: () => close(false), scrolled, measure: measureSoon, openAtCaret: () => { edit.focus(); openAtCaret(); } };
 }

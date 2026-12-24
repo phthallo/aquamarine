@@ -1,4 +1,6 @@
 import type { NoteEdit } from "../attachments";
+import type { EditorState } from "prosemirror-state";
+import type { Parsed } from "../editor/markdown_doc";
 import type { RichOptions } from "../editor/rich";
 import type { AttachmentLookup } from "../markdown";
 
@@ -8,6 +10,11 @@ import type { AttachmentLookup } from "../markdown";
 export type Open = (link: { wiki?: string; href?: string; text?: string }) => void;
 
 export const firstLine = (text: string) => text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+
+// What each editor leaves as it closes, for the next one on the same note.
+// `rest` is the text without its frontmatter, `undo` whether the next one
+// takes over the undo list, and `source` is JSON.
+export interface KeptEditors { rich?: { state: EditorState; parsed: Parsed; rest: string; undo: boolean }; source?: unknown }
 
 // Files pasted or dropped into a note, and the images it embeds.
 export interface AttachmentSource {

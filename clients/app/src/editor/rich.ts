@@ -888,6 +888,12 @@ export function replaceState(before: EditorState, doc: Node, options: Parameters
   return next.apply(next.tr.setSelection(TextSelection.between(anchor, head, -1)));
 }
 
+// The state of a closed editor for a new one, with its selection and undo
+// list. The other plugins start again: what they hold belongs to the old editor.
+export function reopenState(before: EditorState, options: Parameters<typeof createState>[1]) {
+  return before.reconfigure({ plugins: [history()] }).reconfigure({ plugins: createState(before.doc, options).plugins });
+}
+
 // What in a note has a right-click menu of its own (`onObjectMenu`).
 const OBJECTS = "[data-wiki], [data-ref], a[href], .image-frame, li.todo > input";
 

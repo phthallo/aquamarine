@@ -16,19 +16,20 @@ const SOURCE = ".source-host .cm-content";
 const MODES = [["Edit", RICH], ["Source", SOURCE]] as const;
 
 let screen: Screen;
-afterEach(() => { screen.dispose!(); screen.el.remove(); });
+afterEach(() => { screen.dispose!(); screen.el.remove(); localStorage.clear(); });
 
 const el = <T extends HTMLElement>(selector: string) => vi.waitFor(() => screen.el.querySelector<T>(selector) ?? Promise.reject(new Error(`no ${selector}`)), { timeout: 10000 });
 const title = () => screen.el.querySelector<HTMLTextAreaElement>(".title-input")!;
 const text = (selector: string) => screen.el.querySelector(selector)!.textContent;
 
 async function open(page: { title: string; body: string } | null) {
-  const server = fakeServer({ pages: page ? [{ id: "p1", updated_at: "2026-11-01T10:00:00Z", ...page }] : [] });
+  const server = fakeServer({ tasks: [], pages: page ? [{ id: "p1", updated_at: "2026-11-01T10:00:00Z", ...page }] : [] });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   screen = pageScreen(store, { page: vi.fn(), newPage: vi.fn(), replace: vi.fn() } as unknown as Nav, page && "p1");
   document.body.append(screen.el);
   await el(RICH);
+  return store;
 }
 async function show(mode: string, selector: string) {
   screen.el.querySelector<HTMLButtonElement>(`.mode button[aria-label=${mode}]`)!.click();
@@ -103,5 +104,63 @@ describe("writing mode", () => {
     expect(press(RICH, "Escape").defaultPrevented).toBe(false);
     expect(press(RICH, "Enter", { code: "Enter", ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(false);
     expect(text(RICH)).toBe("Pack");
+  });
+
+  it.each(MODES)("takes Escape once in %s mode to turn down the answer offered after a sum", async (mode, selector) => {
+    await open({ title: "Trip", body: "5 km in mi =\n" });
+    await show(mode, selector);
+    await caretAfter(selector, "mi =");
+    await el(`${selector} .line-value-ghost`);
+    expect(press(selector, "Escape").defaultPrevented).toBe(true);
+    expect(screen.el.querySelector(".line-value-ghost")).toBeNull();
+    expect(press(selector, "Escape").defaultPrevented).toBe(false);
+  });
+});
+
+describe("a switch to read mode and back", () => {
+  it.each(MODES)("keeps the undo list and the caret of %s mode", async (mode, selector) => {
+    await open({ title: "Trip", body: "Pack bags\n\nLast\n" });
+    await show(mode, selector);
+    await caretAfter(selector, "Pack");
+    insert(selector, " two");
+    await show("Read", ".title-input");
+    expect(screen.el.querySelector(selector)).toBeNull();
+    await show(mode, selector);
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.el.querySelector(selector)));
+    insert(selector, " big");
+    expect(text(selector)).toContain("Pack two big bags");
+    press(selector, "z", { ctrlKey: true });
+    press(selector, "z", { ctrlKey: true });
+    expect(text(selector)).toContain("Pack bags");
+  });
+
+  it.each(MODES)("shows a line added elsewhere meanwhile in %s mode, which undo leaves", async (mode, selector) => {
+    const store = await open({ title: "Trip", body: "Pack bags\n" });
+    await show(mode, selector);
+    await caretAfter(selector, "Pack");
+    insert(selector, " two");
+    await show("Read", ".title-input");
+    await vi.waitFor(() => expect(store.pages.get("p1")!.body).toBe("Pack two bags\n"));
+    await store.flush();
+    await store.updatePage("p1", { body: "Pack two bags\n\nLast\n" });
+    await show(mode, selector);
+    press(selector, "z", { ctrlKey: true });
+    expect(text(selector)).toContain("Last");
+  });
+
+  it.each(MODES)("keeps the link of a task added in %s mode when undo is pressed after it", async (mode, selector) => {
+    const store = await open({ title: "Trip", body: "call the landlord on friday\n" });
+    await show(mode, selector);
+    (await el<HTMLButtonElement>(".sg-dots .mark-dot")).click();
+    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Add task")!.click();
+    const linked = () => expect(store.pages.get("p1")!.body).toContain("](aquamarine:aquamarine/task-");
+    await vi.waitFor(linked);
+    await show("Read", ".title-input");
+    await show(mode, selector);
+    for (let i = 0; i < 3; i++) press(selector, "z", { ctrlKey: true });
+    // Longer than the note waits before it saves.
+    await new Promise((r) => setTimeout(r, 1000));
+    linked();
+    expect(store.tasks.size).toBe(1);
   });
 });
