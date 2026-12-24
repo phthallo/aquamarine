@@ -10,6 +10,7 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::{Writes, result, search};
+use crate::routes::about;
 use crate::routes::ai::ask;
 use crate::routes::tasks::Ws;
 
@@ -17,11 +18,24 @@ const FIXTURE: &str =
     include_str!("../../../../../aquamarine-core/tests/fixtures/note_search.json");
 const MANY: usize = 2_000;
 
-/// Runs in a database it makes and drops. `DATABASE_URL` names a Postgres
-/// server whose user may do that.
 #[tokio::test]
 #[ignore = "needs Postgres"]
 async fn searches_find_the_right_note() {
+    in_its_own_database(measure).await;
+}
+
+/// Questions about what is connected to a record, which the words of the
+/// connected records don't answer, and how long `about` takes over 10,000
+/// notes, tasks, events and encrypted records.
+#[tokio::test]
+#[ignore = "needs Postgres"]
+async fn about_finds_the_connections_that_search_misses() {
+    in_its_own_database(measure_about).await;
+}
+
+/// Runs `measure` in a database it makes and drops. `DATABASE_URL` names a
+/// Postgres server whose user may do that.
+async fn in_its_own_database<R: Future<Output = ()> + 'static>(measure: impl FnOnce(PgPool) -> R) {
     let url = std::env::var("DATABASE_URL").expect("DATABASE_URL");
     let server = PgConnectOptions::from_str(&url).unwrap();
     let admin = PgPool::connect_with(server.clone()).await.unwrap();
@@ -422,4 +436,213 @@ async fn measure(pool: PgPool) {
         long.len(),
         from.elapsed()
     );
+}
+
+async fn connections(conn: &mut PgConnection, ws: &Ws, record: &str) -> Value {
+    let args = json!({ "record": record }).as_object().unwrap().clone();
+    let reader = about::Reader {
+        preferences: &Value::Null,
+        allows: &|_| true,
+    };
+    about::answer(conn, ws, &reader, &args).await.unwrap()
+}
+
+async fn record(conn: &mut PgConnection, ws: &Ws, collection: &str, data: Value) -> Uuid {
+    sqlx::query_scalar(
+        "INSERT INTO extension_records \
+         (account_id, extension_id, collection, data, created_at, updated_at) \
+         VALUES ($1, 'people', $2, $3, now(), now()) RETURNING id",
+    )
+    .bind(ws.account_id)
+    .bind(collection)
+    .bind(crate::encryption::encrypt(&data.to_string()).unwrap())
+    .fetch_one(conn)
+    .await
+    .unwrap()
+}
+
+async fn measure_about(pool: PgPool) {
+    crate::migrate::run(&pool).await.unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    let ws = workspace(&mut conn).await;
+    let of = |target: &str| json!({ "type": "string", "x-ref": target });
+    let schema = |fields: Value| json!({ "schema": { "type": "object", "properties": fields } });
+    sqlx::query(
+        "INSERT INTO extension_installs \
+         (account_id, extension_id, name, version, declaration, created_at, updated_at) \
+         VALUES ($1, 'people', 'People', '1.0.0', $2, now(), now())",
+    )
+    .bind(ws.account_id)
+    .bind(json!({
+        "collections": {
+            "people": schema(json!({ "name": { "type": "string" } })),
+            "gifts": schema(json!({ "person_id": of("people/people") })),
+            "talks": schema(json!({ "person_id": of("people/people"), "about": of("any") })),
+        },
+        "references": [{ "collection": "people", "title": "name", "prefix": "@" }]
+    }))
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let lee = record(&mut conn, &ws, "people", json!({ "name": "Lee Park" })).await;
+    let gift = json!({ "person_id": lee, "title": "Loose leaf tea" });
+    let gift = record(&mut conn, &ws, "gifts", gift).await;
+    let to_lee = format!("people/{lee}");
+    let plan = note(&mut conn, &ws, "Stalls", "Six of them.", "page", 1).await;
+    let trip = note(&mut conn, &ws, "Harbour", "By ferry.", "page", 2).await;
+    sqlx::query("UPDATE pages SET record_refs = ARRAY[$2] WHERE id = $1")
+        .bind(trip)
+        .bind(&to_lee)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let project: Uuid = sqlx::query_scalar(
+        "INSERT INTO projects (account_id, name, page_id, created_at, updated_at) \
+         VALUES ($1, 'Fair', $2, now(), now()) RETURNING id",
+    )
+    .bind(ws.account_id)
+    .bind(plan)
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    let task: Uuid = sqlx::query_scalar(
+        "INSERT INTO tasks (account_id, title, project_id, created_at, updated_at) \
+         VALUES ($1, 'Rent tables', $2, now(), now()) RETURNING id",
+    )
+    .bind(ws.account_id)
+    .bind(project)
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    let event: Uuid = sqlx::query_scalar(
+        "INSERT INTO calendar_events \
+         (account_id, title, starts_at, ends_at, record_refs, created_at, updated_at) \
+         VALUES ($1, 'Lunch', now(), now(), $2, now(), now()) RETURNING id",
+    )
+    .bind(ws.account_id)
+    .bind(&to_lee)
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    let questions = [
+        ("What is planned with Lee Park?", "Lee Park", event),
+        ("Which notes are about Lee Park?", "Lee Park", trip),
+        ("What could I give Lee Park?", "Lee Park", gift),
+        ("What is left to do for the Fair?", "Fair", task),
+        ("What is the Stalls note for?", "Stalls", project),
+    ];
+    let mut before = 0;
+    for (ask, subject, expected) in &questions {
+        let found = search(&mut conn, &ws, ask, |_| true).await.unwrap();
+        before += usize::from(found.to_string().contains(&expected.to_string()));
+        let found = connections(&mut conn, &ws, subject).await;
+        let ids = ids(&found["connections"]);
+        assert!(ids.contains(expected), "{ask} {found}");
+    }
+    let asked = questions.len();
+    println!("connections found: search {before}/{asked}, about {asked}/{asked}");
+
+    for sql in [
+        "INSERT INTO pages (account_id, title, body, record_refs, created_at, updated_at) \
+         SELECT $1, 'Note ' || n, repeat('Some words about the week. ', 80), \
+                CASE WHEN n % 100 = 0 THEN ARRAY[$2] ELSE '{}' END, now(), now() \
+         FROM generate_series(1, 10000) n",
+        "INSERT INTO tasks (account_id, title, record_refs, created_at, updated_at) \
+         SELECT $1, 'Task ' || n, CASE WHEN n % 100 = 0 THEN ARRAY[$2] ELSE '{}' END, now(), now() \
+         FROM generate_series(1, 10000) n",
+        "INSERT INTO calendar_events \
+         (account_id, title, starts_at, ends_at, record_refs, created_at, updated_at) \
+         SELECT $1, 'Event ' || n, now(), now(), CASE WHEN n % 100 = 0 THEN $2 ELSE 'people/x' END, \
+                now(), now() FROM generate_series(1, 10000) n",
+    ] {
+        sqlx::query(sql)
+            .bind(ws.account_id)
+            .bind(&to_lee)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+    }
+    let sealed: Vec<String> = (0..10_000)
+        .map(|n| {
+            let who = if n % 100 == 0 { lee } else { Uuid::new_v4() };
+            let words = "What we talked about that day. ".repeat(10);
+            let data = json!({ "person_id": who, "summary": format!("Talk {n}"), "notes": words });
+            crate::encryption::encrypt(&data.to_string()).unwrap()
+        })
+        .collect();
+    sqlx::query(
+        "INSERT INTO extension_records \
+         (account_id, extension_id, collection, data, created_at, updated_at) \
+         SELECT $1, 'people', 'talks', data, now(), now() FROM unnest($2::text[]) data",
+    )
+    .bind(ws.account_id)
+    .bind(&sealed)
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    for sql in [
+        "UPDATE pages SET body = body || E'\\nSee [[Stalls]].' \
+         WHERE account_id = $1 AND title LIKE 'Note %01' AND id <> $2",
+        "INSERT INTO page_links (account_id, source_page_id, target_page_id, created_at, updated_at) \
+         SELECT $1, id, $2, now(), now() FROM pages WHERE account_id = $1 AND title LIKE 'Note %01'",
+        "UPDATE tasks SET record_refs = ARRAY['aquamarine/note-' || $2::text] \
+         WHERE account_id = $1 AND title LIKE 'Task %01'",
+    ] {
+        sqlx::query(sql)
+            .bind(ws.account_id)
+            .bind(plan)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+    }
+    sqlx::query("ANALYZE").execute(&mut *conn).await.unwrap();
+    let project = format!("project:{project}");
+    let plan = format!("note:{plan}");
+    for (record, more) in [
+        (plan.as_str(), json!({ "note": 79, "task": 79 })),
+        ("Stalls", json!({ "note": 79, "task": 79 })),
+        (
+            to_lee.as_str(),
+            json!({ "note": 81, "task": 80, "event": 81, "people/talks": 80 }),
+        ),
+        (
+            "Lee Park",
+            json!({ "note": 81, "task": 80, "event": 81, "people/talks": 80 }),
+        ),
+        (project.as_str(), Value::Null),
+    ] {
+        let mut taken = Vec::new();
+        for _ in 0..7 {
+            let from = Instant::now();
+            let found = connections(&mut conn, &ws, record).await;
+            taken.push(from.elapsed());
+            assert_eq!(found["more"], more, "{record}");
+        }
+        taken.sort();
+        println!(
+            "about {record}: middle {:?}, slowest {:?}",
+            taken[3], taken[6]
+        );
+    }
+    let reader = about::Reader {
+        preferences: &Value::Null,
+        allows: &|_| true,
+    };
+    // The project has the note as its own; a gift belongs to the person.
+    for (record, linking) in [(&plan, 199), (&to_lee, 302)] {
+        let mut taken = Vec::new();
+        for _ in 0..7 {
+            let from = Instant::now();
+            let found = about::linking(&mut conn, &ws, &reader, record)
+                .await
+                .unwrap();
+            taken.push(from.elapsed());
+            assert_eq!(ids(&found["connections"]).len(), linking, "{record}");
+        }
+        taken.sort();
+        println!(
+            "links to {record}: middle {:?}, slowest {:?}",
+            taken[3], taken[6]
+        );
+    }
 }

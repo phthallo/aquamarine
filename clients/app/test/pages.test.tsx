@@ -15,6 +15,7 @@ import { CORE } from "../src/collection_keys";
 import { saveAccepted } from "../src/screens/suggest_records";
 import { saveAutonomy, saveSuggestions } from "../src/suggest_setting";
 import { askLater, dismissAskLater } from "../src/ask_later";
+import { linkedFrom } from "../src/links";
 import { needsCount } from "../src/needs";
 import type { Autonomy } from "../src/suggest_policy";
 import type { AiSuggestionRequest } from "../src/types";
@@ -544,6 +545,37 @@ describe("page", () => {
     // A dotted title is a note, not a file.
     q<HTMLAnchorElement>(el, 'a.wikilink.missing[data-wiki="Node.js"]').click();
     expect(nav.newPage).toHaveBeenCalledWith("Node.js");
+  });
+
+  it("lists the projects, routines and events that link a note under Links here, and says how many a long list leaves out", async () => {
+    // This device has no copy of the events, so only the server can count them.
+    const events = Array.from({ length: 201 }, (_, i) => ({ id: `ev${i}`, title: `Flight ${i}`, starts_at: "2020-03-01T09:00:00Z", ends_at: "2020-03-01T10:00:00Z", record_refs: ["aquamarine/note-p1"] }));
+    const server = fakeServer({
+      pages: [{ id: "p1", title: "Trip", body: "Pack bags", updated_at: "2026-11-01T00:00:00Z" }],
+      projects: [{ id: "pr1", name: "Japan", color: "gray", page_id: "p1", position: 0 }],
+      routines: [{ id: "r1", name: "Sunday", steps: [{ id: "s1", title: "Look at the plan", page_id: "p1" }] }],
+      events
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    onTestFinished(() => { screen.dispose!(); screen.el.remove(); });
+    const all = await vi.waitFor(() => [...screen.el.querySelectorAll<HTMLButtonElement>(".note-links-toggle")].find((b) => b.textContent === "Show 194 more") ?? Promise.reject(new Error("no button for the other rows")));
+    expect(linksIn(screen.el, "Links here")).toHaveLength(8);
+    all.click();
+    expect(linksIn(screen.el, "Links here")).toEqual(expect.arrayContaining(["Flight 0|event|", "Japan|project|", "Sunday|routine|"]));
+    expect([...screen.el.querySelectorAll(".note-links li")].at(-1)!.textContent).toBe("1 more");
+  });
+
+  it("sends one request for what links a record when two lists ask at once", async () => {
+    const { server, store } = await open([{ id: "p1", title: "Trip", body: "Pack bags", updated_at: "2026-11-01T00:00:00Z" }], null);
+    const from = server.state.requests.length;
+    const asked = () => server.state.requests.slice(from).filter((r) => r.path === "/about").length;
+    await Promise.all([linkedFrom(store, "aquamarine/note-p1"), linkedFrom(store, "aquamarine/note-p1")]);
+    expect(asked()).toBe(1);
+    await linkedFrom(store, "aquamarine/note-p1");
+    expect(asked()).toBe(2);
   });
 
   it("lists a canvas's open tasks and the notes linking to it behind Linked, counting them, and a task done there drops the count", async () => {

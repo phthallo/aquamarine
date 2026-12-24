@@ -14,6 +14,7 @@ use crate::params::Params;
 use crate::preferences::{self, Shape};
 use crate::{ApiError, AppState};
 
+pub mod about;
 pub mod access_requests;
 pub mod accounts;
 pub mod activity;

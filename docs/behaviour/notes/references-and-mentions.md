@@ -57,7 +57,7 @@ If the record cannot be read, the pill shows as unavailable (the label "Unavaila
 
 > Technical note: a reference is written with the prefix inside the label. In an encrypted workspace where the record's collection is encrypted and the note's collection is not, the label saved in the note is the kind of record ("Event", or the extension's name) instead of its name, so the name never reaches the server in the note's text. The pill still shows the current name.
 
-Mentions: on a record's page, "Linked from" appears when the record opens and lists, as the answers arrive, each note, task, event and extension record that refers to it. Each row is the title, with "Note", "Task" or "Event" beside it (extension records show no kind). The text "Looking for more…" shows as a last row while slower sources answer. Clicking a row opens that record as above. Nothing shows when nothing links. Notes are found by the server in bodies it can read, and on this device in bodies the device decrypted.
+Mentions: on a record's page, "Linked from" appears when the record opens and lists, as the answers arrive, each note, task, event and extension record that refers to it. Each row is the title, with "Note", "Task" or "Event" beside it (extension records show no kind). "Loading" shows as a last row while slower sources answer. Clicking a row opens that record as above. Nothing shows when nothing links. One request to the server finds the readable ones, at most 200 of each kind; when it holds more, the last row is "N more". This device finds the encrypted ones ([about a record](../ai/about.md)).
 
 ## Modifiers
 

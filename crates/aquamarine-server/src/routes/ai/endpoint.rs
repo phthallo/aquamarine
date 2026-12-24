@@ -46,7 +46,7 @@ use crate::key_ring::KeySource;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::Ws;
-use crate::routes::{activity, agents, extensions, mcp_oauth, notifications, workflows};
+use crate::routes::{about, activity, agents, extensions, mcp_oauth, notifications, workflows};
 use crate::{ApiError, AppState, params, preferences, time};
 
 const URI_PREFIX: &str = "aquamarine://";
@@ -1098,6 +1098,16 @@ async fn call(
             let mut conn = pool.acquire().await?;
             let query = args.get("query").map(params::to_s).unwrap_or_default();
             let found = workspace::search(&mut conn, &ws, &query, |s| caller.allowed(s)).await;
+            return workspace::reply(found).map(alone);
+        }
+        about::TOOL => {
+            let _turn = about::turn().await;
+            let mut conn = pool.acquire().await?;
+            let reader = about::Reader {
+                preferences: &caller.account.preferences,
+                allows: &|scope| caller.allowed(scope),
+            };
+            let found = about::answer(&mut conn, &ws, &reader, &args).await;
             return workspace::reply(found).map(alone);
         }
         "activity_list" => {

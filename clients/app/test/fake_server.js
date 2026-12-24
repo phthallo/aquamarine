@@ -625,9 +625,31 @@ export function fakeServer(options = {}) {
     if (path === "/calendar_events" && method === "GET" && u.searchParams.get("series_id")) {
       return json(state.events.filter((e) => e.series_id === u.searchParams.get("series_id")));
     }
-    if (path === "/calendar_events" && method === "GET" && u.searchParams.get("reference")) {
-      const ref = u.searchParams.get("reference");
-      return json(state.events.filter((e) => !e.ciphertext && (e.record_refs || []).includes(ref)));
+    // As the app asks it (`linking=1`): only what links `ref`, 200 of each kind, never a sealed row.
+    if (path === "/about" && method === "GET") {
+      const ref = u.searchParams.get("ref") || "";
+      const note = ref.startsWith("aquamarine/note-") ? ref.slice("aquamarine/note-".length) : null;
+      const title = note && state.pages.find((p) => p.id === note)?.title;
+      const clear = (/** @type {any[]} */ rows) => rows.filter((r) => !r.ciphertext);
+      const linked = (/** @type {any} */ r) => (r.record_refs || []).includes(ref);
+      /** @type {Record<string, { id: string, title: string, of?: string }[]>} */
+      const found = {
+        note: clear(state.pages).filter((p) => p.id !== note && !p.archived_at && ((p.body || "").includes(`](aquamarine:${ref})`) || (title && (p.links || []).includes(title)))),
+        task: clear(state.tasks).filter(linked),
+        event: clear(state.events).filter((e) => e.title && linked(e)),
+        project: state.projects.filter((p) => note && p.page_id === note).map((p) => ({ id: p.id, title: p.name })),
+        routine: state.routines.filter((r) => note && (r.steps || []).some((/** @type {any} */ s) => s.page_id === note)).map((r) => ({ id: r.id, title: r.name }))
+      };
+      for (const r of clear(state.records)) {
+        if (`${r.extension_id}/${r.id}` === ref || !JSON.stringify(r.data ?? {}).includes(JSON.stringify(ref))) continue;
+        const person = r.data.person_ids?.[0];
+        (found[`${r.extension_id}/${r.collection}`] ??= []).push({ id: r.id, title: r.data.title ?? r.data.name ?? r.data.summary ?? r.collection, ...(person && { of: `${r.extension_id}/${person}` }) });
+      }
+      const long = Object.entries(found).filter(([, rows]) => rows.length > 200);
+      return json({
+        connections: Object.entries(found).flatMap(([kind, rows]) => rows.slice(0, 200).map((r) => ({ kind, id: r.id, title: r.title, ...(r.of && { of: r.of }) }))),
+        ...(long.length && { more: Object.fromEntries(long.map(([kind, rows]) => [kind, rows.length - 200])) })
+      });
     }
     if (path === "/extensions/aquamarine/encryption/calendar_events/records" && method === "GET") {
       const sealed = state.events.filter((e) => e.ciphertext);

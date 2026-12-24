@@ -430,7 +430,7 @@ function LinksView(props: { store: Store; nav: GraphNav; page: Page; mode: Mode;
   const [daysOpen, setDaysOpen] = signalPer(() => props.page.id, false);
   const inPane = () => !!props.head;
   const compact = () => box().width < COMPACT_BAR;
-  const { out, here } = useNoteLinks(props.store, () => props.page.id);
+  const { out, here, more } = useNoteLinks(props.store, () => props.page.id);
   const hasLinks = () => out().length > 0 || here().length > 0;
   // Nothing measured yet, as in a test before layout, draws the lists.
   const drawn = () => props.mode === "graph" && room().width >= MIN_GRAPH.width && room().height >= MIN_GRAPH.height;
@@ -461,7 +461,7 @@ function LinksView(props: { store: Store; nav: GraphNav; page: Page; mode: Mode;
       <Show when={props.page.body != null} fallback={<WidgetEmpty text="Loading" />}>
         <Show when={hasLinks()} fallback={<WidgetEmpty text={NO_LINKS} />}>
           <div class="lg-room" classList={{ list: props.mode === "list" }} ref={setCanvas}>
-            <Show when={drawn()} fallback={<div class="note-links"><LinkLists store={props.store} nav={props.nav} pageId={props.page.id} out={out()} here={here()} onOpen={props.onOpen} /></div>}>
+            <Show when={drawn()} fallback={<div class="note-links"><LinkLists store={props.store} nav={props.nav} pageId={props.page.id} out={out()} here={here()} more={more()} onOpen={props.onOpen} /></div>}>
               <LinkGraph store={props.store} nav={props.nav} pageId={props.page.id} width={room().width} height={room().height}
                 settings={props.settings} fitRequest={fitRequest} daysOpen={daysOpen()} onDaysOpen={setDaysOpen}
                 onEscape={props.onEscape} onOpen={props.onOpen} />
