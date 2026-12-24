@@ -317,7 +317,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_get",
             "read:notes",
-            "A note with its body, tags and links. When the note is too long to read whole, `all_headings` lists its headings ahead of the body. With `heading`, only that section comes back, as `section`, up to the next heading of the same or a higher level. A canvas comes back as `canvas`, its cards and the connections between them, in place of a body; `text_cut` marks a card that shows only the start of its text, and `cards_left_out` counts the cards that didn't fit. With `card`, only that card comes back, with all of its text and its own `version`. `version` names the text you read; send it when you replace that text.",
+            "A note with its body, tags and links. When the note is too long to read whole, `all_headings` lists its headings ahead of the body. With `heading`, only that section comes back, as `section`, up to the next heading of the same or a higher level. A canvas comes back as `canvas`, its cards and the connections between them, in place of a body; `text_cut` marks a card that shows only the start of its text, and `cards_left_out` counts the cards that didn't fit; some connections are then left out too. With `card`, only that card comes back, with all of its text, its connections and its own `version`. `version` names the text you read; send it when you replace that text.",
             json!({
                 "id": id,
                 "heading": heading,
@@ -747,7 +747,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_edit_canvas",
             "write:notes",
-            "Change the cards of a canvas (a note that notes_get answers with `canvas`), naming cards and connections by the ids notes_get gives. `place` moves or resizes cards; a group takes the cards inside it. `remove` removes cards with their connections, `connect` connects two cards, and `disconnect` removes connections. A call that names a missing card or connection changes nothing. Before `remove` or `disconnect`, read the canvas with notes_get and send the `version` it gives; before you remove a card that is marked `text_cut` or left out, also read it with `card` and send the version of that read in `card_versions`. Answers the canvas as notes_get does.",
+            "Change the cards of a canvas (a note that notes_get answers with `canvas`), naming cards and connections by the ids notes_get gives. `place` moves or resizes cards; a group takes the cards inside it. `remove` removes cards with their connections, `connect` connects two cards, and `disconnect` removes connections. A call that names a missing card or connection changes nothing. Before `remove` or `disconnect`, read the canvas with notes_get and send the `version` it gives; before you remove a card that is marked `text_cut` or left out, or delete a connection that was left out, also read the card, or a card the connection joins, with `card` and send the version of that read in `card_versions`. Answers the canvas as notes_get does.",
             json!({
                 "id": id,
                 "version": { "type": "string", "description": "Needed with `remove` or `disconnect`: the `version` from your last read or change of this canvas" },
@@ -761,7 +761,7 @@ pub(super) fn tools() -> Vec<Tool> {
                         },
                         "required": ["card", "version"],
                     },
-                    "description": "For each card in `remove` that the canvas's read cut or left out, `{card, version}` with the `version` from the read of that card",
+                    "description": "For each card in `remove` that the canvas's read cut or left out, and for a card of each connection it left out that you delete, `{card, version}` with the `version` from the read of that card",
                 },
                 "place": {
                     "type": "array",
@@ -1925,8 +1925,8 @@ pub(super) fn canvas_as_cards(page: &mut Value) -> bool {
     true
 }
 
-/// Keeps the first of a canvas's cards, then the connections between kept
-/// cards, that fit in `limit` characters, and counts the cards left out.
+/// Keeps the first of a canvas's cards, then the connections that join no
+/// other card, that fit in `limit` characters, and counts the cards left out.
 pub(super) fn fit_canvas(canvas: &mut Value, limit: usize) {
     if compact(canvas).chars().count() <= limit {
         return;
@@ -1955,7 +1955,7 @@ pub(super) fn fit_canvas(canvas: &mut Value, limit: usize) {
             ["from", "to"].iter().all(|end| {
                 c.get(end)
                     .and_then(Value::as_str)
-                    .is_some_and(|id| kept.contains(id))
+                    .is_none_or(|id| kept.contains(id))
             }) && fits(c)
         })
         .collect();
@@ -3406,15 +3406,16 @@ mod tests {
             "connections": [
                 { "from": "a", "to": "b" },
                 { "from": "b", "to": "c" },
+                { "from": "b", "to": null },
             ],
         });
-        let limit = 2 * (compact(&card("a")).chars().count() + 1) + 30;
+        let limit = 2 * (compact(&card("a")).chars().count() + 1) + 50;
         fit_canvas(&mut canvas, limit);
         assert_eq!(
             canvas,
             json!({
                 "cards": [card("a"), card("b")],
-                "connections": [{ "from": "a", "to": "b" }],
+                "connections": [{ "from": "a", "to": "b" }, { "from": "b", "to": null }],
                 "cards_left_out": 1,
             })
         );

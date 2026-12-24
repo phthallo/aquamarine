@@ -478,10 +478,11 @@ kind, title or text, position and size, and connections with id and
 label) in place of `body`; `notes_update` with a body, `notes_append` and
 `notes_replace_section` refuse a canvas. A card's text
 is cut to 500 characters and marked `text_cut`; `notes_get` with `card`
-answers that card whole, with the card's own `version`. `notes_edit_canvas`
-with `remove` or `disconnect` needs the `version` that `notes_get` gave with
-those cards, and to remove a card cut or left out there, that card's version
-in `card_versions`. `notes_add_card` adds a text,
+answers that card whole, with its `connections` and its own `version`.
+`notes_edit_canvas` with `remove` or `disconnect` needs the `version` that
+`notes_get` gave with those cards. To remove a card cut or left out there, or
+to delete a connection left out there, it also needs the version of that card,
+or of a card the connection joins, in `card_versions`. `notes_add_card` adds a text,
 note or file card at a free spot (a file card names one of the
 workspace's plain attachments), and `notes_edit_canvas` moves or resizes cards
 (`place`; a group takes the cards wholly inside it, and a size is at least

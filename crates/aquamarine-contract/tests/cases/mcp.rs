@@ -35,6 +35,7 @@ pub const CASES: &[Case] = &[
     case("mcp/canvas-add-card", canvas_add_card),
     case("mcp/canvas-edit-cards", canvas_edit_cards),
     case("mcp/canvas-long-card", canvas_long_card),
+    case("mcp/canvas-card-left-out", canvas_card_left_out),
     case("mcp/an-overwrite-needs-the-text-it-read", overwrite_read),
     case("mcp/an-overwrite-never-shows-unread-text", overwrite_unread),
     case("mcp/overwrites-at-once-save-one", overwrites_at_once),
@@ -2048,6 +2049,107 @@ fn overwrite_waited(env: &Env) -> Outcome {
             return Err(format!(
                 "of the note {whole} and its section {section} the model was told {told}"
             ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    listener.join().map_err(|_| "the listener panicked")?;
+    result
+}
+
+/// A model's read of a large canvas leaves its last cards out. The model
+/// removes one of them only with the version of the card's own read, which
+/// a member's edit of the waiting change keeps. A removal that saves at once
+/// gives no new version, as the shorter canvas can fit cards that the model
+/// never read.
+fn canvas_card_left_out(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let ws = super::ai::enabled(env)?;
+    let text = "x".repeat(400);
+    let nodes: Vec<Value> = (0..60)
+        .map(|n| json!({ "id": n.to_string(), "type": "text", "text": text, "x": 0, "y": n * 200, "width": 240, "height": 120 }))
+        .collect();
+    let id = ws.create(
+        "/pages",
+        json!({ "title": "Board", "kind": "canvas",
+                "body": json!({ "nodes": nodes, "edges": [] }).to_string() }),
+    )?;
+    let whole = version(&ws, &id, None)?;
+    let read_alone = |card: &str| -> Result<Value, String> {
+        let read = call_tool(&ws, "notes_get", json!({ "id": id, "card": card }))?;
+        Ok(json!([{ "card": card, "version": structured(&read)?["version"] }]))
+    };
+    let (last, before_last) = (read_alone("59")?, read_alone("58")?);
+    let calls = |arguments: Value| {
+        json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+            { "id": "call_remove", "type": "function", "function": { "name": "notes_edit_canvas", "arguments": arguments.to_string() } },
+        ] } }] })
+    };
+    let done = json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Done." } }] });
+    let answers: Vec<&'static str> = [
+        calls(json!({ "id": id, "remove": ["59"], "version": whole })),
+        calls(json!({ "id": id, "remove": ["59"], "version": whole, "card_versions": last })),
+        done.clone(),
+        calls(
+            json!({ "id": id, "remove": ["58"], "version": whole, "card_versions": before_last }),
+        ),
+        done,
+    ]
+    .into_iter()
+    .map(|answer| &*Box::leak(answer.to_string().into_boxed_str()))
+    .collect();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = super::ai::free_port()?;
+    let listener = super::ai::listen_in_turn(
+        port,
+        requests.clone(),
+        stop.clone(),
+        Box::leak(answers.into_boxed_slice()),
+    )?;
+    let result = (|| {
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+        )?;
+        // Runs the model and answers the run with what it was told at `nth`.
+        let run = |context: Value, nth: usize| -> Result<(Resp, String), String> {
+            let started = ws.post(
+                "/ai/runs",
+                json!({ "prompt": "remove the last card", "context": context }),
+            )?;
+            let run = super::ai::finished(&ws, &aquamarine_contract::id_of(&started.body)?)?;
+            let requests = requests.lock().map_err(|e| e.to_string())?;
+            let told = requests.get(nth).ok_or("the model was not told")?;
+            Ok((run, told.body.clone()))
+        };
+
+        let (proposed, told) = run(json!({}), 1)?;
+        if !told.contains("you have not read all of these cards") {
+            return Err(format!("the model was told {told}"));
+        }
+        proposed.same("/actions/0/status", json!("proposed"))?;
+        proposed.same("/actions/1", Value::Null)?;
+        let action = proposed
+            .at("/actions/0/id")
+            .as_str()
+            .ok_or("no action id")?;
+        let path = format!("/ai/actions/{action}");
+        let edited = ws.patch(
+            &path,
+            json!({ "arguments": { "id": id, "remove": ["59", "0"] } }),
+        )?;
+        edited.same("/arguments/remove", json!(["59", "0"]))?;
+        edited.same("/arguments/version", json!(whole))?;
+        edited.same("/arguments/card_versions", last.clone())?;
+        ws.post(&format!("{path}/reject"), json!({}))?.ok()?;
+
+        let (saved, told) = run(json!({ "capture": true }), 4)?;
+        saved.same("/actions/0/status", json!("applied"))?;
+        if !told.contains("Saved as change") || told.contains("Its version is now") {
+            return Err(format!("after a removal the model was told {told}"));
         }
         Ok(())
     })();

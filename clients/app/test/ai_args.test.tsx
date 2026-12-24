@@ -113,6 +113,11 @@ describe("a proposed change's details", () => {
     expect([...el.querySelectorAll("details")].map((d) => [d.querySelector("summary")!.textContent, d.open])).toEqual([["Will be sent to Work", true], ["Sent to Work", false]]);
   });
 
+  it("leaves out the versions that a canvas change was made from", () => {
+    const { names } = show(action("notes_edit_canvas", { id: "p1", remove: ["c1"], version: "v1", card_versions: [{ card: "c1", version: "v2" }] }));
+    expect(names).toEqual(["remove"]);
+  });
+
   it("have a fold in a past run only when there is something in it", () => {
     const actions = [
       action("notes_archive", { id: "p1" }),

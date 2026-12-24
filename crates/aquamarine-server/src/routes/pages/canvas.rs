@@ -421,11 +421,40 @@ fn canvas_file(path: &str) -> Option<String> {
 /// Marks a text card of which [`cards`] gives only the first part.
 pub const TEXT_CUT: &str = "text_cut";
 
-/// Card `id` of a canvas as [`cards`] gives it, with all of its text.
+/// Card `id` of a canvas as [`cards`] gives it, with all of its text and
+/// the `connections` that join it, if any.
 pub fn card(body: &str, id: &str) -> Option<Value> {
-    let (nodes, _) = nodes(body);
+    let (nodes, edges) = nodes(body);
     let node = nodes.iter().find(|n| field(n, "id") == id)?;
-    Some(shown(node, usize::MAX))
+    let mut card = shown(node, usize::MAX);
+    let connections: Vec<Value> = edges
+        .iter()
+        .map(connection)
+        .filter(|c| c["from"] == id || c["to"] == id)
+        .collect();
+    if !connections.is_empty() {
+        card["connections"] = json!(connections);
+    }
+    Some(card)
+}
+
+/// A connection with the cards it joins. A free arrow's end that is a
+/// point, not a card, is null.
+fn connection(e: &Value) -> Value {
+    let end = |key: &str| {
+        e.get(key)
+            .and_then(Value::as_str)
+            .map_or(Value::Null, |id| json!(id))
+    };
+    let mut out = json!({
+        "id": field(e, "id"),
+        "from": end("fromNode"),
+        "to": end("toNode"),
+    });
+    if !field(e, "label").is_empty() {
+        out["label"] = json!(field(e, "label"));
+    }
+    out
 }
 
 /// A card with its kind, what it shows and where it is. Text over `limit`
@@ -482,26 +511,7 @@ fn shown(n: &Value, limit: usize) -> Value {
 pub fn cards(body: &str) -> Value {
     let (nodes, edges) = nodes(body);
     let cards: Vec<Value> = nodes.iter().map(|n| shown(n, CARD_TEXT_LIMIT)).collect();
-    // A free arrow's end that is a point, not a card, is null.
-    let end = |e: &Value, key: &str| {
-        e.get(key)
-            .and_then(Value::as_str)
-            .map_or(Value::Null, |id| json!(id))
-    };
-    let connections: Vec<Value> = edges
-        .iter()
-        .map(|e| {
-            let mut out = json!({
-                "id": field(e, "id"),
-                "from": end(e, "fromNode"),
-                "to": end(e, "toNode"),
-            });
-            if !field(e, "label").is_empty() {
-                out["label"] = json!(field(e, "label"));
-            }
-            out
-        })
-        .collect();
+    let connections: Vec<Value> = edges.iter().map(connection).collect();
     json!({ "cards": cards, "connections": connections })
 }
 
@@ -1064,7 +1074,28 @@ mod tests {
         let whole = card(&body, "a").unwrap();
         assert_eq!(whole["text"], long);
         assert_eq!(whole.get("text_cut"), None);
+        assert_eq!(whole.get("connections"), None);
         assert_eq!(card(&body, "c"), None);
+    }
+
+    #[test]
+    fn a_card_read_alone_has_the_connections_that_join_it() {
+        let body = json!({
+            "nodes": [{ "id": "a", "type": "text" }, { "id": "b", "type": "text" }],
+            "edges": [
+                { "id": "e", "fromNode": "a", "toNode": "b", "label": "then" },
+                { "id": "f", "fromNode": "b", "toNode": "b" },
+            ],
+            ARROWS: [{ "id": "g", "toNode": "a" }],
+        })
+        .to_string();
+        assert_eq!(
+            card(&body, "a").unwrap()["connections"],
+            json!([
+                { "id": "e", "from": "a", "to": "b", "label": "then" },
+                { "id": "g", "from": null, "to": "a" },
+            ])
+        );
     }
 
     #[test]

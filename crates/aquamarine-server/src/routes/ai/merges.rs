@@ -319,12 +319,18 @@ async fn merge_tasks(
     if into == from {
         return Err(refused("a task can't be merged into itself"));
     }
-    // In one order, as in `merge_notes`.
-    sqlx::query("SELECT 1 FROM tasks WHERE id IN ($1, $2) ORDER BY id FOR UPDATE")
-        .bind(into)
-        .bind(from)
-        .execute(&mut *conn)
-        .await?;
+    // Every task the merge changes, in one order, as in `merge_notes`:
+    // `from`'s subtasks and the tasks that wait on it can be another merge's
+    // pair.
+    sqlx::query(
+        "SELECT 1 FROM tasks WHERE account_id = $3 \
+         AND (id IN ($1, $2) OR parent_id = $2 OR $2 = ANY(blocked_by)) ORDER BY id FOR UPDATE",
+    )
+    .bind(into)
+    .bind(from)
+    .bind(account)
+    .execute(&mut *conn)
+    .await?;
     let into = tasks::find_for_update(conn, ws, &into.to_string()).await?;
     let from = tasks::find_for_update(conn, ws, &from.to_string()).await?;
     let into_attrs = super::executor::task_attrs(conn, &into).await?;
