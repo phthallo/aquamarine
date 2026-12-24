@@ -7,6 +7,7 @@ import { journalEntries } from "./journal";
 import { LINK_LINE, linkWords } from "./journal_links";
 import { MAX_CHARS, MAX_PARAGRAPHS, paragraphHash } from "./ai_suggest";
 import { aiSuggestionsOn, savedAiSuggestions, savedAutonomy } from "./suggest_setting";
+import { pickCandidates } from "./suggest_card";
 import { isDismissed, namesDiffer, planSubject } from "./suggest_subject";
 import { fromStamp, localStamp } from "./screens/suggest_records";
 import { addDays } from "./calendar";
@@ -67,7 +68,7 @@ export async function journalSweep(store: Store, day: string, after: string | nu
   if (!entries.length) return { items: [], through };
   const decided = await store.api.suggestionDecisions(page.id).catch(() => []);
   // Titles of an encrypted workspace's tasks stay on the device.
-  const candidates = allowed.sealed ? [] : [...store.tasks.values()]
+  const tasks = allowed.sealed ? [] : [...store.tasks.values()]
     .filter((t) => !isClosed(t) && !t.parent_id)
     .map((t) => ({ id: t.id, kind: "task" as const, title: t.title, ...(t.due_on ? { due: t.due_on } : t.scheduled_at ? { due: localStamp(t.scheduled_at).slice(0, 10) } : {}) }));
   const seen = new Set<string>();
@@ -77,6 +78,7 @@ export async function journalSweep(store: Store, day: string, after: string | nu
     // Turned off since the day was read, in this tab or another.
     if (savedAiSuggestions(store) === "off") return null;
     const batch = entries.slice(start, start + MAX_PARAGRAPHS);
+    const candidates = pickCandidates(tasks, [day], batch.map((e) => e.sent).join("\n"), true);
     const answer = await store.api.aiSuggestions({
       page_id: page.id,
       // Hashed as the note editor hashes a paragraph with no lines above it.
