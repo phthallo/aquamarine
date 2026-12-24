@@ -715,7 +715,11 @@ impl ServerHandler for Handler {
             return Err(invalid_params(format!("Tool not found: {name}")));
         };
         let args = request.arguments.unwrap_or_default();
-        if let Some(text) = toolbox::argument_problem(&tool.input_schema(), &args) {
+        let mut schema = tool.input_schema();
+        if matches!(tool, Served::Core(_)) {
+            workspace::versions::leave_to_tool(&mut schema);
+        }
+        if let Some(text) = toolbox::argument_problem(&schema, &args) {
             return tool_result(workspace::failure(&text, Map::new()), Vec::new());
         }
         // `rmcp` may serve the call in a task of its own, which the request's
@@ -1066,12 +1070,8 @@ const SEALED_LOSS: &str = "This workspace is end-to-end encrypted, so this chang
 fn unconfirmed_loss(name: &str, args: &Map<String, Value>) -> bool {
     let loses = match name {
         "events_delete" | "notes_replace_section" => true,
-        "notes_update" => args.get("body").is_some_and(|b| !b.is_null()),
-        "notes_edit_canvas" => ["remove", "disconnect"].iter().any(|key| {
-            args.get(*key)
-                .and_then(Value::as_array)
-                .is_some_and(|l| !l.is_empty())
-        }),
+        "notes_update" => args.contains_key("body"),
+        "notes_edit_canvas" => workspace::versions::removes_from_canvas(args),
         _ => false,
     };
     loses && args.get("confirm") != Some(&Value::Bool(true))

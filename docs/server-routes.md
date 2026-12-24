@@ -470,7 +470,10 @@ its path. A canvas is written again only when a node changed, and then its
 fields are in name order. The AI's `notes_get` answers `canvas` (cards with id,
 kind, title or text, position and size, and connections with id and
 label) in place of `body`; `notes_update` with a body, `notes_append` and
-`notes_replace_section` refuse a canvas. `notes_add_card` adds a text,
+`notes_replace_section` refuse a canvas. A card's text
+is cut to 500 characters and marked `text_cut`; `notes_get` with `card`
+answers that card whole. `notes_edit_canvas` with `remove` or `disconnect`
+needs the `version` that `notes_get` gave with those cards. `notes_add_card` adds a text,
 note or file card at a free spot (a file card names one of the
 workspace's plain attachments), and `notes_edit_canvas` moves or resizes cards
 (`place`; a group takes the cards wholly inside it, and a size is at least

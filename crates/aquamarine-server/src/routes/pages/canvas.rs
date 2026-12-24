@@ -418,56 +418,70 @@ fn canvas_file(path: &str) -> Option<String> {
     (link_name(name).len() < name.len()).then(|| name.to_string())
 }
 
-/// What the AI reads of a canvas in place of its JSON: each card with its
-/// kind, what it shows and where it is, and the connections between them,
-/// free arrows included.
+/// Marks a text card of which [`cards`] gives only the first part.
+pub const TEXT_CUT: &str = "text_cut";
+
+/// Card `id` of a canvas as [`cards`] gives it, with all of its text.
+pub fn card(body: &str, id: &str) -> Option<Value> {
+    let (nodes, _) = nodes(body);
+    let node = nodes.iter().find(|n| field(n, "id") == id)?;
+    Some(shown(node, usize::MAX))
+}
+
+/// A card with its kind, what it shows and where it is. Text over `limit`
+/// characters is cut and marked.
+fn shown(n: &Value, limit: usize) -> Value {
+    let mut card = Map::new();
+    card.insert("id".into(), json!(field(n, "id")));
+    let kind = field(n, "type");
+    match kind {
+        "file" => {
+            let path = field(n, "file");
+            match note_title(path) {
+                Some(title) => {
+                    card.insert("kind".into(), json!("note"));
+                    card.insert("title".into(), json!(title));
+                }
+                None => {
+                    card.insert("kind".into(), json!("file"));
+                    card.insert("file".into(), json!(path));
+                }
+            }
+        }
+        "link" => {
+            card.insert("kind".into(), json!("link"));
+            card.insert("url".into(), json!(field(n, "url")));
+        }
+        "group" => {
+            card.insert("kind".into(), json!("group"));
+            card.insert("label".into(), json!(field(n, "label")));
+        }
+        "text" => {
+            card.insert("kind".into(), json!("text"));
+            let mut rest = field(n, "text").chars();
+            let text: String = rest.by_ref().take(limit).collect();
+            card.insert("text".into(), json!(text));
+            if rest.next().is_some() {
+                card.insert(TEXT_CUT.into(), json!(true));
+            }
+        }
+        // A plugin's node type: the AI sees that a card is there.
+        other => {
+            card.insert("kind".into(), json!("other"));
+            card.insert("type".into(), json!(other));
+        }
+    }
+    for key in ["x", "y", "width", "height"] {
+        card.insert(key.into(), n.get(key).cloned().unwrap_or(Value::Null));
+    }
+    Value::Object(card)
+}
+
+/// What the AI reads of a canvas in place of its JSON: its cards, and the
+/// connections between them, free arrows included.
 pub fn cards(body: &str) -> Value {
     let (nodes, edges) = nodes(body);
-    let cards: Vec<Value> = nodes
-        .iter()
-        .map(|n| {
-            let mut card = Map::new();
-            card.insert("id".into(), json!(field(n, "id")));
-            let kind = field(n, "type");
-            match kind {
-                "file" => {
-                    let path = field(n, "file");
-                    match note_title(path) {
-                        Some(title) => {
-                            card.insert("kind".into(), json!("note"));
-                            card.insert("title".into(), json!(title));
-                        }
-                        None => {
-                            card.insert("kind".into(), json!("file"));
-                            card.insert("file".into(), json!(path));
-                        }
-                    }
-                }
-                "link" => {
-                    card.insert("kind".into(), json!("link"));
-                    card.insert("url".into(), json!(field(n, "url")));
-                }
-                "group" => {
-                    card.insert("kind".into(), json!("group"));
-                    card.insert("label".into(), json!(field(n, "label")));
-                }
-                "text" => {
-                    card.insert("kind".into(), json!("text"));
-                    let text: String = field(n, "text").chars().take(CARD_TEXT_LIMIT).collect();
-                    card.insert("text".into(), json!(text));
-                }
-                // A plugin's node type: the AI sees that a card is there.
-                other => {
-                    card.insert("kind".into(), json!("other"));
-                    card.insert("type".into(), json!(other));
-                }
-            }
-            for key in ["x", "y", "width", "height"] {
-                card.insert(key.into(), n.get(key).cloned().unwrap_or(Value::Null));
-            }
-            Value::Object(card)
-        })
-        .collect();
+    let cards: Vec<Value> = nodes.iter().map(|n| shown(n, CARD_TEXT_LIMIT)).collect();
     // A free arrow's end that is a point, not a card, is null.
     let end = |e: &Value, key: &str| {
         e.get(key)
@@ -1032,6 +1046,25 @@ mod tests {
             read["connections"],
             json!([{ "id": "e", "from": "a", "to": "b", "label": "costs" }])
         );
+    }
+
+    #[test]
+    fn a_card_with_long_text_is_marked_and_can_be_read_whole() {
+        let long = "é".repeat(CARD_TEXT_LIMIT + 1);
+        let body = json!({ "nodes": [
+            { "id": "a", "type": "text", "text": long },
+            { "id": "b", "type": "text", "text": "é".repeat(CARD_TEXT_LIMIT) },
+        ] })
+        .to_string();
+        let read = cards(&body);
+        assert_eq!(read["cards"][0]["text"], "é".repeat(CARD_TEXT_LIMIT));
+        assert_eq!(read["cards"][0]["text_cut"], true);
+        assert_eq!(read["cards"][1].get("text_cut"), None);
+
+        let whole = card(&body, "a").unwrap();
+        assert_eq!(whole["text"], long);
+        assert_eq!(whole.get("text_cut"), None);
+        assert_eq!(card(&body, "c"), None);
     }
 
     #[test]

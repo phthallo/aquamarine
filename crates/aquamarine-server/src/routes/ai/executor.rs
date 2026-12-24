@@ -1,6 +1,8 @@
 //! `Ai::Executor`: applies, and undoes, a change the assistant proposed. A
 //! workspace change records what it replaced before it runs, so undo puts
 //! that back; a third-party server's change cannot be undone from here.
+use std::collections::BTreeSet;
+
 use aquamarine_core::api::tasks::Status;
 use axum::http::StatusCode;
 use chrono::{NaiveDate, NaiveDateTime, TimeZone};
@@ -19,6 +21,7 @@ use super::browser::results::TOOL as RESULTS;
 use super::catalog::Service;
 use super::extension_tools;
 use super::toolbox::{RESULT_LIMIT, Tool, adds_to_note, seals_note, workspace_tool};
+use super::workspace::versions::Overwrite;
 use super::workspace::{self, SealedEvent, Writes};
 use super::{existing_records, internal, mail, merges, servers};
 use crate::auth::Session;
@@ -27,8 +30,8 @@ use crate::key_ring::KeySource;
 use crate::params::{self, Params};
 use crate::routes::pages::publications::Publisher;
 use crate::routes::pages::{
-    Earlier, Restored, announce, archive_page, create_sealed, find_or_create_daily, replace_sealed,
-    restore_page, restore_sealed, save_page,
+    Earlier, Restored, announce, archive_page, create_sealed, find_or_create_daily, lock,
+    replace_sealed, restore_page, restore_sealed, save_page,
 };
 use crate::routes::sealed;
 use crate::routes::tasks::{self, Ws};
@@ -84,7 +87,8 @@ pub(super) async fn apply(
         ));
     }
     refuse_twin(conn, action, ws).await?;
-    Ok(apply_workspace(conn, action, ws, sealed, None).await?.0)
+    let applied = apply_workspace(conn, action, ws, sealed, None, Overwrite::Unchecked).await?;
+    Ok(applied.0)
 }
 
 /// A task made after this change was proposed, by hand, by a note
@@ -121,19 +125,19 @@ async fn refuse_twin(conn: &mut PgConnection, action: &Action, ws: &Ws) -> Resul
 
 /// A capture run's change, saved as the agent makes it, with its undo
 /// record. The agent keeps remote changes and publications for the user.
+/// `None` in place of the tool's failure also stands for a record that was
+/// gone.
 pub(super) async fn apply_now(
     conn: &mut PgConnection,
     action: &Action,
     ws: &Ws,
-) -> Result<(Events, Option<String>), Failure> {
+    overwrite: Overwrite,
+) -> Result<(Events, Option<workspace::Reply>), Failure> {
     refuse_twin(conn, action, ws).await?;
-    let (events, reply) = apply_workspace(conn, action, ws, None, None).await?;
+    let (events, reply) = apply_workspace(conn, action, ws, None, None, overwrite).await?;
     // The change of a keyed run keeps no error once it failed, so the
     // model is told it from the reply.
-    let error = reply
-        .filter(|reply| reply.error)
-        .map(|reply| reply.text.chars().take(500).collect());
-    Ok((events, error))
+    Ok((events, reply.filter(|reply| reply.error)))
 }
 
 /// The change of a workflow's fixed step, saved as its run makes it, under
@@ -152,7 +156,8 @@ pub(super) async fn apply_fixed(
         apply_remote(conn, action).await?;
         return Ok(Events::new(ws.account_id));
     }
-    Ok(apply_workspace(conn, action, ws, None, None).await?.0)
+    let applied = apply_workspace(conn, action, ws, None, None, Overwrite::Unchecked).await?;
+    Ok(applied.0)
 }
 
 /// A publication is not in the change list, so it has no undo record.
@@ -195,7 +200,15 @@ pub(super) async fn apply_for_client(
     ws: &Ws,
     session: &Session,
 ) -> Result<(Events, Option<workspace::Reply>), Failure> {
-    apply_workspace(conn, action, ws, None, Some(session)).await
+    apply_workspace(conn, action, ws, None, Some(session), read_by(session)).await
+}
+
+/// How a client's overwrites are checked: only a token that may read notes
+/// is shown the text it has not read.
+fn read_by(session: &Session) -> Overwrite {
+    Overwrite::Checked {
+        shows: session.allows("read:notes"),
+    }
 }
 
 /// `McpWorkspace#call_encrypted`: a write run without the undo snapshot,
@@ -213,6 +226,7 @@ pub(super) async fn run_unlogged(
         .execute(&mut *conn)
         .await?;
     let mut writes = writes_by(ws.account_id, user, Some(session), None);
+    writes.overwrite = read_by(session);
     let reply = match daily_note(conn, ws, Some(session), &mut writes, tool, args).await? {
         Ok(dated) => {
             let args = dated.as_ref().map_or(args, |(args, _)| args);
@@ -340,6 +354,7 @@ async fn apply_workspace(
     ws: &Ws,
     sealed: Option<SealedEvent>,
     session: Option<&Session>,
+    overwrite: Overwrite,
 ) -> Result<(Events, Option<workspace::Reply>), Failure> {
     let account = ws.account_id;
     let name = action.tool.as_str();
@@ -377,7 +392,17 @@ async fn apply_workspace(
             ));
         }
         // Applied or failed, the change is decided, so its text goes.
-        let done = apply_logged(conn, action, ws, session, &tool, &args, Some(&sealed)).await?;
+        let done = apply_logged(
+            conn,
+            action,
+            ws,
+            session,
+            overwrite,
+            &tool,
+            &args,
+            Some(&sealed),
+        )
+        .await?;
         forget_sealed_record(conn, action, &declared.sealed_summary()).await?;
         return Ok(done);
     }
@@ -405,7 +430,17 @@ async fn apply_workspace(
             "Your calendar is end-to-end encrypted. Accept this event in the Aquamarine app, which encrypts it.",
         ));
     }
-    let done = apply_logged(conn, action, ws, session, &tool, &args, sealed.as_ref()).await?;
+    let done = apply_logged(
+        conn,
+        action,
+        ws,
+        session,
+        overwrite,
+        &tool,
+        &args,
+        sealed.as_ref(),
+    )
+    .await?;
     if sealed.is_some() && done.1.is_some() {
         forget_sealed_text(conn, action).await?;
         // Again: that wrote back the arguments `finish` trimmed for a failed
@@ -611,11 +646,13 @@ async fn apply_sealed_note(
 }
 
 /// The run with its undo record, and the action marked applied or failed.
+#[allow(clippy::too_many_arguments)]
 async fn apply_logged(
     conn: &mut PgConnection,
     action: &Action,
     ws: &Ws,
     session: Option<&Session>,
+    overwrite: Overwrite,
     tool: &Tool,
     args: &Map<String, Value>,
     sealed: Option<&SealedEvent>,
@@ -631,6 +668,7 @@ async fn apply_logged(
         action.workflow_name.as_deref(),
     );
     writes.run = action.ai_run_id;
+    writes.overwrite = overwrite;
     let ran = run_workspace(conn, ws, session, &mut writes, tool, args, sealed).await;
     let (reply, undo) = match ran {
         Ok(Some(done)) => done,
@@ -647,7 +685,13 @@ async fn apply_logged(
         sqlx::query("ROLLBACK TO SAVEPOINT executor")
             .execute(&mut *conn)
             .await?;
-        let error: String = reply.text.chars().take(500).collect();
+        // The text of the note that an outdated change would replace goes to
+        // its caller only.
+        let kept = match reply.text.split_once('\n') {
+            Some((why, _)) if reply.outdated => why,
+            _ => &reply.text,
+        };
+        let error: String = kept.chars().take(500).collect();
         finish(conn, action.id, None, None, Some(&error)).await?;
         return Ok((Events::new(account), Some(reply)));
     }
@@ -962,11 +1006,11 @@ async fn snapshot(
         | "notes_add_card"
         | "notes_edit_canvas"
         | "notes_draft_answer" => {
-            let page = workspace::find_id(conn, "pages", account, id).await?;
+            let page = workspace::note_for_update(conn, account, id).await?;
             json!({ "kind": "page", "id": page.to_string(), "attrs": page_attrs(conn, page).await? })
         }
         "notes_archive" => {
-            let page = workspace::find_id(conn, "pages", account, id).await?;
+            let page = workspace::note_for_update(conn, account, id).await?;
             let children: Vec<Uuid> = sqlx::query_scalar(
                 "SELECT c.id FROM pages p JOIN pages c ON c.parent_id = p.id \
                  WHERE p.id = $1 AND p.kind <> 'page' AND c.archived_at IS NULL \
@@ -1297,6 +1341,7 @@ async fn link_line(
     task_id: &str,
     title: &str,
 ) -> Result<Option<Value>, ApiError> {
+    lock(conn, account, page_id).await?;
     let Some(body) = plain_body(conn, account, page_id).await? else {
         return Ok(None);
     };
@@ -1318,7 +1363,7 @@ async fn link_line(
 }
 
 /// Puts the words back where `link_line` linked them, if the link is still
-/// there once; an edited note keeps the link.
+/// there once; an edited note keeps the link. `undo` has locked the note.
 async fn unlink_line(
     conn: &mut PgConnection,
     account: Uuid,
@@ -1534,6 +1579,28 @@ fn iso8601(at: NaiveDateTime, zone: Tz) -> String {
     }
 }
 
+/// Adds to `notes` each note that undoing `undo` changes.
+fn notes_changed(undo: &Value, notes: &mut BTreeSet<Uuid>) {
+    let id = |value: &Value, key: &str| Uuid::parse_str(&field(value, key)).ok();
+    match undo.get("kind").and_then(Value::as_str) {
+        Some(merges::MANY) => {
+            for step in undo["steps"].as_array().into_iter().flatten() {
+                notes_changed(step, notes);
+            }
+        }
+        Some("page" | "unarchive" | "archive_page") => {
+            notes.extend(id(undo, "id"));
+            notes.extend(uuids(undo.get("children")));
+        }
+        Some("destroy_task") => notes.extend(undo.get("line").and_then(|l| id(l, "page_id"))),
+        Some("destroy_tasks") => {
+            let lines = undo.get("lines").and_then(Value::as_array);
+            notes.extend(lines.into_iter().flatten().filter_map(|l| id(l, "page_id")));
+        }
+        _ => {}
+    }
+}
+
 /// `undo!`. A refusal or failure leaves the whole transaction to roll back.
 pub(super) async fn undo(
     conn: &mut PgConnection,
@@ -1548,6 +1615,12 @@ pub(super) async fn undo(
     // The job that deletes the kept ciphertext runs once a minute.
     if kept_ciphertext && action.undo_expired() {
         return Err(refused("This change cannot be undone."));
+    }
+    // In id order, so that two changes don't each wait for the other's note.
+    let mut notes = BTreeSet::new();
+    notes_changed(&undo, &mut notes);
+    for note in notes {
+        lock(conn, ws.account_id, &note.to_string()).await?;
     }
     if let Some(expected) = undo.get("stamp").filter(|s| !s.is_null()) {
         let Some(current) = stamp(conn, ws, &undo).await? else {

@@ -31,8 +31,10 @@ mod search_quality;
 pub(crate) mod studio_agents;
 pub(crate) mod study_agents;
 pub(crate) mod task_agents;
+pub(crate) mod versions;
 
 pub(super) use found::search;
+use versions::{Overwrite, VERSION, version_of};
 
 use super::browser::results;
 use super::history;
@@ -42,7 +44,7 @@ use crate::key_ring::{KeySource, Keys};
 use crate::params::{self, Params};
 use crate::routes::pages::publications::{self, DISPLAY, Publisher};
 use crate::routes::pages::vault::file_name;
-use crate::routes::pages::{archive_page, canvas, restore_page, save_page, system_folder};
+use crate::routes::pages::{archive_page, canvas, lock, restore_page, save_page, system_folder};
 use crate::routes::tasks::{self, Ws};
 use crate::routes::{ROLES, calendar, projects, records, routines, sealed, views};
 use crate::webhooks::Events;
@@ -54,6 +56,10 @@ pub(super) struct Reply {
     pub(super) text: String,
     pub(super) structured: Option<Value>,
     pub(super) error: bool,
+    /// The tool refused because its caller has not read the note as it is.
+    /// The refusal may hold the note's text, so a change keeps only its
+    /// first line.
+    pub(super) outdated: bool,
 }
 
 /// What a write leaves to do once it is kept: the change log, and pages
@@ -72,6 +78,11 @@ pub(super) struct Writes {
     pub(super) undo: Option<Value>,
     /// The run whose change these writes save, when a run made it.
     pub(super) run: Option<Uuid>,
+    /// Whether a tool that replaces a note's text needs the version its
+    /// caller read.
+    pub(super) overwrite: Overwrite,
+    /// Goes into the answer's [`Reply::outdated`].
+    pub(super) outdated: bool,
 }
 
 impl Writes {
@@ -83,6 +94,8 @@ impl Writes {
             user: None,
             undo: None,
             run: None,
+            overwrite: Overwrite::Checked { shows: false },
+            outdated: false,
         }
     }
 
@@ -270,6 +283,7 @@ pub(super) fn tools() -> Vec<Tool> {
     let body = json!({ "type": "string", "description": "Markdown" });
     let heading =
         json!({ "type": "string", "description": "The heading's text, without the leading #" });
+    let version = json!({ "type": "string", "description": "The `version` from your last read or change of this note" });
     let confirm = json!({ "type": "boolean", "description": "Needed over MCP in an end-to-end encrypted workspace, where the change has no undo" });
     let tool = |name, scope, description, properties: Value, required: &[&str]| Tool {
         name,
@@ -295,8 +309,12 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_get",
             "read:notes",
-            "A note with its body, tags and links. When the note is too long to read whole, `all_headings` lists its headings ahead of the body. With `heading`, only that section comes back, as `section`, up to the next heading of the same or a higher level. A canvas comes back as `canvas`, its cards and the connections between them, in place of a body.",
-            json!({ "id": id, "heading": heading }),
+            "A note with its body, tags and links. When the note is too long to read whole, `all_headings` lists its headings ahead of the body. With `heading`, only that section comes back, as `section`, up to the next heading of the same or a higher level. A canvas comes back as `canvas`, its cards and the connections between them, in place of a body; `text_cut` marks a card that shows only the start of its text, and `cards_left_out` counts the cards that didn't fit. With `card`, only that card comes back, with all of its text. `version` names the text you read; send it when you replace that text.",
+            json!({
+                "id": id,
+                "heading": heading,
+                "card": { "type": "string", "description": "The id of one card of a canvas" },
+            }),
             &["id"],
         ),
         tool(
@@ -322,10 +340,14 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_update",
             "write:notes",
-            "Change a note's title, body, parent, tags or star. A new body replaces the whole note. A canvas's body cannot be changed.",
+            "Change a note's title, body, parent, tags or star. A new body replaces the whole note, so send `version` from notes_get with it. A canvas's body cannot be changed.",
             {
                 let mut fields = with_id(&page_fields);
                 if let Some(fields) = fields.as_object_mut() {
+                    fields.insert(
+                        VERSION.into(),
+                        json!({ "type": "string", "description": "Needed with `body`: the `version` from your last read or change of this note" }),
+                    );
                     fields.insert("confirm".into(), confirm.clone());
                     fields.insert(
                         "starred".into(),
@@ -368,9 +390,9 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_replace_section",
             "write:notes",
-            "Replace the text under one heading of a note, up to the next heading of the same or a higher level. The heading line stays.",
-            json!({ "id": id, "heading": heading, "text": body, "confirm": confirm }),
-            &["id", "heading", "text"],
+            "Replace the text under one heading of a note, up to the next heading of the same or a higher level. The heading line stays. Read the section with notes_get first and send the `version` it gives.",
+            json!({ "id": id, "heading": heading, "text": body, "version": version, "confirm": confirm }),
+            &["id", "heading", "text", VERSION],
         ),
         tool(
             "notes_archive",
@@ -717,9 +739,10 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_edit_canvas",
             "write:notes",
-            "Change the cards of a canvas (a note that notes_get answers with `canvas`), naming cards and connections by the ids notes_get gives. `place` moves or resizes cards; a group takes the cards inside it. `remove` removes cards with their connections, `connect` connects two cards, and `disconnect` removes connections. A call that names a missing card or connection changes nothing. Answers the canvas as notes_get does.",
+            "Change the cards of a canvas (a note that notes_get answers with `canvas`), naming cards and connections by the ids notes_get gives. `place` moves or resizes cards; a group takes the cards inside it. `remove` removes cards with their connections, `connect` connects two cards, and `disconnect` removes connections. A call that names a missing card or connection changes nothing. Before `remove` or `disconnect`, read the canvas with notes_get and send the `version` it gives; before you remove a card marked `text_cut`, read it whole with `card`. Answers the canvas as notes_get does.",
             json!({
                 "id": id,
+                "version": { "type": "string", "description": "Needed with `remove` or `disconnect`: the `version` from your last read or change of this canvas" },
                 "place": {
                     "type": "array",
                     "items": {
@@ -857,7 +880,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_reading_digest",
             "write:notes",
-            "Write this week's reading digest: the notes clipped in the last 7 days, grouped by the project each one names, as the note \"Week of <Monday>\" in the Reading digests folder. A week with no clips writes nothing.",
+            "Write this week's reading digest: the notes clipped in the last 7 days, grouped by the project each one names, as the note \"Week of <Monday>\" in the Reading digests folder. Run again in the same week, it adds the clips the note does not list and changes nothing else. A week with no clips writes nothing.",
             json!({}),
             &[],
         ),
@@ -977,7 +1000,9 @@ pub(super) async fn run(
         }
         _ => None,
     };
-    reply(result(conn, ws, keys.as_ref(), writes, name, args).await)
+    let mut reply = reply(result(conn, ws, keys.as_ref(), writes, name, args).await)?;
+    reply.outdated = writes.outdated;
+    Ok(reply)
 }
 
 /// A page as the API answers it, with its sealed title and body opened when
@@ -1010,14 +1035,56 @@ pub(super) fn opened(mut page: Value, keys: Option<&Keys>) -> Value {
     page
 }
 
-/// [`one`] page, opened with `keys`.
-async fn opened_page(
+/// [`one`] page, opened with `keys`, with the version of its text when that
+/// is open.
+pub(super) async fn opened_page(
     conn: &mut PgConnection,
     ws: &Ws,
     keys: Option<&Keys>,
     id: Uuid,
 ) -> Result<Value, ApiError> {
-    Ok(opened(one(conn, ws, "Page", id).await?, keys))
+    let mut page = opened(one(conn, ws, "Page", id).await?, keys);
+    let version = versions::readable_body(&page).map(version_of);
+    if let (Some(version), Value::Object(fields)) = (version, &mut page) {
+        fields.insert(VERSION.into(), json!(version));
+    }
+    Ok(page)
+}
+
+/// Locks note `id` until the write is saved, so nothing changes it between
+/// the read a write starts from and the save.
+pub(super) async fn note_for_update(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: &str,
+) -> Result<Uuid, ApiError> {
+    lock(conn, account, id).await?;
+    find_id(conn, "pages", account, id).await
+}
+
+/// Refuses a tool that replaces text of `page` its caller has not read as
+/// it is now.
+fn check_overwrite(
+    writes: &mut Writes,
+    page: &Value,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<(), ApiError> {
+    let Overwrite::Checked { shows } = writes.overwrite else {
+        return Ok(());
+    };
+    if !versions::overwrites(name, args) {
+        return Ok(());
+    }
+    let heading = versions::heading_of(name, args);
+    let sent = versions::sent_version(args);
+    match versions::refusal(page, heading.as_deref(), sent.as_deref(), shows) {
+        None => Ok(()),
+        Some(refusal) => {
+            writes.outdated = true;
+            Err(refusal)
+        }
+    }
 }
 
 /// Pages among `ids` without their bodies, opened with `keys`.
@@ -1261,8 +1328,27 @@ pub(super) fn for_model(reply: Reply) -> (String, bool) {
         return (reply.text, true);
     }
     match serde_json::from_str::<Value>(&reply.text) {
-        Ok(data) => (compact(&data), false),
+        Ok(mut data) => {
+            fit_canvas_answer(&mut data);
+            (compact(&data), false)
+        }
         Err(_) => (reply.text, false),
+    }
+}
+
+/// Leaves out the cards of a canvas too large for the model's read, so that
+/// the cut of the answer does not take its `version`, which comes last.
+fn fit_canvas_answer(answer: &mut Value) {
+    /// Room for the names of the canvas's lists and its count of cards.
+    const FRAME: usize = 100;
+    let size = |value: &Value| compact(value).chars().count();
+    let whole = size(answer);
+    if whole <= RESULT_LIMIT {
+        return;
+    }
+    if let Some(canvas) = answer.get_mut("canvas") {
+        let rest = whole - size(canvas) + FRAME;
+        fit_canvas(canvas, RESULT_LIMIT.saturating_sub(rest));
     }
 }
 
@@ -1313,6 +1399,7 @@ fn answer(data: Value) -> Reply {
         text,
         structured: Some(structured),
         error: false,
+        outdated: false,
     }
 }
 
@@ -1330,6 +1417,7 @@ pub(super) fn failure(message: &str, details: Map<String, Value>) -> Reply {
         text,
         structured: None,
         error: true,
+        outdated: false,
     }
 }
 
@@ -1446,7 +1534,10 @@ fn outline(body: &str) -> String {
 
 const CANVAS_BODY: &str =
     "this note is a canvas; change its cards with notes_add_card and notes_edit_canvas";
+const NOT_CANVAS: &str = "this note is not a canvas";
 const BAD_CANVAS: &str = "this canvas cannot be read";
+const SEALED_READ: &str =
+    "this note is end-to-end encrypted; read it whole on a device that holds the key";
 const SEALED_CHANGE: &str =
     "this note is end-to-end encrypted; change it on a device that holds the key";
 /// The gap the app keeps between a placed card and the cards around it.
@@ -1657,7 +1748,6 @@ fn edited_canvas(canvas_body: &str, args: &Map<String, Value>) -> Result<String,
         Some(_) => return Err(unreadable()),
     };
     let id_of = |item: &Value| item.get("id").and_then(Value::as_str).map(str::to_string);
-    let no_card = |id: &str| refused(&format!("this canvas has no card \"{id}\""));
     let named = |value: &Value| value.as_str().unwrap_or_default().to_string();
 
     for gone in &disconnect {
@@ -1877,9 +1967,7 @@ fn note_answer(page: Value, heading: &str) -> Result<Value, ApiError> {
     let body = match fields.get("body") {
         Some(Value::String(body)) => body.clone(),
         _ if !heading.is_empty() && fields.get("ciphertext").is_some() => {
-            return Err(refused(
-                "this note is end-to-end encrypted; read it whole on a device that holds the key",
-            ));
+            return Err(refused(SEALED_READ));
         }
         _ => return Ok(Value::Object(fields)),
     };
@@ -1899,6 +1987,7 @@ fn note_answer(page: Value, heading: &str) -> Result<Value, ApiError> {
             refused(&no.message(&missing))
         })?;
         fields.remove("body");
+        fields.insert(VERSION.into(), json!(version_of(&text)));
         fields.insert("section".into(), json!(text));
         return Ok(Value::Object(fields));
     }
@@ -1915,6 +2004,29 @@ fn note_answer(page: Value, heading: &str) -> Result<Value, ApiError> {
         shaped.extend(fields);
     }
     Ok(Value::Object(shaped))
+}
+
+/// What `notes_get` answers for one card of a canvas. It gives no version:
+/// the canvas's own would also cover cards changed since they were read.
+fn card_answer(page: Value, id: &str) -> Result<Value, ApiError> {
+    let Value::Object(mut fields) = page else {
+        return Ok(page);
+    };
+    if fields.get("kind").and_then(Value::as_str) != Some(canvas::KIND) {
+        return Err(refused(NOT_CANVAS));
+    }
+    let Some(Value::String(body)) = fields.remove("body") else {
+        return Err(refused(SEALED_READ));
+    };
+    let id = id.trim();
+    let card = canvas::card(&body, id).ok_or_else(|| no_card(id))?;
+    fields.remove(VERSION);
+    fields.insert("card".into(), card);
+    Ok(Value::Object(fields))
+}
+
+fn no_card(id: &str) -> ApiError {
+    refused(&format!("this canvas has no card \"{id}\""))
 }
 
 /// `Array(value)`.
@@ -2009,10 +2121,12 @@ pub(super) async fn one(
         .ok_or_else(ApiError::not_found)
 }
 
-/// `serialize(page).except(:body, :ciphertext)`.
+/// `serialize(page).except(:body, :ciphertext)`, and without the version,
+/// which only a reader of the text gets.
 fn without_body(mut page: Value) -> Value {
     if let Some(fields) = page.as_object_mut() {
         fields.remove("body");
+        fields.remove(VERSION);
         fields.remove("ciphertext");
     }
     page
@@ -2061,10 +2175,12 @@ async fn result(
         }
         "notes_get" => {
             let page = find_id(conn, "pages", account, &id).await?;
-            note_answer(
-                opened_page(conn, ws, keys, page).await?,
-                &text(args, "heading"),
-            )?
+            let page = opened_page(conn, ws, keys, page).await?;
+            if present(args, "card") {
+                card_answer(page, &text(args, "card"))?
+            } else {
+                note_answer(page, &text(args, "heading"))?
+            }
         }
         "notes_create" | "notes_update" => {
             let mut attrs = Map::new();
@@ -2098,9 +2214,13 @@ async fn result(
                 attrs.insert("favorite".into(), json!(starred));
             }
             let target = if name == "notes_update" {
-                let page = find_id(conn, "pages", account, &id).await?;
-                if attrs.contains_key("body") && is_canvas(conn, page).await? {
-                    return Err(refused(CANVAS_BODY));
+                let page = note_for_update(conn, account, &id).await?;
+                if attrs.contains_key("body") {
+                    if is_canvas(conn, page).await? {
+                        return Err(refused(CANVAS_BODY));
+                    }
+                    let current = opened_page(conn, ws, keys, page).await?;
+                    check_overwrite(writes, &current, name, args)?;
                 }
                 Some(page.to_string())
             } else {
@@ -2127,11 +2247,12 @@ async fn result(
             note_answer(opened_page(conn, ws, keys, page).await?, "")?
         }
         "notes_add_card" | "notes_edit_canvas" | results::TOOL => {
-            let page = find_id(conn, "pages", account, &id).await?;
+            let page = note_for_update(conn, account, &id).await?;
             if !is_canvas(conn, page).await? {
-                return Err(refused("this note is not a canvas"));
+                return Err(refused(NOT_CANVAS));
             }
             let current = opened_page(conn, ws, keys, page).await?;
+            check_overwrite(writes, &current, name, args)?;
             let body = match current.get("body") {
                 Some(Value::String(body)) => body.clone(),
                 _ if current.get("ciphertext").is_some() => return Err(refused(SEALED_CHANGE)),
@@ -2156,11 +2277,12 @@ async fn result(
             note_answer(opened_page(conn, ws, keys, page).await?, "")?
         }
         "notes_append" | "notes_replace_section" | "notes_upsert" => {
-            let page = find_id(conn, "pages", account, &id).await?;
+            let page = note_for_update(conn, account, &id).await?;
             if is_canvas(conn, page).await? {
                 return Err(refused(CANVAS_BODY));
             }
             let current = opened_page(conn, ws, keys, page).await?;
+            check_overwrite(writes, &current, name, args)?;
             let old = match current.get("body") {
                 Some(Value::String(body)) => body.as_str(),
                 _ if current.get("ciphertext").is_some() => return Err(refused(SEALED_CHANGE)),
@@ -2219,7 +2341,7 @@ async fn result(
             answer
         }
         super::rule_passes::REPLACE_LINE | in_place::INSERT_AFTER => {
-            let page = find_id(conn, "pages", account, &id).await?;
+            let page = note_for_update(conn, account, &id).await?;
             if is_canvas(conn, page).await? {
                 return Err(refused(CANVAS_BODY));
             }
@@ -2262,7 +2384,7 @@ async fn result(
             reply
         }
         "notes_move" => {
-            let page = find_id(conn, "pages", account, &id).await?;
+            let page = note_for_update(conn, account, &id).await?;
             let parent = if present(args, "parent_id") {
                 json!(
                     find_id(conn, "pages", account, &text(args, "parent_id"))
@@ -3176,7 +3298,11 @@ mod tests {
             json!({ "id": "p", "body": "# Trip\nintro\n## Packing\nsocks\n## Route\nnorth\n" });
         assert_eq!(
             note_answer(page.clone(), " packing ").unwrap(),
-            json!({ "id": "p", "section": "## Packing\nsocks\n" })
+            json!({
+                "id": "p",
+                "section": "## Packing\nsocks\n",
+                "version": version_of("## Packing\nsocks\n"),
+            })
         );
 
         let missing = note_answer(page, "Weather").unwrap_err();
@@ -3274,5 +3400,23 @@ mod tests {
         let mut same = whole.clone();
         fit_canvas(&mut same, 1_000);
         assert_eq!(same, whole);
+    }
+
+    #[test]
+    fn the_agents_read_of_a_large_canvas_keeps_its_version() {
+        let nodes: Vec<Value> = (0..200)
+            .map(|n| json!({ "id": n.to_string(), "type": "text", "text": "x".repeat(300) }))
+            .collect();
+        let body = json!({ "nodes": nodes }).to_string();
+        let version = version_of(&body);
+        let page = json!({ "id": "p", "kind": "canvas", "title": "Board",
+                           "body": body, "version": version });
+        let (read, _) = for_model(answer(note_answer(page, "").unwrap()));
+        assert!(read.chars().count() <= RESULT_LIMIT);
+        let read: Value = serde_json::from_str(&read).unwrap();
+        assert_eq!(read["version"], version);
+        let shown = read["canvas"]["cards"].as_array().unwrap().len();
+        assert!(shown > 0);
+        assert_eq!(read["canvas"]["cards_left_out"], 200 - shown);
     }
 }

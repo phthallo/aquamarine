@@ -11,7 +11,9 @@ use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::{SEALED_CHANGE, Writes, cast, find_id, opened_page, refused, save_page, text};
+use super::{
+    SEALED_CHANGE, Writes, cast, note_for_update, opened_page, refused, save_page, section, text,
+};
 use crate::key_ring::Keys;
 use crate::params;
 use crate::routes::tasks::Ws;
@@ -221,7 +223,7 @@ pub(super) async fn notes_draft_answer(
     args: &Map<String, Value>,
 ) -> Result<Value, ApiError> {
     let account = ws.account_id;
-    let page = find_id(conn, "pages", account, &text(args, "page_id")).await?;
+    let page = note_for_update(conn, account, &text(args, "page_id")).await?;
     let current = opened_page(conn, ws, keys, page).await?;
     let Some(body) = current.get("body").and_then(Value::as_str) else {
         return Err(refused(SEALED_CHANGE));
@@ -373,13 +375,30 @@ pub(super) async fn notes_check_watches(
     .bind(WATCHES_PER_CHECK)
     .fetch_all(&mut *conn)
     .await?;
-    let mut changed = Vec::new();
-    let mut failed = Vec::new();
+    // Every page is read before the first note is locked, so nobody's save
+    // waits for a website.
+    let mut reads = Vec::new();
     for watch in due {
         let url = watch.url.clone();
         let read = tokio::task::spawn_blocking(move || web_read::watched_text(&url))
             .await
             .map_err(|_| ApiError::internal())?;
+        reads.push((watch, read));
+    }
+    let notes: Vec<Uuid> = reads
+        .iter()
+        .filter_map(|(watch, _)| watch.page_id)
+        .collect();
+    sqlx::query(
+        "SELECT 1 FROM pages WHERE account_id = $1 AND id = ANY($2) ORDER BY id FOR UPDATE",
+    )
+    .bind(account)
+    .bind(&notes)
+    .execute(&mut *conn)
+    .await?;
+    let mut changed = Vec::new();
+    let mut failed = Vec::new();
+    for (watch, read) in reads {
         let Ok((title, text)) = read else {
             sqlx::query(
                 "UPDATE web_watches SET failures = failures + 1, checked_at = $2 WHERE id = $1",
@@ -507,6 +526,7 @@ async fn append_section(
     page: Uuid,
     section: &str,
 ) -> Result<(), ApiError> {
+    note_for_update(conn, ws.account_id, &page.to_string()).await?;
     let current = opened_page(conn, ws, keys, page).await?;
     let Some(body) = current.get("body").and_then(Value::as_str) else {
         return Err(refused(SEALED_CHANGE));
@@ -558,35 +578,55 @@ pub(crate) fn project_of(
         .map(|(name, _)| name.clone())
 }
 
-/// A digest's body: the clips grouped under their project's name, then
-/// those of no project.
-pub(crate) fn digest_body(clips: &[Clip]) -> String {
-    let mut groups: Vec<(Option<&str>, Vec<&str>)> = Vec::new();
+/// The week's digest `old` with the clips it does not link to added under
+/// their project's name, those of no project last. What `old` holds stays:
+/// a person may have written in it.
+pub(crate) fn digest_body(old: &str, clips: &[Clip]) -> String {
+    let mut groups: Vec<(Option<&str>, Vec<String>)> = Vec::new();
     for clip in clips {
+        let title = clip.title.replace(['[', ']', '|', '#'], " ");
+        let link = format!("[[{}]]", title.trim());
+        if old.contains(&link) {
+            continue;
+        }
         let key = clip.project.as_deref();
+        let line = format!("- {link}");
         match groups.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, titles)) => titles.push(&clip.title),
-            None => groups.push((key, vec![&clip.title])),
+            Some((_, lines)) => lines.push(line),
+            None => groups.push((key, vec![line])),
         }
     }
     groups.sort_by_key(|(k, _)| (k.is_none(), k.map(str::to_lowercase)));
-    let mut out = String::new();
-    for (project, titles) in groups {
-        out.push_str(&format!("## {}\n\n", project.unwrap_or("Other reading")));
-        for title in titles {
-            out.push_str(&format!(
-                "- [[{}]]\n",
-                title.replace(['[', ']', '|', '#'], " ").trim()
-            ));
+    let mut body = old.to_string();
+    for (project, lines) in groups {
+        let (heading, lines) = (project.unwrap_or("Other reading"), lines.join("\n"));
+        // Where the text already under that heading ends.
+        let end = section(&body, heading).ok().and_then(|held| {
+            let held = held.trim_end();
+            let (at, _) = body
+                .match_indices(held)
+                .find(|(at, _)| *at == 0 || body[..*at].ends_with('\n'))?;
+            Some((at + held.len(), held.contains('\n')))
+        });
+        match end {
+            Some((end, holds_text)) => {
+                let gap = if holds_text { "\n" } else { "\n\n" };
+                body.insert_str(end, &format!("{gap}{lines}"));
+            }
+            None => {
+                let before = body.trim_end();
+                let gap = if before.is_empty() { "" } else { "\n\n" };
+                body = format!("{before}{gap}## {heading}\n\n{lines}\n");
+            }
         }
-        out.push('\n');
     }
-    out.trim_end().to_string() + "\n"
+    body
 }
 
 /// `notes_reading_digest`: the notes clipped in the last week, grouped by
 /// the project each names, as one note in "Reading digests" titled after
-/// the week's Monday. A week with no clips writes nothing.
+/// the week's Monday. A week with no clips writes nothing, and a second
+/// digest of a week only adds to its note.
 pub(super) async fn notes_reading_digest(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -634,17 +674,23 @@ pub(super) async fn notes_reading_digest(
     let monday = today - Days::new(u64::from(today.weekday().num_days_from_monday()));
     let title = format!("Week of {monday}");
     let page = child_note(conn, ws, keys, writes, DIGESTS, &title, "").await?;
-    let mut attrs = Map::new();
-    attrs.insert("body".into(), json!(digest_body(&grouped)));
-    save_page(
-        conn,
-        account,
-        &mut writes.changes,
-        keys,
-        Some(&page.to_string()),
-        &cast(attrs),
-    )
-    .await?;
+    note_for_update(conn, account, &page.to_string()).await?;
+    let current = opened_page(conn, ws, keys, page).await?;
+    let old = current.get("body").and_then(Value::as_str).unwrap_or("");
+    let body = digest_body(old, &grouped);
+    if body != old {
+        let mut attrs = Map::new();
+        attrs.insert("body".into(), json!(body));
+        save_page(
+            conn,
+            account,
+            &mut writes.changes,
+            keys,
+            Some(&page.to_string()),
+            &cast(attrs),
+        )
+        .await?;
+    }
     Ok(json!({ "clips": grouped.len(), "page_id": page.to_string(), "title": title }))
 }
 
@@ -693,6 +739,34 @@ mod tests {
         assert_eq!(
             section,
             "## 2026-12-20 08:00\n\n[Docs \\[beta\\]](<https://x.example/>)\n\nAdded:\n- new \\#tag\n"
+        );
+    }
+
+    #[test]
+    fn a_second_digest_of_a_week_adds_only_new_clips_and_keeps_what_a_person_wrote() {
+        let clip = |title: &str, project: Option<&str>| Clip {
+            title: title.into(),
+            project: project.map(str::to_owned),
+        };
+        let first = digest_body(
+            "",
+            &[clip("Tomato care", Some("Garden")), clip("Jazz", None)],
+        );
+        assert_eq!(
+            first,
+            "## Garden\n\n- [[Tomato care]]\n\n## Other reading\n\n- [[Jazz]]\n"
+        );
+        let edited = first.replace("- [[Tomato care]]", "- [[Tomato care]] try this in May");
+        let again = [
+            clip("Tomato care", Some("Garden")),
+            clip("Compost", Some("Garden")),
+            clip("Jazz", None),
+            clip("Flat hunting", Some("Big move")),
+        ];
+        assert_eq!(
+            digest_body(&edited, &again),
+            "## Garden\n\n- [[Tomato care]] try this in May\n- [[Compost]]\n\n\
+             ## Other reading\n\n- [[Jazz]]\n\n## Big move\n\n- [[Flat hunting]]\n"
         );
     }
 

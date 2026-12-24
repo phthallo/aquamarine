@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::{Author, DEVICE_NOTE_TOOLS, Tool, Toolbox, from_workspace};
 use crate::routes::ai::extension_tools::{self, Declared};
-use crate::routes::ai::workspace;
+use crate::routes::ai::workspace::{self, versions};
 use crate::routes::sealed;
 use crate::{ApiError, params, time};
 
@@ -725,7 +725,9 @@ impl Toolbox {
                         fields.remove(key);
                     }
                 }
-                tool.description = format!("{} {DEVICE_NOTE}", tool.description);
+                versions::without_version(&mut tool.input_schema);
+                let base = versions::without_ask(&tool.description);
+                tool.description = format!("{base} {DEVICE_NOTE}");
                 sent.added.push(tool.name.clone());
                 self.tools.push(tool);
             }

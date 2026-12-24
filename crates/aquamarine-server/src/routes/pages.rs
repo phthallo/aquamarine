@@ -1348,7 +1348,7 @@ async fn find_for_update(
 /// Locks page `id` before a change reads it: `set` and `Save` write every
 /// column back, so a save from another member waits rather than being
 /// undone by what was read here.
-async fn lock(conn: &mut PgConnection, account: Uuid, id: &str) -> Result<(), ApiError> {
+pub(crate) async fn lock(conn: &mut PgConnection, account: Uuid, id: &str) -> Result<(), ApiError> {
     if let Ok(id) = Uuid::parse_str(id) {
         sqlx::query("SELECT 1 FROM pages WHERE account_id = $1 AND id = $2 FOR UPDATE")
             .bind(account)
@@ -2103,6 +2103,7 @@ pub(crate) async fn save_page(
 ) -> Result<Uuid, ApiError> {
     let mut save = match id {
         Some(id) => {
+            lock(conn, account, id).await?;
             let mut page = find(conn, account, id).await?;
             page.open(keys);
             Save::update(page)

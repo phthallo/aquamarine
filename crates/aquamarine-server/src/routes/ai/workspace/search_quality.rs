@@ -10,7 +10,6 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::{Writes, result, search};
-use crate::changes::Changes;
 use crate::routes::ai::ask;
 use crate::routes::tasks::Ws;
 
@@ -164,14 +163,7 @@ fn ids(found: &Value) -> Vec<Uuid> {
 
 async fn notes_list(conn: &mut PgConnection, ws: &Ws, query: &str) -> Value {
     let args: Map<String, Value> = json!({ "query": query }).as_object().unwrap().clone();
-    let mut writes = Writes {
-        changes: Changes::new(ws.account_id),
-        announce: Vec::new(),
-        author: None,
-        user: None,
-        undo: None,
-        run: None,
-    };
+    let mut writes = Writes::new(ws.account_id);
     result(conn, ws, None, &mut writes, "notes_list", &args)
         .await
         .unwrap()
