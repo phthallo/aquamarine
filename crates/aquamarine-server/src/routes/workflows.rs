@@ -4616,6 +4616,11 @@ async fn begin(
     }
     if let Trigger::HandedOff(handoff) = trigger {
         context["handoff"] = json!(handoff);
+        if let (Some(context), Some(Value::Object(outside))) =
+            (context.as_object_mut(), &handoff.outside)
+        {
+            context.extend(outside.clone());
+        }
     }
     // Whatever the workflow's level, an ask's changes wait beside the selection
     // (`agent::propose` marks them `margin_only`).

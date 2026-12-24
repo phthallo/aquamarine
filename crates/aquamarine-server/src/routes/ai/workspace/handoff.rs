@@ -8,6 +8,7 @@
 //! run's context: it is at most `MAX_DEPTH` handoffs long and never comes
 //! back to an agent already in it. A chain whose runs keep failing stops at
 //! the workflows' own failure pause.
+use aquamarine_core::untrusted;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, Row};
@@ -16,6 +17,7 @@ use uuid::Uuid;
 use super::{Writes, refused, save_page, text};
 use crate::ApiError;
 use crate::params::Params;
+use crate::routes::ai::agent;
 use crate::routes::members::system_note;
 use crate::routes::tasks::{self, Ws};
 
@@ -50,6 +52,10 @@ pub(crate) struct HandOff {
     pub(crate) chain: Vec<Uuid>,
     /// The shared plan note; none where notes are end-to-end encrypted.
     pub(crate) plan_id: Option<Uuid>,
+    /// The mark of the run that handed the task on, when it had read outside
+    /// text. The started run keeps it under the context's own keys.
+    #[serde(skip)]
+    pub(crate) outside: Option<Value>,
 }
 
 impl HandOff {
@@ -64,12 +70,18 @@ impl HandOff {
             "\n\n{} handed you the task \"{title}\" (id {}).",
             self.from, self.task
         );
-        match (self.plan_id, plan) {
-            (Some(id), Some(plan)) => out.push_str(&format!(
-                " The plan note (id {id}) says:\n<plan>\n{}\n</plan>\nAdd what you do to it with \
-                 notes_append on that id.",
-                plan.trim()
-            )),
+        match (self.plan_id, plan.map(str::trim)) {
+            (Some(id), Some(plan)) => {
+                let plan = if self.outside.is_some() {
+                    untrusted::wrap("the handoff's plan note", plan)
+                } else {
+                    format!("<plan>\n{plan}\n</plan>")
+                };
+                out.push_str(&format!(
+                    " The plan note (id {id}) says:\n{plan}\nAdd what you do to it with \
+                     notes_append on that id."
+                ));
+            }
             (Some(id), None) => out.push_str(&format!(
                 " Read the plan note with notes_get on the id {id}, and add what you do to it with \
                  notes_append."
@@ -238,6 +250,7 @@ pub(super) async fn hand_off(
         from: from_name,
         chain,
         plan_id,
+        outside: agent::passed_on(&context),
     };
     let started = crate::routes::workflows::hand_off(conn, account, owner, to, &handoff)
         .await?
@@ -345,6 +358,7 @@ mod tests {
             from: "Researcher".into(),
             chain: vec![id(1), id(2)],
             plan_id: Some(id(5)),
+            outside: None,
         };
         assert!(
             handoff

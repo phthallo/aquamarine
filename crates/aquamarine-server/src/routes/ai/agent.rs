@@ -43,6 +43,7 @@ use super::sources::{self, Checked};
 use super::toolbox::call_tool::CALL_TOOL;
 use super::toolbox::{self, ASK, Author, FIND_TOOLS, Outside, Toolbox};
 use super::workspace::versions::{self, Overwrite};
+use super::written::Written;
 use super::{
     actions, ask, executor, existing_records, extension_tools, fixed_step, servers, step, workspace,
 };
@@ -51,6 +52,7 @@ use crate::params;
 use crate::preferences;
 use crate::queue::{self, Failure, Job, boxed};
 use crate::routes::tasks::Ws;
+use crate::routes::web_read::marked_untrusted;
 use crate::routes::{journal_runs, workflow_keys, workflows};
 use crate::{ApiError, jobs, time};
 
@@ -742,8 +744,15 @@ async fn run_steps(
                 }
             }
             WorkflowStep::Ai { instructions } => {
+                // What the steps before it read is marked on the run's row.
+                let context: Value =
+                    sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1")
+                        .bind(run.id)
+                        .fetch_one(pool)
+                        .await?;
                 let step_run = Run {
                     prompt: workflow_steps::ai_text(preamble, instructions, &outputs, &run.prompt),
+                    context: context.as_object().cloned().unwrap_or_default(),
                     ..run.clone()
                 };
                 let mut turns = Vec::new();
@@ -1297,6 +1306,7 @@ async fn system(
         + &projects_prompt(conn, run.account_id, capture).await?
         + &destinations_prompt(&run.context)
         + &tools.after_read_prompt(saves)
+        + tools.web_first_rule()
         + &signed_out_rule(conn, run).await?
         + search_first_rule(&run.context)
         + &personal)
@@ -1307,8 +1317,11 @@ async fn system(
 async fn signed_out_rule(conn: &mut PgConnection, run: &Run) -> Result<String, Stop> {
     let from_device = |key: &str| run.context.get(key) == Some(&Value::Bool(true));
     let used = unattended(&run.context).then(|| remote_servers(&run.context));
-    // A device's chat is offered no service, signed in or not.
-    if used.is_none() && (from_device("device_notes") || from_device("device_loop")) {
+    // A device's chat is offered no service, signed in or not, and neither
+    // is a question about a quote.
+    if used.is_none()
+        && (mode(&run.context).light || from_device("device_notes") || from_device("device_loop"))
+    {
         return Ok(String::new());
     }
     let names: Vec<String> = servers::of_user(conn, run.user_id)
@@ -2448,7 +2461,7 @@ async fn first_text(
     follows: bool,
 ) -> Result<String, Stop> {
     let now = time_lines(run, ws.zone);
-    let text = user_text(conn, ws, run).await?;
+    let text = user_text(conn, ws, run, tools).await?;
     let made = earlier_results(conn, run, tools, ws.zone).await?;
     let changes = changes_text(conn, run).await?;
     Ok(if follows {
@@ -2509,7 +2522,7 @@ async fn opening(
         &run.context,
         page_changed,
     );
-    let attached = attached(conn, ws, run, repeat).await?;
+    let attached = attached(conn, ws, run, tools, repeat).await?;
     let attached = if attached.is_empty() {
         String::new()
     } else {
@@ -3130,7 +3143,7 @@ async fn handle(
             true,
         ));
     };
-    let input = if call.input.is_object() {
+    let mut input = if call.input.is_object() {
         call.input.clone()
     } else {
         json!({})
@@ -3139,10 +3152,7 @@ async fn handle(
         return Ok(result(&call.id, "The arguments were not valid JSON.", true));
     }
     if tool.server.is_none() && tool.name == crate::routes::workflow_sessions::TOOL {
-        let outside = tools.outside().any();
-        return match crate::routes::workflow_sessions::keep_plan(conn, run.id, &input, outside)
-            .await
-        {
+        return match crate::routes::workflow_sessions::keep_plan(conn, run.id, &input).await {
             Ok((text, error, events)) => {
                 if let (Some(events), Some(pool)) = (events, save) {
                     events.send(pool);
@@ -3160,17 +3170,36 @@ async fn handle(
     // What the run has read decides whether a call that sends out goes, by
     // the member's two send settings. Limited and keyed runs, and saves
     // after an encrypted read, keep their own refusals further on.
-    let verdict = Some(tools.verdict(tool))
+    let mut verdict = tools.verdict(tool, false);
+    if verdict.setting == Some(labels::Setting::AfterService)
+        && let Some(written) = written(conn, run, tool, &input).await?
+    {
+        verdict = tools.verdict(tool, true);
+        input = written;
+    }
+    let after_service = verdict.setting == Some(labels::Setting::AfterService);
+    let verdict = Some(verdict)
         .filter(|v| {
             matches!(
                 v.setting,
-                Some(labels::Setting::AfterOutside | labels::Setting::AfterSealed)
+                Some(
+                    labels::Setting::AfterOutside
+                        | labels::Setting::AfterSealed
+                        | labels::Setting::AfterService
+                )
             )
         })
         .unwrap_or(Verdict::ALLOW);
-    // The search stays among the tools, so its refusal says to stop asking.
+    // The web stays among the tools, so its refusal says what to do instead.
     let search = tool.server.is_none() && tool.name == toolbox::WEB_SEARCH;
-    let without = if search { " Go on without it." } else { "" };
+    let answers = !unattended(&run.context) && !capture(&run.context);
+    let without = if after_service && answers {
+        " Ask the person for them if you need this."
+    } else if search || after_service {
+        " Go on without it."
+    } else {
+        ""
+    };
     if verdict.rule == Rule::Block {
         let why = tools.reason(verdict).unwrap_or_default();
         return Ok(result(&call.id, format!("Not done. {why}{without}"), true));
@@ -3250,14 +3279,21 @@ async fn handle(
         if !error && tool.server.is_none() && tool.name == toolbox::WEB_FETCH {
             seen.fetched = true;
         }
-        if error || !tool.reads_outside() {
+        // A server's error is its own text too. That it isn't signed in is
+        // the only one Aquamarine writes in its place.
+        let outside = tool.reads_outside()
+            && match &tool.server {
+                Some(server) => !(error && server.signed_out(&text)),
+                None => !error,
+            };
+        if !outside {
             return Ok(result(&call.id, text, error));
         }
         tools.read_outside(Outside::of(tool));
         // Another service's answer keeps its ids and fields for the calls
         // that follow, so it is cleaned and quoted but not read into notes.
         if tool.server.is_some() {
-            return Ok(result(&call.id, untrusted::wrap(&tool.name, &text), false));
+            return Ok(result(&call.id, untrusted::wrap(&tool.name, &text), error));
         }
         let source = match tool.kind() {
             Kind::WebSearch => format!(
@@ -4507,6 +4543,37 @@ pub(super) async fn store_outside(
     Ok(())
 }
 
+/// The web read `input` asks for as the person or the run's workflow wrote
+/// it, when they wrote the address it opens or the words it searches for.
+async fn written(
+    conn: &mut PgConnection,
+    run: &Run,
+    tool: &toolbox::Tool,
+    input: &Value,
+) -> Result<Option<Value>, sqlx::Error> {
+    let by = match run.workflow_id {
+        Some(workflow) => Written::by_workflow(conn, workflow).await?,
+        None => Written::by_person(conn, run.user_id, run.conversation_id, run.created_at).await?,
+    };
+    let sent = |key: &str| input.get(key).map(params::to_s).unwrap_or_default();
+    Ok(match tool.kind() {
+        // Without the `count`, which the search service gets too.
+        Kind::WebSearch => by
+            .words(&sent("query"))
+            .map(|query| json!({ "query": query })),
+        Kind::WebFetch => by
+            .address(&sent("url"))
+            .map(|url| json!({ "url": url, "as": sent("as") })),
+        _ => None,
+    })
+}
+
+/// The context keys that pass a run's mark on to a run that goes on from
+/// what it wrote: a session's next run, or one it hands a task to.
+pub(crate) fn passed_on(context: &Value) -> Option<Value> {
+    Outside::of_context(context.as_object()?).passed_on()
+}
+
 /// What the run with tools is given in place of outside text until the
 /// reader step has turned it into notes.
 const QUARANTINED: &str = "This text from outside the workspace is being read into notes.";
@@ -4999,21 +5066,31 @@ pub(crate) async fn memory_note(
 }
 
 /// `user_text`: the prompt, the selection and the records in context.
-async fn user_text(conn: &mut PgConnection, ws: &Ws, run: &Run) -> Result<String, Stop> {
+async fn user_text(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    run: &Run,
+    tools: &Toolbox,
+) -> Result<String, Stop> {
     let mut parts = vec![run.prompt.clone()];
-    parts.extend(attached(conn, ws, run, Repeat::default()).await?);
+    parts.extend(attached(conn, ws, run, tools, Repeat::default()).await?);
     Ok(parts.join("\n\n"))
 }
 
 /// The run's selection and the records in its context, less what `repeat`
-/// says the transcript already holds.
+/// says the transcript already holds. The run is marked when any of it is
+/// text from outside the workspace, such as a clip.
 async fn attached(
     conn: &mut PgConnection,
     ws: &Ws,
     run: &Run,
+    tools: &Toolbox,
     repeat: Repeat,
 ) -> Result<Vec<String>, Stop> {
     let mut parts = Vec::new();
+    let mut pages = context_ids(&run.context, "page_ids");
+    pages.extend(open_page_id(&run.context));
+    let mut outside = false;
     let selection: String = run
         .context
         .get("selection")
@@ -5028,28 +5105,60 @@ async fn attached(
     if !repeat.records {
         let records = context_records(conn, ws, &run.context).await?;
         if !records.is_empty() {
-            parts.push(format!(
-                "<context>\n{}\n</context>",
-                workspace::compact(&Value::Object(records))
-            ));
+            let records = workspace::compact(&Value::Object(records));
+            outside |= workspace::reads_clip(&records);
+            parts.push(format!("<context>\n{records}\n</context>"));
         }
     }
     if searches_first(&run.context) {
-        parts.extend(found_notes(conn, run).await?);
+        let found = found_notes(conn, run).await?;
+        pages.extend(found.iter().map(|note| note.id));
+        // The server has no text of an end-to-end encrypted note to check.
+        outside |= found.iter().any(|note| marked_untrusted(&note.text));
+        if !found.is_empty() {
+            parts.push(notes_block(&found));
+        }
+    }
+    if outside || holds_clip(conn, run.account_id, &pages).await? {
+        let before = tools.outside();
+        tools.read_outside(Outside::elsewhere());
+        let now = tools.outside();
+        if now != before {
+            store_outside(conn, run.id, &now).await?;
+        }
     }
     Ok(parts)
 }
 
-/// The `<notes>` part of a search-first question: the notes the server
-/// found for its prompt, or where notes are end-to-end encrypted, those the
-/// device found and sent (`found_notes`), which it does only under the
-/// person's consent. None when nothing matched.
-async fn found_notes(conn: &mut PgConnection, run: &Run) -> Result<Option<String>, Stop> {
+/// Whether one of the notes `pages` is a clip. Read from the whole note, as
+/// the part of it that is attached can leave its frontmatter out.
+async fn holds_clip(
+    conn: &mut PgConnection,
+    account: Uuid,
+    pages: &[Uuid],
+) -> Result<bool, sqlx::Error> {
+    if pages.is_empty() {
+        return Ok(false);
+    }
+    let bodies: Vec<String> = sqlx::query_scalar(
+        "SELECT body FROM pages WHERE account_id = $1 AND id = ANY($2) AND body LIKE '---%'",
+    )
+    .bind(account)
+    .bind(pages)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(bodies.iter().any(|body| marked_untrusted(body)))
+}
+
+/// The notes of a search-first question: those the server found for its
+/// prompt, or where notes are end-to-end encrypted, those the device found
+/// and sent (`found_notes`), which it does only under the person's consent.
+async fn found_notes(conn: &mut PgConnection, run: &Run) -> Result<Vec<ask::Found>, Stop> {
     let sealed: bool = sqlx::query_scalar(&format!("SELECT {}", sealed_notes_sql("$1")))
         .bind(run.account_id)
         .fetch_one(&mut *conn)
         .await?;
-    let found: Vec<ask::Found> = if sealed {
+    Ok(if sealed {
         workspace::array(run.context.get("found_notes"))
             .iter()
             .filter_map(|note| {
@@ -5062,10 +5171,10 @@ async fn found_notes(conn: &mut PgConnection, run: &Run) -> Result<Option<String
             .collect()
     } else {
         ask::found(conn, run.account_id, &run.prompt).await?
-    };
-    Ok((!found.is_empty()).then(|| notes_block(&found)))
+    })
 }
 
+/// The `<notes>` part of a search-first question.
 fn notes_block(found: &[ask::Found]) -> String {
     let notes: Vec<String> = found
         .iter()
