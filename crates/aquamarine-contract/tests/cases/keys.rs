@@ -20,6 +20,14 @@ pub const CASES: &[Case] = &[
         encryption_clears_prompts,
     ),
     case(
+        "keys/encryption-clears-titles-in-ai-answers",
+        encryption_clears_titles,
+    ),
+    case(
+        "keys/encryption-clears-note-text-in-ai-changes-and-labels-a-removed-answer-once",
+        encryption_clears_changes,
+    ),
+    case(
         "keys/encryption-pages-keeps-named-versions",
         encryption_named_versions,
     ),
@@ -956,6 +964,155 @@ fn encryption_clears_prompts(env: &Env) -> Outcome {
         ));
     }
     Ok(())
+}
+
+/// Stored answers keep the ids of the records they show, not the titles of
+/// those encrypted since, nor text that may quote them. A task and a
+/// Google event stay plain and keep theirs. An answer still being written
+/// loses its titles when it ends.
+fn encryption_clears_titles(env: &Env) -> Outcome {
+    for collection in ["pages", "calendar_events"] {
+        let ws = env.workspace()?;
+        let note = ws.create("/pages", json!({ "title": "Ideas", "body": "Grow beans" }))?;
+        let task = ws.create("/tasks", json!({ "title": "Water beans" }))?;
+        let day = json!({
+            "title": "Dentist", "starts_at": "2026-12-28T10:00:00Z", "ends_at": "2026-12-28T11:00:00Z",
+        });
+        let event = ws.create("/calendar_events", day)?;
+        let google = env.insert(
+            sqlx::query("INSERT INTO calendar_events (account_id, title, source, starts_at, ends_at, created_at, updated_at) VALUES ($1, 'Swim', 'google', now(), now(), now(), now()) RETURNING id")
+                .bind(ws.account_id),
+        )?;
+        let shown = |note_title: Value, event_title: Value| {
+            json!([
+                { "type": "records", "title": "This week", "empty": null, "items": [
+                    { "kind": "note", "id": note, "title": note_title },
+                    { "kind": "task", "id": task, "title": "Water beans" },
+                    { "kind": "event", "id": event, "title": event_title },
+                    { "kind": "event", "id": google.to_string(), "title": "Swim" },
+                ] },
+                { "type": "sources", "notes": [{ "id": note, "title": note_title }], "web": false, "urls": [] },
+            ])
+        };
+        let plain = shown(json!("Ideas"), json!("Dentist"));
+        let left = match collection {
+            "pages" => shown(Value::Null, json!("Dentist")),
+            _ => shown(json!("Ideas"), Value::Null),
+        };
+        let mut quoting = plain.clone();
+        for block in [
+            json!({ "type": "actions", "items": [{ "label": "Open it", "prompt": "Open Ideas" }] }),
+            json!({ "type": "journal", "links": [{ "words": "dentist", "record": format!("aquamarine/event-{event}") }] }),
+            json!({ "type": "filing", "anchor": null, "kind": "append", "destination_id": note, "title": "Beans", "confidence": 0.9, "reason": "It is about Ideas" }),
+        ] {
+            quoting.as_array_mut().ok_or("no blocks")?.push(block);
+        }
+        let run = |status: &str, tool: &str, blocks: &Value| -> Result<Uuid, String> {
+            env.insert(
+                sqlx::query("INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, context, transcript, blocks, reply, status, created_at, updated_at) VALUES ($1, $2, $3, $1, 'What is on?', '{}', $4, $5, 'Done.', $6, now(), now()) RETURNING id")
+                    .bind(Uuid::new_v4())
+                    .bind(ws.user_id)
+                    .bind(ws.account_id)
+                    .bind(json!([{ "role": "assistant", "content": [{ "type": "tool_use", "name": tool }] }]))
+                    .bind(blocks)
+                    .bind(status.to_string()),
+            )
+        };
+        let read = if collection == "pages" {
+            "notes_get"
+        } else {
+            "events_list"
+        };
+        let other = run("done", "tasks_list", &quoting)?;
+        let reader = run("done", read, &quoting)?;
+        let going = run("running", "tasks_list", &plain)?;
+        encrypt_core(env, &ws, collection)?;
+        // What the agent, which read the records before, writes after it.
+        env.exec(
+            sqlx::query("UPDATE ai_runs SET blocks = $2 WHERE id = $1")
+                .bind(going)
+                .bind(&plain),
+        )?;
+        ws.post(&format!("/ai/runs/{going}/cancel"), json!({}))?
+            .ok()?;
+        for (name, id, want) in [
+            ("an answer from other records", other, &left),
+            ("an answer that read them", reader, &json!([])),
+            ("an answer still being written", going, &left),
+        ] {
+            let kept: Value = env
+                .scalar(sqlx::query_scalar("SELECT blocks FROM ai_runs WHERE id = $1").bind(id))?;
+            if kept != *want {
+                return Err(format!("{collection}: {name} kept {kept}, not {want}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Changes to notes keep none of the notes' text once notes are encrypted,
+/// and a move that waits keeps its folder. An answer that read notes says
+/// that it was removed, and nothing about where it came from.
+fn encryption_clears_changes(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    let (_, run) = super::ai::conversation(&ws)?;
+    let folder = ws.create("/pages", json!({ "title": "Garden", "kind": "folder" }))?;
+    let note = ws.create(
+        "/pages",
+        json!({ "title": "Beans", "body": "Grow beans\n\nWater beans" }),
+    )?;
+    let other = ws.create(
+        "/pages",
+        json!({ "title": "More beans", "body": "Dry beans" }),
+    )?;
+    let moves = json!({ "id": note, "parent_id": folder });
+    for (tool, args) in [
+        ("notes_move", moves.clone()),
+        (
+            "notes_replace_line",
+            json!({ "id": note, "line": "Grow beans", "text": "Sow beans" }),
+        ),
+        (
+            "notes_insert_after",
+            json!({ "id": note, "after": "Sow beans", "text": "Pick beans" }),
+        ),
+        ("notes_merge", json!({ "id": note, "from": other })),
+        ("notes_archive", json!({ "id": note })),
+    ] {
+        let id = super::ai::proposed(&ws, run, tool, args)?;
+        ws.post(&format!("/ai/actions/{id}/apply"), json!({}))?
+            .same("/status", json!("applied"))
+            .map_err(|e| format!("{tool}: {e}"))?;
+    }
+    let waiting = super::ai::proposed(&ws, run, "notes_move", moves.clone())?;
+    let answer = env.insert(
+        sqlx::query("INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, context, transcript, reply, status, created_at, updated_at) VALUES ($1, $2, $3, $1, 'When do I sow?', '{\"search_first\": true}', $4, 'Sow beans in May.', 'done', now(), now()) RETURNING id")
+            .bind(Uuid::new_v4())
+            .bind(ws.user_id)
+            .bind(ws.account_id)
+            .bind(json!([{ "role": "assistant", "content": [{ "type": "tool_use", "name": "notes_get" }] }])),
+    )?;
+    encrypt_core(env, &ws, "pages")?;
+    let kept: Value = env.scalar(
+        sqlx::query_scalar(
+            "SELECT COALESCE(jsonb_agg(to_jsonb(a)), '[]') FROM ai_actions a \
+             WHERE account_id = $1 AND to_jsonb(a)::text ILIKE '%beans%'",
+        )
+        .bind(ws.account_id),
+    )?;
+    if kept != json!([]) {
+        return Err(format!("changes kept the notes' text: {kept}"));
+    }
+    let left: Value = env.scalar(
+        sqlx::query_scalar("SELECT arguments FROM ai_actions WHERE id = $1").bind(waiting),
+    )?;
+    if left != moves {
+        return Err(format!("the move that waits kept {left}, not {moves}"));
+    }
+    ws.get(&format!("/ai/runs/{answer}"))?.same(
+        "/blocks",
+        json!([{ "type": "text", "text": "Removed: this answer read Aquamarine records that are now end-to-end encrypted." }]),
+    )
 }
 
 fn encryption_refusals(env: &Env) -> Outcome {

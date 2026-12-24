@@ -24,6 +24,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
+use super::ai::{self, blocks};
 use super::extension_records as records;
 use super::extensions::{self, CORE, Install};
 use super::keys::{self, Grants, refuse};
@@ -82,6 +83,8 @@ struct Core {
     fields: &'static [&'static str],
     /// Narrows the table to the rows the collection holds.
     scope: &'static str,
+    /// The tools that return the records' text or keep it for Undo, besides
+    /// [`ai::SEALED_TEXT_TOOLS`].
     tools: &'static [&'static str],
 }
 
@@ -92,13 +95,18 @@ const PAGES: Core = Core {
     scope: "",
     tools: &[
         "notes_get",
-        "notes_create",
-        "notes_update",
-        "notes_append",
-        "notes_upsert",
-        "notes_replace_section",
         "notes_list",
         "search",
+        "notes_move",
+        "notes_archive",
+        "notes_restore",
+        "notes_publication_get",
+        "notes_unpublish",
+        "notes_questions",
+        "notes_draft_answer",
+        "notes_check_watches",
+        "notes_reading_digest",
+        "notes_add_results",
     ],
 };
 
@@ -114,13 +122,7 @@ const EVENTS: Core = Core {
         "record_refs",
     ],
     scope: " AND source = 'aquamarine'",
-    tools: &[
-        "events_list",
-        "today",
-        "events_create",
-        "events_update",
-        "events_delete",
-    ],
+    tools: &["events_list", "today", "events_create"],
 };
 
 fn core(collection: &str) -> Option<&'static Core> {
@@ -1119,13 +1121,16 @@ async fn rewrite_attachments(
 /// `ExtensionInstall#redact_ai_history`: earlier AI changes to a collection
 /// that is now end-to-end encrypted kept its data in their arguments,
 /// summary, result and undo snapshot, and a run that called one of its
-/// tools kept what they returned in its transcript.
+/// tools kept what they returned in its transcript. Any answer may show its
+/// records.
 async fn redact_ai_history(
     tx: &mut PgConnection,
     account: Uuid,
     install: &Install,
     collection: &str,
 ) -> Result<(), ApiError> {
+    let listed = Some(collection).filter(|_| install.core());
+    blocks::forget_collection(tx, account, listed).await?;
     // A run still going clears its own when it ends (`agent::forget_sealed_text`);
     // clearing it here would take the prompt from a run not yet started.
     if install.core() && collection == PAGES.table {
@@ -1138,7 +1143,13 @@ async fn redact_ai_history(
         .await?;
     }
     let names: Vec<String> = match core(collection).filter(|_| install.core()) {
-        Some(core) => core.tools.iter().map(|t| (*t).to_string()).collect(),
+        Some(core) => ai::SEALED_TEXT_TOOLS
+            .iter()
+            .filter(|(_, table)| *table == core.table)
+            .map(|(name, _)| name)
+            .chain(core.tools)
+            .map(|name| (*name).to_string())
+            .collect(),
         None if install.core() => Vec::new(),
         None => match install.declaration.get("tools") {
             Some(Value::Array(tools)) => tools
@@ -1152,12 +1163,20 @@ async fn redact_ai_history(
     if names.is_empty() {
         return Ok(());
     }
+    // Without its folder, a waiting `notes_move` would move the note to the
+    // top level. In an extension's tool these can be fields with text.
+    let kept: &[&str] = if install.core() {
+        &["id", "parent_id", "position"]
+    } else {
+        &["id"]
+    };
     let prefix = format!("{}_", install.extension_id.replace('-', "_"));
     for name in &names {
         let short = name.strip_prefix(&prefix).unwrap_or(name).replace('_', " ");
         sqlx::query(
             "UPDATE ai_actions SET arguments = CASE WHEN jsonb_typeof(arguments) = 'object' \
-             AND arguments ? 'id' THEN jsonb_build_object('id', arguments -> 'id') ELSE '{}'::jsonb END, \
+             THEN (SELECT COALESCE(jsonb_object_agg(key, value), '{}') FROM jsonb_each(arguments) \
+               WHERE key = ANY($4)) ELSE '{}'::jsonb END, \
              result = NULL, undo = NULL, summary = $3 WHERE account_id = $1 AND tool = $2",
         )
         .bind(account)
@@ -1166,16 +1185,19 @@ async fn redact_ai_history(
             "{}: {short} (end-to-end encrypted record)",
             install.name
         ))
+        .bind(kept)
         .execute(&mut *tx)
         .await?;
     }
-    // Every provider's transcript names a tool as a JSON string.
+    // Every provider's transcript names a tool as a JSON string. A removed
+    // answer without `search_first` isn't labelled "Not from your notes".
     let patterns: Vec<String> = names
         .iter()
         .map(|name| format!("%{}%", like_escape(&Value::from(name.as_str()).to_string())))
         .collect();
     sqlx::query(
-        "UPDATE ai_runs SET transcript = '[]'::jsonb, question = NULL, reply = $3, updated_at = $4 \
+        "UPDATE ai_runs SET transcript = '[]'::jsonb, question = NULL, blocks = '[]'::jsonb, \
+         context = context - 'search_first', reply = $3, updated_at = $4 \
          WHERE account_id = $1 AND transcript::text LIKE ANY($2)",
     )
     .bind(account)

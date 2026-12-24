@@ -247,12 +247,14 @@ pub(crate) fn is_light(context: &Value) -> bool {
 /// ids of the records shown (`retold_text`). The reply and the question
 /// the client shows stay. An unattended run there loses its transcript only.
 /// Any run that ended loses the memory note text, and the destination
-/// titles and record labels the app sent.
+/// titles and record labels the app sent, and the titles it showed of
+/// records that are encrypted by now.
 pub(crate) async fn forget_sealed_text(
     conn: &mut PgConnection,
     run: Uuid,
 ) -> Result<(), sqlx::Error> {
     crate::routes::workflows::forget_device_notes(conn, run).await?;
+    blocks::forget_sealed_titles(conn, run).await?;
     let context: Option<Value> = sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1")
         .bind(run)
         .fetch_optional(&mut *conn)

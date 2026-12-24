@@ -64,7 +64,7 @@ const PROBLEM_CHARS: usize = 1_000;
 
 /// Tools whose arguments or undo snapshot hold a note's body or an event's
 /// text, by the collection that seals them.
-const SEALED_TEXT_TOOLS: &[(&str, &str)] = &[
+pub(crate) const SEALED_TEXT_TOOLS: &[(&str, &str)] = &[
     ("notes_create", "pages"),
     ("notes_update", "pages"),
     ("notes_append", "pages"),
