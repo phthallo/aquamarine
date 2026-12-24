@@ -139,6 +139,27 @@ describe("files not uploaded yet", () => {
     store.stop();
   });
 
+  it("are asked about at sign-out when the device can't list them", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, store } = await open();
+    server.state.uploadsUnreachable = true;
+    void store.captureChat.sendFiles([png("ridge.png")]);
+    await vi.waitFor(() => expect(store.captureChat.messages[0]?.written).toBeTruthy());
+    await keptOnDevice(store, 1);
+    await store.switchWorkspace("a2");
+    await store.flush();
+    device.state.unreadable = true;
+    const asked = confirmSignOut(store);
+    const dialog = await screen.findByRole("dialog", { name: "Waiting files couldn't be checked" });
+    expect(dialog.textContent).toContain("If you sign out now, you lose any files that haven't uploaded yet.");
+    device.state.unreadable = false;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await asked;
+    expect(store.signedIn).toBe(true);
+    expect(device.stored(FILES)).toContain("ridge.png");
+    store.stop();
+  });
+
   it("of another workspace stop an account deletion, which names the workspace", async () => {
     const { server, store } = await open();
     server.state.uploadsUnreachable = true;

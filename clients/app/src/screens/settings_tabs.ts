@@ -1,5 +1,5 @@
 import type { Store } from "../store";
-import { confirm, confirmLeave } from "./confirm";
+import { confirmLeave } from "./confirm";
 
 // The parts of Settings the shell needs at startup. The Settings screen
 // itself loads on demand (routes.ts), so it stays out of the startup bundle
@@ -17,6 +17,5 @@ export const SETTINGS_TABS: readonly SettingsTab[] = SETTINGS_GROUPS.flatMap((g)
 export const settingsTabSlug = (tab: string) => tab.toLowerCase().replace(/ /g, "-");
 
 export async function confirmSignOut(store: Store) {
-  const ok = store.pending || (await store.filesLostBySignOut()) ? await confirmLeave(store, "Sign out") : await confirm("Sign out of this device?", { action: "Sign out", danger: true });
-  if (ok) store.signOut();
+  if (await confirmLeave(store, "Sign out", "Sign out of this device?")) store.signOut();
 }
