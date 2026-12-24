@@ -796,6 +796,7 @@ export abstract class StoreSaved extends StoreViews {
     this.adopted.clear();
     this.subtasks.clear();
     this.calendars.clear();
+    this.answeredEvents.clear();
     this._unopened = new Map();
     this._sealedEvents.clear();
     this._savedSeq = ++this._saveSeq;

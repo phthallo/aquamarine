@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from "vitest";
-import { deleteNote, finishTask, notice, redoLast, undoLast, undoIn, undoNote, undoWindow } from "../src/notify";
+import { describe, it, expect, onTestFinished, vi } from "vitest";
+import { changesAt, deleteNote, finishTask, notice, redoLast, undoLast, undoIn, undoNote, undoWindow } from "../src/notify";
 import type { Store } from "../src/store";
 import type { Task } from "../src/types";
 
@@ -40,6 +40,17 @@ describe("undo list", () => {
     expect(shown()).toBe("Nothing to redo");
   });
 
+  it("redoes nothing past a change that can't be redone, as the later ones were made to what it added", async () => {
+    const renamed = vi.fn();
+    undoNote("Added event Dentist", () => {});
+    undoNote("Renamed Dentist", () => {}, renamed);
+    await undoLast();
+    await undoLast();
+    await redoLast();
+    expect(shown()).toBe("Nothing to redo");
+    expect(renamed).not.toHaveBeenCalled();
+  });
+
   it("undoes the change on the notice once, though the key is pressed again while that undo runs", async () => {
     let finish!: () => void;
     const undo = vi.fn(() => new Promise<void>((done) => (finish = done)));
@@ -49,6 +60,30 @@ describe("undo list", () => {
     finish();
     await vi.waitFor(() => expect(shown()).toBe("Undone: Name removed"));
     expect(undo).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the Undo button", () => document.querySelector<HTMLButtonElement>("#note button")!.click()],
+    ["Undo in a dialog", () => { undoIn(document.createElement("div")); }]
+  ])("offers Redo in the note where %s was used, and leaves a failed undo with the screen the change was made on", async (_case, undo) => {
+    let route = "tasks/list";
+    let fail = true;
+    changesAt(() => route);
+    onTestFinished(() => changesAt(() => ""));
+    const inNote = (r: string) => r === "page/p1";
+    undoNote("Moved Plan", () => { if (fail) throw new Error("offline"); }, () => {});
+    route = "page/p1";
+    undo();
+    await vi.waitFor(() => expect(shown()).toBe("offline"));
+    expect(await undoLast(inNote)).toBe(false);
+
+    fail = false;
+    undoNote("Moved Pack", () => {}, () => {});
+    route = "page/p2";
+    undo();
+    await vi.waitFor(() => expect(shown()).toBe("Undone: Moved Pack"));
+    expect(await redoLast(inNote)).toBe(false);
+    expect(await redoLast((r) => r === "page/p2")).toBe(true);
   });
 
   it("drops a change from the list once its undo window ends, so Undo reaches the one before", async () => {

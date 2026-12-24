@@ -28,7 +28,7 @@ import { SplitIconButton } from "~/ui/split-icon-button";
 import { Logo } from "~/ui/logo";
 import { COARSE, NARROW, PHONE_BAR_TIGHT, TOUCH_PHONE, useMedia } from "~/ui/responsive";
 import { fmtRelative, isoDate, noteTitle } from "../format";
-import { attempt, notice, redoLast, Refused, skipTask, undoIn, undoLast, undoNote } from "../notify";
+import { attempt, changesAt, notice, redoLast, Refused, skipTask, undoIn, undoLast, undoNote } from "../notify";
 import { isClosed } from "../task_status";
 import { contextTask, trackContextTask } from "../context_task";
 import { PageTree } from "./page_tree";
@@ -753,7 +753,7 @@ export function Shell(props: { store: Store }) {
     // Outside text fields, Undo and Redo walk the list of library changes, one for each press.
     if ((key === "undo" || key === "redo") && !typing && !inAi(e.target)) {
       e.preventDefault();
-      if (!e.repeat) void (key === "redo" ? redoLast() : undoLast());
+      if (!e.repeat) void (key === "redo" ? redoLast : undoLast)(inThisNote());
       return;
     }
     // Search opens from the AI's fields too. With AI off, the AI key opens it.
@@ -975,6 +975,19 @@ export function Shell(props: { store: Store }) {
 
   const head = () => route().split("/")[0];
   const activePage = () => (head() === "page" ? route().split("/")[1] : null);
+  // The route shown in the pane with the keyboard.
+  const keyboardRoute = () => ws.paneRoute() ?? route();
+  changesAt(keyboardRoute);
+  // With the keyboard in a note's pane, whether a change was made in that
+  // note. A note made on this device takes the server's id later.
+  const inThisNote = () => {
+    const [shown, id] = keyboardRoute().split("/");
+    if (shown !== "page" || !id) return undefined;
+    return (at: string) => {
+      const [screen, other = ""] = at.split("/");
+      return screen === "page" && s.serverId(other) === s.serverId(id);
+    };
+  };
   let tree: TreeHandle | undefined;
   // Where a new note or folder from the sidebar or the palette goes: the
   // folder focused in the tree (a focused note's folder), else the folder of
@@ -1120,8 +1133,8 @@ export function Shell(props: { store: Store }) {
       { label: "Reopen closed tab", kind: "Do", glyph: History, keys: keysOf("reopen-tab"), aliases: ["restore tab", "undo close tab"], run: () => { if (!ws.reopenTab()) notice({ text: "No closed tab to reopen" }); } },
       ...(narrow() ? [] : [{ label: "Split right", kind: "Do", glyph: Columns2, aliases: ["side by side", "new pane"], run: () => void ws.splitRight() }]),
       ...(narrow() ? [] : [{ label: sidebar.collapsed() ? "Expand sidebar" : "Collapse sidebar", kind: "Do", glyph: sidebar.collapsed() ? PanelLeftOpen : PanelLeftClose, keys: keysOf("sidebar"), aliases: ["toggle sidebar", "hide sidebar", "show sidebar"], run: sidebar.toggle }]),
-      { label: "Undo", kind: "Do", glyph: Undo2, keys: keysOf("undo"), run: () => void undoLast() },
-      { label: "Redo", kind: "Do", glyph: Redo2, keys: keysOf("redo"), run: () => void redoLast() },
+      { label: "Undo", kind: "Do", glyph: Undo2, keys: keysOf("undo"), run: () => void undoLast(inThisNote()) },
+      { label: "Redo", kind: "Do", glyph: Redo2, keys: keysOf("redo"), run: () => void redoLast(inThisNote()) },
       ...(s.aiEnabled ? [{ label: "Ask AI", kind: "Do", glyph: MessageSquare, keys: keysOf("ask"), aliases: ["assistant"], run: openAi }] : []),
       focus
         ? { label: "Stop focus session", kind: "Do", glyph: CircleStop, aliases: ["timer"], run: () => attempt(() => s.finishFocus(focus.id, "stopped")) }

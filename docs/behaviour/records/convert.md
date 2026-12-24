@@ -84,7 +84,7 @@ If the workspace cannot write sealed notes or events yet (keys not loaded), the 
 
 If removing the original fails, the new record is removed again, the error shows, and nothing changes.
 
-Undo removes the new record and, for Convert, brings the original back, in one step. The original comes back first, so when it cannot, the new record stays. When the new record's sheet is still open, Undo closes it without asking, and a Save from it writes nothing. When the new note is the page shown, Undo goes to the notes list.
+Undo removes the new record and, for Convert, brings the original back, in one step. When the new record was edited since, Undo changes nothing and says so. The original comes back first, so when it cannot, the new record stays. When the new record's sheet is still open, Undo closes it without asking, and a Save from it writes nothing. When the new note is the page shown, Undo goes to the notes list.
 
 ## What carries over
 

@@ -546,6 +546,25 @@ describe("task editor", () => {
     store.stop();
   });
 
+  it("keeps the event of a conversion that was edited since, and doesn't bring back the task", async () => {
+    const tasks = [{ id: "t1", title: "Pack", status: "inbox", position: 1, tags: [], due_on: "2026-11-05" }];
+    const { dialog, store, server, closed } = await open({ id: "t1" }, { tasks });
+    await pickMenu(q<HTMLButtonElement>(dialog, "[aria-label='More actions']"), ["Convert to", "Event"]);
+    await closed;
+    const sheet = await vi.waitFor(() => document.querySelector<HTMLElement>(".event-editor") ?? Promise.reject(new Error("no event sheet")));
+    const undo = document.querySelector<HTMLButtonElement>("#note button")!;
+    type(q(sheet, "#event-title"), "Pack bags");
+    submit(sheet);
+    await vi.waitFor(() => expect(document.querySelector(".event-editor")).toBeNull());
+    await store.flush();
+    undo.click();
+    await vi.waitFor(() => expect(document.getElementById("note")!.textContent).toContain("undo would lose that edit"));
+    await store.flush();
+    expect(store.tasks.has("t1")).toBe(false);
+    expect(server.state.events.map((e: { title: string }) => e.title)).toContain("Pack bags");
+    store.stop();
+  });
+
   it("suggests lengths from done tasks and sets one only when tapped", async () => {
     await wasmReady;
     const done = (id: string, title: string, estimated: number, actual: number) =>

@@ -107,7 +107,8 @@ export function reviewChangeSet(store: Store, opts: ReviewOptions): Promise<Appl
       if (!applied) return;
       const made: Applied = applied;
       setActions((list) => list.map((a) => (picked.includes(a) ? { ...a, status: "applied" } : a)));
-      undoNote(kindSummary(picked, true), () => undoApplied(store, made, opts.pauseWorkflow));
+      const text = kindSummary(picked, true);
+      undoNote(text, undoApplied(store, made, text, opts.pauseWorkflow));
       close(made);
     };
     const item = (action: AiAction, tick: JSX.Element | null) => {

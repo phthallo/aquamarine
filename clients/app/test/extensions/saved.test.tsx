@@ -698,8 +698,20 @@ describe("where notes are encrypted", () => {
     await screen.findByRole("button", { name: "Mark as read" });
     expect(!!screen.queryByRole("button", { name: "Cite" })).toBe(cites);
     if (!cites) return;
-    press("Cite");
-    await vi.waitFor(async () => expect((await w.host.collectionRecords("citations", "refs")).map((r) => r.data)).toEqual([expect.objectContaining({ url: TIDES, title: "How tides work" })]));
+    const refs = () => w.host.collectionRecords("citations", "refs");
+    const cite = async () => {
+      press("Cite");
+      await vi.waitFor(async () => expect((await refs()).map((r) => r.data)).toEqual([expect.objectContaining({ url: TIDES, title: "How tides work" })]));
+      await vi.waitFor(() => expect(document.getElementById("note")!.textContent).toContain("Added to References"));
+    };
+    await cite();
+    await undoLast();
+    expect(await refs()).toEqual([]);
+
+    await cite();
+    await w.host.updateRecord("citations", "refs", (await refs())[0].id, { title: "Tides, explained" });
+    await undoLast();
+    expect((await refs()).map((r) => r.data?.title)).toEqual(["Tides, explained"]);
   });
 
   const LINKS = /The link isn't read yet/;

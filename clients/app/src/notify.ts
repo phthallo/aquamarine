@@ -4,6 +4,7 @@ import type { Task } from "./types";
 import { ApiError, Superseded } from "./api";
 import { columnOf, isClosed } from "./task_status";
 import { NARROW } from "./ui/responsive";
+import { madeFields } from "./task_restore";
 import { blockedText, openBlockers } from "./views/task_meta";
 
 let noteTimer: ReturnType<typeof setTimeout> | undefined;
@@ -492,7 +493,7 @@ function placeNote() {
 // note shows the newest; Ctrl+Z (⌘Z) outside a text field walks back through
 // the list however long ago a change was made. A change without `redo` can
 // be undone but not done again.
-interface Change extends Placed { text: string; undo: () => unknown; redo?: (() => unknown) | undefined; gone: string }
+interface Change extends Placed { text: string; undo: () => unknown; redo?: (() => unknown) | undefined; gone: string; route?: string }
 // `within`: the element the change was made on, for Undo in a dialog, which
 // reaches only that dialog's changes. `dropped` runs when the change leaves
 // the list because it is full or cleared.
@@ -500,6 +501,14 @@ interface Placed { within?: (() => Element) | undefined; dropped?: (() => void) 
 const UNDO_KEPT = 100;
 const undos: Change[] = [];
 const redos: Change[] = [];
+
+// The shell's route, kept with each change: in a note, Undo and Redo reach
+// only the changes made there (`Here`).
+let routeNow = () => "";
+export function changesAt(route: () => string) {
+  routeNow = route;
+}
+export type Here = (route: string) => boolean;
 
 // After a workspace switch or sign-out nothing from before can be undone.
 export function clearUndo() {
@@ -516,6 +525,7 @@ function offerUndo(text: string, change: Change, label = "Undo") {
 }
 
 function remember(change: Change) {
+  change.route = routeNow();
   undos.push(change);
   if (undos.length > UNDO_KEPT) undos.shift()!.dropped?.();
   redos.length = 0;
@@ -694,11 +704,13 @@ export function undoIn(dialog: Element) {
   return true;
 }
 
-export async function undoLast() {
+// With `here`, for the note on screen, only the newest change made there. One
+// made elsewhere is undone only while the message on screen offers its Undo.
+export async function undoLast(here?: Here) {
   const wait = waits.at(-1);
   if (wait) { wait.cancel(); return true; }
-  const change = undos.at(-1);
-  if (!change) { notice({ text: "Nothing to undo" }); return false; }
+  const change = undos.filter((c) => !here || c === noteChange || here(c.route!)).at(-1);
+  if (!change) { notice({ text: here ? "Nothing to undo in this note outside its text" : "Nothing to undo" }); return false; }
   return undoChange(change);
 }
 
@@ -707,17 +719,30 @@ async function undoChange(change: Change) {
   if (at < 0) { notice({ text: change.gone }); return false; }
   undos.splice(at, 1);
   if (merging?.change === change) merging = null;
+  // Where it was undone, its Redo is reached too.
+  const route = routeNow();
   const text = await turn("Undone", change.undo, undos, at, change);
   if (!text) return false;
+  change.route = route;
+  // The changes undone before this one were made after it, and may be to a
+  // record this undo removed.
   if (change.redo) redos.push(change);
-  notice({ text, action: change.redo ? { label: "Redo", run: () => { void redoLast(); } } : undefined });
+  else redos.length = 0;
+  notice({ text, action: change.redo ? { label: "Redo", run: () => { void redoChange(change); } } : undefined });
   return true;
 }
 
-export async function redoLast() {
-  const change = redos.pop();
-  if (!change?.redo) { notice({ text: "Nothing to redo" }); return false; }
-  const text = await turn("Redone", change.redo, redos, redos.length, change);
+export async function redoLast(here?: Here) {
+  const change = redos.filter((c) => !here || here(c.route!)).at(-1);
+  if (!change) { notice({ text: here ? "Nothing to redo in this note outside its text" : "Nothing to redo" }); return false; }
+  return redoChange(change);
+}
+
+async function redoChange(change: Change) {
+  const at = redos.indexOf(change);
+  if (at < 0) { notice({ text: "Nothing to redo" }); return false; }
+  redos.splice(at, 1);
+  const text = await turn("Redone", change.redo!, redos, at, change);
   if (!text) return false;
   undos.push(change);
   offerUndo(text, change);
@@ -739,20 +764,68 @@ export function editedSince(store: Store, id: string, saved: Fields) {
   // Closing or reopening a task moves it between columns, and done and won't
   // do share one.
   const values = (task: Task) => ({ ...pick(task, saved), ...("board_column" in saved && isClosed(task) && { board_column: task.status }) }) as Record<string, unknown>;
-  // A link to a record made on this device takes the server's id later.
-  const comparable = (key: string, value: unknown) => {
-    if (key === "scheduled_at" && value) return Date.parse(String(value));
-    if (Array.isArray(value)) return [...value].sort().join("\n");
-    return typeof value === "string" ? store.serverId(value) : value ?? null;
-  };
   const now = () => store.tasks.get(store.serverId(id));
   // Until the server has answered, the store may show another value than was sent.
   const shown = now();
   const left: Record<string, unknown>[] = shown ? [saved, values(shown)] : [saved];
   return () => {
     const task = now();
-    return !!task && Object.entries(values(task)).some(([k, v]) => !left.some((l) => comparable(k, l[k]) === comparable(k, v)));
+    return !!task && Object.entries(values(task)).some(([k, v]) => !left.some((l) => sameValue(store, k, l[k], v)));
   };
+}
+
+// The server may write a value in another form: a record made on this device
+// takes the server's id, also inside a text or a reference, tags are
+// normalized, and an empty field can be null, "", 0 or false.
+export function sameValue(store: Store, key: string, a: unknown, b: unknown) {
+  const comparable = (value: unknown): unknown => {
+    if (value && ["scheduled_at", "starts_at", "ends_at"].includes(key)) return Date.parse(String(value));
+    if (Array.isArray(value)) return value.map(comparable).sort().join("\n");
+    if (typeof value !== "string") return value || null;
+    if (key === "tags") return value.toLowerCase().replaceAll(" ", "-");
+    return store.serverId(value.replace(/local-[0-9a-f-]{36}/g, (id) => store.serverId(id))) || null;
+  };
+  return (comparable(a) || null) === (comparable(b) || null);
+}
+
+// Called right after a task was made: answers whether it was edited or
+// finished since, which undoing the add would lose.
+export function taskEditedSince(store: Store, id: string) {
+  const task = () => store.tasks.get(store.serverId(id));
+  const made = task();
+  if (!made) return () => false;
+  const edited = editedSince(store, id, madeFields(made));
+  const closed = isClosed(made);
+  return () => edited() || (!closed && !!task() && isClosed(task()!));
+}
+
+const EVENT_KEPT = ["title", "starts_at", "ends_at", "all_day", "location", "meeting_url", "description", "recurrence", "excluded_dates", "tags", "record_refs"] as const;
+
+// `taskEditedSince` for an event.
+export function eventEditedSince(store: Store, id: string) {
+  const made = store.eventNow(id);
+  return () => {
+    const now = store.eventNow(store.serverId(id));
+    return !!made && !!now && !now.locked && EVENT_KEPT.some((k) => !sameValue(store, k, made[k], now[k]));
+  };
+}
+
+// The undo of an added event.
+export function undoEvent(store: Store, id: string) {
+  const edited = eventEditedSince(store, id);
+  return () => {
+    if (edited()) throw new EditedSince("undo");
+    store.deleteEvent(store.serverId(id));
+  };
+}
+
+// Undo of added tasks: deletes those not edited since and answers them.
+export interface MadeTask { id: string; edited: () => boolean }
+export function deleteMade<T extends MadeTask>(store: Store, made: T[]) {
+  return runAll(made, async ({ id, edited }) => {
+    if (edited()) throw new EditedSince("undo");
+    await store.deleteTask(store.serverId(id));
+  });
 }
 
 // Saves `patch` on `task` with `save` and answers how to undo and redo it.
