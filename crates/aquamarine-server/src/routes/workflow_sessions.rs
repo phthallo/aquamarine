@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use aquamarine_core::untrusted;
 
+use super::ai::agent;
 use super::members::{notes_sealed, system_note};
 use crate::changes::Changes;
 use crate::params::Params;
@@ -41,13 +42,15 @@ pub(crate) struct Next {
     number: i64,
     plan_id: Uuid,
     plan: String,
-    untrusted: bool,
+    /// The mark of the run that wrote the plan, when it had read outside
+    /// text.
+    outside: Option<Value>,
 }
 
 impl Next {
     /// What follows the workflow's instructions in the run's prompt.
     pub(crate) fn prompt(&self) -> String {
-        let plan = if self.untrusted {
+        let plan = if self.outside.is_some() {
             untrusted::wrap("the session's plan note", &self.plan)
         } else {
             self.plan.clone()
@@ -70,9 +73,10 @@ impl Next {
         context["session_plan"] = json!(self.plan_id.to_string());
         // The run starts as one that has read outside text, so the member's
         // settings for sending after such a read hold from its first call.
-        if self.untrusted {
-            context["session_untrusted"] = json!(true);
-            context["untrusted_read"] = json!(true);
+        if let (Some(context), Some(Value::Object(outside))) =
+            (context.as_object_mut(), &self.outside)
+        {
+            context.extend(outside.clone());
         }
     }
 }
@@ -126,7 +130,7 @@ pub(crate) async fn next(
         number: runs + 1,
         plan_id,
         plan: plan.unwrap_or_default().chars().take(PLAN_CHARS).collect(),
-        untrusted: context.get("session_untrusted") == Some(&json!(true)),
+        outside: agent::passed_on(&context),
     }))
 }
 
@@ -162,14 +166,12 @@ pub(crate) fn refusal(context: &Map<String, Value>, read_sealed: bool) -> Option
 
 /// `session_continue` for the run `run` of the workflow `workflow`: keeps
 /// `plan` in the session's note, made on the first call, and marks the run
-/// to be followed. `outside` is whether the run has read text from outside
-/// the workspace, which the next run then reads as data. Answers the text
-/// for the model, whether it is an error, and the changes to send.
+/// to be followed. Answers the text for the model, whether it is an error,
+/// and the changes to send.
 pub(crate) async fn keep_plan(
     conn: &mut PgConnection,
     run: Uuid,
     input: &Value,
-    outside: bool,
 ) -> Result<(String, bool, Option<Events>), ApiError> {
     let plan = input
         .get("plan")
@@ -242,14 +244,12 @@ pub(crate) async fn keep_plan(
         &Params(attrs),
     )
     .await?;
-    let untrusted = outside || context.get("session_untrusted") == Some(&json!(true));
     sqlx::query("UPDATE ai_runs SET session_id = $2, context = context || $3 WHERE id = $1")
         .bind(run)
         .bind(session)
         .bind(json!({
             "session_next": true,
             "session_plan": note.to_string(),
-            "session_untrusted": untrusted,
         }))
         .execute(&mut *conn)
         .await?;
@@ -335,12 +335,12 @@ mod tests {
 
     #[test]
     fn the_next_runs_prompt_quotes_a_plan_written_after_outside_text() {
-        let next = |untrusted, number| Next {
+        let next = |untrusted: bool, number| Next {
             id: Uuid::nil(),
             number,
             plan_id: Uuid::nil(),
             plan: "Step 2: compare the fares.".into(),
-            untrusted,
+            outside: untrusted.then(|| json!({ "untrusted_read": true })),
         };
         let plain = next(false, 2).prompt();
         assert!(plain.contains("run 2 of at most 8"));

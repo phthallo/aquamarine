@@ -391,7 +391,7 @@ fn drafted(ws: &Workspace, server: Uuid, run: Uuid) -> Result<Uuid, String> {
 
 /// Accepting a read would give its answer to nobody, so a listed read that
 /// can't run is refused instead of filed: one that is off names its switch,
-/// and one held back by another service's text names that setting. The
+/// and one held back by text from an unlisted server names that setting. The
 /// model reads a Slack thread, then searches Gmail, and is told the same
 /// through `call_tool`.
 fn reads_never_wait(env: &Env) -> Outcome {
@@ -453,7 +453,16 @@ fn reads_never_wait(env: &Env) -> Outcome {
         )
     };
 
+    let list = |preset: Option<&'static str>| {
+        ws.env.exec(
+            sqlx::query("UPDATE remote_mcp_servers SET preset = $2 WHERE id = $1")
+                .bind(chat)
+                .bind(preset),
+        )
+    };
+
     for (earlier, called) in ["by name", "through call_tool"].into_iter().enumerate() {
+        list(Some("slack"))?;
         allow(mail, json!([]))?;
         allow(chat, json!([]))?;
         run(&ws, mail, true)?.same("/actions", json!([]))?;
@@ -469,6 +478,7 @@ fn reads_never_wait(env: &Env) -> Outcome {
             ));
         }
 
+        list(None)?;
         allow(mail, json!(["gmail_search_threads"]))?;
         allow(chat, json!(["slack_read_thread"]))?;
         run(&ws, mail, true)?.same("/actions", json!([]))?;
@@ -476,7 +486,7 @@ fn reads_never_wait(env: &Env) -> Outcome {
              (Settings › Behaviour: After reading outside text, sending out: Ask).";
         if told().last().map(String::as_str) != Some(refused) || read() != (earlier + 1, 0) {
             return Err(format!(
-                "{called}, after Slack's text, the model was told {:?}, after {:?} reads",
+                "{called}, after an unlisted server's text, the model was told {:?}, after {:?} reads",
                 told(),
                 read()
             ));

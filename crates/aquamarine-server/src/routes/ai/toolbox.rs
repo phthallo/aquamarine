@@ -625,9 +625,11 @@ pub(super) struct Toolbox {
 /// built again from its row, or a reply that carries on its transcript,
 /// holds to the send rules.
 const UNTRUSTED_READ: &str = "untrusted_read";
-/// Beside it, where the text came from: connection ids, and `ELSEWHERE`.
+/// Beside it, where the text came from: connection ids, `ELSEWHERE` and
+/// `SERVER`.
 const UNTRUSTED_FROM: &str = "untrusted_from";
 const ELSEWHERE: &str = "other";
+const SERVER: &str = "server";
 
 /// Where the outside text a run has read came from.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -636,6 +638,8 @@ pub(super) struct Outside {
     services: BTreeSet<Uuid>,
     /// Anything else: the web, a clip, a form or another MCP server.
     elsewhere: bool,
+    /// Whether another MCP server's answer is among `elsewhere`.
+    server: bool,
 }
 
 impl Outside {
@@ -644,7 +648,11 @@ impl Outside {
         match tool.kind() {
             Kind::ServiceRead(id) => Self {
                 services: BTreeSet::from([Uuid::from_u128(id)]),
-                elsewhere: false,
+                ..Self::default()
+            },
+            Kind::Remote => Self {
+                server: true,
+                ..Self::elsewhere()
             },
             _ => Self::elsewhere(),
         }
@@ -652,8 +660,8 @@ impl Outside {
 
     pub(super) fn elsewhere() -> Self {
         Self {
-            services: BTreeSet::new(),
             elsewhere: true,
+            ..Self::default()
         }
     }
 
@@ -670,7 +678,10 @@ impl Outside {
                 Some(id) => {
                     read.services.insert(id);
                 }
-                None => read.elsewhere = true,
+                None => {
+                    read.elsewhere = true;
+                    read.server |= source.as_str() == Some(SERVER);
+                }
             }
         }
         if read.any() { read } else { Self::elsewhere() }
@@ -683,6 +694,7 @@ impl Outside {
             .iter()
             .map(Uuid::to_string)
             .chain(self.elsewhere.then(|| ELSEWHERE.to_string()))
+            .chain(self.server.then(|| SERVER.to_string()))
             .collect();
         json!({ UNTRUSTED_READ: true, UNTRUSTED_FROM: from })
     }
@@ -694,14 +706,27 @@ impl Outside {
     pub(super) fn add(&mut self, other: Self) {
         self.services.extend(other.services);
         self.elsewhere |= other.elsewhere;
+        self.server |= other.server;
     }
 
-    /// The one connection all of it came from.
-    fn only_service(&self) -> Option<u128> {
-        match (self.elsewhere, self.services.len()) {
-            (false, 1) => self.services.first().map(Uuid::as_u128),
-            _ => None,
-        }
+    /// The mark of a run that goes on from text a run with this mark wrote,
+    /// a plan or a handoff: the same sources, and never only services.
+    /// `None` when that run read nothing from outside.
+    pub(super) fn passed_on(mut self) -> Option<Value> {
+        self.any().then(|| {
+            self.elsewhere = true;
+            self.to_context()
+        })
+    }
+
+    /// Whether all of it came from connected services.
+    fn only_services(&self) -> bool {
+        !self.elsewhere && !self.services.is_empty()
+    }
+
+    /// Whether any of it came from a server the member connected.
+    fn service_read(&self) -> bool {
+        self.server || !self.services.is_empty()
     }
 }
 
@@ -924,9 +949,12 @@ impl Toolbox {
             labels: Labels {
                 sealed_read: self.has_read(),
                 untrusted_read: outside.any(),
-                only_service: outside.only_service(),
+                only_services: outside.only_services(),
+                service_read: outside.service_read(),
             },
             rules: self.rules,
+            own_after_outside: self.workflow_sets("after_outside"),
+            written: false,
             limited: self.limited.is_some() || self.caller.is_some(),
             keyed: self.reads.is_some(),
             save_after_read: self.after_read.save,
@@ -934,9 +962,20 @@ impl Toolbox {
         }
     }
 
-    /// The rule for a call of `tool` now.
-    pub(super) fn verdict(&self, tool: &Tool) -> Verdict {
-        labels::decide(&self.standing(), tool.sink(), tool.kind())
+    /// Whether the workflow has a send setting of its own under `key`.
+    fn workflow_sets(&self, key: &str) -> bool {
+        let own = self.workflow_rules.get(key).and_then(Value::as_str);
+        own.and_then(Rule::parse).is_some()
+    }
+
+    /// The rule for a call of `tool` now. `written`: the person or the
+    /// workflow wrote the address or the words it sends.
+    pub(super) fn verdict(&self, tool: &Tool, written: bool) -> Verdict {
+        let run = labels::Run {
+            written,
+            ..self.standing()
+        };
+        labels::decide(&run, tool.sink(), tool.kind())
     }
 
     /// What a call held or blocked by `verdict` is told, and what its
@@ -953,15 +992,11 @@ impl Toolbox {
     /// `reason` with the workflow's own settings named where they decided.
     fn naming_settings(&self, verdict: Verdict, reason: String) -> String {
         let key = match verdict.setting {
-            Some(Setting::AfterOutside) => "after_outside",
+            Some(Setting::AfterOutside | Setting::AfterService) => "after_outside",
             Some(Setting::AfterSealed) => "after_sealed",
             _ => "",
         };
-        if self
-            .workflow_rules
-            .get(key)
-            .is_some_and(|rule| rule.is_string())
-        {
+        if self.workflow_sets(key) {
             reason.replace(labels::SETTINGS, "this workflow's settings")
         } else {
             reason
@@ -1262,9 +1297,14 @@ impl Toolbox {
         format!("Waits for you because this run read encrypted {read} and {changed} not encrypted.")
     }
 
-    /// Whether `web_search` is refused now, by the rule table.
+    /// Whether `web_search` is refused now because of what the run read
+    /// encrypted. What it read from a service is `agent::handle`'s to check.
     fn search_refused(&self) -> bool {
-        labels::decide(&self.standing(), Sink::Outbound, Kind::WebSearch).rule != Rule::Allow
+        let run = labels::Run {
+            written: true,
+            ..self.standing()
+        };
+        labels::decide(&run, Sink::Outbound, Kind::WebSearch).rule != Rule::Allow
     }
 
     /// Whether a search now uses the grant's permission to search after
@@ -1315,6 +1355,19 @@ impl Toolbox {
             (true, false) => "\n\nOnce this run has read encrypted data, web search is refused. Search the web first, before reading encrypted records.".into(),
             (false, true) => "\n\nOnce this run has read encrypted data, its changes outside encrypted records wait for the person instead of being saved.".into(),
             (false, false) => String::new(),
+        }
+    }
+
+    /// The system prompt's sentence on the order of reads, for a run that has
+    /// both services and the web.
+    pub(super) fn web_first_rule(&self) -> &'static str {
+        let web = self.find(WEB_FETCH).is_some() || self.find(WEB_SEARCH).is_some();
+        let allowed =
+            self.workflow_sets("after_outside") && self.rules.after_outside == Rule::Allow;
+        if web && !self.remote.is_empty() && !allowed {
+            "Once this run has read a connected service, it opens only addresses, and searches only for words, that the person or the workflow's instructions gave. When you need other pages or searches, do those first.\n"
+        } else {
+            ""
         }
     }
 
@@ -2362,7 +2415,11 @@ mod tests {
         let (one, two) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let service = |id| Outside {
             services: BTreeSet::from([id]),
-            elsewhere: false,
+            ..Outside::default()
+        };
+        let server = Outside {
+            server: true,
+            ..Outside::elsewhere()
         };
         let with = |parts: &[Outside]| {
             let mut all = Outside::default();
@@ -2371,32 +2428,37 @@ mod tests {
             }
             all
         };
-        for (read, only) in [
-            (with(&[service(one)]), Some(1)),
-            (with(&[service(one), service(one)]), Some(1)),
-            (with(&[service(one), service(two)]), None),
-            (with(&[service(one), Outside::elsewhere()]), None),
-            (Outside::elsewhere(), None),
+        for (read, only, any_service) in [
+            (with(&[service(one)]), true, true),
+            (with(&[service(one), service(two)]), true, true),
+            (with(&[service(one), Outside::elsewhere()]), false, true),
+            (with(&[Outside::elsewhere(), service(one)]), false, true),
+            (with(&[Outside::elsewhere(), server.clone()]), false, true),
+            (server, false, true),
+            (Outside::elsewhere(), false, false),
         ] {
-            assert_eq!(read.only_service(), only, "{read:?}");
+            assert_eq!(read.only_services(), only, "{read:?}");
+            assert_eq!(read.service_read(), any_service, "{read:?}");
             let stored = read.to_context();
             assert_eq!(Outside::of_context(stored.as_object().unwrap()), read);
+            let passed = read.clone().passed_on().unwrap();
+            let passed = Outside::of_context(passed.as_object().unwrap());
+            assert!(!passed.only_services(), "{read:?}");
+            assert_eq!(passed.service_read(), any_service, "{read:?}");
         }
+        assert!(Outside::default().passed_on().is_none());
 
         let of = |context: Value| Outside::of_context(context.as_object().unwrap());
         assert!(!of(json!({})).any());
         assert!(!of(json!({ "untrusted_from": [one] })).any());
-        // A label whose sources are missing or can't be read is never one
+        // A label whose sources are missing or can't be read is never a
         // service's.
         for from in [json!(null), json!([]), json!("x"), json!([7])] {
             let read = of(json!({ "untrusted_read": true, "untrusted_from": from }));
             assert_eq!(read, Outside::elsewhere(), "{from}");
         }
         assert_eq!(of(json!({ "untrusted_read": true })), Outside::elsewhere());
-        assert_eq!(
-            of(json!({ "untrusted_read": true, "untrusted_from": [one, 7] })).only_service(),
-            None
-        );
+        assert!(!of(json!({ "untrusted_read": true, "untrusted_from": [one, 7] })).only_services());
     }
 
     #[test]

@@ -559,7 +559,8 @@ fn applied(ws: &Workspace, change: Uuid) -> Result<(String, Option<String>), Str
 /// starts at once with the handoff in its context and prompt. A chain stops
 /// after two handoffs and never goes back to an agent in it; an agent's run
 /// can't assign another agent with `tasks_update`; Undo gives the task back
-/// and cancels the run while it waits.
+/// and cancels the run while it waits. A handoff from a run that read outside
+/// text starts one marked the same, with the plan quoted.
 fn handoffs(env: &Env) -> Outcome {
     let (ws, _) = with_model(env)?;
     let researcher = add_agent(
@@ -576,10 +577,12 @@ fn handoffs(env: &Env) -> Outcome {
     );
     let task = ws.create("/tasks", json!({ "title": "Draft venue email" }))?;
     let unattended = json!({ "unattended": true, "saves": false });
+    let service = Uuid::new_v4().to_string();
     let handed = run_change(
         &ws,
         from,
-        unattended.clone(),
+        json!({ "unattended": true, "saves": false,
+            "untrusted_read": true, "untrusted_from": [service] }),
         "tasks_hand_off",
         json!({ "id": task, "agent": "writer", "plan": "Venue picked: Hall B." }),
     )?;
@@ -612,6 +615,15 @@ fn handoffs(env: &Env) -> Outcome {
         || !prompt.contains("Venue picked: Hall B.")
     {
         return Err(format!("Writer's prompt: {prompt}"));
+    }
+    let context = &started["context"];
+    if context["untrusted_read"] != json!(true)
+        || context["untrusted_from"] != json!([service, "other"])
+        || !prompt.contains("<outside_text source=\"the handoff's plan note\">")
+    {
+        return Err(format!(
+            "Researcher read outside text, and Writer's run started as {started}"
+        ));
     }
     let plan: String = env.scalar(
         sqlx::query_scalar(
