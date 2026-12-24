@@ -273,7 +273,7 @@ pub(super) async fn run(
         }
         // Both read the whole workspace, so every sealed note was skipped.
         FIND_MERGES => (
-            tidy::find_merges(&mut conn, (user, account), &run, now).await?,
+            tidy::find_merges(&mut conn, (user, account), &run, now, ws.zone).await?,
             NaiveDateTime::default(),
         ),
         FIND_HOMES => {

@@ -29,6 +29,22 @@ pub const CASES: &[Case] = &[
         merge_tasks,
     ),
     case(
+        "notes-agents/a-merged-task-keeps-the-other-ones-date-project-and-assignee",
+        merge_keeps_fields,
+    ),
+    case(
+        "notes-agents/a-merge-and-its-undo-remind-each-member-of-a-time-once",
+        merge_reminders,
+    ),
+    case(
+        "notes-agents/a-merge-in-an-auto-workflow-waits-and-names-the-repeat-it-ends",
+        workflow_merge_waits,
+    ),
+    case(
+        "notes-agents/a-merge-in-a-capture-waits-and-tells-equal-titles-apart",
+        merge_waits,
+    ),
+    case(
         "notes-agents/opposite-merges-lock-records-in-one-order",
         merge_lock_order,
     ),
@@ -174,6 +190,14 @@ fn merge_tasks(env: &Env) -> Outcome {
         "/tasks",
         json!({ "title": "Call the hall", "parent_id": newer }),
     )?;
+    // The finder leaves a repeating task and a done one with that title alone.
+    ws.create(
+        "/tasks",
+        json!({ "title": "Book venue", "due_on": "2026-12-28", "recurrence": "weekly" }),
+    )?;
+    let finished = ws.create("/tasks", json!({ "title": "Book venue" }))?;
+    ws.post(&format!("/tasks/{finished}/complete"), json!({}))?
+        .ok()?;
     reminded("sent", &[false])?;
     age_edits(env, &ws)?;
     let finder = workflow(&ws, "notes_find_merges", false)?;
@@ -200,7 +224,8 @@ fn merge_tasks(env: &Env) -> Outcome {
     ws.get(&format!("/tasks/{newer}"))?.status(404)?;
     ws.get(&format!("/tasks/{child}"))?
         .same("/parent_id", json!(older))?;
-    reminded("merged", &[])?;
+    // The time moved too, so the reminder is listed for the task that stays.
+    reminded("merged", &[true])?;
     // A merge accepted before `tasks` had this column stored a row without it.
     let stripped = env.exec(
         sqlx::query(
@@ -224,6 +249,232 @@ fn merge_tasks(env: &Env) -> Outcome {
     kept.same("/notes", json!("Town hall"))?;
     kept.same("/tags", json!([]))?;
     Ok(())
+}
+
+/// The task that stays takes what it lacks. Where both have a value it keeps
+/// its own, and the result names the one that goes. Undo puts both back.
+fn merge_keeps_fields(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    let (_, run) = super::ai::conversation(&ws)?;
+    let home = ws.create("/projects", json!({ "name": "Home" }))?;
+    let work = ws.create("/projects", json!({ "name": "Work" }))?;
+    let paid = ws.create("/tasks", json!({ "title": "Get paid" }))?;
+    let from = json!({ "title": "Pay rent", "due_on": "2026-12-28", "project_id": home,
+        "assignee_id": ws.user_id.to_string(), "priority": 2, "duration_minutes": 20,
+        "recurrence": "monthly" });
+    let own = json!({ "title": "Pay rent", "due_on": "2026-12-30", "project_id": work,
+        "assignee_id": ws.user_id.to_string(), "priority": 1, "duration_minutes": 45,
+        "recurrence": "weekly" });
+    let mut filled = from.clone();
+    filled["recurrence"] = Value::Null;
+    for (step, into, want, not_kept) in [
+        (
+            "one is empty",
+            json!({ "title": "Pay rent" }),
+            &filled,
+            json!({ "recurrence": "monthly", "blocked_by": ["Get paid"] }),
+        ),
+        (
+            "both differ",
+            own.clone(),
+            &own,
+            json!({ "due_on": "2026-12-28", "project": "Home", "recurrence": "monthly",
+                "priority": 2, "duration_minutes": 20, "blocked_by": ["Get paid"] }),
+        ),
+    ] {
+        let kept = ws.create("/tasks", into)?;
+        let mut waits = from.clone();
+        waits["blocked_by"] = json!([paid]);
+        let gone = ws.create("/tasks", waits)?;
+        let read = |id: &str| -> Result<Value, String> {
+            let task = ws.get(&format!("/tasks/{id}"))?;
+            task.ok()?;
+            let mut fields = json!({});
+            for key in from.as_object().into_iter().flat_map(|f| f.keys()) {
+                fields[key] = task.body[key].clone();
+            }
+            Ok(fields)
+        };
+        let before = (read(&kept)?, read(&gone)?);
+        let merge =
+            super::ai::proposed(&ws, run, "tasks_merge", json!({ "id": kept, "from": gone }))?
+                .to_string();
+        let done = ws.post(&format!("/ai/actions/{merge}/apply"), json!({}))?;
+        done.same("/status", json!("applied"))?;
+        done.same("/result/not_kept", not_kept)?;
+        let merged = read(&kept)?;
+        if merged != *want {
+            return Err(format!("{step}: merged into {merged}"));
+        }
+        undo(&ws, &merge)?;
+        let after = (read(&kept)?, read(&gone)?);
+        if after != before {
+            return Err(format!("{step}: undo left {after:?}, not {before:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// Each member is reminded of a time once, whichever of the merged tasks
+/// they read it for, and a member who wasn't reminded of it yet still is.
+fn merge_reminders(env: &Env) -> Outcome {
+    let kim = super::ai::enabled(env)?;
+    let lee = super::notifications::second_member(env, &kim)?;
+    let (_, run) = super::ai::conversation(&kim)?;
+    let soon = |minutes: i64| {
+        (chrono::Utc::now() + chrono::Duration::minutes(minutes))
+            .format("%Y-%m-%dT%H:%M:00Z")
+            .to_string()
+    };
+    // Sends what is due, counts the reminders Kim and Lee haven't read, and
+    // reads them.
+    let reminded = |step: &str, want: (usize, usize)| -> Outcome {
+        super::run_job(env, "RemindersDueJob", json!({}))?;
+        let has = |ws: &Workspace| -> Result<usize, String> {
+            let list = super::notifications::listed(ws, "task_reminder")?;
+            Ok(list.iter().filter(|n| n[2] == json!(false)).count())
+        };
+        let got = (has(&kim)?, has(&lee)?);
+        if got != want {
+            return Err(format!("{step}: Kim and Lee have {got:?}, not {want:?}"));
+        }
+        for ws in [&kim, &lee] {
+            ws.post("/notifications/read_all", json!({}))?.ok()?;
+        }
+        Ok(())
+    };
+    let merge = |kept: &str, gone: &str| -> Result<String, String> {
+        let args = json!({ "id": kept, "from": gone });
+        let merge = super::ai::proposed(&kim, run, "tasks_merge", args)?.to_string();
+        kim.post(&format!("/ai/actions/{merge}/apply"), json!({}))?
+            .same("/status", json!("applied"))?;
+        Ok(merge)
+    };
+    let delete = |task: &str| -> Outcome { kim.delete(&format!("/tasks/{task}"))?.ok() };
+    let assigned = |to: &Workspace| json!(to.user_id.to_string());
+
+    // The task goes from Kim to Lee. Both have read their reminder.
+    let mut task = json!({ "title": "Book venue", "scheduled_at": soon(10),
+        "reminder_minutes": 30, "assignee_id": null });
+    let kept = kim.create("/tasks", task.clone())?;
+    task["assignee_id"] = assigned(&lee);
+    let gone = kim.create("/tasks", task)?;
+    reminded("one task each", (1, 1))?;
+    let merged = merge(&kept, &gone)?;
+    reminded("handed to Lee", (0, 0))?;
+    undo(&kim, &merged)?;
+    reminded("handed back to Kim", (0, 0))?;
+    delete(&kept)?;
+    delete(&gone)?;
+
+    // Kim's task takes the time that only Lee was reminded of.
+    let kept = kim.create(
+        "/tasks",
+        json!({ "title": "Book venue", "assignee_id": assigned(&kim) }),
+    )?;
+    let gone = kim.create(
+        "/tasks",
+        json!({ "title": "Book venue", "scheduled_at": soon(12), "reminder_minutes": 30,
+            "assignee_id": assigned(&lee) }),
+    )?;
+    reminded("Lee's task", (0, 1))?;
+    merge(&kept, &gone)?;
+    reminded("the time is Kim's now", (1, 0))?;
+    delete(&kept)?;
+
+    // Kim reads the reminder between the merge and its undo.
+    let kept = kim.create(
+        "/tasks",
+        json!({ "title": "Book venue", "assignee_id": null }),
+    )?;
+    let gone = kim.create(
+        "/tasks",
+        json!({ "title": "Book venue", "scheduled_at": soon(14), "reminder_minutes": 30,
+            "assignee_id": null }),
+    )?;
+    let merged = merge(&kept, &gone)?;
+    reminded("sent for the merged task", (1, 0))?;
+    undo(&kim, &merged)?;
+    reminded("undone", (0, 0))
+}
+
+/// A workflow on "Auto" that merges two tasks waits for the member, and the
+/// change says that the repeat ends and that the task that stays is done.
+fn workflow_merge_waits(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let kept = ws.create("/tasks", json!({ "title": "Water plants" }))?;
+    ws.post(&format!("/tasks/{kept}/complete"), json!({}))?
+        .ok()?;
+    let gone = ws.create(
+        "/tasks",
+        json!({ "title": "Water plants", "due_on": "2026-12-28", "recurrence": "weekly" }),
+    )?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Tidy", "instructions": null, "level": "auto", "tool": "tasks_merge",
+            "tool_arguments": { "id": kept, "from": gone } }),
+    )?;
+    let done = run(&ws, &workflow, 1)?;
+    let waiting = waiting_with(&ws, "tasks_merge")?;
+    let summaries: Vec<&Value> = waiting.iter().map(|a| &a["summary"]).collect();
+    let want = json!(
+        "Merge task “Water plants” (due Mon 28 Dec, repeats weekly) into “Water plants” (already done, no date, doesn't repeat)"
+    );
+    if summaries != [&want] {
+        return Err(format!("waiting: {summaries:?}, not {want}: {done}"));
+    }
+    ws.get(&format!("/tasks/{gone}"))?.ok()
+}
+
+/// A capture saves its other changes at once, but a merge deletes a task, so
+/// it waits. Its summary tells the two tasks apart by their date.
+fn merge_waits(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let ws = super::ai::enabled(env)?;
+    let kept = ws.create("/tasks", json!({ "title": "Pay rent" }))?;
+    let gone = ws.create(
+        "/tasks",
+        json!({ "title": "Pay rent", "due_on": "2026-12-28" }),
+    )?;
+    let answers: Vec<&'static str> = [
+        json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+            { "id": "call_merge", "type": "function", "function": { "name": "tasks_merge", "arguments": json!({ "id": kept, "from": gone }).to_string() } },
+        ] } }] }),
+        json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Asked." } }] }),
+    ]
+    .into_iter()
+    .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+    .collect();
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = super::ai::free_port()?;
+    let model = super::ai::listen_in_turn(
+        port,
+        Arc::new(Mutex::new(Vec::new())),
+        stop.clone(),
+        Box::leak(answers.into_boxed_slice()),
+    )?;
+    let result = (|| {
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+        )?;
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "the rent tasks are the same", "context": { "capture": true } }),
+        )?;
+        let ended = super::ai::finished(&ws, &aquamarine_contract::id_of(&started.body)?)?;
+        ended.same("/actions/0/status", json!("proposed"))?;
+        ended.same(
+            "/actions/0/summary",
+            json!("Merge task “Pay rent” (due Mon 28 Dec) into “Pay rent” (no date)"),
+        )?;
+        ws.get(&format!("/tasks/{gone}"))?.ok()
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model.join();
+    result
 }
 
 /// A merge that waits for the record with the lower id holds nothing on the

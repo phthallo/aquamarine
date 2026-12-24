@@ -3,17 +3,24 @@
 //! records, so each leaves an undo that names them all (`Writes::undo`):
 //! one Undo puts every record back. The executor reverts the kinds made
 //! here with [`revert`].
+use chrono::{NaiveDate, NaiveDateTime, TimeZone};
+use chrono_tz::Tz;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use aquamarine_core::note_agents;
+use aquamarine_core::recurrence::Freq;
 
 use super::executor::Failure;
+use super::toolbox::quoted;
 use super::workspace::{Writes, find_id};
 use crate::changes::Changes;
 use crate::key_ring::Keys;
 use crate::params::{self, Params};
+use crate::recurrence::Rule;
+use crate::reminders::Sent;
 use crate::routes::pages::{archive_page, save_page};
 use crate::routes::settings_tags::retag_logged;
 use crate::routes::tasks::{self, Ws};
@@ -27,6 +34,8 @@ pub(crate) const TAGS_MERGE: &str = "tags_merge";
 pub(super) const MANY: &str = "many";
 /// Puts back a task a merge deleted, as it was.
 const RECREATE_TASK: &str = "recreate_task";
+/// Gives a task the times it had reminders for before a merge.
+const RESTORE_SENT: &str = "restore_sent";
 /// Puts back a tag a merge folded into another.
 const UNMERGE_TAG: &str = "unmerge_tag";
 
@@ -307,6 +316,217 @@ async fn merge_notes(
     Ok((result, json!({ "kind": MANY, "steps": steps })))
 }
 
+/// Gives `into` what `from` has and it lacks, and answers `from`'s values
+/// that it has other ones for, by field. Only fields that `task_attrs`
+/// stores are given, since Undo puts back no others.
+async fn fill_task(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    (into_id, into): (Uuid, &mut tasks::Fields),
+    from: &tasks::Fields,
+) -> Result<Map<String, Value>, sqlx::Error> {
+    into.due_on = into.due_on.or(from.due_on);
+    into.scheduled_at = into.scheduled_at.or(from.scheduled_at);
+    into.duration_minutes = into.duration_minutes.or(from.duration_minutes);
+    into.project_id = into.project_id.or(from.project_id);
+    into.assignee_id = into.assignee_id.or(from.assignee_id);
+    if into.reminder_minutes.is_none() {
+        into.reminder_minutes = from.reminder_minutes;
+        into.reminder_user_id = from.reminder_user_id;
+    }
+    if into.page_id.is_none() {
+        into.page_id = from.page_id;
+        into.source_anchor.clone_from(&from.source_anchor);
+    }
+    if into.priority.unwrap_or(0) == 0 {
+        into.priority = from.priority;
+    }
+    for link in &from.record_refs {
+        if into.record_refs.len() < tasks::REF_LIMIT && !into.record_refs.contains(link) {
+            into.record_refs.push(link.clone());
+        }
+    }
+
+    let mut not_kept = Map::new();
+    if from.due_on.is_some() && from.due_on != into.due_on {
+        not_kept.insert("due_on".into(), json!(from.due_on));
+    }
+    if let Some(at) = from.scheduled_at
+        && into.scheduled_at != Some(at)
+    {
+        not_kept.insert("scheduled_at".into(), json!(time::json(at, ws.zone)));
+    }
+    if from.recurrence.as_deref().is_some_and(|r| !r.is_empty())
+        && from.recurrence != into.recurrence
+    {
+        not_kept.insert("recurrence".into(), json!(from.recurrence));
+    }
+    for (field, value, kept) in [
+        ("priority", from.priority.filter(|p| *p != 0), into.priority),
+        (
+            "duration_minutes",
+            from.duration_minutes,
+            into.duration_minutes,
+        ),
+        (
+            "reminder_minutes",
+            from.reminder_minutes,
+            into.reminder_minutes,
+        ),
+    ] {
+        if value.is_some() && value != kept {
+            not_kept.insert(field.into(), json!(value));
+        }
+    }
+    let blockers: Vec<Uuid> = from
+        .blocked_by
+        .iter()
+        .filter(|b| **b != into_id && !into.blocked_by.contains(b))
+        .copied()
+        .collect();
+    if !blockers.is_empty() {
+        let titles: Vec<String> = sqlx::query_scalar(
+            "SELECT title FROM tasks WHERE account_id = $1 AND id = ANY($2) ORDER BY title",
+        )
+        .bind(ws.account_id)
+        .bind(blockers)
+        .fetch_all(&mut *conn)
+        .await?;
+        not_kept.insert("blocked_by".into(), json!(titles));
+    }
+    for (field, id, kept, sql) in [
+        (
+            "project",
+            from.project_id,
+            into.project_id,
+            "SELECT name FROM projects WHERE id = $1",
+        ),
+        (
+            "assignee",
+            from.assignee_id,
+            into.assignee_id,
+            "SELECT name FROM users WHERE id = $1",
+        ),
+    ] {
+        if id.is_some() && id != kept {
+            let name: Option<String> = sqlx::query_scalar(sql)
+                .bind(id)
+                .fetch_optional(&mut *conn)
+                .await?;
+            not_kept.insert(field.into(), json!(name));
+        }
+    }
+    Ok(not_kept)
+}
+
+/// What a merge's summary can say of a task besides its title.
+#[derive(Default, sqlx::FromRow)]
+struct Described {
+    scheduled_at: Option<NaiveDateTime>,
+    due_on: Option<NaiveDate>,
+    recurrence: Option<String>,
+    project: Option<String>,
+    assignee: Option<String>,
+    status: String,
+}
+
+impl Described {
+    /// Whether it is closed, and its date, repeat, project and assignee,
+    /// each where it differs from `other`'s, in brackets after a space, or
+    /// nothing.
+    fn beside(&self, other: &Self, zone: Tz) -> String {
+        let mut parts = Vec::new();
+        if self.status != other.status {
+            match self.status.as_str() {
+                "done" => parts.push("already done".to_string()),
+                "wont_do" => parts.push("marked won't do".to_string()),
+                _ => {}
+            }
+        }
+        if (self.scheduled_at, self.due_on) != (other.scheduled_at, other.due_on) {
+            if let Some(at) = self.scheduled_at {
+                let at = zone.from_utc_datetime(&at);
+                parts.push(format!("at {}", at.format("%a %-d %b %H:%M")));
+            }
+            if let Some(day) = self.due_on {
+                parts.push(format!("due {}", day.format("%a %-d %b")));
+            }
+            if self.scheduled_at.is_none() && self.due_on.is_none() {
+                parts.push("no date".into());
+            }
+        }
+        if self.recurrence != other.recurrence {
+            parts.push(match self.recurrence.as_deref().map(Rule::parse) {
+                Some(Some(rule)) => repeats(&rule),
+                Some(None) => "repeats".into(),
+                None => "doesn't repeat".into(),
+            });
+        }
+        if self.project != other.project {
+            parts.push(match &self.project {
+                Some(name) => format!("in {}", quoted(name)),
+                None => "no project".into(),
+            });
+        }
+        if self.assignee != other.assignee {
+            parts.push(match &self.assignee {
+                Some(name) => format!("for {name}"),
+                None => "no assignee".into(),
+            });
+        }
+        if parts.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", parts.join(", "))
+        }
+    }
+}
+
+/// "repeats weekly", "repeats every 2 weeks".
+fn repeats(rule: &Rule) -> String {
+    let (each, unit) = match rule.freq {
+        Freq::Daily => ("daily", "days"),
+        Freq::Weekly => ("weekly", "weeks"),
+        Freq::Monthly => ("monthly", "months"),
+        Freq::Yearly => ("yearly", "years"),
+    };
+    match rule.interval {
+        1 => format!("repeats {each}"),
+        n => format!("repeats every {n} {unit}"),
+    }
+}
+
+/// What sets the tasks `from` and `into` apart ([`Described::beside`]), for
+/// a merge's summary: two tasks to merge often have the same title.
+pub(super) async fn task_differences(
+    conn: &mut PgConnection,
+    account: Uuid,
+    zone: Tz,
+    from: &str,
+    into: &str,
+) -> Result<(String, String), sqlx::Error> {
+    let mut found: Vec<Described> = Vec::new();
+    for id in [from, into].map(Uuid::parse_str).into_iter().flatten() {
+        found.extend(
+            sqlx::query_as(
+                "SELECT t.scheduled_at, t.due_on, NULLIF(t.recurrence, '') AS recurrence, \
+                 p.name AS project, u.name AS assignee, t.status \
+                 FROM tasks t LEFT JOIN projects p ON p.id = t.project_id \
+                 LEFT JOIN users u ON u.id = t.assignee_id \
+                 WHERE t.account_id = $1 AND t.id = $2",
+            )
+            .bind(account)
+            .bind(id)
+            .fetch_optional(&mut *conn)
+            .await?,
+        );
+    }
+    let [from, into] = found.as_slice() else {
+        return Ok(Default::default());
+    };
+    Ok((from.beside(into, zone), into.beside(from, zone)))
+}
+
 async fn merge_tasks(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -414,6 +634,10 @@ async fn merge_tasks(
         changes.updated("Task", *id);
         blocked.push(json!({ "id": id.to_string(), "replaced": !had_into }));
     }
+    let sent = (
+        reminders::sent(conn, into.id).await?,
+        reminders::sent(conn, from.id).await?,
+    );
     reminders::withdraw_merged(conn, changes, from.id).await?;
     let row: Value = sqlx::query_scalar("SELECT to_jsonb(t) FROM tasks t WHERE id = $1")
         .bind(from.id)
@@ -439,12 +663,31 @@ async fn merge_tasks(
     if task.f.parent_id == Some(from.id) {
         task.f.parent_id = from.f.parent_id;
     }
+    let not_kept = fill_task(conn, ws, (into.id, &mut task.f), &from.f).await?;
     let names = tags::split(&union(
         steps[0]["attrs"]["tag_names"].as_str().unwrap_or_default(),
         from_attrs["tag_names"].as_str().unwrap_or_default(),
     ));
     tasks::destroy_task(conn, changes, from.id).await?;
-    tasks::save(conn, changes, ws, &into, task, Some(names)).await?;
+    let saved = tasks::save(conn, changes, ws, &into, task, Some(names)).await?;
+    let reminds = |f: &tasks::Fields| {
+        (
+            f.scheduled_at,
+            f.due_on,
+            f.reminder_minutes,
+            f.assignee_id.or(f.reminder_user_id),
+        )
+    };
+    if reminds(&saved.f) != reminds(&into.f) {
+        reminders::add_sent(conn, into.id, &sent.1).await?;
+        reminders::list_restored(conn, changes, account, into.id).await?;
+    }
+    // First, so that Undo does it last: saving the task clears the times
+    // when the member reminded changes.
+    steps.insert(
+        0,
+        json!({ "kind": RESTORE_SENT, "id": into.id.to_string(), "sent": sent.0 }),
+    );
     steps.push(json!({
         "kind": RECREATE_TASK,
         "row": row,
@@ -454,13 +697,16 @@ async fn merge_tasks(
         "blocked": blocked,
         "into": into.id.to_string(),
     }));
-    let result = json!({
+    let mut result = json!({
         "id": into.id.to_string(),
         "title": into.f.title,
         "deleted": { "id": from.id.to_string(), "title": from_title },
         "lines_moved": notes.moved,
         "subtasks_moved": subtasks.len(),
     });
+    if !not_kept.is_empty() {
+        result["not_kept"] = not_kept.into();
+    }
     Ok((result, json!({ "kind": MANY, "steps": steps })))
 }
 
@@ -588,6 +834,11 @@ pub(super) async fn revert(
 ) -> Result<bool, Failure> {
     match undo.get("kind").and_then(Value::as_str) {
         Some(RECREATE_TASK) => recreate_task(conn, account, changes, undo).await?,
+        Some(RESTORE_SENT) => {
+            let sent = Sent::deserialize(&undo["sent"])
+                .map_err(|_| Failure::Refused("This change cannot be undone.".into()))?;
+            reminders::add_sent(conn, uuid(&undo["id"])?, &sent).await?;
+        }
         Some(UNMERGE_TAG) => unmerge_tag(conn, account, changes, undo).await?,
         _ => return Ok(false),
     }
@@ -617,6 +868,9 @@ async fn recreate_task(
     .execute(&mut *conn)
     .await?;
     changes.created("Task", id);
+    // `into` can have reminded the member of this task's time since.
+    let sent = reminders::sent(conn, into).await?;
+    reminders::add_sent(conn, id, &sent).await?;
     reminders::list_restored(conn, changes, account, id).await?;
     let now = time::now();
     sqlx::query(
@@ -782,4 +1036,59 @@ async fn unmerge_tag(
         changes.updated(record_type, record);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_task_names_only_what_sets_it_apart() {
+        let day = |d| NaiveDate::from_ymd_opt(2026, 12, d);
+        let home = || Described {
+            project: Some("Home".into()),
+            ..Default::default()
+        };
+        let due = Described {
+            due_on: day(28),
+            ..home()
+        };
+        // Midnight UTC is 11:00 in Sydney.
+        let planned = Described {
+            scheduled_at: day(29).and_then(|d| d.and_hms_opt(0, 0, 0)),
+            due_on: day(28),
+            assignee: Some("Kim".into()),
+            ..Default::default()
+        };
+        let weekly = Described {
+            recurrence: Some("weekly".into()),
+            ..home()
+        };
+        let fortnightly = Described {
+            recurrence: Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=TH".into()),
+            ..home()
+        };
+        let done = Described {
+            status: "done".into(),
+            ..home()
+        };
+        for (task, other, want) in [
+            (&weekly, &fortnightly, " (repeats weekly)"),
+            (&fortnightly, &home(), " (repeats every 2 weeks)"),
+            (&home(), &weekly, " (doesn't repeat)"),
+            (&done, &due, " (already done, no date)"),
+            (&home(), &done, ""),
+            (&due, &due, ""),
+            (&due, &home(), " (due Mon 28 Dec)"),
+            (&home(), &due, " (no date)"),
+            (&home(), &planned, " (no date, in “Home”, no assignee)"),
+            (
+                &planned,
+                &due,
+                " (at Tue 29 Dec 11:00, due Mon 28 Dec, no project, for Kim)",
+            ),
+        ] {
+            assert_eq!(task.beside(other, chrono_tz::Australia::Sydney), want);
+        }
+    }
 }

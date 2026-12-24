@@ -7,6 +7,7 @@
 //! held for quiet hours and digests.
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
 use chrono_tz::Tz;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
@@ -358,6 +359,50 @@ pub(crate) async fn list_restored(
     if waits {
         list_again(conn, changes, account, task).await?;
     }
+    Ok(())
+}
+
+/// The times a member was reminded of a task, without one whose reminder
+/// nobody has read. A merge and its undo carry them to the other task, so
+/// that the same member isn't reminded of a time twice.
+#[derive(Serialize, Deserialize, sqlx::FromRow)]
+pub(crate) struct Sent {
+    /// Nobody when every member is reminded.
+    user: Option<Uuid>,
+    times: Vec<String>,
+}
+
+pub(crate) async fn sent(conn: &mut PgConnection, task: Uuid) -> Result<Sent, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT COALESCE(t.assignee_id, t.reminder_user_id) AS \"user\", \
+           CASE WHEN EXISTS (SELECT 1 FROM notifications n WHERE n.account_id = t.account_id \
+             AND n.kind = 'task_reminder' AND n.path = '/' || t.account_id || '/tasks/' || t.id \
+             AND NOT EXISTS (SELECT 1 FROM notification_reads r WHERE r.notification_id = n.id)) \
+           THEN array_remove(t.reminded_for, {REMINDS_FOR}) ELSE t.reminded_for END AS times \
+         FROM tasks t WHERE t.id = $1"
+    ))
+    .bind(task)
+    .fetch_one(conn)
+    .await
+}
+
+/// Adds the times of `sent` to the task's own when it reminds the same
+/// member.
+pub(crate) async fn add_sent(
+    conn: &mut PgConnection,
+    task: Uuid,
+    sent: &Sent,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE tasks SET reminded_for = \
+           reminded_for || ARRAY(SELECT unnest($3::text[]) EXCEPT SELECT unnest(reminded_for)) \
+         WHERE id = $1 AND COALESCE(assignee_id, reminder_user_id) IS NOT DISTINCT FROM $2",
+    )
+    .bind(task)
+    .bind(sent.user)
+    .bind(&sent.times)
+    .execute(conn)
+    .await?;
     Ok(())
 }
 
