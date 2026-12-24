@@ -149,6 +149,29 @@ describe("Find in a note", () => {
     expect(document.getElementById("note")!.textContent).toContain("edited after the change");
   });
 
+  it("leaves the note's spacing alone when the card covers the match", async () => {
+    const { screen } = await open({ body: "two lamps" }, "Edit");
+    const parts = [screen.el, ...screen.el.querySelectorAll(".note-head, .note-head > *, .note-head ~ *")];
+    const spacing = () => parts.map((el) => el.getAttribute("style") ?? "");
+    const before = spacing();
+    // jsdom has no layout: the text fills a 550px pane, and the card is over it.
+    document.documentElement.scrollTop = 0;
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(550);
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return this.matches(".find-card") ? new DOMRect(150, 36, 380, 90) : new DOMRect(10, 40, 520, 20);
+    });
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    ctrlF(screen);
+    await vi.waitFor(() => expect(field("Find")).not.toBeNull());
+    expect(spacing()).toEqual(before);
+    type(field("Find")!, "lamps");
+    await vi.waitFor(() => expect(count()).toBe("1 of 1"));
+    button("Next").click();
+    expect(spacing()).toEqual(before);
+    press(field("Find")!, "Escape");
+    expect(spacing()).toEqual(before);
+  });
+
   it.each([
     ["a locked note", { locked: true, body: null }],
     ["a canvas", { kind: "canvas", body: "{\"nodes\":[],\"edges\":[]}" }]

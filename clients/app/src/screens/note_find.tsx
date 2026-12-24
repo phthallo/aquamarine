@@ -90,13 +90,6 @@ export function NoteFind(props: { finder: Finder | null; prose: HTMLElement | nu
     });
   }));
 
-  // Room under the title, for a match in the first lines that can't be
-  // scrolled down from under the card.
-  let room = 0;
-  function setRoom(px: number) {
-    room = px;
-    props.head.style.paddingBottom = px ? `${px}px` : "";
-  }
   let frame = 0;
   function revealSoon() {
     cancelAnimationFrame(frame);
@@ -115,14 +108,11 @@ export function NoteFind(props: { finder: Finder | null; prose: HTMLElement | nu
     // Where the card stays once the note is scrolled under it.
     const stuck = phone() ? top + GAP : top + parseFloat(getComputedStyle(slot!).top) + card.offsetTop + over.height + GAP;
     box.scrollTop += at.top - (stuck + Math.max(0, bottom - stuck - at.height) / 3);
-    if (phone()) return;
-    const now = finder()!.rect();
-    const place = card.getBoundingClientRect();
-    if (now && covered(now) && now.top < place.bottom + GAP) setRoom(room + place.bottom + GAP - now.top);
   }
 
   // The card hangs under the note's toolbar, so its buttons stay in reach,
-  // and at the right edge of the pane rather than of the text.
+  // and at the right edge of the pane rather than of the text. It may cover
+  // the first lines: the note gets no extra space for it.
   function place() {
     if (phone() || !slot || !card) return;
     const box = scroller();
@@ -136,16 +126,13 @@ export function NoteFind(props: { finder: Finder | null; prose: HTMLElement | nu
   onMount(() => {
     const box = scroller();
     const note = props.head.parentElement!;
-    const anchoring = box.style.overflowAnchor;
-    box.style.overflowAnchor = "none";
     const moved = () => { place(); revealSoon(); };
     const watch = typeof ResizeObserver === "function" ? new ResizeObserver(moved) : null;
     watch?.observe(box);
-    visualViewport?.addEventListener("resize", moved);
+    window.visualViewport?.addEventListener("resize", moved);
     createEffect(() => {
       if (!phone()) { place(); return; }
       // The end of the note can be scrolled up from under the sheet.
-      setRoom(0);
       const foot = parseFloat(getComputedStyle(note).paddingBottom) || 0;
       requestAnimationFrame(() => { if (card?.isConnected) note.style.paddingBottom = `${foot + card.offsetHeight}px`; });
       onCleanup(() => { note.style.paddingBottom = ""; });
@@ -153,14 +140,7 @@ export function NoteFind(props: { finder: Finder | null; prose: HTMLElement | nu
     onCleanup(() => {
       cancelAnimationFrame(frame);
       watch?.disconnect();
-      visualViewport?.removeEventListener("resize", moved);
-      if (room) {
-        const text = props.head.nextElementSibling;
-        const before = text?.getBoundingClientRect().top ?? 0;
-        setRoom(0);
-        box.scrollTop += (text?.getBoundingClientRect().top ?? 0) - before;
-      }
-      requestAnimationFrame(() => { box.style.overflowAnchor = anchoring; });
+      window.visualViewport?.removeEventListener("resize", moved);
     });
   });
 
