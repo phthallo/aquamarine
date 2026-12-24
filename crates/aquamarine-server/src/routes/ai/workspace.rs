@@ -264,7 +264,7 @@ pub(super) fn tools() -> Vec<Tool> {
         if let Value::Object(properties) = &mut fields {
             properties.insert(
                 "source_text".into(),
-                json!({ "type": "string", "description": "When the task is made from words in the note page_id, those words copied exactly, as they occur once in the note. They become a link to the task, as an accepted task suggestion does." }),
+                json!({ "type": "string", "description": "When the task is made from words in the note page_id, those words copied exactly, as they occur once in the note. The words that the title repeats become a link to the task; other words, such as a day, stay. If the title words it differently, the link goes after the line." }),
             );
         }
         fields

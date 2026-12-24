@@ -2204,7 +2204,8 @@ fn link_waits(env: &Env) -> Outcome {
     };
 
     let made = during("apply", "- call the caterer\n")?;
-    if !made.starts_with("- [Book it](") || !made.ends_with("\n- call the caterer\n") {
+    if !made.starts_with("- book the venue [Book it](") || !made.ends_with("\n- call the caterer\n")
+    {
         return Err(format!("the task's link left {made:?}"));
     }
     let undone = during("undo", "- send invites\n")?;

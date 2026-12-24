@@ -41,7 +41,7 @@ static OWNER: LazyLock<Regex> = LazyLock::new(|| {
 static BY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)(?:,\s*|\s+)by\s+([^,]+?)\.?$").expect("a valid pattern"));
 /// A link the app writes for a task, `[title](aquamarine:aquamarine/task-<id>)`.
-const TASK_LINK: &str = "](aquamarine:aquamarine/task-";
+pub(crate) const TASK_LINK: &str = "](aquamarine:aquamarine/task-";
 /// The example line meeting templates ship with.
 const PLACEHOLDER: &str = "name: what, by when";
 

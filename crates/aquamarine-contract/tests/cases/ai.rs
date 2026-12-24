@@ -2817,9 +2817,10 @@ fn project_undo(env: &Env) -> Outcome {
         .same("/name", json!("Shed"))
 }
 
-/// A task made from a note's words puts a link to it in place of the words,
-/// as an accepted task suggestion does, and undo puts the words back. Words
-/// the note holds twice, or no longer holds, stay as they are.
+/// A task made from a note's words puts a link to it in place of the words
+/// that its title has, and undo puts them back. Words the note holds twice,
+/// or no longer holds, stay as they are, and so does a canvas that the link
+/// would break.
 fn task_from_note_line(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     let (_, run) = conversation(&ws)?;
@@ -2858,11 +2859,16 @@ fn task_from_note_line(env: &Env) -> Outcome {
     }
 
     // Titles differ: a task whose title is already open is not made.
-    for (note, words, title) in [
-        ("call mum\ncall mum", "call mum", "Call mum"),
-        ("phone mum", "call mum", "Phone mum"),
+    let card = r#"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":200,"height":80,"text":"ring mum"}],"edges":[]}"#;
+    for (kind, note, words, title) in [
+        ("page", "call mum\ncall mum", "call mum", "Call mum"),
+        ("page", "phone mum", "call mum", "Phone mum"),
+        ("canvas", card, "ring mum", "Talk to her"),
     ] {
-        let page = ws.create("/pages", json!({ "title": "Calls", "body": note }))?;
+        let page = ws.create(
+            "/pages",
+            json!({ "title": "Calls", "kind": kind, "body": note }),
+        )?;
         let call = proposed(
             &ws,
             run,
