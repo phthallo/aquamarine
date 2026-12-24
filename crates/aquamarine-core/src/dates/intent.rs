@@ -285,7 +285,7 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
         let prose = words.len() > 14
             && parts
                 .iter()
-                .any(|(part, _)| self::words(part).len() > LONG_PART);
+                .any(|(part, _)| self::words(unlabelled(part, s)).len() > LONG_PART);
         task_score = if prose { 55 } else { 80 };
         if let Some(e) = event.as_mut() {
             e.score = e.score.min(PROSE);
@@ -438,6 +438,122 @@ fn short_day(part: &str) -> Option<String> {
         .then(|| format!("{} on {}", &found[1], &found[3]))
 }
 
+/// The label a part starts with, up to four words before ": " that name no
+/// day: "CS220" of "CS220: essay friday", and the rest. The colons of "email
+/// sam re: invoice", "watch Dune: Part Two" and "essay (part 1: intro)" end
+/// no label.
+fn labelled<'a>(part: &'a str, s: &Settings) -> Option<(&'a str, &'a str)> {
+    let (label, rest) = part.split_once(": ")?;
+    let named = words(label);
+    let count = |c: char| label.matches(c).count();
+    let open = count('"') % 2 == 1
+        || [('“', '”'), ('(', ')'), ('[', ']')]
+            .iter()
+            .any(|&(a, b)| count(a) > count(b))
+        || past::quoted(part).iter().any(|q| q.contains(&label.len()));
+    let doing = named.len() > 1
+        && (past::to_do(label) || reaches(&named) || matches!(&*named[0].lower, "watch" | "read"));
+    let read = task(label, s);
+    let plain = read.due_on.is_none() && read.scheduled_at.is_none();
+    ((1..=4).contains(&named.len())
+        && named.last().is_some_and(|w| w.lower != "re")
+        && !open
+        && !doing
+        && plain)
+        .then_some((label, rest.trim_start()))
+}
+
+/// A part without the label it starts with.
+fn unlabelled<'a>(part: &'a str, s: &Settings) -> &'a str {
+    labelled(part, s).map_or(part, |(_, rest)| rest)
+}
+
+/// Verbs for reaching a person: in "email sam friday, ana monday" both are
+/// emailed.
+const REACH: &[&str] = &[
+    "email", "e-mail", "call", "text", "message", "ring", "phone", "ping", "dm", "whatsapp",
+    "thank", "meet", "visit",
+];
+
+/// One word that is something to do, and no one to reach.
+#[rustfmt::skip]
+const THINGS: &[&str] = &[
+    "admin", "assignment", "bike", "bills", "bins", "budget", "car", "chores", "church", "dance",
+    "deadline", "demo", "dishes", "draft", "errands", "essay", "exams", "football", "form",
+    "forms", "groceries", "guitar", "gym", "homework", "hoover", "invoice", "invoices", "lab",
+    "laundry", "meds", "milk", "mow", "paper", "passport", "photos", "physio", "piano", "pilates",
+    "present", "presentation", "project", "quiz", "read", "relax", "rent", "report", "rest",
+    "revise", "revision", "run", "sleep", "slides", "soccer", "study", "swim", "tax", "taxes",
+    "tennis", "test", "tests", "travel", "vacuum", "visa", "vote", "walk", "work", "workout",
+    "write", "yoga",
+];
+
+/// Whether `word` names something to do: "laundry", "gardening", "check-in".
+fn is_thing(word: &str) -> bool {
+    let lists = [THINGS, EVENT_WORDS, REACH];
+    let ends = |ends: &[&str]| ends.iter().any(|end| word.ends_with(end));
+    lists.iter().any(|l| l.contains(&word))
+        || ends(&["-in", "-up", "-off", "-out"])
+        || word.len() >= 6 && (ends(&["ing"]) || near_any(word, THINGS))
+}
+
+/// Whether `text` can be a person: "sam", "Ana Lee", "uncle bob". "The
+/// dentist" is one, and "dentist" alone is an appointment.
+fn is_person(text: &str) -> bool {
+    const TITLES: &[&str] = &[
+        "aunt", "auntie", "aunty", "cousin", "grandma", "grandpa", "granny", "nana", "uncle", "dr",
+        "miss", "mr", "mrs", "ms", "prof",
+    ];
+    let name = |w: &Word| {
+        let letters = |c: char| c.is_alphabetic() || "-'’".contains(c);
+        w.lower.chars().all(letters) && !is_thing(&w.lower)
+    };
+    let known = |w: &Word| matches!(w.lower.as_str(), "dentist" | "doctor" | "doctors" | "gp");
+    let capital = |w: &Word| text[w.start..].starts_with(char::is_uppercase);
+    match words(text).as_slice() {
+        [one] => name(one),
+        [the, one] if matches!(the.lower.as_str(), "the" | "my" | "your") => {
+            known(one) || !is_thing(&one.lower)
+        }
+        [title, one] if TITLES.contains(&title.lower.as_str()) => name(one),
+        // "Pay Rent" is something to do.
+        [a, b] => [a, b].iter().all(|w| capital(w) && name(w)) && !past::to_do(text),
+        _ => false,
+    }
+}
+
+fn reaches(title: &[Word]) -> bool {
+    title
+        .first()
+        .is_some_and(|w| REACH.contains(&w.lower.as_str()) || near(&w.lower, "email"))
+}
+
+/// What a part whose title is `title` takes from the part before it, given
+/// with its task's title: its label, and its verb when the part only names
+/// someone.
+fn shared(before: Option<(&str, &str)>, part: &str, title: &str, s: &Settings) -> String {
+    let Some((before, done)) = before else {
+        return String::new();
+    };
+    if labelled(part, s).is_some() {
+        return String::new();
+    }
+    let label = labelled(before, s).map_or(String::new(), |(label, _)| format!("{label}: "));
+    let done = unlabelled(done, s);
+    let verb = words(done);
+    // "Ana lee" in "email ana lee friday" is a person too.
+    let someone = match verb.as_slice() {
+        [_, a, b] if !is_thing(&a.lower) && !is_thing(&b.lower) => true,
+        [_, who, ..] => is_person(&done[who.start..]),
+        _ => false,
+    };
+    if someone && reaches(&verb) && is_person(title) {
+        format!("{label}{} ", &done[verb[0].start..verb[0].end])
+    } else {
+        label
+    }
+}
+
 /// The parts of a line that each give a task its own day ("essay friday,
 /// quiz 12 jan") with their tasks, or none when the line is one task.
 fn deadlines(text: &str, s: &Settings) -> Vec<(String, Task)> {
@@ -451,7 +567,8 @@ fn deadlines(text: &str, s: &Settings) -> Vec<(String, Task)> {
         Some(rest) if !rest.ends_with(".m") => rest,
         _ => text,
     };
-    let mut out: Vec<(Range<usize>, Task)> = Vec::new();
+    // The words shared from the part before, the part's own, and the task.
+    let mut out: Vec<(String, Range<usize>, Task)> = Vec::new();
     // "Wed" ends a part as a day only beside a part with a clearer one.
     let mut clear = false;
     let mut read = |part: &str| {
@@ -459,45 +576,65 @@ fn deadlines(text: &str, s: &Settings) -> Vec<(String, Task)> {
         clear |= sure.is_some();
         sure.or_else(|| deadline(&short_day(part)?, s))
     };
+    let mut after = |last: Option<&(String, Range<usize>, Task)>, range: Range<usize>| {
+        let part = &text[range.clone()];
+        let own = read(part)?;
+        let before = last.map(|(lead, at, _)| format!("{lead}{}", &text[at.clone()]));
+        let before = before
+            .as_deref()
+            .zip(last.map(|(_, _, t)| t.title.as_str()));
+        let lead = shared(before, part, &own.title, s);
+        if lead.is_empty() {
+            return Some((lead, range, own));
+        }
+        match read(&format!("{lead}{part}")) {
+            Some(task) => Some((lead, range, task)),
+            None => Some((String::new(), range, own)),
+        }
+    };
     for range in cut_at(text, &LIST, s) {
         let part = &text[range.clone()];
-        if let Some((last, task)) = out.last_mut()
+        if let Some((lead, last, task)) = out.last_mut()
             && tied(part, s)
         {
             last.end = range.end;
-            *task = self::task(&text[last.clone()], s);
+            *task = self::task(&format!("{lead}{}", &text[last.clone()]), s);
             if part.ends_with('?') || !has_day_ahead(task, s) {
                 return Vec::new();
             }
             continue;
         }
         let joined = cut_at(part, &AND, s);
-        let tasks: Option<Vec<Task>> = joined
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let p = &part[p.clone()];
-                if i > 0 && tied(p, s) { None } else { read(p) }
-            })
-            .collect();
-        let long = |t: &Task| words(&t.title).len() > 1;
-        // "Ana" in "email sam friday and ana monday" is no task.
-        let apart = tasks
-            .filter(|t| t.len() > 1 && t.windows(2).all(|two| !long(&two[0]) || long(&two[1])));
-        if let Some(tasks) = apart {
-            let at = |p: Range<usize>| range.start + p.start..range.start + p.end;
-            out.extend(joined.into_iter().map(at).zip(tasks));
-        } else if let Some(task) = read(part) {
-            out.push((range, task));
-        } else {
-            return Vec::new();
+        let kept = out.len();
+        for (i, p) in joined.iter().enumerate() {
+            let at = range.start + p.start..range.start + p.end;
+            if i > 0 && tied(&text[at.clone()], s) {
+                break;
+            }
+            let Some(next) = after(out.last(), at) else {
+                break;
+            };
+            out.push(next);
+        }
+        // "Ana" in "book sam friday and ana monday" is no task.
+        let alone = |two: &[(String, Range<usize>, Task)]| {
+            let [a, b] = [&two[0].2.title, &two[1].2.title].map(|t| words(unlabelled(t, s)));
+            a.len() < 2 || b.len() > 1 || b.iter().all(|w| is_thing(&w.lower))
+        };
+        let tasks = &out[kept..];
+        if tasks.len() < joined.len() || !tasks.windows(2).all(alone) {
+            out.truncate(kept);
+            let Some(whole) = after(out.last(), range) else {
+                return Vec::new();
+            };
+            out.push(whole);
         }
     }
     if out.len() < 2 || !clear {
         return Vec::new();
     }
     out.into_iter()
-        .map(|(range, task)| (text[range].to_string(), task))
+        .map(|(lead, range, task)| (format!("{lead}{}", &text[range]), task))
         .collect()
 }
 
@@ -916,16 +1053,17 @@ fn event(text: &str, words: &[Word], s: &Settings) -> Option<Reading> {
 }
 
 /// The event of a part of a line that `deadlines` cut, when it reads as one
-/// on the day that its task has.
+/// on the day that its task has. The label in "wedding: flowers friday"
+/// makes no event.
 fn dated_event(part: &str, s: &Settings) -> Option<Event> {
-    if past::to_do(part) {
+    if past::to_do(part) || past::to_do(unlabelled(part, s)) {
         return None;
     }
     let part = match deadline(part, s) {
         Some(_) => part.to_string(),
         None => short_day(part)?,
     };
-    match event(&part, &words(&part), s)? {
+    match event(&part, &words(unlabelled(&part, s)), s)? {
         Reading {
             score: 65..,
             intent: Intent::Event(event),
@@ -2340,6 +2478,18 @@ mod tests {
             ("book dentist friday, buy birthday card monday", &[]),
             ("dinner with ana friday, prepare for interview monday", &[]),
             ("studdy for physics exam friday, chem exam monday", &[]),
+            ("CS220: study for exam friday, quiz prep class monday", &[]),
+            // A label's own words make no event, and can be the to-do verb.
+            ("physics exam: flashcards friday, notes monday", &[]),
+            ("wedding: flowers friday, cake monday", &[]),
+            ("revise: chem exam friday, physics exam monday", &[]),
+            (
+                "CS220: midterm exam friday, final exam 12 jan",
+                &[
+                    ("CS220: midterm exam", "2026-12-25", ""),
+                    ("CS220: final exam", "2027-01-12", ""),
+                ],
+            ),
             (
                 "book club dinner friday, chem exam monday",
                 &[
@@ -2514,6 +2664,142 @@ mod tests {
                     ("back up the laptop", "2026-12-28"),
                 ],
             ),
+            // The label belongs to each part, up to the next label.
+            (
+                "CS220: essay friday, quiz monday",
+                &[
+                    ("CS220: essay", "2026-12-25"),
+                    ("CS220: quiz", "2026-12-28"),
+                ],
+            ),
+            (
+                "CS220: essay friday and quiz monday",
+                &[
+                    ("CS220: essay", "2026-12-25"),
+                    ("CS220: quiz", "2026-12-28"),
+                ],
+            ),
+            (
+                "CS220: essay friday, MA101: quiz monday, lab report 12 jan",
+                &[
+                    ("CS220: essay", "2026-12-25"),
+                    ("MA101: quiz", "2026-12-28"),
+                    ("MA101: lab report", "2027-01-12"),
+                ],
+            ),
+            // "Email" is for each person named.
+            (
+                "email sam friday, ana monday",
+                &[("email sam", "2026-12-25"), ("email ana", "2026-12-28")],
+            ),
+            (
+                "email sam friday and ana monday",
+                &[("email sam", "2026-12-25"), ("email ana", "2026-12-28")],
+            ),
+            (
+                "home: call mum friday, dad sunday and the plumber monday",
+                &[
+                    ("home: call mum", "2026-12-25"),
+                    ("home: call dad", "2026-12-27"),
+                    ("home: call the plumber", "2026-12-28"),
+                ],
+            ),
+            (
+                "call the dentist friday, ana monday, my doctor 12 jan",
+                &[
+                    ("call the dentist", "2026-12-25"),
+                    ("call ana", "2026-12-28"),
+                    ("call my doctor", "2027-01-12"),
+                ],
+            ),
+            (
+                "call mum friday, anne-marie monday",
+                &[
+                    ("call mum", "2026-12-25"),
+                    ("call anne-marie", "2026-12-28"),
+                ],
+            ),
+            (
+                "call o'brien friday, sam monday",
+                &[("call o'brien", "2026-12-25"), ("call sam", "2026-12-28")],
+            ),
+            (
+                "call mum friday, check-in monday",
+                &[("call mum", "2026-12-25"), ("check-in", "2026-12-28")],
+            ),
+            (
+                "call mum friday, Ana Lee monday, uncle bob 12 jan",
+                &[
+                    ("call mum", "2026-12-25"),
+                    ("call Ana Lee", "2026-12-28"),
+                    ("call uncle bob", "2027-01-12"),
+                ],
+            ),
+            (
+                "Call mum friday, Pay Rent monday",
+                &[("Call mum", "2026-12-25"), ("Pay Rent", "2026-12-28")],
+            ),
+            (
+                "call mum friday, gardening monday, physio 12 jan",
+                &[
+                    ("call mum", "2026-12-25"),
+                    ("gardening", "2026-12-28"),
+                    ("physio", "2027-01-12"),
+                ],
+            ),
+            (
+                "pay rent friday and laundry monday",
+                &[("pay rent", "2026-12-25"), ("laundry", "2026-12-28")],
+            ),
+            // These colons end no label.
+            (
+                "email sam re: invoice friday, pay rent monday",
+                &[
+                    ("email sam re: invoice", "2026-12-25"),
+                    ("pay rent", "2026-12-28"),
+                ],
+            ),
+            (
+                "watch Dune: Part Two friday, gym saturday",
+                &[
+                    ("watch Dune: Part Two", "2026-12-25"),
+                    ("gym", "2026-12-26"),
+                ],
+            ),
+            (
+                "call mum: ask about flights friday, pay rent monday",
+                &[
+                    ("call mum: ask about flights", "2026-12-25"),
+                    ("pay rent", "2026-12-28"),
+                ],
+            ),
+            (
+                "essay (part 1: intro) friday, gym saturday",
+                &[
+                    ("essay (part 1: intro)", "2026-12-25"),
+                    ("gym", "2026-12-26"),
+                ],
+            ),
+            (
+                "call mum friday, dentist monday",
+                &[("call mum", "2026-12-25"), ("dentist", "2026-12-28")],
+            ),
+            (
+                "call mum friday, laundry monday",
+                &[("call mum", "2026-12-25"), ("laundry", "2026-12-28")],
+            ),
+            (
+                "call mum friday and laundry monday",
+                &[("call mum", "2026-12-25"), ("laundry", "2026-12-28")],
+            ),
+            (
+                "call mum friday, pay rent monday",
+                &[("call mum", "2026-12-25"), ("pay rent", "2026-12-28")],
+            ),
+            (
+                "stats quiz friday, essay monday",
+                &[("stats quiz", "2026-12-25"), ("essay", "2026-12-28")],
+            ),
         ];
         let mut wrong = Vec::new();
         for (text, want) in several {
@@ -2569,7 +2855,8 @@ mod tests {
             "essay due friday, not monday",
             "essay due friday, or monday if sam is late",
             "call mum friday, if she is back by sunday",
-            "email sam friday and ana monday",
+            "book sam friday and ana monday",
+            "CS220: essay friday, not monday",
             "saw sam friday and went to the gym saturday",
             "finished the essay monday, quiz went badly tuesday",
             "is the essay due friday, and the quiz monday?",
@@ -2594,6 +2881,10 @@ mod tests {
                 true,
             ),
             ("lunch with sam friday, dinner with ana saturday", true),
+            (
+                "CS220 final project: draft the intro friday, print the slides for the whole team monday, practise the talk 12 jan",
+                true,
+            ),
             (
                 "mum is flying in on friday for a week, and dad is driving up on monday with the dog",
                 false,

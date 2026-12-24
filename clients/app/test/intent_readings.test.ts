@@ -84,7 +84,9 @@ describe("several deadlines in one line", () => {
     ["essay friday, quiz monday @ben", ["essay · Fri 6", "quiz · Mon 9 · For Ben Okafor"], [null, "u2"]],
     ["essay friday @ada, @ben call the plumber monday", ["essay · Fri 6 · For Ada", "call the plumber · Mon 9 · For Ben Okafor"], ["u1", "u2"]],
     ["essay friday  @ben and quiz monday", ["essay · Fri 6 · For Ben Okafor", "quiz · Mon 9"], ["u2", null]],
-    ["essay friday @ada, then quiz monday @ben", ["essay · Fri 6 · For Ada", "quiz · Mon 9 · For Ben Okafor"], ["u1", "u2"]]
+    ["essay friday @ada, then quiz monday @ben", ["essay · Fri 6 · For Ada", "quiz · Mon 9 · For Ben Okafor"], ["u1", "u2"]],
+    ["CS220: essay friday @ada, quiz monday @ben, lab 12 jan", ["CS220: essay · Fri 6 · For Ada", "CS220: quiz · Mon 9 · For Ben Okafor", "CS220: lab · Tue 12 Jan 2027"], ["u1", "u2", null]],
+    ["call mum friday @ada, dad monday @ben", ["call mum · Fri 6 · For Ada", "call dad · Mon 9 · For Ben Okafor"], ["u1", "u2"]]
   ])("previews %j", async (text, lines, assignees) => {
     await wasmReady;
     const read = composerReadings(store, text, { ai: false, day: null });
@@ -106,6 +108,7 @@ describe("several deadlines in one line", () => {
     ["lunch with @ben friday, dinner with @ada saturday", ["lunch with ben", "dinner with ada"], ["lunch with @ben friday", "dinner with @ada saturday"]],
     ["physics exam friday @ben okafor, @ada birthday dinner saturday", ["physics exam ben okafor", "ada birthday dinner"], ["physics exam friday @ben okafor", "@ada birthday dinner saturday"]],
     ["lunch with @ben friday, chem exam 12 jan", ["lunch with ben", "chem exam"], ["lunch with @ben friday", "chem exam 12 jan"]],
+    ["CS220: exam friday, review class with @ben 12 jan", ["CS220: exam", "CS220: review class with ben"], ["CS220: exam friday", "CS220: review class with @ben 12 jan"]],
     ["lunch with @ben friday 1pm", ["lunch with ben"], []]
   ])("keeps the member's name in the events of %s", async (line, titles, parts) => {
     await wasmReady;

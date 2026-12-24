@@ -129,11 +129,14 @@ The same parser also says what else a typed line could be for, as a list of read
 - A part after a comma or semicolon that belongs to the one before it stays with it, so that a repeat keeps its end: "yoga every tuesday, until 12 feb, essay friday" is two tasks. Such a part starts with a word such as "except", "until", "if", "while", "she" or "her", names only more days ("gym every mon, wed and fri"), or says only when to start, end, skip, return or remind: "yoga every tuesday, ends 12 feb", "flight to perth 12 jan, back 19 jan", "call the dentist friday, remind me thursday".
 - These lines stay one task:
   - a part has no day, or only a day: "milk and eggs friday", "gym monday and wednesday", "gym 5pm, dinner 7pm";
-  - every part after the first belongs to it: "essay due friday, not monday", "call mum friday, she flies out monday", "email sam friday and ana monday";
+  - every part after the first belongs to it: "essay due friday, not monday", "call mum friday, she flies out monday", "book sam friday and ana monday";
   - the line is a question, a filter, a move, or tells what was done;
   - the line is a bullet or a task box, is added with `aq add`, or is pasted into a note.
 
-  Without the "and", "email sam friday, ana monday" does give two tasks, the second named "ana". The preview shows them, and "Undo all" takes them back.
+  After "and", a single word is a task of its own when it is a known thing to do: "pay rent friday and laundry monday". With a comma, "book sam friday, ana monday" does give two tasks, the second named "ana". The preview shows them, and "Undo all" takes them back.
+- The parts of a split line share two things:
+  - A label of up to four words before ": " belongs to every part until the next label: "CS220: essay friday, quiz monday" gives "CS220: essay" and "CS220: quiz". A label can't name a day or time, end in "re", or stop inside quotes or brackets. A label of several words can't start with something to do, so "call mum: ask about flights friday, pay rent monday" shares nothing. A label's own words don't make a part an event ("wedding: flowers friday, cake monday" gives tasks), and they don't count towards the 8 words of a long part.
+  - A verb for reaching someone, such as "email", "call", "text", "meet" or "visit", also belongs to the next part when that part only names someone: "email sam friday, ana monday" and "email sam friday and ana monday" both give "email sam" and "email ana". The part names someone when it is one word, or one word after "the", "my", "your" or a title such as "uncle" or "dr", that is not a known thing to do: "call mum friday, laundry monday" gives "call mum" and "laundry". Two words with capitals ("Ana Lee") name someone too. A single word of six or more letters that ends in "-ing" is a thing to do. A word that the app doesn't know as a thing to do gets the verb too.
 - A suggested length tapped while the line was one task ("Use 2 h") is not given to the tasks of a line that became several.
 - A weekday that is not the written date's ("Fri 19 Nov" when 19 Nov is a Thursday) gives a second task reading on the weekday's date, one point lower.
 - A numeric date such as "4/12" with no date format chosen gives two more task readings, one for each order, the nearer date first.

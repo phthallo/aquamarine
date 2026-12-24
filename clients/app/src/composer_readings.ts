@@ -91,11 +91,10 @@ const taskIn = (core: Reading[]) => (core.find((r) => r.kind === "task") as Task
 interface Name { user: string; at: number; said: string }
 
 // An event has no assignee, so the names taken out of its words go back in
-// its title: after the title's words that stood before each of them. `from`
-// is where the event's words start in `text`.
-function withNames(title: string, text: string, from: number, names: Name[]) {
+// its title: after the title's words that stood before each of them in `text`.
+function withNames(title: string, text: string, names: Pick<Name, "at" | "said">[]) {
   return names.reduceRight((title, { at, said }) => {
-    const before = text.slice(from, at).toLowerCase().split(/\s+/);
+    const before = text.slice(0, at).toLowerCase().split(/\s+/);
     const words = title.split(" ").filter(Boolean);
     let seen = 0;
     let count = 0;
@@ -116,7 +115,7 @@ function readLine(store: Store, line: string, box: boolean, day: string | null):
   const cx = readContext(store);
   const first = takeMember(line, store.members);
   const name = (taken: NonNullable<typeof first>): Name => ({ user: taken.member.user_id, at: taken.at, said: taken.said });
-  const named = (core: Reading[], text: string, names: Name[]) => core.map((r) => (r.kind === "event" ? { ...r, title: withNames(r.title, text, 0, names) } : r));
+  const named = (core: Reading[], text: string, names: Name[]) => core.map((r) => (r.kind === "event" ? { ...r, title: withNames(r.title, text, names) } : r));
   const one = () => ({ core: named(readingsWhole(first?.title ?? line, cx, day), first?.title ?? line, first ? [name(first)] : []), assignees: [first?.member.user_id ?? null] });
   if (!box) {
     const names: Name[] = [];
@@ -129,20 +128,28 @@ function readLine(store: Store, line: string, box: boolean, day: string | null):
     const parts = taskIn(core)?.parts;
     if (parts) {
       let end = 0;
-      const ends = parts.map((part) => (end = rest.indexOf(part, end) + part.length));
-      const owners = names.map(({ at }) => { const i = ends.findIndex((e) => at <= e); return i < 0 ? parts.length - 1 : i; });
+      // A part can start with words shared from the one before it ("email",
+      // "CS220:"), which the line doesn't have there.
+      const spans = parts.map((part) => {
+        let words = part;
+        while (words && !rest.includes(words, end)) words = words.replace(/^\S+\s*/, "");
+        const from = rest.indexOf(words, end);
+        end = from + words.length;
+        return { shared: part.length - words.length, from, end };
+      });
+      const owners = names.map(({ at }) => { const i = spans.findIndex((s) => at <= s.end); return i < 0 ? parts.length - 1 : i; });
       if (new Set(owners).size === owners.length) {
         const whole = one();
         const several = core.find((r) => r.kind === "events");
         // The words of an event that can't be saved go back in the box, so
         // they keep their "@name".
         if (several) parts.forEach((part, i) => {
-          const from = ends[i] - part.length;
           const own = names[owners.indexOf(i)];
           if (!own) return;
-          const at = Math.max(0, own.at - from);
-          several.events[i].title = withNames(several.events[i].title, rest, from, [own]);
-          several.parts[i] = [part.slice(0, at).trim(), own.said, part.slice(at).trim()].filter(Boolean).join(" ");
+          const { said } = own;
+          const at = spans[i].shared + Math.max(0, own.at - spans[i].from);
+          several.events[i].title = withNames(several.events[i].title, part, [{ at, said }]);
+          several.parts[i] = [part.slice(0, at).trim(), said, part.slice(at).trim()].filter(Boolean).join(" ");
         });
         return { core, assignees: parts.map((_, i) => names[owners.indexOf(i)]?.user ?? null), whole: { task: taskIn(whole.core), assignees: whole.assignees } };
       }
