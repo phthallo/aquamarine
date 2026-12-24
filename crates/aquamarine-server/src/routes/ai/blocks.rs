@@ -9,6 +9,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::browser::suggest;
+use super::reply_check;
 use super::workspace::{array, of_workspace, task_agents};
 use crate::routes::extensions::CORE;
 use crate::routes::tasks::{self, Ws};
@@ -664,6 +665,8 @@ async fn destination_exists(
 pub(super) const SOURCES: &str = "sources";
 const SOURCE_NOTES_LIMIT: usize = 10;
 const SOURCE_URLS_LIMIT: usize = 5;
+/// The longest reply beside a list of records that needs no source of its own.
+const LIST_REPLY_SENTENCES: usize = 2;
 
 /// Adds to a search-first answer's one `sources` block: the notes a
 /// `show_records` call showed, and whether and where it read the web.
@@ -903,9 +906,15 @@ pub(super) fn answer(
         out.extend(of("actions"));
     }
     let mut sources = of(SOURCES).peekable();
+    let listed = of("records").any(|b| !array(b.get("items")).is_empty());
+    // A longer reply says more than its list does.
+    let short = |reply: &str| {
+        let parts = reply_check::sentences(reply);
+        parts.into_iter().filter(|s| !params::blank(s)).count() <= LIST_REPLY_SENTENCES
+    };
     if sources.peek().is_some() {
         out.extend(sources);
-    } else if searched_first && replied.is_some() && !proposed && asked.is_none() {
+    } else if searched_first && !decide_first && replied.is_some_and(|r| !(listed && short(r))) {
         out.push(json!({ "type": SOURCES, "notes": [], "web": false, "urls": [] }));
     }
     out.extend(of("records"));
@@ -1165,7 +1174,7 @@ mod tests {
             bool,
             Option<&'a Value>,
         );
-        let cases: [Case; 6] = [
+        let cases: [Case; 9] = [
             (
                 "plain reply",
                 Some("Paris."),
@@ -1219,6 +1228,33 @@ mod tests {
                 None,
                 true,
                 Some(&noted),
+            ),
+            (
+                "listed a task",
+                Some("Theo's pack is first.\n\nThe rest can wait."),
+                json!([{ "type": "records", "items": [{ "kind": "task", "id": "t" }] }]),
+                false,
+                None,
+                true,
+                None,
+            ),
+            (
+                "said more than the task it listed",
+                Some("Theo's pack is first. Tents weigh 3 kg. Rain is likely in June."),
+                json!([{ "type": "records", "items": [{ "kind": "task", "id": "t" }] }]),
+                false,
+                None,
+                true,
+                Some(&none),
+            ),
+            (
+                "listed nothing",
+                Some("Paris."),
+                json!([{ "type": "records", "items": [] }]),
+                false,
+                None,
+                true,
+                Some(&none),
             ),
         ];
         for (name, reply, stored, proposed, asked, searched, want) in cases {
