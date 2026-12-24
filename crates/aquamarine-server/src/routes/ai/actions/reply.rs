@@ -69,9 +69,10 @@ const DRAFT_CHANGED: Refusal = Refusal(
 );
 const NEWER: &str = "There is a newer message.";
 
-/// Where a message stands beyond its action's status.
+/// Where a message, or another change of a service, stands beyond its
+/// action's status.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Claim {
+pub(in crate::routes::ai) enum Claim {
     None,
     Sending,
     /// It may or may not have been sent.
@@ -87,7 +88,7 @@ impl Action {
         (tool == sends.tool).then_some((service, sends))
     }
 
-    pub(super) fn claim(&self) -> Claim {
+    pub(in crate::routes::ai) fn claim(&self) -> Claim {
         match self.send_started_at {
             None => Claim::None,
             Some(at) if self.error.is_none() && at > time::now() - IN_FLIGHT => Claim::Sending,

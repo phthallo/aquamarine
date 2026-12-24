@@ -38,10 +38,17 @@ pub(super) enum Failure {
     Refused(String),
     /// The gem's error message.
     Message(String),
+    /// The gem's error message for a request that went out and got no answer
+    /// that can be read: the server may have carried it out.
+    NoAnswer(String),
 }
 
 fn message(text: impl Into<String>) -> Failure {
     Failure::Message(text.into())
+}
+
+fn no_answer(text: impl Into<String>) -> Failure {
+    Failure::NoAnswer(text.into())
 }
 
 impl From<oauth::Error> for Failure {
@@ -98,7 +105,7 @@ impl<'a> Client<'a> {
         };
         match client.discover() {
             Ok(true) => return Ok(client),
-            Ok(false) | Err(Failure::Message(_)) => {
+            Ok(false) | Err(Failure::Message(_) | Failure::NoAnswer(_)) => {
                 client.modern = false;
                 client.protocol_version = None;
             }
@@ -221,7 +228,7 @@ impl<'a> Client<'a> {
         params: Option<Value>,
         with_id: bool,
     ) -> Result<Option<Value>, Failure> {
-        let internal = || message(format!("Internal error handling {method} request"));
+        let internal = || no_answer(format!("Internal error handling {method} request"));
         let mut body = Map::new();
         body.insert("jsonrpc".into(), json!("2.0"));
         if with_id {
@@ -322,7 +329,7 @@ impl<'a> Client<'a> {
                 Some(found) => Some(found),
                 None if !with_id && success => None,
                 None => {
-                    return Err(message("No valid JSON-RPC response found in SSE stream"));
+                    return Err(no_answer("No valid JSON-RPC response found in SSE stream"));
                 }
             }
         } else if kind.contains("application/json") {
@@ -334,14 +341,14 @@ impl<'a> Client<'a> {
                     Ok(Value::Null) => None,
                     Ok(value) => Some(value),
                     Err(e) => {
-                        return Err(message(format!("Failed to parse JSON response: {e}")));
+                        return Err(no_answer(format!("Failed to parse JSON response: {e}")));
                     }
                 }
             }
         } else if !with_id && success {
             None
         } else {
-            return Err(message(format!(
+            return Err(no_answer(format!(
                 "Unsupported Content-Type: {}. Expected application/json or text/event-stream.",
                 inspect(content_type.map(Value::String).as_ref())
             )));
@@ -350,7 +357,7 @@ impl<'a> Client<'a> {
             && let Some(answer) = &answer
             && answer.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
         {
-            return Err(message(
+            return Err(no_answer(
                 r#"Server response is not a valid JSON-RPC 2.0 message: "jsonrpc" must be "2.0""#,
             ));
         }
@@ -372,14 +379,19 @@ impl<'a> Client<'a> {
 
 /// The gem's error for a 4xx or 5xx answer it does not retry.
 fn refused(status: u16, method: &str) -> Failure {
-    message(match status {
+    let text = match status {
         400 => format!("The {method} request is invalid"),
         401 => format!("You are unauthorized to make {method} requests"),
         403 => format!("You are forbidden to make {method} requests"),
         404 => format!("The {method} request is not found"),
         422 => format!("The {method} request is unprocessable"),
         _ => format!("Internal error handling {method} request"),
-    })
+    };
+    match status {
+        // A timeout, or an error on the way, may come after the work was done.
+        408 | 500..=599 => no_answer(text),
+        _ => message(text),
+    }
 }
 
 /// A read failure: `None` for a transport error, else the gem's message.
@@ -392,7 +404,7 @@ fn read_limited(reader: impl Read) -> Result<Vec<u8>, ReadError> {
         .read_to_end(&mut data)
         .map_err(|_| None)?;
     if data.len() as u64 > MAX_MESSAGE_BYTES {
-        return Err(Some(message(format!(
+        return Err(Some(no_answer(format!(
             "Server response body exceeds {MAX_MESSAGE_BYTES} bytes"
         ))));
     }
@@ -417,7 +429,7 @@ fn event_stream(reader: impl Read) -> Result<Option<Value>, ReadError> {
             return Ok(None);
         }
         if (data.len() + line.len()) as u64 > MAX_MESSAGE_BYTES {
-            return Err(Some(message(format!(
+            return Err(Some(no_answer(format!(
                 "Server SSE event exceeds {MAX_MESSAGE_BYTES} bytes without completing"
             ))));
         }

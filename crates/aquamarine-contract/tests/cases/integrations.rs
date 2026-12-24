@@ -760,22 +760,48 @@ fn github(env: &Env) -> Outcome {
         answer?.ok()?;
     }
 
-    // The member leaves the page before the new tokens are saved.
-    let leave = |path: &str| -> Outcome {
+    // The member leaves the page before the new tokens are saved, and
+    // `meanwhile` runs before they are.
+    let leave = |path: &str, meanwhile: &dyn Fn() -> Outcome| -> Outcome {
         github.expire(1, false);
         let mut tx = env.begin()?;
         let lock = "SELECT 1 FROM remote_mcp_servers WHERE id = $1 FOR UPDATE";
-        env.exec_in(&mut tx, sqlx::query(lock).bind(row))?;
-        let left = raw_post(&web, path, b"Content-Length: 0\r\n\r\n")?;
-        env.wait_for_lock("UPDATE remote_mcp_servers")?;
-        drop(left);
-        // Time for the server to see that the connection closed.
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        let held = env
+            .exec_in(&mut tx, sqlx::query(lock).bind(row))
+            .and_then(|_| {
+                let left = raw_post(&web, path, b"Content-Length: 0\r\n\r\n")?;
+                env.wait_for_lock("UPDATE remote_mcp_servers")?;
+                drop(left);
+                // Time for the server to see that the connection closed.
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                meanwhile()
+            });
+        // Dropping an open transaction here panics, and the error is lost.
         env.commit(tx)?;
+        held?;
         refresh()?.ok()
     };
-    leave(&format!("/ai/servers/{id}/refresh"))?;
-    leave(&format!("/ai/actions/{action}/apply"))?;
+    leave(&format!("/ai/servers/{id}/refresh"), &|| Ok(()))?;
+    let apply = format!("/ai/actions/{action}/apply");
+    leave(&apply, &|| {
+        let again = ws.post(&apply, json!({}))?;
+        again.refused(409, "This change is being saved.")
+    })?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let saved = finished(&ws, run)?.same("/actions/0/status", json!("applied"));
+        if saved.is_ok() || std::time::Instant::now() > deadline {
+            saved?;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let sent = github.requests.lock().unwrap();
+    let comments = sent.iter().filter(|r| called(r)).count();
+    drop(sent);
+    if comments != 1 {
+        return Err(format!("GitHub was asked for the comment {comments} times"));
+    }
 
     github.expire(1, true);
     refresh()?.refused(422, "GitHub needs you to sign in again.")?;

@@ -1573,7 +1573,6 @@ impl Toolbox {
     /// why it gets nothing. `None` for any other tool, which `call` runs.
     pub(super) async fn read_mail(
         &self,
-        conn: &mut PgConnection,
         by: sources::By,
         tool: &Tool,
         input: &Value,
@@ -1590,15 +1589,15 @@ impl Toolbox {
         let args = tool.sent_args(input);
         let sent = Value::Object(args.clone());
         let called = servers::call_tool(&self.author.pool, server, remote, sent).await?;
-        remember(conn, by, tool, &args, &called).await;
+        remember(&self.author.pool, by, tool, &args, &called).await?;
         Ok(Some(mail::read(server, called)))
     }
 
     /// Runs a read now: the text, cut to `RESULT_LIMIT`, and whether it
-    /// failed.
+    /// failed. The caller holds no connection, as another service may take
+    /// its time to answer.
     pub(super) async fn call(
         &self,
-        conn: &mut PgConnection,
         by: sources::By,
         ws: &Ws,
         tool: &Tool,
@@ -1622,13 +1621,13 @@ impl Toolbox {
         } else if let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name) {
             let sent = Value::Object(args.clone());
             let called = servers::call_tool(&self.author.pool, server, remote, sent).await?;
-            remember(conn, by, tool, &args, &called).await;
+            remember(&self.author.pool, by, tool, &args, &called).await?;
             called.unwrap_or_else(|message| (message, true))
         } else if let Some(declared) = &tool.extension {
             // Reads only: whatever a read logs is dropped.
             let mut writes = Writes::new(ws.account_id);
             let reply = extension_tools::run(
-                conn,
+                &mut *self.author.pool.acquire().await?,
                 ws.account_id,
                 ws.zone,
                 keys_from,
@@ -1661,7 +1660,9 @@ impl Toolbox {
         } else {
             // Reads only: whatever a read logs is dropped.
             let mut writes = Writes::of(ws.account_id, self.author.id);
-            let reply = workspace::run(conn, ws, keys_from, &mut writes, &tool.name, &args).await?;
+            let mut conn = self.author.pool.acquire().await?;
+            let reply =
+                workspace::run(&mut conn, ws, keys_from, &mut writes, &tool.name, &args).await?;
             workspace::for_model(reply)
         };
         if keys_from.is_some() && self.has_read() {
@@ -1696,15 +1697,15 @@ impl Toolbox {
 
 /// Keeps what a listed service's answer was about (`sources`).
 async fn remember(
-    conn: &mut PgConnection,
+    pool: &PgPool,
     by: sources::By,
     tool: &Tool,
     args: &Map<String, Value>,
     called: &Result<(String, bool), String>,
-) {
+) -> Result<(), sqlx::Error> {
     let (Some(server), Some(remote), Ok((text, false))) = (&tool.server, &tool.remote_name, called)
     else {
-        return;
+        return Ok(());
     };
     // Slack allows nothing of a search to be kept. Of mail only the hash of
     // an id is.
@@ -1712,9 +1713,11 @@ async fn remember(
         .reached()
         .filter(|s| s.mail() || !s.unstored.contains(&remote.as_str()))
     else {
-        return;
+        return Ok(());
     };
-    sources::remember(conn, by, sources::of_answer(service.key, args, text)).await;
+    let mut conn = pool.acquire().await?;
+    sources::remember(&mut conn, by, sources::of_answer(service.key, args, text)).await;
+    Ok(())
 }
 
 /// Runs `WEB_SEARCH` with the member's `search`.

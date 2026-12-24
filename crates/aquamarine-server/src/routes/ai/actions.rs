@@ -12,7 +12,7 @@ use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::postgres::PgQueryResult;
-use sqlx::{FromRow, PgConnection, PgPool, Row};
+use sqlx::{FromRow, PgConnection, Row};
 use uuid::Uuid;
 
 use super::executor::{self, Failure};
@@ -127,8 +127,9 @@ pub(super) struct Action {
     server_name: Option<String>,
     server_preset: Option<String>,
     server_url: Option<String>,
-    /// When the message this change sends was last being sent
-    /// (`reply::Claim`). Null again once it is known how that ended.
+    /// When the message this change sends was last being sent, or a change
+    /// of another service last being saved (`reply::Claim`). Null again
+    /// once it is known how that ended.
     send_started_at: Option<NaiveDateTime>,
     /// The workflow whose run made the change.
     pub(super) workflow_name: Option<String>,
@@ -245,8 +246,26 @@ impl Action {
         if let Some((service, sends)) = self.sends() {
             out["summary"] = json!(reply::summary(service, sends));
             out["reply"] = json!(self.reply_json(zone));
+        } else if let Some(at) = self.unconfirmed_at(zone) {
+            out["error"] = json!(self.not_confirmed());
+            out["unconfirmed_at"] = json!(at);
         }
         out
+    }
+
+    /// When its service was called, for a waiting change that the service may
+    /// or may not have made.
+    fn unconfirmed_at(&self, zone: Tz) -> Option<String> {
+        let waits = self.status == ActionStatus::Proposed;
+        self.send_started_at
+            .filter(|_| waits && self.claim() == reply::Claim::Unconfirmed)
+            .map(|at| time::json(at, zone))
+    }
+
+    /// What the member sees while nobody knows whether the change was made.
+    pub(super) fn not_confirmed(&self) -> String {
+        let service = self.server_name.as_deref().unwrap_or("The service");
+        executor::not_confirmed(service)
     }
 }
 
@@ -667,8 +686,12 @@ fn sealed_event(sealed: Option<&Value>) -> Result<Option<SealedEvent>, ApiError>
 }
 
 enum Step {
-    /// The sealed event is checked once the action is found.
-    Apply(Result<Option<SealedEvent>, ApiError>),
+    Apply {
+        /// Checked once the action is found.
+        sealed: Box<Result<Option<SealedEvent>, ApiError>>,
+        /// The `unconfirmed_at` of a call the member decided to repeat.
+        again: Option<String>,
+    },
     Reject,
     Undo,
     /// Puts a dismissed change back to waiting.
@@ -756,12 +779,17 @@ async fn apply(
     #[serde(default)]
     struct Sent {
         sealed: Option<Value>,
+        again: Option<String>,
     }
-    let sealed = params.parse::<Sent>()?.sealed;
-    if ctx.session.runner() && sealed.is_none() {
+    let sent: Sent = params.parse()?;
+    if ctx.session.runner() && sent.sealed.is_none() {
         return Err(ApiError::forbidden(RUNNER_ONLY));
     }
-    decide(ctx, state, id, Step::Apply(sealed_event(sealed.as_ref()))).await
+    let step = Step::Apply {
+        sealed: Box::new(sealed_event(sent.sealed.as_ref())),
+        again: sent.again,
+    };
+    decide(ctx, state, id, step).await
 }
 
 async fn reject(
@@ -813,7 +841,8 @@ enum Decided {
 }
 
 /// One decision in its own transaction, under the action's row lock. A
-/// refusal rolls back.
+/// refusal rolls back. An accepted change of another service is only marked
+/// there, and saved after it.
 async fn decide_one<C: Controller>(
     ctx: &Ctx<C>,
     state: &AppState,
@@ -822,7 +851,20 @@ async fn decide_one<C: Controller>(
 ) -> Result<Decided, ApiError> {
     let mut tx = state.pool.begin().await?;
     let action = locked(&mut tx, ctx.user.id, ctx.account.id, id).await?;
-    match decide_in(&state.pool, &mut tx, ctx, &action, step).await? {
+    match decide_in(&mut tx, ctx, &action, step).await? {
+        Outcome::Claimed(claimed) => {
+            tx.commit().await?;
+            executor::call_claimed(&state.pool, *claimed).await?;
+            let mut conn = state.pool.acquire().await?;
+            let action = reload(&mut conn, action.id).await?;
+            let body = action.json(ctx.zone);
+            Ok(match action.error {
+                Some(error) if action.status == ActionStatus::Proposed => {
+                    Decided::Refused(error, body)
+                }
+                _ => Decided::Done(body),
+            })
+        }
         Outcome::Done(body, events) => {
             tx.commit().await?;
             events.send(&state.pool);
@@ -851,11 +893,14 @@ enum Outcome {
     Kept(String, Value),
     /// Refused; everything it wrote is rolled back.
     Refused(String),
+    /// Accepted, to be saved with its service once the transaction commits.
+    Claimed(Box<executor::Claimed>),
 }
+
+pub(super) const BEING_SAVED: &str = "This change is being saved.";
 
 /// One decision on `action`, locked in `conn`'s transaction.
 async fn decide_in<C: Controller>(
-    pool: &PgPool,
     conn: &mut PgConnection,
     ctx: &Ctx<C>,
     action: &Action,
@@ -863,7 +908,7 @@ async fn decide_in<C: Controller>(
 ) -> Result<Outcome, ApiError> {
     let ws = Ws::of(ctx);
     let proposed = action.status == ActionStatus::Proposed;
-    if matches!(step, Step::Apply(_))
+    if matches!(step, Step::Apply { .. })
         && proposed
         && let Some((_, sends)) = action.sends()
     {
@@ -871,13 +916,13 @@ async fn decide_in<C: Controller>(
     }
     // Unlike the check below, the base stays: the run never read the record
     // as it is now, so the change cannot be accepted after it changed.
-    if matches!(step, Step::Apply(_))
+    if matches!(step, Step::Apply { .. })
         && proposed
         && let Some(refusal) = read_on_device_stale(conn, action, ctx.account.id).await?
     {
         return Ok(Outcome::Refused(refusal.into()));
     }
-    if matches!(step, Step::Apply(_))
+    if matches!(step, Step::Apply { .. })
         && proposed
         && !action.read_on_device
         && let Some(now) = changed_since(conn, action, ctx.account.id).await?
@@ -891,7 +936,7 @@ async fn decide_in<C: Controller>(
         return Ok(Outcome::Kept(STALE.into(), body));
     }
     let outcome = match step {
-        Step::Apply(sealed) => {
+        Step::Apply { sealed, again } => {
             if proposed
                 && let Some(refusal) =
                     resolve_dependencies(conn, action, &ctx.account.preferences, ctx.zone).await?
@@ -899,6 +944,14 @@ async fn decide_in<C: Controller>(
                 return Ok(Outcome::Refused(refusal));
             }
             let action = &reload(conn, action.id).await?;
+            if proposed && action.remote() {
+                let again = again.is_some() && again == action.unconfirmed_at(ctx.zone);
+                return match executor::claim_remote(conn, action, action.ai_run_id, again).await {
+                    Ok(claimed) => Ok(Outcome::Claimed(Box::new(claimed))),
+                    Err(Failure::Refused(message)) => Ok(Outcome::Refused(message)),
+                    Err(Failure::Api(error)) => Err(error),
+                };
+            }
             let by = Publisher {
                 account_id: ctx.account.id,
                 preferences: &ctx.account.preferences,
@@ -913,7 +966,7 @@ async fn decide_in<C: Controller>(
                 Some(page) => record_updated_at(conn, ctx.account.id, page).await?,
                 None => None,
             };
-            let applied = executor::apply(pool, conn, action, &ws, sealed?, &by).await;
+            let applied = executor::apply(conn, action, &ws, (*sealed)?, &by).await;
             if applied.is_ok() {
                 carry_siblings(conn, action, ctx.account.id, before).await?;
                 super::auto_offer::after_accept(conn, action.ai_run_id).await?;
@@ -1190,10 +1243,11 @@ fn stale(base: Option<NaiveDateTime>, now: NaiveDateTime) -> bool {
 
 const BATCH_LIMIT: usize = 100;
 
-/// `POST /ai/actions/batch {ids, decision, sealed?}`: decides each change in
-/// order, each in its own transaction, so one refusal leaves the others
-/// decided. `sealed` maps an event's action id to its encrypted event.
-/// Answers each id's status with the action or the error.
+/// `POST /ai/actions/batch {ids, decision, sealed?, again?}`: decides each
+/// change in order, each in its own transaction, so one refusal leaves the
+/// others decided. `sealed` maps an event's action id to its encrypted event,
+/// and `again` the id of a change to repeat to its `unconfirmed_at`. Answers
+/// each id's status with the action or the error.
 async fn batch(
     ctx: Ctx<ActionsController>,
     State(state): State<AppState>,
@@ -1205,6 +1259,7 @@ async fn batch(
         decision: Option<Value>,
         ids: Option<Value>,
         sealed: Option<Value>,
+        again: Option<Value>,
         #[serde(deserialize_with = "super::flag")]
         together: bool,
     }
@@ -1232,7 +1287,14 @@ async fn batch(
         )));
     }
     let step = |id: &str| match decision {
-        "accept" => Step::Apply(sealed_event(sent.sealed.as_ref().and_then(|s| s.get(id)))),
+        "accept" => Step::Apply {
+            sealed: Box::new(sealed_event(sent.sealed.as_ref().and_then(|s| s.get(id)))),
+            again: sent
+                .again
+                .as_ref()
+                .and_then(|again| again.get(id)?.as_str())
+                .map(str::to_string),
+        },
         "skip" => Step::Reject,
         "reopen" => Step::Reopen,
         _ => Step::Undo,
@@ -1243,27 +1305,33 @@ async fn batch(
     }
     let mut results = Vec::with_capacity(ids.len());
     for id in ids {
-        results.push(match decide_one(&ctx, &state, &id, step(&id)).await {
-            Ok(Decided::Done(action)) => json!({ "id": id, "status": 200, "action": action }),
-            Ok(Decided::Refused(error, action)) => {
-                json!({ "id": id, "status": 409, "error": error, "action": action })
-            }
-            Err(error) => {
-                let mut result = json!({ "id": id, "status": error.status().as_u16() });
-                result["error"] = error.body().get("error").cloned().unwrap_or(Value::Null);
-                result
-            }
-        });
+        results.push(result_of(&ctx, &state, &id, step(&id)).await);
     }
     Ok(Json(json!({ "results": results })).into_response())
+}
+
+/// `decide_one` as one entry of a batch's results.
+async fn result_of(ctx: &Ctx<ActionsController>, state: &AppState, id: &str, step: Step) -> Value {
+    match decide_one(ctx, state, id, step).await {
+        Ok(Decided::Done(action)) => json!({ "id": id, "status": 200, "action": action }),
+        Ok(Decided::Refused(error, action)) => {
+            json!({ "id": id, "status": 409, "error": error, "action": action })
+        }
+        Err(error) => {
+            let mut result = json!({ "id": id, "status": error.status().as_u16() });
+            result["error"] = error.body().get("error").cloned().unwrap_or(Value::Null);
+            result
+        }
+    }
 }
 
 /// A change set decided in one transaction: every named change is locked
 /// in id order, then decided oldest first (newest first for undo), so a
 /// change that uses an earlier one's record finds it made, and an undo
 /// removes what used a record before the record. Each decision has its own
-/// savepoint, so one refusal leaves the others decided. Answers each id's
-/// result in the order the ids were sent.
+/// savepoint, so one refusal leaves the others decided. Accepted changes of
+/// other services follow one by one after the transaction, as nothing uses
+/// what they make. Answers each id's result in the order the ids were sent.
 async fn together(
     ctx: &Ctx<ActionsController>,
     state: &AppState,
@@ -1296,13 +1364,18 @@ async fn together(
     }
     let mut answers: Vec<(Uuid, Value)> = Vec::new();
     let mut events = Vec::new();
+    let mut remote = Vec::new();
     for (id, _) in order {
+        let action = locked(&mut tx, ctx.user.id, ctx.account.id, &id.to_string()).await?;
+        let step = step(&id.to_string());
+        if action.remote() && matches!(step, Step::Apply { .. }) {
+            remote.push((id, step));
+            continue;
+        }
         sqlx::query("SAVEPOINT change_set")
             .execute(&mut *tx)
             .await?;
-        let action = locked(&mut tx, ctx.user.id, ctx.account.id, &id.to_string()).await?;
-        let step = step(&id.to_string());
-        let decided = decide_in(&state.pool, &mut tx, ctx, &action, step).await;
+        let decided = decide_in(&mut tx, ctx, &action, step).await;
         let answer = match decided {
             Ok(Outcome::Done(body, sent)) => {
                 sqlx::query("RELEASE SAVEPOINT change_set")
@@ -1317,6 +1390,7 @@ async fn together(
                     .await?;
                 json!({ "id": id.to_string(), "status": 409, "error": error, "action": body })
             }
+            Ok(Outcome::Claimed(_)) => unreachable!("decided after the transaction"),
             Ok(Outcome::Refused(error)) => {
                 sqlx::query("ROLLBACK TO SAVEPOINT change_set")
                     .execute(&mut *tx)
@@ -1338,6 +1412,10 @@ async fn together(
     tx.commit().await?;
     for sent in events {
         sent.send(&state.pool);
+    }
+    for (id, step) in remote {
+        let answer = result_of(ctx, state, &id.to_string(), step).await;
+        answers.push((id, answer));
     }
     Ok(ids
         .iter()
@@ -1484,10 +1562,9 @@ async fn reject_action(
     if let Some(refusal) = action.decided() {
         return Err(Failure::Refused(refusal));
     }
-    if action.claim() == reply::Claim::Sending
-        && let Some((_, sends)) = action.sends()
-    {
-        return Err(Failure::Refused(reply::IN_PROGRESS.of(sends).into()));
+    if action.claim() == reply::Claim::Sending {
+        let message = action.sends().map(|(_, s)| reply::IN_PROGRESS.of(s));
+        return Err(Failure::Refused(message.unwrap_or(BEING_SAVED).into()));
     }
     skip(conn, action.id, account).await?;
     super::self_tuning::after_dismissal(conn, action.ai_run_id).await?;
