@@ -112,30 +112,29 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
   const later = laterToday(props.store, today);
   const needs = () => (store(), needsWords(props.store));
   onMount(() => void refreshNeeds(props.store));
-  // Needs you shows on today only.
+  // Needs you shows on today only, so choosing it on another day goes there.
+  const tab = () => (isToday() ? todayTab() : "timeline");
   createEffect(() => { if (questionToShow()) setOffset(0); });
   return (
     <>
       <header class="tl-head">
         <h1 classList={{ "repeats-bar": isToday() }}>{title()}</h1><span class="sub">{fmtDate(noon(date()))}</span>
-        <Show when={!isToday()}><Button variant="link" size="sm" class="back-today h-auto p-0" onClick={() => setOffset(0)}>Back to today</Button></Show>
         <Show when={isToday() && store().today}>{(d) => <QuestionLink store={props.store} overdue={d().overdue || []} dismissed={dismissed()} dismiss={(id) => setDismissed(new Set([...dismissed(), id]))} restore={(id) => setDismissed(new Set([...dismissed()].filter((d) => d !== id)))} />}</Show>
         <div class="actions tl-head-menu">
           <OverflowMenu actions={props.actions(date(), isToday())} />
+          <Show when={!isToday()}><Button variant="link" size="sm" class="back-today h-auto p-0" aria-label="Back to today" onClick={() => setOffset(0)}>Today</Button></Show>
           {/* Last: the actions differ between today and other days. */}
-          <Stepper class="day-nav" unit="day" onStep={(d) => setOffset(offset() + d)} />
+          <Stepper class="day-nav" unit="day" onStep={(d) => { setTodayTab("timeline"); setOffset(offset() + d); }} />
         </div>
       </header>
       <ZoneNotice store={props.store} />
-      <Show when={isToday()}>
-        <Tabs id="today-tab" label="Today" panel={() => "today-panel"} value={todayTab()} onChange={setTodayTab}
-          items={[{ id: "timeline", label: "Timeline", icon: Sun }, { id: "needs", label: "Needs you", icon: Bell, dot: needs() }]} />
-      </Show>
+      <Tabs id="today-tab" label="Today" panel={() => "today-panel"} value={tab()} onChange={(id) => { setTodayTab(id); if (id === "needs") setOffset(0); }}
+        items={[{ id: "timeline", label: "Timeline", icon: Sun }, { id: "needs", label: "Needs you", icon: Bell, dot: needs() }]} />
       <Show when={store().today} fallback={<LoadState error={store().error} retry={() => props.store.refresh()} />}>
         <div class="today-timeline">
-          <section class="tl-main" id="today-panel" role={isToday() ? "tabpanel" : undefined} aria-labelledby={isToday() ? `today-tab-${todayTab()}` : undefined}>
+          <section class="tl-main" id="today-panel" role="tabpanel" aria-labelledby={`today-tab-${tab()}`}>
             <Switch>
-              <Match when={isToday() && todayTab() === "needs"}><Suspense><NeedsYou store={props.store} nav={props.nav} /></Suspense></Match>
+              <Match when={tab() === "needs"}><Suspense><NeedsYou store={props.store} nav={props.nav} /></Suspense></Match>
               <Match when={isToday()}>
                 <TodayTimeline store={props.store} nav={props.nav} dismissed={dismissed()} later={later} at={props.at} best={props.best} />
               </Match>
@@ -803,12 +802,6 @@ function OtherDay(props: { store: Store; nav: Nav; date: string; past: boolean }
   };
   return (
     <>
-      <Show when={props.past && total()}>
-        <div class="tl-progress">
-          <Progress label="Tasks done that day" value={done()} max={total()} tone="ok" />
-          {done()} of {total()} done
-        </div>
-      </Show>
       <ol class="tl" data-clock={store().timeFormat}>
         <For each={rows()} fallback={events.loading ? <li class="tl-empty" /> : props.past ? (<>
           <li class="sr-only">Nothing was planned this day.</li>
@@ -831,6 +824,12 @@ function OtherDay(props: { store: Store; nav: Nav; date: string; past: boolean }
           )}</Show>
         )}</For>
       </ol>
+      <Show when={props.past && total()}>
+        <div class="tl-progress">
+          <Progress label="Tasks done that day" value={done()} max={total()} tone="ok" />
+          {done()} of {total()} done
+        </div>
+      </Show>
       <Show when={plan().left.length}>
         <div class="tl-extras">
           <div class="tl-left">
