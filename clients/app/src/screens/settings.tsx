@@ -7,7 +7,7 @@ import type { Screen } from "./shell";
 import { Button } from "~/ui/button";
 import { attempt } from "../notify";
 import { fmtRelative } from "../format";
-import { confirm, unreadableFiles, withUnopenedKeys } from "./confirm";
+import { alsoDeleted, confirm, withUnopenedKeys } from "./confirm";
 import { deleteWorkspace } from "./takedown";
 import { hostFor } from "../extensions/hosts";
 import { DangerRow, Row, SwitchRow } from "./settings/row";
@@ -275,9 +275,9 @@ function Workspace(props: { store: Store }) {
   const owner = () => members()?.members.some((m) => m.you && m.role === "owner") ?? false;
   async function leave() {
     const name = store().workspaceName || "this workspace";
-    const unreadable = await props.store.filesUnreadable(false);
-    if (!(await confirm(`Leave ${name}?`, { body: `You lose access to its notes, tasks and calendar. What you added stays. ${unreadableFiles(unreadable)}`.trim(), action: "Leave", danger: true }))) return;
-    await attempt(() => withUnopenedKeys(`Leave ${name}?`, "Leave anyway", (go) => props.store.leaveMembership(go, unreadable)));
+    const unsendable = await props.store.unsendable(false);
+    if (!(await confirm(`Leave ${name}?`, { body: `You lose access to its notes, tasks and calendar. What you added stays. ${alsoDeleted(unsendable)}`.trim(), action: "Leave", danger: true }))) return;
+    await attempt(() => withUnopenedKeys(`Leave ${name}?`, "Leave anyway", (go) => props.store.leaveMembership(go, unsendable)));
   }
   return (
     <>

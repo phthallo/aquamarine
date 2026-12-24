@@ -12,6 +12,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -197,8 +198,46 @@ class CaptureTest {
     assertEquals(1, taken(other).size)
 
     ask("forget", home)
-    assertEquals(emptyList<File>(), folder.root.listFiles().orEmpty().filter { "acc-1" in it.name })
+    assertEquals(emptyList<File>(), folder.root.listFiles().orEmpty().filter { "acc-1_user-1" in it.name })
+    assertEquals(1, taken(other).size)
   }
+
+  @Test
+  fun saysWhatWaitsForEachWorkspaceOfOnePerson() {
+    for (who in listOf(home, work, other, elsewhere)) {
+      signIn(who)
+      capture("note for ${who["account"]}", file("lease.jpg"))
+    }
+    signIn(home)
+    capture("another")
+    box().apply { type("only words"); keep() }
+    signIn(work)
+    box().apply { share(Shared("", listOf(file("plan.jpg")))); keep() }
+    assertEquals("""{"entries":{"acc-1":2,"acc-2":1},"drafts":["acc-2"]}""", waiting())
+
+    // Taken by the page, but not in a note yet.
+    val entries = ask("take", home)!!.getJSONArray("entries")
+    assertEquals("""{"entries":{"acc-1":2,"acc-2":1},"drafts":["acc-2"]}""", waiting())
+    for (i in 0 until entries.length()) ask("taken", home, "id" to entries.getJSONObject(i).getString("id"))
+    assertEquals("""{"entries":{"acc-2":1},"drafts":["acc-2"]}""", waiting())
+
+    ask("forget", home)
+    locked = true
+    assertThrows(IOException::class.java) { waiting() }
+    assertEquals("only that workspace's box is opened", """{"entries":{},"drafts":[]}""", waiting("acc-1"))
+  }
+
+  @Test
+  fun countsADraftWhoseFileIsStillBeingCopied() {
+    signIn(home)
+    val copies = Later()
+    box(copies).apply { share(Shared("", listOf(file("plan.jpg")))); keep() }
+    assertEquals("""{"entries":{},"drafts":["acc-1"]}""", waiting())
+  }
+
+  // How many captures wait in each workspace, and the workspaces with unsaved files.
+  private fun waiting(account: String = "") = ask("waiting", home + ("account" to account))!!.let { """{"entries":${sorted(it.getJSONObject("entries"))},"drafts":${it.getJSONArray("drafts")}}""" }
+  private fun sorted(ids: JSONObject) = ids.keys().asSequence().sorted().joinToString(",", "{", "}") { "\"$it\":${ids.getJSONArray(it).length()}" }
 
   @Test
   fun keepsTheDraftForItsOwnPerson() {

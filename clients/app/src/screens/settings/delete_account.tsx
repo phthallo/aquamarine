@@ -1,11 +1,12 @@
 import { createSignal, Show } from "solid-js";
 import type { Store } from "../../store";
+import type { Unsendable } from "../../store/saved";
 import { ApiError } from "../../api";
 import { Button } from "~/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, openDialog } from "~/ui/dialog";
 import { errorText } from "../../notify";
 import { shortList } from "../takedown";
-import { unopenedKeys, unreadableFiles } from "../confirm";
+import { alsoDeleted, unopenedKeys } from "../confirm";
 import { originOf, signInLink } from "../gate";
 import { DangerRow } from "./row";
 
@@ -29,9 +30,9 @@ function deleteAccount(store: Store) {
     // Set once the server said other members' devices haven't opened a key yet.
     const [unopened, setUnopened] = createSignal<string | null>(null);
     // Read again after a refusal, as opening a workspace can find more.
-    const [unreadable, setUnreadable] = createSignal<string[]>([]);
-    const findUnreadable = () => store.filesUnreadable(true).then(setUnreadable);
-    void findUnreadable();
+    const [unsendable, setUnsendable] = createSignal<Unsendable>();
+    const findUnsendable = () => store.unsendable(true).then(setUnsendable);
+    void findUnsendable();
     const [busy, setBusy] = createSignal(false);
     let cancel: HTMLButtonElement | undefined;
     // The last code request was refused (429).
@@ -73,10 +74,10 @@ function deleteAccount(store: Store) {
       if (!link && !pending()) throw new Error("Paste the link from the email, not the code.");
       if (link && link.origin !== originOf(store.server)) throw new Error("That link is for another server.");
       try {
-        await store.deleteAccount(link?.code ?? typed, link?.proof ?? pending()!, { takedown: takedown() != null, unopenedKeys: unopened() != null }, unreadable());
+        await store.deleteAccount(link?.code ?? typed, link?.proof ?? pending()!, { takedown: takedown() != null, unopenedKeys: unopened() != null }, unsendable());
         close();
       } catch (e) {
-        await findUnreadable();
+        await findUnsendable();
         const keys = unopenedKeys(e);
         if (keys) {
           setUnopened(keys);
@@ -94,7 +95,7 @@ function deleteAccount(store: Store) {
         <DialogContent class="confirm" closeButton={false}>
           <DialogTitle>Delete your account?</DialogTitle>
           <DialogDescription>
-            Your profile, sign-ins, passkeys and AI settings are deleted, with every workspace you own alone and everything in it. You leave your other workspaces; what you added there stays. <span role="status">{unreadableFiles(unreadable())}</span>
+            Your profile, sign-ins, passkeys and AI settings are deleted, with every workspace you own alone and everything in it. You leave your other workspaces; what you added there stays. <span role="status"><Show when={unsendable()}>{(u) => alsoDeleted(u())}</Show></span>
           </DialogDescription>
           <Show when={pending() || refused()} fallback={
             <>

@@ -352,7 +352,7 @@ describe("kept outbox", () => {
     again.stop();
   });
 
-  it("drops every person's kept writes for a workspace this person can no longer open", async () => {
+  it("drops this person's kept writes for a workspace they can no longer open", async () => {
     const kept = JSON.stringify({ outbox: [{ kind: "capture", id: "local-1", uid: "u", text: "Call mum" }] });
     const run = async (meAnswer) => {
       const server = fakeServer();
@@ -369,8 +369,9 @@ describe("kept outbox", () => {
       await store.saveNow();
       return ["a9|u1", "a9|u2", "a1|u1"].filter((k) => storage.getItem(`outbox:https://s|${k}`) != null);
     };
-    // Removed from a9: its /me is 404, and the list of their workspaces leaves it out.
-    expect(await run((account) => (account === "a9" ? 404 : null))).toEqual(["a1|u1"]);
+    // Removed from a9: its /me is 404, and the list of their workspaces leaves
+    // it out. u2 may still be a member.
+    expect(await run((account) => (account === "a9" ? 404 : null))).toEqual(["a9|u2", "a1|u1"]);
     // A proxy answering 404 for everything proves nothing.
     expect(await run(() => 404)).toEqual(["a9|u1", "a9|u2", "a1|u1"]);
   });

@@ -1,4 +1,4 @@
-import { Api, ApiError, Superseded } from "../api";
+import { Api, ApiError, staysQueued, Superseded } from "../api";
 import type { Page, Task } from "../types";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { mergeLines } from "../text_merge";
@@ -6,10 +6,6 @@ import { holdsEdit, mergeKeepingBoth, mergeWords } from "../word_merge";
 import { withEntriesOf } from "../journal";
 import { CONFLICT_COPY, relink, type Sealable, KEY_WAIT, KEY_LOST, DROPPED, DROPPED_KEPT, type Entry, type ExtensionRecordWrite, type NotesEdit, ExtensionNotReady, isLocal, isCreate, madeIds, names, sameRecord, editsRecord, DELETES, RETRY_FIRST, RETRY_MOST, DRAFTS, withAddedLines, splitEntry } from "./shared";
 import { StoreSync } from "./sync";
-
-// A timeout, a rate limit or a write that met another says nothing about the
-// write itself: it stays queued.
-export const staysQueued = (e: ApiError) => e.unreachable || e.unauthenticated || e.retryable || [408, 425, 429].includes(e.status);
 
 type QueuedNotes = Extract<Entry, { kind: "task.update" | "ext_record" }> & { base_notes: string };
 const editsNotes = (e: Entry): e is QueuedNotes => (e.kind === "task.update" || e.kind === "ext_record") && e.base_notes != null;

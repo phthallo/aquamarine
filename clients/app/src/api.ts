@@ -129,6 +129,10 @@ export class ApiError extends Error {
   }
 }
 
+// A timeout, a rate limit or a write that met another says nothing about the
+// write itself: it stays queued.
+export const staysQueued = (e: ApiError) => e.unreachable || e.unauthenticated || e.retryable || [408, 425, 429].includes(e.status);
+
 type Query = Record<string, string>;
 // `progress` is called with the part of the body sent so far, from 0 to 1, where
 // the store sends through `uploadFetch`; `signal` stops the request.
