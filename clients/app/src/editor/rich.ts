@@ -11,7 +11,7 @@ import { EmbedImageView, ImageView } from "./image_view";
 import { blockHandles, columnWidths } from "./blocks";
 import { footnotes } from "./footnotes";
 import { dateWords } from "./date_words";
-import { CellView, TableView, cellAt, deleteColumn, deleteRow, enterInCell, goToCell, newTable, tableFit, type CellAt } from "./tables";
+import { CellView, TableView, cellAt, deleteColumn, deleteRow, downFromTable, enterInCell, goToCell, newTable, tableFit, type CellAt } from "./tables";
 import { cleanPastedHtml, pastedFiles } from "./paste";
 import { pulses } from "./pulse";
 import { DESCRIBE_EVENT, type Described } from "./marks";
@@ -856,6 +856,7 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
         }),
         Tab: chainCommands(goToCell(1), sinkListItem(n.list_item)),
         "Shift-Tab": chainCommands(goToCell(-1), liftListItem(n.list_item)),
+        ArrowDown: downFromTable,
         "Alt-ArrowUp": growSelection,
         "Alt-ArrowDown": shrinkSelection
       }),

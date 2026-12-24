@@ -657,6 +657,59 @@ describe("tables", () => {
     view.destroy();
   });
 
+  it.each([
+    ["takes the row away", "| a | b |\n|---|---|\n| 1 | 2 |\n", 1, "| a   | b   |\n| --- | --- |\n| 1   | 2   |\n\nafter\n"],
+    ["keeps the only row under the header", "| a | b |\n|---|---|\n", 0, "| a   | b   |\n| --- | --- |\n|     |     |\n\nafter\n"]
+  ])("leaves the table on Enter in an empty last row, and %s", (_name, source, down, written) => {
+    const { view, parsed } = viewAt(source, "a");
+    for (let i = 0; i < down; i++) key(view, "Enter");
+    key(view, "Enter");
+    key(view, "Enter");
+    type(view, "after");
+    expect(toMarkdown(view.state.doc, parsed)).toBe(written);
+    view.destroy();
+  });
+
+  it("goes to the empty line that already follows the table, without adding another", () => {
+    const { view } = viewAt("| a | b |\n|---|---|\n| 1 | 2 |\n", "1");
+    for (let i = 0; i < 2; i++) {
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, find(view.state, "1").to)));
+      key(view, "Enter");
+      key(view, "Enter");
+      expect(view.state.doc.childCount).toBe(2);
+      expect(view.state.selection.$from.parent).toBe(view.state.doc.lastChild);
+    }
+    view.destroy();
+  });
+
+  it.each([
+    ["callout", "> [!note]\n> | a | b |\n> |---|---|\n> | 1 | 2 |\n"],
+    ["quote", "> | a | b |\n> |---|---|\n> | 1 | 2 |\n"]
+  ])("leaves Down to the browser from a table at the end of a %s with text after it, and adds a line when the note ends there", (_name, block) => {
+    for (const [source, taken] of [[`${block}\nNext\n`, false], [block, true]] as const) {
+      const { view } = viewAt(source, "2");
+      view.endOfTextblock = () => true;
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, find(view.state, "2").to)));
+      const before = view.state.doc;
+      expect(!!key(view, "ArrowDown")).toBe(taken);
+      expect(view.state.doc.eq(before)).toBe(!taken);
+      view.destroy();
+    }
+  });
+
+  it("goes below the table on Down from its last row, once nothing follows it", () => {
+    const { view, parsed } = viewAt("| a | b |\n|---|---|\n| 1 | 2 |\n", "2");
+    // jsdom has no layout, so every line is the last one of its block.
+    view.endOfTextblock = () => true;
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, find(view.state, "a").to)));
+    expect(!!key(view, "ArrowDown")).toBe(false);
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, find(view.state, "2").to)));
+    key(view, "ArrowDown");
+    type(view, "after");
+    expect(toMarkdown(view.state.doc, parsed)).toBe("| a | b |\n|---|---|\n| 1 | 2 |\n\nafter\n");
+    view.destroy();
+  });
+
   it("deletes a row or a column, but never the header row on its own", () => {
     const { view } = viewAt("| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n", "3");
     const actions = () => tableActions(cellAt(view.state)!);

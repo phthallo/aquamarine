@@ -115,11 +115,44 @@ export function goToCell(dir: 1 | -1): Command {
   };
 }
 
-// Enter goes to the cell below; in the last row it adds a row.
+// Puts the caret in the block after the table that ends at `end`: the empty
+// paragraph there, or a new one.
+function leaveTable(tr: Transaction, end: number) {
+  const after = tr.doc.resolve(end).nodeAfter;
+  if (after?.type !== n.paragraph || after.content.size) tr.insert(end, n.paragraph.create());
+  return tr.setSelection(TextSelection.create(tr.doc, end + 1)).scrollIntoView();
+}
+
+// Down from the last line of a table that ends the note. Where a block
+// follows, also outside the callout or column that the table is in, the
+// browser moves the caret there.
+export const downFromTable: Command = (state, dispatch, view) => {
+  const at = cellAt(state);
+  if (!at || !state.selection.empty || at.row + 1 < at.table.childCount || !view?.endOfTextblock("down")) return false;
+  const end = at.pos + at.table.nodeSize;
+  const $end = state.doc.resolve(end);
+  for (let d = $end.depth; d >= 0; d--) if ($end.indexAfter(d) < $end.node(d).childCount) return false;
+  if (dispatch) dispatch(leaveTable(state.tr, end));
+  return true;
+};
+
+// Enter goes to the cell below. In the last row it adds a row, or takes an
+// empty one away and leaves the table, as Enter does in a list.
 export const enterInCell: Command = (state, dispatch) => {
   const at = cellAt(state);
   if (!at) return false;
-  if (at.row + 1 >= at.table.childCount) return addRow(at)(state, dispatch);
+  if (at.row + 1 >= at.table.childCount) {
+    const last = at.table.lastChild!;
+    if (at.row === 0 || last.textContent || last.children.some((c) => c.content.size)) return addRow(at)(state, dispatch);
+    if (dispatch) {
+      const tr = state.tr;
+      const end = at.pos + at.table.nodeSize;
+      // The only row under the header stays: a new table starts with it.
+      if (at.row > 1) tr.delete(end - 1 - last.nodeSize, end - 1);
+      dispatch(leaveTable(tr, tr.mapping.map(end)));
+    }
+    return true;
+  }
   if (dispatch) dispatch(state.tr.setSelection(TextSelection.create(state.doc, inside(at.table, at.pos, at.row + 1, Math.min(at.col, at.table.child(at.row + 1).childCount - 1), true))).scrollIntoView());
   return true;
 };
