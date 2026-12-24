@@ -270,8 +270,8 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Behaviour
 - **Route:** `go settings/behaviour`
-- **Contains:** AI and notification behaviour options, including "Sending out": what a run may send out after reading outside text or encrypted notes.
-- **Proof:** `settings.test.tsx`, `notifications.test.tsx`; contract `ai/workflows-send-after-outside-text`, `ai/workflows-web-fetch`; `cargo test -p aquamarine-core labels untrusted`; `node script/drive.mjs go settings/behaviour screenshot /tmp/x.png`
+- **Contains:** AI and notification behaviour options, including "Sending out": what a run may send out after reading outside text or encrypted notes; in an encrypted workspace, a switch for each AI host allowed to get entries or answers.
+- **Proof:** `settings.test.tsx`, `consent_rows.test.tsx`, `notifications.test.tsx`; contract `ai/workflows-send-after-outside-text`, `ai/workflows-web-fetch`; `cargo test -p aquamarine-core labels untrusted`; `node script/drive.mjs go settings/behaviour screenshot /tmp/x.png`
 
 ### Asking the AI
 - **Reach:** Ctrl/Cmd+J, the palette's "Ask AI" and the composer's "Ask AI" button. On a wide window Ctrl+J opens a card beside the record under the pointer or with focus, the pill at the bottom right takes other questions, and its crosshair drags onto any record (restored by the owner on 2026-12-19). On a narrow window or a phone the composer asks and the answer card shows above it.

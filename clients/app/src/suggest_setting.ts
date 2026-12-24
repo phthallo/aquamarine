@@ -187,29 +187,57 @@ const CAPTURE_KEY = "aquamarine.capture-ai";
 // asked again. The server accepts only the current one (runs.rs `ENTRY_TERMS`).
 export const CAPTURE_TERMS = 3;
 
-function captureHosts(store: Store): string[] {
-  const saved = readConsent(CAPTURE_KEY, store);
-  return saved.terms === CAPTURE_TERMS ? hostList(saved) : [];
-}
-
-export function captureAiAgreed(store: Store, endpoint: AiEndpoint) {
-  return captureHosts(store).includes(endpoint.host);
-}
-
-export function saveCaptureAiHost(store: Store, endpoint: AiEndpoint) {
-  writeConsent(CAPTURE_KEY, store, { terms: CAPTURE_TERMS, hosts: [...new Set([...captureHosts(store), endpoint.host])] });
-}
-
 // The opt-in for the question about the people in an answer, apart from
 // capture's, which covers more.
 const PEOPLE_KEY = "aquamarine.people-ai";
 
+export type AgreedUse = "entries" | "people";
+
+// Bumped when a use's hosts change, in this tab or another.
+const agreedSaves = { entries: createSignal(0), people: createSignal(0) };
+export const agreedSave = (use: AgreedUse) => agreedSaves[use][0]();
+const bumpAgreed = (use: AgreedUse) => agreedSaves[use][1]((n) => n + 1);
+globalThis.window?.addEventListener("storage", ({ key }) => {
+  if (!key || key.startsWith(`${CAPTURE_KEY}.`)) bumpAgreed("entries");
+  if (!key || key.startsWith(`${PEOPLE_KEY}.`)) bumpAgreed("people");
+});
+
+export function agreedHosts(store: Store, use: AgreedUse): string[] {
+  agreedSave(use);
+  if (use === "people") return hostList(readConsent(PEOPLE_KEY, store));
+  const saved = readConsent(CAPTURE_KEY, store);
+  return saved.terms === CAPTURE_TERMS ? hostList(saved) : [];
+}
+
+// `agreed` false takes the host out, so that the next use asks again.
+export function saveAgreedHost(store: Store, use: AgreedUse, host: string, agreed: boolean) {
+  const others = agreedHosts(store, use).filter((h) => h !== host);
+  const hosts = agreed ? [...others, host] : others;
+  if (use === "people") writeConsent(PEOPLE_KEY, store, { hosts });
+  else writeConsent(CAPTURE_KEY, store, { terms: CAPTURE_TERMS, hosts });
+  bumpAgreed(use);
+}
+
+// What allowing entries sends, as the end of a sentence.
+export function entriesSent(name: string, host: string) {
+  const to = name === host ? host : `${name} (${host})`;
+  return `what you write, your folder and note titles, the names of your workflows, and the names of records you ask about are sent without encryption to the server and to ${to}. The server opens links you write, and the page text goes to ${name} too.`;
+}
+
+export function captureAiAgreed(store: Store, endpoint: AiEndpoint) {
+  return agreedHosts(store, "entries").includes(endpoint.host);
+}
+
+export function saveCaptureAiHost(store: Store, endpoint: AiEndpoint) {
+  saveAgreedHost(store, "entries", endpoint.host, true);
+}
+
 export function peopleAiAgreed(store: Store, endpoint: AiEndpoint) {
-  return hostList(readConsent(PEOPLE_KEY, store)).includes(endpoint.host);
+  return agreedHosts(store, "people").includes(endpoint.host);
 }
 
 export function savePeopleAiHost(store: Store, endpoint: AiEndpoint) {
-  writeConsent(PEOPLE_KEY, store, { hosts: [...new Set([...hostList(readConsent(PEOPLE_KEY, store)), endpoint.host])] });
+  saveAgreedHost(store, "people", endpoint.host, true);
 }
 
 // The AI host, whether or not notes are encrypted.
