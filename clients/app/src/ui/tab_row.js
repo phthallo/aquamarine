@@ -133,27 +133,57 @@ export function watchTabs(row, onFit) {
   var name = list.getAttribute("aria-label");
   var at = tilesAt.get(name) ?? 0;
   var shown = null;
+  var size = "";
+  // While a finger is on the tiles: where they were when it came down, and
+  // whether the chosen one has to be shown once it is gone.
+  var held = false;
+  var from = 0;
+  var late = false;
+  var lifted = 0;
+  var showChosen = () => {
+    late = false;
+    showTile(list, shown);
+    at = list.scrollLeft;
+  };
   var fit = () => {
     var hidden = fitTabs(row, list, more);
     if (!hidden) return;
+    var before = size;
+    size = "";
     if ("oneLine" in row.dataset) {
+      size = `${row.clientWidth} ${getComputedStyle(list.firstElementChild ?? list).fontSize}`;
       list.scrollLeft = at;
-      var chosen = list.querySelector('[aria-selected="true"]');
-      if (chosen !== shown) showTile(list, chosen);
-      shown = chosen;
+      // A wider row can't scroll as far; that is not a drag.
+      from += list.scrollLeft - at;
       at = list.scrollLeft;
+      var chosen = list.querySelector('[aria-selected="true"]');
+      var other = chosen !== shown;
+      shown = chosen;
+      if (other || (size !== before && !held)) showChosen();
+      else if (size !== before) late = true;
     }
     onFit(hidden);
   };
+  var touched = (e) => {
+    var was = held;
+    held = [...e.touches].some((touch) => list.contains(touch.target));
+    if (held && !was) from = list.scrollLeft;
+    if (held || !was || !late) return;
+    clearTimeout(lifted);
+    // The click comes a moment after the lift, and would miss a tile that moved.
+    if (Math.abs(list.scrollLeft - from) >= 1) late = false;
+    else lifted = setTimeout(() => { if (late && !held) showChosen(); }, 300);
+  };
+  for (var type of ["touchstart", "touchend", "touchcancel"]) list.addEventListener(type, touched, { passive: true });
   list.addEventListener("scroll", () => { if ("oneLine" in row.dataset) tilesAt.set(name, at = list.scrollLeft); }, { passive: true });
   // A press gives focus too: a line that moved under it would lose the click.
   list.addEventListener("focusin", (e) => { if (e.target.matches(":focus-visible")) showTile(list, e.target.closest('[role="tab"]')); });
-  var size = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
-  size?.observe(row);
+  var resized = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
+  resized?.observe(row);
   var changes = new MutationObserver(fit);
   changes.observe(list, { childList: true, characterData: true, subtree: true, attributeFilter: ["aria-selected"] });
   // Its attributes carry the look, the font and the density.
   changes.observe(row.ownerDocument.documentElement, { attributes: true });
   fit();
-  return () => { size?.disconnect(); changes.disconnect(); };
+  return () => { resized?.disconnect(); changes.disconnect(); clearTimeout(lifted); };
 }
