@@ -58,7 +58,7 @@ describe("the Event chip", () => {
     } as unknown as Store;
     const read = composerReadings(store, text, { ai: false, day: null });
     const event = read.list.find((r) => r.id === "event")!;
-    expect([event.label, event.preview!.parts.join(" · "), eventAttrs(store, read.event!).starts_at]).toEqual([chip, line, starts_at]);
+    expect([event.label, event.preview!.parts.join(" · "), eventAttrs(store, read.events[0]).starts_at]).toEqual([chip, line, starts_at]);
   });
 });
 
@@ -91,6 +91,28 @@ describe("several deadlines in one line", () => {
     expect(read.list.find((r) => r.id === "task")!.preview).toEqual({ head: `Adds ${lines.length} tasks`, parts: [], lines });
     expect(read.fallback).toBe("task");
     expect(readTasks(store, read, null).map((t) => t.assignee_id)).toEqual(assignees);
+  });
+
+  it("picks several events when each part is one, with the tasks beside them", async () => {
+    await wasmReady;
+    const read = composerReadings(store, "lunch with priya friday 12:30, physics exam 12 jan", { ai: true, day: null });
+    expect(read.list.slice(0, 3).map((r) => r.label)).toEqual(["2 tasks", "1 task", "2 events"]);
+    expect(read.list[2].preview).toEqual({ head: "Adds 2 events", parts: [], lines: ["lunch with priya · Fri 6 12:30–13:30", "physics exam · Tue 12 Jan 2027"] });
+    expect(read.fallback).toBe("event");
+    expect(composerReadings(store, "essay friday, physics exam 12 jan", { ai: true, day: null }).fallback).toBe("task");
+  });
+
+  it.each([
+    ["lunch with @ben friday, dinner with @ada saturday", ["lunch with ben", "dinner with ada"], ["lunch with @ben friday", "dinner with @ada saturday"]],
+    ["physics exam friday @ben okafor, @ada birthday dinner saturday", ["physics exam ben okafor", "ada birthday dinner"], ["physics exam friday @ben okafor", "@ada birthday dinner saturday"]],
+    ["lunch with @ben friday, chem exam 12 jan", ["lunch with ben", "chem exam"], ["lunch with @ben friday", "chem exam 12 jan"]],
+    ["lunch with @ben friday 1pm", ["lunch with ben"], []]
+  ])("keeps the member's name in the events of %s", async (line, titles, parts) => {
+    await wasmReady;
+    const read = composerReadings(store, line, { ai: true, day: null });
+    expect(read.fallback).toBe("event");
+    expect(read.events.map((e) => e.title)).toEqual(titles);
+    expect(read.eventParts).toEqual(parts);
   });
 
   it("offers one task beside several, and only then", async () => {
@@ -146,7 +168,7 @@ describe("a line typed on another day's page", () => {
     expect(chip("task").preview!.parts[0].toLowerCase()).toBe(taskChip.slice("Task · ".length).toLowerCase());
     const [task] = readTasks(store, read, day);
     expect(taskAttrs(task)).toMatchObject({ due_on, scheduled_at: at });
-    expect(eventAttrs(store, read.event!)).toMatchObject({ starts_at: at, all_day: false });
+    expect(eventAttrs(store, read.events[0])).toMatchObject({ starts_at: at, all_day: false });
   });
 
   it.each([
@@ -187,7 +209,7 @@ describe("something that repeats at a time that has gone by today", () => {
     expect(label("task")).toBe(`Task · ${when}`);
     expect(label("event")).toMatch(`Event · ${when}–`);
     expect(taskAttrs(readTasks(store, read, null)[0])).toMatchObject({ scheduled_at: at });
-    expect(eventAttrs(store, read.event!).starts_at).toBe(at);
+    expect(eventAttrs(store, read.events[0]).starts_at).toBe(at);
   });
 });
 
@@ -213,7 +235,7 @@ describe("an event that repeats across a clock change", () => {
     } as unknown as Store;
     const read = composerReadings(store, text, { ai: false, day: null });
     expect(read.list.find((r) => r.id === "event")!.label).toBe(chip);
-    const saved = eventAttrs(store, read.event!) as CalendarEvent;
+    const saved = eventAttrs(store, read.events[0]) as CalendarEvent;
     expect(saved.starts_at).toBe(starts_at);
     const later = occurrencesIn(saved, "2026-11-08", "2026-11-08").filter((o) => o.starts_at.startsWith("2026-11-07"));
     expect(later.map((o) => `${time(o.starts_at)}–${time(o.ends_at)}`)).toEqual([chip.slice(-11)]);

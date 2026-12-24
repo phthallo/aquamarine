@@ -16,16 +16,27 @@ import "../styles/landed.css";
 // first record made, so the startup bundle stays as it was.
 export type Landed =
   | { kind: "task"; ids: string[]; undo: () => Promise<boolean> }
-  | { kind: "event"; id: string; attrs: Partial<CalendarEvent>; undo: () => Promise<boolean> };
+  | { kind: "event"; events: Partial<CalendarEvent>[]; undo: () => Promise<boolean> };
 
 const dayAt = (store: Store, at: string) => dayOf(new Date(at), store.timezone);
+function eventWhen(store: Store, e: Partial<CalendarEvent>) {
+  if (!e.starts_at) return null;
+  const day = fmtDay(dayAt(store, e.starts_at), store.today?.date || undefined);
+  return e.all_day ? day : `${day}, ${store.clock(e.starts_at)}–${store.clock(e.ends_at)}`;
+}
 
 export function LandedSheet(props: { store: Store; nav: Pick<Nav, "go" | "task">; landed: Landed | null; onClose: () => void; avoid?: () => Element | undefined }) {
   const store = useStore(props.store);
   const today = () => store().today?.date || undefined;
   const task = (id: string): Task | undefined => (store(), props.store.tasks.get(props.store.serverId(id)) ?? props.store.tasks.get(id));
   const ids = (l: Landed) => (l.kind === "task" ? l.ids : []);
-  const many = (l: Landed) => ids(l).length > 1;
+  const events = (l: Landed) => (l.kind === "event" ? l.events : []);
+  const eventDay = (e: Partial<CalendarEvent>) => (e.starts_at ? dayAt(props.store, e.starts_at) : null);
+  const count = (l: Landed) => (l.kind === "event" ? l.events : l.ids).length;
+  const many = (l: Landed) => count(l) > 1;
+  const rows = (l: Landed) => (l.kind === "event"
+    ? l.events.map((e) => ({ title: e.title, when: (store(), eventWhen(props.store, e)) }))
+    : l.ids.map(task).map((t) => ({ title: t?.title, when: t?.due_on ? fmtDay(t.due_on, today()) : null })));
   const [undoing, setUndoing] = createSignal(false);
   async function undo(l: Landed) {
     if (undoing()) return;
@@ -33,12 +44,13 @@ export function LandedSheet(props: { store: Store; nav: Pick<Nav, "go" | "task">
     try { if (await l.undo()) props.onClose(); } finally { setUndoing(false); }
   }
   const day = (l: Landed) => {
-    if (l.kind === "event") return l.attrs.starts_at ? dayAt(props.store, l.attrs.starts_at) : null;
-    const t = many(l) ? undefined : task(l.ids[0]);
+    if (many(l)) return null;
+    if (l.kind === "event") return eventDay(l.events[0]);
+    const t = task(l.ids[0]);
     return t?.scheduled_at ? dayAt(props.store, t.scheduled_at) : t?.due_on ?? null;
   };
-  const title = (l: Landed) => (l.kind === "event" ? l.attrs.title || "Event" : many(l) ? `${l.ids.length} tasks` : task(l.ids[0])?.title || "Task");
-  const kind = (l: Landed) => (l.kind === "event" ? "Event" : many(l) ? "Tasks" : "Task");
+  const kind = (l: Landed) => `${l.kind === "event" ? "Event" : "Task"}${many(l) ? "s" : ""}`;
+  const title = (l: Landed) => (many(l) ? `${count(l)} ${kind(l).toLowerCase()}` : rows(l)[0].title || kind(l));
   return (
     <Show when={props.landed}>{(l) => (
       <Sheet open onClose={props.onClose} title={title(l())} class="landed" avoid={props.avoid}
@@ -59,12 +71,12 @@ export function LandedSheet(props: { store: Store; nav: Pick<Nav, "go" | "task">
           </Show>
         </>}>
         <Switch>
-          <Match when={l().kind === "event" && l()}>{(e) => <EventFields store={props.store} attrs={(e() as Extract<Landed, { kind: "event" }>).attrs} />}</Match>
           <Match when={many(l())}>
             <ul class="landed-list">
-              <For each={ids(l())}>{(id) => <li>{task(id)?.title}<Show when={task(id)?.due_on}>{(d) => <span class="muted"> · {fmtDay(d(), today())}</span>}</Show></li>}</For>
+              <For each={rows(l())}>{(row) => <li>{row.title}<Show when={row.when}>{(when) => <> <span class="landed-when muted">{when()}</span></>}</Show></li>}</For>
             </ul>
           </Match>
+          <Match when={events(l())[0]}>{(e) => <EventFields store={props.store} attrs={e()} />}</Match>
           <Match when={task(ids(l())[0])}>{(t) => <TaskFields store={props.store} task={t()} />}</Match>
         </Switch>
       </Sheet>
@@ -103,16 +115,9 @@ function TaskFields(props: { store: Store; task: Task }) {
 }
 
 function EventFields(props: { store: Store; attrs: Partial<CalendarEvent> }) {
-  const today = () => props.store.today?.date || undefined;
-  const when = () => {
-    const a = props.attrs;
-    if (!a.starts_at) return null;
-    const day = fmtDay(dayAt(props.store, a.starts_at), today());
-    return a.all_day ? day : `${day}, ${props.store.clock(a.starts_at)}–${props.store.clock(a.ends_at)}`;
-  };
   return (
     <Fields rows={[
-      ["When", when()],
+      ["When", eventWhen(props.store, props.attrs)],
       ["Where", props.attrs.location],
       ["Tags", props.attrs.tags?.length ? props.attrs.tags.map((t) => `#${t}`).join(" ") : null]
     ]} />

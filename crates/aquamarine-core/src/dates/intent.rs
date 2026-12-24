@@ -61,6 +61,12 @@ pub enum Intent {
         parts: Vec<String>,
     },
     Event(Event),
+    /// One event for each of the `parts` of a single line in which every part
+    /// reads as an event on a day of its own.
+    Events {
+        events: Vec<Event>,
+        parts: Vec<String>,
+    },
     Routine(Routine),
     Workflow(Workflow),
     Filter(Filter),
@@ -71,7 +77,7 @@ impl Intent {
     fn rank(&self) -> u8 {
         match self {
             Intent::Task { .. } => 0,
-            Intent::Event(_) => 1,
+            Intent::Event(_) | Intent::Events { .. } => 1,
             Intent::Routine(_) => 2,
             Intent::Workflow(_) => 3,
             Intent::Filter(_) => 4,
@@ -274,27 +280,25 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
     };
     let mut names = Vec::new();
     if !parts.is_empty() {
-        // Several events can't be made at once, so none of them is picked.
-        // An exam is a deadline as much as an event.
-        let events = parts.iter().all(|(part, _)| {
-            let words = self::words(part);
-            !words.iter().any(|w| near(&w.lower, "exam"))
-                && self::event(part, &words, s).is_some_and(|e| e.score >= 65)
-        });
+        let events: Option<Vec<Event>> = parts.iter().map(|(p, _)| dated_event(p, s)).collect();
         // A list of deadlines is long too, but each of its parts is short.
         let prose = words.len() > 14
             && parts
                 .iter()
                 .any(|(part, _)| self::words(part).len() > LONG_PART);
-        task_score = match (events, prose) {
-            (true, _) => PROSE,
-            (_, true) => 55,
-            _ => 80,
-        };
+        task_score = if prose { 55 } else { 80 };
         if let Some(e) = event.as_mut() {
             e.score = e.score.min(PROSE);
         }
         (names, tasks) = parts.into_iter().unzip();
+        if let Some(events) = events {
+            let parts = names.clone();
+            out.push(Reading {
+                score: task_score,
+                intent: Intent::Events { events, parts },
+            });
+            task_score = task_score.min(PROSE);
+        }
     } else if lines.len() == 1 {
         out.extend(alternatives(text, &tasks[0], task_score, s));
     }
@@ -909,6 +913,25 @@ fn event(text: &str, words: &[Word], s: &Settings) -> Option<Reading> {
         score: score(value),
         intent: Intent::Event(event),
     })
+}
+
+/// The event of a part of a line that `deadlines` cut, when it reads as one
+/// on the day that its task has.
+fn dated_event(part: &str, s: &Settings) -> Option<Event> {
+    if past::to_do(part) {
+        return None;
+    }
+    let part = match deadline(part, s) {
+        Some(_) => part.to_string(),
+        None => short_day(part)?,
+    };
+    match event(&part, &words(&part), s)? {
+        Reading {
+            score: 65..,
+            intent: Intent::Event(event),
+        } if event.date.is_some() => Some(event),
+        _ => None,
+    }
 }
 
 // Routines.
@@ -2255,6 +2278,127 @@ mod tests {
 
     /// Today is Thursday 24 December 2026.
     #[test]
+    fn a_line_is_several_events_when_each_part_is_an_event_on_a_day_of_its_own() {
+        let s = Settings {
+            today: NaiveDate::from_ymd_opt(2026, 12, 24).expect("a date"),
+            order: DateOrder::of_format("dmy"),
+            projects: &[],
+        };
+        // The line, then the title, date and time of each event it is picked
+        // as; none for a line that is not picked as several events.
+        type Row<'a> = (&'a str, &'a [(&'a str, &'a str, &'a str)]);
+        let rows: &[Row] = &[
+            (
+                "physics exam 12 jan, chem exam 14 jan",
+                &[
+                    ("physics exam", "2027-01-12", ""),
+                    ("chem exam", "2027-01-14", ""),
+                ],
+            ),
+            (
+                "physics exam 12 jan 9am and chem exam 14 jan 2pm",
+                &[
+                    ("physics exam", "2027-01-12", "09:00"),
+                    ("chem exam", "2027-01-14", "14:00"),
+                ],
+            ),
+            (
+                "lunch with sam friday; dinner with ana sat",
+                &[
+                    ("lunch with sam", "2026-12-25", ""),
+                    ("dinner with ana", "2026-12-26", ""),
+                ],
+            ),
+            (
+                "yoga class every tuesday 6pm, until 12 feb, dentist friday",
+                &[
+                    ("yoga class", "2026-12-29", "18:00"),
+                    ("dentist", "2026-12-25", ""),
+                ],
+            ),
+            // "Mon", "sat" and "wed" are days here, as for the tasks.
+            (
+                "lunch with sam friday, dentist 3pm mon",
+                &[
+                    ("lunch with sam", "2026-12-25", ""),
+                    ("dentist", "2026-12-28", "15:00"),
+                ],
+            ),
+            (
+                "dinner with ana 7pm sat, chem class at 3 wed, lunch friday",
+                &[
+                    ("dinner with ana", "2026-12-26", "19:00"),
+                    ("chem class", "2026-12-30", "15:00"),
+                    ("lunch", "2026-12-25", ""),
+                ],
+            ),
+            // Something to do about an event is a task.
+            (
+                "study for physics exam friday, revise for chem exam monday",
+                &[],
+            ),
+            ("book dentist friday, buy birthday card monday", &[]),
+            ("dinner with ana friday, prepare for interview monday", &[]),
+            ("studdy for physics exam friday, chem exam monday", &[]),
+            (
+                "book club dinner friday, chem exam monday",
+                &[
+                    ("book club dinner", "2026-12-25", ""),
+                    ("chem exam", "2026-12-28", ""),
+                ],
+            ),
+            ("essay friday, physics exam 12 jan", &[]),
+            ("physics exam 12 jan, chem", &[]),
+            ("physics exam 12 jan, chem exam", &[]),
+            ("physics exam 12 jan", &[]),
+            ("dinner with sam friday, back monday", &[]),
+            ("- physics exam 12 jan, chem exam 14 jan", &[]),
+            ("is the exam friday, and the party monday?", &[]),
+            ("had lunch with sam friday, dinner with ana saturday", &[]),
+            (
+                "lunch friday with the whole family from out of town again, and dinner on monday with ana",
+                &[],
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (text, want) in rows {
+            let read = serde_json::to_value(readings(text, &s)).expect("readings");
+            let best = &read[0];
+            let picked = best["score"].as_u64() > Some(PROSE.into());
+            let field = |event: &serde_json::Value, name: &str| {
+                event[name].as_str().unwrap_or_default().to_string()
+            };
+            let got: Vec<_> = best["events"]
+                .as_array()
+                .filter(|_| picked)
+                .into_iter()
+                .flatten()
+                .map(|e| (field(e, "title"), field(e, "date"), field(e, "time")))
+                .collect();
+            let want: Vec<_> = want
+                .iter()
+                .map(|(title, date, time)| (title.to_string(), date.to_string(), time.to_string()))
+                .collect();
+            // The other choice is the same parts as tasks, on the same days.
+            let tasks: Vec<_> = read
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find_map(|r| r["tasks"].as_array())
+                .into_iter()
+                .flatten()
+                .map(|t| field(t, "due_on"))
+                .collect();
+            let days: Vec<_> = got.iter().map(|(_, date, _)| date.clone()).collect();
+            if got != want || !got.is_empty() && days != tasks {
+                wrong.push(format!("{text}: {got:?}, tasks on {tasks:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// Today is Thursday 24 December 2026.
+    #[test]
     fn a_line_is_several_tasks_only_when_each_part_has_a_day_of_its_own() {
         let s = Settings {
             today: NaiveDate::from_ymd_opt(2026, 12, 24).expect("a date"),
@@ -2308,7 +2452,7 @@ mod tests {
                     ("pay $1,000 bond", "2026-12-28"),
                 ],
             ),
-            // Two events are offered as two tasks, and neither is picked.
+            // Offered beside the two events.
             (
                 "lunch with sam friday, dinner with ana saturday",
                 &[
@@ -2449,7 +2593,7 @@ mod tests {
                 "essay on tides due next friday, stats quiz 12 jan, library books back by monday",
                 true,
             ),
-            ("lunch with sam friday, dinner with ana saturday", false),
+            ("lunch with sam friday, dinner with ana saturday", true),
             (
                 "mum is flying in on friday for a week, and dad is driving up on monday with the dog",
                 false,

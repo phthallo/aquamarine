@@ -5,7 +5,7 @@ import { groupActions, isSentNotification, sentText } from "../ai_session";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { AiBlock, AiRun, Page, Task, Workflow } from "../types";
+import type { AiBlock, AiRun, CalendarEvent, Page, Task, Workflow } from "../types";
 import { Superseded } from "../api";
 import { changeTaskNotes, waitsForServer, type AskedWorkflow, type CaptureMessage, type SentAddress } from "../capture";
 import type { Filed } from "../filing";
@@ -16,7 +16,7 @@ import { EntryFiles } from "./entry_files";
 import { fmtDate, fmtDay, fmtTimeOfDay, noteTitle } from "../format";
 import { movePage, moveDestinations } from "./page_tree";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
-import { attempt, notice, silentUndo } from "../notify";
+import { attempt, errorText, notice, silentUndo } from "../notify";
 import { CaptureConsent, LinksConsent } from "./capture_consent";
 import { Button } from "../ui/button";
 import { Composer, loadPieces } from "../ui/composer";
@@ -433,7 +433,7 @@ export function DayTray(props: {
     }
     const tasks = r && tasksFor(r, id);
     if (tasks?.task) return makeTasks(tasks, kept?.length ?? null, files, addresses.map((a) => a.line));
-    if (id === "event" && r?.event) return makeEvent(r);
+    if (id === "event" && r?.events.length) return makeEvents(r);
     if (id === "ask") return ask(text);
     // The form opens filled in a tab of its own, as from "Automate…";
     // nothing is saved until the person saves it.
@@ -486,13 +486,31 @@ export function DayTray(props: {
     land(to, { kind: "task", ids, undo });
     return true;
   }
-  async function makeEvent(r: Readings) {
+  // The words of an event of several that can't be saved go back in the box,
+  // and the others stay.
+  async function makeEvents(r: Readings) {
     const to = box();
-    const attrs = eventAttrs(props.store, r.event!);
-    let id = "";
-    if (!(await attempt(() => { id = props.store.createEvent(attrs); }))) return false;
-    const undo = silentUndo(`Added event ${attrs.title}`, () => props.store.deleteEvent(props.store.serverId(id)));
-    land(to, { kind: "event", id, attrs, undo });
+    const ids: string[] = [];
+    const events: Partial<CalendarEvent>[] = [];
+    const failed: { title: string; part: string; error: unknown }[] = [];
+    r.events.forEach((e, i) => {
+      const attrs = eventAttrs(props.store, e);
+      try {
+        ids.push(props.store.createEvent(attrs));
+        events.push(attrs);
+      } catch (error) {
+        failed.push({ title: e.title, part: r.eventParts[i], error });
+      }
+    });
+    if (!ids.length) return attempt(() => { throw failed[0].error; });
+    if (failed.length) {
+      notice({ kind: "failed", text: `Couldn't add ${failed.map((f) => f.title).join(", ")}. ${errorText(failed[0].error)}` });
+      to.text[1]((text) => failed.reduce((all, f) => addLine(all, f.part), text));
+    }
+    const undo = silentUndo(ids.length === 1 ? `Added event ${events[0].title}` : `Added ${ids.length} events`, () => {
+      for (const id of ids) props.store.deleteEvent(props.store.serverId(id));
+    });
+    land(to, { kind: "event", events, undo });
     return true;
   }
   // Asked in the AI's current conversation, with what was selected on the
