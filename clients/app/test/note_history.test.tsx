@@ -2,7 +2,10 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
+import { render } from "solid-js/web";
 import { openNoteHistory } from "../src/screens/note_history";
+import { Shell } from "../src/screens/shell";
+import { clearNote, undoNote } from "../src/notify";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
@@ -13,9 +16,9 @@ const type = (name: string) => {
   field.dispatchEvent(new InputEvent("input", { bubbles: true }));
 };
 
-async function open(pageVersions: Record<string, unknown[]>) {
+async function open(pageVersions: Record<string, unknown[]>, preferences = {}) {
   const pages = [{ id: "p1", title: "Plan", body: "Beans and peas", tags: [], links: [], updated_at: "2026-12-11T10:00:00Z" }];
-  const server = fakeServer({ pages, pageVersions, preferences: { timezone: "UTC" } });
+  const server = fakeServer({ pages, pageVersions, preferences: { timezone: "UTC", ...preferences } });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   await store.loadPage("p1");
@@ -47,6 +50,70 @@ describe("note history", () => {
     const patch = server.state.requests.find((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/pages/p1");
     expect(patch?.body).toMatchObject({ title: "Garden", body: "Grow beans" });
     expect(document.querySelector(".note-history")).toBeNull();
+  });
+
+  // The list leaves a changed note's text out; its own request brings it.
+  it.each(["list", "note"])("restores nothing over a text the member hasn't seen, once the %s is loaded again, and shows that text", async (loaded) => {
+    const { server, store } = await open({ p1: [{ id: "v1", saved_at: "2026-12-10T08:05:00.000Z", title: "Plan", body: "Beans" }] });
+    const patches = () => server.state.requests.filter((r: { method: string }) => r.method === "PATCH").map((r: { body: unknown }) => r.body);
+    const note = document.querySelector(".note-history-diff")!;
+    expect(note.textContent).not.toContain("corn");
+    Object.assign(server.state.pages[0], { body: "Beans, peas and corn", updated_at: "2026-12-11T11:00:00Z" });
+    await (loaded === "list" ? store.refresh() : store.loadPage("p1"));
+
+    button("Restore this version").click();
+    await wait(20);
+    expect(patches()).toEqual([]);
+    expect(document.getElementById("note")!.textContent).toContain("Not restored: this note changed on another device. Check the comparison, then restore again.");
+    expect(document.querySelector(".note-history-diff")!.textContent).toContain("corn");
+
+    button("Restore this version").click();
+    await wait(20);
+    expect(patches()).toMatchObject([{ title: "Plan", body: "Beans" }]);
+    button("Undo").click();
+    expect(store.pages.get("p1")!.body).toBe("Beans, peas and corn");
+  });
+
+  it("offers no change to a name this device can't open", async () => {
+    const sealed = { ciphertext: "sealed", key_version: 1 };
+    await open({ p1: [{ id: "v1", saved_at: "2026-12-11T09:40:00.000Z", ...sealed, sealed_name: sealed }] });
+    expect(rows()[1]).toContain("Encrypted name");
+    expect(document.querySelector(".note-history-head")!.textContent).toContain("Encrypted name");
+    expect(document.querySelector(".note-history-head button")).toBeNull();
+    expect(button("Restore this version").disabled).toBe(true);
+  });
+
+  const ctrlZ = { key: "z", code: "KeyZ", ctrlKey: true }, altU = { key: "u", code: "KeyU", altKey: true };
+  it.each([
+    ["Ctrl+Z", {}, ctrlZ, altU],
+    ["the member's own Undo key", { shortcuts: { undo: "Alt+U" } }, altU, ctrlZ]
+  ])("undoes the change on the notice with %s while the dialog is open, but not from a field, and no earlier one", async (_, preferences, keys, others) => {
+    const { store } = await open({ p1: [{ id: "v1", name: "Outline", saved_at: "2026-12-11T09:40:00.000Z", title: "Plan", body: "Beans" }] }, preferences);
+    const root = document.body.appendChild(document.createElement("div"));
+    const dispose = render(() => <Shell store={store} />, root);
+    const press = async (at: string, init: KeyboardEventInit) => {
+      document.querySelector(at)!.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true }));
+      await wait(20);
+    };
+    const undoKey = () => press(".note-history", keys);
+    const earlier = vi.fn();
+    undoNote("Task done", earlier);
+    clearNote();
+    await undoKey();
+    expect(earlier).not.toHaveBeenCalled();
+
+    document.querySelector<HTMLButtonElement>('.note-history [aria-label="Rename"]')!.click();
+    button("Remove name").click();
+    await wait(20);
+    await press(".note-history", others);
+    button("Add name").click();
+    await wait(20);
+    await press(".note-history input", keys);
+    expect(rows()[1]).not.toContain("Outline");
+    await undoKey();
+    expect(rows()[1]).toContain("Outline");
+    expect(earlier).not.toHaveBeenCalled();
+    dispose();
   });
 
   it("shows record links by their labels, and the current text with nothing to restore", async () => {

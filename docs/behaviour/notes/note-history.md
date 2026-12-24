@@ -21,14 +21,14 @@ The user rewrites a paragraph in the morning and regrets it in the afternoon. Th
 
 - **Save the current text.** With "Current" picked, "Save version" opens a field for the name. "Save" keeps the note's text as it is now under that name. The button is disabled for a blank note.
 - **Name an earlier version.** With an unnamed version picked, "Add name" opens the same field above the preview.
-- **Rename.** With a named version picked, the pencil opens the field with its name. "Remove name" makes it an unnamed version again, with Undo. It then counts towards the 50, so the next version kept can push it out.
+- **Rename.** With a named version picked, the pencil opens the field with its name. "Remove name" makes it an unnamed version again, with Undo. It then counts towards the 50, so the next version kept can push it out. Ctrl/Cmd+Z undoes the removal while the notice shows.
 - **Limits.** A note has up to 20 named versions. At 20, "Add name" is hidden, "Save version" is disabled, and the dialog says "This note has 20 named versions. Remove a name to save another." A name has up to 100 characters.
 - Escape or "Cancel" closes the field with nothing saved, and the dialog stays open. While a name is being saved, neither does anything. Picking another version during a save doesn't stop the save, and the picked version stays picked.
 - The list shows a name above its time, and stays in order of time.
 
 ## Encrypted notes
 
-In a workspace whose notes are end-to-end encrypted, a version is the ciphertext the note had, and the device opens it with the pages key. Names are encrypted too. A device without the key lists "Encrypted name" for a named version, and its preview says "This note is end-to-end encrypted and this device has no key for it." A name or text that the server sends unencrypted reads the same way, because no device wrote it.
+In a workspace whose notes are end-to-end encrypted, a version is the ciphertext the note had, and the device opens it with the pages key. Names are encrypted too. A device without the key lists "Encrypted name" for a named version, and its preview says "This note is end-to-end encrypted and this device has no key for it." A name or text that the server sends unencrypted reads the same way, because no device wrote it. "Encrypted name" can't be renamed or removed.
 
 Turning encryption on, and every later move of the notes to a new key, deletes the unnamed versions of every note in the workspace. Plain versions would otherwise outlive the move, and sealed ones would be under the key the move drops. The device encrypts the named versions again with the new key and sends them with the notes. The server makes the whole change at once: if a named version is missing, was renamed meanwhile or isn't encrypted, it refuses the move and keeps every version as it was.
 
@@ -54,4 +54,5 @@ Escape, a click outside or "Close" shuts the dialog. Names already saved stay.
 - A note with no versions shows "No earlier versions yet" under "Current", which can still be saved as a named version.
 - "Save version" while the note has an edit that the server doesn't have yet saves nothing and says "Not saved: this note has edits that haven't synced yet."
 - "Save version" when another device has changed the note since the dialog showed it saves nothing and says "Not saved: this note changed on another device. Check its text, then save again." The preview then shows the new text, and the field keeps the name.
+- "Restore this version" when the note's text is no longer the one in the comparison changes nothing and says "Not restored: this note changed on another device. Check the comparison, then restore again." The preview then compares with the new text.
 - A restore the server refuses leaves the note as it was and shows the error.

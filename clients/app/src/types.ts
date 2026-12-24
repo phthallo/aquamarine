@@ -284,6 +284,8 @@ export interface PageVersion {
   // When the note last held this text.
   saved_at: string;
   name?: string;
+  // Set by the device: `name` stands in for one that it can't show.
+  unreadable?: boolean;
   // A sealed name, for the device to open.
   ciphertext?: string;
   key_version?: number;

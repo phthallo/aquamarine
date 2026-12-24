@@ -90,6 +90,10 @@ let held: HTMLElement | null = null;
 let noteBox: HTMLElement | null = null;
 let listening = false;
 
+// Kobalte's modal dialogs hide the rest of the page from screen readers and
+// close on a click there, except for elements with this attribute.
+const TOP_LAYER = "data-kb-top-layer";
+
 // Screen readers hear a note from a live region of its own. The note itself
 // is made when first needed and hides between notes, and a region that is
 // new or was hidden when its words change is not reliably read out. The
@@ -106,6 +110,7 @@ function announce(text: string) {
     live.className = "sr-only";
     live.setAttribute("aria-live", "polite");
     live.setAttribute("aria-atomic", "true");
+    live.setAttribute(TOP_LAYER, "");
     document.body.append(live);
     liveBox = live;
   }
@@ -165,6 +170,7 @@ function noteElement() {
     el.id = "note";
     el.setAttribute("role", "region");
     el.setAttribute("aria-label", "Message");
+    el.setAttribute(TOP_LAYER, "");
     const box = el;
     box.addEventListener("pointerenter", () => pauseNote(true));
     box.addEventListener("pointerleave", () => { if (!box.contains(document.activeElement)) pauseNote(false); });
@@ -328,6 +334,7 @@ function hideNote(el: HTMLElement) {
     standing.hide = show(standing.text, "warning", undefined, { stay: true, quiet: true });
     return;
   }
+  noteChange = null;
   if (held?.parentNode === el) clearLine(el);
   else el.hidden = true;
   pauseNote(false);
@@ -658,6 +665,14 @@ const waits: (() => void)[] = [];
 export function undoFirst(cancel: () => void) {
   waits.push(cancel);
   return () => { waits.splice(waits.indexOf(cancel), 1); };
+}
+
+// Undoes the change whose Undo the note on screen offers. Answers whether
+// there is one.
+export function undoShown() {
+  if (!noteChange) return false;
+  void undoChange(noteChange);
+  return true;
 }
 
 export async function undoLast() {

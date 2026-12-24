@@ -10,6 +10,7 @@ import { fmtDay, fmtTime } from "../format";
 import { dayOf } from "../zone";
 import { attempt, undoNote } from "../notify";
 import { ApiError } from "../api";
+import { NO_PAGE_KEY } from "../sealing";
 
 // "Today 14:05", "11 Dec 09:30" on the workspace's clock: when the note
 // held the version's text.
@@ -122,14 +123,26 @@ export function openNoteHistory(store: Store, pageId: string) {
         if (naming() && field === fields) stopNaming();
       });
     };
+    const [restoring, setRestoring] = createSignal(false);
     const restore = async () => {
-      const page = store.pages.get(pageId);
       const version = text();
-      if (!page || !version || page.body == null) return;
-      const before = { title: page.title, body: page.body };
-      if (!(await attempt(() => store.updatePage(pageId, version)))) return;
-      close();
-      undoNote("Restored an earlier version", () => store.updatePage(pageId, before), () => store.updatePage(pageId, version));
+      if (!version) return;
+      setRestoring(true);
+      await attempt(async () => {
+        let page = store.pages.get(pageId);
+        // A note that changed elsewhere loses its body when the list is loaded again.
+        if (page?.body == null) page = await store.loadPage(pageId);
+        const { title, body } = page;
+        if (body == null) throw new ApiError(403, NO_PAGE_KEY);
+        if (title !== current()?.title || body !== current()?.body) {
+          showLatest();
+          throw new ApiError(409, "Not restored: this note changed on another device. Check the comparison, then restore again.");
+        }
+        await store.updatePage(pageId, version);
+        close();
+        undoNote("Restored an earlier version", () => store.updatePage(pageId, { title, body }), () => store.updatePage(pageId, version));
+      });
+      setRestoring(false);
     };
     const fitList = (list: HTMLElement) => {
       const fit = () => endInsideRow(list);
@@ -140,7 +153,7 @@ export function openNoteHistory(store: Store, pageId: string) {
     const limit = () => <span class="muted">This note has {NAMED} named versions. Remove a name to save another.</span>;
     return (
       <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
-        <DialogContent class="note-history max-w-[min(860px,calc(100vw-32px))]" onInteractOutside={(e: Event) => { if ((e.target as Element | null)?.closest?.("#note")) e.preventDefault(); }}>
+        <DialogContent class="note-history max-w-[min(860px,calc(100vw-32px))]">
           <DialogTitle>History</DialogTitle>
           <Show when={!versions.error} fallback={<p class="error">{problem(versions.error)}</p>}>
             <Show when={versions()}>{(list) => <>
@@ -166,7 +179,7 @@ export function openNoteHistory(store: Store, pageId: string) {
                           <Show when={!full()} fallback={limit()}><Button size="sm" variant="ghost" data-names onClick={startNaming}>Add name</Button></Show>
                         </>}>
                           <b>{v().name}</b><span class="muted">{when(store, v())}</span>
-                          <IconButton label="Rename" data-names onClick={startNaming}><Pencil size={14} /></IconButton>
+                          <Show when={!v().unreadable}><IconButton label="Rename" data-names onClick={startNaming}><Pencil size={14} /></IconButton></Show>
                         </Show>
                       )}</Show>
                     </div>
@@ -192,7 +205,7 @@ export function openNoteHistory(store: Store, pageId: string) {
               </div>
               <div class="form-actions">
                 <Show when={chosen() === CURRENT} fallback={
-                  <Button disabled={!text() || current()?.body == null} onClick={restore}>Restore this version</Button>
+                  <Button disabled={restoring() || !!text.error || !text() || current()?.body == null} onClick={restore}>Restore this version</Button>
                 }>
                   <Show when={!naming()}><Button data-names disabled={full() || blank() || current()?.body == null} onClick={startNaming}>Save version</Button></Show>
                 </Show>
