@@ -36,6 +36,7 @@ A match needs evidence that the words mean it:
 - Capture writes a space before an entry's line that starts with "# " or "## ". Such a line is text of its entry and doesn't end the Journal. The same line without the space is a heading that ends it.
 - Edit keeps that space when the line is changed, cut or copied, but not when its heading level changes or it goes into a list.
 - Once Capture has made a task from an entry, nothing in that entry is offered as a task or event, by the device or the AI, even when the task is done or has another title. In Edit, a list below the entry's first paragraph is still offered.
+- With Use AI off, Capture makes tasks only from checkbox lines ("[ ] buy milk"). Only those lines then stay quiet, and "dentist friday 3pm" beside them is offered. An entry with more tasks than checkbox lines was read by the AI earlier, so nothing in it is offered.
 - An entry that Capture kept as a note, or made only an event from, is still offered, because an event isn't linked to its entry.
 - A note or entry whose name is a common word ("Home", "Work", "Ideas") is not offered each time that word appears, even with a capital inside a sentence. It is offered when the words point at it: in quotes, after "see", "link to" or "added to", before "note", "page" or "doc", or alone on its line for a name that is not a common word.
 

@@ -34,12 +34,12 @@ afterEach(() => { document.body.innerHTML = ""; localStorage.clear(); });
 // writer's own.
 type AiLinks = [words: string, title: string, kind?: "link" | "task" | "event", same?: string | null, fields?: Record<string, string>, owner?: number][];
 
-async function edit(title: string, body: string, mode: "Edit" | "Source", ai: AiLinks | null = null, task: string | Partial<Task> | null = null, tiers: Record<string, string> = {}, due: string | null = "2026-12-18", mistakes: { quote: string; message: string; fix: string }[] = []) {
+async function edit(title: string, body: string, mode: "Edit" | "Source", ai: AiLinks | null = null, task: string | Partial<Task> | Partial<Task>[] | null = null, tiers: Record<string, string> = {}, due: string | null = "2026-12-18", mistakes: { quote: string; message: string; fix: string }[] = []) {
   const server = fakeServer({ pages: [
     { id: "p1", title, body, updated_at: "2026-11-01T10:00:00Z" },
     { id: "p2", title: "Home gym", body: "", updated_at: "2026-11-01T10:00:00Z" },
     { id: "p3", title: "Hobbies", body: "", updated_at: "2026-11-01T10:00:00Z" }
-  ], tasks: task ? [{ id: "t1", due_on: due, status: "inbox", position: 1, tags: [], ...(typeof task === "string" ? { title: task } : task) }] : [], preferences: { suggest_tiers: tiers } });
+  ], tasks: (task ? [task].flat() : []).map((t, i) => ({ id: `t${i + 1}`, due_on: due, status: "inbox", position: i + 1, tags: [], ...(typeof t === "string" ? { title: t } : t) })), preferences: { suggest_tiers: tiers } });
   if (ai) server.me.user.ai_enabled = true;
   let answered = 0;
   const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
@@ -179,9 +179,10 @@ describe("a to-do in a journal entry", () => {
   const milk = "buy milk, eggs and bread";
   const lunch: AiLinks = [["lunch with Ada", "Lunch with Ada", "event"]];
   const made = { title: "Buy groceries", page_id: "p1", source_anchor: "10:26" };
+  const box = { ...made, title: "buy milk" };
   const dentist = "Add event: dentist, Fri 18 Dec, 15:00";
   // The second entry, which has no task, is offered in every row.
-  it.each<[string, "Edit" | "Source", string, AiLinks, Partial<Task> | null, string[]]>([
+  it.each<[string, "Edit" | "Source", string, AiLinks | null, Partial<Task> | Partial<Task>[] | null, string[]]>([
     ["is offered in an entry kept as a note", "Edit", milk, [], null, [`Add task: ${milk}`]],
     ["is offered in an entry kept as a note", "Source", milk, [], null, [`Add task: ${milk}`]],
     ["is not offered once Capture made a task with another title", "Edit", milk, [], made, []],
@@ -197,7 +198,14 @@ describe("a to-do in a journal entry", () => {
     ["is not offered below a line of the entry that starts with #", "Source", "shopping\n # list\ndentist friday 3pm", [], made, []],
     ["is offered under a heading below the entry", "Edit", "shopping\n\n # Plan\ndentist friday 3pm", [], made, [dentist]],
     ["is offered under a heading below the entry", "Source", "shopping\n\n # Plan\ndentist friday 3pm", [], made, [dentist]],
-    ["is offered after a blank line below a line that starts with #", "Edit", "shopping\n # list\n\ndentist friday 3pm", [], made, [dentist]]
+    ["is offered after a blank line below a line that starts with #", "Edit", "shopping\n # list\n\ndentist friday 3pm", [], made, [dentist]],
+    // With the AI off, Capture reads only the checkbox lines.
+    ["is offered beside a checkbox line's task with the AI off", "Edit", "[ ] buy milk\ndentist friday 3pm", null, box, [dentist]],
+    ["is offered beside a checkbox line's task with the AI off", "Source", "[ ] buy milk\ndentist friday 3pm", null, box, [dentist]],
+    ["is not offered beside a checkbox line's task with the AI on, which may have filed it", "Edit", "[ ] buy milk\ndentist friday 3pm", [], box, []],
+    ["is not offered on a checkbox line with a task and the AI off", "Edit", "[ ] buy milk friday 3pm\ntired", null, box, []],
+    ["is not offered once an entry has more tasks than checkbox lines, with the AI off", "Edit", "[ ] buy milk\ndentist friday 3pm", null, [box, { ...made, title: "Dentist" }], []],
+    ["is not offered once an entry has more tasks than checkbox lines, with the AI off", "Source", "[ ] buy milk\ndentist friday 3pm", null, [box, { ...made, title: "Dentist" }], []]
   ])("%s, in %s: %s", async (_, mode, words, ai, task, offered) => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 9) });
     const dispatched = vi.spyOn(RichView.prototype, "dispatch");
