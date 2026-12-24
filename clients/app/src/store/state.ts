@@ -15,7 +15,7 @@ import type { TrayDraft } from "../tray_draft";
 import { Attachments } from "../attachments";
 import { type OutboxDb } from "../outbox_db";
 import { prefOf, preferencesOf } from "../preferences";
-import { QUIET_PREFS, QUIET_CHANGE, FOCUS_MINUTES, type Storage, COPY, COPY_FORGOTTEN, type CopyForgotten, type CopyPart, type LinkEdges, type SavedSeal, type Held, type Entry, type ExtensionRecordSender, copyKind } from "./shared";
+import { QUIET_PREFS, QUIET_CHANGE, FOCUS_MINUTES, type Storage, COPY, COPY_FORGOTTEN, type CopyForgotten, type CopyPart, type LinkEdges, type SavedSeal, type Held, type Entry, type ExtensionRecordSender, copyKind, baseOf, UNKNOWN_PERSON } from "./shared";
 
 // Every field of Store is declared here, in one class, so the fields are set
 // in the order they are written before Store's constructor body runs. Each
@@ -82,6 +82,13 @@ export abstract class StoreState extends EventTarget {
         const body = edit(page.body);
         if (body !== page.body) await this.updatePage(id, { body });
       })().catch(() => {});
+    },
+    editMessage: (markdown, next) => this.captureChat.relinkFile(markdown, next),
+    place: () => {
+      if (!this._outboxKey) return undefined;
+      const place = baseOf(this._outboxKey);
+      if (place.endsWith(`|${UNKNOWN_PERSON}`)) return undefined;
+      return this._outboxDb.indexed ? place : null;
     },
     keys: () => {
       const generation = this._generation;

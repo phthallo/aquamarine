@@ -10,7 +10,7 @@ import { Superseded } from "../api";
 import { changeTaskNotes, waitsForServer, type AskedWorkflow, type CaptureMessage, type SentAddress } from "../capture";
 import type { Filed } from "../filing";
 import { replaceLink, splitFiles, type NoteEdit, type Upload } from "../attachments";
-import { newPiece, overLimit } from "../capture_kinds";
+import { kindOf, newPiece, overLimit } from "../capture_kinds";
 import { notesSealed } from "../suggest_setting";
 import { EntryFiles } from "./entry_files";
 import { fmtDate, fmtDay, fmtTimeOfDay, noteTitle } from "../format";
@@ -755,10 +755,12 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
   </>;
   const parts = createMemo(() => {
     const { attachments } = store();
-    // One that is gone still reads as a file when it is embedded and has an
-    // extension, unless a note has the name.
-    const gone = (name: string) => attachments.loaded && /\.[a-z][a-z0-9]{0,4}$/i.test(name) && !store().linkTarget(name);
-    return splitFiles(props.text, (name, embed) => !!(attachments.uploading(name) || attachments.find(name)) || (embed && gone(name)));
+    // One that the server doesn't have still reads as a file when it is embedded
+    // and has an extension, or is named as a video, a sound or a PDF, unless a
+    // note has the name.
+    const missing = (name: string, embed: boolean) => attachments.loaded && !store().linkTarget(name)
+      && (embed ? /\.[a-z][a-z0-9]{0,4}$/i.test(name) : kindOf("", name) !== "file" || /\.pdf$/i.test(name));
+    return splitFiles(props.text, (name, embed) => !!(attachments.uploading(name) || attachments.find(name)) || missing(name, embed));
   });
   // A task's words are not end-to-end encrypted, so where notes are, an entry
   // with files can't become one (CaptureChat.toTask).

@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
 import { Bookmark, Image, X } from "lucide-solid";
+import { inMemory } from "../attachments";
 import { kindOf } from "../capture_kinds";
 import { savesFiles } from "../extensions/hosts";
 import { fileSize, namesImage } from "../markdown";
@@ -58,7 +59,8 @@ function Line(props: Props & { name: string }) {
     if (u.error == null) return u.waiting ? "waiting" : "sending";
     return u.unsentAt == null ? "failed" : "offline";
   });
-  const kind = createMemo(() => kindOf(file()?.type ?? stored()?.content_type ?? "", props.name));
+  const kind = createMemo(() => kindOf(upload()?.type ?? stored()?.content_type ?? "", props.name));
+  const suffix = () => inMemory([upload()].filter((u) => u != null));
   const part = () => upload()?.progress[0]() ?? 0;
   const icon = () => <span class="entry-icon"><KindIcon kind={kind()} /></span>;
   const remove = (e: MouseEvent) => {
@@ -79,11 +81,11 @@ function Line(props: Props & { name: string }) {
         </Show>
         <Switch>
           <Match when={state() === "stored"}><Show when={stored()}>{(a) => <span class="entry-file-note">{fileSize(a().size)}</span>}</Show></Match>
-          <Match when={state() === "missing"}><span class="entry-file-note">Not available</span></Match>
-          <Match when={state() === "waiting"}><span class="entry-file-note">Waiting</span></Match>
-          <Match when={state() === "sending"}><span class="entry-file-note">{fileSize(file()?.size ?? 0)}</span></Match>
-          <Match when={state() === "offline"}><span class="entry-file-note">Uploads when online</span></Match>
-          <Match when={state() === "failed"}><span class="entry-file-note error">Not uploaded: {upload()?.error}</span></Match>
+          <Match when={state() === "missing"}><span class="entry-file-note">{store().attachments.complete ? "Not uploaded yet" : "Not available"}</span></Match>
+          <Match when={state() === "waiting"}><span class="entry-file-note">Waiting{suffix()}</span></Match>
+          <Match when={state() === "sending"}><span class="entry-file-note">{fileSize(upload()?.size ?? 0)}{suffix()}</span></Match>
+          <Match when={state() === "offline"}><span class="entry-file-note">Uploads when online{suffix()}</span></Match>
+          <Match when={state() === "failed"}><span class="entry-file-note error">Not uploaded: {upload()?.error}{suffix()}</span></Match>
         </Switch>
       </span>
       <Show when={state() === "sending"}><Progress label={`Uploading ${props.name}`} value={Math.round(part() * 100)} max={100} /></Show>

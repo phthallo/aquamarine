@@ -705,7 +705,7 @@ export class CaptureChat {
     this.drop(message);
     this.unkeep(message);
     void this.persist();
-    const stopped = attachments.stop(this.files.get(id) ?? []);
+    const stopped = attachments.stop(this.filesOf(message));
     const unsaved = this.unsave(id).catch(failed);
     notice({ text: "Entry discarded", undo: { run: async () => {
       await unsaved;
@@ -1275,6 +1275,25 @@ export class CaptureChat {
     });
   }
 
+  // The uploads sent with a message. After a restart they are the ones in no
+  // note yet that its text links.
+  private filesOf(message: CaptureMessage): readonly Upload[] {
+    const known = this.files.get(message.id);
+    if (known) return known;
+    const found = this.store.attachments.uploads.filter((u) => u.page === "" && message.text.includes(embedMarkdown(u.name)));
+    if (found.length) this.files.set(message.id, found);
+    return found;
+  }
+
+  // A file added before the app last closed was renamed or given up on.
+  relinkFile(markdown: string, next: string) {
+    const message = [...this.live.values()].find((m) => m.text.includes(markdown));
+    if (!message) return;
+    const { pageId } = message;
+    this.relinked(message, markdown, next);
+    if (pageId) this.store.attachments.relinkNote(pageId, markdown, next);
+  }
+
   // A link was renamed, or taken out when `next` is "".
   private relinked(message: CaptureMessage, markdown: string, next: string) {
     message.text = replaceLink(message.text, markdown, next);
@@ -1297,7 +1316,7 @@ export class CaptureChat {
     const { store } = this;
     const { attachments, generation } = store;
     if (!attachments.uploads.includes(upload)) return;
-    const message = [...this.live.values()].find((m) => this.files.get(m.id)?.includes(upload));
+    const message = [...this.live.values()].find((m) => this.filesOf(m).includes(upload));
     const link = embedMarkdown(upload.name);
     const entry = message ? message.written : this.entryWith(link, upload.page);
     const pageId = message ? message.pageId : upload.page;
@@ -1372,7 +1391,7 @@ export class CaptureChat {
     if (!message || message.written) return;
     await this.unsave(id).catch(failed);
     const { attachments, generation } = this.store;
-    const stopped = attachments.stop(this.files.get(id) ?? []);
+    const stopped = attachments.stop(this.filesOf(message));
     if (!stopped.length) return;
     let { text } = message;
     const { links } = message;
@@ -1816,7 +1835,7 @@ export class CaptureChat {
 
   // The message's entry is now in note `page`, or in none ("").
   private placeFiles(message: CaptureMessage, page: string) {
-    for (const upload of this.files.get(message.id) ?? []) this.store.attachments.place(upload, page);
+    for (const upload of this.filesOf(message)) this.store.attachments.place(upload, page);
   }
 
   private async write(message: CaptureMessage, generation: number) {

@@ -102,7 +102,11 @@ The entry shows its photos as 72 px thumbnails that open the file, and every oth
 
 "Make it a task" on an entry with files makes the task from the words and puts the links in its notes. In an encrypted workspace an entry with files has no such button.
 
-Files that wait in the box or aren't uploaded yet are kept in memory only. The browser asks before the page closes, and the desktop app before it quits, while there are any. Switching workspace asks while a file isn't uploaded yet, also when the launcher follows the main window's switch, and signing out asks about the ones in the box too: "N files haven't uploaded yet", with "If you leave this workspace now, you lose them." Going ahead loses those files. Their links stay in the note, and the entry then reads "Not available" beside each photo's name; any other file is only its name.
+After Send, a file is kept on this device until the server has it, and so is a file added in a note. If the app closes, the upload starts again at the next start, or at the next sync if there is no connection then. Files of another workspace wait until the user opens that workspace again. In an encrypted workspace only the encrypted file is kept. One kept before the workspace was encrypted is encrypted at the next sync, or when the user next opens that workspace. A file the server refuses as too large is deleted from the device.
+
+When the device has no room for a file, or the browser keeps no data, the file stays in memory and the entry adds "Keep the app open". Files in the box are also in memory only. While there are any of either, the browser asks before the page closes, and the desktop app before it quits. Switching workspace asks while a sent file is in memory only, also when the launcher follows the main window's switch: "N files haven't uploaded yet", with "If you leave this workspace now, you lose them." Signing out asks about every file that isn't uploaded, in the box or in any workspace, as it deletes the kept ones.
+
+A file whose name isn't on the server reads "Not uploaded yet" on the user's other devices, and also here once the file is lost or deleted. While this device can't open some of the workspace's encrypted files, it reads "Not available", as the file may be one of those.
 
 After a deploy, a part of the app that is missing reloads the page by itself, but not while a box holds words or files: a note then offers Reload.
 

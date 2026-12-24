@@ -6,6 +6,16 @@ export function request<T>(req: IDBRequest<T>) {
   });
 }
 
+// Resolves once the transaction's writes are on the disk, which a request's
+// success doesn't say: a full disk can still abort them. Call it before
+// anything is awaited.
+export function committed(tx: IDBTransaction) {
+  return new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = tx.onabort = () => reject(tx.error);
+  });
+}
+
 export interface Database {
   // Runs `run` in a transaction of its own on the database's object store.
   transaction<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore, tx: IDBTransaction) => Promise<T>): Promise<T>;

@@ -5,6 +5,7 @@ import { TO_RUN } from "../capture";
 import { inTauri } from "../platform";
 import { storageOutbox } from "../outbox_db";
 import { nextTask } from "../next_task";
+import { keptCounts } from "../upload_queue";
 import { COPY, type CopyPart, TAB_LOCK, baseOf, UNKNOWN_PERSON, lastPerson, webLocks, byAge, relink, keptEntries, type SavedSeal, type Sealable, HOLD_WAIT, RECORDS_DELAY, RECORDS_IDLE_WAIT, SAVE_PASSES, WITHHELD, KEY_WAIT, type Entry, isLocal, isCreate, LOCAL_IDS, madeIds, within, pick, withoutText, splitEntry, joinEntry } from "./shared";
 import { StoreViews } from "./views";
 
@@ -399,6 +400,7 @@ export abstract class StoreSaved extends StoreViews {
       });
       if (this.stale(generation)) return;
       if (this.outbox.length || dropped) void this.snapshot();
+      void this.attachments.resume();
     })().finally(() => { if (this._outboxLoad === load) this._outboxLoad = null; });
     this._outboxLoad = load;
     return load;
@@ -446,11 +448,35 @@ export abstract class StoreSaved extends StoreViews {
   // memory (CaptureChat.unkept).
   get unsaved() { return this.writesUnsaved || this.captureChat.unkept; }
   // The files held only in memory that leaving this workspace loses: those not
-  // uploaded yet. The ones waiting in write boxes last until sign-out.
+  // uploaded yet that this device doesn't keep. The ones waiting in write
+  // boxes last until sign-out.
   heldFiles(signOut: boolean) {
     const waiting = signOut ? [...this.trayDrafts.values()].reduce((n, draft) => n + draft.pieces[0]().length, 0) : 0;
-    return this.attachments.uploads.length + waiting;
+    return this.attachments.uploads.filter((u) => !u.kept && u.file).length + waiting;
   }
+  // The person whose files this device keeps, or null while that isn't known.
+  // With no workspace open only `signed_in_user` names them.
+  protected get person() {
+    return this._outboxKey?.split("|")[2] ?? this.me?.user?.id ?? (this.sessionCurrent ? this.read("signed_in_user") : null);
+  }
+  // This person's files kept in the workspaces that `matches`, by any window.
+  private async keptFiles(matches: (account: string) => boolean) {
+    const { server, person } = this;
+    // Unread, the ones of this workspace are known all the same.
+    let kept = this.attachments.uploads.filter((u) => u.kept).length;
+    await within(keptCounts((s, account, user) => s === server && user === person && matches(account)).then((counts) => {
+      kept = [...counts.values()].reduce((n, c) => n + c, 0);
+    }), HOLD_WAIT);
+    return kept;
+  }
+  // The files of the open workspace that aren't uploaded yet.
+  protected async filesWaiting() {
+    const { accountId } = this;
+    return (await this.keptFiles((account) => account === accountId)) + this.heldFiles(false);
+  }
+  // The files that sign-out loses: also those kept for this person's other
+  // workspaces.
+  async filesLostBySignOut() { return (await this.keptFiles(() => true)) + this.heldFiles(true); }
   // Closing now would lose something.
   get losesOnClose() { return this.unsaved || this.heldFiles(true) > 0; }
   // A write box has words or links, which are in memory only, or a file is held.
