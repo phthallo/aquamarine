@@ -38,11 +38,11 @@ const card = () => document.querySelector<HTMLElement>(".ai-answer");
 const head = () => card()?.querySelector(".ai-answer-head p")?.textContent;
 const ctrlJ = () => fireEvent.keyDown(document.activeElement || document, { key: "j", ctrlKey: true });
 
-async function open(route = "inbox", data: Record<string, unknown> = {}, aiProviders: unknown[] = [], answer: { actions?: unknown[]; reply?: string; blocks?: unknown[] } = {}) {
+async function open(route = "inbox", data: Record<string, unknown> = {}, aiProviders: unknown[] = [], answer: { actions?: unknown[]; reply?: string; blocks?: unknown[]; hold?: ((url: string) => Promise<void> | undefined) | undefined } = {}) {
   location.hash = `#/${route}`;
   const server = fakeServer(data);
   const ai = fakeAi(server, answer.actions ?? [addTask], { aiProviders, reply: answer.reply, blocks: answer.blocks });
-  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: (async (input, init) => { await answer.hold?.(String(input)); return ai.fetch(input, init); }) as typeof fetch });
   render(() => <App store={store} />);
   server.me.user.ai_enabled = true;
   await store.refresh();
@@ -223,29 +223,66 @@ describe("the answer card", () => {
       delete proto.getBoundingClientRect;
     });
 
+    // Opens a page with the link on it, encrypted, with People on and the pointer over `selector`.
+    async function pointAt(page: Record<string, unknown>, selector: string, hold?: (url: string) => Promise<void> | undefined) {
+      const app = await open("page/n1", {
+        pages: [{ id: "n1", title: "Plans", tags: [], links: [], updated_at: at, ...page }],
+        records: [{ id: ID, extension_id: "people", collection: "people", data: { name: "Anna Sorensen" }, created_at: at }]
+      }, [], { hold });
+      const keys = keysFor(app.store);
+      keys.ready = async () => {};
+      keys.encrypted = (extension) => extension === "aquamarine";
+      const host = new ExtensionHost(app.store, { fetch: people, sandbox: inlineSandbox });
+      await host.load();
+      await host.install((await host.index())[0]!);
+      await host.enable("people");
+      // The editor draws its links again once the extension runs.
+      const target = () => content().querySelector<HTMLElement>(selector)!;
+      await vi.waitFor(() => expect(target()).toBeTruthy(), { timeout: 3000 });
+      document.elementsFromPoint = vi.fn(() => [target()]) as unknown as typeof document.elementsFromPoint;
+      fireEvent.pointerMove(target(), { clientX: 400, clientY: 300 });
+      return { ...app, host };
+    }
+
+    it("opens no card once the person has gone to another screen", async () => {
+      const { store } = await pointAt({ body: `Call ${link}.` }, ".prose a.ref");
+      try {
+        ctrlJ();
+        location.hash = "#/inbox";
+        fireEvent(window, new HashChangeEvent("hashchange"));
+        await vi.waitFor(() => expect(content().querySelector(".prose")).toBeNull());
+        await wait(300);
+        expect(head()).toBeUndefined();
+      } finally {
+        store.stop();
+      }
+    });
+
+    it.each([["has a copy of the person", true],["has none", false]])("opens the card without waiting for the network when the device %s", async (_, copied) => {
+      let holding = !copied;
+      let answerAll = () => {};
+      const answered = new Promise<void>((done) => { answerAll = done; });
+      const { store, host } = await pointAt({ body: `Call ${link}.` }, ".prose a.ref", (url) => (holding && url.includes(`/records/people/${ID}`) ? answered : undefined));
+      try {
+        if (copied) expect(await host.currentReferenceLabel("people", ID, `@${WORDS}`)).toBe("@Anna Sorensen");
+        holding = true;
+        ctrlJ();
+        await vi.waitFor(() => expect(head()).toContain(copied ? "Ask AI · People · Anna Sorensen" : WORDS));
+        answerAll();
+        await vi.waitFor(() => expect(store.ai.thread.context?.labels).toEqual({ [`people/people/${ID}`]: "Anna Sorensen" }));
+      } finally {
+        store.stop();
+      }
+    });
+
     it.each([
-      ["a note", { body: `Call ${link}.` }, ".prose a.ref", { [`people/people/${ID}`]: "Anna Sorensen" }],
+      ["a note", { body: `Call ${link}.` },".prose a.ref", { [`people/people/${ID}`]: "Anna Sorensen" }],
       ["a canvas", { kind: "canvas", body: JSON.stringify({ nodes: [{ id: "a", type: "text", text: link, x: 0, y: 0, width: 200, height: 100 }], edges: [] }) }, ".canvas-surface [data-node=a]", undefined]
     ] as const)("keeps those words from the model in %s", async (_, page, selector, labels) => {
       // jsdom lays nothing out, and a canvas draws the cards in view only.
       if ("kind" in page) proto.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
-      const { store, runs } = await open("page/n1", {
-        pages: [{ id: "n1", title: "Plans", tags: [], links: [], updated_at: at, ...page }],
-        records: [{ id: ID, extension_id: "people", collection: "people", data: { name: "Anna Sorensen" }, created_at: at }]
-      });
+      const { store, runs } = await pointAt(page, selector);
       try {
-        const keys = keysFor(store);
-        keys.ready = async () => {};
-        keys.encrypted = (extension) => extension === "aquamarine";
-        const host = new ExtensionHost(store, { fetch: people, sandbox: inlineSandbox });
-        await host.load();
-        await host.install((await host.index())[0]!);
-        await host.enable("people");
-        // The editor draws its links again once the extension runs.
-        const target = () => content().querySelector<HTMLElement>(selector)!;
-        await vi.waitFor(() => expect(target()).toBeTruthy(), { timeout: 3000 });
-        document.elementsFromPoint = vi.fn(() => [target()]) as unknown as typeof document.elementsFromPoint;
-        fireEvent.pointerMove(target(), { clientX: 400, clientY: 300 });
         ctrlJ();
         await vi.waitFor(() => expect(head()).toMatch(/^Ask AI · /));
         type(box(), "when did we last talk?");

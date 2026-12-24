@@ -56,7 +56,7 @@ describe("a failed run", () => {
     await store.refresh();
     const applied: AiAction = await (await ai.fetch("https://s/api/v1/ai/actions/x1/apply", { method: "POST" })).json();
     store.ai.thread.runs = [failed({ cause: "balance" }, { actions: [applied] })];
-    const { container } = render(() => <ThreadBody store={store} nav={nav} route={() => "inbox"} thread={store.ai.thread} send={() => {}} other={() => {}} leave={() => {}} />);
+    const { container } = render(() => <ThreadBody store={store} nav={nav} route={() => "inbox"} thread={store.ai.thread} said={false} send={() => {}} other={() => {}} leave={() => {}} />);
     const offered = () => [...container.querySelectorAll(".ai-error .link")].map((el) => el.textContent);
     expect(offered()).toEqual(["Models"]);
     expect(await store.ai.decide(applied, "undo")).toBe(true);

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, Index, type JSX, lazy, on, onCleanup, onMount, Show, type Signal } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, Index, type JSX, lazy, on, onCleanup, onMount, Show, type Signal } from "solid-js";
 import { Camera, Check, ChevronDown, ImagePlus, MessageSquare, Paperclip, Plus, X } from "lucide-solid";
 import { withKeys } from "../shortcuts";
 import { groupActions, isSentNotification, sentText } from "../ai_session";
@@ -34,6 +34,7 @@ import { hostFor } from "../extensions/hosts";
 import type { ExtensionReading } from "../extensions/host";
 import { anchoredAsk, askMode, setAskMode } from "../ask_mode";
 import { screenContext } from "../screen_context";
+import { sealedNotes, TextSent } from "./text_sent";
 import { foundNotes } from "../found_notes";
 import { personKey } from "../suggest_setting";
 import { addLine, joinDraft, newTrayDraft, trayFor, type TrayDraft } from "../tray_draft";
@@ -288,6 +289,16 @@ export function DayTray(props: {
     const p = picked();
     return r && p && r.list.some((x) => x.id === p) ? p : r?.fallback ?? "journal";
   };
+  const cardShown = () => aiOn() && !anchoredAsk() && (answerShown() || (asking() && !!store().ai.thread.label));
+  // Whether Enter asks the AI. In ask mode another reading can still be
+  // picked for the words.
+  const boxAsks = () => (draft().trim() ? reading() === "ask" : asking());
+  const sentId = createUniqueId();
+  // The buttons of the answer above the box send highlighted text too. The
+  // line is said once, by the box when both would send.
+  const sealedText = sealedNotes(props.store, () => (boxAsks() || (cardShown() && store().ai.sendsScreen(store().ai.thread))) && !!screenContext(props.route?.() ?? "today").selection);
+  const boxLine = () => !!sealedText() && boxAsks();
+  let said = false;
   const shown = () => read()?.list.find((r) => r.id === reading()) ?? null;
   // A length for a new task, from the done tasks like it; set only when
   // the suggestion is tapped, and dropped when the box empties.
@@ -300,10 +311,10 @@ export function DayTray(props: {
   });
   // The box empties before its words are handed over, so the reading they
   // had is kept as it empties. A question's answer leaves the draft alone.
-  let sending: { text: string; id: ReadingId; read: Readings | null; length: number | null } | null = null;
+  let sending: { text: string; id: ReadingId; picked: ReadingId | null; read: Readings | null; length: number | null } | null = null;
   const change = (text: string) => {
     if (answering() || text.trim()) return;
-    sending = { text: draft(), id: reading(), read: read(), length: useLength() };
+    sending = { text: draft(), id: reading(), picked: picked(), read: read(), length: useLength() };
     setPicked(null);
     setUseLength(null);
   };
@@ -434,7 +445,12 @@ export function DayTray(props: {
     const tasks = r && tasksFor(r, id);
     if (tasks?.task) return makeTasks(tasks, kept?.length ?? null, files, addresses.map((a) => a.line));
     if (id === "event" && r?.event) return makeEvent(r);
-    if (id === "ask") return ask(text);
+    if (id === "ask") {
+      const from = box();
+      const sent = await ask(text);
+      if (!sent && kept?.picked && !from.text[0]().trim()) from.picked[1](kept.picked);
+      return sent;
+    }
     // The form opens filled in a tab of its own, as from "Automate…";
     // nothing is saved until the person saves it.
     if (id === "workflow" && r?.workflow) { (props.nav.open ?? props.nav.go)(workflowDraftQuery(r.workflow)); return true; }
@@ -520,15 +536,16 @@ export function DayTray(props: {
   // takes the replies, so the box goes back to writing to the note.
   async function ask(text: string) {
     const from = box();
+    const line = said;
     const context = { ...screenContext(props.route?.() ?? "today"), search_first: true, ...(await foundNotes(props.store, text)) };
     if (anchoredAsk()) {
       const current = props.store.ai.thread;
       const thread = current.anchor === BESIDE_BOX && !current.label ? current : props.store.ai.branch({ anchor: BESIDE_BOX, route: props.route?.() ?? "today" });
-      const sent = await props.store.ai.ask(text, context, thread.id);
+      const sent = await props.store.ai.ask(text, context, thread.id, undefined, line);
       if (sent) setAskMode(false);
       return sent;
     }
-    const sent = await props.store.ai.ask(text, context, props.store.ai.thread.id);
+    const sent = await props.store.ai.ask(text, context, props.store.ai.thread.id, undefined, line);
     // Ask mode holds while the answer shows, so the next words reply to it.
     // The answer takes the place of a saved record's sheet, which would cover it.
     if (sent) {
@@ -595,11 +612,12 @@ export function DayTray(props: {
       <Show when={isToday()}><CaptureConsent store={props.store} focusBox={() => input?.focus()} /><LinksConsent store={props.store} focusBox={() => input?.focus()} /></Show>
       <Show when={!archived()} fallback={<p class="tray-archived muted">This note is archived.</p>}>
         {/* Asking about a record shows what it is, and what is sent of it, before the first answer. */}
-        <Show when={aiOn() && !anchoredAsk() && (answerShown() || (asking() && !!store().ai.thread.label))}>
-          <AnswerCard store={props.store} nav={props.nav} route={props.route ?? (() => "today")} onClose={() => { hideAnswer(); setAskMode(false); }} onOpen={(id) => { hideAnswer(); setAskMode(false); props.nav.aiThread?.(id); }} focusBox={() => input?.focus()} />
+        <Show when={cardShown()}>
+          <AnswerCard store={props.store} nav={props.nav} route={props.route ?? (() => "today")} onClose={() => { hideAnswer(); setAskMode(false); }} onOpen={(id) => { hideAnswer(); setAskMode(false); props.nav.aiThread?.(id); }} focusBox={() => input?.focus()} line={!!sealedText() && !boxAsks()} said={!!sealedText()} />
         </Show>
-        <Composer voice={personKey(store()) ?? ""} placeholder={answering()?.placeholder ?? (asking() ? askPlaceholder() : placeholder())} label={answering()?.label ?? (isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`)}
-          ref={(el) => { input = el; watchHeight(el); el.addEventListener("focus", () => setFocused(true)); el.addEventListener("blur", () => setFocused(false)); }} onSend={(text) => answering()?.send(text) ?? run(text)} text={answering() ? box().answer : box().text} onChange={change} onTab={cycle}
+        <TextSent id={sentId} shown={boxLine()} />
+        <Composer describedby={sentId} voice={personKey(store()) ?? ""} placeholder={answering()?.placeholder ?? (asking() ? askPlaceholder() : placeholder())} label={answering()?.label ?? (isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`)}
+          ref={(el) => { input = el; watchHeight(el); el.addEventListener("focus", () => setFocused(true)); el.addEventListener("blur", () => setFocused(false)); }} onStart={() => { said = boxLine(); }} onSend={(text) => answering()?.send(text) ?? run(text)} text={answering() ? box().answer : box().text} onChange={change} onTab={cycle}
           reading={<Show when={read()}>{(r) => (
             <div class="tray-reading" ref={(el) => { keepHeight(el, picked); watchHeight(el); }}>
               <div class="composer-chips">

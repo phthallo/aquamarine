@@ -3,6 +3,7 @@ import { Search } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { PaletteList, comboboxProps, paletteSearch, type SearchProps } from "./palette";
 import { keepSelection, returnTo, spotOf, type Spot } from "../focus_return";
+import { sealedNotes, TEXT_SENT } from "./text_sent";
 import { SEARCH, keyLabel, keysOf } from "../shortcuts";
 
 export interface HeadSearchHandle {
@@ -10,19 +11,26 @@ export interface HeadSearchHandle {
   input(): HTMLInputElement | undefined;
   // Empties the field and closes its results, keeping focus where it is.
   clear(): void;
+  // Asks the AI the words typed. With highlighted text to send, the first
+  // call only moves to the row that says so.
+  ask(): void;
 }
 
 // The search field in the header row. On the desktop its results drop
 // under it while it has focus; on a phone the top bar turns into the field,
-// with Cancel, and the results fill the screen under it.
-export function HeadSearch(props: SearchProps & { phone?: boolean; onCancel?: () => void; onFocus?: () => void; register?: (handle: HeadSearchHandle) => void }) {
+// with Cancel, and the results fill the screen under it. `selected` is the
+// text highlighted on the screen, which goes with a question to the AI.
+// `ask` gets whether the row said so, and closes the search; false when it
+// held the question.
+export function HeadSearch(props: Omit<SearchProps, "ask"> & { ask?: (text: string, said: boolean) => void | boolean | Promise<boolean>; phone?: boolean; selected?: () => string | undefined; onCancel?: () => void; onFocus?: () => void; register?: (handle: HeadSearchHandle) => void }) {
   let input: HTMLInputElement | undefined;
   const [open, setOpen] = createSignal(!!props.phone);
   const search = paletteSearch({
     store: props.store,
     nav: props.nav,
     commands: () => props.commands(),
-    ask: props.ask,
+    ask: props.ask && ((text) => void ask(text)),
+    askNote: () => (sealed() ? TEXT_SENT : undefined),
     onClose: (picked) => {
       search.type("");
       if (!props.phone) {
@@ -32,6 +40,11 @@ export function HeadSearch(props: SearchProps & { phone?: boolean; onCancel?: ()
       props.onClose(picked);
     }
   });
+  // Asked here, because the row is redrawn at each keystroke.
+  const sealed = sealedNotes(props.store, () => !!props.ask && props.store.aiEnabled && !!search.query().trim() && !!props.selected?.());
+  const ask = async (text: string) => {
+    if ((await props.ask?.(text, !!sealed())) === false) search.toAsk();
+  };
   // The field stays mounted, so each opening starts from the first row, as a
   // freshly opened list would.
   const show = () => {
@@ -45,7 +58,11 @@ export function HeadSearch(props: SearchProps & { phone?: boolean; onCancel?: ()
   props.register?.({
     focus: () => { keepCaret(); input?.focus(); show(); },
     input: () => input,
-    clear: () => { search.type(""); if (!props.phone) setOpen(false); }
+    clear: () => { search.type(""); if (!props.phone) setOpen(false); },
+    ask: () => {
+      show();
+      if (!sealed() || !search.toAsk()) void ask(search.query().trim());
+    }
   });
   // What had focus before the field, which Escape gives it back to.
   let opener: Spot | null = null;

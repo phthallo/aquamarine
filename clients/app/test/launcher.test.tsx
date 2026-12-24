@@ -61,6 +61,7 @@ Object.assign(URL, { createObjectURL: () => "blob:test/1", revokeObjectURL: () =
 const photo = new File(["x"], "image.png", { type: "image/png" });
 
 const writeBox = () => screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Write to today's note" });
+const savedLine = () => screen.findByText((_, el) => el?.getAttribute("role") === "status" && !!el.textContent?.startsWith("Saved"));
 const openTab = () => screen.getByRole("tab", { selected: true }).textContent;
 
 describe("launcher window", () => {
@@ -70,7 +71,7 @@ describe("launcher window", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     fireEvent.input(box, { target: { value: "call the plumber about the leak" } });
     fireEvent.keyDown(box, { key: "Enter" });
-    expect(await screen.findByRole("status")).toHaveProperty("textContent", "Saved · Open");
+    expect(await savedLine()).toHaveProperty("textContent", "Saved · Open");
     await vi.advanceTimersByTimeAsync(SAVED_MS);
     expect(bridge.hide).toHaveBeenCalledTimes(1);
     await store.flush();
@@ -78,7 +79,7 @@ describe("launcher window", () => {
 
     fireEvent.input(box, { target: { value: "and buy milk" } });
     fireEvent.keyDown(box, { key: "Enter" });
-    const status = await screen.findByRole("status");
+    const status = await savedLine();
     fireEvent.pointerDown(box);
     await vi.advanceTimersByTimeAsync(SAVED_MS);
     expect(bridge.hide).toHaveBeenCalledTimes(1);
@@ -157,7 +158,7 @@ describe("launcher window", () => {
     expect(document.activeElement).toBe(box);
 
     fireEvent.keyDown(box, { key: "Enter" });
-    await screen.findByRole("status");
+    expect(await savedLine()).toHaveProperty("textContent", "Saved · Open");
     show("write");
     expect((await writeBox()).value).toBe("");
     store.stop();

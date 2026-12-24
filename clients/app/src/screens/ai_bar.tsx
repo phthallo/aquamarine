@@ -11,7 +11,7 @@ import { useStore } from "../solid";
 import { render } from "../markdown_render";
 import { proseDates } from "../note_links";
 import { fmtDay, isoDate, noteTitle, parseTime } from "../format";
-import { countLabel, doneLabel, groupActions, isDraftAction, isSentNotification, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
+import { blocksOf, countLabel, doneLabel, groupActions, isDraftAction, isSentNotification, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, revealOnScreen, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
@@ -487,12 +487,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
   const drafted = () => store().ai.draftIds(props.run).length > 0;
   const blocks = (): AiBlock[] => {
     const run = props.run;
-    let list: AiBlock[] = run.blocks?.length ? [...run.blocks] : run.reply ? [{ type: "text", text: run.reply }] : [];
-    if (!run.blocks?.length && run.question) {
-      const asked = run.question.text;
-      list = list.map((b) => (b.type === "text" && b.text.endsWith(asked) ? { ...b, text: b.text.slice(0, -asked.length).trim() } : b));
-      list.push({ type: "question", ...run.question });
-    }
+    let list = [...blocksOf(run)];
     if ((run.actions.length || drafted()) && !list.some((b) => b.type === "proposals")) {
       const at = list.findIndex((b) => b.type === "actions");
       list.splice(at < 0 ? list.length : at, 0, { type: "proposals" });

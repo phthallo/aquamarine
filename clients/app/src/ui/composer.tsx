@@ -46,6 +46,8 @@ function droppedFiles(data: DataTransfer) {
 export function Composer(props: {
   placeholder: string
   label?: string
+  // The id of a line beside the box that a screen reader reads with it.
+  describedby?: string | undefined
   // Holds the text for the caller, so it outlasts the box.
   text?: Signal<string> | undefined
   // A send that resolves false puts the text back, before anything typed
@@ -56,6 +58,9 @@ export function Composer(props: {
   // service counts.
   voice?: string
   onEscape?: (() => void) | undefined
+  // Called as the person sends, before the last spoken words arrive and the
+  // box empties.
+  onStart?: (() => void) | undefined
   // Sending now queues behind work already running.
   busy?: boolean | undefined
   // Icon buttons at the start of the box, such as an attach menu.
@@ -117,6 +122,7 @@ export function Composer(props: {
     // or turned to another text.
     const [words, put] = signal()
     if (finishing) return
+    props.onStart?.()
     const spoken = speech?.active() || speech?.state() === "paused"
     if (speech?.active()) {
       finishing = true
@@ -167,6 +173,7 @@ export function Composer(props: {
           value={text()}
           placeholder={props.placeholder}
           aria-label={props.label ?? props.placeholder}
+          aria-describedby={props.describedby}
           aria-busy={props.busy ? "true" : undefined}
           onInput={(e) => { speech?.typed(text(), e.currentTarget.value); setText(e.currentTarget.value); changed() }}
           // New words would replace the text an input method is still writing.
