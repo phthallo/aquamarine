@@ -1,11 +1,13 @@
 //! The version `notes_get` gives of a note's text, and the refusal of a
 //! tool that would replace text its caller has not read as it is now.
+use std::collections::{BTreeSet, HashSet};
+
 use aquamarine_core::note_write::{NoSection, section};
 use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use super::{RESULT_LIMIT, fit_canvas_answer, note_answer, outline, params};
+use super::{RESULT_LIMIT, array, fit_canvas_answer, note_answer, outline, params};
 use crate::ApiError;
 use crate::routes::pages::canvas::{self, TEXT_CUT};
 
@@ -122,8 +124,8 @@ const NO_VERSION: &str = "Nothing was saved: this change needs the version that 
 const REDO: &str = "Its current text and version are below. Redo your change on that text and call again with that version.";
 const TOO_LONG: &str = "It is too long to show here. Read it with notes_get, or one section of it with heading, and call again with the version that read gives.";
 const NO_HEADING: &str = "It has no heading with that text; its headings are below. Read the section you need with notes_get and call again.";
-const CANVAS_CUT: &str = "The canvas is too long to show whole here. Read it with notes_get and call again with the version that read gives. To remove a card that the read marks `text_cut` or leaves out, also read that card with `card` and send the version of that read in `card_versions`.";
-const READ_CARDS: &str = "Read each of them with notes_get and `card`, and call again with the version each read gives in `card_versions`. If the read of a card gives no version, the card is too long for you to remove; tell the person.";
+const CANVAS_CUT: &str = "The canvas is too long to show whole here. Read it with notes_get and call again with the version that read gives. To remove a card that the read marks `text_cut` or leaves out, or to delete a connection that the read leaves out, also read the card, or a card the connection joins, with `card` and send the version of that read in `card_versions`.";
+const READ_CARDS: &str = "Read each of them with notes_get and `card`, and call again with the version each read gives in `card_versions`. If the read of a card gives no version, the card is too long for you to remove, or to delete its connections; tell the person.";
 const CANNOT_READ: &str = "Nothing was saved: this change needs the current version of the note, and you do not have permission to read notes. Add text with notes_append, or ask for permission to read notes.";
 
 /// Room left for what a caller writes before or after the refusal.
@@ -210,7 +212,8 @@ pub(crate) fn refused_overwrite(
     })
 }
 
-/// The version of a card as [`canvas::card`] gives it, wherever it sits.
+/// The version of a card as [`canvas::card`] gives it, with its connections,
+/// wherever it sits.
 pub(crate) fn card_version(card: &Value) -> String {
     let mut card = card.clone();
     if let Value::Object(fields) = &mut card {
@@ -221,9 +224,18 @@ pub(crate) fn card_version(card: &Value) -> String {
     version_of(&card.to_string())
 }
 
-/// Refuses to remove cards of which the canvas's read showed only a part or
-/// nothing, unless `args` hold the version of each as it is now. A card the
-/// canvas does not have is left to the tool.
+/// Whether the model's read of canvas `page` leaves cards or connections out.
+pub(crate) fn canvas_cut(page: &Value) -> bool {
+    note_answer(page.clone(), "").is_ok_and(|mut read| {
+        fit_canvas_answer(&mut read);
+        read["canvas"].get("cards_left_out").is_some()
+    })
+}
+
+/// Refuses to remove cards, or connections by themselves or with a card, of
+/// which the canvas's read showed only a part or nothing, unless `args` hold
+/// the version of the card, or of a card the connection joins, as it is now.
+/// What the canvas does not have is left to the tool.
 fn unread_cards(
     page: &Value,
     args: &Map<String, Value>,
@@ -239,35 +251,76 @@ fn unread_cards(
         let mut cards = read["canvas"]["cards"].as_array().into_iter().flatten();
         cards.any(|card| card["id"] == id && card[TEXT_CUT] != true)
     };
-    let sent = |id: &str, version: &str| {
-        let mut sent = args
-            .get(CARD_VERSIONS)
+    let listed = |key: &str| {
+        args.get(key)
             .and_then(Value::as_array)
             .into_iter()
-            .flatten();
-        sent.any(|one| one["card"] == id && one[VERSION] == version)
+            .flatten()
     };
-    let removed = args.get("remove").and_then(Value::as_array)?;
-    let unread: Vec<String> = removed
-        .iter()
-        .filter_map(Value::as_str)
-        .filter(|id| !shown(id))
-        .filter(|id| canvas::card(body, id).is_some_and(|card| !sent(id, &card_version(&card))))
-        .map(|id| format!("\"{id}\""))
+    // The cards read one by one, as they are now.
+    let read_alone: HashSet<&str> = listed(CARD_VERSIONS)
+        .filter_map(|one| Some((one["card"].as_str()?, one[VERSION].as_str()?)))
+        .filter(|(id, sent)| {
+            canvas::card(body, id).is_some_and(|card| card_version(&card) == *sent)
+        })
+        .map(|(id, _)| id)
         .collect();
-    if unread.is_empty() {
+    let removed: HashSet<&str> = listed("remove").filter_map(Value::as_str).collect();
+    let disconnected: HashSet<&str> = listed("disconnect").filter_map(Value::as_str).collect();
+    let mut unread: BTreeSet<String> = removed
+        .iter()
+        .filter(|id| !shown(id) && !read_alone.contains(*id) && canvas::card(body, id).is_some())
+        .map(|id| id.to_string())
+        .collect();
+    let mut unreadable = Vec::new();
+    let read_connections: HashSet<String> = array(read["canvas"].get("connections"))
+        .iter()
+        .map(Value::to_string)
+        .collect();
+    for connection in array(canvas::cards(body).get("connections")) {
+        let ends = [&connection["from"], &connection["to"]].map(Value::as_str);
+        let goes_with = ends.into_iter().flatten().find(|id| removed.contains(id));
+        let id = connection["id"].as_str().unwrap_or_default();
+        if (goes_with.is_none() && !disconnected.contains(id))
+            || read_connections.contains(&connection.to_string())
+            || ends.into_iter().flatten().any(|id| read_alone.contains(id))
+        {
+            continue;
+        }
+        let joined = || {
+            let mut ends = ends.into_iter().flatten();
+            ends.find(|id| canvas::card(body, id).is_some())
+        };
+        match goes_with.or_else(joined) {
+            Some(card) => {
+                unread.insert(card.to_string());
+            }
+            None => unreadable.push(quoted(id)),
+        }
+    }
+    if unread.is_empty() && unreadable.is_empty() {
         return None;
     }
     if !shows {
         return Some(conflict(CANNOT_READ.into(), Map::new()));
     }
-    Some(conflict(
+    let message = if unreadable.is_empty() {
+        let unread: Vec<String> = unread.iter().map(|id| quoted(id)).collect();
         format!(
-            "Nothing was saved: you have not read all the text of these cards: {}. {READ_CARDS}",
+            "Nothing was saved: you have not read all of these cards and their connections: {}. {READ_CARDS}",
             unread.join(", ")
-        ),
-        Map::new(),
-    ))
+        )
+    } else {
+        format!(
+            "Nothing was saved: the canvas is too long for you to read these connections, which join no card: {}. Leave them out of `disconnect` and tell the person.",
+            unreadable.join(", ")
+        )
+    };
+    Some(conflict(message, Map::new()))
+}
+
+fn quoted(id: &str) -> String {
+    format!("\"{id}\"")
 }
 
 fn conflict(message: String, mut details: Map<String, Value>) -> ApiError {
@@ -429,6 +482,86 @@ mod tests {
         assert!(saves(&moved, "long", Some(card(&read, "long")), false));
         let typed = board(&format!("{long}Paid."), 0);
         assert!(!saves(&typed, "long", Some(card(&read, "long")), false));
+    }
+
+    /// A canvas of 60 cards, of which the model's read holds about 40, with
+    /// a connection that the read shows, one to a card it leaves out, and one
+    /// between shown cards and a free arrow whose labels don't fit.
+    fn connected_board(label: &str) -> Value {
+        let short = "x".repeat(400);
+        let nodes: Vec<Value> = (0..60)
+            .map(|n| json!({ "id": n.to_string(), "type": "text", "text": short }))
+            .collect();
+        let long = "y".repeat(600);
+        let mut page = page(
+            &json!({ "nodes": nodes, "edges": [
+                { "id": "seen", "fromNode": "0", "toNode": "1" },
+                { "id": "far", "fromNode": "2", "toNode": "59", "label": label },
+                { "id": "wordy", "fromNode": "3", "toNode": "4", "label": long },
+            ], canvas::ARROWS: [{ "id": "free", "label": long }] })
+            .to_string(),
+        );
+        page["kind"] = json!("canvas");
+        page
+    }
+
+    #[test]
+    fn a_connection_the_read_left_out_is_deleted_only_with_the_version_of_its_card() {
+        let read = connected_board("pays");
+        let relabelled = connected_board("owes");
+        let refused = |page: &Value, delete: Value, sent: &[&str], fitted: bool| {
+            let sent: Vec<Value> = sent
+                .iter()
+                .map(|id| {
+                    let card = canvas::card(read["body"].as_str().unwrap(), id).unwrap();
+                    json!({ "card": id, "version": card_version(&card) })
+                })
+                .collect();
+            let mut args = delete;
+            args["version"] = page["version"].clone();
+            args["card_versions"] = json!(sent);
+            let args = args.as_object().unwrap();
+            refused_overwrite(page, "notes_edit_canvas", args, true, fitted)
+                .map(|e| e.body()["error"].as_str().unwrap().to_string())
+        };
+        let unread = |id: &str| {
+            Some(format!(
+                "Nothing was saved: you have not read all of these cards and their connections: \"{id}\". {READ_CARDS}"
+            ))
+        };
+        for (delete, sent, answer) in [
+            (json!({ "remove": ["0"] }), &[][..], None),
+            (json!({ "disconnect": ["seen"] }), &[], None),
+            (json!({ "remove": ["2"] }), &[], unread("2")),
+            (json!({ "remove": ["2"] }), &["2"], None),
+            (json!({ "remove": ["4"] }), &[], unread("4")),
+            (json!({ "disconnect": ["far"] }), &[], unread("2")),
+            (json!({ "disconnect": ["far"] }), &["59"], None),
+            (json!({ "disconnect": ["wordy"] }), &["2"], unread("3")),
+            (json!({ "disconnect": ["gone"] }), &[], None),
+        ] {
+            let label = format!("{delete} with {sent:?}");
+            assert_eq!(
+                refused(&read, delete.clone(), sent, true),
+                answer,
+                "{label}"
+            );
+            assert_eq!(refused(&read, delete, sent, false), None, "{label}");
+        }
+        let free = refused(&read, json!({ "disconnect": ["free"] }), &[], true).unwrap();
+        assert!(free.contains("which join no card: \"free\""), "{free}");
+        // The label changed after the card was read.
+        let stale = refused(&relabelled, json!({ "remove": ["2"] }), &["2"], true);
+        assert_eq!(stale, unread("2"));
+    }
+
+    #[test]
+    fn a_canvas_is_cut_when_the_models_read_leaves_some_of_it_out() {
+        assert!(canvas_cut(&connected_board("pays")));
+        let mut small = page(&json!({ "nodes": [{ "id": "a", "type": "text" }] }).to_string());
+        small["kind"] = json!("canvas");
+        assert!(!canvas_cut(&small));
+        assert!(!canvas_cut(&page(&"long note ".repeat(5_000))));
     }
 
     #[test]

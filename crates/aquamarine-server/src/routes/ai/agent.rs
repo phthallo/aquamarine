@@ -4128,7 +4128,7 @@ fn note_key(id: &Value) -> String {
 /// What an overwrite's `version` says of the note as it is now.
 enum Version {
     /// `whole`: the version sent, when it is the whole note's and not only
-    /// one section's.
+    /// one section's, nor a canvas's whose read leaves some of it out.
     Current { whole: Option<String> },
     /// The note is gone or encrypted, which the steps after this one answer.
     Unreadable,
@@ -4165,7 +4165,9 @@ async fn check_version(
         let (text, _) = workspace::for_model(workspace::reply(Err(refusal))?);
         return Ok(Version::Outdated { text, shown });
     }
-    let whole = sent.filter(|sent| versions::version_of(body) == *sent);
+    let whole = sent
+        .filter(|sent| versions::version_of(body) == *sent)
+        .filter(|_| !versions::canvas_cut(&page));
     if let Some(section) = heading.and_then(|heading| section(body, &heading).ok()) {
         args.insert(
             versions::VERSION.into(),
@@ -4229,7 +4231,8 @@ fn cut(read: &str) -> bool {
 /// What the model is told of a change saved at once, with the id of the
 /// record it made or changed, so that later calls can use it. An overwrite
 /// also gives the new version of the text the model knows: the whole note's
-/// when `knows_whole`, else the section's.
+/// when `knows_whole`, else the section's. A canvas the model knows only a
+/// part of gives none: the shorter canvas can fit cards it never read.
 fn saved_text(
     action: Uuid,
     summary: &str,
@@ -4270,6 +4273,7 @@ fn new_version(row: &actions::Action, knows_whole: bool) -> Option<String> {
                 .ok()
                 .map(|text| versions::version_of(&text))
         }
+        None if !knows_whole && row.tool == "notes_edit_canvas" => None,
         _ => saved.get(versions::VERSION).map(params::to_s),
     }
 }
