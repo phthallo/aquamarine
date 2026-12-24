@@ -92,7 +92,7 @@ function FileView(props: { store: Store; id: string; nav: FileViewNav; close: ()
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) props.close(); }}>
-      <DialogContent class="file-view" closeButton onInteractOutside={(e: Event) => { if ((e.target as Element | null)?.closest?.("#note")) e.preventDefault(); }}>
+      <DialogContent class="file-view" closeButton>
         {/* A tile, so the actions move into the menu as the dialog narrows. */}
         <header class="file-view-head" ref={(el) => onMount(() => onCleanup(observeTile(el)))}>
           <DialogTitle class="file-view-title">{file()?.name}</DialogTitle>

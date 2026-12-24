@@ -258,9 +258,10 @@ export abstract class StorePages extends StoreTasks {
   }
 
   private async openVersionName({ ciphertext, key_version, ...version }: PageVersion): Promise<PageVersion> {
-    if (ciphertext == null) return version.name && (await this.encryptsPages()) ? { ...version, name: "Encrypted name" } : version;
+    const closed = { ...version, name: "Encrypted name", unreadable: true };
+    if (ciphertext == null) return version.name && (await this.encryptsPages()) ? closed : version;
     const opened = await this.openSealed(version.id, ciphertext, key_version!);
-    return { ...version, name: opened ? String(opened.name ?? "") : "Encrypted name" };
+    return opened ? { ...version, name: String(opened.name ?? "") } : closed;
   }
 
   private openSealed(id: string, ciphertext: string, key_version: number) {

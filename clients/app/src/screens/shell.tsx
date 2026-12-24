@@ -28,7 +28,7 @@ import { SplitIconButton } from "~/ui/split-icon-button";
 import { Logo } from "~/ui/logo";
 import { COARSE, NARROW, PHONE_BAR_TIGHT, TOUCH_PHONE, useMedia } from "~/ui/responsive";
 import { fmtRelative, isoDate, noteTitle } from "../format";
-import { attempt, notice, redoLast, skipTask, undoLast } from "../notify";
+import { attempt, notice, redoLast, skipTask, undoLast, undoShown } from "../notify";
 import { isClosed } from "../task_status";
 import { contextTask, trackContextTask } from "../context_task";
 import { PageTree } from "./page_tree";
@@ -723,7 +723,11 @@ export function Shell(props: { store: Store }) {
     }
     const key = appShortcut(e);
     // A sheet leaves the page usable, so the app's keys still work beside it.
-    if (document.querySelector("dialog[open], [role=dialog]:not([data-nonmodal])")) return;
+    // Tab can't leave a modal dialog, so the Undo of the note on screen keeps its key.
+    if (document.querySelector("dialog[open], [role=dialog]:not([data-nonmodal])")) {
+      if (key === "undo" && !isTyping(e.target) && undoShown()) e.preventDefault();
+      return;
+    }
     // The key that opened the tray closes it, also from its write box.
     if (key === "capture" && chatOpen()) {
       e.preventDefault();
