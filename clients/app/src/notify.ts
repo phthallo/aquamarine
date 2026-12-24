@@ -141,7 +141,7 @@ export interface Notice {
   // Undo for the change the notice reports, also reached with Ctrl+Z. Done
   // notices with the same `merge` key within MERGE_MS of each other become
   // one, worded by `merge.text` with their count, whose Undo undoes them all.
-  undo?: { run: () => unknown; redo?: (() => unknown) | undefined; until?: Promise<unknown> | undefined; gone?: string } | undefined;
+  undo?: { run: () => unknown; redo?: (() => unknown) | undefined; until?: Promise<unknown> | undefined; gone?: string; within?: Placed["within"] } | undefined;
   merge?: { key: string; text: (count: number) => string } | undefined;
   // Stays until one of its buttons is pressed or another notice replaces it.
   stay?: boolean;
@@ -492,15 +492,18 @@ function placeNote() {
 // note shows the newest; Ctrl+Z (⌘Z) outside a text field walks back through
 // the list however long ago a change was made. A change without `redo` can
 // be undone but not done again.
-interface Change { text: string; undo: () => unknown; redo?: (() => unknown) | undefined; gone: string }
+interface Change extends Placed { text: string; undo: () => unknown; redo?: (() => unknown) | undefined; gone: string }
+// `within`: the element the change was made on, for Undo in a dialog, which
+// reaches only that dialog's changes. `dropped` runs when the change leaves
+// the list because it is full or cleared.
+interface Placed { within?: (() => Element) | undefined; dropped?: (() => void) | undefined }
 const UNDO_KEPT = 100;
 const undos: Change[] = [];
 const redos: Change[] = [];
 
 // After a workspace switch or sign-out nothing from before can be undone.
 export function clearUndo() {
-  undos.length = 0;
-  redos.length = 0;
+  for (const change of [...undos.splice(0), ...redos.splice(0)]) change.dropped?.();
   merging = null;
 }
 
@@ -514,13 +517,16 @@ function offerUndo(text: string, change: Change, label = "Undo") {
 
 function remember(change: Change) {
   undos.push(change);
-  if (undos.length > UNDO_KEPT) undos.shift();
+  if (undos.length > UNDO_KEPT) undos.shift()!.dropped?.();
   redos.length = 0;
 }
 
-// Why an undo or redo that would overwrite a newer edit is refused, in the
-// words of the server's undo of an AI change (`EDITED_SINCE` in executor.rs).
-export class EditedSince extends Error {
+// Why an undo or redo can never be done, however often it is tried.
+export class Refused extends Error {}
+
+// The refusal of one that would overwrite a newer edit, in the words of the
+// server's undo of an AI change (`EDITED_SINCE` in executor.rs).
+export class EditedSince extends Refused {
   constructor(verb: "undo" | "redo") {
     super(verb === "undo" ? "This was edited after the change, so undo would lose that edit." : "This was edited after the undo, so redo would lose that edit.");
   }
@@ -536,8 +542,8 @@ export const exceptText = (done: "Undone" | "Redone", kept: number, unit = "task
 
 // `attempt` for an undo or redo, which answers what to say, or null when it
 // did nothing. A change that failed goes back on `list` to be tried again.
-// One refused for a newer edit doesn't: it would be refused each time, and
-// Ctrl+Z would never reach the changes before it.
+// One that was `Refused` doesn't: it would be refused each time, and Ctrl+Z
+// would never reach the changes before it.
 async function turn(done: "Undone" | "Redone", run: () => unknown, list: Change[], at: number, change: Change) {
   let refused = false;
   let kept = 0;
@@ -547,7 +553,7 @@ async function turn(done: "Undone" | "Redone", run: () => unknown, list: Change[
       const answer = await run();
       if (answer instanceof Partly) ({ kept, unit, text: change.text } = answer);
     } catch (e) {
-      refused = e instanceof EditedSince;
+      refused = e instanceof Refused;
       throw e;
     }
   });
@@ -579,8 +585,8 @@ export function undoNote(text: string, undo: () => unknown, redo?: () => unknown
 // A change whose Undo is shown somewhere other than a notice, such as the
 // sheet a new record opens in: Ctrl+Z still undoes it. Answers the undo to
 // run from that button, which resolves true once the change is undone.
-export function silentUndo(text: string, undo: () => unknown, redo?: () => unknown) {
-  const change: Change = { text, undo, redo, gone: "That can no longer be undone." };
+export function silentUndo(text: string, undo: () => unknown, redo?: () => unknown, placed: Placed = {}) {
+  const change: Change = { text, undo, redo, gone: "That can no longer be undone.", ...placed };
   remember(change);
   return () => undoChange(change);
 }
@@ -600,7 +606,7 @@ function noticeUndo(n: Notice) {
     if (!part.redo) last.change.redo = undefined;
     return offerUndo(last.change.text, last.change, "Undo all");
   }
-  const change: Change = { text: n.text, undo: u.run, redo: u.redo, gone: u.gone ?? "That can no longer be undone." };
+  const change: Change = { text: n.text, undo: u.run, redo: u.redo, gone: u.gone ?? "That can no longer be undone.", within: u.within };
   remember(change);
   const hide = offerUndo(n.text, change);
   merging = null;
@@ -661,23 +667,36 @@ export function holdDelete(text: string, step: { hide: () => void; show: () => v
 
 // Messages that go out after a wait: until then Ctrl+Z cancels the newest one
 // before it undoes any change. The function answered ends that.
-const waits: (() => void)[] = [];
-export function undoFirst(cancel: () => void) {
-  waits.push(cancel);
-  return () => { waits.splice(waits.indexOf(cancel), 1); };
+const waits: { cancel: () => void; within?: Placed["within"] }[] = [];
+export function undoFirst(cancel: () => void, within?: Placed["within"]) {
+  const wait = { cancel, within };
+  waits.push(wait);
+  return () => { waits.splice(waits.indexOf(wait), 1); };
 }
 
-// Undoes the change whose Undo the note on screen offers. Answers whether
-// there is one.
-export function undoShown() {
-  if (!noteChange) return false;
-  void undoChange(noteChange);
+// Undo in a dialog: the newest of the change whose Undo the note on screen
+// offers and those made on an element of the dialog. Answers whether there
+// is one.
+export function undoIn(dialog: Element) {
+  const inside = (c: Placed) => !!c.within && dialog.contains(c.within());
+  const wait = waits.filter(inside).at(-1);
+  if (wait) { wait.cancel(); return true; }
+  const change = noteChange;
+  const own = undos.filter(inside).at(-1);
+  if (own && own !== change && undos.indexOf(own) > undos.indexOf(change!)) {
+    void undoChange(own);
+    return true;
+  }
+  if (!change) return false;
+  // As its button does, so a second press finds nothing to undo.
+  hideNote(noteBox!);
+  void undoChange(change);
   return true;
 }
 
 export async function undoLast() {
   const wait = waits.at(-1);
-  if (wait) { wait(); return true; }
+  if (wait) { wait.cancel(); return true; }
   const change = undos.at(-1);
   if (!change) { notice({ text: "Nothing to undo" }); return false; }
   return undoChange(change);

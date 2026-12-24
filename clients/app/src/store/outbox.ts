@@ -622,7 +622,7 @@ export abstract class StoreOutbox extends StoreSync {
         let page: Page | null = null;
         for (let attempt = 0; !page; attempt++) {
           try {
-            page = await api.updatePage(entry.id, entry.attrs, this.pages.get(entry.id)?.tags ?? [], body ? entry.base_updated_at : undefined);
+            page = await api.updatePage(entry.id, entry.attrs, this.pages.get(entry.id)?.tags ?? [], body ? entry.base_updated_at : undefined, entry.keep_version);
           } catch (e) {
             // The page changed since base_updated_at; the answer has it as it is now.
             if (!(e instanceof ApiError && e.status === 409 && e.data?.page) || attempt >= 2) throw e;

@@ -12,9 +12,6 @@
   overflow: hidden;
 }
 .file-view[data-fullscreen] { width: 100vw; height: 100dvh; }
-/* The viewer stays open after a highlight or a new version, so the note's
-   Undo must still take a click; the modal turns pointer events off around it. */
-body:has(.file-view) #note { pointer-events: auto; }
 .file-view-head {
   display: flex;
   align-items: center;

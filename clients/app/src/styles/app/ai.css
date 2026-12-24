@@ -240,8 +240,6 @@ span.ai-due { cursor: default; line-height: 22px; }
 .note-history-list :is(b, .muted) { display: block; overflow-wrap: anywhere; }
 .note-history-list b, .note-history-head b { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
 .note-history-list .muted { padding: 6px 8px; font-size: var(--text-sm); }
-/* Undo of a removed name takes a click while the dialog is open, as in files.css. */
-body:has(.note-history) #note { pointer-events: auto; }
 .note-history-pane { min-width: 0; }
 .note-history-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: var(--btn-h); margin-bottom: 6px; font-size: var(--text-sm); }
 .note-history-head input { flex: 1 1 160px; min-width: 0; width: auto; }

@@ -435,7 +435,8 @@ variants are in unit 20: until then a request carrying `ciphertext` answers
 - [x] GET and POST /api/v1/pages/:id/versions, GET and PATCH
   /api/v1/pages/:id/versions/:version_id (Rust only: earlier text of a page;
   POST names the text it holds now, with 409 when the page was saved after
-  `base_updated_at`; PATCH names a version or removes its name;
+  `base_updated_at`; PATCH names a version or removes its name; a save of the
+  page with `keep_version` always keeps the text it replaces;
   `docs/behaviour/notes/note-history.md`; case `pages/named-versions`)
 - [x] POST /api/v1/pages/batch (sealed pages in one transaction; case
   `pages/batch-sealed`)

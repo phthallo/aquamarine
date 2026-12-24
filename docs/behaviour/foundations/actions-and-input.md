@@ -124,7 +124,7 @@ The user is left with the screen as it was before the action, except for whateve
 
 **Other devices and members.** Records changed elsewhere redraw under the pointer. An open field or a drag in progress keeps its own state.
 
-**History and undo.** Features that offer an Undo button do so in a status note, available for 8 seconds. The change also stays on a list of the last 100, and Ctrl/Cmd+Z outside a text field undoes the newest again, with "Nothing to undo" when the list is empty; Ctrl/Cmd+Shift+Z redoes it. While a message to another person waits to be sent, Ctrl/Cmd+Z cancels that first ([needs you](../today/needs-you.md)). An extension view's Undo is on the list only while that view stays open: its action runs in the view.
+**History and undo.** Features that offer an Undo button do so in a status note, available for 8 seconds. The change also stays on a list of the last 100, and Ctrl/Cmd+Z outside a text field undoes the newest again, with "Nothing to undo" when the list is empty; Ctrl/Cmd+Shift+Z redoes it. Holding the keys down undoes or redoes one change. While a message to another person waits to be sent, Ctrl/Cmd+Z cancels that first ([needs you](../today/needs-you.md)). An extension view's Undo is on the list only while that view stays open: its action runs in the view.
 
 **Containers.** No interaction.
 

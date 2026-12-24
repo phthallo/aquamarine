@@ -505,6 +505,9 @@ struct Save {
     unstorable: bool,
     /// A device sent the title and body sealed (`assign_ciphertext`).
     client_sealed: bool,
+    /// `keep_version=`: the replaced text becomes a version even when one
+    /// was kept a moment ago.
+    keep_version: bool,
 }
 
 impl Save {
@@ -515,6 +518,7 @@ impl Save {
             tag_names: None,
             unstorable: false,
             client_sealed: false,
+            keep_version: false,
         }
     }
 
@@ -525,6 +529,7 @@ impl Save {
             tag_names: None,
             unstorable: false,
             client_sealed: false,
+            keep_version: false,
         }
     }
 
@@ -766,7 +771,7 @@ impl Save {
                         row.edited_at = stamp;
                         mark_editor(conn, account, row.id).await?;
                     }
-                    versions::keep(conn, account, before, &row, stamp).await?;
+                    versions::keep(conn, account, before, &row, stamp, self.keep_version).await?;
                     update_row(conn, &row).await?;
                 }
                 // Rails records an update even when nothing changed.
@@ -1569,6 +1574,10 @@ async fn update_once(
     let mut save = Save::update(page);
     save.assign(&mut tx, account, params, false).await?;
     save.assign_sealed(params)?;
+    save.keep_version = params
+        .get("keep_version")
+        .and_then(params::boolean)
+        .unwrap_or(false);
     let page = save
         .run(&mut tx, account, &mut changes, keys.as_ref())
         .await?;

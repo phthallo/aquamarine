@@ -63,11 +63,10 @@ export function linkFrameInk(frame: Frame, store: Store, extensionId: string, co
             for (let i = 0; i + 1 < m.points.length; i += 2) session.erase({ x: m.points[i], y: m.points[i + 1] });
             break;
           case "ink-erased": session.erased(); break;
-          case "ink-undo": session.undo(); break;
         }
       },
-      undo: () => session.undo(),
-      canUndo: session.canUndo,
+      undo: session.undoing.undo,
+      canUndo: session.undoing.canUndo,
       dispose: () => {
         session.finish();
         frame.post({ t: "ink", on: false });

@@ -17,6 +17,7 @@ import { RELAY, type Port } from "./sandbox";
 import { themeLook } from "../theme";
 import { COLOR_MIX, withoutColorMix } from "../color_mix_fallback";
 import { NARROW } from "../ui/responsive";
+import { inFrameField } from "../keys";
 
 // A "card" is a widget on a Today card, which has no height of its own and
 // grows to its content like a view.
@@ -270,8 +271,7 @@ export type FrameInk =
   | { t: "ink-down" }
   | { t: "ink-stroke"; points: number[]; pen: boolean }
   | { t: "ink-erase"; points: number[] }
-  | { t: "ink-erased" }
-  | { t: "ink-undo" };
+  | { t: "ink-erased" };
 
 // A key as ui.* helpers write it: "<collection>/<record id>", then "/" and
 // the part of the record when it has several.
@@ -440,7 +440,7 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
         break;
       }
       case "ink-boxes": handlers.ink?.({ t: "ink-boxes", boxes: inkBoxes(m.boxes) }); break;
-      case "ink-down": case "ink-erased": case "ink-undo": handlers.ink?.({ t: m.t }); break;
+      case "ink-down": case "ink-erased": handlers.ink?.({ t: m.t }); break;
       case "ink-stroke": {
         const points = numbers(m.points, MAX_INK_NUMBERS);
         if (points && points.length >= 3 && points.length % 3 === 0) handlers.ink?.({ t: "ink-stroke", points, pen: m.pen === true });
@@ -481,9 +481,11 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
         // Only shortcuts the app could act on: with a modifier, or Escape,
         // which does not count as activation and only closes things.
         if (str(m.key, 40) && (m.key === "Escape" || ((m.ctrl || m.meta || m.alt) && activated()))) {
-          frame.el.dispatchEvent(new KeyboardEvent("keydown", {
-            key: m.key, code: str(m.code, 40) ?? "", ctrlKey: !!m.ctrl, metaKey: !!m.meta, altKey: !!m.alt, shiftKey: !!m.shift, bubbles: true, cancelable: true
-          }));
+          const pressed = new KeyboardEvent("keydown", {
+            key: m.key, code: str(m.code, 40) ?? "", ctrlKey: !!m.ctrl, metaKey: !!m.meta, altKey: !!m.alt, shiftKey: !!m.shift, repeat: !!m.repeat, bubbles: true, cancelable: true
+          });
+          if (m.field) inFrameField.add(pressed);
+          frame.el.dispatchEvent(pressed);
         }
         break;
     }

@@ -11,11 +11,11 @@
 //   gone is drawn on a box of the same target whose text starts as the
 //   group's box did, so ink on a recipe step follows the step.
 import { createMemo, createSignal, type Accessor } from "solid-js";
-import { undoNote } from "../notify";
 import type { Store } from "../store";
 import { encodeBox, placeBox, type Rect } from "./box";
 import { inkCache, type InkGroup, type Scope, type Target } from "./cache";
-import { ready, type InkData, type Placed } from "./group";
+import { ready, type Placed } from "./group";
+import { inkUndo } from "./ink_undo";
 import { loadFreehand, strokePath } from "./path";
 import { erasedBy, type InkPoint, type Sample, type Stroke } from "./stroke";
 
@@ -69,12 +69,10 @@ export class BoxInk {
   readonly drawn: Accessor<Drawn[]>;
   readonly pendingPath: Accessor<string>;
   readonly erasing: Accessor<ReadonlySet<string>>;
-  readonly canUndo: Accessor<boolean>;
+  readonly undoing: ReturnType<typeof inkUndo>;
   private readonly setErasing: (s: ReadonlySet<string>) => void;
   private readonly pending: Accessor<Sample[][]>;
   private readonly setPending: (f: (s: Sample[][]) => Sample[][]) => void;
-  private readonly drawnHere: Accessor<{ target: Target; scope: Scope; id: string; data: InkData }[]>;
-  private readonly setDrawnHere: (f: (l: { target: Target; scope: Scope; id: string; data: InkData }[]) => { target: Target; scope: Scope; id: string; data: InkData }[]) => void;
   private pendingPen = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private lastErase: Sample | null = null;
@@ -93,10 +91,7 @@ export class BoxInk {
     const [erasing, setErasing] = createSignal<ReadonlySet<string>>(new Set());
     this.erasing = erasing;
     this.setErasing = setErasing;
-    const [drawnHere, setDrawnHere] = createSignal<{ target: Target; scope: Scope; id: string; data: InkData }[]>([]);
-    this.drawnHere = drawnHere;
-    this.setDrawnHere = setDrawnHere;
-    this.canUndo = () => drawnHere().length > 0 || pending().length > 0;
+    this.undoing = inkUndo(host.store, pending, () => setPending((s) => s.slice(0, -1)));
 
     this.placed = createMemo(() => {
       const out = new Map<string, Placed>();
@@ -176,16 +171,7 @@ export class BoxInk {
     const data = encodeBox(strokes, box.rect, box.text, { size: SIZE, color: null, pen: this.pendingPen });
     if (!data) return;
     const id = crypto.randomUUID();
-    this.setDrawnHere((l) => [...l, { ...to, id, data }]);
-    void this.cache.add(to.target, id, data, to.scope);
-  }
-
-  undo() {
-    if (this.pending().length) { this.setPending((s) => s.slice(0, -1)); return; }
-    const last = this.drawnHere().at(-1);
-    if (!last) return;
-    this.setDrawnHere((l) => l.slice(0, -1));
-    void this.cache.remove(last.scope, last.id);
+    this.undoing.drew(to.target, id, () => this.cache.add(to.target, id, data, to.scope), () => this.cache.remove(to.scope, id), box.text);
   }
 
   // The eraser moved to `to`: groups it passes fade until it lifts.
@@ -206,15 +192,8 @@ export class BoxInk {
     this.setErasing(new Set());
     this.lastErase = null;
     const gone = this.groups().filter((g) => ids.includes(g.id) && g.data);
-    if (!gone.length) return;
     const scopeOf = (g: InkGroup) => this.host.scopes.find((s) => s.kind === g.target_kind && (!s.id || s.id === g.target_id)) ?? { kind: g.target_kind, id: g.target_id };
     const targetOf = (g: InkGroup): Target => ({ kind: g.target_kind, id: g.target_id, ...(g.field && { field: g.field }), ...(g.extension_id && { extension: g.extension_id, collection: g.collection }) });
-    for (const g of gone) void this.cache.remove(scopeOf(g), g.id);
-    this.setDrawnHere((l) => l.filter((d) => !ids.includes(d.id)));
-    undoNote(gone.length === 1 ? "Erased ink" : `Erased ${gone.length} groups of ink`, async () => {
-      for (const g of gone) await this.cache.add(targetOf(g), g.id, g.data!, scopeOf(g));
-    }, async () => {
-      for (const g of gone) await this.cache.remove(scopeOf(g), g.id);
-    });
+    this.undoing.erase(gone, (g) => this.cache.add(targetOf(g), g.id, g.data!, scopeOf(g)), (g) => this.cache.remove(scopeOf(g), g.id));
   }
 }

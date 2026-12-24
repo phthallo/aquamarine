@@ -28,7 +28,7 @@ import { SplitIconButton } from "~/ui/split-icon-button";
 import { Logo } from "~/ui/logo";
 import { COARSE, NARROW, PHONE_BAR_TIGHT, TOUCH_PHONE, useMedia } from "~/ui/responsive";
 import { fmtRelative, isoDate, noteTitle } from "../format";
-import { attempt, notice, redoLast, skipTask, undoLast, undoShown } from "../notify";
+import { attempt, notice, redoLast, skipTask, undoIn, undoLast } from "../notify";
 import { isClosed } from "../task_status";
 import { contextTask, trackContextTask } from "../context_task";
 import { PageTree } from "./page_tree";
@@ -60,7 +60,7 @@ import { workspace } from "./workspace";
 import { COLLECTIONS, NAV, viewIcon } from "./nav";
 import { todayDraft } from "../tray_draft";
 import { draggable } from "../dnd";
-import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
+import { activePane, inAi, inFrameField, isTyping, listKey, screenKey } from "../keys";
 import { screenUrl, takeAppLinks } from "../app_links";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { inExtensions, sidebarLinks, SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
@@ -724,8 +724,10 @@ export function Shell(props: { store: Store }) {
     const key = appShortcut(e);
     // A sheet leaves the page usable, so the app's keys still work beside it.
     // Tab can't leave a modal dialog, so the Undo of the note on screen keeps its key.
-    if (document.querySelector("dialog[open], [role=dialog]:not([data-nonmodal])")) {
-      if (key === "undo" && !isTyping(e.target) && undoShown()) e.preventDefault();
+    const typing = isTyping(e.target) || inFrameField.has(e);
+    const dialog = [...document.querySelectorAll("dialog[open], [role=dialog]:not([data-nonmodal])")].at(-1);
+    if (dialog) {
+      if (key === "undo" && !e.repeat && !typing && undoIn(dialog)) e.preventDefault();
       return;
     }
     // The key that opened the tray closes it, also from its write box.
@@ -739,10 +741,10 @@ export function Shell(props: { store: Store }) {
       sidebar.toggle();
       return;
     }
-    // Outside text fields, Undo and Redo walk the list of library changes.
-    if ((key === "undo" || key === "redo") && !isTyping(e.target) && !inAi(e.target)) {
+    // Outside text fields, Undo and Redo walk the list of library changes, one for each press.
+    if ((key === "undo" || key === "redo") && !typing && !inAi(e.target)) {
       e.preventDefault();
-      void (key === "redo" ? redoLast() : undoLast());
+      if (!e.repeat) void (key === "redo" ? redoLast() : undoLast());
       return;
     }
     // Search opens from the AI's fields too. With AI off, the AI key opens it.

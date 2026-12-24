@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { deleteNote, finishTask, notice, redoLast, undoLast, undoNote, undoWindow } from "../src/notify";
+import { deleteNote, finishTask, notice, redoLast, undoLast, undoIn, undoNote, undoWindow } from "../src/notify";
 import type { Store } from "../src/store";
 import type { Task } from "../src/types";
 
@@ -38,6 +38,17 @@ describe("undo list", () => {
     undoNote("Added to the timeline", () => {});
     await redoLast();
     expect(shown()).toBe("Nothing to redo");
+  });
+
+  it("undoes the change on the notice once, though the key is pressed again while that undo runs", async () => {
+    let finish!: () => void;
+    const undo = vi.fn(() => new Promise<void>((done) => (finish = done)));
+    undoNote("Name removed", undo);
+    const dialog = document.createElement("div");
+    expect([undoIn(dialog), undoIn(dialog)]).toEqual([true, false]);
+    finish();
+    await vi.waitFor(() => expect(shown()).toBe("Undone: Name removed"));
+    expect(undo).toHaveBeenCalledTimes(1);
   });
 
   it("drops a change from the list once its undo window ends, so Undo reaches the one before", async () => {

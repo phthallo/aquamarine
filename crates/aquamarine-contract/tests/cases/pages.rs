@@ -722,7 +722,8 @@ fn changed_meanwhile(env: &Env) -> Outcome {
     now.same("/parent_id", Value::Null)
 }
 
-/// Saves in quick succession keep one version, the text before the first;
+/// Saves in quick succession keep one version, the text before the first,
+/// unless a save asks to keep the text it replaces with `keep_version`;
 /// encrypting the pages drops the plain versions; a sealed page's version
 /// is answered as the ciphertext it replaced.
 fn versions(env: &Env) -> Outcome {
@@ -744,6 +745,16 @@ fn versions(env: &Env) -> Outcome {
     version.same("/body", json!("Grow beans"))?;
     ws.get(&format!("{page}/versions/{}", Uuid::new_v4()))?
         .status(404)?;
+
+    ws.patch(&page, json!({ "body": "Grow beans", "keep_version": true }))?
+        .status(200)?;
+    let list = ws.get(&format!("{page}/versions"))?;
+    let newest = list.pluck("", "id")[0]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    ws.get(&format!("{page}/versions/{newest}"))?
+        .same("/body", json!("Beans and peas"))?;
 
     keys::encrypt_pages(env, &ws)?;
     ws.get(&format!("{page}/versions"))?.same("", json!([]))?;

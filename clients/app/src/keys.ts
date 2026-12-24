@@ -8,6 +8,10 @@ export function isTyping(target: EventTarget | null) {
   return target instanceof Element && !!target.closest("input:not([type=checkbox], [type=radio], [type=button]), textarea, select, [contenteditable=true], .cm-editor");
 }
 
+// Key presses relayed from an extension's frame (./extensions/frame_host.ts)
+// that were made in one of its fields, which the app can't see.
+export const inFrameField = new WeakSet<Event>();
+
 // A dialog or menu that owns the keyboard.
 export function overlayOpen() {
   return !!document.querySelector("dialog[open], [role=dialog], [role=menu], [role=listbox]");
