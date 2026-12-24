@@ -5,10 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { watchCapture } from "../src/android_capture";
 import { ApiError } from "../src/api";
 import { keysFor } from "../src/collection_keys";
+import { alsoDeleted } from "../src/screens/confirm";
 import { Store } from "../src/store";
 import { saveAgreedHost, saveCaptureAiHost } from "../src/suggest_setting";
 import type { AiProvider } from "../src/types";
-import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
+import { encryptPages } from "./account_key_fixture";
+import { fakeAi, fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 
 const UUID = "7b1f3c52-9f4e-4b9e-8a55-2f1f0c6f7d01";
 const OTHER = "7b1f3c52-9f4e-4b9e-8a55-2f1f0c6f7d02";
@@ -42,6 +44,8 @@ describe("text from the phone's capture box", () => {
   // `phone.waiting` is what the phone still holds, and `phone.sent` what the
   // page told it. CaptureStore.kt `answer` is what it plays. `taken`: what the
   // server did with an entry the phone may have sent; null loses the answer.
+  // `phone.drafts`: the workspaces whose box has unsaved files; null when the
+  // phone can't say.
   async function open(waiting: Waiting[], { blocks = [] as unknown[], events = [] as unknown[], timezone = "UTC", token = true, taken = (): object | null => null, providers = [] as unknown[], ai: aiOn = true } = {}) {
     const server = fakeServer({ today: "2026-11-03", pages: [TODAY, YESTERDAY, MEETING].map((p) => ({ ...p })), events, preferences: { timezone } });
     server.me.user.ai_enabled = aiOn;
@@ -49,13 +53,14 @@ describe("text from the phone's capture box", () => {
     const ai = fakeAi(server, [], { blocks, aiProviders: providers });
     // Each note's text when a run started.
     const atRuns: string[] = [];
-    const phone = { waiting: [...waiting], sent: [] as any[], nudge: () => window.aquamarineCapture!.onmessage!({ data: JSON.stringify({ look: true }) }) };
+    const phone = { waiting: [...waiting], drafts: [] as string[] | null, sent: [] as any[], nudge: () => window.aquamarineCapture!.onmessage!({ data: JSON.stringify({ look: true }) }) };
     window.aquamarineCapture = {
       onmessage: null,
       postMessage(json) {
         const message = JSON.parse(json);
         phone.sent.push(message);
         if (message.do === "taken") phone.waiting = phone.waiting.filter((e) => e.id !== message.id);
+        if (message.do === "forget") phone.waiting = phone.waiting.filter((e) => (e.account ?? "a1") !== message.account);
         if (message.ask == null) return;
         const entries = phone.waiting.filter((e) => (e.account ?? "a1") === message.account)
           .map(({ id, at, text, again = false, sent, shared, files }) => ({
@@ -68,12 +73,20 @@ describe("text from the phone's capture box", () => {
           const end = (message.at + 1) * 8;
           Object.assign(answer, words == null ? { gone: true } : { data: btoa(words.slice(end - 8, end)), last: end >= words.length });
         }
+        const byAccount = (some: Waiting[]) => {
+          const ids: Record<string, string[]> = {};
+          for (const { id, account = "a1" } of some) (ids[account] ??= []).push(id);
+          return ids;
+        };
+        if (message.do === "waiting" && phone.drafts) {
+          const asked = (account = "a1") => !message.account || message.account === account;
+          Object.assign(answer, { entries: byAccount(phone.waiting.filter((e) => asked(e.account))), drafts: phone.drafts.filter(asked) });
+        }
         if (message.do === "drop") {
           const gone = phone.waiting.filter((e) => !message.accounts.includes(e.account ?? "a1"));
           phone.waiting = phone.waiting.filter((e) => !gone.includes(e));
-          for (const { account = "a1" } of gone) answer[account] = Number(answer[account] ?? 0) + 1;
-        }
-        queueMicrotask(() => window.aquamarineCapture?.onmessage?.({ data: JSON.stringify({ ask: message.ask, answer }) }));
+          Object.assign(answer, Object.fromEntries(Object.entries(byAccount(gone)).map(([account, ids]) => [account, ids.length])));
+        }        queueMicrotask(() => window.aquamarineCapture?.onmessage?.({ data: JSON.stringify({ ask: message.ask, answer }) }));
       }
     };
     const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
@@ -486,6 +499,103 @@ describe("text from the phone's capture box", () => {
     await settled(phone);
     await store.flush();
     expect(body("today")).toContain("![[Lease page 1.jpg]]\nsigned today");
+  });
+
+  it("stops leaving its workspace until it is in the notes", async () => {
+    const { server, phone, body } = await open([
+      { id: UUID, at: "2026-11-03T08:00:00Z", text: "signed today", files: [PHOTO] },
+      { id: OTHER, at: "2026-11-03T09:00:00Z", text: "club dinner", account: "a2" }
+    ]);
+    server.state.members.find((m: any) => m.you).role = "member";
+    server.state.uploadsUnreachable = true;
+    watchCapture(store);
+    await store.refresh();
+    // Offline is no refusal, so a second try deletes nothing either.
+    for (let i = 0; i < 2; i++) {
+      await expect(store.leaveMembership(false, await store.unsendable(false))).rejects.toThrow("1 entry from the phone's box isn't in your notes yet. Try again once it is.");
+    }
+
+    server.state.uploadsUnreachable = false;
+    vi.setSystemTime(new Date("2026-11-03T10:16:00Z"));
+    await store.refresh();
+    await vi.waitFor(() => expect(phone.waiting.map((e) => e.id)).toEqual([OTHER]));
+    phone.drafts = ["a1"];
+    await expect(store.leaveMembership()).rejects.toThrow("The phone's box has files you haven't saved. Save or clear them there, then try again.");
+    phone.drafts = ["a2"];
+    await store.leaveMembership();
+    expect(body("today")).toContain("signed today");
+  });
+
+  it("that the server refuses is deleted with the workspace once the person was told", async () => {
+    const { server, phone } = await open([
+      { id: UUID, at: "2026-11-03T08:00:00Z", text: "signed today", files: [PHOTO] },
+      { id: OTHER, at: "2026-11-03T09:00:00Z", text: "club dinner", account: "a2" }
+    ]);
+    server.state.members.find((m: any) => m.you).role = "member";
+    const { fetch } = server;
+    let tries = 0;
+    server.fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (init.method !== "POST" || !new URL(String(url)).pathname.endsWith("/attachments")) return fetch(url, init);
+      tries++;
+      return Response.json({ error: "The workspace is full.", used: 5 * 1024 ** 3, limit: 5 * 1024 ** 3 }, { status: 413 });
+    };
+    watchCapture(store);
+    await store.refresh();
+    await vi.waitFor(() => expect(tries).toBe(1));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Files from the phone's box are not in your notes yet"));
+    await expect(store.leaveMembership()).rejects.toThrow("1 entry from the phone's box couldn't be added to your notes. Try again to delete it too.");
+    expect(store.accountId).toBe("a1");
+
+    const unsendable = await store.unsendable(false);
+    expect(alsoDeleted(unsendable)).toBe("1 entry from the phone's box couldn't be added to your notes, so it's deleted too.");
+    await store.leaveMembership(false, unsendable);
+    expect(phone.waiting.map((e) => e.id)).toEqual([OTHER]);
+  });
+
+  it("that this device has no key to add is deleted once the server confirms that and the person was told", async () => {
+    const { server, phone } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "went for a run" }]);
+    server.state.members.find((m: any) => m.you).role = "member";
+    await store.refresh();
+    await encryptPages(server, store, "");
+    const approved = server.state.identity!;
+    server.state.identity = { ...approved, grant: null, devices: approved.devices.map((d: object) => ({ ...d, approved: false })) };
+    const keys = keysFor(store);
+    await keys.ready(true);
+    const { fetch } = server;
+    server.fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (new URL(String(url)).pathname.endsWith("/extensions")) throw new TypeError("Failed to fetch");
+      return fetch(url, init);
+    };
+    await keys.ready(true);
+    watchCapture(store);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Text from the phone's box is not in your notes yet"));
+    // The keys are the last ones the server gave, so a new one may exist.
+    for (let i = 0; i < 2; i++) {
+      await expect(store.leaveMembership(false, await store.unsendable(false))).rejects.toThrow("1 entry from the phone's box isn't in your notes yet. Try again once it is.");
+    }
+
+    server.fetch = fetch;
+    vi.setSystemTime(new Date("2026-11-03T10:16:00Z"));
+    await store.refresh();
+    await vi.waitFor(() => expect(store.phone!.refused.has(UUID)).toBe(true));
+    await expect(store.leaveMembership()).rejects.toThrow("1 entry from the phone's box couldn't be added to your notes. Try again to delete it too.");
+    await store.leaveMembership(false, await store.unsendable(false));
+    expect(phone.waiting).toEqual([]);
+  });
+
+  it("stops an account deletion from any workspace, as does a phone that can't say what waits", async () => {
+    const { server, phone } = await open([{ id: OTHER, at: "2026-11-03T09:00:00Z", text: "club dinner", account: "a2" }]);
+    watchCapture(store);
+    await store.refresh();
+    const { pending } = await store.requestCode("ada@example.com");
+    const deletion = () => store.deleteAccount(SIGN_IN_CODE, pending);
+    await expect(deletion()).rejects.toThrow("1 entry from the phone's box isn't in the notes of Club yet. Open that workspace to add it.");
+    phone.waiting = [];
+    phone.drafts = ["a2"];
+    await expect(deletion()).rejects.toThrow("The phone's box has files for Club you haven't saved. Open that workspace, then save or clear them in the box.");
+    phone.drafts = null;
+    await expect(deletion()).rejects.toThrow("This device couldn't check for files that haven't uploaded yet. Restart Aquamarine, then try again.");
+    expect(server.state.accountDeleted).toBe(false);
   });
 
   it.each([

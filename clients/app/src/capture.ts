@@ -1,5 +1,5 @@
 import { isLocal, type Store } from "./store";
-import { ApiError, Superseded, type TakenEntry } from "./api";
+import { ApiError, staysQueued, Superseded, type TakenEntry } from "./api";
 import { isoDate } from "./format";
 import { dayOf } from "./zone";
 import { TASK_LINE } from "./quick_parse";
@@ -10,6 +10,7 @@ import { deleteMade, errorText, notice, Partly, taskEditedSince } from "./notify
 import { parseCoreRef } from "./references";
 import { embedMarkdown, replaceLink, withFileBack, withFileLine, type Upload } from "./attachments";
 import { CORE, keysFor } from "./collection_keys";
+import { NO_PAGE_KEY } from "./sealing";
 import { RUN_POLL_MS } from "./ai_session";
 import type { SweepItem } from "./sweep";
 import { openTwin } from "./task_twin";
@@ -80,6 +81,8 @@ export interface CaptureMessage {
   // Why it could not be written to the daily note. It is then kept on this
   // device until Try again writes it or it is discarded.
   failed: string | null;
+  // It failed for a reason that trying again later doesn't change.
+  refused?: boolean;
   // Try again is writing it to the note.
   retrying?: boolean;
   // Where the AI filed the entry besides the daily note, until undone.
@@ -146,8 +149,8 @@ const askedIn = (run: AiRun) => run.blocks?.find((b): b is WorkflowBlock => b.ty
 
 // Where the messages not written to the daily note are kept (Store.keptKey),
 // and the id they are sealed under while notes are encrypted.
-const KEPT = "capture_unwritten";
-const KEPT_ID = "capture-unwritten";
+export const KEPT = "capture_unwritten";
+export const KEPT_ID = "capture-unwritten";
 // The kept list holds at most this many messages, the oldest dropped
 // first, and remembers this many ids written or discarded since, so a tab
 // that still holds one does not keep it again.
@@ -376,6 +379,8 @@ export class CaptureChat {
   // Settles once the note writes under way have finished and the kept list
   // has every change made so far.
   get settled(): Promise<unknown> { return Promise.all(this.writes.values()).then(() => this.keeping); }
+  // This window's messages that are neither in a note nor on the kept list.
+  get onlyHere() { return [...this.live.values()].filter((m) => m.failed && !this.onDisk.has(this.keepId(m))).length; }
   private notKept = false;
   private keepsRunning = 0;
   private restoring: { generation: number; done: Promise<void> } | null = null;
@@ -880,9 +885,10 @@ export class CaptureChat {
   // lets the AI read them (`runWaiting`) once all are in their notes, so none
   // waits for another's run. `stored` hears of each entry that is in its note, once
   // that change is kept on this device. The phone keeps any other entry and
-  // gives it again, so none goes on this chat's kept list. Answers why an
-  // entry can't be written, unless it only waits for the server.
-  async takeIn(entries: PhoneEntry[], stored: (id: string) => void): Promise<string | null> {
+  // gives it again, so none goes on this chat's kept list. `lasting` hears of
+  // each entry that trying again won't write. Answers why an entry can't be
+  // written, unless it only waits for the server.
+  async takeIn(entries: PhoneEntry[], stored: (id: string) => void, lasting: (id: string) => void): Promise<string | null> {
     const store = this.store;
     const generation = store.generation;
     let refused: string | null = null;
@@ -940,6 +946,7 @@ export class CaptureChat {
             if (store.stale(generation)) return;
             if (!message.written) {
               if (message.failed && !waitsForServer(message)) refused ??= message.failed;
+              if (message.refused) lasting(id);
               continue;
             }
           }
@@ -1866,7 +1873,7 @@ export class CaptureChat {
       current();
       // Its only file was removed meanwhile.
       if (!message.text) return;
-      if (body == null) throw new Error("The daily note couldn't be opened.");
+      if (body == null) throw store.pages.get(page.id)?.locked ? new ApiError(403, NO_PAGE_KEY, { locked: true }) : new Error("The daily note couldn't be opened.");
       const entry = journalEntry(message.sent, message.text, body, this.store.timezone, journalAuthor(this.store.me));
       // A repeating meeting has one note, and stamps have no date, so its
       // entries are only ever appended.
@@ -1888,6 +1895,7 @@ export class CaptureChat {
       if (!message.text) return;
       this.placeFiles(message, "");
       message.failed = e instanceof ApiError && e.unreachable ? WAITING : errorText(e);
+      message.refused = e instanceof ApiError && !staysQueued(e);
     }
     this.update(message);
     // Not awaited: loading the keys to seal it may wait on the network, and

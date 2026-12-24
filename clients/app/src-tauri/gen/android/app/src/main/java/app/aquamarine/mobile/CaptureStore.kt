@@ -413,9 +413,36 @@ class CaptureStore(
         val accounts = (0 until held.length()).map { held.optString(it) }
         return drop(server) { it.user == message.optString("user") && it.account !in accounts }
       }
-      "forget" -> drop(server) { it.account == message.optString("account") }
+      "forget" -> drop(server) { it.account == message.optString("account") && it.user == message.optString("user") }
+      "waiting" -> {
+        val account = message.optString("account").ifEmpty { null }
+        return waiting(CaptureTarget.server(server), message.optString("user"), account)
+      }
     }
     return null
+  }
+
+  // What this person would lose with `account`, or with each workspace: the
+  // ids of the captures that aren't known to be in a note, and which boxes hold
+  // files that weren't saved. Throws when one of those boxes can't be opened yet.
+  private fun waiting(server: String?, user: String, account: String?): JSONObject {
+    val entries = JSONObject()
+    val drafts = JSONArray()
+    for (kept in files().filter { it.server == server && it.user == user && (account == null || it.account == account) }) {
+      if (kept.waits) entries.put(kept.account, (entries.optJSONArray(kept.account) ?: JSONArray()).put(kept.id))
+      else if (kept.kind == "draft" && draftHoldsFiles(kept.file)) drafts.put(kept.account)
+    }
+    return JSONObject().put("entries", entries).put("drafts", drafts)
+  }
+
+  // Also a file that is still being copied, which `draft` reads as failed.
+  private fun draftHoldsFiles(draft: File) = try {
+    val files = read(draft).optJSONArray("files") ?: JSONArray()
+    (0 until files.length()).map(files::getJSONObject).any { it.has("key") || it.optString("state") == FileState.COPYING.name }
+  } catch (_: AEADBadTagException) {
+    false
+  } catch (_: JSONException) {
+    false
   }
 
   private fun take(key: String): JSONObject {

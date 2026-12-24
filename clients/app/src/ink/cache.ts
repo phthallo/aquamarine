@@ -10,11 +10,10 @@
 // load or sync. A write that could not be sealed (keys not loaded) waits in
 // memory only, and is sealed on a later sync.
 import { createSignal, type Accessor, type Setter } from "solid-js";
-import { ApiError } from "../api";
+import { ApiError, staysQueued } from "../api";
 import { keysFor } from "../collection_keys";
 import { request } from "../idb";
 import type { Store } from "../store";
-import { staysQueued } from "../store/outbox";
 import { QUIET_CHANGE, webLocks } from "../store/shared";
 import type { Change } from "../types";
 import { onInkChange } from "./feed";

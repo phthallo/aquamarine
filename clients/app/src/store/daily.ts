@@ -68,7 +68,7 @@ export abstract class StoreDaily extends StorePages {
     this.current(generation);
     if (this.dailyNoteOf(date)) return;
     const left = unopened();
-    if (left.some((p) => p.locked)) throw new Error("Unlock your notes to try again.");
+    if (left.some((p) => p.locked)) throw new ApiError(403, "Unlock your notes to try again.", { locked: true });
     if (left.length) throw new Error(`The note for ${date} isn't on this device yet.`);
   }
 
@@ -88,10 +88,10 @@ export abstract class StoreDaily extends StorePages {
     }
     this.current(generation);
     const known = this.dailyNoteOf(date);
-    if (known === "archived") throw new Error(`The note for ${date} is archived.`);
+    if (known === "archived") throw new ApiError(409, `The note for ${date} is archived.`);
     if (known) return known;
     // A locked note's title can't be read, so it may be this one.
-    if (sure && [...this.pages.values()].some((p) => p.locked)) throw new Error("Unlock your notes to try again.");
+    if (sure && [...this.pages.values()].some((p) => p.locked)) throw new ApiError(403, "Unlock your notes to try again.", { locked: true });
     if (sure && !this.syncedAt) throw new Error(`The note for ${date} isn't on this device yet.`);
     return this.makeDailyPage(date);
   }

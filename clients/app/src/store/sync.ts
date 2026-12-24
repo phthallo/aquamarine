@@ -302,7 +302,7 @@ export abstract class StoreSync extends StoreSession {
     const known = this.accounts.find((a) => a.id === account)?.name ?? "";
     // Asked before leaveWorkspace has the phone forget the workspace.
     const phone = this.phone?.drop(this.server!, mine.user.id, mine.accounts.map((a) => a.id));
-    const unsent = await this.leaveWorkspace(account, mine.accounts) + ((await phone)?.[account] ?? 0);
+    const unsent = await this.leaveWorkspace(account, mine.accounts, mine.user.id) + ((await phone)?.[account] ?? 0);
     if (unsent) this.saidDropped(unsent, known);
     else this.dispatchEvent(new CustomEvent("refused", { detail: `${known || "This workspace"} was deleted, or you no longer have access to it.` }));
     return true;
