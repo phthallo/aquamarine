@@ -9,6 +9,7 @@ import { finishTask } from "../src/notify";
 import { screen } from "./screen_media";
 import { preload } from "./preload";
 import { eventEditor } from "../src/screens/calendar";
+import { PaletteSearch, type PaletteNav } from "../src/screens/palette";
 
 beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "screens/settings", "screens/task_editor"));
 
@@ -67,6 +68,7 @@ async function openPage(id: string) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   document.getElementById("note")?.remove();
   location.hash = "";
@@ -232,20 +234,121 @@ describe("command palette", () => {
     ]), { timeout: SLOW });
   });
 
-  it("moves the highlight to the first result when only scattered letters matched before the server answered", async () => {
-    const { store } = await boot();
+  it.each([
+    ["scattered letters of a command match", "flats", false, "Workflows and agents"],
+    ["no row but “Ask AI about …” has the words", "printer sticker", true, "Ask AI about"]
+  ])("moves the highlight to the first result when %s before the server answers", async (_, query, aiEnabled, first) => {
+    const { store } = await boot({ aiEnabled });
     vi.spyOn(store, "search").mockResolvedValue({
-      query: "flats", pages: [{ id: "p1", title: "2026-11-01", snippet: "We agreed on moving flats in January" }],
+      query, pages: [{ id: "p1", title: "2026-11-01", snippet: `We agreed on the ${query} in January` }],
       tasks: [], projects: [], routines: [], events: [], records: []
     } as unknown as SearchResults);
     fireEvent.keyDown(document, { key: "k", altKey: true });
     const input = await openField();
     const active = () => document.getElementById(input.getAttribute("aria-activedescendant")!);
-    fireEvent.input(input, { target: { value: "flats" } });
+    fireEvent.input(input, { target: { value: query } });
     await wait();
-    expect(active()?.textContent).toContain("Workflows and agents");
+    expect(active()?.textContent).toContain(first);
     await waitFor(() => expect(groups().map((g) => g.title)).toEqual(["Results", "Actions"]), { timeout: SLOW });
     expect(active()?.getAttribute("data-ref")).toBe("page:p1");
+  });
+
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+  // Types words that no local row has and presses Enter, which sends the
+  // search. The answer is held back until `answer` is called, and time stands
+  // still outside `pass`.
+  async function enterBeforeAnswer(options: Record<string, unknown> = {}) {
+    const { store } = await boot({ pages: [{ id: "p1", title: "Shopping", icon: null, updated_at: "2026-11-01T10:00:00Z" }], ...options });
+    let resolve!: (found: SearchResults) => void;
+    let fail!: (error: Error) => void;
+    const search = vi.spyOn(store, "search").mockReturnValue(new Promise((done, failed) => { resolve = done; fail = failed; }));
+    fireEvent.keyDown(document, { key: "k", altKey: true });
+    const input = await openField();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.input(input, { target: { value: "printer sticker" } });
+    const before = location.hash;
+    expect(search).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(search).toHaveBeenCalledOnce();
+    await pass(20);
+    expect(palette()).not.toBeNull();
+    expect(location.hash).toBe(before);
+    const answer = async (ids: string[]) => {
+      resolve({ query: "printer sticker", pages: ids.map((id) => ({ id, title: "Shopping", snippet: "printer sticker" })), tasks: [], projects: [], routines: [], events: [], records: [] } as unknown as SearchResults);
+      await pass(50);
+    };
+    return { store, input, before, answer, fail: () => fail(new Error("offline")) };
+  }
+  const highlighted = (input: HTMLInputElement) => document.getElementById(input.getAttribute("aria-activedescendant")!)!;
+
+  it.each([
+    ["the first result", ["p1"], "#/page/p1"],
+    ["the full search when nothing is found", [], "#/search/printer%20sticker"],
+    ["the full search when the server fails", null, "#/search/printer%20sticker"]
+  ])("waits for the server when Enter is pressed before it answers, then opens %s", async (_, ids, hash) => {
+    const { answer, fail } = await enterBeforeAnswer();
+    if (ids) await answer(ids);
+    else fail();
+    await pass(50);
+    expect(location.hash).toBe(hash);
+    expect(palette()).toBeNull();
+  });
+
+  it.each([
+    ["", () => {}],
+    [" and “Ask AI about …” has come above it since", (store: Store) => store.setAiEnabled(true)]
+  ])("runs the row Enter was pressed on when the server hasn't answered a second later%s", async (_, change) => {
+    const { store, input, before } = await enterBeforeAnswer();
+    change(store);
+    // The pointer resting on the highlighted row doesn't end the wait.
+    fireEvent.mouseMove(highlighted(input));
+    await pass(900);
+    expect(location.hash).toBe(before);
+    await pass(100);
+    expect(location.hash).toBe("#/search/printer%20sticker");
+    expect(palette()).toBeNull();
+  });
+
+  it.each([
+    ["Escape", (input: HTMLInputElement) => fireEvent.keyDown(input, { key: "Escape" }), false],
+    ["typing", (input: HTMLInputElement) => fireEvent.input(input, { target: { value: "printer stickers" } }), true],
+    ["moving the highlight", (input: HTMLInputElement) => fireEvent.keyDown(input, { key: "ArrowDown" }), true],
+    ["an arrow key at the end of the list", (input: HTMLInputElement) => fireEvent.keyDown(input, { key: "ArrowUp" }), true]
+  ])("opens nothing when %s follows an Enter that the server has yet to answer", async (_, act, open) => {
+    const { input, before, answer } = await enterBeforeAnswer({ aiEnabled: true });
+    act(input);
+    await pass(1500);
+    await answer(["p1"]);
+    expect(location.hash).toBe(before);
+    // Running a row closes the results.
+    expect(palette() !== null).toBe(open);
+  });
+
+  it("runs the highlighted row at once on a second Enter before the server answers, and not while the key is held", async () => {
+    const { input, before } = await enterBeforeAnswer();
+    fireEvent.keyDown(input, { key: "Enter", repeat: true });
+    await pass(20);
+    expect(location.hash).toBe(before);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await pass(20);
+    expect(location.hash).toBe("#/search/printer%20sticker");
+  });
+
+  // The launcher hides a moment after Escape, with its field still in place.
+  it.each([
+    ["Escape after Enter", [{ key: "Enter" }, { key: "Escape" }]],
+    ["an Enter that ends an IME composition", [{ key: "Enter", isComposing: true }]]
+  ])("opens nothing from the launcher's field on %s", async (_, keys) => {
+    const { store } = await boot();
+    vi.spyOn(store, "search").mockReturnValue(new Promise(() => {}));
+    const go = vi.fn();
+    const { container } = render(() => <PaletteSearch store={store} nav={{ go } as unknown as PaletteNav} commands={() => []} onClose={() => {}} />);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const input = container.querySelector("input")!;
+    fireEvent.input(input, { target: { value: "printer sticker" } });
+    for (const key of keys) fireEvent.keyDown(input, key);
+    await pass(1500);
+    expect(go).not.toHaveBeenCalled();
   });
 
   it("puts focus in the header's field on Ctrl+J while the AI is off, and Escape closes the results", async () => {
@@ -272,7 +375,6 @@ describe("command palette", () => {
     expect(palette()).toBeNull();
     expect(ask.isConnected && ask.value).toBe("move the");
   });
-
   it("lists every matching action when no record matches", async () => {
     await boot();
     fireEvent.keyDown(document, { key: "k", altKey: true });
