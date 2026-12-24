@@ -100,5 +100,20 @@
     "title": "2026-12-14",
     "body": "Paid 14 invoices",
     "line": null
+  },
+  {
+    "name": "another form of a word, as a whole word",
+    "query": "stickers printer",
+    "title": "Wednesday",
+    "body": "The stickered box. The sticker proof came back from the printer",
+    "line": "The stickered box. The sticker proof came back from the printer",
+    "bold": ["sticker", "printer"]
+  },
+  {
+    "name": "a title that holds another form of each word",
+    "query": "stickers printer",
+    "title": "Printer's sticker proof",
+    "body": "Paid the printer",
+    "line": null
   }
 ]

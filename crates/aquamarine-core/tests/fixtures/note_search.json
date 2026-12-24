@@ -58,7 +58,8 @@
     { "key": "day1215", "title": "2026-12-15", "body": "Slept in. Cleaned the oven." },
     { "key": "retro", "title": "Notes from the retro", "body": "Keep the short demos. Stop booking meetings on Friday afternoon. Try pairing on reviews." },
     { "key": "camera", "title": "Camera settings", "body": "Night sky: f/2.8, 20 seconds, ISO 3200. Portraits: f/4 at 85 mm." },
-    { "key": "charity", "title": "Volunteering roster", "body": "Food bank on the first Saturday, 8 to 11. Wear closed shoes. Coordinator: Bartholomew Quill." }
+    { "key": "charity", "title": "Volunteering roster", "body": "Food bank on the first Saturday, 8 to 11. Wear closed shoes. Coordinator: Bartholomew Quill." },
+    { "key": "sticker", "title": "2026-11-12", "body": "The sticker proof came back from the printer, slightly too dark. Two days left to approve it." }
   ],
   "questions": [
     { "ask": "offsite budget", "notes": ["offsite"], "kind": "title" },
@@ -107,6 +108,9 @@
     { "ask": "vet vaccinations for the cat", "notes": ["cat"], "kind": "word form" },
     { "ask": "how do I restart the internet", "notes": ["wifi"], "kind": "sentence" },
     { "ask": "derailer bent", "notes": ["bike"], "kind": "typo" },
+    { "ask": "stickers printer", "notes": ["sticker"], "kind": "word form" },
+    { "ask": "what did the printer say about the stickers", "notes": ["sticker"], "kind": "word form" },
+    { "ask": "printer's proofs", "notes": ["sticker"], "kind": "word form" },
     { "ask": "how much will I earn in the new job", "notes": ["interview"], "kind": "paraphrase", "meaning": true },
     { "ask": "medicine I must never take", "notes": ["allergy"], "kind": "paraphrase", "meaning": true },
     { "ask": "who looks after our pet on holidays", "notes": ["ingrid"], "kind": "paraphrase", "meaning": true },

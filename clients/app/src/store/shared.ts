@@ -6,6 +6,7 @@ import { occurrencesIn } from "../recurrence";
 import { derivedFields, linkTargets } from "../markdown";
 import { referencesIn } from "../references";
 import { canvasTexts, fileNotes, parseCanvas } from "../canvas/model";
+import { NO_FORMS, otherForms, type WordForms } from "../word_forms";
 
 export const SYNC_EVERY = 30000;
 // While the window is visible and focused, so another member's or device's
@@ -527,22 +528,28 @@ export function queryWords(q: string) {
   return named.length ? named : words;
 }
 
-// Whether `texts` together hold every word of `q`, which is in lower case.
-export function holdsWords(q: string, ...texts: (string | null | undefined)[]) {
+function holdsEach(q: string, texts: (string | null | undefined)[], forms: WordForms) {
   const all = texts.map((t) => t?.toLowerCase() ?? "");
-  return queryWords(q).every((word) => all.some((t) => t.includes(word)));
+  return queryWords(q).every((word) => all.some((t) => t.includes(word) || forms.get(word)?.whole.test(t)));
 }
+
+// Whether `texts` together hold every word of `q`, which is in lower case,
+// or another form of it.
+export const holdsWords = (q: string, ...texts: (string | null | undefined)[]) => holdsEach(q, texts, otherForms(q));
 
 // How well a record matches, as views.rs `match_rank`: the title is the
 // query, then starts with it, then holds it, then the text holds it, then
-// the title holds its separate words, then the title and text do together.
+// the title holds its separate words, then the title and text do together,
+// then the same two with other forms of the words.
 function matchRank(q: string, title: string | null | undefined, text: string | null | undefined) {
   const t = (title || "").toLowerCase();
   if (t === q) return 0;
   if (t.startsWith(q)) return 1;
   if (t.includes(q)) return 2;
   if (text?.toLowerCase().includes(q)) return 3;
-  return holdsWords(q, t) ? 4 : 5;
+  if (holdsEach(q, [t], NO_FORMS)) return 4;
+  if (holdsEach(q, [t, text], NO_FORMS)) return 5;
+  return holdsWords(q, t) ? 6 : 7;
 }
 
 // `rows` best match first, by the title and text `fields` reads, then in
@@ -551,7 +558,7 @@ function matchRank(q: string, title: string | null | undefined, text: string | n
 // `page_rank`.
 export function byMatch<T extends { id: string }>(q: string, rows: T[], fields: (row: T) => [title: string | null | undefined, text?: string | null | undefined], then: (a: T, b: T) => number, days: Set<string> = new Set()): T[] {
   return rows
-    .map((row) => ({ row, rank: Math.min(matchRank(q, ...fields(row)), days.has(row.id) ? 1 : 5) }))
+    .map((row) => ({ row, rank: Math.min(matchRank(q, ...fields(row)), days.has(row.id) ? 1 : 7) }))
     .sort((a, b) => a.rank - b.rank || then(a.row, b.row))
     .map(({ row }) => row);
 }

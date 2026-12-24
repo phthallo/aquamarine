@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import { queryWords } from "../store/shared";
+import { otherForms } from "../word_forms";
 
 // Quote and list marks, then a heading's or a checkbox. A # with no space
 // after it is a tag.
@@ -21,11 +22,25 @@ const plain = (body: string) =>
 // differently at the end of a word.
 const fold = (text: string | string[]) => [...text].map((c) => Array.from(c.toLowerCase())[0] ?? c);
 
-const startsAt = (text: string[], at: number, words: string[]) => words.every((c, j) => text[at + j] === c);
-const has = (text: string[], words: string[]) => text.some((_, i) => startsAt(text, i, words));
-const wordsOf = (query: string) => [...new Set(queryWords(fold(query).join("")))].map((word) => [...word]);
+// Text to look for and its other forms, which count only as whole words, as
+// views.rs `Sought`.
+type Sought = { text: string[]; forms: string[][] };
 
-// Whether `text` holds every word of the query.
+const LETTER = /[\p{L}\p{N}]/u;
+const startsAt = (text: string[], at: number, words: string[]) => words.every((c, j) => text[at + j] === c);
+// The length of what starts at `at`, or 0.
+function lengthAt(text: string[], at: number, { text: typed, forms }: Sought) {
+  if (startsAt(text, at, typed)) return typed.length;
+  return forms.find((f) => startsAt(text, at, f) && !LETTER.test(text[at - 1] ?? "") && !LETTER.test(text[at + f.length] ?? ""))?.length ?? 0;
+}
+const has = (text: string[], word: Sought) => text.some((_, i) => lengthAt(text, i, word) > 0);
+const phraseOf = (query: string): Sought => ({ text: fold(query), forms: [] });
+function wordsOf(query: string): Sought[] {
+  const lower = fold(query).join(""), forms = otherForms(lower);
+  return [...new Set(queryWords(lower))].map((word) => ({ text: [...word], forms: (forms.get(word)?.forms ?? []).map((f) => [...f]) }));
+}
+
+// Whether `text` holds every word of the query, or another form of it.
 export function holds(text: string, query: string) {
   const chars = fold(text);
   return wordsOf(query).every((w) => has(chars, w));
@@ -39,21 +54,22 @@ const LATIN = /[\p{Script=Latin}\p{N}]/u;
 
 // A place in a text that holds a word: where it starts and ends, which word,
 // and whether it is a short one inside another word.
-type Place = { at: number; end: number; word: string[]; inside: boolean };
+type Place = { at: number; end: number; word: Sought; inside: boolean };
 
 // Each place `text` holds the query, or else one of its separate words, as
 // views.rs `places`.
 function places(text: string[], query: string): Place[] {
-  const phrase = fold(query);
-  if (!phrase.length) return [];
+  const phrase = phraseOf(query);
+  if (!phrase.text.length) return [];
   // The longest first, for a word that starts another.
-  const sought = has(text, phrase) ? [phrase] : wordsOf(query).sort((a, b) => b.length - a.length);
-  const short = new Set(sought.filter((w) => SHORT.test(w.join(""))));
+  const sought = has(text, phrase) ? [phrase] : wordsOf(query).sort((a, b) => b.text.length - a.text.length);
+  const short = new Set(sought.filter((w) => SHORT.test(w.text.join(""))));
   const out: Place[] = [];
   for (let i = 0; i < text.length;) {
-    const word = sought.find((w) => startsAt(text, i, w));
-    if (word) out.push({ at: i, end: i + word.length, word, inside: short.has(word) && LATIN.test(text[i - 1] ?? "") });
-    i += word?.length ?? 1;
+    const word = sought.find((w) => lengthAt(text, i, w) > 0);
+    const end = i + (word ? lengthAt(text, i, word) : 1);
+    if (word) out.push({ at: i, end, word, inside: short.has(word) && LATIN.test(text[i - 1] ?? "") });
+    i = end;
   }
   return out;
 }
@@ -67,7 +83,7 @@ function densest(found: Place[]) {
   const all = new Set(counted.map((p) => p.word)).size;
   let best = counted[0], most = 0, shortest = 0;
   for (const [i, place] of counted.entries()) {
-    const seen = new Set<string[]>();
+    const seen = new Set<Sought>();
     let to = place.end;
     for (let j = i; seen.size < all && j < counted.length && counted[j]!.at < place.at + AFTER; j++) {
       const { word, end } = counted[j]!;
@@ -102,7 +118,7 @@ function lineOf(title: string | undefined, text: string, query: string) {
   const chars = [...plain(text)], lower = fold(chars);
   const best = densest(places(lower, query));
   if (!best) return "";
-  if (title != null && !has(lower, fold(query)) && (holds(title, query) || !holds(`${title} ${chars.join("")}`, query))) return "";
+  if (title != null && !has(lower, phraseOf(query)) && (holds(title, query) || !holds(`${title} ${chars.join("")}`, query))) return "";
   const { at, end: matched } = best;
   const before = Math.max(BEFORE, BEFORE + AFTER - (chars.length - matched));
   const start = wordFrom(chars, Math.max(0, at - before), at);
