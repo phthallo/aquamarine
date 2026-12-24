@@ -91,7 +91,11 @@ impl CachePrices {
         let (maker, model) = match host {
             "api.anthropic.com" => ("anthropic", model.as_str()),
             "api.openai.com" => ("openai", model.as_str()),
-            "openrouter.ai" => model.split_once('/').unwrap_or(("", "")),
+            // `~anthropic/claude-opus-latest` is the newest Opus.
+            "openrouter.ai" => model
+                .trim_start_matches('~')
+                .split_once('/')
+                .unwrap_or(("", "")),
             _ => ("", ""),
         };
         // A digit after the name belongs to a date or another version:
@@ -127,6 +131,19 @@ impl CachePrices {
             "anthropic" if is(&["claude-"]) => (100, 1250),
             "openai" if is(&["gpt-6-1", "gpt-6-2", "gpt-6-3"]) => (50, 1250),
             "openai" if is(&["gpt-5-6", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna"]) => (100, 1250),
+            // OpenRouter's guide and its model list disagree on reads: 0.1 and
+            // 0.2 times the input. The higher one never counts too little.
+            "qwen"
+                if is(&[
+                    "qwen3-max",
+                    "qwen-plus",
+                    "qwen3-6-plus",
+                    "qwen3-coder-plus",
+                    "qwen3-coder-flash",
+                ]) =>
+            {
+                (200, 1250)
+            }
             _ => (1000, 1000),
         };
         Self { read, write }
@@ -230,6 +247,8 @@ mod tests {
             ("api.openai.com", "gpt-6.3-astra-2026-12-01", 979),
             ("api.openai.com", "gpt-6-2026-10-01", 9429),
             ("api.openai.com", "gpt-6.4-sol", 9429),
+            ("openrouter.ai", "~anthropic/claude-opus-latest", 1429),
+            ("openrouter.ai", "qwen/qwen3.6-plus", 2329),
             ("openrouter.ai", "mistralai/mistral-large", 9429),
             ("api.openai.com", "gpt-4.1", 9429),
             ("models.home.lan", "claude-sonnet-5-6", 9429),

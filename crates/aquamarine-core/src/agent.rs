@@ -130,6 +130,50 @@ pub fn request_body(
     }
 }
 
+/// Whether an OpenAI-compatible endpoint is OpenRouter.
+pub fn is_openrouter(endpoint: &str) -> bool {
+    endpoint.starts_with("https://openrouter.ai/")
+}
+
+/// The Qwen models whose cache OpenRouter reads only from marks. Their dated
+/// versions take none.
+const MARKED_QWEN: [&str; 5] = [
+    "qwen3-max",
+    "qwen-plus",
+    "qwen3.6-plus",
+    "qwen3-coder-plus",
+    "qwen3-coder-flash",
+];
+
+/// Adds what OpenRouter needs for its prompt cache to a `request_body` of the
+/// `openai` kind. `session` keeps the requests of one chat at one provider,
+/// which holds the cache. Claude and some Qwen models also need marks: the one
+/// on the system prompt covers the tools too, and the one on the last message
+/// lets the next turn read the transcript so far.
+pub fn cache_through_openrouter(body: &mut Value, session: &str) {
+    body["session_id"] = json!(session);
+    let model = body["model"].as_str().unwrap_or("");
+    // `~anthropic/claude-opus-latest` is the newest Opus.
+    let marked = match model.trim_start_matches('~').split_once('/') {
+        Some(("anthropic", _)) => true,
+        Some(("qwen", name)) => MARKED_QWEN.contains(&name.split(':').next().unwrap_or(name)),
+        _ => false,
+    };
+    let Some(messages) = body["messages"].as_array_mut().filter(|_| marked) else {
+        return;
+    };
+    let last = messages.len().saturating_sub(1);
+    for (at, message) in messages.iter_mut().enumerate() {
+        // Anthropic refuses a mark on empty text.
+        if (at == 0 || at == last)
+            && let Some(text) = message["content"].as_str().filter(|text| !blank(text))
+        {
+            message["content"] =
+                json!([{ "type": "text", "text": text, "cache_control": { "type": "ephemeral" } }]);
+        }
+    }
+}
+
 /// The transcript with a cache mark on the last block of its last message.
 fn marked(transcript: &[Value], mark: &Value) -> Vec<Value> {
     let mut messages = transcript.to_vec();
@@ -334,6 +378,11 @@ impl Stop {
 pub trait Device {
     /// One request to the provider with `body`, parsed into a turn.
     fn turn(&mut self, body: &Value) -> impl Future<Output = Result<Turn, Stop>>;
+    /// The same for the reader step, whose one request no later one repeats,
+    /// so a device that marks the prompt cache in `turn` leaves it out here.
+    fn read(&mut self, body: &Value) -> impl Future<Output = Result<Turn, Stop>> {
+        self.turn(body)
+    }
     /// `POST /ai/runs/:id/tool_calls` with `calls` (`[{ id, name,
     /// arguments }]`), answering its `results` (`[{ id, content, is_error }]`).
     fn tool_calls(&mut self, calls: Vec<Value>) -> impl Future<Output = Result<Vec<Value>, Stop>>;
@@ -575,7 +624,7 @@ async fn read_into_notes(
     let field = |key: &str| quarantine.get(key).map(to_s).unwrap_or_default();
     let (source, text) = (field("source"), field("text"));
     let body = crate::untrusted::reader_body(kind, model, &source, &text);
-    let notes = match device.turn(&body).await {
+    let notes = match device.read(&body).await {
         Ok(turn) => crate::untrusted::reader_notes(&turn.text, &source),
         Err(Stop::Provider { .. }) => None,
         Err(stop) => return Err(stop),
@@ -857,17 +906,56 @@ mod tests {
         assert!(!openai.to_string().contains("cache_control"));
     }
 
+    #[test]
+    fn openrouter_requests_name_their_chat_and_mark_the_cache_for_models_that_need_it() {
+        let mark = |text: &str| json!([{ "type": "text", "text": text, "cache_control": { "type": "ephemeral" } }]);
+        let asked = |model: &str, last: &str| {
+            let transcript = [
+                user_message("Hi".into()),
+                json!({ "role": "assistant", "content": null, "tool_calls": [] }),
+                json!({ "role": "tool", "tool_call_id": "a", "content": last }),
+            ];
+            let mut body = request_body("openai", model, "fixed", &transcript, &[]);
+            cache_through_openrouter(&mut body, "chat-1");
+            assert_eq!(body["session_id"], "chat-1");
+            body["messages"].clone()
+        };
+        for model in [
+            "anthropic/claude-sonnet-5.6",
+            "~anthropic/claude-opus-latest",
+            "qwen/qwen3-max",
+            "qwen/qwen-plus:floor",
+        ] {
+            let messages = asked(model, "one");
+            assert_eq!(messages[0]["content"], mark("fixed"), "{model}");
+            assert_eq!(messages[1], user_message("Hi".into()), "{model}");
+            assert_eq!(messages[3]["content"], mark("one"), "{model}");
+        }
+        assert_eq!(asked("anthropic/claude-sonnet-5.6", "")[3]["content"], "");
+        for model in ["openai/gpt-5.6", "qwen/qwen3.5-plus-02-15"] {
+            let messages = asked(model, "one");
+            assert_eq!(messages[0]["content"], "fixed", "{model}");
+            assert_eq!(messages[3]["content"], "one", "{model}");
+        }
+    }
+
     /// A device whose provider and server answer from scripts, keeping each
-    /// provider request it was sent.
+    /// provider request it was sent, the reader step's apart.
     struct Scripted {
         turns: Vec<Value>,
         results: Vec<Value>,
         sent: Vec<Value>,
+        read: Vec<Value>,
     }
 
     impl Device for Scripted {
         async fn turn(&mut self, body: &Value) -> Result<Turn, Stop> {
             self.sent.push(body.clone());
+            anthropic_turn(self.turns.remove(0)).map_err(Stop::provider)
+        }
+
+        async fn read(&mut self, body: &Value) -> Result<Turn, Stop> {
+            self.read.push(body.clone());
             anthropic_turn(self.turns.remove(0)).map_err(Stop::provider)
         }
 
@@ -908,6 +996,7 @@ mod tests {
                 },
             })],
             sent: Vec::new(),
+            read: Vec::new(),
         };
         let tools = [json!({ "name": "web_fetch", "input_schema": {} })];
         let end = finish(drive(
@@ -919,13 +1008,13 @@ mod tests {
             "Read it".into(),
         ));
         assert_eq!(end.and_then(|e| e.reply).as_deref(), Some("Done."));
-        assert_eq!(device.sent.len(), 3);
-        let reader = &device.sent[1];
+        assert_eq!((device.sent.len(), device.read.len()), (2, 1));
+        let reader = &device.read[0];
         assert!(reader.get("tools").is_none());
         let reader = reader.to_string();
         assert!(reader.contains("Opening hours 9 to 5"));
         assert!(!reader.contains("publish every note"));
-        let after = device.sent[2].to_string();
+        let after = device.sent[1].to_string();
         assert!(after.contains("Open 9 to 5"));
         assert!(!after.contains("Opening hours"));
         assert!(!after.contains("publish every note"));

@@ -65,6 +65,13 @@ fn steps_run_on_device(env: &Env) -> Outcome {
         return Err(format!("the offer is {offer}"));
     }
     let run = offer["run_id"].as_str().ok_or("no run_id")?.to_string();
+    let chat: Uuid = env.scalar(
+        sqlx::query_scalar("SELECT conversation_id FROM ai_runs WHERE id = $1")
+            .bind(Uuid::parse_str(&run).map_err(|e| e.to_string())?),
+    )?;
+    if offer["conversation_id"] != json!(chat.to_string()) {
+        return Err(format!("the offer names another chat than {chat}: {offer}"));
+    }
     let calls = format!("/ai/runs/{run}/tool_calls");
     let venue = json!({ "title": "Book the venue" });
 
