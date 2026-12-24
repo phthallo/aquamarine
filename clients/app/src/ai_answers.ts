@@ -8,7 +8,8 @@ import { database, request } from "./idb";
 export interface Kept { items: AiSuggestion[]; checks?: AiCheck[] }
 
 export interface AnswerStore {
-  get(hashes: string[]): Promise<Map<string, Kept>>;
+  // `since` (in ms) leaves out answers kept before it.
+  get(hashes: string[], since?: number): Promise<Map<string, Kept>>;
   put(answers: [string, Kept][]): void;
 }
 
@@ -48,35 +49,38 @@ export function forgetAnswers(scope: string) {
   void db.transaction("readwrite", (store) => request(store.delete(IDBKeyRange.bound(prefix, `${prefix}￿`)))).catch(() => { /* nothing kept to delete */ });
 }
 
-export function answerStore(scope: string): AnswerStore {
-  const key = (hash: string) => `${scope}|${PERSON_RULES}|${hash}`;
-  const fresh = (row: Row | undefined): Kept | undefined => (row && Date.now() - row.at < MAX_AGE_MS ? { items: row.items, ...(row.checks ? { checks: row.checks } : {}) } : undefined);
+// `note`: a note without a date, whose answers are its own, since the same
+// words in another one may mean another day.
+export function answerStore(scope: string, note: string | null = null): AnswerStore {
+  const sharedKey = (hash: string) => `${scope}|${PERSON_RULES}|${hash}`;
+  const key = (hash: string) => (note ? `${sharedKey(hash)}|${note}` : sharedKey(hash));
+  const fresh = (row: Row | undefined, since: number): Kept | undefined => (row && row.at >= since && Date.now() - row.at < MAX_AGE_MS ? { items: row.items, ...(row.checks ? { checks: row.checks } : {}) } : undefined);
   // The row kept under rules 1 stands in, without its new people.
-  const pick = (row: Row | undefined, old: Row | undefined): Kept | undefined => {
-    const before = row ? undefined : fresh(old);
-    return before ? { ...before, items: before.items.filter((s) => s.kind !== "person" || !!s.same_as) } : fresh(row);
+  const pick = (row: Row | undefined, old: Row | undefined, since = 0): Kept | undefined => {
+    const before = row ? undefined : fresh(old, since);
+    return before ? { ...before, items: before.items.filter((s) => s.kind !== "person" || !!s.same_as) } : fresh(row, since);
   };
   const oldKey = (hash: string) => `${scope}|${hash}`;
   if (typeof indexedDB === "undefined") {
     return {
-      async get(hashes) {
+      async get(hashes, since) {
         const out = new Map<string, Kept>();
-        for (const h of hashes) { const kept = pick(memory.get(key(h)), memory.get(oldKey(h))); if (kept) out.set(h, kept); }
+        for (const h of hashes) { const kept = pick(memory.get(key(h)) ?? memory.get(sharedKey(h)), memory.get(oldKey(h)), since); if (kept) out.set(h, kept); }
         return out;
       },
       put(answers) { for (const [h, kept] of answers) memory.set(key(h), { ...kept, at: Date.now() }); }
     };
   }
   return {
-    async get(hashes) {
+    async get(hashes, since) {
       const out = new Map<string, Kept>();
       prune();
       try {
         const rows = await db.transaction("readonly", (store) => {
           const read = (k: string) => request(store.get(k) as IDBRequest<Row | undefined>);
-          return Promise.all(hashes.map((h) => Promise.all([read(key(h)), read(oldKey(h))])));
+          return Promise.all(hashes.map((h) => Promise.all([read(key(h)), read(sharedKey(h)), read(oldKey(h))])));
         });
-        rows.forEach(([row, old], i) => { const kept = pick(row, old); if (kept) out.set(hashes[i], kept); });
+        rows.forEach(([own, shared, old], i) => { const kept = pick(own ?? shared, old, since); if (kept) out.set(hashes[i], kept); });
       } catch { /* asked of the model instead */ }
       return out;
     },
