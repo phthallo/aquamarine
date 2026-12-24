@@ -9,15 +9,20 @@
 pub mod journal;
 #[cfg(any(feature = "agent", feature = "dates"))]
 pub mod log;
+pub mod table;
 
-/// `body` with `text` after it, a blank line between them.
+/// `body` with `text` after it, a blank line between them unless `text` is
+/// rows for the table that ends `body`.
 pub fn appended(body: &str, text: &str) -> String {
     let body = body.trim_end();
     let text = text.trim_matches('\n');
     if body.is_empty() {
-        format!("{text}\n")
-    } else {
-        format!("{body}\n\n{text}\n")
+        return format!("{text}\n");
+    }
+    let lines: Vec<&str> = body.lines().collect();
+    match table::rows_after(&lines, text) {
+        Some(rows) => format!("{body}\n{rows}\n"),
+        None => format!("{body}\n\n{text}\n"),
     }
 }
 
@@ -59,6 +64,26 @@ fn fence_closes(line: &str, mark: char, length: usize) -> bool {
     };
     let run = line.chars().take_while(|c| *c == mark).count();
     run >= length && line[run..].trim().is_empty()
+}
+
+/// Which lines are inside code fences. A fence that never closes hides
+/// nothing, as `headings` reads it.
+fn code_lines(lines: &[&str]) -> Vec<bool> {
+    let mut code = vec![false; lines.len()];
+    let mut i = 0;
+    while i < lines.len() {
+        if let Some((mark, length)) = fence_open(lines[i])
+            && let Some(close) = lines[i + 1..]
+                .iter()
+                .position(|l| fence_closes(l, mark, length))
+        {
+            code[i..=i + 1 + close].fill(true);
+            i += close + 2;
+            continue;
+        }
+        i += 1;
+    }
+    code
 }
 
 /// The lines a leading YAML frontmatter block takes, closing line included.

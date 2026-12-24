@@ -780,8 +780,9 @@ export function Shell(props: { store: Store }) {
       sidebar.toggle();
       return;
     }
-    // Outside text fields, Undo and Redo walk the list of library changes, one for each press.
-    if ((key === "undo" || key === "redo") && !typing && !inAi(e.target)) {
+    // Outside text fields, Undo and Redo walk the list of library changes, one
+    // for each press. The AI's changes are on it, so also in an answer.
+    if ((key === "undo" || key === "redo") && !typing) {
       e.preventDefault();
       if (!e.repeat) void (key === "redo" ? redoLast : undoLast)(inThisNote());
       return;

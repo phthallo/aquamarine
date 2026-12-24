@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use chrono::{Datelike, NaiveDate};
 use serde::Serialize;
 
-use super::{appended, fence_closes, fence_open, headings};
+use super::{appended, code_lines, headings, table};
 use crate::markdown::note_path_title;
 use crate::typo;
 
@@ -281,26 +281,6 @@ fn bullet(line: &str) -> Option<&str> {
             .find_map(|b| rest.strip_prefix(b))
             .unwrap_or(rest),
     )
-}
-
-/// Which lines are inside code fences. A fence that never closes hides
-/// nothing, as `headings` reads it.
-fn code_lines(lines: &[&str]) -> Vec<bool> {
-    let mut code = vec![false; lines.len()];
-    let mut i = 0;
-    while i < lines.len() {
-        if let Some((mark, length)) = fence_open(lines[i])
-            && let Some(close) = lines[i + 1..]
-                .iter()
-                .position(|l| fence_closes(l, mark, length))
-        {
-            code[i..=i + 1 + close].fill(true);
-            i += close + 2;
-            continue;
-        }
-        i += 1;
-    }
-    code
 }
 
 /// The sections of a note's lines, with the entries of each.
@@ -1130,10 +1110,12 @@ pub fn append(body: &str, text: &str, cx: &Context) -> Upserted {
                 .any(|w| near(&said, w));
             if !known {
                 let at = note.content_end(&sec);
-                let mut block = paragraph.to_vec();
-                if at > sec.line + 1 {
-                    block.insert(0, String::new());
-                }
+                let above: Vec<&str> = note.lines[..at].iter().map(String::as_str).collect();
+                let block = match table::rows_after(&above, &paragraph.join("\n")) {
+                    Some(rows) => rows.lines().map(str::to_string).collect(),
+                    None if at > sec.line + 1 => [&[String::new()], paragraph].concat(),
+                    None => paragraph.to_vec(),
+                };
                 note.insert(at, &block, &sec, false);
                 out.body = note.body();
             }

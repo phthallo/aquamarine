@@ -2,6 +2,7 @@ import { createComputed, createMemo, createSignal, For, on, Show, type JSX } fro
 
 import { TIME_PASSED } from "~/event_times"
 import { allVerb, doneLabel, kindSummary, pastOfAll, summaryText, type Verb } from "~/ai_session"
+import { pressAccept } from "~/keep_focus"
 import { leftOutText, linked, UsesPassed, usesTexts, withUsers } from "~/linked_changes"
 import type { AiAction } from "~/types"
 import { cn } from "~/lib/utils"
@@ -129,6 +130,10 @@ export function ChangeSet(props: ChangeSetProps) {
   }
   // A long set's rows, which say this themselves, are in its sheet.
   const notice = () => <Show when={long() && (passed() ? TIME_PASSED : leftOut())}>{(text) => <p class="wait-reason passed">{text()}</p>}</Show>
+  const accept = (e: MouseEvent) => {
+    const set = e.currentTarget instanceof Element ? e.currentTarget.closest(".uc-set") : null
+    return pressAccept(e, () => props.decide(ticked(), "apply"), () => set?.querySelector<HTMLElement>(":is(.uc-head, .ai-decide) button") ?? null)
+  }
   const main = () => (props.inDialog || props.primary ? "default" : "outline")
   const buttons = () => (
     <>
@@ -142,7 +147,7 @@ export function ChangeSet(props: ChangeSetProps) {
       </Show>
       <Show when={!props.busy && proposed().length}>
         <span class="uc-decide">
-          <Button variant={passed() ? "ghost" : main()} size="sm" class="accept" disabled={!ticked().length} onClick={() => props.decide(ticked(), "apply")}>{acceptLabel()}</Button>
+          <Button variant={passed() ? "ghost" : main()} size="sm" class="accept" disabled={!ticked().length} onClick={accept}>{acceptLabel()}</Button>
           <Button variant={passed() ? main() : "ghost"} size="sm" onClick={() => props.decide(proposed(), "reject")}>{dismissLabel()}</Button>
         </span>
       </Show>
@@ -177,7 +182,7 @@ export function ChangeSet(props: ChangeSetProps) {
     return out
   }
   return (
-    <section class={cn("uc-set", props.class)} ref={(el) => { ownMenu(el, menu); props.ref?.(el) }} aria-label={title()} data-settled={proposed().length ? undefined : ""} data-layout={foot() ? "foot" : undefined} data-ticks={props.ticks === "quiet" ? "quiet" : undefined}>
+    <section class={cn("uc-set", props.class)} ref={(el) => { ownMenu(el, menu); props.ref?.(el) }} aria-label={title()} data-settled={proposed().length ? undefined : ""} data-undo-all={!props.inDialog && undoable().length > 1 ? "" : undefined} data-layout={foot() ? "foot" : undefined} data-ticks={props.ticks === "quiet" ? "quiet" : undefined}>
       <Show when={foot()} fallback={<>
         <div class="uc-head">
           <span class="uc-label" title={title()}>{title()}</span>

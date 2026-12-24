@@ -16,7 +16,7 @@ import { blocksOf, countLabel, doneLabel, groupActions, isDraftAction, isSentNot
 import { BulkStatus, marks, revealOnScreen, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
-import { Decide, heldReason, ProposalRow, TimePassed } from "~/ui/proposal-row";
+import { bulkWithUndo, Decide, heldReason, ProposalRow, TimePassed } from "~/ui/proposal-row";
 import { ChangeSet } from "~/ui/change-set";
 import { NARROW, useBox, useMedia } from "~/ui/responsive";
 import { todayOf } from "../needs";
@@ -345,10 +345,7 @@ function GroupRow(props: GroupProps) {
     onCleanup(() => { cancelAnimationFrame(frame); document.removeEventListener("scroll", again, true); });
   }));
   const saving: Saving = new Set();
-  const bulk = async (list: AiAction[], verb: Verb) => {
-    await Promise.all(saving);
-    props.store.ai.bulk(props.group.key, list, verb);
-  };
+  const bulk = (list: AiAction[], verb: Verb) => bulkWithUndo(props.store, props.group.key, list, verb, false, () => Promise.all(saving));
   const item = (a: AiAction, tick: JSX.Element | null = null) => (
     <Item store={props.store} nav={props.nav} action={a} alone={props.group.actions.length === 1} saving={saving} detail={detail(a)} icons={!!props.narrow} headSaysDone={!!done()?.endsWith(pastOf(a))} tick={tick} />
   );

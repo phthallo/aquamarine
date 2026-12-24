@@ -80,9 +80,8 @@
 .ai-item .state, .ai-item .err { flex: none; font-size: var(--text-xs); color: var(--ink-3); }
 .ai-item .err { flex: 0 1 auto; min-width: 0; color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-item[data-status="rejected"] .name, .ai-item[data-status="undone"] .name { color: var(--ink-3); text-decoration: line-through; }
-.ai-item[data-status="applied"] .ai-decide { visibility: hidden; }
-.ai-item[data-status="applied"]:is(:hover, :focus-within) .ai-decide { visibility: visible; }
-@media (hover: none) { .ai-item[data-status="applied"] .ai-decide { visibility: visible; } }
+/* Under "Undo all", a row's own Undo waits for the pointer or focus. */
+@media (hover: hover) and (pointer: fine) { .uc-set[data-undo-all] .ai-item[data-status="applied"]:not(:hover, :focus-within) > .ai-decide { opacity: 0; } }
 /* What the change sets, in one or two lines under the name. */
 .ai-item > .detail { order: 1; flex: 1 0 100%; min-width: 0; font-size: var(--text-xs); color: var(--ink-3); overflow-wrap: anywhere; }
 .ai-item > .detail + .detail { margin-top: -4px; }
