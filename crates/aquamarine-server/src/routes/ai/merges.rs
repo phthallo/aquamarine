@@ -658,6 +658,14 @@ async fn merge_tasks(
     let mut task = into.clone();
     if notes.moved > 0 {
         task.f.notes = Some(notes.body.trim_end().to_string());
+        sqlx::query(
+            "UPDATE tasks t SET outside_from = COALESCE(t.outside_from, f.outside_from) \
+             FROM tasks f WHERE t.id = $1 AND f.id = $2",
+        )
+        .bind(into.id)
+        .bind(from.id)
+        .execute(&mut *conn)
+        .await?;
     }
     task.f.blocked_by.retain(|b| *b != from.id);
     if task.f.parent_id == Some(from.id) {

@@ -634,7 +634,8 @@ const SERVER: &str = "server";
 /// Where the outside text a run has read came from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Outside {
-    /// The connections whose listed reading tools answered.
+    /// The connected servers whose listed reading tools answered, and the
+    /// connections that wrote a synced event or task.
     services: BTreeSet<Uuid>,
     /// Anything else: the web, a clip, a form or another MCP server.
     elsewhere: bool,
@@ -663,6 +664,33 @@ impl Outside {
             elsewhere: true,
             ..Self::default()
         }
+    }
+
+    /// What a run reads with the tasks and events among `ids`: text a
+    /// connected service or a calendar feed wrote (`outside_text_from` in
+    /// the migrations). A feed is no connection, so it counts as elsewhere.
+    pub(super) async fn synced(
+        conn: &mut PgConnection,
+        account: Uuid,
+        ids: &[Uuid],
+    ) -> sqlx::Result<Self> {
+        let mut read = Self::default();
+        if ids.is_empty() {
+            return Ok(read);
+        }
+        read.services = sqlx::query_scalar(
+            "SELECT DISTINCT o.outside_from FROM unnest($2::uuid[]) record \
+             CROSS JOIN LATERAL outside_text_from($1, record) AS o (outside_from) \
+             WHERE o.outside_from IS NOT NULL",
+        )
+        .bind(account)
+        .bind(ids)
+        .fetch_all(conn)
+        .await?
+        .into_iter()
+        .collect();
+        read.elsewhere = read.services.remove(&Uuid::nil());
+        Ok(read)
     }
 
     /// What a run's context says. A label with no readable sources counts
@@ -728,6 +756,17 @@ impl Outside {
     fn service_read(&self) -> bool {
         self.server || !self.services.is_empty()
     }
+}
+
+/// The ids of the records in a workspace answer, which is compact JSON: each
+/// `id`, and the `record_id` and `task_id` that `context_now` puts beside a
+/// title. An id quoted inside a text isn't one of them.
+pub(super) fn record_ids(answer: &str) -> Vec<Uuid> {
+    [r#""id":""#, r#""record_id":""#, r#""task_id":""#]
+        .into_iter()
+        .flat_map(|key| answer.split(key).skip(1))
+        .filter_map(|rest| Uuid::parse_str(rest.get(..36)?).ok())
+        .collect()
 }
 
 /// The member preferences behind the two send settings.
@@ -1060,9 +1099,8 @@ impl Toolbox {
     }
 
     /// The connections of the record a run starts from, for its first
-    /// message. Marks the run when some of them are outside text. The run
-    /// starts without them when they can't be read, or not in time. It takes
-    /// its own connection, so the caller must hold none.
+    /// message. The run starts without them when they can't be read, or not
+    /// in time. It takes its own connection, so the caller must hold none.
     pub(super) async fn connections(&self, ws: &Ws, reference: &str) -> Option<Value> {
         let reader = about::Reader {
             preferences: &self.author.preferences,
@@ -1074,21 +1112,17 @@ impl Toolbox {
             about::at_start(&mut conn, ws, &reader, reference).await
         })
         .await;
-        let (found, untrusted) = match looked_up {
-            Ok(Ok(found)) => found?,
+        match looked_up {
+            Ok(Ok(found)) => found,
             Ok(Err(error)) => {
                 tracing::error!(?error, "a run starts without its record's connections");
-                return None;
+                None
             }
             Err(_) => {
                 tracing::warn!("a run starts without its record's connections: out of time");
-                return None;
+                None
             }
-        };
-        if untrusted {
-            self.read_outside(Outside::elsewhere());
         }
-        Some(found)
     }
 
     /// For a keyed run, after every other mode: reads of the collections in
@@ -1760,18 +1794,26 @@ impl Toolbox {
             };
             let reply = workspace::publication(&self.author.pool, &by, &tool.name, &args).await?;
             workspace::for_model(reply)
-        } else if tool.name == about::TOOL {
-            let reader = about::Reader {
-                preferences: &self.author.preferences,
-                allows: &|scope| self.allows(scope),
-            };
-            let found = about::answer(conn, ws, &reader, &args).await;
-            workspace::for_model(workspace::reply(found)?)
         } else {
-            // Reads only: whatever a read logs is dropped.
-            let mut writes = Writes::of(ws.account_id, self.author.id);
-            let reply = workspace::run(conn, ws, keys_from, &mut writes, &tool.name, &args).await?;
-            workspace::for_model(reply)
+            let reply = if tool.name == about::TOOL {
+                let reader = about::Reader {
+                    preferences: &self.author.preferences,
+                    allows: &|scope| self.allows(scope),
+                };
+                workspace::reply(about::answer(conn, ws, &reader, &args).await)?
+            } else {
+                // Reads only: whatever a read logs is dropped.
+                let mut writes = Writes::of(ws.account_id, self.author.id);
+                workspace::run(conn, ws, keys_from, &mut writes, &tool.name, &args).await?
+            };
+            let (text, error) = workspace::for_model(reply);
+            if !error {
+                // From the whole answer, as the cut below can drop an id
+                // that comes after its record's text.
+                let ids = record_ids(&text);
+                self.read_outside(Outside::synced(conn, ws.account_id, &ids).await?);
+            }
+            (text, error)
         };
         if keys_from.is_some() && self.has_read() {
             self.note_read(tool);

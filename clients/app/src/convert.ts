@@ -296,7 +296,7 @@ export async function convertRecord(store: Store, from: Original, to: RecordKind
     if (problem) { notice({ kind: "failed", text: problem }); return false; }
   }
 
-  const { id, edited, undo: unmake } = await create(store, made);
+  const { id, edited, undo: unmake } = await create(store, made, idsOf(from));
   let removed: Removed = { undo: () => {} };
   if (mode === "convert") {
     try {
@@ -330,13 +330,19 @@ export async function convertRecord(store: Store, from: Original, to: RecordKind
 
 interface Removed { undo: () => unknown; until?: Promise<unknown> }
 
-async function create(store: Store, made: Made): Promise<{ id: string; edited: () => boolean; undo: () => unknown }> {
+// The tasks and events whose text the new record takes over.
+function idsOf(from: Original): string[] {
+  if (from.kind === "note") return [];
+  return from.kind === "event" ? [from.event.id] : [from.task.id, ...from.subtasks.map((s) => s.id)];
+}
+
+async function create(store: Store, made: Made, madeFrom: string[]): Promise<{ id: string; edited: () => boolean; undo: () => unknown }> {
   if (made.kind === "task") {
-    const { id } = await store.createTask(made.attrs);
+    const { id } = await store.createTask(made.attrs, madeFrom);
     return { id, edited: taskEditedSince(store, id), undo: () => store.deleteTask(store.serverId(id)) };
   }
   if (made.kind === "event") {
-    const id = store.createEvent(made.attrs);
+    const id = store.createEvent(made.attrs, undefined, madeFrom);
     return { id, edited: eventEditedSince(store, id), undo: () => store.deleteEvent(store.serverId(id)) };
   }
   const page = store.createPage(made.title, made.body);
@@ -366,10 +372,16 @@ async function remove(store: Store, from: Exclude<Original, { kind: "task" }>, t
   const changed = (from.changed ?? []).filter((e) => !e.locked && !!e.title);
   return {
     undo: () => {
-      const id = store.createEvent(eventCopy(event));
-      for (const one of changed) store.createEvent({ ...eventCopy(one), series_id: id });
+      remakeSeries(store, event, changed);
     }
   };
+}
+
+// Makes a deleted event again, and with a repeating one the events that
+// replaced single occurrences of it.
+export function remakeSeries(store: Store, event: CalendarEvent, changed: CalendarEvent[]) {
+  const id = store.createEvent(eventCopy(event), undefined, [event.id]);
+  for (const one of changed) store.createEvent({ ...eventCopy(one), series_id: id }, undefined, [one.id]);
 }
 
 async function open(store: Store, made: Made, id: string, signal: AbortSignal) {

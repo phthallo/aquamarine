@@ -105,7 +105,23 @@ Text from outside the workspace never reaches the assistant's run as it was writ
 
 These all count as outside text: a clip that is open, selected or found for a question when a chat starts, an error text that another server answers with, and the plan of a [handoff](agents.md#handoffs) from a run that read outside text. A run that a labelled run hands a task to starts with its label, and so does the next run of a workflow's session. Each step of a workflow starts with what the steps before it read. The server can't check the text of an end-to-end encrypted note, so such a clip counts only when a device sent its text with the question.
 
-The run also records where its outside text came from (`untrusted_from` in the run's context: the ids of the connected services, `other`, or `other` and `server` for a server that the member added by address). While all of it came from services connected in Settings › Integrations, the run can go on reading any of them without asking under "Ask", so one run can read GitHub, then Gmail, then Slack. This covers only the reads that Aquamarine lists for the service and the member allowed; today Slack, Gmail and GitHub have listed reads. Linear, Notion, Todoist and Atlassian have none, so each read there asks first, in a chat and in a workflow. After a web page, a clip or another MCP server, a listed read is refused with "Not done: a read can't wait for the person's answer, and this run read outside text (Settings › Behaviour: After reading outside text, sending out: Ask).". A tool that isn't a listed read waits. "Block" blocks them all.
+A calendar event or a task counts too when a connected service wrote its text:
+
+- Google Calendar or Todoist made it, or later changed its title, notes, place or meeting link to something else, or it was captured from a Slack message. It still counts after the member edits it or disconnects the service.
+- What the member made in Aquamarine doesn't count, also once it is synced to the service. A new time, a tick in Todoist, or other spaces and line breaks don't change that. Any other difference counts, so a description that Google Calendar sends back with HTML codes does.
+- An event from a calendar feed always counts.
+- A task or an event made from one that counts does too: with Undo after a delete, by converting or copying it, or by changing this and the following events of a series. The app names the old record when it makes the new one, and the server copies the mark. A request can't remove a mark. The server keeps the mark of a deleted record for 90 days.
+
+These don't count, although the text may have come from a service:
+
+- text that the member copied by hand, and a note made from a task or an event
+- a record made in Aquamarine that a service rewrote before 25 December 2026
+- selected text of an event or a task, when the record itself isn't attached
+- a project's name, and the summary of a saved change
+
+It counts in every way a run can get it: a list, a search, the record that is open or selected, what is connected to it, or a task handed to an agent. An occurrence counts with its series, a repeated task with the one before it, and an event with its task.
+
+The run also records where its outside text came from (`untrusted_from` in the run's context: the ids of the connected services, Google Calendar and Todoist included, `other`, or `other` and `server` for a server that the member added by address). While all of it came from services connected in Settings › Integrations, the run can go on reading any of them without asking under "Ask", so one run can read GitHub, then Gmail, then Slack. This covers only the reads that Aquamarine lists for the service and the member allowed; today Slack, Gmail and GitHub have listed reads. Linear, Notion, Todoist and Atlassian have none, so each read there asks first, in a chat and in a workflow. After a web page, a clip or another MCP server, a listed read is refused with "Not done: a read can't wait for the person's answer, and this run read outside text (Settings › Behaviour: After reading outside text, sending out: Ask).". A tool that isn't a listed read waits. "Block" blocks them all.
 
 An address or a search can carry what a service answered to another company. So once a run has read any connected service, `web_fetch` opens only an address, and `web_search` searches only for words, that the member or the workflow wrote:
 

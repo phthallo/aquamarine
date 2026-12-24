@@ -134,7 +134,7 @@ async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
     let now = crate::time::now();
     let day = chrono::TimeDelta::days(1);
     let browser = now - crate::auth::BROWSER_LIFETIME;
-    let statements: [(&str, chrono::NaiveDateTime); 11] = [
+    let statements: [(&str, chrono::NaiveDateTime); 12] = [
         ("DELETE FROM invitation_mails WHERE sent_at < $1", now - day),
         (
             "DELETE FROM sessions WHERE kind = 'browser' AND created_at < $1",
@@ -150,6 +150,10 @@ async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
             now - day * 30,
         ),
         ("DELETE FROM changes WHERE created_at < $1", now - day * 90),
+        (
+            "DELETE FROM deleted_outside WHERE created_at < $1",
+            now - day * 90,
+        ),
         (
             "DELETE FROM report_deliveries WHERE created_at < $1",
             now - day * 30,

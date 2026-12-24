@@ -62,9 +62,10 @@ export abstract class StoreCalendar extends StoreHolds {
   }
 
   // `id`: a uuid the caller already handed out, which the server then keeps.
-  createEvent(attrs: Partial<CalendarEvent>, id = localId()) {
+  // `madeFrom` as for createTask.
+  createEvent(attrs: Partial<CalendarEvent>, id = localId(), madeFrom: string[] = []) {
     this.placeOnToday(id, { source: "aquamarine", ...attrs, id } as CalendarEvent);
-    this.enqueue({ kind: "event.create", id, uid: isLocal(id) ? crypto.randomUUID() : id, attrs });
+    this.enqueue({ kind: "event.create", id, uid: isLocal(id) ? crypto.randomUUID() : id, attrs, ...this.sources(id, madeFrom) });
     return id;
   }
 

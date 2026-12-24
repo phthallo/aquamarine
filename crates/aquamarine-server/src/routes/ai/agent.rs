@@ -2791,7 +2791,7 @@ async fn earlier_results(
     // won't-do task has no `completed_at`.
     let rows: Vec<Made> = sqlx::query_as(
         "SELECT t.id, t.status, \
-         CASE WHEN NOT r.context ? 'untrusted_read' \
+         CASE WHEN NOT r.context ? 'untrusted_read' AND t.outside_from IS NULL \
               THEN COALESCE(t.title, a.arguments->>'title', '') END, \
          a.status, a.created_at \
          FROM ai_runs r JOIN ai_actions a ON a.ai_run_id = r.id \
@@ -2922,10 +2922,16 @@ async fn retold(conn: &mut PgConnection, run: &Run) -> Result<String, sqlx::Erro
          SELECT r.prompt, r.reply, {CALLS_OF_TRANSCRIPT} AS transcript, r.blocks, \
          ARRAY(SELECT s.name::text FROM remote_mcp_servers s \
          WHERE s.user_id = r.user_id AND r.context->'untrusted_from' ? s.id::text \
-         ORDER BY s.created_at, s.id) AS services, \
+         ORDER BY s.created_at, s.id) \
+         || ARRAY(SELECT CASE c.provider WHEN 'google_calendar' THEN 'Google Calendar' \
+         ELSE initcap(c.provider) END FROM connections c \
+         WHERE c.account_id = r.account_id AND r.context->'untrusted_from' ? c.id::text \
+         ORDER BY c.provider) AS services, \
          COALESCE(r.context->'untrusted_read' = 'true', false) \
          AND NOT COALESCE((SELECT bool_and(EXISTS (SELECT 1 FROM remote_mcp_servers s \
-         WHERE s.user_id = r.user_id AND s.id::text = source)) \
+         WHERE s.user_id = r.user_id AND s.id::text = source) \
+         OR EXISTS (SELECT 1 FROM connections c \
+         WHERE c.account_id = r.account_id AND c.id::text = source)) \
          FROM jsonb_array_elements_text(r.context->'untrusted_from') source), false) \
          AS elsewhere \
          FROM done JOIN ai_runs r ON r.id = done.id \
@@ -3418,17 +3424,11 @@ async fn handle(
                 .or(tools.find("tasks_create"))
                 .is_some()
             {
-                text = with_open_tasks(conn, run.account_id, &input, text).await?;
+                text = with_open_tasks(conn, run.account_id, tools, &input, text).await?;
             }
         }
         // A clip, or a record a public form filled in, holds outside text.
-        if !error
-            && tool.server.is_none()
-            && (workspace::reads_clip(&text)
-                || capture(&run.context)
-                    && (tool.name == "search" || workspace::reads_events(&tool.name))
-                    && reads_synced_event(conn, run.account_id, &text).await?)
-        {
+        if !error && tool.server.is_none() && workspace::reads_clip(&text) {
             tools.read_outside(Outside::elsewhere());
         }
         if !error && tool.server.is_none() && tool.name == toolbox::WEB_FETCH {
@@ -4477,6 +4477,7 @@ async fn superseded(
 async fn with_open_tasks(
     conn: &mut PgConnection,
     account: Uuid,
+    tools: &Toolbox,
     input: &Value,
     text: String,
 ) -> Result<String, sqlx::Error> {
@@ -4492,11 +4493,13 @@ async fn with_open_tasks(
     )
     .bind(account)
     .bind(page)
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await?;
     if open.is_empty() {
         return Ok(text);
     }
+    let ids: Vec<Uuid> = open.iter().map(|(id, _)| *id).collect();
+    tools.read_outside(Outside::synced(conn, account, &ids).await?);
     let list: Vec<String> = open
         .iter()
         .map(|(id, title)| format!("- {title} (task {id})"))
@@ -4731,6 +4734,23 @@ pub(crate) fn passed_on(context: &Value) -> Option<Value> {
     Outside::of_context(context.as_object()?).passed_on()
 }
 
+/// `passed_on` for the run that `task` is handed to, which is also given the
+/// task's title.
+pub(crate) async fn handed_on(
+    conn: &mut PgConnection,
+    account: Uuid,
+    context: &Value,
+    task: Uuid,
+) -> sqlx::Result<Option<Value>> {
+    let mut outside = passed_on(context)
+        .as_ref()
+        .and_then(Value::as_object)
+        .map(Outside::of_context)
+        .unwrap_or_default();
+    outside.add(Outside::synced(conn, account, &[task]).await?);
+    Ok(outside.any().then(|| outside.to_context()))
+}
+
 /// What the run with tools is given in place of outside text until the
 /// reader step has turned it into notes.
 const QUARANTINED: &str = "This text from outside the workspace is being read into notes.";
@@ -4855,32 +4875,6 @@ async fn note_read(
     let read = workspace::run(conn, ws, None, &mut writes, "notes_get", &asked).await?;
     let (text, error) = workspace::for_model(read);
     Ok(if error { String::new() } else { text })
-}
-
-/// Whether what a tool answered holds an event from Google or a calendar
-/// feed, whose text others can write. An answer cut to its first part counts
-/// as one, as an event's id comes after its description.
-async fn reads_synced_event(
-    conn: &mut PgConnection,
-    account: Uuid,
-    answered: &str,
-) -> sqlx::Result<bool> {
-    if answered.chars().count() >= toolbox::RESULT_LIMIT {
-        return Ok(true);
-    }
-    let ids: Vec<Uuid> = answered
-        .split('"')
-        .filter(|part| part.len() == 36)
-        .filter_map(|part| Uuid::parse_str(part).ok())
-        .collect();
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM calendar_events \
-         WHERE account_id = $1 AND id = ANY($2) AND source <> 'aquamarine')",
-    )
-    .bind(account)
-    .bind(ids)
-    .fetch_one(conn)
-    .await
 }
 
 /// Whether every read of the note was cut, so the model never saw its end.
@@ -5290,7 +5284,7 @@ async fn connected(ws: &Ws, run: &Run, tools: &Toolbox) -> Option<Value> {
 /// The run's selection and the records in its context with what is
 /// `connected`, less what `repeat` says the transcript already holds. The
 /// run is marked when any of it is text from outside the workspace, such as
-/// a clip.
+/// a clip or a synced event.
 async fn attached(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -5302,7 +5296,8 @@ async fn attached(
     let mut parts = Vec::new();
     let mut pages = context_ids(&run.context, "page_ids");
     pages.extend(open_page_id(&run.context));
-    let mut outside = false;
+    let mut clip = false;
+    let mut outside = Outside::default();
     let selection: String = run
         .context
         .get("selection")
@@ -5318,16 +5313,14 @@ async fn attached(
         let mut records = context_records(conn, ws, &run.context).await?;
         if let Some(found) = connected {
             records.insert("connections".into(), found);
-            let outside = tools.outside();
-            if outside.any() {
-                store_outside(conn, run.id, &outside).await?;
-            }
         }
         if !records.is_empty() {
             // A title with `</context>` in it must not end the block. In
             // JSON a `<` is only ever inside a string.
             let records = workspace::compact(&Value::Object(records)).replace('<', "\\u003c");
-            outside |= workspace::reads_clip(&records);
+            clip |= workspace::reads_clip(&records);
+            outside
+                .add(Outside::synced(conn, run.account_id, &toolbox::record_ids(&records)).await?);
             parts.push(format!("<context>\n{records}\n</context>"));
         }
     }
@@ -5335,14 +5328,17 @@ async fn attached(
         let found = found_notes(conn, run).await?;
         pages.extend(found.iter().map(|note| note.id));
         // The server has no text of an end-to-end encrypted note to check.
-        outside |= found.iter().any(|note| marked_untrusted(&note.text));
+        clip |= found.iter().any(|note| marked_untrusted(&note.text));
         if !found.is_empty() {
             parts.push(notes_block(&found));
         }
     }
-    if outside || holds_clip(conn, run.account_id, &pages).await? {
+    if clip || holds_clip(conn, run.account_id, &pages).await? {
+        outside.add(Outside::elsewhere());
+    }
+    if outside.any() {
         let before = tools.outside();
-        tools.read_outside(Outside::elsewhere());
+        tools.read_outside(outside);
         let now = tools.outside();
         if now != before {
             store_outside(conn, run.id, &now).await?;

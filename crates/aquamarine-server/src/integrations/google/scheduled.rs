@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::events::{DESCRIPTION, STATUS, TASK, TIME, TITLE};
 use super::{iso8601, text};
 use crate::changes::Changes;
-use crate::integrations::{Connection, Error, Link};
+use crate::integrations::{Connection, Error, Link, mark_outside, wrote};
 use crate::params;
 use crate::routes::ai::web_search::decoded;
 use crate::routes::tasks::{self, Stored, Ws};
@@ -44,6 +44,11 @@ pub(super) async fn read(
     };
     let after = merged(&before, &held, copy, times, ws);
     if after.f != before.f {
+        if wrote(after.f.title.as_deref(), before.f.title.as_deref())
+            || wrote(after.f.notes.as_deref(), before.f.notes.as_deref())
+        {
+            mark_outside(conn, connection, TASK, task).await?;
+        }
         tasks::save(conn, changes, ws, &before, after, None).await?;
     }
     Ok(())

@@ -155,7 +155,7 @@ export async function takeBack(store: Store, made: Made, written: Fields | null)
     && Object.keys(now).every((k) => now[k] === (written[k] ?? ""));
   if (!untouched) return null;
   await removeMade(store, made);
-  return async () => ({ type: "task", id: (await store.createTask({ ...restoredFields(task!), status: task!.status })).id });
+  return async () => ({ type: "task", id: (await store.createTask({ ...restoredFields(task!), status: task!.status }, [task!.id])).id });
 }
 
 // A task or event made from a suggestion, kept so a later edit of its

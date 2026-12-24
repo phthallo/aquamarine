@@ -94,7 +94,8 @@ impl Problem {
             .unwrap()
         });
         static PERMISSION: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"(?i)\b403\b|permission|insufficient.{0,20}scope").unwrap()
+            Regex::new(r"(?i)\b403\b|permission|insufficient.{0,20}scope|refused (access|its key)")
+                .unwrap()
         });
         if LIMIT.is_match(text) {
             Some(Self::Limit)

@@ -61,6 +61,49 @@ pub(crate) async fn made(
     repeat(owner, deleted, account)
 }
 
+/// The most records a create may name in `made_from`.
+const MADE_FROM_LIMIT: usize = 200;
+
+/// Keeps the mark of a service's text (`outside_from`) on the new record `id`
+/// in `table` when the request lists in `made_from` the tasks and events that
+/// it is made from, also ones that are deleted by now. Only ever sets the
+/// mark; an id that isn't one of the workspace's records changes nothing.
+pub(crate) async fn keep_outside_from(
+    conn: &mut PgConnection,
+    table: &'static str,
+    account: Uuid,
+    id: Uuid,
+    params: &Params,
+) -> Result<(), sqlx::Error> {
+    let from = params
+        .get("made_from")
+        .and_then(serde_json::Value::as_array);
+    let from: Vec<Uuid> = from
+        .into_iter()
+        .flatten()
+        .filter_map(|id| Uuid::parse_str(id.as_str()?).ok())
+        .take(MADE_FROM_LIMIT)
+        .collect();
+    if from.is_empty() {
+        return Ok(());
+    }
+    // The nil uuid, text from elsewhere, sorts first and is the stricter mark.
+    sqlx::query(&format!(
+        "UPDATE {table} SET outside_from = (SELECT o.outside_from FROM unnest($3::uuid[]) record \
+         CROSS JOIN LATERAL (SELECT outside_text_from($2, record) UNION ALL \
+            SELECT outside_from FROM deleted_outside \
+            WHERE account_id = $2 AND record_id = record) AS o (outside_from) \
+         WHERE o.outside_from IS NOT NULL ORDER BY o.outside_from LIMIT 1) \
+         WHERE id = $1 AND account_id = $2 AND outside_from IS NULL"
+    ))
+    .bind(id)
+    .bind(account)
+    .bind(&from)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 fn repeat(owner: Option<Uuid>, deleted: bool, account: Uuid) -> Result<bool, ApiError> {
     match owner {
         None if deleted => Err(ApiError::new(
