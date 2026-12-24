@@ -227,7 +227,9 @@ async function syncTask(a, wanted, undo) {
 }
 
 async function syncEvent(a, wanted, undo) {
-  const events = await aquamarine.calendar.list({ record_id: a.id }).catch(() => []);
+  const events = await aquamarine.calendar.list({ record_id: a.id }).catch(() => null);
+  // Unread is not none: making one here would add another at every pass.
+  if (!events) return {};
   const mine = events.find((e) => e.id === a.data.event_id) || events[0] || null;
   for (const extra of events) if (extra !== mine) await aquamarine.calendar.delete(extra.id).catch(() => {});
   if (!wanted) {

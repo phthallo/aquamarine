@@ -132,6 +132,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   const waiting = setTimeout(() => setWaited(true), ARRIVING_MS);
   onCleanup(() => clearTimeout(waiting));
   const arriving = () => (store(), !waited() && (!host() || host()!.arriving(props.extensionId)));
+  // A render keeps only the text of the field in use, so while a form has
+  // unsaved changes a move of the records waits here.
+  let unsaved = false;
+  let recordsMoved = false;
   let generation = 0;
   let shown = 0;
   let shownPath: string | null = null;
@@ -143,6 +147,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   // started since: records that keep changing would otherwise hold back
   // every render, and the old path's content stays after a tab click.
   function load() {
+    recordsMoved = false;
     const h = host();
     const n = ++generation;
     const path = props.path;
@@ -172,7 +177,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   // Memos, as `on` reruns whenever an accessor's sources change, and these read store().
   const started = createMemo(() => (entry() ? host()?.viewCopy(props.extensionId, props.viewId) ?? null : null));
   const recordsVersion = createMemo(() => store().extensionRecordsVersion);
-  createEffect(on([started, recordsVersion, size, () => props.path], load));
+  createEffect(on([started, size, () => props.path, recordsVersion], (now, before) => {
+    if (unsaved && before?.slice(0, 3).every((v, i) => v === now[i])) recordsMoved = true;
+    else load();
+  }));
   // A render that failed offline is tried again once the server answers.
   const reachable = createMemo(() => !store().offline);
   createEffect(on(reachable, (up) => { if (up && error()) load(); }, { defer: true }));
@@ -297,7 +305,11 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         },
         height: (px) => { if (frame) frame.el.style.height = `${px}px`; },
         drawn: () => { setDrawn(posted); props.onPainted?.(); },
-        unsaved: (dirty) => { if (frame) host()?.setUnsaved(props.extensionId, frame, dirty); },
+        unsaved: (dirty) => {
+          if (frame) host()?.setUnsaved(props.extensionId, frame, dirty);
+          unsaved = dirty;
+          if (!dirty && recordsMoved) load();
+        },
         placed: rowsPlaced,
         decide: (ids, verb) => void decideRows(ids, verb),
         ink: (m) => inkLink()?.message(m)
@@ -483,8 +495,9 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         nextSearch = null;
         goTo(next.path, { replace: true });
       }
-      // An action that wrote records has started the next render already.
-      else if (version === props.store.extensionRecordsVersion) load();
+      // An action that wrote records has started the next render already,
+      // unless its form had unsaved changes.
+      else if (recordsMoved || version === props.store.extensionRecordsVersion) load();
       return true;
     } catch (e) {
       if (form) return (e as Error).message || "Not saved. Try again.";

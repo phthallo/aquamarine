@@ -61,7 +61,7 @@ A render is limited to 5 seconds for a widget and 20 seconds for a tab, and the 
 
 An action may return a path to open and a status line. The status line shows as a note, with a button (usually "Undo") that runs another of the view's actions. The tab renders again afterwards. After a command from a widget, the widget renders again.
 
-Extension HTML is cleaned again for each render. What the extension typed into a field stays when a new render arrives, and is still saved.
+Extension HTML is cleaned again for each render. What the person typed into the field in use stays when a new render arrives, and is still saved.
 
 ## Modifiers
 
@@ -87,7 +87,7 @@ Extension HTML is cleaned again for each render. What the extension typed into a
 | Server unreachable | Reads and writes made through `aquamarine.*` fail. The tab or widget shows the error. | Same. |
 | Signed out | Extensions stop. | Same. |
 | Key unavailable | Calls on an encrypted collection fail with the key error. | Same. |
-| Changed elsewhere | The tab renders again when its records change. | A form keeps the text typed. |
+| Changed elsewhere, or by the extension after it drew the tab | The tab renders again when its records change. | A form with unsaved changes keeps every field: the tab renders again once the form is saved or discarded. |
 | Deleted elsewhere | The extension's own "not found" message shows. | A save fails with an error. |
 | Input changes | No effect. | No effect. |
 

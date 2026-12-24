@@ -38,7 +38,7 @@ The person opens Study, presses "New course" and saves "Cell biology" with code 
 
 On every visit to the tab, and after each save, Study brings each assessment's task or event in line with the record:
 
-- **A due date and a time:** one calendar event in the workspace's time zone. It runs for `minutes`, or 60 when unset, and carries the location. A changed date, time, length, title or location moves the event.
+- **A due date and a time:** one calendar event in the workspace's time zone. It runs for `minutes`, or 60 when unset, and carries the location. A changed date, time, length, title or location moves the event. While Study can't read the calendar it adds and changes no event, and does so at the next visit that can.
 - **A due date and no time:** one task, titled "<title> · <course code or name>" and due that day. It is ticked once the assessment has a score, and reopened if the score is removed. A due date changed in Study moves the task. The title is set once, so the person can retitle the task.
 - **A task changed in Lists:** the assessment takes over a new due date and whether the task is finished. A due date removed there stays removed, and the assessment keeps its own. A finished task without a score puts the assessment under "Done"; one set to "Won't do" leaves it under "Upcoming". When the due date changed in both places since the last visit, the one in Study is kept.
 - **No due date:** neither. Removing a due date or adding a time deletes an open task, and removing a time deletes the event. A finished task is kept and the assessment stays under "Done". Setting a due date again, or removing the time, uses the same task.

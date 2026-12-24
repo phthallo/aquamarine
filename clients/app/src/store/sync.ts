@@ -415,7 +415,14 @@ export abstract class StoreSync extends StoreSession {
 
   private recordsChanged() {
     if (this.recordsHeld) this.recordsWaiting = true;
-    else this.extensionRecordsVersion++;
+    else this.moveRecords();
+  }
+
+  // Covers the writes a timer still waits for, so they don't render twice.
+  protected moveRecords() {
+    clearTimeout(this.recordsTimer ?? undefined);
+    this.recordsTimer = null;
+    this.extensionRecordsVersion++;
   }
 
   apply(change: Change): boolean {

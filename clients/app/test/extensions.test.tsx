@@ -4552,6 +4552,38 @@ describe("extension tabs", () => {
     screen.el.remove();
   });
 
+  it("keeps every field of a changed form when records change elsewhere, and shows the change once the form is saved", async () => {
+    const { host, store } = await running(`
+      let renders = 0;
+      const field = (name) => aquamarine.ui.raw('<label class="ext-field"><span>' + name + '</span><input name="' + name + '"></label>');
+      aquamarine.views.register({ id: "books", name: "Books", render: () => '<p class="count">' + ++renders + '</p>' + aquamarine.ui.formPage({ title: "New book", action: "save", fields: [{ html: field("book") }, { html: field("author") }] }), action: () => {} });
+    `);
+    host.makeFrame = inlineFrame;
+    const screen = extensionViewScreen(store, { go: () => {} } as unknown as Nav, viewRoute("probe", "books"));
+    document.body.append(screen.el);
+    const input = (name: string) => screen.el.querySelector<HTMLInputElement>(`input[name=${name}]`)!;
+    const count = () => Number(screen.el.querySelector(".count")?.textContent);
+    const elsewhere = async () => { store.recordsWritten(); await new Promise((r) => setTimeout(r, 300)); };
+    await vi.waitFor(() => expect(count()).toBe(1));
+    await elsewhere();
+    expect(count()).toBe(2);
+
+    for (const [name, text] of [["book", "Dune"], ["author", "Frank Herbert"]]) {
+      input(name).focus();
+      input(name).value = text;
+      input(name).dispatchEvent(new InputEvent("input", { bubbles: true }));
+    }
+    await elsewhere();
+    expect([input("book").value, input("author").value]).toEqual(["Dune", "Frank Herbert"]);
+
+    const form = screen.el.querySelector<HTMLFormElement>("form.ext-form")!;
+    form.requestSubmit(form.querySelector<HTMLButtonElement>("[data-save]")!);
+    await vi.waitFor(() => expect(count()).toBeGreaterThan(2));
+    await vi.waitFor(() => expect([input("book").value, input("author").value]).toEqual(["", ""]));
+    screen.dispose?.();
+    screen.el.remove();
+  });
+
   it("shows why a form's save failed by its Save, not above the view, and keeps it through a render of the same page", async () => {
     const { host, store } = await running(`
       let renders = 0;

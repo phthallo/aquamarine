@@ -172,6 +172,56 @@ describe("study extension", () => {
     expect([task(moved).status, task(finished).status]).toEqual(["inbox", "inbox"]);
   });
 
+  it("draws the open tab again once a visit has taken over ticks from Lists, and then stops", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2027-03-01");
+    const s = await study();
+    const course = s.add("courses", { name: "Cell biology" });
+    const ids = ["Essay", "Report"].map((title) => s.add("assessments", { course_id: course, title, due: "2027-03-10" }));
+    await s.list();
+    await vi.waitFor(() => expect(ids.every((id) => s.data(id).task_id)).toBe(true));
+    // The tab draws again each time this moves on (extensions/view.tsx).
+    const version = () => s.store.extensionRecordsVersion;
+    const quiet = async () => {
+      let last;
+      do { last = version(); await new Promise((r) => setTimeout(r, 400)); } while (version() !== last);
+      return last;
+    };
+    await quiet();
+    for (const id of ids) await s.server.fetch(`https://s/api/v1/tasks/${s.data(id).task_id}`, { method: "PATCH", body: JSON.stringify({ status: "done" }) });
+    await s.store.refresh();
+    const visited = await quiet();
+
+    await s.list();
+    expect(await quiet()).toBe(visited + 1);
+    expect(await s.list()).not.toContain("Next two weeks");
+    expect(await quiet()).toBe(visited + 1);
+  });
+
+  it("makes no exam event while it can't read the calendar, however often the tab draws, and one once it can", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2027-03-01");
+    const s = await study();
+    const course = s.add("courses", { name: "Cell biology" });
+    const exam = s.add("assessments", { course_id: course, title: "Midterm", kind: "exam", due: "2027-03-12", at: "09:30" });
+    // The connection drops before this device has read the exam's events.
+    s.during.path = "/calendar_events";
+    s.during.before = async () => { s.server.state.down = true; };
+    const queued = () => s.store.outbox.filter((e) => e.kind === "event.create").length;
+    for (let i = 0; i < 3; i++) {
+      await s.list();
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    expect(s.server.state.down).toBe(true);
+    expect(queued()).toBe(0);
+
+    s.server.state.down = false;
+    await s.store.refresh();
+    await s.list();
+    await vi.waitFor(() => expect(s.data(exam).event_id).toBeTruthy());
+    expect(s.events().map((e) => e.id)).toEqual([s.data(exam).event_id]);
+  });
+
   it("keeps a finished assessment and its task through a time added and removed, and a due date cleared and set again", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     today("2027-03-01");
