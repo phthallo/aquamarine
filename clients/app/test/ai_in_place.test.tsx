@@ -344,6 +344,28 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
+  it("shows what a waiting change sends to another server, with no Details button to close it", async () => {
+    const comment = { ...task("a1", { body: "Fixed in March" }), tool: "work__comment", summary: "Comment on #42", remote: true, server: "Work" };
+    const { store } = await ask("settings", [comment]);
+    const item = document.querySelector<HTMLElement>(".ai-answer .ai-item")!;
+    expect(item.textContent).toContain("Fixed in March");
+    expect(item.querySelector('[aria-label="Details"]')).toBeNull();
+    store.stop();
+  });
+
+  it("names the repository in every row of a set of changes to GitHub", async () => {
+    const to = (id: string, tool: string, summary: string, args: Record<string, unknown>) => ({ id, tool: `github_1a2b__${tool}`, summary, arguments: args, remote: true, server: "GitHub" });
+    const { store } = await ask("settings", [
+      to("a1", "github_open_issue", "Open an issue in mona/notes: “Typo”", { owner: "mona", repo: "notes", title: "Typo" }),
+      to("a2", "github_open_issue", "Open an issue in acme/public: “Login fails”", { owner: "acme", repo: "public", title: "Login fails" }),
+      to("a3", "github_comment", "Comment on mona/notes#12", { owner: "mona", repo: "notes", issue_number: 12, body: "Fixed" }),
+      to("a4", "github_edit_issue", "Edit acme/public#7", { owner: "acme", repo: "public", issue_number: 7, labels: ["bug"] })
+    ]);
+    expect([...document.querySelectorAll(".ai-answer .ai-item .name")].map((name) => name.textContent))
+      .toEqual(["Open an issue in mona/notes: “Typo”", "Open an issue in acme/public: “Login fails”", "Comment on mona/notes#12", "Edit acme/public#7"]);
+    store.stop();
+  });
+
   it("heads a set of more than 10 changes by kind and lists them in a sheet", async () => {
     const adds = Array.from({ length: 11 }, (_, n) => task(`a${n}`, { title: `Step ${n}` }));
     const rename = { id: "b1", tool: "tasks_update", summary: "Change task “Buy milk”", arguments: { id: "t1", title: "Buy oat milk" } };

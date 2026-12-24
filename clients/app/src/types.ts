@@ -816,6 +816,11 @@ export interface AiService {
   // What always asks.
   asks: string[];
   account: string | null;
+  // Whether the GitHub App is on any repository; null while unknown and for
+  // every other service.
+  installed: boolean | null;
+  // Where on GitHub to install it or choose its repositories.
+  install_url: string | null;
   server: AiServer | null;
 }
 

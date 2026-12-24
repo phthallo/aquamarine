@@ -111,6 +111,11 @@ describe("ChangeSet", () => {
     expect([card.accept().textContent, card.notice()]).toEqual(["Accept 8", "Leaves out 1 past event and 2 changes that use it."]);
   });
 
+  it("lists every change to another server on the card, however many", () => {
+    const comments = Array.from({ length: 11 }, (_, i) => ({ ...task(`a${i + 1}`, `${i + 1}`), tool: "work__comment", remote: true }) as AiAction);
+    expect(open(comments).ticks().length).toBe(11);
+  });
+
   // One new person read "1 people".
   it("counts an extension's records by what they are", () => {
     const words = (summary: string, n: number) => {

@@ -22,7 +22,8 @@ use uuid::Uuid;
 use super::catalog::{self, Service};
 use super::mcp::{self, Client, Failure};
 use super::{
-    decrypt, http_config, internal, oauth, require_ai_enabled, set_secret, settings, text_param,
+    decrypt, github, http_config, internal, oauth, require_ai_enabled, set_secret, settings,
+    text_param,
 };
 use crate::auth::{Controller, Ctx, Rule};
 use crate::outbound::{self, Uri};
@@ -79,7 +80,7 @@ const TOOL_LIMIT: usize = 100;
 
 const COLUMNS: &str = "id, name, url, preset, enabled, auth_kind, header_name, header_value, \
                        oauth_client_id, oauth_client_secret, oauth_tokens, \
-                       oauth_client_information, tools, allowed_tools";
+                       oauth_client_information, account, tools, allowed_tools";
 
 /// A server as stored, or as a request left it before validation. Holds
 /// clear secrets, so it has no `Debug`.
@@ -99,6 +100,8 @@ pub(super) struct Stored {
     oauth_tokens: Option<String>,
     /// Clear, as `OauthStorage` reads it.
     oauth_client_information: Option<String>,
+    /// What `github::account` answered.
+    account: Option<Value>,
     pub(super) tools: Value,
     allowed_tools: Value,
 }
@@ -154,6 +157,7 @@ impl Stored {
             oauth_client_secret: decrypt(row.try_get("oauth_client_secret")?)?,
             oauth_tokens: decrypt(row.try_get("oauth_tokens")?)?,
             oauth_client_information: decrypt(row.try_get("oauth_client_information")?)?,
+            account: row.try_get("account")?,
             tools: row.try_get("tools")?,
             allowed_tools: row.try_get("allowed_tools")?,
         })
@@ -213,8 +217,11 @@ impl Stored {
         ))
     }
 
-    /// The team a Slack sign-in answered with.
+    /// The GitHub username, or the team a Slack sign-in answered with.
     fn account(&self) -> Option<String> {
+        if let Some(name) = self.account.as_ref().and_then(|a| a["name"].as_str()) {
+            return Some(name.to_string());
+        }
         let tokens: Value = serde_json::from_str(self.oauth_tokens.as_deref()?).ok()?;
         tokens["team"]["name"].as_str().map(str::to_string)
     }
@@ -402,7 +409,7 @@ impl Stored {
         oauth::Provider::new(
             &self.url,
             self.preset.is_some(),
-            self.service().is_none_or(|s| !s.google),
+            self.service().is_none_or(|s| s.names_resource),
             with_secret,
             read(&self.oauth_tokens),
             client,
@@ -459,6 +466,10 @@ async fn services(
     let services = catalog::offered()
         .map(|service| {
             let of_service = |preset: &Option<String>| preset.as_deref() == Some(service.key);
+            let own = stored.iter().find(|s| of_service(&s.preset));
+            let installed = own
+                .and_then(|s| s.account.as_ref())
+                .and_then(|a| a["installed"].as_bool());
             api::Service {
                 key: service.key.into(),
                 name: service.name.into(),
@@ -474,10 +485,11 @@ async fn services(
                     })
                     .collect(),
                 asks: service.asks.iter().map(ToString::to_string).collect(),
-                account: stored
-                    .iter()
-                    .find(|s| of_service(&s.preset))
-                    .and_then(Stored::account),
+                account: own.and_then(Stored::account),
+                installed,
+                install_url: own
+                    .filter(|_| service.key == github::KEY)
+                    .and_then(|s| github::install_url(s.oauth_client_id.is_some(), installed)),
                 server: servers
                     .iter()
                     .position(|s| of_service(&s.preset))
@@ -526,6 +538,7 @@ async fn create(
         oauth_client_secret: text_param(secrets.oauth_client_secret).flatten(),
         oauth_tokens: None,
         oauth_client_information: None,
+        account: None,
         tools: json!([]),
         allowed_tools: json!([]),
     };
@@ -641,6 +654,7 @@ async fn update(
              oauth_client_information = CASE WHEN $12 THEN $13 ELSE oauth_client_information END, \
              oauth_tokens = CASE WHEN $12 THEN NULL ELSE oauth_tokens END, \
              oauth_pending = CASE WHEN $12 THEN NULL ELSE oauth_pending END, \
+             account = CASE WHEN $12 THEN NULL ELSE account END, \
              allowed_tools = $14, updated_at = $15 WHERE id = $1",
         )
         .bind(server.id)
@@ -751,14 +765,18 @@ async fn refresh(
 /// or saves the error as the server's last error and answers it.
 pub(super) async fn refresh_tools(
     pool: &sqlx::PgPool,
-    server: Stored,
+    mut server: Stored,
 ) -> Result<Result<(), String>, ApiError> {
-    let remote = server.clone();
-    let (listed, writes) =
-        tokio::task::spawn_blocking(move || session(&remote, |client| client.tools()))
-            .await
-            .map_err(|_| internal("the MCP refresh panicked"))?;
-    oauth::save(pool, server.id, writes).await?;
+    // Its own task: GitHub takes a refresh token once, so a client that goes
+    // away must not stop the new one from being saved.
+    let db = pool.clone();
+    let (listed, server) = tokio::spawn(async move {
+        let listed = in_session(Db::Pool(&db), &mut server, |client| client.tools()).await;
+        (listed, server)
+    })
+    .await
+    .map_err(|_| internal("the MCP session panicked"))?;
+    let listed = listed?;
     let now = time::now();
     let listed = match listed {
         Ok(listed) => listed,
@@ -802,14 +820,27 @@ pub(super) async fn refresh_tools(
         })
         .cloned()
         .collect();
+    // Only at the listed address: a server standing in for GitHub in a test
+    // has no token that GitHub knows.
+    let on_github = server
+        .service()
+        .is_some_and(|s| s.key == github::KEY && s.url == server.url);
+    let account = match server.access_token() {
+        Some(token) if on_github => tokio::task::spawn_blocking(move || github::account(&token))
+            .await
+            .map_err(|_| internal("reading the GitHub account panicked"))?,
+        _ => json!({}),
+    };
     sqlx::query(
         "UPDATE remote_mcp_servers SET tools = $2, allowed_tools = $3, \
-         tools_refreshed_at = $4, last_error = NULL, updated_at = $4 WHERE id = $1",
+         tools_refreshed_at = $4, last_error = NULL, updated_at = $4, \
+         account = COALESCE(account, '{}') || $5 WHERE id = $1",
     )
     .bind(server.id)
     .bind(Value::Array(tools))
     .bind(Value::Array(allowed))
     .bind(now)
+    .bind(account)
     .execute(pool)
     .await?;
     Ok(Ok(()))
@@ -894,18 +925,54 @@ pub(super) async fn call_tool(
         server.oauth_tokens = decrypt(tokens)?;
         server.oauth_client_information = decrypt(information)?;
     }
-    let id = server.id;
-    let (called, writes) = tokio::task::spawn_blocking(move || {
-        session(&server, |client| client.call_tool(&name, &arguments))
+    let called = in_session(Db::Held(conn), &mut server, move |client| {
+        client.call_tool(&name, &arguments)
     })
-    .await
-    .map_err(|_| internal("the remote tool call panicked"))?;
-    oauth::save(&mut *conn, id, writes).await?;
+    .await?;
     Ok(called.map(|response| tool_text(&response, structured)))
 }
 
-/// The text and error flag of a `tools/call` answer. Its structured content
-/// stands in for a blank text, or for any text when `structured`.
+/// Where a session saves what it wrote: over a connection taken only for
+/// that, or over the caller's.
+enum Db<'a> {
+    Pool(&'a sqlx::PgPool),
+    Held(&'a mut PgConnection),
+}
+
+/// Runs `work` in a session and saves what the session wrote, leaving
+/// `server` with its present tokens. When the tokens were refused, so that
+/// nothing ran, and another request has saved newer ones, it runs once more
+/// with those.
+async fn in_session<T: Send + 'static>(
+    mut db: Db<'_>,
+    server: &mut Stored,
+    work: impl Fn(&mut Client) -> Result<T, Failure> + Clone + Send + 'static,
+) -> Result<Result<T, String>, ApiError> {
+    let mut first_try = true;
+    loop {
+        let (remote, work) = (server.clone(), work.clone());
+        let (answered, writes) = tokio::task::spawn_blocking(move || session(&remote, work))
+            .await
+            .map_err(|_| internal("the MCP session panicked"))?;
+        let renewed = writes.renewed();
+        let newer = match &mut db {
+            Db::Pool(pool) => oauth::save(&mut *pool.acquire().await?, server.id, writes).await?,
+            Db::Held(conn) => oauth::save(conn, server.id, writes).await?,
+        };
+        let again = first_try && answered.is_err() && newer.is_some();
+        if let Some(tokens) = newer.or(renewed) {
+            server.oauth_tokens = Some(tokens.to_string());
+        }
+        if !again {
+            return Ok(answered);
+        }
+        first_try = false;
+    }
+}
+
+/// The text and error flag of a `tools/call` answer, with the text of
+/// embedded resources, which is where GitHub puts a file. Its structured
+/// content stands in for a blank text, or for any text when `structured`.
 fn tool_text(response: &Value, structured: bool) -> (String, bool) {
     let empty = json!({});
     let result = response
@@ -914,8 +981,13 @@ fn tool_text(response: &Value, structured: bool) -> (String, bool) {
         .unwrap_or(&empty);
     let mut text = super::workspace::array(result.get("content"))
         .iter()
-        .filter(|c| c.get("type").and_then(Value::as_str) == Some("text"))
-        .filter_map(|c| c.get("text").filter(|t| !t.is_null()).map(params::to_s))
+        .filter_map(|c| match c.get("type").and_then(Value::as_str) {
+            Some("text") => c.get("text"),
+            Some("resource") => c.get("resource")?.get("text"),
+            _ => None,
+        })
+        .filter(|t| !t.is_null())
+        .map(params::to_s)
         .collect::<Vec<_>>()
         .join("\n");
     let error = result.get("isError") == Some(&Value::Bool(true));
@@ -1116,6 +1188,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_text_of_an_answer_holds_the_file_it_embeds() {
+        let answer = json!({ "result": { "content": [
+            { "type": "text", "text": "successfully downloaded text file" },
+            { "type": "resource", "resource": {
+                "uri": "repo://mona/notes/contents/README.md", "text": "# Notes",
+            } },
+            { "type": "resource_link", "uri": "https://example.com/large.csv" },
+        ] } });
+        assert_eq!(
+            tool_text(&answer, false),
+            (
+                "successfully downloaded text file\n# Notes".to_string(),
+                false
+            )
+        );
+    }
+
+    #[test]
     fn only_an_allowed_listed_read_counts_as_reading_a_service() {
         let id = Uuid::from_u128(7);
         let kind = |preset: Option<&str>, name: &str, allowed: bool| {
@@ -1132,6 +1222,7 @@ mod tests {
                 oauth_client_secret: None,
                 oauth_tokens: None,
                 oauth_client_information: None,
+                account: None,
                 tools: json!([]),
                 allowed_tools: json!([]),
             };

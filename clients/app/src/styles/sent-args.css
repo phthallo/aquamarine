@@ -1,0 +1,8 @@
+/* What a change sends to another service (sent_args.tsx). */
+dl.sent-args[class] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 6px 0 0; font-size: var(--text-sm); }
+.sent-args dt { color: var(--ink-3); }
+.sent-args[class] dd { margin: 0; max-height: none; overflow: visible; color: var(--ink); }
+/* The end of the line can be the repository, so the narrow tray keeps it all. */
+.tray-reply .ai-item:has(.sent-args) .name { display: block; }
+.sent-text { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sent-text.cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 12; overflow: hidden; }

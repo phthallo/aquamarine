@@ -101,6 +101,14 @@ function outcome(action: AiAction) {
   return STATUS[action.status];
 }
 
+function argsHeading(action: AiAction) {
+  if (action.remote && !action.reply) {
+    if (action.status === "proposed") return `Will be sent to ${action.server}`;
+    if (action.status === "applied") return `Sent to ${action.server}`;
+  }
+  return "Details";
+}
+
 // One message of a past conversation: what the user asked, the reply, and
 // what became of the changes it proposed. With `onUndo`, an applied change
 // that can be undone gets an Undo button. With `store`, each change shows
@@ -127,8 +135,8 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
               <li data-status={action().status}>
                 <span class="summary">{summaryText(action())}</span>
                 <Show when={hasDetails(action(), props.store)}>
-                  <details class="ai-args">
-                    <summary>{action().remote && !action().reply ? `Sent to ${action().server}` : "Details"}</summary>
+                  <details class="ai-args" open={action().remote && !action().reply && action().status === "proposed"}>
+                    <summary>{argsHeading(action())}</summary>
                     <ActionArgs action={action()} store={props.store} />
                   </details>
                 </Show>
@@ -230,6 +238,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
   const action = () => store().ai.latest(props.action);
   const [details, setDetails] = createSignal(false);
   const editable = () => action().tool === "tasks_create" && action().status === "proposed";
+  const waitsToSend = () => action().remote && action().status === "proposed";
   const show = () => {
     if (!showChange(props.store, props.nav, action())) setDetails(!details());
   };
@@ -250,12 +259,12 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
       state={
         <>
           <Show when={STATUS[action().status] && !(props.headSaysDone && action().status === "applied")}><span class="state">{action().status === "applied" ? capitalized(pastOf(action())) : STATUS[action().status]}</span></Show>
-          <Show when={!editable() && !props.icons && hasDetails(action(), props.store)}>
-            <button type="button" class="ai-more" aria-expanded={details() || (action().remote && action().status === "proposed") ? "true" : "false"} aria-label="Details" title={action().remote && !action().reply ? `Sent to ${action().server}` : "Details"} onClick={() => setDetails(!details())}><ChevronRight size={14} class="chev" /></button>
+          <Show when={!editable() && !props.icons && !waitsToSend() && hasDetails(action(), props.store)}>
+            <button type="button" class="ai-more" aria-expanded={details() ? "true" : "false"} aria-label="Details" title={argsHeading(action())} onClick={() => setDetails(!details())}><ChevronRight size={14} class="chev" /></button>
           </Show>
         </>
       }>
-      <Show when={details() || (action().remote && action().status === "proposed")}>
+      <Show when={details() || waitsToSend()}>
         <ActionArgs action={action()} store={props.store} class="ai-args" />
       </Show>
     </ProposalRow>

@@ -4,7 +4,7 @@
 
 Three services can be connected to a workspace: Slack, Google Calendar and Todoist. Once connected, each exchanges data with Aquamarine without the user doing anything: Slack turns reacted messages into unscheduled tasks and posts the day's plan; Google Calendar shows events in the calendar, keeps scheduled tasks the same as their events on Google's calendar and, once an admin turns that on, sends calendar events there; Todoist mirrors tasks and projects both ways.
 
-Connecting, disconnecting and the settings rows are under Settings, Integrations, covered in [connections](../settings/connections.md). This document covers what happens afterwards, as the user meets it. A provider only appears as connectable if the server's owner has set its credentials; otherwise the row reads "Not set up on this server".
+Connecting, disconnecting and the settings rows are under Settings, Integrations, covered in [connections](../settings/connections.md). This document covers what happens afterwards, as the user meets it. A provider only appears as connectable if the server's owner has set its credentials; otherwise the row reads "Not set up on this server". The accounts that members connect for the AI, such as Gmail and GitHub, are covered there too.
 
 ## The simple case
 

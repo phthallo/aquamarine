@@ -67,7 +67,8 @@ the server to the values in
 `crates/aquamarine-contract/tests/cases/integrations.rs`, as the contract job
 in `.github/workflows/ci.yml` does. The Gmail cases need
 `AQUAMARINE_GMAIL_CLIENT_ID` and `AQUAMARINE_GMAIL_CLIENT_SECRET` with the
-values there.
+values there, and the GitHub case `AQUAMARINE_GITHUB_APP_CLIENT_ID`,
+`AQUAMARINE_GITHUB_APP_CLIENT_SECRET` and `AQUAMARINE_GITHUB_APP_SLUG`.
 
 - Without `CONTRACT_BASE_URL` the suite skips.
 - `CONTRACT_SHARD=2/3` runs the second of three parts. CI runs each part
@@ -1005,7 +1006,8 @@ Cases: `settings/connections`, `settings/connections-update-sync-and-destroy`,
 `settings/connections-google-calendar` (Rust only),
 `integrations/oauth-start-and-callback`, `integrations/slack-events`,
 `integrations/slack-commands`, `integrations/google-notifications`,
-`integrations/todoist-webhooks-need-the-client-secret`.
+`integrations/todoist-webhooks-need-the-client-secret`,
+`integrations/github-tool-server` (Rust only).
 
 Run both servers with `AQUAMARINE_SLACK_CLIENT_ID=contract-slack-id`,
 `AQUAMARINE_SLACK_CLIENT_SECRET=contract-slack-secret` and

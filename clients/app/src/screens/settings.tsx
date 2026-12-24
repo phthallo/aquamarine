@@ -69,7 +69,8 @@ export const SUBPAGES: Partial<Record<SettingsTab, readonly { id: string; label:
     { id: "slack", label: "Slack", unlisted: true }, { id: "google_calendar", label: "Google Calendar", unlisted: true },
     { id: "todoist", label: "Todoist", unlisted: true }, { id: "linear", label: "Linear", unlisted: true },
     { id: "notion", label: "Notion", unlisted: true }, { id: "atlassian", label: "Atlassian", unlisted: true },
-    { id: "fastmail", label: "Fastmail", unlisted: true }, { id: "gmail", label: "Gmail", unlisted: true }
+    { id: "fastmail", label: "Fastmail", unlisted: true }, { id: "gmail", label: "Gmail", unlisted: true },
+    { id: "github", label: "GitHub", unlisted: true }
   ],
   "Sign-in and devices": [{ id: "mcp-clients", label: "MCP clients" }],
   About: [{ id: "diagnostics", label: "Diagnostics" }]

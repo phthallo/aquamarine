@@ -1070,9 +1070,10 @@ export function itemLabel(action: AiAction) {
 }
 
 // A change's row in a card. A daily note's name is only its date, so its row
-// is the whole summary: "Edit “18 Dec”: − 1 line".
+// is the whole summary: "Edit “18 Dec”: − 1 line". So is the row of a change
+// to another server, whose summary says where it goes (sent_args.tsx).
 export function rowLabel(action: AiAction) {
-  return action.tool in CORE && titleDay(action.summary.match(/“([^”]*)”/)?.[1] ?? "") ? summaryText(action) : itemLabel(action);
+  return action.remote || action.tool in CORE && titleDay(action.summary.match(/“([^”]*)”/)?.[1] ?? "") ? summaryText(action) : itemLabel(action);
 }
 
 // The extension a tool belongs to: its MCP name starts with the

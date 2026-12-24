@@ -27,6 +27,7 @@ mod executor;
 mod existing_records;
 mod extension_tools;
 pub(crate) mod fixed_step;
+mod github;
 mod history;
 mod mail;
 mod mcp;

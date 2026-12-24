@@ -4,6 +4,7 @@
 //! `preset`.
 use serde_json::{Value, json};
 
+use super::github;
 use crate::params;
 use crate::routes::connections;
 
@@ -12,9 +13,9 @@ use crate::routes::connections;
 pub(super) enum ClientKind {
     /// Aquamarine registers itself at sign-in.
     Registered,
-    /// The member's own app, else the one in `AQUAMARINE_<KEY>_CLIENT_ID`
-    /// and `_CLIENT_SECRET`.
-    App,
+    /// The member's own app, else the one in `AQUAMARINE_<NAME>_CLIENT_ID`
+    /// and `_CLIENT_SECRET`, with this name.
+    App(&'static str),
 }
 
 /// Tools that only read, allowed or not with one switch.
@@ -90,9 +91,26 @@ pub(super) struct Service {
     /// The only tools of the service that may be called. Empty for a service
     /// whose own list is used.
     pub(super) own: &'static [OwnTool],
-    /// Signs in with Google, which documents no `resource` parameter and
-    /// lets a member grant only some of the permissions asked for.
+    /// Whether a sign-in and a refresh send the `resource` parameter. False
+    /// for a service that doesn't document it.
+    pub(super) names_resource: bool,
+    /// Signs in with Google, which lets a member grant only some of the
+    /// permissions asked for.
     pub(super) google: bool,
+}
+
+/// The input schema of a tool that takes a repository: its other properties,
+/// and the names of the required ones, each with a comma before it.
+macro_rules! in_repo {
+    ($properties:literal, $required:literal) => {
+        concat!(
+            r#"{"type":"object","properties":{"owner":{"type":"string","description":"The user or organization that owns the repository."},"repo":{"type":"string","description":"The repository's name without its owner."}"#,
+            $properties,
+            r#"},"required":["owner","repo""#,
+            $required,
+            "]}"
+        )
+    };
 }
 
 /// A service Aquamarine registers itself with. Its permissions and read-only
@@ -116,6 +134,7 @@ const fn registered(
         asks: &[],
         sends: None,
         own: &[],
+        names_resource: true,
         google: false,
     }
 }
@@ -140,7 +159,7 @@ const SERVICES: &[Service] = &[
             "chat:write",
         ],
         authorize_params: &[],
-        client: ClientKind::App,
+        client: ClientKind::App("slack"),
         reads: &[
             Reads {
                 label: "Search messages and channels",
@@ -180,6 +199,7 @@ const SERVICES: &[Service] = &[
             }),
         }),
         own: &[],
+        names_resource: true,
         google: false,
     },
     Service {
@@ -194,7 +214,7 @@ const SERVICES: &[Service] = &[
         // Google gives a refresh token only for offline access, and only
         // after the member has seen the permissions.
         authorize_params: &[("access_type", "offline"), ("prompt", "consent")],
-        client: ClientKind::App,
+        client: ClientKind::App("gmail"),
         reads: &[
             Reads {
                 label: "Search mail",
@@ -245,7 +265,215 @@ const SERVICES: &[Service] = &[
                 adds: "{}",
             },
         ],
+        names_resource: false,
         google: true,
+    },
+    Service {
+        key: "github",
+        name: "GitHub",
+        summary: "Find issues and reviews waiting for you",
+        url: "https://api.githubcopilot.com/mcp/",
+        // A GitHub App's permissions are set on the app, not at sign-in.
+        scopes: &[],
+        authorize_params: &[],
+        client: ClientKind::App("github_app"),
+        reads: &[
+            Reads {
+                label: "Search issues and pull requests",
+                tools: &["github_search_issues", "github_search_pull_requests"],
+            },
+            Reads {
+                label: "Read issues and pull requests",
+                tools: &[
+                    "github_read_issue",
+                    "github_read_issue_comments",
+                    "github_read_pull_request",
+                    "github_read_pull_request_files",
+                    "github_read_pull_request_comments",
+                    "github_read_pull_request_reviews",
+                    "github_read_review_comments",
+                ],
+            },
+            Reads {
+                label: "Search and read files",
+                tools: &["github_search_code", "github_read_file"],
+            },
+        ],
+        unstored: &[],
+        asks: &["Comment", "Open and edit issues"],
+        sends: None,
+        // GitHub's server also has tools that merge, delete and push, so
+        // nothing outside this list may be called. `method` is fixed in
+        // `adds` because `issue_read`, `pull_request_read` and `issue_write`
+        // each do several things.
+        // The searches leave out `user` and `labels`: GitHub answers whole
+        // objects for them, which would fill a result (`RESULT_LIMIT`).
+        own: &[
+            OwnTool {
+                name: "github_search_issues",
+                remote: "search_issues",
+                description: "Finds GitHub issues by meaning, twenty at a time. GitHub notifications can't be read. For what needs the person, search with qualifiers alone: `is:open assignee:@me` for issues assigned to them, `mentions:@me updated:>=2026-01-31` for recent ones that mention them, and github_search_pull_requests for reviews. Answers each issue's number, title and link (html_url), without its text, author or labels.",
+                input_schema: r#"{"type":"object","properties":{"query":{"type":"string","description":"What the issue is about in plain words, without quotes or OR, and qualifiers to narrow it, such as `login fails after a password reset repo:mona/notes is:open label:bug`."},"page":{"type":"integer","minimum":1}},"required":["query"]}"#,
+                takes: &["query", "page"],
+                adds: r#"{"perPage":20,"fields":["number","title","state","html_url","comments","created_at","updated_at"]}"#,
+            },
+            OwnTool {
+                name: "github_search_pull_requests",
+                remote: "search_pull_requests",
+                description: "Finds GitHub pull requests, twenty at a time. For those waiting for the person's review, search `is:open review-requested:@me`; for their own, `is:open author:@me`; for recent ones that mention them, `mentions:@me updated:>=2026-01-31`. Answers each pull request's number, title and link (html_url), without its text or author.",
+                input_schema: r#"{"type":"object","properties":{"query":{"type":"string","description":"A GitHub pull request search, such as `is:open review-requested:@me` or `repo:mona/notes is:merged`."},"page":{"type":"integer","minimum":1}},"required":["query"]}"#,
+                takes: &["query", "page"],
+                adds: r#"{"perPage":20,"fields":["number","title","state","draft","html_url","comments","created_at","updated_at"]}"#,
+            },
+            OwnTool {
+                name: "github_read_issue",
+                remote: "issue_read",
+                description: "Reads one GitHub issue: its text, state, labels and assignees.",
+                input_schema: in_repo!(
+                    r#","issue_number":{"type":"integer"}"#,
+                    r#","issue_number""#
+                ),
+                takes: &["owner", "repo", "issue_number"],
+                adds: r#"{"method":"get"}"#,
+            },
+            OwnTool {
+                name: "github_read_issue_comments",
+                remote: "issue_read",
+                description: "Reads the comments on a GitHub issue, thirty at a time.",
+                input_schema: in_repo!(
+                    r#","issue_number":{"type":"integer"},"page":{"type":"integer","minimum":1}"#,
+                    r#","issue_number""#
+                ),
+                takes: &["owner", "repo", "issue_number", "page"],
+                adds: r#"{"method":"get_comments","perPage":30}"#,
+            },
+            OwnTool {
+                name: "github_read_pull_request",
+                remote: "pull_request_read",
+                description: "Reads one GitHub pull request: its text, state, branches and reviewers.",
+                input_schema: in_repo!(r#","pullNumber":{"type":"integer"}"#, r#","pullNumber""#),
+                takes: &["owner", "repo", "pullNumber"],
+                adds: r#"{"method":"get"}"#,
+            },
+            OwnTool {
+                name: "github_read_pull_request_files",
+                remote: "pull_request_read",
+                description: "Reads the files that a GitHub pull request changes, each with its diff, twenty at a time.",
+                input_schema: in_repo!(
+                    r#","pullNumber":{"type":"integer"},"page":{"type":"integer","minimum":1}"#,
+                    r#","pullNumber""#
+                ),
+                takes: &["owner", "repo", "pullNumber", "page"],
+                adds: r#"{"method":"get_files","perPage":20}"#,
+            },
+            OwnTool {
+                name: "github_read_pull_request_comments",
+                remote: "pull_request_read",
+                description: "Reads the comments in the conversation of a GitHub pull request, thirty at a time. Comments on lines of code are in github_read_review_comments.",
+                input_schema: in_repo!(
+                    r#","pullNumber":{"type":"integer"},"page":{"type":"integer","minimum":1}"#,
+                    r#","pullNumber""#
+                ),
+                takes: &["owner", "repo", "pullNumber", "page"],
+                adds: r#"{"method":"get_comments","perPage":30}"#,
+            },
+            OwnTool {
+                name: "github_read_pull_request_reviews",
+                remote: "pull_request_read",
+                description: "Reads the reviews of a GitHub pull request: who approved it, who asked for changes, and what they wrote.",
+                input_schema: in_repo!(
+                    r#","pullNumber":{"type":"integer"},"page":{"type":"integer","minimum":1}"#,
+                    r#","pullNumber""#
+                ),
+                takes: &["owner", "repo", "pullNumber", "page"],
+                adds: r#"{"method":"get_reviews","perPage":30}"#,
+            },
+            OwnTool {
+                name: "github_read_review_comments",
+                remote: "pull_request_read",
+                description: "Reads the comments on lines of code in a GitHub pull request, by thread. The number after `discussion_r` in a comment's html_url is its commentId.",
+                input_schema: in_repo!(
+                    r#","pullNumber":{"type":"integer"},"after":{"type":"string","description":"The endCursor of the answer before, for its next threads."}"#,
+                    r#","pullNumber""#
+                ),
+                takes: &["owner", "repo", "pullNumber", "after"],
+                adds: r#"{"method":"get_review_comments","perPage":30}"#,
+            },
+            OwnTool {
+                name: "github_search_code",
+                remote: "search_code",
+                description: "Finds text in the files of GitHub repositories, twenty files at a time. It searches all of GitHub, so name the repository with `repo:owner/name`.",
+                input_schema: r#"{"type":"object","properties":{"query":{"type":"string","maxLength":256,"description":"A GitHub code search, such as `retry repo:mona/notes path:src language:go`."},"page":{"type":"integer","minimum":1}},"required":["query"]}"#,
+                takes: &["query", "page"],
+                adds: r#"{"perPage":20,"fields":["name","path","repository","text_matches"]}"#,
+            },
+            OwnTool {
+                name: "github_read_file",
+                remote: "get_file_contents",
+                description: "Reads a file in a GitHub repository, or lists the files of a folder.",
+                input_schema: in_repo!(
+                    r#","path":{"type":"string","description":"The file or folder. Leave it out for the top folder."},"ref":{"type":"string","description":"A branch, tag or commit. Leave it out for the default branch."}"#,
+                    ""
+                ),
+                takes: &["owner", "repo", "path", "ref"],
+                adds: r#"{"fields":["type","name","path","size"]}"#,
+            },
+            OwnTool {
+                name: "github_comment",
+                remote: "add_issue_comment",
+                description: "Comments on a GitHub issue or pull request, as the person.",
+                input_schema: in_repo!(
+                    r#","issue_number":{"type":"integer","description":"The number of the issue or pull request."},"body":{"type":"string","description":"The comment, in Markdown."}"#,
+                    r#","issue_number","body""#
+                ),
+                takes: &["owner", "repo", "issue_number", "body"],
+                adds: "{}",
+            },
+            OwnTool {
+                name: "github_reply_to_review_comment",
+                remote: "add_reply_to_pull_request_comment",
+                description: "Replies to a comment on a line of code in a GitHub pull request, as the person.",
+                input_schema: in_repo!(
+                    r#","pullNumber":{"type":"integer"},"commentId":{"type":"integer","description":"The id of the comment to answer, from github_read_review_comments."},"body":{"type":"string","description":"The reply, in Markdown."}"#,
+                    r#","pullNumber","commentId","body""#
+                ),
+                takes: &["owner", "repo", "pullNumber", "commentId", "body"],
+                adds: "{}",
+            },
+            OwnTool {
+                name: "github_open_issue",
+                remote: "issue_write",
+                description: "Opens a GitHub issue, as the person.",
+                input_schema: in_repo!(
+                    r#","title":{"type":"string"},"body":{"type":"string","description":"In Markdown."},"labels":{"type":"array","items":{"type":"string"}},"assignees":{"type":"array","items":{"type":"string"},"description":"GitHub usernames."}"#,
+                    r#","title""#
+                ),
+                takes: &["owner", "repo", "title", "body", "labels", "assignees"],
+                adds: r#"{"method":"create"}"#,
+            },
+            OwnTool {
+                name: "github_edit_issue",
+                remote: "issue_write",
+                description: "Changes the title, labels or assignees of a GitHub issue, or closes or reopens it, as the person. Send only what changes.",
+                input_schema: in_repo!(
+                    r#","issue_number":{"type":"integer"},"title":{"type":"string"},"labels":{"type":"array","items":{"type":"string"},"description":"Every label the issue should have. Replaces the present ones."},"assignees":{"type":"array","items":{"type":"string"},"description":"The usernames of everyone assigned. Replaces the present ones."},"state":{"type":"string","enum":["open","closed"]},"state_reason":{"type":"string","enum":["completed","not_planned"],"description":"Why it is closed."}"#,
+                    r#","issue_number""#
+                ),
+                takes: &[
+                    "owner",
+                    "repo",
+                    "issue_number",
+                    "title",
+                    "labels",
+                    "assignees",
+                    "state",
+                    "state_reason",
+                ],
+                adds: r#"{"method":"update"}"#,
+            },
+        ],
+        names_resource: false,
+        google: false,
     },
     registered(
         "linear",
@@ -282,7 +510,15 @@ const SERVICES: &[Service] = &[
 /// The services Settings lists. One that Aquamarine registers itself with
 /// goes in once a real registration has been accepted. Fastmail refused one on 2026-12-22:
 /// `invalid_redirect_uri`, "redirect_uri not a valid scheme or host".
-const OFFERED: &[&str] = &["slack", "gmail", "linear", "notion", "todoist", "atlassian"];
+const OFFERED: &[&str] = &[
+    "slack",
+    "gmail",
+    "github",
+    "linear",
+    "notion",
+    "todoist",
+    "atlassian",
+];
 
 pub(super) fn offered() -> impl Iterator<Item = &'static Service> {
     SERVICES.iter().filter(|s| OFFERED.contains(&s.key))
@@ -294,7 +530,8 @@ pub(super) fn service(key: &str) -> Option<&'static Service> {
 
 /// The listed service a stored server reaches: the one it was connected as,
 /// or the one whose address a custom server was given. A service with its own
-/// tool list is reached by any address on its host.
+/// tool list is reached by any address on its host. GitHub's server answers
+/// on a host for each plan too, such as `api.business.githubcopilot.com`.
 pub(super) fn reached(preset: Option<&str>, url: &str) -> Option<&'static Service> {
     let bare = |url: &str| url.trim_end_matches('/').to_ascii_lowercase();
     let host = |url: &str| {
@@ -304,11 +541,19 @@ pub(super) fn reached(preset: Option<&str>, url: &str) -> Option<&'static Servic
             .to_ascii_lowercase();
         Some(host.trim_end_matches('.').to_string())
     };
+    let given = host(url);
+    let on_host = |s: &Service| {
+        given == host(s.url)
+            || (s.key == github::KEY
+                && given.as_deref().is_some_and(|host| {
+                    host == "githubcopilot.com" || host.ends_with(".githubcopilot.com")
+                }))
+    };
     match preset {
         Some(key) => service(key),
         None => SERVICES
             .iter()
-            .find(|s| bare(s.url) == bare(url) || (!s.own.is_empty() && host(s.url) == host(url))),
+            .find(|s| bare(s.url) == bare(url) || (!s.own.is_empty() && on_host(s))),
     }
 }
 
@@ -340,10 +585,11 @@ pub(super) fn send_labels_sql() -> String {
 }
 
 /// Whether a call of `tool` always asks the member first, whatever a server
-/// or a workflow is set to: any tool of a service that messages people,
-/// except those listed as only reading.
+/// or a workflow is set to: any tool of a service that messages people or
+/// has its own tool list, except those listed as only reading.
 pub(super) fn always_asks(preset: Option<&str>, url: &str, tool: &str) -> bool {
-    reached(preset, url).is_some_and(|s| s.sends.is_some() && !s.only_reads(tool))
+    reached(preset, url)
+        .is_some_and(|s| (s.sends.is_some() || !s.own.is_empty()) && !s.only_reads(tool))
 }
 
 impl Service {
@@ -354,12 +600,19 @@ impl Service {
 
     /// Needs an app that a person made, as opposed to registering itself.
     pub(super) fn app(&self) -> bool {
-        self.client == ClientKind::App
+        matches!(self.client, ClientKind::App(_))
     }
 
-    /// The operator set up an app for this service.
+    /// The app the operator set up for this service.
+    fn server_client(&self) -> Option<connections::Credentials> {
+        match self.client {
+            ClientKind::App(name) => connections::credentials(name),
+            ClientKind::Registered => None,
+        }
+    }
+
     pub(super) fn server_app(&self) -> bool {
-        self.app() && connections::credentials(self.key).is_some()
+        self.server_client().is_some()
     }
 
     /// The switch that allows `tool`, if it is listed as one that only reads.
@@ -434,7 +687,7 @@ impl Service {
         let (id, secret) = match own {
             Some(id) => (id.to_string(), own_secret.unwrap_or_default().to_string()),
             None => {
-                let server = connections::credentials(self.key)?;
+                let server = self.server_client()?;
                 (server.client_id, server.client_secret)
             }
         };
@@ -452,13 +705,13 @@ impl Service {
         Some(info)
     }
 
-    /// What a member pastes to make their own app: Slack's manifest, or for
-    /// Google, which has none, the redirect address.
+    /// What a member pastes to make their own app: Slack's manifest, or the
+    /// redirect address for a service that takes none.
     pub(super) fn manifest(&self, redirect_uri: &str) -> Option<String> {
         if !self.app() {
             return None;
         }
-        if self.google {
+        if self.key != "slack" {
             return Some(redirect_uri.to_string());
         }
         let manifest = json!({
@@ -496,6 +749,32 @@ mod tests {
                 false,
             ),
             (Some("linear"), "", "create_issue", false),
+            (Some("github"), "", "github_comment", true),
+            (Some("github"), "", "github_read_issue", false),
+            (
+                None,
+                "https://api.githubcopilot.com/mcp/x/issues",
+                "issue_write",
+                true,
+            ),
+            (
+                None,
+                "https://api.individual.githubcopilot.com/mcp/",
+                "issue_write",
+                true,
+            ),
+            (
+                None,
+                "https://githubcopilot.com.example/mcp/",
+                "issue_write",
+                false,
+            ),
+            (
+                None,
+                "https://notgithubcopilot.com/mcp/",
+                "issue_write",
+                false,
+            ),
         ] {
             assert_eq!(
                 always_asks(preset, url, tool),
@@ -530,9 +809,52 @@ mod tests {
                 "{tool} {arguments}"
             );
         }
-        for own in gmail.own {
-            for text in [own.input_schema, own.adds] {
-                assert!(serde_json::from_str::<Value>(text).is_ok(), "{text}");
+    }
+
+    #[test]
+    fn a_github_tool_fixes_the_method_of_the_call() {
+        let github = service("github").unwrap();
+        let issue = json!({ "owner": "mona", "repo": "notes", "issue_number": 12 });
+        let (remote, sent) = github.call("github_edit_issue", issue.clone()).unwrap();
+        assert_eq!(remote, "issue_write");
+        assert_eq!(sent["method"], "update");
+        let mut other = issue.clone();
+        other["method"] = json!("create");
+        for (tool, arguments) in [
+            ("github_edit_issue", other),
+            ("issue_write", issue),
+            ("merge_pull_request", json!({})),
+        ] {
+            assert_eq!(
+                github.call(tool, arguments.clone()),
+                Err(NOT_LISTED.into()),
+                "{tool} {arguments}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_services_own_tools_hold_valid_json_and_its_switches_name_them() {
+        for service in SERVICES.iter().filter(|s| !s.own.is_empty()) {
+            for own in service.own {
+                let schema: Value = serde_json::from_str(own.input_schema).unwrap();
+                let mut properties: Vec<&str> = schema["properties"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect();
+                let mut takes = own.takes.to_vec();
+                properties.sort_unstable();
+                takes.sort_unstable();
+                // The server writes a message's call itself, from the arguments.
+                if service.sends.is_none_or(|sends| sends.tool != own.name) {
+                    assert_eq!(properties, takes, "{}", own.name);
+                }
+                assert!(serde_json::from_str::<Value>(own.adds).is_ok_and(|v| v.is_object()));
+            }
+            for tool in service.reads.iter().flat_map(|r| r.tools) {
+                assert!(service.own.iter().any(|own| own.name == *tool), "{tool}");
             }
         }
     }

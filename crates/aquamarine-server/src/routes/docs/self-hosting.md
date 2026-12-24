@@ -163,6 +163,17 @@ Members can also connect their own Slack account, which the AI uses. The same Sl
 
 Until Google has verified the app, it shows a warning at sign-in, and at most 100 people can connect. While the app's publishing status is **Testing**, each sign-in ends after 7 days. Without a Gmail app on the server, each member makes one with the steps under **Settings, Integrations, Gmail**.
 
+GitHub is connected by each member too, through a GitHub App. For one app that serves everyone, [register a GitHub App](https://github.com/settings/apps/new). It must be a different app from the one that signs people in to Aquamarine with GitHub:
+
+1. Enter a name, your server's address as the homepage URL and the callback URL `https://<host>/integrations/mcp/callback`.
+2. Leave **Expire user authorization tokens** on. Under **Webhook**, turn **Active** off.
+3. Under **Repository permissions**, set **Contents** to **Read-only**, and **Issues** and **Pull requests** to **Read and write**.
+4. Under **Where can this GitHub App be installed?**, select **Any account**. With **Only on this account**, the app reaches only that account's repositories.
+5. Create the app, copy its client ID and generate a client secret.
+6. Set `AQUAMARINE_GITHUB_APP_CLIENT_ID` and `AQUAMARINE_GITHUB_APP_CLIENT_SECRET`. Also set `AQUAMARINE_GITHUB_APP_SLUG` to the last part of the app's public address, `https://github.com/apps/<slug>`, and Aquamarine links members to the page where they install it. Without it, you have to give them that address yourself.
+
+Each member installs the app on the repositories the AI may use. For an organisation's repositories, one of its owners may have to approve the app first. Without a GitHub App on the server, each member makes one with the steps under **Settings, Integrations, GitHub**.
+
 ## Push notifications
 
 The server can send reminders, digests and reviews to a person's devices through the push service of their browser or phone. It's off by default. To turn it on, make a private key:

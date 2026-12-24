@@ -1909,6 +1909,19 @@ fn partial_import(
     length: usize,
     sent: &[u8],
 ) -> Result<std::net::TcpStream, String> {
+    let head = format!(
+        "Content-Type: multipart/form-data; boundary=contract\r\nContent-Length: {length}\r\n\r\n"
+    );
+    raw_post(ws, "/settings/import", &[head.as_bytes(), sent].concat())
+}
+
+/// A POST over a connection of its own, which the caller can drop. `rest` is
+/// what follows the headers every request has.
+pub(super) fn raw_post(
+    ws: &Workspace,
+    path: &str,
+    rest: &[u8],
+) -> Result<std::net::TcpStream, String> {
     use std::io::Write;
     let base = std::env::var("CONTRACT_BASE_URL").map_err(|e| e.to_string())?;
     let host = base
@@ -1918,15 +1931,14 @@ fn partial_import(
         .to_string();
     let mut stream = std::net::TcpStream::connect(&host).map_err(|e| e.to_string())?;
     let head = format!(
-        "POST /api/v1/settings/import HTTP/1.1\r\nHost: {host}\r\nAccept: application/json\r\n\
-         Authorization: Bearer {}\r\nX-Aquamarine-Account: {}\r\n\
-         Content-Type: multipart/form-data; boundary=contract\r\nContent-Length: {length}\r\n\r\n",
+        "POST /api/v1{path} HTTP/1.1\r\nHost: {host}\r\nAccept: application/json\r\n\
+         Authorization: Bearer {}\r\nX-Aquamarine-Account: {}\r\n",
         ws.token,
         ws.account(),
     );
     stream
         .write_all(head.as_bytes())
-        .and_then(|()| stream.write_all(sent))
+        .and_then(|()| stream.write_all(rest))
         .map_err(|e| e.to_string())?;
     Ok(stream)
 }

@@ -9,7 +9,7 @@ const tick = () => new Promise((r) => setTimeout(r));
 const settle = async () => { for (let i = 0; i < 6; i++) await tick(); };
 
 const service = (key: string, patch: Partial<AiService> = {}): AiService =>
-  ({ key, name: key[0].toUpperCase() + key.slice(1), summary: `About ${key}`, needs_app: false, manifest: null, reads: [], asks: [], account: null, server: null, ...patch });
+  ({ key, name: key[0].toUpperCase() + key.slice(1), summary: `About ${key}`, needs_app: false, manifest: null, reads: [], asks: [], account: null, installed: null, install_url: null, server: null, ...patch });
 const server = (key: string, patch: Partial<AiServer> = {}): AiServer =>
   ({ id: `s-${key}`, name: key, url: `https://${key}.test/mcp`, preset: key, enabled: true, auth_kind: "oauth", header_name: null, header_set: false, oauth_client_id: null, oauth_client_secret_set: false, status: "ready", last_error: null, tools: [], tools_refreshed_at: "2026-12-22T01:00:00Z", ...patch });
 const tool = (name: string, allowed = false) => ({ name, read_only: true, allowed });
@@ -99,12 +99,54 @@ describe("a service's page", () => {
     expect(calls[0].body).toEqual({ preset: "slack", oauth_client_id: "12.34", oauth_client_secret: "shh" });
   });
 
-  it("gives Gmail's own steps, with the redirect address to copy", async () => {
+  it.each([
+    ["gmail", "enable Gmail API and Gmail MCP API"],
+    ["github", "Register a GitHub App"]
+  ])("gives the steps for %s, with the redirect address to copy", async (key, step) => {
     const redirect = "https://aq.test/integrations/mcp/callback";
-    const { el } = await open("integrations/gmail", { services: [service("gmail", { needs_app: true, manifest: redirect })] });
+    const { el } = await open(`integrations/${key}`, { services: [service(key, { needs_app: true, manifest: redirect })] });
     expect(el.querySelector(".token")!.textContent).toBe(redirect);
-    expect(el.querySelector("form .steps")!.textContent).toContain("enable Gmail API and Gmail MCP API");
+    expect(el.querySelector("form .steps")!.textContent).toContain(step);
     expect(el.textContent).not.toContain("Slack");
+  });
+
+  it("says that GitHub's app has no repository, and asks again on return", async () => {
+    const url = "https://github.com/apps/aquamarine-test/installations/new";
+    const github = service("github", { account: "mona", installed: false, install_url: url, server: server("github") });
+    const { el, calls, opened, button } = await open("integrations/github", { services: [github] });
+    const refresh = { method: "POST", path: "/ai/servers/s-github/refresh", body: {} };
+    expect(calls).toEqual([refresh]);
+    expect(el.textContent).toContain("Not installed on any repository");
+    button("Install on GitHub")!.click();
+    await settle();
+    expect(opened.mock.calls.at(-1)![0]).toBe(url);
+
+    // Installed at GitHub meanwhile.
+    github.installed = true;
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(el.textContent).not.toContain("Not installed on any repository");
+    expect(button("Choose on GitHub")).toBeDefined();
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(calls).toEqual([refresh, refresh]);
+  });
+
+  it("doesn't offer to install the member's own GitHub app from the list it opens", async () => {
+    const url = "https://github.com/settings/apps";
+    const github = service("github", { account: "mona", installed: false, install_url: url, server: server("github", { oauth_client_id: "Iv23" }) });
+    const { opened, button } = await open("integrations/github", { services: [github] });
+    expect(button("Install on GitHub")).toBeUndefined();
+    button("Open on GitHub")!.click();
+    await settle();
+    expect(opened.mock.calls.at(-1)![0]).toBe(url);
+  });
+
+  it("says where to ask for GitHub's app when the server doesn't know its page", async () => {
+    const github = service("github", { account: "mona", installed: false, server: server("github") });
+    const { el, button } = await open("integrations/github", { services: [github] });
+    expect(el.textContent).toContain("Ask the server's owner for its install page");
+    expect(button("Install on GitHub")).toBeUndefined();
   });
 
   it("allows one group of reading tools and keeps the others as they were", async () => {

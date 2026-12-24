@@ -19,8 +19,9 @@ import "../styles/change-set.css"
 // dismiss, undo all. A change that uses what another makes is unticked
 // with it and ticked again with it. Past LONG_SET changes, unless the set
 // fills a dialog, the card says what they are by kind and lists them in a
-// sheet. Colours and spacing
-// come from the `--uc-*` tokens in change-set.css, which a theme can set.
+// sheet. Changes to another service are always listed, since what they send
+// can't be taken back. Colours and spacing come from the `--uc-*` tokens in
+// change-set.css, which a theme can set.
 
 export const LONG_SET = 10
 
@@ -90,7 +91,7 @@ export function ChangeSet(props: ChangeSetProps) {
   const applied = () => props.actions.filter((a) => a.status === "applied")
   const undoable = () => applied().filter((a) => a.undoable)
   const ticked = () => proposed().filter((a) => !unticked().has(a.id))
-  const long = () => !props.inDialog && props.actions.length > LONG_SET
+  const long = () => !props.inDialog && props.actions.length > LONG_SET && !props.actions.some((a) => a.remote)
   const foot = () => props.layout === "foot"
   const settled = () => !proposed().length && applied().length === props.actions.length
   const title = createMemo(() => {
