@@ -39,23 +39,24 @@ describe("Tabs", () => {
 // line, or all of them on the one line.
 describe("Tiles on a phone", () => {
   const WIDTH = 390, TILE = 150, STEP = 158;
-  let touch = true;
+  let touch = true, width = WIDTH;
   const root = document.documentElement;
   const style = document.createElement("style");
   style.textContent = '[role="tablist"] { display: grid; }';
 
   beforeEach(() => {
     touch = true;
+    width = WIDTH;
     root.dataset.phone = "on";
     document.head.append(style);
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" && touch, addEventListener() {}, removeEventListener() {} }));
     const at = (el: HTMLElement) => [...el.parentElement!.children].indexOf(el);
     const isTab = (el: Element) => el.getAttribute("role") === "tab";
-    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(WIDTH);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
     vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) { return this.children.length * STEP; });
     vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) { return isTab(this) ? Math.floor(at(this) / 2) * 52 : 0; });
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      return isTab(this) ? new DOMRect(at(this) * STEP - this.parentElement!.scrollLeft, 0, TILE, 44) : new DOMRect(0, 0, WIDTH, 44);
+      return isTab(this) ? new DOMRect(at(this) * STEP - this.parentElement!.scrollLeft, 0, TILE, 44) : new DOMRect(0, 0, width, 44);
     });
   });
   afterEach(() => {
@@ -65,6 +66,7 @@ describe("Tiles on a phone", () => {
     style.remove();
     delete root.dataset.phone;
     delete root.dataset.eink;
+    delete root.dataset.refit;
   });
 
   const tiles = (count: number) => Array.from({ length: count }, (_, i) => ({ id: `t${i}`, label: `Tile ${i}` }));
@@ -99,5 +101,46 @@ describe("Tiles on a phone", () => {
     expect(last().left).toBeGreaterThan(WIDTH);
     setValue("t8");
     await vi.waitFor(() => expect(last().right).toBeLessThanOrEqual(WIDTH));
+  });
+
+  it("bring the chosen one back when their width or text size changes, but not under a finger", async () => {
+    render(() => <Tabs id="t" label="Turned" items={tiles(9)} value="t0" onChange={() => {}} />);
+    const list = screen.getByRole("tablist");
+    const scrollAway = () => { list.scrollLeft = 600; fireEvent.scroll(list); };
+    // jsdom has no ResizeObserver, but the row also fits itself when the root's attributes change.
+    const refit = async () => { root.toggleAttribute("data-refit"); await new Promise((r) => setTimeout(r)); };
+
+    scrollAway();
+    fireEvent.touchStart(list, { touches: [{ identifier: 1, target: list }] });
+    width = 700;
+    await refit();
+    expect(list.scrollLeft).toBe(600);
+
+    // The lift is enough, and a finger elsewhere on the screen doesn't count.
+    fireEvent.touchEnd(list, { touches: [{ identifier: 2, target: document.body }] });
+    expect(list.scrollLeft).toBe(600);
+    await vi.waitFor(() => expect(list.scrollLeft).toBe(0));
+
+    // A drag decides where the row stays.
+    fireEvent.touchStart(list, { touches: [{ identifier: 3, target: list }] });
+    width = WIDTH;
+    await refit();
+    scrollAway();
+    fireEvent.touchEnd(list, { touches: [] });
+    await new Promise((r) => setTimeout(r, 400));
+    await refit();
+    expect(list.scrollLeft).toBe(600);
+
+    // Back from the grid, as when the phone flag arrives late in a frame.
+    delete root.dataset.phone;
+    await refit();
+    root.dataset.phone = "on";
+    await refit();
+    expect(list.scrollLeft).toBe(0);
+
+    scrollAway();
+    style.textContent += '[role="tab"] { font-size: 28px; }';
+    await refit();
+    expect(list.scrollLeft).toBe(0);
   });
 });
