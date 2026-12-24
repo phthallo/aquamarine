@@ -47,7 +47,9 @@ use crate::routes::pages::publications::{self, DISPLAY, Publisher};
 use crate::routes::pages::vault::file_name;
 use crate::routes::pages::{archive_page, canvas, lock, restore_page, save_page, system_folder};
 use crate::routes::tasks::{self, Ws};
-use crate::routes::{ROLES, calendar, notifications, projects, records, routines, sealed, views};
+use crate::routes::{
+    ROLES, about, calendar, notifications, projects, records, routines, sealed, views,
+};
 use crate::webhooks::Events;
 use crate::{ApiError, time};
 
@@ -578,6 +580,14 @@ pub(super) fn tools() -> Vec<Tool> {
             "Search notes, tasks, projects, routines, calendar events (by title and location) and extension records (by their title field); only the families the token can read are searched. Any shared word matches, so use the few words that matter most, with spaces between them in any language. The whole query comes first, then what has the most and rarest of its words; the last results may share only one. The best notes carry `passage`, the part that matched, and `heading`, the section it is in: when the passage isn't enough, read that section with `notes_get`. `cut` says what a long answer left out.",
             json!({ "query": text }),
             &["query"],
+        ),
+        // Answered where the caller's scopes are known, never by `run`.
+        tool(
+            about::TOOL,
+            ANY_READ,
+            about::DESCRIPTION,
+            about::properties(),
+            &["record"],
         ),
         tool(
             "workflows_list",

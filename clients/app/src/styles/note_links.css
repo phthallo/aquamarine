@@ -8,6 +8,7 @@
 .note-links-toggle[aria-expanded="true"] svg { rotate: 90deg; }
 .note-links-days > ul { margin-top: 6px; padding-left: 12px; }
 .note-links-lists > div > .note-links-toggle { margin-top: 6px; }
+.note-links li.kind { margin-left: 0; }
 @media (hover: hover) and (pointer: fine) {
   .note-links-open:hover { color: var(--ink); text-decoration-color: currentColor; }
   .note-links-toggle:hover { color: var(--ink); }

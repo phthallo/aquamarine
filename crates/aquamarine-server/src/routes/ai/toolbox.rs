@@ -2,6 +2,7 @@
 //! in one workspace, and the line a proposed change shows the user.
 use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use aquamarine_core::agent::Call;
 use aquamarine_core::labels::{self, Kind, Labels, Rule, SendRules, Setting, Sink, Verdict};
@@ -23,14 +24,14 @@ use super::extension_tools::{self, Declared};
 use super::history;
 use super::workspace::{self, Writes};
 use super::{existing_records, github, internal, mail, servers, sources, web_fetch, web_search};
-use crate::auth::Session;
+use crate::auth::{self, Session};
 use crate::changes::Maker;
 use crate::json_schema::TOO_MANY_STEPS;
 use crate::key_ring::KeySource;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::tasks::Ws;
 use crate::routes::web_read;
-use crate::routes::{extensions, sealed, workflow_keys};
+use crate::routes::{about, extensions, sealed, workflow_keys};
 use crate::{ApiError, params, time};
 
 pub(super) mod call_tool;
@@ -59,6 +60,8 @@ const RESERVED: &[&str] = &[
 ];
 const NAME_LIMIT: usize = 64;
 pub(super) const RESULT_LIMIT: usize = 20_000;
+/// The longest a run waits for the connections of the record it starts from.
+const CONNECTIONS_WITHIN: Duration = Duration::from_secs(2);
 /// The most characters told of what is wrong with a call's arguments.
 const PROBLEM_CHARS: usize = 1_000;
 
@@ -998,23 +1001,53 @@ impl Toolbox {
                         .as_ref()
                         .is_some_and(|d| &d.install.extension_id == id)
                 });
-                let (own, scopes) = match (&self.limited, &self.caller) {
-                    (Some((extension, scopes)), _) => (extension == id, Some(scopes)),
-                    (None, Some(scopes)) => (false, Some(scopes)),
-                    (None, None) => (false, None),
-                };
-                let allows = |scope: &str| {
-                    scopes.is_none_or(|scopes| {
-                        scopes
-                            .iter()
-                            .any(|granted| crate::auth::covers(granted, scope))
-                    })
-                };
                 extensions::enabled_for(&self.author.preferences, id)
-                    && extensions::visible(install, own, offered, allows)
+                    && extensions::visible(install, false, offered, |scope| self.allows(scope))
             })
             .collect();
         Ok(extensions::listing(&shown, self.journal))
+    }
+
+    /// Whether the run may read what `scope` covers: everything, unless it
+    /// is limited to an extension's scopes, which always reach the
+    /// extension's own records, or to those of a client that sent it input.
+    fn allows(&self, scope: &str) -> bool {
+        let covered = |scopes: &[String]| scopes.iter().any(|granted| auth::covers(granted, scope));
+        self.limited.as_ref().is_none_or(|(extension, scopes)| {
+            scope == auth::extension_scope("read:extensions", extension) || covered(scopes)
+        }) && self.caller.as_ref().is_none_or(|scopes| covered(scopes))
+    }
+
+    /// The connections of the record a run starts from, for its first
+    /// message. Marks the run when some of them are outside text. The run
+    /// starts without them when they can't be read, or not in time. It takes
+    /// its own connection, so the caller must hold none.
+    pub(super) async fn connections(&self, ws: &Ws, reference: &str) -> Option<Value> {
+        let reader = about::Reader {
+            preferences: &self.author.preferences,
+            allows: &|scope| self.allows(scope),
+        };
+        let looked_up = tokio::time::timeout(CONNECTIONS_WITHIN, async {
+            let _turn = about::turn().await;
+            let mut conn = self.author.pool.acquire().await?;
+            about::at_start(&mut conn, ws, &reader, reference).await
+        })
+        .await;
+        let (found, untrusted) = match looked_up {
+            Ok(Ok(found)) => found?,
+            Ok(Err(error)) => {
+                tracing::error!(?error, "a run starts without its record's connections");
+                return None;
+            }
+            Err(_) => {
+                tracing::warn!("a run starts without its record's connections: out of time");
+                return None;
+            }
+        };
+        if untrusted {
+            self.read_outside(Outside::elsewhere());
+        }
+        Some(found)
     }
 
     /// For a keyed run, after every other mode: reads of the collections in
@@ -1657,6 +1690,13 @@ impl Toolbox {
             };
             let reply = workspace::publication(&self.author.pool, &by, &tool.name, &args).await?;
             workspace::for_model(reply)
+        } else if tool.name == about::TOOL {
+            let reader = about::Reader {
+                preferences: &self.author.preferences,
+                allows: &|scope| self.allows(scope),
+            };
+            let found = about::answer(conn, ws, &reader, &args).await;
+            workspace::for_model(workspace::reply(found)?)
         } else {
             // Reads only: whatever a read logs is dropped.
             let mut writes = Writes::of(ws.account_id, self.author.id);

@@ -177,6 +177,14 @@ export interface TimeReport {
   by_tag: { tag: string; minutes: number }[];
 }
 
+// The records connected to one. `kind` is "note" or another of the app's own,
+// or "<extension>/<collection>"; `of` is the record one without a page of its
+// own belongs to. `more` counts those left out, by kind.
+export interface Connections {
+  connections: { kind: string; id: string; title: string | null; of?: string }[];
+  more?: Record<string, number>;
+}
+
 // An encrypted page's text for publishing: `link_targets` maps each
 // lowercased [[link]] to the note it goes to.
 export interface PublishedText { title: string; body: string; link_targets: Record<string, string> }
@@ -404,8 +412,9 @@ export class Api {
   event(id: string) { return this.get<CalendarEvent>(`/calendar_events/${id}`); }
   // The events that replace single occurrences of a repeating event.
   changedOccurrences(seriesId: string) { return this.get<CalendarEvent[]>("/calendar_events", { series_id: seriesId }); }
-  // Plain events only: the device's link index finds the encrypted ones.
-  eventsLinking(ref: string) { return this.get<CalendarEvent[]>("/calendar_events", { reference: ref }); }
+  // What links the record `ref`, of every kind. The server leaves out what is
+  // encrypted: this device's link index finds that.
+  linking(ref: string) { return this.get<Connections>("/about", { ref, linking: "1" }); }
   // `id`: picked by this device and sent on every attempt, so a retried
   // create answers the record the first one made. An encrypted event's id
   // is bound into its ciphertext, so one is always picked for it.

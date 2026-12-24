@@ -37,7 +37,7 @@ function stripPrefix(label: string) {
 }
 
 // Projects and routines are drawn as records.
-function nodeKind(kind: CoreKind | undefined): NodeKind {
+export function nodeKind(kind: CoreKind | undefined): NodeKind {
   return kind === "note" || kind === "task" || kind === "event" ? kind : "record";
 }
 

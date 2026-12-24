@@ -18,10 +18,12 @@ use base64::alphabet::URL_SAFE;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use chrono::NaiveDateTime;
 use chrono_tz::Tz;
+use futures_util::TryStreamExt;
 use serde_json::{Map, Value, json};
 use sqlx::postgres::{PgArguments, PgRow};
 use sqlx::query::Query;
 use sqlx::{FromRow, PgConnection, Postgres, Row};
+use tokio::sync::{Semaphore, mpsc};
 use uuid::Uuid;
 
 use super::extensions::{self, Install};
@@ -342,14 +344,7 @@ impl Record {
         let Some(stored) = self.data.as_deref().filter(|d| !d.is_empty()) else {
             return Ok(Value::Object(Map::new()));
         };
-        let clear = records.at_rest.decrypt(stored).map_err(|_| {
-            tracing::error!(record = %self.id, "extension record data does not decrypt");
-            ApiError::internal()
-        })?;
-        serde_json::from_str(&clear).map_err(|_| {
-            tracing::error!(record = %self.id, "extension record data is not JSON");
-            ApiError::internal()
-        })
+        json_of(self.id, &clear_text(self.id, stored, &records.at_rest)?)
     }
 
     /// `Api::V1::Serializer.serialize(record)`.
@@ -378,6 +373,20 @@ impl Record {
         }
         json
     }
+}
+
+fn clear_text(id: Uuid, stored: &str, at_rest: &at_rest::Key) -> Result<String, ApiError> {
+    at_rest.decrypt(stored).map_err(|_| {
+        tracing::error!(record = %id, "extension record data does not decrypt");
+        ApiError::internal()
+    })
+}
+
+fn json_of(id: Uuid, clear: &str) -> Result<Value, ApiError> {
+    serde_json::from_str(clear).map_err(|_| {
+        tracing::error!(record = %id, "extension record data is not JSON");
+        ApiError::internal()
+    })
 }
 
 fn many(rows: &[PgRow], records: &Records) -> Result<Vec<Value>, ApiError> {
@@ -515,6 +524,67 @@ pub(crate) async fn titled(
         }
     }
     Ok(found)
+}
+
+/// A record of a collection the server can read, as `scan` opens it.
+pub(crate) struct Opened {
+    pub(crate) id: Uuid,
+    pub(crate) updated_at: NaiveDateTime,
+    pub(crate) untrusted: bool,
+    pub(crate) data: Value,
+}
+
+/// The scans that decrypt at once in the server.
+static SCANS: Semaphore = Semaphore::const_new(2);
+/// Rows read ahead of a scan.
+const ROWS_AHEAD: usize = 64;
+
+/// What `pick` makes of each record in a collection that isn't sealed, or
+/// only of those in `ids`. With `holding`, a record whose data lacks that
+/// text is passed over before it is parsed. The decrypting runs on a
+/// blocking thread.
+pub(crate) async fn scan<T: Send + 'static>(
+    conn: &mut PgConnection,
+    records: &Records,
+    ids: Option<&[Uuid]>,
+    holding: Option<String>,
+    mut pick: impl FnMut(Opened) -> Option<T> + Send + 'static,
+) -> Result<Vec<T>, ApiError> {
+    let place = SCANS.acquire().await.ok();
+    let (sender, mut read) = mpsc::channel::<PgRow>(ROWS_AHEAD);
+    let at_rest = records.at_rest.clone();
+    let scanning = tokio::task::spawn_blocking(move || {
+        let _place = place;
+        let mut found = Vec::new();
+        while let Some(row) = read.blocking_recv() {
+            let id: Uuid = row.try_get("id")?;
+            let stored: String = row.try_get("data")?;
+            let clear = clear_text(id, &stored, &at_rest)?;
+            if holding.as_ref().is_some_and(|text| !clear.contains(text)) {
+                continue;
+            }
+            found.extend(pick(Opened {
+                id,
+                updated_at: row.try_get("updated_at")?,
+                untrusted: row.try_get("untrusted")?,
+                data: json_of(id, &clear)?,
+            }));
+        }
+        Ok(found)
+    });
+    let sql = format!(
+        "SELECT id, data, updated_at, untrusted {SCOPE} \
+         AND (ciphertext IS NULL OR ciphertext = '') AND data <> '' \
+         AND ($4::uuid[] IS NULL OR id = ANY($4))"
+    );
+    let mut rows = records.scoped(&sql).bind(ids).fetch(conn);
+    while let Some(row) = rows.try_next().await? {
+        if sender.send(row).await.is_err() {
+            break;
+        }
+    }
+    drop(sender);
+    scanning.await.map_err(|_| ApiError::internal())?
 }
 
 /// `GET .../records/:collection`: `stamps` lists every encrypted record's

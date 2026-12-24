@@ -73,7 +73,6 @@ const NO_VIEW_LEFT = "The extension was updated and no longer has this tab";
 const FOLDER = ".aquamarine/extensions";
 const ROUTE = /^[\w-]+(\/[\w-]+)*$/;
 const REFERENCE_LIMIT = 8;
-const LINK_SCAN_LIMIT = 500;
 
 export type Source = "index" | "folder";
 
@@ -2097,12 +2096,12 @@ export class ExtensionHost extends EventTarget {
     return notesLinking(this.store, `${extensionId}/${recordId}`);
   }
 
-  // Records of running extensions that link `ref`, through the fields their
-  // manifest's `links` name. Each collection is read as its extension, so
-  // encrypted records are searched on the device; only the newest
-  // LINK_SCAN_LIMIT of each are looked at.
-  async recordsLinking(ref: string): Promise<Backlink[]> {
+  // Encrypted records of running extensions that link `ref`, through the
+  // fields their manifest's `links` name. The server finds the others.
+  async sealedRecordsLinking(ref: string): Promise<Backlink[]> {
     const found = await Promise.all([...this.running.values()].flatMap((ext) => ext.manifest.links.map(async (link) => {
+      const keys = await this.collectionKeys(ext, link.collection);
+      if (!keys) return [];
       // What one record links and how its backlink reads, or null when it
       // names no record to show.
       const entry = (id: string, data: Record<string, unknown>) => {
@@ -2112,24 +2111,16 @@ export class ExtensionHost extends EventTarget {
         const label = title.length > 80 ? `${title.slice(0, 79)}…` : title || ext.manifest.name;
         return { refs: link.fields.flatMap((f) => refsIn(data[f])), target: `${ext.manifest.id}/${target}`, label };
       };
-      const keys = await this.collectionKeys(ext, link.collection);
-      if (keys) {
-        const rows = await linkIndexFor(this.store).linking({
-          key: `${ext.manifest.id}/${link.collection} ${JSON.stringify(link)}`,
-          api: ext.api,
-          path: recordsPath(ext, link.collection),
-          extensionId: ext.manifest.id,
-          collection: link.collection,
-          keys,
-          entry
-        }, ref).catch(() => []);
-        return rows.map((e) => ({ ref: e.target, label: e.label, kind: "record" as const }));
-      }
-      const rows = await (HANDLERS["records.list"].call(this, ext, [link.collection, { limit: LINK_SCAN_LIMIT }]) as Promise<StoredRecord[]>).catch(() => []);
-      return (Array.isArray(rows) ? rows : []).flatMap((row) => {
-        const e = entry(row.id, row.data || {});
-        return e && e.refs.includes(ref) ? [{ ref: e.target, label: e.label, kind: "record" as const }] : [];
-      });
+      const rows = await linkIndexFor(this.store).linking({
+        key: `${ext.manifest.id}/${link.collection} ${JSON.stringify(link)}`,
+        api: ext.api,
+        path: recordsPath(ext, link.collection),
+        extensionId: ext.manifest.id,
+        collection: link.collection,
+        keys,
+        entry
+      }, ref).catch(() => []);
+      return rows.map((e) => ({ ref: e.target, label: e.label, kind: "record" as const }));
     })));
     return found.flat();
   }

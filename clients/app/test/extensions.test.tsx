@@ -2801,7 +2801,7 @@ describe("end-to-end encrypted collections", () => {
     const opened = (from: number) => server.state.requests.slice(from)
       .filter((r) => r.path.endsWith("/calendar_events/records") && r.query.includes("ids="))
       .map((r) => new URLSearchParams(r.query).get("ids")!.split(",").sort());
-    const found = async () => (await linkedFrom(store, "people/ada-1"))!.map((l) => [l.label, l.kind]);
+    const found = async () => (await linkedFrom(store, "people/ada-1"))!.links.map((l) => [l.label, l.kind]);
 
     let from = server.state.requests.length;
     expect(await found()).toEqual([["Lunch", "event"]]);

@@ -373,6 +373,14 @@ describe("the demo", () => {
     expect(await receipts(`?after=${encodeURIComponent(page.next)}`)).toEqual(all.slice(2));
   });
 
+  it("lists the recipe and the person that link a person, as the server does", async () => {
+    const backend = new DemoBackend(prefixedStorage(localStorage));
+    const about = async (ref: string) => (await (await call(backend, "GET", `/about?ref=${ref}&linking=1`)).json()).connections;
+    await about("people/none");
+    const maren = backend.state.records!.find((r) => r.data?.name === "Maren Oduya")!;
+    expect((await about(`people/${maren.id}`)).map((c: any) => [c.kind, c.title]).sort()).toEqual([["people/people", "Tobias Feld"], ["recipes/recipes", "Volunteer chili"]]);
+  });
+
   it("has a workflow with a finished run, whose changes can be undone", async () => {
     const backend = new DemoBackend(prefixedStorage(localStorage));
     const read = async (path: string) => (await call(backend, "GET", path)).json();

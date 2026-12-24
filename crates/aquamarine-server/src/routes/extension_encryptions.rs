@@ -24,6 +24,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
+use super::about;
 use super::ai::{self, blocks};
 use super::extension_records as records;
 use super::extensions::{self, CORE, Install};
@@ -1121,6 +1122,25 @@ async fn rewrite_attachments(
     Ok(())
 }
 
+/// Sets the columns of a run whose answer read what is now sealed. `$2` is
+/// [`removed`] and `$3` the time. A failed workflow's error starts with the
+/// replies of its earlier steps, so only the reason stays.
+pub(crate) const REMOVED: &str = "transcript = '[]'::jsonb, question = NULL, \
+     blocks = '[]'::jsonb, context = context - 'search_first' - 'held_reply', \
+     reply = $2, updated_at = $3, \
+     error = coalesce(substring(btrim(error) from '(?:^|\\n)(Step [0-9]+ stopped: [^\\n]*)$'), \
+     split_part(btrim(error), E'\\n', 1))";
+
+/// Sets the columns of a run that keeps its reply and the question it
+/// shows, but not what it was told.
+pub(crate) const UNTOLD: &str = "transcript = '[]'::jsonb, \
+     question = CASE WHEN jsonb_typeof(question) = 'object' \
+     THEN question - 'results' - 'call_id' ELSE question END";
+
+pub(crate) fn removed(name: &str) -> String {
+    format!("Removed: this answer read {name} records that are now end-to-end encrypted.")
+}
+
 /// `ExtensionInstall#redact_ai_history`: earlier AI changes to a collection
 /// that is now end-to-end encrypted kept its data in their arguments,
 /// summary, result and undo snapshot, and a run that called one of its
@@ -1162,9 +1182,6 @@ async fn redact_ai_history(
             _ => Vec::new(),
         },
     };
-    if names.is_empty() {
-        return Ok(());
-    }
     // Without its folder, a waiting `notes_move` would move the note to the
     // top level. In an extension's tool these can be fields with text.
     let kept: &[&str] = if install.core() {
@@ -1193,32 +1210,40 @@ async fn redact_ai_history(
     }
     // Every provider's transcript names a tool as a JSON string. A removed
     // answer without `search_first` isn't labelled "Not from your notes".
-    let patterns: Vec<String> = names
-        .iter()
-        .map(|name| format!("%{}%", like_escape(&Value::from(name.as_str()).to_string())))
-        .collect();
-    sqlx::query(
-        "UPDATE ai_runs SET transcript = '[]'::jsonb, question = NULL, blocks = '[]'::jsonb, \
-         context = context - 'search_first', reply = $3, updated_at = $4 \
-         WHERE account_id = $1 AND transcript::text LIKE ANY($2)",
-    )
-    .bind(account)
-    .bind(&patterns)
-    .bind(format!(
-        "Removed: this answer read {} records that are now end-to-end encrypted.",
-        install.name
+    let named = |name: &str| format!("%{}%", like_escape(&Value::from(name).to_string()));
+    let patterns: Vec<String> = names.iter().map(|name| named(name)).collect();
+    // `about` reads every collection, so it counts only with a record of
+    // this one. Beside an `ask_user` its answer is in the question.
+    let told = about::kept_in_transcripts(&install.extension_id, collection);
+    sqlx::query(&format!(
+        "UPDATE ai_runs SET {REMOVED} WHERE account_id = $1 AND (transcript::text LIKE ANY($4) \
+         OR transcript::text LIKE $5 AND (transcript::text LIKE $6 OR question::text LIKE $6))"
     ))
+    .bind(account)
+    .bind(removed(&install.name))
     .bind(time::now())
+    .bind(&patterns)
+    .bind(named(about::TOOL))
+    .bind(&told)
     .execute(&mut *tx)
     .await?;
+    // The rest were told of a record at the start and may not have used it.
+    if let Some(told) = told {
+        sqlx::query(&format!(
+            "UPDATE ai_runs SET {UNTOLD} WHERE account_id = $1 \
+             AND (transcript::text LIKE $2 OR question::text LIKE $2)"
+        ))
+        .bind(account)
+        .bind(told)
+        .execute(&mut *tx)
+        .await?;
+    }
     // The prompts and quotes cleared above are in the transcripts too. After
-    // the statement above, so an answer that read notes still says so.
+    // the statements above, so an answer that read notes still says so.
     if install.core() && collection == PAGES.table {
-        sqlx::query(
-            "UPDATE ai_runs SET transcript = '[]'::jsonb, question = CASE \
-             WHEN jsonb_typeof(question) = 'object' THEN question - 'results' - 'call_id' \
-             ELSE question END WHERE account_id = $1 AND status <> 'running'",
-        )
+        sqlx::query(&format!(
+            "UPDATE ai_runs SET {UNTOLD} WHERE account_id = $1 AND status <> 'running'"
+        ))
         .bind(account)
         .execute(&mut *tx)
         .await?;
