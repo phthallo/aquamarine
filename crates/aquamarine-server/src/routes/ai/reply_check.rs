@@ -368,7 +368,7 @@ fn miscounts(sentence: &str, did: &Did) -> bool {
 
 /// `text` cut after each line and each full stop, question mark or
 /// exclamation mark that a space follows. The parts joined are `text`.
-fn sentences(text: &str) -> Vec<&str> {
+pub(super) fn sentences(text: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut start = 0;
     let mut ended = false;

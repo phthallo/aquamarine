@@ -154,8 +154,10 @@ export function Records(props: { store: Store; nav: Navigate; block: Extract<AiB
                 <button type="button" class="ai-ref" classList={{ done: state().done }} {...drag} onClick={() => open(item)}>
                   <Icon size={14} class="ref-icon" aria-hidden="true" />
                   <span class="t">{titleOf(item)}</span>
-                  <Show when={when()}>{(text) => <span class="when"><Show when={state().late}><span class="late">Overdue</span>{" "}</Show>{text()}</span>}</Show>
-                  <Show when={item.reason}><span class="why">{item.reason}</span></Show>
+                  <span class="about">
+                    <Show when={when()}>{(text) => <span class="when"><Show when={state().late}><span class="late">Overdue</span>{" "}</Show>{text()}</span>}</Show>
+                    <Show when={item.reason}><span class="why">{item.reason}</span></Show>
+                  </span>
                 </button>
               </li>
             );
