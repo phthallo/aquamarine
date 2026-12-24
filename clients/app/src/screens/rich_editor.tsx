@@ -269,7 +269,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       find.plugin,
       pasteOffersPlugin(paste),
       richSuggestions(suggestions.hooks),
-      slashHint({ shown: () => !coarse(), onOpen: (from) => { if (view) openInsert(view, from); } }),
+      slashHint({ shown: () => !coarse(), matches: (query) => insertRows(query).length > 0, onOpen: (from) => { if (view) openInsert(view, from); } }),
       triggerHint({ chars: () => picker.chars(), shown: () => !coarse(), onOpen: () => { if (view) picker.openHere(typed(view)); } }),
       // "@" over a selection asks an agent about it (G38) and keeps the text.
       new Plugin({ props: { handleTextInput: (v, from, to, text) => text === MENTION && from !== to
@@ -550,7 +550,8 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
   const insertQuery = createMemo(() => inserting()?.query ?? null);
   // Built again only when the menu opens or its filter changes: new rows
   // under a still pointer would fire mouseenter, and so a hover, again.
-  const insertItems = createMemo((): InsertItem[] => {
+  const insertItems = createMemo(() => insertRows(insertQuery() ?? ""));
+  function insertRows(query: string): InsertItem[] {
     // Blocks can't go in a table cell, so they leave the list there.
     const blocks = !view || insertBlock("table")(view.state);
     const all: InsertItem[] = [
@@ -566,9 +567,9 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       ...(["callout", "task"] as const).filter((f) => !view || !active(view.state, f)).map((f) => ({ label: f === "callout" ? "Callout" : "Task list", run: (v: RichView) => runFormat(v, f) })),
       ...(props.references ? linkTriggers(props.references, (v) => picker.openHere(typed(v))) : [])
     ];
-    const q = insertQuery()?.trim().toLowerCase() ?? "";
+    const q = query.trim().toLowerCase();
     return q ? all.filter((item) => item.label.toLowerCase().split(" ").some((w) => w.startsWith(q)) || item.label.toLowerCase().startsWith(q)) : all;
-  });
+  }
   function pickImage(camera: boolean) {
     const input = document.createElement("input");
     input.type = "file";
@@ -583,7 +584,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
   }
   function openInsert(v: RichView, from: number) {
     const anchor = coarse() ? null : rectAnchor(() => { try { return v.coordsAtPos(from); } catch { return null; } }, v.dom);
-    setInserting({ from, query: "", anchor, index: 0 });
+    setInserting({ from, query: slashAt(v.state)?.query ?? "", anchor, index: 0 });
   }
   function insertFromToolbar(button: HTMLElement) {
     if (!view) return;

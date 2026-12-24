@@ -36,11 +36,26 @@ async function caretAfter(selector: string, words: string) {
   getSelection()!.collapse(walk.currentNode, walk.currentNode.nodeValue!.indexOf(words) + words.length);
   document.dispatchEvent(new Event("selectionchange"));
 }
+function insert(selector: string, words: string) {
+  const data = { files: [], items: [], types: ["text/plain"], getData: (type: string) => (/^text/.test(type) && type !== "text/html" ? words : "") };
+  screen.el.querySelector(selector)!.dispatchEvent(Object.assign(new Event("paste", { bubbles: true, cancelable: true }), { clipboardData: data }));
+}
 function press(selector: string, key: string, more: KeyboardEventInit = {}) {
   const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more });
   screen.el.querySelector(selector)!.dispatchEvent(event);
   return event;
 }
+
+it("opens the insert menu with only the rows that match on Tab after '/tab'", async () => {
+  await open({ title: "Trip", body: "Pack\n" });
+  await caretAfter(RICH, "Pack");
+  insert(RICH, " /tab");
+  expect(press(RICH, "Tab").defaultPrevented).toBe(true);
+  await vi.waitFor(() => expect([...document.querySelectorAll("[role=option]")].map((o) => o.textContent)).toEqual(["Table"]));
+  press(RICH, "Tab");
+  expect(text(`${RICH} > p`)).toBe("Pack ");
+  expect(screen.el.querySelector(`${RICH} table`)).not.toBeNull();
+});
 
 describe("writing mode", () => {
   it.each([

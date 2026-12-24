@@ -731,7 +731,7 @@ describe("the insert menu", () => {
   function slashView(source: string, after: string, shown = true) {
     const parsed = fromMarkdown(source);
     const opened: number[] = [];
-    const plugin = slashHint({ shown: () => shown, onOpen: (from) => opened.push(from) });
+    const plugin = slashHint({ shown: () => shown, matches: (query) => "table".startsWith(query), onOpen: (from) => opened.push(from) });
     const view = new EditorView(document.createElement("div"), { state: createState(parsed.doc, { placeholder: "", plugins: [plugin] }) });
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, find(view.state, after).to)));
     const key = (k: string) => view.someProp("handleKeyDown", (f) => f(view, new KeyboardEvent("keydown", { key: k })));
@@ -747,7 +747,8 @@ describe("the insert menu", () => {
     ["after a word, as in a path", "src/\n", "src/", false],
     ["in a code block", "```\n/\n```\n", "/", false],
     ["in inline code", "Run `a /` now\n", "a /", false],
-    ["with text typed after it", "Meet /ta\n", "/ta", false]
+    ["with the start of a row's name after it", "Meet /ta\n", "/ta", true],
+    ["with other text after it", "See /etc\n", "/etc", false]
   ])("shows Tab to insert after a slash %s: %s", (_name, source, after, shown) => {
     const { view, hint, key, opened } = slashView(source, after);
     expect(hint()).toBe(shown ? "Tab to insert" : null);
@@ -768,6 +769,15 @@ describe("the insert menu", () => {
     expect(hint()).toBeNull();
     expect(key("Tab")).toBeFalsy();
     expect(toMarkdown(view.state.doc, parsed)).toBe("Meet /\n");
+    // No row's name starts with "x", and the slash alone matches every row.
+    const { from } = view.state.selection;
+    view.dispatch(view.state.tr.insertText("x"));
+    view.dispatch(view.state.tr.delete(from, from + 1));
+    expect(hint()).toBeNull();
+    // A slash typed again is a new one.
+    view.dispatch(view.state.tr.delete(from - 1, from));
+    view.dispatch(view.state.tr.insertText("/"));
+    expect(hint()).toBe("Tab to insert");
     view.destroy();
   });
 
