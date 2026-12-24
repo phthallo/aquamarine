@@ -1,0 +1,1102 @@
+//! Search by separate words. A note matches when it shares any word with
+//! the query, as written, in another form ("budgeting", "budget"), or, for a
+//! word nothing in the workspace has, spelt nearly the same. The best
+//! matches come first, each with the passage that matched.
+use std::collections::HashMap;
+use std::ops::Range;
+
+use crate::dates::{DateOrder, DayPattern, daily_title_matches, day_patterns};
+use crate::note_write::{headings, section};
+use crate::typo;
+
+/// Words too common to match on.
+const COMMON: &[&str] = &[
+    "a", "about", "after", "again", "all", "also", "am", "an", "and", "any", "are", "as", "at",
+    "be", "been", "before", "being", "but", "by", "can", "could", "did", "do", "does", "doing",
+    "done", "dont", "down", "each", "for", "from", "get", "give", "go", "had", "has", "have", "he",
+    "her", "here", "him", "his", "how", "i", "id", "if", "ill", "im", "in", "into", "is", "it",
+    "its", "ive", "just", "let", "many", "may", "me", "more", "most", "much", "must", "my", "no",
+    "not", "of", "off", "on", "or", "our", "out", "over", "she", "should", "so", "some", "such",
+    "tell", "than", "that", "the", "their", "them", "then", "there", "these", "they", "this",
+    "those", "to", "too", "up", "us", "very", "was", "we", "were", "what", "whats", "when",
+    "where", "which", "while", "who", "whos", "why", "will", "with", "would", "you", "your",
+];
+/// How much of a query is searched for, and how many separate words of it.
+const QUERY_CHARS: usize = 2_000;
+const QUERY_WORDS: usize = 64;
+/// How near each other, in bytes, words count as being in one passage.
+const NEAR: usize = 400;
+/// The most places kept for one note, to see which words are near others.
+const NOTE_HITS: usize = 500;
+/// Words seen in notes whose match is remembered.
+const REMEMBERED: usize = 50_000;
+
+/// How a word of a note matches a word of the query, worst first.
+const SAME_START: u8 = 1;
+const MISSPELT: u8 = 2;
+const OTHER_FORM: u8 = 3;
+const SAME: u8 = 4;
+
+fn worth(quality: u8) -> f64 {
+    match quality {
+        SAME => 1.0,
+        OTHER_FORM => 0.9,
+        MISSPELT => 0.6,
+        SAME_START => 0.3,
+        _ => 0.0,
+    }
+}
+
+/// `text` in lower case without accents.
+fn folded(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_ascii() {
+            out.push(c.to_ascii_lowercase());
+            continue;
+        }
+        for c in c.to_lowercase() {
+            out.push(match c {
+                'à'..='å' | 'ā' | 'ă' | 'ą' => 'a',
+                'ç' | 'ć' | 'č' => 'c',
+                'ď' | 'đ' => 'd',
+                'è'..='ë' | 'ē' | 'ė' | 'ę' | 'ě' => 'e',
+                'ğ' => 'g',
+                'ì'..='ï' | 'ī' | 'ı' => 'i',
+                'ł' => 'l',
+                'ñ' | 'ń' | 'ň' => 'n',
+                'ò'..='ö' | 'ø' | 'ō' | 'ő' => 'o',
+                'ř' => 'r',
+                'ś' | 'š' | 'ş' | 'ș' => 's',
+                'ť' | 'ţ' | 'ț' => 't',
+                'ù'..='ü' | 'ū' | 'ů' | 'ű' => 'u',
+                'ý' | 'ÿ' => 'y',
+                'ź' | 'ż' | 'ž' => 'z',
+                '’' => '\'',
+                '\u{300}'..='\u{36f}' => continue,
+                c => c,
+            });
+        }
+    }
+    out
+}
+
+/// Whether `c` belongs to a script written without spaces between words
+/// (Chinese, Japanese, Thai, Lao, Burmese, Khmer) or, as Korean is, with
+/// endings attached to them. A word of these matches anywhere in the text.
+fn unspaced(c: char) -> bool {
+    matches!(c,
+        '\u{e01}'..='\u{e3a}' | '\u{e40}'..='\u{e4e}'
+        | '\u{e81}'..='\u{ece}'
+        | '\u{1000}'..='\u{103f}' | '\u{1050}'..='\u{108f}'
+        | '\u{1780}'..='\u{17d3}'
+        | '\u{3005}'..='\u{3007}'
+        | '\u{3041}'..='\u{309f}' | '\u{30a1}'..='\u{30fa}' | '\u{30fc}'..='\u{30ff}'
+        | '\u{31f0}'..='\u{31ff}'
+        | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}'
+        | '\u{ac00}'..='\u{d7a3}'
+        | '\u{f900}'..='\u{faff}'
+        | '\u{ff66}'..='\u{ff9f}'
+        | '\u{20000}'..='\u{323af}')
+}
+
+/// The words of folded `text`, each with where it starts. "$1,975" is
+/// "1975", "489.50" stays whole, "Maya's" is "maya", and "COMP2511の" is
+/// "comp2511" and "の".
+fn words(text: &str, mut each: impl FnMut(usize, &str)) {
+    let mut word = String::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        if c.is_alphanumeric() || unspaced(c) {
+            if word.ends_with(|last| unspaced(last) != unspaced(c)) {
+                each(start, &word);
+                word.clear();
+            }
+            if word.is_empty() {
+                start = at;
+            }
+            word.push(c);
+            continue;
+        }
+        let rest = &text[at + c.len_utf8()..];
+        let next = rest.chars().next();
+        if !word.is_empty() && next.is_some_and(char::is_alphanumeric) {
+            let after_digit = word.ends_with(|c: char| c.is_ascii_digit());
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            match c {
+                '\'' => {
+                    let ends = |s: &str| !s.starts_with(char::is_alphanumeric);
+                    if rest.strip_prefix('s').is_some_and(ends) {
+                        chars.next();
+                    } else {
+                        continue;
+                    }
+                }
+                ',' if after_digit && digits == 3 => continue,
+                '.' if after_digit && digits > 0 => {
+                    word.push('.');
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if !word.is_empty() {
+            each(start, &word);
+            word.clear();
+        }
+    }
+    if !word.is_empty() {
+        each(start, &word);
+    }
+}
+
+/// The part of `word` its other forms share: "budget" for "budgeting",
+/// "renew" for "renewal", "489" for "489.50". A word with a digit and a
+/// letter, such as a course code, has no other form.
+fn stem(word: &str) -> String {
+    if let Some((whole, _)) = word.split_once('.') {
+        return whole.to_string();
+    }
+    if !word.is_ascii() || word.len() < 4 || word.bytes().any(|b| b.is_ascii_digit()) {
+        return word.to_string();
+    }
+    let vowel = |s: &str| s.contains(['a', 'e', 'i', 'o', 'u', 'y']);
+    let mut stem = word.to_string();
+    if let Some(s) = stem.strip_suffix("ies").filter(|s| s.len() >= 2) {
+        stem = format!("{s}y");
+    } else if let Some(s) = stem
+        .strip_suffix("es")
+        .filter(|s| s.ends_with(['s', 'x', 'z']) || s.ends_with("ch") || s.ends_with("sh"))
+    {
+        stem = s.to_string();
+    } else if let Some(s) = stem
+        .strip_suffix('s')
+        .filter(|s| !s.ends_with(['s', 'u', 'i']))
+    {
+        stem = s.to_string();
+    }
+    for ending in ["ing", "ed", "ment", "ly", "al"] {
+        let least = if ending.len() == 2 && ending != "ed" {
+            4
+        } else {
+            3
+        };
+        if let Some(s) = stem
+            .strip_suffix(ending)
+            .filter(|s| s.len() >= least && vowel(s))
+        {
+            stem = s.to_string();
+            break;
+        }
+    }
+    if let Some(s) = stem
+        .strip_suffix("ion")
+        .filter(|s| s.len() >= 4 && s.ends_with(['s', 't']))
+    {
+        stem = s.to_string();
+    }
+    if let Some(s) = stem.strip_suffix('e').filter(|s| s.len() >= 3) {
+        stem = s.to_string();
+    }
+    let ends = stem.as_bytes();
+    if ends.len() >= 3 && ends[ends.len() - 1] == ends[ends.len() - 2] {
+        stem.pop();
+    }
+    if let Some(s) = stem.strip_suffix('y') {
+        stem = format!("{s}i");
+    }
+    stem
+}
+
+#[derive(Debug)]
+struct Word {
+    text: String,
+    stem: String,
+    /// Letters only, so a misspelling can be told from another code.
+    letters: bool,
+    unspaced: bool,
+}
+
+/// How `seen`, a word of a note, matches `asked`; 0 when it doesn't.
+fn quality(asked: &Word, seen: &str, seen_stem: &str) -> u8 {
+    if asked.text == seen {
+        return SAME;
+    }
+    // "2.50" and "2.99" are both a form of "2", and not of each other.
+    if asked.stem == seen_stem && !(asked.text.contains('.') && seen.contains('.')) {
+        return OTHER_FORM;
+    }
+    let (long, other) = (asked.text.chars().count(), seen.chars().count());
+    if !asked.letters
+        || long < 4
+        || other < 4
+        || asked.text.chars().next() != seen.chars().next()
+        || !seen.chars().all(char::is_alphabetic)
+    {
+        return 0;
+    }
+    if seen.starts_with(&asked.text) {
+        return MISSPELT;
+    }
+    if long < 5 || other < 5 {
+        return 0;
+    }
+    let edits = if long.min(other) >= 8 { 2 } else { 1 };
+    if typo::distance(&asked.text, seen, edits) <= edits {
+        return MISSPELT;
+    }
+    let shared = asked
+        .text
+        .chars()
+        .zip(seen.chars())
+        .take_while(|(a, b)| a == b)
+        .count();
+    if shared >= 5 { SAME_START } else { 0 }
+}
+
+/// What is searched for.
+#[derive(Debug)]
+pub struct Query {
+    phrase: String,
+    words: Vec<Word>,
+    /// Two neighbouring words written as one, and the words they stand for.
+    joined: HashMap<String, Vec<usize>>,
+    /// The days the query names, and whether it says nothing else.
+    days: Vec<DayPattern>,
+    only_days: bool,
+    /// Whether text that holds the query without a word of it matches.
+    loose: bool,
+}
+
+/// The day that part of a longer query names: "what did I do on 10
+/// November". A part that names a month or a weekday alone is not enough.
+fn day_within(query: &str, order: Option<DateOrder>) -> Vec<DayPattern> {
+    let words: Vec<&str> = query
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .collect();
+    for length in (1..=4).rev() {
+        for (at, part) in words.windows(length).enumerate() {
+            let days = day_patterns(&part.join(" "), order);
+            let full = |d: &DayPattern| d.month.is_some() && d.day.is_some();
+            // "3/4" on its own is as likely an amount as a date.
+            let dated = length > 1
+                || days.iter().all(|d| d.year.is_some())
+                || at
+                    .checked_sub(1)
+                    .is_some_and(|before| words[before] == "on");
+            if !days.is_empty() && days.iter().all(full) && dated {
+                return days;
+            }
+        }
+    }
+    Vec::new()
+}
+
+impl Query {
+    /// Only the first `QUERY_CHARS` characters of `text` are searched for.
+    /// `order` says how a date such as "3/4" in it is read.
+    pub fn new(text: &str, order: Option<DateOrder>) -> Self {
+        let end = text.char_indices().nth(QUERY_CHARS);
+        let text = folded(end.map_or(text, |(end, _)| &text[..end]));
+        let mut days = day_patterns(&text, order);
+        let only_days = !days.is_empty();
+        if !only_days {
+            days = day_within(&text, order);
+        }
+        let whole = text.trim();
+        let phrase = whole
+            .trim_end_matches(['?', '!', '.'])
+            .trim_matches('"')
+            .trim();
+        let phrase = if phrase.is_empty() { whole } else { phrase };
+        let mut all: Vec<String> = Vec::new();
+        words(&text, |_, word| all.push(word.to_string()));
+        let mut found: Vec<Word> = Vec::new();
+        let mut places: Vec<Option<usize>> = Vec::new();
+        for word in &all {
+            let place = found.iter().position(|w| w.text == *word);
+            places.push(place.or_else(|| {
+                if COMMON.contains(&word.as_str()) || found.len() == QUERY_WORDS {
+                    return None;
+                }
+                found.push(Word {
+                    text: word.clone(),
+                    stem: stem(word),
+                    letters: word.chars().all(char::is_alphabetic),
+                    unspaced: word.starts_with(unspaced),
+                });
+                Some(found.len() - 1)
+            }));
+        }
+        let joined = all
+            .windows(2)
+            .zip(places.windows(2))
+            .map(|(pair, places)| (pair.concat(), places.iter().copied().flatten().collect()))
+            .filter(|(_, stands): &(String, Vec<usize>)| !stands.is_empty())
+            .collect();
+        Self {
+            phrase: phrase.to_string(),
+            words: found,
+            joined,
+            days,
+            only_days,
+            loose: true,
+        }
+    }
+
+    /// What someone asked in full. It matches by words and dates only, so
+    /// "hi" doesn't find every note with "this" in it.
+    pub fn question(text: &str, order: Option<DateOrder>) -> Self {
+        Self {
+            loose: false,
+            ..Self::new(text, order)
+        }
+    }
+
+    /// The query's words that `seen` matches, by place, and how well.
+    fn matches(&self, seen: &str) -> Vec<(u8, u8)> {
+        let seen_stem = stem(seen);
+        let mut out: Vec<(u8, u8)> = Vec::new();
+        if let Some(stands) = self.joined.get(seen) {
+            out.extend(stands.iter().map(|w| (*w as u8, SAME)));
+        }
+        let spaced = |(_, word): &(usize, &Word)| !word.unspaced;
+        for (n, word) in self.words.iter().enumerate().filter(spaced) {
+            let quality = quality(word, seen, &seen_stem);
+            if quality > 0 {
+                out.push((n as u8, quality));
+            }
+        }
+        out
+    }
+}
+
+/// One matched word: where it is, which word of the query, how well.
+type Hit = (u32, u8, u8);
+
+/// Matches words of notes, remembering each distinct word's answer.
+struct Matcher<'q> {
+    query: &'q Query,
+    seen: HashMap<String, Vec<(u8, u8)>>,
+}
+
+impl<'q> Matcher<'q> {
+    fn new(query: &'q Query) -> Self {
+        Self {
+            query,
+            seen: HashMap::new(),
+        }
+    }
+
+    /// The words of folded `text` that match, in order.
+    fn hits(&mut self, text: &str) -> Vec<Hit> {
+        let mut out: Vec<Hit> = Vec::new();
+        if self.query.words.is_empty() {
+            return out;
+        }
+        let mut last: (usize, String) = (0, String::new());
+        words(text, |at, word| {
+            // "off site" for "offsite", "COMP 2511" for "COMP2511".
+            if at == last.0 + last.1.len() + 1 {
+                for (n, asked) in self.query.words.iter().enumerate() {
+                    if asked.text.len() == last.1.len() + word.len()
+                        && asked.text.starts_with(&last.1)
+                        && asked.text.ends_with(word)
+                    {
+                        out.push((last.0 as u32, n as u8, SAME));
+                    }
+                }
+            }
+            last.0 = at;
+            let at = at as u32;
+            last.1.clear();
+            last.1.push_str(word);
+            if let Some(found) = self.seen.get(word) {
+                out.extend(found.iter().map(|(n, q)| (at, *n, *q)));
+                return;
+            }
+            let found = self.query.matches(word);
+            out.extend(found.iter().map(|(n, q)| (at, *n, *q)));
+            if self.seen.len() < REMEMBERED {
+                self.seen.insert(word.to_string(), found);
+            }
+        });
+        let before = out.len();
+        for (n, asked) in self.query.words.iter().enumerate() {
+            if asked.unspaced {
+                let places = text.match_indices(&asked.text);
+                out.extend(places.map(|(at, _)| (at as u32, n as u8, SAME)));
+            }
+        }
+        if out.len() > before {
+            out.sort_by_key(|(at, _, _)| *at);
+        }
+        out
+    }
+}
+
+/// Where the phrase is in folded `text`: `Some(true)` at the start of a
+/// word, `Some(false)` only inside one. In a script without spaces it can't
+/// be told, and counts as the start.
+fn holds(text: &str, phrase: &str) -> Option<bool> {
+    let mut inside = None;
+    let anywhere = phrase.starts_with(unspaced);
+    for (at, _) in text.match_indices(phrase) {
+        if anywhere || !text[..at].ends_with(|c: char| c.is_alphanumeric() && !unspaced(c)) {
+            return Some(true);
+        }
+        inside = Some(false);
+    }
+    inside
+}
+
+/// Groups of matches, best first. Within one, the score orders them.
+const TITLE_IS: u8 = 0;
+const TITLE_STARTS: u8 = 1;
+const TITLE_HOLDS: u8 = 2;
+const TEXT_HOLDS: u8 = 3;
+const TITLE_WORDS: u8 = 4;
+const WORDS: u8 = 5;
+const INSIDE_A_WORD: u8 = 6;
+
+struct Seen<T> {
+    item: T,
+    group: u8,
+    /// How well each word of the query matches in the title, and at all.
+    title: Vec<u8>,
+    best: Vec<u8>,
+    hits: Vec<Hit>,
+}
+
+fn raise(best: &mut [u8], hits: &[Hit]) {
+    for (_, word, quality) in hits {
+        let word = usize::from(*word);
+        best[word] = best[word].max(*quality);
+    }
+}
+
+/// A search under way: add every note, newest first, then rank them.
+pub struct Scan<'q, T> {
+    matcher: Matcher<'q>,
+    all: usize,
+    seen: Vec<Seen<T>>,
+}
+
+impl<'q, T> Scan<'q, T> {
+    pub fn new(query: &'q Query) -> Self {
+        Self {
+            matcher: Matcher::new(query),
+            all: 0,
+            seen: Vec::new(),
+        }
+    }
+
+    /// `daily` says that a title that is a date makes this a daily note.
+    pub fn add(&mut self, item: T, title: &str, text: &str, daily: bool) {
+        self.all += 1;
+        let query = self.matcher.query;
+        let phrase = &query.phrase;
+        let named = daily && !query.days.is_empty() && daily_title_matches(title, &query.days);
+        let (title, text) = (folded(title.trim()), folded(text));
+        let in_title = holds(&title, phrase);
+        let mut group = if title == *phrase {
+            TITLE_IS
+        } else if title.starts_with(phrase.as_str()) {
+            TITLE_STARTS
+        } else if in_title == Some(true) {
+            TITLE_HOLDS
+        } else {
+            match holds(&text, phrase) {
+                Some(true) => TEXT_HOLDS,
+                inside if inside.or(in_title).is_some() => INSIDE_A_WORD,
+                _ => WORDS,
+            }
+        };
+        if named {
+            group = group.min(if query.only_days {
+                TITLE_STARTS
+            } else {
+                TEXT_HOLDS
+            });
+        }
+        let mut in_title = vec![0; query.words.len()];
+        raise(&mut in_title, &self.matcher.hits(&title));
+        let mut hits = self.matcher.hits(&text);
+        let mut best = in_title.clone();
+        raise(&mut best, &hits);
+        if (group == WORDS || !(query.loose || named)) && best.iter().all(|q| *q == 0) {
+            return;
+        }
+        hits.truncate(NOTE_HITS);
+        hits.shrink_to_fit();
+        self.seen.push(Seen {
+            item,
+            group,
+            title: in_title,
+            best,
+            hits,
+        });
+    }
+
+    /// The notes that match, best first: the phrase as written, then titles
+    /// with every word, then by how many of the words a note has and how
+    /// rare those are, a word in the title counting twice and so does one
+    /// near the others. Equal ones stay in the order they were added.
+    pub fn ranked(self) -> (Vec<T>, Weights) {
+        let count = self.matcher.query.words.len();
+        let mut weights = Weights::default();
+        for word in 0..count {
+            let qualities = || self.seen.iter().map(|note| note.best[word]);
+            // A near spelling counts only when no note has the word itself.
+            let least = qualities().max().unwrap_or(0).clamp(1, OTHER_FORM);
+            let having = qualities().filter(|q| *q >= least).count() as f64;
+            let rarity = (1.0 + (self.all as f64 - having + 0.5) / (having + 0.5)).ln();
+            weights.0.push((least, rarity));
+        }
+        let mut order: Vec<(u8, f64, T)> = self
+            .seen
+            .into_iter()
+            .filter_map(|note| {
+                let sum = |qualities: &[u8]| -> f64 {
+                    let each = qualities.iter().enumerate();
+                    each.map(|(word, q)| weights.of(word, *q)).sum()
+                };
+                let score = sum(&note.best) + sum(&note.title) + weights.nearest(&note.hits);
+                let every = count > 0 && (0..count).all(|w| weights.of(w, note.title[w]) > 0.0);
+                let group = match note.group {
+                    WORDS | INSIDE_A_WORD if every => TITLE_WORDS,
+                    WORDS if score == 0.0 => return None,
+                    INSIDE_A_WORD if score > 0.0 => WORDS,
+                    group => group,
+                };
+                Some((group, score, note.item))
+            })
+            .collect();
+        order.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+        let items = order.into_iter().map(|(_, _, item)| item).collect();
+        (items, weights)
+    }
+}
+
+/// For each word of a query, the worst match that counts and how rare the
+/// word is in the notes searched.
+#[derive(Debug, Default)]
+pub struct Weights(Vec<(u8, f64)>);
+
+impl Weights {
+    fn of(&self, word: usize, quality: u8) -> f64 {
+        let (least, rarity) = self.0[word];
+        if quality >= least {
+            rarity * worth(quality)
+        } else {
+            0.0
+        }
+    }
+
+    fn sum(&self, hits: impl Iterator<Item = Hit>) -> f64 {
+        let mut best = vec![0.0_f64; self.0.len()];
+        for (_, word, quality) in hits {
+            let word = usize::from(word);
+            best[word] = best[word].max(self.of(word, quality));
+        }
+        best.iter().sum()
+    }
+
+    /// The most that words within `NEAR` of each other come to.
+    fn nearest(&self, hits: &[Hit]) -> f64 {
+        let mut most = 0.0_f64;
+        let mut end = 0;
+        for (n, (from, _, _)) in hits.iter().enumerate() {
+            let before = end;
+            while end < hits.len() && hits[end].0 - from <= NEAR as u32 {
+                end += 1;
+            }
+            // Nothing new came in, so this is part of the one before.
+            if end > before {
+                most = most.max(self.sum(hits[n..end].iter().copied()));
+            }
+        }
+        most
+    }
+}
+
+/// Part of a note that matched, and the heading it is under, in the form
+/// `note_write::section` takes.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Passage {
+    pub text: String,
+    pub heading: Option<String>,
+}
+
+/// A line of a note, or a sentence of a long one.
+struct Piece {
+    range: Range<usize>,
+    /// Whether blank lines come before it, which are shown as one.
+    apart: bool,
+    /// Its length, with the blank line.
+    chars: usize,
+    /// The piece that is the heading this one is under, or is.
+    heading: Option<usize>,
+    hits: Vec<Hit>,
+}
+
+/// The lines of `text` as pieces of at most `limit` characters.
+fn pieces(matcher: &mut Matcher, text: &str, limit: usize) -> (Vec<Piece>, Vec<(usize, String)>) {
+    let lines: Vec<&str> = text.lines().collect();
+    let titles: HashMap<usize, &str> = headings(&lines)
+        .into_iter()
+        .map(|(line, _, title)| (line, title))
+        .collect();
+    let mut out: Vec<Piece> = Vec::new();
+    let mut named: Vec<(usize, String)> = Vec::new();
+    let mut heading = None;
+    let mut from = 0;
+    let mut apart = false;
+    for (n, line) in text.split_inclusive('\n').enumerate() {
+        let title = titles.get(&n);
+        if let Some(title) = title {
+            heading = Some(out.len());
+            named.push((out.len(), (*title).to_string()));
+        }
+        // Room for the blank line that may come before it.
+        for part in sentences(line, limit.saturating_sub(1)) {
+            let shown = line[part.clone()].trim();
+            if shown.is_empty() {
+                apart = true;
+                continue;
+            }
+            out.push(Piece {
+                range: from + part.start..from + part.end,
+                apart,
+                chars: line[part].chars().count() + usize::from(apart),
+                heading,
+                hits: matcher.hits(&folded(shown)),
+            });
+            apart = false;
+        }
+        from += line.len();
+    }
+    (out, named)
+}
+
+/// `line` cut into sentences when it is over half of `limit`, and those
+/// at a space when they are still over it.
+fn sentences(line: &str, limit: usize) -> Vec<Range<usize>> {
+    let long = line.chars().count() > limit / 2;
+    let mut out = Vec::new();
+    let (mut from, mut chars, mut space) = (0, 0, None);
+    let mut ended = false;
+    for (at, c) in line.char_indices().filter(|_| long) {
+        chars += 1;
+        if c.is_whitespace() {
+            let next = at + c.len_utf8();
+            if ended || chars >= limit {
+                out.push(from..next);
+                (from, chars, space) = (next, 0, None);
+            } else {
+                space = Some((next, chars));
+            }
+        } else if chars >= limit {
+            let (next, taken) = space.unwrap_or((at, chars - 1));
+            out.push(from..next);
+            (from, chars, space) = (next, chars - taken, None);
+        }
+        ended = matches!(c, '.' | '!' | '?');
+    }
+    out.push(from..line.len());
+    out
+}
+
+/// The run of unused pieces under one heading, starting with a match, whose
+/// words come to the most in at most `limit` characters.
+fn best_run(
+    pieces: &[Piece],
+    used: &[bool],
+    weights: &Weights,
+    limit: usize,
+) -> Option<Range<usize>> {
+    let mut best: Option<(f64, Range<usize>)> = None;
+    for from in (0..pieces.len()).filter(|n| !used[*n]) {
+        if weights.sum(pieces[from].hits.iter().copied()) == 0.0 {
+            continue;
+        }
+        let (mut to, mut chars) = (from, 0);
+        while to < pieces.len()
+            && !used[to]
+            && pieces[to].heading == pieces[from].heading
+            && chars + pieces[to].chars <= limit
+        {
+            chars += pieces[to].chars;
+            to += 1;
+        }
+        let score = weights.sum(pieces[from..to].iter().flat_map(|p| p.hits.iter().copied()));
+        if to > from && best.as_ref().is_none_or(|(most, _)| score > *most) {
+            best = Some((score, from..to));
+        }
+    }
+    // Room left at the end of a section goes to the lines before the match.
+    best.map(|(_, mut run)| {
+        let mut chars: usize = pieces[run.clone()].iter().map(|p| p.chars).sum();
+        while let Some(before) = run.start.checked_sub(1) {
+            if used[before]
+                || pieces[before].heading != pieces[run.start].heading
+                || chars + pieces[before].chars > limit
+            {
+                break;
+            }
+            chars += pieces[before].chars;
+            run.start = before;
+        }
+        run
+    })
+}
+
+/// The pieces of `run` as text.
+fn shown(text: &str, pieces: &[Piece]) -> String {
+    let mut out = String::new();
+    for piece in pieces {
+        if piece.apart && !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&text[piece.range.clone()]);
+    }
+    out
+}
+
+/// The part of `text` that matches `query` best, at most `limit`
+/// characters, cut at the ends of lines or sentences; the note's start when
+/// only its title matched. None for a note without text.
+pub fn passage(query: &Query, weights: &Weights, text: &str, limit: usize) -> Option<Passage> {
+    let mut matcher = Matcher::new(query);
+    let (pieces, named) = pieces(&mut matcher, text, limit);
+    let used = vec![false; pieces.len()];
+    let skipped = crate::markdown::scan::frontmatter_len(text).unwrap_or(0);
+    let best = best_run(&pieces, &used, weights, limit).map(|mut run| {
+        // Frontmatter shows only from a line that matched.
+        while run.len() > 1
+            && pieces[run.start].range.start < skipped
+            && pieces[run.start].hits.is_empty()
+        {
+            run.start += 1;
+        }
+        run
+    });
+    let run = best.or_else(|| {
+        // Matched by part of a word, by common words or by its title.
+        let holding = |p: &Piece| folded(&text[p.range.clone()]).contains(&query.phrase);
+        let from = pieces
+            .iter()
+            .position(holding)
+            .filter(|_| !query.phrase.is_empty())
+            .or_else(|| pieces.iter().position(|p| p.range.start >= skipped))?;
+        let mut chars = 0;
+        let more = pieces[from..].iter().take_while(|p| {
+            chars += p.chars;
+            chars <= limit && p.heading == pieces[from].heading
+        });
+        Some(from..from + more.count())
+    })?;
+    if run.is_empty() {
+        return None;
+    }
+    let shown = shown(text, &pieces[run.clone()]);
+    let shown = shown.trim();
+    let heading = pieces[run.start]
+        .heading
+        .and_then(|at| named.iter().find(|(piece, _)| *piece == at))
+        // Another section with the same heading, earlier in the note, is
+        // the one that a read by heading would answer.
+        .filter(|(at, title)| {
+            let mut same = named.iter().filter(|(_, t)| t.eq_ignore_ascii_case(title));
+            same.next().is_some_and(|(first, _)| first == at) && section(text, title).is_ok()
+        })
+        .map(|(_, title)| title.clone());
+    Some(Passage {
+        text: shown.to_string(),
+        heading,
+    })
+}
+
+/// `text` cut to the one passage of at most `limit` characters that matches
+/// `query` best, or its start, with "…" where something was left out.
+pub fn shortened(query: &Query, text: &str, limit: usize) -> String {
+    let mut scan = Scan::new(query);
+    scan.add((), "", text, false);
+    let (_, weights) = scan.ranked();
+    let found = passage(query, &weights, text, limit).map_or(String::new(), |p| p.text);
+    let before = if text.trim_start().starts_with(&found) {
+        ""
+    } else {
+        "…"
+    };
+    let after = if text.trim_end().ends_with(&found) {
+        ""
+    } else {
+        "…"
+    };
+    format!("{before}{found}{after}")
+}
+
+/// `text` cut to `limit` characters: its best passages first, then its
+/// start, shown in the note's order under their headings, with "…" where
+/// something was left out.
+pub fn excerpt(query: &Query, weights: &Weights, text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    let mut matcher = Matcher::new(query);
+    let (pieces, _) = pieces(&mut matcher, text, NEAR.min(limit));
+    let mut used = vec![false; pieces.len()];
+    // Room for the last "…" line; the others count with what they surround.
+    let mut left = limit.saturating_sub(2);
+    let cost = |used: &[bool], n: usize| if used[n] { 0 } else { pieces[n].chars };
+    while let Some(run) = best_run(&pieces, &used, weights, NEAR.min(left)) {
+        let chars: usize = pieces[run.clone()].iter().map(|p| p.chars).sum();
+        // Its heading, and a "…" line before each.
+        let heading = pieces[run.start].heading.filter(|h| !run.contains(h));
+        let needed = chars + heading.map_or(0, |h| cost(&used, h)) + 6;
+        if needed > left {
+            break;
+        }
+        left -= needed;
+        used[run].fill(true);
+        if let Some(heading) = heading {
+            used[heading] = true;
+        }
+    }
+    for n in 0..pieces.len() {
+        let chars = cost(&used, n);
+        if chars > left {
+            break;
+        }
+        left -= chars;
+        used[n] = true;
+    }
+    let mut out = String::new();
+    let mut last = None;
+    for (n, piece) in pieces.iter().enumerate().filter(|(n, _)| used[*n]) {
+        if last != n.checked_sub(1) {
+            out.truncate(out.trim_end().len());
+            out.push_str(if out.is_empty() { "…\n" } else { "\n…\n" });
+        } else if piece.apart && !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&text[piece.range.clone()]);
+        last = Some(n);
+    }
+    out.truncate(out.trim_end().len());
+    if last.is_some_and(|n| n + 1 < pieces.len()) {
+        out.push_str("\n…");
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The notes `ask` finds among `(title, text)`, by title.
+    fn found<'a>(ask: &str, notes: &[(&'a str, &str)]) -> Vec<&'a str> {
+        let query = Query::new(ask, None);
+        let mut scan = Scan::new(&query);
+        for (title, text) in notes {
+            scan.add(*title, title, text, true);
+        }
+        scan.ranked().0
+    }
+
+    fn weights(query: &Query, text: &str) -> Weights {
+        let mut scan = Scan::new(query);
+        scan.add((), "", text, false);
+        scan.ranked().1
+    }
+
+    #[test]
+    fn the_phrase_comes_before_titles_and_titles_before_more_words() {
+        let notes = [
+            ("Newest", "a harbour with one lantern"),
+            ("Harbour lantern", "nothing else"),
+            ("Old", "the lantern harbour in full"),
+            ("The lantern harbour walk", ""),
+            ("Lantern harbour", ""),
+            ("Weather", "rain"),
+        ];
+        assert_eq!(
+            found("lantern harbour", &notes),
+            [
+                "Lantern harbour",
+                "The lantern harbour walk",
+                "Old",
+                "Harbour lantern",
+                "Newest"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rare_word_counts_for_more_than_a_common_one() {
+        let notes = [
+            ("One", "team lunch"),
+            ("Two", "team lunch again"),
+            ("Three", "team lunch once more"),
+            ("Four", "the glacier"),
+        ];
+        assert_eq!(found("team glacier", &notes)[0], "Four");
+    }
+
+    #[test]
+    fn codes_and_amounts_match_however_they_are_written() {
+        for (ask, text) in [
+            ("COMP2511", "Room for comp 2511"),
+            ("comp-2511 room", "COMP2511 is in the Quad"),
+            ("$1,975", "a levy of 1975"),
+            ("1975", "a levy of $1,975."),
+            ("489", "paid $489.50"),
+            ("off site", "the offsite"),
+            ("cafe", "Café"),
+        ] {
+            assert_eq!(found(ask, &[("Note", text)]), ["Note"], "{ask}");
+        }
+        for (ask, text) in [
+            ("COMP2511", "COMP2521"),
+            ("1975", "1976"),
+            ("ZX9000", "ZX9001 and 9000"),
+            ("2.50", "2.99"),
+            ("%", "100"),
+            ("f_rn", "ferns"),
+            // As short as "cat" and "car", though longer in bytes.
+            ("мама", "папа"),
+            ("кот", "код"),
+            ("東京", "東北"),
+        ] {
+            assert!(found(ask, &[("Note", text)]).is_empty(), "{ask}");
+        }
+    }
+
+    #[test]
+    fn a_word_matches_inside_text_written_without_spaces() {
+        let notes = [("New", "来週東京へ行く"), ("Old", "東京 まで")];
+        assert_eq!(found("東京", &notes), ["New", "Old"]);
+        for (ask, text) in [
+            ("東京 旅行", "来週東京へ行く"),
+            ("comp2511 lecture", "COMP2511の講義"),
+            ("서울 여행", "서울에서 만나요"),
+            ("น้ำ ปลา", "ดื่มน้ำเยอะ"),
+        ] {
+            let notes = [("Other", "雨 นานา 부산"), ("Note", text)];
+            assert_eq!(found(ask, &notes), ["Note"], "{ask}");
+        }
+        let notes = [("New", "her parents"), ("Old", "the rent")];
+        assert_eq!(found("rent", &notes), ["Old", "New"]);
+    }
+
+    #[test]
+    fn a_date_finds_its_daily_note_inside_a_sentence_too() {
+        let notes = [
+            ("Run plan", "10 laps in November"),
+            ("2026-11-10", "Rain."),
+            ("2026-11-11", "Sun."),
+        ];
+        for ask in ["10 november", "What did I do on 10 November?", "2026-11-10"] {
+            assert_eq!(found(ask, &notes)[0], "2026-11-10", "{ask}");
+        }
+        // A month alone names no day, and "1/2" is an amount here.
+        let notes = [("Dough", "1/2 cup of milk"), ("2026-02-01", "Rain.")];
+        assert_eq!(found("1/2 cup of milk or water", &notes), ["Dough"]);
+        assert_eq!(found("how was February", &notes), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn part_of_a_word_matches_a_search_but_not_a_question() {
+        let matches = |query: Query| {
+            let mut scan = Scan::new(&query);
+            scan.add((), "Ferns", "Water this.", false);
+            !scan.ranked().0.is_empty()
+        };
+        assert!(matches(Query::new("hi", None)));
+        assert!(!matches(Query::question("hi", None)));
+        assert!(!matches(Query::question("", None)));
+        assert!(matches(Query::question("Which ferns?", None)));
+    }
+
+    #[test]
+    fn a_near_spelling_counts_only_when_no_note_has_the_word() {
+        let notes = [("Paint", "quite dry"), ("Plumber", "his quote")];
+        assert_eq!(found("quote", &notes), ["Plumber"]);
+        assert_eq!(found("qoute", &notes), ["Plumber"]);
+    }
+
+    #[test]
+    fn a_passage_names_a_section_that_holds_it() {
+        let text = format!(
+            "---\nkind: log\n---\n# Log\n{}\n## Sink\nThe plumber came.\nHe moved the sink.\n\n## Paint\nWhite.\n",
+            "Nothing to report today.\n".repeat(80)
+        );
+        let query = Query::new("plumber sink", None);
+        let found = passage(&query, &weights(&query, &text), &text, 400).unwrap();
+        assert_eq!(found.heading.as_deref(), Some("Sink"));
+        assert_eq!(found.text, "## Sink\nThe plumber came.\nHe moved the sink.");
+        assert!(section(&text, "Sink").unwrap().contains(&found.text));
+
+        // The second "Day" can't be read by its heading.
+        let text = "## Day\nRain.\n## Day\nThe plumber came.\n";
+        let found = passage(&query, &weights(&query, text), text, 400).unwrap();
+        assert_eq!(found.heading, None);
+        assert!(found.text.contains("plumber"));
+
+        // Only the title matched: the note's start, after its frontmatter.
+        // It stays out of a short note's match too.
+        for line in ["White walls.", "The plumber came."] {
+            let text = format!("---\nkind: log\n---\n{line}\n");
+            let found = passage(&query, &weights(&query, &text), &text, 400).unwrap();
+            assert_eq!(found.text, line);
+        }
+    }
+
+    #[test]
+    fn a_long_line_is_cut_at_sentences() {
+        let line = format!(
+            "{}The plumber quoted for the sink. {}",
+            "It was a long and quiet day. ".repeat(40),
+            "Then it rained. ".repeat(40)
+        );
+        let query = Query::new("plumber quote", None);
+        let found = passage(&query, &weights(&query, &line), &line, 100).unwrap();
+        assert!(found.text.starts_with("The plumber quoted for the sink."));
+        assert!(found.text.ends_with('.'), "{}", found.text);
+        assert!(found.text.chars().count() <= 100);
+
+        // Cut at a space exactly at the limit, after a blank line.
+        let line = format!("Walls.\n\nplumber {}", "abc ".repeat(60));
+        let query = Query::new("plumber", None);
+        let found = passage(&query, &weights(&query, &line), &line, 100).unwrap();
+        assert!(found.text.starts_with("plumber abc"));
+
+        // No sentence and no space to cut at.
+        let line = "é".repeat(1_000);
+        let found = passage(&query, &weights(&query, &line), &line, 100).unwrap();
+        assert!(found.text.chars().count() <= 100);
+    }
+
+    #[test]
+    fn an_excerpt_keeps_the_match_deep_in_a_long_note() {
+        let text = format!(
+            "First line.\n{}## Sink\nThe plumber quoted $2,350.\n{}",
+            "Nothing to report today.\n".repeat(200),
+            "More of the same.\n".repeat(200)
+        );
+        let query = Query::new("plumber quote", None);
+        let cut = excerpt(&query, &weights(&query, &text), &text, 1_500);
+        assert!(cut.starts_with("First line.\n"), "{cut}");
+        assert!(cut.contains("…\n## Sink\nThe plumber quoted $2,350.\n"));
+        assert!(cut.ends_with("\n…"));
+        assert!(cut.chars().count() <= 1_500);
+        assert_eq!(
+            excerpt(&query, &weights(&query, "x"), "Short.\n", 1_500),
+            "Short.\n"
+        );
+    }
+}

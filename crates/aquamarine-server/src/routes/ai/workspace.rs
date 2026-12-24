@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use aquamarine_core::api::tasks::Status;
 use aquamarine_core::dates::DateOrder;
+use aquamarine_core::note_search::Query;
 #[cfg(test)]
 use aquamarine_core::note_write::NoSection;
 use aquamarine_core::note_write::log;
@@ -19,14 +20,19 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 pub(crate) mod dev_agents;
+pub(super) mod found;
 pub(crate) mod handoff;
 pub(crate) mod in_place;
 pub(crate) mod people_pages;
 pub(crate) mod research;
 pub(crate) mod resurfacing;
+#[cfg(test)]
+mod search_quality;
 pub(crate) mod studio_agents;
 pub(crate) mod study_agents;
 pub(crate) mod task_agents;
+
+pub(super) use found::search;
 
 use super::browser::results;
 use super::history;
@@ -36,12 +42,9 @@ use crate::key_ring::{KeySource, Keys};
 use crate::params::{self, Params};
 use crate::routes::pages::publications::{self, DISPLAY, Publisher};
 use crate::routes::pages::vault::file_name;
-use crate::routes::pages::{
-    archive_page, canvas, like_escape, restore_page, save_page, system_folder,
-};
+use crate::routes::pages::{archive_page, canvas, restore_page, save_page, system_folder};
 use crate::routes::tasks::{self, Ws};
-use crate::routes::views::{self, title_rank};
-use crate::routes::{ROLES, calendar, projects, records, routines, sealed};
+use crate::routes::{ROLES, calendar, projects, records, routines, sealed, views};
 use crate::webhooks::Events;
 use crate::{ApiError, time};
 
@@ -280,7 +283,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_list",
             "read:notes",
-            "List active notes, newest first, without bodies. `query` searches titles and bodies; `archived: true` lists archived notes instead; `starred: true` lists only starred notes (`favorite` on a note).",
+            "List active notes, newest first, without bodies. `query` searches titles and bodies like `search`, best match first, with each note's matching `passage` and `heading`; `archived: true` lists archived notes instead; `starred: true` lists only starred notes (`favorite` on a note).",
             json!({
                 "query": text,
                 "archived": { "type": "boolean" },
@@ -541,7 +544,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "search",
             ANY_READ,
-            "Search notes, tasks, projects, routines, calendar events (by title and location) and extension records (by their title field); only the families the token can read are searched. Notes, tasks and events come best title match first: the title equal to the query, then starting with it, then holding it, then a match in the body only.",
+            "Search notes, tasks, projects, routines, calendar events (by title and location) and extension records (by their title field); only the families the token can read are searched. Any shared word matches, so use the few words that matter most, with spaces between them in any language. The whole query comes first, then what has the most and rarest of its words; the last results may share only one. The best notes carry `passage`, the part that matched, and `heading`, the section it is in: when the passage isn't enough, read that section with `notes_get`. `cut` says what a long answer left out.",
             json!({ "query": text }),
             &["query"],
         ),
@@ -2023,48 +2026,6 @@ fn searched(query: &str) -> String {
     params::strip(query).chars().take(QUERY_CHARS).collect()
 }
 
-/// An ILIKE pattern for text holding `searched(query)`, taken literally.
-fn holding(query: &str) -> String {
-    format!("%{}%", like_escape(&searched(query)))
-}
-
-/// `Page.matching` on the plain columns: active pages whose title or body
-/// holds the query, and the daily notes on a date it names, as `/search`
-/// orders them. A sealed page's text is not searched.
-async fn matching(
-    conn: &mut PgConnection,
-    ws: &Ws,
-    keys: Option<&Keys>,
-    query: &str,
-    limit: i64,
-) -> Result<Vec<Value>, ApiError> {
-    let pattern = holding(query);
-    let preferences = crate::preferences::of_account(conn, ws.account_id).await?;
-    let days = views::daily_notes_on(
-        conn,
-        ws.account_id,
-        "archived_at IS NULL",
-        &searched(query),
-        crate::routes::tasks::date_order(&preferences),
-    )
-    .await?;
-    let ids: Vec<Uuid> = sqlx::query_scalar(&format!(
-        "SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL \
-         AND (title ILIKE $2 OR {} ILIKE $2 OR id = ANY($5)) \
-         ORDER BY {}, updated_at DESC LIMIT $3",
-        canvas::SEARCHED_BODY,
-        views::page_rank("$5")
-    ))
-    .bind(ws.account_id)
-    .bind(pattern)
-    .bind(limit)
-    .bind(searched(query))
-    .bind(&days)
-    .fetch_all(&mut *conn)
-    .await?;
-    listed(conn, ws, keys, &ids).await
-}
-
 async fn result(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -2080,21 +2041,19 @@ async fn result(
             let limit = arg(args, "limit").map_or(50, to_i).clamp(1, 200);
             let archived = args.get("archived") == Some(&Value::Bool(true));
             let starred = args.get("starred") == Some(&Value::Bool(true));
-            if present(args, "query") && !archived && !starred {
-                Value::Array(matching(conn, ws, keys, &text(args, "query"), limit).await?)
+            let clause =
+                format!("(archived_at IS NOT NULL) = {archived} AND (NOT {starred} OR favorite)");
+            if present(args, "query") {
+                let query = Query::new(&searched(&text(args, "query")), ws.date_order);
+                let notes = found::notes(conn, account, query, &clause, limit as usize).await?;
+                Value::Array(notes.answered(conn, ws, keys).await?)
             } else {
-                let pattern = present(args, "query").then(|| holding(&text(args, "query")));
                 let ids: Vec<Uuid> = sqlx::query_scalar(&format!(
-                    "SELECT id FROM pages WHERE account_id = $1 AND (archived_at IS NOT NULL) = $3 \
-                     AND ($4::text IS NULL OR title ILIKE $4 OR {} ILIKE $4) \
-                     AND (NOT $5 OR favorite) ORDER BY updated_at DESC LIMIT $2",
-                    canvas::SEARCHED_BODY
+                    "SELECT id FROM pages WHERE account_id = $1 AND {clause} \
+                     ORDER BY updated_at DESC LIMIT $2"
                 ))
                 .bind(account)
                 .bind(limit)
-                .bind(archived)
-                .bind(pattern)
-                .bind(starred)
                 .fetch_all(&mut *conn)
                 .await?;
                 Value::Array(listed(conn, ws, keys, &ids).await?)
@@ -2899,99 +2858,6 @@ fn project_params(args: &Map<String, Value>) -> Params {
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect(),
     )
-}
-
-/// `search`: the families whose read scope `reads` allows; the in-app
-/// assistant reads them all.
-pub(super) async fn search(
-    conn: &mut PgConnection,
-    ws: &Ws,
-    query: &str,
-    reads: impl Fn(&str) -> bool,
-) -> Result<Value, ApiError> {
-    let account = ws.account_id;
-    let pages = if reads("read:notes") {
-        matching(conn, ws, None, query, 20).await?
-    } else {
-        Vec::new()
-    };
-    let pattern = holding(query);
-    let tasks = if reads("read:tasks") {
-        let rows = sqlx::query(&format!(
-            "SELECT {} FROM tasks WHERE account_id = $1 AND (title ILIKE $2 OR notes ILIKE $2) \
-             ORDER BY {}, status = 'done', updated_at DESC LIMIT $3",
-            tasks::COLUMNS,
-            title_rank("title")
-        ))
-        .bind(account)
-        .bind(&pattern)
-        .bind(20_i64)
-        .bind(searched(query))
-        .fetch_all(&mut *conn)
-        .await?;
-        task_values(conn, ws, &tasks::rows(&rows)?).await?
-    } else {
-        json!([])
-    };
-    let projects: Vec<Value> = if reads("read:projects") {
-        let rows = sqlx::query(&format!(
-            "SELECT {} FROM projects WHERE account_id = $1 AND archived_at IS NULL AND name ILIKE $2 \
-             ORDER BY position, created_at",
-            projects::COLUMNS
-        ))
-        .bind(account)
-        .bind(&pattern)
-        .fetch_all(&mut *conn)
-        .await?;
-        rows.iter()
-            .map(|row| Ok(json!(projects::Stored::from(row)?.json(ws.zone))))
-            .collect::<Result<_, sqlx::Error>>()?
-    } else {
-        Vec::new()
-    };
-    let routines = if reads("read:routines") {
-        let ids: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM routines WHERE account_id = $1 AND archived_at IS NULL AND name ILIKE $2 \
-             ORDER BY position, created_at",
-        )
-        .bind(account)
-        .bind(&pattern)
-        .fetch_all(&mut *conn)
-        .await?;
-        serialized(conn, ws, "Routine", &ids).await?
-    } else {
-        Vec::new()
-    };
-    let events = if reads("read:calendar") {
-        views::matching_events(conn, ws, &searched(query), "", 20).await?
-    } else {
-        Vec::new()
-    };
-    let records = if params::blank(query) {
-        Vec::new()
-    } else {
-        let preferences = crate::preferences::of_account(conn, account).await?;
-        let may_read = |id: &str| reads(&crate::auth::extension_scope("read:extensions", id));
-        let at_rest = crate::encryption::key()?;
-        views::matching_records(
-            conn,
-            ws,
-            at_rest,
-            &preferences,
-            &searched(query),
-            None,
-            may_read,
-        )
-        .await?
-    };
-    Ok(json!({
-        "pages": pages,
-        "tasks": tasks,
-        "projects": projects,
-        "routines": routines,
-        "events": events,
-        "records": records,
-    }))
 }
 
 /// The fields of a task that `today` lists.

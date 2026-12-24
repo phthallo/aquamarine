@@ -726,13 +726,9 @@ pub(crate) async fn matching_events(
 /// data is decrypted here to find the title.
 const RECORDS_SCANNED: i64 = 500;
 
-/// Extension records whose title field, as the manifest's `references`
-/// names it, holds `query`, best match first, then newest first. Only the
-/// enabled extensions the token may read are searched, and not their end-to-
-/// end encrypted collections, which the device searches. Each result carries
-/// the title and not the record's data. `may_read` says whether the caller
-/// may read an extension's records.
-pub(crate) async fn matching_records(
+/// The first `SEARCH_LIMIT` of `titled_records`, best match first, then
+/// newest first.
+async fn matching_records(
     conn: &mut PgConnection,
     ws: &Ws,
     at_rest: &crate::at_rest::Key,
@@ -741,7 +737,32 @@ pub(crate) async fn matching_records(
     days: Option<u32>,
     may_read: impl Fn(&str) -> bool,
 ) -> Result<Vec<Value>, ApiError> {
-    let mut found: Vec<(u8, Value)> = Vec::new();
+    let mut found = titled_records(conn, ws, at_rest, preferences, query, days, may_read).await?;
+    // Stable: each collection's records are newest first already.
+    found.sort_by_key(|(title, _)| rank_of(title, query));
+    Ok(found
+        .into_iter()
+        .take(SEARCH_LIMIT as usize)
+        .map(|(_, json)| json)
+        .collect())
+}
+
+/// Extension records whose title field, as the manifest's `references`
+/// names it, holds `query`, each with that title, newest first within a
+/// collection. Only the enabled extensions the token may read are searched,
+/// and not their end-to-end encrypted collections, which the device
+/// searches. Each result carries the title and not the record's data.
+/// `may_read` says whether the caller may read an extension's records.
+pub(crate) async fn titled_records(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    at_rest: &crate::at_rest::Key,
+    preferences: &Value,
+    query: &str,
+    days: Option<u32>,
+    may_read: impl Fn(&str) -> bool,
+) -> Result<Vec<(String, Value)>, ApiError> {
+    let mut found = Vec::new();
     for install in super::extensions::all(conn, ws.account_id).await? {
         if install.core()
             || !super::extensions::enabled_for(preferences, &install.extension_id)
@@ -795,17 +816,11 @@ pub(crate) async fn matching_records(
                 let mut json = record;
                 json["title"] = json!(title);
                 json["view"] = json!(view);
-                found.push((rank_of(&title, query), json));
+                found.push((title, json));
             }
         }
     }
-    // Stable: each collection's records are newest first already.
-    found.sort_by_key(|(rank, _)| *rank);
-    Ok(found
-        .into_iter()
-        .take(SEARCH_LIMIT as usize)
-        .map(|(_, json)| json)
-        .collect())
+    Ok(found)
 }
 
 /// The daily notes, titled YYYY-MM-DD, on the date `query` names however it

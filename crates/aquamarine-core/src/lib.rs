@@ -20,6 +20,8 @@ pub mod meetings;
 pub mod messages;
 #[cfg(feature = "dates")]
 pub mod note_agents;
+#[cfg(feature = "dates")]
+pub mod note_search;
 pub mod note_write;
 #[cfg(feature = "dates")]
 pub mod people;

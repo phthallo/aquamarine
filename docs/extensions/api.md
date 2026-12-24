@@ -378,7 +378,7 @@ signs it out in Settings, Sign-in and devices, under "Apps and tokens".
 
 | Tool | Scope | Arguments | Description |
 | --- | --- | --- | --- |
-| `notes_list` | `read:notes` | `query?`, `limit?` | List active notes, newest first, without bodies. `query` searches titles and bodies. |
+| `notes_list` | `read:notes` | `query?`, `archived?`, `starred?`, `limit?` | List active notes, newest first, without bodies. `query` searches titles and bodies like `search`, best match first. |
 | `notes_get` | `read:notes` | `id`, `heading?` | A note with its body, tags and links. When the note is too long to read whole, `all_headings` lists its headings ahead of the body. With `heading`, only that section comes back, as `section`. A canvas comes back as `canvas`, its cards and the connections between them, in place of a body. |
 | `notes_create` | `write:notes` | `title`, `body?`, `kind?`, `parent_id?`, `tags?` | Create a note, or a folder or section when `kind` is `folder` or `section`. In a workflow run, a new note with no `parent_id` goes in the top-level folder "System". |
 | `notes_archive` | `write:notes` | `id` | Archive a note or folder. A folder's notes move up to where the folder was. |
@@ -402,7 +402,7 @@ signs it out in Settings, Sign-in and devices, under "Apps and tokens".
 | `events_create` | `write:calendar` | `title`, `starts_at`, `ends_at`, `all_day?`, `location?`, `meeting_url?`, `description?`, `tags?`, `record_refs?` | Create a calendar event. |
 | `events_update` | `write:calendar` | `id`, `title?`, `starts_at?`, `ends_at?`, `all_day?`, `location?`, `meeting_url?`, `description?`, `tags?`, `record_refs?` | Change or reschedule a calendar event. |
 | `events_delete` | `write:calendar` | `id`, `confirm?` | Delete a calendar event. |
-| `search` | any `read:` scope | `query` | Search notes, tasks, projects, routines, calendar events (by title and location) and extension records (by their title field). Only the families the token can read are searched. Best title match first: the title is the query, then starts with it, then holds it, then only the body matched. |
+| `search` | any `read:` scope | `query` | Search notes, tasks, projects, routines, calendar events (by title and location) and extension records (by their title field). Only the families the token can read are searched. Any shared word matches; put spaces between words, also in Chinese or Japanese. The whole query comes first, then the records with the most and rarest of its words. `cut` is there when long text was shortened or results were left out to fit. The best notes carry `passage`, the part that matched, and `heading`, the section it is in, which `notes_get` takes. A note with `untrusted: true` holds text from outside the workspace. |
 | `activity_list` | any `read:` scope | `after?`, `limit?`, `writer?`, `record_type?`, `record_id?`, `q?` | Receipts of the changes to the workspace, newest first: who changed which records and when, one receipt per save or AI run. Only the record types the token can read are listed. `writer` is everyone, you, ai, workflows, agents, clients or extensions; `after` is the last answer's `next`. `limit` defaults to 50, at most 200. |
 
 A write's answer carries `receipt_id`, the id of its receipt in `activity_list`.

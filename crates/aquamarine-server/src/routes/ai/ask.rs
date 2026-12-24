@@ -1,9 +1,10 @@
 //! `POST /ask` (`Api::V1::AsksController` and `NoteQuery`): answers a
 //! question from the workspace's notes with the asking member's own model,
 //! the one picked under Settings > Search answers or else their chosen one.
-//! Notes are picked by a plain full-text search.
+//! Notes are picked by the word search the assistant uses.
 use std::time::Duration;
 
+use aquamarine_core::note_search::Query;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -15,10 +16,12 @@ use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 use super::providers::{self, Stored, text_reply};
+use super::workspace::found;
 use super::{internal, require_ai_enabled};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::routes::pages::canvas;
+use crate::routes::tasks::date_order;
 use crate::{ApiError, AppState, preferences};
 
 pub struct AsksController;
@@ -33,7 +36,7 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/ask", post(create))
 }
 
-const NOTE_LIMIT: i64 = 8;
+const NOTE_LIMIT: usize = 8;
 const NOTE_CHARS: usize = 6_000;
 const MAX_TOKENS: u32 = 8_192;
 const RATE: u32 = 20;
@@ -46,8 +49,8 @@ Keep answers short and plain.
 ";
 
 #[derive(FromRow)]
-struct Note {
-    id: Uuid,
+pub(super) struct Note {
+    pub(super) id: Uuid,
     title: Option<String>,
     icon: Option<String>,
     body: Option<String>,
@@ -81,6 +84,7 @@ async fn create(
     params: Params,
 ) -> Result<Response, ApiError> {
     require_ai_enabled(&ctx.user)?;
+    let turn = found::turn().await;
     let mut conn = state.pool.acquire().await?;
     let Some(provider) = answering(&mut conn, &ctx).await? else {
         return Err(ApiError::forbidden(NO_MODEL));
@@ -106,7 +110,7 @@ async fn create(
         ));
     }
     let notes = pick(&mut conn, ctx.account.id, &question).await?;
-    drop(conn);
+    drop((conn, turn));
     if notes.is_empty() {
         return Ok(failed("Nothing in your notes matched.", &[]));
     }
@@ -137,32 +141,46 @@ pub(crate) async fn answering<C: Controller>(
 
 /// `pick`: the active notes that match the question, best first. A canvas
 /// is read, matched and quoted by its cards' text, not its JSON.
-async fn pick(
+pub(super) async fn pick(
     conn: &mut PgConnection,
     account: Uuid,
     question: &str,
 ) -> Result<Vec<Note>, sqlx::Error> {
-    let text = canvas::SEARCHED_BODY;
-    let vector = format!("to_tsvector('english', title || ' ' || {text})");
-    sqlx::query_as(&format!(
-        "SELECT id, title, icon, {text} AS body FROM pages \
-         WHERE account_id = $1 AND archived_at IS NULL AND kind IN ('page', 'canvas') \
-         AND {vector} @@ plainto_tsquery('english', $2) \
-         ORDER BY ts_rank({vector}, plainto_tsquery('english', $2)) DESC LIMIT $3"
+    let clause = "archived_at IS NULL AND kind IN ('page', 'canvas')";
+    answering_notes(conn, account, question, clause, (NOTE_LIMIT, NOTE_CHARS)).await
+}
+
+/// The first `limit` notes that `clause` allows and that share a word with
+/// `question`, best first, each cut to the passages that match it best, at
+/// most `chars` characters.
+async fn answering_notes(
+    conn: &mut PgConnection,
+    account: Uuid,
+    question: &str,
+    clause: &str,
+    (limit, chars): (usize, usize),
+) -> Result<Vec<Note>, sqlx::Error> {
+    let order = date_order(&preferences::of_account(conn, account).await?);
+    let query = Query::question(question, order);
+    let found = found::notes(conn, account, query, clause, limit).await?;
+    let mut notes: Vec<Note> = sqlx::query_as(&format!(
+        "SELECT id, title, icon, {} AS body FROM pages WHERE account_id = $1 AND id = ANY($2)",
+        canvas::SEARCHED_BODY
     ))
     .bind(account)
-    .bind(question)
-    .bind(NOTE_LIMIT)
+    .bind(&found.ids)
     .fetch_all(&mut *conn)
-    .await
+    .await?;
+    notes.sort_by_key(|note| found.ids.iter().position(|id| *id == note.id));
+    for note in &mut notes {
+        note.body = note.body.take().map(|body| found.excerpt(&body, chars));
+    }
+    Ok(notes)
 }
 
 /// Notes a search-first answer starts from, and how much of each.
 pub(crate) const FOUND_LIMIT: i64 = 5;
 pub(crate) const FOUND_CHARS: usize = 1_500;
-/// Words this long also match by their first [`PREFIX_CHARS`] letters.
-const PREFIX_FROM: usize = 5;
-const PREFIX_CHARS: usize = 4;
 
 /// A note a search-first answer starts from.
 pub(crate) struct Found {
@@ -180,61 +198,18 @@ pub(crate) async fn found(
     account: Uuid,
     question: &str,
 ) -> Result<Vec<Found>, sqlx::Error> {
-    let lexemes: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT lexeme FROM unnest(to_tsvector('english', $1)) ORDER BY lexeme",
-    )
-    .bind(question)
-    .fetch_all(&mut *conn)
-    .await?;
-    let Some(query) = or_query(&lexemes) else {
-        return Ok(Vec::new());
-    };
-    let text = canvas::SEARCHED_BODY;
-    let vector = format!("to_tsvector('english', title || ' ' || {text})");
-    let notes: Vec<Note> = sqlx::query_as(&format!(
-        "SELECT id, title, icon, {text} AS body FROM pages \
-         WHERE account_id = $1 AND archived_at IS NULL AND ciphertext IS NULL \
-         AND NOT template AND NOT draft AND kind IN ('page', 'canvas') \
-         AND {vector} @@ $2::tsquery \
-         ORDER BY ts_rank({vector}, $2::tsquery) DESC, updated_at DESC LIMIT $3"
-    ))
-    .bind(account)
-    .bind(&query)
-    .bind(FOUND_LIMIT)
-    .fetch_all(&mut *conn)
-    .await?;
+    let clause = "archived_at IS NULL AND ciphertext IS NULL \
+                  AND NOT template AND NOT draft AND kind IN ('page', 'canvas')";
+    let cut = (FOUND_LIMIT as usize, FOUND_CHARS);
+    let notes = answering_notes(conn, account, question, clause, cut).await?;
     Ok(notes
         .into_iter()
         .map(|note| Found {
             id: note.id,
             title: note.display_title().to_string(),
-            text: note
-                .body
-                .as_deref()
-                .unwrap_or("")
-                .chars()
-                .take(FOUND_CHARS)
-                .collect(),
+            text: note.body.unwrap_or_default(),
         })
         .collect())
-}
-
-/// The lexemes as one OR query, each quoted, and a long one also by its
-/// first letters, so one typo after them still matches.
-fn or_query(lexemes: &[String]) -> Option<String> {
-    let quoted = |word: &str| format!("'{}'", word.replace('\\', "").replace('\'', "''"));
-    let mut terms: Vec<String> = Vec::new();
-    for lexeme in lexemes.iter().filter(|l| !l.is_empty()) {
-        terms.push(quoted(lexeme));
-        if lexeme.chars().count() >= PREFIX_FROM {
-            let prefix: String = lexeme.chars().take(PREFIX_CHARS).collect();
-            let term = format!("{}:*", quoted(&prefix));
-            if !terms.contains(&term) {
-                terms.push(term);
-            }
-        }
-    }
-    (!terms.is_empty()).then(|| terms.join(" | "))
 }
 
 fn prompt(question: &str, notes: &[Note]) -> String {
