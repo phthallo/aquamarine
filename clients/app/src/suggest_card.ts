@@ -15,7 +15,25 @@ const CLAUSE_BREAK = /(?:[;]\s*|,\s+(?=(?:so|but|then|because|and then|which|aft
 const LEADING_FILLER = /^(?:(?:so|and|then|but|also|ok|okay|well|because|i|we|gotta|got\s+to|(?:need|have|has)\s+(?:to|2)|must|pls|plz|please|don'?t\s+forget(?:\s+to)?|remember\s+to|todo:?)\b[\s,:]*)+/i;
 const DANGLING = /\s+(?:for|on|at|by|due|from|until|till|in|to|before|b4)$/i;
 const DANGLING_ONLY = /(?:^|\s)(?:for|on|at|by|due|from|until|till|in|to|before|b4)\s*$/i;
+// Words that join a day to others, with none of their own to say: the "to" of
+// "from friday to monday".
+const JOINING_ONLY = /^(?:(?:for|on|at|by|due|from|until|till|in|to|before|b4|after|between|through|and|or|then|plus|also|but|so|&)(?:[\s,;&/–—-]+|$))+$/i;
 const MARKERS = /^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+|>\s*)/;
+
+// Inline code in Markdown: its backticks, and what is between them.
+const CODE = /(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g;
+// A letter that nobody types stands for each character of inline code while
+// words are parted, so that code counts as a word and no full stop, mark or
+// day in it is read.
+export const CODE_CHAR = "\uA78F";
+
+// `text` with its inline code hidden, at the same offsets. In the rich editor
+// `text` has U+FFFC for code, and `words` is the same text with the code in it.
+// A pipe stays, as it parts table cells even in code.
+export const hideCode = (text: string, words?: string) =>
+  words == null
+    ? text.replace(CODE, (code) => code.replace(/(?!\\\|)[^|]/g, CODE_CHAR))
+    : text.replace(/\uFFFC/g, (mask, at: number) => (words[at] === mask ? mask : CODE_CHAR));
 
 // A row of a Markdown table with its outer pipes.
 export const TABLE_ROW = /^\s*\|.*\|\s*$/;
@@ -29,7 +47,7 @@ export const cellPipes = (text: string) => [...text.matchAll(/\\.|\[\[[^\]\n]*\]
 export function sentenceBounds(text: string, from: number, to: number): [number, number] {
   let start = 0;
   let end = text.length;
-  const breaks = [...text.matchAll(SENTENCE_BREAK), ...(TABLE_ROW.test(text) ? cellPipes(text) : [])].sort((a, b) => a.index! - b.index!);
+  const breaks = [...hideCode(text).matchAll(SENTENCE_BREAK), ...(TABLE_ROW.test(text) ? cellPipes(text) : [])].sort((a, b) => a.index! - b.index!);
   for (const m of breaks) {
     const at = m.index!;
     if (at + m[0].length <= from) start = at + m[0].length;
@@ -59,6 +77,7 @@ function daysBeside(text: string, from: number, to: number, days: Span[]) {
 // words between two days part at a comma, else at an "and". Without either
 // they go with the next day, unless each day stands before its words.
 export function clauseBounds(text: string, from: number, to: number, days: Span[]): [number, number] {
+  text = hideCode(text);
   const [start, end] = sentenceBounds(text, from, to);
   const here = [...daysBeside(text, from, to, days), ...repeatsBeside(text, start, end, { from, to }, days)].sort((a, b) => a.from - b.from);
   const open = [...here.filter((d) => !d.made), { from, to }].sort((a, b) => a.from - b.from);
@@ -100,9 +119,11 @@ function planAfter(words: string, day: string) {
 // [start, end) of the words a title from the phrase at [from, to) is made
 // of, phrase included: what a link to that record replaces. "tomorrow" in
 // "tomorrow evening dinner at 7pm" takes the words of the time as well.
-export function titleBounds(text: string, from: number, to: number, days: Span[] = []): [number, number] {
+// `words` is as in hideCode, here and below.
+export function titleBounds(text: string, from: number, to: number, days: Span[] = [], words?: string): [number, number] {
+  const lent = titleFrom(text, from, to, days, words)?.day;
+  text = hideCode(text, words);
   let [start, end] = clauseBounds(text, from, to, days);
-  const lent = titleFrom(text, from, to, days)?.day;
   if (lent && lent.from !== from) {
     const between = lent.from < from ? text.slice(lent.to, from) : text.slice(to, lent.from);
     const [a, b] = clauseBounds(text, lent.from, lent.to, days);
@@ -273,7 +294,7 @@ function trimmed(text: string, from: number, to: number, first: boolean, last: b
   return [from, Math.max(from, to)];
 }
 
-const STYLES = [/\*\*\*/g, /(?<!\*)\*\*(?!\*)/g,/(?<!\*)(?:(?<=\S)\*|\*(?=\S))(?!\*)/g, /~~/g, /==/g, /`/g, /(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu];
+const STYLES = [/\*\*\*/g, /(?<!\*)\*\*(?!\*)/g,/(?<!\*)(?:(?<=\S)\*|\*(?=\S))(?!\*)/g, /~~/g, /==/g, /(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu];
 
 // The text at [from, to) without its paired Markdown marks.
 function unmarked(text: string, from: number, to: number) {
@@ -289,7 +310,8 @@ function unmarked(text: string, from: number, to: number) {
 
 // [from, to) with both or neither of each pair of Markdown marks, as a link
 // keeps one apart from the other: "**call mum" before "on friday**" loses its
-// mark, and "call **mum" takes in the rest of the bold words.
+// mark, and "call **mum" takes in the rest of the bold words. Inline code is
+// taken whole.
 function paired(text: string, [from, to]: [number, number]): [number, number] {
   for (const style of STYLES) {
     const marks = [...text.matchAll(style)].map((m) => ({ from: m.index!, to: m.index! + m[0].length }));
@@ -304,6 +326,8 @@ function paired(text: string, [from, to]: [number, number]): [number, number] {
     else if (before.length % 2) from = before.at(-1)!.from;
     else to = marks.find((m) => m.from >= to)?.to ?? odd.from;
   }
+  while (text[from] === CODE_CHAR && text[from - 1] === CODE_CHAR) from--;
+  while (text[to - 1] === CODE_CHAR && text[to] === CODE_CHAR) to++;
   return [from, to];
 }
 
@@ -314,9 +338,11 @@ function paired(text: string, [from, to]: [number, number]): [number, number] {
 // between them the longest one with a day is linked. Words that are only a day
 // are linked whole. The editor draws the record's `title` in a link without a
 // day, so the link takes in the words that the title would repeat beside it:
-// all of them when the title is `dated`.
-export function linkBounds(text: string, days: Span[], links: Span[] = [], title: { text: string; dated: boolean } = { text: "", dated: false }): [number, number] {
+// all of them when the title is `dated`. `words` is `text` with its inline code
+// in it, for a `text` that has it hidden already.
+export function linkBounds(text: string, days: Span[], links: Span[] = [], title: { text: string; dated: boolean } = { text: "", dated: false }, words = text): [number, number] {
   if (title.dated && days.length) return linkBounds(text, [], links);
+  text = hideCode(text);
   const named = [...days.map((d) => ({ ...d, day: true })), ...links.map((l) => ({ ...l, day: false }))].sort((a, b) => a.from - b.from);
   if (!named.length) return [0, text.length];
   const stays = named.map((n, i) => {
@@ -330,23 +356,23 @@ export function linkBounds(text: string, days: Span[], links: Span[] = [], title
     const [before, after] = [stays[i - 1], stays[i]];
     if (before && !before.day) joins = false;
     const [from, to] = trimmed(text, before?.to ?? 0, after?.from ?? text.length, !!before, !after);
-    if (!WORDS.test(text.slice(from, to))) continue;
+    if (!WORDS.test(text.slice(from, to)) || JOINING_ONLY.test(text.slice(from, to))) continue;
     parts.push({ from: joins ? parts.pop()!.from : from, to, day: !!before?.day || !!after?.day });
     joins = true;
   }
   let best: { at: [number, number]; day: boolean; size: number } | null = null;
   for (const { from, to, day } of parts) {
     const at = paired(text, [from, to]);
-    const words = text.slice(...at);
-    if (!WORDS.test(words)) continue;
+    const part = text.slice(...at);
+    if (!WORDS.test(part)) continue;
     // An address in Markdown is not something the person reads.
-    const size = words.replace(LINKED, "").trim().length;
+    const size = part.replace(LINKED, "").trim().length;
     if (!best || (day === best.day ? size > best.size : day)) best = { at, day, size };
   }
   if (best) {
     const [from, to] = best.at;
     const first = Math.max(0, ...links.filter((l) => l.to <= from).map((l) => l.to));
-    const [less, more] = repeated(title.text, text.slice(first, from), text.slice(to, links.find((l) => l.from >= to)?.from));
+    const [less, more] = repeated(title.text, words.slice(first, from), words.slice(to, links.find((l) => l.from >= to)?.from));
     return less || more ? paired(text, [from - less, to + more]) : best.at;
   }
   return links.length ? [days[0]?.from ?? 0, days[0]?.to ?? 0] : [0, text.length];
@@ -372,7 +398,9 @@ function repeated(title: string, before: string, after: string): [number, number
 // with nothing but day words between them: the day is that record's. `apart`
 // when a comma or "and" parts them and the day has words of its own, which
 // may be about something else.
-export function linkBeside(text: string, from: number, to: number, days: Span[]): { link: Span; apart: boolean } | null {
+export function linkBeside(text: string, from: number, to: number, days: Span[], words?: string): { link: Span; apart: boolean } | null {
+  const own = clauseTitle(text, from, to, days, words);
+  text = hideCode(text, words);
   const [start, end] = sentenceBounds(text, from, to);
   for (const link of days) {
     if (!link.made || link.to <= start || link.from >= end) continue;
@@ -382,7 +410,7 @@ export function linkBeside(text: string, from: number, to: number, days: Span[])
     const between = linkFirst ? text.slice(link.to, first) : text.slice(last, link.from);
     const [x, y] = trimmed(between, 0, between.length, true, false);
     if (/[\p{L}\p{N}]/u.test(between.slice(x, y).replace(LINKED, ""))) continue;
-    return { link, apart: (COMMA.test(between) || AND.test(between)) && !!clauseTitle(text, from, to, days) };
+    return { link, apart: (COMMA.test(between) || AND.test(between)) && !!own };
   }
   return null;
 }
@@ -393,38 +421,46 @@ export function linkBeside(text: string, from: number, to: number, days: Span[])
 // title is left, so the card shows a blank rather than a guess. With other
 // `days` in the sentence, only the words that go with this one; a day with
 // none of its own takes those of the nearest ("dentist Tue and Fri").
-export function sentenceTitle(text: string, from: number, to: number, days: Span[] = []) {
-  return titleFrom(text, from, to, days)?.title ?? "";
+export function sentenceTitle(text: string, from: number, to: number, days: Span[] = [], words?: string) {
+  return titleFrom(text, from, to, days, words)?.title ?? "";
 }
 
 // sentenceTitle and the day whose words it is made of.
-function titleFrom(text: string, from: number, to: number, days: Span[]): { title: string; day: Span } | null {
+function titleFrom(text: string, from: number, to: number, days: Span[], words?: string): { title: string; day: Span } | null {
   const others = daysBeside(text, from, to, days).filter((d) => !d.made).sort((a, b) => Math.abs(a.from - from) - Math.abs(b.from - from));
   for (const day of [{ from, to }, ...others]) {
-    const title = clauseTitle(text, day.from, day.to, days);
+    const title = clauseTitle(text, day.from, day.to, days, words);
     if (title) return { title, day };
   }
   return null;
 }
 
-function clauseTitle(text: string, from: number, to: number, days: Span[]) {
+function clauseTitle(text: string, from: number, to: number, days: Span[], words?: string) {
+  // Its code without the backticks.
+  const shown = words ?? text.replace(CODE, (_, ticks: string, code: string) => ticks.replace(/`/g, "￼") + code + ticks.replace(/`/g, "￼"));
+  text = hideCode(text, words);
   const [start, end] = clauseBounds(text, from, to, days);
   const [first, last] = from < to ? dayWords(text, start, end, { from, to }) : [from, to];
   let cut = start;
   for (const m of text.slice(start, first).matchAll(CLAUSE_BREAK)) cut = start + m.index! + m[0].length;
+  const code = [[cut, first], [last, end]].flatMap(([a, b]) => shown.slice(a, b).split("").filter((_, i) => text[a + i] === CODE_CHAR));
   // U+FFFC stands in for a link node, which has no words to keep.
   let title = `${unmarked(text, cut, first).replace(MARKERS, "")} ${unmarked(text, last, end)}`
     .replaceAll("￼", "")
     .replace(/\s+/g, " ")
     .trim()
     .replace(LEADING_FILLER, "")
-    .replace(/^[\s,;:.-]+|[\s,;:.!?-]+$/g, "");
+    .replace(/^[\s,;:.-]+|[\s,;:.!?-]+$/g, "")
+    .replaceAll(CODE_CHAR, () => code.shift()!)
+    .replaceAll("￼", "")
+    .replace(/\s+/g, " ")
+    .trim();
   if (title.length > TITLE_MAX) {
     const space = title.lastIndexOf(" ", TITLE_MAX);
     title = title.slice(0, space > TITLE_MAX / 3 ? space : TITLE_MAX).replace(DANGLING, "").replace(/[\s,;:-]+$/, "");
   }
   // The writer's words, as typed: no capital is added.
-  return /[\p{L}\p{N}]{2,}/u.test(title) ? title : "";
+  return /[\p{L}\p{N}]{2,}/u.test(title) && !JOINING_ONLY.test(title) ? title : "";
 }
 
 const STOP = new Set(["the", "and", "for", "with", "about", "this", "that", "from", "into", "our", "their", "they", "them", "was", "were", "are", "has", "have", "had", "will", "would", "can", "could", "just", "then", "than", "but", "not", "you", "your", "her", "his", "its", "all", "out", "get", "got", "let", "lets", "did", "does", "done", "again", "some", "more", "week", "last", "next", "today", "tomorrow", "yesterday"]);

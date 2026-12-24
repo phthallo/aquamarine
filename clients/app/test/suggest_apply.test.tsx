@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
+import { EditorView as RichView } from "prosemirror-view";
+import { Selection } from "prosemirror-state";
+import { schema } from "../src/editor/markdown_doc";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { render } from "solid-js/web";
@@ -123,7 +126,15 @@ describe("the name of a dot over a day", () => {
     ["buy milk, coffee by friday", "Add task: buy milk, coffee, due Fri 18 Dec"],
     ["need to buy milk, coffee by 5pm friday", "Add task: buy milk, coffee, due Fri 18 Dec, 17:00"],
     ["- [ ] book hotel, flight by friday", "Add task: book hotel, flight, due Fri 18 Dec"],
-    ["buy milk friday, coffee by saturday", "2 suggestions: Add task: buy milk, due Fri 18 Dec; Add task: coffee, due Sat 19 Dec"]
+    ["buy milk friday, coffee by saturday", "2 suggestions: Add task: buy milk, due Fri 18 Dec; Add task: coffee, due Sat 19 Dec"],
+    // Inline code is part of the title.
+    ["call `mum` on friday", "Add task: call mum, due Fri 18 Dec"],
+    ["`gym` with Theo saturday 7pm", "Add event: gym with Theo, Sat 19 Dec, 19:00"],
+    ["on friday call **`mum`**", "Add task: call mum, due Fri 18 Dec"],
+    ["call **my `mum`** on friday", "Add task: call my mum, due Fri 18 Dec"],
+    ["- [ ] call `mum`, fix `a, b` by friday", "Add task: call mum, fix a, b, due Fri 18 Dec"],
+    ["read `v1. notes` on friday", "Add task: read v1. notes, due Fri 18 Dec"],
+    ["fix ``a`b`` and `__init__.py` on friday", "Add task: fix a`b and __init__.py, due Fri 18 Dec"]
   ])("%s", async (body, name) => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 9) });
     onTestFinished(() => { vi.useRealTimers(); });
@@ -147,8 +158,12 @@ describe("a note named several times", () => {
 });
 
 describe("the day of a task made from the note", () => {
-  type Row = [line: string, linked: string, left: RegExp, title?: string];
+  // `inEdit` is the linked line in Edit and what Undo leaves there, where they
+  // lose the marks of inline code.
+  type Row = [line: string, linked: string, left: RegExp, title?: string | undefined, inEdit?: [linked: string, undone: string]];
   const rows: Row[] = [
+    ["call `mum` on friday", "<call `mum`> on friday", /^$/, undefined, ["<call mum> on friday", "call mum on friday"]],
+    ["read `v1. notes` on friday", "<read `v1. notes`> on friday", /^$/, undefined, ["<read v1. notes> on friday", "read v1. notes on friday"]],
     ["call the landlord on friday", "<call the landlord> on friday", /^$/],
     ["Tomorrow, email the venue.", "Tomorrow, <email the venue>.", /^$/],
     ["call sam on friday about the lease and the keys", "<call sam on friday about the lease and the keys>", /^$/],
@@ -156,16 +171,22 @@ describe("the day of a task made from the note", () => {
     ["call mum on friday #family", "<call mum on friday #family>", /^$/],
     ["finish the report by the end of friday", "<finish the report> by the end of friday", /^$/],
     ["dentist friday", "<dentist friday>", /^$/, "Dentist friday"],
+    // The other day of the range has no words left for a title.
+    ["from friday to monday call mum", "from friday to monday <call mum>", /^Add task, due [^;:]*$/],
     // The other plan of the line is still offered.
     ["dentist friday, then lunch on monday", "<dentist> friday, then lunch on monday", /^Add (task|event): lunch, [^;]*$/],
     ["call mum on friday and email dad on monday", "<call mum> on friday and email dad on monday", /^Add task: email dad, [^;]*$/]
   ];
-  it.each((["Edit", "Source"] as const).flatMap((mode) => rows.map((row): ["Edit" | "Source", ...Row] => [mode, ...row])))("is not offered again once its words are linked, the line reads the same, and Undo restores it: %s, %s", async (mode, line, linked, left, title) => {
+  it.each((["Edit", "Source"] as const).flatMap((mode) => rows.map((row): ["Edit" | "Source", ...Row] => [mode, ...row])))("is not offered again once its words are linked, the line reads the same, and Undo restores it: %s, %s", async (mode, line, written, left, title, inEdit) => {
+    const [linked, undone] = mode === "Edit" && inEdit ? inEdit : [written, line];
     const t = await edit("Trip", line, mode);
     const plans = () => names(t.screen.el).filter((n) => /Add (task|event)|Link |suggestions/.test(n!)).join();
     const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === label);
     const dot = await vi.waitFor(() => dots(t.screen.el)[0] ?? Promise.reject(new Error("no dot")), { timeout: 5000 });
+    // The card takes the focus from the editor, which then reads the line again.
+    if (mode === "Edit") t.screen.el.querySelector<HTMLElement>(".rich-host .ProseMirror")!.focus();
     dot.click();
+    if (inEdit) await new Promise((r) => setTimeout(r, 100));
     if (/suggestions/.test(dot.ariaLabel!)) [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")][0].click();
     const add = () => button("Add task") ?? button("Add event");
     if (!add()) (button("Create task…") ?? button("Create event…"))!.click();
@@ -184,10 +205,50 @@ describe("the day of a task made from the note", () => {
       expect(document.querySelector(".suggest-menu")!.textContent).not.toContain("Same as");
       dots(t.screen.el)[0].click();
     }
-    if (mode === "Edit") expect(t.screen.el.querySelector(".rich-host .ProseMirror")!.textContent!.toLowerCase()).toBe(line.toLowerCase());
+    if (mode === "Edit") expect(t.screen.el.querySelector(".rich-host .ProseMirror")!.textContent!.toLowerCase()).toBe(undone.toLowerCase());
     const undo = await vi.waitFor(() => t.screen.el.querySelector<HTMLButtonElement>(".suggest-line-action") ?? Promise.reject(new Error("no Undo")));
     undo.click();
-    await vi.waitFor(() => expect(t.body()).toBe(line));
+    await vi.waitFor(() => expect(t.body()).toBe(undone));
+    t.screen.dispose!();
+  });
+
+  // Edit has no backticks in the words, so a plain line may read the same.
+  it.each<["Edit" | "Source", body: string, saved: string]>([
+    ["Edit", "call the landlord on friday", "<call the landlord> on friday"],
+    ["Edit", "call `mum` on friday\n\ncall mum on friday", "call `mum` on friday\n\ncall mum on friday"],
+    ["Source", "call `mum` on friday\n\ncall mum on friday", "<call `mum`> on friday\n\ncall mum on friday"]
+  ])("is linked to no other line when the note closes before the task is saved: %s, %s", async (mode, body, saved) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 9) });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const t = await edit("Trip", body, mode);
+    const dot = await vi.waitFor(() => dots(t.screen.el)[0] ?? Promise.reject(new Error("no dot")), { timeout: 5000 });
+    dot.click();
+    // Both lines are offered: the first is the one with code.
+    if (!t.buttons().includes("Add task")) document.querySelector<HTMLButtonElement>(".suggest-menu button")!.click();
+    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Add task")!.click();
+    t.screen.dispose!();
+    await vi.waitFor(() => expect(t.tasks()).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(t.body()?.replace(/\[([^\]]*)\]\(aquamarine:aquamarine\/task-[^)]*\)/, "<$1>")).toBe(saved);
+  });
+
+  // The AI reads inline code as U+FFFC.
+  it.each<[by: string, rest: string, ai: AiLinks | null, linked: string]>([
+    ["the device", " on friday", null, "<call mum> on friday"],
+    ["the AI", " about the rent", [["call \uFFFC\uFFFC\uFFFC about the rent", "Call about the rent", "task"]], "<call mum about the rent>"]
+  ])("is linked to the words with inline code in Edit when Auto makes it: %s", async (_, rest, ai, linked) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 9) });
+    const made = vi.spyOn(RichView.prototype, "dispatch");
+    onTestFinished(() => { vi.useRealTimers(); made.mockRestore(); });
+    const t = await edit("Trip", "- [ ] call\n\nlast line", "Edit", ai, null, { task: "auto" });
+    t.screen.el.querySelector<HTMLElement>(".rich-host .ProseMirror")!.focus();
+    const view = await vi.waitFor(() => (made.mock.contexts.at(-1) as RichView | undefined) ?? Promise.reject(new Error("no editor")));
+    let end = 0;
+    view.state.doc.descendants((node, pos) => { if (node.text === "call") end = pos + node.nodeSize; });
+    view.dispatch(view.state.tr.insert(end, [schema.text(" "), schema.text("mum", [schema.marks.code.create()]), schema.text(rest)]));
+    // Auto leaves the caret's own line alone.
+    view.dispatch(view.state.tr.setSelection(Selection.atEnd(view.state.doc)));
+    await vi.waitFor(() => expect(t.body()?.replace(/\[([^\]]*)\]\(aquamarine:aquamarine\/task-[^)]*\)/, "<$1>")).toBe(`- [ ] ${linked}\n\nlast line`), { timeout: 8000 });
     t.screen.dispose!();
   });
 
