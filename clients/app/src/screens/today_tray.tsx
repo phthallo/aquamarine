@@ -16,7 +16,7 @@ import { EntryFiles } from "./entry_files";
 import { fmtDate, fmtDay, fmtTimeOfDay, noteTitle } from "../format";
 import { movePage, moveDestinations } from "./page_tree";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
-import { attempt, deleteMade, notice, Partly, silentUndo, taskEditedSince, undoEvent, type MadeTask } from "../notify";
+import { addedEvent, addedTasks, attempt, notice, silentUndo, taskEditedSince } from "../notify";
 import { CaptureConsent, LinksConsent } from "./capture_consent";
 import { Button } from "../ui/button";
 import { Composer, loadPieces } from "../ui/composer";
@@ -501,33 +501,23 @@ export function DayTray(props: {
       }
     });
     if (!ok) return false;
-    let made: MadeTask[] = [];
+    let added: ReturnType<typeof addedTasks> | undefined;
     // The app's own change to the notes doesn't count as an edit.
     const { uploads, links } = upload(files, "", (link, next) => {
-      const kept = made.filter((m) => !m.edited());
+      const kept = added?.made.filter((m) => !m.edited()) ?? [];
       changeTaskNotes(props.store, ids, (notes) => replaceLink(notes, link, next));
       for (const m of kept) m.edited = taskEditedSince(props.store, m.id);
     });
     const lines = [...links, ...addresses];
     if (lines.length) changeTaskNotes(props.store, ids, (notes) => [notes, ...lines].filter(Boolean).join("\n"));
-    made = ids.map((id) => ({ id, edited: taskEditedSince(props.store, id) }));
-    const task = (id: string) => props.store.tasks.get(props.store.serverId(id));
-    const label = (tasks: (Task | undefined)[]) => (tasks.length === 1 ? `Added task ${tasks[0]?.title ?? ""}`.trim() : `Added ${tasks.length} tasks`);
-    let undone: { of: MadeTask; task: Task }[] = [];
-    const undo = silentUndo(label(ids.map(task)), async () => {
-      const before = new Map(made.map((m) => [m, task(m.id)]));
-      const deleted = await deleteMade(props.store, made);
-      undone = deleted.flatMap((of) => { const task = before.get(of); return task ? [{ of, task }] : []; });
+    const { text, undo: undoAdd, redo } = (added = addedTasks(props.store, ids));
+    const undo = silentUndo(text, async () => {
+      const undone = await undoAdd();
       // A task that stays keeps its files.
-      if (deleted.length === made.length) props.store.attachments.stop(uploads);
-      return new Partly(made.length - deleted.length, label(deleted.map((m) => before.get(m))));
+      if (!undone.kept) props.store.attachments.stop(uploads);
+      return undone;
       // Undo gave up files on their way, so a task with some isn't made again.
-    }, uploads.length ? undefined : async () => {
-      for (const { of, task } of undone) {
-        await props.store.remakeTask(task);
-        of.edited = taskEditedSince(props.store, of.id);
-      }
-    });
+    }, uploads.length ? undefined : redo);
     land(to, { kind: "task", ids, undo });
     return true;
   }
@@ -536,8 +526,12 @@ export function DayTray(props: {
     const attrs = eventAttrs(props.store, r.event!);
     let id = "";
     if (!(await attempt(() => { id = props.store.createEvent(attrs); }))) return false;
-    const undo = silentUndo(`Added event ${attrs.title}`, undoEvent(props.store, id));
-    land(to, { kind: "event", id, attrs, undo });
+    const added = addedEvent(props.store, id, attrs);
+    const made: Landed = { kind: "event", id, attrs, undo: silentUndo(`Added event ${attrs.title}`, () => {
+      added.undo();
+      to.landed[1]((l) => (l?.made === made ? null : l));
+    }, added.redo) };
+    land(to, made);
     return true;
   }
   // Asked in the AI's current conversation, with what was selected on the
@@ -626,7 +620,8 @@ export function DayTray(props: {
         </Show>
         <TextSent id={sentId} shown={boxLine()} />
         <Composer describedby={sentId} voice={personKey(store()) ?? ""} placeholder={answering()?.placeholder ?? (asking() ? askPlaceholder() : placeholder())} label={answering()?.label ?? (isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`)}
-          ref={(el) => { input = el; watchHeight(el); el.addEventListener("focus", () => setFocused(true)); el.addEventListener("blur", () => setFocused(false)); }} onStart={() => { said = boxLine(); }} onSend={(text) => answering()?.send(text) ?? run(text)} text={answering() ? box().answer : box().text} onChange={change} onTab={cycle}
+          ref={(el) => { input = el; watchHeight(el); el.dataset.untyped = ""; el.addEventListener("input", () => { delete el.dataset.untyped; }); el.addEventListener("focus", () => setFocused(true)); el.addEventListener("blur", () => setFocused(false)); }}
+          onStart={() => { said = boxLine(); }} onSend={(text) => { input.dataset.untyped = ""; return answering()?.send(text) ?? run(text); }} text={answering() ? box().answer : box().text} onChange={change} onTab={cycle}
           reading={<Show when={read()}>{(r) => (
             <div class="tray-reading" ref={(el) => { keepHeight(el, picked); watchHeight(el); }}>
               <div class="composer-chips">

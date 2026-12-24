@@ -6,7 +6,7 @@ import type { Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button, buttonVariants } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { attempt, deleteNote, finishTask, notice, skipTask } from "../notify";
+import { addedTasks, attempt, deleteNote, finishTask, notice, skipTask, undoNote } from "../notify";
 import { isClosed, isWontDo } from "../task_status";
 import { convertRecord, type ConvertMode, type RecordKind } from "../convert";
 import { ConvertItems } from "./convert_menu";
@@ -409,6 +409,11 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       }
       if (id && props.store.draftError(id)) void props.store.retryDraft(id);
       for (const line of pending()) await props.store.createTask({ title: line, parent_id: parentId });
+      // A caller that takes the new task offers an Undo of its own.
+      if (!id && !props.onCreated) {
+        const { text, undo, redo } = addedTasks(props.store, [parentId!]);
+        undoNote(text, undo, redo);
+      }
     });
     setStatus("");
     return ok;
