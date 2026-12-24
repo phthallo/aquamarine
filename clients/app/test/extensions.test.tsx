@@ -4734,7 +4734,7 @@ describe("extension tabs", () => {
       aquamarine.views.register({ id: "ana", name: "Ana",
         render: () => '<p class="state">' + [gifts.join("+"), star, kind, steps.join("+")].join(" ") + '</p>' + gifts.map((g) => button("delete", g)).join("") + button("star", "") + button("fail", "")
           + aquamarine.ui.autosave("next", next, { action: "next", label: "Next time" })
-          + '<form data-action="log" data-guard><input name="summary" value=""><ol data-reorder="order">' + steps.map((s) => '<li data-value="' + s + '">' + s + '</li>').join("") + '</ol></form>'
+          + '<form data-action="log" data-guard><input name="summary" value=""><input type="checkbox" name="yearly" value="1"><ol data-reorder="order">' + steps.map((s) => '<li data-value="' + s + '">' + s + '</li>').join("") + '</ol><button type="submit">Log</button></form>'
           + '<form data-action="tag" data-guard><input name="tag" value="">' + button("kind", "") + '</form>',
         action: (name, data) => {
           if (name === "delete") { gifts = gifts.filter((g) => g !== data.value); return { toast: { text: "Deleted " + data.value, undo: { action: "restore", value: data.value } } }; }
@@ -4743,6 +4743,7 @@ describe("extension tabs", () => {
           if (name === "fail") throw new Error("The server is busy. Try again.");
           if (name === "next") next = data.next.trim();
           if (name === "kind") kind = "Lunch";
+          if (name === "log") throw new Error("Say what you did.");
           if (name === "order") steps = data.order;
         } });
     `);
@@ -4802,10 +4803,72 @@ describe("extension tabs", () => {
     await press("star");
     expect(state()).toBe("scarf false Lunch one+two");
 
+    // Its result draws the same page, and another action fails before that.
+    const before = calls().length;
+    type("summary", "The trip");
+    await press("kind");
+    await press("kind");
+    await press("fail");
+    type("summary", "");
+    await settled();
+    await press("kind");
+    expect(calls().slice(before)).toEqual([["kind", ""], ["fail", ""], ["kind", ""]]);
+
     // Moving an item of the changed form draws that form again.
     type("summary", "The trip");
     screen.el.querySelector("li")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true }));
     await vi.waitFor(() => expect(state()).toBe("scarf false Lunch two+one"));
+  });
+
+  it("keeps a field whose text was deleted while it has focus, and shows a waiting result on the next press outside the form", async () => {
+    const { field, settled, state, calls, type, press } = await anaView();
+    type("summary", "The trip");
+    await press("star");
+    const emptied = field("summary");
+    emptied.focus();
+    emptied.value = "";
+    emptied.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await settled();
+    expect(field("summary")).toBe(emptied);
+
+    await press("star");
+    expect([calls(), state()]).toEqual([[["star", ""]], "book+scarf true Call one+two"]);
+  });
+
+  // The page is drawn again while the pointer is down on `el`, and the click
+  // comes in a later task than pointerup, as it can on touch.
+  async function pressDuringDraw({ type, press, settled }: Awaited<ReturnType<typeof anaView>>, el: HTMLElement) {
+    type("summary", "The trip");
+    await press("star");
+    el.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    type("summary", "");
+    await settled();
+    el.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    el.click();
+    await settled();
+  }
+
+  it("keeps a press on a button when the page is drawn again before the click", async () => {
+    const view = await anaView();
+    await pressDuringDraw(view, view.screen.el.querySelector<HTMLElement>('button[data-action="delete"][data-value="book"]')!);
+    expect([view.calls(), view.state()]).toEqual([[["star", ""], ["delete", "book"]], "scarf true Call one+two"]);
+  });
+
+  it("keeps a box ticked when the page is drawn again before the click, and draws once the form is put back", async () => {
+    const view = await anaView();
+    await pressDuringDraw(view, view.field("yearly"));
+    expect([view.field("yearly").checked, view.state()]).toEqual([true, "book+scarf false Call one+two"]);
+
+    view.field("yearly").click();
+    await vi.waitFor(() => expect(view.state()).toBe("book+scarf true Call one+two"));
+  });
+
+  it("draws a render that a press on Save held back once that save has failed, and keeps the reason", async () => {
+    const view = await anaView();
+    const form = () => view.screen.el.querySelector('form[data-action="log"]')!;
+    await pressDuringDraw(view, form().querySelector<HTMLElement>("button[type=submit]")!);
+    expect([view.state(), form().querySelector(".ext-error")?.textContent]).toEqual(["book+scarf true Call one+two", "Say what you did."]);
   });
 
   it("ends a field's save when a form is changed or a button is pressed during it, and when the view draws the same page", async () => {
