@@ -2,6 +2,8 @@
 //! looked up (`show_records`) and follow-up buttons (`suggest_actions`).
 //! A run stores the ones the model asked for; [`answer`] puts them in order
 //! around the reply and the run's proposed changes.
+use std::collections::HashSet;
+
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -646,6 +648,148 @@ pub(super) fn add_sources(stored: &mut Vec<Value>, notes: &[Value], web: bool, u
 pub(super) fn only_notes(block: &Value) -> Option<&Vec<Value>> {
     let items = block["items"].as_array()?;
     (!items.is_empty() && items.iter().all(|i| i["kind"] == json!("note"))).then_some(items)
+}
+
+/// The app's own collections that can be end-to-end encrypted, each named by
+/// its table, with the kind its records have in a list.
+const SEALED_KINDS: [(&str, &str); 2] = [("pages", "note"), ("calendar_events", "event")];
+
+/// Removes from the workspace's stored answers what quotes the records of a
+/// collection that was just end-to-end encrypted: the titles of its records
+/// in lists and sources, and every block with free text, such as buttons and
+/// journal links. The ids stay, so the app still shows the lists.
+pub(crate) async fn forget_collection(
+    conn: &mut PgConnection,
+    account: Uuid,
+    core: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    // Locks the runs still going too: one that ends meanwhile then sees that
+    // the collection is encrypted (`forget_sealed_titles`).
+    let stored: Vec<(Uuid, Value)> = sqlx::query_as(
+        "SELECT id, blocks FROM ai_runs WHERE account_id = $1 \
+         AND (status = 'running' OR blocks <> '[]'::jsonb) ORDER BY id FOR UPDATE",
+    )
+    .bind(account)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut left = stored.clone();
+    for (_, blocks) in &mut left {
+        if let Some(blocks) = blocks.as_array_mut() {
+            blocks.retain(|b| {
+                ["records", SOURCES, WORKFLOW, NOT_JOURNAL]
+                    .map(Some)
+                    .contains(&b["type"].as_str())
+            });
+        }
+    }
+    if let Some(table) = core {
+        forget_titles(conn, &mut left, table).await?;
+    }
+    store(conn, &stored, &left).await
+}
+
+/// Removes from the stored answer of `run`, which has ended, the titles of
+/// records that were end-to-end encrypted while it ran.
+pub(super) async fn forget_sealed_titles(
+    conn: &mut PgConnection,
+    run: Uuid,
+) -> Result<(), sqlx::Error> {
+    let found: Option<(Uuid, Value, Value)> = sqlx::query_as(
+        "SELECT r.id, r.blocks, i.encrypted_collections FROM ai_runs r \
+         JOIN extension_installs i ON i.account_id = r.account_id AND i.extension_id = 'aquamarine' \
+         WHERE r.id = $1 AND r.status <> 'running' AND r.blocks <> '[]'::jsonb",
+    )
+    .bind(run)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((id, blocks, encrypted)) = found else {
+        return Ok(());
+    };
+    let stored = [(id, blocks)];
+    let mut left = stored.clone();
+    for (table, _) in SEALED_KINDS {
+        if !encrypted[table].is_null() {
+            forget_titles(conn, &mut left, table).await?;
+        }
+    }
+    store(conn, &stored, &left).await
+}
+
+/// Clears the titles of `table`'s records in the blocks of `runs`, as
+/// [`records`] answers an encrypted one. A record that is still plain, such
+/// as an event from Google Calendar, keeps its title.
+async fn forget_titles(
+    conn: &mut PgConnection,
+    runs: &mut [(Uuid, Value)],
+    table: &str,
+) -> Result<(), sqlx::Error> {
+    let Some((table, kind)) = SEALED_KINDS.into_iter().find(|(t, _)| *t == table) else {
+        return Ok(());
+    };
+    let id_of = |item: &Value| Uuid::parse_str(item["id"].as_str().unwrap_or_default()).ok();
+    let mut items: Vec<&mut Value> = runs
+        .iter_mut()
+        .flat_map(|(_, blocks)| items_of(blocks, kind))
+        .collect();
+    let ids: Vec<Uuid> = items.iter().filter_map(|item| id_of(item)).collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let plain: HashSet<Uuid> = sqlx::query_scalar::<_, Uuid>(&format!(
+        "SELECT id FROM {table} WHERE id = ANY($1) AND ciphertext IS NULL"
+    ))
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .collect();
+    for item in &mut items {
+        if !id_of(item).is_some_and(|id| plain.contains(&id)) {
+            item["title"] = Value::Null;
+        }
+    }
+    Ok(())
+}
+
+/// The items of `kind` in the lists and the sources of `blocks`.
+fn items_of<'a>(blocks: &'a mut Value, kind: &'a str) -> impl Iterator<Item = &'a mut Value> {
+    blocks
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .flat_map(move |block| {
+            let sources = block["type"] == json!(SOURCES);
+            block
+                .get_mut(if sources { "notes" } else { "items" })
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+                .filter(move |item| {
+                    if sources {
+                        kind == "note"
+                    } else {
+                        item["kind"] == json!(kind)
+                    }
+                })
+        })
+}
+
+/// Saves the blocks in `left` that differ from those in `stored`.
+async fn store(
+    conn: &mut PgConnection,
+    stored: &[(Uuid, Value)],
+    left: &[(Uuid, Value)],
+) -> Result<(), sqlx::Error> {
+    for ((id, before), (_, blocks)) in stored.iter().zip(left) {
+        if before != blocks {
+            sqlx::query("UPDATE ai_runs SET blocks = $2 WHERE id = $1")
+                .bind(id)
+                .bind(blocks)
+                .execute(&mut *conn)
+                .await?;
+        }
+    }
+    Ok(())
 }
 
 /// The answer in order: the reply, a search-first answer's sources, the
