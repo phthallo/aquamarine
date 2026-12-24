@@ -343,7 +343,9 @@ function spansIn(text: string) {
 // block.
 // `linked` holds the words and targets of links the rich editor masks in
 // `text`, at their offsets and with the length they take there.
-export interface Block { from: number; text: string; task?: boolean; box?: boolean; level?: number; heading?: number; done?: boolean; ticked?: boolean; row?: boolean; linked?: { at: number; size: number; text: string; href: string }[] }
+// `words` is `text` with the inline code that the rich editor masks in it, at
+// the same offsets: what titles are made of.
+export interface Block { from: number; text: string; words?: string; task?: boolean; box?: boolean; level?: number; heading?: number; done?: boolean; ticked?: boolean; row?: boolean; linked?: { at: number; size: number; text: string; href: string }[] }
 
 // The lines a block sits under, outermost first: its headings, the line
 // ending in ":" that its list or lines follow, and the bullets it is nested

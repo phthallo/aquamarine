@@ -425,8 +425,8 @@ export class AiSuggester {
       const lead = block.text.match(LINE_MARKER)![0].length;
       for (const s of list) {
         const start = s.span[0] < lead && s.span[1] > lead ? lead : s.span[0];
-        const text = block.text.slice(start, s.span[1]);
-        const base = `ai|${s.kind}|${text.toLowerCase()}`;
+        const text = (block.words ?? block.text).slice(start, s.span[1]);
+        const base = `ai|${s.kind}|${block.text.slice(start, s.span[1]).toLowerCase()}`;
         const n = seen.get(base) ?? 0;
         seen.set(base, n + 1);
         out.push({ from: block.from + start, to: block.from + s.span[1], text, key: `${base}|${n}`, block, suggestion: this.typed(s, block.text),...(carriedOver ? { carried: true } : {}), ...(this.baseline?.has(hash) ? { reopened: true } : {}) });
