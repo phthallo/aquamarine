@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "
 import { EditorView } from "@codemirror/view";
 import { EditorView as RichView } from "prosemirror-view";
 import { Selection } from "prosemirror-state";
-import { schema } from "../src/editor/markdown_doc";
+import { fromMarkdown, schema } from "../src/editor/markdown_doc";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { render } from "solid-js/web";
@@ -12,7 +12,7 @@ import { suggestSource } from "../src/screens/note_suggestions";
 import { SourceEditor } from "../src/screens/source_editor";
 import type { Known } from "../src/suggestions";
 import type { Nav } from "../src/screens/shell";
-import type { AiSuggestionRequest } from "../src/types";
+import type { AiSuggestionRequest, Task } from "../src/types";
 
 // Accepting a suggestion changes only the matched words: the line keeps its
 // kind and the marks around the words, and Undo puts the note back exactly.
@@ -34,12 +34,12 @@ afterEach(() => { document.body.innerHTML = ""; localStorage.clear(); });
 // writer's own.
 type AiLinks = [words: string, title: string, kind?: "link" | "task" | "event", same?: string | null, fields?: Record<string, string>, owner?: number][];
 
-async function edit(title: string, body: string, mode: "Edit" | "Source", ai: AiLinks | null = null, task: string | null = null, tiers: Record<string, string> = {}, due: string | null = "2026-12-18", mistakes: { quote: string; message: string; fix: string }[] = []) {
+async function edit(title: string, body: string, mode: "Edit" | "Source", ai: AiLinks | null = null, task: string | Partial<Task> | null = null, tiers: Record<string, string> = {}, due: string | null = "2026-12-18", mistakes: { quote: string; message: string; fix: string }[] = []) {
   const server = fakeServer({ pages: [
     { id: "p1", title, body, updated_at: "2026-11-01T10:00:00Z" },
     { id: "p2", title: "Home gym", body: "", updated_at: "2026-11-01T10:00:00Z" },
     { id: "p3", title: "Hobbies", body: "", updated_at: "2026-11-01T10:00:00Z" }
-  ], tasks: task ? [{ id: "t1", title: task, due_on: due, status: "inbox", position: 1, tags: [] }] : [], preferences: { suggest_tiers: tiers } });
+  ], tasks: task ? [{ id: "t1", due_on: due, status: "inbox", position: 1, tags: [], ...(typeof task === "string" ? { title: task } : task) }] : [], preferences: { suggest_tiers: tiers } });
   if (ai) server.me.user.ai_enabled = true;
   let answered = 0;
   const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
@@ -79,6 +79,7 @@ describe("accepting a link suggestion in the rich editor", () => {
     ["a quote", "> Home gym matters\n> a lot", "> [[Home gym]] matters\n> a lot"],
     ["bold and italic words beside it", "**Fit** Home gym *daily*", "**Fit** [[Home gym]] *daily*"],
     ["bold words around it", "**my Home gym first**", "**my [[Home gym]] first**"],
+    ["a journal entry", "## Journal\n\n**10:26** Home gym done", "## Journal\n\n**10:26** [[Home gym]] done"],
     ["a heading before the same link", "## Home gym and exercise\n\nSee [[Home gym]] later", "## [[Home gym]] and exercise\n\nSee [[Home gym]] later"]
   ])("in %s keeps the line as it was, and Undo restores it", async (_, start, linked) => {
     const t = await edit("memory", start, "Edit");
@@ -150,6 +151,10 @@ describe("the name of a dot over a day", () => {
     ["need to buy milk, coffee by 5pm friday", "Add task: buy milk, coffee, due Fri 18 Dec, 17:00"],
     ["- [ ] book hotel, flight by friday", "Add task: book hotel, flight, due Fri 18 Dec"],
     ["buy milk friday, coffee by saturday", "2 suggestions: Add task: buy milk, due Fri 18 Dec; Add task: coffee, due Sat 19 Dec"],
+    // Capture wrote the time before a journal entry's words.
+    ["## Journal\n\n**10:26** ![[photo.png]]\n\n**10:31** dentist friday 3pm", "Add event: dentist, Fri 18 Dec, 15:00"],
+    ["## Journal\n\n**10:26** dentist friday", "Add event: dentist, Fri 18 Dec, no time"],
+    ["## Journal\n\n**10:26** gym friday called off\n\n**10:31** dentist friday 3pm", "Add event: dentist, Fri 18 Dec, 15:00"],
     // Inline code is part of the title.
     ["call `mum` on friday", "Add task: call mum, due Fri 18 Dec"],
     ["`gym` with Theo saturday 7pm", "Add event: gym with Theo, Sat 19 Dec, 19:00"],
@@ -163,6 +168,46 @@ describe("the name of a dot over a day", () => {
     onTestFinished(() => { vi.useRealTimers(); });
     const t = await edit("Trip", body, "Edit");
     await vi.waitFor(() => expect(names(t.screen.el)).toEqual([name]), { timeout: 5000 });
+    t.screen.dispose!();
+  });
+});
+
+describe("a to-do in a journal entry", () => {
+  const LANDLORD = "Add task: call the landlord";
+  const milk = "buy milk, eggs and bread";
+  const lunch: AiLinks = [["lunch with Ada", "Lunch with Ada", "event"]];
+  const made = { title: "Buy groceries", page_id: "p1", source_anchor: "10:26" };
+  // The second entry, which has no task, is offered in every row.
+  it.each<[string, "Edit" | "Source", string, AiLinks, Partial<Task> | null, string[]]>([
+    ["is offered in an entry kept as a note", "Edit", milk, [], null, [`Add task: ${milk}`]],
+    ["is offered in an entry kept as a note", "Source", milk, [], null, [`Add task: ${milk}`]],
+    ["is not offered once Capture made a task with another title", "Edit", milk, [], made, []],
+    ["is not offered once Capture made a task with another title", "Source", milk, [], made, []],
+    ["is not offered once the task is done", "Edit", milk, [], { ...made, title: milk, status: "done" }, []],
+    ["is not offered on a later line of the entry", "Source", `- [ ] buy milk\n- [ ] ${milk}`, [], { ...made, status: "done" }, []],
+    ["is offered next to a task from another entry", "Edit", milk, [], { ...made, source_anchor: "09:00" }, [`Add task: ${milk}`]],
+    ["is offered next to a task from another note", "Edit", milk, [], { ...made, page_id: "p2" }, [`Add task: ${milk}`]],
+    ["with a day is not offered once Capture made a task", "Edit", "dentist friday 3pm", [], made, []],
+    ["from the AI is not offered once Capture made a task", "Edit", "lunch with Ada", lunch, made, []]
+  ])("%s, in %s: %s", async (_, mode, words, ai, task, offered) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 9) });
+    const dispatched = vi.spyOn(RichView.prototype, "dispatch");
+    onTestFinished(() => { vi.useRealTimers(); dispatched.mockRestore(); });
+    const t = await edit("Trip", "", mode, ai, task, { task: "suggest" }, null);
+    // Only lines written since the note opened are read as to-dos.
+    const body = `## Journal\n\n**10:26** ${words}\n\n**10:31** call the landlord\n\nlast line`;
+    if (mode === "Source") {
+      layOut(t.screen.el);
+      write(t.screen.el, body);
+    } else {
+      t.screen.el.querySelector<HTMLElement>(".rich-host .ProseMirror")!.focus();
+      const view = await vi.waitFor(() => (dispatched.mock.contexts.at(-1) as RichView | undefined) ?? Promise.reject(new Error("no editor")));
+      view.dispatch(view.state.tr.replaceWith(0, view.state.doc.content.size, fromMarkdown(body).doc.content));
+      view.dispatch(view.state.tr.setSelection(Selection.atEnd(view.state.doc)));
+    }
+    // Without a layout, the rich editor puts every line under one dot.
+    const each = () => names(t.screen.el).flatMap((name) => name!.replace(/^\d+ suggestions: /, "").split("; "));
+    await vi.waitFor(() => expect(each()).toEqual([...offered, LANDLORD]), { timeout: 8000 });
     t.screen.dispose!();
   });
 });

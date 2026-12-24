@@ -105,6 +105,9 @@ export interface SuggestSource {
   make: (kind: AiSuggestion["kind"], fields: Fields, refs?: string[]) => Promise<Made | null>;
   // The open task of this title, if any: the AI then proposes no new one.
   openTask: (title: string) => Made | null;
+  // The times in the stamps of this note's journal entries that a task was
+  // made from, open or closed.
+  filed: Accessor<string[]>;
   // Whether the record still exists and, for a task, is not finished.
   live: (made: Made) => boolean;
   // Open tasks and events on this device, as candidates for "same as".
@@ -312,6 +315,12 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
   const notes = createMemo<Names>(() => watched().noteNames().map(({ page: p, aliases }) => ({ id: p.id, title: p.title, aliases })), [], { equals: sameNames });
   const tags = createMemo(() => (watched(), knownTags(store)), [], { equals: sameList });
   const self = createMemo(() => page.self().map((s) => s.trim()).filter(Boolean), [], { equals: sameList });
+  const filed = createMemo(() => {
+    const id = page.pageId();
+    if (!id) return [];
+    const note = store.serverId(id);
+    return [...watched().tasks.values()].flatMap((t) => (t.source_anchor && t.page_id && store.serverId(t.page_id) === note ? [t.source_anchor] : []));
+  }, [], { equals: sameList });
   const recordsVersion = createMemo(() => watched().extensionRecordsVersion);
   // On a reload the note opens before the extensions with collections start.
   const collections = createMemo(() => (watched(), hostFor(store)?.references().map((c) => `${c.extensionId} ${c.prefix}`).join("\n")));
@@ -438,6 +447,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       void eventEditor(store, { title: f.title ?? "", parseTitle: false, start, end, recordRefs: [...(pageId ? [coreRef("note", pageId)] : []), ...refs], onCreated: made(onCreated) });
     },
     make: (kind, fields, refs) => makeRecord(store, kind, fields, page.pageId(), refs),
+    filed,
     openTask: (title) => { const twin = openTwin(store, title); return twin ? { type: "task", id: twin.id } : null; },
     live(m) {
       const task = m.type === "task" ? store.tasks.get(store.serverId(m.id)) : undefined;
@@ -1356,6 +1366,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   createEffect(on(() => source()?.ai().on ?? false, (on) => { if (!on) ai.reset(); edit.refresh(); }, { defer: true }));
   createEffect(on(() => source()?.autonomy(), () => edit.refresh(), { defer: true }));
   createEffect(on(dismissals, () => edit.refresh(), { defer: true }));
+  createEffect(on(() => source()?.filed(), () => edit.refresh(), { defer: true }));
   // The note's Suggestions choice and the reading of what kind of note it is.
   const anyway = createMemo(() => source()?.anyway());
   const noteKind = createMemo(() => source()?.context().kind);
@@ -1407,6 +1418,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const c = owner != null ? (owner >= OWNER_AT ? 1 : owner) : block ? contextAt(ctx, block.text) : ctx.score;
       return s.anyway() && c > 0 && c < 1 ? Math.max(c, OVERRIDDEN) : c;
     };
+    // Capture read the whole entry when it made a task from it.
+    const filed = s.filed();
+    const isFiled = (block: Block) => !!block.entry && filed.includes(block.entry);
     places = noteStructure(frame.blocks);
     todoMap = todoLines(frame.blocks);
     opened ??= new Set(frame.blocks.map((b) => b.text));
@@ -1418,6 +1432,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (gone(v, () => ({ key: localQuote(v), kind: v.kind === "date" ? "task" : "link", text: v.text, about: localSubject(v) }))) return false;
       const block = blockAt(v.from);
       if (v.kind === "date" && block) {
+        if (isFiled(block)) return false;
         // A task or event made here can't repeat yet.
         if (isRepeat(block.text, v.from - block.from, v.to - block.from)) return false;
         if (isMaking("task", v.text, block) || datedByLink(s, block, v.from, v.to, v.refs[0] as DateRef)) return false;
@@ -1476,6 +1491,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const sug = item.suggestion;
       // Checking an item keeps its text, so an earlier answer still matches.
       if (item.block.done || (item.block.row && cellPipes(maskedText(item)).length)) continue;
+      if ((sug.kind === "task" || sug.kind === "event") && isFiled(item.block)) continue;
       // A line already made into a task or event, by the device or an
       // earlier answer, gets no second one.
       const repeated = (a: Accepted) => repeats(s, a, fieldsDay(taskFields(item)));
