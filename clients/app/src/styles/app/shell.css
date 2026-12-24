@@ -281,6 +281,10 @@
 .workspace .leaf.full { position: fixed; inset: 0; width: auto; height: auto; z-index: calc(var(--z-fixed) + 5); }
 /* Writing mode (screens.css) covers the window the same way. */
 :is(.workspace .leaf.full, :root[data-writing] .leaf:has(.writing-exit)) { padding: var(--safe-under-note) var(--safe-right) var(--safe-bottom) var(--safe-left); }
+/* Nothing that writing mode covers takes focus. */
+:root[data-writing] .app > :is(.skip-link, .app-head, .mobile-bar, .sync-banner, .side-landmark, .today-tray, .status),
+:root[data-writing] .tiles > .divider,
+:root[data-writing] .panes > :not(.leaf:has(.writing-exit)) { visibility: hidden; }
 .workspace.narrow .full-toggle { display: none; }
 .leaf.many .wtab { color: var(--ink-3); }
 .leaf.many .wtab[aria-selected="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }

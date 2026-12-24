@@ -1,0 +1,65 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { Store } from "../src/store";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { pageScreen } from "../src/screens/pages";
+import type { Nav, Screen } from "../src/screens/shell";
+
+// The editors measure text, which jsdom can't do.
+beforeAll(() => {
+  Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
+});
+
+const RICH = ".rich-host .ProseMirror";
+
+let screen: Screen;
+afterEach(() => { screen.dispose!(); screen.el.remove(); });
+
+const el = <T extends HTMLElement>(selector: string) => vi.waitFor(() => screen.el.querySelector<T>(selector) ?? Promise.reject(new Error(`no ${selector}`)), { timeout: 10000 });
+const text = (selector: string) => screen.el.querySelector(selector)!.textContent;
+
+async function open(page: { title: string; body: string } | null) {
+  const server = fakeServer({ pages: page ? [{ id: "p1", updated_at: "2026-11-01T10:00:00Z", ...page }] : [] });
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  await store.refresh();
+  screen = pageScreen(store, { page: vi.fn(), newPage: vi.fn(), replace: vi.fn() } as unknown as Nav, page && "p1");
+  document.body.append(screen.el);
+  await el(RICH);
+}
+// The caret goes after `words`.
+async function caretAfter(selector: string, words: string) {
+  const editor = await el(selector);
+  const walk = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode() && !walk.currentNode.nodeValue!.includes(words));
+  editor.focus();
+  getSelection()!.collapse(walk.currentNode, walk.currentNode.nodeValue!.indexOf(words) + words.length);
+  document.dispatchEvent(new Event("selectionchange"));
+}
+function press(selector: string, key: string, more: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more });
+  screen.el.querySelector(selector)!.dispatchEvent(event);
+  return event;
+}
+
+describe("writing mode", () => {
+  it.each([
+    ["Escape", (): void => { screen.shortcut!(new KeyboardEvent("keydown", { key: "Escape" })); }],
+    ["Leave writing mode", (): void => screen.el.querySelector<HTMLButtonElement>(".writing-exit")!.click()]
+  ])("ends with the focus in the text on %s from its button", async (_name, leave) => {
+    await open({ title: "Trip", body: "Pack\n" });
+    screen.el.querySelector<HTMLButtonElement>(".writing-toggle")!.click();
+    (await el(".writing-exit")).focus();
+    leave();
+    expect(screen.el.querySelector(".writing-exit")).toBeNull();
+    expect(document.activeElement).toBe(screen.el.querySelector(RICH));
+  });
+
+  it("leaves Escape and its own shortcut to the app when no list in the note takes them", async () => {
+    await open({ title: "Trip", body: "Pack\n" });
+    await caretAfter(RICH, "Pack");
+    expect(press(RICH, "Escape").defaultPrevented).toBe(false);
+    expect(press(RICH, "Enter", { code: "Enter", ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(false);
+    expect(text(RICH)).toBe("Pack");
+  });
+});

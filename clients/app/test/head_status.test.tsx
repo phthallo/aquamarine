@@ -173,6 +173,9 @@ describe("the header's right side", () => {
     for (const key of [{ key: "Escape" }, { key: "k", code: "KeyK", altKey: true }]) {
       fireEvent.click(full());
       expect(head.inert).toBe(true);
+      // Escape cancels a word being composed first.
+      fireEvent.keyDown(full(), { key: "Escape", isComposing: true });
+      expect(head.inert).toBe(true);
       fireEvent.keyDown(full(), key);
       expect(head.inert).toBe(false);
     }

@@ -240,7 +240,9 @@ export function Shell(props: { store: Store }) {
   const openSearch = () => {
     setSearchUsed(true);
     if (narrow()) return setPhoneSearch(true);
+    // A pane over the whole window, or a note in writing mode, covers the field.
     ws.leaveFull();
+    document.querySelector<HTMLElement>(".writing-exit")?.click();
     headSearch?.focus();
   };
   // The field's words, when it has focus: Ctrl+J asks them.
@@ -723,6 +725,8 @@ export function Shell(props: { store: Store }) {
   function keydown(e: KeyboardEvent) {
     // The page editor handles its own formatting keys, such as Insert link.
     if (e.defaultPrevented) return;
+    // Escape in an input method cancels the word being composed.
+    if (e.key === "Escape" && e.isComposing) return;
     // A dialog over the drawer, such as the workspace sheet, takes its own Escape.
     if (e.key === "Escape" && drawer() && !document.querySelector("[role=dialog]")) {
       e.preventDefault();
