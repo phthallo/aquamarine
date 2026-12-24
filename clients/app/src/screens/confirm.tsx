@@ -2,6 +2,7 @@ import { createSignal, For, Show } from "solid-js";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { ApiError } from "../api";
+import type { Unsendable } from "../store/saved";
 
 export interface ConfirmOptions {
   body?: string | undefined;
@@ -46,11 +47,14 @@ export async function withUnopenedKeys(title: string, anyway: string, act: (conf
   }
 }
 
-// What leaving does with the damaged files (Store.filesUnreadable), which have
-// no row to discard them with. "" for none.
-export function unreadableFiles({ length: n }: string[]): string {
-  if (!n) return "";
-  return n === 1 ? "1 file that hasn't uploaded yet is damaged, so it's deleted too." : `${n} files that haven't uploaded yet are damaged, so they're deleted too.`;
+// What leaving does with what can't be sent (Store.unsendable). "" for nothing.
+export function alsoDeleted({ files, entries, changes }: Unsendable): string {
+  const count = ({ length: n }: string[], one: string, many: string) => (n ? [n === 1 ? one : `${n} ${many}`] : []);
+  return [
+    ...count(files, "1 file that hasn't uploaded yet is damaged, so it's deleted too.", "files that haven't uploaded yet are damaged, so they're deleted too."),
+    ...count(entries, "1 entry from the phone's box couldn't be added to your notes, so it's deleted too.", "entries from the phone's box couldn't be added to your notes, so they're deleted too."),
+    ...(changes.length ? ["This device can't open some changes that haven't synced yet, so they're deleted too."] : [])
+  ].join(" ");
 }
 
 // Files that this device couldn't keep are lost with the workspace, and every

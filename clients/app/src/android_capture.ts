@@ -3,9 +3,10 @@
 // text is for, gives it a token to send that text with, takes what waits for
 // the open workspace into its notes, and deletes what belongs to a workspace
 // the person can no longer open.
-import { ApiError } from "./api";
+import { ApiError, staysQueued } from "./api";
 import { embedMarkdown, uploadError } from "./attachments";
 import type { PhoneEntry } from "./capture";
+import { keysFor } from "./collection_keys";
 import { einkOn, onDisplayChange } from "./eink";
 import { notice } from "./notify";
 import type { Store } from "./store";
@@ -16,13 +17,22 @@ export interface PhoneCaptures {
   // Deletes this person's text for every workspace not in `accounts`.
   // Answers how many entries went, by workspace.
   drop(server: string, user: string, accounts: string[]): Promise<Record<string, number>>;
-  // Deletes everyone's text for a workspace.
-  forget(server: string, account: string): void;
+  // Deletes this person's text for a workspace.
+  forget(server: string, account: string, user: string): void;
+  // What this person has in the box for `account`, or for every workspace.
+  // Empty when the phone didn't answer.
+  waiting(server: string, user: string, account?: string): Promise<Partial<BoxWaiting>>;
+  // The entries that the server refused at their last try, in any workspace.
+  readonly refused: ReadonlySet<string>;
   // Text and files are being taken in. The AI starts when they are.
   readonly taking: boolean;
   // Tells the box which provider reads what it sends, from settings just read.
   reads(settings: AiSettings): void;
 }
+
+// `entries`: the ids of those that aren't in the notes yet, by workspace.
+// `drafts`: the workspaces whose box has files that weren't saved.
+export interface BoxWaiting { entries: Record<string, string[]>; drafts: string[] }
 
 // CaptureStore.kt `answer`. `ask` numbers a message that wants an answer.
 type Message =
@@ -36,7 +46,8 @@ type Message =
   | { do: "file"; server: string; account: string; user: string; id: string; file: string; at: number }
   | { do: "taken"; id: string }
   | { do: "drop"; server: string; user: string; accounts: string[] }
-  | { do: "forget"; server: string; account: string }
+  | { do: "forget"; server: string; account: string; user: string }
+  | { do: "waiting"; server: string; user: string; account: string | undefined }
   | { do: "token"; server: string; account: string; user: string; token: string };
 interface Reads { host: string; terms: number }
 interface PhoneFile { id: string; name: string; type: string; size: number }
@@ -73,9 +84,12 @@ export function watchCapture(store: Store) {
     send(message, id);
   });
 
+  const refusedIds = new Set<string>();
   store.phone = {
     drop: (server, user, accounts) => ask({ do: "drop", server, user, accounts }),
-    forget: (server, account) => send({ do: "forget", server, account }),
+    forget: (server, account, user) => send({ do: "forget", server, account, user }),
+    waiting: (server, user, account) => ask({ do: "waiting", server, user, account }),
+    refused: refusedIds,
     get taking() { return looking; },
     reads: (settings) => {
       const provider = settings.providers.find((p) => p.selected) ?? settings.providers[0];
@@ -218,14 +232,21 @@ export function watchCapture(store: Store) {
       // Offline, files can't go up, and only the server knows whether it has
       // the entries the phone may have sent.
       let waits = 0;
+      // Offline or while the keys load, a missing key may still arrive.
+      const refuse = (id: string, lasting: boolean) => {
+        if (lasting && !store.offline && keysFor(store).confirmed) refusedIds.add(id);
+        else refusedIds.delete(id);
+      };
       // Answers whether all of them are in the notes.
       const takeIn = async (some: PhoneEntry[]) => {
         let stored = 0;
+        const lasting = new Set<string>();
         const refused = await store.captureChat.takeIn(some, (id) => {
           stored++;
           send({ do: "taken", id });
-        });
+        }, (id) => lasting.add(id));
         if (store.stale(started)) return false;
+        for (const { id } of some) refuse(id, lasting.has(id));
         if (stored < some.length) wanted = true;
         if (refused) sayOnce(`Text from the phone's box is not in your notes yet. ${refused}`);
         else waits += some.length - stored;
@@ -243,12 +264,14 @@ export function watchCapture(store: Store) {
         }
         try {
           const { entry, lost } = await withFiles(waiting, owner);
+          refusedIds.delete(waiting.id);
           if (store.stale(started)) return;
           if (!entry.text) send({ do: "taken", id: entry.id });
           else if (!(await takeIn([entry]))) continue;
           if (lost.length) notice({ kind: "failed", text: `Not added from the phone's box: ${lost.join(", ")}. Too large, or it can't be read.` });
         } catch (e) {
           if (store.stale(started)) return;
+          refuse(waiting.id, e instanceof ApiError && !staysQueued(e));
           // Another refusal is tried again when the app next comes to the
           // front, not at every sync: each try sends the files again.
           if (e instanceof NoAnswer || (e instanceof ApiError && e.unreachable)) wanted = true;

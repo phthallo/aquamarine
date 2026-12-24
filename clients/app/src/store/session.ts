@@ -10,9 +10,10 @@ import { PUSH_ACCOUNT } from "../push_state";
 import { clearNote, clearUndo } from "../notify";
 import { dropFiles, keptWhere, uploadLock } from "../upload_queue";
 import { SYNC_EVERY, FOCUSED_SYNC_EVERY, REFRESH_EVERY, RECENT_WORKSPACES, COPY, COPY_FORGOTTEN, type CopyForgotten, TAB_LOCK, baseOf, UNKNOWN_PERSON, lastPerson, webLocks, keptEntries, type Leave, HOLD_WAIT, SEND_WAIT, KEYCHAIN_TRIES, KEYCHAIN_LOCKED, within, keychain } from "./shared";
-import { StoreSaved } from "./saved";
+import { StoreSaved, unsentIn, type Unsendable } from "./saved";
 
 const BROWSER_SIGN_IN = "browser_sign_in";
+const NOTHING: Unsendable = { files: [], entries: [], changes: [] };
 
 interface BrowserSignIn {
   provider: WebSignInProvider;
@@ -107,14 +108,10 @@ export abstract class StoreSession extends StoreSaved {
       const keys = await this._outboxDb.keys();
       for (const key of keys) {
         const [s, account, person, tab] = key.split("|");
-        const theirs = person === user || (person === UNKNOWN_PERSON && this.unknownIsMine(`${server}|${account}|${user}`));
-        if (s !== server || !theirs || !account || mine.has(account)) continue;
+        if (s !== server || !account || mine.has(account) || !this.keptFor(server, account, person, user)) continue;
         if (tab?.startsWith("tab-") && open.has(TAB_LOCK + tab.slice("tab-".length))) continue;
-        let kept: { outbox?: unknown[]; captures?: unknown[]; count?: unknown } | null = null;
-        try { kept = JSON.parse((await this._outboxDb.read(key)) || "null"); } catch { /* unreadable: nothing to count */ }
-        const count = Array.isArray(kept?.outbox) ? kept.outbox.length : Array.isArray(kept?.captures) ? kept.captures.length : Number(kept?.count) || 0;
-        lost.set(account, (lost.get(account) ?? 0) + count);
-        await this.dropOutboxes(key, true);
+        lost.set(account, (lost.get(account) ?? 0) + (unsentIn(await this._outboxDb.read(key)) ?? 0));
+        await this.dropOutboxes((k) => k === key || k === baseOf(key), (k) => k === key);
       }
       // So are the files another tab is sending.
       const left = (s: string, account: string, person: string, id: string) => s === server && person === user && !mine.has(account) && !open.has(uploadLock(id));
@@ -142,13 +139,11 @@ export abstract class StoreSession extends StoreSaved {
     this.dispatchEvent(new CustomEvent("refused", { detail: `${changes} for ${name || "a workspace"} ${count === 1 ? "was" : "were"} dropped because you no longer have access.` }));
   }
 
-  // Drops the kept outboxes whose key starts with `prefix`: one person's, or
-  // with `server|workspace|`, every person's for a workspace. `exact` drops
-  // only the key `prefix`.
-  protected async dropOutboxes(prefix: string, exact = false) {
-    const matches = (key: string) => (exact ? key === prefix : key.startsWith(prefix));
+  // Drops the outboxes and lists whose key `matches`, and what is on record as
+  // held for a sign-in when its key does (`heldMatches`).
+  protected async dropOutboxes(heldMatches: (key: string) => boolean, matches = heldMatches) {
     const held = this.held;
-    if (held && (matches(held.key) || held.key === baseOf(prefix))) this.write("held_writes", null);
+    if (held && heldMatches(held.key)) this.write("held_writes", null);
     for (const key of this._unkept.keys()) if (matches(key)) this._unkept.delete(key);
     for (const key of await this._outboxDb.keys()) if (matches(key)) await this._outboxDb.write(key, null);
   }
@@ -553,42 +548,61 @@ export abstract class StoreSession extends StoreSaved {
   }
 
   // Leaving drops what is still unsent for the workspace, so it is sent
-  // first and the leave refused while any is left. A file that can't be sent
-  // has to be discarded, or be one of the `unreadable` (leaveMembership).
-  // `all`: also the files of the other workspaces.
-  protected async sendAllFirst(unreadable: string[], all = false) {
+  // first and the leave refused while any is left, but for what can't be sent
+  // and the person was `told` of. `all`: also the files and entries of the
+  // other workspaces.
+  protected async sendAllFirst(told: Unsendable, all = false) {
+    // Asked before the flush: an entry that leaves the box after this is a
+    // change by then.
+    const box = await this.boxWaiting(all);
     await this.flush();
-    if (this.pending) throw new Error(`${this.pending === 1 ? "1 change hasn't" : `${this.pending} changes haven't`} synced yet. Try again once ${this.pending === 1 ? "it has" : "they have"}.`);
-    const { waiting, locked, untold } = await this.filesWaiting(all, unreadable);
+    const refuseChanges = (n = 0) => { if (n) throw new Error(`${n === 1 ? "1 change hasn't" : `${n} changes haven't`} synced yet. Try again once ${n === 1 ? "it has" : "they have"}.`); };
+    refuseChanges(this.pending);
+    const { waiting, locked, untold } = await this.filesWaiting(all, told.files);
     // These have no row to discard them with, and only sign-out deletes them.
     if (locked) throw new Error(`This device can't open ${locked === 1 ? "1 file that hasn't" : `${locked} files that haven't`} uploaded yet. Check that the device is approved and try again, or sign out to delete the file${locked === 1 ? "" : "s"}.`);
     const files = waiting.get(this.accountId!);
     if (files) throw new Error(`${files === 1 ? "1 file hasn't" : `${files} files haven't`} uploaded yet. Try again once ${files === 1 ? "it has, or discard it" : "they have, or discard them"}.`);
     // One workspace at a time, as the person has to open it.
+    const nameOf = (id: string) => this.accounts.find((a) => a.id === id)?.name || "another workspace";
     const [other] = waiting;
     if (other) {
       const [id, n] = other;
-      const name = this.accounts.find((a) => a.id === id)?.name || "another workspace";
-      throw new Error(`${n === 1 ? `1 file in ${name} hasn't` : `${n} files in ${name} haven't`} uploaded yet. Open that workspace to upload or discard ${n === 1 ? "it" : "them"}.`);
+      throw new Error(`${n === 1 ? `1 file in ${nameOf(id)} hasn't` : `${n} files in ${nameOf(id)} haven't`} uploaded yet. Open that workspace to upload or discard ${n === 1 ? "it" : "them"}.`);
     }
+    const refused = this.phone?.refused;
+    for (const [id, ids] of box.entries) {
+      const n = ids.filter((entry) => !refused?.has(entry)).length;
+      if (!n) continue;
+      const here = id === this.accountId;
+      throw new Error(`${n === 1 ? "1 entry from the phone's box isn't" : `${n} entries from the phone's box aren't`} in ${here ? "your notes" : `the notes of ${nameOf(id)}`} yet. ${here ? `Try again once ${n === 1 ? "it is" : "they are"}` : `Open that workspace to add ${n === 1 ? "it" : "them"}`}.`);
+    }
+    const [draft] = box.drafts;
+    if (draft) throw new Error(draft === this.accountId ? "The phone's box has files you haven't saved. Save or clear them there, then try again." : `The phone's box has files for ${nameOf(draft)} you haven't saved. Open that workspace, then save or clear them in the box.`);
+    const changes = await this.changesWaiting();
+    refuseChanges(changes.waiting.get(this.accountId!));
+    if (changes.entries) throw new Error(`${changes.entries === 1 ? "1 entry isn't" : `${changes.entries} entries aren't`} in your notes yet. Try again once ${changes.entries === 1 ? "it is, or discard it" : "they are, or discard them"} on Today.`);
     if (untold) throw new Error(`${untold === 1 ? "1 file that hasn't uploaded yet is damaged. Try again to delete it" : `${untold} files that haven't uploaded yet are damaged. Try again to delete them`} too.`);
+    const stuck = box.entries.flatMap(([, ids]) => ids).filter((id) => !told.entries.includes(id)).length;
+    if (stuck) throw new Error(`${stuck === 1 ? "1 entry from the phone's box couldn't be added to your notes. Try again to delete it" : `${stuck} entries from the phone's box couldn't be added to your notes. Try again to delete them`} too.`);
+    if (changes.damaged.some((key) => !told.changes.includes(key))) throw new Error("This device can't open some changes that haven't synced yet. Try again to delete them too.");
   }
 
   // The person leaves the open workspace, as a member other than its owner
-  // may, and moves to another or to the workspace chooser. `unreadable`: the
-  // files they were told are deleted (filesUnreadable).
-  async leaveMembership(confirmUnopened = false, unreadable: string[] = []) {
+  // may, and moves to another or to the workspace chooser. `told`: what they
+  // were told is deleted (`unsendable`).
+  async leaveMembership(confirmUnopened = false, told = NOTHING) {
     const id = this.accountId;
     if (!id) return;
-    await this.sendAllFirst(unreadable);
+    await this.sendAllFirst(told);
     await this.api.leaveMembership(confirmUnopened);
     await this.leaveWorkspace(id, this.accounts.filter((a) => a.id !== id));
   }
 
-  // Deletes the person's account, then signs this device out. `unreadable` as
-  // for leaveMembership.
-  async deleteAccount(code: string, pending: string, confirm: { takedown?: boolean; unopenedKeys?: boolean } = {}, unreadable: string[] = []) {
-    await this.sendAllFirst(unreadable, true);
+  // Deletes the person's account, then signs this device out. `told` as for
+  // leaveMembership.
+  async deleteAccount(code: string, pending: string, confirm: { takedown?: boolean; unopenedKeys?: boolean } = {}, told = NOTHING) {
+    await this.sendAllFirst(told, true);
     // Read first: another tab may end the session as soon as the account is
     // gone, and sign-out then leaves the files alone.
     const { server, person } = this;
@@ -596,6 +610,12 @@ export abstract class StoreSession extends StoreSaved {
     if (server && person) {
       void this.phone?.drop(server, person, []);
       await this.dropPersonFiles(server, person);
+      const dropped = this._outboxWrites.then(() => this.dropOutboxes((key) => {
+        const [s, account, user] = key.split("|");
+        return s === server && this.keptFor(server, account, user, person);
+      }));
+      this._outboxWrites = dropped.catch((e) => console.warn("The changes kept for a deleted account could not be cleared", e));
+      await within(this._outboxWrites, HOLD_WAIT);
     }
     await this.signOut();
   }
@@ -606,8 +626,8 @@ export abstract class StoreSession extends StoreSaved {
 
   // Moves off a workspace that is gone, to the only one left or to the
   // workspace chooser. Answers how many writes for it were dropped.
-  protected async leaveWorkspace(id: string, accounts: Me["accounts"]) {
-    this.forgetWorkspace(id);
+  protected async leaveWorkspace(id: string, accounts: Me["accounts"], person = this.person) {
+    this.forgetWorkspace(id, person);
     const unsent = await this.leave("gone");
     this.accounts = accounts;
     this.me = null;
@@ -817,20 +837,25 @@ export abstract class StoreSession extends StoreSaved {
     again?.done();
   }
 
-  // The workspace was deleted on this device or this person lost access to
-  // it: its kept writes, everyone's, have nowhere to go. A save for it
-  // still running writes nothing.
-  protected forgetWorkspace(id: string) {
-    const prefix = `${this.server}|${id}|`;
-    this._forgotten.add(prefix);
-    if (this.server) {
-      this.write(lastPerson(this.server, id), null);
-      this.phone?.forget(this.server, id);
-    }
-    forgetKeyAnswers(this, (slot) => slot.startsWith(prefix));
+  // The workspace was deleted on this device or `person` lost access to it:
+  // what is kept for them has nowhere to go. A save for it still running
+  // writes nothing. Another person's changes and files stay: they may still
+  // be a member, and dropLeftWorkspaces deletes them if not.
+  protected forgetWorkspace(id: string, person: string | null) {
     const { server } = this;
-    dropFiles((s, account) => s === server && account === id).catch((e) => console.warn("Files not uploaded yet for a removed workspace could not be cleared", e));
-    this._outboxWrites = this._outboxWrites.then(() => this.dropOutboxes(prefix)).catch((e) => {
+    const prefix = `${server}|${id}|`;
+    this._forgotten.add(prefix);
+    forgetKeyAnswers(this, (slot) => slot.startsWith(prefix));
+    if (!server || !person) return;
+    const unknown = this.unknownIsMine(prefix + person);
+    if (unknown) this.write(lastPerson(server, id), null);
+    const theirs = (key: string) => {
+      const [s, account, user] = key.split("|");
+      return s === server && account === id && (user === person || (unknown && user === UNKNOWN_PERSON));
+    };
+    this.phone?.forget(server, id, person);
+    dropFiles((s, account, user) => s === server && account === id && user === person).catch((e) => console.warn("Files not uploaded yet for a removed workspace could not be cleared", e));
+    this._outboxWrites = this._outboxWrites.then(() => this.dropOutboxes(theirs)).catch((e) => {
       console.warn("Unsent changes for a removed workspace could not be cleared", e);
     });
   }

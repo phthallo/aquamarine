@@ -141,6 +141,9 @@ export class CollectionKeys {
   // The keys were opened from the server's last answers, cached on this
   // device, because the server could not be reached.
   fromCache = false;
+  // The last load that ended had the server's answer. Unlike `fromCache` it
+  // stays false while cached answers are checked again.
+  private answered = false;
 
   constructor(owner: KeyOwner) {
     this.owner = owner;
@@ -180,6 +183,7 @@ export class CollectionKeys {
         }
         this.stateFor = account;
         this.fromCache = state.cached;
+        this.answered = !state.cached;
         this.installs = state.installs;
         this.pins = this.pin(account, state.installs);
         this.status = state.status;
@@ -374,6 +378,10 @@ export class CollectionKeys {
     return this.installs != null;
   }
 
+  // The server said which keys this device has, so one that isn't held is
+  // missing and not still loading.
+  get confirmed() { return this.loaded && this.answered; }
+
   // Neither loaded nor seen before on this device: which collections are
   // encrypted is not known.
   get stateUnknown() {
@@ -449,6 +457,19 @@ export class CollectionKeys {
 
   private openSealed(sealed: SealedRecord[]) {
     return this.backend.open(this.accountId(), sealed.map((r) => ({ id: r.id, extension_id: r.extension_id, collection: r.collection, key_version: r.key_version!, ciphertext: r.ciphertext! })));
+  }
+
+  // Whether this device can't open a sealed record it keeps, as the record is
+  // damaged or the server has no key for this device. Throws while the server
+  // can't be asked.
+  async cantOpenKept(row: SealedRecord): Promise<boolean> {
+    try {
+      return (await this.openKept(row)) == null;
+    } catch (e) {
+      await this.ready(true);
+      if (!this.confirmed || this.holds(row.extension_id, row.collection, row.key_version)) throw e;
+      return true;
+    }
   }
 
   // The data of a sealed record kept on this device, or null when it is

@@ -127,5 +127,5 @@ export async function keepDamaged(server: ReturnType<typeof fakeServer>, store: 
   // Past the wait between two looks at the kept files.
   vi.setSystemTime(Date.now() + 60_000);
   await store.refresh();
-  await vi.waitFor(async () => expect(await store.filesUnreadable(true)).toEqual(["damaged"]));
+  await vi.waitFor(async () => expect((await store.unsendable(true)).files).toEqual(["damaged"]));
 }

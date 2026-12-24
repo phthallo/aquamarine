@@ -34,6 +34,9 @@ afterAll(() => { vi.unstubAllGlobals(); });
 
 const png = (name: string) => new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" });
 
+// The person was told that this damaged file is deleted.
+const toldOf = (file: string) => ({ files: [file], entries: [], changes: [] });
+
 async function open(options: Record<string, unknown> = {}) {
   const server = fakeServer({ ...options, today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: "2026-11-03T09:00:00Z" }] });
   const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
@@ -214,7 +217,7 @@ describe("files not uploaded yet", () => {
   it("aren't taken for damaged while the keys are loading, so an account deletion keeps them", async () => {
     const { server, uploaded, store, loadKeys } = await restartedWithoutKeys();
     const { pending } = await store.requestCode("ada@example.com");
-    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, await store.filesUnreadable(true))).rejects.toThrow("1 file hasn't uploaded yet.");
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, await store.unsendable(true))).rejects.toThrow("1 file hasn't uploaded yet.");
     expect(server.state.accountDeleted).toBe(false);
     server.state.uploadsUnreachable = false;
     loadKeys();
@@ -227,7 +230,7 @@ describe("files not uploaded yet", () => {
     await store.switchWorkspace("a2");
     loadKeys();
     const { pending } = await store.requestCode("ada@example.com");
-    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, await store.filesUnreadable(true))).rejects.toThrow("1 file in Personal hasn't uploaded yet.");
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, await store.unsendable(true))).rejects.toThrow("1 file in Personal hasn't uploaded yet.");
     expect(server.state.accountDeleted).toBe(false);
     expect(device.stored(FILES)).not.toBe("[[]]");
     store.stop();
@@ -241,7 +244,7 @@ describe("files not uploaded yet", () => {
     loadKeys();
     await vi.waitFor(() => expect(store.attachments.locked.size).toBe(1));
     const { pending } = await store.requestCode("ada@example.com");
-    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, await store.filesUnreadable(true))).rejects.toThrow("This device can't open 1 file that hasn't uploaded yet. Check that the device is approved and try again, or sign out to delete the file.");
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, await store.unsendable(true))).rejects.toThrow("This device can't open 1 file that hasn't uploaded yet. Check that the device is approved and try again, or sign out to delete the file.");
     expect(server.state.accountDeleted).toBe(false);
     expect(await store.filesLostBySignOut()).toBe(1);
 
@@ -257,7 +260,7 @@ describe("files not uploaded yet", () => {
     const { server, store } = await open();
     await keepDamaged(server, store);
     const { pending } = await store.requestCode("ada@example.com");
-    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, ["another"])).rejects.toThrow("1 file that hasn't uploaded yet is damaged. Try again to delete it too.");
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, toldOf("another"))).rejects.toThrow("1 file that hasn't uploaded yet is damaged. Try again to delete it too.");
     expect(server.state.accountDeleted).toBe(false);
     expect(device.stored(FILES)).not.toBe("[[]]");
 
@@ -267,7 +270,7 @@ describe("files not uploaded yet", () => {
     vi.setSystemTime(Date.now() + 60_000);
     await store.sync();
     await keptOnDevice(store, 1);
-    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, ["damaged"])).rejects.toThrow("1 file hasn't uploaded yet.");
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, toldOf("damaged"))).rejects.toThrow("1 file hasn't uploaded yet.");
     expect(server.state.accountDeleted).toBe(false);
     store.stop();
   });
@@ -301,9 +304,9 @@ describe("files not uploaded yet", () => {
       return answer;
     };
     const store = await start();
-    await vi.waitFor(async () => expect(await store.filesUnreadable(true)).toEqual(["damaged"]));
+    await vi.waitFor(async () => expect((await store.unsendable(true)).files).toEqual(["damaged"]));
     const { pending } = await store.requestCode("ada@example.com");
-    await store.deleteAccount(SIGN_IN_CODE, pending, {}, ["damaged"]);
+    await store.deleteAccount(SIGN_IN_CODE, pending, {}, toldOf("damaged"));
     expect(device.stored(FILES)).toBe("[[]]");
   });
 
@@ -324,6 +327,18 @@ describe("files not uploaded yet", () => {
     await store.leaveMembership();
     expect(store.accountId).toBeNull();
     await vi.waitFor(() => expect(device.stored(FILES)).toBe("[[]]"));
+    store.stop();
+  });
+
+  it("of another person on this device stay when someone leaves the workspace", async () => {
+    const { store } = await open({ members: [{ id: "m2", role: "member", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-02T10:00:00Z" }] });
+    for (const [person, id] of [["u1", "sent-elsewhere"], ["u2", "theirs"]]) {
+      await keepFile(`https://s|a1|${person}`, id, { added: 0, page: null, size: 4, ciphertext: "AAAA", key_version: 1 }, new Uint8Array(4));
+    }
+    store.attachments.unreadable.add("sent-elsewhere");
+    await store.leaveMembership(false, toldOf("sent-elsewhere"));
+    await vi.waitFor(() => expect(device.stored(FILES)).not.toContain("sent-elsewhere"));
+    expect(device.stored(FILES)).toContain("theirs");
     store.stop();
   });
 
