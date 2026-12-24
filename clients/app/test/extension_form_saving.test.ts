@@ -22,7 +22,7 @@ describe("extension form submit", () => {
     expect([button().textContent, button().disabled, button().getAttribute("aria-busy")]).toEqual(["Saving…", true, "true"]);
 
     // A refused or failed save renders nothing, so the app hands the button back.
-    frame.post({ t: "idle" });
+    frame.post({ t: "idle", n: acts.length });
     await settle();
     expect([button().textContent, button().disabled, button().getAttribute("aria-busy")]).toEqual(["Save", false, null]);
     frame.destroy();
@@ -108,7 +108,7 @@ describe("extension form submit", () => {
     // A sync draws the view during a save that then fails.
     await save();
     await draw();
-    frame.post({ t: "idle", error: "Offline" });
+    frame.post({ t: "idle", n: sent.length, error: "Offline" });
     await settle();
     expect([text().value, await leave()]).toEqual(["Lunch, then a walk", "Discard changes?"]);
     frame.destroy();

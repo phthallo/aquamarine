@@ -720,11 +720,10 @@ var order = (list) => [...list.children].map((li) => li.dataset.value || "");
 
 // Lists marked data-reorder="<action>": drag an item by pointer (HTML5 drag
 // does not reach the page reliably in WebKitGTK), or focus it and press
-// Alt+Up or Alt+Down. `done` gets the action and the new order.
+// Alt+Up or Alt+Down. `done` gets the list and its new order.
 function enhanceReorder(root, done) {
   var doc = root.ownerDocument;
   root.querySelectorAll("[data-reorder]").forEach((list) => {
-    var action = list.dataset.reorder || "";
     for (var li of list.children) {
       li.tabIndex = 0;
       li.setAttribute("aria-roledescription", "sortable item");
@@ -739,7 +738,7 @@ function enhanceReorder(root, done) {
       if (e.key === "ArrowUp" && li.previousElementSibling) list.insertBefore(li, li.previousElementSibling);
       else if (e.key === "ArrowDown" && li.nextElementSibling) list.insertBefore(li.nextElementSibling, li);
       li.focus();
-      if (order(list).join("\n") !== before) done(action, order(list));
+      if (order(list).join("\n") !== before) done(list, order(list));
     });
 
     list.addEventListener("pointerdown", (e) => {
@@ -764,7 +763,7 @@ function enhanceReorder(root, done) {
         doc.removeEventListener("pointerup", up);
         doc.removeEventListener("pointercancel", up);
         li.classList.remove("dragging");
-        if (moving && order(list).join("\n") !== before) done(action, order(list));
+        if (moving && order(list).join("\n") !== before) done(list, order(list));
       };
       doc.addEventListener("pointermove", move);
       doc.addEventListener("pointerup", up);
@@ -1163,7 +1162,21 @@ export function runFrame(root, port, keys, own) {
     changed.add(form);
     report();
   };
-  var changedForm = () => [...root.querySelectorAll("form[data-guard]")].find((f) => changed.has(f)) || null;
+  var changedForms = () => [...root.querySelectorAll("form[data-guard]")].filter((f) => changed.has(f));
+  var changedForm = () => changedForms()[0] || null;
+  // Sends an action under its own number, which the app's "idle" or "done"
+  // for it carries back.
+  var acts = 0;
+  var act = (m) => {
+    port.post({ t: "act", n: ++acts, ...m });
+    return acts;
+  };
+  // For an action's `inside`: `el` is in the only form with changes. Left out
+  // of the message when false.
+  var inChanged = (el) => {
+    var forms = changedForms();
+    return (forms.length === 1 && forms[0].contains(el)) || undefined;
+  };
   // The fields each guarded form last showed on this page before the person
   // changed any. A form sent back filled in or with errors counts as changed
   // only if they differ, so pressing Save on an untouched form does not make
@@ -1242,7 +1255,7 @@ export function runFrame(root, port, keys, own) {
     var input = refreshing;
     cancelRefresh();
     if (!root.contains(input) || !input.form?.dataset.action) return;
-    port.post({ t: "act", action: input.form.dataset.action, data: { ...fields(input.form, null), op: input.dataset.refresh } });
+    act({ action: input.form.dataset.action, data: { ...fields(input.form, null), op: input.dataset.refresh }, inside: inChanged(input) });
   };
   var refreshSoon = (input) => {
     if (!input.matches?.("[data-refresh]") || !input.form?.dataset.action) return;
@@ -1273,6 +1286,8 @@ export function runFrame(root, port, keys, own) {
   var timers = new Map();
   var queued = [];
   var inFlight = null;
+  // The save last sent, kept after a render has ended `inFlight`.
+  var lastSave = null;
   var autosaveField = (name) => [...root.querySelectorAll("[data-autosave]")].find((el) => el.name === name) || null;
   var saveState = (el) => el?.closest(".ext-autosave")?.querySelector(".ext-save-state") || null;
   function autosave(name, force) {
@@ -1281,8 +1296,24 @@ export function runFrame(root, port, keys, own) {
     var el = autosaveField(name);
     if (!el || (!force && el.value === el.defaultValue)) return;
     if (inFlight) { if (!queued.includes(name)) queued.push(name); return; }
-    inFlight = { name, slow: setTimeout(() => { var s = saveState(autosaveField(name)); if (s) s.textContent = "Saving…"; }, SLOW_MS) };
-    port.post({ t: "act", action: el.dataset.autosave, data: { [name]: el.value } });
+    var n = act({ action: el.dataset.autosave, data: { [name]: el.value }, inside: inChanged(el), quiet: true });
+    lastSave = { n, name, value: el.value };
+    inFlight = { n, name, slow: setTimeout(() => { var s = saveState(autosaveField(name)); if (s) s.textContent = "Saving…"; }, SLOW_MS) };
+  }
+  // The action is done but its render waits, as a form here has unsaved
+  // changes. The field then counts as drawn with the text that was saved.
+  function autosaveKept(n) {
+    if (!lastSave || lastSave.n !== n) return;
+    var waits = inFlight?.n === n;
+    var el = autosaveField(lastSave.name);
+    if (el) {
+      // A render during the save put the old text back.
+      if (!waits && el.value === el.defaultValue) el.value = lastSave.value;
+      el.defaultValue = lastSave.value;
+      var state = saveState(el);
+      if (state) state.textContent = "";
+    }
+    if (waits) autosaveDone(false);
   }
   function autosaveDone(failed) {
     if (!inFlight) return;
@@ -1371,7 +1402,7 @@ export function runFrame(root, port, keys, own) {
     var results = root.querySelector("[data-results]")?.dataset.results || "";
     if (status.textContent !== results) status.textContent = results;
     enhancePhotoInputs(root);
-    enhanceReorder(root, (action, order) => port.post({ t: "act", action, data: { order } }));
+    enhanceReorder(root, (list, order) => act({ action: list.dataset.reorder || "", data: { order }, inside: inChanged(list), quiet: true }));
     // After the pickers, which move field names onto hidden inputs.
     var guards = [...root.querySelectorAll("form[data-guard]")];
     var shownKeys = new Set(guards.map(guardKey));
@@ -1413,7 +1444,7 @@ export function runFrame(root, port, keys, own) {
   // The field in use in the form when it was sent, and the page it was on.
   var sentField = null;
   // `error`: why the app could not save the form, shown by its Save.
-  function idle(error) {
+  function idle(n, error) {
     if (error && sent) {
       // A render during the save, such as one after a sync, dropped the text.
       if (!root.contains(sent) && sentField?.path === shownPath) {
@@ -1423,11 +1454,35 @@ export function runFrame(root, port, keys, own) {
       failed = { path: shownPath, action: sent.dataset.action, text: String(error) };
       formError(root.contains(sent) ? sent : formFor(failed.action), failed.text, true);
     }
+    if (saving?.n === n) releaseSave();
+  }
+  function releaseSave() {
     if (!saving) return;
     saving.button.disabled = false;
     saving.button.removeAttribute("aria-busy");
     saving.button.textContent = saving.label;
     saving = null;
+  }
+
+  // The page still shows what it did before an action that is done, so until
+  // it is drawn again a second press on the button is ignored: it would undo
+  // a toggle, or act on a row that is gone.
+  var pressed = new Map();
+  var spent = [];
+  var submits = (button) => button.type === "submit" && !!button.form;
+  var pressValue = (button) => button.dataset.value ?? button.value;
+  function keepPressed(n) {
+    var press = pressed.get(n);
+    pressed.delete(n);
+    if (!press) return;
+    var buttons = [...root.querySelectorAll("button[data-action]")].filter((b) => !submits(b) && b.dataset.action === press.action && pressValue(b) === press.value);
+    // Not `disabled`, which would take focus away.
+    for (var button of buttons) button.setAttribute("aria-disabled", "true");
+    spent.push({ n, buttons });
+  }
+  function releasePressed(n) {
+    for (var press of spent) if (press.n === n) for (var button of press.buttons) button.removeAttribute("aria-disabled");
+    spent = spent.filter((p) => p.n !== n);
   }
 
   function draw(m) {
@@ -1437,6 +1492,8 @@ export function runFrame(root, port, keys, own) {
     composing = false;
     held = null;
     saving = null;
+    pressed.clear();
+    spent = [];
     shownPath = path;
     if (failed && failed.path !== shownPath) failed = null;
     render(String(m.html), samePage);
@@ -1447,7 +1504,12 @@ export function runFrame(root, port, keys, own) {
     if (!m || typeof m !== "object") return;
     if (m.t === "render") draw(m);
     else if (m.t === "ink" || m.t === "ink-paths") ink.message(m);
-    else if (m.t === "idle") { idle(m.error); autosaveDone(true); }
+    else if (m.t === "idle") {
+      idle(m.n, m.error);
+      pressed.delete(m.n);
+      if (inFlight?.n === m.n) autosaveDone(true);
+    }
+    else if (m.t === "done") { autosaveKept(m.n); keepPressed(m.n); releasePressed(m.undone); }
     else if (m.t === "style") { style(m); drawCharts(root); measure(); }
     else if (m.t === "tile" && own) {
       var data = doc.documentElement.dataset;
@@ -1540,12 +1602,14 @@ export function runFrame(root, port, keys, own) {
     if (link) { e.preventDefault(); port.post({ t: "url", url: link.getAttribute("href") || "" }); return; }
     var button = target.closest("button[data-action]");
     // A submit button inside a form reaches the view through the submit event.
-    if (button && !(button.type === "submit" && button.form)) {
+    if (button && !submits(button)) {
       e.preventDefault();
+      if (spent.some((p) => p.buttons.includes(button))) return;
       var action = button.dataset.action;
       // A list's Clear empties its search, so what was typed must not follow it.
       if (/^list:[^:]+:clear$/.test(action) && refreshing?.form?.dataset.action === action.replace(/clear$/, "search")) cancelRefresh();
-      port.post({ t: "act", action, data: { value: button.dataset.value ?? button.value }, confirm: confirmOf(button) });
+      var value = pressValue(button);
+      pressed.set(act({ action, data: { value }, confirm: confirmOf(button), inside: inChanged(button) }), { action, value });
       sendSearch();
       return;
     }
@@ -1579,7 +1643,7 @@ export function runFrame(root, port, keys, own) {
     if (!input.matches("input[data-action], select[data-action], textarea[data-action]")) return;
     var data = { value: input.type === "checkbox" ? input.checked : input.value };
     if (input.dataset.value != null) data.item = input.dataset.value;
-    port.post({ t: "act", action: input.dataset.action, data });
+    act({ action: input.dataset.action, data, inside: inChanged(input) });
     sendSearch();
   });
   root.addEventListener("submit", (e) => {
@@ -1596,11 +1660,11 @@ export function runFrame(root, port, keys, own) {
     sent = form;
     var typedIn = fieldInUse();
     sentField = typedIn?.el.form === form ? { ...typedIn, path: shownPath } : null;
-    port.post({ t: "act", action: form.dataset.action, data: fields(form, e.submitter), confirm: confirmOf(form), form: true });
+    var n = act({ action: form.dataset.action, data: fields(form, e.submitter), confirm: confirmOf(form), form: true });
     var button = e.submitter || form.querySelector("button[type=submit]");
     if (!button) return;
-    idle();
-    saving = { button, label: button.textContent };
+    releaseSave();
+    saving = { n, button, label: button.textContent };
     button.disabled = true;
     button.setAttribute("aria-busy", "true");
     if (button.textContent === "Save") button.textContent = "Saving…";

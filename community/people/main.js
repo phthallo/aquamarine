@@ -444,6 +444,15 @@ function deleteLink(action, id, what) {
   return `<button type="button" class="btn-quiet small people-remove" data-action="${action}" data-value="${escape(id)}" aria-label="Delete ${what}" title="Delete ${what}"><span class="ext-icon" data-icon="x"></span></button>`;
 }
 
+// What a row's button sends for a life event or a date, which have no id.
+// The page may be older than the record, so the row is found again by its
+// label and date. The position only makes the values of equal rows differ.
+const rowValue = (row, i) => JSON.stringify([row.label, row.date, i]);
+function findRow(rows, value) {
+  let sent;
+  try { sent = JSON.parse(value); } catch { return -1; }
+  return Array.isArray(sent) ? rows.findIndex((row) => row.label === sent[0] && row.date === sent[1]) : -1;
+}
 
 // The people a person knows: those listed on their record, and those who
 // list them, with the relationship turned round.
@@ -490,13 +499,13 @@ function overviewTab(record, everyone, interactions) {
   const byId = new Map(everyone.map((e) => [e.id, e]));
   const birthday = p.birthday && nextOccurrence(p.birthday);
   const introducer = p.introduced_by && byId.get(p.introduced_by);
-  const remind = (value) => ` <button type="button" class="ext-link" data-action="remind" data-value="${value}">Add a task</button>`;
+  const remind = (value) => ` <button type="button" class="ext-link" data-action="remind" data-value="${escape(value)}">Add a task</button>`;
   // A countdown and a task button only for dates that repeat.
   const dateRow = (label, value, next, task) => [label,
     `<span>${shownDate(value)}</span>${next ? ` <span class="muted">${next.years && task === "birthday" ? `turns ${next.years} ` : ""}${whenText(next.days).toLowerCase()}</span>${remind(task)}` : ""}`];
   const dates = [
     ...(p.birthday ? [dateRow("Birthday", p.birthday, birthday, "birthday")] : []),
-    ...(p.dates || []).map((d, i) => dateRow(escape(d.label), d.date, d.yearly ? nextOccurrence(d.date) : null, i))
+    ...(p.dates || []).map((d, i) => dateRow(escape(d.label), d.date, d.yearly ? nextOccurrence(d.date) : null, rowValue(d, i)))
   ];
   const details = [
     ["Goes by", p.nickname ? escape(p.nickname) : ""],
@@ -611,7 +620,7 @@ function timelineTab(record, everyone, interactions, gifts, debts) {
     ...interactions.filter((i) => !(i.data.date > now)).map((i) => ({ date: i.data.date || "", html: logItem(record, i, byId) })),
     ...(p.life_events || []).map((e, i) => ({
       date: e.date,
-      html: simpleItem(escape(e.label), e.date, "Life event", deleteLink("event_remove", String(i), "this life event"))
+      html: simpleItem(escape(e.label), e.date, "Life event", deleteLink("event_remove", rowValue(e, i), "this life event"))
     })),
     ...gifts.filter((g) => g.data.status !== "idea" && g.data.date).map((g) => {
       const others = namesOf(giftPeople(g).filter((p) => p !== record.id), byId);
@@ -1228,9 +1237,10 @@ aquamarine.views.register({
     if (name === "event_remove") {
       const person = (await aquamarine.records.get(PEOPLE, id)).data;
       const events = (person.life_events || []).slice();
-      const [gone] = events.splice(Number(data.value), 1);
+      const at = findRow(events, data.value);
+      if (at < 0) return { toast: "This life event was changed or deleted." };
+      const [gone] = events.splice(at, 1);
       await aquamarine.records.update(PEOPLE, id, { life_events: events });
-      if (!gone) return;
       const undo = undoToast(async () => {
         const now = (await aquamarine.records.get(PEOPLE, id)).data;
         await aquamarine.records.update(PEOPLE, id, { life_events: [...(now.life_events || []), gone] });
@@ -1286,9 +1296,10 @@ aquamarine.views.register({
     if (name === "remind") {
       const person = (await aquamarine.records.get(PEOPLE, id)).data;
       const birthday = data.value === "birthday";
-      const d = birthday ? { date: person.birthday, yearly: true } : (person.dates || [])[Number(data.value)];
+      const dates = person.dates || [];
+      const d = birthday ? { date: person.birthday, yearly: true } : dates[findRow(dates, data.value)];
       const next = d?.yearly && nextOccurrence(d.date);
-      if (!next) return;
+      if (!next) return { toast: "This date was changed or deleted." };
       const title = birthday ? `${person.name}'s birthday` : `${person.name}: ${d.label}`;
       await aquamarine.tasks.create({ title, due_on: iso(next.date), ...(next.years ? { notes: `Turns ${next.years}` } : {}) });
       const day = next.date.toLocaleDateString(undefined, { day: "numeric", month: "long" });

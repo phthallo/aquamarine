@@ -253,6 +253,29 @@ describe("A person's overview", () => {
     expect(await shown()).toEqual([true, true, true]);
   });
 
+  it("deletes and reminds of the life event or date that was pressed, and refuses once it is gone", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-03T09:00:00"));
+    const { server, host, ids: [ana] } = await running([{
+      name: "Ana",
+      life_events: [{ label: "Moved to \"Lisbon\"", date: "2026-01-01" }, { label: "New job", date: "2026-02-01" }, { label: "Got a dog", date: "2026-03-01" }],
+      dates: [{ label: "Anniversary", date: "2020-11-20", yearly: true }, { label: "Name day", date: "2020-12-06", yearly: true }]
+    }]);
+    const data = () => server.state.records.find((r: { id: string }) => r.id === ana)!.data as Record<string, { label: string }[]>;
+    const labels = (field: string) => data()[field].map((row) => row.label);
+    const press = async (el: HTMLElement) => (await host.viewAction("people", "people", el.dataset.action!, { value: el.dataset.value }, ana)).toast?.text;
+
+    // The page as it was drawn, so the second press is on a row that is gone.
+    const first = (await page(host, `${ana}/timeline`)).querySelectorAll<HTMLElement>('[data-action="event_remove"]')[2];
+    expect([await press(first), await press(first), labels("life_events")])
+      .toEqual(["Deleted life event", "This life event was changed or deleted.", ["New job", "Got a dog"]]);
+
+    const [anniversary, nameDay] = (await page(host, ana)).querySelectorAll<HTMLElement>('[data-action="remind"]');
+    data().dates.shift();
+    expect(await press(anniversary)).toBe("This date was changed or deleted.");
+    expect(await press(nameDay)).toContain("Ana: Name day");
+  });
+
   it("keeps empty optional parts of the form behind Add details, and shows a missing name under its field", async () => {
     const { host, ids: [ana] } = await running([{ name: "Ana" }, { name: "Ben", food: "Vegan" }]);
     const legends = async (path: string) => [...(await page(host, path)).querySelectorAll("legend")].map((l) => l.textContent);

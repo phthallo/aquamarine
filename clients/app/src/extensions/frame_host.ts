@@ -47,7 +47,7 @@ const WRAP: Record<FrameKind, string> = { view: "ext-view-body", widget: "widget
 // can hang below the body, so only html keeps base.css's clip !important.
 const GROWS = "html, body { height: auto; min-height: 0; margin: 0; background: transparent; } body { display: flow-root; overflow: visible !important; }";
 const FRAME_CSS: Record<FrameKind, string> = {
-  view: GROWS,
+  view: `${GROWS} button[data-action][aria-disabled="true"] { cursor: default; opacity: 0.6; }`,
   widget: "html, body { height: 100%; overflow: hidden; margin: 0; background: transparent; } body > .widget-body { height: 100%; box-sizing: border-box; overflow: auto; }",
   card: `${GROWS} body > .widget-body { padding: 0; overflow: visible; }`
 };
@@ -229,6 +229,19 @@ export function inlineFrame(kind: FrameKind): Frame {
 
 export interface FrameConfirm { title: string; body: string | null; label: string | null; danger: boolean }
 
+// How the frame sent an action.
+export interface FrameAct {
+  // The action's number, which "idle" or "done" for it carries back.
+  n: number;
+  // Sent by a form's submit, so a failure is told by its Save.
+  form: boolean;
+  // Sent by another control in the only form with unsaved changes, such as a
+  // Kind picker, which needs that form drawn again.
+  inside: boolean;
+  // The control shows its own result, such as a field that saves as you type.
+  quiet: boolean;
+}
+
 export interface FrameHandlers {
   // `confirm` is set when leaving would drop a changed form. `replace`: an
   // arrow key chose a tab, so it takes the place of the current step in the
@@ -239,8 +252,7 @@ export interface FrameHandlers {
   command(name: string): void;
   // Save one of the extension's collections as a CSV file.
   export?(collection: string): void;
-  // `form`: sent by a form's submit, so a failure is told by its Save.
-  act?(action: string, data: Record<string, unknown>, confirm: FrameConfirm | null, form: boolean): void;
+  act?(action: string, data: Record<string, unknown>, confirm: FrameConfirm | null, sent: FrameAct): void;
   suggest(kind: string, text: string, exclude: string[]): unknown[] | Promise<unknown[]>;
   ref?(extensionId: string, recordId: string): void;
   tag?(name: string): void;
@@ -405,7 +417,7 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
       case "act": {
         const action = str(m.action, 200);
         const data = actData(m.data);
-        if (action && data && activated()) handlers.act?.(action, data, confirmOf(m.confirm), m.form === true);
+        if (action && data && activated()) handlers.act?.(action, data, confirmOf(m.confirm), { n: Number.isSafeInteger(m.n) ? m.n : 0, form: m.form === true, inside: m.inside === true, quiet: m.quiet === true });
         break;
       }
       case "suggest": {
