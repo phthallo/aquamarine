@@ -112,7 +112,7 @@ With AI on and asking beside what is pointed at, Ctrl+J on a canvas asks about:
 While a canvas is open, each finished text answer shows a drag handle and "Place on canvas" beneath it:
 
 - Dragging the handle onto the canvas adds a 360-wide text card where it lands. The card starts with the question in bold, followed by the answer, and its height follows the length of the text.
-- "Place on canvas" adds the same card at the spot the thread was asked from, else in the middle of the view. It goes on the canvas the thread was asked from, else the one on screen, else the only one open. It is one change that Ctrl+Z undoes. Nothing is added to a read-only canvas.
+- "Place on canvas" adds the same card at the spot the thread was asked from, else in the middle of the view, or at the nearest place where it covers no other card. It goes on the canvas the thread was asked from, else the one on screen, else the only one open. It is one change that Ctrl+Z undoes. Nothing is added to a read-only canvas.
 - Records an answer lists (tasks, events, notes) can be dragged onto a canvas, where they become the same cards as a drop from a list. Dragged anywhere else, they do nothing: a calendar or a list never moves a record dragged out of an answer.
 
 ### Delete and undo

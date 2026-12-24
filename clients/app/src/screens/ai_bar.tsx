@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Index, lazy, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, Index, lazy, Match, on, onCleanup, Show, Suspense, Switch, type JSX } from "solid-js";
 import { CalendarDays, ChevronRight, FileText, GripVertical, SquareCheckBig } from "lucide-solid";
 import { draggable } from "../dnd";
 import { canvasFor } from "../canvas/hub";
@@ -24,6 +24,8 @@ import type { RefKey } from "../ai_refs";
 import { screenContext } from "../screen_context";
 import { followBottom } from "../follow_bottom";
 import { keepFocus } from "../keep_focus";
+import { aiHost, captureAiAgreed, notesSealed } from "../suggest_setting";
+import { Sealed } from "./ai_answer";
 import { placedViews } from "../extensions/placed";
 import { ActionArgs, hasDetails } from "./ai_args";
 import { Chip } from "~/ui/chip";
@@ -703,6 +705,16 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
     if (await props.store.ai.retry(run, context(), ai().id, parts.off())) parts.reset();
     input.focus();
   }
+  // Without the text of an encrypted note that AiSession.allowed() leaves out.
+  const [notesHost] = createResource(() => ai().noteText && ai().id, async () => ((await notesSealed(props.store)) ? aiHost(props.store) : null));
+  const sentContext = () => {
+    const all = mergeContext(ai().context, context());
+    if (!ai().noteText) return all;
+    const host = notesHost.state === "ready" ? notesHost() : { endpoint: null };
+    if (!host || (host.endpoint && captureAiAgreed(props.store, host.endpoint))) return all;
+    const { selection: _, days, ...rest } = all;
+    return days && !ai().context?.days ? { ...rest, days } : rest;
+  };
   const last = () => runs().at(-1);
   const question = () => (!ai().busy && last()?.status === "done" ? last()!.question : null);
 
@@ -738,9 +750,10 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
         onSend={(text) => send(text, true)}
         ref={(el) => { input = el; queueMicrotask(() => el.focus()); }}
       />
+      <Suspense><Sealed store={props.store} thread={ai()} /></Suspense>
       <div class="ai-context">
         {/* A branch's own context is listed too: it goes with every message. */}
-        <ContextChips store={props.store} context={mergeContext(ai().context, context())} off={parts.off()} toggle={parts.toggle} />
+        <ContextChips store={props.store} context={sentContext()} off={parts.off()} toggle={parts.toggle} />
         <Show when={ai().busy}><Button variant="outline" size="sm" class="ai-stop" onClick={() => props.store.ai.cancel(ai().id)}>Stop</Button></Show>
         <Show when={runs().length && !ai().busy}><button type="button" class="link ai-link" data-tone="quiet" onClick={() => { props.store.ai.restart(ai().id); input.focus(); }}>New conversation</button></Show>
         <button type="button" class="link ai-link" data-tone="quiet" onClick={() => props.nav.go("settings/history")}>History</button>

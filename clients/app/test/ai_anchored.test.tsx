@@ -692,12 +692,31 @@ describe("AI on a canvas, on a wide window", () => {
     }
   });
 
-  it("asks about the whole canvas from an empty spot, and Place on canvas puts the answer there as a text card", async () => {
+  it("keeps an encrypted canvas's text card from the model when Enter on the crosshair asks about it", async () => {
+    const { store, runs, surface } = await openCanvas();
+    try {
+      const keys = keysFor(store);
+      keys.ready = async () => {};
+      keys.encrypted = () => true;
+      fireEvent.focusIn(surface.querySelector("[data-node=a]")!);
+      fireEvent.keyDown(document.querySelector(".ai-pill-ask .ai-knob")!, { key: "Enter" });
+      const card = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-card") ?? Promise.reject(new Error("no card")));
+      type(card.querySelector("textarea")!, "is this realistic?");
+      await vi.waitFor(() => expect(runs()).toHaveLength(1));
+      expect(runs()[0].body.context).toMatchObject({ page_id: "c1" });
+      expect(runs()[0].body.context).not.toHaveProperty("selection");
+      expect(card.querySelector(".ai-sealed")?.textContent).toBe("Encrypted. The text isn't sent.");
+    } finally {
+      store.stop();
+    }
+  });
+
+  it("asks about the whole canvas from an empty spot, and Place on canvas puts the answer there as a text card, or beside one already there", async () => {
     const { store, runs, surface, under } = await openCanvas();
     under(surface);
     try {
-      // The pointer rests 100 px right of the card's middle, on empty space.
-      fireEvent.pointerMove(surface, { clientX: 500, clientY: 300 });
+      // The pointer rests 350 px right of the card's middle, on empty space.
+      fireEvent.pointerMove(surface, { clientX: 750, clientY: 300 });
       fireEvent.keyDown(document, { key: "j", ctrlKey: true });
       const card = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-card") ?? Promise.reject(new Error("no card")));
       expect(card.textContent).toContain("Launch board");
@@ -715,8 +734,18 @@ describe("AI on a canvas, on a wide window", () => {
         return found;
       }, { timeout: 4000 });
       expect(node).toMatchObject({ type: "text", text: "**what comes first?**\n\nBook the venue first.", width: 360 });
-      expect(node.x + node.width / 2).toBe(200);
+      expect(node.x + node.width / 2).toBe(450);
       expect(node.y + node.height / 2).toBe(50);
+
+      button(card, "Place on canvas").click();
+      const nodes = await vi.waitFor(() => {
+        const found = JSON.parse(store.pages.get("c1")!.body!).nodes as { id: string; x: number; y: number; width: number; height: number }[];
+        if (found.length < 3) throw new Error("Not saved yet");
+        return found;
+      }, { timeout: 4000 });
+      const second = nodes.find((n) => n.id !== "a" && n.id !== node.id)!;
+      const over = nodes.filter((n) => n !== second && second.x < n.x + n.width && n.x < second.x + second.width && second.y < n.y + n.height && n.y < second.y + second.height);
+      expect(over).toEqual([]);
     } finally {
       store.stop();
     }
@@ -762,6 +791,30 @@ describe("Ctrl+J over a note's words, on a wide window", () => {
       type(day.querySelector("textarea")!, "what else is that day?");
       await vi.waitFor(() => expect(runs()).toHaveLength(2));
       expect(runs()[1].body.context.days[0]).toMatch(/^\d{4}-12-15$/);
+    } finally {
+      store.stop();
+    }
+  });
+
+  it("keeps an encrypted note's paragraph from the model when the crosshair is dragged onto it", async () => {
+    const at = "2026-11-01T10:00:00Z";
+    const { store, runs } = await open("page/n1", { pages: [{ id: "n1", title: "Call", body: "Theo wants the posters by Friday.", tags: [], links: [], updated_at: at }] });
+    try {
+      const keys = keysFor(store);
+      keys.ready = async () => {};
+      keys.encrypted = () => true;
+      const paragraph = await vi.waitFor(() => content().querySelector<HTMLElement>(".prose p") ?? Promise.reject(new Error("no paragraph yet")));
+      document.elementsFromPoint = vi.fn(() => [paragraph]) as unknown as typeof document.elementsFromPoint;
+      const knob = document.querySelector(".ai-pill-ask .ai-knob")!;
+      fireEvent.pointerDown(knob, { button: 0, pointerId: 1, clientX: 10, clientY: 10 });
+      fireEvent.pointerMove(knob, { pointerId: 1, clientX: 300, clientY: 200 });
+      fireEvent.pointerUp(knob, { pointerId: 1, clientX: 300, clientY: 200 });
+      const card = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-card") ?? Promise.reject(new Error("no card")));
+      type(card.querySelector("textarea")!, "is that doable?");
+      await vi.waitFor(() => expect(runs()).toHaveLength(1));
+      expect(runs()[0].body.context).toMatchObject({ page_id: "n1" });
+      expect(runs()[0].body.context).not.toHaveProperty("selection");
+      expect(card.querySelector(".ai-sealed")?.textContent).toBe("Encrypted. The text isn't sent.");
     } finally {
       store.stop();
     }
