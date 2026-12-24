@@ -259,7 +259,7 @@ describe("A person's overview", () => {
     const { server, host, ids: [ana] } = await running([{
       name: "Ana",
       life_events: [{ label: "Moved to \"Lisbon\"", date: "2026-01-01" }, { label: "New job", date: "2026-02-01" }, { label: "Got a dog", date: "2026-03-01" }],
-      dates: [{ label: "Anniversary", date: "2020-11-20", yearly: true }, { label: "Name day", date: "2020-12-06", yearly: true }]
+      dates: [{ label: "Anniversary", date: "2020-11-20", yearly: true }, { label: "Name day", date: "2020-12-06" }, { label: "Name day", date: "2020-12-06", yearly: true }]
     }]);
     const data = () => server.state.records.find((r: { id: string }) => r.id === ana)!.data as Record<string, { label: string }[]>;
     const labels = (field: string) => data()[field].map((row) => row.label);
