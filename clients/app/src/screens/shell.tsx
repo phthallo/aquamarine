@@ -501,6 +501,8 @@ export function Shell(props: { store: Store }) {
   let screen: Screen | null = null;
   let pendingTitle: string | null = null;
   let pendingParent: string | null = null;
+  // A new note without a title takes focus in its title, wherever it was started.
+  let untitledOpening = false;
   // A pick in the palette until the next press: the screen it opens takes focus.
   let fromPalette = false;
   const pressed = () => { fromPalette = false; };
@@ -535,6 +537,7 @@ export function Shell(props: { store: Store }) {
     newPage: (title, parentId) => {
       pendingTitle = title || null;
       pendingParent = parentId || null;
+      untitledOpening = !title;
       if (route() === "page/new") navigate(true);
       else nav.go("page/new");
     },
@@ -708,8 +711,8 @@ export function Shell(props: { store: Store }) {
     if (next === route() && screen && !force) return;
     finishSwap?.();
     const hadFocus = ws.main.contains(document.activeElement);
-    const arriving = fromPalette;
-    fromPalette = false;
+    const arriving = fromPalette || (untitledOpening && next === "page/new");
+    fromPalette = untitledOpening = false;
     forgetFocus();
     if (!force && screen?.show?.(next)) {
       setRoute(next);
@@ -732,11 +735,12 @@ export function Shell(props: { store: Store }) {
       arrive(hadFocus, arriving);
     });
   }
-  // Opened from the palette, a screen takes focus where typing starts, else
-  // on its heading, as one opened from a control on the old screen does.
-  function arrive(hadFocus: boolean, fromPalette: boolean) {
-    if (fromPalette && screen?.focus?.()) return;
-    if (hadFocus || fromPalette) focusScreen(ws.main);
+  // Opened from the palette or as a new note, a screen takes focus where
+  // typing starts, else on its heading, as one opened from a control on the
+  // old screen does.
+  function arrive(hadFocus: boolean, toType: boolean) {
+    if (toType && screen?.focus?.()) return;
+    if (hadFocus || toType) focusScreen(ws.main);
   }
   // The skip link lands on the screen's heading, so the next Tab is the
   // screen's first control. A note's own headings are the editor's.

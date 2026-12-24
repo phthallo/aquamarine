@@ -318,6 +318,28 @@ export function editedByOther(store: Store, page: Page | undefined) {
   return by.name;
 }
 
+// Whether the caret is on the last line of the title as it wraps. A textarea
+// doesn't tell, so a hidden copy in the same heading is measured.
+function onLastLine(field: HTMLTextAreaElement) {
+  const { value, selectionStart: at, selectionEnd } = field;
+  if (at !== selectionEnd) return false;
+  if (at >= value.length) return true;
+  const copy = document.createElement("span");
+  copy.textContent = value;
+  copy.setAttribute("aria-hidden", "true");
+  copy.style.cssText = "visibility:hidden;white-space:pre-wrap;overflow-wrap:anywhere";
+  field.after(copy);
+  const top = (i: number) => {
+    const range = document.createRange();
+    range.setStart(copy.firstChild!, i);
+    range.setEnd(copy.firstChild!, i + 1);
+    return range.getBoundingClientRect().top;
+  };
+  const last = Math.abs(top(at) - top(value.length - 1)) < 2;
+  copy.remove();
+  return last;
+}
+
 function PageEditor(props: PageViewProps) {
   const store = useStore(props.store);
   // A page made on this device keeps its local id in the route; the store
@@ -349,7 +371,8 @@ function PageEditor(props: PageViewProps) {
   const [blocked, setBlocked] = createSignal("");
   const [loading, setLoading] = createSignal(!!props.id && page()?.body == null);
   const [loadError, setLoadError] = createSignal<string | null>(null);
-  let focusEditor: (() => void) | undefined;
+  // `start` puts the caret at the start of the text.
+  let focusEditor: ((start?: boolean) => void) | undefined;
   // The caret and the undo list of each editor while another mode shows.
   const kept: KeptEditors = {};
   let openSuggestion: (() => void) | null = null;
@@ -967,6 +990,11 @@ function PageEditor(props: PageViewProps) {
         }}
         onBlur={() => void finishRename()}
         onKeyDown={(e) => {
+          if (e.key === "ArrowDown" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing
+            && focusEditor && mode() !== "read" && !page()?.locked && page()?.kind !== "canvas" && onLastLine(e.currentTarget)) {
+            e.preventDefault();
+            focusEditor(true);
+          }
           if (e.key !== "Enter") return;
           e.preventDefault();
           if (page()?.kind === "canvas") e.currentTarget.closest(".canvas-page")?.querySelector<HTMLElement>(".canvas-surface")?.focus();
@@ -1368,7 +1396,7 @@ const VERDICT: Record<SuggestionVerdict, string> = { accepted: "Added", dismisse
 // Edit and source modes: the frontmatter fields above the editor. Tags,
 // category and date live in the frontmatter, so an edit in either place
 // shows in the other.
-function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string; file?: boolean }) => void; opened: NoteProperty[]; kept: KeptEditors; onTop: () => void; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void; findRef: (finder: Finder | null) => void; onAsked: () => void }) {
+function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string; file?: boolean }) => void; opened: NoteProperty[]; kept: KeptEditors; onTop: () => void; ref: (focus: (start?: boolean) => void) => void; suggestRef: (openAtCaret: () => void) => void; findRef: (finder: Finder | null) => void; onAsked: () => void }) {
   const store = useStore(props.store);
   const linkTarget = createMemo(() => store().linkResolver());
   const host = () => hostFor(props.store);

@@ -18,7 +18,7 @@ import { sourceTextBefore, sourceTriggerHint } from "../editor/source_trigger";
 import { COARSE, useMedia } from "../ui/responsive";
 
 // Source mode: the whole body, frontmatter included, as Markdown text.
-export function SourceEditor(props: { body: string; onBody: (body: string) => void; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void; findRef?: ((finder: Finder | null) => void) | undefined; onTop?: () => void; kept?: KeptEditors }) {
+export function SourceEditor(props: { body: string; onBody: (body: string) => void; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: (start?: boolean) => void) => void; findRef?: ((finder: Finder | null) => void) | undefined; onTop?: () => void; kept?: KeptEditors }) {
   let host!: HTMLDivElement;
   let view: SourceView | undefined;
   // Auto makes no records from lines that a replacement changed.
@@ -181,7 +181,10 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
     onCleanup(() => document.removeEventListener("scroll", scrolled, true));
     const stopEditing = props.attachments?.editing(noteEdit);
     if (stopEditing) onCleanup(stopEditing);
-    props.ref?.(() => view?.focus());
+    props.ref?.((start) => {
+      if (start) view?.dispatch({ selection: { anchor: 0 }, scrollIntoView: true });
+      view?.focus();
+    });
     props.findRef?.(find.finder);
     onCleanup(() => props.findRef?.(null));
   });
