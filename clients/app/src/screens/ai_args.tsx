@@ -66,10 +66,10 @@ function taskLine(action: AiAction, store: Store | undefined) {
   return line.charAt(0).toUpperCase() + line.slice(1);
 }
 
-// Arguments no one reads: ids, where a change came from, and the version of
-// the note it was made from.
+// Arguments no one reads: ids, where a change came from, and the versions of
+// the note and cards it was made from.
 const hidden = (key: string, tool: string) => key === "id" || key.endsWith("_id") || key === "source_anchor"
-  || (key === "version" && tool.startsWith("notes_"));
+  || ((key === "version" || key === "card_versions") && tool.startsWith("notes_"));
 
 const isTask = (action: AiAction) => !action.remote && (action.tool === "tasks_create" || action.tool === "tasks_update");
 

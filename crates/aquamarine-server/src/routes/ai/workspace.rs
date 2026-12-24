@@ -60,6 +60,8 @@ pub(super) struct Reply {
     /// The refusal may hold the note's text, so a change keeps only its
     /// first line.
     pub(super) outdated: bool,
+    /// The version the whole note had, once locked, before an overwrite.
+    pub(super) replaced: Option<String>,
 }
 
 /// What a write leaves to do once it is kept: the change log, and pages
@@ -83,6 +85,8 @@ pub(super) struct Writes {
     pub(super) overwrite: Overwrite,
     /// Goes into the answer's [`Reply::outdated`].
     pub(super) outdated: bool,
+    /// Goes into the answer's [`Reply::replaced`].
+    pub(super) replaced: Option<String>,
 }
 
 impl Writes {
@@ -94,8 +98,12 @@ impl Writes {
             user: None,
             undo: None,
             run: None,
-            overwrite: Overwrite::Checked { shows: false },
+            overwrite: Overwrite::Checked {
+                shows: false,
+                fitted: false,
+            },
             outdated: false,
+            replaced: None,
         }
     }
 
@@ -309,7 +317,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_get",
             "read:notes",
-            "A note with its body, tags and links. When the note is too long to read whole, `all_headings` lists its headings ahead of the body. With `heading`, only that section comes back, as `section`, up to the next heading of the same or a higher level. A canvas comes back as `canvas`, its cards and the connections between them, in place of a body; `text_cut` marks a card that shows only the start of its text, and `cards_left_out` counts the cards that didn't fit. With `card`, only that card comes back, with all of its text. `version` names the text you read; send it when you replace that text.",
+            "A note with its body, tags and links. When the note is too long to read whole, `all_headings` lists its headings ahead of the body. With `heading`, only that section comes back, as `section`, up to the next heading of the same or a higher level. A canvas comes back as `canvas`, its cards and the connections between them, in place of a body; `text_cut` marks a card that shows only the start of its text, and `cards_left_out` counts the cards that didn't fit. With `card`, only that card comes back, with all of its text and its own `version`. `version` names the text you read; send it when you replace that text.",
             json!({
                 "id": id,
                 "heading": heading,
@@ -739,10 +747,22 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_edit_canvas",
             "write:notes",
-            "Change the cards of a canvas (a note that notes_get answers with `canvas`), naming cards and connections by the ids notes_get gives. `place` moves or resizes cards; a group takes the cards inside it. `remove` removes cards with their connections, `connect` connects two cards, and `disconnect` removes connections. A call that names a missing card or connection changes nothing. Before `remove` or `disconnect`, read the canvas with notes_get and send the `version` it gives; before you remove a card marked `text_cut`, read it whole with `card`. Answers the canvas as notes_get does.",
+            "Change the cards of a canvas (a note that notes_get answers with `canvas`), naming cards and connections by the ids notes_get gives. `place` moves or resizes cards; a group takes the cards inside it. `remove` removes cards with their connections, `connect` connects two cards, and `disconnect` removes connections. A call that names a missing card or connection changes nothing. Before `remove` or `disconnect`, read the canvas with notes_get and send the `version` it gives; before you remove a card that is marked `text_cut` or left out, also read it with `card` and send the version of that read in `card_versions`. Answers the canvas as notes_get does.",
             json!({
                 "id": id,
                 "version": { "type": "string", "description": "Needed with `remove` or `disconnect`: the `version` from your last read or change of this canvas" },
+                versions::CARD_VERSIONS: {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "card": { "type": "string" },
+                            "version": { "type": "string" },
+                        },
+                        "required": ["card", "version"],
+                    },
+                    "description": "For each card in `remove` that the canvas's read cut or left out, `{card, version}` with the `version` from the read of that card",
+                },
                 "place": {
                     "type": "array",
                     "items": {
@@ -1002,6 +1022,7 @@ pub(super) async fn run(
     };
     let mut reply = reply(result(conn, ws, keys.as_ref(), writes, name, args).await)?;
     reply.outdated = writes.outdated;
+    reply.replaced = writes.replaced.take();
     Ok(reply)
 }
 
@@ -1070,15 +1091,14 @@ fn check_overwrite(
     name: &str,
     args: &Map<String, Value>,
 ) -> Result<(), ApiError> {
-    let Overwrite::Checked { shows } = writes.overwrite else {
+    let Overwrite::Checked { shows, fitted } = writes.overwrite else {
         return Ok(());
     };
     if !versions::overwrites(name, args) {
         return Ok(());
     }
-    let heading = versions::heading_of(name, args);
-    let sent = versions::sent_version(args);
-    match versions::refusal(page, heading.as_deref(), sent.as_deref(), shows) {
+    writes.replaced = page.get(VERSION).map(params::to_s);
+    match versions::refused_overwrite(page, name, args, shows, fitted) {
         None => Ok(()),
         Some(refusal) => {
             writes.outdated = true;
@@ -1400,6 +1420,7 @@ fn answer(data: Value) -> Reply {
         structured: Some(structured),
         error: false,
         outdated: false,
+        replaced: None,
     }
 }
 
@@ -1418,6 +1439,7 @@ pub(super) fn failure(message: &str, details: Map<String, Value>) -> Reply {
         structured: None,
         error: true,
         outdated: false,
+        replaced: None,
     }
 }
 
@@ -2006,8 +2028,9 @@ fn note_answer(page: Value, heading: &str) -> Result<Value, ApiError> {
     Ok(Value::Object(shaped))
 }
 
-/// What `notes_get` answers for one card of a canvas. It gives no version:
-/// the canvas's own would also cover cards changed since they were read.
+/// What `notes_get` answers for one card of a canvas, with the version of
+/// that card: the canvas's own would also cover cards changed since they
+/// were read.
 fn card_answer(page: Value, id: &str) -> Result<Value, ApiError> {
     let Value::Object(mut fields) = page else {
         return Ok(page);
@@ -2020,7 +2043,7 @@ fn card_answer(page: Value, id: &str) -> Result<Value, ApiError> {
     };
     let id = id.trim();
     let card = canvas::card(&body, id).ok_or_else(|| no_card(id))?;
-    fields.remove(VERSION);
+    fields.insert(VERSION.into(), json!(versions::card_version(&card)));
     fields.insert("card".into(), card);
     Ok(Value::Object(fields))
 }

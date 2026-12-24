@@ -76,8 +76,7 @@ struct Page {
     parent: Option<Uuid>,
 }
 
-async fn page(conn: &mut PgConnection, account: Uuid, id: &str) -> Result<Page, ApiError> {
-    let id = find_id(conn, "pages", account, id).await?;
+async fn page(conn: &mut PgConnection, id: Uuid) -> Result<Page, ApiError> {
     let row = sqlx::query(
         "SELECT title, COALESCE(body, '') AS body, parent_id, kind, \
          COALESCE(btrim(ciphertext), '') <> '' AS sealed, archived_at IS NOT NULL AS archived \
@@ -156,25 +155,30 @@ async fn merge_notes(
     args: &Map<String, Value>,
 ) -> Result<(Value, Value), ApiError> {
     let account = ws.account_id;
-    let into = page(conn, account, &arg(args, "id")).await?;
-    let from = page(conn, account, &arg(args, "from")).await?;
-    if into.id == from.id {
+    let into = find_id(conn, "pages", account, &arg(args, "id")).await?;
+    let from = find_id(conn, "pages", account, &arg(args, "from")).await?;
+    if into == from {
         return Err(refused("a note can't be merged into itself"));
     }
-    // Both notes and those that link to them are locked in one order, so
-    // two merges can't wait for each other, and then read again.
+    let title: String = sqlx::query_scalar("SELECT title FROM pages WHERE id = $1")
+        .bind(from)
+        .fetch_one(&mut *conn)
+        .await?;
+    // Both notes and those that link to `from` are locked in one order before
+    // either is read, so two merges of the same notes can't wait for each
+    // other.
     sqlx::query(&format!(
         "SELECT 1 FROM pages WHERE account_id = $1 AND (id = $2 OR id = $3 OR ({LINKERS})) \
          ORDER BY id FOR UPDATE"
     ))
     .bind(account)
-    .bind(into.id)
-    .bind(from.id)
-    .bind(&from.title)
+    .bind(into)
+    .bind(from)
+    .bind(&title)
     .execute(&mut *conn)
     .await?;
-    let into = page(conn, account, &arg(args, "id")).await?;
-    let from = page(conn, account, &arg(args, "from")).await?;
+    let into = page(conn, into).await?;
+    let from = page(conn, from).await?;
     let mut steps = vec![json!({
         "kind": "page",
         "id": into.id.to_string(),
@@ -310,11 +314,19 @@ async fn merge_tasks(
     args: &Map<String, Value>,
 ) -> Result<(Value, Value), ApiError> {
     let account = ws.account_id;
-    let into = tasks::find_for_update(conn, ws, &arg(args, "id")).await?;
-    let from = tasks::find_for_update(conn, ws, &arg(args, "from")).await?;
-    if into.id == from.id {
+    let into = find_id(conn, "tasks", account, &arg(args, "id")).await?;
+    let from = find_id(conn, "tasks", account, &arg(args, "from")).await?;
+    if into == from {
         return Err(refused("a task can't be merged into itself"));
     }
+    // In one order, as in `merge_notes`.
+    sqlx::query("SELECT 1 FROM tasks WHERE id IN ($1, $2) ORDER BY id FOR UPDATE")
+        .bind(into)
+        .bind(from)
+        .execute(&mut *conn)
+        .await?;
+    let into = tasks::find_for_update(conn, ws, &into.to_string()).await?;
+    let from = tasks::find_for_update(conn, ws, &from.to_string()).await?;
     let into_attrs = super::executor::task_attrs(conn, &into).await?;
     let from_attrs = super::executor::task_attrs(conn, &from).await?;
     let mut steps = vec![json!({ "kind": "task", "id": into.id.to_string(), "attrs": into_attrs })];
