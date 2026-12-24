@@ -1,0 +1,433 @@
+//! The word search that the assistant's and MCP's `search` and `notes_list`,
+//! search-first answers and Ask share. Records are ranked by
+//! `aquamarine_core::note_search`, which reads each one's text once.
+use std::collections::HashMap;
+
+use aquamarine_core::note_search::{self, Query, Scan, Weights};
+use futures_util::TryStreamExt;
+use serde_json::{Map, Value, json};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, Row};
+use tokio::sync::{Semaphore, SemaphorePermit, mpsc};
+use uuid::Uuid;
+
+use super::{RESULT_LIMIT, compact, listed, searched, serialized};
+use crate::ApiError;
+use crate::key_ring::Keys;
+use crate::routes::pages::canvas;
+use crate::routes::tasks::Ws;
+use crate::routes::views;
+use crate::routes::web_read::marked_untrusted;
+
+/// How many of each family, other than notes, `search` answers.
+const FAMILY_LIMIT: usize = 20;
+/// The first notes of an answer have a passage this long, the later ones a
+/// shorter one, and those past `PASSAGES_CHARS` in total none.
+const PASSAGE_CHARS: usize = 400;
+const FULL_PASSAGES: usize = 5;
+const SHORT_PASSAGE_CHARS: usize = 160;
+const PASSAGES_CHARS: usize = 4_000;
+/// The most characters an answer grows to, a little below `RESULT_LIMIT`,
+/// where the model's copy is cut in the middle of the JSON.
+const ANSWER_CHARS: usize = RESULT_LIMIT - 500;
+/// The most characters of one field in an answer that would be longer.
+const FIELD_CHARS: usize = 400;
+/// Kept on a cut clip, so its text still counts as outside text.
+const UNTRUSTED: &str = "---\nuntrusted: true\n---\n";
+
+/// How many characters `record` takes in an answer, with its comma.
+fn size(record: &Value) -> usize {
+    compact(record).chars().count() + 1
+}
+
+/// Makes an answer longer than `ANSWER_CHARS` fit: long fields are cut to
+/// the part that matches, then the last, weakest matches of the largest
+/// family are taken off, never its first. Answers what was left out.
+fn fit(families: &mut [(&str, Vec<Value>)], query: &Query) -> Option<String> {
+    let all =
+        |(_, records): &(&str, Vec<Value>)| -> Vec<usize> { records.iter().map(size).collect() };
+    if families.iter().flat_map(all).sum::<usize>() <= ANSWER_CHARS {
+        return None;
+    }
+    for record in families.iter_mut().flat_map(|(_, records)| records) {
+        shorten(record, query);
+    }
+    let mut sizes: Vec<Vec<usize>> = families.iter().map(all).collect();
+    let whole: Vec<usize> = sizes.iter().map(Vec::len).collect();
+    while sizes.iter().flatten().sum::<usize>() > ANSWER_CHARS {
+        let largest = (0..sizes.len())
+            .filter(|n| sizes[*n].len() > 1)
+            .max_by_key(|n| sizes[*n].iter().sum::<usize>());
+        let Some(n) = largest else { break };
+        sizes[n].pop();
+        families[n].1.pop();
+    }
+    let missing: Vec<String> = families
+        .iter()
+        .zip(whole)
+        .filter(|((_, records), whole)| records.len() < *whole)
+        .map(|((family, records), whole)| format!("{} {family}", whole - records.len()))
+        .collect();
+    let mut cut = "The answer was too long. Long fields were left out or shortened to the part \
+                   that matches, with … where text is missing; read the record for the rest."
+        .to_string();
+    if !missing.is_empty() {
+        let missing = missing.join(", ");
+        cut += &format!(
+            " Weaker matches were left out too: {missing}. Search for more exact words to find them."
+        );
+    }
+    Some(cut)
+}
+
+/// Cuts each long text of `record` to the part that matches `query`, and
+/// takes off long lists and objects.
+fn shorten(record: &mut Value, query: &Query) {
+    let Some(fields) = record.as_object_mut() else {
+        return;
+    };
+    fields.retain(|_, value| match value {
+        Value::String(text) => {
+            if text.chars().count() > FIELD_CHARS {
+                *text = note_search::shortened(query, text, FIELD_CHARS);
+            }
+            true
+        }
+        other => size(other) <= FIELD_CHARS,
+    });
+}
+
+/// The scans that run at once in the server. A scan already has its
+/// connection, so it never waits for one while it holds a place here.
+static SCANS: Semaphore = Semaphore::const_new(2);
+/// The searches from requests that hold a connection at once.
+static SEARCHES: Semaphore = Semaphore::const_new(2);
+/// Rows read ahead of a scan.
+const ROWS_AHEAD: usize = 32;
+
+/// A turn to search. A request takes it before its connection and keeps it
+/// until the search is done, so that searches sent together leave
+/// connections for other requests. Never wait for one while holding a
+/// connection: those that have a turn wait for connections.
+pub(in crate::routes::ai) async fn turn() -> Option<SemaphorePermit<'static>> {
+    SEARCHES.acquire().await.ok()
+}
+
+/// The records a scan found, best first, and what cuts their text to the
+/// part that matched.
+pub(in crate::routes::ai) struct Notes {
+    pub(in crate::routes::ai) ids: Vec<Uuid>,
+    query: Query,
+    weights: Weights,
+}
+
+/// The records `sql` reads, best match first. It selects `id`, `title`,
+/// `text` and `daily` (whether a date for a title makes it a daily note) of
+/// workspace `$1`, in the order that equal matches keep. The comparing runs
+/// on a blocking thread.
+async fn ranked(
+    conn: &mut PgConnection,
+    account: Uuid,
+    query: Query,
+    sql: &str,
+    limit: usize,
+) -> Result<Notes, sqlx::Error> {
+    let place = SCANS.acquire().await.ok();
+    let (sender, mut read) = mpsc::channel::<PgRow>(ROWS_AHEAD);
+    let scanning = tokio::task::spawn_blocking(move || {
+        let _place = place;
+        let mut scan = Scan::new(&query);
+        while let Some(row) = read.blocking_recv() {
+            let title: Option<&str> = row.try_get("title")?;
+            let text: Option<&str> = row.try_get("text")?;
+            scan.add(
+                row.try_get("id")?,
+                title.unwrap_or_default(),
+                text.unwrap_or_default(),
+                row.try_get("daily")?,
+            );
+        }
+        let (mut ids, weights) = scan.ranked();
+        ids.truncate(limit);
+        Ok(Notes {
+            ids,
+            query,
+            weights,
+        })
+    });
+    let mut rows = sqlx::query(sql).bind(account).fetch(conn);
+    while let Some(row) = rows.try_next().await? {
+        if sender.send(row).await.is_err() {
+            break;
+        }
+    }
+    drop(sender);
+    scanning.await.map_err(|_| sqlx::Error::WorkerCrashed)?
+}
+
+/// The notes that share a word with `query`. `clause` narrows them; an end-
+/// to-end encrypted note has no text here to match.
+pub(in crate::routes::ai) async fn notes(
+    conn: &mut PgConnection,
+    account: Uuid,
+    query: Query,
+    clause: &str,
+    limit: usize,
+) -> Result<Notes, sqlx::Error> {
+    let sql = format!(
+        "SELECT id, title, {} AS text, kind = 'page' AS daily FROM pages \
+         WHERE account_id = $1 AND {clause} ORDER BY updated_at DESC",
+        canvas::SEARCHED_BODY
+    );
+    ranked(conn, account, query, &sql, limit).await
+}
+
+impl Notes {
+    /// `text`, a found note's, cut to its best passages.
+    pub(in crate::routes::ai) fn excerpt(&self, text: &str, limit: usize) -> String {
+        let cut = |limit| note_search::excerpt(&self.query, &self.weights, text, limit);
+        let whole = cut(limit);
+        if marked_untrusted(text) && !marked_untrusted(&whole) {
+            return format!("{UNTRUSTED}{}", cut(limit - UNTRUSTED.len()));
+        }
+        whole
+    }
+
+    /// The found notes without their bodies, each with the `passage` that
+    /// matched and the `heading` it is under.
+    pub(super) async fn answered(
+        &self,
+        conn: &mut PgConnection,
+        ws: &Ws,
+        keys: Option<&Keys>,
+    ) -> Result<Vec<Value>, ApiError> {
+        let mut found = listed(conn, ws, keys, &self.ids).await?;
+        let rows = sqlx::query(&format!(
+            "SELECT id::text AS id, kind = 'canvas' AS canvas, {} AS text FROM pages \
+             WHERE account_id = $1 AND id = ANY($2)",
+            canvas::SEARCHED_BODY
+        ))
+        .bind(ws.account_id)
+        .bind(&self.ids)
+        .fetch_all(&mut *conn)
+        .await?;
+        let mut texts: HashMap<&str, (bool, &str)> = HashMap::new();
+        for row in &rows {
+            let text: Option<&str> = row.try_get("text")?;
+            texts.insert(
+                row.try_get("id")?,
+                (row.try_get("canvas")?, text.unwrap_or_default()),
+            );
+        }
+        self.add_passages(&mut found, texts);
+        Ok(found)
+    }
+
+    /// Gives each of the `found` notes its `passage`, while there is room.
+    /// `texts` has each note's text by id, and whether it is a canvas. Every
+    /// clip is marked, since its title is outside text too.
+    fn add_passages(&self, found: &mut [Value], mut texts: HashMap<&str, (bool, &str)>) {
+        for note in found.iter_mut() {
+            let id = note.get("id").and_then(Value::as_str).unwrap_or_default();
+            if texts
+                .get(id)
+                .is_some_and(|(_, text)| marked_untrusted(text))
+            {
+                note["untrusted"] = json!(true);
+            }
+        }
+        let listed: usize = found.iter().map(size).sum();
+        let mut left = PASSAGES_CHARS.min(ANSWER_CHARS.saturating_sub(listed));
+        for (n, note) in found.iter_mut().enumerate() {
+            let id = note.get("id").and_then(Value::as_str).unwrap_or_default();
+            let Some((canvas, text)) = texts.remove(id) else {
+                continue;
+            };
+            let limit = if n < FULL_PASSAGES {
+                PASSAGE_CHARS
+            } else {
+                SHORT_PASSAGE_CHARS
+            };
+            if left < limit {
+                break;
+            }
+            let Some(passage) = note_search::passage(&self.query, &self.weights, text, limit)
+            else {
+                continue;
+            };
+            let before = size(note);
+            note["passage"] = json!(passage.text);
+            // A canvas is read whole, not by heading.
+            if let Some(heading) = passage.heading.filter(|_| !canvas) {
+                note["heading"] = json!(heading);
+            }
+            left = left.saturating_sub(size(note) - before);
+        }
+    }
+}
+
+/// `search`: the families whose read scope `reads` allows; the in-app
+/// assistant reads them all.
+pub(in crate::routes::ai) async fn search(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    text: &str,
+    reads: impl Fn(&str) -> bool,
+) -> Result<Value, ApiError> {
+    let account = ws.account_id;
+    let text = searched(text);
+    let query = || Query::new(&text, ws.date_order);
+    let pages = if reads("read:notes") {
+        notes(conn, account, query(), "archived_at IS NULL", 20)
+            .await?
+            .answered(conn, ws, None)
+            .await?
+    } else {
+        Vec::new()
+    };
+    let mut found = vec![("pages", pages)];
+    for (family, scope, record_type, sql) in [
+        (
+            "tasks",
+            "read:tasks",
+            "Task",
+            "SELECT id, title, notes AS text, false AS daily FROM tasks \
+             WHERE account_id = $1 ORDER BY status = 'done', updated_at DESC",
+        ),
+        (
+            "projects",
+            "read:projects",
+            "Project",
+            "SELECT id, name AS title, NULL AS text, false AS daily FROM projects \
+             WHERE account_id = $1 AND archived_at IS NULL ORDER BY position, created_at",
+        ),
+        (
+            "routines",
+            "read:routines",
+            "Routine",
+            "SELECT id, name AS title, NULL AS text, false AS daily FROM routines \
+             WHERE account_id = $1 AND archived_at IS NULL ORDER BY position, created_at",
+        ),
+        (
+            "events",
+            "read:calendar",
+            "CalendarEvent",
+            "SELECT id, title, location AS text, false AS daily FROM calendar_events \
+             WHERE account_id = $1 AND (ciphertext IS NULL OR ciphertext = '') \
+             ORDER BY starts_at DESC",
+        ),
+    ] {
+        let matches = if reads(scope) {
+            let ids = ranked(conn, account, query(), sql, FAMILY_LIMIT).await?.ids;
+            serialized(conn, ws, record_type, &ids).await?
+        } else {
+            Vec::new()
+        };
+        found.push((family, matches));
+    }
+    let records = if text.is_empty() {
+        Vec::new()
+    } else {
+        let preferences = crate::preferences::of_account(conn, account).await?;
+        let may_read = |id: &str| reads(&crate::auth::extension_scope("read:extensions", id));
+        let at_rest = crate::encryption::key()?;
+        let query = query();
+        let mut scan = Scan::new(&query);
+        for (title, record) in
+            views::titled_records(conn, ws, at_rest, &preferences, "", None, may_read).await?
+        {
+            scan.add(record, &title, "", false);
+        }
+        let mut records = scan.ranked().0;
+        records.truncate(FAMILY_LIMIT);
+        records
+    };
+    found.push(("records", records));
+    let cut = fit(&mut found, &query());
+    let mut answer: Map<String, Value> = found
+        .into_iter()
+        .map(|(family, records)| (family.to_string(), json!(records)))
+        .collect();
+    if let Some(cut) = cut {
+        answer.insert("cut".into(), json!(cut));
+    }
+    Ok(Value::Object(answer))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_answer_keeps_the_first_of_each_family_and_says_what_is_missing() {
+        let long = format!(
+            "{}The plumber came.\n{}",
+            "Nothing to report.\n".repeat(1_500),
+            "More of the same.\n".repeat(1_500)
+        );
+        for count in [1, 20, 200] {
+            let tasks: Vec<Value> = (0..count)
+                .map(|n| json!({ "id": n.to_string(), "title": "Sink", "notes": long }))
+                .collect();
+            let event = json!({ "id": "e", "title": "Plumber", "location": "Flat 6" });
+            let mut found = [
+                ("pages", Vec::new()),
+                ("tasks", tasks),
+                ("events", vec![event.clone()]),
+            ];
+            let cut = fit(&mut found, &Query::new("plumber", None)).unwrap_or_default();
+            let [_, (_, tasks), (_, events)] = &found;
+            assert!(tasks.iter().chain(events).map(size).sum::<usize>() <= ANSWER_CHARS);
+            assert_eq!(events, &[event]);
+            assert_eq!(tasks[0]["id"], "0");
+            for task in tasks {
+                assert_eq!(task["title"], "Sink");
+                assert!(
+                    task["notes"]
+                        .as_str()
+                        .unwrap()
+                        .contains("The plumber came.")
+                );
+            }
+            let missing = count - tasks.len();
+            assert_eq!(missing > 0, count == 200);
+            assert_eq!(cut.contains(&format!("{missing} tasks")), missing > 0);
+            assert!(cut.contains("shortened"), "{cut}");
+        }
+    }
+
+    #[test]
+    fn a_clip_without_room_for_its_passage_is_still_outside_text() {
+        let text = format!(
+            "---\nuntrusted: true\n---\n{}",
+            "Fit a trap under every basin. ".repeat(40)
+        );
+        let query = Query::new("basin", None);
+        let mut scan = Scan::new(&query);
+        let ids: Vec<Uuid> = (0..30).map(Uuid::from_u128).collect();
+        for id in &ids {
+            scan.add(*id, "Clip", &text, false);
+        }
+        let (ids, weights) = scan.ranked();
+        let named: Vec<String> = ids.iter().map(Uuid::to_string).collect();
+        let mut found: Vec<Value> = named
+            .iter()
+            .map(|id| json!({ "id": id, "title": "Clip" }))
+            .collect();
+        let texts = named
+            .iter()
+            .map(|id| (id.as_str(), (false, text.as_str())))
+            .collect();
+        let notes = Notes {
+            ids,
+            query,
+            weights,
+        };
+        notes.add_passages(&mut found, texts);
+        assert!(found[0]["passage"].is_string());
+        assert!(found[29]["passage"].is_null());
+        for note in &found {
+            assert_eq!(note["untrusted"], true, "{note}");
+        }
+    }
+}

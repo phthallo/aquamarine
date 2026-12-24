@@ -1094,6 +1094,7 @@ async fn call(
             return publication(caller, name, &args).await.map(alone);
         }
         "search" => {
+            let _turn = workspace::found::turn().await;
             let mut conn = pool.acquire().await?;
             let query = args.get("query").map(params::to_s).unwrap_or_default();
             let found = workspace::search(&mut conn, &ws, &query, |s| caller.allowed(s)).await;
@@ -1216,6 +1217,11 @@ async fn call(
             return workspace::reply(proposed).map(alone);
         }
         _ if !tool.write => {
+            let query = args.get("query").map(params::to_s).unwrap_or_default();
+            let _turn = match name {
+                "notes_list" if !query.is_empty() => workspace::found::turn().await,
+                _ => None,
+            };
             let mut conn = pool.acquire().await?;
             // Reads only: whatever a read logs is dropped.
             let mut writes = Writes::of(ws.account_id, caller.user.id);

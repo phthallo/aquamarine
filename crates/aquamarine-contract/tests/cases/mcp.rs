@@ -30,6 +30,7 @@ pub const CASES: &[Case] = &[
     case("mcp/starred-notes", starred_notes),
     case("mcp/notifications", notifications),
     case("mcp/notes-list-query-is-literal-text", notes_list_query),
+    case("mcp/search-answers-the-passage", search_passage),
     case("mcp/canvas-notes", canvas_notes),
     case("mcp/canvas-add-card", canvas_add_card),
     case("mcp/canvas-edit-cards", canvas_edit_cards),
@@ -1152,6 +1153,53 @@ fn notes_list_query(env: &Env) -> Outcome {
     let over = format!("{long} and more words past the limit");
     if found(over)? != vec![json!(id)] {
         return Err("a query over 200 characters did not search its first 200".into());
+    }
+    Ok(())
+}
+
+/// search and notes_list find a note by any of its words and answer the
+/// passage that matched, under a heading that notes_get reads. A clip's
+/// passage is marked as outside text.
+fn search_passage(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let body = format!(
+        "{}\n## Kitchen\n\nThe plumber quoted 1975 to move the sink.\n",
+        "Painted the hallway.\n".repeat(100)
+    );
+    let house = ws.create("/pages", json!({ "title": "House", "body": body }))?;
+    let clip = ws.create(
+        "/pages",
+        json!({ "title": "Clip", "body": "---\nuntrusted: true\n---\nFit a trap under every basin." }),
+    )?;
+    let first = |tool: &str, list: &str, query: &str| -> Result<Value, String> {
+        let found = structured(&call_tool(&ws, tool, json!({ "query": query }))?)?;
+        Ok(found[list][0].clone())
+    };
+    for (tool, list) in [("search", "pages"), ("notes_list", "items")] {
+        let note = first(tool, list, "what did the plumber charge?")?;
+        let passage = note["passage"].as_str().unwrap_or_default();
+        if note["id"] != json!(house)
+            || !passage.contains("quoted 1975")
+            || passage.chars().count() > 400
+            || note["untrusted"] == json!(true)
+        {
+            return Err(format!("{tool} answered {}", excerpt(&note)));
+        }
+        let section = structured(&call_tool(
+            &ws,
+            "notes_get",
+            json!({ "id": house, "heading": note["heading"] }),
+        )?)?;
+        if !section["section"]
+            .as_str()
+            .is_some_and(|b| b.contains("quoted 1975") && !b.contains("hallway"))
+        {
+            return Err(format!("the heading read {}", excerpt(&section)));
+        }
+        let note = first(tool, list, "basin")?;
+        if note["id"] != json!(clip) || note["untrusted"] != json!(true) {
+            return Err(format!("{tool} answered {}", excerpt(&note)));
+        }
     }
     Ok(())
 }

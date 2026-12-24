@@ -22,5 +22,5 @@ pages. It is off unless the member has switched on Use AI and set up a model
 under Settings > Models and tools > Models. The key is the member's own and
 is never read anywhere else, and the only call to the model happens when
 someone submits a question on that page. The pages sent with the question
-are chosen by a Postgres full-text search, not by the model. Nothing is
+are chosen by a word search on the server, not by the model. Nothing is
 cached, logged or sent in the background.
