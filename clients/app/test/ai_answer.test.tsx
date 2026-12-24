@@ -602,6 +602,34 @@ describe("AI on a canvas", () => {
     }
   });
 
+  it("keeps an encrypted canvas's text card from the model after New conversation", async () => {
+    const provider = { id: "p1", name: "Claude", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true };
+    const { store, runs, surface, under } = await openCanvas([provider]);
+    try {
+      const keys = keysFor(store);
+      keys.ready = async () => {};
+      keys.encrypted = () => true;
+      const textCard = surface.querySelector<HTMLElement>("[data-node=a]")!;
+      under(textCard);
+      fireEvent.pointerMove(textCard, { clientX: 400, clientY: 300 });
+      fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+      await vi.waitFor(() => expect(card()?.querySelector(".ai-sealed")).toBeTruthy());
+      type(box(), "is this realistic?");
+      await vi.waitFor(() => expect(button(card()!, "Open in AI")).toBeTruthy());
+      fireEvent.click(button(card()!, "Open in AI"));
+      const bar = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-bar") ?? Promise.reject(new Error("no conversation")));
+      await vi.waitFor(() => expect(button(bar, "New conversation")).toBeTruthy());
+
+      fireEvent.click(button(bar, "New conversation"));
+      type(within(bar).getByLabelText<HTMLTextAreaElement>("Ask AI", { selector: "textarea" }), "and the date?");
+      await vi.waitFor(() => expect(runs()).toHaveLength(2));
+      expect(runs()[1].body.context).toMatchObject({ page_id: "c1" });
+      expect(runs()[1].body.context).not.toHaveProperty("selection");
+    } finally {
+      store.stop();
+    }
+  });
+
   it("asks about the whole canvas from an empty spot, and Place on canvas puts the answer there as a text card", async () => {
     const { store, runs, surface, under } = await openCanvas();
     under(surface);
