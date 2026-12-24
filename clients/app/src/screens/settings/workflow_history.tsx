@@ -12,7 +12,7 @@ import type { Workflow, WorkflowAttrs } from "../../types";
 import { diffText } from "../../text_diff";
 import { fmtDay, fmtTime, noteTitle } from "../../format";
 import { dayOf } from "../../zone";
-import { attempt, errorText, notice, undoNote } from "../../notify";
+import { attempt, EditedSince, errorText, notice, Refused, undoNote } from "../../notify";
 import { saveFile } from "../../platform";
 import { confirm } from "../confirm";
 import { blocksHint, type Names } from "./workflow_blocks";
@@ -55,11 +55,25 @@ export function openWorkflowHistory(store: Store, workflow: Workflow, saved: (w:
     const restore = async () => {
       const v = chosen();
       if (!v) return;
-      const back = v.settings as Partial<WorkflowAttrs>;
-      const put = async (attrs: Partial<WorkflowAttrs>) => saved(await store.api.updateWorkflow(workflow.id, attrs));
-      if (!(await attempt(() => put(back)))) return;
+      let last = now;
+      const put = async (settings: Record<string, unknown>) => {
+        const answer = await store.api.updateWorkflow(workflow.id, settings as Partial<WorkflowAttrs>);
+        last = settingsOf(answer);
+        saved(answer);
+      };
+      if (!(await attempt(() => put(v.settings)))) return;
       close();
-      undoNote("Restored an earlier version", () => put(now as Partial<WorkflowAttrs>), () => put(back));
+      const back = (verb: "undo" | "redo", settings: Record<string, unknown>) => async () => {
+        const current = (await store.api.workflows()).find((w) => w.id === workflow.id);
+        if (!current) throw new Refused("This workflow was deleted.");
+        if (changedKeys(settingsOf(current), last).length) {
+          const refusal = new EditedSince(verb);
+          if (verb === "undo") refusal.message += " The settings from before the restore are in History.";
+          throw refusal;
+        }
+        await put(settings);
+      };
+      undoNote("Restored an earlier version", back("undo", now), back("redo", v.settings));
     };
     return (
       <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
