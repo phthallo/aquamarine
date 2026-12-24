@@ -521,7 +521,7 @@ fn line_hash(page: Uuid, line: &str) -> String {
 
 /// G23: drafts a task for each line of the member's notes, edited in the
 /// last day and not in the last 2 minutes, that promises something to one
-/// person in People. The task names the line (`source_text`), so it shows
+/// person in People. The task quotes the promise (`source_text`), so it shows
 /// as a suggestion on that line, and links the person. A line is read once.
 async fn find_commitments(
     pool: &PgPool,
@@ -586,7 +586,12 @@ async fn find_commitments(
             let mut args = Map::new();
             args.insert("title".into(), json!(found.title));
             args.insert("page_id".into(), json!(page.to_string()));
-            args.insert("source_text".into(), json!(line.trim()));
+            // Only words that the note has once can be linked to the task.
+            let quote = match body.matches(&found.quote).count() {
+                1 => found.quote.as_str(),
+                _ => line.trim(),
+            };
+            args.insert("source_text".into(), json!(quote));
             args.insert(
                 "record_refs".into(),
                 json!([format!("people/{}", found.person)]),

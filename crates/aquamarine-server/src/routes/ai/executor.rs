@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use aquamarine_core::api::tasks::Status;
+use aquamarine_core::note_agents::link_task;
 use axum::http::StatusCode;
 use chrono::{NaiveDate, NaiveDateTime, TimeZone};
 use chrono_tz::Tz;
@@ -30,7 +31,7 @@ use crate::key_ring::KeySource;
 use crate::params::{self, Params};
 use crate::routes::pages::publications::Publisher;
 use crate::routes::pages::{
-    Earlier, Restored, announce, archive_page, create_sealed, find_or_create_daily, lock,
+    Earlier, Restored, announce, archive_page, canvas, create_sealed, find_or_create_daily, lock,
     replace_sealed, restore_page, restore_sealed, save_page,
 };
 use crate::routes::sealed;
@@ -1330,10 +1331,9 @@ pub(super) async fn source_problem(
     })
 }
 
-/// Puts a link to the new task in place of `words` in the note `page_id`, as
-/// an accepted task suggestion does, and returns what its undo needs. Only a
-/// plaintext note holding the words once, not already as a link's label,
-/// changes; the task is made either way.
+/// Links the new task at `words` in the note `page_id` (see [`link_task`])
+/// and returns what its undo needs. Only a plaintext note holding the words
+/// once changes; the task is made either way.
 async fn link_line(
     conn: &mut PgConnection,
     account: Uuid,
@@ -1350,17 +1350,19 @@ async fn link_line(
     let Some(at) = once(&body, words) else {
         return Ok(None);
     };
-    let end = at + words.len();
-    if body[..at].ends_with('[') && body[end..].starts_with("](") {
+    let link = task_link(title, task_id);
+    let Some(linked) = link_task(&body, at..at + words.len(), title, &link) else {
+        return Ok(None);
+    };
+    // A canvas is JSON, which some links would break.
+    if canvas::problem(&body).is_none() && canvas::problem(&linked.body).is_some() {
         return Ok(None);
     }
-    let link = task_link(title, task_id);
-    let next = format!("{}{link}{}", &body[..at], &body[end..]);
     let mut attrs = Map::new();
-    attrs.insert("body".into(), json!(next));
+    attrs.insert("body".into(), json!(linked.body));
     save_page(conn, account, changes, None, Some(page_id), &Params(attrs)).await?;
     Ok(Some(
-        json!({ "page_id": page_id, "words": words, "link": link }),
+        json!({ "page_id": page_id, "words": linked.words, "link": linked.link }),
     ))
 }
 

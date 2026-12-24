@@ -8,10 +8,12 @@
 use std::ops::Range;
 
 mod distil;
+pub(crate) mod inline;
 mod links;
 mod merge;
 mod overlap;
 mod stale;
+mod task_link;
 mod templates;
 
 pub use distil::{Daily, Distilled, SECTION as DISTIL_SECTION, Topic, distil};
@@ -22,6 +24,7 @@ pub use merge::{
 };
 pub use overlap::{shingle_overlap, shingles};
 pub use stale::{LineEdit, Newer, stale_lines};
+pub use task_link::{TaskLink, link_task};
 pub use templates::{DATE_PLACEHOLDER, heading_signature, template_body};
 
 /// What a line of a note is, for a pass deciding whether it may read it.
@@ -95,13 +98,7 @@ pub(crate) fn protected(line: &str) -> Vec<Range<usize>> {
         } else if rest.starts_with("[[") || rest.starts_with("![[") {
             rest.find("]]").map(|at| i + at + 2).unwrap_or(line.len())
         } else if rest.starts_with('[') || rest.starts_with("![") {
-            match rest.find("](") {
-                Some(at) => rest[at..]
-                    .find(')')
-                    .map(|close| i + at + close + 1)
-                    .unwrap_or(line.len()),
-                None => i + 1,
-            }
+            inline::link_at(line, i).map_or(i + 1, |link| link.whole.end)
         } else if rest.starts_with('<') && rest[1..].starts_with(char::is_alphabetic) {
             rest.find('>').map(|at| i + at + 1).unwrap_or(i + 1)
         } else if rest.starts_with("http://")
@@ -208,8 +205,7 @@ mod tests {
 
     #[test]
     fn protected_covers_code_links_addresses_and_tags() {
-        let line =
-            "See `Venue options` and [[Venue options]] or [x](Venue.md) at https://a.b/c #venue ok";
+        let line = "[ ] See `Venue options` and [[Venue options]] or [x](Venue.md) at https://a.b/c #venue ok";
         let kept: Vec<&str> = protected(line).iter().map(|r| &line[r.clone()]).collect();
         assert_eq!(
             kept,

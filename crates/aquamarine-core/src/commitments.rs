@@ -7,6 +7,8 @@
 use chrono::NaiveDate;
 
 use crate::dates::{DateOrder, phrases};
+use crate::meetings::TASK_LINK;
+use crate::note_agents::inline::{plain, whole_marks};
 pub use crate::people::{Person, lines};
 use crate::people::{Word, named, person_at, words};
 use crate::typo;
@@ -19,6 +21,9 @@ pub struct Commitment {
     /// The task's title: what was promised, from its verb, without the day.
     pub title: String,
     pub due: Option<NaiveDate>,
+    /// The promise as the line has it, from its first word to its day. It
+    /// cuts no link or pair of marks, so it can be the whole line.
+    pub quote: String,
 }
 
 /// Promise words, lowercased with straight apostrophes, each as words that
@@ -106,16 +111,17 @@ fn verb_follows(words: &[Word], after: usize) -> bool {
         || next.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// Where a promise word starts a clause, and the word after it.
-fn promise_at(words: &[Word]) -> Option<usize> {
-    for i in 0..words.len() {
+/// Where a promise word starts a clause, from the word `first` on, and the
+/// word after it.
+fn promise_at(words: &[Word], first: usize) -> Option<(usize, usize)> {
+    for i in first..words.len() {
         if !clause_start(words, i) {
             continue;
         }
         if let Some(len) = MARKERS.iter().find_map(|m| marker_at(words, i, m))
             && verb_follows(words, i + len)
         {
-            return Some(i + len);
+            return Some((i, i + len));
         }
     }
     None
@@ -127,10 +133,14 @@ fn promise_verb(word: &str) -> bool {
 }
 
 /// A promise made to a person named before it: "I promised Sam to review
-/// his draft", "told Sam I'd send it". Returns where the promised action
-/// starts and the person, by index into `people`.
-fn promise_to_person(words: &[Word], people: &[Person]) -> Option<(usize, usize)> {
-    for i in 0..words.len() {
+/// his draft", "told Sam I'd send it". Returns where the promise starts,
+/// where its action starts, and the person, by index into `people`.
+fn promise_to_person(
+    words: &[Word],
+    first: usize,
+    people: &[Person],
+) -> Option<(usize, usize, usize)> {
+    for i in first..words.len() {
         if !clause_start(words, i) {
             continue;
         }
@@ -162,13 +172,16 @@ fn promise_to_person(words: &[Word], people: &[Person]) -> Option<(usize, usize)
         if let Some(len) = len
             && verb_follows(words, at + len)
         {
-            return Some((at + len, person));
+            return Some((i, at + len, person));
         }
     }
     None
 }
 
-/// The promise in `line`, if it makes one to exactly one of `people`.
+/// The promise in `line`, if it makes one to exactly one of `people`. A
+/// promise that has its task already is left: only the text after the line's
+/// last link to a task is read, because the link stands in the promise or
+/// after it.
 pub fn find(
     line: &str,
     people: &[Person],
@@ -176,9 +189,16 @@ pub fn find(
     order: Option<DateOrder>,
 ) -> Option<Commitment> {
     let words = words(line);
-    let (start, told) = match promise_to_person(&words, people) {
-        Some((start, person)) => (start, Some(person)),
-        None => (promise_at(&words)?, None),
+    let unread = line.rfind(TASK_LINK).map_or(0, |at| {
+        let link = at + line[at..].find(')').unwrap_or(line.len() - at);
+        words.iter().take_while(|w| w.from <= link).count()
+    });
+    let (first, start, told) = match promise_to_person(&words, unread, people) {
+        Some((first, start, person)) => (first, start, Some(person)),
+        None => {
+            let (first, start) = promise_at(&words, unread)?;
+            (first, start, None)
+        }
     };
     // The promise runs to the end of its clause.
     let end = words[start..]
@@ -201,15 +221,16 @@ pub fn find(
     if who.len() != 1 {
         return None;
     }
-    let from = span.first()?.from;
     let to = span.last()?.to;
-    let text = &line[from..to];
-    let found = phrases(text, today, order);
+    let quote = whole_marks(line, words[first].from..to);
+    let end = quote.as_ref().map_or(to, |q| q.end);
+    let text = plain(line, span.first()?.from..end);
+    let found = phrases(&text, today, order);
     let dated = found.iter().find(|p| p.date.is_some());
     let due = dated.and_then(|p| p.date);
     let mut title = match dated {
         Some(p) => format!("{} {}", &text[..p.from], &text[p.to..]),
-        None => text.to_string(),
+        None => text.clone(),
     };
     title = title.split_whitespace().collect::<Vec<_>>().join(" ");
     for tail in [
@@ -224,11 +245,12 @@ pub fn find(
         return None;
     }
     let mut chars = title.chars();
-    let first = chars.next()?;
+    let initial = chars.next()?;
     Some(Commitment {
         person: people[who[0]].id.clone(),
-        title: first.to_uppercase().chain(chars).collect(),
+        title: initial.to_uppercase().chain(chars).collect(),
         due,
+        quote: quote.map_or(line, |q| &line[q]).trim().to_string(),
     })
 }
 
@@ -430,6 +452,70 @@ mod tests {
                 (*person, *title, *due),
                 "{line:?}"
             );
+        }
+    }
+
+    #[test]
+    fn the_quote_is_the_promise_and_cuts_no_markdown() {
+        for (line, quote, title) in [
+            (
+                "Good call. I'll draft the brief for Jordan by friday. Lunch?!",
+                "I'll draft the brief for Jordan by friday",
+                "Draft the brief for Jordan",
+            ),
+            (
+                "Venue is fine, I told Maya I'd send the photos",
+                "I told Maya I'd send the photos",
+                "Send the photos",
+            ),
+            (
+                "Ok. I'll send the budget to **Maya**. Lunch",
+                "I'll send the budget to **Maya**",
+                "Send the budget to Maya",
+            ),
+            (
+                "Ok. I'll ask ***[Maya Lopez](aquamarine:people/maya)***",
+                "I'll ask ***[Maya Lopez](aquamarine:people/maya)***",
+                "Ask Maya Lopez",
+            ),
+            (
+                "Ok, **I'll send Maya the budget** by friday",
+                "**I'll send Maya the budget** by friday",
+                "Send Maya the budget",
+            ),
+            (
+                "Ok, I'll send Maya the _budget. And the_ slides",
+                "Ok, I'll send Maya the _budget. And the_ slides",
+                "Send Maya the budget",
+            ),
+            (
+                "Ok, I'll book Maya a 5* hotel",
+                "I'll book Maya a 5* hotel",
+                "Book Maya a 5* hotel",
+            ),
+        ] {
+            let found = find(line, &people(), today(), None).unwrap();
+            assert_eq!(
+                (found.quote.as_str(), found.title.as_str()),
+                (quote, title),
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_promise_with_a_link_to_its_task_is_not_read_again() {
+        const LINK: &str = "[Send maya the budget](aquamarine:aquamarine/task-1)";
+        for (line, title) in [
+            (format!("ill {LINK} by friday"), None),
+            (format!("ill send maya on friday the budget {LINK}"), None),
+            (
+                format!("ill {LINK} by friday, and i'll call jordan"),
+                Some("Call jordan"),
+            ),
+        ] {
+            let found = find(&line, &people(), today(), None).map(|c| c.title);
+            assert_eq!(found.as_deref(), title, "{line:?}");
         }
     }
 
