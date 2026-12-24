@@ -105,15 +105,17 @@ function server() {
 function sealedKeys(): AttachmentKeys {
   const key = randomBytes(32);
   const aad = (id: string) => `record|${ACCOUNT}|aquamarine|pages|${id}|1`;
+  const open = async (id: string, ciphertext: string) => JSON.parse(await decrypt(key, ciphertext, aad(id)));
   return {
     encrypted: async () => true,
     sealing: () => true,
     seal: async (id, data) => ({ ciphertext: await encrypt(key, JSON.stringify(data), aad(id)), key_version: 1 }),
-    open: (rows) => Promise.all(rows.map(async (r) => JSON.parse(await decrypt(key, r.ciphertext!, aad(r.id)))))
+    open: (rows) => Promise.all(rows.map((r) => open(r.id, r.ciphertext!))),
+    openKept: open
   };
 }
 
-const plainKeys: AttachmentKeys = { encrypted: async () => false, sealing: () => false, seal: async () => { throw new Error("plain"); }, open: async (rows) => rows.map(() => null) };
+const plainKeys: AttachmentKeys = { encrypted: async () => false, sealing: () => false, seal: async () => { throw new Error("plain"); }, open: async (rows) => rows.map(() => null), openKept: async () => { throw new Error("plain"); } };
 
 // `held.keys` can be swapped later, as when notes become encrypted, and
 // `held.account` with `held.generation` as a workspace switch changes them.

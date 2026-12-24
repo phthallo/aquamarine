@@ -37,8 +37,9 @@ export function memoryIdb() {
           setTimeout(() => {
             if (state.silent === database) return;
             if (state.unreadable) {
-              req.error = new DOMException("The disk could not be read.", "UnknownError");
+              req.error = tx.error = new DOMException("The disk could not be read.", "UnknownError");
               req.onerror?.();
+              tx.onabort?.();
               return;
             }
             if (writes && state.full === database) {

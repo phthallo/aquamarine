@@ -22,6 +22,7 @@ export interface StoredRecord {
   ciphertext?: string;
   key_version?: number;
 }
+type SealedRecord = Pick<StoredRecord, "id" | "extension_id" | "collection" | "ciphertext" | "key_version">;
 
 // A note's named version as a move to a new key reads it: plain text and
 // name, or both sealed. `updated_at` is when it was named.
@@ -446,6 +447,31 @@ export class CollectionKeys {
     return new Error(`This device has no key for ${extensionId}'s ${collection}. Approve this device from one that has the key, or ask a member who holds it to share it.`);
   }
 
+  private openSealed(sealed: SealedRecord[]) {
+    return this.backend.open(this.accountId(), sealed.map((r) => ({ id: r.id, extension_id: r.extension_id, collection: r.collection, key_version: r.key_version!, ciphertext: r.ciphertext! })));
+  }
+
+  // The data of a sealed record kept on this device, or null when it is
+  // damaged: this device has its key and still can't open it. Throws while
+  // the key isn't here, as before the keys load or the device is approved.
+  async openKept(row: SealedRecord): Promise<Record<string, unknown> | null> {
+    const { extension_id: extensionId, collection, key_version: version } = row;
+    const held = () => this.holds(extensionId, collection, version);
+    await this.ready();
+    if (!held() && version! > (this.version(extensionId, collection) ?? 0)) await this.ready(true);
+    if (!held()) throw this.missing(extensionId, collection);
+    const [json] = await this.openSealed([row]);
+    if (json != null) return JSON.parse(json);
+    // The key can be gone since it loaded: the desktop app's windows share one
+    // key store, which any of them empties. Something sealed now and opened in
+    // the same call shows that the key was there and the row is at fault.
+    const probe = await this.backend.seal(this.accountId(), extensionId, collection, row.id, version!, "{}");
+    const [again, proof] = await this.openSealed([row, { ...row, ciphertext: probe }]);
+    if (again != null) return JSON.parse(again);
+    if (proof == null) throw this.missing(extensionId, collection);
+    return null;
+  }
+
   // Records as the server sent them, with `data` in place of `ciphertext`.
   async openAll(rows: StoredRecord[]): Promise<StoredRecord[]> {
     const sealed = rows.filter((r) => r.ciphertext != null);
@@ -453,9 +479,7 @@ export class CollectionKeys {
     if (sealed.some((r) => !this.holds(r.extension_id, r.collection, r.key_version) && r.key_version! > (this.version(r.extension_id, r.collection) ?? 0))) {
       await this.ready(true);
     }
-    const plain = sealed.length
-      ? await this.backend.open(this.accountId(), sealed.map((r) => ({ id: r.id, extension_id: r.extension_id, collection: r.collection, key_version: r.key_version!, ciphertext: r.ciphertext! })))
-      : [];
+    const plain = sealed.length ? await this.openSealed(sealed) : [];
     const opened = new Map(sealed.map((r, i) => [r, plain[i]]));
     return rows.map((row) => {
       if (row.ciphertext == null) return row;

@@ -7,8 +7,13 @@ import { File as NodeFile } from "node:buffer";
 import { Store } from "../src/store";
 import { confirmSignOut } from "../src/screens/settings_tabs";
 import { confirmLeave } from "../src/screens/confirm";
-import { fakeServer, memoryStorage } from "./fake_server.js";
+import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 import { memoryIdb } from "./memory_idb";
+import { encryptPages, keepDamaged } from "./account_key_fixture";
+import { keysFor } from "../src/collection_keys";
+import { keepFile } from "../src/upload_queue";
+import { newPiece } from "../src/capture_kinds";
+import { newTrayDraft } from "../src/tray_draft";
 
 const device = memoryIdb();
 const FILES = "aquamarine_uploads";
@@ -20,16 +25,17 @@ beforeAll(() => {
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T10:00:00Z") }); });
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   cleanup();
-  device.state.full = "";
+  Object.assign(device.state, { full: "", unreadable: false });
   device.empty();
 });
 afterAll(() => { vi.unstubAllGlobals(); });
 
 const png = (name: string) => new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" });
 
-async function open() {
-  const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: "2026-11-03T09:00:00Z" }] });
+async function open(options: Record<string, unknown> = {}) {
+  const server = fakeServer({ ...options, today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: "2026-11-03T09:00:00Z" }] });
   const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
   const start = async () => {
     const store = new Store(storage, { fetch: server.fetch });
@@ -131,6 +137,187 @@ describe("files not uploaded yet", () => {
     await ask("Sign out");
     await vi.waitFor(() => expect(device.stored(FILES)).toBe("[[]]"));
     store.stop();
+  });
+
+  it("of another workspace stop an account deletion, which names the workspace", async () => {
+    const { server, store } = await open();
+    server.state.uploadsUnreachable = true;
+    void store.captureChat.sendFiles([png("ridge.png")]);
+    await vi.waitFor(() => expect(store.captureChat.messages[0]?.written).toBeTruthy());
+    await keptOnDevice(store, 1);
+    await store.switchWorkspace("a2");
+    const { pending } = await store.requestCode("ada@example.com");
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending)).rejects.toThrow("1 file in Personal hasn't uploaded yet. Open that workspace to upload or discard it.");
+    expect(server.state.accountDeleted).toBe(false);
+    expect(device.stored(FILES)).toContain("ridge.png");
+    store.stop();
+  });
+
+  it("in the write box of another workspace stop an account deletion under that workspace's name", async () => {
+    const { server, store } = await open();
+    const draft = newTrayDraft();
+    draft.pieces[1]([newPiece(png("ridge.png"))]);
+    store.trayDrafts.set(store.keptKey("draft")!, draft);
+    await store.switchWorkspace("a2");
+    const { pending } = await store.requestCode("ada@example.com");
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending)).rejects.toThrow("1 file in Personal hasn't uploaded yet.");
+    expect(server.state.accountDeleted).toBe(false);
+    store.stop();
+  });
+
+  // A file waits in the encrypted workspace a1, and the app starts again with
+  // its keys still loading until `loadKeys`.
+  async function restartedWithoutKeys() {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, storage, uploaded, store: first } = await open();
+    await encryptPages(server, first, "");
+    server.state.uploadsUnreachable = true;
+    void first.attachments.add(png("ridge.png"), { insert: () => {}, replace: () => {} }, "bob");
+    await keptOnDevice(first, 1);
+    expect(device.stored(FILES)).not.toContain("ridge.png");
+    await first.flush();
+    await first.snapshot();
+    first.stop();
+    let loadKeys = () => {};
+    const loaded = new Promise<void>((resolve) => { loadKeys = resolve; });
+    const slow = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (/\/(collection_keys|identity_key|extensions)$/.test(new URL(String(url)).pathname)) await loaded;
+      return server.fetch(url, init);
+    };
+    const store = Store.load(storage, { fetch: slow });
+    // Long enough to look at the file, had it not waited for the keys.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return { server, uploaded, store, loadKeys };
+  }
+
+  it("aren't taken for damaged while the keys are loading, so an account deletion keeps them", async () => {
+    const { server, uploaded, store, loadKeys } = await restartedWithoutKeys();
+    const { pending } = await store.requestCode("ada@example.com");
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, await store.filesUnreadable(true))).rejects.toThrow("1 file hasn't uploaded yet.");
+    expect(server.state.accountDeleted).toBe(false);
+    server.state.uploadsUnreachable = false;
+    loadKeys();
+    await vi.waitFor(() => expect(uploaded()).toHaveLength(1));
+    store.stop();
+  });
+
+  it("aren't taken for damaged after a switch away while the keys were loading", async () => {
+    const { server, store, loadKeys } = await restartedWithoutKeys();
+    await store.switchWorkspace("a2");
+    loadKeys();
+    const { pending } = await store.requestCode("ada@example.com");
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, await store.filesUnreadable(true))).rejects.toThrow("1 file in Personal hasn't uploaded yet.");
+    expect(server.state.accountDeleted).toBe(false);
+    expect(device.stored(FILES)).not.toBe("[[]]");
+    store.stop();
+  });
+
+  it("stop an account deletion while this device waits for approval, and go up once it is approved", async () => {
+    const { server, uploaded, store, loadKeys } = await restartedWithoutKeys();
+    const approved = server.state.identity!;
+    server.state.identity = { ...approved, grant: null, devices: approved.devices.map((d: object) =>({ ...d, approved: false })) };
+    server.state.uploadsUnreachable = false;
+    loadKeys();
+    await vi.waitFor(() => expect(store.attachments.locked.size).toBe(1));
+    const { pending } = await store.requestCode("ada@example.com");
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, await store.filesUnreadable(true))).rejects.toThrow("This device can't open 1 file that hasn't uploaded yet. Check that the device is approved and try again, or sign out to delete the file.");
+    expect(server.state.accountDeleted).toBe(false);
+    expect(await store.filesLostBySignOut()).toBe(1);
+
+    server.state.identity = approved;
+    await keysFor(store).ready(true);
+    vi.setSystemTime(new Date("2026-11-03T10:05:00Z"));
+    await store.sync();
+    await vi.waitFor(() => expect(uploaded()).toHaveLength(1));
+    store.stop();
+  });
+
+  it("stop an account deletion when a damaged one isn't among those the person was told of", async () => {
+    const { server, store } = await open();
+    await keepDamaged(server, store);
+    const { pending } = await store.requestCode("ada@example.com");
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, ["another"])).rejects.toThrow("1 file that hasn't uploaded yet is damaged. Try again to delete it too.");
+    expect(server.state.accountDeleted).toBe(false);
+    expect(device.stored(FILES)).not.toBe("[[]]");
+
+    // It opens at the next look: the person was told of it, but it's a good one.
+    server.state.uploadsUnreachable = true;
+    await keepFile("https://s|a1|u1", "damaged", { added: 0, page: null, size: 4, name: "ridge.png", type: "image/png" }, new Uint8Array(4));
+    vi.setSystemTime(Date.now() + 60_000);
+    await store.sync();
+    await keptOnDevice(store, 1);
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, ["damaged"])).rejects.toThrow("1 file hasn't uploaded yet.");
+    expect(server.state.accountDeleted).toBe(false);
+    store.stop();
+  });
+
+  it("stop an account deletion when the device can't list them", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, store } = await open();
+    server.state.uploadsUnreachable = true;
+    void store.captureChat.sendFiles([png("ridge.png")]);
+    await vi.waitFor(() => expect(store.captureChat.messages[0]?.written).toBeTruthy());
+    await keptOnDevice(store, 1);
+    await store.switchWorkspace("a2");
+    const { pending } = await store.requestCode("ada@example.com");
+    await store.flush();
+    device.state.unreadable = true;
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending)).rejects.toThrow("This device couldn't check for files that haven't uploaded yet. Restart Aquamarine, then try again.");
+    device.state.unreadable = false;
+    expect(server.state.accountDeleted).toBe(false);
+    expect(device.stored(FILES)).toContain("ridge.png");
+    store.stop();
+  });
+
+  it("are deleted with the account when another tab ends the session first", async () => {
+    const { server, storage, start, store: first } = await open();
+    await keepDamaged(server, first);
+    first.stop();
+    const { fetch } = server;
+    server.fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      const answer = await fetch(url, init);
+      if (new URL(String(url)).pathname.endsWith("/profile")) storage.removeItem("token");
+      return answer;
+    };
+    const store = await start();
+    await vi.waitFor(async () => expect(await store.filesUnreadable(true)).toEqual(["damaged"]));
+    const { pending } = await store.requestCode("ada@example.com");
+    await store.deleteAccount(SIGN_IN_CODE, pending, {}, ["damaged"]);
+    expect(device.stored(FILES)).toBe("[[]]");
+  });
+
+  it("no longer stop leaving once discarded, also when the device couldn't delete the copy", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, store } = await open({ members: [{ id: "m2", role: "member", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-02T10:00:00Z" }] });
+    server.state.uploadsUnreachable = true;
+    void store.captureChat.sendFiles([png("ridge.png")]);
+    await vi.waitFor(() => expect(store.captureChat.messages[0]?.written).toBeTruthy());
+    await keptOnDevice(store, 1);
+    await store.flush();
+    const [upload] = store.attachments.uploads;
+    device.state.unreadable = true;
+    store.attachments.stop([upload]);
+    await upload.saving;
+    device.state.unreadable = false;
+    expect(device.stored(FILES)).toContain("ridge.png");
+    await store.leaveMembership();
+    expect(store.accountId).toBeNull();
+    await vi.waitFor(() => expect(device.stored(FILES)).toBe("[[]]"));
+    store.stop();
+  });
+
+  it("are asked about in the workspace chooser by a session whose sign-in didn't keep the person's id", async () => {
+    const { server, storage, store } = await open();
+    server.state.uploadsUnreachable = true;
+    void store.captureChat.sendFiles([png("ridge.png")]);
+    await vi.waitFor(() => expect(store.captureChat.messages[0]?.written).toBeTruthy());
+    await keptOnDevice(store, 1);
+    await store.flush();
+    store.stop();
+    storage.removeItem("account");
+    const chooser = new Store(storage, { fetch: server.fetch });
+    expect(chooser.hasWorkspace).toBe(false);
+    expect(await chooser.filesLostBySignOut()).toBe(1);
   });
 
   // One file waits when the server ends the session.
