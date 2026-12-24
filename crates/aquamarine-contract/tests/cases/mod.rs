@@ -49,6 +49,7 @@ mod settings;
 mod signin;
 mod site;
 mod slack;
+mod sources;
 mod sync;
 mod task_agents;
 mod tasks;
@@ -133,6 +134,7 @@ pub fn all() -> Vec<Case> {
         search_first::CASES,
         slack::CASES,
         mail::CASES,
+        sources::CASES,
         thinking::CASES,
     ]
     .into_iter()

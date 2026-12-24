@@ -19,6 +19,7 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
+use super::ai::sources;
 use crate::auth::{self, Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, encryption, time, verifier};
@@ -393,6 +394,7 @@ async fn destroy(
         .bind(connection.id)
         .execute(&mut *tx)
         .await?;
+    sources::forget(&mut tx, &key, sources::Of::Account(ctx.account.id)).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

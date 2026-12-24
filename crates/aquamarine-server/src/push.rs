@@ -201,7 +201,8 @@ fn encrypt(
 }
 
 /// Queues a push of `notification` to each device subscribed by a member it
-/// is for, or by `user` alone, leaving out members it is held back from.
+/// is for, or by `user` alone, leaving out members it is held back from. A
+/// device whose push has not gone out yet gets the current text with that one.
 /// Call it in the transaction that made or released the notification.
 pub(crate) async fn enqueue(
     conn: &mut PgConnection,
@@ -216,11 +217,16 @@ pub(crate) async fn enqueue(
          ON n.account_id = p.account_id AND (n.user_id IS NULL OR n.user_id = p.user_id) \
          WHERE n.id = $1 AND ($2::uuid IS NULL OR p.user_id = $2) AND n.kind = ANY($3) \
          AND NOT EXISTS (SELECT 1 FROM notification_holds h WHERE h.notification_id = n.id \
-         AND h.user_id = p.user_id AND h.released_at IS NULL)",
+         AND h.user_id = p.user_id AND h.released_at IS NULL) \
+         AND NOT EXISTS (SELECT 1 FROM queue_jobs q WHERE q.kind = $4 \
+         AND q.args ->> 'notification_id' = n.id::text \
+         AND q.args ->> 'subscription_id' = p.id::text \
+         AND q.claimed_at IS NULL AND q.failed_at IS NULL)",
     )
     .bind(notification)
     .bind(user)
     .bind(notifications::ALERTED)
+    .bind(jobs::PUSH_NOTIFICATION)
     .fetch_all(&mut *conn)
     .await?;
     for subscription in subscriptions {

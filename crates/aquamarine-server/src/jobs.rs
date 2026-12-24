@@ -128,6 +128,7 @@ pub(crate) async fn discarded(pool: &PgPool, kind: &str, args: &Value) {
 /// invitation mail, which only counts for an hour, after a day, and the
 /// record of a journal entry once it can't be sent again.
 async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
+    crate::routes::ai::sources::clean_up(pool).await?;
     let now = crate::time::now();
     let day = chrono::TimeDelta::days(1);
     let browser = now - crate::auth::BROWSER_LIFETIME;

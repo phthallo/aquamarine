@@ -23,7 +23,7 @@ use super::extension_tools;
 use super::toolbox::{RESULT_LIMIT, Tool, adds_to_note, seals_note, workspace_tool};
 use super::workspace::versions::Overwrite;
 use super::workspace::{self, SealedEvent, Writes};
-use super::{existing_records, internal, mail, merges, servers};
+use super::{existing_records, internal, mail, merges, servers, sources};
 use crate::auth::Session;
 use crate::changes::Changes;
 use crate::key_ring::KeySource;
@@ -115,7 +115,8 @@ async fn refuse_twin(conn: &mut PgConnection, action: &Action, ws: &Ws) -> Resul
     else {
         return Ok(());
     };
-    match crate::routes::tasks::open_twin(conn, ws.account_id, args).await? {
+    let apart = sources::tasks_apart(conn, ws.account_id, action).await?;
+    match tasks::open_twin(conn, ws.account_id, args, &apart).await? {
         Some(id) => Err(Failure::Refused(format!(
             "Task {id} with this title is already open."
         ))),
@@ -898,6 +899,9 @@ async fn finish(
         Some(_) => ActionStatus::Failed,
         None => ActionStatus::Applied,
     };
+    if status == ActionStatus::Applied {
+        sources::recorded(conn, id, result.as_ref()).await?;
+    }
     let now = time::now();
     let done = sqlx::query(&format!(
         "UPDATE ai_actions SET status = $2, error = $3, result = COALESCE($4, result), \

@@ -21,7 +21,7 @@ use chrono::{NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::{Connection, PgConnection, PgPool, Row};
 use tokio::sync::{oneshot, watch};
 use uuid::Uuid;
 
@@ -36,6 +36,7 @@ use super::providers::{
 };
 use super::record_changes::Effect;
 use super::runs::RunStatus;
+use super::sources::{self, Checked};
 use super::toolbox::call_tool::CALL_TOOL;
 use super::toolbox::{self, ASK, Author, FIND_TOOLS, Outside, Toolbox};
 use super::workspace::versions::{self, Overwrite};
@@ -2942,6 +2943,11 @@ async fn handle(
     // An allowed tool of a remote server waits like a write, unless it is a
     // listed read.
     let asks_first = verdict.rule == Rule::Ask && tool.kind() == Kind::Remote;
+    let reader = sources::By {
+        run: run.id,
+        user: run.user_id,
+        account: run.account_id,
+    };
     if !tool.write && verdict.rule == Rule::Ask && !asks_first {
         let refused = tools.read_refused(verdict).unwrap_or_default();
         return Ok(result(&call.id, refused + without, true));
@@ -2961,7 +2967,7 @@ async fn handle(
             seen.searched_after_read = true;
             workflow_keys::searched_after_read(conn, run.id).await?;
         }
-        if let Some(read) = tools.read_mail(conn, tool, &input).await? {
+        if let Some(read) = tools.read_mail(conn, reader, tool, &input).await? {
             let read = match read {
                 Ok(read) => read,
                 Err(message) => return Ok(result(&call.id, message, true)),
@@ -2975,7 +2981,7 @@ async fn handle(
                 json!({ "source": read.source, "text": read.text, "header": read.header });
             return Ok(answer);
         }
-        let (mut text, error) = tools.call(conn, ws, tool, &input).await?;
+        let (mut text, error) = tools.call(conn, reader, ws, tool, &input).await?;
         if !error && tool.server.is_none() && tool.name == "notes_get" {
             seen.notes.read(&input);
             // Only a run that may read or make tasks is shown them.
@@ -3075,17 +3081,35 @@ async fn handle(
                 None => return Ok(result(&call.id, QUICK_GONE, true)),
             },
         }
-        if tool.action_tool() == "tasks_create"
-            && let Some(id) = crate::routes::tasks::open_twin(conn, run.account_id, &args).await?
-        {
-            return Ok(result(
-                &call.id,
-                format!(
-                    "Task {id} with this title is already open. Nothing changed; don't make it again."
-                ),
-                false,
-            ));
+    }
+    // Trying a workflow out must not hide an item from its next real run.
+    let kind = sources::Kind::of(tool).filter(|_| !run.context.contains_key("replay"));
+    let (about, older, apart) = match kind {
+        Some(kind) => {
+            let attended = !mode(&run.context).unattended;
+            match sources::check(conn, reader, (tool, kind), &input, &seen.made, attended).await {
+                Checked::Go {
+                    about,
+                    older,
+                    apart,
+                } => (Some((kind, about)), older, apart),
+                Checked::Repeat(answer) => return Ok(result(&call.id, answer, false)),
+            }
         }
+        None => (None, Vec::new(), sources::Apart::default()),
+    };
+    if tool.action_tool() == "tasks_create"
+        && tool.server.is_none()
+        && let Some(id) =
+            crate::routes::tasks::open_twin(conn, run.account_id, &args, &apart.records).await?
+    {
+        return Ok(result(
+            &call.id,
+            format!(
+                "Task {id} with this title is already open. Nothing changed; don't make it again."
+            ),
+            false,
+        ));
     }
     if let Err(message) = keep_day(tool, &mut args, ws.zone) {
         return Ok(result(&call.id, message, true));
@@ -3119,7 +3143,7 @@ async fn handle(
     if tool.server.is_none()
         && !separate
         && tool.action_tool().ends_with("_create")
-        && let Some(id) = same_in_run(conn, run.id, tool, &args).await?
+        && let Some(id) = same_in_run(conn, run.id, tool, &args, &apart.changes).await?
     {
         return Ok(result(
             &call.id,
@@ -3270,69 +3294,6 @@ async fn handle(
         }
     }
     let now = time::now();
-    // A change to the same record, or a new page or task of the same title,
-    // still waiting from earlier in the conversation, or from an earlier run
-    // of the same workflow, is replaced by this one; a new one of the same
-    // title is replaced in this run too, so the set never lists one record
-    // twice. So are the earlier proposals of the same extension record and
-    // the one this call corrects (`twins`).
-    let updates = tool.extension.as_ref().is_some_and(|d| d.updates());
-    let same = match action_tool.as_str() {
-        "notes_create" | "tasks_create" | "events_create" => Some(("title", args.get("title"))),
-        "projects_create" => Some(("name", args.get("name"))),
-        name if updates || name.ends_with("_update") => Some(("id", args.get("id"))),
-        _ if !twins.is_empty() => Some(("id", Some(&Value::Null))),
-        _ => None,
-    };
-    let mut replaced: Vec<String> = Vec::new();
-    let mut replaced_ids: Vec<Uuid> = Vec::new();
-    if let Some((key, Some(value))) = same.filter(|_| tool.server.is_none()) {
-        // A replaced note for an encrypted workspace is decided, so its text
-        // goes, as when it is accepted or skipped.
-        let forget = if sealed_note || on_device {
-            ", arguments = '{}'::jsonb, result = NULL"
-        } else {
-            ""
-        };
-        let rows: Vec<(Uuid, String)> = sqlx::query_as(&format!(
-            "UPDATE ai_actions SET status = 'replaced', updated_at = $5{forget} \
-             WHERE status = 'proposed' AND user_id = $1 AND tool = $2 \
-             AND ai_run_id IN (SELECT id FROM ai_runs WHERE conversation_id = $6 OR workflow_id = $9) \
-             AND (id = ANY($10) OR ((ai_run_id <> $7 OR $8) AND (arguments -> $3 = $4 \
-               OR ($8 AND lower(btrim(arguments ->> $3)) = lower(btrim($4 #>> '{{}}')))))) \
-             RETURNING id, summary"
-        ))
-        .bind(run.user_id)
-        .bind(&action_tool)
-        .bind(key)
-        .bind(value)
-        .bind(now)
-        .bind(run.conversation_id)
-        .bind(run.id)
-        .bind(key != "id")
-        .bind(run.workflow_id)
-        .bind(&twins)
-        .fetch_all(&mut *conn)
-        .await?;
-        let ids: Vec<Uuid> = rows.iter().map(|(id, _)| *id).collect();
-        if let Some(sealed) = tool.extension.as_ref().filter(|d| d.sealed_write()) {
-            for id in &ids {
-                let old = actions::reload(conn, *id).await?;
-                actions::forget_sealed_record(conn, &old, &sealed.sealed_summary()).await?;
-            }
-        }
-        actions::forget_keyed(conn, &ids).await?;
-        replaced_ids = ids;
-        replaced = rows.into_iter().map(|(_, summary)| summary).collect();
-    }
-    let replaced = if replaced.is_empty() {
-        String::new()
-    } else {
-        format!(
-            " It replaces the waiting change {}, which the user can no longer accept; this one must include everything that one did.",
-            replaced.join("; ")
-        )
-    };
     // What a keyed run, or a device run that read encrypted data, writes to
     // a published note waits for the member in every mode, the app's own
     // saving of encrypted notes included.
@@ -3380,8 +3341,77 @@ async fn handle(
         .get("id")
         .and_then(|id| Uuid::parse_str(params::to_s(id).trim()).ok());
     let device_read = record.zip(read_at);
+    // The waiting changes go only when the one in their place is saved.
+    let mut tx = conn.begin().await?;
+    // A change to the same record, or a new page or task of the same title,
+    // still waiting from earlier in the conversation, or from an earlier run
+    // of the same workflow, is replaced by this one; a new one of the same
+    // title is replaced in this run too, so the set never lists one record
+    // twice. So are the earlier proposals of the same extension record and
+    // the one this call corrects (`twins`), and those about the same item of
+    // a service (`older`). One about another item stays (`apart`).
+    let updates = tool.extension.as_ref().is_some_and(|d| d.updates());
+    let same = match action_tool.as_str() {
+        "notes_create" | "tasks_create" | "events_create" => Some(("title", args.get("title"))),
+        "projects_create" => Some(("name", args.get("name"))),
+        name if updates || name.ends_with("_update") => Some(("id", args.get("id"))),
+        _ if !twins.is_empty() || !older.is_empty() => Some(("id", Some(&Value::Null))),
+        _ => None,
+    };
+    let mut replaced: Vec<String> = Vec::new();
+    let mut replaced_ids: Vec<Uuid> = Vec::new();
+    if let Some((key, Some(value))) = same.filter(|_| tool.server.is_none()) {
+        // A replaced note for an encrypted workspace is decided, so its text
+        // goes, as when it is accepted or skipped.
+        let forget = if sealed_note || on_device {
+            ", arguments = '{}'::jsonb, result = NULL"
+        } else {
+            ""
+        };
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(&format!(
+            "UPDATE ai_actions SET status = 'replaced', updated_at = $5{forget} \
+             WHERE status = 'proposed' AND user_id = $1 AND tool = $2 \
+             AND (id = ANY($11) OR ai_run_id IN (SELECT id FROM ai_runs \
+               WHERE conversation_id = $6 OR workflow_id = $9) \
+             AND (id = ANY($10) OR (id <> ALL($12) AND (ai_run_id <> $7 OR $8) AND (arguments -> $3 = $4 \
+               OR ($8 AND lower(btrim(arguments ->> $3)) = lower(btrim($4 #>> '{{}}'))))))) \
+             RETURNING id, summary"
+        ))
+        .bind(run.user_id)
+        .bind(&action_tool)
+        .bind(key)
+        .bind(value)
+        .bind(now)
+        .bind(run.conversation_id)
+        .bind(run.id)
+        .bind(key != "id")
+        .bind(run.workflow_id)
+        .bind(&twins)
+        .bind(&older)
+        .bind(&apart.changes)
+        .fetch_all(&mut *tx)
+        .await?;
+        let ids: Vec<Uuid> = rows.iter().map(|(id, _)| *id).collect();
+        if let Some(sealed) = tool.extension.as_ref().filter(|d| d.sealed_write()) {
+            for id in &ids {
+                let old = actions::reload(&mut tx, *id).await?;
+                actions::forget_sealed_record(&mut tx, &old, &sealed.sealed_summary()).await?;
+            }
+        }
+        actions::forget_keyed(&mut tx, &ids).await?;
+        replaced_ids = ids;
+        replaced = rows.into_iter().map(|(_, summary)| summary).collect();
+    }
+    let replaced = if replaced.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " It replaces the waiting change {}, which the user can no longer accept; this one must include everything that one did.",
+            replaced.join("; ")
+        )
+    };
     let action = propose(
-        conn,
+        &mut tx,
         by,
         tool,
         Value::Object(args),
@@ -3394,11 +3424,25 @@ async fn handle(
         sqlx::query("UPDATE ai_actions SET depends_on = $2 WHERE id = $1")
             .bind(action)
             .bind(&depends_on)
-            .execute(&mut *conn)
+            .execute(&mut *tx)
             .await?;
     }
+    let mut carried: Vec<(Uuid, Vec<Uuid>)> = Vec::new();
     for old in replaced_ids {
-        actions::carry_dependents(conn, old, action).await?;
+        let dependents = actions::carry_dependents(&mut tx, old, action, None).await?;
+        carried.push((old, dependents));
+    }
+    let mut taken = None;
+    if let Some((kind, about)) = &about {
+        if tool.server.is_some() {
+            sources::replace_replies(&mut tx, &older).await?;
+        }
+        taken = Some(sources::kept(&mut tx, reader, *kind, about).await?);
+        sources::made(&mut tx, reader, *kind, about, action).await;
+    }
+    tx.commit().await?;
+    if let Some((kind, _)) = &about {
+        seen.made.add(*kind, &input);
     }
     // A change that sends out and waits because of what the run read names
     // the setting that made it wait.
@@ -3548,8 +3592,19 @@ async fn handle(
         match executor::apply_now(&mut tx, &row, ws, overwrite).await {
             Ok((events, reply)) => {
                 // The owner is told in the transaction that saves it.
-                let applied =
-                    actions::reload(&mut tx, action).await?.status == ActionStatus::Applied;
+                let status = actions::reload(&mut tx, action).await?.status;
+                let applied = status == ActionStatus::Applied;
+                if status == ActionStatus::Failed {
+                    for (old, dependents) in &carried {
+                        if actions::restore(&mut tx, *old).await? {
+                            actions::carry_dependents(&mut tx, action, *old, Some(dependents))
+                                .await?;
+                        }
+                    }
+                    if let Some(taken) = &taken {
+                        sources::put_back(&mut tx, action, taken).await?;
+                    }
+                }
                 if applied && tools.saves_after_read() {
                     let notice = workflow_keys::saved_after_read(
                         &mut tx,
@@ -3889,6 +3944,7 @@ async fn same_in_run(
     run: Uuid,
     tool: &toolbox::Tool,
     args: &Map<String, Value>,
+    apart: &[Uuid],
 ) -> Result<Option<Uuid>, sqlx::Error> {
     let (key, named) = match (args.get("title"), args.get("name")) {
         (Some(title), _) => ("title", params::to_s(title)),
@@ -3896,7 +3952,7 @@ async fn same_in_run(
         (None, None) => ("title", String::new()),
     };
     sqlx::query_scalar(
-        "SELECT id FROM ai_actions WHERE ai_run_id = $1 AND tool = $2 \
+        "SELECT id FROM ai_actions WHERE ai_run_id = $1 AND tool = $2 AND id <> ALL($7) \
          AND ((status IN ('proposed', 'applied') AND arguments - $4 = $3) \
            OR (status = 'applied' AND btrim($6) <> '' \
              AND lower(btrim(arguments ->> $5)) = lower(btrim($6)))) \
@@ -3908,6 +3964,7 @@ async fn same_in_run(
     .bind(DRAFT)
     .bind(key)
     .bind(named)
+    .bind(apart)
     .fetch_optional(conn)
     .await
 }
@@ -4171,6 +4228,7 @@ struct NoteReads(HashMap<String, bool>);
 #[derive(Default)]
 struct Seen {
     notes: NoteReads,
+    made: sources::Made,
     quick: Vec<Uuid>,
     fetches: usize,
     /// A `web_fetch` answered a page's text.

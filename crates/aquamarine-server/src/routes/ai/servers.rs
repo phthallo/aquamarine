@@ -23,7 +23,7 @@ use super::catalog::{self, Service};
 use super::mcp::{self, Client, Failure};
 use super::{
     decrypt, github, http_config, internal, oauth, require_ai_enabled, set_secret, settings,
-    text_param,
+    sources, text_param,
 };
 use crate::auth::{Controller, Ctx, Rule};
 use crate::outbound::{self, Uri};
@@ -702,6 +702,9 @@ async fn destroy(
     .await?;
     if server.preset.is_some() {
         super::actions::skip_of_server(&mut tx, server.id).await?;
+    }
+    if let Some(service) = server.reached() {
+        sources::forget(&mut tx, service.key, sources::Of::Member(ctx.user.id)).await?;
     }
     sqlx::query("DELETE FROM remote_mcp_servers WHERE id = $1")
         .bind(server.id)

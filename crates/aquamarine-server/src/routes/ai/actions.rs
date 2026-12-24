@@ -497,24 +497,43 @@ async fn waiting_dependents(
 }
 
 /// After the change `old` was replaced by `new`, the waiting changes that
-/// used `old`'s record use `new`'s.
+/// used `old`'s record use `new`'s. Answers their ids. `only` limits it to
+/// some of them.
 pub(super) async fn carry_dependents(
     conn: &mut PgConnection,
     old: Uuid,
     new: Uuid,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    only: Option<&[Uuid]>,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
         "UPDATE ai_actions SET depends_on = array_replace(depends_on, $1, $2), \
          arguments = replace(arguments::text, $3, $4)::jsonb \
-         WHERE $1 = ANY(depends_on) AND status = 'proposed'",
+         WHERE $1 = ANY(depends_on) AND status = 'proposed' \
+         AND ($5::uuid[] IS NULL OR id = ANY($5)) RETURNING id",
     )
     .bind(old)
     .bind(new)
     .bind(format!("{NEW}{old}"))
     .bind(format!("{NEW}{new}"))
+    .bind(only)
+    .fetch_all(&mut *conn)
+    .await
+}
+
+/// Lets the change `id` wait again after the one that replaced it could not
+/// be saved. Answers whether it does: one whose text was deleted when it was
+/// replaced stays replaced.
+pub(super) async fn restore(conn: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
+    let restored = sqlx::query(&format!(
+        "UPDATE ai_actions a SET status = 'proposed', updated_at = $2 \
+         WHERE a.id = $1 AND a.status = 'replaced' AND a.arguments <> '{{}}'::jsonb \
+         AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = a.ai_run_id AND {READ_SEALED})"
+    ))
+    .bind(id)
+    .bind(time::now())
     .execute(&mut *conn)
     .await?;
-    Ok(())
+    Ok(restored.rows_affected() > 0)
 }
 
 /// `GET /ai/actions`: what MCP clients changed, newest first. With

@@ -46,7 +46,7 @@ use crate::routes::pages::publications::{self, DISPLAY, Publisher};
 use crate::routes::pages::vault::file_name;
 use crate::routes::pages::{archive_page, canvas, lock, restore_page, save_page, system_folder};
 use crate::routes::tasks::{self, Ws};
-use crate::routes::{ROLES, calendar, projects, records, routines, sealed, views};
+use crate::routes::{ROLES, calendar, notifications, projects, records, routines, sealed, views};
 use crate::webhooks::Events;
 use crate::{ApiError, time};
 
@@ -2730,18 +2730,29 @@ async fn result(
             }
             let body =
                 Some(params::strip(&text(args, "body")).to_string()).filter(|b| !b.is_empty());
-            let id = crate::routes::notifications::notify_member(
-                conn,
-                crate::routes::notifications::ForMember {
-                    account,
-                    user,
-                    kind: crate::routes::notifications::WORKFLOW_NOTICE,
-                    title: &title,
-                    body: body.as_deref(),
-                    path: &format!("/{account}/activity"),
-                },
-            )
-            .await?;
+            let added = match writes.run {
+                Some(run) => {
+                    notifications::add_to_notice(conn, (account, user), run, &title).await?
+                }
+                None => None,
+            };
+            let id = match added {
+                Some(id) => id,
+                None => {
+                    notifications::notify_member(
+                        conn,
+                        notifications::ForMember {
+                            account,
+                            user,
+                            kind: notifications::WORKFLOW_NOTICE,
+                            title: &title,
+                            body: body.as_deref(),
+                            path: &format!("/{account}/activity"),
+                        },
+                    )
+                    .await?
+                }
+            };
             json!({ "id": id.to_string(), "title": title, "body": body })
         }
         "tasks_pause" | "tasks_resume" | "tasks_unschedule" => {

@@ -456,8 +456,12 @@ fn messages(text: &str) -> Vec<Message> {
         let field = FIELD.captures(line).filter(|_| in_head);
         let line = match &field {
             Some(field) if TIMESTAMP.is_match(&field[2]) => {
-                message.id = TIMESTAMP.find(&field[2]).map(|m| m.as_str().into());
-                continue;
+                // A second one is the first line of the message's own text.
+                if message.id.is_none() {
+                    message.id = TIMESTAMP.find(&field[2]).map(|m| m.as_str().into());
+                    continue;
+                }
+                line
             }
             Some(field) if matches!(field[1].to_lowercase().as_str(), "text" | "message") => {
                 field.get(2).map_or("", |m| m.as_str())
@@ -474,6 +478,19 @@ fn messages(text: &str) -> Vec<Message> {
     }
     found.sort_by(|a, b| a.id.cmp(&b.id));
     found
+}
+
+/// When the messages of an answer were sent. A message can copy the lines
+/// that start another one, so a time still to come is left out.
+pub(in crate::routes::ai) fn sent_at(text: &str) -> impl Iterator<Item = NaiveDateTime> {
+    let now = time::now();
+    messages(text).into_iter().filter_map(move |message| {
+        let id = message.id?;
+        let (seconds, micros) = id.split_once('.')?;
+        let nanos = micros.parse::<u32>().ok()? * 1_000;
+        let at = DateTime::from_timestamp(seconds.parse().ok()?, nanos)?.naive_utc();
+        (at <= now).then_some(at)
+    })
 }
 
 /// Slack's markup for people, channels and links as a person reads it.
@@ -740,6 +757,8 @@ mod tests {
         assert_eq!(channel(THREAD, "C0STUDIO").as_deref(), Some("studio"));
         assert_eq!(channel(THREAD, "C0OTHER"), None);
         assert_eq!(messages("Priya: can you send the plan?"), []);
+        let typed = THREAD.replace("\nBy Friday", "\nMessage TS: 1766999999.000300\nBy Friday");
+        assert_eq!(messages(&typed)[1].id.as_deref(), Some("1766355060.000200"));
     }
 
     #[test]

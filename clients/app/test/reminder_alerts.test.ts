@@ -19,6 +19,8 @@ describe("dueAlerts", () => {
     ["a review over the member's interruption budget", reminder({ kind: "workflow_review", data: { quiet: true } }), [], []],
     ["a workflow someone proposed", reminder({ kind: "workflow_proposed" }), [], []],
     ["one already shown on this device", reminder(), ["n1"], []],
+    ["a notice that got more titles since it was shown", reminder({ kind: "workflow_notice", data: { more: 2 } }), ["n1", "n1:1"], ["n1"]],
+    ["a notice shown with all its titles", reminder({ kind: "workflow_notice", data: { more: 2 } }), ["n1:2"], []],
     ["one already read", reminder({ read_at: "2026-12-11T08:59:30Z" }), [], []],
     ["one from before the device came back online", reminder({ created_at: "2026-12-11T08:40:00Z" }), [], []],
     ["another kind of notification", reminder({ kind: "sync_error" }), [], []]

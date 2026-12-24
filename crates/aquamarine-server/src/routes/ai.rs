@@ -44,6 +44,7 @@ pub mod runs;
 pub(crate) mod self_tuning;
 pub mod servers;
 pub mod settings;
+pub(crate) mod sources;
 mod stream;
 pub mod suggestions;
 mod toolbox;
