@@ -23,6 +23,7 @@ export function PublishKind(props: {
   api: Api;
   kind: PublicationKind;
   options: PublicationOptions;
+  replacements?: string[] | undefined;
   change: (settings: PublicationSettings) => Promise<boolean>;
 }) {
   const [forms] = createResource(() => props.api, (api) => targets(api).catch(() => []));
@@ -57,6 +58,9 @@ export function PublishKind(props: {
           </Show>
           <For each={forms()}>{(t) => <option value={key(t)} selected={key(t) === key(props.options)}>{t.label}</option>}</For>
         </select>
+        <Show when={props.replacements?.length}>
+          <p class="publish-fields" role="status">None of the form's fields are left. If you publish it again, it asks for: {props.replacements!.join(", ")}</p>
+        </Show>
       </Show>
     </fieldset>
   );

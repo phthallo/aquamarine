@@ -183,8 +183,8 @@ export abstract class StorePages extends StoreTasks {
   protected keepPublication(pageId: string, publication: Publication) {
     const known = this.pages.get(pageId);
     if (known) {
-      const { path, domain, live, stale, published_at } = publication;
-      this.pages.set(pageId, { ...known, publication: { path, ...(domain !== undefined && { domain }), live, stale, published_at } });
+      const { path, domain, live, stale, closed, published_at } = publication;
+      this.pages.set(pageId, { ...known, publication: { path, ...(domain !== undefined && { domain }), live, stale, ...(closed && { closed }), published_at } });
       this.changed();
     }
     return publication;

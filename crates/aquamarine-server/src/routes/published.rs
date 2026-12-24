@@ -225,13 +225,8 @@ async fn answer(
         if public_form::caught(&params) {
             return Ok(done);
         }
-        let sent = params
-            .get("field")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
         let mut answers = form::Answers {
-            values: sent.clone(),
+            sent: public_form::form::Sent::of(&params),
             ..form::Answers::default()
         };
         let limited = public_form::limited(&state, "published_forms", b.ip).is_some()
@@ -250,17 +245,9 @@ async fn answer(
         }
         let options = public_form::form::Options::of(&p.row().options);
         let closed = |answers| Visit::Form(answers, Some(form::Notice::Closed));
-        let open = public_form::form::collection(&mut conn, p.account_id(), &options)
-            .await?
-            .ok()
-            .map(|install| {
-                let schema = install
-                    .schema_for(&options.collection)
-                    .unwrap_or(&Value::Null);
-                public_form::form::answerable(schema, &options.fields)
-            })
-            .filter(|fields| !fields.is_empty());
-        let Some(fields) = open else {
+        let (schema, fields) =
+            public_form::form::current(&mut conn, p.account_id(), &options).await?;
+        if fields.is_empty() {
             return render(
                 &mut b,
                 &mut conn,
@@ -270,11 +257,15 @@ async fn answer(
                 closed(answers),
             )
             .await;
-        };
-        let data = match public_form::form::read(&fields, &sent) {
-            Ok(data) => data,
-            Err(errors) => {
-                answers.errors = errors;
+        }
+        // Answers to fields the form had when the visitor opened it are
+        // shown again, not dropped.
+        let changed =
+            !public_form::form::unshown(&schema, &options, &fields, &answers.sent).is_empty();
+        let data = match public_form::form::read(&fields, &answers.sent) {
+            Ok(data) if !changed => data,
+            read => {
+                answers.errors = read.err().unwrap_or_default();
                 return render(
                     &mut b,
                     &mut conn,
@@ -712,16 +703,9 @@ async fn render(
         }
         Visit::Form(answers, notice) => {
             let options = public_form::form::Options::of(&p.row().options);
-            let fields = match public_form::form::collection(conn, p.account_id(), &options).await?
-            {
-                Ok(install) => public_form::form::answerable(
-                    install
-                        .schema_for(&options.collection)
-                        .unwrap_or(&Value::Null),
-                    &options.fields,
-                ),
-                Err(_) => Vec::new(),
-            };
+            let (schema, fields) =
+                public_form::form::current(conn, p.account_id(), &options).await?;
+            let unshown = public_form::form::unshown(&schema, &options, &fields, &answers.sent);
             let notice = match notice {
                 None if fields.is_empty() => Some(form::Notice::Closed),
                 notice => notice,
@@ -731,6 +715,7 @@ async fn render(
                 &b.csrf_field(),
                 &fields,
                 &answers,
+                &unshown,
                 notice.as_ref(),
             )
         }

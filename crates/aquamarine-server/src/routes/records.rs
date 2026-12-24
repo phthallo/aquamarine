@@ -13,8 +13,8 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::{focus, projects, routines, tasks};
-use crate::params;
-use crate::time;
+use crate::public_form::form;
+use crate::{ApiError, params, time};
 
 fn at(value: Option<NaiveDateTime>, zone: Tz) -> Value {
     value.map_or(Value::Null, |t| json!(time::json(t, zone)))
@@ -40,7 +40,7 @@ pub(crate) async fn pages(
     zone: Tz,
     rows: &[PgRow],
     body: bool,
-) -> Result<Vec<Value>, sqlx::Error> {
+) -> Result<Vec<Value>, ApiError> {
     let ids = rows
         .iter()
         .map(|r| r.try_get("id"))
@@ -58,6 +58,7 @@ pub(crate) async fn pages(
     for row in &publications {
         published.entry(row.try_get("page_id")?).or_insert(row);
     }
+    let closed = form::closed(conn, &ids).await?;
     let now = time::now();
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
@@ -88,13 +89,17 @@ pub(crate) async fn pages(
                 } else {
                     page_edited_at > edited_at
                 };
-                json!({
+                let mut out = json!({
                     "path": if domain_id.is_some() { format!("/{slug}") } else { format!("/p/{slug}") },
                     "domain": host,
                     "live": taken_down_at.is_none() && expires_at.is_none_or(|e| e > now),
                     "stale": stale,
                     "published_at": at(p.try_get("published_at")?, zone),
-                })
+                });
+                if closed.contains(&id) {
+                    out["closed"] = json!(true);
+                }
+                out
             }
         };
         let mut page = json!({
@@ -360,7 +365,7 @@ pub(crate) async fn by_ids(
     user: Option<Uuid>,
     record_type: &str,
     ids: &[Uuid],
-) -> Result<Option<HashMap<Uuid, Value>>, sqlx::Error> {
+) -> Result<Option<HashMap<Uuid, Value>>, ApiError> {
     let zone = ws.zone;
     macro_rules! fetch {
         ($sql:expr $(,)?) => {

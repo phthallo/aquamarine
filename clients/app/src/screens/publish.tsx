@@ -2,7 +2,7 @@ import { createSignal, createResource, For, lazy, Show, Suspense } from "solid-j
 import { Check, Copy, ExternalLink, Globe } from "lucide-solid";
 import type { Store } from "../store";
 import { useStore } from "../solid";
-import { PUBLICATION_DISPLAY, type Page, type Publication, type PublicationCheckItem, type PublicationDisplay, type PublicationSettings } from "../types";
+import { PUBLICATION_DISPLAY, type Page, type PagePublication, type Publication, type PublicationCheckItem, type PublicationDisplay, type PublicationSettings } from "../types";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
@@ -31,19 +31,23 @@ const REASONS: Record<string, string> = {
 
 const EXPIRY = [["", "Never"], ["1", "1 day"], ["7", "7 days"], ["30", "30 days"]] as const;
 
-type State = "none" | "live" | "stale" | "expired" | "down" | "loading";
+type State = "none" | "live" | "stale" | "closed" | "expired" | "down" | "loading";
+
+function liveState({ closed, stale }: PagePublication) {
+  return closed ? "closed" : stale ? "stale" : "live";
+}
 
 function stateOf(page: Page, full: Publication | undefined, loading: boolean): State {
   const summary = page.publication;
   if (!summary) return "none";
-  if (summary.live) return summary.stale ? "stale" : "live";
+  if (summary.live) return liveState(summary);
   if (loading) return "loading";
   if (full?.taken_down_at) return full.takedown_reason === "unpublished" ? "none" : "down";
   return full?.expires_at ? "expired" : "down";
 }
 
 const STATE_LABELS: Record<State, string> = {
-  none: "Not published", live: "Published", stale: "Changes not published", expired: "Expired", down: "Taken down", loading: "Loading"
+  none: "Not published", live: "Published", stale: "Changes not published", closed: "Form closed", expired: "Expired", down: "Taken down", loading: "Loading"
 };
 
 // Asks first when published pages link here, since those links go grey.
@@ -76,11 +80,12 @@ async function withBody(store: Store, id: string) {
 // these links before, so it does not ask about them again. A republish
 // snapshots the page as it is now, so there is no Undo when the published
 // copy was behind the note: that would publish the newer text. A copy of a
-// web page can't be published again. `shown` gets what Undo and Redo
-// answer, for an open panel.
+// web page can't be published again, and a closed form either can't be or
+// gets other fields. `shown` gets what Undo and Redo answer, for an open
+// panel.
 export async function unpublishWithUndo(store: Store, pageId: string, confirmTakedown: boolean, shown?: (p: Publication) => void) {
   const page = await withBody(store, pageId);
-  const final = !!page?.publication?.stale || isWebCopy(page);
+  const final = !!page?.publication?.stale || !!page?.publication?.closed || isWebCopy(page);
   const publication = await store.unpublish(pageId, confirmTakedown);
   if (final) notice({ text: "Unpublished" });
   else undoNote("Unpublished", async () => shown?.(await store.publish(pageId, {}, true)), async () => shown?.(await store.unpublish(pageId, confirmTakedown)), undoWindow());
@@ -94,19 +99,23 @@ export function copyPublicLink(store: Store, page: Page) {
 }
 
 // The globe button in the page toolbar and the panel it opens. A dot on the
-// button means the page changed since it was last published. `register`
-// hands out a way to open the panel from elsewhere.
+// button means the page changed since it was last published, or its form
+// takes no answers. `register` hands out a way to open the panel from
+// elsewhere.
 export function PublishButton(props: { store: Store; page: Page; register?: (open: () => void) => void }) {
   const store = useStore(props.store);
   const page = () => store().pages.get(props.page.id) ?? props.page;
   const [open, setOpen] = createSignal(false);
   props.register?.(() => setOpen(true));
-  const live = () => page().publication?.live;
+  const live = () => {
+    const publication = page().publication;
+    return publication?.live ? liveState(publication) : undefined;
+  };
   return (
     <Popover open={open()} onOpenChange={setOpen} placement="bottom-end">
-      <PopoverTrigger as={IconButton} size="sm" class="publish-trigger" label="Publish" title={live() ? (page().publication?.stale ? "Changes not published" : "Published") : "Publish"} pressed={!!live()}>
+      <PopoverTrigger as={IconButton} size="sm" class="publish-trigger" label="Publish" title={live() ? STATE_LABELS[live()!] : "Publish"} pressed={!!live()}>
         <Globe size={14} />
-        <Show when={live() && page().publication?.stale}><span class="dot" aria-hidden="true" /></Show>
+        <Show when={live() === "stale" || live() === "closed"}><span class="dot" aria-hidden="true" /></Show>
       </PopoverTrigger>
       <PopoverContent class="publish-pop" trapFocus>
         <Show when={open()}><PublishPanel store={props.store} page={page()} /></Show>
@@ -139,7 +148,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
   });
   const reload = () => { setLoadError(null); refetch(); recheck(); };
   const state = () => stateOf(props.page, full(), full.loading);
-  const published = () => state() === "live" || state() === "stale";
+  const published = () => ["live", "stale", "closed"].includes(state());
 
   // Before the first publish the settings wait here and go with it; once
   // live, each change is saved at once.
@@ -266,7 +275,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
       </Show>
 
       <Show when={props.page.kind !== "canvas"}>
-        <Suspense><PublishKind api={props.store.api} kind={kind()} options={kindOptions()} change={change} /></Suspense>
+        <Suspense><PublishKind api={props.store.api} kind={kind()} options={kindOptions()} replacements={draft().options ? undefined : full()?.replacement_fields} change={change} /></Suspense>
       </Show>
 
       <fieldset class="publish-show">

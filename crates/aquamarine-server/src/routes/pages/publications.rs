@@ -245,10 +245,18 @@ impl Publication {
             .is_some_and(|d| !params::blank(d))
     }
 
-    fn serialize(&self, page: &PageRow, zone: Tz) -> Value {
+    /// The saved publication. `closed` is only there when it is true: a form
+    /// that can take no answers. `replacement_fields` is there for a form
+    /// that has none of its fields left: the labels of those it would get.
+    async fn serialize(
+        &self,
+        conn: &mut PgConnection,
+        page: &PageRow,
+        zone: Tz,
+    ) -> Result<Value, ApiError> {
         let row = &self.row;
         let at = |at: Option<NaiveDateTime>| at.map(|at| time::json(at, zone));
-        json!({
+        let mut out = json!({
             "path": super::path(&row.slug, row.host.as_deref()),
             "domain": row.host,
             "live": self.live(),
@@ -267,7 +275,21 @@ impl Publication {
             "use_custom_css": row.use_custom_css,
             "kind": row.kind,
             "options": row.options,
-        })
+        });
+        if !public_form::form::closed(conn, &[page.id])
+            .await?
+            .is_empty()
+        {
+            out["closed"] = json!(true);
+        }
+        if row.kind == public_form::form::KIND {
+            let options = public_form::form::Options::of(&row.options);
+            let labels = public_form::form::replacements(conn, row.account_id, &options).await?;
+            if !labels.is_empty() {
+                out["replacement_fields"] = json!(labels);
+            }
+        }
+        Ok(out)
     }
 
     /// The validation messages, in the order `Publication` declares them.
@@ -1715,10 +1737,10 @@ async fn show(
     let publication = of_page(&mut conn, draft.page.id)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    Ok(json_response(
-        StatusCode::OK,
-        publication.serialize(&draft.page, ctx.zone),
-    ))
+    let body = publication
+        .serialize(&mut conn, &draft.page, ctx.zone)
+        .await?;
+    Ok(json_response(StatusCode::OK, body))
 }
 
 /// The MCP tool `notes_publication_get`: the page's publication or null,
@@ -1731,8 +1753,12 @@ pub(crate) async fn publication_state(
     let draft = set_page(conn, by, id, &Params(Map::new()), false).await?;
     let existing = of_page(conn, draft.page.id).await?;
     let (items, _) = check_items(conn, by.account_id, &draft, existing.as_ref()).await?;
+    let publication = match existing {
+        Some(p) => Some(p.serialize(conn, &draft.page, by.zone).await?),
+        None => None,
+    };
     Ok(json!({
-        "publication": existing.map(|p| p.serialize(&draft.page, by.zone)),
+        "publication": publication,
         "check": items,
     }))
 }
@@ -1826,7 +1852,8 @@ pub(crate) async fn publish(
     publication.claim_slug(conn, slug || domain).await?;
     publication.save(conn).await?;
     let events = publication.announce(conn, &by.maker).await?;
-    Ok((publication.serialize(&draft.page, by.zone), events))
+    let body = publication.serialize(conn, &draft.page, by.zone).await?;
+    Ok((body, events))
 }
 
 /// `PATCH /pages/:page_id/publication` (`update_settings!`): settings only;
@@ -1879,12 +1906,12 @@ async fn update(
     }
     publication.save(&mut tx).await?;
     let events = publication.announce(&mut tx, &Maker::default()).await?;
+    let body = publication
+        .serialize(&mut tx, &draft.page, ctx.zone)
+        .await?;
     tx.commit().await?;
     events.send(&state.pool);
-    Ok(json_response(
-        StatusCode::OK,
-        publication.serialize(&draft.page, ctx.zone),
-    ))
+    Ok(json_response(StatusCode::OK, body))
 }
 
 /// `DELETE /pages/:page_id/publication` (`unpublish!`). Other live pages
@@ -1915,7 +1942,7 @@ pub(crate) async fn take_down(
         .ok_or_else(ApiError::not_found)?;
     if publication.row.taken_down_at.is_some() {
         return Ok((
-            publication.serialize(&draft.page, by.zone),
+            publication.serialize(conn, &draft.page, by.zone).await?,
             Events::new(by.account_id),
         ));
     }
@@ -1929,7 +1956,8 @@ pub(crate) async fn take_down(
     publication.save(conn).await?;
     publication.release_slugs(conn).await?;
     let events = publication.announce(conn, &by.maker).await?;
-    Ok((publication.serialize(&draft.page, by.zone), events))
+    let body = publication.serialize(conn, &draft.page, by.zone).await?;
+    Ok((body, events))
 }
 
 /// Before `page` is deleted: its publication goes offline as an unpublished

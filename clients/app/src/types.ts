@@ -215,6 +215,9 @@ export interface PagePublication {
   domain?: string | null;
   live: boolean;
   stale: boolean;
+  // A live form that can't take answers, such as when its extension's update
+  // requires a field that a form can't show.
+  closed?: boolean;
   published_at: string;
 }
 
@@ -235,6 +238,9 @@ export interface Publication extends PagePublication {
   use_custom_css: boolean;
   kind?: PublicationKind | "canvas";
   options?: PublicationOptions;
+  // The labels of the fields a form gets when it is published again, when
+  // its collection no longer has any that it was published with.
+  replacement_fields?: string[];
 }
 
 // What a note is published as: itself, a page that takes booking requests,

@@ -27,6 +27,7 @@ use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::{Changes, Maker};
 use crate::key_ring::{KeySource, Keys};
 use crate::params::{self, Params, Patch};
+use crate::public_form::form;
 use crate::webhooks::Events;
 use crate::{ApiError, AppState, site, tags, time};
 
@@ -386,6 +387,7 @@ async fn serialize_all(
             },
         );
     }
+    let closed = form::closed(conn, &ids).await?;
     // Set only in workspaces with more than one member (`mark_editor`).
     let editors: HashMap<Uuid, (Uuid, String)> = sqlx::query_as(
         "SELECT p.id, u.id, u.name FROM pages p JOIN users u ON u.id = p.edited_by \
@@ -403,13 +405,17 @@ async fn serialize_all(
         .iter()
         .map(|page| {
             let publication = publications.get(&page.id).map(|p| {
-                json!({
+                let mut out = json!({
                     "path": path(&p.slug, p.host.as_deref()),
                     "domain": p.host,
                     "live": live(p.taken_down_at, p.expires_at),
                     "stale": stale(page, &p.title, &p.body, p.edited_at),
                     "published_at": time::json(p.published_at, zone),
-                })
+                });
+                if closed.contains(&page.id) {
+                    out["closed"] = json!(true);
+                }
+                out
             });
             let mut out = json!({
                 "id": page.id.to_string(),
