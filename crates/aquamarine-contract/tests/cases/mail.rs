@@ -392,25 +392,36 @@ fn drafted(ws: &Workspace, server: Uuid, run: Uuid) -> Result<Uuid, String> {
 /// Accepting a read would give its answer to nobody, so a listed read that
 /// can't run is refused instead of filed: one that is off names its switch,
 /// and one held back by another service's text names that setting. The
-/// model reads a Slack thread, then searches Gmail.
+/// model reads a Slack thread, then searches Gmail, and is told the same
+/// through `call_tool`.
 fn reads_never_wait(env: &Env) -> Outcome {
     let (gmail, slack) = (Gmail::start()?, Slack::start()?);
     let ws = enabled(env)?;
     let (mail, chat) = (gmail.connect(&ws)?, slack.connect(&ws)?);
     let short: String = chat.simple().to_string().chars().take(4).collect();
-    let model = Model::start(&ws, move |at, _| match at % 4 {
-        0 => ["gmail search", "slack thread"]
-            .map(|query| ("find_tools".into(), json!({ "query": query })))
-            .into(),
-        1 => vec![(
-            format!("slack_{short}__slack_read_thread"),
-            json!({ "channel_id": "C0STUDIO", "message_ts": "1766350000.000100" }),
-        )],
-        2 => vec![(
-            named(mail, "gmail_search_threads"),
-            json!({ "query": "is:unread" }),
-        )],
-        _ => Vec::new(),
+    let model = Model::start(&ws, move |at, _| {
+        // Each run takes four requests, and the first two runs call by name.
+        let call = |name: String, arguments: Value| match at < 8 {
+            true => vec![(name, arguments)],
+            false => vec![(
+                "call_tool".into(),
+                json!({ "name": name, "arguments": arguments }),
+            )],
+        };
+        match at % 4 {
+            0 => ["gmail search", "slack thread"]
+                .map(|query| ("find_tools".into(), json!({ "query": query })))
+                .into(),
+            1 => call(
+                format!("slack_{short}__slack_read_thread"),
+                json!({ "channel_id": "C0STUDIO", "message_ts": "1766350000.000100" }),
+            ),
+            2 => call(
+                named(mail, "gmail_search_threads"),
+                json!({ "query": "is:unread" }),
+            ),
+            _ => Vec::new(),
+        }
     })?;
     // What the model was told of the two reads.
     let told = || -> Vec<String> {
@@ -442,31 +453,34 @@ fn reads_never_wait(env: &Env) -> Outcome {
         )
     };
 
-    allow(mail, json!([]))?;
-    run(&ws, mail, true)?.same("/actions", json!([]))?;
-    let expected = [
-        off("Read channels and threads", "Slack"),
-        off("Search mail", "Gmail"),
-    ];
-    if told() != expected || read() != (0, 0) {
-        return Err(format!(
-            "with both off the model was told {:?}, after {:?} reads",
-            told(),
-            read()
-        ));
-    }
+    for (earlier, called) in ["by name", "through call_tool"].into_iter().enumerate() {
+        allow(mail, json!([]))?;
+        allow(chat, json!([]))?;
+        run(&ws, mail, true)?.same("/actions", json!([]))?;
+        let expected = [
+            off("Read channels and threads", "Slack"),
+            off("Search mail", "Gmail"),
+        ];
+        if told() != expected || read() != (earlier, 0) {
+            return Err(format!(
+                "{called}, with both off, the model was told {:?}, after {:?} reads",
+                told(),
+                read()
+            ));
+        }
 
-    allow(mail, json!(["gmail_search_threads"]))?;
-    allow(chat, json!(["slack_read_thread"]))?;
-    run(&ws, mail, true)?.same("/actions", json!([]))?;
-    let refused = "Error: Not done: a read can't wait for the person's answer, and this run read outside text \
-         (Settings › Behaviour: After reading outside text, sending out: Ask).";
-    if told().last().map(String::as_str) != Some(refused) || read() != (1, 0) {
-        return Err(format!(
-            "after Slack's text the model was told {:?}, after {:?} reads",
-            told(),
-            read()
-        ));
+        allow(mail, json!(["gmail_search_threads"]))?;
+        allow(chat, json!(["slack_read_thread"]))?;
+        run(&ws, mail, true)?.same("/actions", json!([]))?;
+        let refused = "Error: Not done: a read can't wait for the person's answer, and this run read outside text \
+             (Settings › Behaviour: After reading outside text, sending out: Ask).";
+        if told().last().map(String::as_str) != Some(refused) || read() != (earlier + 1, 0) {
+            return Err(format!(
+                "{called}, after Slack's text, the model was told {:?}, after {:?} reads",
+                told(),
+                read()
+            ));
+        }
     }
     Ok(())
 }

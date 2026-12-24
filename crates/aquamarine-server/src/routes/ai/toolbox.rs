@@ -3,8 +3,10 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use aquamarine_core::agent::Call;
 use aquamarine_core::labels::{self, Kind, Labels, Rule, SendRules, Setting, Sink, Verdict};
 use aquamarine_core::messages::AfterRead;
+use aquamarine_core::untrusted;
 
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
@@ -23,6 +25,7 @@ use super::workspace::{self, Writes};
 use super::{existing_records, internal, mail, servers, web_fetch, web_search};
 use crate::auth::Session;
 use crate::changes::Maker;
+use crate::json_schema::TOO_MANY_STEPS;
 use crate::key_ring::KeySource;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::tasks::Ws;
@@ -30,7 +33,10 @@ use crate::routes::web_read;
 use crate::routes::{extensions, sealed, workflow_keys};
 use crate::{ApiError, params, time};
 
+pub(super) mod call_tool;
 pub(crate) mod device;
+
+use call_tool::CALL_TOOL;
 
 pub(super) const ASK: &str = "ask_user";
 pub(super) const FIND_TOOLS: &str = "find_tools";
@@ -40,6 +46,7 @@ pub(super) const WEB_FETCH: &str = "web_fetch";
 const RESERVED: &[&str] = &[
     ASK,
     FIND_TOOLS,
+    CALL_TOOL,
     WEB_SEARCH,
     WEB_FETCH,
     SHOW_RECORDS,
@@ -52,6 +59,8 @@ const RESERVED: &[&str] = &[
 ];
 const NAME_LIMIT: usize = 64;
 pub(super) const RESULT_LIMIT: usize = 20_000;
+/// The most characters told of what is wrong with a call's arguments.
+const PROBLEM_CHARS: usize = 1_000;
 
 /// Tools whose arguments or undo snapshot hold a note's body or an event's
 /// text, by the collection that seals them.
@@ -235,14 +244,40 @@ impl Tool {
 
     /// The input reduced to the fields the tool declares.
     pub(super) fn sent_args(&self, input: &Value) -> Map<String, Value> {
-        let input = input.as_object().cloned().unwrap_or_default();
-        match self.input_schema.get("properties") {
-            Some(Value::Object(properties)) => input
-                .into_iter()
-                .filter(|(key, _)| properties.contains_key(key))
-                .collect(),
-            _ => input,
+        let mut input = input.as_object().cloned().unwrap_or_default();
+        if self.server.is_some() {
+            let sent = input.clone();
+            for name in call_tool::undeclared(&self.input_schema, &sent) {
+                input.remove(name);
+            }
+        } else if let Some(Value::Object(properties)) = self.input_schema.get("properties") {
+            input.retain(|key, _| properties.contains_key(key));
         }
+        input
+    }
+
+    /// What is wrong with the `input` of a call of another service's tool,
+    /// for the model. It can quote the schema, which is the service's text.
+    pub(super) fn input_refused(&self, input: &Value) -> Option<String> {
+        let schema = self.server.as_ref().map(|_| &self.input_schema)?;
+        if !schema.is_object() {
+            return None;
+        }
+        let args = input.as_object().cloned().unwrap_or_default();
+        let unknown = call_tool::undeclared(schema, &args);
+        let unknown = (!unknown.is_empty())
+            .then(|| format!("Arguments the tool doesn't have: {}", unknown.join(", ")));
+        // A schema too large to check is left to the service.
+        let wrong = argument_problem(schema, &args).filter(|p| !p.contains(TOO_MANY_STEPS));
+        let problems: Vec<String> = unknown.into_iter().chain(wrong).collect();
+        if problems.is_empty() {
+            return None;
+        }
+        let problems = servers::first(&problems.join("\n"), PROBLEM_CHARS);
+        Some(format!(
+            "Not done: the arguments don't fit the tool's input schema.\n{}",
+            untrusted::wrap(&self.name, &problems)
+        ))
     }
 }
 
@@ -435,11 +470,11 @@ pub(super) struct Author {
     pub(super) preferences: Value,
 }
 
-/// `find_tools`: loads other services' tools for the rest of the run.
+/// `find_tools`: searches the tools of the user's other services.
 fn find_definition() -> Value {
     json!({
         "name": FIND_TOOLS,
-        "description": "Search the tools of the user's other services (listed in the system prompt) by name and description. Matching tools can be called for the rest of the conversation.",
+        "description": "Search the tools of the user's other services (listed in the system prompt) by name and description. Answers each matching tool's name, description and input schema; call one with call_tool.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -524,9 +559,9 @@ pub(super) async fn own_tools(
 
 pub(super) struct Toolbox {
     tools: Vec<Tool>,
-    /// Other services' tools; only those in `loaded` are offered.
+    /// Other services' tools, which `find_tools` answers and `call_tool`
+    /// calls.
     remote: Vec<Tool>,
-    loaded: Vec<String>,
     search: Option<web_search::Stored>,
     author: Author,
     /// Without ask_user and the display blocks, for an answer shown as text.
@@ -738,7 +773,7 @@ fn extension_allows(tool: &Tool, scope: Option<&str>, extension: &str, scopes: &
 
 /// A keyed run's refusal of `web_search` once it has read encrypted data.
 pub(super) const SEARCH_AFTER_READ: &str = "This run has read encrypted data, so it can no \
-    longer search the web. Search before reading encrypted records.";
+    longer search the web. Go on without it.";
 
 const KEYED_NOTE: &str = "This workflow can open and list the end-to-end encrypted records \
     here, but not search them. What you write is encrypted by one of the person's devices \
@@ -841,7 +876,6 @@ impl Toolbox {
         Ok(Self {
             tools,
             remote: others,
-            loaded: Vec::new(),
             search,
             author,
             bare: false,
@@ -1077,14 +1111,14 @@ impl Toolbox {
     /// `web_search` only as its grant allows.
     fn no_remote(&mut self) {
         self.remote.clear();
-        self.loaded.clear();
         self.tools
             .retain(|t| t.name != WEB_FETCH && t.server.is_none());
     }
 
     /// The tools sent to the model: `ask_user`, the answer's lists and
     /// buttons, the workspace's own tools, and, when other services are
-    /// connected, `find_tools` and the tools it loaded.
+    /// connected, `find_tools` and `call_tool`. They stay the same during a
+    /// run: what a run may no longer do is refused when it is called.
     pub(super) fn definitions(&self) -> Vec<Value> {
         let definition = |t: &Tool| {
             let mut schema = t.input_schema.clone();
@@ -1112,16 +1146,11 @@ impl Toolbox {
                 out.push(suggest::definition());
             }
         }
-        out.extend(
-            self.tools
-                .iter()
-                .filter(|t| t.name != WEB_SEARCH || !self.search_refused())
-                .map(definition),
-        );
+        out.extend(self.tools.iter().map(definition));
         if !self.remote.is_empty() {
             out.push(find_definition());
+            out.push(call_tool::definition());
         }
-        out.extend(self.loaded_tools().map(definition));
         out
     }
 
@@ -1242,12 +1271,6 @@ impl Toolbox {
         }
     }
 
-    fn loaded_tools(&self) -> impl Iterator<Item = &Tool> {
-        self.loaded
-            .iter()
-            .filter_map(|name| self.remote.iter().find(|t| &t.name == name))
-    }
-
     pub(super) fn capture(&mut self, files: bool, workflows: Vec<(Uuid, String)>) {
         self.journal = true;
         self.files = files;
@@ -1316,7 +1339,6 @@ impl Toolbox {
             )
         });
         self.remote.clear();
-        self.loaded.clear();
         self.search = None;
         self.limited = Some((extension, scopes));
         Ok(())
@@ -1350,7 +1372,6 @@ impl Toolbox {
             }
         });
         self.remote.clear();
-        self.loaded.clear();
         self.search = None;
         self.caller = Some(scopes);
     }
@@ -1363,16 +1384,13 @@ impl Toolbox {
     /// For a run nobody watches: without `ask_user` and the display blocks,
     /// and with other services' tools only from `servers`. A remote tool its
     /// server's allow list allows runs without a proposal, so the rest are
-    /// dropped, loaded or not.
+    /// dropped.
     pub(super) fn unattended(&mut self, servers: &[Uuid]) {
         self.bare = true;
         // A workflow names no reads it may use, so none asks for history.
         self.tools.retain(|t| t.name != history::RECORDS_HISTORY);
         self.remote
             .retain(|t| t.server.as_ref().is_some_and(|s| servers.contains(&s.id)));
-        let remote = &self.remote;
-        self.loaded
-            .retain(|name| remote.iter().any(|t| &t.name == name));
     }
 
     /// Adds `web_fetch`, for a run of a workflow whose owner chose "Fetch
@@ -1458,64 +1476,64 @@ impl Toolbox {
         self.tools
             .retain(|t| !t.write && t.server.is_none() && t.extension.is_none());
         self.remote.clear();
-        self.loaded.clear();
     }
 
-    /// A tool the model was offered.
+    /// A tool the run may call: one the model was offered, or another
+    /// service's, also when it is called by its own name.
     pub(super) fn find(&self, name: &str) -> Option<&Tool> {
         self.tools
             .iter()
+            .chain(&self.remote)
             .find(|t| t.name == name)
-            .or_else(|| self.loaded_tools().find(|t| t.name == name))
     }
 
-    /// Whether `name` is another service's tool that is not loaded yet.
-    pub(super) fn unloaded(&self, name: &str) -> bool {
-        self.remote.iter().any(|t| t.name == name) && !self.loaded.iter().any(|n| n == name)
-    }
-
-    /// The names `find_tools` loaded, in the order it loaded them.
-    pub(super) fn loaded(&self) -> &[String] {
-        &self.loaded
-    }
-
-    /// Loads tools a previous run in the conversation loaded, skipping
-    /// those the user's services no longer offer.
-    pub(super) fn carry(&mut self, names: &[String]) {
-        for name in names {
-            if self.unloaded(name) {
-                self.loaded.push(name.clone());
-            }
+    /// The call that `call` stands for: a `call_tool` that names another
+    /// service's tool becomes the call of that tool, so that every check
+    /// sees the tool itself. Any other call stays as it is, and so does one
+    /// whose arguments are in the wrong place.
+    pub(super) fn meant(&self, call: &Call) -> Call {
+        let named = (call.name == CALL_TOOL && !call_tool::misplaced(&call.input))
+            .then(|| call_tool::named(&call.input))
+            .flatten()
+            .filter(|name| self.remote.iter().any(|t| &t.name == name));
+        match named {
+            Some(name) => call_tool::meant(call, name),
+            None => Call {
+                id: call.id.clone(),
+                name: call.name.clone(),
+                input: call.input.clone(),
+            },
         }
     }
 
-    /// `find_tools`: loads the matching tools and lists them.
-    pub(super) fn find_tools(&mut self, input: &Value) -> (String, bool) {
+    /// What a `call_tool` that `meant` left as it is gets told.
+    pub(super) fn not_called(&self, input: &Value) -> String {
+        let Some(name) = call_tool::named(input) else {
+            return "Give the name of a tool that find_tools answered, and its arguments as JSON."
+                .into();
+        };
+        if self.remote.iter().any(|t| t.name == name) {
+            return "Not done: put the tool's arguments inside \"arguments\".".into();
+        }
+        let offered = self.definitions().iter().any(|d| d["name"] == json!(name));
+        if offered && name != CALL_TOOL {
+            format!("Call {name} directly.")
+        } else {
+            format!("There is no tool called {name}.")
+        }
+    }
+
+    /// `find_tools`: the tools that match, with what a call of each needs.
+    pub(super) fn find_tools(&self, input: &Value) -> (String, bool) {
         let query = input.get("query").map(params::to_s).unwrap_or_default();
         if params::blank(&query) {
             return ("Give words to search for.".into(), true);
         }
-        let found: Vec<(String, String)> = matching(&self.remote, &query)
-            .into_iter()
-            .map(|t| (t.name.clone(), t.description.clone()))
-            .collect();
+        let found = matching(&self.remote, &query);
         if found.is_empty() {
             return (format!("No tools match {query}."), false);
         }
-        let mut lines = Vec::new();
-        for (name, description) in found {
-            if !self.loaded.contains(&name) {
-                self.loaded.push(name.clone());
-            }
-            lines.push(format!("{name}: {description}"));
-        }
-        (
-            format!(
-                "Loaded these tools; call them directly.\n{}",
-                lines.join("\n")
-            ),
-            false,
-        )
+        (call_tool::found(&found), false)
     }
 
     /// One line per connected service for the system prompt: its name,

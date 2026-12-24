@@ -2622,8 +2622,8 @@ It has no `web_fetch` or remote tools, and `web_search` only when the grant
 allows it and the search provider is still the one the copy was given with
 (same host and seal). From the first tool call that opens a copy, the run
 has read encrypted data for the rest of the run: `web_search` answers "This
-run has read encrypted data, so it can no longer search the web. Search
-before reading encrypted records." and is no longer offered, and a change
+run has read encrypted data, so it can no longer search the web. Go on
+without it." (it stays among the tools sent to the model), and a change
 outside encrypted collections that "Auto" would save waits for the
 member instead, and the reply ends "Waits for you: this run read encrypted
 data."; `notes_create` and `notes_append` that a device seals are still

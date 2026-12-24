@@ -145,7 +145,7 @@ In an encrypted workspace the daily note is sealed, but the assistant would read
 
 **Extensions.** An extension's tools are offered as tools; its screen supplies context.
 
-**AI and MCP.** This is the AI feature. Remote servers add tools ([models and servers](models-and-servers.md)). Their tools are not sent with every request: the assistant sees one line per connected server and loads the tools it needs with `find_tools`, which searches their names and descriptions. Loaded tools stay loaded for the rest of the conversation. Their writes are still proposed changes.
+**AI and MCP.** This is the AI feature. Remote servers add tools ([models and servers](models-and-servers.md)). Their tools are not sent with every request: the assistant sees one line per connected server and searches their names and descriptions with `find_tools`, which answers each match's name, description and input schema as outside text. A schema longer than 4,000 characters is cut, its descriptions first. One answer has at most 20,000 characters: when the schemas don't fit, the last matches show only the names and types of their arguments. The assistant calls a tool with `call_tool`, or by its own name. A call whose arguments are in the wrong place or don't fit the tool's schema is not run or proposed, and the assistant is told what is wrong. The list of tools sent to the model stays the same, and the checks, the approvals and the proposed changes all use the tool's own name. Their writes are still proposed changes.
 
 **Notifications and webhooks.** An accepted write fires the webhook for its record.
 
