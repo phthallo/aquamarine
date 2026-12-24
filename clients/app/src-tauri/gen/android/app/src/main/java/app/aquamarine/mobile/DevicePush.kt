@@ -134,6 +134,8 @@ object DevicePush {
   }
 
   // The id is the tag, so one that a sync and a push both bring shows once.
+  // A workflow's notice that gets another title comes with a new body, and
+  // alerts again.
   @SuppressLint("MissingPermission")
   private fun show(context: Context, notice: Notice) {
     val manager = NotificationManagerCompat.from(context)
@@ -143,6 +145,8 @@ object DevicePush {
       ?: context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
     val tap = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     val reminder = notice.channel == Notice.REMINDERS
+    val shown = manager.activeNotifications.find { it.tag == notice.id }
+      ?.notification?.extras?.getCharSequence(NotificationCompat.EXTRA_TEXT)?.toString()
     manager.notify(notice.id, 0, NotificationCompat.Builder(context, notice.channel)
       .setSmallIcon(R.drawable.notification)
       .setContentTitle(notice.title)
@@ -152,7 +156,7 @@ object DevicePush {
       .setPriority(if (reminder) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
       .setContentIntent(tap)
       .setAutoCancel(true)
-      .setOnlyAlertOnce(true)
+      .setOnlyAlertOnce(shown == notice.body)
       .build())
   }
 }

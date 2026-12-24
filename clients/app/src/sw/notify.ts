@@ -17,7 +17,7 @@ export function shownFor(data: { json(): unknown } | null): Shown {
   const [id, body] = [text(sent.id), text(sent.body)];
   return {
     title: text(sent.title) ?? "Aquamarine",
-    options: { icon: "/icon.png", data: { path: text(sent.path) ?? null }, ...(id && { tag: id }), ...(body && { body }) }
+    options: { icon: "/icon.png", data: { path: text(sent.path) ?? null }, ...(id && { tag: id, renotify: true }), ...(body && { body }) }
   };
 }
 

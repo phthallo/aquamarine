@@ -19,10 +19,13 @@ const FRESH_MS = 10 * 60 * 1000;
 const KEPT = 200;
 const shownKey = (account: string) => `reminders_shown:${account}`;
 
+// A workflow's notice shows again when its run adds a title to it.
+const alertKey = (n: Notification) => (n.data?.more ? `${n.id}:${n.data.more}` : n.id);
+
 // The reminders to show now: fresh, unread and not shown on this device.
 export function dueAlerts(notifications: Iterable<Notification>, shown: Set<string>, now = Date.now()) {
   return [...notifications].filter((n) =>
-    ALERTED.includes(n.kind) && !n.data?.quiet && !n.read_at && !shown.has(n.id) && now - Date.parse(n.created_at) <= FRESH_MS);
+    ALERTED.includes(n.kind) && !n.data?.quiet && !n.read_at && !shown.has(alertKey(n)) && now - Date.parse(n.created_at) <= FRESH_MS);
 }
 
 export function watchReminders(store: Store, notify = systemNotify) {
@@ -37,7 +40,7 @@ export function watchReminders(store: Store, notify = systemNotify) {
     }
     const due = dueAlerts(store.notifications.values(), new Set(shown));
     if (!due.length) return;
-    store.write(shownKey(account), JSON.stringify([...shown, ...due.map((n) => n.id)].slice(-KEPT)));
+    store.write(shownKey(account), JSON.stringify([...shown, ...due.map(alertKey)].slice(-KEPT)));
     if (syncStaysQuiet(store, account)) return;
     for (const n of due) void notify(n.title, n.body || undefined, n.path, n.id).catch(() => {});
   };

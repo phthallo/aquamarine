@@ -22,7 +22,7 @@ use super::catalog::Service;
 use super::extension_tools::{self, Declared};
 use super::history;
 use super::workspace::{self, Writes};
-use super::{existing_records, github, internal, mail, servers, web_fetch, web_search};
+use super::{existing_records, github, internal, mail, servers, sources, web_fetch, web_search};
 use crate::auth::Session;
 use crate::changes::Maker;
 use crate::json_schema::TOO_MANY_STEPS;
@@ -1120,8 +1120,13 @@ impl Toolbox {
     /// connected, `find_tools` and `call_tool`. They stay the same during a
     /// run: what a run may no longer do is refused when it is called.
     pub(super) fn definitions(&self) -> Vec<Value> {
+        let listed = |t: &Tool| t.server.as_ref().is_some_and(|s| s.reached().is_some());
+        let connected = self.remote.iter().any(listed);
         let definition = |t: &Tool| {
             let mut schema = t.input_schema.clone();
+            if connected && t.server.is_none() && sources::Kind::of(t).is_some() {
+                schema["properties"][sources::ABOUT] = sources::about_schema();
+            }
             if let Some(declared) = t.extension.as_ref().filter(|d| d.creates()) {
                 existing_records::offer_separate(declared, &mut schema);
                 schema["properties"][REPLACES] = json!({ "type": "string", "description": "Only when this corrects a change you proposed that still waits for the user, such as its day or its words: that change's id. This one takes its place." });
@@ -1569,6 +1574,7 @@ impl Toolbox {
     pub(super) async fn read_mail(
         &self,
         conn: &mut PgConnection,
+        by: sources::By,
         tool: &Tool,
         input: &Value,
     ) -> Result<Option<Result<mail::Read, String>>, ApiError> {
@@ -1581,8 +1587,9 @@ impl Toolbox {
         if self.reads.is_some() {
             return Ok(Some(Err(format!("There is no tool called {}.", tool.name))));
         }
-        let args = Value::Object(tool.sent_args(input));
-        let called = servers::call_tool(conn, server, remote, args).await?;
+        let args = tool.sent_args(input);
+        let called = servers::call_tool(conn, server, remote, Value::Object(args.clone())).await?;
+        remember(conn, by, tool, &args, &called).await;
         Ok(Some(mail::read(server, called)))
     }
 
@@ -1591,6 +1598,7 @@ impl Toolbox {
     pub(super) async fn call(
         &self,
         conn: &mut PgConnection,
+        by: sources::By,
         ws: &Ws,
         tool: &Tool,
         input: &Value,
@@ -1611,9 +1619,10 @@ impl Toolbox {
         } else if tool.name == WEB_SEARCH && self.search_refused() {
             (SEARCH_AFTER_READ.to_string(), true)
         } else if let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name) {
-            servers::call_tool(conn, server, remote, Value::Object(args))
-                .await?
-                .unwrap_or_else(|message| (message, true))
+            let called =
+                servers::call_tool(conn, server, remote, Value::Object(args.clone())).await?;
+            remember(conn, by, tool, &args, &called).await;
+            called.unwrap_or_else(|message| (message, true))
         } else if let Some(declared) = &tool.extension {
             // Reads only: whatever a read logs is dropped.
             let mut writes = Writes::new(ws.account_id);
@@ -1682,6 +1691,29 @@ impl Toolbox {
             read.push(kind);
         }
     }
+}
+
+/// Keeps what a listed service's answer was about (`sources`).
+async fn remember(
+    conn: &mut PgConnection,
+    by: sources::By,
+    tool: &Tool,
+    args: &Map<String, Value>,
+    called: &Result<(String, bool), String>,
+) {
+    let (Some(server), Some(remote), Ok((text, false))) = (&tool.server, &tool.remote_name, called)
+    else {
+        return;
+    };
+    // Slack allows nothing of a search to be kept. Of mail only the hash of
+    // an id is.
+    let Some(service) = server
+        .reached()
+        .filter(|s| s.mail() || !s.unstored.contains(&remote.as_str()))
+    else {
+        return;
+    };
+    sources::remember(conn, by, sources::of_answer(service.key, args, text)).await;
 }
 
 /// Runs `WEB_SEARCH` with the member's `search`.

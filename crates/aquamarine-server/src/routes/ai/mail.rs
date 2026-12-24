@@ -322,6 +322,33 @@ pub(super) struct Message {
     text: String,
 }
 
+/// What `sources` needs of a thread to tell what it is about.
+pub(super) struct Newest {
+    pub(super) thread: String,
+    pub(super) address: String,
+    /// Both as they were sent: the body with what it quotes and the sender's
+    /// footer.
+    pub(super) subject: String,
+    pub(super) body: String,
+    pub(super) at: Option<NaiveDateTime>,
+}
+
+/// The newest message that the member did not write, or else their own.
+pub(super) fn newest(thread: &Value) -> Option<Newest> {
+    let text = |sent: &Value, key: &str| sent[key].as_str().unwrap_or_default().to_string();
+    let (message, sent) = list(thread, "messages")
+        .map(|sent| (Message::of(sent), sent))
+        .filter(|(m, _)| !m.labels.iter().any(|l| l == "DRAFT"))
+        .max_by_key(|(m, _)| (!m.mine, m.at))?;
+    Some(Newest {
+        thread: id(thread, "id")?,
+        address: message.address.unwrap_or_default(),
+        subject: text(sent, "subject"),
+        body: text(sent, "plaintextBody"),
+        at: message.at,
+    })
+}
+
 /// The messages of a thread, oldest first, without the member's drafts.
 fn messages(thread: &Value) -> Vec<Message> {
     let mut found: Vec<Message> = list(thread, "messages")

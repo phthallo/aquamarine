@@ -5,11 +5,11 @@ const ORIGIN = "https://aq.test";
 const data = (value: unknown) => ({ json: () => value });
 
 describe("the notification shown for a push", () => {
-  it("carries the server's title, body and path, tagged with the id so a repeat replaces it", () => {
+  it("carries the server's title, body and path, tagged with the id so a repeat replaces it and alerts again", () => {
     const sent = { id: "n1", title: "Call the bank", body: "Starts at 20:00", path: "/a1/tasks/t1" };
     expect(shownFor(data(sent))).toEqual({
       title: "Call the bank",
-      options: { tag: "n1", body: "Starts at 20:00", data: { path: "/a1/tasks/t1" }, icon: "/icon.png" }
+      options: { tag: "n1", renotify: true, body: "Starts at 20:00", data: { path: "/a1/tasks/t1" }, icon: "/icon.png" }
     });
   });
 

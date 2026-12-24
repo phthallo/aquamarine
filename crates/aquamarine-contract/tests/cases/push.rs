@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use sha2::Sha256;
 
 use super::notifications::{REMINDERS, clock, event, held, now, second_member};
-use super::reviewer::with_model;
+use super::reviewer::{run, with_model};
 use super::workflow_notices::{asking, decide, proposes, quiet};
 use super::{Case, case, run_job};
 
@@ -33,6 +33,7 @@ pub const CASES: &[Case] = &[
     case("push/digest-sends-one", digest),
     case("push/quietened-and-other-kinds-send-none", quietened),
     case("push/decided-changes-send-none", decided),
+    case("push/more-reaches-every-device", more),
     case("push/ends-with-the-session-or-the-device", ends),
     case("push/moves-with-the-device", moves),
     case("push/refused", refused),
@@ -422,6 +423,81 @@ fn decided(env: &Env) -> Outcome {
     quiet(&kim, false)?;
     run_job(env, REMINDERS, json!({}))?;
     expect_titles(&device.messages(&kim)?, &once)
+}
+
+/// A second title of one run alerts the device that already showed the first,
+/// also while the push to another device waits to be tried again. That one
+/// then brings both titles.
+fn more(env: &Env) -> Outcome {
+    let kim = with_model(env)?;
+    let (phone, laptop) = (Device::new()?, Device::new()?);
+    phone.status.store(503, Ordering::Relaxed);
+    phone.subscribe(&kim)?;
+    let other = env.session(kim.identity_id, None, None)?;
+    env.call(
+        "PUT",
+        "/push/subscription",
+        Some(&other),
+        Some(&kim.account()),
+        Body::Json(&laptop.subscription()),
+    )?
+    .status(204)?;
+    let tells = |title: &str| json!([{ "id": title, "name": "notify_me", "arguments": { "title": title } }]);
+    let garden = kim.create(
+        "/workflows",
+        json!({ "name": "Garden", "instructions": "Tell me what is due.",
+            "runs_on": "device", "level": "auto" }),
+    )?;
+    // How many pushes were tried once and wait for their next try, which is
+    // put off until the case asks for it.
+    let postponed = || -> Result<i64, String> {
+        env.scalar(
+            sqlx::query_scalar(
+                "WITH later AS (UPDATE queue_jobs SET run_at = run_at + interval '1 hour' \
+                 WHERE kind = 'PushDeliveryJob' AND attempts > 0 AND claimed_at IS NULL \
+                 AND args->>'notification_id' IN \
+                 (SELECT id::text FROM notifications WHERE account_id = $1) RETURNING 1) \
+                 SELECT count(*) FROM later",
+            )
+            .bind(kim.account_id),
+        )
+    };
+    let until = |what: &str, done: &dyn Fn() -> Result<bool, String>| -> Outcome {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !done()? {
+            if Instant::now() > deadline {
+                return Err(format!("{what} did not happen"));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(())
+    };
+    let reached = |count: usize| Ok(laptop.received.lock().unwrap().len() == count);
+    run(&kim, &garden, tells("Water the ferns"), || {
+        until("the first push to the laptop", &|| reached(1))?;
+        until("the failed push to the phone", &|| Ok(postponed()? == 1))?;
+        let run: uuid::Uuid = env.scalar(
+            sqlx::query_scalar("SELECT id FROM ai_runs WHERE account_id = $1").bind(kim.account_id),
+        )?;
+        kim.post(
+            &format!("/ai/runs/{run}/tool_calls"),
+            json!({ "calls": tells("Rent is due") }),
+        )?
+        .same("/results/0/is_error", json!(false))?;
+        until("the second push to the laptop", &|| reached(2))
+    })?;
+    phone.status.store(201, Ordering::Relaxed);
+    env.exec(
+        sqlx::query(
+            "UPDATE queue_jobs SET run_at = now() AT TIME ZONE 'UTC' \
+             WHERE kind = 'PushDeliveryJob' AND args->>'notification_id' IN \
+             (SELECT id::text FROM notifications WHERE account_id = $1)",
+        )
+        .bind(kim.account_id),
+    )?;
+    let both = ["Water the ferns", "Water the ferns and 1 more"];
+    expect_titles(&laptop.messages(&kim)?, &both)?;
+    expect_titles(&phone.messages(&kim)?, &both)
 }
 
 /// Signing out ends the subscription, and so does a push service that says

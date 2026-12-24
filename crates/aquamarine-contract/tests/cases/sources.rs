@@ -1,0 +1,990 @@
+//! One thing that several services report, such as a GitHub mention and
+//! GitHub's mail about it, reaches the member once. GitHub, Gmail, Slack and
+//! the model are stand-ins on this machine.
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use aquamarine_contract::{Env, Outcome, Workspace};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::ai::{enabled, finished, free_port, listen_raw};
+use super::notifications::listed;
+use super::slack::http;
+use super::{Case, case};
+
+pub const CASES: &[Case] = &[
+    case("sources/one-run", one_run),
+    case("sources/undated", undated),
+    case("sources/two-workflows", two_workflows),
+    case("sources/two-comments", two_comments),
+    case("sources/dismissed", dismissed),
+    case("sources/run-deleted", run_deleted),
+    case("sources/accept-failed", accept_failed),
+    case("sources/save-failed", save_failed),
+    case("sources/several-items", several_items),
+    case("sources/linked-item", linked_item),
+    case("sources/one-thread", one_thread),
+    case("sources/apart", apart),
+    case("sources/three-services", three_services),
+    case("sources/typed-stamp", typed_stamp),
+    case("sources/synced", synced),
+    case("sources/one-notice", one_notice),
+    case("sources/one-reply", one_reply),
+    case("sources/disconnected", disconnected),
+];
+
+const PULL: &str = "https://github.com/mona/notes/pull/12";
+const OTHER_PULL: &str = "https://github.com/mona/notes/pull/13";
+/// An issue that no run reads.
+const ISSUE: &str = "https://linear.app/studio/issue/ENG-5";
+const MESSAGE: &str = "https://studio.slack.com/archives/C0STUDIO/p1766350000000100";
+/// The event `lunch1` of mona@example.com.
+const LUNCH: &str = "https://www.google.com/calendar/event?eid=bHVuY2gxIG1vbmFAZXhhbXBsZS5jb20";
+const NOTICE: &str = "workflow_notice";
+
+type Calls = Vec<(String, Value)>;
+
+/// What the services answer.
+#[derive(Default)]
+struct World {
+    pulls: Vec<Value>,
+    threads: HashMap<String, Value>,
+    /// What follows the first line of the Slack thread.
+    said: String,
+}
+
+/// The services' tool servers and the model, on one port.
+struct Services {
+    port: u16,
+    world: Arc<Mutex<World>>,
+    /// What the model calls next, one entry for each turn.
+    script: Arc<Mutex<VecDeque<Calls>>>,
+    stop: Arc<AtomicBool>,
+    listener: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Services {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(listener) = self.listener.take() {
+            let _ = listener.join();
+        }
+    }
+}
+
+/// The connections, as a run names their tools.
+struct Servers {
+    github: Uuid,
+    gmail: Uuid,
+    slack: Uuid,
+}
+
+impl Servers {
+    fn tool(server: Uuid, service: &str, tool: &str) -> String {
+        let short: String = server.simple().to_string().chars().take(4).collect();
+        format!("{service}_{short}__{tool}")
+    }
+
+    fn pulls(&self) -> Calls {
+        let name = Self::tool(self.github, "github", "github_search_pull_requests");
+        vec![(name, json!({ "query": "is:open review-requested:@me" }))]
+    }
+
+    fn mail(&self, thread: &str) -> Calls {
+        let name = Self::tool(self.gmail, "gmail", "gmail_get_thread");
+        vec![(name, json!({ "threadId": thread }))]
+    }
+
+    fn message(&self) -> Calls {
+        let name = Self::tool(self.slack, "slack", "slack_read_thread");
+        let arguments = json!({ "channel_id": "C0STUDIO", "message_ts": "1766350000.000100" });
+        vec![(name, arguments)]
+    }
+}
+
+fn tells(title: &str, about: &str) -> (String, Value) {
+    let arguments = json!({ "title": title, "about": [about] });
+    ("notify_me".into(), arguments)
+}
+
+fn adds(title: &str, about: &[&str]) -> (String, Value) {
+    let arguments = json!({ "title": title, "about": about });
+    ("tasks_create".into(), arguments)
+}
+
+fn plans(title: &str, ends: &str, about: &str) -> (String, Value) {
+    let arguments = json!({ "title": title, "starts_at": "2026-12-30T12:00:00Z",
+        "ends_at": ends, "about": [about] });
+    ("events_create".into(), arguments)
+}
+
+fn pull(number: u32, at: &str) -> Value {
+    json!({ "number": number, "title": "Login", "updated_at": at,
+        "html_url": format!("https://github.com/mona/notes/pull/{number}") })
+}
+
+fn mail(from: &str, subject: &str, at: &str, body: &str) -> Value {
+    json!({ "sender": from, "subject": subject, "date": at,
+        "labelIds": ["INBOX", "UNREAD"], "snippet": "", "plaintextBody": body })
+}
+
+/// GitHub's mail about a comment on the pull request.
+fn ping(at: &str) -> Value {
+    mail(
+        "Sam <notifications@github.com>",
+        "Re: [mona/notes] Login (PR #12)",
+        at,
+        &format!(
+            "@mona can you review this?\n\n-- \nReply to this email directly or view it on GitHub:\n{PULL}#issuecomment-99"
+        ),
+    )
+}
+
+impl World {
+    /// Something happened on the pull request; GitHub's mail came a little
+    /// later.
+    fn comment(&mut self, at: &str, mailed: &str) {
+        self.pulls = vec![pull(12, at)];
+        self.receive("t-ping", ping(mailed));
+    }
+
+    fn receive(&mut self, thread: &str, mut message: Value) {
+        message["id"] = json!(format!("m-{thread}"));
+        let sent = json!({
+            "id": thread,
+            "messageCount": 1,
+            "viewUrl": format!("https://mail.google.com/mail/#all/{thread}"),
+            "messages": [message],
+        });
+        self.threads.insert(thread.into(), sent);
+    }
+
+    fn called(&self, params: &Value) -> Value {
+        let answer = |answer: Value| {
+            json!({
+                "content": [{ "type": "text", "text": answer.to_string() }],
+                "structuredContent": answer,
+            })
+        };
+        let arguments = &params["arguments"];
+        let tools = [
+            "search_pull_requests",
+            "add_issue_comment",
+            "search_threads",
+            "get_thread",
+            "create_draft",
+            "slack_read_thread",
+        ]
+        .map(|name| json!({ "name": name, "inputSchema": { "type": "object" } }));
+        match params["name"].as_str() {
+            Some("search_pull_requests") => {
+                answer(json!({ "total_count": self.pulls.len(), "items": self.pulls }))
+            }
+            Some("get_thread") => {
+                let thread = arguments["threadId"].as_str().unwrap_or("");
+                answer(self.threads.get(thread).cloned().unwrap_or(json!({})))
+            }
+            Some("slack_read_thread") => json!({ "content": [{ "type": "text", "text": format!(
+                "Channel: #studio (C0STUDIO)\n=== THREAD PARENT MESSAGE ===\nFrom: Sam (U0SAM)\nMessage TS: 1766350000.000100\nCan someone look at {PULL}?{}",
+                self.said
+            ) }] }),
+            Some(_) => answer(json!({})),
+            None => json!({
+                "protocolVersion": "2025-06-18",
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "contract", "version": "1" },
+                "tools": tools,
+            }),
+        }
+    }
+}
+
+/// The model's next turn. A request without tools is the reader step's.
+fn turn(script: &Mutex<VecDeque<Calls>>, request: &Value) -> Value {
+    if request["tools"].as_array().is_none_or(Vec::is_empty) {
+        let notes = json!({ "title": "Mail", "facts": ["Sam asks for a review."], "links": [] });
+        return json!({ "role": "assistant", "content": notes.to_string() });
+    }
+    let calls: Vec<Value> = script
+        .lock()
+        .unwrap()
+        .pop_front()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(name, arguments)| {
+            json!({
+                "id": format!("call_{}", Uuid::new_v4().simple()), "type": "function",
+                "function": { "name": name, "arguments": arguments.to_string() },
+            })
+        })
+        .collect();
+    match calls.is_empty() {
+        true => json!({ "role": "assistant", "content": "Done." }),
+        false => json!({ "role": "assistant", "content": null, "tool_calls": calls }),
+    }
+}
+
+impl Services {
+    fn start() -> Result<Self, String> {
+        let port = free_port()?;
+        let mut first = World::default();
+        first.comment("2026-12-22T09:10:00Z", "2026-12-22T09:10:40Z");
+        let world = Arc::new(Mutex::new(first));
+        let script: Arc<Mutex<VecDeque<Calls>>> = Arc::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (next, now) = (script.clone(), world.clone());
+        let listener = listen_raw(port, Arc::default(), stop.clone(), move |request, _| {
+            let body: Value = serde_json::from_str(&request.body).unwrap_or_default();
+            let line = request.head.lines().next().unwrap_or("");
+            if line.contains("/chat/completions") {
+                let message = turn(&next, &body);
+                let reason = match message.get("tool_calls") {
+                    Some(_) => "tool_calls",
+                    None => "stop",
+                };
+                return http(
+                    &json!({ "choices": [{ "index": 0, "finish_reason": reason, "message": message }] }),
+                );
+            }
+            if !line.starts_with("POST") {
+                return http(&json!({})).replacen("200 OK", "404 Not Found", 1);
+            }
+            let result = now.lock().unwrap().called(&body["params"]);
+            http(&json!({ "jsonrpc": "2.0", "id": body["id"], "result": result }))
+        })?;
+        Ok(Self {
+            port,
+            world,
+            script,
+            stop,
+            listener: Some(listener),
+        })
+    }
+
+    /// Connects the model and the services, whose reads need no answer.
+    fn connect(&self, ws: &Workspace) -> Result<Servers, String> {
+        let base = format!("http://127.0.0.1:{}", self.port);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("{base}/v1"), "model": "llama3", "selected": true }),
+        )?;
+        let connected = |name: &str, preset: &str, read: &str| -> Result<Uuid, String> {
+            let id = ws.create(
+                "/ai/servers",
+                json!({ "name": name, "url": format!("{base}/{preset}"), "auth_kind": "header", "header_name": "X-Key", "header_value": "contract-key" }),
+            )?;
+            let row = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+            ws.env.exec(
+                sqlx::query("UPDATE remote_mcp_servers SET preset = $2 WHERE id = $1")
+                    .bind(row)
+                    .bind(preset.to_string()),
+            )?;
+            ws.post(&format!("/ai/servers/{id}/refresh"), json!({}))?
+                .same("/status", json!("ready"))?;
+            ws.patch(
+                &format!("/ai/servers/{id}"),
+                json!({ "allowed_tools": [read] }),
+            )?
+            .ok()?;
+            Ok(row)
+        };
+        Ok(Servers {
+            github: connected("GitHub", "github", "github_search_pull_requests")?,
+            gmail: connected("Gmail", "gmail", "gmail_get_thread")?,
+            slack: connected("Slack", "slack", "slack_read_thread")?,
+        })
+    }
+
+    fn change(&self, change: impl FnOnce(&mut World)) {
+        change(&mut self.world.lock().unwrap());
+    }
+
+    /// Runs `workflow` once with these turns of the model.
+    fn run(&self, ws: &Workspace, workflow: &str, turns: Vec<Calls>) -> Outcome {
+        *self.script.lock().unwrap() = turns.into();
+        let started = ws.post(&format!("/workflows/{workflow}/run"), json!({}))?;
+        started.ok()?;
+        let id = started.at("/run_id").as_str().ok_or("no run id")?;
+        let ended = finished(ws, id)?;
+        ended.same("/status", json!("done"))?;
+        match self.script.lock().unwrap().is_empty() {
+            true => Ok(()),
+            false => Err(format!("the run ended early: {}", ended.body)),
+        }
+    }
+
+    /// `workflow` reads the pull request and makes a task of it.
+    fn by_code(&self, ws: &Workspace, servers: &Servers, workflow: &str) -> Outcome {
+        let adds = vec![adds("Review the login change", &[PULL])];
+        self.run(ws, workflow, vec![servers.pulls(), adds])
+    }
+
+    /// `workflow` reads GitHub's mail about it and makes a task of that.
+    fn by_post(&self, ws: &Workspace, servers: &Servers, workflow: &str) -> Outcome {
+        let adds = vec![adds("Answer Sam's mail", &["t-ping"])];
+        self.run(ws, workflow, vec![servers.mail("t-ping"), adds])
+    }
+}
+
+/// A workflow that may use every service, one after another.
+fn workflow(ws: &Workspace, servers: &Servers, name: &str, level: &str) -> Result<String, String> {
+    let all = [servers.github, servers.gmail, servers.slack].map(|id| id.to_string());
+    ws.create(
+        "/workflows",
+        json!({ "name": name, "instructions": "Tell me what needs me.", "level": level,
+            "save_after_read": true, "send_rules": { "after_outside": "allow" },
+            "remote_server_ids": all }),
+    )
+}
+
+/// The titles of a workspace's tasks or events, oldest first.
+fn titles(ws: &Workspace, table: &str) -> Result<Vec<String>, String> {
+    let query = format!(
+        "SELECT coalesce(array_agg(title::text ORDER BY created_at), '{{}}') FROM {table} \
+         WHERE account_id = $1"
+    );
+    ws.env
+        .scalar(sqlx::query_scalar(&query).bind(ws.account_id))
+}
+
+/// The member has these notifications and tasks.
+fn expect(ws: &Workspace, after: &str, notices: &[&str], tasks: &[&str]) -> Outcome {
+    let told: Vec<Value> = listed(ws, NOTICE)?.iter().map(|n| n[0].clone()).collect();
+    let made = titles(ws, "tasks")?;
+    if json!(told) != json!(notices) || made != tasks {
+        return Err(format!("{after}: told {told:?}, tasks {made:?}"));
+    }
+    Ok(())
+}
+
+/// The changes that wait for the member.
+fn waiting(ws: &Workspace, after: &str, count: usize) -> Result<Vec<Value>, String> {
+    let list = ws.get("/ai/actions?status=proposed")?;
+    let actions = list.body.as_array().cloned().unwrap_or_default();
+    match actions.len() == count {
+        true => Ok(actions),
+        false => Err(format!("{after}: {count} should wait: {}", list.body)),
+    }
+}
+
+/// A run that reads a pull request and GitHub's mail about it, and words the
+/// two differently, tells the member once and makes one task.
+fn one_run(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let morning = workflow(&ws, &servers, "Morning", "auto")?;
+    services.run(
+        &ws,
+        &morning,
+        vec![
+            servers.pulls(),
+            servers.mail("t-ping"),
+            vec![
+                tells("Sam wants a review", PULL),
+                tells("Mail from Sam", "t-ping"),
+                adds("Review the login change", &[PULL]),
+                adds("Answer Sam's mail", &["t-ping"]),
+            ],
+        ],
+    )?;
+    expect(
+        &ws,
+        "one run",
+        &["Sam wants a review"],
+        &["Review the login change"],
+    )
+}
+
+/// An answer that names no time says nothing new, in this run or the next.
+fn undated(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    services.change(|w| w.pulls[0]["updated_at"] = Value::Null);
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let morning = workflow(&ws, &servers, "Morning", "auto")?;
+    let told = vec![
+        tells("Sam wants a review", PULL),
+        tells("The login change waits", PULL),
+    ];
+    for after in ["one read", "a second read"] {
+        services.run(&ws, &morning, vec![servers.pulls(), told.clone()])?;
+        expect(&ws, after, &["Sam wants a review"], &[])?;
+    }
+    Ok(())
+}
+
+/// Disconnecting a service deletes what was kept of it, and nothing of the
+/// others.
+fn disconnected(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let morning = workflow(&ws, &servers, "Morning", "auto")?;
+    let both = vec![adds("Review the login change", &[PULL, "t-ping", ISSUE])];
+    services.run(
+        &ws,
+        &morning,
+        vec![servers.pulls(), servers.mail("t-ping"), both],
+    )?;
+    let kept = |service: &str| -> Result<(i64, i64), String> {
+        let count = |query: &'static str| {
+            ws.env.scalar(
+                sqlx::query_scalar(query)
+                    .bind(ws.account_id)
+                    .bind(service.to_string()),
+            )
+        };
+        Ok((
+            count(
+                "SELECT count(*) FROM ai_run_sources s JOIN ai_runs r ON r.id = s.ai_run_id \
+                 WHERE r.account_id = $1 AND $2 IN (s.service, s.reporter)",
+            )?,
+            count(
+                "SELECT count(*) FROM handled_items WHERE account_id = $1 \
+                 AND (service = $2 OR seen ? $2)",
+            )?,
+        ))
+    };
+    let before = kept("gmail")?;
+    if before.0 == 0 || before.1 == 0 {
+        return Err(format!("nothing of the mail was kept: {before:?}"));
+    }
+    ws.delete(&format!("/ai/servers/{}", servers.gmail))?.ok()?;
+    let (mail, github, linear) = (kept("gmail")?, kept("github")?, kept("linear")?);
+    match mail == (0, 0) && github.0 > 0 && github.1 > 0 && linear.1 == 1 {
+        true => Ok(()),
+        false => Err(format!(
+            "kept of Gmail {mail:?}, of GitHub {github:?}, of the linked issue {linear:?}"
+        )),
+    }
+}
+
+/// So do two workflows that each read one of the services, until something
+/// new happens on the pull request.
+fn two_workflows(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let code = workflow(&ws, &servers, "Code", "auto")?;
+    let post = workflow(&ws, &servers, "Post", "auto")?;
+    let by_code = || {
+        let turns = vec![
+            servers.pulls(),
+            vec![
+                tells("Sam wants a review", PULL),
+                adds("Review the login change", &[PULL]),
+            ],
+        ];
+        services.run(&ws, &code, turns)
+    };
+    let by_post = || {
+        let turns = vec![
+            servers.mail("t-ping"),
+            vec![
+                tells("Mail from Sam", "t-ping"),
+                adds("Answer Sam's mail", &["t-ping"]),
+            ],
+        ];
+        services.run(&ws, &post, turns)
+    };
+    for after in ["two workflows", "nothing new"] {
+        by_code()?;
+        by_post()?;
+        let task = ["Review the login change"];
+        expect(&ws, after, &["Sam wants a review"], &task)?;
+    }
+    services.change(|w| w.comment("2026-12-23T10:30:00Z", "2026-12-23T10:30:40Z"));
+    by_post()?;
+    by_code()?;
+    let mut told: Vec<String> = listed(&ws, NOTICE)?
+        .iter()
+        .filter_map(|n| n[0].as_str().map(str::to_string))
+        .collect();
+    told.sort();
+    let made = titles(&ws, "tasks")?;
+    if told != ["Mail from Sam", "Sam wants a review"]
+        || made != ["Review the login change", "Answer Sam's mail"]
+    {
+        return Err(format!("a new comment: told {told:?}, tasks {made:?}"));
+    }
+    Ok(())
+}
+
+/// A second report joins the change that waits, a newer comment replaces it,
+/// and one that the member dismissed comes back only with something new.
+fn dismissed(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let code = workflow(&ws, &servers, "Code", "ask")?;
+    let post = workflow(&ws, &servers, "Post", "ask")?;
+    let by_code = || services.by_code(&ws, &servers, &code);
+    let by_post = || services.by_post(&ws, &servers, &post);
+    by_code()?;
+    let first = waiting(&ws, "the pull request", 1)?;
+    by_post()?;
+    let both = waiting(&ws, "its mail", 1)?;
+    if both[0]["id"] != first[0]["id"] {
+        return Err(format!("the mail did not join {}: {}", first[0], both[0]));
+    }
+    services.change(|w| w.comment("2026-12-23T10:30:00Z", "2026-12-23T10:30:40Z"));
+    by_post()?;
+    let newer = waiting(&ws, "a new comment", 1)?;
+    if newer[0]["id"] == first[0]["id"] {
+        return Err("the new comment did not replace the change".into());
+    }
+    let id = newer[0]["id"].as_str().unwrap_or("");
+    ws.post(&format!("/ai/actions/{id}/reject"), json!({}))?
+        .ok()?;
+    by_post()?;
+    by_code()?;
+    waiting(&ws, "dismissed", 0)?;
+    services.change(|w| w.comment("2026-12-24T07:00:00Z", "2026-12-24T07:00:40Z"));
+    by_code()?;
+    waiting(&ws, "a comment after it was dismissed", 1).map(drop)
+}
+
+/// A comment a minute after the last one is new, whether GitHub or its mail
+/// tells of it, and the mail that follows it is not.
+fn two_comments(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let code = workflow(&ws, &servers, "Code", "auto")?;
+    let post = workflow(&ws, &servers, "Post", "auto")?;
+    let told = |after: &str, count: usize| match titles(&ws, "tasks")? {
+        tasks if tasks.len() == count => Ok(()),
+        tasks => Err(format!("{after}: {count} tasks expected: {tasks:?}")),
+    };
+    // Each task is done before the next, so an open one with the same title
+    // can't stop it.
+    let done = || {
+        ws.env.exec(
+            sqlx::query(
+                "UPDATE tasks SET status = 'done', completed_at = now() WHERE account_id = $1",
+            )
+            .bind(ws.account_id),
+        )
+    };
+    services.by_code(&ws, &servers, &code)?;
+    services.by_post(&ws, &servers, &post)?;
+    told("the first comment and its mail", 1)?;
+    done()?;
+    services.change(|w| w.comment("2026-12-22T09:11:00Z", "2026-12-22T09:11:35Z"));
+    services.by_code(&ws, &servers, &code)?;
+    told("a second comment on GitHub", 2)?;
+    done()?;
+    services.by_post(&ws, &servers, &post)?;
+    told("its mail", 2)?;
+    services.change(|w| w.comment("2026-12-22T09:12:00Z", "2026-12-22T09:12:30Z"));
+    services.by_post(&ws, &servers, &post)?;
+    told("a third comment's mail", 3)
+}
+
+/// A change that went with its run no longer stops the item, whichever
+/// service reported it last. What the change made does.
+fn run_deleted(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    for level in ["ask", "auto"] {
+        let ws = enabled(env)?;
+        let servers = services.connect(&ws)?;
+        let code = workflow(&ws, &servers, "Code", level)?;
+        let post = workflow(&ws, &servers, "Post", level)?;
+        services.by_code(&ws, &servers, &code)?;
+        services.by_post(&ws, &servers, &post)?;
+        ws.delete(&format!("/workflows/{code}"))?.ok()?;
+        waiting(&ws, "the run was deleted", 0)?;
+        services.by_post(&ws, &servers, &post)?;
+        let (waits, made): (usize, &[&str]) = match level {
+            "ask" => (1, &[]),
+            _ => (0, &["Review the login change"]),
+        };
+        waiting(
+            &ws,
+            &format!("the mail after a deleted run, {level}"),
+            waits,
+        )?;
+        expect(&ws, "after the run was deleted", &[], made)?;
+    }
+    Ok(())
+}
+
+/// A change that could not be made leaves the item open for the next report,
+/// also after GitHub's mail had joined it.
+fn accept_failed(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let code = workflow(&ws, &servers, "Code", "ask")?;
+    let post = workflow(&ws, &servers, "Post", "ask")?;
+    // It ends before it starts.
+    let review = vec![plans("Review", "2026-12-30T11:00:00Z", PULL)];
+    services.run(&ws, &code, vec![servers.pulls(), review])?;
+    let by_post = || {
+        let answer = vec![plans("Answer Sam", "2026-12-30T13:00:00Z", "t-ping")];
+        services.run(&ws, &post, vec![servers.mail("t-ping"), answer])
+    };
+    by_post()?;
+    let first = waiting(&ws, "the mail", 1)?;
+    let id = first[0]["id"].as_str().unwrap_or("");
+    ws.post(&format!("/ai/actions/{id}/apply"), json!({}))?;
+    waiting(&ws, "the failed accept", 0)?;
+    by_post()?;
+    waiting(&ws, "the mail after a failed accept", 1).map(drop)
+}
+
+/// A change that can't be saved leaves the one that waited before it, which
+/// the next change about the item replaces.
+fn save_failed(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let asks = workflow(&ws, &servers, "Morning", "ask")?;
+    let saves = workflow(&ws, &servers, "Evening", "auto")?;
+    let by = |workflow: &str, title: &str, ends: &str| {
+        let event = vec![plans(title, ends, PULL)];
+        services.run(&ws, workflow, vec![servers.pulls(), event])
+    };
+    by(&asks, "Review", "2026-12-30T13:00:00Z")?;
+    let first = waiting(&ws, "the review", 1)?;
+    services.change(|w| w.comment("2026-12-23T10:30:00Z", "2026-12-23T10:30:40Z"));
+    // It ends before it starts.
+    by(&saves, "Review the comment", "2026-12-30T11:00:00Z")?;
+    let left = waiting(&ws, "one that was not saved", 1)?;
+    if left[0]["id"] != first[0]["id"] {
+        return Err(format!("{} should wait, not {}", first[0], left[0]));
+    }
+    by(&saves, "Answer the comment", "2026-12-30T13:00:00Z")?;
+    waiting(&ws, "one that was saved", 0)?;
+    match titles(&ws, "calendar_events")? {
+        events if events == ["Answer the comment"] => Ok(()),
+        events => Err(format!("one event expected: {events:?}")),
+    }
+}
+
+/// A link that no read answered counts as an item of its change, so a change
+/// about the others doesn't take its place.
+fn linked_item(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let asks = workflow(&ws, &servers, "Morning", "ask")?;
+    for (day, title, about, count) in [
+        (22, "Review the login and its issue", &[PULL, ISSUE][..], 1),
+        (23, "Look at the login and its issue", &[PULL, ISSUE], 1),
+        (24, "Answer Sam", &[PULL], 2),
+    ] {
+        let at = format!("2026-12-{day}T07:00:00Z");
+        services.change(|w| w.comment(&at, &at));
+        let turns = vec![servers.pulls(), vec![adds(title, about)]];
+        services.run(&ws, &asks, turns)?;
+        waiting(&ws, title, count)?;
+    }
+    Ok(())
+}
+
+/// Two messages of one mail thread can ask for two things, so both wait. The
+/// same one again takes the place of the earlier.
+fn one_thread(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let asks = workflow(&ws, &servers, "Morning", "ask")?;
+    for (day, title, count) in [
+        (22, "Send Sam the slides", 1),
+        (23, "Book the room", 2),
+        (24, "Book the room", 2),
+    ] {
+        let at = format!("2026-12-{day}T07:00:00Z");
+        let sent = mail("Lee <lee@example.org>", "Workshop", &at, "Can you?");
+        services.change(|w| w.receive("t-lee", sent));
+        let turns = vec![servers.mail("t-lee"), vec![adds(title, &["t-lee"])]];
+        services.run(&ws, &asks, turns)?;
+        waiting(&ws, title, count)?;
+    }
+    Ok(())
+}
+
+/// Only a change that names every item of a waiting one takes its place.
+fn several_items(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let asks = workflow(&ws, &servers, "Morning", "ask")?;
+    let links = [12, 13, 14].map(|n| format!("https://github.com/mona/notes/pull/{n}"));
+    let links = links.each_ref().map(String::as_str);
+    let change = |at: [&str; 3]| {
+        services.change(|w| w.pulls = (12..).zip(at).map(|(n, at)| pull(n, at)).collect());
+    };
+    let (old, new, newest) = (
+        "2026-12-22T09:10:00Z",
+        "2026-12-23T09:10:00Z",
+        "2026-12-24T07:00:00Z",
+    );
+    change([old; 3]);
+    let all = |title: &str| vec![servers.pulls(), vec![adds(title, &links)]];
+    services.run(&ws, &asks, all("Review three"))?;
+    waiting(&ws, "three pull requests", 1)?;
+    change([new, old, old]);
+    let one = vec![adds("Review the first", &links[..1])];
+    services.run(&ws, &asks, vec![servers.pulls(), one])?;
+    waiting(&ws, "news of one of them", 2)?;
+    change([newest; 3]);
+    services.run(&ws, &asks, all("Review them again"))?;
+    waiting(&ws, "news of all three", 1).map(drop)
+}
+
+/// Two pull requests with one title are two items, and so is a stranger's
+/// mail that links a known one, whatever the model names it.
+fn apart(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    services.change(|w| {
+        w.pulls.push(pull(13, "2026-12-22T09:10:00Z"));
+        let body = format!("Please look at {PULL}");
+        let from = "Lee <lee@example.org>";
+        let subject = "Re: [mona/notes] Login (PR #12)";
+        w.receive("t-lee", mail(from, subject, "2026-12-22T09:00:00Z", &body));
+    });
+    let same = [PULL, OTHER_PULL].map(|link| adds("Review Login", &[link]));
+
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let asks = workflow(&ws, &servers, "Morning", "ask")?;
+    services.run(&ws, &asks, vec![servers.pulls(), same.to_vec()])?;
+    let title = "two pull requests with one title";
+    for change in waiting(&ws, title, 2)? {
+        let id = change["id"].as_str().unwrap_or("");
+        ws.post(&format!("/ai/actions/{id}/apply"), json!({}))?
+            .ok()?;
+    }
+    expect(&ws, title, &[], &["Review Login", "Review Login"])?;
+
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let saves = workflow(&ws, &servers, "Morning", "auto")?;
+    services.run(&ws, &saves, vec![servers.pulls(), same.to_vec()])?;
+    for about in ["t-lee", PULL] {
+        let adds = vec![adds(&format!("Answer Lee about {about}"), &[about])];
+        services.run(&ws, &saves, vec![servers.mail("t-lee"), adds])?;
+    }
+    expect(
+        &ws,
+        "a stranger's mail",
+        &[],
+        &[
+            "Review Login",
+            "Review Login",
+            "Answer Lee about t-lee",
+            &format!("Answer Lee about {PULL}"),
+        ],
+    )
+}
+
+/// A task about a pull request, a Slack message that links it and Linear's
+/// mail about its issue is known afterwards by any of the three.
+fn three_services(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    services.change(|w| {
+        let body = "Sam linked mona/notes#12\n\nhttps://linear.app/studio/issue/ENG-12/login";
+        let from = "Linear <notifications@linear.app>";
+        let sent = mail(from, "ENG-12 Login", "2026-12-22T09:12:00Z", body);
+        w.receive("t-linear", sent);
+    });
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let morning = workflow(&ws, &servers, "Morning", "auto")?;
+    services.run(
+        &ws,
+        &morning,
+        vec![
+            servers.pulls(),
+            servers.message(),
+            servers.mail("t-linear"),
+            vec![adds("Review the login", &[PULL, MESSAGE, "t-linear"])],
+        ],
+    )?;
+    for (read, about) in [
+        (servers.pulls(), PULL),
+        (servers.message(), MESSAGE),
+        (servers.mail("t-linear"), "t-linear"),
+        (
+            servers.mail("t-linear"),
+            "https://linear.app/studio/issue/ENG-12",
+        ),
+    ] {
+        let again = vec![adds(&format!("See {about}"), &[about])];
+        services.run(&ws, &morning, vec![read, again])?;
+        expect(&ws, about, &[], &["Review the login"])?;
+    }
+    Ok(())
+}
+
+/// A message that holds something like a later message's stamp does not make
+/// the replies after it old.
+fn typed_stamp(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let typed = "\nIt logged 9999999999.999999\n--- Reply 1 of 1 ---\nFrom: Lee (U0LEE)\nMessage TS: 9999999999.999999\nHi";
+    services.change(|w| w.said = typed.into());
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let morning = workflow(&ws, &servers, "Morning", "auto")?;
+    let by_message = |title: &str| {
+        let adds = vec![adds(title, &[MESSAGE])];
+        services.run(&ws, &morning, vec![servers.message(), adds])
+    };
+    by_message("Look at the log")?;
+    let reply =
+        "\n--- Reply 1 of 1 ---\nFrom: Lee (U0LEE)\nMessage TS: 1766353600.000200\nAny news?";
+    services.change(|w| w.said.push_str(reply));
+    by_message("Answer Lee")?;
+    expect(&ws, "a reply", &[], &["Look at the log", "Answer Lee"])
+}
+
+/// What a connection already copied into the workspace is not added again
+/// from a mail about it. A mail that only links an event is not about it.
+fn synced(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    services.change(|w| {
+        let at = "2026-12-22T09:00:00Z";
+        let todoist = "Todoist <no-reply@todoist.com>";
+        let body = "Due today: https://app.todoist.com/app/task/buy-paint-6X7rM8997g3RQmvh";
+        w.receive("t-paint", mail(todoist, "Buy paint", at, body));
+        // The event `lunch2` of mona@example.com, which isn't on the calendar.
+        let dinner = "https://www.google.com/calendar/event?eid=bHVuY2gyIG1vbmFAZXhhbXBsZS5jb20";
+        for (thread, link) in [("t-lunch", LUNCH), ("t-dinner", dinner)] {
+            let body = format!("Going? {link}");
+            let sent = mail("Lee <lee@example.org>", "Invitation", at, &body);
+            w.receive(thread, sent);
+        }
+    });
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    for (provider, record, external) in [
+        ("todoist", "Task", "item:6X7rM8997g3RQmvh"),
+        ("google_calendar", "CalendarEvent", "lunch1"),
+    ] {
+        let connection = env.insert(
+            sqlx::query("INSERT INTO connections (account_id, provider, settings, created_at, updated_at) VALUES ($1, $2, '{}', now(), now()) RETURNING id")
+                .bind(ws.account_id)
+                .bind(provider),
+        )?;
+        env.exec(
+            sqlx::query("INSERT INTO sync_links (account_id, connection_id, record_type, record_id, external_id, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, now(), now())")
+                .bind(ws.account_id)
+                .bind(connection)
+                .bind(record)
+                .bind(Uuid::new_v4())
+                .bind(external),
+        )?;
+    }
+    let plans = |title: &str, about: &str| plans(title, "2026-12-30T13:00:00Z", about);
+    let morning = workflow(&ws, &servers, "Morning", "auto")?;
+    services.run(
+        &ws,
+        &morning,
+        vec![
+            servers.mail("t-paint"),
+            servers.mail("t-lunch"),
+            servers.mail("t-dinner"),
+            vec![
+                adds("Buy the paint", &["t-paint"]),
+                plans("Lunch", "t-lunch"),
+                plans("Lunch at noon", LUNCH),
+                plans("Dinner", "t-dinner"),
+                tells("Lee asks about lunch", "t-lunch"),
+            ],
+        ],
+    )?;
+    expect(&ws, "a synced task", &["Lee asks about lunch"], &[])?;
+    let events = titles(&ws, "calendar_events")?;
+    if events != ["Dinner"] {
+        return Err(format!("only Dinner is new: {events:?}"));
+    }
+    services.change(|w| {
+        let google = "Google Calendar <calendar-notification@google.com>";
+        let sent = mail(google, "Updated: Lunch", "2026-12-22T08:50:00Z", LUNCH);
+        w.receive("t-moved", sent);
+    });
+    let moved = vec![tells("Lunch moved", "t-moved")];
+    services.run(&ws, &morning, vec![servers.mail("t-moved"), moved])?;
+    let told = ["Lunch moved", "Lee asks about lunch"];
+    expect(&ws, "Google's own mail", &told, &[])
+}
+
+/// What one run has to tell comes as one notification, which says how many
+/// titles it has no room for. `more` tells a device that showed it already
+/// that there is something new in it.
+fn one_notice(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let morning = workflow(&ws, &servers, "Morning", "auto")?;
+    let first = json!({ "title": "Sam wants a review", "body": "It changes the login." });
+    let others = [
+        "Rent is due",
+        "Lee moved lunch",
+        "The venue wants the deposit before the end of the month",
+        "Priya needs the list of speakers by Thursday morning",
+        "The plumber can come on Friday",
+        "Water the plants",
+    ];
+    let mut all = vec![("notify_me".to_string(), first)];
+    all.extend(others.map(|title| ("notify_me".into(), json!({ "title": title }))));
+    services.run(&ws, &morning, vec![all])?;
+    let list = ws.get("/notifications")?;
+    let told: Vec<Value> = list
+        .body
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|n| n["kind"] == json!(NOTICE))
+        .map(|n| json!([n["title"], n["body"], n["data"]["more"]]))
+        .collect();
+    let one = json!([[
+        "Sam wants a review and 6 more",
+        "It changes the login. Also: Rent is due, Lee moved lunch, The venue wants the deposit \
+         before the end of the month, Priya needs the list of speakers by Thursday morning and \
+         2 more",
+        6
+    ]]);
+    match json!(told) == one {
+        true => Ok(()),
+        false => Err(format!("told {told:?}")),
+    }
+}
+
+/// A comment on the pull request and an answer to GitHub's mail about it are
+/// one reply, and the comment is kept.
+fn one_reply(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    for mail_first in [false, true] {
+        let ws = enabled(env)?;
+        let servers = services.connect(&ws)?;
+        let comment = (
+            Servers::tool(servers.github, "github", "github_comment"),
+            json!({ "owner": "mona", "repo": "notes", "issue_number": 12, "body": "On it." }),
+        );
+        let draft = (
+            Servers::tool(servers.gmail, "gmail", "gmail_create_draft"),
+            json!({ "threadId": "t-ping", "body": "I'll look today." }),
+        );
+        let mut replies = vec![comment.clone(), draft];
+        if mail_first {
+            replies.reverse();
+        }
+        let morning = workflow(&ws, &servers, "Morning", "ask")?;
+        services.run(
+            &ws,
+            &morning,
+            vec![servers.pulls(), servers.mail("t-ping"), replies],
+        )?;
+        let left = waiting(&ws, &format!("mail first: {mail_first}"), 1)?;
+        if left[0]["arguments"] != comment.1 {
+            return Err(format!("the comment should be kept: {}", left[0]));
+        }
+    }
+    Ok(())
+}

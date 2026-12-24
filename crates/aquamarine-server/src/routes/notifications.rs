@@ -113,6 +113,106 @@ pub(crate) async fn notify_member(
     Ok(id)
 }
 
+/// Adds `title` to the notice that `run` already gave `user` with
+/// `notify_me`, while they have not read it, so that one run gives one
+/// notification with a count. One that was already delivered alerts again.
+/// Answers its id; `None` when there is none.
+pub(crate) async fn add_to_notice(
+    conn: &mut PgConnection,
+    (account, user): (Uuid, Uuid),
+    run: Uuid,
+    title: &str,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    let told: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
+        "SELECT n.id, btrim(a.arguments ->> 'title'), btrim(a.arguments ->> 'body') \
+         FROM ai_actions a \
+         JOIN notifications n ON n.id::text = a.result ->> 'id' \
+         WHERE a.ai_run_id = $1 AND a.tool = 'notify_me' AND a.status = 'applied' \
+         AND n.account_id = $2 AND n.user_id = $3 AND NOT EXISTS (SELECT 1 \
+          FROM notification_reads r WHERE r.notification_id = n.id AND r.user_id = $3) \
+         ORDER BY a.applied_at, a.id",
+    )
+    .bind(run)
+    .bind(account)
+    .bind(user)
+    .fetch_all(&mut *conn)
+    .await?;
+    let Some((id, first, body)) = told.first() else {
+        return Ok(None);
+    };
+    let others: Vec<&str> = told[1..]
+        .iter()
+        .map(|(_, title, _)| title.as_str())
+        .chain([title])
+        .collect();
+    let first: String = first.chars().take(150).collect();
+    let counted = format!("{first} and {} more", others.len());
+    let body = joined(body.as_deref().unwrap_or_default(), &others);
+    let held: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM notification_holds \
+         WHERE notification_id = $1 AND user_id = $2 AND released_at IS NULL)",
+    )
+    .bind(id)
+    .bind(user)
+    .fetch_one(&mut *conn)
+    .await?;
+    if !held {
+        sqlx::query(
+            "UPDATE notifications SET created_at = $2, \
+             data = COALESCE(data, '{}'::jsonb) || jsonb_build_object('more', $3::int) \
+             WHERE id = $1",
+        )
+        .bind(id)
+        .bind(time::now())
+        .bind(i32::try_from(others.len()).unwrap_or(i32::MAX))
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query("DELETE FROM notification_holds WHERE notification_id = $1 AND user_id = $2")
+            .bind(id)
+            .bind(user)
+            .execute(&mut *conn)
+            .await?;
+        hold(conn, account, *id).await?;
+    }
+    reword(conn, account, *id, &counted, Some(&body), None).await?;
+    if !held {
+        push::enqueue(conn, *id, None).await?;
+    }
+    Ok(Some(*id))
+}
+
+/// The body of a notice with several titles: the first one's own body, then
+/// as many of the other titles as fit and how many are left out.
+fn joined(body: &str, others: &[&str]) -> String {
+    let short = |text: &str, most: usize| -> String {
+        match text.chars().count() > most {
+            true => text.chars().take(most - 1).chain(['…']).collect(),
+            false => text.to_string(),
+        }
+    };
+    let mut start = short(body, 100);
+    if !start.is_empty() {
+        if !start.ends_with(['.', '!', '?', '…', ':']) {
+            start.push('.');
+        }
+        start.push_str(" Also: ");
+    }
+    let titles: Vec<String> = others.iter().map(|title| short(title, 60)).collect();
+    let listing = |listed: usize| {
+        let left = match titles.len() - listed {
+            0 => String::new(),
+            left => format!(" and {left} more"),
+        };
+        format!("{start}{}{left}", titles[..listed].join(", "))
+    };
+    // One title always fits.
+    (1..=titles.len())
+        .rev()
+        .map(listing)
+        .find(|text| text.chars().count() <= 200)
+        .unwrap_or_default()
+}
+
 /// Kinds from background work that devices show as a system notification
 /// (`reminder_alerts.ts`), so each takes one of the member's interruptions.
 /// Changes saved without asking never notify, so they never interrupt.

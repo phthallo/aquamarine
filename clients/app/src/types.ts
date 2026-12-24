@@ -407,7 +407,8 @@ export interface Notification {
   // the member's interruption budget, so no system notification.
   // `workflow_auto`: the workflow whose first run on Auto it tells of.
   // `event_reminder`, and `task_reminder` of a task with a time: its start.
-  data?: { starts_at?: string; workflow_id?: string; workflow_name?: string; ran?: boolean; client?: { id: string; name: string }; integration?: { provider: string; name: string }; unreached?: string[]; quiet?: boolean } | null;
+  // `workflow_notice`: how many titles its run added after the first.
+  data?: { more?: number; starts_at?: string; workflow_id?: string; workflow_name?: string; ran?: boolean; client?: { id: string; name: string }; integration?: { provider: string; name: string }; unreached?: string[]; quiet?: boolean } | null;
   // Only on the ones this device makes itself; the first is the answer.
   actions?: NoticeAction[];
 }

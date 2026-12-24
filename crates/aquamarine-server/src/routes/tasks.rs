@@ -827,11 +827,12 @@ pub(crate) async fn open_blockers(
 
 /// The open task that a new task with `args` would repeat: same title up to
 /// case and outer spaces, under the same parent. The AI makes no task that
-/// has one; a person still can.
+/// has one; a person still can. Those in `apart` are about something else.
 pub(crate) async fn open_twin(
     conn: &mut PgConnection,
     account_id: Uuid,
     args: &Map<String, Value>,
+    apart: &[Uuid],
 ) -> Result<Option<Uuid>, sqlx::Error> {
     let title = args.get("title").map(params::to_s).unwrap_or_default();
     if title.trim().is_empty() {
@@ -851,12 +852,13 @@ pub(crate) async fn open_twin(
     };
     sqlx::query_scalar(
         "SELECT id FROM tasks WHERE account_id = $1 AND status NOT IN ('done', 'wont_do') \
-         AND parent_id IS NOT DISTINCT FROM $3 \
+         AND parent_id IS NOT DISTINCT FROM $3 AND id <> ALL($4) \
          AND lower(btrim(title)) = lower(btrim($2)) ORDER BY created_at LIMIT 1",
     )
     .bind(account_id)
     .bind(title)
     .bind(parent)
+    .bind(apart)
     .fetch_optional(conn)
     .await
 }
