@@ -747,8 +747,10 @@ export class AiSession {
     // Screen bulks and this thread's go; another thread's groups keep theirs.
     const kept = otherRuns.map((r) => `${r.id}:`);
     for (const [key, bulk] of this.bulks) if (!bulk.running && !kept.some((p) => key.startsWith(p))) this.bulks.delete(key);
-    const { id, context, label, anchor, route, parent } = thread;
-    const fresh: Thread = { id, runs: [], busy: false, queued: [], error: null, context, label, anchor, route, parent };
+    // noteText goes with the context: without it an encrypted note's text is
+    // sent without the opt-in.
+    const { id, context, noteText, label, kind, also, others: labels, anchor, route, parent, spot } = thread;
+    const fresh: Thread = { id, runs: [], busy: false, queued: [], error: null, context, noteText, label, kind, also, others: labels, anchor, route, parent, spot };
     this.threads = this.threads.map((t) => (t === thread ? fresh : t));
     this.store.changed();
   }
