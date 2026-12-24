@@ -1,8 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
 import { calculate, deviceLocale, editableNumber, typedValue, type CalcOptions, type Rates } from "../src/line_values/calc";
 import { placeValues } from "../src/editor/line_values";
+import { fromMarkdown } from "../src/editor/markdown_doc";
+import { richBlocks } from "../src/editor/suggest_rich";
 import { sourceBlocks } from "../src/suggestions";
-import { readValuesSpec, writeValuesSpec } from "../src/line_values/ai_values";
+import { readValuesSpec, valueLines, ValueSuggester, writeValuesSpec } from "../src/line_values/ai_values";
 import { properties, setProperties } from "../src/markdown";
 
 // Tuesday 3 Nov 2026, as in date_phrases.test.ts.
@@ -420,6 +422,34 @@ describe("remembered values", () => {
     forgetRemembered("a1");
     expect(Object.values({ ...localStorage }).join("\n")).not.toMatch(/secret/);
     expect(rememberedValue({ ...plain, account: "a2" }, "toast")).toEqual({ number: 80, unit: "kcal" });
+  });
+});
+
+describe("the model's values in Edit", () => {
+  it("asks with the words of inline code, and keeps a value for each line that differs only in them", async () => {
+    vi.useFakeTimers();
+    try {
+      const KCAL: Record<string, number> = { "ate eggs and toast": 230, "ate beans and toast": 310 };
+      const asked: string[] = [];
+      const values = new ValueSuggester({
+        request: async ({ paragraphs }) => {
+          asked.push(...paragraphs.map((p) => p.text));
+          return { suggestions: [], values: paragraphs.map((p) => ({ paragraph_id: p.id, number: KCAL[p.text], unit: "kcal", estimate: true })) };
+        },
+        allowed: () => ({ allowSealed: false }),
+        pageId: () => "p1",
+        changed: () => {}
+      });
+      const spec = { preset: "calories", prompt: null, goal: null };
+      const lines = valueLines(richBlocks(fromMarkdown("ate `eggs` and toast\n\nate `beans` and toast\n\n`eggs`\n").doc)).filter((l) => l != null);
+      values.want(spec, lines, null);
+      await vi.advanceTimersByTimeAsync(2000);
+      // The line of only code isn't sent.
+      expect(asked).toEqual(["ate eggs and toast", "ate beans and toast"]);
+      expect(lines.map((l) => values.value(spec, l)?.number)).toEqual([230, 310]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
