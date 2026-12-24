@@ -12,6 +12,23 @@ vi.mock("../src/wasm/aquamarine_wasm.js", async (original) => {
   return { ...wasm, default: async () => undefined };
 });
 
+// A store's timers outlive the test that made it, and one that fires after the
+// file has ended finds no `window`: every store is stopped at the end.
+const stores = new Set<{ stop(): void }>();
+vi.mock("../src/store", async (original) => {
+  const store = await original<typeof import("../src/store")>();
+  const kept = <T extends { stop(): void }>(made: T) => { stores.add(made); return made; };
+  class Store extends store.Store {
+    static override load(...args: Parameters<typeof store.Store.load>) { return kept(super.load(...args)); }
+    static override async open(...args: Parameters<typeof store.Store.open>) { return kept(await super.open(...args)); }
+    constructor(...args: ConstructorParameters<typeof store.Store>) {
+      super(...args);
+      kept(this);
+    }
+  }
+  return { ...store, Store };
+});
+
 // Vitest gives up after 1 s, which a busy machine can take to load a screen.
 // Vitest has no setting for it. testTimeout (vite.config.ts) stays above it,
 // so a wait that fails reports its own assertion.
@@ -20,7 +37,10 @@ vi.waitFor = (callback, options) => waitFor(callback, typeof options === "number
 
 // The shell imports some modules without waiting for them. One that runs after
 // the file has ended finds no `window`, and that error fails the whole run.
-afterAll(() => vi.dynamicImportSettled());
+afterAll(async () => {
+  await vi.dynamicImportSettled();
+  for (const store of stores) store.stop();
+});
 
 // jsdom has no user activation; tests run as if the person just pressed
 // something, and a test turns it off to check a refusal.

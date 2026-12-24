@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
 import { notesLinking, renameNote } from "../src/note_rename";
@@ -222,6 +222,20 @@ describe("sign-in", () => {
     const outboxes = Array.from({ length: store.storage.length }, (_, i) => store.storage.key(i)).filter((k) => k.startsWith("outbox:https://s|a2|"));
     expect(outboxes).toEqual([expect.stringMatching(/^outbox:https:\/\/s\|a2\|u1\|/)]);
     store.stop();
+  });
+
+  it("draws nothing after it stops for a record written just before, but counts the records as changed", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { store } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    const version = store.extensionRecordsVersion;
+    store.recordsWritten();
+    store.stop();
+    let changes = 0;
+    store.addEventListener("change", () => changes++);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([changes, store.extensionRecordsVersion]).toEqual([0, version + 1]);
   });
 
   it("at a sign-in, shows no copy saved on this device before the server says who signed in", async () => {
