@@ -36,6 +36,8 @@ export interface PaletteItem extends Command {
   line?: (() => { text: string; query: string } | undefined) | undefined;
   // Its place among the actions offered while nothing is typed.
   suggested?: number | undefined;
+  // Takes the words typed whatever they are, so a result comes before it.
+  fallback?: boolean | undefined;
   // The record it names, for the right-click menu (menu_target.ts) and to
   // tell apart records with the same name.
   of?: { "data-ref": string } | { "data-routine": string } | undefined;
@@ -115,6 +117,8 @@ const LOOSE = 2;
 // Below this many local matches the palette also asks the server.
 const LOCAL_ENOUGH = 4;
 const DEBOUNCE = 250;
+// How long Enter waits for the server's answer, in ms.
+const ENTER_WAIT = 1000;
 const SHOWN = 20;
 const RECENT = 5;
 // While typing, the records come first and this many actions follow them.
@@ -158,13 +162,25 @@ export function paletteSearch(props: SearchProps) {
   const [remote, setRemote] = createSignal<PaletteItem[]>([]);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
+  // The server may still add results for the words typed.
+  let waiting = false;
+  let searchNow = () => {};
+  // Set when Enter is pressed on a row while waiting. The answer or the timer
+  // ends the wait, whichever is first.
+  let entered: { item: PaletteItem; timer: ReturnType<typeof setTimeout> } | undefined;
   createEffect(on(query, (raw) => {
     clearTimeout(timer);
     const mine = ++generation;
-    setRemote([]);
     const q = raw.trim();
-    if (q.length < 2 || local().filter(isRecord).length >= LOCAL_ENOUGH) return;
-    timer = setTimeout(async () => {
+    waiting = q.length >= 2 && local().filter(isRecord).length < LOCAL_ENOUGH;
+    setRemote([]);
+    if (!waiting) return;
+    let sent = false;
+    searchNow = async () => {
+      if (sent) return;
+      sent = true;
+      clearTimeout(timer);
+      let found: PaletteItem[] = [];
       try {
         const r = await oneForSaved(s, await s.search(q));
         if (mine !== generation) return;
@@ -174,7 +190,7 @@ export function paletteSearch(props: SearchProps) {
           const text = holds(name, words) ? "" : snippetOf(row, words);
           return text ? { text, query: words } : undefined;
         };
-        setRemote([
+        found = [
           ...r.pages.map((p) => ({ label: noteTitle(p), kind: "Note", line: line(noteTitle(p), p), glyph: p.icon || FileText, run: () => props.nav.page(p.id), of: { "data-ref": `page:${p.id}` } })),
           ...r.tasks.map((t) => ({ label: t.title, kind: taskKind(t), line: line(t.title, { snippet: t.snippet, body: t.notes }), detail: () => taskDetail(s, t), glyph: taskGlyph(t), run: () => props.nav.task(t.id), of: { "data-ref": `task:${t.id}` } })),
           ...r.routines.map((routine) => ({ label: routine.name, kind: "Routine", glyph: routine.icon || Repeat, run: () => props.nav.routine(routine.id), of: { "data-routine": routine.id } })),
@@ -184,13 +200,18 @@ export function paletteSearch(props: SearchProps) {
             label: rec.title, kind: rec.note ? "Saved" : "Record", glyph: rec.note ? BookOpen : Shapes, run: () => openFoundRecord(s, props.nav, rec),
             line: rec.note && line(rec.title, rec.note), of: rec.note && { "data-ref": `page:${rec.note.id}` }
           }))
-        ]);
+        ];
       } catch {
         // Local matches stand on their own when the server is unreachable.
       }
-    }, DEBOUNCE);
+      if (mine !== generation) return;
+      waiting = false;
+      setRemote(found);
+      if (entered) finishEnter();
+    };
+    timer = setTimeout(searchNow, DEBOUNCE);
   }, { defer: true }));
-  onCleanup(() => { clearTimeout(timer); generation++; });
+  onCleanup(() => { clearTimeout(timer); cancelEnter(); generation++; });
   const store = useStore(s);
   // The notes, tasks and events opened lately, offered while nothing is typed.
   const recent = (): PaletteItem[] => {
@@ -230,8 +251,8 @@ export function paletteSearch(props: SearchProps) {
       const known = [...local(), ...loose()].some(isRecord);
       const actions = [...local(), ...loose()].filter((i) => !isRecord(i)).slice(0, known ? TYPED_ACTIONS : SHOWN);
       const ask = props.ask;
-      const asking: PaletteItem[] = ask && s.aiEnabled ? [{ label: `Ask AI about “${q}”`, kind: "Do", glyph: MessageSquare, keys: keysOf("ask"), run: () => ask(q) }] : [];
-      groups.push(["Results", withFolders(records.slice(0, SHOWN))], ["Actions", [...actions, ...asking, { label: `Search everything for “${q}”`, kind: "Search", glyph: Search, run: () => props.nav.go(`search/${encodeURIComponent(q)}`) }]]);
+      const asking: PaletteItem[] = ask && s.aiEnabled ? [{ label: `Ask AI about “${q}”`, kind: "Do", fallback: true, glyph: MessageSquare, keys: keysOf("ask"), run: () => ask(q) }] : [];
+      groups.push(["Results", withFolders(records.slice(0, SHOWN))], ["Actions", [...actions, ...asking, { label: `Search everything for “${q}”`, kind: "Search", fallback: true, glyph: Search, run: () => props.nav.go(`search/${encodeURIComponent(q)}`) }]]);
     }
     let start = 0;
     return groups.filter(([, list]) => list.length).map(([title, list]) => {
@@ -243,11 +264,11 @@ export function paletteSearch(props: SearchProps) {
   const items = () => sections().flatMap((sec) => sec.items);
   const show = (row: number) => document.getElementById(`palette-opt-${row}`)?.scrollIntoView?.({ block: "nearest" });
   // The highlighted row, kept when the server's results arrive and move it if
-  // the person moved to it or its name has the words. "Ask AI about …" quotes
-  // them, so it is kept; "Search everything for …" gives way to a result.
+  // the person moved to it or its name has the words. A fallback row quotes
+  // them, but gives way to a result.
   let pinned: string | null = null;
   let moved = false;
-  const keeps = (item: PaletteItem) => moved || (item.kind !== "Search" && (score(query(), item) ?? 0) > LOOSE);
+  const keeps = (item: PaletteItem) => moved || (!(waiting && item.fallback) && (score(query(), item) ?? 0) > LOOSE);
   createEffect(on(items, (list) => {
     const at = pinned == null ? -1 : list.findIndex((i) => itemKey(i) === pinned);
     if (at >= 0) {
@@ -258,15 +279,25 @@ export function paletteSearch(props: SearchProps) {
     setSelected(n);
     pinned = list[n] && keeps(list[n]) ? itemKey(list[n]) : null;
   }));
+  function cancelEnter() {
+    clearTimeout(entered?.timer);
+    entered = undefined;
+  }
+  function hover(to: number) {
+    // The pointer resting on the row that Enter was pressed on.
+    if (entered && to === selected()) return;
+    select(to);
+  }
   function select(to: number) {
+    cancelEnter();
     moved = true;
     setSelected(to);
     const item = items()[to];
     pinned = item ? itemKey(item) : null;
   }
-  function pick(idx: number) {
-    const item = items()[idx];
+  function pick(item: PaletteItem | undefined) {
     if (!item) return;
+    cancelEnter();
     props.onClose(true);
     item.run();
   }
@@ -274,18 +305,39 @@ export function paletteSearch(props: SearchProps) {
     select(to);
     show(to);
   }
+  // On a fallback row, Enter waits for a result that may take its place. A
+  // second press doesn't.
+  function enter(held: boolean) {
+    if (entered && held) return;
+    const item = items()[selected()];
+    if (!waiting || moved || entered || !item?.fallback) return pick(item);
+    entered = { item, timer: setTimeout(finishEnter, ENTER_WAIT) };
+    searchNow();
+  }
+  // Commands can load above the row while Enter waits. Only a result may
+  // take its place.
+  function finishEnter() {
+    const first = items()[0];
+    pick(first && isRecord(first) ? first : entered?.item);
+  }
   function keydown(e: KeyboardEvent) {
-    if (e.key === "ArrowDown") { move(Math.min(items().length - 1, selected() + 1)); e.preventDefault(); }
+    if (e.isComposing) return;
+    // The launcher's window hides a moment after Escape.
+    if (e.key === "Escape") cancelEnter();
+    else if (e.key === "ArrowDown") { move(Math.min(items().length - 1, selected() + 1)); e.preventDefault(); }
     else if (e.key === "ArrowUp") { move(Math.max(0, selected() - 1)); e.preventDefault(); }
-    else if (e.key === "Enter") { e.preventDefault(); pick(selected()); }
+    else if (e.key === "Enter") { e.preventDefault(); enter(e.repeat); }
   }
   function type(text: string) {
     pinned = null;
     moved = false;
+    cancelEnter();
+    // The rows change before the effect above can tell whether to wait.
+    if (text !== query()) waiting = true;
     setSelected(0);
     setQuery(text);
   }
-  return { query, type, sections, items, selected, select, pick, keydown };
+  return { query, type, sections, items, selected, hover, pick, keydown, cancelEnter };
 }
 
 // The field's attributes as a combobox over PaletteList.
@@ -295,7 +347,9 @@ export function comboboxProps(search: PaletteState, expanded: () => boolean) {
     "aria-expanded": expanded() ? "true" : "false",
     "aria-controls": "palette-list",
     "aria-autocomplete": "list",
-    get "aria-activedescendant"() { return expanded() && search.items().length ? `palette-opt-${search.selected()}` : undefined; }
+    get "aria-activedescendant"() { return expanded() && search.items().length ? `palette-opt-${search.selected()}` : undefined; },
+    // Leaving the field closes the results or hides the launcher.
+    onBlur: search.cancelEnter
   } as const;
 }
 
@@ -311,7 +365,7 @@ export function PaletteList(props: { search: PaletteState; class?: string }) {
               const idx = () => section.start + i();
               const detail = () => item.detail?.();
               return (
-                <li {...item.of} id={`palette-opt-${idx()}`} role="option" aria-selected={idx() === search.selected()} onClick={() => search.pick(idx())} onMouseMove={() => search.select(idx())}>
+                <li {...item.of} id={`palette-opt-${idx()}`} role="option" aria-selected={idx() === search.selected()} onClick={() => search.pick(item)} onMouseMove={() => search.hover(idx())}>
                   <Glyph of={item.glyph} /><span class="label">{item.label}</span>
                   <Show when={item.keys}>{(keys) => <kbd>{keyLabel(keys())}</kbd>}</Show>
                   <Show when={isRecord(item)}><span class="kind">{item.kind}{detail() ? ` · ${detail()}` : ""}</span></Show>
