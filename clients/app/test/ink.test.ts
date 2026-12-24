@@ -134,8 +134,10 @@ describe("ink", () => {
   describe("until the server has it", () => {
     const kept = memoryIdb();
     const open: { store: Store; cache: ReturnType<typeof inkCache> }[] = [];
+    // The local storage of the browser that the tabs are in.
+    let browser: ReturnType<typeof memoryStorage>;
     beforeAll(() => { vi.stubGlobal("indexedDB", kept.indexedDB); });
-    beforeEach(() => { kept.empty(); });
+    beforeEach(() => { kept.empty(); browser = memoryStorage(signedInHere); });
     afterEach(() => {
       for (const { store, cache } of open.splice(0)) { cache.close(); store.stop(); }
       Object.assign(kept.state, { unreadable: false, silent: "" });
@@ -158,7 +160,7 @@ describe("ink", () => {
         const send = () => server.fetch(url, init);
         return link.ink && new URL(String(url)).pathname.includes("/ink") ? link.ink(send, init ?? {}) : send();
       };
-      const store = new Store(memoryStorage(signedInHere), { fetch });
+      const store = new Store(browser, { fetch, session: memoryStorage() });
       const opened = { store, cache: inkCache(store), link };
       open.push(opened);
       return opened;
@@ -302,11 +304,15 @@ describe("ink", () => {
       [401, "Sign in again"], [408, "Timeout"], [425, "Too early"], [429, "Too many requests"], [409, "Ink changed meanwhile. Try again."]
     ])("keeps ink that the server answers with %i for the next session", async (status, error) => {
       const first = tab();
+      await first.store.refresh();
       first.link.ink = async () => new Response(JSON.stringify({ error }), { status });
       await first.cache.add(page, "x", DATA);
       first.cache.close();
       const server = fakeServer();
-      tab(server).cache.groups(page);
+      browser = memoryStorage(signedInHere);
+      const next = tab(server);
+      next.cache.groups(page);
+      await next.store.refresh();
       await vi.waitFor(() => expect(writes(server)).toEqual(["POST x"]));
     });
 
@@ -415,7 +421,7 @@ describe("ink", () => {
       await leaveWaiting("waiting");
       await settled();
       const server = fakeServer();
-      const store = new Store(memoryStorage(signedInHere), { fetch: server.fetch });
+      const store = new Store(browser, { fetch: server.fetch });
       await sendWaiting(store);
       await vi.waitFor(() => expect(writes(server)).toEqual(["POST waiting"]));
       open.push({ store, cache: inkCache(store) });
@@ -454,23 +460,211 @@ describe("ink", () => {
       }
     });
 
-    it("tells strokes apart that an earlier version kept without a uid", async () => {
-      const pending = ["a", "b"].map((id) => ({ method: "POST", id, body: { target_kind: "page", target_id: page.id, id, data: DATA } }));
-      await database("aquamarine-ink", "targets").transaction("readwrite", (store) => request(store.put({ rows: [], pending, at: 1 }, `${signedInHere.server}|a1|page:${page.id}`)));
+    // Ada and Ben are members of the one workspace. `sent`: each write that
+    // reached the server, with whose session it came in.
+    const ADA = { id: "u1", name: "Ada" }, BEN = { id: "u2", name: "Ben" };
+    function shared() {
       const server = fakeServer();
-      const first = tab(server);
-      first.link.ink = offline;
-      first.cache.groups(page);
+      const sent: string[] = [];
+      const visit = () => {
+        const opened = tab(server);
+        opened.link.ink = async (send, init) => {
+          const response = await send();
+          if (init.method === "POST") sent.push(`${server.me.user.id} ${JSON.parse(String(init.body)).id}`);
+          return response;
+        };
+        return opened;
+      };
+      const signIn = async (store: Store, user: typeof ADA) => {
+        server.me.user = user as never;
+        await store.finishSignIn({ token: "tok", user, accounts: server.me.accounts } as never);
+        await vi.waitFor(() => expect(store.personId()).toBe(user.id));
+      };
+      return { server, sent, visit, signIn };
+    }
+    const keptBefore = (ops: object[]) => database("aquamarine-ink", "targets").transaction("readwrite", (store) => request(store.put({ rows: [], pending: ops, at: 1 }, `${signedInHere.server}|a1|page:${page.id}`)));
+
+    it.each([["in the same window", false], ["after a restart", true]])("keeps a stroke for the person who drew it when someone else signs in %s", async (_when, restart) => {
+      const { server, sent, visit, signIn } = shared();
+      let app = visit();
+      await app.store.refresh();
+      const online = app.link.ink;
+      app.link.ink = offline;
+      await app.cache.add(page, "ada's", DATA);
       await settled();
-      const other = tab(server);
-      other.link.ink = (send, init) => (String(init.body ?? "").includes('"id":"b"') ? offline() : send());
-      other.cache.groups(page);
-      await vi.waitFor(() => expect(ids(server.state.ink)).toEqual(["a"]));
-      await other.cache.remove(page, "a");
-      first.link.ink = undefined;
-      first.cache.retry();
-      await vi.waitFor(() => expect(ids(server.state.ink)).toEqual(["b"]));
-      expect(writes(server).filter((write: string) => write === "POST a")).toHaveLength(1);
+      app.store.dropSession();
+      if (restart) {
+        app.cache.close();
+        app.store.stop();
+        app = visit();
+      } else app.link.ink = online;
+
+      await signIn(app.store, BEN);
+      const groups = app.cache.groups(page);
+      await app.cache.add(page, "ben's", DATA);
+      await settled();
+      expect(ids(groups())).toEqual(["ben's"]);
+      expect(sent).toEqual(["u2 ben's"]);
+
+      await app.store.signOut();
+      await signIn(app.store, ADA);
+      await vi.waitFor(() => expect(sent).toEqual(["u2 ben's", "u1 ada's"]));
+      expect(ids(server.state.ink)).toEqual(["ada's", "ben's"]);
+    });
+
+    it("doesn't send a stroke as the next person when its request fails after they signed in", async () => {
+      const { sent, visit, signIn } = shared();
+      const { store, cache, link } = visit();
+      await store.refresh();
+      const online = link.ink;
+      let fail!: (reason: Error) => void;
+      link.ink = (send, init) => (init.method === "POST" ? new Promise((_, reject) => { fail = reject; }) : send());
+      void cache.add(page, "ada's", DATA);
+      await vi.waitFor(() => expect(fail).toBeTypeOf("function"));
+      link.ink = online;
+      store.dropSession();
+      await signIn(store, BEN);
+      fail(new TypeError("offline"));
+      await settled();
+      await cache.add(page, "ben's", DATA);
+      await settled();
+      expect(sent).toEqual(["u2 ben's"]);
+    });
+
+    it("sends a stroke drawn before the app knew who was signed in, once it knows", async () => {
+      const { server, sent, visit } = shared();
+      const { store, cache } = visit();
+      server.state.down = true;
+      await cache.add(page, "x", DATA);
+      expect([store.personId(), ids(cache.groups(page)())]).toEqual([null, ["x"]]);
+      server.state.down = false;
+      await store.refresh();
+      await vi.waitFor(() => expect(sent).toEqual(["u1 x"]));
+    });
+
+    it("gives no one a stroke whose session ended before the app knew who drew it", async () => {
+      const { server, sent, visit, signIn } = shared();
+      const { store, cache } = visit();
+      server.state.down = true;
+      await cache.add(page, "x", DATA);
+      await settled();
+      store.dropSession();
+      server.state.down = false;
+      await signIn(store, BEN);
+      await settled();
+      expect([sent, cache.groups(page)()]).toEqual([[], []]);
+      expect(kept.stored("aquamarine-ink")).not.toContain('"method":"POST"');
+    });
+
+    it("takes a stroke off the screen for the next person, also when their keys can't be loaded", async () => {
+      const { server, visit, signIn } = shared();
+      server.state.ink = [row("sent")];
+      const { store, cache, link } = visit();
+      link.ink = (send, init) => (init.method === "POST" ? offline() : send());
+      await cache.add(page, "x", DATA);
+      await vi.waitFor(() => expect(ids(cache.groups(page)())).toEqual(["sent", "x"]));
+      const sealing = Object.getPrototypeOf(store.api.sealing) as { open(json: unknown): Promise<unknown> };
+      const opens = sealing.open;
+      const open = vi.spyOn(sealing, "open").mockImplementation(function (this: unknown, json) {
+        return Array.isArray(json) && json[0]?.target_kind ? Promise.reject(new Error("no keys")) : opens.call(this, json);
+      });
+      try {
+        store.dropSession();
+        await signIn(store, BEN);
+        await settled();
+        expect(cache.groups(page)()).toEqual([]);
+      } finally {
+        open.mockRestore();
+      }
+    });
+
+    it.each([["in the same window", false], ["in a window that never opened that workspace", true]])("keeps a stroke whose maker the app learned in another workspace, %s", async (_where, restart) => {
+      const { server, sent, visit, signIn } = shared();
+      const { accounts } = server.me;
+      server.me.accounts = [...accounts, { id: "a2", name: "Work" }];
+      let app = visit();
+      const online = app.link.ink;
+      app.link.ink = offline;
+      await app.cache.add(page, "x", DATA);
+      await settled();
+      expect(app.store.personId()).toBeNull();
+      if (restart) {
+        app.cache.close();
+        app.store.stop();
+        browser.setItem("account", "a2");
+        app = visit();
+        await app.store.refresh();
+      } else {
+        await app.store.switchWorkspace("a2");
+        app.link.ink = online;
+      }
+      await vi.waitFor(() => expect(app.store.personId()).toBe("u1"));
+      await settled();
+      expect([app.store.accountId, sent]).toEqual(["a2", []]);
+      await app.store.signOut();
+      server.me.accounts = accounts;
+      await signIn(app.store, ADA);
+      await vi.waitFor(() => expect(sent).toEqual(["u1 x"]));
+    });
+
+    it("keeps a stroke that was being sent when the app learned who drew it", async () => {
+      const { sent, visit, signIn } = shared();
+      const { store, cache, link } = visit();
+      const online = link.ink;
+      let fail!: (reason: Error) => void;
+      link.ink = (send, init) => (init.method === "POST" ? new Promise((_, reject) => { fail = reject; }) : send());
+      void cache.add(page, "x", DATA);
+      await vi.waitFor(() => expect(fail).toBeTypeOf("function"));
+      expect(store.personId()).toBeNull();
+      await store.refresh();
+      expect(store.personId()).toBe("u1");
+      link.ink = offline;
+      fail(new TypeError("offline"));
+      await settled();
+      await store.signOut();
+      link.ink = online;
+      await signIn(store, ADA);
+      await vi.waitFor(() => expect(sent).toEqual(["u1 x"]));
+    });
+
+    it("sends a stroke that an earlier version kept without a name as no one, also after a restart", async () => {
+      await keptBefore([{ method: "POST", uid: "1", id: "x", body: { target_kind: "page", target_id: page.id, id: "x", data: DATA } }]);
+      browser.setItem(`last_person:${signedInHere.server}|a1`, "u1");
+      const { server, sent, visit } = shared();
+      server.me.user = BEN as never;
+      // Ben's first session ends before the handwriting of the workspace is loaded.
+      const first = new Store(browser, { fetch: server.fetch, session: memoryStorage() });
+      await first.refresh();
+      await vi.waitFor(() => expect(browser.getItem(`last_person:${signedInHere.server}|a1`)).toBe("u2"));
+      first.stop();
+      const { store } = visit();
+      await store.refresh();
+      await settled();
+      expect(sent).toEqual([]);
+      expect(kept.stored("aquamarine-ink")).not.toContain('"method":"POST"');
+    });
+
+    it("shows a group to the next person while the last person's erase of it waits", async () => {
+      const { server, visit, signIn } = shared();
+      server.state.ink = [row("x")];
+      const { store, cache, link } = visit();
+      await store.refresh();
+      const groups = cache.groups(page);
+      await vi.waitFor(() => expect(ids(groups())).toEqual(["x"]));
+      const online = link.ink;
+      link.ink = offline;
+      await cache.remove(page, "x");
+      await settled();
+      store.dropSession();
+      link.ink = online;
+      await signIn(store, BEN);
+      await settled();
+      expect(ids(groups())).toEqual(["x"]);
+      expect(writes(server)).toEqual([]);
+      await store.signOut();
+      await signIn(store, ADA);
+      await vi.waitFor(() => expect(writes(server)).toEqual(["DELETE x"]));
+      expect(groups()).toEqual([]);
     });
   });
 });

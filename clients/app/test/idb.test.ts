@@ -45,7 +45,8 @@ const users: Record<string, () => { keep(name: string): unknown; list(): Promise
   ink: () => {
     const target = { kind: "page" as const, id: "p1" };
     const data: InkData = { v: 1, mode: "text", anchor: { quote: "Lunch", prefix: "", suffix: "", start: 0 }, strokes: "AQABAgA=", size: 0.15, color: null, pen: true };
-    const session = () => inkCache(new Store(memoryStorage(signedIn), { fetch: withoutInk(fakeServer().fetch) }));
+    const storage = memoryStorage(signedIn);
+    const session = () => inkCache(new Store(storage, { fetch: withoutInk(fakeServer().fetch) }));
     const mine = session();
     return {
       // Read from the fake: a transaction here would open the connection that the ink has to open again.
