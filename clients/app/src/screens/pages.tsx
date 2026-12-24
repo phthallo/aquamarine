@@ -3,7 +3,7 @@ import { Dynamic } from "solid-js/web";
 import type { AttachmentSource } from "./page_editor_common";
 import { watchItem } from "../web_watches";
 import { canvasLinkTitle } from "../note_links";
-import { Copy, Archive, ArchiveRestore, BookOpen, Calculator, CalendarDays, ChevronRight, CircleDot, Download, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, ImageDown, LayoutDashboard, LayoutGrid, LayoutTemplate, Link, List, MessageSquare, Minimize2, Pencil, PenTool, Plus, Rows3, Scissors, Star, Tag, Trash2 } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, Calculator, CalendarDays, ChevronRight, CircleDot, Download, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, ImageDown, LayoutDashboard, LayoutGrid, LayoutTemplate, Link, List, MessageSquare, Minimize2, Pencil, PenTool, Plus, Rows3, Scissors, Star, Tag, TextSearch, Trash2 } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import { isLocal, type Store } from "../store";
@@ -71,14 +71,15 @@ import { forgetDecision } from "../suggest_subject";
 import { waitingForKeys as waitingFor } from "../sealing";
 import type { SuggestionVerdict } from "../types";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
-import { inTauriMobile, openExternal, reloadApp } from "../platform";
+import { inTauri, inTauriMobile, openExternal, reloadApp } from "../platform";
 import { isMissingChunk, UPDATED } from "../chunks";
 import { confirmArchive } from "./takedown";
 import { confirm } from "./confirm";
 import { openNoteHistory } from "./note_history";
 import { newFromTemplate, setTemplate } from "./templates";
 import { PublishButton, confirmUnpublish, copyPublicLink, unpublishWithUndo } from "./publish";
-import { keyLabel, type Command } from "./palette";
+import { isMac, keyLabel, type Command } from "./palette";
+import type { Finder } from "../editor/find";
 import { noteMarks, reportViewing } from "./note_marks_load";
 import { hostFor } from "../extensions/host";
 import type { Upload } from "../attachments";
@@ -647,6 +648,29 @@ function PageEditor(props: PageViewProps) {
   createEffect(() => document.documentElement.toggleAttribute("data-writing", writing()));
   onCleanup(() => document.documentElement.removeAttribute("data-writing"));
 
+  // Find in the note, open while `finding` is above 0; it goes up each time
+  // it is asked for. A new note's id can come while it is open.
+  const [finding, setFinding] = createSignal(0);
+  const [finder, setFinder] = createSignal<Finder | null>(null);
+  const [prose, setProse] = createSignal<HTMLElement | null>(null);
+  const [findCard, setFindCard] = createSignal<typeof import("./note_find")>();
+  const loadFind = () => import("./note_find");
+  const canFind = () => page()?.kind !== "canvas" && !page()?.locked && !proposed() && !merging();
+  onMount(() => {
+    const idle = window.requestIdleCallback?.(() => void loadFind().catch(() => {}));
+    if (idle) onCleanup(() => window.cancelIdleCallback(idle));
+  });
+  async function openFind() {
+    // Keys typed while the card loads must not go into the note.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    await attempt(async () => {
+      const card = await loadFind();
+      if (disposed || !canFind()) return;
+      setFindCard(card);
+      setFinding(finding() + 1);
+    });
+  }
+
   // `file` for an embedded file, which is never a note to make.
   function openWiki(name: string, file = false): void {
     // A note still loading is not one to make.
@@ -733,6 +757,7 @@ function PageEditor(props: PageViewProps) {
     ].filter((_, i) => MODES[i] !== mode());
     modes.push({ label: writing() ? "Leave writing mode" : "Writing mode", glyph: writing() ? Minimize2 : Focus, keys: "Mod+Shift+Enter", aliases: ["focus mode", "zen", "distraction free"], run: toggleWriting });
     if (mode() !== "read") modes.push({ label: "Open suggestion at cursor", glyph: CircleDot, keys: "Alt+Enter", aliases: ["suggestion", "dot"], run: () => openSuggestion?.() });
+    if (canFind()) modes.push({ label: mode() === "read" ? "Find in note" : "Find and replace", glyph: TextSearch, keys: "Mod+F", aliases: ["find in note", "search in note", "replace"], run: openFind });
     const p = serverId() ? page() : undefined;
     if (!p) return modes;
     const live = !p.archived_at && p.publication?.live;
@@ -776,6 +801,15 @@ function PageEditor(props: PageViewProps) {
       if (e.key === "Escape" && writing()) {
         e.preventDefault();
         setWriting(false);
+        return true;
+      }
+      // In place of the browser's find, which can't replace and misses the
+      // lines source mode has not drawn. Pressed again in the card, it
+      // opens the browser's; the installed app has none.
+      if ((isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f" && canFind()) {
+        if (!inTauri() && document.activeElement?.closest(".note-find")) return false;
+        e.preventDefault();
+        void openFind();
         return true;
       }
       if (mod && e.key === "e") {
@@ -948,7 +982,7 @@ function PageEditor(props: PageViewProps) {
                 <IconButton size="sm" label="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></IconButton>
                 <IconButton size="sm" label="Delete" title="Delete for good" onClick={async () => { if (await deleteForever(props.store, p())) props.nav.go("pages"); }}><Trash2 size={14} /></IconButton>
               </Show>
-              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} onWriting={eink() || folded() ? toggleWriting : undefined} onPublish={eink() || folded() ? () => openPublish?.() : undefined} folded={folded() ? { mode: mode(), onMode: switchTo, starred: !!p().favorite, onStar: () => attempt(() => props.store.favoritePage(p().id)) } : undefined} hideTrigger={phone()} open={optionsAt() !== null} anchor={optionsAt()} onOpenChange={(open) => { if (!open) setOptionsAt(null); }} title={title()} body={body()} onGraph={() => showGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} onConvert={p().locked ? undefined : convertTo} onExport={p().kind === "canvas" ? exportCanvas : undefined} /></Show>
+              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} onWriting={eink() || folded() ? toggleWriting : undefined} onPublish={eink() || folded() ? () => openPublish?.() : undefined} folded={folded() ? { mode: mode(), onMode: switchTo, starred: !!p().favorite, onStar: () => attempt(() => props.store.favoritePage(p().id)) } : undefined} hideTrigger={phone()} open={optionsAt() !== null} anchor={optionsAt()} onOpenChange={(open) => { if (!open) setOptionsAt(null); }} title={title()} body={body()} onFind={canFind() ? { label: mode() === "read" ? "Find in note" : "Find and replace", run: () => void openFind() } : undefined} onGraph={() => showGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} onConvert={p().locked ? undefined : convertTo} onExport={p().kind === "canvas" ? exportCanvas : undefined} /></Show>
             </span>
           )}
         </Show>
@@ -1049,6 +1083,9 @@ function PageEditor(props: PageViewProps) {
       <Show when={writing()}>
         <button type="button" class="writing-exit" aria-label="Leave writing mode" title="Leave writing mode (Esc)" onClick={() => setWriting(false)}><Minimize2 size={14} /></button>
       </Show>
+      <Show when={finding() > 0 && canFind() && headEl()}>
+        <Dynamic component={findCard()!.NoteFind} finder={finder()} prose={prose()} head={headEl()!} opened={finding()} onClose={() => setFinding(0)} />
+      </Show>
       <div class="note-head" ref={(el) => { setHeadEl(el); queueMicrotask(() => setNoteRoot(el.parentElement ?? undefined)); }}>
       <div class="toolbar" classList={{ folded: folded() }}>
         <span class="toolbar-start">
@@ -1085,7 +1122,7 @@ function PageEditor(props: PageViewProps) {
       <Show when={!proposed() && !merging()}><Show
         when={mode() !== "read" && !page()?.locked && !waitingForKeys()}
         fallback={
-          <Reader store={props.store} body={body()} onEdit={edit} openLink={openLink} openFile={openFile} ink={inkTarget() ? { target: inkTarget()!, tool: inkTool, setTool: setInkTool } : null} />
+          <Reader store={props.store} body={body()} proseRef={setProse} onEdit={edit} openLink={openLink} openFile={openFile} ink={inkTarget() ? { target: inkTarget()!, tool: inkTool, setTool: setInkTool } : null} />
         }
       >
         <Editor
@@ -1101,6 +1138,7 @@ function PageEditor(props: PageViewProps) {
           onOpen={openLink}
           opened={openedProperties()}
           ref={(focus) => { focusEditor = focus; focusWhenReady(); }}
+          findRef={setFinder}
           suggestRef={(open) => { openSuggestion = open; }}
           onAsked={() => void marks.load()}
         />
@@ -1151,7 +1189,7 @@ function UploadSummary(props: { store: Store; uploads: Upload[] }) {
 // The note's … menu. On a phone it has no button of its own: More opens it,
 // under `anchor`.
 // `folded`: the header's mode switch and Star, for a pane too narrow to show them.
-function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void) | undefined; onPublish?: (() => void) | undefined; folded?: { mode: Mode; onMode: (mode: Mode) => void; starred: boolean; onStar: () => void } | undefined; title: string; body: string; onGraph: () => void; onHistory: () => void; onProperties: (patch: Record<string, string | null>) => void; onConvert?: ((to: RecordKind, mode: ConvertMode) => void) | undefined; onExport?: ((format: "svg" | "png") => void) | undefined; hideTrigger: boolean; open: boolean; anchor: DOMRect | null; onOpenChange: (open: boolean) => void }) {
+function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void) | undefined; onPublish?: (() => void) | undefined; folded?: { mode: Mode; onMode: (mode: Mode) => void; starred: boolean; onStar: () => void } | undefined; title: string; body: string; onFind?: { label: string; run: () => void } | undefined; onGraph: () => void; onHistory: () => void; onProperties: (patch: Record<string, string | null>) => void; onConvert?: ((to: RecordKind, mode: ConvertMode) => void) | undefined; onExport?: ((format: "svg" | "png") => void) | undefined; hideTrigger: boolean; open: boolean; anchor: DOMRect | null; onOpenChange: (open: boolean) => void }) {
   const [triggered, setTriggered] = createSignal(false);
   // Values per line live in the frontmatter, so they reach the workspace
   // folder and Obsidian keeps them.
@@ -1218,6 +1256,7 @@ function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void
           <DropdownMenuSeparator />
         </Show>
         <Show when={props.folded}>{(f) => <DropdownMenuItem onSelect={f().onStar}><Star size={14} fill={f().starred ? "currentColor" : "none"} />{f().starred ? "Unstar" : "Star"}</DropdownMenuItem>}</Show>
+        <Show when={props.onFind}>{(f) => <DropdownMenuItem onSelect={f().run}><TextSearch size={14} />{f().label}<DropdownMenuShortcut>{keyLabel("Mod+F")}</DropdownMenuShortcut></DropdownMenuItem>}</Show>
         <DropdownMenuItem onSelect={props.onGraph}><Network size={14} />Graph</DropdownMenuItem>
         <DropdownMenuItem onSelect={props.onHistory}><History size={14} />History</DropdownMenuItem>
         <Show when={props.onPublish}>{(run) => <DropdownMenuItem onSelect={run()}><Globe size={14} />Publish</DropdownMenuItem>}</Show>
@@ -1312,7 +1351,7 @@ const VERDICT: Record<SuggestionVerdict, string> = { accepted: "Added", dismisse
 // Edit and source modes: the frontmatter fields above the editor. Tags,
 // category and date live in the frontmatter, so an edit in either place
 // shows in the other.
-function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string; file?: boolean }) => void; opened: NoteProperty[]; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void; onAsked: () => void }) {
+function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string; file?: boolean }) => void; opened: NoteProperty[]; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void; findRef: (finder: Finder | null) => void; onAsked: () => void }) {
   const store = useStore(props.store);
   const linkTarget = createMemo(() => store().linkResolver());
   const host = () => hostFor(props.store);
@@ -1421,9 +1460,9 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
         </Show>}>
           <Show
             when={props.source}
-            fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} onDraftDiscard={discardDraft} />}
+            fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} findRef={props.findRef} onDraftDiscard={discardDraft} />}
           >
-            <SourceEditor body={props.body} onBody={typed} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} />
+            <SourceEditor body={props.body} onBody={typed} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} findRef={props.findRef} />
           </Show>
         </Suspense>
       </ErrorBoundary>
@@ -1493,13 +1532,14 @@ function propDate(value: string) {
   return d.getFullYear() === new Date().getFullYear() ? fmtDate(d) : fmtFullDate(d);
 }
 
-function Reader(props: { store: Store; body: string; onEdit: () => void; openLink: (link: { wiki?: string; href?: string; text?: string }) => void; openFile: (name: string) => void; ink: { target: Target; tool: () => MouseTool; setTool: (tool: MouseTool) => void } | null }) {
+function Reader(props: { store: Store; body: string; proseRef: (el: HTMLElement | null) => void; onEdit: () => void; openLink: (link: { wiki?: string; href?: string; text?: string }) => void; openFile: (name: string) => void; ink: { target: Target; tool: () => MouseTool; setTool: (tool: MouseTool) => void } | null }) {
   const store = useStore(props.store);
   const props_ = () => Object.entries(properties(props.body)).filter(([k, v]) => v.trim() && k !== "untrusted");
   const html = () => { const target = store().linkResolver(); return render(withSums(props.body), { exists: (t: string) => target(t) != null, attachment: store().attachments.lookup }); };
   const heads = () => outline(props.body) as { level: number; text: string }[];
   let prose: HTMLDivElement | undefined;
-  const drawn = (el: HTMLDivElement) => { prose = el; fitTables(el); };
+  const drawn = (el: HTMLDivElement) => { prose = el; fitTables(el); props.proseRef(el); };
+  onCleanup(() => props.proseRef(null));
 
   function click(e: MouseEvent) {
     const image = (e.target as HTMLElement).closest<HTMLElement>("img[data-attachment]");

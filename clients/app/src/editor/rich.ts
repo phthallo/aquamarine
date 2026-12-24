@@ -615,17 +615,17 @@ class CalloutView implements NodeView {
   }
 }
 
-const isDraft = (node: Node) => calloutType(String(node.attrs.kind)) === "draft";
+export const isDraft = (node: Node) => calloutType(String(node.attrs.kind)) === "draft";
 let draftBodies = 0;
 const draftViews = new WeakMap<globalThis.Node, DraftCalloutView>();
 
-// A caret moved into a folded draft's hidden body, as the arrow keys can,
-// unfolds it, so nothing is typed out of sight.
-function openDraftAtCaret(view: EditorView) {
-  const { $from } = view.state.selection;
-  for (let depth = $from.depth; depth > 0; depth--) {
-    if ($from.node(depth).type !== n.callout) continue;
-    const dom = view.nodeDOM($from.before(depth));
+// Unfolds the drafts around a position in their hidden bodies. The arrow
+// keys can move the caret into one, where typing would be out of sight.
+export function openDraftAt(view: EditorView, pos: number) {
+  const at = view.state.doc.resolve(pos);
+  for (let depth = at.depth; depth > 0; depth--) {
+    if (at.node(depth).type !== n.callout) continue;
+    const dom = view.nodeDOM(at.before(depth));
     const draft = dom ? draftViews.get(dom) : undefined;
     if (draft && !draft.open) {
       draft.open = true;
@@ -744,10 +744,18 @@ class RawView implements NodeView {
   ignoreMutation() { return true; }
 }
 
-// A link labelled with its own address shows a readable label instead,
-// until the cursor enters it; the text in the page stays as written. So
-// does a Markdown link to a daily note named by its title, which shows the
-// day as a wikilink does. Links to notes that do not exist look missing.
+// The label shown for a link in place of its text: a readable one for a link
+// labelled with its own address, and the day for a Markdown link to a daily
+// note named by its title, as a wikilink shows it.
+export function readableLabel(text: string, href: string) {
+  const note = pathLinkName(href);
+  if (!note) return isRawLabel(text, href) ? urlLabel(href) : null;
+  const day = text.trim() === note ? linkText(note) : note;
+  return day === note ? null : day;
+}
+
+// A link shows its readable label until the cursor enters it; the text in
+// the page stays as written. Links to notes that do not exist look missing.
 function urlLabels(exists?: (title: string) => boolean) {
   return new Plugin({
     props: {
@@ -770,8 +778,7 @@ function urlLabels(exists?: (title: string) => boolean) {
           const missing = !!note && !!exists && !exists(note);
           if (note) found.push(Decoration.inline(pos, to, { class: missing ? "note-link missing" : "note-link" }));
           if (end >= pos && at <= to) return;
-          const day = note && node.text!.trim() === note ? linkText(note) : null;
-          const label = day && day !== note ? day : !note && isRawLabel(node.text!, href) && urlLabel(href);
+          const label = readableLabel(node.text!, href);
           if (!label) return;
           found.push(Decoration.inline(pos, to, { class: "url-raw" }));
           found.push(Decoration.widget(pos, () => {
@@ -1003,7 +1010,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
     dispatchTransaction(tr) {
       const next = view.state.apply(tr);
       view.updateState(next);
-      if (tr.selectionSet) openDraftAtCaret(view);
+      if (tr.selectionSet) openDraftAt(view, view.state.selection.from);
       if (tr.docChanged) options.onChange(next.doc);
       options.onSelection(view);
     }

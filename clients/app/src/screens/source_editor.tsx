@@ -6,6 +6,8 @@ import { createSource, syncSource } from "../editor/source";
 import { refreshSourceSuggestions, sourceSuggestions } from "../editor/suggest_source";
 import { watchPastes, type PasteHost } from "../editor/paste";
 import { pasteOffersExtension } from "../editor/paste_source";
+import type { Finder } from "../editor/find";
+import { sourceFinder } from "../editor/find_source";
 import { noteSuggestions, type SuggestSource } from "./note_suggestions";
 import type { NoteEdit } from "../attachments";
 import { referenceMarkdown } from "../references";
@@ -16,9 +18,11 @@ import { sourceTextBefore, sourceTriggerHint } from "../editor/source_trigger";
 import { COARSE, useMedia } from "../ui/responsive";
 
 // Source mode: the whole body, frontmatter included, as Markdown text.
-export function SourceEditor(props: { body: string; onBody: (body: string) => void; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void }) {
+export function SourceEditor(props: { body: string; onBody: (body: string) => void; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void; findRef?: ((finder: Finder | null) => void) | undefined }) {
   let host!: HTMLDivElement;
   let view: SourceView | undefined;
+  // Auto makes no records from lines that a replacement changed.
+  const find = sourceFinder((change) => suggestions.outside(change));
   const coarse = useMedia(COARSE);
   const suggestions = noteSuggestions(() => props.suggest ?? null, {
     link(from, to, link) {
@@ -147,7 +151,7 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
       onFiles: props.attachments ? addFiles : undefined,
       onKey: (e) => picker.key(e) || suggestions.key(e),
       onCursor: (v) => picker.update(typed(v)),
-      extensions: [pasteOffersExtension(paste), sourceSuggestions(suggestions.hooks),
+      extensions: [find.extension, pasteOffersExtension(paste), sourceSuggestions(suggestions.hooks),
         // Only the lines near the window are drawn; the rest get their dots as they are scrolled to.
         EditorView.updateListener.of((u) => { if (u.viewportChanged || u.geometryChanged) suggestions.measure(); }),
         sourceTriggerHint({ chars: () => picker.chars(), shown: () => !coarse(), onOpen: (v) => picker.openHere(typed(v)) }),
@@ -162,6 +166,8 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
     const stopEditing = props.attachments?.editing(noteEdit);
     if (stopEditing) onCleanup(stopEditing);
     props.ref?.(() => view?.focus());
+    props.findRef?.(find.finder);
+    onCleanup(() => props.findRef?.(null));
   });
   createEffect(on(() => props.body, (body) => { if (view) suggestions.outside(() => syncSource(view!, body)); }, { defer: true }));
   onCleanup(() => { view?.destroy(); view = undefined; });
