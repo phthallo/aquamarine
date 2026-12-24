@@ -1234,7 +1234,10 @@ describe("page", () => {
   it("asks the AI about changed paragraphs only, and links words it says are the same as an existing task", async () => {
     const server = fakeServer({
       pages: [{ id: "p1", title: "Trip", body: "Written before today.\n", updated_at: "2026-11-01T10:00:00Z" }],
-      tasks: [{ id: "t9", title: "Weekly review", status: "inbox", position: 1, tags: [] }],
+      tasks: [
+        { id: "t9", title: "Weekly review", status: "inbox", position: 1, tags: [] },
+        { id: "long", title: "Slides ".repeat(43), status: "inbox", position: 2, tags: [] }
+      ],
       // The first accept earns the trust offer.
       preferences: { trust_after: 1 }
     });
@@ -1265,7 +1268,8 @@ describe("page", () => {
     expect(mark.textContent).toBe("weekly review");
     expect(mark.getAttribute("spellcheck")).toBe("false");
     expect(asked.map((r) => r.paragraphs.map((p) => p.text))).toEqual([["Prep slides for the weekly review."]]);
-    expect(asked[0].candidates?.map((c) => c.id)).toContain("t9");
+    // The server refuses the request for a title over 200 characters.
+    expect(asked[0].candidates?.map((c) => [c.id, c.title.length])).toEqual([["t9", 13], ["long", 200]]);
 
     dotNamed(screen.el, "Link to Weekly review").click();
     const card = q<HTMLElement>(panel(), "[aria-label='New task']");

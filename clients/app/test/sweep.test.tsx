@@ -74,6 +74,10 @@ function sweepServer(same?: string) {
     if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
     const body = JSON.parse(String(init.body)) as AiSuggestionRequest;
     asked.push(body);
+    // The server's limits on candidates, as the contract suite checks them.
+    const refused = (error: string) => new Response(JSON.stringify({ error }), { status: 422, headers: { "Content-Type": "application/json" } });
+    if ((body.candidates?.length ?? 0) > 20) return refused("Candidates are too many (maximum is 20)");
+    if (body.candidates?.some((c) => [...c.title].length > 200)) return refused("Candidate title is too long (maximum is 200 characters)");
     const suggestions = body.paragraphs.flatMap((p) => {
       const found = [["email the plumber", "Email the plumber"], ["email Tim", "Email Tim"], ["renew my passport", "Renew passport"]].find(([quote]) => p.text.includes(quote));
       if (!found) return [];
@@ -196,6 +200,22 @@ describe("journal sweep in today's tray", () => {
     await openChat(store);
     await vi.waitFor(() => expect(server.me.account.preferences.journal_swept_on).toBe("2026-11-03 17:00"));
     expect(asked.map((r) => r.paragraphs.length)).toEqual([8, 2]);
+    store.stop();
+  });
+
+  it("finds tasks in a workspace with many open tasks, sending those the entries may be about", async () => {
+    const { server, asked, fetch } = sweepServer();
+    const open = (id: string, title: string, due_on: string | null = null) => ({ id, title, status: "inbox", position: 3, tags: [], due_on });
+    server.state.tasks.push(
+      ...Array.from({ length: 23 }, (_, i) => open(`far${i}`, `Chapter ${i + 1} draft`, "2027-06-01")),
+      open("long", `Leak ${"🚰 drip ".repeat(35)}`.trim()),
+      open("near", "Water the garden", "2026-11-04")
+    );
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await openChat(store);
+    await vi.waitFor(() => expect([...document.querySelectorAll(".needs-group .needs-text")].map((c) => c.firstChild!.textContent)).toEqual(["Email the plumber"]));
+    expect(asked[0].candidates?.map((c) => c.id)).toEqual(["long", "near"]);
     store.stop();
   });
 

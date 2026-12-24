@@ -485,10 +485,14 @@ export const candidateDay = (c: AiCandidate) => (c.start ?? c.due ?? "").slice(0
 
 export const CANDIDATE_WINDOW = 14;
 export const MAX_CANDIDATES = 20;
+// The longest title the server takes. A task's or event's own may be longer.
+const CANDIDATE_TITLE_CHARS = 200;
 
 // Records the paragraphs may be about: those within two weeks of a day
 // they name, and those sharing title words with them, the closest first.
-export function pickCandidates(records: AiCandidate[], days: string[], text: string): AiCandidate[] {
+// With `allIfFew`, all of them when the server takes that many.
+export function pickCandidates(records: AiCandidate[], days: string[], text: string, allIfFew = false): AiCandidate[] {
+  const all = allIfFew && records.length <= MAX_CANDIDATES;
   const words = titleWords(text);
   const wanted = days.map(dayNumber);
   return records
@@ -497,10 +501,10 @@ export function pickCandidates(records: AiCandidate[], days: string[], text: str
       const gap = day && wanted.length ? Math.min(...wanted.map((w) => Math.abs(dayNumber(day) - w))) : Infinity;
       return { c, gap, both: shared(titleWords(c.title), words) };
     })
-    .filter((x) => x.gap <= CANDIDATE_WINDOW || x.both > 0)
+    .filter((x) => all || x.gap <= CANDIDATE_WINDOW || x.both > 0)
     .sort((a, b) => b.both - a.both || a.gap - b.gap)
     .slice(0, MAX_CANDIDATES)
-    .map((x) => x.c);
+    .map(({ c }) => ({ ...c, title: [...c.title].slice(0, CANDIDATE_TITLE_CHARS).join("") }));
 }
 
 // The device's guess at a record the sentence is about, for when the
