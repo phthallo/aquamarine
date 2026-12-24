@@ -1302,27 +1302,34 @@ async fn system(
         + &personal)
 }
 
-/// Names the services a workflow uses whose sign-in ended, as their tools
-/// are missing from the run.
+/// Names the services that aren't signed in, as their tools are missing from
+/// the run: those a workflow uses, or all of the member's in a chat.
 async fn signed_out_rule(conn: &mut PgConnection, run: &Run) -> Result<String, Stop> {
-    let used = remote_servers(&run.context);
-    if used.is_empty() {
+    let from_device = |key: &str| run.context.get(key) == Some(&Value::Bool(true));
+    let used = unattended(&run.context).then(|| remote_servers(&run.context));
+    // A device's chat is offered no service, signed in or not.
+    if used.is_none() && (from_device("device_notes") || from_device("device_loop")) {
         return Ok(String::new());
     }
     let names: Vec<String> = servers::of_user(conn, run.user_id)
         .await?
         .iter()
-        .filter(|s| used.contains(&s.id) && s.enabled && !s.authorized())
+        .filter(|s| used.as_ref().is_none_or(|used| used.contains(&s.id)))
+        .filter(|s| s.enabled && !s.authorized())
         .map(|s| s.name().to_string())
         .collect();
-    Ok(match names.as_slice() {
-        [] => String::new(),
-        names => format!(
-            "The sign-in of these services has ended, so their tools are missing: {}. \
-Say in your reply that the user needs to sign in to them again.\n",
-            names.join(", ")
-        ),
-    })
+    if names.is_empty() {
+        return Ok(String::new());
+    }
+    let say = if used.is_some() {
+        "Say in your reply that the user needs to sign in to them again."
+    } else {
+        "When a request needs one of them, say that the user has to sign in to it first. Otherwise don't mention them."
+    };
+    Ok(format!(
+        "These services aren't signed in, so their tools are missing: {}. {say}\n",
+        names.join(", ")
+    ))
 }
 
 /// The rule of a search-first question (G34).
