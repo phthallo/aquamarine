@@ -112,7 +112,9 @@ describe("titles from a sentence", () => {
     "{lunch} at 1pm",
     "{dinner with Theo} saturday 7pm",
     "{pay rent} every friday",
-    "{gym} every other friday"
+    "{gym} every other friday",
+    "{between friday}",
+    "on friday or monday {call mum}"
   ])("a link leaves a day at either end as text: %s", (marked) => {
     expect(linked(marked)).toBe(marked);
   });
@@ -196,7 +198,13 @@ describe("titles from a sentence", () => {
     ["Tuesday dentist, and car wash Friday", ["Tuesday", "Friday"], ["dentist", "car wash"]],
     ["dentist Tue and Fri", ["Tue", "Fri"], ["dentist", "dentist"]],
     ["Tue dentist Fri haircut", ["Tue", "Fri"], ["dentist", "haircut"]],
-    ["Dentist on Tue haircut Fri", ["on Tue", "Fri"], ["Dentist", "haircut"]]
+    ["Dentist on Tue haircut Fri", ["on Tue", "Fri"], ["Dentist", "haircut"]],
+    // Joining words alone are no title.
+    ["from friday to monday call mum", ["friday", "monday"], ["call mum", "call mum"]],
+    ["until friday and by monday call mum", ["friday", "monday"], ["call mum", "call mum"]],
+    ["on friday or monday, log on", ["on friday", "monday"], ["log on", "log on"]],
+    ["from monday to friday", ["monday", "friday"], ["", ""]],
+    ["in on friday or monday", ["on friday", "monday"], ["", ""]]
   ])("each of two days takes the words beside it: %s", (text, phrases, titles) => {
     const days = phrases.map((p) => ({ from: text.indexOf(p), to: text.indexOf(p) + p.length }));
     expect(days.map((d) => sentenceTitle(text, d.from, d.to, days))).toEqual(titles);

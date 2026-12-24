@@ -20,12 +20,14 @@ export function richBlocks(doc: Node): Block[] {
     let text = "";
     let struck = node.childCount > 0;
     const linked: NonNullable<Block["linked"]> = [];
+    const code: { at: number; text: string }[] = [];
     node.forEach((child) => {
       if (child.isText && child.text!.trim() && !child.marks.some((m) => m.type === schema.marks.strike)) struck = false;
       const hidden = !child.isText || child.marks.some((m) => m.type === schema.marks.link || m.type === schema.marks.code);
       const mark = child.marks.find((m) => m.type === schema.marks.link);
       if (child.type === schema.nodes.reference) linked.push({ at: text.length, size: child.nodeSize, text: String(child.attrs.label), href: String(child.attrs.href) });
       else if (child.isText && mark) linked.push({ at: text.length, size: child.nodeSize, text: child.text!, href: String(mark.attrs.href) });
+      else if (child.isText && hidden) code.push({ at: text.length, text: child.text! });
       else if (child.type === schema.nodes.wikilink) {
         linked.push({ at: text.length, size: child.nodeSize, text: wikiTarget(String(child.attrs.raw)), href: "" });
         // The day in words before a bare daily-note link is the link's.
@@ -35,6 +37,7 @@ export function richBlocks(doc: Node): Block[] {
       }
       text += hidden ? MASK.repeat(child.nodeSize) : child.text!;
     });
+    const words = code.reduce((all, c) => all.slice(0, c.at) + c.text + all.slice(c.at + c.text.length), text);
     const box = parent?.type === schema.nodes.list_item && parent.attrs.checked === false && parent.firstChild === node;
     const task = box || isTodo(text);
     const at = doc.resolve(pos);
@@ -42,7 +45,7 @@ export function richBlocks(doc: Node): Block[] {
     for (let d = at.depth; d > 0; d--) if (at.node(d).type === schema.nodes.list_item) level++;
     const shape = level ? { level } : node.type === schema.nodes.heading ? { heading: node.attrs.level as number } : {};
     const checked = parent?.type === schema.nodes.list_item && parent.attrs.checked === true && parent.firstChild === node;
-    blocks.push({ from: pos + 1, text, task, ...(box ? { box } : {}), ...shape, ...(checked || (struck && text.trim()) ? { done: true } : {}), ...(checked ? { ticked: true } : {}), ...(linked.length ? { linked } : {}) });
+    blocks.push({ from: pos + 1, text, ...(code.length ? { words } : {}), task, ...(box ? { box } : {}), ...shape, ...(checked || (struck && text.trim()) ? { done: true } : {}), ...(checked ? { ticked: true } : {}), ...(linked.length ? { linked } : {}) });
     return false;
   });
   return blocks;

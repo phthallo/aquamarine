@@ -123,7 +123,13 @@ describe("the name of a dot over a day", () => {
     ["buy milk, coffee by friday", "Add task: buy milk, coffee, due Fri 18 Dec"],
     ["need to buy milk, coffee by 5pm friday", "Add task: buy milk, coffee, due Fri 18 Dec, 17:00"],
     ["- [ ] book hotel, flight by friday", "Add task: book hotel, flight, due Fri 18 Dec"],
-    ["buy milk friday, coffee by saturday", "2 suggestions: Add task: buy milk, due Fri 18 Dec; Add task: coffee, due Sat 19 Dec"]
+    ["buy milk friday, coffee by saturday", "2 suggestions: Add task: buy milk, due Fri 18 Dec; Add task: coffee, due Sat 19 Dec"],
+    // Inline code is part of the title.
+    ["call `mum` on friday", "Add task: call mum, due Fri 18 Dec"],
+    ["`gym` with Theo saturday 7pm", "Add event: gym with Theo, Sat 19 Dec, 19:00"],
+    ["on friday call **`mum`**", "Add task: call mum, due Fri 18 Dec"],
+    ["call **my `mum`** on friday", "Add task: call my mum, due Fri 18 Dec"],
+    ["- [ ] call `mum`, fix `a, b` by friday", "Add task: call mum, fix a, b, due Fri 18 Dec"]
   ])("%s", async (body, name) => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 9) });
     onTestFinished(() => { vi.useRealTimers(); });
@@ -156,6 +162,8 @@ describe("the day of a task made from the note", () => {
     ["call mum on friday #family", "<call mum on friday #family>", /^$/],
     ["finish the report by the end of friday", "<finish the report> by the end of friday", /^$/],
     ["dentist friday", "<dentist friday>", /^$/, "Dentist friday"],
+    // The other day of the range has no words left for a title.
+    ["from friday to monday call mum", "from friday to monday <call mum>", /^Add task, due [^;:]*$/],
     // The other plan of the line is still offered.
     ["dentist friday, then lunch on monday", "<dentist> friday, then lunch on monday", /^Add (task|event): lunch, [^;]*$/],
     ["call mum on friday and email dad on monday", "<call mum> on friday and email dad on monday", /^Add task: email dad, [^;]*$/]

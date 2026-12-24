@@ -696,17 +696,21 @@ const WRITTEN_LINK = /\[\[[^\]\n]*\]\]|\[[^\]\n]*\]\(([^)\s]*)\)/g;
 // `text` with its Markdown links as the words they show.
 const labelled = (text: string) => text.replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, "$1");
 
+// The text of `block` that titles are made of.
+const titleText = (block: Block) => block.words ?? block.text;
+
 // The words in [start, end) of `block`, with its links as the words they
 // show.
 function shownWords(block: Block, start: number, end: number): string {
+  const words = titleText(block);
   let text = "";
   let at = start;
   for (const l of block.linked ?? []) {
     if (l.at < at || l.at >= end) continue;
-    text += block.text.slice(at, l.at) + l.text;
+    text += words.slice(at, l.at) + l.text;
     at = Math.min(l.at + l.size, end);
   }
-  return labelled(text + block.text.slice(at, end));
+  return labelled(text + words.slice(at, end));
 }
 
 // The links in `block` that hold `text` as part of them.
@@ -1800,7 +1804,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const start = block.text.match(/^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|>\s*)?/)![0].length;
       const end = block.text.trimEnd().length;
       if (end <= start) continue;
-      const title = sentenceTitle(block.text, start, start);
+      const title = sentenceTitle(titleText(block), start, start);
       if (!title) continue;
       const kind = "task";
       const fields: Fields = { title };
@@ -1908,8 +1912,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const [a, b] = [from - block.from, to - block.from];
     const days = daysIn(block);
     // "Fri" in "dentist Tue and Fri" has no words but the title "dentist".
-    const title = days.some((d) => d.from === a && d.to === b) ? sentenceTitle(block.text, a, b, days) : "";
-    const text = `${shownWords(block, ...clauseBounds(block.text, a, b, days))}. ${title}`;
+    const title = days.some((d) => d.from === a && d.to === b) ? sentenceTitle(titleText(block), a, b, days) : "";
+    const text = `${shownWords(block, ...clauseBounds(titleText(block), a, b, days))}. ${title}`;
     if (server) {
       const record = records.find((r) => r.id === server.id);
       return record && !namesDiffer(text, record.title) ? { record, p: server.p } : null;
@@ -2488,7 +2492,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // beside it, whose link leaves the day as text. A day with words of its
   // own past a comma or an "and" is that record's only when the two agree.
   function datedByLink(s: SuggestSource, block: Block, from: number, to: number, ref: Pick<DateRef, "date">) {
-    const beside = linkBeside(block.text, from - block.from, to - block.from, daysIn(block));
+    const beside = linkBeside(titleText(block), from - block.from, to - block.from, daysIn(block));
     if (!beside?.apart) return !!beside;
     const href = writtenIn(block.from, block.text).find((w) => w.start === beside.link.from)?.href.match(/^aquamarine:aquamarine\/(task|event)-(.+)$/);
     const now = href && s.current({ type: href[1] as "task" | "event", id: href[2] });
@@ -2567,12 +2571,12 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
 
   function localTitle(from: number, to: number) {
     const block = blockAt(from);
-    return block ? sentenceTitle(block.text, from - block.from, to - block.from, daysIn(block)) : "";
+    return block ? sentenceTitle(titleText(block), from - block.from, to - block.from, daysIn(block)) : "";
   }
 
   // [start, end) of the words localTitle takes, the day included.
   function localWords(block: Block, from: number, to: number) {
-    return titleBounds(block.text, from - block.from, to - block.from, daysIn(block)).map((at) => at + block.from);
+    return titleBounds(titleText(block), from - block.from, to - block.from, daysIn(block)).map((at) => at + block.from);
   }
 
   // People named in the sentence around [from, to), linked to what is made.

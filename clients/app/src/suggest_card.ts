@@ -15,6 +15,9 @@ const CLAUSE_BREAK = /(?:[;]\s*|,\s+(?=(?:so|but|then|because|and then|which|aft
 const LEADING_FILLER = /^(?:(?:so|and|then|but|also|ok|okay|well|because|i|we|gotta|got\s+to|(?:need|have|has)\s+(?:to|2)|must|pls|plz|please|don'?t\s+forget(?:\s+to)?|remember\s+to|todo:?)\b[\s,:]*)+/i;
 const DANGLING = /\s+(?:for|on|at|by|due|from|until|till|in|to|before|b4)$/i;
 const DANGLING_ONLY = /(?:^|\s)(?:for|on|at|by|due|from|until|till|in|to|before|b4)\s*$/i;
+// Words that join a day to others, with none of their own to say: the "to" of
+// "from friday to monday".
+const JOINING_ONLY = /^(?:(?:for|on|at|by|due|from|until|till|in|to|before|b4|after|between|through|and|or|then|plus|also|but|so|&)(?:[\s,;&/–—-]+|$))+$/i;
 const MARKERS = /^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+|>\s*)/;
 
 // A row of a Markdown table with its outer pipes.
@@ -330,7 +333,7 @@ export function linkBounds(text: string, days: Span[], links: Span[] = [], title
     const [before, after] = [stays[i - 1], stays[i]];
     if (before && !before.day) joins = false;
     const [from, to] = trimmed(text, before?.to ?? 0, after?.from ?? text.length, !!before, !after);
-    if (!WORDS.test(text.slice(from, to))) continue;
+    if (!WORDS.test(text.slice(from, to)) || JOINING_ONLY.test(text.slice(from, to))) continue;
     parts.push({ from: joins ? parts.pop()!.from : from, to, day: !!before?.day || !!after?.day });
     joins = true;
   }
@@ -424,7 +427,7 @@ function clauseTitle(text: string, from: number, to: number, days: Span[]) {
     title = title.slice(0, space > TITLE_MAX / 3 ? space : TITLE_MAX).replace(DANGLING, "").replace(/[\s,;:-]+$/, "");
   }
   // The writer's words, as typed: no capital is added.
-  return /[\p{L}\p{N}]{2,}/u.test(title) ? title : "";
+  return /[\p{L}\p{N}]{2,}/u.test(title) && !JOINING_ONLY.test(title) ? title : "";
 }
 
 const STOP = new Set(["the", "and", "for", "with", "about", "this", "that", "from", "into", "our", "their", "they", "them", "was", "were", "are", "has", "have", "had", "will", "would", "can", "could", "just", "then", "than", "but", "not", "you", "your", "her", "his", "its", "all", "out", "get", "got", "let", "lets", "did", "does", "done", "again", "some", "more", "week", "last", "next", "today", "tomorrow", "yesterday"]);
