@@ -9,7 +9,7 @@ import { isNote } from "./page_kind";
 import { pageOf } from "./filing";
 import { stampLength } from "./journal";
 import { referencePill } from "./links";
-import { parseReference, parseCoreRef, referenceMarkdown } from "./references";
+import { parseReference, parseCoreRef, referenceOver } from "./references";
 
 type NamedLink = NonNullable<Extract<AiBlock, { type: "journal" }>["links"]>[number];
 
@@ -35,7 +35,7 @@ export async function entryLinks(store: Store, links: NamedLink[], ownId: string
     }
     const ref = parseReference(`aquamarine:${record}`);
     const pill = ref && await referencePill(store, ref.extensionId, ref.recordId, "").catch(() => null);
-    return pill ? { words, name: pill.text, write: (typed) => referenceMarkdown("", typed, ref.extensionId, ref.recordId) } : null;
+    return pill ? { words, name: pill.text, write: (typed) => referenceOver(typed, ref.extensionId, ref.recordId) } : null;
   }));
   return found.filter((l) => l != null);
 }

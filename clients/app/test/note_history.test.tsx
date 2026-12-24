@@ -155,10 +155,10 @@ describe("note history", () => {
   });
 
   it("shows record links by their labels, and the current text with nothing to restore", async () => {
-    const { store } = await open({ p1: [{ id: "v1", saved_at: "2026-12-11T09:40:00.000Z", title: "Plan", body: "Call [Priya](aquamarine:people/0b7c-41) about [Book the venue](aquamarine:aquamarine/task-9f2e)" }] });
+    const { store } = await open({ p1: [{ id: "v1", saved_at: "2026-12-11T09:40:00.000Z", title: "Plan", body: "Call [Priya](aquamarine:people/0b7c-41) about [Book the \\[main\\] venue](aquamarine:aquamarine/task-9f2e)" }] });
     const preview = document.querySelector(".note-history-preview")!;
     expect([...preview.querySelectorAll(".note-history-diff ins")].map((n) => n.textContent).join("")).not.toContain("aquamarine:");
-    expect(preview.querySelector(".note-history-diff")!.textContent).toContain("Call Priya about Book the venue");
+    expect(preview.querySelector(".note-history-diff")!.textContent).toContain("Call Priya about Book the [main] venue");
 
     button("Current").click();
     await wait(10);

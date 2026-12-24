@@ -4,7 +4,7 @@ import type StateInline from "markdown-it/lib/rules_inline/state_inline.mjs";
 import type StateBlock from "markdown-it/lib/rules_block/state_block.mjs";
 import { Fragment, Schema, type Node, type NodeSpec } from "prosemirror-model";
 import { MarkdownParser, MarkdownSerializer, defaultMarkdownParser, defaultMarkdownSerializer, schema as base, type MarkdownSerializerState } from "prosemirror-markdown";
-import { parseAnyRef } from "../references";
+import { parseAnyRef, referenceMarkdown } from "../references";
 import { linkText, noteLinkParts } from "../note_links";
 import { BREAK, END, FENCE, START, marker, regions, skipFence, type Marker } from "../columns";
 import { calloutHeader, calloutType, isCalloutKind } from "../callout";
@@ -99,7 +99,7 @@ const nodes = base.spec.nodes
   .addToEnd("reference", {
     inline: true, group: "inline", atom: true, selectable: true,
     attrs: { raw: {}, href: {}, label: {} },
-    toDOM: (node) => ["a", { class: "ref", "data-ref": node.attrs.href.replace(/^aquamarine:/, ""), "data-label": node.attrs.label }, node.attrs.label],
+    toDOM: (node) => ["a", { class: "ref", "data-ref": node.attrs.href.replace(/^aquamarine:/, ""), "data-label": node.attrs.label, "data-raw": node.attrs.raw }, node.attrs.label],
     parseDOM: [{
       tag: "a[data-ref]",
       getAttrs: (dom) => {
@@ -107,9 +107,13 @@ const nodes = base.spec.nodes
         const href = `aquamarine:${el.dataset.ref}`;
         // Pasted HTML can carry any data-ref; only a real address may be
         // written back into the Markdown.
-        if (!parseAnyRef(href)) return false;
+        const ref = parseAnyRef(href);
+        if (!ref) return false;
         const label = (el.dataset.label || el.textContent || "").replace(/[\n\r]+/g, " ");
-        return { raw: `[${label.replace(/[[\]\\]/g, "\\$&")}](${href})`, href, label };
+        // A copied link keeps the formatting of its words.
+        const raw = el.dataset.raw ?? "";
+        const m = REFERENCE.exec(raw);
+        return { raw: m?.[0] === raw && m[2] === href ? raw : referenceMarkdown("", label, ref.extensionId, ref.recordId), href, label };
       }
     }]
   })
@@ -254,7 +258,7 @@ function wikilinks(md: MarkdownIt) {
   });
 }
 
-const REFERENCE = /^\[((?:\\[[\]\\]|[^[\]\\\n])+)\]\((aquamarine:[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64})\)/;
+const REFERENCE = /^\[((?:\\.|[^[\]\\\n])+)\]\((aquamarine:[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64})\)/;
 
 function references(md: MarkdownIt) {
   md.inline.ruler.before("link", "reference", (state: StateInline, silent: boolean) => {
@@ -263,7 +267,9 @@ function references(md: MarkdownIt) {
     if (!silent) {
       const tok = state.push("reference", "", 0);
       tok.content = m[0];
-      tok.meta = { href: m[2], label: m[1].replace(/\\([[\]\\])/g, "$1") };
+      // The editor shows the words without their formatting.
+      const label = state.md.parseInline(m[1], {}).flatMap((t) => t.children ?? []).map((t) => t.content).join("");
+      tok.meta = { href: m[2], label: label || m[1] };
     }
     state.pos += m[0].length;
     return true;
@@ -648,7 +654,7 @@ function escape(text: string, atStart: boolean) {
       .replace(/\\(?=[!-/:-@[-`{-~])/g, "\\\\")
       .replace(/[*`]/g, "\\$&")
       .replace(/~(?=~)|(?<=~)~/g, "\\~")
-      .replace(/_/g, (m, at: number) => (at > 0 && at + 1 < line.length && /\w/.test(line[at - 1]) && /\w/.test(line[at + 1]) ? m : "\\_"))
+      .replace(/_+/g, (m, at: number, all: string) => (/\w/.test(all[at - 1] ?? "") && /\w/.test(all[at + m.length] ?? "") ? m : "\\_".repeat(m.length)))
       .replace(/\[(?=[^\]]*\]\s*[([:])/g, "\\[");
     if (i > 0 || atStart) {
       out = out
