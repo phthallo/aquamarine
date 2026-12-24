@@ -56,10 +56,40 @@ describe("a proposed change's details", () => {
     expect(diff).toContain("- Buy milk");
   });
 
-  it("lists a change sent to another server exactly as sent", () => {
-    const { diff, names } = show(action("notes_append", { id: "p1", text: "- Call mum" }, { remote: true, server: "Work" }));
-    expect(diff).toBeNull();
-    expect(names).toEqual(["id", "text"]);
+  it("lists everything a change sends to another server, as text", () => {
+    const sent = (tool: string, summary: string, args: Record<string, unknown>) => {
+      const { diff, names, values } = show(action(tool, args, { remote: true, server: "Work", summary }));
+      expect(diff).toBeNull();
+      return names.map((name, i) => [name, values[i]]);
+    };
+    const issue = { owner: "mona", repo: "notes", issue_number: 12 };
+    expect(sent("notes_append", "Append to a note", { id: "p1", text: "- Call mum" })).toEqual([["Id", "p1"], ["Text", "- Call mum"]]);
+    expect(sent("github__github_comment", "Comment on mona/notes#12", { ...issue, body: "Fixed.\n\nThanks!" })).toEqual([["Body", "Fixed.\n\nThanks!"]]);
+    expect(sent("github__github_open_issue", "Open an issue in mona/notes: “Typo”", { owner: "mona", repo: "notes", title: "Typo", body: "Page 2", labels: ["bug", "docs"] }))
+      .toEqual([["Title", "Typo"], ["Body", "Page 2"], ["Labels", "bug, docs"]]);
+    // An edit replaces the whole list.
+    expect(sent("github__github_edit_issue", "Edit mona/notes#12", { ...issue, labels: [], assignees: ["mona"] }))
+      .toEqual([["Labels", "Remove all labels"], ["Replace assignees with", "mona"]]);
+    // The title names another issue.
+    expect(sent("work__comment", "Comment on mona/notes#123", { ...issue, body: "Hi" }))
+      .toEqual([["Owner", "mona"], ["Repo", "notes"], ["Issue number", "12"], ["Body", "Hi"]]);
+    expect(sent("work__save", "Save", { dryRun: false, item: { name: "Tea", tags: ["a, b", "c"] }, note: null, text: "" }))
+      .toEqual([["Dry run", "No"], ["Item", "Name: Tea\nTags:\n  a, b\n  c"], ["Note", "None"], ["Text", "Empty"]]);
+    // Two objects, and an item of two lines, read as that many items.
+    expect(sent("work__save", "Save", { fields: [{ name: "Tea", value: 1 }, { name: "Jam", value: 2 }], notes: ["a\nb", "c"] }))
+      .toEqual([["Fields", "- Name: Tea\n  Value: 1\n- Name: Jam\n  Value: 2"], ["Notes", "- a\n  b\n- c"]]);
+  });
+
+  it("offers the rest of a long text sent to another server", () => {
+    const el = document.createElement("div");
+    const body = Array.from({ length: 13 }, (_, i) => `Line ${i + 1}`).join("\n");
+    render(() => <ActionArgs action={action("work__comment", { title: "Hi", body }, { remote: true, server: "Work" })} />, el);
+    document.body.append(el);
+    const buttons = [...el.querySelectorAll("button")];
+    expect(buttons.map((b) => [b.textContent, b.getAttribute("aria-expanded")])).toEqual([["More", "false"]]);
+    buttons[0].click();
+    expect([el.querySelector("button")!.textContent, el.querySelector("button")!.getAttribute("aria-expanded")]).toEqual(["Less", "true"]);
+    el.remove();
   });
 
   it("shows an edit to a note as what it removes and adds", () => {
@@ -75,6 +105,14 @@ describe("a proposed change's details", () => {
     expect(values).toEqual(["Dentist", "tomorrow"]);
   });
 
+  it("are open in a run while a change to another server waits for an answer", () => {
+    const comment = (id: string, status: AiAction["status"]) => action("work__comment", { body: "Hi" }, { id, status, remote: true, server: "Work", summary: "Comment" });
+    const run: AiRun = { id: "r1", conversation_id: "c1", prompt: "", reply: null, status: "done", error: null, question: null, actions: [comment("a1", "proposed"), comment("a2", "applied")], created_at: "2026-12-13T09:00:00Z" };
+    const el = document.createElement("div");
+    render(() => <AiRunView run={run} />, el);
+    expect([...el.querySelectorAll("details")].map((d) => [d.querySelector("summary")!.textContent, d.open])).toEqual([["Will be sent to Work", true], ["Sent to Work", false]]);
+  });
+
   it("have a fold in a past run only when there is something in it", () => {
     const actions = [
       action("notes_archive", { id: "p1" }),
@@ -82,7 +120,7 @@ describe("a proposed change's details", () => {
       action("notes_create", { title: "Trip", body: "" }),
       action("notes_append", { id: "p1", text: "- Call mum" }),
       action("tasks_update", { id: "t1", due_on: "2026-12-14" }),
-      action("notes_archive", { id: "p1" }, { remote: true, server: "Work" })
+      action("notes_archive", { id: "p1" }, { remote: true, server: "Work", status: "applied" })
     ];
     const run: AiRun = { id: "r1", conversation_id: "c1", prompt: "", reply: null, status: "done", error: null, question: null, actions, created_at: "2026-12-13T09:00:00Z" };
     const el = document.createElement("div");

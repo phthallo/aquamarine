@@ -18,6 +18,8 @@
       ],
       "asks": ["Send messages"],
       "account": null,
+      "installed": null,
+      "install_url": null,
       "server": {
         "id": "00000000-0000-4000-8000-000000000061",
         "name": "Slack",

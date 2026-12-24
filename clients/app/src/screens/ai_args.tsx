@@ -4,6 +4,7 @@ import type { AiAction } from "../types";
 import { diffText } from "../text_diff";
 import { fmtDay, isoDate, parseTime } from "../format";
 import { addedNow } from "../note_log";
+import { SentArgs } from "./sent_args";
 
 // The text a note tool writes, under the argument that holds it.
 const NOTE_TEXT: Record<string, string> = { notes_create: "body", notes_update: "body", notes_append: "text", notes_upsert: "entries", notes_replace_section: "text" };
@@ -89,13 +90,21 @@ export function hasDetails(action: AiAction, store: Store | undefined): boolean 
 // What an action sends when accepted: a task as one line, a note's change as
 // a diff, and other arguments as name and value.
 export function ActionArgs(props: { action: AiAction; store?: Store | undefined; class?: string }) {
+  return (
+    <Show when={!props.action.remote} fallback={<SentArgs action={props.action} class={props.class} />}>
+      <OwnArgs {...props} />
+    </Show>
+  );
+}
+
+function OwnArgs(props: { action: AiAction; store?: Store | undefined; class?: string }) {
   const change = () => noteChange(props.action, props.store);
   const parts = createMemo(() => {
     const c = change();
     return c ? diffText(c.before, c.after) : [];
   });
   const rest = () => listed(props.action, !!change());
-  const shown = (value: unknown) => typeof value === "string" ? (props.action.remote ? value : readable(value, props.store)) : JSON.stringify(value, null, 2);
+  const shown = (value: unknown) => typeof value === "string" ? readable(value, props.store) : JSON.stringify(value, null, 2);
   return (
     <Show when={!isTask(props.action)} fallback={<Show when={taskLine(props.action, props.store)}>{(line) => <p class={props.class}>{line()}</p>}</Show>}>
       <Show when={parts().length}>

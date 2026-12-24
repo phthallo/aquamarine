@@ -94,6 +94,9 @@ jobs:
       AQUAMARINE_SLACK_SIGNING_SECRET: contract-slack-signing-secret
       AQUAMARINE_GMAIL_CLIENT_ID: contract-gmail-id
       AQUAMARINE_GMAIL_CLIENT_SECRET: contract-gmail-secret
+      AQUAMARINE_GITHUB_APP_CLIENT_ID: contract-github-app-id
+      AQUAMARINE_GITHUB_APP_CLIENT_SECRET: contract-github-app-secret
+      AQUAMARINE_GITHUB_APP_SLUG: contract-aquamarine
       # Not a secret: the example key printed in RFC 8291, for the push cases.
       AQUAMARINE_VAPID_PRIVATE_KEY: yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw
       AQUAMARINE_VAPID_SUBJECT: mailto:contract@example.com

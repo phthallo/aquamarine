@@ -77,13 +77,19 @@ pub struct Service {
     /// Connecting needs the person's own app, as this server has none.
     pub needs_app: bool,
     /// What the person pastes to make their own app: Slack's manifest, or
-    /// the redirect address for Gmail; null for a service that needs no app.
+    /// the redirect address for Gmail and GitHub; null for a service that
+    /// needs no app.
     pub manifest: Option<String>,
     pub reads: Vec<ServiceReads>,
     /// What asks every time.
     pub asks: Vec<String>,
-    /// The team that is signed in to, when the service names one.
+    /// The Slack team or GitHub username that is signed in to.
     pub account: Option<String>,
+    /// Whether the GitHub App is installed on any repository; null while
+    /// unknown and for every other service.
+    pub installed: Option<bool>,
+    /// Where on GitHub to install the app or choose its repositories.
+    pub install_url: Option<String>,
     pub server: Option<McpServer>,
 }
 

@@ -2,8 +2,11 @@
 //! the providers' webhook deliveries. The server must run with the Slack
 //! credentials below and without Todoist's (docs/server-routes.md, unit 17).
 //! No case reaches a provider: the callback is only answered with a
-//! mismatch or the provider's refusal.
+//! mismatch or the provider's refusal, and GitHub's tool server is a
+//! stand-in on this machine.
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use aquamarine_contract::{Env, Outcome, Resp, Workspace};
 use hmac::{Hmac, Mac};
@@ -11,6 +14,9 @@ use serde_json::{Value, json};
 use sha2::Sha256;
 use uuid::Uuid;
 
+use super::ai::{enabled, finished, free_port, listen_raw};
+use super::settings::{Delivery, raw_post};
+use super::slack::http;
 use super::{Case, case};
 
 pub const CASES: &[Case] = &[
@@ -22,6 +28,7 @@ pub const CASES: &[Case] = &[
         "integrations/todoist-webhooks-need-the-client-secret",
         todoist_unconfigured,
     ),
+    case("integrations/github-tool-server", github),
 ];
 
 /// `AQUAMARINE_SLACK_SIGNING_SECRET` on the server under test.
@@ -467,4 +474,312 @@ fn todoist_unconfigured(env: &Env) -> Outcome {
         return Err("a refused delivery should have an empty body".into());
     }
     Ok(())
+}
+
+/// The tokens `ghu_{number}` and `ghr_{number}` that GitHub gave out.
+struct Grant {
+    number: usize,
+    expired: bool,
+    /// The refresh token was used, or taken back.
+    used: bool,
+}
+
+/// GitHub's tool server and sign-in, answering as GitHub does.
+struct Github {
+    port: u16,
+    requests: Arc<Mutex<Vec<Delivery>>>,
+    grants: Arc<Mutex<Vec<Grant>>>,
+    stop: Arc<AtomicBool>,
+    listener: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Github {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(listener) = self.listener.take() {
+            let _ = listener.join();
+        }
+    }
+}
+
+impl Github {
+    fn start() -> Result<Self, String> {
+        let port = free_port()?;
+        let requests: Arc<Mutex<Vec<Delivery>>> = Arc::default();
+        let grants: Arc<Mutex<Vec<Grant>>> = Arc::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let given = grants.clone();
+        let base = format!("http://127.0.0.1:{port}");
+        let listener = listen_raw(
+            port,
+            requests.clone(),
+            stop.clone(),
+            move |request, seen| {
+                let mut given = given.lock().unwrap();
+                let bearer = request.header("Authorization").unwrap_or("");
+                let signed_in = given
+                    .iter()
+                    .any(|g| !g.expired && bearer == format!("Bearer ghu_{}", g.number));
+                let line = request.head.lines().next().unwrap_or("");
+                let mut words = line.split(' ');
+                let (method, path) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+                let status = |status: &str, body: Value| http(&body).replacen("200 OK", status, 1);
+                match (method, path) {
+                    (_, "/.well-known/oauth-protected-resource/mcp/") => http(&json!({
+                        "resource": format!("{base}/mcp/"),
+                        "authorization_servers": [format!("{base}/login/oauth")],
+                        "scopes_supported": ["repo", "workflow", "delete_repo"],
+                    })),
+                    (_, "/.well-known/oauth-authorization-server/login/oauth") => http(&json!({
+                        "issuer": format!("{base}/login/oauth"),
+                        "authorization_endpoint": format!("{base}/login/oauth/authorize"),
+                        "token_endpoint": format!("{base}/login/oauth/access_token"),
+                        "code_challenge_methods_supported": ["S256"],
+                        "authorization_response_iss_parameter_supported": true,
+                    })),
+                    ("POST", "/login/oauth/access_token") => {
+                        let field = |name: &str| {
+                            let mut fields = request.body.split('&');
+                            fields.find_map(|f| f.strip_prefix(name)?.strip_prefix('='))
+                        };
+                        if let Some(token) = field("refresh_token") {
+                            let grant = given
+                                .iter_mut()
+                                .find(|g| !g.used && token == format!("ghr_{}", g.number));
+                            let Some(grant) = grant else {
+                                // GitHub refuses with a 200.
+                                return http(&json!({
+                                    "error": "bad_refresh_token",
+                                    "error_description":
+                                        "The refresh token passed is incorrect or expired.",
+                                }));
+                            };
+                            (grant.expired, grant.used) = (true, true);
+                        }
+                        given.push(Grant {
+                            number: seen,
+                            expired: false,
+                            used: false,
+                        });
+                        http(&json!({
+                            "access_token": format!("ghu_{seen}"), "expires_in": 28800,
+                            "refresh_token": format!("ghr_{seen}"),
+                            "refresh_token_expires_in": 15897600,
+                            "token_type": "bearer", "scope": "",
+                        }))
+                    }
+                    ("POST", "/mcp/") if !signed_in => {
+                        status("401 Unauthorized", json!({ "error": "invalid_token" }))
+                    }
+                    ("POST", "/mcp/") => {
+                        let body: Value = serde_json::from_str(&request.body).unwrap_or_default();
+                        let tools = [
+                            "search_issues",
+                            "issue_read",
+                            "add_issue_comment",
+                            "issue_write",
+                            "merge_pull_request",
+                            "push_files",
+                        ]
+                        .map(|name| json!({ "name": name, "inputSchema": { "type": "object" } }));
+                        http(&json!({ "jsonrpc": "2.0", "id": body["id"], "result": {
+                        "protocolVersion": "2025-06-18",
+                        "capabilities": { "tools": {} },
+                        "serverInfo": { "name": "contract", "version": "1" },
+                        "tools": tools,
+                    } }))
+                    }
+                    _ => status("404 Not Found", json!({})),
+                }
+            },
+        )?;
+        Ok(Self {
+            port,
+            requests,
+            grants,
+            stop,
+            listener: Some(listener),
+        })
+    }
+
+    /// Ends the last `count` access tokens, and their refresh tokens when
+    /// `used`.
+    fn expire(&self, count: usize, used: bool) {
+        for grant in self.grants.lock().unwrap().iter_mut().rev().take(count) {
+            grant.expired = true;
+            grant.used |= used;
+        }
+    }
+}
+
+/// GitHub signs in with the server's own GitHub App, asks for no scopes and
+/// names no resource. Of its tools only the listed ones are kept, and those
+/// that change something always ask, also as the step of a workflow that
+/// saves at once. A refresh token works once: of requests that meet, each
+/// goes on with the new tokens, which are saved also when the member has left
+/// the page. Refused with none newer, the member is signed out.
+///
+/// The row is pointed at a stand-in on this machine before anything is sent.
+fn github(env: &Env) -> Outcome {
+    let github = Github::start()?;
+    let base = format!("http://127.0.0.1:{}", github.port);
+    let ws = enabled(env)?;
+    let web = web_app_device(&ws)?;
+    let id = web.create("/ai/servers", json!({ "preset": "github" }))?;
+    let row: Uuid = id.parse().map_err(|_| "the id is not a UUID")?;
+    env.exec(
+        sqlx::query("UPDATE remote_mcp_servers SET url = $2 WHERE id = $1")
+            .bind(row)
+            .bind(format!("{base}/mcp/")),
+    )?;
+    let sign_in = || -> Result<String, String> {
+        let url = web.post(&format!("/ai/servers/{id}/sign_in"), json!({}))?;
+        let url = url.at("/url").as_str().ok_or("no sign-in url")?.to_string();
+        let start = url
+            .find("/integrations/mcp/start?")
+            .ok_or("not the start route")?;
+        let mut jar = Jar::default();
+        let started = browse(&web, &mut jar, &url[start..])?;
+        let target = location(&started)?.to_string();
+        for (key, expected) in [
+            ("client_id", Some("contract-github-app-id")),
+            ("code_challenge_method", Some("S256")),
+            ("scope", None),
+            ("resource", None),
+        ] {
+            if query_param(&target, key).as_deref() != expected {
+                return Err(format!("the sign-in's {key} is not {expected:?}: {target}"));
+            }
+        }
+        let state = query_param(&target, "state").ok_or("no state")?;
+        let issuer = format!("{base}/login/oauth");
+        let issuer = issuer.replace(':', "%3A").replace('/', "%2F");
+        browse(
+            &web,
+            &mut jar,
+            &format!("/integrations/mcp/callback?code=contract-code&iss={issuer}&state={state}"),
+        )?;
+        ws.get("/ai/servers")?.same("/0/status", json!("ready"))?;
+        tokens(env, row)?.ok_or_else(|| "no tokens were saved".into())
+    };
+    let first = sign_in()?;
+    let named = |r: &Delivery| r.body.contains("resource=");
+    if github.requests.lock().unwrap().iter().any(named) {
+        return Err("the token request names a resource".into());
+    }
+
+    let refresh = || web.post(&format!("/ai/servers/{id}/refresh"), json!({}));
+    let names = refresh()?.pluck("/tools", "name");
+    if names
+        != [
+            "github_search_issues",
+            "github_read_issue",
+            "github_read_issue_comments",
+            "github_comment",
+            "github_open_issue",
+            "github_edit_issue",
+        ]
+    {
+        return Err(format!("the connection offers {names:?}"));
+    }
+    let allow = |tool: &str| {
+        ws.patch(
+            &format!("/ai/servers/{id}"),
+            json!({ "allowed_tools": [tool] }),
+        )
+    };
+    allow("github_read_issue")?.ok()?;
+    allow("github_comment")?.refused(422, "Allowed tools can only name tools that read")?;
+
+    let short: String = row.simple().to_string().chars().take(4).collect();
+    let workflow = ws.create(
+        "/workflows",
+        json!({
+            "name": "Comment", "instructions": null, "level": "auto",
+            "tool": format!("github_{short}__github_comment"),
+            "tool_arguments": {
+                "owner": "mona", "repo": "notes", "issue_number": 12, "body": "Fixed in 1.4."
+            },
+            "remote_server_ids": [id],
+        }),
+    )?;
+    let started = ws.post(&format!("/workflows/{workflow}/run"), json!({}))?;
+    let run = started.at("/run_id").as_str().ok_or("no run_id")?;
+    finished(&ws, run)?.same("/actions/0/status", json!("proposed"))?;
+    let called = |r: &Delivery| r.body.contains("tools/call");
+    if github.requests.lock().unwrap().iter().any(called) {
+        return Err("the workflow commented without asking".into());
+    }
+
+    env.exec(
+        sqlx::query("UPDATE remote_mcp_servers SET account = $2 WHERE id = $1")
+            .bind(row)
+            .bind(json!({ "name": "mona", "installed": false })),
+    )?;
+    let services = ws.get("/ai/services")?;
+    let listed = services.body.as_array().into_iter().flatten();
+    let service = listed
+        .into_iter()
+        .find(|s| s["key"] == "github")
+        .ok_or("GitHub is not listed")?;
+    for (key, expected) in [
+        ("needs_app", json!(false)),
+        ("account", json!("mona")),
+        ("installed", json!(false)),
+        (
+            "install_url",
+            json!("https://github.com/apps/contract-aquamarine/installations/new"),
+        ),
+    ] {
+        if service[key] != expected {
+            return Err(format!("{key} is {}, not {expected}", service[key]));
+        }
+    }
+
+    // The sign-in after `first` ends, and `first` is saved again while the
+    // request that was refused waits to save.
+    sign_in()?;
+    github.expire(1, true);
+    let replaced = format!(
+        "UPDATE remote_mcp_servers SET oauth_tokens = '{}' WHERE id = $1",
+        first.replace('\'', "''")
+    );
+    super::meanwhile(env, "remote_mcp_servers", &id, &replaced, refresh)?.ok()?;
+    if tokens(env, row)?.as_ref() != Some(&first) {
+        return Err("a refused refresh replaced the tokens another request saved".into());
+    }
+
+    github.expire(2, false);
+    let answers = std::thread::scope(|scope| {
+        let both = [scope.spawn(refresh), scope.spawn(refresh)];
+        both.map(|sent| sent.join().map_err(|_| "a refresh panicked".to_string())?)
+    });
+    for answer in answers {
+        answer?.ok()?;
+    }
+
+    // The member leaves the page before the new tokens are saved.
+    github.expire(1, false);
+    let mut tx = env.begin()?;
+    let lock = "SELECT 1 FROM remote_mcp_servers WHERE id = $1 FOR UPDATE";
+    env.exec_in(&mut tx, sqlx::query(lock).bind(row))?;
+    let path = format!("/ai/servers/{id}/refresh");
+    let left = raw_post(&web, &path, b"Content-Length: 0\r\n\r\n")?;
+    env.wait_for_lock("UPDATE remote_mcp_servers")?;
+    drop(left);
+    // Time for the server to see that the connection closed.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    env.commit(tx)?;
+    refresh()?.ok()?;
+
+    github.expire(1, true);
+    refresh()?.refused(422, "GitHub needs you to sign in again.")?;
+    ws.get("/ai/servers")?
+        .same("/0/status", json!("needs_sign_in"))
+}
+
+fn tokens(env: &Env, row: Uuid) -> Result<Option<String>, String> {
+    env.scalar(
+        sqlx::query_scalar("SELECT oauth_tokens FROM remote_mcp_servers WHERE id = $1").bind(row),
+    )
 }

@@ -8,13 +8,16 @@
 //!
 //! Nothing here logs. The code, PKCE verifier, state, client secret and
 //! tokens only go to the authorization server and the encrypted columns.
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
+
 use axum::extract::{RawQuery, State};
 use axum::response::Response;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, Row};
+use sqlx::{Connection, PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::catalog::{self, Service};
@@ -326,8 +329,19 @@ pub(super) struct Writes {
     client_information: Option<Option<Value>>,
     /// `save_tokens`: `Some(None)` is `clear_tokens!`.
     tokens: Option<Option<Value>>,
+    /// The refresh token whose refusal cleared `tokens`.
+    refused: Option<String>,
+    /// Held until `tokens` are saved.
+    renewal: Option<Renewal>,
     /// `save_pending_authorization`: the `{state, pending}` entry.
     pending: Option<Value>,
+}
+
+impl Writes {
+    /// The tokens of a refresh in this session.
+    pub(super) fn renewed(&self) -> Option<Value> {
+        self.tokens.clone()?
+    }
 }
 
 /// A started sign-in: where the browser goes, and the state it carries.
@@ -381,17 +395,43 @@ async fn begin(pool: &PgPool, server: &Server) -> Result<Result<Started, String>
     })
     .await
     .map_err(|_| internal("the MCP sign-in panicked"))?;
-    save(pool, server.id, writes).await?;
+    save(&mut *pool.acquire().await?, server.id, writes).await?;
     Ok(result.map_err(Error::message))
 }
 
+/// Saves what a session wrote. GitHub accepts a refresh token once, so of
+/// two sessions that refresh with the same one, the second is refused. That
+/// refusal clears only the tokens it was about: when another session has
+/// saved others, they stay and are answered, to go on with.
 pub(super) async fn save(
-    db: impl sqlx::PgExecutor<'_>,
+    conn: &mut PgConnection,
     id: Uuid,
-    writes: Writes,
-) -> Result<(), ApiError> {
+    mut writes: Writes,
+) -> Result<Option<Value>, ApiError> {
+    let _renewal = writes.renewal.take();
+    let mut tx = conn.begin().await?;
+    let mut newer = None;
+    if let Some(refused) = &writes.refused
+        && matches!(writes.tokens, Some(None))
+    {
+        let stored: Option<String> = sqlx::query_scalar(
+            "SELECT oauth_tokens FROM remote_mcp_servers WHERE id = $1 FOR UPDATE",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .flatten();
+        newer = read_json(stored)?
+            .ok()
+            .flatten()
+            .filter(|t| t["refresh_token"] != json!(refused));
+        if newer.is_some() {
+            writes.tokens = None;
+        }
+    }
     if writes.client_information.is_none() && writes.tokens.is_none() && writes.pending.is_none() {
-        return Ok(());
+        tx.commit().await?;
+        return Ok(newer);
     }
     let encrypted = |value: &Option<Option<Value>>| match value {
         Some(Some(value)) => encrypt_json(value).map(Some),
@@ -413,9 +453,10 @@ pub(super) async fn save(
     .bind(writes.pending.is_some())
     .bind(pending)
     .bind(time::now())
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    tx.commit().await?;
+    Ok(newer)
 }
 
 /// `Flow#finish!` for the server: the pending sign-in is checked and used
@@ -570,12 +611,15 @@ async fn finish(
     if !issuer.is_null() {
         tokens.insert("issuer".into(), issuer);
     }
-    sqlx::query("UPDATE remote_mcp_servers SET oauth_tokens = $2, updated_at = $3 WHERE id = $1")
-        .bind(server.id)
-        .bind(encrypt_json(&Value::Object(tokens))?)
-        .bind(time::now())
-        .execute(pool)
-        .await?;
+    sqlx::query(
+        "UPDATE remote_mcp_servers SET oauth_tokens = $2, account = NULL, updated_at = $3 \
+         WHERE id = $1",
+    )
+    .bind(server.id)
+    .bind(encrypt_json(&Value::Object(tokens))?)
+    .bind(time::now())
+    .execute(pool)
+    .await?;
     Ok(Ok(()))
 }
 
@@ -747,7 +791,7 @@ fn run(
     if let Some(scope) = &scope {
         own.push(("scope", scope.clone()));
     }
-    let resource = service.is_none_or(|s| !s.google).then_some(resource);
+    let resource = service.is_none_or(|s| s.names_resource).then_some(resource);
     if let Some(resource) = &resource {
         own.push(("resource", resource.clone()));
     }
@@ -786,6 +830,27 @@ fn run(
         },
     }));
     Ok(Started { url, state })
+}
+
+/// The tokens that one refresh brought, empty until it ends.
+type Renewal = Arc<Mutex<Option<Value>>>;
+
+/// The refresh of the tokens in `spent` (server, access token, refresh
+/// token), shared by the sessions that hold them. A session saves its tokens
+/// when it ends, so one that meets it can't read them from the row yet, and
+/// GitHub refuses the same refresh token a second time. It is forgotten once
+/// `save` has stored the tokens.
+fn renewal(spent: [String; 3]) -> Renewal {
+    type Shared = HashMap<[String; 3], Weak<Mutex<Option<Value>>>>;
+    static RENEWALS: LazyLock<Mutex<Shared>> = LazyLock::new(Mutex::default);
+    let mut renewals = RENEWALS.lock().unwrap_or_else(PoisonError::into_inner);
+    renewals.retain(|_, renewal| renewal.strong_count() > 0);
+    if let Some(shared) = renewals.get(&spent).and_then(Weak::upgrade) {
+        return shared;
+    }
+    let renewal = Renewal::default();
+    renewals.insert(spent, Arc::downgrade(&renewal));
+    renewal
 }
 
 /// `RemoteMcpServer#oauth_provider` for one MCP session: the stored tokens
@@ -918,12 +983,25 @@ impl Provider {
         if self.token("refresh_token").is_none() {
             return Ok(false);
         }
+        let renewal = renewal([
+            self.server_url.clone(),
+            self.token("access_token").unwrap_or_default(),
+            self.token("refresh_token").unwrap_or_default(),
+        ]);
+        self.writes.renewal = Some(renewal.clone());
+        let mut renewed = renewal.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(tokens) = renewed.clone() {
+            self.save_tokens(Some(tokens));
+            return Ok(true);
+        }
         match self.refresh(resource_metadata_url) {
             Ok(tokens) => {
+                *renewed = Some(tokens.clone());
                 self.save_tokens(Some(tokens));
                 Ok(true)
             }
             Err(Error::InvalidGrant(_)) => {
+                self.writes.refused = self.token("refresh_token");
                 self.save_tokens(None);
                 Ok(false)
             }
@@ -1555,7 +1633,8 @@ fn post_to_token_endpoint(
 }
 
 /// The tokens of a 2xx answer. Slack answers 200 with `ok: false` and an
-/// error code, which must not replace the stored tokens.
+/// error code, and GitHub 200 with an error code, which must not replace the
+/// stored tokens.
 fn with_access_token(tokens: Map<String, Value>) -> Result<Map<String, Value>, Error> {
     if tokens.get("ok") != Some(&Value::Bool(false))
         && tokens.get("access_token").is_some_and(params::present)
@@ -1571,9 +1650,13 @@ fn with_access_token(tokens: Map<String, Value>) -> Result<Map<String, Value>, E
         None => "Token endpoint response has no `access_token`.".to_string(),
     };
     Err(match code.as_deref() {
-        Some("invalid_grant" | "invalid_refresh_token" | "token_expired" | "token_revoked") => {
-            Error::InvalidGrant(message)
-        }
+        Some(
+            "invalid_grant"
+            | "invalid_refresh_token"
+            | "bad_refresh_token"
+            | "token_expired"
+            | "token_revoked",
+        ) => Error::InvalidGrant(message),
         _ => authorization(message),
     })
 }

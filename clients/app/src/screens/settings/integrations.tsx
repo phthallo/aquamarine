@@ -1,5 +1,7 @@
-import { createSignal, For, Index, Show, type JSX } from "solid-js";
+import { createSignal, For, Index, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { ChevronRight } from "lucide-solid";
+import { openExternal } from "../../platform";
 import { useStore } from "../../solid";
 import type { Store } from "../../store";
 import type { AiServer, AiService, Provider } from "../../types";
@@ -196,6 +198,9 @@ function OwnConnection(props: { store: Store; service: AiService; load: () => Pr
             </div>
           </Row>
         </Show>
+        <Show when={signedInOnce(server()) && !expired(server()) && (props.service.install_url || props.service.installed === false)}>
+          <Repositories store={props.store} service={props.service} load={props.load} />
+        </Show>
         <Show when={props.service.manifest}>{(manifest) => (
           <>
             <Show when={!noApp()}>
@@ -225,6 +230,38 @@ function OwnConnection(props: { store: Store; service: AiService; load: () => Pr
   );
 }
 
+// The repositories GitHub's app is installed on, chosen at GitHub. Without
+// any, it is asked again on return, as nothing tells this server.
+function Repositories(props: { store: Store; service: AiService; load: () => Promise<void> }) {
+  const store = useStore(props.store);
+  const missing = () => props.service.installed === false;
+  // The member's own app has no known install page, only GitHub's list of
+  // the apps they registered.
+  const install = () => (props.service.server?.oauth_client_id ? "Open on GitHub" : "Install on GitHub");
+  let asking = false;
+  async function check() {
+    if (asking || !missing() || !store().aiEnabled) return;
+    asking = true;
+    // The reason of a failure is in the server's own row after the reload.
+    await props.store.api.refreshAiServer(props.service.server!.id).catch(() => {});
+    await props.load();
+    asking = false;
+  }
+  onMount(() => {
+    void check();
+    window.addEventListener("focus", check);
+  });
+  onCleanup(() => window.removeEventListener("focus", check));
+  return (
+    <Row label={missing() ? "GitHub App" : "Repositories"}
+      hint={missing() ? `Not installed on any repository.${props.service.install_url ? "" : " Ask the server's owner for its install page."}` : null}>
+      <Show when={props.service.install_url}>{(url) => (
+        <Button size="sm" variant="outline" onClick={() => attempt(() => openExternal(url()))}>{missing() ? install() : "Choose on GitHub"}</Button>
+      )}</Show>
+    </Row>
+  );
+}
+
 const SlackSteps = (props: { manifest: string }) => (
   <ol class="steps">
     <li>
@@ -248,6 +285,20 @@ const GmailSteps = (props: { manifest: string }) => (
     <li>Copy the client ID and client secret.</li>
   </ol>
 );
+
+const GithubSteps = (props: { manifest: string }) => (
+  <ol class="steps">
+    <li>
+      <a href="https://github.com/settings/apps/new" target="_blank" rel="noreferrer">Register a GitHub App</a> with any homepage address and this callback URL.
+      <Secret value={props.manifest} />
+    </li>
+    <li>Leave Expire user authorization tokens on. Under Webhook, turn Active off.</li>
+    <li>Under Repository permissions, set Contents to Read-only, and Issues and Pull requests to Read and write.</li>
+    <li>On the app's page, copy the client ID and generate a client secret. From Install App, install it on your repositories.</li>
+  </ol>
+);
+
+const STEPS: Record<string, (props: { manifest: string }) => JSX.Element> = { slack: SlackSteps, gmail: GmailSteps, github: GithubSteps };
 
 // The steps for making an app at the service and connecting with it.
 function OwnApp(props: { store: Store; service: AiService; manifest: string; connect: Connect; load: () => Promise<void>; onDone: () => Promise<void>; onCancel?: (() => void) | undefined }) {
@@ -275,7 +326,7 @@ function OwnApp(props: { store: Store; service: AiService; manifest: string; con
   }
   return (
     <form class="row block ai-form" onSubmit={save} noValidate aria-label={`Your own ${props.service.name} app`}>
-      <Show when={props.service.key === "gmail"} fallback={<SlackSteps manifest={props.manifest} />}><GmailSteps manifest={props.manifest} /></Show>
+      <Dynamic component={STEPS[props.service.key]} manifest={props.manifest} />
       <div class="ai-fields">
         <Field label="Client ID">
           <input type="text" required autocomplete="off" spellcheck={false} value={id()} onInput={(e) => setId(e.currentTarget.value)} />

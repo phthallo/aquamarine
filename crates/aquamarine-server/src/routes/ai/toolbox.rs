@@ -22,7 +22,7 @@ use super::catalog::Service;
 use super::extension_tools::{self, Declared};
 use super::history;
 use super::workspace::{self, Writes};
-use super::{existing_records, internal, mail, servers, web_fetch, web_search};
+use super::{existing_records, github, internal, mail, servers, web_fetch, web_search};
 use crate::auth::Session;
 use crate::changes::Maker;
 use crate::json_schema::TOO_MANY_STEPS;
@@ -1774,6 +1774,11 @@ pub(super) async fn summary(
                 let what = service.reads.iter().find(|r| r.tools.contains(&&**remote));
                 let what = what.map_or("Use a tool", |r| r.label);
                 return Ok(format!("{what} in {}", service.name));
+            }
+            if service.key == github::KEY
+                && let Some(line) = github::summary(remote, args)
+            {
+                return Ok(line);
             }
         }
         let hint = args
