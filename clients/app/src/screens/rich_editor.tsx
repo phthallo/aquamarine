@@ -4,7 +4,7 @@ import { Bold, ChevronDown, Code, Ellipsis, Heading1, Heading2, Heading3, Info, 
 import type { EditorState } from "prosemirror-state";
 import type { EditorView as RichView } from "prosemirror-view";
 import { schema, fromMarkdown, noteLinkNode, toMarkdown, type Parsed } from "../editor/markdown_doc";
-import { active, createState, createView, insertBlock, markRange, replaceState, runFormat, setLink, KEYS, STEPS, type Format, type TableAction } from "../editor/rich";
+import { active, createState, createView, insertBlock, markRange, replaceState, runFormat, setLink, STEPS, type Format, type TableAction } from "../editor/rich";
 import { markPulse } from "../editor/pulse";
 import { watchPastes, type PasteHost } from "../editor/paste";
 import { pasteOffersPlugin } from "../editor/paste_rich";
@@ -36,23 +36,21 @@ import { candidate, offerMenu } from "../menu_target";
 import type { Action } from "../actions/action";
 import { imageActions } from "../editor/image_view";
 import { signalPer } from "../signal_per";
+import { isMac, keyLabel, keysOf } from "../shortcuts";
 import "prosemirror-view/style/prosemirror.css";
 import "../styles/docked_toolbar.css";
 import "../styles/draft-card.css";
 
-const KEY_LABEL = Object.fromEntries(Object.entries(KEYS).map(([key, format]) => [format, key]));
 // A scheme, "www." or a dotted host: what the Link form treats as an address.
 const looksLikeAddress = (text: string) => /^([a-z][\w+.-]*:|www\.)|^[^\s/]+\.[a-z]{2,}(\/|$)/i.test(text);
-const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
-const keyLabel = (key?: string) => key?.replace("Mod", isMac ? "⌘" : "Ctrl").replace("Alt", isMac ? "⌥" : "Alt").replace("Shift", isMac ? "⇧" : "Shift").replace(/-/g, "+");
 
-const BUTTONS: { format: Format; label: string; icon: typeof Bold; key?: string }[][] = [
+const BUTTONS: { format: Format; label: string; icon: typeof Bold }[][] = [
   [
     { format: "bold", label: "Bold", icon: Bold },
     { format: "italic", label: "Italic", icon: Italic },
     { format: "strike", label: "Strikethrough", icon: Strikethrough },
     { format: "code", label: "Code", icon: Code },
-    { format: "link", label: "Link", icon: Link, key: "Mod-Shift-k" }
+    { format: "link", label: "Link", icon: Link }
   ],
   [
     { format: "h1", label: "Heading 1", icon: Heading1 },
@@ -478,7 +476,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     };
     own([
       { label: "Open link", glyph: ExternalLink, run: () => props.onOpen({ href, text: el.textContent || "" }) },
-      { label: "Edit link", glyph: Link, keys: "Mod+Shift+K", run: () => { caret(); openLink(v); } },
+      { label: "Edit link", glyph: Link, keys: keysOf("link"), run: () => { caret(); openLink(v); } },
       { label: "Copy link address", glyph: Copy, run: () => void navigator.clipboard?.writeText(href) }
     ]);
   }
@@ -717,7 +715,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     // Holding Ctrl (⌘ on a Mac) on its own shows each button's shortcut;
     // any other key means a shortcut is being typed, so the hint stays away.
     let hold: ReturnType<typeof setTimeout> | undefined;
-    const modifier = isMac ? "Meta" : "Control";
+    const modifier = isMac() ? "Meta" : "Control";
     const down = (e: KeyboardEvent) => {
       clearTimeout(hold);
       if (e.key === modifier && !e.repeat) hold = setTimeout(() => setShowKeys(true), 400);
@@ -759,17 +757,17 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
   onCleanup(() => view?.destroy());
 
   const formatButton = (b: (typeof BUTTONS)[number][number], keys: boolean) => {
-    const shortcut = keys ? keyLabel(b.key ?? KEY_LABEL[b.format]) : undefined;
+    const shortcut = () => (keys && keysOf(b.format) ? keyLabel(keysOf(b.format)!) : undefined);
     return (
       <button
         type="button"
         aria-label={b.label}
-        title={shortcut ? `${b.label} (${shortcut})` : b.label}
+        title={shortcut() ? `${b.label} (${shortcut()})` : b.label}
         aria-pressed={(tick(), view ? active(view.state, b.format) : false)}
         onClick={() => { if (!view) return; if (b.format === "link") openLink(view); else runFormat(view, b.format); }}
       >
         <b.icon size={15} />
-        <Show when={shortcut}><kbd aria-hidden="true">{shortcut!.replace(/^(Ctrl|⌘)\+/, "")}</kbd></Show>
+        <Show when={shortcut()}>{(label) => <kbd aria-hidden="true">{label().replace(/^(Ctrl\+|⌘)/, "")}</kbd>}</Show>
       </button>
     );
   };

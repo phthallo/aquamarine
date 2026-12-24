@@ -438,8 +438,9 @@ kbd {
   border-radius: var(--radius-sm);
   background: var(--surface);
 }
-/* Key hints mean nothing without a keyboard; a note's own kbd text stays. */
-@media (hover: none) { kbd:not(.prose kbd), .kbd { display: none; } }
+/* Key hints mean nothing without a keyboard; a note's own kbd text and the
+   lists of shortcuts stay. */
+@media (hover: none) { kbd:not(:is(.prose, .shortcut-list) kbd), .kbd { display: none; } }
 code, pre { font-family: var(--font-mono); font-size: var(--text-sm); }
 pre { background: var(--surface); padding: 12px; border-radius: var(--radius); overflow: auto; }
 hr { border: 0; border-top: 1px solid var(--line); margin: calc(var(--space) * 2) 0; }
@@ -1054,9 +1055,6 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
 .palette li a, .palette li button { display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: var(--radius); color: var(--ink); width: 100%; text-align: left; border: 0; background: none; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .palette li a:hover, .palette li button:hover { background: var(--state-hover); text-decoration: none; } }
 .palette li a[aria-selected="true"] { background: var(--option-active); text-decoration: none; }
-.shortcuts dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; align-items: center; }
-.shortcuts dt { text-align: right; }
-.shortcuts dd { margin: 0; }
 
 /* Touch screens: every control at least 44px across, and touch sizes live
    only here. app.css loads later, so these rules lead with :root to outrank

@@ -1,7 +1,8 @@
 import { createSignal, Show } from "solid-js";
 import { Search } from "lucide-solid";
 import { Button } from "~/ui/button";
-import { PaletteList, comboboxProps, keyLabel, paletteKeys, paletteSearch, type SearchProps } from "./palette";
+import { PaletteList, comboboxProps, paletteSearch, type SearchProps } from "./palette";
+import { SEARCH, keyLabel, keysOf } from "../shortcuts";
 
 export interface HeadSearchHandle {
   focus(): void;
@@ -74,7 +75,7 @@ export function HeadSearch(props: SearchProps & { phone?: boolean; onCancel?: ()
           onFocus={() => { show(); props.onFocus?.(); }}
           ref={(el) => { input = el; if (props.phone) queueMicrotask(() => el.focus()); }}
         />
-        <Show when={!props.phone && !open()}><kbd aria-hidden="true">{keyLabel(paletteKeys())}</kbd></Show>
+        <Show when={!props.phone && !open() && keysOf(SEARCH)}>{(keys) => <kbd aria-hidden="true">{keyLabel(keys())}</kbd>}</Show>
       </label>
       <Show when={props.phone}>
         <Button variant="ghost" class="head-cancel" onClick={() => props.onCancel?.()}>Cancel</Button>

@@ -134,7 +134,7 @@ Verified against Aquamarine commit `<sha>`.
 | Editor and Markdown | `clients/app/src/editor/`, `screens/rich_editor.tsx`, `screens/source_editor.tsx`, `screens/pages.tsx` |
 | Workspace folder | `clients/app/src/vault.ts` |
 | Preferences and their defaults | `clients/app/src/preference_fields.js`, `crates/aquamarine-server/src/preferences.rs` |
-| Shortcuts | [kit spec §5](../rewrite/kit-spec.md) |
+| Shortcuts | `clients/app/src/shortcuts.ts` |
 | Server rules | `crates/aquamarine-server/src/routes/`, `crates/aquamarine-contract/tests/cases/` |
 | Encryption | [privacy model](../privacy-model.md), `clients/app/src/collection_crypto.ts`, `clients/app/src-tauri/src/keys/` |
 | Extension API | [api](../extensions/api.md), [components](../extensions/components.md), [guide](../extensions/guide.md) |

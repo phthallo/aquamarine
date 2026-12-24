@@ -34,13 +34,14 @@ import { contextTask, trackContextTask } from "../context_task";
 import { PageTree } from "./page_tree";
 import { WorkspaceList } from "./workspace_list";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
-import { dayWords, isMac, isPaletteKey, keyLabel, paletteKeys, taskDetail, type Command, type Icon, type PaletteItem } from "./palette";
+import { dayWords, taskDetail, type Command, type Icon, type PaletteItem } from "./palette";
+import { SEARCH, appShortcut, isMac, isRoute, keysOf, withKeys } from "../shortcuts";
 import { HeadSearch, type HeadSearchHandle } from "./head_search";
 import { NextEvent, RunningFocus } from "./head_status";
 import { PathCrumbs, onReveal } from "./path_crumbs";
 import type { TreeHandle } from "./page_tree";
 import "../styles/app_head.css";
-import { extensionCommands } from "../actions/extension";
+import { extensionCommands, runExtensionShortcut } from "../actions/extension";
 import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings_tabs";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/version";
 import { Bug, CalendarDays, CalendarRange, ChartColumn, Columns2, Ellipsis, Keyboard, LayoutDashboard, LayoutTemplate, Library, PanelLeftClose, PanelLeftOpen, Pencil, Redo2, SquareX, Trash2, Undo2, History, Bot } from "lucide-solid";
@@ -81,6 +82,7 @@ const AnchoredAi = lazy(() => import("./ai_anchored").then((m) => ({ default: m.
 const RecordMenu = lazy(() => import("./record_menu").then((m) => ({ default: m.RecordMenu })));
 const TagMenu = lazy(() => import("./tag_menu").then((m) => ({ default: m.TagMenu })));
 const Notifications = lazy(() => import("./notifications").then((m) => ({ default: m.Notifications })));
+const ShortcutList = lazy(() => import("./shortcut_list").then((m) => ({ default: m.ShortcutList })));
 const NewWorkspaceDialog = lazy(() => import("./gate").then((m) => ({ default: m.NewWorkspaceDialog })));
 const prefetchNotifications = () => void Notifications.preload();
 
@@ -176,30 +178,10 @@ const MORE: [string, string, Icon][] = [
   ["workflows", "Workflows and agents", Bot]
 ];
 
-// A browser keeps Mod+N and Mod+digit, so the web app takes Alt+N and
-// Alt+1 to 4. Matched by code: on a Mac, Option with a digit or N types a
-// character, so there they apply only outside text fields. AltGr arrives
-// as Ctrl+Alt and is left alone.
-function webKey(e: KeyboardEvent): string | null {
-  if (desktopKeys() || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return null;
-  if (isMac() && isTyping(e.target)) return null;
-  if (e.code === "KeyN") return "n";
-  return /^Digit([1-9])$/.exec(e.code)?.[1] ?? null;
-}
-
 // The hash route the shell showed when it last closed, which its cleanup
 // takes off the address.
 let lastRoute: string | null = null;
 export const closedOnRoute = () => lastRoute;
-
-// The routes the digit keys open, in key order.
-const KEYED = [...NAV.map(([route]) => route), "pages"];
-const navKeys = (route: string) => {
-  const digit = KEYED.indexOf(route) + 1;
-  if (!digit) return undefined;
-  return desktopKeys() ? `Mod+${digit}` : `Alt+${digit}`;
-};
-const captureKeys = () => (desktopKeys() ? "Mod+N" : "Alt+N");
 
 // The signed-in app: sidebar on the left and the workspace (tabs, panes and
 // the active tab's screen) in the content column, routed by the URL hash so
@@ -574,7 +556,7 @@ export function Shell(props: { store: Store }) {
     const label = () => (sidebar.collapsed() ? "Expand sidebar" : "Collapse sidebar");
     return (
       <Show when={!notesScreenOnly()}>
-        <IconButton class="sidebar-toggle" label={label()} title={`${label()} (${keyLabel("Mod+\\")})`} aria-expanded={sidebar.collapsed() ? "false" : "true"} onClick={sidebar.toggle}>
+        <IconButton class="sidebar-toggle" label={label()} title={withKeys(label(), "sidebar")} aria-expanded={sidebar.collapsed() ? "false" : "true"} onClick={sidebar.toggle}>
           <Show when={sidebar.collapsed()} fallback={<PanelLeftClose size={16} aria-hidden="true" />}><PanelLeftOpen size={16} aria-hidden="true" /></Show>
         </IconButton>
       </Show>
@@ -730,7 +712,7 @@ export function Shell(props: { store: Store }) {
   }
 
   function keydown(e: KeyboardEvent) {
-    // The page editor handles its own formatting keys, such as Mod-Shift-k.
+    // The page editor handles its own formatting keys, such as Insert link.
     if (e.defaultPrevented) return;
     // A dialog over the drawer, such as the workspace sheet, takes its own Escape.
     if (e.key === "Escape" && drawer() && !document.querySelector("[role=dialog]")) {
@@ -739,38 +721,33 @@ export function Shell(props: { store: Store }) {
       else setDrawer(false);
       return;
     }
-    const mod = e.ctrlKey || e.metaKey;
-    const web = webKey(e);
-    const captureKey = web === "n" || (desktopKeys() && mod && e.key === "n");
+    const key = appShortcut(e);
     // A sheet leaves the page usable, so the app's keys still work beside it.
     if (document.querySelector("dialog[open], [role=dialog]:not([data-nonmodal])")) return;
     // The key that opened the tray closes it, also from its write box.
-    if (captureKey && chatOpen()) {
+    if (key === "capture" && chatOpen()) {
       e.preventDefault();
       setChatOpen(false);
       return;
     }
-    // By code, so layouts that type \ with AltGr match too. Shift+Mod+\ is
-    // left to the source editor's matching bracket.
-    if (mod && e.code === "Backslash" && !e.altKey && !e.shiftKey && !narrow()) {
+    if (key === "sidebar" && !narrow()) {
       e.preventDefault();
       sidebar.toggle();
       return;
     }
     // Outside text fields, Undo and Redo walk the list of library changes.
-    if (mod && !e.altKey && (e.key.toLowerCase() === "z" || e.key.toLowerCase() === "y") && !isTyping(e.target) && !inAi(e.target)) {
+    if ((key === "undo" || key === "redo") && !isTyping(e.target) && !inAi(e.target)) {
       e.preventDefault();
-      if (e.key.toLowerCase() === "y" || e.shiftKey) void redoLast();
-      else void undoLast();
+      void (key === "redo" ? redoLast() : undoLast());
       return;
     }
-    if (mod && e.key.toLowerCase() === "j" && !e.altKey && !e.shiftKey && !s.aiEnabled) {
+    if (key === "ask" && !s.aiEnabled) {
       // With AI off the AI key goes to search, as the search key does.
       e.preventDefault();
       openSearch();
       return;
     }
-    if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
+    if (key === "ask") {
       e.preventDefault();
       const words = searchWords();
       if (words) return askWords(words);
@@ -805,7 +782,7 @@ export function Shell(props: { store: Store }) {
       return;
     }
     // Before the list keys, where Space checks a task off.
-    if (e.key === " " && e.shiftKey && !mod && !e.altKey && s.aiEnabled && screenKey(e)) {
+    if (e.key === " " && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && s.aiEnabled && screenKey(e)) {
       const record = recordAt(document.activeElement);
       if (record) {
         e.preventDefault();
@@ -817,25 +794,14 @@ export function Shell(props: { store: Store }) {
     if (screen?.shortcut?.(e)) return;
     if (ws.shortcut(e)) return;
     if (listKey(e, activePane(ws.main), { focusTask: (id) => attempt(async () => { await s.startFocus(id); nav.go("focus"); }) })) return;
-    if (isPaletteKey(e)) {
-      e.preventDefault();
-      openSearch();
-    } else if (e.key === "?" && !mod && !e.altKey && screenKey(e)) {
-      e.preventDefault();
-      setKeysOpen(true);
-    } else if (captureKey) {
-      e.preventDefault();
-      openTray();
-    } else if (desktopKeys() && mod && e.key === "r") {
-      e.preventDefault();
-      s.refresh();
-    } else {
-      const digit = web ?? (desktopKeys() && mod ? e.key : null);
-      if (digit && digit >= "1" && digit <= String(KEYED.length)) {
-        e.preventDefault();
-        nav.go(KEYED[Number(digit) - 1]);
-      }
-    }
+    if (!key) return;
+    if (key === SEARCH) openSearch();
+    else if (key === "shortcuts") setKeysOpen(true);
+    else if (key === "capture") openTray();
+    else if (key === "sync") void s.refresh();
+    else if (isRoute(key)) nav.go(key);
+    else if (!runExtensionShortcut(s, key)) return;
+    e.preventDefault();
   }
 
   // Tag chips sit inside rows and cards that open on click, so the chip is
@@ -1065,7 +1031,6 @@ export function Shell(props: { store: Store }) {
 
   const go = (label: string, glyph: string | Icon, path: string, keys?: string): PaletteItem => ({ label, kind: "Go", glyph, keys, run: () => nav.go(path) });
   const SETTINGS_ALIASES: Record<string, string[]> = { Data: ["export", "import", "backup", "download"] };
-  const desktop = (keys: string) => (desktopKeys() ? keys : undefined);
   const THEMES: [string, string, Icon, string[]][] = [
     ["light", "Light theme", Sun, ["light mode"]],
     ["dark", "Dark theme", Moon, ["dark mode", "night"]],
@@ -1088,7 +1053,7 @@ export function Shell(props: { store: Store }) {
     const vault = st.vault;
     return [
       ...(screen?.commands?.() || []).map((c, i) => ({ ...c, kind: "This page", suggested: i === 0 ? 3 : undefined })),
-      ...[...NAV, ...MORE].map(([key, label, glyph]) => go(label, glyph, key, navKeys(key))),
+      ...[...NAV, ...MORE].map(([key, label, glyph]) => go(label, glyph, key, isRoute(key) ? keysOf(key) : undefined)),
       { ...go("Settings", Settings, "settings"), suggested: 4 },
       ...SETTINGS_TABS.map((tab) => ({ ...go(`Settings: ${tab}`, Settings, `settings/${settingsTabSlug(tab)}`), aliases: SETTINGS_ALIASES[tab] })),
       go("Search", Search, "search"),
@@ -1096,7 +1061,7 @@ export function Shell(props: { store: Store }) {
       ...(st.operator ? [{ ...go("Server stats", ChartColumn, "server-stats"), aliases: ["admin", "analytics", "crash reports"] }] : []),
       { label: "Unscheduled", kind: "Go", glyph: Inbox, aliases: ["inbox"], run: () => nav.open("tasks/list", { filter: { status: "inbox" } }) },
       { label: "Notifications", kind: "Go", glyph: Bell, run: () => setNotifOpen(true) },
-      { label: "Capture", kind: "Do", glyph: MessageCircle, keys: captureKeys(), aliases: ["journal", "log my day", "quick add"], run: openTray },
+      { label: "Capture", kind: "Do", glyph: MessageCircle, keys: keysOf("capture"), aliases: ["journal", "log my day", "quick add"], run: openTray },
       { label: "New task", kind: "Do", glyph: SquareCheck, aliases: ["add task"], suggested: 2, run: () => nav.newTask() },
       ...contextTaskCommands(),
       { label: "New note", kind: "Do", glyph: Plus, aliases: ["new page", "new file"], suggested: 1, run: newNoteHere },
@@ -1110,23 +1075,23 @@ export function Shell(props: { store: Store }) {
         const start = weekStart(s.today?.date || isoDate(new Date()), s.pref("week_start") === "sunday");
         nav.page((await s.weeklyPageFor(start)).id);
       }) },
-      { label: "New tab", kind: "Do", glyph: SquarePlus, keys: desktop("Mod+T"), run: () => ws.openTab(s.pref("start_page") || "today") },
-      { label: "Close tab", kind: "Do", glyph: SquareX, keys: desktop("Mod+W"), run: () => ws.closeActive() },
-      { label: "Reopen closed tab", kind: "Do", glyph: History, keys: desktop("Mod+Shift+T"), aliases: ["restore tab", "undo close tab"], run: () => { if (!ws.reopenTab()) notice({ text: "No closed tab to reopen" }); } },
+      { label: "New tab", kind: "Do", glyph: SquarePlus, keys: keysOf("new-tab"), run: () => ws.openTab(s.pref("start_page") || "today") },
+      { label: "Close tab", kind: "Do", glyph: SquareX, keys: keysOf("close-tab"), run: () => ws.closeActive() },
+      { label: "Reopen closed tab", kind: "Do", glyph: History, keys: keysOf("reopen-tab"), aliases: ["restore tab", "undo close tab"], run: () => { if (!ws.reopenTab()) notice({ text: "No closed tab to reopen" }); } },
       ...(narrow() ? [] : [{ label: "Split right", kind: "Do", glyph: Columns2, aliases: ["side by side", "new pane"], run: () => void ws.splitRight() }]),
-      ...(narrow() ? [] : [{ label: sidebar.collapsed() ? "Expand sidebar" : "Collapse sidebar", kind: "Do", glyph: sidebar.collapsed() ? PanelLeftOpen : PanelLeftClose, keys: "Mod+\\", aliases: ["toggle sidebar", "hide sidebar", "show sidebar"], run: sidebar.toggle }]),
-      { label: "Undo", kind: "Do", glyph: Undo2, keys: "Mod+Z", run: () => void undoLast() },
-      { label: "Redo", kind: "Do", glyph: Redo2, keys: "Mod+Shift+Z", run: () => void redoLast() },
-      ...(s.aiEnabled ? [{ label: "Ask AI", kind: "Do", glyph: MessageSquare, keys: "Mod+J", aliases: ["assistant"], run: openAi }] : []),
+      ...(narrow() ? [] : [{ label: sidebar.collapsed() ? "Expand sidebar" : "Collapse sidebar", kind: "Do", glyph: sidebar.collapsed() ? PanelLeftOpen : PanelLeftClose, keys: keysOf("sidebar"), aliases: ["toggle sidebar", "hide sidebar", "show sidebar"], run: sidebar.toggle }]),
+      { label: "Undo", kind: "Do", glyph: Undo2, keys: keysOf("undo"), run: () => void undoLast() },
+      { label: "Redo", kind: "Do", glyph: Redo2, keys: keysOf("redo"), run: () => void redoLast() },
+      ...(s.aiEnabled ? [{ label: "Ask AI", kind: "Do", glyph: MessageSquare, keys: keysOf("ask"), aliases: ["assistant"], run: openAi }] : []),
       focus
         ? { label: "Stop focus session", kind: "Do", glyph: CircleStop, aliases: ["timer"], run: () => attempt(() => s.finishFocus(focus.id, "stopped")) }
         : { label: "Start focus session", kind: "Do", glyph: Timer, aliases: ["timer", "pomodoro"], run: () => attempt(async () => { await s.startFocus(s.currentBlockTask?.id || null); nav.go("focus"); }) },
       ...THEMES.filter(([value]) => value !== (s.pref("theme") || "system")).map(([theme, label, glyph, aliases]) => ({
         label, kind: "Do", glyph, aliases, run: () => attempt(() => s.updatePreferences({ theme }))
       })),
-      { label: "Sync now", kind: "Do", glyph: RefreshCw, keys: desktop("Mod+R"), run: async () => { await s.refresh(); line.show(); } },
+      { label: "Sync now", kind: "Do", glyph: RefreshCw, keys: keysOf("sync"), run: async () => { await s.refresh(); line.show(); } },
       { label: "Reload app", kind: "Do", glyph: RotateCw, aliases: ["reload client", "restart", "refresh window"], run: reloadApp },
-      { label: "Keyboard shortcuts", kind: "Go", glyph: Keyboard, keys: "?", aliases: ["keys", "hotkeys", "help"], run: () => setKeysOpen(true) },
+      { label: "Keyboard shortcuts", kind: "Go", glyph: Keyboard, keys: keysOf("shortcuts"), aliases: ["keys", "hotkeys", "help"], run: () => setKeysOpen(true) },
       { label: "Copy diagnostics", kind: "Do", glyph: Bug, aliases: ["version", "bug report", "debug"], run: () => copyDiagnostics(s) },
       ...(vault?.enabled && vault.fs.openFolder ? [{ label: "Open workspace folder", kind: "Do", glyph: FolderOpen, aliases: ["files", "reveal"], run: () => attempt(() => vault.fs.openFolder!(vault.path)) }] : []),
       ...st.accounts.filter((a: { id: string }) => a.id !== s.accountId).map((a: { id: string; name: string }) => ({
@@ -1143,13 +1108,6 @@ export function Shell(props: { store: Store }) {
       ...(s.openTasks as Task[]).map((t) => ({ label: t.title, aliases: dayWords(t.due_on), kind: "Task", detail: () => taskDetail(s, t), glyph: Circle, run: () => taskSheet(s, t.id), of: { "data-ref": `task:${t.id}` } }))
     ];
   }
-  // The app-wide shortcuts, from the palette's own entries so the two agree.
-  const shortcuts = (): { label: string; keys: string; also?: string | undefined }[] => [
-    { label: "Search and commands", keys: paletteKeys(), also: s.aiEnabled ? undefined : "Mod+J" },
-    { label: "Insert link (editor)", keys: "Mod+Shift+K" },
-    { label: "Move the focused item", keys: "M" },
-    ...commands().flatMap((c) => (c.keys ? [{ label: c.label, keys: c.keys }] : []))
-  ];
   const current = (key: string) => (head() === key ? "page" : undefined);
   const queued = () => outbox().pending - outbox().notSaved.length;
   const syncLabel = () => {
@@ -1369,7 +1327,7 @@ export function Shell(props: { store: Store }) {
           </Show>
           <span class="spacer" />
           <Show when={aiActivity()}>{(text) => (
-            <button type="button" class="ai-working" title={`Show the conversation (${keyLabel("Mod+J")})`} onClick={() => setAiOpen(true)}>{text()}</button>
+            <button type="button" class="ai-working" title={withKeys("Show the conversation", "ask")} onClick={() => setAiOpen(true)}>{text()}</button>
           )}</Show>
           <a href="#/settings" aria-current={current("settings")} title="Settings" aria-label="Settings" onPointerEnter={prefetchSettings} onFocus={prefetchSettings} {...draggable({ type: "route", route: "settings" }, "Settings")}><Settings size={13} aria-hidden="true" /></a>
         </footer>
@@ -1472,9 +1430,7 @@ export function Shell(props: { store: Store }) {
         <DialogContent class="shortcuts">
           <DialogTitle>Keyboard shortcuts</DialogTitle>
           <Show when={keysOpen()}>
-            <div class="stack tight">
-              <For each={shortcuts()}>{(k) => <div class="row" style={{ "justify-content": "space-between" }}><span>{k.label}</span><span><kbd>{keyLabel(k.keys)}</kbd><Show when={k.also}>{(also) => <>{" "}<kbd>{keyLabel(also())}</kbd></>}</Show></span></div>}</For>
-            </div>
+            <Suspense><ShortcutList store={s} onClose={() => setKeysOpen(false)} /></Suspense>
           </Show>
         </DialogContent>
       </Dialog>

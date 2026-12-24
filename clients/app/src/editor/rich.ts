@@ -23,6 +23,7 @@ import { isRawLabel, urlLabel } from "../link_label";
 import { namesFile, namesImage } from "../markdown";
 import { linkText, pathLinkName } from "../note_links";
 import { calloutType, draftHash } from "../callout";
+import { noteShortcut } from "../shortcuts";
 
 // Commands, keys and input rules of the rich editor. Every command maps to
 // Markdown the serializer can write.
@@ -241,23 +242,21 @@ export function command(format: Format): Command {
   }
 }
 
-export const KEYS: Record<string, Format> = {
-  "Mod-b": "bold",
-  "Mod-i": "italic",
-  "Mod-Shift-x": "strike",
-  "Mod-`": "code",
-  "Mod-Alt-0": "paragraph",
-  "Mod-Alt-1": "h1",
-  "Mod-Alt-2": "h2",
-  "Mod-Alt-3": "h3",
-  "Mod-Shift-8": "bullet",
-  "Mod-Shift-7": "ordered",
-  "Mod-Shift-9": "task",
-  "Mod-Shift-.": "quote",
-  "Mod-Shift-l": "left",
-  "Mod-Shift-e": "center",
-  "Mod-Shift-r": "right"
-};
+// The formats with a shortcut, which has the same id.
+const KEYED: ReadonlySet<string> = new Set<Format>(["bold", "italic", "strike", "code", "paragraph", "h1", "h2", "h3", "bullet", "ordered", "task", "quote", "left", "center", "right"]);
+
+// The keys are taken even where the format can't apply: the browser may
+// have them too, as Ctrl+Shift+R reloads the page.
+const formatKeys = () => new Plugin({
+  props: {
+    handleKeyDown(view, event) {
+      const asked = noteShortcut(event);
+      if (!asked || !KEYED.has(asked)) return false;
+      command(asked as Format)(view.state, view.dispatch, view);
+      return true;
+    }
+  }
+});
 
 // Typing Markdown at the start of a line or around a word formats it, the
 // way the source would read. Inside inline code what is typed stays as typed.
@@ -828,10 +827,6 @@ function describedBlocks() {
 }
 
 export function createState(doc: Node, options: Pick<RichOptions, "placeholder"> & { plugins?: Plugin[]; exists?: (title: string) => boolean }) {
-  const keys: Record<string, Command> = {};
-  // Ctrl+Shift+R reloads the page, so an alignment key is taken even where
-  // nothing can be aligned.
-  for (const [key, format] of Object.entries(KEYS)) keys[key] = ALIGNS[format] != null ? (s, d) => { command(format)(s, d); return true; } : command(format);
   return EditorState.create({
     doc,
     plugins: [
@@ -847,8 +842,8 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
       history(),
       pulses(),
       scopes(),
+      formatKeys(),
       keymap({
-        ...keys,
         "Mod-z": undo,
         "Mod-y": redo,
         "Mod-Shift-z": redo,
@@ -899,6 +894,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
   // Shift+Ctrl+V pastes plain text. A paste event doesn't say whether Shift
   // was held, so the last key press decides, as ProseMirror's own paste does.
   let shift = false;
+  let modified = false;
   let caretFrame = 0;
   const view: EditorView = new EditorView(parent, {
     state,
@@ -955,7 +951,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
     },
     handleKeyDown(v, event) {
       if (options.onKey?.(event)) return true;
-      if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
+      if (noteShortcut(event) === "link") {
         event.preventDefault();
         options.onLinkKey(v);
         return true;
@@ -963,8 +959,15 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       return false;
     },
     handleDOMEvents: {
-      keydown(_v, event) { shift = event.shiftKey; return false; },
-      keyup(_v, event) { if (event.key === "Shift") shift = false; return false; },
+      keydown(_v, event) { shift = event.shiftKey; modified = event.ctrlKey || event.metaKey; return false; },
+      keyup(_v, event) { if (event.key === "Shift") shift = false; modified = event.ctrlKey || event.metaKey; return false; },
+      // The browser's own Ctrl+B, which must not format once the member has
+      // moved or turned off Bold. iOS's selection menu formats without keys.
+      beforeinput(_v, event) {
+        if (!modified || !event.inputType.startsWith("format")) return false;
+        event.preventDefault();
+        return true;
+      },
       // A day in words shown as its link opens on the press: the caret
       // landing in the words would show the link again before the click.
       mousedown(_v, event) {

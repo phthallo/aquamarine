@@ -53,6 +53,7 @@ Some tabs show rows that each open a subpage, a page of its own inside the Setti
 
 | Tab | Subpage (route id) |
 |---|---|
+| "General" | "Keyboard shortcuts" (`keyboard-shortcuts`) |
 | "Appearance" | "Colours and shape" (`colours`), "Saved themes" (`saved-themes`), "Custom CSS" (`custom-css`) |
 | "Models and tools" | "Models" (`models`), "Decision model" (`decision-model`), "Web search" (`web-search`), "MCP servers" (`mcp-servers`), "Search answers" (`search-answers`) |
 | "Integrations" | "Webhooks" (`webhooks`), below the integrations and calendar feeds |
@@ -62,6 +63,19 @@ Some tabs show rows that each open a subpage, a page of its own inside the Setti
 The route `settings/<tab>/<subpage id>`, for example `settings/integrations/webhooks`, opens the subpage directly. An id that is not one of the tab's subpages opens the tab. The old `settings/workflows` addresses open the Workflows screen ([workflows](../workflows.md)).
 
 In the wide layout, opening a subpage replaces the panel's title with a breadcrumb, "<tab> > <subpage>", and moves focus to the tab's name in it. Pressing the tab's name in the breadcrumb goes back to the tab, as does picking any tab in the list. Going back puts focus on the row that opened the subpage. Escape also goes back, unless focus is in a text field, a drop-down or an editable area, where Escape keeps its own meaning. On a phone or in a compact tile the header's back link reads the tab's name instead of "Settings" while a subpage is open, and the heading is the subpage's name. The back link then returns to the tab, and from the tab to the list of sections.
+
+### Keyboard shortcuts
+
+The page lists the app's shortcuts under "App", "Go to", "Lists" and "Notes", and the commands of installed extensions under "Extensions". The keys belong to the member and follow them to every device. Menus, tooltips, the palette and the `?` window show the member's keys.
+
+- **Change.** Pressing a row's keys turns them into a field that takes the next key press. Escape or "Cancel" leaves the keys as they were.
+- **Turn off.** "Turn off" is beside the field, and the row then reads "Off". "Search and commands" has no "Turn off", because it opens the palette, which reaches everything else.
+- **Keys in use.** The row says which shortcut has the keys and offers "Replace", which turns that one off. One that had them as its usual keys gets them back when they are free again. The keys of "Search and commands" can't be taken. A shortcut under "Lists" and one under "Notes" can have the same keys.
+- **Refused keys.** In the web app, keys that the browser keeps are refused ("The browser uses Ctrl+T. Press other keys."). So are keys with a fixed use, such as Ctrl+C, the arrow keys and Tab. A shortcut under "Notes" needs Ctrl or Alt (⌘, ⌥ or ⌃ on a Mac).
+- **Another device.** Keys that can't work on the device in use, such as Ctrl+T in a browser, fall back there to the shortcut's usual keys.
+- **Reset.** A changed row has a button that puts its usual keys back. "Reset all" does it for every shortcut and offers Undo.
+
+In text, Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z always undo and redo typing. The "Undo" and "Redo" rows change only the keys that work outside text.
 
 ### Paging in lists
 

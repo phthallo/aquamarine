@@ -1,4 +1,5 @@
 // Keyboard handling shared by the list screens and Focus.
+import { listShortcut } from "./shortcuts";
 
 // Rows that arrow keys move between. Each must be focusable.
 export const ROW = ".task, .project-row, .routine-row, .page-row, .routine-pill, [data-row]";
@@ -32,20 +33,23 @@ export function activePane(fallback: HTMLElement) {
   return (at instanceof HTMLElement && at.closest<HTMLElement>(".main, .widget-body")) || fallback;
 }
 
-// Up and Down (or K and J) move between rows, Home and End jump, Enter
-// opens the focused row, Space or X checks off its task, F starts focus on
-// it and Escape leaves the list. Returns whether it handled the key.
+// Up and Down (or the member's keys, K and J at first) move between rows,
+// Home and End jump, Enter opens the focused row, Space or X checks off its
+// task and Escape leaves the list. The Focus shortcut starts focus on the
+// task. Returns whether it handled the key.
 export function listKey(e: KeyboardEvent, scope: HTMLElement, actions: { focusTask?: (id: string) => void } = {}) {
-  if (!screenKey(e) || e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (!screenKey(e)) return false;
+  const asked = listShortcut(e);
+  if (!asked && (e.ctrlKey || e.metaKey || e.altKey)) return false;
   const rows = rowsIn(scope);
   const at = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const row = at?.closest<HTMLElement>(ROW);
   const current = row && scope.contains(row) ? rows.indexOf(row) : -1;
   const onRow = current >= 0 && at === row;
-  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const key = asked ? "" : e.key.length === 1 ? e.key.toLowerCase() : e.key;
   let next = -1;
-  if (key === "ArrowDown" || key === "j") next = current < 0 ? 0 : Math.min(rows.length - 1, current + 1);
-  else if (key === "ArrowUp" || key === "k") next = current < 0 ? rows.length - 1 : Math.max(0, current - 1);
+  if (key === "ArrowDown" || asked === "next") next = current < 0 ? 0 : Math.min(rows.length - 1, current + 1);
+  else if (key === "ArrowUp" || asked === "previous") next = current < 0 ? rows.length - 1 : Math.max(0, current - 1);
   else if (key === "Home" && current >= 0) next = 0;
   else if (key === "End" && current >= 0) next = rows.length - 1;
   else if (onRow && key === "Enter" && !(row instanceof HTMLButtonElement || row instanceof HTMLAnchorElement)) {
@@ -57,7 +61,7 @@ export function listKey(e: KeyboardEvent, scope: HTMLElement, actions: { focusTa
     e.preventDefault();
     row!.querySelector<HTMLElement>(".check-btn, [data-check]")!.click();
     return true;
-  } else if (onRow && key === "f" && row!.dataset.taskId && actions.focusTask) {
+  } else if (onRow && asked === "focus" && row!.dataset.taskId && actions.focusTask) {
     e.preventDefault();
     actions.focusTask(row!.dataset.taskId);
     return true;

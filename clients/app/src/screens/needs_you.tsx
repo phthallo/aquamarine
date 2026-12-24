@@ -3,8 +3,8 @@
 // group each, folded to a line until opened; questions it asked,
 // extensions' questions, people an answer named, tasks the journal sweep
 // found and entries waiting to be filed; then what only needs knowing:
-// agents held back, paused or stopped at the AI limit. A D E J K act on the
-// card in focus, and the arrow keys move between agent groups.
+// agents held back, paused or stopped at the AI limit. A D E act on the
+// card in focus, Next and Previous move between cards, and the arrow keys move between agent groups.
 import { createContext, createEffect, createMemo, createResource, createSignal, createUniqueId, For, lazy, on, onCleanup, onMount, Show, Suspense, untrack, useContext, type JSX } from "solid-js";
 import { ChevronRight, X } from "lucide-solid";
 import { useNow, useStore } from "../solid";
@@ -23,6 +23,7 @@ import { pageOf } from "../filing";
 import { askLater, dismissAskLater } from "../ask_later";
 import { isTyping } from "../keys";
 import { nextTask } from "../next_task";
+import { listShortcut } from "../shortcuts";
 import { askText, resultCards, stateLine } from "../browser_task";
 import { agentGroups, browserNeeds, cappedWorkflows, changeLine, decides, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, hideUntilSent, laterDismissed, laterKey, openQuestions, pausedWorkflows, proposalSets, putBack, questionToShow, refreshNeeds, remoteQuestions, setQuestionToShow, setTitle, setTrayAnswering, todayOf, unlessGone, workflowsToStart, type AgentGroup, type AgentRef, type BrowserNeed, type PausedWorkflow, type ToStart } from "../needs";
 import { needsWords } from "../needs_words";
@@ -236,7 +237,9 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   // Keys work from anywhere on Today's page, such as the tab just clicked,
   // but not from another pane or a dialog.
   const onKey = (e: KeyboardEvent) => {
-    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+    if (e.defaultPrevented || isTyping(e.target)) return;
+    const asked = listShortcut(e);
+    if (!asked && (e.ctrlKey || e.metaKey || e.altKey)) return;
     const scope = list.closest(".page") ?? list;
     if (!(e.target === document.body || (e.target instanceof Node && scope.contains(e.target)))) return;
     // Up and down move between the agents' headings while one has focus.
@@ -248,12 +251,13 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
       return;
     }
     const key = e.key.toLowerCase();
-    if (key === "j" || key === "k") {
+    if (asked === "next" || asked === "previous") {
       const all = cards();
       const at = current();
       const i = at ? all.indexOf(at) : -1;
-      all[Math.max(0, Math.min(all.length - 1, key === "j" ? i + 1 : i < 0 ? 0 : i - 1))]?.focus();
-    } else if (key === "a") press("[data-key=a], .uc-decide .accept");
+      all[Math.max(0, Math.min(all.length - 1, asked === "next" ? i + 1 : i < 0 ? 0 : i - 1))]?.focus();
+    } else if (asked) return;
+    else if (key === "a") press("[data-key=a], .uc-decide .accept");
     else if (key === "d") press("[data-key=d], .uc-decide button:last-child");
     else if (key === "e") press("[data-key=e]");
     else return;

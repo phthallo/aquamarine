@@ -8,7 +8,7 @@ import { noteTitle } from "../format";
 import { desktopKeys } from "../platform";
 import { ChevronDown, LayoutGrid, Maximize2, Minimize2, MoreHorizontal, Plus, X } from "lucide-solid";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { keyLabel } from "./palette";
+import { appShortcut, keysOf, withKeys } from "../shortcuts";
 import { NARROW } from "~/ui/responsive";
 import { arrowKeys } from "~/ui/arrow_keys";
 import { normalizeLayout, leaves, findWidget, sameWidget, closeLeaf, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
@@ -636,7 +636,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
             </ExtensionMenu>
           )}</For>
         </div>
-        <IconButton label="New tab" title={desktopKeys() ? `New tab (${keyLabel("Mod+T")})` : undefined} onClick={() => tools.openTab(store.pref("start_page") || "today")}><Plus size={14} /></IconButton>
+        <IconButton label="New tab" title={keysOf("new-tab") && withKeys("New tab", "new-tab")} onClick={() => tools.openTab(store.pref("start_page") || "today")}><Plus size={14} /></IconButton>
         <span class="spacer" />
         <FullToggle node={props.node} />
       </div>
@@ -1192,12 +1192,11 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         next.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
         return true;
       }
-      if (!desktopKeys()) return false;
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.shiftKey && e.key.toLowerCase() === "t") { e.preventDefault(); reopenTab(); return true; }
-      if (mod && e.key === "t") { e.preventDefault(); tools.openTab(store.pref("start_page") || "today"); return true; }
-      if (mod && e.key === "w") { e.preventDefault(); closeActive(); return true; }
-      if (mod && e.key === "Tab") { e.preventDefault(); activate((layout.active + (e.shiftKey ? -1 : 1) + layout.tabs.length) % layout.tabs.length); return true; }
+      const asked = appShortcut(e);
+      if (asked === "reopen-tab") { e.preventDefault(); reopenTab(); return true; }
+      if (asked === "new-tab") { e.preventDefault(); tools.openTab(store.pref("start_page") || "today"); return true; }
+      if (asked === "close-tab") { e.preventDefault(); closeActive(); return true; }
+      if (desktopKeys() && (e.ctrlKey || e.metaKey) && e.key === "Tab") { e.preventDefault(); activate((layout.active + (e.shiftKey ? -1 : 1) + layout.tabs.length) % layout.tabs.length); return true; }
       return false;
     },
     dispose() {

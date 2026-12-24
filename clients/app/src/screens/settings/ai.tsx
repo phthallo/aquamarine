@@ -9,7 +9,7 @@ import { AddRow, derived } from "~/ui/add-row";
 import { attempt, errorText, notice } from "../../notify";
 import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
-import { keyLabel } from "../palette";
+import { keyLabel, keysOf } from "../../shortcuts";
 import { COARSE, useMedia } from "~/ui/responsive";
 import { Segmented, type SegmentOption } from "~/ui/segmented";
 import { AddForm, Field, FormActions, LoadState, MoreMenu, NEEDS_AI, Row, SwitchRow, undoAdd, useLoad } from "./row";
@@ -84,7 +84,7 @@ export function AiSettingsPanel(props: { store: Store }) {
     <Show when={state()} fallback={<Loading error={error()} retry={load} />}>{(s) => (
       <>
         <div class="group">
-          <Row label="Use AI" hint={touch() ? null : `${keyLabel("Mod+J")} opens the AI.`}>
+          <Row label="Use AI" hint={touch() || !keysOf("ask") ? null : `${keyLabel(keysOf("ask")!)} opens the AI.`}>
             <Switch checked={moving() ?? s().ai_enabled} onChange={toggle}><SwitchControl size="sm" label="Use AI"><SwitchThumb /></SwitchControl></Switch>
           </Row>
           <Row label="Instructions" hint="Sent with every request." block>

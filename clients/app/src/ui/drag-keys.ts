@@ -77,7 +77,7 @@ export function say(text: string, doc = source?.ownerDocument || document) {
   region(doc).textContent = text
 }
 
-export function pickUp(payload: Payload, text: string, el: HTMLElement, key: string) {
+export function pickUp(payload: Payload, text: string, el: HTMLElement, key: string | null) {
   if (dragging()) return
   begin(payload, text, el, undefined, false, true)
   const d = dragging()!
@@ -86,7 +86,7 @@ export function pickUp(payload: Payload, text: string, el: HTMLElement, key: str
   source = el
   at = -1
   dropped = false
-  held = key === "m" ? null : key === " " ? " " : "Enter"
+  held = key
   const win = el.ownerDocument.defaultView!
   win.addEventListener("keydown", onKey, true)
   win.addEventListener("keyup", onKeyUp, true)

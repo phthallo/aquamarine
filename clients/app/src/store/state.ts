@@ -3,6 +3,7 @@ import type { Account, Calendar, CalendarEvent, FocusSession, Me, Member, Notifi
 import type { Store } from "../store";
 import { fmtTime, setDateFormat } from "../format";
 import { setLinkStyle } from "../note_links";
+import { setShortcuts } from "../shortcuts";
 import { validTimezone } from "../zone";
 import { CORE, keysFor } from "../collection_keys";
 import { Sealing } from "../sealing";
@@ -31,6 +32,7 @@ export abstract class StoreState extends EventTarget {
     this._me = me;
     setDateFormat(this.pref("date_format"));
     setLinkStyle(this.pref("link_style"), (title) => this.noteFolders(title));
+    setShortcuts(this.preferences.shortcuts);
   }
   get tagColors(): Record<string, string> { return this._me?.tag_colors || {}; }
   // Settings edits tags through their own endpoint; this keeps the chips in

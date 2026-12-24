@@ -1,5 +1,5 @@
 import { EditorState, EditorSelection, Prec, RangeSetBuilder, StateField, Transaction, type Extension } from "@codemirror/state";
-import { Decoration, EditorView, ViewPlugin, keymap, placeholder, type DecorationSet, type KeyBinding, type ViewUpdate } from "@codemirror/view";
+import { Decoration, EditorView, ViewPlugin, keymap, placeholder, type Command, type DecorationSet, type KeyBinding, type ViewUpdate } from "@codemirror/view";
 import { regions } from "../columns";
 import { calloutHeader, calloutType } from "../callout";
 import { lines, matches } from "../text_merge";
@@ -8,6 +8,7 @@ import { indentUnit, syntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { toggleInline, setHeading, toggleBlock, insertLink, type Edit } from "./format";
 import { pastedFiles } from "./paste";
+import { claimed, noteShortcut } from "../shortcuts";
 
 // The source view: the page's Markdown as plain text, with the same
 // formatting shortcuts as the rich editor applied as text edits.
@@ -96,37 +97,49 @@ const calloutLines = ViewPlugin.fromClass(class {
   }
 }, { decorations: (plugin) => plugin.decorations });
 
-function bind(key: string, edit: (text: string, from: number, to: number) => Edit): KeyBinding {
-  return {
-    key,
-    run(view) {
-      const { from, to } = view.state.selection.main;
-      const result = edit(view.state.doc.toString(), from, to);
-      view.dispatch({ changes: result.changes, selection: EditorSelection.single(result.selection.from, result.selection.to), scrollIntoView: true, userEvent: "input.format" });
-      return true;
-    }
-  };
+// What each note shortcut does to the text.
+const EDITS: Record<string, (text: string, from: number, to: number) => Edit> = {
+  bold: (t, a, b) => toggleInline(t, a, b, "bold"),
+  italic: (t, a, b) => toggleInline(t, a, b, "italic"),
+  strike: (t, a, b) => toggleInline(t, a, b, "strike"),
+  code: (t, a, b) => toggleInline(t, a, b, "code"),
+  link: insertLink,
+  paragraph: (t, a, b) => setHeading(t, a, b, 0),
+  h1: (t, a, b) => setHeading(t, a, b, 1),
+  h2: (t, a, b) => setHeading(t, a, b, 2),
+  h3: (t, a, b) => setHeading(t, a, b, 3),
+  bullet: (t, a, b) => toggleBlock(t, a, b, "bullet"),
+  ordered: (t, a, b) => toggleBlock(t, a, b, "ordered"),
+  task: (t, a, b) => toggleBlock(t, a, b, "task"),
+  quote: (t, a, b) => toggleBlock(t, a, b, "quote")
+};
+
+function format(view: EditorView, event: KeyboardEvent): boolean {
+  const edit = EDITS[noteShortcut(event) ?? ""];
+  if (!edit) return false;
+  const { from, to } = view.state.selection.main;
+  const result = edit(view.state.doc.toString(), from, to);
+  view.dispatch({ changes: result.changes, selection: EditorSelection.single(result.selection.from, result.selection.to), scrollIntoView: true, userEvent: "input.format" });
+  return true;
 }
 
-const formatKeymap: KeyBinding[] = [
-  bind("Mod-b", (t, a, b) => toggleInline(t, a, b, "bold")),
-  bind("Mod-i", (t, a, b) => toggleInline(t, a, b, "italic")),
-  bind("Mod-Shift-x", (t, a, b) => toggleInline(t, a, b, "strike")),
-  bind("Mod-`", (t, a, b) => toggleInline(t, a, b, "code")),
-  bind("Mod-Shift-k", insertLink),
-  bind("Mod-Alt-0", (t, a, b) => setHeading(t, a, b, 0)),
-  bind("Mod-Alt-1", (t, a, b) => setHeading(t, a, b, 1)),
-  bind("Mod-Alt-2", (t, a, b) => setHeading(t, a, b, 2)),
-  bind("Mod-Alt-3", (t, a, b) => setHeading(t, a, b, 3)),
-  bind("Mod-Shift-8", (t, a, b) => toggleBlock(t, a, b, "bullet")),
-  bind("Mod-Shift-7", (t, a, b) => toggleBlock(t, a, b, "ordered")),
-  bind("Mod-Shift-9", (t, a, b) => toggleBlock(t, a, b, "task")),
-  bind("Mod-Shift-.", (t, a, b) => toggleBlock(t, a, b, "quote"))
-];
+// CodeMirror's keys, without those of the app's shortcuts: its Ctrl+Shift+K
+// deletes a line. A binding is not told the key pressed, so `pressed` says.
+function libraryKeys(pressed: () => KeyboardEvent | null): KeyBinding[] {
+  const unless = (command?: Command, taken = false): Command | undefined => command && ((view) => {
+    const event = pressed();
+    return !(event && claimed(event)) && (command(view) || taken);
+  });
+  return [...defaultKeymap, ...historyKeymap].map(({ run, shift, preventDefault, ...binding }) => {
+    const [guardedRun, guardedShift] = [unless(run, preventDefault), unless(shift, preventDefault)];
+    return { ...binding, ...(guardedRun && { run: guardedRun }), ...(guardedShift && { shift: guardedShift }) };
+  });
+}
 
 // `onFiles`: files pasted or dropped in; `at` is where a drop landed.
 export function createSource(parent: HTMLElement, doc: string, options: { placeholder: string; onChange: (doc: string) => void; onKey?: (event: KeyboardEvent) => boolean; onCursor?: (view: EditorView) => void; onFiles?: ((files: File[], at: number | null) => void) | undefined; extensions?: Extension[] }) {
   const files = (data: DataTransfer | null) => (data ? [...data.files] : []);
+  let pressed: KeyboardEvent | null = null;
   return new EditorView({
     parent,
     state: EditorState.create({
@@ -134,7 +147,16 @@ export function createSource(parent: HTMLElement, doc: string, options: { placeh
       extensions: [
         ...(options.extensions ?? []),
         Prec.highest(EditorView.domEventHandlers({
-          keydown: (event) => options.onKey?.(event) ?? false,
+          keydown: (event, view) => {
+            pressed = event;
+            return (options.onKey?.(event) ?? false) || format(view, event);
+          },
+          // The browser's own Ctrl+B.
+          beforeinput: (event) => {
+            if (!event.inputType.startsWith("format")) return false;
+            event.preventDefault();
+            return true;
+          },
           paste: (event) => {
             const found = pastedFiles(event.clipboardData);
             if (!found.length || !options.onFiles) return false;
@@ -151,7 +173,7 @@ export function createSource(parent: HTMLElement, doc: string, options: { placeh
           }
         })),
         history(),
-        keymap.of([...formatKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
+        keymap.of([...libraryKeys(() => pressed), indentWithTab]),
         indentUnit.of("  "),
         // Enter continues lists and quotes; no highlighting, so the text
         // reads as written.
