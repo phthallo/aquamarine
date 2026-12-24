@@ -1581,7 +1581,11 @@ export function fakeServer(options = {}) {
       const task = state.tasks.find((t) => t.id === one[1]);
       if (!task) return json({ error: "Not found" }, 404);
       if (method === "GET") return json({ ...task, subtasks: state.tasks.filter((t) => t.parent_id === task.id) });
-      if (method === "PATCH") return json(Object.assign(task, body));
+      if (method === "PATCH") {
+        const { base_updated_at: base, ...attrs } = body;
+        if ("notes" in attrs && base && base !== task.updated_at) return json({ error: "This task changed since base_updated_at.", task }, 409);
+        return json(Object.assign(task, attrs, task.updated_at && { updated_at: stamp() }));
+      }
       if (method === "DELETE") {
         if (tokenExtension && task.extension_id !== tokenExtension) return json({ error: "not found" }, 404);
         state.tasks = state.tasks.filter((t) => t.id !== task.id && t.parent_id !== task.id);

@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { ExtensionHost } from "../src/extensions/host";
+import { inlineSandbox } from "../src/extensions/sandbox";
 import { Store } from "../src/store";
+import type { Task } from "../src/types";
 import { mergeKeepingBoth } from "../src/word_merge";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 
@@ -135,6 +138,238 @@ describe("a task's notes changed on two devices", () => {
     expect(refused).toBe(2);
     expect(store.pending).toBe(0);
     expect(server.state.tasks[0].notes).toBe(merged);
+  });
+
+  // The other device saves after this one read the task and before its PATCH
+  // arrives: `saves` holds one save for each PATCH.
+  // `lost`: the first answer is lost after the server saved the change.
+  async function savedMeanwhile(saves: Partial<Task>[], { was = "Socks\n", mine = "Socks\nHat\n", lost = false } = {}) {
+    let clock = 0;
+    const stamp = () => new Date(Date.UTC(2026, 11, 1) + ++clock).toISOString();
+    const server = fakeServer({ tasks: [{ id: "t1", title: "Pack", status: "inbox", position: 1, tags: [], notes: was, updated_at: stamp() }] });
+    const fetch = async (url: string, init: RequestInit) => {
+      if (init?.method === "PATCH" && lost) {
+        await server.fetch(url, init);
+        lost = false;
+        throw new TypeError("fetch failed");
+      }
+      const save = init?.method === "PATCH" && saves.shift();
+      if (save) Object.assign(server.state.tasks[0], save, { updated_at: stamp() });
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fetch as never, session: memoryStorage() });
+    const refusals: string[] = [];
+    store.addEventListener("refused", (e) => refusals.push((e as CustomEvent<string>).detail));
+    await store.refresh();
+    await store.updateTask("t1", { notes: mine });
+    await store.flush();
+    return { store, task: server.state.tasks[0] as Task, refusals };
+  }
+
+  it.each([
+    ["a line that starts like one saved elsewhere", "", "Pay rent\n", "Pay rent for Ada\n", "Pay rent\nPay rent for Ada\n"],
+    ["a second copy of a line, when the other device added one", "Mon\nTue\n", "Mon\nEggs\nTue\nEggs\n", "Mon\nEggs\nTue\n", "Mon\nEggs\nTue\nEggs\n"]
+  ])("keeps %s between the read and the write", async (_what, was, mine, theirs, merged) => {
+    const { store, task } = await savedMeanwhile([{ notes: theirs }], { was, mine });
+    expect(store.pending).toBe(0);
+    expect(task.notes).toBe(merged);
+  });
+
+  it("leaves out a line that the other device took out after the server saved it and lost the answer", async () => {
+    const { store, task } = await savedMeanwhile([{ notes: "Socks\n" }], { lost: true });
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(task.notes).toBe("Socks\n");
+  });
+
+  it.each([
+    ["notes that the other device saved", [{ notes: "Scarf\nSocks\n" }], { notes: "Scarf\nSocks\nHat\n" }],
+    ["notes that it saved twice", [{ notes: "Scarf\nSocks\n" }, { notes: "Scarf\nBelt\nSocks\n" }], { notes: "Scarf\nBelt\nSocks\nHat\n" }],
+    ["a reminder that it set", [{ reminder_minutes: 10 }], { notes: "Socks\nHat\n", reminder_minutes: 10 }]
+  ])("keeps %s between the read and the write", async (_what, saves, saved) => {
+    const { store, task } = await savedMeanwhile(saves);
+    expect(store.pending).toBe(0);
+    expect(task).toMatchObject(saved);
+    expect(store.tasks.get("t1")).toMatchObject(saved);
+  });
+
+  it("keeps an edit queued when the task changes at every try, and sends it later", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { store, task, refusals } = await savedMeanwhile(["A", "B", "C"].map((line) => ({ notes: `${line}\nSocks\n` })));
+      expect(task.notes).toBe("C\nSocks\n");
+      expect(store.pending).toBe(1);
+      expect(refusals).toEqual([]);
+      vi.setSystemTime(Date.now() + 60_000);
+      await store.flush();
+      expect(store.pending).toBe(0);
+      expect(task.notes).toBe("C\nSocks\nHat\n");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // A task with the notes `was` and an extension that may change it. `saved`:
+  // another device saves notes.
+  async function withExtension(was: string) {
+    const id = "00000000-0000-4000-8000-000000000001";
+    let clock = 0;
+    const stamp = () => new Date(Date.UTC(2026, 11, 1) + ++clock).toISOString();
+    const server = fakeServer({ tasks: [{ id, title: "Pack", status: "inbox", position: 1, tags: [], notes: was, updated_at: stamp() }] });
+    const task = server.state.tasks[0] as Task;
+    let onPatch = () => {};
+    const api = async (url: string, init: RequestInit) => {
+      if (init?.method === "PATCH") onPatch();
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: api as never, session: memoryStorage() });
+    await store.refresh();
+    const manifest = { id: "probe", name: "Probe", version: "1.0.0", minAppVersion: "0.1.0", main: "main.js", scopes: ["read:tasks", "write:tasks"] };
+    const files = async (url: string) => new Response(url.endsWith("manifest.json") ? JSON.stringify(manifest) : url.endsWith("index.json") ? JSON.stringify([{ id: "probe", name: "Probe", url: "probe/" }]) : "");
+    const host = new ExtensionHost(store, { fetch: files as typeof fetch, sandbox: inlineSandbox });
+    await host.load();
+    await host.install((await host.index())[0]);
+    await host.enable("probe");
+    await store.flush();
+    return {
+      id, server, store, task,
+      saved: (notes: string) => { Object.assign(task, { notes, updated_at: stamp() }); },
+      beforePatch: (run: () => void) => { onPatch = run; },
+      update: (attrs: Partial<Task>) => host.call("probe", "tasks.update", [id, attrs]),
+      answer: (method: "tasks.complete" | "tasks.reopen" | "tasks.update") => host.call("probe", method, method === "tasks.update" ? [id, { title: "Pack today" }] : [id]),
+      read: (method: "tasks.get" | "tasks.list") => host.call("probe", method, method === "tasks.get" ? [id] : [])
+    };
+  }
+
+  it.each([
+    ["notes changed elsewhere", "Socks\n", "Socks\nHat\n", "Scarf\nSocks\n", "Scarf\nSocks\nHat\n"],
+    ["a line that starts like one added elsewhere", "", "Pay rent\n", "Pay rent for Ada\n", "Pay rent\nPay rent for Ada\n"]
+  ])("keeps %s while an extension's change of them waited", async (_what, was, mine, theirs, merged) => {
+    const { server, store, task, saved, update } = await withExtension(was);
+    server.state.down = true;
+    await store.refresh().catch(() => {});
+    expect(store.offline).toBe(true);
+    await update({ notes: mine });
+    await store.flush();
+    saved(theirs);
+    server.state.down = false;
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(task.notes).toBe(merged);
+  });
+
+  it.each([
+    ["extension", "extension"],
+    ["extension", "app"],
+    ["app", "extension"]
+  ])("keeps the text of the %s's refused edit in the %s's edit queued after it", async (first, second) => {
+    const { id, server, store, task, saved, update } = await withExtension("Socks\n");
+    const change = (who: string, attrs: Partial<Task>) => (who === "app" ? store.updateTask(id, attrs) : update(attrs));
+    server.state.down = true;
+    await change(first, { notes: "Socks\nHat\n", project_id: "00000000-0000-4000-8000-000000000009" });
+    await change(second, { notes: "Socks\nHat\nBelt\n" });
+    await store.flush();
+    saved("Scarf\nSocks\n");
+    server.state.down = false;
+    server.state.refuse = true;
+    store.addEventListener("refused", () => { server.state.refuse = false; });
+    await store.flush();
+    expect(server.state.refuse).toBe(false);
+    expect(store.pending).toBe(0);
+    expect(task.notes).toBe("Scarf\nSocks\nHat\nBelt\n");
+  });
+
+  it.each(["tasks.get", "tasks.list"] as const)("keeps a line synced after an extension read the notes with %s", async (method) => {
+    const { store, task, saved, update, read } = await withExtension("Socks\n");
+    await read(method);
+    saved("Socks\nScarf\n");
+    await store.refresh();
+    expect(store.tasks.get(task.id)?.notes).toBe("Socks\nScarf\n");
+    await update({ notes: "Socks\nHat\n" });
+    expect(task.notes?.split("\n").sort()).toEqual(["", "Hat", "Scarf", "Socks"]);
+    // Its next change is made on the text it sent, without the synced line.
+    await update({ notes: "Socks\nHat\nBelt\n" });
+    expect(task.notes?.split("\n").sort()).toEqual(["", "Belt", "Hat", "Scarf", "Socks"]);
+    // Once it read the merged notes, a line it takes out of them stays out.
+    await read(method);
+    await update({ notes: "Socks\nHat\nBelt\n" });
+    expect(task.notes).toBe("Socks\nHat\nBelt\n");
+  });
+
+  it.each([
+    ["more words", "", "Pay\n", "Pay rent\n"],
+    ["a line taken out again", "Socks\n", "Socks\nHat\n", "Socks\n"]
+  ])("saves the last of two overlapping changes by an extension: %s", async (_what, was, first, last) => {
+    const { task, update } = await withExtension(was);
+    await Promise.all([update({ notes: first }), update({ notes: last })]);
+    expect(task.notes).toBe(last);
+  });
+
+  it("keeps the text of an extension's refused change in the one made on top of it", async () => {
+    const { server, task, saved, update, beforePatch } = await withExtension("Socks\n");
+    saved("Scarf\nSocks\n");
+    let sent = 0;
+    beforePatch(() => { server.state.refuse = sent++ === 0; });
+    const [refused] = await Promise.allSettled([update({ notes: "Socks\nHat\n" }), update({ notes: "Socks\nHat\nBelt\n" })]);
+    expect(refused.status).toBe("rejected");
+    expect(task.notes).toBe("Scarf\nSocks\nHat\nBelt\n");
+  });
+
+  it("keeps a line synced before an extension's edit that wasn't made on the refused one", async () => {
+    const { id, server, store, task, saved, update, read } = await withExtension("Socks\n");
+    await read("tasks.get");
+    saved("Socks\nScarf\n");
+    await store.refresh();
+    server.state.down = true;
+    await store.updateTask(id, { notes: "Socks\nScarf\nHat\n" });
+    await update({ notes: "Socks\nBelt\n" });
+    await store.flush();
+    server.state.down = false;
+    server.state.refuse = true;
+    store.addEventListener("refused", () => { server.state.refuse = false; });
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(task.notes?.split("\n").sort()).toEqual(["", "Belt", "Scarf", "Socks"]);
+  });
+
+  it("leaves out a line taken out again after a later edit wrote the refused edit's text once more", async () => {
+    const { id, server, store, task } = await withExtension("Socks\n");
+    server.state.down = true;
+    for (const notes of ["Socks\nHat\n", "Socks\n", "Socks\nHat\n", "Socks\n"]) await store.updateTask(id, { notes });
+    await store.flush();
+    server.state.down = false;
+    server.state.refuse = true;
+    store.addEventListener("refused", () => { server.state.refuse = false; });
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(task.notes).toBe("Socks\n");
+  });
+
+  it.each(["tasks.complete", "tasks.reopen", "tasks.update"] as const)("keeps a line synced after %s gave an extension its first copy of the task", async (method) => {
+    const { store, task, saved, update, answer } = await withExtension("Socks\n");
+    await answer(method);
+    saved("Socks\nScarf\n");
+    await store.refresh();
+    await update({ notes: "Socks\nHat\n" });
+    expect(task.notes?.split("\n").sort()).toEqual(["", "Hat", "Scarf", "Socks"]);
+  });
+
+  it("keeps an extension's change queued when the task changes at every try", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { store, task, saved, update, beforePatch } = await withExtension("Socks\n");
+      let left = 6;
+      beforePatch(() => { if (left) saved(`Scarf ${left--}\nSocks\n`); });
+      await update({ notes: "Socks\nHat\n" });
+      await store.flush();
+      expect(store.pending).toBe(1);
+      vi.setSystemTime(Date.now() + 60_000);
+      await store.flush();
+      expect(store.pending).toBe(0);
+      expect(task.notes).toBe("Scarf 1\nSocks\nHat\n");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("sends a change an older version queued as it is", async () => {

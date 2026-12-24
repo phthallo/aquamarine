@@ -170,6 +170,13 @@ interface Running {
   tray: TrayOffer | null;
   // The keywords of its manifest readings it registered a reading for.
   readings: Set<string>;
+  // Each task as it last read or wrote it: what its next change of the
+  // notes is made on, though the task may have synced since.
+  tasksRead: Map<string, Task>;
+  // Its last change of each task's notes still being sent. `copy`: the task
+  // with those notes, and `saved` what a change made on that copy is based on
+  // once the answer is in.
+  notesSending: Map<string, { copy: Task; saved: Promise<Task> }>;
   // Its checked `ui.style` sheet, for its own frames.
   style: string;
   seq: number;
@@ -1233,7 +1240,7 @@ export class ExtensionHost extends EventTarget {
       manifest: { id: manifest.id, name: manifest.name, version: manifest.version, collections: Object.fromEntries(Object.entries(manifest.collections).map(([name, c]) => [name, c.schema])), readings: manifest.readings },
       methods: Object.keys(METHOD_SCOPES), appVersion: APP_VERSION, apiVersion: API_VERSION
     });
-    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), views: new Map(), ready: false, tray: null, readings: new Set(), style: "", seq: 0, pending: new Map(), commandsRunning: 0, lateToasts: [], viewsRendering: 0, answering: null };
+    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), views: new Map(), ready: false, tray: null, readings: new Set(), tasksRead: new Map(), notesSending: new Map(), style: "", seq: 0, pending: new Map(), commandsRunning: 0, lateToasts: [], viewsRendering: 0, answering: null };
     this.running.set(id, running);
     sandbox.onMessage((m) => this.receive(running, m));
     // Its writes kept while it was not running here go now.
@@ -2201,17 +2208,17 @@ export class ExtensionHost extends EventTarget {
   }
 
   // Sends a write at once when no write `waits` says comes first. Otherwise,
-  // or when the server cannot be reached, `queue` puts it in an outbox and
-  // answers with the row as this device has it; `queue` answering undefined
-  // means the device can't tell what the write would do, so it fails as it
-  // would have online.
+  // or when the server cannot be reached or a task's notes changed at every
+  // try, `queue` puts it in an outbox and answers with the row as this device
+  // has it; `queue` answering undefined means the device can't tell what the
+  // write would do, so it fails as it would have online.
   private async sendOrQueue<T>(waits: boolean, send: () => Promise<T>, queue: () => T | undefined): Promise<T> {
     let failure: unknown = new ApiError(0, UNREACHABLE);
     if (!this.store.offline && !waits) {
       try {
         return await send();
       } catch (e) {
-        if (!(e instanceof ApiError && e.status === 0)) throw e;
+        if (!(e instanceof ApiError && (e.status === 0 || (e.status === 409 && e.data?.task)))) throw e;
         failure = e;
       }
     }
@@ -2333,12 +2340,18 @@ export class ExtensionHost extends EventTarget {
   }
 
   // `queued`: the write waited in the outbox, so an update to an encrypted
-  // record was merged on a copy the server may have changed since.
+  // record or of a task's notes was made on a copy the server may have
+  // changed since.
   private async sendRecordWrite(ext: Running, write: ExtensionRecordWrite, queued = false) {
     const path = write.collection === TASKS ? "/tasks" : `/extensions/${write.ext}/records/${write.collection}`;
     if (write.op === "create") return ext.api.post<StoredRecord>(path, write.body);
     if (write.op === "update") {
       try {
+        if (write.base_notes != null) {
+          // The app's session reads it: the extension may only have write:tasks.
+          const current = queued ? await this.store.api.task(write.record) : undefined;
+          return await this.store.sendNotes(ext.api, write.record, write, write.body!, current) as unknown as StoredRecord;
+        }
         return await (write.changes ? this.sendSealedUpdate(ext, write, queued) : ext.api.patch<StoredRecord>(`${path}/${write.record}`, write.body));
       } catch (e) {
         throw e instanceof ApiError && e.status === 404 ? deleted(write.collection, e.data) : e;
@@ -2410,6 +2423,7 @@ export class ExtensionHost extends EventTarget {
       refused: (write) => {
         // The task goes back to the server's version, or goes.
         if (write.collection === TASKS) {
+          this.running.get(write.ext)?.tasksRead.delete(write.record);
           if (write.op === "create") this.dropTask(write.record);
           else void this.store.api.task(write.record).then(({ subtasks: _, ...task }) => this.adoptTask(task), (e) => {
             if (e instanceof ApiError && e.status === 404) this.dropTask(write.record);
@@ -2586,6 +2600,13 @@ const systemFolderMaking = new WeakMap<Store, Promise<string>>();
 const bodiesArriving = new WeakSet<Store>();
 const BODIES_SETTLE = 50;
 
+// A task that a write returned. An extension that read the task before may
+// still write from that older text, so only a first copy is remembered.
+function firstCopy<T extends Task | null>(ext: Running, task: T): T {
+  if (task && !ext.tasksRead.has(task.id)) ext.tasksRead.set(task.id, task);
+  return task;
+}
+
 // One handler per method in spec.json; `this` is the host. The check after
 // the table fails the build's tests when the spec names a method with none.
 const HANDLERS: Record<string, Handler> = {
@@ -2666,13 +2687,15 @@ const HANDLERS: Record<string, Handler> = {
     undoNote(`Archived ${title}`, () => this.store.restorePage(wanted), () => this.store.archivePage(wanted));
     return withoutBody(archived ?? page);
   },
-  "tasks.list"() {
+  "tasks.list"(ext) {
+    ext.tasksRead = new Map(this.store.tasks);
     const tasks = [...this.store.tasks.values()];
     return [...tasks.filter((t) => !isClosed(t)), ...tasks.filter(isClosed)];
   },
-  "tasks.get"(_ext, [taskId]) {
+  "tasks.get"(ext, [taskId]) {
     const task = this.store.tasks.get(id(taskId));
     if (!task) throw new Error("no such task");
+    ext.tasksRead.set(task.id, task);
     return task;
   },
   async "tasks.create"(ext, [attrs]) {
@@ -2681,19 +2704,47 @@ const HANDLERS: Record<string, Handler> = {
     // Picked here, so a create sent twice makes one task.
     const taskId = crypto.randomUUID();
     const now = new Date().toISOString();
-    return this.writeTask(ext, { ext: ext.manifest.id, collection: TASKS, record: taskId, op: "create", body: { ...a, id: taskId } },
+    const task = await this.writeTask(ext, { ext: ext.manifest.id, collection: TASKS, record: taskId, op: "create", body: { ...a, id: taskId } },
       () => ({ status: "inbox", position: 1e9, priority: 0, tags: [], created_at: now, updated_at: now, ...a, id: taskId, extension_id: ext.manifest.id } as unknown as Task));
+    if (task) ext.tasksRead.set(task.id, task);
+    return task;
   },
   async "tasks.update"(ext, [taskId, attrs]) {
     const a = taskAttrs(ext, pick(attrs, TASK_FIELDS, "changes"));
     const wanted = id(taskId);
-    return this.writeTask(ext, { ext: ext.manifest.id, collection: TASKS, record: wanted, op: "update", body: a }, () => {
+    // Merging changes the notes in the body it is given.
+    const write = (edit = {}) => this.writeTask(ext, { ext: ext.manifest.id, collection: TASKS, record: wanted, op: "update", body: { ...a }, ...edit }, () => {
       const known = this.store.tasks.get(wanted);
       return known && ({ ...known, ...a, id: wanted, updated_at: new Date().toISOString() } as Task);
     });
+    const base = ext.tasksRead.get(wanted) ?? this.store.tasks.get(wanted);
+    const notes = a.notes as string | null | undefined;
+    if (notes === undefined || !base) return firstCopy(ext, await write());
+    // Its next change may be made on these notes, before the answer or after
+    // it, without the lines they were merged with. The copy keeps the older
+    // updated_at, so that change is merged too.
+    const copy: Task = { ...base, notes: notes ?? "" };
+    ext.tasksRead.set(wanted, copy);
+    const before = ext.notesSending.get(wanted);
+    let settle!: (saved: Task) => void;
+    const sending = { copy, saved: new Promise<Task>((resolve) => { settle = resolve; }) };
+    ext.notesSending.set(wanted, sending);
+    const last = await before?.saved;
+    const from = last && before!.copy === base ? last : base;
+    // A refused change leaves the next one based on what it was made on.
+    let saved = from;
+    try {
+      const task = await write({ base_notes: from.notes ?? "", base_updated_at: from.updated_at });
+      if (task) saved = (task.notes ?? "") === copy.notes ? task : copy;
+      return task;
+    } finally {
+      if (ext.tasksRead.get(wanted) === copy) ext.tasksRead.set(wanted, saved);
+      if (ext.notesSending.get(wanted) === sending) ext.notesSending.delete(wanted);
+      settle(saved);
+    }
   },
-  async "tasks.complete"(ext, [taskId]) { return this.adoptTask(await ext.api.completeTask(id(taskId))); },
-  async "tasks.reopen"(ext, [taskId]) { return this.adoptTask(await ext.api.reopenTask(id(taskId))); },
+  async "tasks.complete"(ext, [taskId]) { return firstCopy(ext, this.adoptTask(await ext.api.completeTask(id(taskId)))); },
+  async "tasks.reopen"(ext, [taskId]) { return firstCopy(ext, this.adoptTask(await ext.api.reopenTask(id(taskId)))); },
   // Through the extension's own token, which the server lets delete only the
   // tasks that token made; offline, only one this device knows it made.
   async "tasks.delete"(ext, [taskId]) {

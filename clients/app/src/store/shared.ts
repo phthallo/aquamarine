@@ -247,10 +247,7 @@ export const KEYCHAIN_LOCKED = "Unlock your keychain to sync.";
 // not sent again before then.
 export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?: number; retries?: number; retryAt?: number } & (
   | { kind: "task.create"; id: string; uid: string; attrs: Partial<Task> }
-  // `base_notes`: the notes the edit started from, for a change of the notes.
-  // Once the edit is merged with the server's notes these are the server's,
-  // and `first_notes` keeps the ones it started from.
-  | { kind: "task.update"; id: string; attrs: Partial<Task>; base_notes?: string; first_notes?: string }
+  | ({ kind: "task.update"; id: string; attrs: Partial<Task> } & NotesEdit)
   | { kind: "task.complete" | "task.wont_do" | "task.reopen" | "task.delete" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
   | { kind: "task.reorder"; ids: string[] }
   // `more`: the local tasks shown for the second and later lines, in order.
@@ -284,11 +281,24 @@ export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?
   | { kind: "ext_approvals"; approvals: Record<string, unknown> }
   | ({ kind: "ext_record" } & ExtensionRecordWrite));
 
+// What a change of a task's notes is merged on. `base_notes`: the notes the
+// edit started from, and `base_updated_at` the task's updated_at for them.
+// Once the edit is merged with the server's notes these are the server's, and
+// `first_notes` keeps the ones it started from, and `own_notes` the ones it
+// was made with. `tried`: sent, and not known yet whether the server saved it.
+export interface NotesEdit {
+  base_notes?: string;
+  first_notes?: string;
+  own_notes?: string;
+  base_updated_at?: string | undefined;
+  tried?: boolean;
+}
+
 // A write to one of an extension's records, or to a task (collection
 // "#tasks"), sent with that extension's own session. `body`: the request
 // body as it goes to the server, already sealed for an end-to-end encrypted
 // collection.
-export interface ExtensionRecordWrite {
+export interface ExtensionRecordWrite extends NotesEdit {
   ext: string;
   collection: string;
   record: string;

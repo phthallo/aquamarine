@@ -7,6 +7,7 @@ use super::{Case, case, meanwhile, today};
 pub const CASES: &[Case] = &[
     case("tasks/create", create),
     case("tasks/update", update),
+    case("tasks/notes-stale-base", notes_stale_base),
     case("tasks/journal-source", journal_source),
     case("tasks/agent-creator", agent_creator),
     case("tasks/pause-and-resume", pause_resume),
@@ -128,6 +129,39 @@ fn update(env: &Env) -> Outcome {
     .refused(422, "Priority has the wrong type")?;
     ws.get(&format!("/tasks/{id}"))?
         .same("/title", json!("Call the bank today"))
+}
+
+/// Notes written on an older copy of the task are refused with the task as it
+/// is now. A write without a base, or without notes, is saved.
+fn notes_stale_base(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let made = ws.made(
+        "POST",
+        "/tasks",
+        json!({ "title": "Pack", "notes": "Socks" }),
+    )?;
+    let path = format!("/tasks/{}", made["id"].as_str().unwrap_or_default());
+    let old = "2000-01-01T00:00:00Z";
+    let refused = ws.patch(
+        &path,
+        json!({ "title": "Pack today", "notes": "Hat", "base_updated_at": old }),
+    )?;
+    refused.status(409)?;
+    refused.same("/task/notes", json!("Socks"))?;
+    let task = ws.get(&path)?;
+    task.same("/title", json!("Pack"))?;
+    task.same("/notes", json!("Socks"))?;
+    let saved = ws.patch(
+        &path,
+        json!({ "notes": "Hat", "base_updated_at": refused.at("/task/updated_at") }),
+    )?;
+    saved.status(200)?;
+    saved.same("/notes", json!("Hat"))?;
+    ws.patch(&path, json!({ "priority": 1, "base_updated_at": old }))?
+        .status(200)?;
+    let saved = ws.patch(&path, json!({ "notes": "Scarf" }))?;
+    saved.status(200)?;
+    saved.same("/notes", json!("Scarf"))
 }
 
 /// A token limited to some scopes is an agent's, and the tasks it makes
