@@ -6,7 +6,7 @@ import { ApiError, Superseded, type WebReading } from "./api";
 import { TO_READ, underLock, undoAll } from "./capture";
 import { CORE, keysFor, type StoredRecord } from "./collection_keys";
 import type { ExtensionHost } from "./extensions/host";
-import { ARRIVING_MS, hostFor, startsNoExtensions, whenHost } from "./extensions/hosts";
+import { ARRIVING_MS, hostFor, neverRunsSaved, whenHost } from "./extensions/hosts";
 import { properties } from "./markdown";
 import { errorText, notice } from "./notify";
 import { SAVED, addressLine, editedLine, keyOf, mayRead, pathOf, recordLine, samePlace, sentOf, siteOf } from "./saved_address";
@@ -110,7 +110,7 @@ export function inOrder<T>(store: Store, work: () => Promise<T>): Promise<T> {
 // The host with Saved running, turned on first when `start`; null when the
 // person turned it off, or it can't be installed now.
 export async function savedHost(store: Store, start: boolean): Promise<ExtensionHost | null> {
-  if (startsNoExtensions(store)) return null;
+  if (neverRunsSaved(store)) return null;
   const host = await new Promise<ExtensionHost>((done) => { whenHost(store, done); });
   for (let waited = 0; host.arriving(SAVED) && waited < ARRIVING_MS; waited += 250) await new Promise((done) => { setTimeout(done, 250); });
   if (host.running.has(SAVED)) return host;
@@ -224,7 +224,7 @@ async function backToAddress(store: Store, open: Open) {
 // the page already has. Null when Saved is off, so the entry keeps its link.
 export async function saveLink(store: Store, url: string, entry: LinkEntry): Promise<Filing | null> {
   const { generation } = store;
-  if (startsNoExtensions(store)) return leaveToFile(store, url, entry);
+  if (neverRunsSaved(store)) return leaveToFile(store, url, entry);
   const host = await savedHost(store, true);
   if (!host || store.stale(generation)) return null;
   const { open, wait } = await inOrder(store, async () => {
@@ -413,7 +413,7 @@ export function readWaiting(store: Store): Promise<void> {
 async function readAll(store: Store) {
   const { generation } = store;
   const key = store.keptKey(TO_READ);
-  if (key == null || startsNoExtensions(store) || !(await listed(store, key)).length) return;
+  if (key == null || neverRunsSaved(store) || !(await listed(store, key)).length) return;
   await fileSent(store, key);
   const host = await savedHost(store, false);
   if (!host) return;

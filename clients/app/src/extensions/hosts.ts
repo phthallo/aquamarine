@@ -17,12 +17,20 @@ const DEMO = new WeakSet<object>();
 export const markDemo = (store: object) => { DEMO.add(store); };
 export const inDemo = (store: object) => DEMO.has(store);
 
+// Stores of a page that starts no extensions, such as the launcher's, so
+// nothing waits for them.
+const NEVER = new WeakSet<object>();
+export const startNoExtensions = (store: object) => { NEVER.add(store); };
+
+// Whether Saved never runs on this page. The demo has other extensions only.
+export const neverRunsSaved = (store: object) => NEVER.has(store) || inDemo(store);
+
 export function hostFor(store: object): ExtensionHost | null {
   return HOSTS.get(store) || null;
 }
 
 // Whether a file can be saved here (saved_files.ts).
-export const savesFiles = (store: object) => !startsNoExtensions(store) && !hostFor(store)?.turnedOff("saved");
+export const savesFiles = (store: object) => !neverRunsSaved(store) && !hostFor(store)?.turnedOff("saved");
 
 // Runs `then` with the store's host now, or once it is made: the app makes
 // it after the first screen is drawn.
