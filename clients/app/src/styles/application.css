@@ -133,6 +133,8 @@
   --head: 44px;
   /* The desktop's status footer, on the case. */
   --foot: 30px;
+  /* The phone's top bar, as tall as its buttons in the e-ink look. */
+  --phone-bar: max(52px, var(--btn-h));
   /* The case between modules. */
   --gutter: 8px;
   --check-size: 20px;

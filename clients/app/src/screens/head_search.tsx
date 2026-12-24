@@ -65,7 +65,7 @@ export function HeadSearch(props: SearchProps & { phone?: boolean; onCancel?: ()
         <input
           type="search"
           enterkeyhint="search"
-          placeholder="Search or run a command"
+          placeholder={props.phone ? "Search" : "Search or run a command"}
           aria-label="Search or run a command"
           {...comboboxProps(search, open)}
           value={search.query()}

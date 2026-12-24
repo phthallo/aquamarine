@@ -82,7 +82,7 @@
 .head-search.phone .head-field { flex: 1; min-width: 0; height: 40px; padding: 0 12px; background: var(--field); color: var(--ink-3); }
 .head-search.phone .head-field input { font-size: var(--text-base); color: var(--ink); }
 .head-search.phone .head-cancel { flex: none; min-height: 44px; color: var(--case-ink); }
-.head-search.phone .head-results { position: fixed; top: calc(52px + var(--note-h, 0px) + var(--safe-under-note)); right: 0; bottom: 0; left: 0; z-index: var(--z-drawer); width: auto; padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left); overflow-y: auto; overscroll-behavior: contain; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; }
+.head-search.phone .head-results { position: fixed; top: calc(var(--phone-bar) + var(--note-h, 0px) + var(--safe-under-note)); right: 0; bottom: 0; left: 0; z-index: var(--z-drawer); width: auto; padding: 0 var(--safe-right) max(var(--kb-inset), var(--safe-bottom)) var(--safe-left); scroll-padding-bottom: max(var(--kb-inset), var(--safe-bottom)); overflow-y: auto; overscroll-behavior: contain; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; }
 .head-search.phone .head-results > ul { max-height: none; }
 .head-search.phone .head-results li[role="option"] { min-height: 44px; box-sizing: border-box; }
 
