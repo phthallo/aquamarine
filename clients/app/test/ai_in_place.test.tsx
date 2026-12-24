@@ -326,6 +326,23 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
+  it("says under each name in the answer's card when it is and what it changes", async () => {
+    const utcDay = (later = 0) => new Date(Date.now() + later).toISOString().slice(0, 10);
+    const tomorrow = (time: string) => `${utcDay(86_400_000)}T${time}:00Z`;
+    const { store } = await ask("settings", [
+      { id: "a1", tool: "events_create", summary: "Add event “Committee”", arguments: { title: "Committee", starts_at: tomorrow("10:00"), ends_at: tomorrow("11:00") } },
+      { id: "a2", tool: "tasks_update", summary: "Change task “Buy milk”", arguments: { id: "t1", priority: 3, blocked_by: ["new:a3"] } },
+      task("a3", { title: "Find the list", priority: 2 })
+    ], { server: { today: utcDay(), preferences: { timezone: "UTC", time_format: "24h" } } });
+    const answer = document.querySelector<HTMLElement>(".ai-answer")!;
+    expect([...answer.querySelectorAll(".ai-item")].map((row) => [...row.querySelectorAll(".detail")].map((line) => line.textContent))).toEqual([
+      ["tomorrow, 10:00–11:00"],
+      [expect.stringMatching(/High priority$/), expect.stringMatching(/^Blocked by .*Find the list$/)],
+      ["Medium priority"]
+    ]);
+    store.stop();
+  });
+
   it("accepts only a set's ticked changes, and unticking a change unticks the ones that use it", async () => {
     const actions = [task("a1", { title: "Pack bags" }), task("a2", { title: "Book taxi" }), { ...task("a3", { title: "Tip driver" }), depends_on: ["a2"] }];
     const { server, store, ai } = await ask("settings", actions);

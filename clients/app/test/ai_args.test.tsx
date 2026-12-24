@@ -12,6 +12,7 @@ const action = (tool: string, args: Record<string, unknown>, more: Partial<AiAct
 const daily = { id: "p1", title: "2026-12-13", body: "# 13 December\n\n- Buy milk" };
 const store = {
   pages: new Map([[daily.id, daily]]),
+  tasks: new Map(),
   today: { date: "2026-12-13" },
   logContext: (title: string) => ({ today: "2026-12-13", order: "dmy", title })
 } as unknown as Store;

@@ -28,6 +28,9 @@ function serverTime(value: unknown, zone: string): Date | null {
   return local ? instant(local[1], Number(local[2] ?? 0), Number(local[3] ?? 0), zone) : parseTime(value);
 }
 
+// The time that a task's or record's change sets.
+export const workspaceTime = (store: Store | undefined, value: unknown): Date | null => serverTime(value, store?.timezone ?? "UTC");
+
 // The start and end an event has once the change is accepted. A move keeps
 // what it doesn't name.
 export function eventTimes(store: Store, action: AiAction): { start: Date | null; end: Date | null; allDay: boolean; zone: string } {

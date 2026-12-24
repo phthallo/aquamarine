@@ -9,10 +9,9 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, Task } from "../types";
 import { allVerb, extensionOf, groupLabel, itemLabel, pendingTask, summaryText, targetOf, type BulkVerb } from "../ai_session";
-import { FIELD_LABELS } from "../field_labels";
-import { fmtBefore, fmtDay, fmtMinutes, isoDate, noteTitle, parseTime } from "../format";
-import { PRIORITIES } from "../task_choices";
-import { TIME_PASSED, timePassed } from "../event_times";
+import { changeDetail, taskChanges } from "../change_detail";
+import { dayOf } from "../zone";
+import { TIME_PASSED, timePassed, workspaceTime } from "../event_times";
 import { leftOutText, passedText, UsesPassed, usesTexts, withUsers } from "../linked_changes";
 import { todayOf } from "../needs";
 import { compose, diffText, hunks, type Part } from "../text_diff";
@@ -46,8 +45,8 @@ function placeOf(store: Store, action: AiAction): { path?: string; task?: string
     const t = pendingTask(action);
     if (t.page_id) return { page: t.page_id };
     if (t.project_id) return { path: `project/${t.project_id}` };
-    const at = parseTime(t.scheduled_at);
-    if (t.due_on === todayOf(store) || (at && isoDate(at) === todayOf(store))) return { path: "today" };
+    const at = workspaceTime(store, t.scheduled_at);
+    if (t.due_on === todayOf(store) || (at && dayOf(at, store.timezone) === todayOf(store))) return { path: "today" };
     return { path: t.scheduled_at ? "tasks" : "inbox" };
   }
   return null;
@@ -218,21 +217,6 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
   );
 }
 
-function taskMeta(store: Store, task: Task, showTime?: boolean) {
-  const today = todayOf(store);
-  const out: string[] = [];
-  if (task.scheduled_at && !showTime) {
-    const at = parseTime(task.scheduled_at);
-    if (at) out.push(`${fmtDay(isoDate(at), today)} ${store.clock(task.scheduled_at)}`);
-  }
-  if (task.due_on) out.push(`due ${fmtDay(task.due_on, today)}`);
-  if (task.duration_minutes) out.push(fmtMinutes(task.duration_minutes));
-  const project = task.project_id ? store.projects.get(task.project_id) : undefined;
-  if (project) out.push(project.name);
-  for (const tag of task.tags) out.push(`#${tag}`);
-  return out.join(" · ");
-}
-
 // A task the AI proposes to make, drawn where it would land.
 export function PendingTaskRow(props: { store: Store; action: AiAction; showTime?: boolean | undefined }) {
   const store = useStore(props.store);
@@ -240,11 +224,11 @@ export function PendingTaskRow(props: { store: Store; action: AiAction; showTime
   return (
     <ProposalRow class="task ai-pending" store={props.store} action={props.action} icons {...marks(props.action)} aria-label={`Proposed task: ${task().title}`} name={
       <>
-        <Show when={props.showTime}><span class="time">{store().clock(task().scheduled_at)}</span></Show>
+        <Show when={props.showTime}><span class="time">{store().clock(workspaceTime(store(), task().scheduled_at)?.toISOString())}</span></Show>
         <span class="check-btn ai-ghost" aria-hidden="true" />
         <div class="body">
           <span class="title">{task().title}</span>
-          <Show when={taskMeta(store(), task(), props.showTime)}>{(meta) => <div class="meta">{meta()}</div>}</Show>
+          <For each={changeDetail(store(), props.action, props.showTime ? ["scheduled_at"] : [])}>{(line) => <div class="meta">{line}</div>}</For>
         </div>
       </>
     } />
@@ -277,47 +261,14 @@ export function PendingTasks(props: { store: Store; bulkKey: string; where: (tas
   );
 }
 
-// One field of a proposed task change as "old → new".
-function fieldChange(store: Store, task: Task, key: string, next: unknown): { label: string; from: string; to: string } | null {
-  const today = todayOf(store);
-  const show = (value: unknown): string => {
-    if (value == null || value === "" || (Array.isArray(value) && !value.length)) return "none";
-    switch (key) {
-      case "due_on": return fmtDay(String(value), today);
-      case "scheduled_at": case "snoozed_until": { const at = parseTime(String(value)); return at ? `${fmtDay(isoDate(at), today)} ${store.clock(String(value))}` : String(value); }
-      case "duration_minutes": return fmtMinutes(Number(value)) || "none";
-      case "priority": return PRIORITIES[Number(value)]?.[1] || String(value);
-      case "project_id": return store.projects.get(String(value))?.name || "a project";
-      case "page_id": { const page = store.pages.get(String(value)); return page?.title ? noteTitle(page) : "a note"; }
-      case "parent_id": return store.tasks.get(String(value))?.title || "a task";
-      case "reminder_minutes": return fmtBefore(Number(value));
-      case "assignee": return String(value).toLowerCase() === "me" ? store.memberName(store.me?.user.id) || "you" : store.memberName(String(value)) || String(value);
-      case "blocked_by": return (value as string[]).map((id) => store.tasks.get(id)?.title || "a task").join(", ");
-      case "tags": return (value as string[]).map((t) => `#${t}`).join(" ");
-      case "notes": return "edited";
-      case "record_refs": return `${(value as unknown[]).length} links`;
-      default: return String(value);
-    }
-  };
-  const label = FIELD_LABELS[key] || key;
-  if (key === "notes") return { label, from: "", to: "edited" };
-  const now = key === "assignee" ? task.assignee_id && (store.memberName(task.assignee_id) || "a former member") : task[key as keyof Task];
-  const from = show(now), to = show(next);
-  return from === to ? null : { label, from, to };
-}
-
 function changeLines(store: Store, task: Task, action: AiAction): JSX.Element {
   if (action.tool === "tasks_complete") return <span class="ai-field">Mark done</span>;
   if (action.tool === "tasks_reopen") return <span class="ai-field">Reopen</span>;
   if (action.tool === "tasks_pause") return <span class="ai-field">Pause</span>;
   if (action.tool === "tasks_resume") return <span class="ai-field">Resume</span>;
   if (action.tool === "tasks_unschedule") return <span class="ai-field">Unschedule</span>;
-  const changes = Object.entries(action.arguments)
-    .filter(([key]) => key !== "id")
-    .map(([key, value]) => fieldChange(store, task, key, value))
-    .filter((c): c is NonNullable<typeof c> => !!c);
   return (
-    <For each={changes} fallback={<span class="ai-field">No visible change</span>}>{(c) => (
+    <For each={taskChanges(store, task, action)} fallback={<span class="ai-field">No visible change</span>}>{(c) => (
       <span class="ai-field">
         {c.label} <Show when={c.from}><del>{c.from}</del> → </Show><ins>{c.to}</ins>
       </span>
@@ -447,7 +398,12 @@ export function ExtensionProposals(props: { store: Store; extensionId: string; i
       <div class="ai-ext-proposals">
         <ProposalBar store={props.store} bulkKey={key()} actions={actions()} />
         <For each={actions()}>{(a) => (
-          <ProposalRow class="ai-item ai-pending" store={props.store} action={a} icons {...marks(a)} name={<span class="name" title={summaryText(a)}>{itemLabel(a)}</span>} />
+          <ProposalRow class="ai-item ai-pending" store={props.store} action={a} icons {...marks(a)} name={
+            <>
+              <span class="name" title={summaryText(a)}>{itemLabel(a)}</span>
+              <For each={changeDetail(store(), a)}>{(line) => <span class="detail">{line}</span>}</For>
+            </>
+          } />
         )}</For>
       </div>
     </Show>

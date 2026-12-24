@@ -10,7 +10,7 @@ import { timePassed } from "../event_times";
 import { useStore } from "../solid";
 import { render } from "../markdown_render";
 import { proseDates } from "../note_links";
-import { fmtDay, isoDate, noteTitle, parseTime } from "../format";
+import { fmtDay, noteTitle } from "../format";
 import { blocksOf, countLabel, doneLabel, groupActions, isDraftAction, isSentNotification, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, revealOnScreen, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
@@ -21,7 +21,8 @@ import { NARROW, useBox, useMedia } from "~/ui/responsive";
 import { todayOf } from "../needs";
 import type { RefKey } from "../ai_refs";
 import { placedViews } from "../extensions/placed";
-import { ActionArgs, hasDetails } from "./ai_args";
+import { ActionArgs, hasDetails, isTask } from "./ai_args";
+import { changeDetail } from "../change_detail";
 import { Records, repeatedNames, Reply, savedWhen } from "./ai_records";
 import { RunFailure } from "./run_failure";
 import { Chip } from "~/ui/chip";
@@ -220,15 +221,16 @@ function TaskFields(props: { store: Store; action: AiAction; saving: Saving }) {
           />
         </Show>
       }>
-        {(at) => <span class="ai-due">{fmtDay(isoDate(parseTime(at())!), todayOf(store()))} {store().clock(at())}</span>}
+        {(at) => <span class="ai-due">{changeDetail(store(), { ...props.action, arguments: { scheduled_at: at() } })}</span>}
       </Show>
     </>
   );
 }
 
 // One change, one line: what it does, which finds it on screen, then its
-// buttons right after it. A new task's title and date edit in place. The
-// arguments open beneath it when asked for. Under a group head the name is
+// buttons right after it. A new task's title and date edit in place. Under
+// that, its day, time and changed fields, so nothing is accepted unseen; the
+// other arguments open beneath when asked for. Under a group head the name is
 // enough; alone, the row needs the verb too. `detail` tells apart rows with
 // the same name; `icons` fits the buttons into a narrow card;
 // `headSaysDone` leaves out "Added" when the group head already says it.
@@ -238,6 +240,10 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
   const [details, setDetails] = createSignal(false);
   const editable = () => action().tool === "tasks_create" && action().status === "proposed";
   const waitsToSend = () => action().remote && action().status === "proposed";
+  // An editable task shows its time, else its due date, in its own field.
+  const sets = () => changeDetail(store(), action(), editable() ? [action().arguments.scheduled_at ? "scheduled_at" : "due_on"] : []);
+  // The line under a task's name already holds what its details would.
+  const folds = () => !isTask(action()) && hasDetails(action(), props.store);
   const show = () => {
     if (!showChange(props.store, props.nav, action())) setDetails(!details());
   };
@@ -253,17 +259,18 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
           </Show>
           <Show when={props.detail}><span class="state">{props.detail}</span></Show>
           <Show when={action().error}><span class="err" title={action().error!}>{action().error}</span></Show>
+          <For each={sets()}>{(line) => <span class="detail">{line}</span>}</For>
         </>
       }
       state={
         <>
           <Show when={STATUS[action().status] && !(props.headSaysDone && action().status === "applied")}><span class="state">{action().status === "applied" ? capitalized(pastOf(action())) : STATUS[action().status]}</span></Show>
-          <Show when={!editable() && !props.icons && !waitsToSend() && hasDetails(action(), props.store)}>
+          <Show when={!editable() && !props.icons && !waitsToSend() && folds()}>
             <button type="button" class="ai-more" aria-expanded={details() ? "true" : "false"} aria-label="Details" title={argsHeading(action())} onClick={() => setDetails(!details())}><ChevronRight size={14} class="chev" /></button>
           </Show>
         </>
       }>
-      <Show when={details() || waitsToSend()}>
+      <Show when={(details() && folds()) || waitsToSend()}>
         <ActionArgs action={action()} store={props.store} class="ai-args" />
       </Show>
     </ProposalRow>

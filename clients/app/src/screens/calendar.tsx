@@ -6,6 +6,7 @@ import { noteOpened } from "../recent";
 import type { Nav, Screen } from "./shell";
 import type { AiAction, Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Page, Parsed, Project, Task } from "../types";
 import { movedEvent, pendingEvent } from "../ai_session";
+import { eventWhen } from "../change_detail";
 import { TIME_PASSED, timePassed } from "../event_times";
 import { TimePassed } from "~/ui/proposal-row";
 import { Decide, ProposalBar, marks } from "./ai_inline";
@@ -23,7 +24,7 @@ import { CheckButton } from "~/ui/check-button";
 import { isClosed, isWontDo } from "../task_status";
 import { moveTask } from "../task_drop";
 import { choose, confirm, unsavedGuard } from "./confirm";
-import { RepeatField, repeatText } from "./repeat_field";
+import { RepeatField } from "./repeat_field";
 import { firstMeeting, formatRule, occurrenceDate, occurrencesIn, parseRule, seriesChange, seriesDelete, startingOn, weekdayOf, withRule, type Rule, type SeriesWrites } from "../recurrence";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { focusOnOpen, grow, taskEditor } from "./task_editor";
@@ -447,17 +448,10 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     const args = action.arguments;
     const before = action.tool === "events_create" ? undefined : eventById(args.id);
     const event = !before ? pendingEvent(action) : args.starts_at || args.ends_at ? movedEvent(action, before) : before;
-    const start = parseTime(event.starts_at), end = parseTime(event.ends_at);
-    if (!start) return "";
-    const out: string[] = [];
-    if (event.all_day) {
-      const { first, last } = allDayDays(start.toISOString(), end?.toISOString(), event.timezone || zone());
-      out.push(first === last ? fmtDay(first, today()) : `${fmtDay(first, today())} – ${fmtDay(last, today())}`);
-    } else out.push(fmtDay(dayIn(start, zone()), today()), end ? `${timeOf(start)}–${timeOf(end)}` : timeOf(start));
-    const repeats = typeof args.recurrence === "string" ? args.recurrence : before?.recurrence;
-    const rule = repeats && repeatsReady() ? parseRule(repeats) : null;
-    if (rule) out.push(repeatText(rule, today()));
-    return out.join(", ");
+    return eventWhen(
+      { start: parseTime(event.starts_at), end: parseTime(event.ends_at), allDay: !!event.all_day, zone: event.timezone || undefined, recurrence: args.recurrence ?? before?.recurrence },
+      { today: today(), timeFormat: store().timeFormat, zone: zone() }
+    );
   };
   // The bar decides the changes of one answer, the newest first, and names
   // the others beside it. While it decides them, or some failed, it stays
