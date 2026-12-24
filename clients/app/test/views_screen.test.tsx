@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, onTestFinished } from "vitest";
+import { fireEvent } from "@solidjs/testing-library";
 import { filterCount } from "../src/views/task_filters";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -105,6 +106,56 @@ describe("views screen filters", () => {
     [...pane.el.querySelectorAll<HTMLButtonElement>(".project-bar .chip")].find((c) => c.textContent?.includes("Work"))!.click();
     expect([pane.filter.status, pane.filter.project_id]).toEqual([kept, "pr1"]);
     pane.el.remove();
+  });
+});
+
+describe("the keys of Lists", () => {
+  const open = async (extra: object = {}) => {
+    const server = fakeServer({ tasks: tasks.map((t) => ({ ...t, ...extra })) });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    location.hash = "#/tasks/list";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    onTestFinished(() => { dispose(); root.remove(); });
+    await vi.waitFor(() => expect(root.querySelectorAll("[data-row], .task").length).toBeGreaterThan(0));
+    return { root, server, store };
+  };
+
+  it("shows the search field on / and puts the letters typed next in it", async () => {
+    const { root, store } = await open();
+    fireEvent.keyDown(document.body, { key: "/" });
+    const field = root.querySelector<HTMLInputElement>('input[aria-label="Search tasks"]')!;
+    expect(document.activeElement).toBe(field);
+    fireEvent.keyDown(field, { key: "f" });
+    expect(store.runningFocus).toBeNull();
+  });
+
+  it.each([["a task", {}, null], ["a paused task", { paused_at: "2026-11-02T10:00:00Z" }, expect.any(String)]])("offers Undo when F starts focus on %s, which stops the session and goes back to the list", async (_name, extra, pausedAt) => {
+    const { root, store } = await open(extra);
+    root.querySelector<HTMLElement>("[data-row], .task")!.focus();
+    fireEvent.keyDown(document.activeElement!, { key: "f" });
+    await vi.waitFor(() => expect(location.hash).toBe("#/focus"));
+    const task = store.runningFocus!.task_id!;
+    expect(document.getElementById("note")!.textContent).toContain(`Started focus on ${store.tasks.get(task)!.title}`);
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    await vi.waitFor(() => expect(location.hash).toBe("#/tasks/list"));
+    expect(store.runningFocus).toBeNull();
+    expect(store.tasks.get(task)!.paused_at ?? null).toEqual(pausedAt);
+  });
+
+  it("leaves a session for another task running on Undo after F, when that session was started on another device", async () => {
+    const { root, server, store } = await open();
+    root.querySelector<HTMLElement>("[data-row], .task")!.focus();
+    server.state.focusSessions.push({ id: "f1", task_id: "t2", task_title: "Write report", started_at: new Date().toISOString(), ended_at: null, planned_minutes: 25, outcome: null });
+    fireEvent.keyDown(document.activeElement!, { key: "f" });
+    await vi.waitFor(() => expect(store.runningFocus?.task_id).toBe("t1"));
+    await store.flush();
+    expect(store.runningFocus!.task_id).toBe("t2");
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    await vi.waitFor(() => expect(document.getElementById("note")!.textContent).toContain("That focus session has already ended."));
+    expect(store.runningFocus!.id).toBe("f1");
   });
 });
 

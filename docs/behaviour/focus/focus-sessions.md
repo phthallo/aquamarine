@@ -33,7 +33,7 @@ stateDiagram-v2
 A session starts from any of these:
 
 - **Focus screen, no session running.** "Start focus" (S) starts on the task scheduled now, or without a task when none is. "Pick a task" (P) opens a task picker; choosing a task starts on it. The "Up next" list shows up to three more tasks (those scheduled later today, then open unscheduled ones), numbered, and 1, 2 or 3 or a click starts on that task. Each of these starts for the length picked on the card ([lengths](#lengths)).
-- **A task's focus action** (the F key on a focused task in a list, the "Focus" button in the task editor, or the same entry in task menus). It starts a session on that task and opens the Focus screen.
+- **A task's focus action** (the F key on a focused task in a list, the "Focus" button in the task editor, or the same entry in task menus). It starts a session on that task and opens the Focus screen. The F key also shows "Started focus on <title>" with "Undo". While a session runs, the F key only opens the Focus screen.
 - **Today's timeline.** "Start focus" on the Now row starts on that task and opens Focus ([Today](../today/today-dashboard.md)).
 - **The palette:** "Start focus session" starts on the task whose block is under way, or without a task, and opens Focus. When a session is running, the entry reads "Stop focus session".
 - **A finished session's card:** "Resume" (when its task is paused), "Next: <title>" and "Start another".
@@ -153,7 +153,7 @@ If the server refuses a write, the session or task goes back to the server's ver
 
 **Other devices and members.** A running session is visible on the user's other devices after sync. Whether a session belongs to a member or the workspace is not confirmed; the week report counts every member's sessions ([week report](../today/week-report.md)).
 
-**History and undo.** No undo. "Recent" shows the latest finished sessions; the server returns the last 50.
+**History and undo.** Only a session started with the F key has an undo. It stops the session, pauses the task again if it was paused, and goes back to the screen the key was pressed on. The stopped session stays in "Recent". If the session has already ended, or a session started on another device has taken its place, undo says "That focus session has already ended." "Recent" shows the latest finished sessions; the server returns the last 50.
 
 **Containers.** A session belongs to one workspace and at most one task.
 
@@ -185,6 +185,6 @@ If the server refuses a write, the session or task goes back to the server's ver
 
 - **Not confirmed:** whether a task completed elsewhere ends its running session.
 - **Not confirmed:** whether sessions are per member.
-- Kept tests: `clients/app/test/focus.test.tsx` "starts a session for the picked task and finishes it as done"; "starts for the length picked on the offer card, and Auto-extend starts with auto-extend on". `clients/app/test/store.test.js` "plans a focus session with no task length for the Focus length preference"; "extends a session with auto-extend each time its time runs out, with no screen open"; "runs a focus session and marks notifications offline, sending the session with its own times once back" (also listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification)). Contract cases `focus/create-update-finish`, `focus/show-and-index`, `focus/one-running-and-clamped`, `focus/block-under-way`, `focus/auto-extend-while-closed`, `focus/offline-times`, `focus/notifications`, `focus/notifications-per-member` and `focus/finished-webhook`.
+- Kept tests: `clients/app/test/focus.test.tsx` "starts a session for the picked task and finishes it as done"; "starts for the length picked on the offer card, and Auto-extend starts with auto-extend on". `clients/app/test/views_screen.test.tsx` "offers Undo when F starts focus on …, which stops the session and goes back to the list". `clients/app/test/store.test.js` "plans a focus session with no task length for the Focus length preference"; "extends a session with auto-extend each time its time runs out, with no screen open"; "runs a focus session and marks notifications offline, sending the session with its own times once back" (also listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification)). Contract cases `focus/create-update-finish`, `focus/show-and-index`, `focus/one-running-and-clamped`, `focus/block-under-way`, `focus/auto-extend-while-closed`, `focus/offline-times`, `focus/notifications`, `focus/notifications-per-member` and `focus/finished-webhook`.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

@@ -3,6 +3,7 @@ import { Portal } from "solid-js/web";
 import { einkOn, onDisplayChange } from "../eink";
 import { Button } from "~/ui/button";
 import { mountScreen, useStore } from "../solid";
+import { searchKey } from "../keys";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { Task } from "../types";
@@ -53,6 +54,8 @@ export interface TaskViewsOptions {
 export interface TaskViewsApi {
   readonly filter: TaskFilter;
   readonly view: ViewId;
+  // The search field, with the filter bar opened to show it.
+  search(): HTMLInputElement | undefined;
 }
 
 const SAVE_DELAY = 400;
@@ -122,7 +125,15 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
   const move = (task: Task, patch: Patch) =>
     saveWithUndo(props.store, task, patch, (fields) => applyMove(props.store, props.store.tasks.get(props.store.serverId(task.id)) ?? task, fields), `Moved ${task.title}`);
 
-  props.ref?.({ get filter() { return filter(); }, get view() { return view(); } });
+  let searchField: HTMLInputElement | undefined;
+  props.ref?.({
+    get filter() { return filter(); },
+    get view() { return view(); },
+    search() {
+      setShowFilter(true);
+      return searchField;
+    }
+  });
 
   const allTasks = createMemo(() => [...store().tasks.values()]);
   const owner = () => props.owner ?? taskOwner(store());
@@ -201,7 +212,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         </button>
       </Show>
       <Show when={showFilter()}>
-        <FilterBar filter={filter()} projects={projects()} tags={tagNames(tasks()).filter((name) => !store().heldTags.has(name))} onChange={setFilter} />
+        <FilterBar filter={filter()} projects={projects()} tags={tagNames(tasks()).filter((name) => !store().heldTags.has(name))} onChange={setFilter} field={(el) => { searchField = el; }} />
       </Show>
       <PendingTasks store={props.store} bulkKey="tasks" where={(t) => !t.parent_id && filterTasks([t], filter(), store().pref("timezone")).length > 0} />
       <Show when={filterActive(filter()) && tasks().length > 0 && shown().length === 0}>
@@ -312,12 +323,12 @@ function ListPageBar() {
 
 // For the shell and the panes still built from the old screen contract.
 export function viewsScreen(store: Store, nav: Nav, initial?: string, options: TaskViewsOptions = {}) {
-  let api: TaskViewsApi = { filter: normalizeFilter(options.filter), view: "list" };
+  let api: TaskViewsApi = { filter: normalizeFilter(options.filter), view: "list", search: () => undefined };
   const screen = mountScreen(() => (
     <>
       <TaskViews store={store} nav={nav} initial={initial} ref={(a) => { api = a; }} {...options} />
       <Show when={!options.compact}><ListPageBar /></Show>
     </>
   ), options.compact ? "compact-views" : "page wide lists-page");
-  return { ...screen, get filter() { return api.filter; }, get view() { return api.view; } };
+  return { ...screen, shortcut: (e: KeyboardEvent) => searchKey(e, () => api.search()), get filter() { return api.filter; }, get view() { return api.view; } };
 }
