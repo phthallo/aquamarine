@@ -624,6 +624,12 @@ button.sg-chip { cursor: pointer; }
 .page-row .title .name, .page-row .title .snippet { display: block; overflow: hidden; text-overflow: ellipsis; }
 .page-row .title .snippet { font-size: var(--text-sm); color: var(--ink-3); }
 .page-row .title .snippet b, .task-snippet b { font-weight: 600; color: var(--ink-2); }
+/* A row too narrow for the line leaves out the start of `.lead` first, so the
+   match stays in view: rtl puts its "…" there, and the bdi inside is ltr. */
+:is(.page-row .title, .task-snippet, .palette li) > .snippet:has(> .lead) { display: flex; }
+.snippet > :is(.lead, .found) { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.snippet > .lead { flex: 0 1 auto; direction: rtl; }
+.snippet > .found { flex: none; max-width: calc(100% - 1.5em); }
 /* The snippet sits after its task row, so the row's divider moves under it. */
 .task:has(+ .task-snippet) { background-image: none; }
 .task-snippet { margin: -6px -8px 0; padding: 0 8px 6px 42px; background: linear-gradient(var(--line), var(--line)) no-repeat 8px 100% / calc(100% - 16px) 1px; font-size: var(--text-sm); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

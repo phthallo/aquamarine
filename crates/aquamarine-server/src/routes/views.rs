@@ -1,6 +1,7 @@
 //! The read-only views: `GET /changes`, `/today`, `/search` and `/report`
 //! (`Api::V1::ChangesController`, `TodaysController`, `SearchesController`,
 //! `ReportsController`, with `Day`, `Week` and `WeeklyReport`).
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -469,8 +470,9 @@ async fn today(
 }
 
 const SEARCH_LIMIT: i64 = 20;
-/// Characters a search snippet keeps before and after the match. A phone
-/// shows about 40 characters of the line, so the match starts near its front.
+/// Characters a search snippet keeps before and after the match. When fewer
+/// follow the match, more are kept before it, and the app leaves out the
+/// start of the line where the row is too narrow for it.
 const SNIPPET_BEFORE: usize = 20;
 const SNIPPET_AFTER: usize = 80;
 
@@ -505,20 +507,66 @@ fn plain(text: &str) -> String {
     line
 }
 
-/// The words around the first place `query` occurs in `text`, on one line,
-/// with "…" where it was cut; none when it doesn't occur.
-fn snippet(text: &str, query: &str) -> Option<String> {
-    let fold = |c: char| c.to_lowercase().next().unwrap_or(c);
-    let chars: Vec<char> = plain(text).chars().collect();
-    let needle: Vec<char> = query.chars().map(fold).collect();
-    if needle.is_empty() {
+/// One lowercase character for each character. `str::to_lowercase` can make
+/// text longer (İ), and writes Σ differently at the end of a word.
+fn folded(text: &str) -> Vec<char> {
+    text.chars()
+        .map(|c| c.to_lowercase().next().unwrap_or(c))
+        .collect()
+}
+
+/// The different words of a query as typed, without the punctuation after
+/// them. Search finds the records that hold all of them.
+fn words(query: &str) -> Vec<&str> {
+    let mut words: Vec<&str> = Vec::new();
+    for typed in query.split_whitespace() {
+        let word = match typed.trim_end_matches([',', '.', ';', ':', '!', '?']) {
+            "" => typed,
+            word => word,
+        };
+        if !words.iter().any(|w| folded(w) == folded(word)) {
+            words.push(word);
+        }
+    }
+    words
+}
+
+/// Whether `text` holds `word`, both `folded`.
+fn holds(text: &[char], word: &[char]) -> bool {
+    text.windows(word.len()).any(|part| part == word)
+}
+
+/// The line of `text` that matched, with "…" where it was cut: around the
+/// first place it holds `query`, or else around the place with the most of
+/// its separate words. None when `text` holds none of it, and for separate
+/// words also when `title` has them all or `title` and `text` lack one.
+fn snippet(title: &str, text: &str, query: &str) -> Option<String> {
+    let line = plain(text);
+    let chars: Vec<char> = line.chars().collect();
+    let lower = folded(&line);
+    let phrase = folded(query);
+    if phrase.is_empty() {
         return None;
     }
-    let at = chars
-        .windows(needle.len())
-        .position(|w| w.iter().map(|c| fold(*c)).eq(needle.iter().copied()))?;
+    let (at, len) = match lower.windows(phrase.len()).position(|w| w == phrase) {
+        Some(at) => (at, phrase.len()),
+        None => {
+            let title = folded(title);
+            let words: Vec<Vec<char>> = words(query).iter().map(|w| folded(w)).collect();
+            let missing: Vec<&Vec<char>> = words.iter().filter(|w| !holds(&title, w)).collect();
+            if missing.is_empty() || missing.iter().any(|w| !holds(&lower, w)) {
+                return None;
+            }
+            most_words(&lower, &words)?
+        }
+    };
+    // A line with little after the match has room for more before it.
+    let after = chars.len() - at - len;
+    let before = (SNIPPET_BEFORE + SNIPPET_AFTER)
+        .saturating_sub(after)
+        .max(SNIPPET_BEFORE);
     // From the first whole word in reach.
-    let reach = at.saturating_sub(SNIPPET_BEFORE);
+    let reach = at.saturating_sub(before);
     let start = if reach == 0 || chars[reach - 1] == ' ' {
         reach
     } else {
@@ -527,7 +575,7 @@ fn snippet(text: &str, query: &str) -> Option<String> {
             .position(|c| *c == ' ')
             .map_or(reach, |space| reach + space + 1)
     };
-    let end = (at + needle.len() + SNIPPET_AFTER).min(chars.len());
+    let end = (at + len + SNIPPET_AFTER).min(chars.len());
     let mut out: String = chars[start..end].iter().collect();
     if start > 0 {
         out.insert(0, '…');
@@ -536,6 +584,41 @@ fn snippet(text: &str, query: &str) -> Option<String> {
         out.push('…');
     }
     Some(out)
+}
+
+/// Where the stretch of `text` that holds the most different `words` starts,
+/// the shortest of equals, and the length of the word there.
+fn most_words(text: &[char], words: &[Vec<char>]) -> Option<(usize, usize)> {
+    // Each place a word starts, and which word it is.
+    let places: Vec<(usize, usize)> = (0..text.len())
+        .flat_map(|at| {
+            (0..words.len())
+                .filter(move |w| text[at..].starts_with(&words[*w]))
+                .map(move |w| (at, w))
+        })
+        .collect();
+    let mut best = None;
+    let mut most = (0, Reverse(0));
+    for (i, &(at, word)) in places.iter().enumerate() {
+        let mut seen = vec![false; words.len()];
+        let (mut different, mut end) = (0, at);
+        for &(place, w) in &places[i..] {
+            if place >= at + SNIPPET_AFTER || different == words.len() {
+                break;
+            }
+            if !seen[w] {
+                seen[w] = true;
+                different += 1;
+                end = end.max(place + words[w].len());
+            }
+        }
+        let stretch = (different, Reverse(end - at));
+        if stretch > most {
+            most = stretch;
+            best = Some((at, words[word].len()));
+        }
+    }
+    best
 }
 
 /// The filters `GET /search` narrows by besides its text. Pages and tasks
@@ -629,14 +712,14 @@ impl SearchFilter {
     }
 
     /// The SQL the filters add for a table, `taggable` naming its records in
-    /// `taggings`. The tag, when there is one, is bound as `$5`.
+    /// `taggings`. The tag, when there is one, is bound as `$6`.
     fn clauses(&self, table: &str, taggable: &str) -> String {
         let mut sql = String::new();
         if let Some((_, negated)) = &self.tag {
             sql.push_str(&format!(
                 " AND {}EXISTS (SELECT 1 FROM taggings tg JOIN tags t ON t.id = tg.tag_id \
                  WHERE tg.taggable_type = '{taggable}' AND tg.taggable_id = {table}.id \
-                 AND t.account_id = $1 AND lower(t.name) = lower($5))",
+                 AND t.account_id = $1 AND lower(t.name) = lower($6))",
                 if *negated { "NOT " } else { "" }
             ));
         }
@@ -655,28 +738,48 @@ impl SearchFilter {
     }
 }
 
-/// How well `column` matches, as SQL: 0 when it is the query (`$4`), 1 when
-/// it starts with it, 2 when it holds it (`$2`, the ILIKE pattern), and 3
-/// otherwise, where only the body matched. Results go best match first,
-/// newest first within each.
-pub(crate) fn title_rank(column: &str) -> String {
-    format!(
-        "CASE WHEN lower({column}) = lower($4) THEN 0 \
-         WHEN starts_with(lower({column}), lower($4)) THEN 1 \
-         WHEN {column} ILIKE $2 THEN 2 ELSE 3 END"
+/// The ILIKE patterns a search binds: `$2`, the whole query, and `$5`, one
+/// for each of its words.
+fn patterns(query: &str) -> (String, Vec<String>) {
+    let pattern = |text: &str| format!("%{}%", like_escape(text));
+    (
+        pattern(query),
+        words(query).iter().map(|word| pattern(word)).collect(),
     )
 }
 
-/// `title_rank` for pages, with the daily notes `days` (a bound `uuid[]`,
+/// SQL for the records whose `title` and `text` together hold every word of
+/// the query (`$5`). Those that hold the whole query are among them.
+fn matches(title: &str, text: &str) -> String {
+    format!("concat_ws(E'\\n', {title}, {text}) ILIKE ALL($5::text[])")
+}
+
+/// How well a record matches, as SQL: 0 when `title` is the query (`$4`), 1
+/// when it starts with it, 2 when it holds it (`$2`), 3 when `text` holds
+/// it, 4 when `title` holds each of its words (`$5`), and 5 otherwise, when
+/// `title` and `text` hold them together. The device ranks the same way
+/// (clients/app/src/store/shared.ts `matchRank`).
+fn match_rank(title: &str, text: &str) -> String {
+    format!(
+        "CASE WHEN lower({title}) = lower($4) THEN 0 \
+         WHEN starts_with(lower({title}), lower($4)) THEN 1 \
+         WHEN {title} ILIKE $2 THEN 2 \
+         WHEN {text} ILIKE $2 THEN 3 \
+         WHEN {title} ILIKE ALL($5::text[]) THEN 4 ELSE 5 END"
+    )
+}
+
+/// `match_rank` for pages, with the daily notes `days` (a bound `uuid[]`,
 /// from `daily_notes_on`) ranked as titles that start with the query.
-pub(crate) fn page_rank(days: &str) -> String {
+fn page_rank(days: &str) -> String {
     format!(
-        "LEAST({}, CASE WHEN id = ANY({days}) THEN 1 ELSE 3 END)",
-        title_rank("title")
+        "LEAST({}, CASE WHEN id = ANY({days}) THEN 1 ELSE 5 END)",
+        match_rank("title", canvas::SEARCHED_BODY)
     )
 }
 
-/// The same order as `title_rank` for a title read in Rust.
+/// The same order as `match_rank` for a title read in Rust that holds every
+/// word of the query.
 fn rank_of(title: &str, query: &str) -> u8 {
     let (title, query) = (title.to_lowercase(), query.to_lowercase());
     if title == query {
@@ -690,29 +793,32 @@ fn rank_of(title: &str, query: &str) -> u8 {
     }
 }
 
-/// Events whose title or location holds `query`, best title match first,
-/// then latest start first. `clauses` narrows them further and must not bind
-/// past `$4`. A sealed event's title and location are not readable here, so
-/// the device searches those.
-pub(crate) async fn matching_events(
+/// Events whose title and location hold the words of `query`, best match
+/// first, then latest start first. `clauses` narrows them further and must
+/// not bind past `$5`. A sealed event's title and location are not readable
+/// here, so the device searches those.
+async fn matching_events(
     conn: &mut PgConnection,
     ws: &Ws,
     query: &str,
     clauses: &str,
     limit: i64,
 ) -> Result<Vec<Value>, ApiError> {
+    let (pattern, words) = patterns(query);
     let rows = sqlx::query(&format!(
         "SELECT {} FROM calendar_events WHERE account_id = $1 \
          AND (ciphertext IS NULL OR ciphertext = '') \
-         AND (title ILIKE $2 OR location ILIKE $2){clauses} \
+         AND {}{clauses} \
          ORDER BY {}, starts_at DESC LIMIT $3",
         records::EVENT_COLUMNS,
-        title_rank("title")
+        matches("title", "location"),
+        match_rank("title", "location")
     ))
     .bind(ws.account_id)
-    .bind(format!("%{}%", like_escape(query)))
+    .bind(pattern)
     .bind(limit)
     .bind(query)
+    .bind(words)
     .fetch_all(&mut *conn)
     .await?;
     let events = rows
@@ -748,8 +854,8 @@ async fn matching_records(
 }
 
 /// Extension records whose title field, as the manifest's `references`
-/// names it, holds `query`, each with that title, newest first within a
-/// collection. Only the enabled extensions the token may read are searched,
+/// names it, holds every word of `query`, each with that title, newest first
+/// within a collection. Only the enabled extensions the token may read are searched,
 /// and not their end-to-end encrypted collections, which the device
 /// searches. Each result carries the title and not the record's data.
 /// `may_read` says whether the caller may read an extension's records.
@@ -762,6 +868,7 @@ pub(crate) async fn titled_records(
     days: Option<u32>,
     may_read: impl Fn(&str) -> bool,
 ) -> Result<Vec<(String, Value)>, ApiError> {
+    let words: Vec<Vec<char>> = words(query).into_iter().map(folded).collect();
     let mut found = Vec::new();
     for install in super::extensions::all(conn, ws.account_id).await? {
         if install.core()
@@ -807,7 +914,10 @@ pub(crate) async fn titled_records(
                 conn,
                 &records,
                 field,
-                query,
+                |title| {
+                    let title = folded(title);
+                    words.iter().all(|word| holds(&title, word))
+                },
                 days,
                 RECORDS_SCANNED,
             )
@@ -873,7 +983,7 @@ async fn search(
         })));
     }
     let ws = Ws::of(&ctx);
-    let pattern = format!("%{}%", like_escape(query));
+    let (pattern, words) = patterns(query);
     let tag = filter.tag.as_ref().map(|(name, _)| name.clone());
     let mut conn = state.pool.acquire().await?;
     let mut pages = Vec::new();
@@ -886,14 +996,14 @@ async fn search(
             tasks::date_order(&ctx.account.preferences),
         )
         .await?;
-        let on = if tag.is_some() { "$6" } else { "$5" };
+        let on = if tag.is_some() { "$7" } else { "$6" };
         let sql = format!(
             "SELECT {} FROM pages WHERE account_id = $1 AND {} AND kind IN ('page', 'canvas') \
-             AND (title ILIKE $2 OR {} ILIKE $2 OR id = ANY({on})){} \
+             AND ({} OR id = ANY({on})){} \
              ORDER BY {}, updated_at DESC LIMIT $3",
             records::PAGE_COLUMNS,
             filter.archive_clause(),
-            canvas::SEARCHED_BODY,
+            matches("title", canvas::SEARCHED_BODY),
             filter.clauses("pages", "Page"),
             page_rank(on)
         );
@@ -901,7 +1011,8 @@ async fn search(
             .bind(ws.account_id)
             .bind(&pattern)
             .bind(SEARCH_LIMIT)
-            .bind(query);
+            .bind(query)
+            .bind(&words);
         if let Some(tag) = &tag {
             select = select.bind(tag);
         }
@@ -912,10 +1023,11 @@ async fn search(
         for (page, row) in pages.iter_mut().zip(&rows) {
             let mut body: Option<String> = row.try_get("body")?;
             let kind: String = row.try_get("kind")?;
+            let title: String = row.try_get("title")?;
             if kind == canvas::KIND {
                 body = body.map(|b| canvas::search_text(&b));
             }
-            if let Some(line) = body.as_deref().and_then(|b| snippet(b, query))
+            if let Some(line) = body.as_deref().and_then(|b| snippet(&title, b, query))
                 && let Some(page) = page.as_object_mut()
             {
                 page.insert("snippet".into(), json!(line));
@@ -926,17 +1038,19 @@ async fn search(
     if can_read(&ctx, Some("tasks")) && filter.wants("tasks", true, true) {
         // Open tasks before done ones that match as well.
         let sql = format!(
-            "SELECT {} FROM tasks WHERE account_id = $1 AND (title ILIKE $2 OR notes ILIKE $2){} \
+            "SELECT {} FROM tasks WHERE account_id = $1 AND {}{} \
              ORDER BY {}, status IN ('done', 'wont_do'), updated_at DESC LIMIT $3",
             tasks::COLUMNS,
+            matches("title", "notes"),
             filter.clauses("tasks", "Task"),
-            title_rank("title")
+            match_rank("title", "notes")
         );
         let mut select = sqlx::query(&sql)
             .bind(ws.account_id)
             .bind(&pattern)
             .bind(SEARCH_LIMIT)
-            .bind(query);
+            .bind(query)
+            .bind(&words);
         if let Some(tag) = &tag {
             select = select.bind(tag);
         }
@@ -950,7 +1064,8 @@ async fn search(
         // A line of the notes around the match, as for notes.
         for (task, row) in found_tasks.iter_mut().zip(&rows) {
             let notes: Option<String> = row.try_get("notes")?;
-            if let Some(line) = notes.as_deref().and_then(|n| snippet(n, query))
+            let title: String = row.try_get("title")?;
+            if let Some(line) = notes.as_deref().and_then(|n| snippet(&title, n, query))
                 && let Some(task) = task.as_object_mut()
             {
                 task.insert("snippet".into(), json!(line));
@@ -960,13 +1075,19 @@ async fn search(
     let mut found_projects = Vec::new();
     if can_read(&ctx, Some("projects")) && filter.wants("projects", false, false) {
         let rows = sqlx::query(&format!(
-            "SELECT {} FROM projects WHERE account_id = $1 AND {} AND name ILIKE $2{}",
+            "SELECT {} FROM projects WHERE account_id = $1 AND {} AND {}{} \
+             ORDER BY {}, position, created_at LIMIT $3",
             projects::COLUMNS,
             filter.archive_clause(),
-            filter.clauses("projects", "Project")
+            matches("name", "NULL"),
+            filter.clauses("projects", "Project"),
+            match_rank("name", "NULL")
         ))
         .bind(ws.account_id)
         .bind(&pattern)
+        .bind(None::<i64>)
+        .bind(query)
+        .bind(&words)
         .fetch_all(&mut *conn)
         .await?;
         for row in &rows {
@@ -976,13 +1097,19 @@ async fn search(
     let mut found_routines = Vec::new();
     if can_read(&ctx, Some("routines")) && filter.wants("routines", false, false) {
         let rows = sqlx::query(&format!(
-            "SELECT {} FROM routines WHERE account_id = $1 AND {} AND name ILIKE $2{}",
+            "SELECT {} FROM routines WHERE account_id = $1 AND {} AND {}{} \
+             ORDER BY {}, position, created_at LIMIT $3",
             routines::COLUMNS,
             filter.archive_clause(),
-            filter.clauses("routines", "Routine")
+            matches("name", "NULL"),
+            filter.clauses("routines", "Routine"),
+            match_rank("name", "NULL")
         ))
         .bind(ws.account_id)
         .bind(&pattern)
+        .bind(None::<i64>)
+        .bind(query)
+        .bind(&words)
         .fetch_all(&mut *conn)
         .await?;
         found_routines = records::routines(&mut conn, ws.zone, &rows).await?;
@@ -1112,8 +1239,19 @@ mod tests {
         assert_eq!(like_escape(r"50%_off\"), r"50\%\_off\\");
     }
 
+    /// Postgres folds the case of a pattern itself, and finds neither "ΟΔΟΣ"
+    /// by "οδος" nor "İstanbul" by "i̇stanbul".
+    #[test]
+    fn words_are_searched_as_typed_without_the_punctuation_after_them() {
+        let words = |query: &str| patterns(query).1;
+        assert_eq!(words("ΟΔΟΣ İstanbul οδοσ"), ["%ΟΔΟΣ%", "%İstanbul%"]);
+        assert_eq!(words("dentist, Friday? friday"), ["%dentist%", "%Friday%"]);
+        assert_eq!(words("c++ c# .env ?"), ["%c++%", "%c#%", "%.env%", "%?%"]);
+    }
+
     #[test]
     fn snippets_cut_around_the_first_match_on_one_line() {
+        let snippet = |text: &str, query: &str| snippet("", text, query);
         assert_eq!(
             snippet("Ring the\n\nvenue first", "VENUE").as_deref(),
             Some("Ring the venue first")
@@ -1122,12 +1260,18 @@ mod tests {
         let line = snippet(&long, "café").unwrap();
         assert!(line.starts_with('…') && line.ends_with('…'), "{line}");
         assert!(line.contains("Café booking"), "{line}");
-        // A phone shows the front of the line: a few whole words, then the match.
-        let walk = "My memory: working on Finishing my thesis draft and moving flats in January";
+        // A few whole words, then the match, when enough follows it.
+        let walk = "Working on my thesis draft and moving flats in January";
+        let rest = "b".repeat(90);
         assert_eq!(
-            snippet(walk, "flats").as_deref(),
-            Some("…draft and moving flats in January")
+            snippet(&format!("{walk} {rest}"), "flats"),
+            Some(format!(
+                "…draft and moving flats in January {}…",
+                &rest[..68]
+            ))
         );
+        // More of them when little does.
+        assert_eq!(snippet(walk, "flats").as_deref(), Some(walk));
         assert_eq!(snippet("Only the title matched", "venue"), None);
         assert_eq!(
             snippet(
@@ -1146,5 +1290,42 @@ mod tests {
             .as_deref(),
             Some("See two for home #flats soon")
         );
+    }
+
+    /// The same notes and lines as search.test.tsx's "separate words".
+    #[test]
+    fn snippets_of_separate_words_show_the_place_with_the_most_of_them() {
+        let far = "x ".repeat(60);
+        let body = format!("Friday drinks. {far}Friday: ring the dentist");
+        let line = snippet("Week", &body, "dentist friday").unwrap();
+        assert!(line.ends_with("x Friday: ring the dentist"), "{line}");
+        assert!(!line.contains("drinks"), "{line}");
+        // The shortest of two places with as many.
+        let body = format!(
+            "Friday drinks with the whole team, then a long list of other plans. \
+             Friday: dentist at three {far}"
+        );
+        let line = snippet("Week", &body, "dentist, friday").unwrap();
+        assert!(
+            line.starts_with("…of other plans. Friday: dentist"),
+            "{line}"
+        );
+        // The title has one of the words and the text the other.
+        assert_eq!(
+            snippet("Dentist", "On friday at 3", "dentist friday").as_deref(),
+            Some("On friday at 3")
+        );
+        // The title has them all, so the text needs no line, unless it holds
+        // the whole query.
+        assert_eq!(
+            snippet("Friday: dentist", "At 3 on friday", "dentist friday"),
+            None
+        );
+        assert_eq!(
+            snippet("Friday: dentist", "A dentist Friday", "dentist friday").as_deref(),
+            Some("A dentist Friday")
+        );
+        // A daily note found by its date, whose text has one of the words.
+        assert_eq!(snippet("2026-12-14", "Paid 14 invoices", "14 dec"), None);
     }
 }
