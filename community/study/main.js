@@ -193,22 +193,31 @@ const changedFields = (d, next) => Object.fromEntries(Object.entries(next).filte
 // record that still has them was not changed since, and a task that differs
 // was changed in Lists. The record then follows the task. A record without
 // `task_due` is from before Study kept it, and follows the task too.
+// `task_scored` is false while a finished assessment's task is still to be ticked.
 // A closed task stays with an assessment that no longer wants one, so it is
 // the same task again once the assessment does.
 async function syncTask(a, wanted, undo) {
   const d = a.data;
   const task = await taskOrNull(d.task_id);
+  const scored = marked(d);
+  // The fields of a finished assessment whose task could not be ticked, for
+  // the next pass. `done` is not kept with a score, so that the task is open
+  // again once the score is removed.
+  const unticked = { task_scored: false, done: scored ? null : true };
+  const wasUnticked = d.task_scored === false && d.done === true;
   if (!wanted && !(task && (task.status === "done" || task.status === "wont_do"))) {
     if (task) await aquamarine.tasks.delete(task.id).catch(() => {});
-    return changedFields(d, { task_id: null, task_due: null, task_scored: null, done: null });
+    return changedFields(d, { task_id: null, task_due: null, ...(wasUnticked ? unticked : { task_scored: null, done: null }) });
   }
-  const scored = marked(d);
   if (!task) {
     const made = await aquamarine.tasks.create({ title: wanted.title, due_on: wanted.due_on, record_id: wanted.record_id });
     undo.push(() => aquamarine.tasks.delete(made.id));
     const done = scored || d.done === true;
-    if (done) await aquamarine.tasks.complete(made.id);
-    return changedFields(d, { task_id: made.id, task_due: wanted.due_on, task_scored: scored || null, done: done || null });
+    // Ticking fails offline. The task's id is saved anyway, because without it
+    // each pass would make another task.
+    const kept = { task_id: made.id, task_due: wanted.due_on };
+    const ticked = !done || await aquamarine.tasks.complete(made.id).then(() => true, () => false);
+    return changedFields(d, { ...kept, ...(ticked ? { task_scored: scored || null, done: done || null } : unticked) });
   }
   // The title is left alone: the person may have retitled the task. A date
   // removed in Lists stays removed there, and the assessment keeps its own.
@@ -219,9 +228,12 @@ async function syncTask(a, wanted, undo) {
     if (recordMoved && task.due_on !== d.due) await aquamarine.tasks.update(task.id, { due_on: d.due });
   }
   let done = task.status === "done";
-  if (scored !== (d.task_scored === true) && scored !== done) {
-    await (scored ? aquamarine.tasks.complete(task.id) : aquamarine.tasks.reopen(task.id));
-    done = scored;
+  const finished = scored || wasUnticked;
+  if (finished !== (d.task_scored === true) && finished !== done) {
+    // Fails offline. The record then still asks for it at the next pass.
+    const moved = await (finished ? aquamarine.tasks.complete(task.id) : aquamarine.tasks.reopen(task.id)).then(() => true, () => false);
+    if (!moved) return changedFields(d, { ...dates, ...(finished && unticked) });
+    done = finished;
   }
   return changedFields(d, { ...dates, task_scored: scored || null, done: done || null });
 }

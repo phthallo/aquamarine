@@ -222,6 +222,89 @@ describe("study extension", () => {
     expect(s.events().map((e) => e.id)).toEqual([s.data(exam).event_id]);
   });
 
+  it("makes one task offline for each marked or finished assessment, however often the tab draws, and ticks it once it can", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2027-03-01");
+    const s = await study();
+    const course = s.add("courses", { name: "Cell biology" });
+    const marked = s.add("assessments", { course_id: course, title: "Essay", due: "2027-03-10", score: 80 });
+    const finished = s.add("assessments", { course_id: course, title: "Reading", due: "2027-03-12", done: true });
+    // The connection drops as Study makes the first task.
+    s.during.path = "/tasks";
+    s.during.before = async () => { s.server.state.down = true; };
+    const made = () => [...s.store.tasks.values()].filter((t) => / · /.test(t.title)).map((t) => t.title).sort();
+    for (let i = 0; i < 3; i++) {
+      await s.list();
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    expect(s.server.state.down).toBe(true);
+    expect(made()).toEqual(["Essay · Cell biology", "Reading · Cell biology"]);
+
+    s.server.state.down = false;
+    await s.store.refresh();
+    await vi.waitFor(() => expect(s.store.pending).toBe(0));
+    await s.list();
+    await vi.waitFor(() => expect(s.tasks().map((t) => [t.id, t.status])).toEqual([[s.data(marked).task_id, "done"], [s.data(finished).task_id, "done"]]));
+    await vi.waitFor(() => expect([s.data(marked).done, s.data(finished).done]).toEqual([true, true]));
+  });
+
+  // Two assessments made elsewhere, whose tasks this device made offline and
+  // could not tick yet.
+  async function unticked(first: Record<string, unknown>, second: Record<string, unknown>) {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2027-03-01");
+    const s = await study();
+    const course = s.add("courses", { name: "Cell biology" });
+    const ids = [first, second].map((data, i) => s.add("assessments", { course_id: course, title: ["Essay", "Reading"][i], due: "2027-03-10", ...data }));
+    s.during.path = "/tasks";
+    s.during.before = async () => { s.server.state.down = true; };
+    const pass = async () => { await s.list(); await new Promise((r) => setTimeout(r, 300)); };
+    await pass();
+    const task = (title: string) => [...s.store.tasks.values()].find((t) => t.title === `${title} · Cell biology`);
+    expect([task("Essay")?.status, task("Reading")?.status]).toEqual(["inbox", "inbox"]);
+    return {
+      ...s,
+      ids,
+      pass,
+      task,
+      save: async (id: string, title: string, fields: Record<string, string>) => {
+        await s.act("save", { "f.course_id": course, "f.title": title, ...fields }, `${course}/${id}/edit`);
+        await pass();
+      },
+      online: async () => {
+        s.server.state.down = false;
+        await s.store.refresh();
+        await vi.waitFor(() => expect(s.store.pending).toBe(0));
+        await pass();
+      }
+    };
+  }
+
+  it.each([
+    ["gets a time", { "f.due": "2027-03-10", "f.at": "09:00" }],
+    ["loses its due date", { "f.due": "" }]
+  ])("keeps an assessment finished when it %s before its task could be ticked", async (_label, fields) => {
+    const s = await unticked({ done: true }, {});
+    const [essay] = s.ids;
+    await s.save(essay, "Essay", fields);
+    await s.online();
+    expect(s.data(essay).done).toBe(true);
+    await s.save(essay, "Essay", { "f.due": "2027-03-20" });
+    await vi.waitFor(() => expect(s.tasks().find((t) => t.id === s.data(essay).task_id)).toMatchObject({ status: "done", due_on: "2027-03-20" }));
+  });
+
+  it("moves an assessment's task offline while an earlier one can't be ticked, and leaves that one open once its score is removed", async () => {
+    const s = await unticked({ done: true, score: 80 }, {});
+    const [essay, reading] = s.ids;
+    await s.save(reading, "Reading", { "f.due": "2027-03-20" });
+    expect(s.task("Reading")?.due_on).toBe("2027-03-20");
+
+    await s.save(essay, "Essay", { "f.due": "2027-03-10", "f.score": "" });
+    await s.online();
+    expect(s.tasks().map((t) => [t.title, t.status, t.due_on])).toEqual([["Essay · Cell biology", "inbox", "2027-03-10"], ["Reading · Cell biology", "inbox", "2027-03-20"]]);
+    expect(s.data(essay).done).toBeUndefined();
+  });
+
   it("keeps a finished assessment and its task through a time added and removed, and a due date cleared and set again", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     today("2027-03-01");
