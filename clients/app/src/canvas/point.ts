@@ -4,8 +4,8 @@
 // - Over a selected card while several are selected: all of them.
 // - Over one card: that card, unless it shows a note, task, event or
 //   project, which is left to the usual record path.
-// - Text read from the cards is marked as a note's (`noteText`), so it
-//   follows the encrypted-notes rule.
+// - Text read from the cards, a record link's words included, is marked as
+//   a note's (`noteText`), so it follows the encrypted-notes rule.
 // - Over an empty spot, or with the canvas itself focused: the whole canvas
 //   (the open page, which the server reads as its cards), remembering the
 //   spot so "Place on canvas" puts the answer there.
@@ -41,7 +41,7 @@ export function canvasPointed(el: Element, o: CanvasPointing): Pointed[] | null 
     if (!several && parseRef(card.querySelector<HTMLElement>("[data-ref]")?.dataset.ref)) return null;
     const ids = several ? o.canvas.nodes.filter((n) => o.selected.has(n.id)).map((n) => n.id) : [id];
     const { context, label } = cardsContext(o.canvas, ids, o);
-    return [{ context: mergeContext(context, base), label, kind: "Canvas", el: card, anchor: attrIs("data-node", id), route: o.route, ...(context.selection && { noteText: true }) }];
+    return [{ context: mergeContext(context, base), label, kind: "Canvas", el: card, anchor: attrIs("data-node", id), route: o.route, ...((context.selection || context.labels) && { noteText: true }) }];
   }
   const at = o.spotAt();
   const spot: CanvasSpot | undefined = o.pageId ? { page: o.pageId, x: Math.round(at.x), y: Math.round(at.y) } : undefined;

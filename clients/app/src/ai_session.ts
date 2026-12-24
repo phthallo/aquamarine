@@ -75,7 +75,7 @@ export interface Thread {
 
 // What a question goes with. `fromNotes`: the parts that hold note text.
 // `retries`: the failed run it asks again.
-interface Sent { context: AiContext; fromNotes: ("selection" | "days" | "found_notes")[]; retries?: string }
+interface Sent { context: AiContext; fromNotes: ("selection" | "days" | "labels" | "found_notes")[]; retries?: string }
 export interface Queued { id: string; prompt: string; sent: Sent }
 
 export type Branch = Pick<Thread, "context" | "label" | "kind" | "anchor" | "also" | "others" | "route" | "parent" | "spot" | "noteText">;
@@ -269,8 +269,9 @@ export class AiSession {
     if (labels) context.labels = labels;
     else delete context.labels;
     const fromNotes: Sent["fromNotes"] = ["found_notes"];
-    // A day read from a note's words is note text too (point_text.ts).
-    if (thread.noteText) fromNotes.push("selection", ...(thread.context?.days ? ["days" as const] : []));
+    // A day read from a note's words is note text too (point_text.ts), and so
+    // are the words of a record link on a canvas.
+    if (thread.noteText) fromNotes.push("selection", "labels", ...(thread.context?.days ? ["days" as const] : []));
     return this.send(thread, prompt, { context, fromNotes, ...(retries && { retries }) });
   }
 

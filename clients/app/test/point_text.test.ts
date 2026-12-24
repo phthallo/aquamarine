@@ -24,7 +24,7 @@ function lookups(people = PEOPLE, order: TextLookups["order"] = null): TextLooku
     order,
     pages: () => PAGES,
     page: "n-self",
-    record: (extension, id, label) => (extension === "people" ? { ref: `record:people/people/${id}`, label: label.replace(/^@/, ""), kind: "People" } : null),
+    record: async (extension, id) => (extension === "people" ? { ref: `record:people/people/${id}`, label: people.find((p) => p.ref.endsWith(`/${id}`))?.label ?? "", kind: "People" } : null),
     people: async (word) => people.filter((p) => p.label.toLowerCase().includes(word.toLowerCase()))
   };
 }
