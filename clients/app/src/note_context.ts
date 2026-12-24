@@ -257,9 +257,10 @@ export function noteContext(input: { title: string; body: string; people?: strin
       return;
     }
     if (open) { fence = open[1]; fences++; return; }
-    const heading = /^ {0,3}#{1,6}\s/.test(text);
     // Without a journal entry's stamp, as in the editor's blocks.
-    const line = { text: text.slice(read(text).stamp), quote: /^\s*>/.test(text), heading };
+    const { stamp, entry } = read(text);
+    const heading = !entry && /^ {0,3}#{1,6}\s/.test(text);
+    const line = { text: text.slice(stamp), quote: /^\s*>/.test(text), heading };
     if (heading) sections.push({ heading: lineKey(text), lines: [] });
     sections.at(-1)!.lines.push(line);
     lines.push(line);

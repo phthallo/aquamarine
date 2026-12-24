@@ -179,6 +179,7 @@ describe("a to-do in a journal entry", () => {
   const milk = "buy milk, eggs and bread";
   const lunch: AiLinks = [["lunch with Ada", "Lunch with Ada", "event"]];
   const made = { title: "Buy groceries", page_id: "p1", source_anchor: "10:26" };
+  const dentist = "Add event: dentist, Fri 18 Dec, 15:00";
   // The second entry, which has no task, is offered in every row.
   it.each<[string, "Edit" | "Source", string, AiLinks, Partial<Task> | null, string[]]>([
     ["is offered in an entry kept as a note", "Edit", milk, [], null, [`Add task: ${milk}`]],
@@ -190,7 +191,13 @@ describe("a to-do in a journal entry", () => {
     ["is offered next to a task from another entry", "Edit", milk, [], { ...made, source_anchor: "09:00" }, [`Add task: ${milk}`]],
     ["is offered next to a task from another note", "Edit", milk, [], { ...made, page_id: "p2" }, [`Add task: ${milk}`]],
     ["with a day is not offered once Capture made a task", "Edit", "dentist friday 3pm", [], made, []],
-    ["from the AI is not offered once Capture made a task", "Edit", "lunch with Ada", lunch, made, []]
+    ["from the AI is not offered once Capture made a task", "Edit", "lunch with Ada", lunch, made, []],
+    // Capture puts a space before the "#". A blank line ends the entry.
+    ["is not offered below a line of the entry that starts with #", "Edit", "shopping\n # list\ndentist friday 3pm", [], made, []],
+    ["is not offered below a line of the entry that starts with #", "Source", "shopping\n # list\ndentist friday 3pm", [], made, []],
+    ["is offered under a heading below the entry", "Edit", "shopping\n\n # Plan\ndentist friday 3pm", [], made, [dentist]],
+    ["is offered under a heading below the entry", "Source", "shopping\n\n # Plan\ndentist friday 3pm", [], made, [dentist]],
+    ["is offered after a blank line below a line that starts with #", "Edit", "shopping\n # list\n\ndentist friday 3pm", [], made, [dentist]]
   ])("%s, in %s: %s", async (_, mode, words, ai, task, offered) => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 9) });
     const dispatched = vi.spyOn(RichView.prototype, "dispatch");

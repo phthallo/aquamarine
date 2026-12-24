@@ -5,7 +5,7 @@ import { contextText, findSuggestions, noteDay, noteStructure, sourceBlocks, Sug
 import { sentenceTitle } from "../src/suggest_card";
 import { richBlocks, richSuggestions } from "../src/editor/suggest_rich";
 import type { SuggestHooks } from "../src/editor/suggest";
-import { fromMarkdown } from "../src/editor/markdown_doc";
+import { fromMarkdown, schema, toMarkdown } from "../src/editor/markdown_doc";
 
 const TUESDAY = "2026-11-03";
 const KNOWN: Known = {
@@ -17,6 +17,24 @@ const vocab = new Vocabulary(KNOWN, ["Roadmap"]);
 const found = (text: string) => findSuggestions(text, vocab, TUESDAY).map((s) => [s.text, s.kind]);
 
 describe("finding suggestions", () => {
+  // `words` go in at `index`, in place of `removed` blocks. A "#" makes them
+  // a captured line.
+  it.each([
+    ["typed below a captured line that ends the note", "**10:26** shopping\n # milk\n", 3, 0, "dentist", "10:26"],
+    ["below a captured line, when the line is typed again", "**10:26** shopping\n # milk\neggs\n", 3, 1, "dentist", "10:26"],
+    ["below a captured line, when the line above that is typed again", "**10:26** shopping\n # milk\ndentist\n", 1, 1, "food", undefined],
+    ["below two captured lines, when the second is typed again", "**10:26** shopping\n # milk\n # eggs\ndentist\n", 3, 1, "# bread", "10:26"],
+    ["below a captured line, when another is pasted between them", "**10:26** shopping\n # milk\ndentist\n", 3, 0, "# bread", undefined]
+  ])("gives a line of the Journal the entry that it has once saved: %s", (_, entry, index, removed, words, want) => {
+    const parsed = fromMarkdown(`## Journal\n\n${entry}`);
+    const { doc } = parsed;
+    const typed = words.startsWith("# ") ? schema.nodes.heading.create({ indent: " " }, schema.text(words.slice(2))) : schema.nodes.paragraph.create(null, schema.text(words));
+    const edited = schema.topNodeType.create(null, [...doc.children.slice(0, index), typed, ...doc.children.slice(index + removed)]);
+    const entryOf = (blocks: Block[]) => blocks.find((b) => b.text === "dentist")!.entry;
+    expect(entryOf(sourceBlocks(toMarkdown(edited, parsed)))).toBe(want);
+    expect(entryOf(richBlocks(edited))).toBe(want);
+  });
+
   it("matches the longest known name, aliases, people, tags and dates, never the note's own name", () => {
     expect(found("Ada Lovelace met the Countess and Grace Hopper about groceries on Friday 3pm. Roadmap next.")).toEqual([
       ["Ada Lovelace", "note"], ["Countess", "note"], ["Grace Hopper", "record"], ["groceries", "tag"], ["on Friday 3pm", "date"]
@@ -133,7 +151,11 @@ describe("finding suggestions", () => {
     ["words after another heading", "## Journal\n\n### Morning\n\n**10:26** dentist friday 3pm", ["friday 3pm"]],
     ["nothing left after it", "## Journal\n\n**10:26**", []],
     ["a typed time in the Journal", "## Journal\n\n3pm dentist", ["3pm"]],
-    ["a bold time in another section", "## Journal\n\n## Plan\n\n**14:00** lunch", ["14:00"]]
+    ["a bold time in another section", "## Journal\n\n## Plan\n\n**14:00** lunch", ["14:00"]],
+    // Capture puts a space before a line of an entry that starts with "#".
+    ["an entry below a captured line that starts with #", "## Journal\n\n**10:26** shopping\n # milk\n\n**10:31** dentist friday 3pm", ["friday 3pm"]],
+    ["a bold time below a heading after an entry", "## Journal\n\n**10:26** shopping\n\n# Plan\n\n**14:00** lunch", ["14:00"]],
+    ["a bold time below a Journal heading with a space before it", " ## Journal\n\n**14:00** lunch", ["14:00"]]
   ])("never offers the time that Capture wrote before a journal entry: %s", (_, note, want) => {
     const { doc } = fromMarkdown(note);
     const at = (blocks: Block[]) => blocks.flatMap((b) => findSuggestions(b.text, vocab, TUESDAY).filter((s) => s.kind === "date").map((s) => [b.from + s.from, b.from + s.to] as const));

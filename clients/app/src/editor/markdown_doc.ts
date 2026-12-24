@@ -48,11 +48,14 @@ const nodes = base.spec.nodes
     toDOM: (node) => ["p", alignAttrs(node.attrs.align), 0]
   } as NodeSpec)
   // Links may sit in a heading; a Markdown heading is one line, so no break.
+  // `indent` is the spaces before its `#`: Capture writes one, so that the
+  // line doesn't end the Journal section (see entryText).
   .update("heading", {
     ...base.spec.nodes.get("heading")!,
     content: "(text | image | wikilink | reference | footnote_ref)*",
-    attrs: { level: { default: 1 }, align: { default: "" } },
-    toDOM: (node) => [`h${node.attrs.level}`, alignAttrs(node.attrs.align), 0]
+    attrs: { level: { default: 1 }, align: { default: "" }, indent: { default: "" } },
+    parseDOM: [1, 2, 3, 4, 5, 6].map((level) => ({ tag: `h${level}`, getAttrs: (dom) => ({ level, indent: /^ {1,3}$/.exec((dom as HTMLElement).getAttribute("data-indent") ?? "")?.[0] ?? "" }) })),
+    toDOM: (node) => [`h${node.attrs.level}`, { ...alignAttrs(node.attrs.align), ...(node.attrs.indent ? { "data-indent": node.attrs.indent } : {}) }, 0]
   } as NodeSpec)
   // `width` and `height` are Obsidian's size after the alt text.
   .update("image", {
@@ -554,7 +557,9 @@ const serializer = new MarkdownSerializer({
     if (!writeAligned(state, node, parent)) defaultMarkdownSerializer.nodes.paragraph(state, node, parent, index);
   },
   heading(state, node, parent, index) {
-    if (!writeAligned(state, node, parent)) defaultMarkdownSerializer.nodes.heading(state, node, parent, index);
+    if (writeAligned(state, node, parent)) return;
+    if (parent.type !== schema.nodes.list_item) state.write(node.attrs.indent);
+    defaultMarkdownSerializer.nodes.heading(state, node, parent, index);
   },
   image(state, node, parent, index) {
     const { alt, width, height } = node.attrs;
@@ -758,6 +763,26 @@ function alignedAt(lines: string[], start: number, to: number, env: { references
   return { align: open[1] as Align, end: close + 1, level: scan(`${body}\n`, env, false) };
 }
 
+// The block that each block was read right below, without a blank line, and
+// whether the text that a block was read from ended without one.
+const readBelow = new WeakMap<Node, Node>();
+const endsTight = new WeakMap<Node, boolean>();
+
+// Whether joinBlocks writes the block at `index` right below the one before
+// it, without a blank line. Only a TIGHT block may touch a rewritten one.
+export function touches(doc: Node, index: number): boolean {
+  const above = doc.child(index - 1);
+  const old = readBelow.get(doc.child(index));
+  if (!TIGHT.has(above)) return old === above;
+  const read = endsTight.get(above);
+  if (read != null) return read;
+  // A rewritten block takes the spacing of the block it replaced, and has
+  // none to take when it was put in between.
+  let prev = index - 2;
+  while (prev >= 0 && !endsTight.has(doc.child(prev))) prev--;
+  return !!old && (prev < 0 || doc.child(prev) !== old);
+}
+
 function build(level: Level, parsed: Parsed, references: References, parent: Group | null, prefixes: string[] = []): Group[] {
   const { lines, items } = level;
   const order: Group[] = [];
@@ -791,6 +816,9 @@ function build(level: Level, parsed: Parsed, references: References, parent: Gro
       }
       if (group.nodes.length === 1 && isList(group.nodes[0])) rememberItems(parsed, item.token!, lines, item.end, group.nodes[0]);
     }
+    const above = order.at(-1)?.nodes.at(-1);
+    if (above && lines[item.start - 1].trim()) readBelow.set(group.nodes[0], above);
+    endsTight.set(group.nodes.at(-1)!, /\S[^\n]*\n$/.test(source));
     parsed.groups.set(group.nodes[0], group);
     parsed.all.push(group);
     order.push(group);
@@ -931,7 +959,8 @@ function blockNodes({ tokens, at }: NonNullable<Item["token"]>, firstLine: strin
   // throw; that block is kept raw instead.
   try { parser.parse(source, { references: { ...references } }).forEach((n) => made.push(callouts(tasks(n), header))); } catch { return raw; }
   if (!made.length || (header && (made.length > 1 || made[0].type !== schema.nodes.callout))) return raw;
-  return made;
+  const indent = tok.type === "heading_open" ? /^( +)#{1,6}(?:\s|$)/.exec(firstLine)?.[1] : null;
+  return indent ? made.map((n) => n.type.create({ ...n.attrs, indent }, n.content, n.marks)) : made;
 }
 
 export function fromMarkdown(source: string): Parsed {
