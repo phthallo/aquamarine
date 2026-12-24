@@ -19,7 +19,7 @@ import { WorkflowTry } from "./workflow_try";
 import { Field, FormActions, LoadState, MoreMenu, NEEDS_AI, UNSAVED, UnsavedStatus, type MenuAction } from "./row";
 import { EmptyState } from "~/ui/empty-state";
 import { capital, dayAndTime, FilterMenu, LevelMenu, Pane, runState, SearchBox, shortWhen, Table, usesModel, type Loaded } from "../workflows/shared";
-import { lowKept, type Agent } from "../../agents";
+import { aboutCost, lowKept, NOT_ALL_REPORTED, type Agent } from "../../agents";
 import { keyHint, keyLabels, removeWorkflowKey } from "./workflow_keys";
 import { confirm, unsavedGuard } from "../confirm";
 import { onDevice, startWorkflowRun } from "../../device_workflows";
@@ -987,16 +987,12 @@ export function Workflows(props: {
     return [text, by, ranOnText(r.ran_on, thisSession()), r.keyed && keyedRun(w), r.retry_of && "tried again", usageText(r)]
       .filter((p): p is string => !!p).map(capital).join(". ");
   };
-  // "1,240 tokens, about 0.02" from the member's prices per million tokens.
+  // "1,240 tokens, about 0.02".
   const usageText = (r: AiRun) => {
-    const input = r.usage?.input_tokens ?? 0;
     const output = r.usage?.output_tokens ?? 0;
-    if (!input && !output) return null;
-    const price = (key: string) => Number.parseFloat(String(store().preferences[key] ?? ""));
-    const [pi, po] = [price("ai_price_input"), price("ai_price_output")];
-    const cost = Number.isFinite(pi) || Number.isFinite(po) ? ((Number.isFinite(pi) ? pi * input : 0) + (Number.isFinite(po) ? po * output : 0)) / 1e6 : null;
-    const tokens = `${(input + output).toLocaleString()} tokens`;
-    return cost === null ? tokens : `${tokens}, about ${cost < 0.01 ? "<0.01" : cost.toFixed(2)}`;
+    const counted = r.usage?.counted_tokens ?? (r.usage?.input_tokens ?? 0) + output;
+    if (!counted) return r.usage?.unreported ? "tokens not reported" : null;
+    return `${counted.toLocaleString()} tokens${r.usage?.unreported ? NOT_ALL_REPORTED : aboutCost(counted, output, store().preferences)}`;
   };
   // Whose access a run held to its starter's scopes ran with, after the
   // reply, and the way to give that starter full access: a client of the

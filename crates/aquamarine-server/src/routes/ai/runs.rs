@@ -429,8 +429,8 @@ async fn of_rows(
         let started_by: Option<String> = row.try_get("started_by")?;
         json["asked_by"] = json!(started_by.as_deref().and_then(workflows::asked_by));
         json["ran_on"] = run.context.get("ran_on").cloned().unwrap_or(Value::Null);
-        // `{input_tokens, output_tokens}` its model calls reported; null
-        // for a run that reached no model or ran on a device.
+        // The tokens its model calls reported (`usage::add`); null for a run
+        // that reached no model.
         json["usage"] = row
             .try_get::<Option<Value>, _>("usage")?
             .unwrap_or(Value::Null);

@@ -45,12 +45,22 @@ impl Line {
     }
 }
 
-/// "12.4k tokens", "950 tokens".
-fn tokens(count: i64) -> String {
-    if count >= 1000 {
+/// "12.4k tokens", "950 tokens", and for a sum that is too low "950 tokens,
+/// not all reported" or "tokens not reported".
+fn tokens(week: &Week) -> String {
+    let count = week.counted_tokens;
+    if week.unreported && count == 0 {
+        return "tokens not reported".to_string();
+    }
+    let text = if count >= 1000 {
         format!("{:.1}k tokens", count as f64 / 1000.0)
     } else {
         format!("{count} tokens")
+    };
+    if week.unreported {
+        format!("{text}, not all reported")
+    } else {
+        text
     }
 }
 
@@ -75,7 +85,7 @@ pub(crate) fn body(lines: &[Line]) -> String {
         if w.waiting > 0 {
             parts.push(format!("{} waiting", w.waiting));
         }
-        parts.push(tokens(w.input_tokens + w.output_tokens));
+        parts.push(tokens(w));
         out.push_str(&format!("## {}\n\n{}\n\n", line.name, parts.join(" · ")));
     }
     let low: Vec<&str> = lines
@@ -273,7 +283,7 @@ mod tests {
                 done,
                 undone,
                 dismissed,
-                input_tokens: tokens,
+                counted_tokens: tokens,
                 ..Week::default()
             },
         }
@@ -290,6 +300,17 @@ mod tests {
             "## Link gardener\n\n41 done · 98% kept · 1 undone · 12.4k tokens\n\n\
              ## Distiller\n\n5 done · 50% kept · 1 undone · 950 tokens\n"
         );
+        for (tokens, told) in [
+            (0, "tokens not reported"),
+            (950, "950 tokens, not all reported"),
+        ] {
+            let mut local = line("Local", 1, 0, 0, tokens);
+            local.week.unreported = true;
+            assert_eq!(
+                body(&[local]),
+                format!("## Local\n\n1 done · 100% kept · {told}\n")
+            );
+        }
         let lines = [line("Distiller", 4, 2, 2, 0)];
         assert!(body(&lines).ends_with("## Kept under half\n\nDistiller\n"));
         assert_eq!(summary(&lines), "4 done by 1 agents · 1 kept under half");

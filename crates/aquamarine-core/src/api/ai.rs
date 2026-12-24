@@ -177,6 +177,8 @@ pub struct AiSettings {
 pub struct WorkflowUsage {
     pub runs: i64,
     pub tokens: i64,
+    /// Some model call came back without token counts, so `tokens` is too low.
+    pub unreported: bool,
 }
 
 /// `workflow_blocks` of `GET /ai/settings`.

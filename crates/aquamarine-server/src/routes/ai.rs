@@ -50,6 +50,7 @@ mod step;
 mod stream;
 pub mod suggestions;
 mod toolbox;
+pub(crate) mod usage;
 mod values;
 pub(crate) mod web_fetch;
 pub mod web_search;

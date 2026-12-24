@@ -42,6 +42,7 @@ use super::runs::RunStatus;
 use super::sources::{self, Checked};
 use super::toolbox::call_tool::CALL_TOOL;
 use super::toolbox::{self, ASK, Author, FIND_TOOLS, Outside, Toolbox};
+use super::usage::{self, Tokens};
 use super::workspace::versions::{self, Overwrite};
 use super::{
     actions, ask, executor, existing_records, extension_tools, fixed_step, servers, step, workspace,
@@ -457,9 +458,20 @@ pub(super) struct Failed {
     /// provider's own text.
     pub(super) message: String,
     pub(super) failure: Box<RunFailure>,
+    /// The provider had accepted the request and its answer was not read to
+    /// the end, so it used tokens that nobody counted.
+    pub(super) cut_short: bool,
 }
 
 impl Failed {
+    /// The error of an answer that broke off or was stopped.
+    pub(super) fn cut_short(message: String) -> Self {
+        Self {
+            cut_short: true,
+            ..Self::from(message)
+        }
+    }
+
     /// Whether the same request may work later.
     pub(super) fn passing(&self) -> bool {
         self.failure.cause.is_some_and(Cause::passing)
@@ -472,6 +484,7 @@ impl From<String> for Failed {
         Self {
             failure: Box::new(RunFailure::said(&message)),
             message,
+            cut_short: false,
         }
     }
 }
@@ -1057,7 +1070,7 @@ async fn turns(
         }
         let mut results = calls.answer(made).await?;
         for answer in &mut results {
-            read_into_notes(&provider, answer).await?;
+            read_into_notes(pool, run.id, &provider, answer).await?;
         }
         for ask in asks.iter().skip(1) {
             results.push(result(&ask.id, "Ask one question at a time.", true));
@@ -2006,6 +2019,10 @@ pub(crate) async fn device_finish(
         };
         Ok((reply, None))
     };
+    // The device calls the model and sends no token counts.
+    if run.ai_provider_id.is_some() {
+        let _ = usage::unreported(pool, id).await;
+    }
     if !end(pool, id, false, outcome, Vec::new(), Vec::new(), at).await? {
         return Err(ApiError::new(StatusCode::CONFLICT, RUN_ENDED));
     }
@@ -2118,40 +2135,11 @@ async fn progress(
     Ok(())
 }
 
-/// The input and output tokens a provider's answer reports, in Anthropic's
-/// or OpenAI's names.
-fn tokens_of(answer: &Value) -> Option<(i64, i64)> {
-    let usage = answer.get("usage").filter(|u| u.is_object())?;
-    let count = |names: [&str; 2]| {
-        names
-            .iter()
-            .find_map(|name| usage.get(*name).and_then(Value::as_i64))
-    };
-    let input = count(["input_tokens", "prompt_tokens"]);
-    let output = count(["output_tokens", "completion_tokens"]);
-    (input.is_some() || output.is_some()).then(|| (input.unwrap_or(0), output.unwrap_or(0)))
-}
-
 /// Whether an OpenAI-compatible endpoint takes `stream_options`.
 fn counts_tokens(endpoint: &str) -> bool {
     ["https://api.openai.com/", "https://openrouter.ai/"]
         .iter()
         .any(|known| endpoint.starts_with(known))
-}
-
-/// Adds a turn's tokens to the run's `usage`.
-async fn add_usage(pool: &PgPool, run: Uuid, input: i64, output: i64) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "UPDATE ai_runs SET usage = jsonb_build_object( \
-         'input_tokens', COALESCE((usage ->> 'input_tokens')::bigint, 0) + $2, \
-         'output_tokens', COALESCE((usage ->> 'output_tokens')::bigint, 0) + $3) WHERE id = $1",
-    )
-    .bind(run)
-    .bind(input)
-    .bind(output)
-    .execute(pool)
-    .await?;
-    Ok(())
 }
 
 /// What a run's reply holds during a request.
@@ -2241,30 +2229,30 @@ async fn request(
     let answer = tokio::task::spawn_blocking(move || {
         let mut on_text = |piece: &str| sender.send_modify(|text| text.push_str(piece));
         if anthropic {
-            anthropic_messages_streamed(&provider, &body, &mut on_text, &stop).and_then(|answer| {
-                let used = tokens_of(&answer);
-                Ok((anthropic_turn(answer)?, used))
+            anthropic_messages_streamed(&provider, &body, &mut on_text, &stop).map(|answer| {
+                let used = Tokens::of(&answer);
+                (used, anthropic_turn(answer))
             })
         } else {
-            openai_chat_streamed(&provider, &body, &mut on_text, &stop).and_then(|answer| {
-                let used = tokens_of(&answer);
-                Ok((openai_turn(provider.name(), &answer)?, used))
+            openai_chat_streamed(&provider, &body, &mut on_text, &stop).map(|answer| {
+                let used = Tokens::of(&answer);
+                (used, openai_turn(provider.name(), &answer))
             })
         }
     })
     .await;
-    let answer = match answer {
-        Ok(Ok((turn, used))) => {
-            // Counted as the run goes, so a run that stops later still shows
-            // what it used. A failed count is not worth the turn.
-            if let Some((input, output)) = used {
-                let _ = add_usage(pool, run, input, output).await;
-            }
-            Ok(Ok(turn))
+    // Counted as the run goes, and before a refusal can end it, so a run that
+    // stops still shows what it used. A failed count is not worth the turn.
+    match &answer {
+        Ok(Ok((used, _))) => {
+            let _ = usage::add(pool, run, asked, *used).await;
         }
-        Ok(Err(error)) => Ok(Err(error)),
-        Err(panic) => Err(panic),
-    };
+        Ok(Err(error)) if error.cut_short => {
+            let _ = usage::unreported(pool, run).await;
+        }
+        _ => {}
+    }
+    let answer = answer.map(|got| got.and_then(|(_, turn)| turn.map_err(Failed::from)));
     watcher.abort();
     // The writer is awaited, not aborted, so that none of its writes can
     // land after the ones below.
@@ -2294,7 +2282,12 @@ async fn request(
 /// notes, which take the result's place after `header`, the server's own
 /// words. The text itself never reaches the run with tools, nor its stored
 /// transcript.
-async fn read_into_notes(provider: &Provider, answer: &mut Value) -> Result<(), Stop> {
+async fn read_into_notes(
+    pool: &PgPool,
+    run: Uuid,
+    provider: &Provider,
+    answer: &mut Value,
+) -> Result<(), Stop> {
     let Some(Value::Object(quarantine)) =
         answer.as_object_mut().and_then(|a| a.remove("quarantine"))
     else {
@@ -2309,20 +2302,31 @@ async fn read_into_notes(provider: &Provider, answer: &mut Value) -> Result<(), 
     };
     let (source, text) = (field("source"), field("text"));
     let body = untrusted::reader_body(provider.kind(), provider.model(), &source, &text);
+    let asked = provider;
     let provider = provider.clone();
     let read = tokio::task::spawn_blocking(move || {
         if provider.kind() == "anthropic" {
-            providers::anthropic_messages(&provider, &body).and_then(anthropic_turn)
+            providers::anthropic_messages(&provider, &body)
+                .map(|answer| (Tokens::of(&answer), anthropic_turn(answer).ok()))
         } else {
-            providers::openai_chat(&provider, &body)
-                .and_then(|answer| openai_turn(provider.name(), &answer))
+            providers::openai_chat(&provider, &body).map(|answer| {
+                (
+                    Tokens::of(&answer),
+                    openai_turn(provider.name(), &answer).ok(),
+                )
+            })
         }
     })
     .await
     .map_err(|_| Stop::Broken("the reader step panicked"))?;
-    let notes = read
-        .ok()
-        .and_then(|turn| untrusted::reader_notes(&turn.text, &source));
+    let turn = match read {
+        Ok((used, turn)) => {
+            let _ = usage::add(pool, run, asked, used).await;
+            turn
+        }
+        Err(_) => None,
+    };
+    let notes = turn.and_then(|turn| untrusted::reader_notes(&turn.text, &source));
     answer["error"] = json!(notes.is_none());
     let header = field("header");
     answer["content"] = json!(match notes {

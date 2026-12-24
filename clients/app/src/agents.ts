@@ -10,8 +10,11 @@ export interface AgentWeek {
   dismissed: number;
   // Percent of decided changes kept, or null with none decided.
   kept: number | null;
-  input_tokens: number;
+  // Input and output, cached input at its price.
+  counted_tokens: number;
   output_tokens: number;
+  // Some model call came back without token counts, so both are too low.
+  unreported?: boolean;
 }
 
 export interface Agent {
@@ -78,15 +81,24 @@ export function weekText(week: AgentWeek) {
   return parts.join(", ") || "Nothing this week";
 }
 
-// "12.4k tokens", or "12.4k tokens, about 0.08" from the member's prices
-// per million tokens (`ai_price_input`, `ai_price_output`).
+// "12.4k tokens", or "12.4k tokens, about 0.08".
 export function costText(week: AgentWeek, prices: Record<string, unknown>) {
-  const total = week.input_tokens + week.output_tokens;
-  if (!total) return "No tokens";
+  const total = week.counted_tokens;
+  if (!total) return week.unreported ? "Tokens not reported" : "No tokens";
   const tokens = total >= 1000 ? `${(total / 1000).toFixed(1)}k tokens` : `${total} tokens`;
+  return tokens + (week.unreported ? NOT_ALL_REPORTED : aboutCost(total, week.output_tokens, prices));
+}
+
+// Follows a token count that is too low, in place of its cost.
+export const NOT_ALL_REPORTED = ", not all reported";
+
+// ", about 0.08" from the member's prices per million tokens
+// (`ai_price_input`, `ai_price_output`), or "" with neither set. What is
+// counted and is not output is input.
+export function aboutCost(counted: number, output: number, prices: Record<string, unknown>) {
   const price = (key: string) => Number.parseFloat(String(prices[key] ?? ""));
   const [pi, po] = [price("ai_price_input"), price("ai_price_output")];
-  if (!Number.isFinite(pi) && !Number.isFinite(po)) return tokens;
-  const cost = ((Number.isFinite(pi) ? pi * week.input_tokens : 0) + (Number.isFinite(po) ? po * week.output_tokens : 0)) / 1e6;
-  return `${tokens}, about ${cost < 0.01 ? "<0.01" : cost.toFixed(2)}`;
+  if (!Number.isFinite(pi) && !Number.isFinite(po)) return "";
+  const cost = ((Number.isFinite(pi) ? pi * (counted - output) : 0) + (Number.isFinite(po) ? po * output : 0)) / 1e6;
+  return `, about ${cost < 0.01 ? "<0.01" : cost.toFixed(2)}`;
 }

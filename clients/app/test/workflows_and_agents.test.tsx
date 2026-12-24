@@ -6,10 +6,10 @@ import { workflowsScreen } from "../src/screens/workflows_screen";
 import { undoLast } from "../src/notify";
 import { markDemo } from "../src/extensions/hosts";
 import type { Nav } from "../src/screens/shell";
-import type { Agent } from "../src/agents";
+import { costText, type Agent } from "../src/agents";
 import index from "../../../community/agents/index.json";
 
-const week = { done: 0, undone: 0, waiting: 0, dismissed: 0, kept: null, input_tokens: 0, output_tokens: 0 };
+const week = { done: 0, undone: 0, waiting: 0, dismissed: 0, kept: null, counted_tokens: 0, output_tokens: 0 };
 const agent = (over: Partial<Agent> = {}): Agent => ({ id: "g1", name: "Link gardener", model: "llama3", memory_page_id: "p1", runs_on: ["server"], workflows: [], week, ...over });
 const workflow = (over: Record<string, unknown> = {}) => ({
   id: "w1", name: "Distill notes", level: "ask", enabled: true, agent_id: "g1", instructions: "Do it", tool: null, tool_arguments: null, fetches: false, remote_server_ids: [],
@@ -71,7 +71,7 @@ describe("Workflows and agents", () => {
   it("opens an agent with its week, cost, note and workflows, and a workflow opens from there", async () => {
     const { el, tab, row, button, nav } = await open("tab=agents", {
       preferences: { ai_price_input: "3", ai_price_output: "15" },
-      agents: [agent({ week: { ...week, done: 41, undone: 1, kept: 98, input_tokens: 12000, output_tokens: 400 } })],
+      agents: [agent({ week: { ...week, done: 41, undone: 1, kept: 98, counted_tokens: 12400, output_tokens: 400 } })],
       workflows: [workflow()]
     });
     await vi.waitFor(() => expect(row("Link gardener")).toBeDefined());
@@ -83,6 +83,10 @@ describe("Workflows and agents", () => {
     button(facts(), "Distill notesAsk").click();
     await vi.waitFor(() => expect(el.querySelector("#workflow-pane-title")?.textContent).toBe("Distill notes"));
     expect(tab().querySelector("#workflow-pane-title")).not.toBeNull();
+  });
+
+  it.each([[0, "Tokens not reported"], [12400, "12.4k tokens, not all reported"]])("says so, and names no cost, when model calls reported no tokens (%i counted)", (counted_tokens, told) => {
+    expect(costText({ ...week, counted_tokens, unreported: true }, { ai_price_input: "3" })).toBe(told);
   });
 
   it("adds a ready-made workflow with its agent, at Ask, and marks it added", async () => {

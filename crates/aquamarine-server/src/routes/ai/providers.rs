@@ -769,10 +769,8 @@ pub(super) fn anthropic_messages_streamed(
         break got.ok_or_else(|| format!("Could not reach {name}."))?;
     };
     match reply.status() {
-        200..=299 => {
-            let answer = stream::read(reply, stream::Anthropic::new(name), name, on_text, stop)?;
-            Ok(answer)
-        }
+        200..=299 => stream::read(reply, stream::Anthropic::new(name), name, on_text, stop)
+            .map_err(Failed::cut_short),
         300..=399 => Err(String::from(
             "The endpoint answered with a redirect, which is not followed.",
         )
@@ -808,6 +806,7 @@ fn refused(to: &Endpoint, reply: &stream::Reply, body: &str) -> Failed {
     Failed {
         failure: Box::new(Failure::of(&error, status)),
         message: error.message,
+        cut_short: false,
     }
 }
 
@@ -862,8 +861,8 @@ pub(super) fn openai_chat_streamed(
     let reply = stream::reply(request.send(body.as_str()))
         .ok_or_else(|| format!("Could not reach {name}."))?;
     if (200..300).contains(&reply.status()) {
-        let answer = stream::read(reply, stream::OpenAi::new(name), name, on_text, stop)?;
-        return Ok(answer);
+        return stream::read(reply, stream::OpenAi::new(name), name, on_text, stop)
+            .map_err(Failed::cut_short);
     }
     let to = Endpoint {
         name,
