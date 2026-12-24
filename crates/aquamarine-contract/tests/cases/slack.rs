@@ -21,6 +21,7 @@ pub const CASES: &[Case] = &[
     case("slack/reply-disconnected", disconnected),
     case("slack/search-results-not-kept", search_not_kept),
     case("slack/old-text-emptied", old_text_emptied),
+    case("slack/earlier-reply-sources", earlier_reply_sources),
 ];
 
 const DRAFT: &str = "Friday works.";
@@ -410,6 +411,50 @@ fn search_not_kept(env: &Env) -> Outcome {
     stop.store(true, Ordering::Relaxed);
     let _ = model.join();
     result
+}
+
+/// A conversation whose transcripts are gone names the member's own services
+/// that an earlier reply had read, and never another member's.
+fn earlier_reply_sources(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let connect = |name: &str| {
+        ws.create(
+            "/ai/servers",
+            json!({ "name": name, "url": "http://127.0.0.1:9/mcp" }),
+        )
+    };
+    let (own, other) = (connect("Slack")?, connect("Lee's Linear")?);
+    let (_, lee, _, _) = env.identity("lee", Some("Lee"))?;
+    env.exec(
+        sqlx::query("UPDATE remote_mcp_servers SET user_id = $1 WHERE id = $2::uuid")
+            .bind(lee)
+            .bind(other.clone()),
+    )?;
+    let (first, _) = conversation(&ws)?;
+    env.exec(
+        sqlx::query("UPDATE ai_runs SET context = $2 WHERE id = $1")
+            .bind(first)
+            .bind(json!({ "untrusted_read": true, "untrusted_from": [own, other, "other"] })),
+    )?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Ollama", "kind": "openai", "base_url": "http://localhost:11434/v1", "model": "llama3.1", "local": true, "selected": true }),
+    )?;
+    let started = ws.post(
+        "/ai/runs",
+        json!({ "prompt": "And now?", "conversation_id": first.to_string() }),
+    )?;
+    started.status(202)?;
+    let opening = started.at("/device_loop/opening");
+    let opening = opening.as_str().unwrap_or_default();
+    // The second run has no `untrusted_from`.
+    let earlier = "<earlier>\nUser: Plan my garden week\nYou: Here is a plan.\n\
+         [Read by the time of this reply: Slack, the web or another source outside the workspace. The results are not included.]\n\
+         User: Add watering\nYou: Which days?\n</earlier>";
+    match opening.starts_with(earlier) {
+        true => Ok(()),
+        false => Err(format!("the opening is {opening:?}")),
+    }
 }
 
 /// After 30 days a handled message and the transcript of its run are
