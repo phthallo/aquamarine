@@ -149,6 +149,19 @@ describe("the desktop sidebar", () => {
       dispose();
     });
 
+    it("puts focus in the new note's title, again when a new note is already open", async () => {
+      const { root, dispose, press } = await open("#/page/n1", null);
+      const title = () => root.querySelector<HTMLTextAreaElement>(".main .title-input");
+      const focused = () => vi.waitFor(() => { expect(title()?.placeholder).toBe("Untitled"); expect(title()!.value).toBe(""); expect(document.activeElement).toBe(title()); });
+      press("New note");
+      await focused();
+      const first = title();
+      press("New note");
+      await vi.waitFor(() => expect(title()).not.toBe(first));
+      await focused();
+      dispose();
+    });
+
     it.each(CASES)("puts a new folder in its place with %s, open and named for typing", async (_name, hash, focus, parent) => {
       const { root, store, dispose, press } = await open(hash, focus);
       press("New folder");
