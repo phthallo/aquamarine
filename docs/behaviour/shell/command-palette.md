@@ -24,7 +24,7 @@ stateDiagram-v2
 
 ### Starting
 
-Open with the shortcut or the "Search and commands" button (in the sidebar header, tooltip "Search and commands (Alt+K)" or "(⌘K)" on macOS; on a narrow window, in the bar at the top). It opens from inside the page editor too; the editor's link command is Ctrl/Cmd+Shift+K. Shift with Alt+K does not open it, and neither does Alt+K on a Mac or Cmd+K elsewhere. No shortcut opens it while another dialog is open. The query is empty and the field is focused.
+Open with the shortcut or the "Search and commands" button (in the sidebar header, tooltip "Search and commands (Alt+K)" or "(⌘K)" on macOS; on a narrow window, in the bar at the top). It opens from inside the page editor and the AI's fields too, and words typed there stay; the editor's link command is Ctrl/Cmd+Shift+K. Shift with Alt+K does not open it, and neither does Alt+K on a Mac or Cmd+K elsewhere. No shortcut opens it while another dialog is open. The query is empty and the field is focused.
 
 ### Ending at once
 

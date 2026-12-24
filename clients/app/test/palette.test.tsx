@@ -260,6 +260,19 @@ describe("command palette", () => {
     expect(input.getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("opens from the Ask field and keeps the words typed there", async () => {
+    await boot({ aiEnabled: true });
+    const ask = await waitFor(() => document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea") ?? Promise.reject(new Error("no Ask field")), { timeout: SLOW });
+    ask.focus();
+    fireEvent.input(ask, { target: { value: "move the" } });
+    fireEvent.keyDown(ask, { key: "k", altKey: true });
+    const input = await openField();
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(palette()).toBeNull();
+    expect(ask.isConnected && ask.value).toBe("move the");
+  });
+
   it("lists every matching action when no record matches", async () => {
     await boot();
     fireEvent.keyDown(document, { key: "k", altKey: true });
