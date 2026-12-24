@@ -607,6 +607,7 @@ type Placed =
 // those made in one frame (`pass`).
 interface Auto { key: string; kind: PolicyKind | null; block: number; was: string; made: Made | null; written?: Fields | null; link: { markdown: string; text: string } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; title: string; undone?: boolean; due?: boolean; put?: boolean; moved?: boolean; kept?: boolean; lead?: number | null; list?: number | null; pass?: number; restore?: () => void }
 type Undoable = Pick<Auto, "link" | "linked">;
+const madeLinkedTask = (a: Auto) => a.made?.type === "task" && !!a.link;
 const shareKey = (a: Auto) => (a.moved ? null : a.lead != null ? `lead|${a.lead}` : a.list != null ? `list|${a.list}` : a.pass != null ? `pass|${a.pass}` : null);
 
 // Text beside a paragraph's last word, such as "checking…" or "Added
@@ -1050,6 +1051,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // Set while text from outside this editor is loaded.
   let arriving = false;
   let autos: Auto[] = [];
+  // A task the person added has left `autos`, with its link still in the undo list.
+  let taskLinked = false;
   // The note `autos` are of, and how many blocks it had in the last frame.
   let autosOf: string | null = null;
   let blockCount = 0;
@@ -1792,6 +1795,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     timers.forEach(clearTimeout);
     timers.clear();
     autos = [];
+    taskLinked = false;
     unlinked = [];
     offering = null;
     doneAt.clear();
@@ -1818,6 +1822,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (!late.length) return;
     for (const a of late) {
       if (a.kind) { a.put = true; continue; }
+      taskLinked ||= madeLinkedTask(a);
       autos = autos.filter((x) => x !== a);
       doneAt.delete(a.key);
       doneKind.delete(a.key);
@@ -2318,7 +2323,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // one before the change.
   function followEditorUndo(s: SuggestSource, frame: Frame) {
     const has = (markdown: string) => frame.blocks.some((b) => holdsLink(b, markdown));
-    const gone = autos.filter((a) => a.made?.type === "task" && a.link && !has(a.link.markdown));
+    const gone = autos.filter((a) => madeLinkedTask(a) && !has(a.link!.markdown));
     if (gone.length) void removeUnlinked(s, gone);
     for (const group of unlinked) if (group.entries.every((a) => has(a.link!.markdown))) void remakeUnlinked(s, group, true);
   }
@@ -3336,6 +3341,6 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   };
   // Whether the editor's own undo or redo adds or removes a task made here.
   // Another editor doesn't know those tasks, so it can't take over the list.
-  const undoRemoves = () => unlinked.length > 0 || autos.some((a) => a.made?.type === "task" && a.link);
+  const undoRemoves = () => taskLinked || unlinked.length > 0 || autos.some(madeLinkedTask);
   return { hooks, key, view, outside, undoRemoves, holdsFocus, close: () => close(false), scrolled, measure: measureSoon, openAtCaret: () => { edit.focus(); openAtCaret(); } };
 }
