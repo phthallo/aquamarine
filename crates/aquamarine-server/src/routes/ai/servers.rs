@@ -861,7 +861,7 @@ fn cached(tool: &Value) -> Value {
         tool.get("annotations").and_then(|a| a.get("readOnlyHint")) == Some(&Value::Bool(true));
     json!({
         "name": tool.get("name").cloned().unwrap_or(Value::Null),
-        "description": first(&tool.get("description").map(params::to_s).unwrap_or_default(), 1_000),
+        "description": first(&tool.get("description").map(params::to_s).unwrap_or_default(), 2_000),
         "input_schema": schema,
         "read_only": read_only,
     })
