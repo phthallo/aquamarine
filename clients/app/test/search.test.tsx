@@ -6,6 +6,7 @@ import { searchScreen } from "../src/screens/search";
 import type { Nav } from "../src/screens/shell";
 import type { AskSettings, SearchResults } from "../src/types";
 import { noteOpened } from "../src/recent";
+import snippetCases from "../../../crates/aquamarine-server/src/routes/snippet_cases.json";
 
 const none: SearchResults = { query: "", pages: [], tasks: [], projects: [], routines: [], events: [], records: [] };
 
@@ -100,11 +101,20 @@ describe("search", () => {
 
   const TWO_PLACES = "Friday drinks with the whole team, then a long list of other plans. Friday: dentist at three";
 
-  // The same notes and lines as views.rs's snippets of separate words.
+  // The table that the server's `snippet` in views.rs is tested with too.
+  it.each(snippetCases)("shows the server's line: $name", async ({ query, title, body, line, bold }) => {
+    const page = { id: "p1", title, updated_at: "2026-11-01T10:00:00Z", body };
+    const { screen, type } = await open({ pages: [page] as SearchResults["pages"] });
+    type(query);
+    await vi.waitFor(() => expect(screen.el.querySelector(".page-row")).not.toBeNull());
+    expect(screen.el.querySelector(".snippet")?.textContent ?? null).toBe(line);
+    expect([...screen.el.querySelectorAll(".snippet b")].map((b) => b.textContent)).toEqual(bold ?? []);
+    screen.dispose!();
+  });
+
   it.each([
     ["the place with the most of them", "dentist friday", "Week", `Friday drinks. ${"x ".repeat(60)}Friday: ring the dentist`, /^…(x )+Friday: ring the dentist$/, ["Friday", "dentist"]],
     ["the shortest of two with as many", "dentist, friday", "Week", `${TWO_PLACES} ${"x ".repeat(60)}`, /^…of other plans\. Friday: dentist at three( x)+…$/, ["Friday", "dentist"]],
-    ["one in the title, one in the text", "dentist friday", "Dentist", "On friday at 3", /^On friday at 3$/, ["friday"]],
     ["the whole query, bold only there", "dentist friday", "Friday: dentist", "A dentist Friday, not a dentist", /^A dentist Friday, not a dentist$/, ["dentist Friday"]],
     ["one letter, bold only where a word starts", "a dentist", "Week", "The dentist near a café", /^The dentist near a café$/, ["dentist", "a"]],
     ["a letter with two lower cases", "ΟΔΟΣ friday", "Week", "On friday at ΟΔΟΣ", /^On friday at ΟΔΟΣ$/, ["friday", "ΟΔΟΣ"]]
@@ -123,15 +133,6 @@ describe("search", () => {
     type("dentist friday");
     await vi.waitFor(() => expect(screen.el.querySelector(".snippet .found")?.textContent).toBe(" plans. Friday: dentist at three"));
     expect([...screen.el.querySelectorAll(".snippet b")].map((b) => b.textContent)).toEqual(["Friday", "Friday", "dentist"]);
-    screen.dispose!();
-  });
-
-  it.each([["Friday: dentist", "At 3 on friday", "dentist friday"], ["2026-12-14", "Paid 14 invoices", "14 dec"]])("shows no line when the title %j has every word, or the text lacks one", async (title, body, query) => {
-    const page = { id: "p1", title, updated_at: "2026-11-01T10:00:00Z", body };
-    const { screen, type } = await open({ pages: [page] as SearchResults["pages"] });
-    type(query);
-    await vi.waitFor(() => expect(screen.el.querySelector(".page-row")).not.toBeNull());
-    expect(screen.el.querySelector(".snippet")).toBeNull();
     screen.dispose!();
   });
 

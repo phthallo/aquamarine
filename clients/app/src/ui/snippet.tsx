@@ -31,43 +31,54 @@ export function holds(text: string, query: string) {
   return wordsOf(query).every((w) => has(chars, w));
 }
 
-// Each place `text` holds the query, or else one of its separate words, with
-// where it ends.
-function places(text: string[], query: string): [at: number, end: number][] {
+// A word of one or two Latin letters, which is inside many others.
+const SHORT = /^\p{Script=Latin}{1,2}$/u;
+// What a short word is inside another word after. Chinese, Japanese and Thai
+// put no space before a Latin word.
+const LATIN = /[\p{Script=Latin}\p{N}]/u;
+
+// A place in a text that holds a word: where it starts and ends, which word,
+// and whether it is a short one inside another word.
+type Place = { at: number; end: number; word: string[]; inside: boolean };
+
+// Each place `text` holds the query, or else one of its separate words, as
+// views.rs `places`.
+function places(text: string[], query: string): Place[] {
   const phrase = fold(query);
   if (!phrase.length) return [];
   // The longest first, for a word that starts another.
   const sought = has(text, phrase) ? [phrase] : wordsOf(query).sort((a, b) => b.length - a.length);
-  const out: [number, number][] = [];
+  const short = new Set(sought.filter((w) => SHORT.test(w.join(""))));
+  const out: Place[] = [];
   for (let i = 0; i < text.length;) {
     const word = sought.find((w) => startsAt(text, i, w));
-    if (word) out.push([i, i + word.length]);
+    if (word) out.push({ at: i, end: i + word.length, word, inside: short.has(word) && LATIN.test(text[i - 1] ?? "") });
     i += word?.length ?? 1;
   }
   return out;
 }
 
 // The place in `found` where the stretch with the most different words
-// starts, the shortest of equals, as views.rs `most_words`.
-function densest(text: string[], found: [at: number, end: number][]) {
-  let best = found[0], most = 0, shortest = 0;
-  for (const [i, place] of found.entries()) {
-    const seen = new Set<string>();
-    let to = place[1];
-    for (let j = i; j < found.length && found[j]![0] < place[0] + AFTER; j++) {
-      const word = text.slice(...found[j]!).join("");
-      if (!seen.has(word)) to = found[j]![1];
+// starts, the shortest of equals, as views.rs `most_words`. A short word
+// inside another counts only when no word starts with it.
+function densest(found: Place[]) {
+  const starts = new Set(found.filter((p) => !p.inside).map((p) => p.word));
+  const counted = found.filter((p) => !p.inside || !starts.has(p.word));
+  const all = new Set(counted.map((p) => p.word)).size;
+  let best = counted[0], most = 0, shortest = 0;
+  for (const [i, place] of counted.entries()) {
+    const seen = new Set<string[]>();
+    let to = place.end;
+    for (let j = i; seen.size < all && j < counted.length && counted[j]!.at < place.at + AFTER; j++) {
+      const { word, end } = counted[j]!;
+      if (!seen.has(word)) to = end;
       seen.add(word);
     }
-    const length = to - place[0];
+    const length = to - place.at;
     if (seen.size > most || (seen.size === most && length < shortest)) [best, most, shortest] = [place, seen.size, length];
   }
   return best;
 }
-
-// A word of one or two Latin letters, which is inside many others.
-const SHORT = /^\p{Script=Latin}{1,2}$/u;
-const LETTER = /[\p{L}\p{N}]/u;
 
 // The first whole word from `reach` on, before `at`.
 function wordFrom(chars: string[], reach: number, at: number) {
@@ -89,10 +100,10 @@ function wordInView(chars: string[], at: number) {
 // and `title` alone doesn't.
 function lineOf(title: string | undefined, text: string, query: string) {
   const chars = [...plain(text)], lower = fold(chars);
-  const best = densest(lower, places(lower, query));
+  const best = densest(places(lower, query));
   if (!best) return "";
   if (title != null && !has(lower, fold(query)) && (holds(title, query) || !holds(`${title} ${chars.join("")}`, query))) return "";
-  const [at, matched] = best;
+  const { at, end: matched } = best;
   const before = Math.max(BEFORE, BEFORE + AFTER - (chars.length - matched));
   const start = wordFrom(chars, Math.max(0, at - before), at);
   const end = Math.min(chars.length, matched + AFTER);
@@ -114,16 +125,16 @@ const RTL = /^\P{L}*[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Scrip
 export function Snippet(props: { text: string; query: string }) {
   const line = () => {
     const chars = [...props.text], lower = fold(chars);
-    const found = places(lower, props.query).filter(([at, end]) => !LETTER.test(chars[at - 1] ?? "") || !SHORT.test(lower.slice(at, end).join("")));
+    const found = places(lower, props.query).filter((p) => !p.inside);
     const rtl = RTL.test(props.text);
-    const best = densest(lower, found);
-    let cut = best ? wordInView(chars, best[0]) : 0;
+    const best = densest(found);
+    let cut = best ? wordInView(chars, best.at) : 0;
     // A space at the end of `.lead` would show at its left.
     if (!rtl && chars[cut - 1] === " ") cut--;
     // Text, then what matched, by turns.
     const parts = (from: number, to: number) => {
       const out: string[] = [];
-      for (const [at, end] of found) {
+      for (const { at, end } of found) {
         const start = Math.max(at, from), stop = Math.min(end, to);
         if (start >= stop) continue;
         out.push(chars.slice(from, start).join(""), chars.slice(start, stop).join(""));

@@ -520,8 +520,12 @@ export function byRecent(a: { updated_at?: string }, b: { updated_at?: string })
 }
 
 // The words of a query, without the punctuation after them, as views.rs
-// `words`.
-export const queryWords = (q: string) => q.split(/\s+/).filter(Boolean).map((word) => word.replace(/[,.;:!?]+$/, "") || word);
+// `words`. One without a letter or digit counts only when no word has any.
+export function queryWords(q: string) {
+  const words = q.split(/\s+/).filter(Boolean).map((word) => word.replace(/[,.;:!?]+$/, "") || word);
+  const named = words.filter((word) => /[\p{L}\p{N}]/u.test(word));
+  return named.length ? named : words;
+}
 
 // Whether `texts` together hold every word of `q`, which is in lower case.
 export function holdsWords(q: string, ...texts: (string | null | undefined)[]) {
