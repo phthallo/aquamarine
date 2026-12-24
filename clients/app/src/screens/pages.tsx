@@ -645,6 +645,8 @@ function PageEditor(props: PageViewProps) {
     if (next && mode() === "read") switchTo("edit");
     setWriting(next);
     if (next) queueMicrotask(() => focusEditor?.());
+    // The button that was just removed may have had the focus.
+    else if (mode() !== "read" && document.activeElement === document.body) focusEditor?.();
   }
   createEffect(() => document.documentElement.toggleAttribute("data-writing", writing()));
   onCleanup(() => document.documentElement.removeAttribute("data-writing"));
@@ -801,7 +803,7 @@ function PageEditor(props: PageViewProps) {
       }
       if (e.key === "Escape" && writing()) {
         e.preventDefault();
-        setWriting(false);
+        toggleWriting();
         return true;
       }
       // In place of the browser's find, which can't replace and misses the
@@ -1082,7 +1084,7 @@ function PageEditor(props: PageViewProps) {
     return (
       <>
       <Show when={writing()}>
-        <button type="button" class="writing-exit" aria-label="Leave writing mode" title="Leave writing mode (Esc)" onClick={() => setWriting(false)}><Minimize2 size={14} /></button>
+        <button type="button" class="writing-exit" aria-label="Leave writing mode" title="Leave writing mode (Esc)" onClick={toggleWriting}><Minimize2 size={14} /></button>
       </Show>
       <Show when={finding() > 0 && canFind() && headEl()}>
         <Dynamic component={findCard()!.NoteFind} finder={finder()} prose={prose()} head={headEl()!} opened={finding()} onClose={() => setFinding(0)} />

@@ -144,7 +144,10 @@ export function sourceSuggestions(hooks: SuggestHooks) {
       }
       if (action === "dismiss") {
         vs.dismissed = ghost.key;
-        if (event.key === "Escape") refreshSourceSuggestions(view);
+        if (event.key === "Escape") {
+          refreshSourceSuggestions(view);
+          return true;
+        }
       }
       return false;
     }

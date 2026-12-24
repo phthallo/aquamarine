@@ -960,7 +960,15 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       return false;
     },
     handleDOMEvents: {
-      keydown(_v, event) { shift = event.shiftKey; modified = event.ctrlKey || event.metaKey; return false; },
+      keydown(v, event) {
+        shift = event.shiftKey;
+        modified = event.ctrlKey || event.metaKey;
+        // ProseMirror cancels Escape and every Enter, also those that no
+        // plugin takes, so the app would never act on them.
+        if (v.composing || (event.key !== "Escape" && !noteShortcut(event))) return false;
+        if (v.someProp("handleKeyDown", (f) => f(v, event))) event.preventDefault();
+        return true;
+      },
       keyup(_v, event) { if (event.key === "Shift") shift = false; modified = event.ctrlKey || event.metaKey; return false; },
       // The browser's own Ctrl+B, which must not format once the member has
       // moved or turned off Bold. iOS's selection menu formats without keys.

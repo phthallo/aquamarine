@@ -197,7 +197,10 @@ export function richSuggestions(hooks: SuggestHooks) {
         }
         if (action === "dismiss") {
           vs.dismissed = ghost.key;
-          if (event.key === "Escape") refreshRichSuggestions(view);
+          if (event.key === "Escape") {
+            refreshRichSuggestions(view);
+            return true;
+          }
         }
         return false;
       },
