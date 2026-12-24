@@ -6,10 +6,13 @@ import { ownMenu } from "~/menu_target"
 
 import type { Store } from "~/store"
 import type { AiAction } from "~/types"
-import { acceptVerb, type Verb } from "~/ai_session"
+import { acceptVerb, countLabel, summaryText, type BulkVerb, type Verb } from "~/ai_session"
+import { ApiError } from "~/api"
 import { TIME_PASSED, timePassed } from "~/event_times"
 import { UsesPassed } from "~/linked_changes"
 import { openNeeds } from "~/needs"
+import { pressAccept } from "~/keep_focus"
+import { NOTHING, Partly, Refused, silentUndo } from "~/notify"
 import { useNow, useStore } from "~/solid"
 import { Button } from "~/ui/button"
 import { IconButton } from "~/ui/icon-button"
@@ -47,6 +50,114 @@ export function TimePassed(props: { store: Store; action: AiAction; id?: string 
   return <Show when={passed() ? TIME_PASSED : uses().get(props.action.id)}>{(text) => <span id={props.id} class="wait-reason passed">{text()}</span>}</Show>
 }
 
+// The Undo of each accepted change or set that Ctrl+Z can still reach, by
+// the ids of its actions. The card's Undo runs the same one, so that the
+// change leaves the Ctrl+Z list with it.
+const undos = new Map<string, () => Promise<boolean>>()
+const idsOf = (actions: AiAction[]) => actions.map((a) => a.id).sort().join()
+
+const namesOf = (actions: AiAction[]) => (actions.length === 1 ? summaryText(actions[0]) : countLabel(actions))
+
+// Runs `accept` with its changes on the Ctrl+Z list from the start, and Undo
+// waits for it to end: a press before then would undo an older change.
+function undoably<T>(store: Store, actions: AiAction[], accept: () => Promise<T>, undo: (applied: AiAction[]) => Promise<void>): Promise<T> {
+  const own = actions.filter((a) => !a.remote)
+  if (!own.length) return accept()
+  let ended = false
+  let listed = true
+  let key = ""
+  // Without the ones that failed or were undone from their own rows since.
+  const applied = () => own.map((a) => store.ai.latest(a)).filter((a) => a.status === "applied" && a.undoable)
+  const forget = () => {
+    listed = false
+    undos.delete(key)
+  }
+  const running = accept().finally(() => {
+    ended = true
+    key = idsOf(applied())
+    if (key && listed) undos.set(key, takeBack)
+  })
+  const takeBack = silentUndo(namesOf(own), async () => {
+    await running.catch(() => {})
+    const left = applied()
+    try {
+      if (left.length) await undo(left)
+    } catch (e) {
+      if (e instanceof Refused) forget()
+      throw e
+    }
+    forget()
+    return left.length ? new Partly(0, namesOf(left)) : NOTHING
+  }, undefined, { dropped: forget, stale: () => ended && !applied().length })
+  return running
+}
+
+// Accepts still running, by the action's id or the set's key. A row or a set
+// offers Undo before its accept ends, and the Undo that takes the change off
+// the Ctrl+Z list is known only then.
+const accepting = new Map<string, Promise<unknown>>()
+
+// `store.ai.decide`, with an accepted change on the Ctrl+Z list. `before` is
+// awaited first, such as edits still saving.
+export async function decideWithUndo(store: Store, action: AiAction, verb: Verb, before?: () => Promise<unknown>): Promise<boolean> {
+  if (verb === "apply") {
+    const done = undoably(store, [action], async () => {
+      await before?.()
+      return store.ai.decide(store.ai.latest(action), "apply")
+    }, async () => {
+      try {
+        store.ai.set(await store.api.undoAiAction(action.id))
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 409)) throw e
+        if (e.data?.action) store.ai.set(e.data.action)
+        throw new Refused(e.message)
+      }
+      await store.ai.reload([action])
+    })
+    accepting.set(action.id, done)
+    try {
+      return await done
+    } finally {
+      accepting.delete(action.id)
+    }
+  }
+  if (verb === "undo") {
+    await accepting.get(action.id)?.catch(() => false)
+    const undo = undos.get(action.id)
+    if (undo) return undo()
+  }
+  await before?.()
+  return store.ai.decide(store.ai.latest(action), verb)
+}
+
+// `store.ai.bulk`, with an accepted set as one entry on the Ctrl+Z list.
+// `before` is awaited first, as in `decideWithUndo`.
+export async function bulkWithUndo(store: Store, key: string, actions: AiAction[], verb: BulkVerb, retry = false, before?: () => Promise<unknown>): Promise<void> {
+  if (verb === "undo") await accepting.get(key)?.catch(() => {})
+  if (store.ai.bulks.get(key)?.running || accepting.has(key)) return
+  const undo = verb === "undo" && undos.get(idsOf(actions))
+  if (undo) return void await undo()
+  const run = async () => {
+    await before?.()
+    await store.ai.bulk(key, actions, verb, retry)
+  }
+  if (verb !== "apply") return run()
+  const done = undoably(store, actions, run, async (applied) => {
+    await store.ai.bulk(key, applied, "undo")
+    const failed = store.ai.bulks.get(key)?.failed ?? []
+    // One that failed for another reason, such as no connection, can be tried again.
+    const again = failed.find((f) => !f.refused)
+    if (again) throw new Error(again.error)
+    if (failed.length) throw new Refused(failed[0].error)
+  })
+  accepting.set(key, done)
+  try {
+    await done
+  } finally {
+    accepting.delete(key)
+  }
+}
+
 type DecideProps = {
   store: Store
   action: AiAction
@@ -64,10 +175,15 @@ export function Decide(props: DecideProps) {
     e.stopPropagation()
     if (busy()) return
     if (verb === "apply" && props.action.reply) return openNeeds()
-    setBusy(true)
-    await props.before?.()
-    await props.store.ai.decide(props.action, verb)
-    setBusy(false)
+    const { id } = props.action
+    const row = e.currentTarget instanceof Element ? e.currentTarget.closest(".uc-set, .ai-items") : null
+    const decide = async () => {
+      setBusy(true)
+      await decideWithUndo(props.store, props.action, verb, props.before)
+      setBusy(false)
+    }
+    if (verb === "apply") await pressAccept(e, decide, () => row?.querySelector<HTMLElement>(`[data-ai-action="${id}"] .ai-decide button`) ?? null)
+    else await decide()
   }
   return (
     <span class="ai-decide" data-passed={passed() ? "" : undefined} onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
@@ -102,7 +218,7 @@ type ProposalRowProps = Omit<JSX.HTMLAttributes<HTMLElement>, "children" | "ref"
 export function ProposalRow(props: ProposalRowProps) {
   const [local, others] = splitProps(props, ["as", "name", "state", "children", "store", "action", "icons", "before"])
   // Right-clicking the row offers Decide's own buttons.
-  const decide = (verb: Verb) => async () => { await local.before?.(); await local.store.ai.decide(local.action, verb) }
+  const decide = (verb: Verb) => () => decideWithUndo(local.store, local.action, verb, local.before)
   const menu = (): MenuEntry[] => {
     const a = local.action
     if (a.status === "proposed") return [a.reply ? { label: acceptLabel(a), glyph: ChevronRight, run: openNeeds } : { label: acceptLabel(a), glyph: Check, run: decide("apply") },{ label: "Dismiss", glyph: X, run: decide("reject") }]

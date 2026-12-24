@@ -242,6 +242,55 @@
       "text": "## Summary\nA good month.\n\nWent swimming.",
       "out": "## Summary\nA good month.\n\nWent swimming.\n",
       "results": []
+    },
+    {
+      "name": "a row goes into the table that ends the note, with its number of columns",
+      "body": "# Style\n\n| Avoid | Use | Why |\n| --- | --- | --- |\n| utilise | use | shorter |\n",
+      "text": "| leverage | use |\n| a | b | c \\| d | | |\n| a | b | c | d |\n\nMore to come.",
+      "out": "# Style\n\n| Avoid | Use | Why |\n| --- | --- | --- |\n| utilise | use | shorter |\n| leverage | use | |\n| a | b | c \\| d |\n| a | b | c \\| d |\n\nMore to come.\n",
+      "results": []
+    },
+    {
+      "name": "a row under a heading goes into the table that ends its section",
+      "body": "## Words\n| Avoid | Use |\n|---|---|\n| utilise | use |\n\n## Dates\nend\n",
+      "text": "## Words\n| leverage | use |",
+      "out": "## Words\n| Avoid | Use |\n|---|---|\n| utilise | use |\n| leverage | use |\n\n## Dates\nend\n",
+      "results": []
+    },
+    {
+      "name": "a second table keeps its blank line",
+      "body": "| A |\n| - |\n| 1 |\n",
+      "text": "| B |\n| - |\n| 2 |",
+      "out": "| A |\n| - |\n| 1 |\n\n| B |\n| - |\n| 2 |\n",
+      "results": []
+    },
+    {
+      "name": "the bar of a link's words stays in its cell",
+      "body": "| Note | Do |\n| - | - |\n| a | b |\n",
+      "text": "| [[Style guide|guide]] | use |\n| [[Plan\\|plan]] | [[Old|old]], [[New|new]] |\n| [[Plan]] | [x |",
+      "out": "| Note | Do |\n| - | - |\n| a | b |\n| [[Style guide\\|guide]] | use |\n| [[Plan\\|plan]] | [[Old\\|old]], [[New\\|new]] |\n| [[Plan]] | [x |\n",
+      "results": []
+    },
+    {
+      "name": "a row joins a table whose lines end in CRLF",
+      "body": "| A |\r\n| - |\r\n| 1 |\r\n",
+      "text": "| 2 |\r\n| 3 |\r\n",
+      "out": "| A |\r\n| - |\r\n| 1 |\n| 2 |\n| 3 |\n",
+      "results": []
+    },
+    {
+      "name": "a row after a table in a code block keeps its blank line",
+      "body": "```\n| A |\n| - |\n```\n",
+      "text": "| 1 |",
+      "out": "```\n| A |\n| - |\n```\n\n| 1 |\n",
+      "results": []
+    },
+    {
+      "name": "lines with no cells are not a table",
+      "body": "|\n|\n",
+      "text": "| 1 |",
+      "out": "|\n|\n\n| 1 |\n",
+      "results": []
     }
   ],
   "tidy": [

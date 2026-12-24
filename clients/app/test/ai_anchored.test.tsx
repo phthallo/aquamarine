@@ -379,14 +379,14 @@ describe("the AI beside what it is about, on a wide window", () => {
     }
   });
 
-  it("after a card's change is added the cursor is in the card's field, and Escape closes the card, also with nothing focused", async () => {
+  it("after a card's change is added with the pointer the cursor is in the card's field, and Escape closes the card, also with nothing focused", async () => {
     const { store } = await open("settings");
     const pill = document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!;
     type(pill, "call the dentist");
     const card = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-card") ?? Promise.reject(new Error("no card")));
     const add = await vi.waitFor(() => button(card, "Add task") ?? Promise.reject(new Error("no button")));
     add.focus();
-    add.click();
+    fireEvent.click(add, { detail: 1 });
     await vi.waitFor(() => expect(button(card, "Undo")).toBeTruthy());
     await vi.waitFor(() => expect(document.activeElement).toBe(card.querySelector("textarea")));
 
