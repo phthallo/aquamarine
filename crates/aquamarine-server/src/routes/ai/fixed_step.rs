@@ -13,6 +13,7 @@ use super::workspace::versions;
 use super::{actions, agent, servers};
 use crate::queue::boxed;
 use crate::routes::tasks::Ws;
+use crate::webhooks::Events;
 use crate::{ApiError, params, time};
 
 /// A fixed step that an error of the server's own stopped.
@@ -779,11 +780,27 @@ pub(super) async fn save_now(
     drop(conn);
     let mut tx = pool.begin().await?;
     let row = actions::locked(&mut tx, user, account, &action.to_string()).await?;
-    match boxed(|| executor::apply_fixed(pool, &mut tx, &row, ws)).await {
+    // The member chose the tool and its arguments, so another service's tool
+    // is called too.
+    let mut claimed = None;
+    let applied = if row.remote() {
+        executor::claim_remote(&mut tx, &row, None, false)
+            .await
+            .map(|claim| {
+                claimed = Some(claim);
+                Events::new(account)
+            })
+    } else {
+        boxed(|| executor::apply_fixed(&mut tx, &row, ws)).await
+    };
+    match applied {
         Ok(events) => {
-            let row = actions::reload(&mut tx, action).await?;
             tx.commit().await?;
             events.send(pool);
+            if let Some(claimed) = claimed {
+                executor::call_claimed(pool, claimed).await?;
+            }
+            let row = actions::reload(&mut *pool.acquire().await?, action).await?;
             Ok(if row.status == actions::ActionStatus::Applied {
                 Saved::Done
             } else {
