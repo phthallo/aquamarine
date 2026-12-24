@@ -4,7 +4,7 @@ import { useNow, useStore } from "../solid";
 import { signalPer } from "../signal_per";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
-import { Decide, ProposalRow } from "~/ui/proposal-row";
+import { bulkWithUndo, Decide, decideWithUndo, ProposalRow } from "~/ui/proposal-row";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, Task } from "../types";
@@ -101,7 +101,7 @@ export function BulkStatus(props: { store: Store; bulkKey: string }) {
   const store = useStore(props.store);
   const bulk = () => store().ai.bulks.get(props.bulkKey);
   const retryable = useRetryable(store, () => props.bulkKey);
-  const retry = () => props.store.ai.bulk(props.bulkKey, retryable(), bulk()!.verb, true);
+  const retry = () => bulkWithUndo(props.store, props.bulkKey, retryable(), bulk()!.verb, true);
   return (
     <Show when={bulk()}>{(b) => (
       <Show when={b().running} fallback={
@@ -208,7 +208,7 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
         <BulkStatus store={props.store} bulkKey={props.bulkKey} />
         <Show when={props.actions.length && !deciding()}>
           <span class="ai-decide" data-passed={passed() ? "" : undefined}>
-            <Button variant={passed() ? "ghost" : "outline"} size="sm" class="accept" onClick={() => props.store.ai.bulk(props.bulkKey, accepts(), "apply")}>{acceptLabel()}</Button>
+            <Button variant={passed() ? "ghost" : "outline"} size="sm" class="accept" onClick={() => bulkWithUndo(props.store, props.bulkKey, accepts(), "apply")}>{acceptLabel()}</Button>
             <Button variant={passed() ? "outline" : "ghost"} size="sm" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "reject")}>{props.actions.length === 1 ? "Dismiss" : all("Dismiss all")}</Button>
           </span>
         </Show>
@@ -316,9 +316,8 @@ export function NoteProposal(props: { store: Store; pageId: string; body: string
     const skipped = new Set([...choices()].filter(([, keep]) => !keep).map(([hunk]) => hunk));
     const done = !accept
       ? await props.store.ai.decide(action, "reject")
-      : skipped.size
-        ? await props.store.ai.editAndApply(action, { ...action.arguments, body: compose(parts(), skipped) })
-        : await props.store.ai.decide(action, "apply");
+      : (!skipped.size || await props.store.ai.edit(action, { ...action.arguments, body: compose(parts(), skipped) }))
+        && await decideWithUndo(props.store, props.store.ai.latest(action), "apply");
     if (done) for (const a of older) await props.store.ai.decide(a, "reject");
     setBusy(false);
   };

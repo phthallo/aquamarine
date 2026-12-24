@@ -7,6 +7,7 @@
 //! The selection reaches the run as the note's own lines, read on the
 //! server from the blocks the app names, so that `notes_replace_line` can
 //! match them exactly whatever the editor showed.
+use aquamarine_core::note_write::table::rows_after;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -133,8 +134,9 @@ pub(crate) fn selection(body: &str, from: usize, to: usize) -> Result<String, &'
 }
 
 /// `body` with `text` added below the paragraph or list that holds the one
-/// line reading `after`, set apart by blank lines. The line must occur
-/// exactly once, so that the text lands where it was meant.
+/// line reading `after`, set apart by blank lines, or as rows of the table
+/// that holds it. The line must occur exactly once, so that the text lands
+/// where it was meant.
 pub(crate) fn insert_after(body: &str, after: &str, text: &str) -> Result<String, &'static str> {
     if after.is_empty() || after.contains('\n') {
         return Err("Give the line as the note has it, without line breaks.");
@@ -156,6 +158,24 @@ pub(crate) fn insert_after(body: &str, after: &str, text: &str) -> Result<String
         .into_iter()
         .find(|(s, e)| (*s..=*e).contains(&at))
         .map_or(at, |(_, e)| e);
+    // Rows for a table go right below the row named. Other text with them
+    // would cut the table in two there, so it all goes below the table.
+    let only_rows = text.lines().all(|l| l.trim_start().starts_with('|'));
+    for place in [Some(at).filter(|_| only_rows), Some(end)]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(rows) = rows_after(&lines[..=place], text) {
+            let mut out = lines[..=place].join("\n");
+            out.push('\n');
+            out.push_str(&rows);
+            for line in &lines[place + 1..] {
+                out.push('\n');
+                out.push_str(line);
+            }
+            return Ok(out);
+        }
+    }
     let mut out: Vec<&str> = lines[..=end].to_vec();
     out.push("");
     out.extend(text.split('\n'));
@@ -219,6 +239,15 @@ mod tests {
             Ok("a\n\nnew\n\nb")
         );
         assert_eq!(insert_after("a", "a", "new").as_deref(), Ok("a\n\nnew"));
+        let table = "| A | B |\n|---|---|\n| 1 | 2 |\n| 5 | 6 |\n\nend";
+        assert_eq!(
+            insert_after(table, "| 1 | 2 |", "| 3 | 4 |").as_deref(),
+            Ok("| A | B |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n| 5 | 6 |\n\nend")
+        );
+        assert_eq!(
+            insert_after(table, "| A | B |", "| 7 |").as_deref(),
+            Ok("| A | B |\n|---|---|\n| 1 | 2 |\n| 5 | 6 |\n| 7 | |\n\nend")
+        );
         assert!(insert_after("a\na", "a", "x").is_err());
         assert!(insert_after("a", "b", "x").is_err());
         assert!(insert_after("a", "a", " \n").is_err());

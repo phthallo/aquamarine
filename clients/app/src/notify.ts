@@ -496,8 +496,9 @@ function placeNote() {
 interface Change extends Placed { text: string; undo: () => unknown; redo?: (() => unknown) | undefined; gone: string; route?: string }
 // `within`: the element the change was made on, for Undo in a dialog, which
 // reaches only that dialog's changes. `dropped` runs when the change leaves
-// the list because it is full or cleared.
-interface Placed { within?: (() => Element) | undefined; dropped?: (() => void) | undefined }
+// the list because it is full or cleared. `stale` answers whether the change
+// was undone elsewhere or never made: Ctrl+Z drops it and takes the one before.
+interface Placed { within?: (() => Element) | undefined; dropped?: (() => void) | undefined; stale?: (() => boolean) | undefined }
 const UNDO_KEPT = 100;
 const undos: Change[] = [];
 const redos: Change[] = [];
@@ -548,6 +549,9 @@ export class Partly {
   constructor(readonly kept: number, readonly text: string, readonly unit = "task") {}
 }
 
+// What an undo answers when nothing was left to undo, so no notice says it did.
+export const NOTHING = Symbol("nothing undone");
+
 export const exceptText = (done: "Undone" | "Redone", kept: number, unit = "task") => `${done}, except ${kept === 1 ? `1 ${unit}` : `${kept} ${unit}s`} edited since.`;
 
 // `attempt` for an undo or redo, which answers what to say, or null when it
@@ -556,11 +560,13 @@ export const exceptText = (done: "Undone" | "Redone", kept: number, unit = "task
 // would never reach the changes before it.
 async function turn(done: "Undone" | "Redone", run: () => unknown, list: Change[], at: number, change: Change) {
   let refused = false;
+  let nothing = false;
   let kept = 0;
   let unit: string | undefined;
   const ran = await attempt(async () => {
     try {
       const answer = await run();
+      nothing = answer === NOTHING;
       if (answer instanceof Partly) ({ kept, unit, text: change.text } = answer);
     } catch (e) {
       refused = e instanceof Refused;
@@ -568,7 +574,7 @@ async function turn(done: "Undone" | "Redone", run: () => unknown, list: Change[
     }
   });
   if (!ran && !refused) list.splice(Math.min(at, list.length), 0, change);
-  if (!ran) return null;
+  if (!ran || nothing) return null;
   return kept ? exceptText(done, kept, unit) : `${done}: ${change.text}`;
 }
 
@@ -709,6 +715,7 @@ export function undoIn(dialog: Element) {
 export async function undoLast(here?: Here) {
   const wait = waits.at(-1);
   if (wait) { wait.cancel(); return true; }
+  for (const c of undos.filter((c) => c.stale?.())) undos.splice(undos.indexOf(c), 1)[0].dropped?.();
   const change = undos.filter((c) => !here || c === noteChange || here(c.route!)).at(-1);
   if (!change) { notice({ text: here ? "Nothing to undo in this note outside its text" : "Nothing to undo" }); return false; }
   return undoChange(change);

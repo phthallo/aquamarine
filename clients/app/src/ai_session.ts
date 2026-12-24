@@ -26,7 +26,8 @@ export interface Bulk {
   past: string;
   total: number;
   done: number;
-  failed: { action: AiAction; error: string }[];
+  // `refused`: it would fail again, as one edited since does.
+  failed: { action: AiAction; error: string; refused?: boolean }[];
   running: boolean;
 }
 
@@ -997,7 +998,7 @@ export class AiSession {
           const action = sent[n];
           if (result.action) this.actions.set(action.id, result.action);
           if (result.status === 200) done++;
-          else failed.push({ action, error: result.error || "That didn't work." });
+          else failed.push({ action, error: result.error || "That didn't work.", refused: result.status === 409 });
         }
         update({ done: state.done + done, failed: [...state.failed, ...failed] });
       } catch (e) {

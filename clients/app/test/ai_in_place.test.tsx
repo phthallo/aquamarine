@@ -5,6 +5,7 @@ import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
 import { isoDate } from "../src/format";
+import { clearUndo, undoNote } from "../src/notify";
 import { preload } from "./preload";
 import { narrowWindow } from "./screen_media";
 // The app loads its screens with a dynamic import.
@@ -77,6 +78,74 @@ describe("AI changes in place", () => {
     await wait(60);
     expect(content().querySelector('[data-ref="task:t-a1"]')).toBeNull();
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk"]);
+    store.stop();
+  });
+
+  const ctrlZ = (on: Element = document.body) => fireEvent.keyDown(on, { key: "z", ctrlKey: true });
+  const titles = (server: { state: { tasks: { title: string }[] } }) => server.state.tasks.map((t) => t.title);
+  const said = () => document.getElementById("note")?.textContent;
+
+  it("takes an accepted change back with Ctrl+Z while its accept still loads, not the change before it", async () => {
+    clearUndo();
+    const { server, store } = await ask("inbox", [task("a1", { title: "Call the dentist" })]);
+    const older = vi.fn();
+    undoNote("Older change", older);
+    let loaded = () => {};
+    server.state.hold = new Promise<void>((done) => { loaded = done; });
+
+    fireEvent.click(button(content().querySelector(".task.ai-pending")!, "Add task"));
+    await waitFor(() => expect(titles(server)).toEqual(["Buy milk", "Call the dentist"]));
+    ctrlZ();
+    await wait(60);
+    expect(older).not.toHaveBeenCalled();
+    server.state.hold = null;
+    loaded();
+    await waitFor(() => expect(titles(server)).toEqual(["Buy milk"]));
+    await waitFor(() => expect(said()).toContain("Undone: Add task “Call the dentist”"));
+    expect(older).not.toHaveBeenCalled();
+    store.stop();
+  });
+
+  it("takes an accepted set back with Ctrl+Z in the answer, and keeps it on the list when that fails offline", async () => {
+    clearUndo();
+    const { server, store } = await ask("settings", [task("a1", { title: "Call the dentist" }), task("a2", { title: "Post the letter" })]);
+    const older = vi.fn();
+    undoNote("Older change", older);
+    const set = document.querySelector<HTMLElement>(".ai-answer .ai-group")!;
+    fireEvent.click(button(set, "Add all"), { detail: 1 });
+    await waitFor(() => expect(button(set, "Undo all")).toBeTruthy());
+
+    const offline = vi.spyOn(store.api, "decideAiActions").mockRejectedValueOnce(new TypeError("fetch failed"));
+    ctrlZ(button(set, "Undo all"));
+    await waitFor(() => expect(offline).toHaveBeenCalledOnce());
+    await wait(60);
+    expect(titles(server)).toEqual(["Buy milk", "Call the dentist", "Post the letter"]);
+
+    ctrlZ(button(set, "Undo all"));
+    await waitFor(() => expect(titles(server)).toEqual(["Buy milk"]));
+    await waitFor(() => expect(said()).toContain("Undone: 2 tasks"));
+    expect(older).not.toHaveBeenCalled();
+    store.stop();
+  });
+
+  it.each(["with its own Undo", "on another device"])("leaves a change undone %s off the Ctrl+Z list, which goes on to the one before", async (where) => {
+    clearUndo();
+    const { store } = await ask("inbox", [task("a1", { title: "Call the dentist" })]);
+    const older = vi.fn();
+    undoNote("Older change", older);
+    const added = () => content().querySelector<HTMLElement>('[data-ref="task:t-a1"]');
+    fireEvent.click(button(content().querySelector(".task.ai-pending")!, "Add task"));
+    await waitFor(() => expect(added()).not.toBeNull());
+    await wait(60);
+    if (where === "with its own Undo") {
+      fireEvent.click(button(added()!, "Undo"));
+      await waitFor(() => expect(added()).toBeNull());
+      await wait(60);
+    } else store.ai.set(await store.api.undoAiAction("a1"));
+
+    ctrlZ();
+    await waitFor(() => expect(older).toHaveBeenCalledOnce());
+    await waitFor(() => expect(said()).toContain("Undone: Older change"));
     store.stop();
   });
 

@@ -620,10 +620,33 @@ describe("the answer card", () => {
     }
     const add = button(shown, "Add task");
     add.focus();
-    add.click();
+    fireEvent.click(add, { detail: 1 });
     await vi.waitFor(() => expect(button(shown, "Undo")).toBeTruthy());
     expect(shown.isConnected).toBe(true);
     await vi.waitFor(() => expect(document.activeElement).toBe(field));
+    store.stop();
+  });
+
+  // Focus in the write box would make Ctrl+Z undo what is typed there.
+  it.each([
+    { titles: ["Call the dentist"], accept: "Add task", undo: "Undo" },
+    { titles: ["Call the dentist", "Book a flight"], accept: "Add all", undo: "Undo all" }
+  ])("moves the focus from $accept to $undo when pressed with the keyboard, where Ctrl+Z takes the change back", async ({ titles, accept, undo }) => {
+    const actions = titles.map((title, i) => ({ ...addTask, id: `a${i}`, summary: `Add task “${title}”`, arguments: { title } }));
+    const { store } = await open("settings", {}, [], { actions });
+    ctrlJ();
+    await wait();
+    type(box(), "plan the trip");
+    const shown = await vi.waitFor(() => (button(card()!, accept) ? card()! : Promise.reject(new Error("no changes"))));
+    button(shown, accept).focus();
+    // Enter and Space on a button make a click with no detail.
+    button(shown, accept).click();
+    expect(shown.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(box());
+    await vi.waitFor(() => expect(document.activeElement).toBe(button(shown, undo)));
+
+    fireEvent.keyDown(document.activeElement!, { key: "z", ctrlKey: true });
+    await vi.waitFor(() => expect(actions.map((a) => store.ai.latest(a as never).status)).toEqual(titles.map(() => "undone")));
     store.stop();
   });
 
@@ -637,7 +660,7 @@ describe("the answer card", () => {
     for (const press of presses) {
       const pressed = await vi.waitFor(() => button(shown, press) ?? Promise.reject(new Error(`no ${press}`)));
       pressed.focus();
-      pressed.click();
+      fireEvent.click(pressed, { detail: 1 });
       await vi.waitFor(() => expect(button(shown, press)).toBeUndefined());
       await wait();
       expect(document.activeElement).toBe(box());
