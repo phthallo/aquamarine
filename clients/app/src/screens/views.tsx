@@ -215,7 +215,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         <FilterBar filter={filter()} projects={projects()} tags={tagNames(tasks()).filter((name) => !store().heldTags.has(name))} onChange={setFilter} field={(el) => { searchField = el; }} />
       </Show>
       <PendingTasks store={props.store} bulkKey="tasks" where={(t) => !t.parent_id && filterTasks([t], filter(), store().pref("timezone")).length > 0} />
-      <Show when={filterActive(filter()) && tasks().length > 0 && shown().length === 0}>
+      <Show when={filterActive(filter()) && tasks().length > 0 && drawn().length === 0}>
         <EmptyState size="line" title="Nothing matches these filters" action={<Button variant="link" size="sm" onClick={() => setFilter({ ...EMPTY_FILTER })}>Clear filters</Button>} />
       </Show>
       <Show when={owner() === "mine" && !filterActive(filter()) && tasks().length === 0 && allTasks().length > 0}>
