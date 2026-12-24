@@ -362,6 +362,12 @@ const LINE_MARKERS = /^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+|>\s
 // The text of `block` with its inline code, as the editor gives it back.
 export const typedText = (block: Block) => block.words ?? block.text;
 
+// The line of `text` that holds the character at `at`.
+export function lineAt(text: string, at: number) {
+  const end = text.indexOf("\n", at);
+  return text.slice(at > 0 ? text.lastIndexOf("\n", at - 1) + 1 : 0, end < 0 ? text.length : end);
+}
+
 export function plainLine(text: string) {
   return text.replace(LINE_MARKERS, "").replaceAll(MASK, "").trim();
 }
