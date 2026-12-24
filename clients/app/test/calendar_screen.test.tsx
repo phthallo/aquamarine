@@ -2,12 +2,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { calendarScreen, eventEditor } from "../src/screens/calendar";
+import { CalendarView, calendarScreen, eventEditor, type CalendarSettings } from "../src/screens/calendar";
 import type { Nav, Screen } from "../src/screens/shell";
 import { keysFor, CORE } from "../src/collection_keys";
 import { saveEink } from "../src/eink";
 import { moveTask } from "../src/task_drop";
 import { undoLast } from "../src/notify";
+import { mountScreen } from "../src/solid";
 
 const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 // The fake server's workspace date is 2026-11-03.
@@ -963,6 +964,33 @@ describe("event sheet title", () => {
     const alert = await vi.waitFor(() => document.querySelector<HTMLElement>(".event-editor .form-error") ?? Promise.reject(new Error("no notice")));
     expect(alert.firstChild!.textContent).toBe(problem);
     document.querySelector(".event-editor")?.remove();
+    store.stop();
+  });
+});
+
+describe("the day New event starts on", () => {
+  // Today is Tue 3 Nov 2026.
+  it.each<{ name: string; settings: CalendarSettings; date: string; day: string }>([
+    { name: "a week away from today", settings: { mode: "week" }, date: "2026-11-12", day: "2026-11-09" },
+    { name: "a week with today in it", settings: { mode: "week" }, date: "2026-11-05", day: "2026-11-03" },
+    { name: "a week from the day shown, away from today", settings: { mode: "week", rolling: true }, date: "2026-11-12", day: "2026-11-12" },
+    { name: "3 days away from today", settings: { mode: "three" }, date: "2026-11-12", day: "2026-11-12" },
+    { name: "3 days that end today", settings: { mode: "three" }, date: "2026-11-01", day: "2026-11-03" },
+    { name: "a day away from today", settings: { mode: "day" }, date: "2026-11-12", day: "2026-11-12" },
+    { name: "today", settings: { mode: "day" }, date: "2026-11-03", day: "2026-11-03" }
+  ])("$name: $day", async ({ settings, date, day }) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T10:00:00Z") });
+    const server = fakeServer({ preferences: { timezone: "UTC", work_start: "08:30" } });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    screen = mountScreen(() => <CalendarView store={store} nav={{} as Nav} date={date} settings={{ get: () => settings, set: () => {} }} />, "page wide calendar-page");
+    document.body.append(screen.el);
+    await vi.waitFor(() => expect(screen!.el.querySelector(`.col[data-date="${day}"]`)).not.toBeNull());
+    [...screen.el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("New event"))!.click();
+    const input = (id: string) => document.querySelector<HTMLInputElement>(`.event-editor #${id}`);
+    await vi.waitFor(() => expect(input("event-start-date")).not.toBeNull());
+    expect([input("event-start-date")!.value, input("event-start-time")!.value]).toEqual([day, "08:30"]);
+    document.body.innerHTML = "";
     store.stop();
   });
 });
