@@ -149,6 +149,7 @@ export abstract class StoreState extends EventTarget {
   // changes wait for the last one to end, so its writes render once.
   protected recordsHeld = 0;
   protected recordsWaiting = false;
+  protected recordsTimer: ReturnType<typeof setTimeout> | null = null;
 
   extensionSender: ExtensionRecordSender | null = null;
   // The last request failed to reach the server.

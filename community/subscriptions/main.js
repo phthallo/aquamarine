@@ -29,8 +29,10 @@ const EVENT_LIST_LIMIT = 200;
 
 const { html } = aquamarine.ui;
 
-// Shown once, on the next render.
+// Shown once: on the next list or record page drawn, until the person leaves
+// that page or a pass goes through.
 let notice = "";
+let noticePath = null;
 let calendarWarned = false;
 // What was wrong with the last save: { field, text }, field null for the form.
 let problem = null;
@@ -435,7 +437,8 @@ async function reconcileAll() {
     const ids = new Set(records.map((r) => r.id));
     for (const e of events) if (!ids.has(e.record_id)) await aquamarine.calendar.delete(e.id).catch(() => {});
   }
-  if (failed && !calendarWarned) {
+  if (!failed) notice = "";
+  else if (!calendarWarned) {
     calendarWarned = true;
     notice = "Your subscriptions are saved, but their renewals couldn't go on your calendar or tasks. They'll be added once that works again.";
   }
@@ -562,9 +565,14 @@ function unknownCurrency(d) {
   return isCode(d.currency) ? "" : html` <span class="chip">Unknown currency</span>`;
 }
 
+function noticeOn(path) {
+  if (!notice) return "";
+  noticePath = path;
+  return html`<p class="ext-notice" role="status">${notice}</p>`;
+}
+
 async function listPage(records) {
-  const shown = notice ? html`<p class="ext-notice" role="status">${notice}</p>` : "";
-  notice = "";
+  const shown = noticeOn("");
   const header = html`<header><h1>Subscriptions</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "New subscription", icon: "plus", go: "new", key: "n", primary: true }])}</div></header>`;
   if (!records.length) return header + shown + emptyState("No subscriptions yet");
   const { items, active: searching, toolbar } = subscriptionList.apply([...records].sort(byName));
@@ -588,8 +596,7 @@ function detailPage(record) {
   const d = record.data;
   const remind = Number.isInteger(d.remind_days) ? d.remind_days : DEFAULT_REMIND;
   const fact = (label, value) => (value ? html`<dt>${label}</dt><dd>${value}</dd>` : "");
-  const shown = notice ? html`<p class="ext-notice" role="status">${notice}</p>` : "";
-  notice = "";
+  const shown = noticeOn(record.id);
   const active = isActive(d);
   return aquamarine.ui.recordHeader({
     back: { label: "Subscriptions", go: "" },
@@ -695,6 +702,8 @@ aquamarine.views.register({
   icon: "credit-card",
   async render({ path }) {
     const [id, sub = ""] = path.split("/");
+    if (noticePath !== null && noticePath !== path) notice = "";
+    if (!notice) noticePath = null;
     if (id !== "new" && sub !== "edit") drafts.clear();
     try {
       if (!id) {

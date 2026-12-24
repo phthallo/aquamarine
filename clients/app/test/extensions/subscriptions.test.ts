@@ -99,6 +99,19 @@ describe("subscriptions extension", () => {
     expect([relaunched.states().map((e) => [e.id, e.error]), relaunched.folderErrors()]).toEqual([[["subscriptions", null]], []]);
   });
 
+  it("says once that renewals can't reach the calendar, through redraws of the page that shows it, until the person leaves it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2026-03-10");
+    const s = await subscriptions();
+    const id = s.add({ name: "Netflix", amount: 15, currency: "USD", cycle: "monthly", next_renewal: "2026-03-20" });
+    // An own property, so the copy of the API made for each extension has it.
+    Object.assign(s.store.api, { createEvent: async () => { throw new Error("the calendar is full"); } });
+    const warned = async (path: string) => (await s.view(path)).includes("go on your calendar");
+
+    expect([await warned(""), await warned("")]).toEqual([true, true]);
+    expect([await warned(id), await warned("")]).toEqual([false, false]);
+  });
+
   it("keeps one event each past the 200 events a calendar list returns", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     today("2026-03-10");

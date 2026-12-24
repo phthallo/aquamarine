@@ -16,9 +16,21 @@ const editsNotes = (e: Entry): e is QueuedNotes => (e.kind === "task.update" || 
 const taskOf = (e: QueuedNotes) => (e.kind === "task.update" ? e.id : e.record);
 const ownNotes = (e: QueuedNotes) => e.own_notes ?? ((e.kind === "task.update" ? e.attrs.notes : e.body?.notes) as string | null | undefined) ?? "";
 
+const RECORDS_SETTLE = 200;
+
 export abstract class StoreOutbox extends StoreSync {
   holdRecords() { this.recordsHeld++; }
-  recordsWritten() { if (this.recordsHeld) this.recordsWaiting = true; }
+  // Writes made outside a command or action, close together, render once. The
+  // feed doesn't report them in the demo or while the device is offline.
+  recordsWritten() {
+    if (this.recordsHeld) { this.recordsWaiting = true; return; }
+    this.recordsTimer ??= setTimeout(() => {
+      this.recordsTimer = null;
+      if (this.recordsHeld) { this.recordsWaiting = true; return; }
+      this.moveRecords();
+      this.changed();
+    }, RECORDS_SETTLE);
+  }
   queueExtensionWrite(write: ExtensionRecordWrite) { this.enqueue({ kind: "ext_record", ...write }); }
   // An extension's writes still queued, oldest first.
   extensionWrites(ext: string, collection?: string): ExtensionRecordWrite[] {
@@ -29,7 +41,7 @@ export abstract class StoreOutbox extends StoreSync {
     this.recordsHeld = Math.max(0, this.recordsHeld - 1);
     if (this.recordsHeld || !this.recordsWaiting) return false;
     this.recordsWaiting = false;
-    this.extensionRecordsVersion++;
+    this.moveRecords();
     return true;
   }
   // Writes not yet taken by the server, drafts included, so signing out
