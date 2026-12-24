@@ -1,7 +1,7 @@
 {
   "id": "study",
   "name": "Study",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "minAppVersion": "0.1.9",
   "description": "A Study tab with your courses and their assessments: each deadline as a task and each timed exam on your calendar, your grade so far, the score you need on the rest, and study sessions for Autoplan to place.",
   "capture": "An assessment, exam or assignment for a course, with its due date and weight: add it with study_assessments_add, or record a mark with study_assessments_update.",
