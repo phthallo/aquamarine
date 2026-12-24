@@ -482,18 +482,17 @@ pub(crate) async fn search(
 }
 
 /// Search's matches in a collection the server can read: the records whose
-/// `field` is text holding `query`, ignoring case, newest first, each with
-/// its title. Reads at most the `scanned` newest records, changed within
+/// `field` is text that `wanted` accepts, newest first, each with that text
+/// as its title. Reads at most the `scanned` newest records, changed within
 /// `days` when given. Sealed records are skipped.
 pub(crate) async fn titled(
     conn: &mut PgConnection,
     records: &Records,
     field: &str,
-    query: &str,
+    wanted: impl Fn(&str) -> bool,
     days: Option<u32>,
     scanned: i64,
 ) -> Result<Vec<(Value, String)>, ApiError> {
-    let needle = query.to_lowercase();
     let changed = days.map_or(String::new(), |days| {
         format!(" AND updated_at >= (now() AT TIME ZONE 'UTC') - interval '{days} days'")
     });
@@ -511,7 +510,7 @@ pub(crate) async fn titled(
         let Some(title) = payload.get(field).and_then(Value::as_str) else {
             continue;
         };
-        if title.to_lowercase().contains(&needle) {
+        if wanted(title) {
             found.push((record.base_json(records.zone), title.to_string()));
         }
     }

@@ -1,10 +1,15 @@
-import type { AiContext, Members, Page, SearchResults, Task } from "../types";
+import type { AiContext, CalendarEvent, Members, Page, SearchResults, Task } from "../types";
 import { dailyNotesOn, dateOrder } from "../date_phrases";
 import { CORE, keysFor } from "../collection_keys";
 import { anyFilter, passes, typedFilters, type SearchFilters } from "../search_filters";
 import { isNote } from "../page_kind";
-import { MEMORY_LIMIT, byMatch } from "./shared";
+import { isClosed } from "../task_status";
+import { MEMORY_LIMIT, byMatch, byPosition, byRecent, holdsWords } from "./shared";
 import { StoreNotifications } from "./notifications";
+
+const eventFields = (e: CalendarEvent): [string, string | null | undefined] => [e.title, e.location];
+const latestStart = (a: CalendarEvent, b: CalendarEvent) => Date.parse(b.starts_at) - Date.parse(a.starts_at);
+const openFirst = (a: Task, b: Task) => Number(isClosed(a)) - Number(isClosed(b)) || byRecent(a, b);
 
 export abstract class StoreSearch extends StoreNotifications {
   // Asks the AI. Where notes are end-to-end encrypted the server can't read
@@ -64,11 +69,15 @@ export abstract class StoreSearch extends StoreNotifications {
     // The server cannot read a sealed event, so this device's copy is searched.
     const shown = new Set(results.events.map((e) => e.id));
     const sealed = this.localSearch(query, filters).events.filter((e) => this._sealedEvents.has(e.id) && !shown.has(e.id));
-    if (sealed.length) results.events = [...results.events, ...sealed].sort(byMatch(query.trim().toLowerCase()));
+    const q = query.trim().toLowerCase();
+    if (sealed.length) results.events = byMatch(q, [...results.events, ...sealed], eventFields, latestStart);
     if (!(await this.encryptsPages())) return results;
     const found = new Set(results.pages.map((p) => p.id));
     const pages = [...results.pages, ...this.localSearch(query, filters).pages.filter((p) => !found.has(p.id))];
-    return { ...results, pages: pages.sort(byMatch(query.trim().toLowerCase(), this.dailyNotesOn(query, pages))) };
+    // The server's rows have no body, so this device's copy is read for it,
+    // but a canvas's is a file of JSON.
+    const text = (p: SearchResults["pages"][number]) => (isNote(p) && (p.body ?? this.pages.get(p.id)?.body)) || p.snippet;
+    return { ...results, pages: byMatch(q, pages, (p) => [p.title, text(p)], byRecent, this.dailyNotesOn(query, pages)) };
   }
 
   // The ids of the `pages` that are daily notes on the date `query` names,
@@ -76,7 +85,8 @@ export abstract class StoreSearch extends StoreNotifications {
   // chose says how they write 3/4; the default does not.
   protected dailyNotesOn(query: string, pages: Page[]): Set<string> {
     const order = dateOrder(this.me?.account?.preferences?.date_format as string | undefined);
-    return new Set(dailyNotesOn(query.trim(), pages.map((p) => p.title || ""), order).map((i) => pages[i].id));
+    const notes = pages.filter(isNote);
+    return new Set(dailyNotesOn(query.trim(), notes.map((p) => p.title || ""), order).map((i) => notes[i].id));
   }
 
   // Every encrypted page body, decrypted onto this device so search and the
@@ -104,16 +114,21 @@ export abstract class StoreSearch extends StoreNotifications {
     const { query, filters } = typedFilters(typed, chosen);
     const q = query.trim().toLowerCase();
     const open = q === "" && anyFilter(filters);
-    const hit = (...fields: (string | null | undefined)[]) => open || (q !== "" && fields.some((f) => f?.toLowerCase().includes(q)));
+    const hit = (...fields: (string | null | undefined)[]) => open || (q !== "" && holdsWords(q, ...fields));
     const notes = [...this.pageList, ...this.archivedPages.filter(isNote)].filter((p) => passes(filters, "pages", p));
     const days = this.dailyNotesOn(q, notes);
+    const pages = notes.filter((p) => hit(p.title, p.body) || days.has(p.id));
+    const tasks = [...this.tasks.values()].filter((t) => hit(t.title, t.notes) && passes(filters, "tasks", t));
+    const projects = [...this.projectList, ...this.archivedProjects].filter((p) => hit(p.name) && passes(filters, "projects", p));
+    const routines = [...this.routineList, ...this.archivedRoutines].filter((r) => hit(r.name) && passes(filters, "routines", r));
+    const events = this.cachedEvents().filter((e) => !e.locked && hit(e.title, e.location) && passes(filters, "events", e));
     return {
       query: query.trim(),
-      pages: notes.filter((p) => hit(p.title, p.body) || days.has(p.id)).sort(byMatch(q, days)),
-      tasks: [...this.tasks.values()].filter((t) => hit(t.title, t.notes) && passes(filters, "tasks", t)).sort(byMatch(q)),
-      projects: [...this.projectList, ...this.archivedProjects].filter((p) => hit(p.name) && passes(filters, "projects", p)),
-      routines: [...this.routineList, ...this.archivedRoutines].filter((r) => hit(r.name) && passes(filters, "routines", r)),
-      events: this.cachedEvents().filter((e) => !e.locked && hit(e.title, e.location) && passes(filters, "events", e)).sort(byMatch(q)),
+      pages: byMatch(q, pages, (p) => [p.title, p.body], byRecent, days),
+      tasks: byMatch(q, tasks, (t) => [t.title, t.notes], openFirst),
+      projects: byMatch(q, projects, (p) => [p.name], byPosition),
+      routines: byMatch(q, routines, (r) => [r.name], byPosition),
+      events: byMatch(q, events, eventFields, latestStart),
       records: []
     };
   }

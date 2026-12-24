@@ -519,24 +519,37 @@ export function byRecent(a: { updated_at?: string }, b: { updated_at?: string })
   return (b.updated_at || "").localeCompare(a.updated_at || "");
 }
 
-// Search's order, as views.rs `title_rank`: the title is the query, then
-// starts with it, then holds it, then only the body matched.
-function titleRank(title: string | null | undefined, q: string) {
+// The words of a query, without the punctuation after them, as views.rs
+// `words`.
+export const queryWords = (q: string) => q.split(/\s+/).filter(Boolean).map((word) => word.replace(/[,.;:!?]+$/, "") || word);
+
+// Whether `texts` together hold every word of `q`, which is in lower case.
+export function holdsWords(q: string, ...texts: (string | null | undefined)[]) {
+  const all = texts.map((t) => t?.toLowerCase() ?? "");
+  return queryWords(q).every((word) => all.some((t) => t.includes(word)));
+}
+
+// How well a record matches, as views.rs `match_rank`: the title is the
+// query, then starts with it, then holds it, then the text holds it, then
+// the title holds its separate words, then the title and text do together.
+function matchRank(q: string, title: string | null | undefined, text: string | null | undefined) {
   const t = (title || "").toLowerCase();
   if (t === q) return 0;
   if (t.startsWith(q)) return 1;
   if (t.includes(q)) return 2;
-  return 3;
+  if (text?.toLowerCase().includes(q)) return 3;
+  return holdsWords(q, t) ? 4 : 5;
 }
 
-// Best match first, then open tasks before done ones, then newest first. A
-// daily note in `days` (ids), on the date the query names, ranks as a title
-// that starts with the query, as views.rs `page_rank`.
-export function byMatch(q: string, days: Set<string> = new Set()) {
-  const rank = (x: { id?: string; title?: string }) => Math.min(titleRank(x.title, q), x.id && days.has(x.id) ? 1 : 3);
-  const closed = (x: { status?: string }) => Number(x.status === "done" || x.status === "wont_do");
-  return (a: { id?: string; title?: string; status?: string; updated_at?: string }, b: typeof a) =>
-    rank(a) - rank(b) || closed(a) - closed(b) || byRecent(a, b);
+// `rows` best match first, by the title and text `fields` reads, then in
+// the order `then` gives. A row in `days` (ids), a daily note on the date the
+// query names, ranks as a title that starts with the query, as views.rs
+// `page_rank`.
+export function byMatch<T extends { id: string }>(q: string, rows: T[], fields: (row: T) => [title: string | null | undefined, text?: string | null | undefined], then: (a: T, b: T) => number, days: Set<string> = new Set()): T[] {
+  return rows
+    .map((row) => ({ row, rank: Math.min(matchRank(q, ...fields(row)), days.has(row.id) ? 1 : 5) }))
+    .sort((a, b) => a.rank - b.rank || then(a.row, b.row))
+    .map(({ row }) => row);
 }
 
 // The lowercased names a page links to and its aliases: from the body once

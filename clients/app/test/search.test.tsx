@@ -86,14 +86,52 @@ describe("search", () => {
   });
 
   it.each([
-    ["Markdown", "flats", "My memory: working on Finishing my thesis **draft** and moving [[flats]] in January", "…draft and moving flats in January"],
-    ["letters that grow in lower case", "flats", "İİİİİİ İİİİİİ we agreed on a draft and moving flats in January", "…a draft and moving flats in January"],
+    ["Markdown", "flats", `Working on my thesis **draft** and moving [[flats]] in January ${"b".repeat(90)}`, `…draft and moving flats in January ${"b".repeat(68)}…`],
+    ["little text after the match", "flats", "Working on my thesis **draft** and moving [[flats]] in January", "Working on my thesis draft and moving flats in January"],
+    ["letters that grow in lower case", "flats", `İİİİİİ İİİİİİ we agreed on a draft and moving flats ${"b".repeat(90)}`, `…a draft and moving flats ${"b".repeat(79)}…`],
     ["tags, links and checkboxes", "#flats", "- [ ] See [two](https://a.example/b_(c)) for [[Homes|home]]\n#flats soon", "See two for home #flats soon"]
-  ])("starts a note's line a few whole words before the match, which a phone shows the front of: %s", async (_, query, body, line) => {
+  ])("starts a note's line at a whole word before the match: %s", async (_, query, body, line) => {
     const page = { id: "p1", title: "Memory", updated_at: "2026-11-01T10:00:00Z", body };
     const { screen, type } = await open({ pages: [page] as SearchResults["pages"] });
     type(query);
     await vi.waitFor(() => expect(screen.el.querySelector(".snippet")?.textContent).toBe(line));
+    screen.dispose!();
+  });
+
+  const TWO_PLACES = "Friday drinks with the whole team, then a long list of other plans. Friday: dentist at three";
+
+  // The same notes and lines as views.rs's snippets of separate words.
+  it.each([
+    ["the place with the most of them", "dentist friday", "Week", `Friday drinks. ${"x ".repeat(60)}Friday: ring the dentist`, /^…(x )+Friday: ring the dentist$/, ["Friday", "dentist"]],
+    ["the shortest of two with as many", "dentist, friday", "Week", `${TWO_PLACES} ${"x ".repeat(60)}`, /^…of other plans\. Friday: dentist at three( x)+…$/, ["Friday", "dentist"]],
+    ["one in the title, one in the text", "dentist friday", "Dentist", "On friday at 3", /^On friday at 3$/, ["friday"]],
+    ["the whole query, bold only there", "dentist friday", "Friday: dentist", "A dentist Friday, not a dentist", /^A dentist Friday, not a dentist$/, ["dentist Friday"]],
+    ["one letter, bold only where a word starts", "a dentist", "Week", "The dentist near a café", /^The dentist near a café$/, ["dentist", "a"]],
+    ["a letter with two lower cases", "ΟΔΟΣ friday", "Week", "On friday at ΟΔΟΣ", /^On friday at ΟΔΟΣ$/, ["friday", "ΟΔΟΣ"]]
+  ])("shows a line for separate words, with each in bold: %s", async (_, query, title, body, line, bold) => {
+    const page = { id: "p1", title, updated_at: "2026-11-01T10:00:00Z", body };
+    const { screen, type } = await open({ pages: [page] as SearchResults["pages"] });
+    type(query);
+    await vi.waitFor(() => expect(screen.el.querySelector(".snippet")?.textContent).toMatch(line));
+    expect([...screen.el.querySelectorAll(".snippet b")].map((b) => b.textContent)).toEqual(bold);
+    screen.dispose!();
+  });
+
+  it("leaves out the first of two places in a narrow row, when the words are closer in the second", async () => {
+    const page = { id: "p1", title: "Week", updated_at: "2026-11-01T10:00:00Z", body: TWO_PLACES };
+    const { screen, type } = await open({ pages: [page] as SearchResults["pages"] });
+    type("dentist friday");
+    await vi.waitFor(() => expect(screen.el.querySelector(".snippet .found")?.textContent).toBe(" plans. Friday: dentist at three"));
+    expect([...screen.el.querySelectorAll(".snippet b")].map((b) => b.textContent)).toEqual(["Friday", "Friday", "dentist"]);
+    screen.dispose!();
+  });
+
+  it.each([["Friday: dentist", "At 3 on friday", "dentist friday"], ["2026-12-14", "Paid 14 invoices", "14 dec"]])("shows no line when the title %j has every word, or the text lacks one", async (title, body, query) => {
+    const page = { id: "p1", title, updated_at: "2026-11-01T10:00:00Z", body };
+    const { screen, type } = await open({ pages: [page] as SearchResults["pages"] });
+    type(query);
+    await vi.waitFor(() => expect(screen.el.querySelector(".page-row")).not.toBeNull());
+    expect(screen.el.querySelector(".snippet")).toBeNull();
     screen.dispose!();
   });
 

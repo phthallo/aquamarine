@@ -1,0 +1,15 @@
+{
+  "queries": ["dentist friday", " DENTIST Friday "],
+  "found": [
+    { "title": "Dentist friday", "text": "" },
+    { "title": "Dentist friday 3pm", "text": "" },
+    { "title": "Ring dentist friday", "text": "" },
+    { "title": "Errands", "text": "The dentist friday at 3" },
+    { "title": "Friday: the dentist", "text": "" },
+    { "title": "Dentist", "text": "Moved to friday" }
+  ],
+  "missing": [
+    { "title": "Dentist bill", "text": "Pay it on monday" },
+    { "title": "Friday drinks", "text": "" }
+  ]
+}

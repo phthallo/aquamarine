@@ -37,6 +37,7 @@ pub const CASES: &[Case] = &[
     case("workspace/search-trims-to-scopes", search_scoped),
     case("workspace/search-filters", search_filters),
     case("workspace/search-order", search_order),
+    case("workspace/search-words", search_words),
     case("workspace/search-dates", search_dates),
     case(
         "workspace/search-events-and-records",
@@ -1261,6 +1262,73 @@ fn search_order(env: &Env) -> Outcome {
             "done task placed: {:?}",
             resp.pluck("/tasks", "title")
         ));
+    }
+    Ok(())
+}
+
+/// Records that hold every word of the query apart are found, after those
+/// that hold the whole query. The app's search_order.test.ts checks the same
+/// table on the device.
+fn search_words(env: &Env) -> Outcome {
+    let table: Value =
+        serde_json::from_str(include_str!("search_order.json")).map_err(|e| e.to_string())?;
+    let rows = |key: &str| table[key].as_array().cloned().unwrap_or_default();
+    let ws = env.workspace()?;
+    let day = today();
+    for row in rows("found").iter().chain(&rows("missing")) {
+        let (title, text) = (&row["title"], &row["text"]);
+        ws.create("/pages", json!({ "title": title, "body": text }))?;
+        ws.create("/tasks", json!({ "title": title, "notes": text }))?;
+        ws.create(
+            "/calendar_events",
+            json!({ "title": title, "location": text,
+                "starts_at": format!("{day}T09:00:00Z"), "ends_at": format!("{day}T10:00:00Z") }),
+        )?;
+        ws.create("/projects", json!({ "name": title }))?;
+    }
+    let all: Vec<Value> = rows("found").iter().map(|r| r["title"].clone()).collect();
+    // A project has no text to match, only its name.
+    let named: Vec<Value> = rows("found")
+        .iter()
+        .filter(|r| {
+            let title = r["title"].as_str().unwrap_or_default().to_lowercase();
+            title.contains("dentist") && title.contains("friday")
+        })
+        .map(|r| r["title"].clone())
+        .collect();
+    for query in rows("queries") {
+        let query = query.as_str().unwrap_or_default().replace(' ', "%20");
+        let resp = ws.get(&format!("/search?q={query}"))?;
+        for (section, key, want) in [
+            ("/pages", "title", &all),
+            ("/tasks", "title", &all),
+            ("/events", "title", &all),
+            ("/projects", "name", &named),
+        ] {
+            let got = resp.pluck(section, key);
+            if got != *want {
+                return Err(format!("q={query} {section}: {got:?}"));
+            }
+        }
+    }
+    // The filters bind after the words.
+    ws.create(
+        "/pages",
+        json!({ "title": "Teeth", "body": "Friday, the dentist", "tag_names": "health" }),
+    )?;
+    let resp = ws.get("/search?q=dentist,%20friday&tag=health&kind=pages")?;
+    if resp.pluck("/pages", "title") != vec![json!("Teeth")]
+        || resp.pluck("/pages", "snippet") != vec![json!("Friday, the dentist")]
+    {
+        return Err(format!("with a tag: {}", resp.at("/pages")));
+    }
+    // Lowercase letters that Postgres and Rust write differently.
+    for title in ["ΟΔΟΣ", "İstanbul"] {
+        ws.create("/pages", json!({ "title": title }))?;
+        let resp = ws.get(&format!("/search?q={}", super::signin::encode(title)))?;
+        if resp.pluck("/pages", "title") != vec![json!(title)] {
+            return Err(format!("{title}: {}", resp.at("/pages")));
+        }
     }
     Ok(())
 }

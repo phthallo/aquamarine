@@ -12,7 +12,7 @@ import { openEvent, openFoundRecord } from "./open_reference";
 import { recentOpened } from "../recent";
 import { isClosed, isWontDo } from "../task_status";
 import { useStore } from "../solid";
-import { holds, shortLead, Snippet, snippetOf } from "../ui/snippet";
+import { holds, Snippet, snippetOf } from "../ui/snippet";
 import { inSaved } from "../saved_folder";
 import { oneForSaved } from "../saved_search";
 
@@ -188,7 +188,7 @@ export function paletteSearch(props: SearchProps) {
         // The words searched for, without any filters typed with them.
         const words = r.query;
         const line = (name: string, row: Parameters<typeof snippetOf>[0]) => () => {
-          const text = holds(name, words) ? "" : shortLead(snippetOf(row, words), words);
+          const text = holds(name, words) ? "" : snippetOf(row, words);
           return text ? { text, query: words } : undefined;
         };
         setRemote([

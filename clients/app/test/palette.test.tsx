@@ -178,11 +178,11 @@ describe("command palette", () => {
     fireEvent.input(await openField(), { target: { value: "FLATS" } });
     const rows = () => [...palette()!.querySelectorAll("[data-ref]")].map((row) => [row.getAttribute("data-ref"), row.querySelector(".snippet")?.textContent, row.querySelector(".snippet b")?.textContent]);
     await waitFor(() => expect(rows().sort()).toEqual([
-      ["page:p1", "…on moving flats in January", "flats"],
+      ["page:p1", "We agreed on moving flats in January", "flats"],
       ["page:p2", undefined, undefined],
-      ["page:p3", "…🏡🏡🏡🏡🏡🏡flats", "flats"],
-      ["page:p4", "…on renting flats in winter", "flats"],
-      ["task:t1", "…about both flats", "flats"]
+      ["page:p3", "🏡🏡🏡🏡🏡🏡🏡🏡flats", "flats"],
+      ["page:p4", "The law on renting flats in winter", "flats"],
+      ["task:t1", "Ask about both flats", "flats"]
     ]), { timeout: SLOW });
   });
 
