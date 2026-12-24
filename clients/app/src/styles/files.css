@@ -148,7 +148,7 @@ body:has(.file-view) #note { pointer-events: auto; }
 :root[data-eink="on"] .pdf-text ::selection { background: var(--ink); color: var(--bg); }
 
 /* A file's history. */
-.file-history.file-history { width: min(1100px, calc(100vw - 32px)); max-width: none; }
+.file-history.file-history:not([data-fullscreen]) { width: min(1100px, calc(100vw - 32px)); max-width: none; }
 .file-history-panes { display: grid; grid-template-columns: minmax(130px, 180px) minmax(0, 1fr); gap: 12px; min-height: 0; }
 .file-history-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; min-width: 0; max-height: 62vh; overflow: auto; }
 .file-history-side { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
