@@ -386,19 +386,15 @@ function notePicker(input, suggest, kind) {
   if (input.required) visible.setAttribute("aria-required", "true");
   var wrap = doc.createElement("div");
   wrap.className = "ext-combo";
-  var list = combo(visible, (text) => suggest(kind, text, []), (o) => { hidden.value = o.value; visible.value = o.label; picked(wrap); });
+  // showProblems puts the message under the field when the form is sent.
+  var choose = (value) => {
+    hidden.value = value;
+    if (input.required) visible.setCustomValidity(value ? "" : kind === "folder" ? "Pick a folder" : "Pick a page");
+  };
+  choose(hidden.value);
+  var list = combo(visible, (text) => suggest(kind, text, []), (o) => { choose(o.value); visible.value = o.label; if (input.required) clearProblem(visible); picked(wrap); });
   // Typing over a chosen page clears it until another is picked.
-  visible.addEventListener("input", () => { hidden.value = ""; });
-  if (input.required) {
-    visible.form?.addEventListener("submit", (e) => {
-      if (hidden.value) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      visible.setCustomValidity(kind === "folder" ? "Pick a folder" : "Pick a page");
-      visible.reportValidity();
-    }, { capture: true });
-    visible.addEventListener("input", () => visible.setCustomValidity(""));
-  }
+  visible.addEventListener("input", () => choose(""));
   wrap.append(visible, list, hidden);
   input.replaceWith(wrap);
 }
@@ -470,7 +466,7 @@ function tagPicker(input, suggest) {
     }
   });
   // Text left in the box when the form is sent counts as a tag.
-  visible.form?.addEventListener("submit", () => { if (visible.value.trim()) add(visible.value); }, { capture: true });
+  input.form?.addEventListener("submit", () => { if (visible.value.trim()) add(visible.value); }, { capture: true });
   paint();
   wrap.append(chips, visible, list, hiddens);
   focusOnTap(wrap, chips, visible);

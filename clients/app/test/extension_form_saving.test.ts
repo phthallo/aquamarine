@@ -139,6 +139,28 @@ describe("extension form submit", () => {
     frame.destroy();
   });
 
+  it("sends a tag still in its box with the form, and sends nothing while a required page isn't picked", async () => {
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    onTestFinished(() => { frame.destroy(); frame.el.remove(); });
+    const sent: Record<string, unknown>[] = [];
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: async () => [{ value: "p1", label: "Garden plan" }], act: (_action, data) => sent.push(data) });
+    frame.post({ t: "render", html: `<form data-action="save"><label class="ext-field"><span>Page</span><input type="text" data-picker="note" name="page" required></label><label class="ext-field"><span>Tags</span><input type="text" data-picker="tags" name="tags"></label><button>Save</button></form>` });
+    await settle();
+    const [page, tags] = frame.el.querySelectorAll<HTMLInputElement>("input:not([type=hidden])");
+    const type = async (box: HTMLInputElement, value: string) => { box.focus(); box.value = value; box.dispatchEvent(new InputEvent("input", { bubbles: true })); await settle(); };
+    const save = async () => { frame.el.querySelector("form")!.requestSubmit(); await settle(); };
+
+    await type(tags, "garden");
+    await save();
+    expect([sent, frame.el.querySelector(".ext-field-error")?.textContent]).toEqual([[], "Pick a page"]);
+
+    await type(page, "gar");
+    page.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await save();
+    expect(sent).toEqual([expect.objectContaining({ page: "p1", tags: ["garden"] })]);
+  });
+
   describe("a form put back as it was", () => {
     const open = async (fields: string) => {
       const frame = inlineFrame("view");
