@@ -48,6 +48,10 @@ describe("a task's notes changed on two devices", () => {
     ["a line moved past the one ticked here", "- [ ] Milk\n- [ ] Eggs\n", "- [ ] Milk\n- [x] Eggs\n", "- [ ] Eggs\n- [ ] Milk\n", "- [ ] Milk\n- [x] Eggs\n"],
     ["the order when each side ticks another line", "- [ ] Milk\n- [ ] Eggs\n", "- [ ] Milk\n- [x] Eggs\n", "- [x] Milk\n- [ ] Eggs\n", "- [x] Milk\n- [x] Eggs\n"],
     ["a tick here and more words elsewhere on two lines each", "- [ ] Oat milk\n- [ ] Ten eggs\n", "- [x] Oat milk\n- [x] Ten eggs\n", "- [ ] Oat milk 2L\n- [ ] Ten eggs today\n", "- [x] Oat milk 2L\n- [x] Ten eggs today\n"],
+    ["a second copy of a line, added elsewhere, when this device moved the first", "Milk\nEggs\n", "Eggs\nMilk\n", "Milk\nEggs\nMilk\n", "Eggs\nMilk\nMilk\n"],
+    ["a second copy of a line, added here, when the other device moved the first", "Milk\nEggs\n", "Milk\nEggs\nMilk\n", "Eggs\nMilk\n", "Eggs\nMilk\nMilk\n"],
+    ["a third copy of a line, added elsewhere, when this device took one out", "Milk\nMilk\nEggs\n", "Eggs\nMilk\n", "Milk\nMilk\nEggs\nMilk\n", "Eggs\nMilk\nMilk\n"],
+    ["the most copies of a line, when both devices added some", "Milk\nEggs\n", "Eggs\nMilk\nMilk\n", "Milk\nEggs\nMilk\nMilk\n", "Eggs\nMilk\nMilk\nMilk\n"],
     ["Windows line breaks from being taken for a change of every line", "Price\r\nCall Maya\r\n", "Price today\nCall Maya\n", "Price\r\nCall Maya\r\nBring keys\r\n", "Price today\nCall Maya\nBring keys\n"]
   ])("keeps %s", async (_what, was, mine, theirs, merged) => {
     expect(await edited(was, mine, theirs)).toBe(merged);

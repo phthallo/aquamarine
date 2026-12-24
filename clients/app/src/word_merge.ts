@@ -88,13 +88,18 @@ function settleCounts(out: string[], [base, mine, theirs]: Texts) {
   for (const [line, n] of had) {
     if (!line.trim()) continue;
     const m = here.get(line) ?? 0, t = there.get(line) ?? 0;
-    const least = Math.min(n, m, t), most = Math.max(least, m + t - n);
+    const both = m + t - n;
+    // Two sides that both took copies out, or both added some, may have done
+    // it to the same copy.
+    const least = m <= n && t <= n ? Math.min(m, t) : m >= n && t >= n ? Math.max(m, t) : both;
+    const most = Math.max(least, both);
+    const side = t > m ? theirs : mine;
     let now = got.get(line) ?? 0;
     for (; now > most; now--) out.splice(out.lastIndexOf(line), 1);
     for (; now < least; now++) {
-      let at = mine.lastIndexOf(line) - 1;
-      while (at >= 0 && !out.includes(mine[at])) at--;
-      out.splice(at < 0 ? 0 : out.lastIndexOf(mine[at]) + 1, 0, line);
+      let at = side.lastIndexOf(line) - 1;
+      while (at >= 0 && !out.includes(side[at])) at--;
+      out.splice(at < 0 ? 0 : out.lastIndexOf(side[at]) + 1, 0, line);
     }
   }
   return out;
