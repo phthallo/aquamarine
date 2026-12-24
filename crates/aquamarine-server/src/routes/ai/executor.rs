@@ -9,7 +9,7 @@ use chrono::{NaiveDate, NaiveDateTime, TimeZone};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{PgConnection, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::actions::service_text::kept;
@@ -64,6 +64,7 @@ fn refused(message: &str) -> Failure {
 /// `apply!`. `sealed`: the event text of an events_create, encrypted by
 /// the app.
 pub(super) async fn apply(
+    pool: &PgPool,
     conn: &mut PgConnection,
     action: &Action,
     ws: &Ws,
@@ -74,7 +75,7 @@ pub(super) async fn apply(
         return Err(Failure::Refused(refusal));
     }
     if action.remote() {
-        apply_remote(conn, action).await?;
+        apply_remote(pool, conn, action).await?;
         return Ok(Events::new(ws.account_id));
     }
     if matches!(action.tool.as_str(), "notes_publish" | "notes_unpublish") {
@@ -143,6 +144,7 @@ pub(super) async fn apply_now(
 /// another service's tool is called too. Only `fixed_step::run` calls this,
 /// for a tool its own rule lets through.
 pub(super) async fn apply_fixed(
+    pool: &PgPool,
     conn: &mut PgConnection,
     action: &Action,
     ws: &Ws,
@@ -151,7 +153,7 @@ pub(super) async fn apply_fixed(
         return Err(Failure::Refused(refusal));
     }
     if action.remote() {
-        apply_remote(conn, action).await?;
+        apply_remote(pool, conn, action).await?;
         return Ok(Events::new(ws.account_id));
     }
     let applied = apply_workspace(conn, action, ws, None, None, Overwrite::Unchecked).await?;
@@ -926,7 +928,11 @@ async fn finish(
 
 /// `apply_remote`: the call goes to the user's server while the action is
 /// locked, as in Rails.
-async fn apply_remote(conn: &mut PgConnection, action: &Action) -> Result<(), Failure> {
+async fn apply_remote(
+    pool: &PgPool,
+    conn: &mut PgConnection,
+    action: &Action,
+) -> Result<(), Failure> {
     let (server_id, remote_name) = action
         .tool
         .split_once("__")
@@ -947,7 +953,7 @@ async fn apply_remote(conn: &mut PgConnection, action: &Action) -> Result<(), Fa
         )));
     }
     let _ = owner;
-    let called = servers::call_tool(conn, &server, remote_name, action.arguments.clone()).await?;
+    let called = servers::call_tool(pool, &server, remote_name, action.arguments.clone()).await?;
     let called = match server.reached().is_some_and(Service::mail) {
         true => mail::answer(&server, called)
             .map(|text| (text, false))

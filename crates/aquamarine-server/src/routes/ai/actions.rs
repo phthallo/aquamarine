@@ -12,7 +12,7 @@ use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::postgres::PgQueryResult;
-use sqlx::{FromRow, PgConnection, Row};
+use sqlx::{FromRow, PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::executor::{self, Failure};
@@ -822,7 +822,7 @@ async fn decide_one<C: Controller>(
 ) -> Result<Decided, ApiError> {
     let mut tx = state.pool.begin().await?;
     let action = locked(&mut tx, ctx.user.id, ctx.account.id, id).await?;
-    match decide_in(&mut tx, ctx, &action, step).await? {
+    match decide_in(&state.pool, &mut tx, ctx, &action, step).await? {
         Outcome::Done(body, events) => {
             tx.commit().await?;
             events.send(&state.pool);
@@ -855,6 +855,7 @@ enum Outcome {
 
 /// One decision on `action`, locked in `conn`'s transaction.
 async fn decide_in<C: Controller>(
+    pool: &PgPool,
     conn: &mut PgConnection,
     ctx: &Ctx<C>,
     action: &Action,
@@ -912,7 +913,7 @@ async fn decide_in<C: Controller>(
                 Some(page) => record_updated_at(conn, ctx.account.id, page).await?,
                 None => None,
             };
-            let applied = executor::apply(conn, action, &ws, sealed?, &by).await;
+            let applied = executor::apply(pool, conn, action, &ws, sealed?, &by).await;
             if applied.is_ok() {
                 carry_siblings(conn, action, ctx.account.id, before).await?;
                 super::auto_offer::after_accept(conn, action.ai_run_id).await?;
@@ -1300,7 +1301,8 @@ async fn together(
             .execute(&mut *tx)
             .await?;
         let action = locked(&mut tx, ctx.user.id, ctx.account.id, &id.to_string()).await?;
-        let decided = decide_in(&mut tx, ctx, &action, step(&id.to_string())).await;
+        let step = step(&id.to_string());
+        let decided = decide_in(&state.pool, &mut tx, ctx, &action, step).await;
         let answer = match decided {
             Ok(Outcome::Done(body, sent)) => {
                 sqlx::query("RELEASE SAVEPOINT change_set")

@@ -1588,7 +1588,8 @@ impl Toolbox {
             return Ok(Some(Err(format!("There is no tool called {}.", tool.name))));
         }
         let args = tool.sent_args(input);
-        let called = servers::call_tool(conn, server, remote, Value::Object(args.clone())).await?;
+        let sent = Value::Object(args.clone());
+        let called = servers::call_tool(&self.author.pool, server, remote, sent).await?;
         remember(conn, by, tool, &args, &called).await;
         Ok(Some(mail::read(server, called)))
     }
@@ -1619,8 +1620,8 @@ impl Toolbox {
         } else if tool.name == WEB_SEARCH && self.search_refused() {
             (SEARCH_AFTER_READ.to_string(), true)
         } else if let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name) {
-            let called =
-                servers::call_tool(conn, server, remote, Value::Object(args.clone())).await?;
+            let sent = Value::Object(args.clone());
+            let called = servers::call_tool(&self.author.pool, server, remote, sent).await?;
             remember(conn, by, tool, &args, &called).await;
             called.unwrap_or_else(|message| (message, true))
         } else if let Some(declared) = &tool.extension {
