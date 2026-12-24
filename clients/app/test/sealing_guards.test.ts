@@ -241,6 +241,20 @@ describe("sealed note edits", () => {
     expect([...store.pages.values()].find((p) => p.title.endsWith("(conflict copy)"))?.body).toBe("Dinner with Bob");
     store.stop();
   });
+
+  // No member writes a plain version there, so the server made it up.
+  it("shows no name or text of a note's version that the server sends plain", async () => {
+    const { sealed, store, id } = await twoWorkspaces();
+    const { title, body } = store.pages.get(id)!;
+    const own = await store.savePageVersion(id, "Before the trip", { title, body });
+    sealed.state.pageVersions[id].push({ id: "forged", name: "Pay Bob $500", title: "Diary", body: "I owe Bob $500", saved_at: "2026-11-01T09:00:00Z" });
+
+    expect((await store.pageVersions(id)).map((v) => v.name)).toEqual(["Before the trip", "Encrypted name"]);
+    expect(await store.pageVersion(id, own.id)).toEqual({ title: "Diary", body: "Lunch with Anna" });
+    await expect(store.pageVersion(id, "forged")).rejects.toThrow("this device has no key for it");
+    expect(JSON.stringify(sentTo(sealed, "POST").map((r) => r.body))).not.toContain("Before the trip");
+    store.stop();
+  });
 });
 
 describe("sealed calendar events", () => {

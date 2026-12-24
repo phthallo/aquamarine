@@ -431,6 +431,11 @@ variants are in unit 20: until then a request carrying `ciphertext` answers
 - [x] POST /api/v1/pages/:id/restore
 - [x] POST /api/v1/pages/:id/favorite
 - [x] POST /api/v1/pages/:id/duplicate
+- [x] GET and POST /api/v1/pages/:id/versions, GET and PATCH
+  /api/v1/pages/:id/versions/:version_id (Rust only: earlier text of a page;
+  POST names the text it holds now, with 409 when the page was saved after
+  `base_updated_at`; PATCH names a version or removes its name;
+  `docs/behaviour/notes/note-history.md`; case `pages/named-versions`)
 - [x] POST /api/v1/pages/batch (sealed pages in one transaction; case
   `pages/batch-sealed`)
 
@@ -1140,6 +1145,7 @@ Rust differs:
 
 - [x] PUT /api/v1/extensions/:extension_id/encryption/:collection
 - [x] GET /api/v1/extensions/aquamarine/encryption/:collection/records
+- [x] GET /api/v1/extensions/aquamarine/encryption/pages/named_versions (Rust only: the named versions of every page, which the PUT for pages takes back sealed as `named_versions`; with `counts=1`, `{ named, unnamed, files }`; case `keys/encryption-pages-keeps-named-versions`)
 - [x] POST /api/v1/extensions/:extension_id/files
 - [x] GET /api/v1/extensions/:extension_id/files/:id
 - [x] DELETE /api/v1/extensions/:extension_id/files/:id

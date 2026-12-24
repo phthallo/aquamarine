@@ -595,6 +595,21 @@ export class Api {
   duplicatePage(id: string) { return this.post<Page>(`/pages/${id}/duplicate`); }
   pageVersions(id: string) { return this.get<PageVersion[]>(`/pages/${id}/versions`); }
   pageVersion(id: string, versionId: string) { return this.get<PageVersionText>(`/pages/${id}/versions/${versionId}`); }
+  // Keeps the text the page holds on the server now, under a name. A sealed
+  // name's ciphertext is bound to the version's id, so the device picks it.
+  // `baseUpdatedAt`: as for `updatePage`.
+  async savePageVersion(id: string, name: string, baseUpdatedAt?: string) {
+    const versionId = crypto.randomUUID();
+    const base = baseUpdatedAt ? { base_updated_at: baseUpdatedAt } : {};
+    return this.post<PageVersion>(`/pages/${id}/versions`, { ...(await this.versionName(versionId, name)), id: versionId, ...base });
+  }
+  // A blank name removes the one it has.
+  async namePageVersion(id: string, versionId: string, name: string) {
+    return this.patch<PageVersion>(`/pages/${id}/versions/${versionId}`, name ? await this.versionName(versionId, name) : { name });
+  }
+  private async versionName(versionId: string, name: string) {
+    return this.sealing && (await this.sealing.encrypts("pages")) ? this.sealing.named(versionId, name) : { name };
+  }
   // Today's daily note; `created` is true when this call made it.
   dailyPage() { return this.get<Page & { created: boolean }>("/pages/daily"); }
   // Archived routines come too, so the routines screen can restore them.

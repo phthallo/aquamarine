@@ -3050,7 +3050,9 @@ describe("end-to-end encrypted collections", () => {
         if (cmd === "keys_load") {
           return { state: "none", full: false, device_public_key: held?.publicKey ?? null, pairing_code: null, held: [], skipped: 0, members: [], countersign: [], migrate: [], ...status };
         }
-        if (cmd === "keys_rekey") return { key_version: args.currentVersion + 1, records: [], grants: [], uncertified_tokens: [] };
+        // Like the Rust side, one row for each sent, in the same order. The
+        // "ciphertext" here is the data, so a test can tell the rows apart.
+        if (cmd === "keys_rekey") return { key_version: (args.currentVersion ?? 0) + 1, records: args.records.map((r: any) => ({ id: r.id, updated_at: r.updated_at, ciphertext: JSON.stringify(r.data) })), grants: [], uncertified_tokens: [] };
         throw new Error(`unexpected ${cmd}`);
       });
       return { publicKey: () => held?.publicKey ?? null };
@@ -3077,6 +3079,34 @@ describe("end-to-end encrypted collections", () => {
       await keysFor(store).ready(true, true);
       await vi.waitFor(() => expect(server.state.encrypted.probe.notes).toBe(2));
       expect(server.state.collectionsToRekey).toEqual([]);
+    });
+
+    // A note and its versions are sealed for the same id, so only their
+    // order tells them apart.
+    it("sends a note's named versions sealed beside the note when notes are encrypted", async () => {
+      fakeKeychain(undefined, { state: "approved", full: true });
+      const { server, store } = await running("", [], NOTES);
+      server.state.pages = [{ id: "p1", title: "Plan", body: "Peas", updated_at: "2026-11-01T10:00:00Z" }];
+      server.state.pageVersions.p1 = [
+        { id: "v3", name: "Final", title: "Plan", body: "Beans and peas", saved_at: "2026-11-01T09:00:00Z" },
+        { id: "v2", title: "Plan", body: "Bean", saved_at: "2026-11-01T08:30:00Z" },
+        { id: "v1", name: "First draft", title: "Garden", body: "Beans", saved_at: "2026-11-01T08:00:00Z" }
+      ];
+      const fetch = store.api.fetch;
+      store.api.fetch = (input, init) => new URL(String(input)).pathname.endsWith("/encryption/pages/records")
+        ? Promise.resolve(Response.json(server.state.pages.map(({ id, updated_at, title, body }: Record<string, unknown>) => ({ id, updated_at, data: { title, body } }))))
+        : fetch(input, init);
+      const keys = keysFor(store);
+      server.state.fileVersions = 4;
+      expect(await keys.versionsMoved()).toBe("1 unnamed version of notes is deleted. 2 named versions are kept. 4 earlier versions of files are deleted. ");
+      await keys.moveToNewKey("aquamarine", "pages");
+      const sent = server.state.requests.find((r: any) => r.method === "PUT" && r.path === "/extensions/aquamarine/encryption/pages")!.body;
+      const sealed = (data: object) => JSON.stringify(data);
+      expect(sent.records).toEqual([{ id: "p1", updated_at: "2026-11-01T10:00:00Z", ciphertext: sealed({ title: "Plan", body: "Peas" }) }]);
+      expect(sent.named_versions).toEqual([
+        { id: "v3", updated_at: "2026-11-01T09:00:00Z", ciphertext: sealed({ title: "Plan", body: "Beans and peas" }), name_ciphertext: sealed({ name: "Final" }) },
+        { id: "v1", updated_at: "2026-11-01T08:00:00Z", ciphertext: sealed({ title: "Garden", body: "Beans" }), name_ciphertext: sealed({ name: "First draft" }) }
+      ]);
     });
 
     it("makes no key elsewhere when the keychain is locked", async () => {

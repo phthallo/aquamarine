@@ -17,6 +17,7 @@ pub const CASES: &[Case] = &[
     case("pages/changed-meanwhile", changed_meanwhile),
     case("pages/edited-by", edited_by),
     case("pages/versions", versions),
+    case("pages/named-versions", named_versions),
     case("pages/update-frontmatter", update_frontmatter),
     case("pages/links-and-changes", links_and_changes),
     case("pages/duplicate", duplicate),
@@ -758,6 +759,92 @@ fn versions(env: &Env) -> Outcome {
     version.same("/ciphertext", json!(before))?;
     version.same("/key_version", json!(1))?;
     version.same("/body", Value::Null)
+}
+
+/// A named version is the text the page holds now. It stays while the page's
+/// 50 unnamed versions are replaced, until its name is removed; a page has
+/// up to 20.
+fn named_versions(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ideas(&ws)?;
+    let page = format!("/pages/{id}");
+    let versions = format!("{page}/versions");
+    ws.post(&versions, json!({ "name": " " }))?
+        .refused(422, "Name can't be blank")?;
+    ws.post(&versions, json!({ "name": "a".repeat(101) }))?
+        .status(422)?;
+    let made = ws.post(&versions, json!({ "name": " First draft " }))?;
+    made.status(201)?;
+    made.same("/name", json!("First draft"))?;
+    let draft = made.at("/id").as_str().unwrap_or_default().to_string();
+    // The text a save replaces is already kept under the name.
+    let read = ws.get(&page)?.at("/updated_at").clone();
+    let saved = ws.patch(&page, json!({ "body": "Beans" }))?;
+    saved.status(200)?;
+    ws.get(&versions)?.same("", json!([made.body]))?;
+
+    // Only the text the device showed is named.
+    let stale = json!({ "name": "Stale", "base_updated_at": read });
+    let refused = ws.post(&versions, stale)?;
+    refused.status(409)?;
+    refused.same("/page/body", json!("Beans"))?;
+    let base = saved.at("/updated_at").clone();
+    let seen = ws.post(
+        &versions,
+        json!({ "name": "Seen", "base_updated_at": base }),
+    )?;
+    seen.status(201)?;
+    let seen = seen.at("/id").as_str().unwrap_or_default().to_string();
+    env.exec(sqlx::query("DELETE FROM page_versions WHERE id = $1::uuid").bind(seen))?;
+
+    env.exec(
+        sqlx::query(
+            "INSERT INTO page_versions (account_id, page_id, body, saved_at, created_at) \
+             SELECT $1, $2::uuid, 'Older', now() - n * interval '1 day', now() - n * interval '1 day' \
+             FROM generate_series(1, 55) n",
+        )
+        .bind(ws.account_id)
+        .bind(id.clone()),
+    )?;
+    env.exec(
+        sqlx::query(
+            "UPDATE page_versions SET created_at = now() - interval '1 year' WHERE id = $1::uuid",
+        )
+        .bind(draft.clone()),
+    )?;
+    ws.patch(&page, json!({ "body": "Peas" }))?.status(200)?;
+    let list = ws.get(&versions)?;
+    let ids = list.pluck("", "id");
+    if ids.len() != 51 || ids.last() != Some(&json!(draft)) {
+        return Err(format!(
+            "50 unnamed versions and the named one: {}",
+            ids.len()
+        ));
+    }
+    ws.get(&format!("{versions}/{draft}"))?
+        .same("/body", json!("Grow beans"))?;
+
+    env.exec(
+        sqlx::query(
+            "UPDATE page_versions SET name = 'Kept', named_at = now() WHERE id IN \
+             (SELECT id FROM page_versions WHERE page_id = $1::uuid AND named_at IS NULL \
+             ORDER BY created_at LIMIT 19)",
+        )
+        .bind(id.clone()),
+    )?;
+    let full = "This note has 20 named versions. Remove a name to save another.";
+    ws.post(&versions, json!({ "name": "Final" }))?
+        .refused(422, full)?;
+    let newest = format!("{versions}/{}", ids[0].as_str().unwrap_or_default());
+    ws.patch(&newest, json!({ "name": "Final" }))?
+        .refused(422, full)?;
+    let draft = format!("{versions}/{draft}");
+    ws.patch(&draft, json!({ "name": "Outline" }))?
+        .same("/name", json!("Outline"))?;
+    ws.patch(&draft, json!({ "name": "" }))?
+        .same("/name", Value::Null)?;
+    ws.patch(&newest, json!({ "name": "Final" }))?
+        .same("/name", json!("Final"))
 }
 
 fn update_frontmatter(env: &Env) -> Outcome {

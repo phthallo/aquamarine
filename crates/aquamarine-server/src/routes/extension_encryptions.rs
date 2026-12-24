@@ -1,6 +1,7 @@
-//! `PUT /extensions/:extension_id/encryption/:collection` and
+//! `PUT /extensions/:extension_id/encryption/:collection`,
 //! `GET /extensions/aquamarine/encryption/:collection/records`
-//! (`Api::V1::ExtensionEncryptionsController`).
+//! (`Api::V1::ExtensionEncryptionsController`) and what else a move sends:
+//! `.../attached` and `.../pages/named_versions`.
 //!
 //! The PUT moves a collection to a new key: the first time from plain
 //! records to end-to-end encryption, after that a re-key. The device sends
@@ -27,7 +28,7 @@ use super::extension_records as records;
 use super::extensions::{self, CORE, Install};
 use super::keys::{self, Grants, refuse};
 use super::members::lock_account;
-use super::pages::like_escape;
+use super::pages::{NAME_MAX_CIPHERTEXT_BYTES, like_escape};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
@@ -52,6 +53,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/extensions/aquamarine/encryption/{collection}/records",
             get(core_records),
+        )
+        .route(
+            "/extensions/aquamarine/encryption/pages/named_versions",
+            get(named_versions),
         )
         .route(
             "/extensions/{extension_id}/encryption/{collection}",
@@ -601,9 +606,10 @@ async fn update(
         .bind(super::ai::actions::SEALED_PAGE_UNDO)
         .execute(&mut *tx)
         .await?;
-        // Earlier text of a page is plain, or sealed under the key this
-        // move drops.
-        sqlx::query("DELETE FROM page_versions WHERE account_id = $1")
+        rewrite_named_versions(&mut tx, account, version_column, &params).await?;
+        // Other earlier text of a page is plain, or sealed under the key
+        // this move drops.
+        sqlx::query("DELETE FROM page_versions WHERE account_id = $1 AND named_at IS NULL")
             .bind(account)
             .execute(&mut *tx)
             .await?;
@@ -956,6 +962,118 @@ async fn rewrite_attached(
         .bind(&ciphertext)
         .bind(version)
         .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
+/// `GET /extensions/aquamarine/encryption/pages/named_versions`: the named
+/// versions of every page, for the device moving the pages to a new key to
+/// re-seal them too. The text is sealed for its page's id and the name for
+/// the version's. With `counts`, only how many versions have a name, and what
+/// the move deletes: how many do not, and the earlier versions of files.
+async fn named_versions(
+    ctx: Ctx<ExtensionEncryptionsController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    if ctx.session.runner() {
+        return Err(ApiError::forbidden(RUNNER_REFUSED));
+    }
+    if params.present("counts") {
+        let (named, unnamed, files): (i64, i64, i64) = sqlx::query_as(
+            "SELECT count(named_at), count(*) - count(named_at), \
+             (SELECT count(*) FROM attachment_versions WHERE account_id = $1) \
+             FROM page_versions WHERE account_id = $1",
+        )
+        .bind(ctx.account.id)
+        .fetch_one(&state.pool)
+        .await?;
+        return Ok(Json(
+            json!({ "named": named, "unnamed": unnamed, "files": files }),
+        ));
+    }
+    let offset = params.get("offset").map_or(0, records::to_i).max(0);
+    let rows = sqlx::query(&format!(
+        "SELECT id, page_id, named_at, title, body, ciphertext, key_version, name, name_ciphertext \
+         FROM page_versions WHERE account_id = $1 AND named_at IS NOT NULL \
+         ORDER BY id LIMIT {PAGE} OFFSET $2"
+    ))
+    .bind(ctx.account.id)
+    .bind(offset)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let mut item = json!({
+            "id": row.try_get::<Uuid, _>("id")?.to_string(),
+            "page_id": row.try_get::<Uuid, _>("page_id")?.to_string(),
+            "updated_at": millis(row.try_get("named_at")?),
+        });
+        match row.try_get::<Option<String>, _>("ciphertext")? {
+            Some(ciphertext) => {
+                item["ciphertext"] = json!(ciphertext);
+                item["name_ciphertext"] =
+                    json!(row.try_get::<Option<String>, _>("name_ciphertext")?);
+                item["key_version"] = json!(row.try_get::<Option<i32>, _>("key_version")?);
+            }
+            None => {
+                item["data"] = json!({
+                    "title": row.try_get::<String, _>("title")?,
+                    "body": row.try_get::<String, _>("body")?,
+                });
+                item["name"] = json!(row.try_get::<Option<String>, _>("name")?);
+            }
+        }
+        out.push(item);
+    }
+    Ok(Json(Value::Array(out)))
+}
+
+/// The named versions of a pages re-key, each text and name sealed under
+/// the new key: refused, like the records, unless they are exactly the ones
+/// stored now with the names the device read. `rewrite_records` locked
+/// their pages, so none is named or renamed until the move commits.
+async fn rewrite_named_versions(
+    tx: &mut PgConnection,
+    account: Uuid,
+    version: i32,
+    params: &Params,
+) -> Result<(), ApiError> {
+    let sent = sent_by_id(params.get("named_versions"))?;
+    let rows: Vec<(Uuid, NaiveDateTime)> = sqlx::query_as(
+        "SELECT id, named_at FROM page_versions WHERE account_id = $1 AND named_at IS NOT NULL \
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(account)
+    .fetch_all(&mut *tx)
+    .await?;
+    if rows.len() != sent.len() {
+        return Err(conflict());
+    }
+    for (id, named_at) in rows {
+        let raw = sent.get(&id.to_string()).ok_or_else(conflict)?;
+        read_at(raw, named_at)?;
+        let ciphertext = text(raw, "ciphertext");
+        let name = text(raw, "name_ciphertext");
+        if ciphertext.len() > SEALED_MAX_CIPHERTEXT_BYTES
+            || name.len() > NAME_MAX_CIPHERTEXT_BYTES
+            || !crypto::well_formed(&ciphertext)
+            || !crypto::well_formed(&name)
+        {
+            return Err(params::invalid(&[
+                "Ciphertext is not an encrypted value".into()
+            ]));
+        }
+        sqlx::query(
+            "UPDATE page_versions SET title = '', body = '', name = NULL, ciphertext = $2, \
+             name_ciphertext = $3, key_version = $4 WHERE id = $1",
+        )
+        .bind(id)
+        .bind(&ciphertext)
+        .bind(&name)
+        .bind(version)
         .execute(&mut *tx)
         .await?;
     }

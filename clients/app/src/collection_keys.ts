@@ -23,6 +23,14 @@ export interface StoredRecord {
   key_version?: number;
 }
 
+// A note's named version as a move to a new key reads it: plain text and
+// name, or both sealed. `updated_at` is when it was named.
+interface NamedVersion {
+  id: string; page_id: string; updated_at: string;
+  data?: { title: string; body: string }; name?: string;
+  ciphertext?: string; name_ciphertext?: string; key_version?: number;
+}
+
 // A queued edit sealed to the device key; `device` is that key's public key.
 export interface HeldForm extends cc.HeldSeal { device: string }
 
@@ -57,6 +65,7 @@ const PINNED = "encrypted_collections";
 const PAGE = 500;
 // The app's own install: pages and calendar events encrypt under its keys.
 export const CORE = "aquamarine";
+const NAMED_VERSIONS = `/extensions/${CORE}/encryption/pages/named_versions`;
 
 // A workflow key request as the screens make it; the server, workspace and key versions are filled in here.
 export type WorkflowKeyAsk = Omit<WorkflowKeyRequest, "server" | "account_id" | "collections"> & { collections: [string, string][] };
@@ -488,23 +497,35 @@ export class CollectionKeys {
 
   // Every record of a collection as `api` sees it, newest first.
   async readAll(api: Api, extensionId: string, collection: string): Promise<StoredRecord[]> {
-    const rows: StoredRecord[] = [];
     const path = extensionId === CORE ? `/extensions/${CORE}/encryption/${collection}/records` : `/extensions/${extensionId}/records/${collection}`;
+    return (await this.readPages<StoredRecord>(api, path)).map((r) => ({ ...r, extension_id: extensionId, collection }));
+  }
+
+  private async readPages<T>(api: Api, path: string): Promise<T[]> {
+    const rows: T[] = [];
     for (let offset = 0; ; offset += PAGE) {
-      const page = (await api.get<StoredRecord[]>(path, { limit: String(PAGE), offset: String(offset) }))
-        .map((r) => ({ ...r, extension_id: extensionId, collection }));
+      const page = await api.get<T[]>(path, { limit: String(PAGE), offset: String(offset) });
       rows.push(...page);
       if (page.length < PAGE) return rows;
     }
   }
 
-  private async readAttached(extensionId: string, collection: string): Promise<StoredRecord[]> {
-    const rows: StoredRecord[] = [];
-    for (let offset = 0; ; offset += PAGE) {
-      const page = await this.api.get<StoredRecord[]>(`/extensions/${extensionId}/encryption/${collection}/attached`, { limit: String(PAGE), offset: String(offset) });
-      rows.push(...page);
-      if (page.length < PAGE) return rows;
-    }
+  // What moving the workspace's notes to a new key does to the earlier
+  // versions of them and of files, as sentences for the question that asks
+  // for it.
+  async versionsMoved(): Promise<string> {
+    const count = await this.api.get<{ named: number; unnamed: number; files: number }>(NAMED_VERSIONS, { counts: "1" }).catch(() => null);
+    if (!count) return "Unnamed versions of notes are deleted. Named versions are kept. Earlier versions of files are deleted. ";
+    const versions = (n: number, kind: string, of: string, end: string) => (n ? `${n} ${kind} ${n === 1 ? "version" : "versions"}${of} ${n === 1 ? "is" : "are"} ${end}. ` : "");
+    return versions(count.unnamed, "unnamed", " of notes", "deleted")
+      + versions(count.named, "named", count.unnamed ? "" : " of notes", "kept")
+      + versions(count.files, "earlier", " of files", "deleted");
+  }
+
+  // The same for a new account key, which moves every collection this
+  // device holds.
+  async versionsReplaced() {
+    return this.encrypted(CORE, "pages") && this.holds(CORE, "pages") ? this.versionsMoved() : "";
   }
 
   private async index() { return this.api.get<KeyIndex>("/collection_keys"); }
@@ -538,20 +559,28 @@ export class CollectionKeys {
     // it: suggestion decisions and note answers with the pages, and ink
     // with whatever it is on.
     const pages = extensionId === CORE && collection === "pages";
-    const attached = (await this.readAttached(extensionId, collection)).map(row);
+    const attached = (await this.readPages<StoredRecord>(this.api, `/extensions/${extensionId}/encryption/${collection}/attached`)).map(row);
     // So are the names and file keys of attachments; the bytes stay under
     // each file's own key.
     const files = pages
       ? (await this.api.attachments()).filter((a) => a.sealed).map((a) => ({ id: a.id, updated_at: a.created_at, data: null, ciphertext: a.ciphertext, key_version: a.key_version }))
       : [];
-    const { uncertified_tokens: left, ...body } = await this.backend.rekey({ accountId: this.accountId(), extensionId, collection, currentVersion: current, records: [...records, ...attached, ...files], people, tokens });
-    const isAttached = new Set(attached.map((r) => r.id));
-    const isFile = new Set(files.map((r) => r.id));
+    // And the named versions of notes: the text is sealed for its note's
+    // id, the name for the version's.
+    const named = pages ? await this.readPages<NamedVersion>(this.api, NAMED_VERSIONS) : [];
+    const texts = named.map((v) => ({ id: v.page_id, updated_at: v.updated_at, data: v.data, ciphertext: v.ciphertext, key_version: v.key_version }));
+    const names = named.map((v) => ({ id: v.id, updated_at: v.updated_at, data: v.ciphertext == null ? { name: v.name } : undefined, ciphertext: v.name_ciphertext, key_version: v.key_version }));
+    const { uncertified_tokens: left, ...body } = await this.backend.rekey({ accountId: this.accountId(), extensionId, collection, currentVersion: current, records: [...records, ...attached, ...files, ...texts, ...names], people, tokens });
+    // They come back in the order they went; a note and its versions share an id.
+    let at = 0;
+    const next = (rows: unknown[]) => body.records.slice(at, (at += rows.length));
+    const [newRecords, newAttached, newFiles, newTexts, newNames] = [records, attached, files, texts, names].map(next);
     const sealed = {
       ...body,
-      records: body.records.filter((r) => !isAttached.has(r.id) && !isFile.has(r.id)),
-      ...(attached.length ? { attached: body.records.filter((r) => isAttached.has(r.id)) } : {}),
-      ...(files.length ? { attachments: body.records.filter((r) => isFile.has(r.id)).map((r) => ({ id: r.id, ciphertext: r.ciphertext })) } : {})
+      records: newRecords,
+      ...(attached.length ? { attached: newAttached } : {}),
+      ...(files.length ? { attachments: newFiles.map((r) => ({ id: r.id, ciphertext: r.ciphertext })) } : {}),
+      ...(named.length ? { named_versions: newNames.map((r, i) => ({ id: r.id, updated_at: r.updated_at, ciphertext: newTexts[i].ciphertext, name_ciphertext: r.ciphertext })) } : {})
     };
     await this.api.put(`/extensions/${extensionId}/encryption/${collection}`, { ...sealed, revoke_session_ids: revoke });
     await this.ready(true);

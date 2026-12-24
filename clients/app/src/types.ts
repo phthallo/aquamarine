@@ -283,10 +283,16 @@ export interface PageVersion {
   id: string;
   // When the note last held this text.
   saved_at: string;
+  name?: string;
+  // A sealed name, for the device to open.
+  ciphertext?: string;
+  key_version?: number;
 }
 
 // One version; a sealed one comes as its ciphertext, for the device to open.
-export interface PageVersionText extends PageVersion {
+export interface PageVersionText {
+  id: string;
+  saved_at: string;
   page_id: string;
   title?: string;
   body?: string;

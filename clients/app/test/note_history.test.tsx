@@ -6,6 +6,12 @@ import { openNoteHistory } from "../src/screens/note_history";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
+const rows = () => [...document.querySelectorAll(".note-history-list button")].map((b) => b.textContent);
+const type = (name: string) => {
+  const field = document.querySelector<HTMLInputElement>(".note-history input")!;
+  field.value = name;
+  field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+};
 
 async function open(pageVersions: Record<string, unknown[]>) {
   const pages = [{ id: "p1", title: "Plan", body: "Beans and peas", tags: [], links: [], updated_at: "2026-12-11T10:00:00Z" }];
@@ -52,7 +58,119 @@ describe("note history", () => {
     button("Current").click();
     await wait(10);
     expect(preview.querySelector(".note-history-diff")!.textContent).toBe(store.pages.get("p1")!.body);
-    expect(button("Restore this version").disabled).toBe(true);
+    expect(button("Restore this version")).toBeUndefined();
+  });
+
+  it("saves the current text as a named version, renames it and removes its name", async () => {
+    const { server } = await open({ p1: [] });
+    const name = async (text: string) => {
+      type(text);
+      button("Save").click();
+      await wait(20);
+    };
+    button("Save version").click();
+    await name(" First draft ");
+    expect(server.state.pageVersions.p1).toMatchObject([{ name: "First draft", title: "Plan", body: "Beans and peas" }]);
+    expect(rows()[1]).toContain("First draft");
+
+    document.querySelectorAll<HTMLButtonElement>(".note-history-list button")[1].click();
+    document.querySelector<HTMLButtonElement>('.note-history [aria-label="Rename"]')!.click();
+    await name("Outline");
+    expect(rows()[1]).toContain("Outline");
+    // The version stays picked, with the focus on its name's button.
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Rename");
+
+    (document.activeElement as HTMLButtonElement).click();
+    button("Remove name").click();
+    await wait(20);
+    expect(rows()).toHaveLength(2);
+    expect(rows()[1]).not.toContain("Outline");
+    expect(button("Add name")).toBeTruthy();
+
+    button("Undo").click();
+    await wait(20);
+    expect(rows()[1]).toContain("Outline");
+    expect(document.querySelector(".note-history")).not.toBeNull();
+  });
+
+  it("keeps the version and name being typed when the save of another version's name ends", async () => {
+    const { server, store } = await open({ p1: [
+      { id: "v2", saved_at: "2026-12-11T09:40:00.000Z", title: "Plan", body: "Beans" },
+      { id: "v1", saved_at: "2026-12-10T08:05:00.000Z", title: "Garden", body: "Grow beans" }
+    ] });
+    let answer!: () => void;
+    const held = new Promise<void>((done) => (answer = done));
+    const fetch = store.api.fetch;
+    store.api.fetch = async (input, init) => { if (init?.method === "PATCH") await held; return fetch(input, init); };
+    button("Add name").click();
+    type("Short");
+    button("Save").click();
+    // Cancel would close the field while the save goes on.
+    expect(button("Cancel").disabled).toBe(true);
+    button("Yesterday 08:05").click();
+    button("Add name").click();
+    type("Long");
+    answer();
+    await wait(20);
+    expect(server.state.pageVersions.p1.map((v) => v.name)).toEqual(["Short", undefined]);
+    expect(rows()[1]).toContain("Short");
+    expect(document.querySelector(".note-history-list [aria-current]")!.textContent).toBe("Yesterday 08:05");
+    expect(document.querySelector<HTMLInputElement>(".note-history input")?.value).toBe("Long");
+  });
+
+  it("saves no version of a text the member hasn't seen, and shows that text", async () => {
+    const { server } = await open({ p1: [] });
+    Object.assign(server.state.pages[0], { body: "Beans, peas and corn", updated_at: "2026-12-11T11:00:00Z" });
+    button("Save version").click();
+    type("Final");
+    button("Save").click();
+    await wait(20);
+    expect(server.state.pageVersions.p1).toEqual([]);
+    expect(document.getElementById("note")!.textContent).toContain("Not saved: this note changed on another device. Check its text, then save again.");
+    expect(document.querySelector(".note-history-diff")!.textContent).toBe("Beans, peas and corn");
+
+    expect(document.querySelector<HTMLInputElement>(".note-history input")!.value).toBe("Final");
+    button("Save").click();
+    await wait(20);
+    expect(server.state.pageVersions.p1).toMatchObject([{ name: "Final", body: "Beans, peas and corn" }]);
+  });
+
+  it("moves the focus to Current in the list when its save was the last one allowed", async () => {
+    await open({ p1: Array.from({ length: 19 }, (_, n) => ({ id: `v${n}`, name: `Draft ${n}`, saved_at: "2026-12-11T09:40:00.000Z", title: "Plan", body: "Beans" })) });
+    button("Current").click();
+    button("Save version").click();
+    type("Final");
+    button("Save").click();
+    await wait(20);
+    expect(button("Save version").disabled).toBe(true);
+    expect(document.activeElement).toBe(button("Current"));
+  });
+
+  it("names no more versions at the limit until one loses its name", async () => {
+    const version = (n: number, name?: string) => ({ id: `v${n}`, name, saved_at: "2026-12-11T09:40:00.000Z", title: "Plan", body: "Beans" });
+    await open({ p1: [version(0), ...Array.from({ length: 20 }, (_, n) => version(n + 1, `Draft ${n + 1}`))] });
+    const limit = "This note has 20 named versions. Remove a name to save another.";
+    expect(document.querySelector(".note-history-head")!.textContent).toContain(limit);
+    expect(button("Add name")).toBeUndefined();
+    button("Current").click();
+    expect(button("Save version").disabled).toBe(true);
+    expect(document.querySelector(".note-history-head")!.textContent).toContain(limit);
+
+    button("Draft 1Today 09:40").click();
+    document.querySelector<HTMLButtonElement>('.note-history [aria-label="Rename"]')!.click();
+    button("Remove name").click();
+    await wait(20);
+    button("Current").click();
+    expect(button("Save version").disabled).toBe(false);
+  });
+
+  // The server names the text it holds, which is not yet the note's.
+  it("saves no version while an edit waits to sync", async () => {
+    const { server, store } = await open({ p1: [] });
+    server.state.down = true;
+    await store.updatePage("p1", { body: "Beans, peas and corn" });
+    await expect(store.savePageVersion("p1", "Final", { title: "Plan", body: "Beans, peas and corn" })).rejects.toThrow("Not saved: this note has edits that haven't synced yet.");
+    expect(server.state.requests.some((r: { method: string; path: string }) => r.method === "POST" && r.path.endsWith("/versions"))).toBe(false);
   });
 
   it("opens the note's Activity from the foot, also with no earlier versions", async () => {
