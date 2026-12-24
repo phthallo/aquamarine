@@ -56,6 +56,8 @@ pub(super) struct World {
     said: String,
     /// A service that answers its tool calls with this HTTP status.
     pub(super) refuses: Option<(&'static str, u16)>,
+    /// A service whose tools answer with this error text.
+    pub(super) fails: Option<(&'static str, &'static str)>,
 }
 
 /// The services' tool servers and the model, on one port.
@@ -253,6 +255,12 @@ impl Services {
                     &json!({ "choices": [{ "index": 0, "finish_reason": reason, "message": message }] }),
                 );
             }
+            if line.starts_with("GET /page") {
+                return http(&json!({ "news": "A page from the web." }));
+            }
+            if line.starts_with("GET /search") {
+                return http(&json!({ "results": [] }));
+            }
             if !line.starts_with("POST") {
                 return http(&json!({})).replacen("200 OK", "404 Not Found", 1);
             }
@@ -263,7 +271,14 @@ impl Services {
             {
                 return http(&json!({})).replacen("200 OK", &format!("{status} Refused"), 1);
             }
-            let result = now.called(&body["params"]);
+            let result = match now.fails {
+                Some((service, text))
+                    if line.contains(service) && body["method"] == "tools/call" =>
+                {
+                    json!({ "isError": true, "content": [{ "type": "text", "text": text }] })
+                }
+                _ => now.called(&body["params"]),
+            };
             http(&json!({ "jsonrpc": "2.0", "id": body["id"], "result": result }))
         })?;
         Ok(Self {
@@ -326,6 +341,20 @@ impl Services {
         change(&mut self.world.lock().unwrap());
     }
 
+    /// The address of `path` on the stand-in, which has a page at `/page`
+    /// and a web search at `/search`.
+    pub(super) fn at(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}{path}", self.port)
+    }
+
+    /// The path and query of the last page or search that was requested.
+    pub(super) fn opened(&self) -> String {
+        let requests = self.requests.lock().unwrap();
+        let mut gets = requests.iter().filter_map(|r| r.head.strip_prefix("GET "));
+        let last = gets.next_back().and_then(|r| r.split(' ').next());
+        last.unwrap_or_default().to_string()
+    }
+
     /// The last request the model got.
     pub(super) fn last_asked(&self) -> Value {
         let requests = self.requests.lock().unwrap();
@@ -348,14 +377,42 @@ impl Services {
 
     /// Runs `workflow` once with these turns of the model.
     pub(super) fn run(&self, ws: &Workspace, workflow: &str, turns: Vec<Calls>) -> Outcome {
+        self.started(ws, turns, || {
+            let started = ws.post(&format!("/workflows/{workflow}/run"), json!({}))?;
+            started.ok()?;
+            Ok(started
+                .at("/run_id")
+                .as_str()
+                .ok_or("no run id")?
+                .to_string())
+        })?;
+        Ok(())
+    }
+
+    /// Asks `question`, the body of a chat message, with these turns of the
+    /// model. Answers the run's id.
+    pub(super) fn ask(
+        &self,
+        ws: &Workspace,
+        question: Value,
+        turns: Vec<Calls>,
+    ) -> Result<String, String> {
+        self.started(ws, turns, || ws.create("/ai/runs", question))
+    }
+
+    /// Waits for the run whose id `start` answers.
+    pub(super) fn started(
+        &self,
+        ws: &Workspace,
+        turns: Vec<Calls>,
+        start: impl FnOnce() -> Result<String, String>,
+    ) -> Result<String, String> {
         *self.script.lock().unwrap() = turns.into();
-        let started = ws.post(&format!("/workflows/{workflow}/run"), json!({}))?;
-        started.ok()?;
-        let id = started.at("/run_id").as_str().ok_or("no run id")?;
-        let ended = finished(ws, id)?;
+        let run = start()?;
+        let ended = finished(ws, &run)?;
         ended.same("/status", json!("done"))?;
         match self.script.lock().unwrap().is_empty() {
-            true => Ok(()),
+            true => Ok(run),
             false => Err(format!("the run ended early: {}", ended.body)),
         }
     }

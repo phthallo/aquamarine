@@ -56,6 +56,7 @@ mod values;
 pub(crate) mod web_fetch;
 pub mod web_search;
 pub(crate) mod workspace;
+mod written;
 pub(crate) use workspace::research;
 pub(crate) use workspace::task_agents;
 
