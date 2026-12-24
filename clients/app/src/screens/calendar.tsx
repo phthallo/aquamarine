@@ -927,7 +927,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
 
   const newEvent = () => {
     const [hh, mm] = store().pref("work_start").split(":").map(Number);
-    const start = instant(mode() === "day" ? anchor() : today(), hh || 9, mm || 0, zone());
+    const { from, to } = range();
+    const day = today() >= from && today() <= to ? today() : from;
+    const start = instant(day, hh || 9, mm || 0, zone());
     editEvent({ start, end: new Date(start.getTime() + 3600000) });
   };
 
