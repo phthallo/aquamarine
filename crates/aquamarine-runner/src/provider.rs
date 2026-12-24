@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use aquamarine_core::agent::{Device, Stop, Turn, anthropic_turn, openai_turn};
-use aquamarine_core::provider_error;
+use aquamarine_core::provider_error::{self, Endpoint};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 use zeroize::Zeroize;
@@ -139,45 +139,26 @@ impl Device for Runner<'_> {
             });
         };
         let status = response.status();
-        let model = &self.key.model;
-        match status {
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                return Err(Stop::provider(format!(
-                    "{name} rejected the key. Check it in Settings > Models and tools."
-                )));
-            }
-            StatusCode::NOT_FOUND if anthropic => {
-                return Err(Stop::provider(format!(
-                    "{name} does not know the model {model}."
-                )));
-            }
-            StatusCode::NOT_FOUND => {
-                return Err(Stop::provider(format!(
-                    "{name} does not know the model {model}, or the base URL is wrong."
-                )));
-            }
-            StatusCode::TOO_MANY_REQUESTS => {
-                return Err(Stop::provider(format!(
-                    "{name} is rate limiting requests. Try again in a minute."
-                )));
-            }
-            s if !s.is_success() => {
-                let request_id = ["request-id", "x-request-id"]
-                    .iter()
-                    .find_map(|header| response.headers().get(*header)?.to_str().ok())
-                    .map(str::to_string);
-                let text = response.text().await.unwrap_or_default();
-                let error =
-                    provider_error::read(&name, s.as_u16(), &text, None, request_id.as_deref());
-                eprintln!(
-                    "aquamarine-runner: the AI provider answered {} ({}, request {})",
-                    s.as_u16(),
-                    error.kind,
-                    error.request_id
-                );
-                return Err(Stop::refused(error));
-            }
-            _ => {}
+        if !status.is_success() {
+            let request_id = ["request-id", "x-request-id"]
+                .iter()
+                .find_map(|header| response.headers().get(*header)?.to_str().ok())
+                .map(str::to_string);
+            let text = response.text().await.unwrap_or_default();
+            let to = Endpoint {
+                name: &name,
+                model: &self.key.model,
+                anthropic,
+            };
+            let error =
+                provider_error::read(&to, status.as_u16(), &text, None, request_id.as_deref());
+            eprintln!(
+                "aquamarine-runner: the AI provider answered {} ({}, request {})",
+                status.as_u16(),
+                error.kind,
+                error.request_id
+            );
+            return Err(Stop::refused(error));
         }
         let unreadable =
             || Stop::provider(format!("{name} sent an answer that could not be read."));

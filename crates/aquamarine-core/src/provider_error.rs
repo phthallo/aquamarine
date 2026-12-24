@@ -1,5 +1,6 @@
 //! What an AI provider's error answer says, in the words a run's error
 //! shows, for the server, the runner and the app.
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::untrusted;
@@ -9,16 +10,52 @@ const REASON_CHARS: usize = 200;
 /// A reason that repeats this many characters in a row of the request is
 /// left out.
 const QUOTE_CHARS: usize = 24;
-const THINKING: &str = "it refused the model's earlier steps. Try again";
+
+/// Why a provider did not answer a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cause {
+    /// It refused the key.
+    Key,
+    /// It does not know the model.
+    Model,
+    /// The account has no credit left.
+    Balance,
+    /// The request is too long for the model.
+    TooLong,
+    RateLimit,
+    Overloaded,
+    /// An error on the provider's side.
+    Server,
+    /// It refused the thinking blocks it was sent back.
+    Thinking,
+    /// It refused the request for another reason.
+    Refused,
+}
+
+impl Cause {
+    /// Whether the same request may work later.
+    pub fn passing(self) -> bool {
+        matches!(self, Self::RateLimit | Self::Overloaded | Self::Server)
+    }
+}
+
+/// The provider a request was sent to.
+pub struct Endpoint<'a> {
+    pub name: &'a str,
+    pub model: &'a str,
+    /// Whether it takes the Messages API, whose base URL is rarely the
+    /// member's own.
+    pub anthropic: bool,
+}
 
 pub struct ProviderError {
     /// The run's error.
     pub message: String,
-    /// Whether the provider refused the thinking blocks it was sent back.
-    pub thinking: bool,
-    /// The provider's name for the error, for the log.
+    pub cause: Cause,
+    /// The provider's name for the error.
     pub kind: String,
-    /// The provider's id of the request, for the log.
+    /// The provider's id of the request.
     pub request_id: String,
 }
 
@@ -26,14 +63,15 @@ pub struct ProviderError {
 /// is the answer's header, if it had one. `sent` is the request's JSON, with
 /// which the message may hold the provider's own reason. That reason can
 /// quote a few words of the request, so a run on a device, whose notes the
-/// server must not see, gives none and gets only the reasons in [`known`].
+/// server must not see, gives none and gets only the messages of [`told`].
 pub fn read(
-    name: &str,
+    to: &Endpoint,
     status: u16,
     body: &str,
     sent: Option<&str>,
     request_id: Option<&str>,
 ) -> ProviderError {
+    let name = to.name;
     let body: Value = serde_json::from_str(body).unwrap_or_default();
     let error = &body["error"];
     let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
@@ -46,20 +84,19 @@ pub fn read(
         .into_iter()
         .find(|kind| !kind.is_empty())
         .unwrap_or_default();
-    let known = known(status, &kind, &code, said);
-    let reason = known
-        .map(str::to_string)
-        .or_else(|| one_line(said).filter(|line| sent.is_some_and(|sent| !repeats(line, sent))));
-    let message = match reason {
-        Some(reason) if reason.ends_with(['.', '!', '?', '…']) => {
-            format!("{name} returned an error ({status}): {reason}")
+    let cause = cause(status, &kind, &code, said);
+    let message = told(to, status, cause).unwrap_or_else(|| {
+        match one_line(said).filter(|line| sent.is_some_and(|sent| !repeats(line, sent))) {
+            Some(reason) if reason.ends_with(['.', '!', '?', '…']) => {
+                format!("{name} returned an error ({status}): {reason}")
+            }
+            Some(reason) => format!("{name} returned an error ({status}): {reason}."),
+            None => format!("{name} returned an error ({status})."),
         }
-        Some(reason) => format!("{name} returned an error ({status}): {reason}."),
-        None => format!("{name} returned an error ({status})."),
-    };
+    });
     ProviderError {
         message,
-        thinking: known == Some(THINKING),
+        cause,
         kind: plain(&kind),
         request_id: plain(
             body["request_id"]
@@ -70,29 +107,63 @@ pub fn read(
     }
 }
 
-/// The reasons with words of our own, which hold no text of the request.
-fn known(status: u16, kind: &str, code: &str, said: &str) -> Option<&'static str> {
+/// An empty balance comes with several statuses, OpenAI's with 429, so the
+/// body is read before the status.
+fn cause(status: u16, kind: &str, code: &str, said: &str) -> Cause {
     let said = said.to_lowercase();
-    if status == 400
-        && said.contains("thinking")
-        && (said.contains("block") || said.contains("signature"))
-    {
-        Some(THINKING)
-    } else if status == 402
+    if status == 402
         || kind == "billing_error"
-        || code == "insufficient_quota"
+        || [kind, code].contains(&"insufficient_quota")
         || said.contains("credit balance is too low")
     {
-        Some("the account's credit balance is too low")
-    } else if status == 413
-        || code == "context_length_exceeded"
-        || said.contains("prompt is too long")
-        || said.contains("maximum context length")
-    {
-        Some("the request is too long for this model")
-    } else {
-        None
+        return Cause::Balance;
     }
+    match status {
+        400 if said.contains("thinking")
+            && (said.contains("block") || said.contains("signature")) =>
+        {
+            Cause::Thinking
+        }
+        401 | 403 => Cause::Key,
+        404 => Cause::Model,
+        429 => Cause::RateLimit,
+        // Some local servers answer this with a 500.
+        _ if status == 413
+            || code == "context_length_exceeded"
+            || said.contains("prompt is too long")
+            || said.contains("maximum context length") =>
+        {
+            Cause::TooLong
+        }
+        529 => Cause::Overloaded,
+        500.. => Cause::Server,
+        _ => Cause::Refused,
+    }
+}
+
+/// The message in words of our own, which holds no text of the request; none
+/// for a cause that only the provider's own message explains.
+fn told(to: &Endpoint, status: u16, cause: Cause) -> Option<String> {
+    let Endpoint { name, model, .. } = to;
+    Some(match cause {
+        Cause::Key => format!("{name} rejected the key. Check it in Settings > Models and tools."),
+        Cause::Model if to.anthropic => format!("{name} does not know the model {model}."),
+        Cause::Model => {
+            format!("{name} does not know the model {model}, or the base URL is wrong.")
+        }
+        Cause::RateLimit => format!("{name} is rate limiting requests. Try again in a minute."),
+        Cause::Overloaded => format!("{name} is overloaded. Try again in a minute."),
+        Cause::Balance => {
+            format!("{name} returned an error ({status}): the account's credit balance is too low.")
+        }
+        Cause::TooLong => {
+            format!("{name} returned an error ({status}): the request is too long for this model.")
+        }
+        Cause::Thinking => format!(
+            "{name} returned an error ({status}): it refused the model's earlier steps. Try again."
+        ),
+        Cause::Server | Cause::Refused => return None,
+    })
 }
 
 /// The provider's message on one line, cut to `REASON_CHARS`.
@@ -150,6 +221,12 @@ mod tests {
 
     use super::*;
 
+    const CLAUDE: Endpoint = Endpoint {
+        name: "Claude",
+        model: "claude-opus-5-6",
+        anthropic: true,
+    };
+
     #[test]
     fn a_provider_error_gives_a_short_reason_without_long_quotes_of_the_request() {
         let sent = json!({ "model": "m", "messages": [
@@ -181,6 +258,11 @@ mod tests {
                 400,
                 json!({ "error": { "message": "Too many tokens", "type": "invalid_request_error", "code": "context_length_exceeded" } }).to_string(),
                 "Claude returned an error (400): the request is too long for this model.",
+            ),
+            (
+                500,
+                json!({ "error": { "message": "This model's maximum context length is 4096 tokens" } }).to_string(),
+                "Claude returned an error (500): the request is too long for this model.",
             ),
             (
                 400,
@@ -217,11 +299,15 @@ mod tests {
                 "Claude returned an error (502).",
             ),
         ] {
-            let error = read("Claude", status, &body, Some(&sent), None);
+            let error = read(&CLAUDE, status, &body, Some(&sent), None);
             assert_eq!(error.message, message);
-            assert_eq!(error.thinking, body.contains("signature"), "{message}");
+            assert_eq!(
+                error.cause == Cause::Thinking,
+                body.contains("signature"),
+                "{message}"
+            );
         }
-        let cut = read("Claude", 400, &anthropic("x", &long), Some(&sent), None).message;
+        let cut = read(&CLAUDE, 400, &anthropic("x", &long), Some(&sent), None).message;
         assert!(cut.chars().count() < 240 && cut.ends_with("word…"), "{cut}");
     }
 
@@ -238,17 +324,43 @@ mod tests {
             ),
         ] {
             let body = json!({ "error": { "message": said } }).to_string();
-            assert_eq!(read("Claude", 400, &body, None, None).message, message);
+            assert_eq!(read(&CLAUDE, 400, &body, None, None).message, message);
+        }
+    }
+
+    #[test]
+    fn an_empty_balance_is_told_apart_from_a_rate_limit_with_the_same_status() {
+        let openai = |kind: &str, code: &str| {
+            json!({ "error": { "message": "You exceeded your current quota.", "type": kind, "code": code } })
+                .to_string()
+        };
+        for (body, cause, message, passing) in [
+            (
+                openai("insufficient_quota", "insufficient_quota"),
+                Cause::Balance,
+                "Claude returned an error (429): the account's credit balance is too low.",
+                false,
+            ),
+            (
+                openai("requests", "rate_limit_exceeded"),
+                Cause::RateLimit,
+                "Claude is rate limiting requests. Try again in a minute.",
+                true,
+            ),
+        ] {
+            let error = read(&CLAUDE, 429, &body, None, None);
+            assert_eq!((error.cause, error.message.as_str()), (cause, message));
+            assert_eq!(error.cause.passing(), passing);
         }
     }
 
     #[test]
     fn the_log_gets_the_kind_and_the_request_id_as_plain_words() {
         let body = json!({ "error": { "type": "invalid_request_error\nfake line", "message": "No" }, "request_id": "req_1" }).to_string();
-        let error = read("Claude", 400, &body, None, Some("req_header"));
+        let error = read(&CLAUDE, 400, &body, None, Some("req_header"));
         assert_eq!(error.kind, "invalid_request_errorfakeline");
         assert_eq!(error.request_id, "req_1");
-        let error = read("Claude", 400, "{}", None, Some("req_header"));
+        let error = read(&CLAUDE, 400, "{}", None, Some("req_header"));
         assert_eq!(error.request_id, "req_header");
     }
 }

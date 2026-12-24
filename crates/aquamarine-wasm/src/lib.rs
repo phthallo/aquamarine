@@ -20,7 +20,7 @@ use aquamarine_core::note_agents;
 use aquamarine_core::note_search;
 use aquamarine_core::note_write::log;
 use aquamarine_core::plan;
-use aquamarine_core::provider_error;
+use aquamarine_core::provider_error::{self, Endpoint};
 use aquamarine_core::record_links;
 use aquamarine_core::recurrence::{Freq, Rule};
 use aquamarine_core::untrusted;
@@ -378,16 +378,27 @@ pub fn reader_notes(answer: &str, source: &str) -> Option<String> {
 }
 
 /// A provider's error answer as JSON, for device_loop.ts: `message` for the
-/// run's error, `kind` and `request_id` for the log, and whether the
-/// provider refused the `thinking` it was sent back.
+/// run's error, its `cause`, and `kind` and `request_id` for the log.
 #[wasm_bindgen]
-pub fn provider_error(name: &str, status: u16, body: &str, request_id: Option<String>) -> String {
-    let error = provider_error::read(name, status, body, None, request_id.as_deref());
+pub fn provider_error(
+    name: &str,
+    model: &str,
+    anthropic: bool,
+    status: u16,
+    body: &str,
+    request_id: Option<String>,
+) -> String {
+    let to = Endpoint {
+        name,
+        model,
+        anthropic,
+    };
+    let error = provider_error::read(&to, status, body, None, request_id.as_deref());
     json!({
         "message": error.message,
+        "cause": error.cause,
         "kind": error.kind,
         "request_id": error.request_id,
-        "thinking": error.thinking,
     })
     .to_string()
 }
