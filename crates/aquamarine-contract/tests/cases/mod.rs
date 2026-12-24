@@ -52,6 +52,7 @@ mod slack;
 mod sync;
 mod task_agents;
 mod tasks;
+mod thinking;
 mod view_feeds;
 mod web;
 mod workflow_notices;
@@ -132,6 +133,7 @@ pub fn all() -> Vec<Case> {
         search_first::CASES,
         slack::CASES,
         mail::CASES,
+        thinking::CASES,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().copied())

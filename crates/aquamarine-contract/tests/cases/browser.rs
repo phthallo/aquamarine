@@ -21,6 +21,7 @@ pub const CASES: &[Case] = &[
     case("browser/encrypted-notes", encrypted_notes),
     case("browser/suggested-by-an-ask", suggested),
     case("browser/sites-and-working-row", sites_and_working_row),
+    case("browser/refused-thinking", refused_thinking),
 ];
 
 const SCOPES: &[&str] = &["browser:tasks"];
@@ -55,25 +56,44 @@ fn with_model(
     answers: Vec<Value>,
     check: impl Fn(&Workspace, &Requests) -> Outcome,
 ) -> Outcome {
+    let answer = move |_: &Delivery, seen: usize| {
+        let message = &answers[seen.min(answers.len() - 1)];
+        let body = json!({ "choices": [{ "index": 0, "message": message, "finish_reason": "tool_calls" }] });
+        ("200 OK", body)
+    };
+    with_endpoint(env, "openai", answer, check)
+}
+
+/// Runs `check` in a workspace whose model is an endpoint of `kind` that
+/// answers each request with the status and body from `answer`.
+fn with_endpoint(
+    env: &Env,
+    kind: &str,
+    answer: impl Fn(&Delivery, usize) -> (&'static str, Value) + Send + 'static,
+    check: impl Fn(&Workspace, &Requests) -> Outcome,
+) -> Outcome {
     let requests: Requests = Arc::default();
     let stop = Arc::new(AtomicBool::new(false));
     let port = super::ai::free_port()?;
-    let listener = super::ai::listen_raw(port, requests.clone(), stop.clone(), move |_, seen| {
-        let message = &answers[seen.min(answers.len() - 1)];
-        let body =
-            json!({ "choices": [{ "index": 0, "message": message, "finish_reason": "tool_calls" }] })
-                .to_string();
-        format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        )
-    })?;
+    let listener = super::ai::listen_raw(
+        port,
+        requests.clone(),
+        stop.clone(),
+        move |request, seen| {
+            let (status, body) = answer(request, seen);
+            let body = body.to_string();
+            format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        },
+    )?;
     let result = (|| {
         let ws = env.workspace()?;
         env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
         ws.create(
             "/ai/providers",
-            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"),
+            json!({ "name": "Local", "kind": kind, "base_url": format!("http://127.0.0.1:{port}/v1"),
                 "model": "llama3", "selected": true }),
         )?;
         check(&ws, &requests)
@@ -590,6 +610,59 @@ fn payment_without_approval(env: &Env) -> Outcome {
         ends(&mut events, "failed")?;
         ws.get(&format!("/ai/runs/{task}"))?
             .same("/status", json!("failed"))
+    })
+}
+
+/// Thinking that the provider refused is not sent again at a later turn, and
+/// the thinking after it is.
+fn refused_thinking(env: &Env) -> Outcome {
+    let said = |signature: &str, name: &str, input: Value| {
+        json!({ "role": "assistant", "stop_reason": "tool_use", "content": [
+            { "type": "thinking", "thinking": "", "signature": signature },
+            { "type": "tool_use", "id": format!("call_{name}"), "name": name, "input": input },
+        ] })
+    };
+    let answer = move |request: &Delivery, seen: usize| {
+        if request.body.contains("first-thinking") {
+            let error = json!({ "type": "invalid_request_error", "message": "messages.1.content.0: Invalid `signature` in `thinking` block." });
+            return (
+                "400 Bad Request",
+                json!({ "type": "error", "error": error }),
+            );
+        }
+        let answer = match seen {
+            0 => said(
+                "planning",
+                "propose_sites",
+                json!({ "title": "Lamp price", "sites": [{ "url": SHOP }] }),
+            ),
+            1 => said("first-thinking", "open", json!({ "url": SHOP })),
+            // The request at 2 is refused.
+            3 => said("second-thinking", "read", json!({ "tab": "t1" })),
+            _ => said("last", "finish", json!({ "summary": "Done." })),
+        };
+        ("200 OK", answer)
+    };
+    with_endpoint(env, "anthropic", answer, |ws, requests| {
+        let task = ready(ws)?;
+        let (tab, mut events) = Tab::run(ws, &task, "never")?;
+        tab.done(&action(&mut events, "open")?, opened())?;
+        tab.done(&action(&mut events, "read")?, read("Price €49.90"))?;
+        tab.done(&action(&mut events, "finish")?, json!({}))?;
+        ends(&mut events, "finished")?;
+
+        let requests = requests.lock().unwrap();
+        let held = |signature: &str| -> Vec<bool> {
+            let sent = requests.iter();
+            sent.map(|r| r.body.contains(signature)).collect()
+        };
+        if held("first-thinking") != [false, false, true, false, false]
+            || held("second-thinking") != [false, false, false, false, true]
+        {
+            let sent: Vec<&str> = requests.iter().map(|r| r.body.as_str()).collect();
+            return Err(format!("the requests were {sent:?}"));
+        }
+        Ok(())
     })
 }
 

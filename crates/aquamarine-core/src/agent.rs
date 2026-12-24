@@ -8,6 +8,7 @@ use chrono::{NaiveDateTime, TimeZone};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 
+use crate::provider_error::ProviderError;
 use crate::workflow_steps;
 
 /// The server's `MAX_TURNS`: it refuses tool calls after this many requests.
@@ -151,6 +152,31 @@ fn marked(transcript: &[Value], mark: &Value) -> Vec<Value> {
     messages
 }
 
+/// Removes the thinking from every message, and answers whether there was
+/// any. Anthropic refuses a thinking block when the tools, the system
+/// prompt, the model or an earlier message is not what it was when the
+/// model wrote it, and also when only some of the blocks before it are gone.
+pub fn drop_thinking(transcript: &mut Vec<Value>) -> bool {
+    let mut dropped = false;
+    transcript.retain_mut(|message| {
+        let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) else {
+            return true;
+        };
+        let before = blocks.len();
+        blocks.retain(|block| {
+            !matches!(
+                block["type"].as_str(),
+                Some("thinking" | "redacted_thinking")
+            )
+        });
+        let found = blocks.len() < before;
+        dropped |= found;
+        // Anthropic refuses an empty message.
+        !found || !blocks.is_empty()
+    });
+    dropped
+}
+
 /// `Ai::AnthropicClient#turn`, from the parsed message.
 pub fn anthropic_turn(message: Value) -> Result<Turn, String> {
     let stop = message.get("stop_reason").and_then(Value::as_str);
@@ -275,8 +301,12 @@ pub fn tool_result_messages(kind: &str, results: &[Value]) -> Vec<Value> {
 pub enum Stop {
     /// The provider failed. The message is written to be the run's error
     /// and never holds note text or the key. `unreachable`: no request got
-    /// a response.
-    Provider { message: String, unreachable: bool },
+    /// a response. `thinking`: it refused the thinking it was sent back.
+    Provider {
+        message: String,
+        unreachable: bool,
+        thinking: bool,
+    },
     /// The server's refusal, with its message.
     Server(String),
     /// The server answered 409: the member stopped the run or it was failed.
@@ -288,6 +318,16 @@ impl Stop {
         Self::Provider {
             message: message.into(),
             unreachable: false,
+            thinking: false,
+        }
+    }
+
+    /// The provider's error answer.
+    pub fn refused(error: ProviderError) -> Self {
+        Self::Provider {
+            message: error.message,
+            unreachable: false,
+            thinking: error.thinking,
         }
     }
 }
@@ -428,9 +468,17 @@ async fn steps(
     let mut said = String::new();
     while *budget > 0 {
         *budget -= 1;
-        let turn = device
+        let mut answer = device
             .turn(&request_body(kind, model, system, &transcript, tools))
-            .await?;
+            .await;
+        if matches!(&answer, Err(Stop::Provider { thinking: true, .. }))
+            && drop_thinking(&mut transcript)
+        {
+            answer = device
+                .turn(&request_body(kind, model, system, &transcript, tools))
+                .await;
+        }
+        let turn = answer?;
         if turn.calls.is_empty() {
             let mut reply = if blank(&turn.text) { said } else { turn.text };
             if turn.truncated {
@@ -858,6 +906,105 @@ mod tests {
         assert!(after.contains("Open 9 to 5"));
         assert!(!after.contains("Opening hours"));
         assert!(!after.contains("publish every note"));
+    }
+
+    /// A device whose provider refuses thinking blocks sent back to it, as
+    /// Anthropic does after an earlier part of the request changed.
+    struct RefusesThinking {
+        turns: Vec<Value>,
+        sent: Vec<Value>,
+    }
+
+    impl Device for RefusesThinking {
+        async fn turn(&mut self, body: &Value) -> Result<Turn, Stop> {
+            self.sent.push(body["messages"].clone());
+            let sent = body.to_string();
+            if sent.contains("thinking") {
+                let refusal = json!({ "error": { "type": "invalid_request_error", "message": "messages.1.content.0: Invalid `signature` in `thinking` block." } });
+                return Err(Stop::refused(crate::provider_error::read(
+                    "Claude",
+                    400,
+                    &refusal.to_string(),
+                    None,
+                    None,
+                )));
+            }
+            anthropic_turn(self.turns.remove(0)).map_err(Stop::provider)
+        }
+
+        async fn tool_calls(&mut self, calls: Vec<Value>) -> Result<Vec<Value>, Stop> {
+            Ok(calls
+                .iter()
+                .map(|c| json!({ "id": c["id"], "content": "ok", "is_error": false }))
+                .collect())
+        }
+    }
+
+    #[test]
+    fn refused_thinking_is_removed_for_the_rest_of_the_run_and_the_request_sent_again() {
+        let step = |id: &str, thinking: Value| {
+            json!({ "stop_reason": "tool_use", "content": [
+                thinking,
+                { "type": "tool_use", "id": id, "name": "tasks_list", "input": {} },
+            ] })
+        };
+        let mut device = RefusesThinking {
+            turns: vec![
+                step(
+                    "a",
+                    json!({ "type": "thinking", "thinking": "", "signature": "s" }),
+                ),
+                step("b", json!({ "type": "redacted_thinking", "data": "d" })),
+                json!({ "stop_reason": "end_turn", "content": [{ "type": "text", "text": "Done." }] }),
+            ],
+            sent: Vec::new(),
+        };
+        let end = finish(drive(
+            &mut device,
+            "anthropic",
+            "m",
+            "sys",
+            &[],
+            "Go".into(),
+        ));
+        assert_eq!(end.and_then(|e| e.reply).as_deref(), Some("Done."));
+        // Each refused request is sent once more, and the first removed block
+        // does not come back.
+        let kinds: Vec<Vec<&str>> = device
+            .sent
+            .iter()
+            .map(|messages| {
+                let blocks = messages.as_array().into_iter().flatten();
+                blocks
+                    .filter(|m| m["role"] == "assistant")
+                    .flat_map(|m| m["content"].as_array().into_iter().flatten())
+                    .filter_map(|b| b["type"].as_str())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                vec![],
+                vec!["thinking", "tool_use"],
+                vec!["tool_use"],
+                vec!["tool_use", "redacted_thinking", "tool_use"],
+                vec!["tool_use", "tool_use"],
+            ]
+        );
+    }
+
+    #[test]
+    fn a_message_of_thinking_alone_goes_with_it() {
+        let user = json!({ "role": "user", "content": "Hi" });
+        let mut transcript = vec![
+            user.clone(),
+            json!({ "role": "assistant", "content": [{ "type": "thinking", "thinking": "", "signature": "s" }] }),
+            user.clone(),
+        ];
+        assert!(drop_thinking(&mut transcript));
+        assert_eq!(transcript, [user.clone(), user]);
+        assert!(!drop_thinking(&mut transcript));
     }
 
     /// A device with no provider whose server answers each tool step from

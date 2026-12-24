@@ -19,6 +19,7 @@ use aquamarine_core::markdown::highlight;
 use aquamarine_core::note_agents;
 use aquamarine_core::note_write::log;
 use aquamarine_core::plan;
+use aquamarine_core::provider_error;
 use aquamarine_core::recurrence::{Freq, Rule};
 use aquamarine_core::untrusted;
 use aquamarine_core::workflow_steps;
@@ -366,6 +367,21 @@ pub fn reader_body(kind: &str, model: &str, source: &str, text: &str) -> String 
 #[wasm_bindgen]
 pub fn reader_notes(answer: &str, source: &str) -> Option<String> {
     untrusted::reader_notes(answer, source)
+}
+
+/// A provider's error answer as JSON, for device_loop.ts: `message` for the
+/// run's error, `kind` and `request_id` for the log, and whether the
+/// provider refused the `thinking` it was sent back.
+#[wasm_bindgen]
+pub fn provider_error(name: &str, status: u16, body: &str, request_id: Option<String>) -> String {
+    let error = provider_error::read(name, status, body, None, request_id.as_deref());
+    json!({
+        "message": error.message,
+        "kind": error.kind,
+        "request_id": error.request_id,
+        "thinking": error.thinking,
+    })
+    .to_string()
 }
 
 /// What the run with tools is given when the reader gave no notes.

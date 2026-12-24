@@ -1,10 +1,11 @@
 //! The member's AI provider and the run-bound tool endpoint, for the
 //! shared loop. Matches `providerTurn` in `clients/app/src/device_loop.ts`:
-//! one retry, errors that name the status only (a provider's error body can
-//! quote the prompt), and the key in memory for this run only.
+//! one retry, errors without the provider's own text (which can quote the
+//! prompt), and the key in memory for this run only.
 use std::time::Duration;
 
 use aquamarine_core::agent::{Device, Stop, Turn, anthropic_turn, openai_turn};
+use aquamarine_core::provider_error;
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 use zeroize::Zeroize;
@@ -133,6 +134,7 @@ impl Device for Runner<'_> {
                 Stop::Provider {
                     message: format!("Could not reach {name}."),
                     unreachable: true,
+                    thinking: false,
                 }
             });
         };
@@ -160,10 +162,20 @@ impl Device for Runner<'_> {
                 )));
             }
             s if !s.is_success() => {
-                return Err(Stop::provider(format!(
-                    "{name} returned an error ({}).",
-                    s.as_u16()
-                )));
+                let request_id = ["request-id", "x-request-id"]
+                    .iter()
+                    .find_map(|header| response.headers().get(*header)?.to_str().ok())
+                    .map(str::to_string);
+                let text = response.text().await.unwrap_or_default();
+                let error =
+                    provider_error::read(&name, s.as_u16(), &text, None, request_id.as_deref());
+                eprintln!(
+                    "aquamarine-runner: the AI provider answered {} ({}, request {})",
+                    s.as_u16(),
+                    error.kind,
+                    error.request_id
+                );
+                return Err(Stop::refused(error));
             }
             _ => {}
         }

@@ -2,13 +2,14 @@
 // member's AI provider itself, and sends each tool call to the server's
 // run-bound endpoint, which applies the same tools and limits as a server
 // run. Ported from `aquamarine-core/src/agent.rs` (`request_body`,
-// `anthropic_turn`, `openai_turn`, `tool_result_messages`), which the
-// server and the runner use and this must keep matching.
+// `anthropic_turn`, `openai_turn`, `tool_result_messages`,
+// `drop_thinking`), which the server and the runner use and this must keep
+// matching.
 import { ApiError, type Api } from "./api";
 import { inTauri } from "./platform";
 import type { DeviceLoopOffer, DeviceTool, DeviceToolCall, DeviceToolResult, ProviderKey, WorkflowStep } from "./types";
 import { wasmReady } from "./wasm";
-import { reader_body, reader_failed, reader_notes, steps_ai_text, steps_fill, steps_reply, steps_stopped } from "./wasm/aquamarine_wasm.js";
+import { provider_error, reader_body, reader_failed, reader_notes, steps_ai_text, steps_fill, steps_reply, steps_stopped } from "./wasm/aquamarine_wasm.js";
 // Loaded with this module rather than on its own: alone, the build's chunk
 // merging puts it in a chunk loaded at startup.
 export { draftingApi } from "./drafts";
@@ -30,12 +31,15 @@ interface Result { id: unknown; content: unknown; error: boolean }
 
 // An error to finish the run with. Its message never holds note text or
 // the key. `unreachable`: the request failed before any response, as a
-// refused cross-origin request or a lost network does.
+// refused cross-origin request or a lost network does. `thinking`: the
+// provider refused the thinking blocks it was sent back.
 class ProviderError extends Error {
   unreachable: boolean;
-  constructor(message: string, unreachable = false) {
+  thinking: boolean;
+  constructor(message: string, unreachable = false, thinking = false) {
     super(message);
     this.unreachable = unreachable;
+    this.thinking = thinking;
   }
 }
 
@@ -89,6 +93,20 @@ function openaiArguments(args: unknown) {
   }
 }
 
+const isThinking = (block: Message | null) => block?.type === "thinking" || block?.type === "redacted_thinking";
+
+// The transcript without its thinking blocks, and without a message that
+// held nothing else. Null when it has no thinking.
+function withoutThinking(transcript: Message[]): Message[] | null {
+  const holds = (m: Message) => Array.isArray(m.content) && m.content.some(isThinking);
+  if (!transcript.some(holds)) return null;
+  return transcript.flatMap((message) => {
+    if (!holds(message)) return [message];
+    const content = (message.content as Message[]).filter((b) => !isThinking(b));
+    return content.length ? [{ ...message, content }] : [];
+  });
+}
+
 function openaiTurn(name: string, answer: Message): Turn {
   const choice = Array.isArray(answer.choices) ? answer.choices[0] : null;
   if (!choice) throw new ProviderError(`${name} sent an empty answer.`);
@@ -125,8 +143,18 @@ async function providerFetch(api: Api): Promise<ProviderFetch> {
   return (url, init) => fetch(url, { ...init, headers: { ...init.headers, Origin: "" }, maxRedirections: 0 });
 }
 
+// The error for an answer with an error status. Neither it nor the log gets
+// text of the answer, which can quote the prompt.
+async function refused(name: string, response: Response) {
+  const text = await response.text().catch(() => "");
+  await wasmReady;
+  const id = response.headers.get("request-id") ?? response.headers.get("x-request-id") ?? undefined;
+  const error: { message: string; kind: string; request_id: string; thinking: boolean } = JSON.parse(provider_error(name, response.status, text, id));
+  console.warn("The AI provider answered with an error", { status: response.status, kind: error.kind, request_id: error.request_id });
+  return new ProviderError(error.message, false, error.thinking);
+}
+
 // One request, retried once on a failed connection, 408, 409, 429 or 5xx.
-// Errors name the status only: a provider's error body can quote the prompt.
 async function providerTurn(fetchFn: ProviderFetch, key: ProviderKey, body: Message): Promise<Turn> {
   const base = key.base_url.replace(/\/+$/, "");
   let name: string;
@@ -162,7 +190,7 @@ async function providerTurn(fetchFn: ProviderFetch, key: ProviderKey, body: Mess
   if (status === 401 || status === 403) throw new ProviderError(`${name} rejected the key. Check it in Settings > Models and tools.`);
   if (status === 404) throw new ProviderError(anthropic ? `${name} does not know the model ${key.model}.` : `${name} does not know the model ${key.model}, or the base URL is wrong.`);
   if (status === 429) throw new ProviderError(`${name} is rate limiting requests. Try again in a minute.`);
-  if (status < 200 || status > 299) throw new ProviderError(`${name} returned an error (${status}).`);
+  if (status < 200 || status > 299) throw await refused(name, response);
   let answer: Message;
   try {
     answer = await response.json();
@@ -277,11 +305,17 @@ async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: { 
   const key = await api.aiProviderKey(offer.provider_id);
   used.endpoint = key.base_url.replace(/\/+$/, "");
   const fetchFn = stoppable(await providerFetch(api), stop);
-  const transcript: Message[] = [{ role: "user", content: userText }];
+  let transcript: Message[] = [{ role: "user", content: userText }];
+  const ask = () => providerTurn(fetchFn, key, requestBody(key.kind, key.model, offer.system_prompt, transcript, offer.tools));
   let said = "";
   while (budget.left > 0) {
     budget.left--;
-    const turn = await providerTurn(fetchFn, key, requestBody(key.kind, key.model, offer.system_prompt, transcript, offer.tools));
+    const turn = await ask().catch((e) => {
+      const kept = e instanceof ProviderError && e.thinking ? withoutThinking(transcript) : null;
+      if (!kept) throw e;
+      transcript = kept;
+      return ask();
+    });
     if (!turn.calls.length) {
       let reply = blank(turn.text) ? said : turn.text;
       if (turn.truncated) reply += "\n\n(The reply was cut off at the length limit.)";

@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use aquamarine_core::agent::{
-    Call, Turn, anthropic_turn, now_line, openai_turn, request_body, tool_result_messages,
-    user_message, written_line,
+    Call, Turn, anthropic_turn, drop_thinking, now_line, openai_turn, request_body,
+    tool_result_messages, user_message, written_line,
 };
 use aquamarine_core::labels::{self, Kind, Rule, Sink, Verdict};
 use aquamarine_core::note_write::section;
@@ -429,15 +429,35 @@ fn status_words(status: ActionStatus) -> &'static str {
     }
 }
 
+/// A failed request to the provider.
+pub(super) struct Failed {
+    /// The run's error, except for a keyed run, because it may hold the
+    /// provider's own text.
+    pub(super) message: String,
+    /// Whether the same request may work later.
+    pub(super) passing: bool,
+    /// Whether the provider refused the thinking it was sent back.
+    pub(super) thinking: bool,
+}
+
+/// For a message in the server's own words only.
+impl From<String> for Failed {
+    fn from(message: String) -> Self {
+        Self {
+            passing: transient(&message),
+            thinking: false,
+            message,
+        }
+    }
+}
+
 /// Why a run stopped early.
 pub(super) enum Stop {
     /// The server's own sentence for why the run stopped, which is the
     /// run's error.
     Provider(String),
-    /// `Ai::ProviderError` from the provider's call: its message, which may
-    /// hold the provider's own text, is the run's error, except for a keyed
-    /// run.
-    Model(String),
+    /// `Ai::ProviderError` from the provider's call.
+    Model(Failed),
     /// A failure on the server's side, such as a database error; the reason
     /// is logged and the run's error is `SERVER_ERROR`.
     Broken(&'static str),
@@ -694,8 +714,11 @@ async fn run_steps(
                     Err(Stop::Provider(message)) => {
                         return Err(Stop::Provider(failed(&outputs, &message)));
                     }
-                    Err(Stop::Model(message)) => {
-                        return Err(Stop::Model(failed(&outputs, &message)));
+                    Err(Stop::Model(error)) => {
+                        return Err(Stop::Model(Failed {
+                            message: failed(&outputs, &error.message),
+                            ..error
+                        }));
                     }
                     Err(stop) => return Err(stop),
                 }
@@ -711,7 +734,7 @@ pub(super) fn run_error(id: Uuid, keyed: bool, stop: Stop) -> Option<String> {
     match stop {
         Stop::Provider(message) => Some(message),
         Stop::Model(_) if keyed => Some(MODEL_ERROR.to_string()),
-        Stop::Model(message) => Some(message),
+        Stop::Model(error) => Some(error.message),
         Stop::Broken(reason) => {
             tracing::error!(%id, reason, "an AI run failed");
             Some(SERVER_ERROR.to_string())
@@ -736,7 +759,7 @@ async fn end(
     if keyed {
         transcript.clear();
     }
-    let passing = matches!(&outcome, Err(Stop::Model(message)) if transient(message));
+    let passing = matches!(&outcome, Err(Stop::Model(error)) if error.passing);
     let (reply, mut question, error) = match outcome {
         Ok((reply, question)) => (Some(reply), question, None),
         Err(stop) => match run_error(id, keyed, stop) {
@@ -789,19 +812,17 @@ async fn end(
     Ok(finished)
 }
 
-/// Whether a provider's error is one that may pass: it could not be
-/// reached, the answer broke off, it is rate limiting or overloaded, or it
-/// failed on its side (5xx). A refused key, an unknown model or an answer
-/// that does not parse fails the same way again.
-pub(super) fn transient(message: &str) -> bool {
-    // A workflow step's error ends with the provider's own.
-    let message = message.rsplit(" stopped: ").next().unwrap_or(message);
+/// Whether an error in the server's own words is one that may pass: the
+/// provider could not be reached, the answer broke off, or it is rate
+/// limiting or overloaded. A refused key, an unknown model or an answer that
+/// does not parse fails the same way again. An error status is decided in
+/// `providers::refused`.
+fn transient(message: &str) -> bool {
     message.starts_with("Could not reach ")
         || [
             "closed before the answer finished",
             "is rate limiting requests",
             "is overloaded",
-            "returned an error (5",
         ]
         .iter()
         .any(|said| message.contains(said))
@@ -857,13 +878,18 @@ async fn drive(
         seen: Seen::default(),
         shown,
     };
+    let mut definitions = calls.tools.definitions();
     for _ in 0..if light { LIGHT_TURNS } else { MAX_TURNS } {
         still_running(pool, run.id).await?;
         if let Some(workflow) = reads {
             let mut conn = pool.acquire().await?;
             keyed_reads(&mut conn, run, workflow, ws.zone).await?;
         }
-        let definitions = calls.tools.definitions();
+        let offered = calls.tools.definitions();
+        if offered != definitions {
+            drop_thinking(transcript);
+            definitions = offered;
+        }
         let turn = turn(
             pool,
             run.id,
@@ -1830,7 +1856,7 @@ async fn device_run(conn: &mut PgConnection, id: Uuid) -> Result<Run, Stop> {
 fn refusal(stop: &Stop, id: Uuid) -> ApiError {
     match stop {
         Stop::Cancelled => ApiError::new(StatusCode::CONFLICT, RUN_ENDED),
-        Stop::Provider(message) | Stop::Model(message) => {
+        Stop::Provider(message) | Stop::Model(Failed { message, .. }) => {
             params::invalid(std::slice::from_ref(message))
         }
         Stop::Broken(reason) => {
@@ -1936,11 +1962,30 @@ async fn add_usage(pool: &PgPool, run: Uuid, input: i64, output: i64) -> Result<
     Ok(())
 }
 
+/// `request`, sent once more without the transcript's thinking when the
+/// provider refuses that thinking, which it does before it answers any text.
+pub(super) async fn turn(
+    pool: &PgPool,
+    run: Uuid,
+    before: Option<&str>,
+    provider: &Provider,
+    system: &str,
+    transcript: &mut Vec<Value>,
+    tools: &[Value],
+) -> Result<Turn, Stop> {
+    match request(pool, run, before, provider, system, transcript, tools).await {
+        Err(Stop::Model(error)) if error.thinking && drop_thinking(transcript) => {
+            request(pool, run, before, provider, system, transcript, tools).await
+        }
+        answer => answer,
+    }
+}
+
 /// One streamed request to the provider, off the async workers. The reply
-/// text is stored on the run as it arrives. If the turn fails, the run's
+/// text is stored on the run as it arrives. If the request fails, the run's
 /// reply goes back to `before`, so a failed run never ends on half a
 /// sentence.
-pub(super) async fn turn(
+async fn request(
     pool: &PgPool,
     run: Uuid,
     before: Option<&str>,
@@ -1969,12 +2014,12 @@ pub(super) async fn turn(
         if anthropic {
             anthropic_messages_streamed(&provider, &body, &mut on_text, &stop).and_then(|answer| {
                 let used = tokens_of(&answer);
-                anthropic_turn(answer).map(|turn| (turn, used))
+                Ok((anthropic_turn(answer)?, used))
             })
         } else {
             openai_chat_streamed(&provider, &body, &mut on_text, &stop).and_then(|answer| {
                 let used = tokens_of(&answer);
-                openai_turn(provider.name(), &answer).map(|turn| (turn, used))
+                Ok((openai_turn(provider.name(), &answer)?, used))
             })
         }
     })
@@ -1988,7 +2033,7 @@ pub(super) async fn turn(
             }
             Ok(Ok(turn))
         }
-        Ok(Err(message)) => Ok(Err(message)),
+        Ok(Err(error)) => Ok(Err(error)),
         Err(panic) => Err(panic),
     };
     watcher.abort();
@@ -1999,7 +2044,7 @@ pub(super) async fn turn(
     let answer = match answer {
         Ok(Ok(turn)) => return Ok(turn),
         Ok(Err(_)) if stopped.load(Ordering::Relaxed) => return Err(Stop::Cancelled),
-        Ok(Err(message)) => Stop::Model(message),
+        Ok(Err(error)) => Stop::Model(error),
         Err(_) => Stop::Broken("the provider call panicked"),
     };
     // A failed reset is skipped so that the provider's error still reaches
@@ -2197,6 +2242,9 @@ async fn opening(
         let text = first_text(conn, ws, run, tools, true).await?;
         return Ok(vec![user_message(text)]);
     }
+    // The settings, notes and tools that the system prompt lists, or the
+    // model, can have changed since, and the provider then refuses it.
+    drop_thinking(&mut transcript);
     let before: Value = previous.try_get("context")?;
     let before_at: NaiveDateTime = previous.try_get("created_at")?;
     let page_changed = match open_page_id(&run.context) {
@@ -4818,18 +4866,11 @@ mod tests {
                 true,
             ),
             ("Claude is overloaded. Try again in a minute.", true),
-            ("OpenRouter returned an error (502).", true),
             (
                 "The connection to Claude closed before the answer finished.",
                 true,
             ),
-            (
-                "Step 1: Done\nStep 2 stopped: Could not reach Claude.",
-                true,
-            ),
-            ("Claude returned an error (401).", false),
             ("Claude returned an error (invalid_request_error).", false),
-            ("Step 1 stopped: Unknown tool tasks_frob.", false),
         ] {
             assert_eq!(transient(message), retried, "{message}");
         }
@@ -4844,8 +4885,12 @@ mod tests {
         for (stop, keyed, error) in [
             (Stop::Provider(said.into()), false, Some(said)),
             (Stop::Provider(said.into()), true, Some(said)),
-            (Stop::Model(model.into()), false, Some(model)),
-            (Stop::Model(model.into()), true, Some(MODEL_ERROR)),
+            (Stop::Model(model.to_string().into()), false, Some(model)),
+            (
+                Stop::Model(model.to_string().into()),
+                true,
+                Some(MODEL_ERROR),
+            ),
             (Stop::Broken("a database read failed"), false, Some(server)),
             (Stop::Broken("a call panicked"), true, Some(server)),
             (Stop::Cancelled, false, None),

@@ -13,14 +13,18 @@ use serde_json::{Map, Value, json};
 /// An answer from a user's endpoint: the whole body, or a reader for the
 /// events of a successful streamed answer.
 pub(super) enum Reply {
-    Whole(u16, String),
+    Whole {
+        status: u16,
+        text: String,
+        request_id: Option<String>,
+    },
     Events(u16, ureq::BodyReader<'static>),
 }
 
 impl Reply {
     pub(super) fn status(&self) -> u16 {
         match self {
-            Self::Whole(status, _) | Self::Events(status, _) => *status,
+            Self::Whole { status, .. } | Self::Events(status, _) => *status,
         }
     }
 }
@@ -36,13 +40,21 @@ pub(super) fn reply(
 ) -> Option<Reply> {
     let response = result.ok()?;
     let status = response.status().as_u16();
+    let request_id = ["request-id", "x-request-id"]
+        .iter()
+        .find_map(|name| response.headers().get(*name)?.to_str().ok())
+        .map(str::to_string);
     let mut body = response.into_body();
     if (200..300).contains(&status) && body.mime_type() == Some("text/event-stream") {
         let reader = body.into_with_config().limit(STREAM_LIMIT).reader();
         return Some(Reply::Events(status, reader));
     }
     let text = body.read_to_string().ok()?;
-    Some(Reply::Whole(status, text))
+    Some(Reply::Whole {
+        status,
+        text,
+        request_id,
+    })
 }
 
 /// How long a stream may wait for its first bytes, which can follow a long
@@ -64,7 +76,7 @@ pub(super) fn read<A: Accumulator>(
     stop: &AtomicBool,
 ) -> Result<Value, String> {
     match reply {
-        Reply::Whole(_, text) => serde_json::from_str(&text)
+        Reply::Whole { text, .. } => serde_json::from_str(&text)
             .map_err(|_| format!("{name} sent an answer that is not JSON.")),
         Reply::Events(_, reader) => {
             let read = events(

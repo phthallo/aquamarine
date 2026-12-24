@@ -1134,9 +1134,10 @@ fn check_only(
     ))
 }
 
+/// The checks, or a log line without the error, which can quote the note.
 fn logged(checked: Result<Vec<Vec<Check>>, String>) -> Option<Vec<Vec<Check>>> {
     checked
-        .inspect_err(|error| tracing::warn!(stage = "checks", %error, "the mistake check failed"))
+        .inspect_err(|_| tracing::warn!(stage = "checks", "the mistake check failed"))
         .ok()
 }
 
