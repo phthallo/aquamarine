@@ -1,7 +1,7 @@
 import { createSignal } from "solid-js";
 import { ApiError } from "../api";
 import { MAX_CHARS, MAX_PARAGRAPHS, paragraphHash } from "../ai_suggest";
-import { contextText, noteStructure, plainLine, type Block } from "../suggestions";
+import { contextText, noteStructure, plainLine, typedText, type Block } from "../suggestions";
 import type { AiSuggestionAnswer, AiSuggestionRequest } from "../types";
 import { formatMoney, formatNumber, type NumberLocale } from "./calc";
 
@@ -64,8 +64,10 @@ export const lineKey = (context: string, text: string) => `value:${paragraphHash
 export function valueLines(blocks: Block[]): (ValueLine | null)[] {
   const places = noteStructure(blocks);
   return blocks.map((block, i) => {
-    const text = block.text.trimEnd();
-    if (block.heading != null || places[i].leadIn || text.length > MAX_CHARS || plainLine(text).length < MIN_TEXT) return null;
+    const text = typedText(block).trimEnd();
+    // In the rich editor `block.text` is all masks for a line of only links
+    // and code, which isn't sent.
+    if (block.heading != null || places[i].leadIn || !plainLine(block.text) || text.length > MAX_CHARS || plainLine(text).length < MIN_TEXT) return null;
     const context = places[i].chain.length ? contextText(blocks, places[i]) : "";
     return { block: i, key: lineKey(context, text), text, context };
   });
