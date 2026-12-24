@@ -16,7 +16,7 @@ const tasks = [
 ];
 
 async function setup() {
-  const server = fakeServer({ tasks });
+  const server = fakeServer({ tasks: structuredClone(tasks) });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   return { server, store };
@@ -57,6 +57,22 @@ describe("views screen filters", () => {
     const columns = [...board.el.querySelectorAll(".vcol")].map((c) => [...c.querySelectorAll(".vcard .vtitle")].map((n) => n.textContent));
     expect(columns).toEqual([["Buy milk", "Write report"], [], [], ["Filed taxes"]]);
     expect(titles(viewsScreen(store, nav, "planner", { scope: "local" }).el)).not.toContain("Filed taxes");
+  });
+
+  it("says that nothing matches only when no row is left, finished ones included", async () => {
+    const { store } = await setup();
+    const { el } = viewsScreen(store, nav, "list", { scope: "local" });
+    pickTag(el, "home");
+    el.querySelector<HTMLButtonElement>(".vcard .check-btn")!.click();
+    await vi.waitFor(() => expect(store.tasks.get("t1")!.status).toBe("done"));
+    expect(titles(el)).toEqual(["Buy milk"]);
+    expect(el.textContent).not.toContain("Nothing matches these filters");
+
+    const search = el.querySelector<HTMLInputElement>("input[type=search]")!;
+    search.value = "no such task";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(el.textContent).toContain("Nothing matches these filters"));
+    expect(titles(el)).toEqual([]);
   });
 
   it("keeps a local filter to its own screen", async () => {
