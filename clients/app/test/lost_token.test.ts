@@ -167,6 +167,29 @@ describe("a sign-in after the keychain lost the token", () => {
     await vi.waitFor(() => expect(sent()).toBe(1));
   });
 
+  it("never sends as the next person what a launcher took before it knew who was signed in", async () => {
+    server.state.down = true;
+    const main = await open(), launcher = await open(true);
+    await launcher.capture("Call mum");
+    expect(launcher.personId()).toBeNull();
+    main.dropSession();
+    await signIn(main, BEN);
+    // The launcher hears of it only now, after the sign-in cleared the mark.
+    await launcher.switchWorkspace("a2");
+    launcher.stop();
+    server.state.down = false;
+    // An outbox is taken over only where locks tell that its window is closed.
+    const locks = { request: (_name: string, _options: object, run: (lock: unknown) => unknown) => Promise.resolve(run({})), query: async () => ({ held: [] }) };
+    Object.defineProperty(navigator, "locks", { value: locks, configurable: true });
+    try {
+      await main.refresh();
+      await synced(main);
+      expect([main.personId(), sent()]).toEqual(["u2", 0]);
+    } finally {
+      delete (navigator as { locks?: unknown }).locks;
+    }
+  });
+
   it("reaches a launcher that still holds the last person's token", async () => {
     const launcher = await open(true);
     await synced(launcher);

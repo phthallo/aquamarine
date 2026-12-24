@@ -103,7 +103,7 @@ On the calendar and in extension views, ink is tied to a box rather than to word
 | Switch workspace | As navigate away. |
 | Window hidden or closed | A group not yet saved is saved when the page is hidden. |
 | Server unreachable | Groups and erases are kept on the device. They are sent in order at the next sync, or when the app next opens, even if the note stays closed. The device copy is shown meanwhile. |
-| Signed out | Unsent groups stay on the device under that workspace and are sent at the next sign-in. |
+| Signed out | Unsent groups and erases stay on the device and are sent when the person who made them next opens that workspace. Anyone else who signs in on the device doesn't see them. If the session ends before the app learns who is signed in, those made in it are deleted ([signing in](../start/sign-in.md#finishing)). |
 | Key unavailable | Writing a group that cannot be sealed keeps it on screen for this session only. Groups that cannot be opened are listed under Loose ink. |
 
 ## Edge cases

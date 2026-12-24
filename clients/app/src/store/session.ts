@@ -223,9 +223,10 @@ export abstract class StoreSession extends StoreSaved {
       if (keep && this._outboxKey == null && unsent && this.server && this.accountId) {
         this._outboxKey = `${this.server}|${this.accountId}|${this.me?.user?.id ?? UNKNOWN_PERSON}|tab-${this._tab}-${crypto.randomUUID()}`;
         // No one used the workspace here before: the writes are whoever's
-        // session this is.
+        // session this is. Once another window signed in, the mark is that
+        // person's.
         const last = lastPerson(this.server, this.accountId);
-        if (!this.me && this.read(last) == null) this.write(last, `${UNKNOWN_PERSON}:${this.sessionMark()}`);
+        if (!this.me && this.sessionCurrent && this.read(last) == null) this.write(last, `${UNKNOWN_PERSON}:${this.sessionMark()}`);
       }
       key = this._outboxKey;
       saved = keep && unsent ? this.snapshot() : null;

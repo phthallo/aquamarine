@@ -111,6 +111,24 @@ export abstract class StoreSaved extends StoreViews {
     return mark;
   }
 
+  // Who makes a write now, kept with one that waits outside the outbox: the
+  // person, or their session until the app knows who they are.
+  get writer() {
+    return this.personId() ?? `${UNKNOWN_PERSON}:${this.sessionCurrent ? this.sessionMark() : ""}`;
+  }
+  // The `writer` of this session's writes from before the app knew the person.
+  get sessionWriter() {
+    return this.sessionCurrent ? `${UNKNOWN_PERSON}:${this.read("session_mark")}` : null;
+  }
+  // Whether the person signed in now made a write kept with `writer`. Null
+  // when no one can be found to have made it: its session ended before the
+  // app knew the person.
+  wrote(writer: string): boolean | null {
+    if (!writer.startsWith(`${UNKNOWN_PERSON}:`)) return writer === this.personId();
+    const session = this.sessionWriter;
+    return session === null ? false : writer === session || null;
+  }
+
   // Persistence ------------------------------------------------------------
 
   // Writes the workspace's records and outbox to storage. Page and event
