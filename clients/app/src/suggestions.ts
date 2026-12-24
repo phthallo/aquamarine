@@ -193,7 +193,7 @@ function mentions(text: string, vocab: Vocabulary): Suggestion[] {
     for (const entry of vocab.candidates(word.toLowerCase())) {
       const refs = entry.refs.filter((r) => r.kind === "record" && r.prefix === m[1]);
       const end = after + entry.name.length;
-      if (!refs.length || open.slice(after, end).replace(/\s+/g, " ").toLowerCase() !== entry.name || (end < open.length && WORD_CHAR.test(open[end]))) continue;
+      if (!refs.length || open.slice(after, end).replace(/[^\S\n]+/g, " ").toLowerCase() !== entry.name || (end < open.length && WORD_CHAR.test(open[end]))) continue;
       out.push({ from: m.index, to: end, text: text.slice(m.index, end), kind: "record", refs, confidence: 0.9 });
       break;
     }
@@ -278,7 +278,8 @@ export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate
     for (const entry of vocab.candidates(w[0].toLowerCase())) {
       const end = start + entry.name.length;
       const seen = masked.slice(start, end);
-      if (seen.replace(/\s+/g, " ").toLowerCase() !== entry.name || (end < masked.length && WORD_CHAR.test(masked[end]))) continue;
+      // A name has no line break: accepting it would take the break out.
+      if (seen.replace(/[^\S\n]+/g, " ").toLowerCase() !== entry.name || (end < masked.length && WORD_CHAR.test(masked[end]))) continue;
       const kind = entry.refs[0].kind;
       // A lower-case single word that names a note ("ideas") is usually
       // just the word; one that names a person ("greg") is usually them.
@@ -361,6 +362,12 @@ const LINE_MARKERS = /^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+|>\s
 
 // The text of `block` with its inline code, as the editor gives it back.
 export const typedText = (block: Block) => block.words ?? block.text;
+
+// The line of `text` that holds the character at `at`.
+export function lineAt(text: string, at: number) {
+  const end = text.indexOf("\n", at);
+  return text.slice(at > 0 ? text.lastIndexOf("\n", at - 1) + 1 : 0, end < 0 ? text.length : end);
+}
 
 export function plainLine(text: string) {
   return text.replace(LINE_MARKERS, "").replaceAll(MASK, "").trim();

@@ -1412,8 +1412,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     // The model's word on whether a proposal is the writer's own outranks
     // the device's reading of the note. Questions and cancellations stay
     // quiet even with Always.
-    const contextOf = (block: Block | undefined, owner?: number) => {
-      const c = owner != null ? (owner >= OWNER_AT ? 1 : owner) : block ? contextAt(ctx, typedText(block)) : ctx.score;
+    const contextOf = (block: Block | undefined, from: number, owner?: number) => {
+      const c = owner != null ? (owner >= OWNER_AT ? 1 : owner) : block ? contextAt(ctx, typedText(block), from - block.from) : ctx.score;
       return s.anyway() && c > 0 && c < 1 ? Math.max(c, OVERRIDDEN) : c;
     };
     // Capture read the whole entry when it made a task from it.
@@ -1446,7 +1446,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const at = block ? moment(v.to, block, caret, caretBlock) : "settle";
       // A day gone by is a record of what happened, not a plan.
       const day = v.kind === "date" ? (v.refs[0] as DateRef).date : null;
-      const context = day && day < today ? 0 : contextOf(block);
+      const context = day && day < today ? 0 : contextOf(block, v.from);
       const d = decide({ kind, p, autonomy: autonomy[kind], moment: at, counts: counts[kind], context });
       // Only on a line that reads as a to-do: a day in a paragraph of prose
       // stays a suggestion.
@@ -1542,7 +1542,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const day = fieldsDay(sug.fields);
       const same = kind === "task" || kind === "event" ? sameFor(s, item.block, item.from, item.to, day, sug.same_as ?? null) : null;
       const target: { to: SameTarget; p: number } | null = same ? { to: { record: same.record }, p: same.p } : named ? { to: { link: named }, p: sug.same_as!.p } : null;
-      const context = contextOf(item.block, sug.owner);
+      const context = contextOf(item.block, item.from, sug.owner);
       const own = decide({ kind, p: sug.confidence, autonomy: autonomy[kind], moment: at, counts: counts[kind], context });
       let linked = target && linkWins(kind, sug.confidence, target.p) && ((kind !== "task" && kind !== "event") || context >= QUIET_BELOW) ? decide({ kind: "link", p: target.p, autonomy: autonomy.link, moment: at, counts: counts.link, context }) : "hide";
       // Linking without asking only on the server's word, not the device's guess.

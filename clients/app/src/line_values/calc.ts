@@ -504,7 +504,7 @@ const JOINED = /\d{3,}-\d{3,}/;
 // calculation. `text` is the line as written, with any list marker.
 export function calculate(text: string, opts: CalcOptions): Calculation | null {
   const locale = opts.locale ?? EN;
-  if (text.includes(MASK) || /[`|]|\]\(|\[\[|^\s*#/.test(text)) return null;
+  if (text.includes(MASK) || /[`|\n]|\]\(|\[\[|^\s*#/.test(text)) return null;
   const body = text.replace(LINE_MARKER, "").trim();
   const ghost = /=\s*$/.test(body);
   const expr = body.replace(/=\s*$/, "").trim();

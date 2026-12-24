@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { sourceBlocks, SuggestionTracker, Vocabulary, type Known } from "../src/suggestions";
+import { fromMarkdown } from "../src/editor/markdown_doc";
+import { richBlocks } from "../src/editor/suggest_rich";
+import { lineAt, sourceBlocks, SuggestionTracker, Vocabulary, type Known } from "../src/suggestions";
 import { contextAt, noteContext } from "../src/note_context";
 import { todoLines } from "../src/todo_lines";
 import { decide } from "../src/suggest_policy";
@@ -15,8 +17,7 @@ const known: Known = {
 // and events on Suggest: "auto", "show", or left out when nothing is offered. A line
 // offers one from a day on it (note_suggestions.tsx localKind) or from
 // reading as a to-do (todoLines), weighed by the note's context.
-function offered(title: string, body: string) {
-  const blocks = sourceBlocks(body);
+function offered(title: string, body: string, blocks = sourceBlocks(body)) {
   const visible = new SuggestionTracker(() => new Vocabulary(known), { today: () => TUESDAY }).update({ blocks, caret: null, changed: false }).visible;
   const context = noteContext({ title, body, people: known.records.map((r) => r.name) });
   const todos = todoLines(blocks);
@@ -26,10 +27,11 @@ function offered(title: string, body: string) {
     const p = Math.max(day?.confidence ?? 0, todos.get(i) ?? 0);
     if (!p) return;
     const kind = b.task || todos.has(i) ? "task" : "event";
-    const decision = decide({ kind, p, autonomy: kind === "task" ? "auto" : "suggest", moment: "settle", context: contextAt(context, b.text) });
+    const at = day ? day.from - b.from : 0;
+    const decision = decide({ kind, p, autonomy: kind === "task" ? "auto" : "suggest", moment: "settle", context: contextAt(context, b.text, at) });
     if (decision === "hide") return;
     const ref = day?.refs[0];
-    out[b.text.replace(/^\s*-\s+/, "")] = { decision, ...(kind === "task" ? { due: ref?.kind === "date" ? ref.date : null } : {}) };
+    out[lineAt(b.text, at).replace(/^\s*-\s+/, "")] = { decision, ...(kind === "task" ? { due: ref?.kind === "date" ? ref.date : null } : {}) };
   });
   return out;
 }
@@ -180,9 +182,17 @@ const NOTES: { name: string; title: string; body: string; want: Record<string, s
       "",
       "**10:52** should i call the bank friday?",
       "",
+      "**10:58** tired",
+      "yoga friday called off",
+      "",
+      // Shift+Enter in Edit writes the backslash.
+      "**11:01** choir friday called off\\",
+      "tired",
+      "",
       "**11:05** pay rent tomorrow",
       "",
-      "**11:20** lunch with Alice on thursday"
+      "**11:20** quiet morning",
+      "lunch with Alice on thursday"
     ].join("\n"),
     want: { "pay rent tomorrow": "auto", "lunch with Alice on thursday": "show" }
   }
@@ -195,6 +205,13 @@ describe("whole notes: tasks and events only where they are the writer's", () =>
       expect(decisions(note.title, note.body)).toEqual(note.want);
     });
   }
+
+  // The rich editor has all lines of an entry in one block.
+  it("reads each line of a journal entry by itself in the rich editor", () => {
+    const { title, body, want } = NOTES.find((n) => n.name.startsWith("journal entries"))!;
+    const rich = offered(title, body, richBlocks(fromMarkdown(body).doc));
+    expect(Object.fromEntries(Object.entries(rich).map(([line, o]) => [line, o.decision]))).toEqual(want);
+  });
 
   it("never applies anything without asking where the person chose Suggest anyway", () => {
     expect(decide({ kind: "task", p: 0.9, autonomy: "auto", moment: "settle", context: 0.9 })).toBe("show");

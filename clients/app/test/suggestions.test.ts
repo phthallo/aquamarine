@@ -23,6 +23,10 @@ describe("finding suggestions", () => {
     ]);
   });
 
+  it("matches no name across a line break", () => {
+    expect(found("met Ada\nLovelace, then @Grace\nHopper")).toEqual([["Ada", "note"], ["@Grace", "record"]]);
+  });
+
   it("underlines a person written in lower case and a name typed after a prefix, but not everyday words", () => {
     const known: Known = {
       notes: [{ id: "n1", title: "Ideas", aliases: [] }],
