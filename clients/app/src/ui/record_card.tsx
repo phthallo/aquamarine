@@ -34,7 +34,7 @@ export function recordIcon(store: Store, ref: string, label: string): Component<
 // muted, since the note's own text already holds it.
 export function fillPill(el: HTMLElement, pill: Pill | null, saved: string) {
   el.classList.toggle("missing", pill == null);
-  el.title = pill == null ? `${saved} cannot be read right now` : "";
+  el.title = pill == null ? `${saved} cannot be read right now` : pill.title ?? "";
   const icon = pill && iconElement(pill.icon);
   if (icon) el.replaceChildren(icon, pill!.text);
   else el.textContent = pill?.text ?? saved;
@@ -47,7 +47,8 @@ export function RecordCard(props: { store: Store; nav: Pick<Nav, "go">; record: 
   const first = () => { const [e, r] = parts(props.record); return savedPill(props.store, e, r, props.label); };
   const [live] = createResource(() => [props.record, props.label] as const, ([ref, label]) => {
     const [e, r] = parts(ref);
-    return referencePill(props.store, e, r, label).catch(() => null);
+    // A card stands for the record itself, so it has the current title.
+    return referencePill(props.store, e, r, parseCoreRef(ref) ? "" : label).catch(() => null);
   });
   const pill = (): Pill | null => (live.state === "ready" ? live() ?? null : first());
   return (

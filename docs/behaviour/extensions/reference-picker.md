@@ -56,7 +56,7 @@ Each key typed searches the extension's records again. The search reads as the e
 
 Enter, Tab or a click on a row replaces the typed prefix and name with the reference and a trailing space, and puts the cursor after it. The reference stores the record's name as saved, with the prefix, and the address `aquamarine:<extension>/<record id>`.
 
-The pill shows the record's current name, so a rename shows in every note. Until the name loads it shows the saved label. When the record cannot be read (the extension is off, the record is gone, or its key is locked), the pill reads "Not available" and its tooltip says "<saved label> cannot be read right now". Clicking a pill opens the record in the extension's tab. When the extension is off, a note reads "Turn on <name> under Settings, Extensions to open this." When it is not installed, "This links to the <extension> extension, which is not installed."
+The pill shows the record's current name, so a rename shows in every note. Until the name loads it shows the saved label. A pill for a task or event, such as one that `task:` inserted, keeps the words saved in the note after a rename, and its tooltip has the current title. It shows the current title only when the link was saved without words. When the record cannot be read (the extension is off, the record is gone, or its key is locked), the pill reads "Not available" and its tooltip says "<saved label> cannot be read right now". Clicking a pill opens the record in the extension's tab. When the extension is off, a note reads "Turn on <name> under Settings, Extensions to open this." When it is not installed, "This links to the <extension> extension, which is not installed."
 
 ## Modifiers
 

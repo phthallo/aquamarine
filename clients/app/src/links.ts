@@ -13,8 +13,6 @@ import { keysFor } from "./collection_keys";
 import { linkIndexFor } from "./link_index";
 import { ApiError } from "./api";
 import { isClosed } from "./task_status";
-import { dateOrder, datePhrases } from "./date_phrases";
-import { wasmReady } from "./wasm";
 
 export { parseAnyRef, parseCoreRef, type AnyRef, type CoreKind } from "./references";
 
@@ -81,6 +79,9 @@ export function coreMatches(store: Store, kind: CoreKind, query: string, pageId:
     .slice(0, SUGGESTIONS).map((s) => ({ id: `${kind}-${s.id}`, title: s.label, subtitle: null }));
 }
 
+// Saved in a plain note in place of an encrypted event's name.
+const EVENT_KIND = "Event";
+
 // The name a note saves for a record of `claim`. A link's label is stored
 // with the note, so when the record's collection is encrypted and notes are
 // not, the note keeps the kind of record instead of its name. The pill still
@@ -89,29 +90,23 @@ export async function savedName(store: Store, claim: ReferenceEntry): Promise<st
   const collection = claim.extensionId === CORE ? (claim.keyword === "event" ? "calendar_events" : null) : claim.collection;
   if (!collection) return null;
   const keys = keysFor(store);
-  const kind = claim.extensionId === CORE ? "Event" : claim.extensionName;
+  const kind = claim.extensionId === CORE ? EVENT_KIND : claim.extensionName;
   try { await keys.ready(); } catch { return kind; }
   return keys.encrypted(claim.extensionId, collection) && !keys.encrypted(CORE, "pages") ? kind : null;
 }
 
 // What a reference pill shows: the record's current name, after the icon
 // of its claim when it has one, else after its prefix. A link to a task or
-// event that holds a day or time keeps its own words, as the title rarely has
-// the day. Null when the record cannot be read.
+// event shows the words saved in it, which are the person's own, and has the
+// current title as its tooltip. Null when the record cannot be read.
 export async function referencePill(store: Store, extensionId: string, recordId: string, saved: string): Promise<Pill | null> {
   const core = parseCoreRef(`${extensionId}/${recordId}`);
   const label = core
     ? await coreLabel(store, core.kind, core.id).catch(() => null)
     : await hostFor(store)?.currentReferenceLabel(extensionId, recordId, saved).catch(() => null);
   if (label == null) return null;
-  const own = (core?.kind === "task" || core?.kind === "event") && await holdsDay(store, saved);
-  return savedPill(store, extensionId, recordId, own ? saved : label);
-}
-
-async function holdsDay(store: Store, text: string) {
-  if (!text) return false;
-  await wasmReady.catch(() => {});
-  return datePhrases(text, undefined, dateOrder(store.pref("date_format"))).length > 0;
+  const own = core?.kind === "task" || (core?.kind === "event" && saved !== EVENT_KIND) ? saved.trim() : "";
+  return own && own !== label ? { ...savedPill(store, extensionId, recordId, own), title: label } : savedPill(store, extensionId, recordId, label);
 }
 
 // A pill from a label alone, such as the one saved in the note, to show
@@ -129,7 +124,8 @@ export function linkPill(store: Store, ref: string): Promise<Pill | null> {
   return slash < 0 ? Promise.resolve(null) : referencePill(store, ref.slice(0, slash), ref.slice(slash + 1), "");
 }
 
-export interface Pill { text: string; icon: string | null }
+// `title`: the record's current name, when `text` is something else.
+export interface Pill { text: string; icon: string | null; title?: string }
 
 // Notes, tasks, events, projects and routines on this device whose title
 // matches `text`, to link. Events are only those of the days last shown.

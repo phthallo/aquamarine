@@ -365,13 +365,41 @@ describe("the day of a task made from the note", () => {
   });
 });
 
-describe("a link to a task in Read", () => {
+describe("a link to a task or event", () => {
+  it("leaves a line reading as it was written, in Edit and in Read, once it is added as a task under the AI's title", async () => {
+    const line = "drop node 18 support once the docs are out";
+    const title = "Remove Node 18 from the build";
+    const t = await edit("Trip", "", "Source", [["drop node 18 support", title, "task", null, { due_on: "2026-12-18" }]]);
+    write(t.screen.el, `${line}\n`);
+    await vi.waitFor(() => expect(dots(t.screen.el)).toHaveLength(1), { timeout: 8000 });
+    t.screen.el.querySelector<HTMLButtonElement>(".mode button[aria-label=Edit]")!.click();
+    await vi.waitFor(() => expect(t.marks(".rich-host .suggest-ai")).toEqual(["drop node 18 support"]), { timeout: 10000 });
+    (await vi.waitFor(() => dots(t.screen.el)[0] ?? Promise.reject(new Error("no dot")), { timeout: 5000 })).click();
+    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Add task")!.click();
+    await vi.waitFor(() => expect(t.body()).toContain("](aquamarine:aquamarine/task-"), { timeout: 5000 });
+    expect(t.tasks().map((task) => task.title)).toEqual([title]);
+    const reads = (root: string) => vi.waitFor(() => {
+      const link = t.screen.el.querySelector<HTMLElement>(`${root} a.ref`);
+      expect([link?.closest("p")?.textContent, link?.title]).toEqual([line, title]);
+    });
+    await reads(".rich-host");
+    t.screen.el.querySelector<HTMLButtonElement>(".mode button[aria-label=Read]")!.click();
+    await reads(".prose:not(.rich)");
+    t.screen.dispose!();
+  });
+
+  // An encrypted event's name is not saved in a plain note: the note has "Event".
   it.each([
-    ["call sam on friday about the lease", "call sam on friday about the lease"],
-    ["call sam", "Call Sam about the lease"]
-  ])("shows its own words when they hold a day, else the task's title: %s", async (words, seen) => {
-    const server = fakeServer({ tasks: [{ id: "t1", title: "Call Sam about the lease", status: "open" }], pages: [{ id: "p1", title: "Trip", body: `[${words}](aquamarine:aquamarine/task-t1)`, updated_at: "2026-11-01T10:00:00Z" }] });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    ["task-t1", "call sam", "call sam"],
+    ["task-t1", "", "Call Sam about the lease"],
+    ["event-e1", "standup", "standup"],
+    ["event-e1", "Event", "Weekly standup"]
+  ])("shows the words saved for %s, or its title where the note has none: “%s”", async (id, words, seen) => {
+    const server = fakeServer({ tasks: [{ id: "t1", title: "Call Sam about the lease", status: "open" }], pages: [{ id: "p1", title: "Trip", body: `See [${words}](aquamarine:aquamarine/${id})`, updated_at: "2026-11-01T10:00:00Z" }] });
+    const fetch = async (url: RequestInfo | URL, init?: RequestInit) => String(url).endsWith("/calendar_events/e1")
+      ? new Response(JSON.stringify({ id: "e1", title: "Weekly standup", starts_at: "2026-12-18T09:00:00Z" }), { status: 200, headers: { "Content-Type": "application/json" } })
+      : server.fetch(url, init);
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
     const screen = pageScreen(store, nav, "p1");
     document.body.append(screen.el);

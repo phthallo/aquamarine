@@ -20,7 +20,7 @@ All questions were answered on 2026-11-11. Sync 1 and 2 are the owner's own answ
 2. Should deleting or renaming a file in the workspace folder delete or rename the note?
    **Answered:** a rename renames the note. A delete archives the note; it is never erased.
 3. Should renaming a task, person or record rewrite the saved reference labels in notes?
-   **Answered:** no. References show the current name when displayed.
+   **Answered:** no. References show the current name when displayed, except that a link to a task or event shows the words saved in it.
 4. Should archived pages be erasable ("Delete forever"), and should the Archived list have a search?
    **Answered:** yes to both.
 5. Should favorites get a list (for example in the sidebar), or stay a star on the Notes screen only?
