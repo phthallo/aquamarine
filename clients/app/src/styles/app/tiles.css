@@ -38,6 +38,7 @@
 .erow .field.repeat-every .muted { font-size: var(--text-sm); }
 .erow .repeat-days { display: inline-flex; gap: 2px; padding-left: 11px; }
 .erow .repeat-days .chip { justify-content: center; min-width: 26px; min-height: 26px; padding: 0; }
+.confirm .form-actions { flex-wrap: wrap; }
 .confirm label.row { display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); cursor: pointer; }
 .tz-trigger { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: var(--btn-h); padding-block: 4px; padding-left: 10px; border: 1px solid transparent; border-radius: var(--radius); background-color: var(--field-fill); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .tz-trigger:hover { background-color: color-mix(in srgb, var(--ink) 9%, transparent); } }
