@@ -413,7 +413,6 @@ fn bare(tools: Vec<Tool>, pool: &PgPool, user: Uuid) -> Toolbox {
     Toolbox {
         tools,
         remote: Vec::new(),
-        loaded: Vec::new(),
         search: None,
         author: Author {
             pool: pool.clone(),
@@ -1039,7 +1038,6 @@ mod tests {
         let toolbox = Toolbox {
             tools: Vec::new(),
             remote: Vec::new(),
-            loaded: Vec::new(),
             search: None,
             author: Author {
                 pool: PgPool::connect_lazy("postgres://localhost/unused").unwrap(),
@@ -1104,7 +1102,6 @@ mod tests {
         let toolbox = Toolbox {
             tools: Vec::new(),
             remote: Vec::new(),
-            loaded: Vec::new(),
             search: None,
             author: Author {
                 pool: PgPool::connect_lazy("postgres://localhost/unused").unwrap(),

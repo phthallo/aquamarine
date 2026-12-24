@@ -8,6 +8,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::routes::ai::catalog;
+use crate::routes::ai::toolbox::call_tool::{self, CALL_TOOL};
 use crate::time;
 
 /// How long a handled message, and the transcript of a run that called a
@@ -33,9 +34,13 @@ pub(in crate::routes::ai) fn kept<'a>(tool: &str, answer: &'a str) -> &'a str {
 pub(in crate::routes::ai) fn strip(transcript: &mut [Value], question: Option<&mut Value>) -> bool {
     let mut called = false;
     let mut unstored: HashSet<String> = HashSet::new();
-    let mut call = |id: &Value, name: &Value| {
+    let mut call = |id: &Value, name: &Value, input: &Value| {
+        let name = match name.as_str() {
+            Some(CALL_TOOL) => call_tool::named(input),
+            name => name.map(str::to_string),
+        };
         // The model's name for a tool is `<server>__<tool>`.
-        let tool = name.as_str().and_then(|n| n.split_once("__"));
+        let tool = name.as_deref().and_then(|n| n.split_once("__"));
         let service = tool.and_then(|(_, tool)| Some((tool, catalog::with_tool(tool)?)));
         if let Some((tool, service)) = service {
             called = true;
@@ -47,11 +52,12 @@ pub(in crate::routes::ai) fn strip(transcript: &mut [Value], question: Option<&m
     for message in transcript.iter() {
         for block in items(&message["content"]) {
             if block["type"] == "tool_use" {
-                call(&block["id"], &block["name"]);
+                call(&block["id"], &block["name"], &block["input"]);
             }
         }
         for made in items(&message["tool_calls"]) {
-            call(&made["id"], &made["function"]["name"]);
+            let function = &made["function"];
+            call(&made["id"], &function["name"], &function["arguments"]);
         }
     }
     let strip = |result: &mut Value, id: &str| {
@@ -142,15 +148,23 @@ mod tests {
                 { "type": "text", "text": "Looking." },
                 { "type": "tool_use", "id": "s", "name": SEARCH, "input": {} },
                 { "type": "tool_use", "id": "t", "name": THREAD, "input": {} },
+                { "type": "tool_use", "id": "c", "name": CALL_TOOL, "input": { "name": SEARCH, "arguments": {} } },
+                { "type": "tool_use", "id": "d", "name": CALL_TOOL, "input": { "name": THREAD, "arguments": {} } },
             ] }),
             json!({ "role": "user", "content": [
                 { "type": "tool_result", "tool_use_id": "s", "content": "private words" },
                 { "type": "tool_result", "tool_use_id": "t", "content": "a thread" },
+                { "type": "tool_result", "tool_use_id": "c", "content": "private words" },
+                { "type": "tool_result", "tool_use_id": "d", "content": "a thread" },
             ] }),
         ];
         assert!(strip(&mut anthropic, None));
-        assert_eq!(anthropic[1]["content"][0]["content"], NOT_KEPT);
-        assert_eq!(anthropic[1]["content"][1]["content"], "a thread");
+        for (at, kept) in [NOT_KEPT, "a thread", NOT_KEPT, "a thread"]
+            .iter()
+            .enumerate()
+        {
+            assert_eq!(anthropic[1]["content"][at]["content"], *kept);
+        }
 
         // The results of the turn that asked a question are in the question.
         let mut openai = vec![
@@ -167,6 +181,17 @@ mod tests {
         assert_eq!(openai[1]["content"], NOT_KEPT);
         assert_eq!(question["results"][0]["content"], NOT_KEPT);
         assert_eq!(question["text"], "Which?");
+
+        // A run whose only service call went through `call_tool`.
+        let arguments = json!({ "name": SEARCH, "arguments": {} }).to_string();
+        let mut through = vec![
+            json!({ "role": "assistant", "content": null, "tool_calls": [
+                { "id": "c", "type": "function", "function": { "name": CALL_TOOL, "arguments": arguments } },
+            ] }),
+            json!({ "role": "tool", "tool_call_id": "c", "content": "private words" }),
+        ];
+        assert!(strip(&mut through, None));
+        assert_eq!(through[1]["content"], NOT_KEPT);
     }
 
     #[test]

@@ -125,8 +125,8 @@ pub const CASES: &[Case] = &[
         prompt_lists_extensions,
     ),
     case(
-        "ai/find-tools-loads-other-services",
-        find_tools_loads_other_services,
+        "ai/find-tools-answers-other-services",
+        find_tools_answers_other_services,
     ),
     case("ai/suggestions-from-a-local-model", suggestions),
     case("ai/suggestion-refusals", suggestion_refusals),
@@ -4311,10 +4311,10 @@ fn tool_names(request: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Another service's tools are not sent until find_tools loads them; then
-/// they stay loaded for the rest of the run and for a reply in the same
-/// conversation.
-fn find_tools_loads_other_services(env: &Env) -> Outcome {
+/// Another service's tools are not among the tools: `find_tools` answers
+/// one with its schema as outside text. A call by the tool's own name, also
+/// before that, passes the same checks, so one that is not allowed asks.
+fn find_tools_answers_other_services(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
@@ -4340,7 +4340,6 @@ fn find_tools_loads_other_services(env: &Env) -> Outcome {
             ),
             r#"{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_find","type":"function","function":{"name":"find_tools","arguments":"{\"query\":\"pages\"}"}}]},"finish_reason":"tool_calls"}]}"#.into(),
             r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"Found it."},"finish_reason":"stop"}]}"#.into(),
-            r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}"#.into(),
         ]
         .into_iter()
         .map(|a| &*Box::leak(a.into_boxed_str()))
@@ -4358,31 +4357,27 @@ fn find_tools_loads_other_services(env: &Env) -> Outcome {
         )?;
         let started = ws.post("/ai/runs", json!({ "prompt": "Look it up" }))?;
         let run = aquamarine_contract::id_of(&started.body)?;
-        finished(&ws, &run)?.same("/reply", json!("Found it."))?;
-        let reply = ws.post(
-            "/ai/runs",
-            json!({ "prompt": "Thanks", "conversation_id": run }),
-        )?;
-        let reply = aquamarine_contract::id_of(&reply.body)?;
-        finished(&ws, &reply)?.same("/reply", json!("OK"))?;
+        let done = finished(&ws, &run)?;
+        done.same("/reply", json!("Found it."))?;
+        if done.pluck("/actions", "tool") != [json!(format!("{server}__search"))] {
+            return Err(format!("the changes: {}", done.at("/actions")));
+        }
+        done.same("/actions/0/status", json!("proposed"))?;
 
         let requests = requests.lock().unwrap();
         let bodies: Vec<Value> = requests
             .iter()
             .map(|r| serde_json::from_str(&r.body).unwrap_or(Value::Null))
             .collect();
-        let [early, finding, found, replied] = bodies.as_slice() else {
+        let [early, _, found] = bodies.as_slice() else {
             return Err(format!("the model took {} requests", bodies.len()));
         };
-        let remote = |r: &Value| -> Vec<String> {
-            tool_names(r)
-                .into_iter()
-                .filter(|n| n.starts_with(&prefix))
-                .collect()
-        };
+        let offered = tool_names(early);
         let system = early["messages"][0]["content"].as_str().unwrap_or_default();
-        if !tool_names(early).contains(&"find_tools".to_string())
-            || !remote(early).is_empty()
+        if !["find_tools", "call_tool"]
+            .iter()
+            .all(|name| offered.iter().any(|t| t == name))
+            || offered.iter().any(|t| t.starts_with(&prefix))
             || !system.contains(&format!(
                 "- Local tools ({prefix}): 2 tools, including search, write"
             ))
@@ -4392,28 +4387,19 @@ fn find_tools_loads_other_services(env: &Env) -> Outcome {
                 aquamarine_contract::excerpt(early)
             ));
         }
-        let refused = finding["messages"]
+        let told = found["messages"]
             .as_array()
             .and_then(|m| m.last())
-            .cloned()
+            .and_then(|m| m["content"].as_str())
             .unwrap_or_default();
-        if refused["content"]
-            != json!(format!(
-                "Error: {search} is not loaded. Load it with find_tools first."
-            ))
-            || !remote(finding).is_empty()
+        let wrapped = told
+            .split_once(&format!("<outside_text source=\"{search}\">"))
+            .and_then(|(_, rest)| rest.split_once("</outside_text>"))
+            .map_or("", |(text, _)| text);
+        if !wrapped.contains("Find pages")
+            || !wrapped.contains(r#"{"properties":{"q":{"type":"string"}},"type":"object"}"#)
         {
-            return Err(format!(
-                "second request: {}",
-                aquamarine_contract::excerpt(finding)
-            ));
-        }
-        if remote(found) != [search.clone()] || remote(replied) != [search.clone()] {
-            return Err(format!(
-                "after find_tools: {:?}, in the reply: {:?}",
-                remote(found),
-                remote(replied)
-            ));
+            return Err(format!("find_tools answered {told:?}"));
         }
         Ok(())
     })();
@@ -9065,7 +9051,8 @@ fn workflow_web_fetch(env: &Env) -> Outcome {
 /// After a run reads a web page, another service's tool that the member
 /// lets run without asking waits instead, with the setting named, while the
 /// member's "After reading outside text, sending out" is Ask. With Block
-/// the call is refused, and a workflow's own "allow" lets it run.
+/// the call is refused, and a workflow's own "allow" lets it run. A call by
+/// the tool's name and one through `call_tool` are judged alike.
 fn workflow_send_after_outside_text(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
@@ -9107,13 +9094,19 @@ fn workflow_send_after_outside_text(env: &Env) -> Outcome {
             );
         }
         // Each run fetches the page and loads the other service's tools,
-        // then calls its search, then finishes.
+        // then calls its search in each way and once with its argument in
+        // the wrong place, then finishes.
+        let search = named.lock().unwrap().clone();
         let body = match asked.fetch_add(1, Ordering::Relaxed) % 3 {
             0 => calls(json!([
                 call("call_fetch", "web_fetch", json!({ "url": format!("http://127.0.0.1:{port}/page") })),
                 call("call_find", "find_tools", json!({ "query": "pages" })),
             ])),
-            1 => calls(json!([call("call_search", &named.lock().unwrap(), json!({ "q": "notes" }))])),
+            1 => calls(json!([
+                call("call_search", &search, json!({ "q": "notes" })),
+                call("call_through", "call_tool", json!({ "name": search, "arguments": { "q": "plans" } })),
+                call("call_wrong", "call_tool", json!({ "name": search, "q": "wrong" })),
+            ])),
             _ => r#"{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Done."}}]}"#.into(),
         };
         ok("application/json", &body)
@@ -9160,8 +9153,8 @@ fn workflow_send_after_outside_text(env: &Env) -> Outcome {
             done.same("/status", json!("done"))?;
             Ok(done)
         };
-        // What the model was told of its search call in the newest run.
-        let told = || -> String {
+        // What the model was told of its three search calls in the newest run.
+        let told = || -> Vec<String> {
             let requests = requests.lock().unwrap();
             let last = requests
                 .iter()
@@ -9169,21 +9162,31 @@ fn workflow_send_after_outside_text(env: &Env) -> Outcome {
                 .find(|r| r.head.starts_with("POST ") && r.body.contains("\"tools\""))
                 .map(|r| serde_json::from_str::<Value>(&r.body).unwrap_or(Value::Null))
                 .unwrap_or(Value::Null);
-            last["messages"]
-                .as_array()
-                .and_then(|m| m.last())
-                .and_then(|m| m["content"].as_str())
-                .unwrap_or_default()
-                .to_string()
+            let messages = last["messages"].as_array().into_iter().flatten();
+            let mut answers: Vec<String> = messages
+                .filter(|m| m["role"] == "tool")
+                .filter_map(|m| m["content"].as_str().map(str::to_string))
+                .collect();
+            answers.split_off(answers.len().saturating_sub(3))
         };
+        const WRONG_PLACE: &str = "Error: Not done: put the tool's arguments inside \"arguments\".";
 
         let asks = run()?;
         let reason = "Waits for you because this run read outside text (Settings › Behaviour: \
             After reading outside text, sending out: Ask).";
-        asks.same("/actions/0/status", json!("proposed"))?;
-        asks.same("/actions/0/wait_reason", json!(reason))?;
-        if calls_made() != 0 || !told().contains(reason) {
-            return Err(format!("with Ask the search ran or was told {:?}", told()));
+        for (n, words) in ["notes", "plans"].iter().enumerate() {
+            asks.same(&format!("/actions/{n}/status"), json!("proposed"))?;
+            asks.same(&format!("/actions/{n}/wait_reason"), json!(reason))?;
+            asks.same(&format!("/actions/{n}/arguments"), json!({ "q": words }))?;
+        }
+        asks.same("/actions/2", Value::Null)?;
+        let answers = told();
+        if calls_made() != 0
+            || answers.len() != 3
+            || !answers[..2].iter().all(|told| told.contains(reason))
+            || answers[2] != WRONG_PLACE
+        {
+            return Err(format!("with Ask the search ran or was told {answers:?}"));
         }
 
         ws.patch(
@@ -9195,7 +9198,7 @@ fn workflow_send_after_outside_text(env: &Env) -> Outcome {
         blocked.same("/actions", json!([]))?;
         let refused = "Error: Not done. Blocked because this run read outside text (Settings › Behaviour: \
             After reading outside text, sending out: Block).";
-        if calls_made() != 0 || told() != refused {
+        if calls_made() != 0 || told() != [refused, refused, WRONG_PLACE] {
             return Err(format!("with Block the search was told {:?}", told()));
         }
 
@@ -9205,7 +9208,7 @@ fn workflow_send_after_outside_text(env: &Env) -> Outcome {
         )?
         .same("/send_rules", json!({ "after_outside": "allow" }))?;
         run()?;
-        if calls_made() != 1 {
+        if calls_made() != 2 {
             return Err(format!("the workflow's Allow made {} calls", calls_made()));
         }
         ws.patch(
@@ -17220,20 +17223,17 @@ fn workflow_key_after_read(env: &Env) -> Outcome {
         if !sent(0)?.contains("Search the web first, before reading encrypted records.") {
             return Err("the model was not told to search before reading".into());
         }
-        if !tool_names(&serde_json::from_str(&sent(1)?).unwrap_or(Value::Null))
-            .iter()
-            .any(|t| t == "web_search")
-        {
-            return Err("web search was not offered before the read".into());
-        }
-        if tool_names(&serde_json::from_str(&sent(2)?).unwrap_or(Value::Null))
-            .iter()
-            .any(|t| t == "web_search")
-        {
-            return Err("web search was still offered after the read".into());
+        // Requests 1 and 2 are before and after the read.
+        for request in [1, 2] {
+            if !tool_names(&serde_json::from_str(&sent(request)?).unwrap_or(Value::Null))
+                .iter()
+                .any(|t| t == "web_search")
+            {
+                return Err(format!("web search is not a tool of request {request}"));
+            }
         }
         let told = sent(3)?;
-        if !told.contains("can no longer search the web")
+        if !told.contains("it can no longer search the web. Go on without it.")
             || !told.contains("its changes outside encrypted records are not saved at once")
         {
             return Err("the model was not told why the search and save were held".into());

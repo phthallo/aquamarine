@@ -54,7 +54,7 @@ const MAX_DEPTH: usize = 64;
 /// Schemas one check may apply. A `$ref` can point back at its own schema,
 /// and each branch that does multiplies the work per level of depth.
 const MAX_STEPS: usize = 200_000;
-const TOO_MANY_STEPS: &str = "value takes too many steps to check against the schema";
+pub const TOO_MANY_STEPS: &str = "value takes too many steps to check against the schema";
 
 /// One schema or keyword result.
 struct Outcome {
@@ -589,7 +589,7 @@ fn place(at: &[String]) -> String {
 }
 
 /// A `#` or `#/json/pointer` reference within the schema.
-fn local_ref<'s>(root: &'s Value, reference: &str) -> Option<&'s Value> {
+pub fn local_ref<'s>(root: &'s Value, reference: &str) -> Option<&'s Value> {
     let pointer = reference.strip_prefix('#')?;
     if pointer.is_empty() {
         return Some(root);

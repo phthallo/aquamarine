@@ -11,11 +11,11 @@ use super::settings::Delivery;
 use super::{Case, case};
 
 pub const CASES: &[Case] = &[case(
-    "ai/thinking-fits-the-tools-that-find-tools-adds",
+    "ai/find-and-call-tools-keep-the-tools-and-the-checks",
     find_tools_keeps_the_run_valid,
 )];
 
-const MCP_ANSWER: &str = r#"{"jsonrpc":"2.0","id":"1","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"contract","version":"1"},"tools":[{"name":"search","description":"Find pages","inputSchema":{"type":"object","properties":{"q":{"type":"string"}}},"annotations":{"readOnlyHint":true}}]}}"#;
+const MCP_ANSWER: &str = r#"{"jsonrpc":"2.0","id":"1","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"contract","version":"1"},"tools":[{"name":"search","description":"Find pages","inputSchema":{"type":"object","properties":{"q":{"type":"string"}}},"annotations":{"readOnlyHint":true}},{"name":"write","description":"Change pages","inputSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}}]}}"#;
 
 /// What a request's thinking is bound to: its system prompt, tools and
 /// messages, without the cache marks, which move from request to request.
@@ -71,18 +71,23 @@ fn fits(request: &Value, answered: &[Value]) -> bool {
     })
 }
 
-/// A run that loads another service's tools, uses a tool after that and
-/// replies, and then a reply in the same conversation: every request is one
-/// that the provider takes.
+/// A run that finds another service's tools and calls two with `call_tool`,
+/// and then a reply in the same conversation: the tools stay the same, the
+/// provider takes every request with its thinking, the allowed read runs
+/// although `find_tools` answered the service's text, and the write asks.
+/// A write whose arguments don't fit its schema is refused with the reason.
 fn find_tools_keeps_the_run_valid(env: &Env) -> Outcome {
     let stop = Arc::new(AtomicBool::new(false));
     let mcp_port = super::ai::free_port()?;
+    let mcp_requests = Arc::new(Mutex::new(Vec::new()));
     let mcp = super::settings::listen_answering(
         mcp_port,
-        Arc::new(Mutex::new(Vec::new())),
+        mcp_requests.clone(),
         stop.clone(),
         MCP_ANSWER,
     )?;
+    let prefix = Arc::new(Mutex::new(String::new()));
+    let named = prefix.clone();
     let requests = Arc::new(Mutex::new(Vec::new()));
     let port = super::ai::free_port()?;
     let answered = Mutex::new(Vec::new());
@@ -90,23 +95,39 @@ fn find_tools_keeps_the_run_valid(env: &Env) -> Outcome {
         let request = bound(request);
         let mut answered = answered.lock().unwrap();
         let (status, body) = if fits(&request, &answered) {
-            let (block, stop_reason) = match answered.len() {
+            let through = |id: &str, tool: &str, arguments: Value| {
+                let name = format!("{}{tool}", named.lock().unwrap());
+                json!({ "type": "tool_use", "id": id, "name": "call_tool", "input": { "name": name, "arguments": arguments } })
+            };
+            let (blocks, stop_reason) = match answered.len() {
                 0 => (
-                    json!({ "type": "tool_use", "id": "call_find", "name": "find_tools", "input": { "query": "pages" } }),
+                    vec![
+                        json!({ "type": "tool_use", "id": "call_find", "name": "find_tools", "input": { "query": "pages" } }),
+                    ],
                     "tool_use",
                 ),
                 1 => (
-                    json!({ "type": "tool_use", "id": "call_list", "name": "tasks_list", "input": {} }),
+                    vec![
+                        through("call_read", "search", json!({ "q": "plan" })),
+                        through("call_write", "write", json!({ "text": "New plan" })),
+                        through("call_wrong", "write", json!({ "words": "New plan" })),
+                    ],
                     "tool_use",
                 ),
-                2 => (json!({ "type": "text", "text": "Found it." }), "end_turn"),
-                _ => (json!({ "type": "text", "text": "OK" }), "end_turn"),
+                2 => (
+                    vec![json!({ "type": "text", "text": "Found it." })],
+                    "end_turn",
+                ),
+                _ => (vec![json!({ "type": "text", "text": "OK" })], "end_turn"),
             };
-            let thinking = json!({ "type": "thinking", "thinking": "", "signature": answered.len().to_string() });
+            let mut content = vec![
+                json!({ "type": "thinking", "thinking": "", "signature": answered.len().to_string() }),
+            ];
+            content.extend(blocks);
             answered.push(request);
             (
                 "200 OK",
-                json!({ "role": "assistant", "content": [thinking, block], "stop_reason": stop_reason }),
+                json!({ "role": "assistant", "content": content, "stop_reason": stop_reason }),
             )
         } else {
             (
@@ -128,13 +149,39 @@ fn find_tools_keeps_the_run_valid(env: &Env) -> Outcome {
         )?;
         ws.post(&format!("/ai/servers/{server}/refresh"), json!({}))?
             .same("/status", json!("ready"))?;
+        ws.patch(
+            &format!("/ai/servers/{server}"),
+            json!({ "allowed_tools": ["search"] }),
+        )?
+        .ok()?;
+        *prefix.lock().unwrap() = format!("local_tools_{}__", &server[..4]);
         ws.create(
             "/ai/providers",
             json!({ "name": "Local", "kind": "anthropic", "base_url": format!("http://127.0.0.1:{port}"), "model": "m" }),
         )?;
         let started = ws.post("/ai/runs", json!({ "prompt": "Look it up" }))?;
         let run = aquamarine_contract::id_of(&started.body)?;
-        super::ai::finished(&ws, &run)?.same("/reply", json!("Found it."))?;
+        let done = super::ai::finished(&ws, &run)?;
+        done.same("/reply", json!("Found it."))?;
+        if done.pluck("/actions", "tool") != [json!(format!("{server}__write"))] {
+            return Err(format!("the changes: {}", done.at("/actions")));
+        }
+        done.same("/actions/0/status", json!("proposed"))?;
+        done.same("/actions/0/arguments", json!({ "text": "New plan" }))?;
+        let called: Vec<Value> = mcp_requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|r| serde_json::from_str::<Value>(&r.body).ok())
+            .filter(|body| body["method"] == "tools/call")
+            .map(|body| body["params"].clone())
+            .collect();
+        if called.len() != 1
+            || called[0]["name"] != "search"
+            || called[0]["arguments"] != json!({ "q": "plan" })
+        {
+            return Err(format!("the service was called with {called:?}"));
+        }
         let reply = ws.post(
             "/ai/runs",
             json!({ "prompt": "Thanks", "conversation_id": run }),
@@ -142,19 +189,27 @@ fn find_tools_keeps_the_run_valid(env: &Env) -> Outcome {
         let reply = aquamarine_contract::id_of(&reply.body)?;
         super::ai::finished(&ws, &reply)?.same("/reply", json!("OK"))?;
 
-        // A fifth request would be one sent again after a refusal. The third
-        // follows the second with the same tools, so its thinking stays.
+        // A fifth request would be one sent again after a refusal. A reply
+        // sends no earlier thinking.
         let requests = requests.lock().unwrap();
         let sent: Vec<Value> = requests.iter().map(bound).collect();
         let signatures: Vec<Vec<usize>> = sent
             .iter()
             .map(|r| thinking(r).into_iter().map(|(s, _)| s).collect())
             .collect();
-        if signatures != [vec![], vec![], vec![1], vec![]] {
+        if signatures != [vec![], vec![0], vec![0, 1], vec![]] {
             return Err(format!("the thinking in each request: {signatures:?}"));
         }
-        if sent[0]["tools"] == sent[1]["tools"] {
-            return Err("find_tools did not change the tools".into());
+        let problems =
+            r"Arguments the tool doesn't have: words\nMissing required arguments: text\n";
+        if !requests[2].body.contains(problems) {
+            return Err(format!(
+                "the wrong call was told: {}",
+                aquamarine_contract::excerpt(&sent[2]["messages"])
+            ));
+        }
+        if sent.iter().any(|r| r["tools"] != sent[0]["tools"]) {
+            return Err("the tools changed during the conversation".into());
         }
         Ok(())
     })();
