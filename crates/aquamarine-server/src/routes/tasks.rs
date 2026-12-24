@@ -22,6 +22,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::extensions::routable;
+use super::pages::{base_updated_at, changed_since};
 use super::projects::{id_list, page_of};
 use crate::auth::{Account, Controller, Ctx, Rule};
 use crate::changes::Changes;
@@ -1750,7 +1751,9 @@ async fn create(
     Ok((StatusCode::CREATED, Json(body)))
 }
 
-/// `PATCH` and `PUT /tasks/:id`.
+/// `PATCH` and `PUT /tasks/:id`. When the notes change and `base_updated_at`
+/// is sent, a task saved since then is refused with 409 and the task as it is
+/// now.
 async fn update(
     ctx: Ctx<TasksController>,
     State(state): State<AppState>,
@@ -1758,9 +1761,20 @@ async fn update(
     params: Params,
 ) -> Result<Json<Task>, ApiError> {
     let ws = Ws::of(&ctx);
+    let base = base_updated_at(&params, ws.zone)?;
     let mut tx = state.pool.begin().await?;
     let mut changes = Changes::new(ws.account_id);
     let before = find_for_update(&mut tx, &ws, &id).await?;
+    if params.has("notes") && base.is_some_and(|base| changed_since(before.updated_at, base)) {
+        let current = one(&mut tx, &ws, &before).await?;
+        return Err(ApiError::with(
+            StatusCode::CONFLICT,
+            json!({
+                "error": "This task changed since base_updated_at.",
+                "task": current,
+            }),
+        ));
+    }
     let mut task = before.clone();
     let tag_names = task.assign(&params, &mut tx, &ws).await?;
     task.remind(ctx.user.id, Some(&before.f));

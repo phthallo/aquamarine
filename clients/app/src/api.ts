@@ -624,7 +624,11 @@ export class Api {
   completeTask(id: string, anyway = false) { return this.post<Task>(`/tasks/${id}/complete`, anyway ? { anyway } : {}); }
   wontDoTask(id: string) { return this.post<Task>(`/tasks/${id}/wont_do`); }
   reopenTask(id: string) { return this.post<Task>(`/tasks/${id}/reopen`); }
-  updateTask(id: string, attrs: Partial<Task>) { return this.patch<Task>(`/tasks/${id}`, attrs); }
+  // `baseUpdatedAt`: the updated_at of the task that a change of its notes was
+  // made on; the server answers 409 with the task when it changed since.
+  updateTask(id: string, attrs: Partial<Task>, baseUpdatedAt?: string) {
+    return this.patch<Task>(`/tasks/${id}`, { ...attrs, ...(baseUpdatedAt && { base_updated_at: baseUpdatedAt }) });
+  }
   deleteTask(id: string) { return this.delete(`/tasks/${id}`); }
   pauseTask(id: string) { return this.post<Task>(`/tasks/${id}/pause`); }
   resumeTask(id: string) { return this.post<Task>(`/tasks/${id}/resume`); }

@@ -4,12 +4,17 @@ import { wasmLoaded, wasmReady } from "../wasm";
 import { mergeLines } from "../text_merge";
 import { holdsEdit, mergeKeepingBoth, mergeWords } from "../word_merge";
 import { withEntriesOf } from "../journal";
-import { CONFLICT_COPY, relink, type Sealable, KEY_WAIT, KEY_LOST, DROPPED, DROPPED_KEPT, type Entry, type ExtensionRecordWrite, ExtensionNotReady, isLocal, isCreate, madeIds, names, sameRecord, editsRecord, DELETES, RETRY_FIRST, RETRY_MOST, DRAFTS, withAddedLines, splitEntry } from "./shared";
+import { CONFLICT_COPY, relink, type Sealable, KEY_WAIT, KEY_LOST, DROPPED, DROPPED_KEPT, type Entry, type ExtensionRecordWrite, type NotesEdit, ExtensionNotReady, isLocal, isCreate, madeIds, names, sameRecord, editsRecord, DELETES, RETRY_FIRST, RETRY_MOST, DRAFTS, withAddedLines, splitEntry } from "./shared";
 import { StoreSync } from "./sync";
 
 // A timeout, a rate limit or a write that met another says nothing about the
 // write itself: it stays queued.
 export const staysQueued = (e: ApiError) => e.unreachable || e.unauthenticated || e.retryable || [408, 425, 429].includes(e.status);
+
+type QueuedNotes = Extract<Entry, { kind: "task.update" | "ext_record" }> & { base_notes: string };
+const editsNotes = (e: Entry): e is QueuedNotes => (e.kind === "task.update" || e.kind === "ext_record") && e.base_notes != null;
+const taskOf = (e: QueuedNotes) => (e.kind === "task.update" ? e.id : e.record);
+const ownNotes = (e: QueuedNotes) => e.own_notes ?? ((e.kind === "task.update" ? e.attrs.notes : e.body?.notes) as string | null | undefined) ?? "";
 
 export abstract class StoreOutbox extends StoreSync {
   holdRecords() { this.recordsHeld++; }
@@ -269,10 +274,10 @@ export abstract class StoreOutbox extends StoreSync {
           this.changed();
           return;
         }
-        // An encrypted record that kept changing while the host merged and
-        // resent it: the write stays queued, as a note edit does, and its
-        // record's writes wait a while before the next try.
-        if (e.status === 409 && entry.kind === "ext_record" && entry.op === "update" && entry.changes) {
+        // An encrypted record or a task's notes that kept changing while the
+        // edit was merged and resent: the write stays queued, as a note edit
+        // does, and its record's writes wait a while before the next try.
+        if (e.status === 409 && (e.data?.task || (entry.kind === "ext_record" && entry.op === "update" && entry.changes))) {
           entry.retries = (entry.retries ?? 0) + 1;
           entry.retryAt = Date.now() + Math.min(RETRY_FIRST * 2 ** (entry.retries - 1), RETRY_MOST);
           this.snapshot();
@@ -326,11 +331,11 @@ export abstract class StoreOutbox extends StoreSync {
           this.changed();
           continue;
         }
+        this.passNotesOn(entry);
         if (isCreate(entry)) {
           this.dropCreate(entry);
           this._refusals.set(entry.id, refusal.message);
         } else this.dequeue(entry);
-        if (entry.kind === "task.update") this.passNotesOn(entry);
         this._whenRefused.get(entry)?.();
         // The typed text outlives the revert as a new note. A copy refused in
         // turn (one too large for the server, say) stays as a draft.
@@ -549,9 +554,11 @@ export abstract class StoreOutbox extends StoreSync {
         break;
       }
       case "task.update": {
-        if (entry.base_notes != null) this.mergeNotes(entry, (await api.task(entry.id)).notes ?? "");
-        const task = await api.updateTask(entry.id, entry.attrs);
-        this.acceptTask(task);
+        if (entry.base_notes != null) {
+          // Merging changes the attrs, which the caller may still hold.
+          entry.attrs = { ...entry.attrs };
+          this.acceptTask(await this.sendNotes(api, entry.id, entry, entry.attrs, await api.task(entry.id)));
+        } else this.acceptTask(await api.updateTask(entry.id, entry.attrs));
         break;
       }
       case "task.complete":
@@ -754,29 +761,60 @@ export abstract class StoreOutbox extends StoreSync {
     if (refusal) throw refusal;
   }
 
-  // `theirs`: the task's notes as the server has them now. The edit is then
-  // based on them, so a retry after a failed send adds nothing twice. An
-  // earlier attempt whose answer was lost may have been saved, and `theirs`
-  // written on top of it.
-  protected mergeNotes(entry: Extract<Entry, { kind: "task.update" }>, theirs: string) {
-    const base = entry.base_notes ?? "", mine = entry.attrs.notes ?? "";
-    if (theirs !== base && theirs !== mine) {
-      const notes = entry.tried && holdsEdit(base, mine, theirs) ? theirs : mergeKeepingBoth(base, mine, theirs);
-      entry.attrs = { ...entry.attrs, notes };
-      entry.first_notes ??= base;
-      entry.base_notes = theirs;
-    } else if (entry.tried) return;
-    entry.tried = true;
-    this.snapshot();
+  // Sends a change of a task's notes. When the task changed after the copy
+  // the change was made on, the server answers 409 with the task as it is
+  // now, and the change is merged with that and sent again. `current`: the
+  // task as just read, for a change that waited. Reading it first keeps a try
+  // without a connection from counting as one the server may have saved.
+  async sendNotes(api: Api, id: string, edit: NotesEdit, attrs: Partial<Task>, current?: Task): Promise<Task> {
+    if (current) this.mergeNotes(edit, attrs, current);
+    for (let attempt = 0; ; attempt++) {
+      const before = edit.tried ?? false;
+      edit.tried = true;
+      this.snapshot();
+      try {
+        return await api.updateTask(id, attrs, edit.base_updated_at);
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 409 && e.data?.task)) throw e;
+        // The server didn't save this attempt.
+        edit.tried = before;
+        if (attempt >= 2) throw e;
+        this.mergeNotes(edit, attrs, e.data.task);
+      }
+    }
   }
 
-  // The next edit of the notes was made on top of the refused one, whose text
-  // the server never got. From the refused edit's own start, that text counts
-  // as added by the next edit, and lines added elsewhere don't count as removed.
-  protected passNotesOn(refused: Extract<Entry, { kind: "task.update" }>) {
-    if (refused.base_notes == null) return;
-    const next = this.outbox.find((e): e is typeof refused => e.kind === "task.update" && e.id === refused.id && e.base_notes != null);
-    if (next) next.base_notes = refused.first_notes ?? refused.base_notes;
+  // `current`: the task as the server has it now. The edit is then based on
+  // its notes, so a retry after a failed send adds nothing twice. An earlier
+  // attempt whose answer was lost may have been saved, and `current` written
+  // on top of it.
+  protected mergeNotes(edit: NotesEdit, attrs: Partial<Task>, current: Task) {
+    const base = edit.base_notes ?? "", mine = attrs.notes ?? "", theirs = current.notes ?? "";
+    edit.base_updated_at = current.updated_at;
+    if (theirs !== base) {
+      if (theirs !== mine) attrs.notes = edit.tried && holdsEdit(base, mine, theirs) ? theirs : mergeKeepingBoth(base, mine, theirs);
+      edit.first_notes ??= base;
+      edit.own_notes ??= mine;
+      edit.base_notes = theirs;
+    }
+    // `current` shows whether the earlier attempts were saved.
+    edit.tried = false;
+  }
+
+  // Later edits, the app's or an extension's, made on the text of the refused
+  // one, which the server never got. From the refused edit's own start, that
+  // text counts as added by them, and lines added elsewhere don't count as
+  // removed. An extension's edit can be made on an older text, and keeps its
+  // start. Called while `refused` is queued.
+  protected passNotesOn(refused: Entry) {
+    if (!editsNotes(refused)) return;
+    const text = ownNotes(refused);
+    for (const later of this.outbox.slice(this.outbox.indexOf(refused) + 1)) {
+      if (!editsNotes(later) || taskOf(later) !== taskOf(refused)) continue;
+      if (later.base_notes === text) later.base_notes = refused.first_notes ?? refused.base_notes;
+      // The edits after this one were made on its text, not the refused one's.
+      if (ownNotes(later) === text) return;
+    }
   }
 
   // `body`: the page's body on the server after a write of it, when known.

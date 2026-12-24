@@ -1494,9 +1494,21 @@ pub(crate) async fn restore_sealed(
     Ok(Restored::Done)
 }
 
-/// Whether a page saved at `stored` is newer than the `updated_at` a device
+/// The `updated_at` that the sent change was made on, when it names one.
+pub(crate) fn base_updated_at(
+    params: &Params,
+    zone: Tz,
+) -> Result<Option<NaiveDateTime>, ApiError> {
+    let Some(value) = params.get("base_updated_at").filter(|v| params::present(v)) else {
+        return Ok(None);
+    };
+    let base = value.as_str().and_then(|text| time::parse_time(text, zone));
+    Ok(Some(base.ok_or_else(params::bad_request)?))
+}
+
+/// Whether a record saved at `stored` is newer than the `updated_at` a device
 /// last read, which the API sends to the millisecond.
-fn changed_since(stored: NaiveDateTime, base: NaiveDateTime) -> bool {
+pub(crate) fn changed_since(stored: NaiveDateTime, base: NaiveDateTime) -> bool {
     stored.and_utc().timestamp_millis() != base.and_utc().timestamp_millis()
 }
 
@@ -1524,15 +1536,7 @@ async fn update_once(
     params: &Params,
 ) -> Result<Response, ApiError> {
     let account = ctx.account.id;
-    let base = match params.get("base_updated_at").filter(|v| params::present(v)) {
-        Some(value) => Some(
-            value
-                .as_str()
-                .and_then(|text| time::parse_time(text, ctx.zone))
-                .ok_or_else(params::bad_request)?,
-        ),
-        None => None,
-    };
+    let base = base_updated_at(params, ctx.zone)?;
     let mut tx = state.pool.begin().await?;
     let keys = ring(&mut tx, ctx).await?;
     lock(&mut tx, account, id).await?;

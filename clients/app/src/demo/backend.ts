@@ -536,7 +536,7 @@ export class DemoBackend extends EventTarget {
         this.write("Task", found, "deleted");
         return json(null, 204);
       }
-      const { tag_names: _t, ...attrs } = body;
+      const { base_updated_at: _b, tag_names: _t, ...attrs } = body;
       return json(this.changeTask(found, attrs));
     }
     if (path === "/projects" && method === "POST") {
