@@ -1,27 +1,28 @@
 import { createEffect, createMemo, createSignal, For, Index, lazy, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
-import { CalendarDays, ChevronRight, FileText, GripVertical, SquareCheckBig } from "lucide-solid";
+import { ChevronRight, GripVertical, SquareCheckBig } from "lucide-solid";
 import { draggable } from "../dnd";
 import { canvasFor } from "../canvas/hub";
 import { answerCardText } from "../canvas/ai";
 import type { Store } from "../store";
-import type { AiAction, AiBlock, AiContext, AiRecordItem, AiRun } from "../types";
+import type { AiAction, AiBlock, AiContext, AiRun } from "../types";
 import type { Nav } from "./shell";
 import { timePassed } from "../event_times";
 import { useStore } from "../solid";
 import { render } from "../markdown_render";
 import { proseDates } from "../note_links";
-import { fmtDay, fmtTime, isoDate, noteTitle, parseTime } from "../format";
+import { fmtDay, isoDate, noteTitle, parseTime } from "../format";
 import { countLabel, doneLabel, groupActions, isDraftAction, isSentNotification, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, revealOnScreen, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { Decide, heldReason, ProposalRow, TimePassed } from "~/ui/proposal-row";
 import { ChangeSet } from "~/ui/change-set";
-import { useBox } from "~/ui/responsive";
+import { NARROW, useBox, useMedia } from "~/ui/responsive";
 import { todayOf } from "../needs";
 import type { RefKey } from "../ai_refs";
 import { placedViews } from "../extensions/placed";
 import { ActionArgs, hasDetails } from "./ai_args";
+import { Records, repeatedNames, Reply, savedWhen } from "./ai_records";
 import { Chip } from "~/ui/chip";
 import "../styles/related.css";
 
@@ -269,23 +270,6 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
 
 const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-// When a note or task was last saved: a time today, else the day.
-function savedWhen(store: Store, kind: string, id: unknown) {
-  if (typeof id !== "string") return "";
-  const at = (kind === "note" ? store.pages.get(id) : kind === "task" ? store.tasks.get(id) : undefined)?.updated_at;
-  const d = parseTime(at);
-  if (!d) return "";
-  const today = todayOf(store);
-  return isoDate(d) === today ? store.clock(at) : fmtDay(isoDate(d), today);
-}
-
-// The names that occur more than once.
-function repeatedNames(names: string[]) {
-  const seen = new Set<string>(), twice = new Set<string>();
-  for (const name of names) (seen.has(name) ? twice : seen).add(name);
-  return twice;
-}
-
 type GroupProps = { store: Store; nav: Navigate; group: Group; route: () => string; narrow?: boolean };
 
 // A run's changes, unless an extension's page already shows all of them among
@@ -384,48 +368,8 @@ function GroupRow(props: GroupProps) {
   );
 }
 
-const REPLY_LINES = 3;
-
-// Bold, italic and code marks taken out, for a reply shown on one line.
-const plain = (text: string) => text.replace(/(\*\*|\*|`)(\S(?:[^]*?\S)?)\1/g, "$2");
-// Replies break lines with single newlines, which Markdown would join.
-const lineBreaks = (text: string) => text.replace(/([^\n])\n(?=[^\n])/g, "$1  \n");
-
-// The reply rendered as Markdown, cut to its first lines until asked for
-// more. Beside changes that list themselves, it is one plain line, since
-// the model sometimes restates them anyway. `whole` shows it all at once,
-// where opening the answer already asked for more.
-const BRIEF_CHARS = 90;
-function Reply(props: { text: string; brief?: boolean; whole?: boolean }) {
-  const [all, setAll] = createSignal(false);
-  const lines = () => props.text.trim().split("\n");
-  const long = () => !props.whole && (props.brief ? props.text.trim().length > BRIEF_CHARS : lines().length > REPLY_LINES || props.text.length > 280);
-  const shown = () => (all() || !long() || props.brief ? props.text.trim() : lines().slice(0, REPLY_LINES).join("\n").slice(0, 280) + "…");
-  return (
-    <div class="ai-reply" classList={{ brief: props.brief && long() && !all(), prose: !props.brief }}>
-      <Show when={props.brief} fallback={<div innerHTML={render(lineBreaks(shown()), { remoteImages: "drop", dates: true })} />}><span class="text">{plain(proseDates(shown()))}</span></Show>
-      <Show when={long()}><button type="button" class="link ai-link" data-tone="quiet" onClick={() => setAll(!all())}>{all() ? "Less" : "More"}</button></Show>
-    </div>
-  );
-}
-
 type RecordsBlock = Extract<AiBlock, { type: "records" }>;
 type QuestionBlock = Extract<AiBlock, { type: "question" }>;
-const RECORD_ICONS = { task: SquareCheckBig, event: CalendarDays, note: FileText };
-
-// When a record is: "tomorrow 09:00", or a due date's day.
-function whenOf(item: AiRecordItem, today: string, timeFormat?: string, tz?: string) {
-  if (!item.when) return "";
-  if (/^\d{4}-\d{2}-\d{2}$/.test(item.when)) return fmtDay(item.when, today);
-  const at = parseTime(item.when);
-  if (!at) return "";
-  const day = fmtDay(isoDate(at), today);
-  return item.all_day ? day : `${day} ${fmtTime(item.when, timeFormat, tz)}`;
-}
-
-// Records the assistant looked up, under a heading such as "Next week".
-// Tasks and events are rows with their time; notes are chips. Each opens
-// its record. Titles follow the record as it is now when this device has it.
 type SourcesBlock = Extract<AiBlock, { type: "sources" }>;
 
 // Where a search-first answer came from, as one quiet line: the notes it
@@ -450,42 +394,6 @@ function Sources(props: { store: Store; nav: Navigate; block: SourcesBlock }) {
         <span class="related-label">Not from your notes</span>
       </Show>
     </p>
-  );
-}
-
-function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
-  const store = useStore(props.store);
-  const notes = () => props.block.items.length > 0 && props.block.items.every((i) => i.kind === "note");
-  const titleOf = (item: AiRecordItem) =>
-    item.kind === "note" ? noteTitle({ title: store().pages.get(item.id)?.title || item.title })
-      : (item.kind === "task" ? store().tasks.get(item.id)?.title : null) || item.title || "Untitled";
-  const twice = createMemo(() => repeatedNames(props.block.items.map(titleOf)));
-  const open = (item: AiRecordItem) => {
-    if (item.kind === "task") props.nav.task(item.id);
-    else if (item.kind === "note") props.nav.page(item.id);
-    else props.nav.go("calendar");
-  };
-  return (
-    <div class="ai-records" classList={{ chips: notes() }} role="group" aria-label={props.block.title || undefined}>
-      <Show when={props.block.title}><div class="ai-records-title">{props.block.title}</div></Show>
-      <Show when={props.block.items.length} fallback={<p class="ai-records-empty">{props.block.empty || "Nothing found"}</p>}>
-        <ul>
-          <For each={props.block.items}>{(item) => {
-            const Icon = RECORD_ICONS[item.kind] || FileText;
-            const done = () => item.kind === "task" && ["done", "wont_do"].includes(store().tasks.get(item.id)?.status ?? item.status ?? "");
-            return (
-              <li>
-                <button type="button" class="ai-ref" classList={{ done: done() }} {...draggable({ type: "record", kind: item.kind, id: item.id, title: titleOf(item) }, () => titleOf(item))} data-ref={`${item.kind === "note" ? "page" : item.kind}:${item.id}`} onClick={() => open(item)}>
-                  <Icon size={14} class="ref-icon" aria-hidden="true" />
-                  <span class="t">{titleOf(item)}</span>
-                  <Show when={whenOf(item, todayOf(store()), store().timeFormat, store().timezone) || (twice().has(titleOf(item)) && savedWhen(store(), item.kind, item.id))}>{(when) => <span class="when">{when()}</span>}</Show>
-                </button>
-              </li>
-            );
-          }}</For>
-        </ul>
-      </Show>
-    </div>
   );
 }
 
@@ -596,6 +504,8 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
     if (list.some((b) => b.type === "proposals")) list = list.filter((b) => b.type !== "sources" || b.notes.length || b.web);
     return list.filter((b) => b.type !== "journal");
   };
+  const phone = useMedia(NARROW);
+  const tight = () => props.latest && (!!props.narrow || phone()) && blocks().some((b) => b.type === "actions");
   return (
     <Index each={blocks()}>{(block) => (
       <Switch fallback={
@@ -603,7 +513,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
       }>
         <Match when={block().type === "text" && (block() as { text: string }).text}>{(text) => (
           <>
-            <Reply text={text()} brief={!!props.brief && props.run.actions.length > 0} whole={!!props.whole} />
+            <Reply text={text()} brief={!!props.brief && props.run.actions.length > 0} whole={!!props.whole} tight={tight()} />
             <ToCanvas store={props.store} route={props.route} run={props.run} block={blockIndex(props.run, block())} text={text()} />
           </>
         )}</Match>

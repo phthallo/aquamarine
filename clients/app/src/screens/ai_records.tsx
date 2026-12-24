@@ -1,0 +1,170 @@
+import { createMemo, createSignal, For, Show } from "solid-js";
+import { CalendarDays, FileText, SquareCheckBig, User } from "lucide-solid";
+import { draggable } from "../dnd";
+import type { Store } from "../store";
+import type { AiBlock, AiRecordItem } from "../types";
+import type { Nav } from "./shell";
+import { useStore } from "../solid";
+import { render } from "../markdown_render";
+import { proseDates } from "../note_links";
+import { fmtDay, fmtTime, isoDate, noteTitle, parseTime } from "../format";
+import { Button } from "~/ui/button";
+import { todayOf } from "../needs";
+import { openRecord } from "./open_reference";
+
+type Navigate = Pick<Nav, "go" | "task" | "page">;
+
+// A sentence and three points. `TIGHT` leaves room for "More" above the
+// buttons that stay in view in a small card.
+const ROOMY = { lines: 4, chars: 360 }, TIGHT = { lines: 2, chars: 160 };
+// Less than this is an introduction, not an answer.
+const INTRO_CHARS = 80;
+// Beside changes that list themselves, a reply is one plain line.
+const BRIEF_CHARS = 90;
+
+// Bold, italic and code marks taken out, for a reply shown on one line.
+const plain = (text: string) => text.replace(/(\*\*|\*|`)(\S(?:[^]*?\S)?)\1/g, "$2");
+// Replies break lines with single newlines, which Markdown would join.
+const lineBreaks = (text: string) => text.replace(/([^\n])\n(?=[^\n])/g, "$1  \n");
+
+// The first whole sentences of a line, and only without one a cut with "…".
+function firstSentences(line: string, limit: number) {
+  const start = line.slice(0, limit);
+  const end = [...start.matchAll(/[.!?]["')\]*]*(?=\s)|[。！？]/g)].at(-1);
+  if (end) return start.slice(0, end.index + end[0].length);
+  return `${start.replace(/\s+\S*$/, "")}…`;
+}
+
+// The start of a long reply: its first whole lines. When they are only an
+// introduction to a line that doesn't fit, the start of that line too.
+export function foldReply(text: string, tight = false) {
+  const max = tight ? TIGHT : ROOMY;
+  const lines = text.trim().split("\n");
+  let kept = 0, count = 0, length = 0;
+  for (const line of lines) {
+    if (line.trim()) count++;
+    if (count > max.lines || length + line.length > max.chars) break;
+    length += line.length + 1;
+    kept++;
+  }
+  const whole = lines.slice(0, kept).join("\n").trim();
+  if (kept === lines.length || count > max.lines || whole.length >= INTRO_CHARS) return whole;
+  return lines.slice(0, kept).map((line) => `${line}\n`).join("") + firstSentences(lines[kept], max.chars - length);
+}
+
+// The reply rendered as Markdown, folded until asked for more. `whole` shows
+// it all at once, where opening the answer already asked for more. `tight`
+// folds it sooner.
+export function Reply(props: { text: string; brief?: boolean; whole?: boolean; tight?: boolean }) {
+  const [all, setAll] = createSignal(false);
+  const text = () => props.text.trim();
+  const folded = () => foldReply(text(), props.tight);
+  const long = () => !props.whole && (props.brief ? text().length > BRIEF_CHARS : folded() !== text());
+  const shown = () => (all() || !long() || props.brief ? text() : folded());
+  return (
+    <div class="ai-reply" classList={{ brief: props.brief && long() && !all(), prose: !props.brief }}>
+      <Show when={props.brief} fallback={<div innerHTML={render(lineBreaks(shown()), { remoteImages: "drop", dates: true })} />}><span class="text">{plain(proseDates(shown()))}</span></Show>
+      <Show when={long()}><button type="button" class="link ai-link" data-tone="quiet" onClick={() => setAll(!all())}>{all() ? "Less" : "More"}</button></Show>
+    </div>
+  );
+}
+
+// When a note or task was last saved: a time today, else the day.
+export function savedWhen(store: Store, kind: string, id: unknown) {
+  if (typeof id !== "string") return "";
+  const at = (kind === "note" ? store.pages.get(id) : kind === "task" ? store.tasks.get(id) : undefined)?.updated_at;
+  const d = parseTime(at);
+  if (!d) return "";
+  const today = todayOf(store);
+  return isoDate(d) === today ? store.clock(at) : fmtDay(isoDate(d), today);
+}
+
+// The names that occur more than once.
+export function repeatedNames(names: string[]) {
+  const seen = new Set<string>(), twice = new Set<string>();
+  for (const name of names) (seen.has(name) ? twice : seen).add(name);
+  return twice;
+}
+
+const RECORD_ICONS = { task: SquareCheckBig, event: CalendarDays, note: FileText, person: User };
+const SHOWN = 5;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+// A day, or a day and a time: "tomorrow 09:00".
+function whenText(when: string | null, allDay: boolean, today: string, timeFormat?: string, tz?: string) {
+  if (!when) return "";
+  if (DAY.test(when)) return fmtDay(when, today);
+  const at = parseTime(when);
+  if (!at) return "";
+  const day = fmtDay(isoDate(at), today);
+  return allDay ? day : `${day} ${fmtTime(when, timeFormat, tz)}`;
+}
+
+// Records the assistant looked up, under a heading such as "Next week": the
+// first five, most urgent first, then the rest on request. Tasks, events and
+// people are rows; a list of only notes is chips in the order given. Each
+// opens its record. A row follows the record as it is now when this device
+// has it.
+export function Records(props: { store: Store; nav: Navigate; block: Extract<AiBlock, { type: "records" }> }) {
+  const store = useStore(props.store);
+  const [all, setAll] = createSignal(false);
+  const notes = () => props.block.items.length > 0 && props.block.items.every((i) => i.kind === "note");
+  const titleOf = (item: AiRecordItem) =>
+    item.kind === "note" ? noteTitle({ title: store().pages.get(item.id)?.title || item.title })
+      : (item.kind === "task" ? store().tasks.get(item.id)?.title : null) || item.title || "Untitled";
+  const twice = createMemo(() => repeatedNames(props.block.items.map(titleOf)));
+  const stateOf = (item: AiRecordItem) => {
+    const task = item.kind === "task" ? store().tasks.get(item.id) : undefined;
+    const done = item.kind === "task" && ["done", "wont_do"].includes(task?.status ?? item.status ?? "");
+    const due = item.kind !== "task" ? null : task ? task.due_on : DAY.test(item.when ?? "") ? item.when : null;
+    const late = !done && !!due && due < todayOf(store());
+    return { done, late, when: late ? due : task ? task.scheduled_at || task.due_on || null : item.when };
+  };
+  const rows = createMemo(() => {
+    const items = props.block.items;
+    if (notes()) return items;
+    const rank = (item: AiRecordItem) => {
+      const { done, late, when } = stateOf(item);
+      const at = done || !when ? 0 : DAY.test(when) ? Date.parse(`${when}T00:00`) : parseTime(when)?.getTime() ?? 0;
+      return { group: done ? 3 : late ? 0 : when ? 1 : 2, at };
+    };
+    const ranks = new Map(items.map((item) => [item, rank(item)]));
+    return [...items].sort((a, b) => ranks.get(a)!.group - ranks.get(b)!.group || ranks.get(a)!.at - ranks.get(b)!.at);
+  });
+  const open = (item: AiRecordItem) => {
+    if (item.kind === "task") props.nav.task(item.id);
+    else if (item.kind === "note") props.nav.page(item.id);
+    else if (item.kind === "person") openRecord(props.store, props.nav, "people", item.id);
+    else props.nav.go("calendar");
+  };
+  return (
+    <div class="ai-records" classList={{ chips: notes() }} role="group" aria-label={props.block.title || undefined}>
+      <Show when={props.block.title}><div class="ai-records-title">{props.block.title}</div></Show>
+      <Show when={props.block.items.length} fallback={<p class="ai-records-empty">{props.block.empty || "Nothing found"}</p>}>
+        <ul>
+          <For each={all() ? rows() : rows().slice(0, SHOWN)}>{(item) => {
+            const Icon = RECORD_ICONS[item.kind] || FileText;
+            const { kind, id } = item;
+            const drag = kind === "person" ? { "data-ref": `record:people/people/${id}` }
+              : draggable(() => ({ type: "record", kind, id, title: titleOf(item) }), () => titleOf(item));
+            const state = createMemo(() => stateOf(item));
+            const when = () => whenText(state().when, item.all_day, todayOf(store()), store().timeFormat, store().timezone) || (twice().has(titleOf(item)) && savedWhen(store(), kind, id));
+            return (
+              <li>
+                <button type="button" class="ai-ref" classList={{ done: state().done }} {...drag} onClick={() => open(item)}>
+                  <Icon size={14} class="ref-icon" aria-hidden="true" />
+                  <span class="t">{titleOf(item)}</span>
+                  <Show when={when()}>{(text) => <span class="when"><Show when={state().late}><span class="late">Overdue</span>{" "}</Show>{text()}</span>}</Show>
+                  <Show when={item.reason}><span class="why">{item.reason}</span></Show>
+                </button>
+              </li>
+            );
+          }}</For>
+        </ul>
+        <Show when={rows().length > SHOWN}>
+          <Button variant="link" size="sm" tone="quiet" class="ai-records-more" aria-expanded={all()} onClick={() => setAll(!all())}>{all() ? "Show fewer" : `Show all ${rows().length}`}</Button>
+        </Show>
+      </Show>
+    </div>
+  );
+}
