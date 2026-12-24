@@ -114,7 +114,7 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 
 // Edit mode: the page formatted as it reads, edited in place. The
 // frontmatter is not part of the editor; the property fields above edit it.
-export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void; scroller?: () => HTMLElement | null | undefined; onDraftDiscard?: (hash: string) => void; findRef?: ((finder: Finder | null) => void) | undefined; onTop?: () => void; kept?: KeptEditors }) {
+export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: (start?: boolean) => void) => void; scroller?: () => HTMLElement | null | undefined; onDraftDiscard?: (hash: string) => void; findRef?: ((finder: Finder | null) => void) | undefined; onTop?: () => void; kept?: KeptEditors }) {
   let host!: HTMLDivElement;
   let view: RichView | undefined;
   let parsed: Parsed;
@@ -754,7 +754,10 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     });
     const stopEditing = props.attachments?.editing(noteEdit);
     if (stopEditing) onCleanup(stopEditing);
-    props.ref?.(() => view?.focus());
+    props.ref?.((start) => {
+      if (start && view) view.dispatch(view.state.tr.setSelection(Selection.atStart(view.state.doc)).scrollIntoView());
+      view?.focus();
+    });
     props.findRef?.(find.finder);
     onCleanup(() => props.findRef?.(null));
   });

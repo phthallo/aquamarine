@@ -72,6 +72,19 @@ describe("the title and the text", () => {
     expect(document.activeElement).toBe(title());
     expect(title().selectionStart).toBe("Trip".length);
   });
+
+  it.each(MODES)("goes from the title to the start of the text on Down in %s mode, wherever the caret was in the text", async (mode, selector) => {
+    await open({ title: "Trip", body: "First\n\nSecond\n" });
+    await show(mode, selector);
+    await caretAfter(selector, "Second");
+    title().focus();
+    press(".title-input", "ArrowDown", { shiftKey: true });
+    expect(document.activeElement).toBe(title());
+    press(".title-input", "ArrowDown");
+    expect(document.activeElement).toBe(screen.el.querySelector(selector));
+    insert(selector, "Very ");
+    expect(text(selector)).toMatch(/^Very First/);
+  });
 });
 
 it("opens the insert menu with only the rows that match on Tab after '/tab'", async () => {
