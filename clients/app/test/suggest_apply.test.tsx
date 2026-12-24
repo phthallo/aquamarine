@@ -34,7 +34,7 @@ afterEach(() => { document.body.innerHTML = ""; localStorage.clear(); });
 // writer's own.
 type AiLinks = [words: string, title: string, kind?: "link" | "task" | "event", same?: string | null, fields?: Record<string, string>, owner?: number][];
 
-async function edit(title: string, body: string, mode: "Edit" | "Source", ai: AiLinks | null = null, task: string | null = null, tiers: Record<string, string> = {}, due: string | null = "2026-12-18") {
+async function edit(title: string, body: string, mode: "Edit" | "Source", ai: AiLinks | null = null, task: string | null = null, tiers: Record<string, string> = {}, due: string | null = "2026-12-18", mistakes: { quote: string; message: string; fix: string }[] = []) {
   const server = fakeServer({ pages: [
     { id: "p1", title, body, updated_at: "2026-11-01T10:00:00Z" },
     { id: "p2", title: "Home gym", body: "", updated_at: "2026-11-01T10:00:00Z" },
@@ -44,12 +44,17 @@ async function edit(title: string, body: string, mode: "Edit" | "Source", ai: Ai
   let answered = 0;
   const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     if (!ai || !String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
-    const suggestions = (JSON.parse(String(init.body)) as AiSuggestionRequest).paragraphs.flatMap((p) => ai.map(([words, name, kind = "link", same, fields, owner]) => {
+    const { paragraphs } = JSON.parse(String(init.body)) as AiSuggestionRequest;
+    const checks = paragraphs.flatMap((p) => mistakes.flatMap((m) => {
+      const at = p.text.indexOf(m.quote);
+      return at < 0 ? [] : [{ paragraph_id: p.id, span: [at, at + m.quote.length], ...m }];
+    }));
+    const suggestions = paragraphs.flatMap((p) => ai.map(([words, name, kind = "link", same, fields, owner]) => {
       const at = p.text.indexOf(words);
       return { paragraph_id: p.id, span: [at, at + words.length], kind, fields: { title: name, ...fields }, blanks: [], confidence: 0.8, label: name, ...(owner != null ? { owner } : {}), ...(same ? { same_as: { id: same, p: 0.9 } } : {}) };
     })).filter((s) => s.span[0] >= 0);
     answered++;
-    return new Response(JSON.stringify({ suggestions }), { status: 200, headers: { "Content-Type": "application/json" } });
+    return new Response(JSON.stringify({ suggestions, checks }), { status: 200, headers: { "Content-Type": "application/json" } });
   };
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
   await store.refresh();
@@ -104,6 +109,24 @@ describe("accepting a link suggestion in the rich editor", () => {
     await vi.waitFor(() => expect(t.screen.el.querySelector(".suggest-line, .sg-dots .mark-dot")).toBeNull());
     t.screen.dispose!();
   });
+});
+
+it("shows a mistake's whole correction in its card, and Change writes it", async () => {
+  const fix = "sealed by King John at Runnymede on 15 June 1215, after the barons had taken London and refused to pay for another war in France";
+  const t = await edit("Trip", "", "Source", [], null, {}, null, [{ quote: "sealed in 1066", message: "The Magna Carta is from 1215.", fix }]);
+  layOut(t.screen.el);
+  const text = "The Magna Carta was sealed in 1066.\n";
+  // A line is checked once the caret has left it.
+  source(t.screen.el).dispatch({ changes: { from: 0, insert: text }, selection: { anchor: text.length } });
+  const row = await vi.waitFor(() => t.screen.el.querySelector<HTMLButtonElement>(".sg-row") ?? Promise.reject(new Error("no row")), { timeout: 8000 });
+  row.click();
+  // The button's label is cut at three lines, so the words can't be only there.
+  expect(document.querySelector(".suggest-menu .sg-body")!.textContent).toContain(fix);
+  const change = [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Change")!;
+  expect(described(change)).toBe(`“sealed in 1066” “${fix}”`);
+  change.click();
+  expect(source(t.screen.el).state.doc.toString()).toBe(`The Magna Carta was ${fix}.\n`);
+  t.screen.dispose!();
 });
 
 describe("the name of a dot over a day", () => {
@@ -480,9 +503,9 @@ describe("the open note as a link target", () => {
   });
 });
 
-describe("the people on a new task's card", () => {
+describe("the card for a name in the note, or for a task that names people", () => {
   const person = (recordId: string, name: string) => ({ extensionId: "people", recordId, name, prefix: "@", collection: "People", person: true, aliases: [] });
-  const known: Known = { notes: [{ id: "p2", title: "Dana Whitfield", aliases: [] }], tags: [], records: [person("n", "Priya Nair"), person("r", "Priya Raman"), person("d", "Dana Whitfield")] };
+  const people: Known = { notes: [{ id: "p2", title: "Dana Whitfield", aliases: [] }], tags: [], records: [person("n", "Priya Nair"), person("r", "Priya Raman"), person("d", "Dana Whitfield")] };
 
   it.each([
     ["Call Dana Whitfield on friday.", ["Dana Whitfield"]],
@@ -490,7 +513,7 @@ describe("the people on a new task's card", () => {
     ["Priya Raman is back. Call Priya Raman on friday.", ["Priya Raman"]],
     ["Call Priya on friday.", []],
     ["Call Priya Raman on friday.", ["Priya Raman"]]
-  ])("%s", async (line, people) => {
+  ])("%s", async (line, chips) => {
     const { host, dispose } = await open(line);
     const day = /Add (task|event)/;
     const dot = await vi.waitFor(() => dots(host).find((d) => day.test(d.ariaLabel!)) ?? Promise.reject(new Error("no dot")));
@@ -498,8 +521,8 @@ describe("the people on a new task's card", () => {
     const card = () => document.querySelector(".suggest-menu [role=dialog]");
     if (!card()) [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => day.test(b.textContent!))?.click();
     if (!card()) [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Create task…")!.click();
-    const names = known.records.map((r) => r.name);
-    expect([...card()!.querySelectorAll(".sg-chip")].map((c) => c.textContent!.trim()).filter((t) => names.includes(t))).toEqual(people);
+    const names = people.records.map((r) => r.name);
+    expect([...card()!.querySelectorAll(".sg-chip")].map((c) => c.textContent!.trim()).filter((t) => names.includes(t))).toEqual(chips);
     dispose();
   });
 
@@ -509,7 +532,38 @@ describe("the people on a new task's card", () => {
     dispose();
   });
 
-  async function open(body: string) {
+  // The button's label is cut at three lines, so a name can't be only there.
+  // Each row of a list shows its name whole.
+  it.each([
+    ["another name", "Appointment at RMH.", ["RMH"], "RMH", "Royal Melbourne Hospital (Places)", ["Link"]],
+    ["its own name", "Appointment at royal melbourne hospital.", ["RMH"], "royal melbourne hospital", "Places", ["Link"]],
+    ["the name of two", "Appointment at RMH.", ["RMH", "RMH"], "RMH", null, ["Link to Royal Melbourne Hospital (Places)", "Link to Royal Mint House (Places)"]]
+  ])("names what a link goes to, for words that are %s", async (_, body, aliases, head, text, links) => {
+    const places = ["Royal Melbourne Hospital", "Royal Mint House"].slice(0, aliases.length);
+    const { host, dispose } = await open(body, { notes: [], tags: [], records: places.map((name, i) => ({ ...person(`h${i}`, name), extensionId: "places", collection: "Places", person: false, aliases: [aliases[i]] })) });
+    (await vi.waitFor(() => dots(host)[0] ?? Promise.reject(new Error("no dot")))).click();
+    const card = document.querySelector(".suggest-menu")!;
+    const buttons = [...card.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent!.startsWith("Link"));
+    expect(card.querySelector(".sg-text")!.textContent).toBe(head);
+    expect(buttons.map((b) => b.textContent)).toEqual(links);
+    if (text) {
+      expect(card.querySelector(".sg-body")?.textContent).toBe(text);
+      expect(described(buttons[0])).toBe(`${head} ${text}`);
+    }
+    dispose();
+  });
+
+  it("names the note that the AI links other words to", async () => {
+    const t = await edit("Trip", "", "Source", [["my routine", "Home gym"]]);
+    write(t.screen.el, "Notes on my routine.\n");
+    (await vi.waitFor(() => dots(t.screen.el)[0] ?? Promise.reject(new Error("no dot")), { timeout: 5000 })).click();
+    expect(document.querySelector(".suggest-menu .sg-text")!.textContent).toBe("my routine");
+    expect(document.querySelector(".suggest-menu .sg-body")?.textContent).toBe("Home gym");
+    expect(t.buttons()).toContain("Link");
+    t.screen.dispose!();
+  });
+
+  async function open(body: string, known: Known = people) {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer().fetch });
     await store.refresh();
     const host = document.createElement("div");
@@ -528,6 +582,8 @@ const source = (el: Element) => EditorView.findFromDOM(el.querySelector<HTMLElem
 const write = (el: Element, insert: string) => source(el).dispatch({ changes: { from: 0, insert } });
 const dots = (el: Element) => [...el.querySelectorAll<HTMLButtonElement>(".sg-dots .mark-dot")];
 const names = (el: Element) => dots(el).map((d) => d.ariaLabel);
+// What a screen reader adds to an element's name.
+const described = (el: Element) => (el.getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent).join(" ");
 // Gives each line of the source editor its own height, which jsdom doesn't;
 // lines from `undrawn` on have none, as far below the window.
 function layOut(el: Element, undrawn = Infinity) {

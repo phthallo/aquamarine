@@ -463,6 +463,7 @@ button.sg-chip { cursor: pointer; }
 .sg-chip-input { height: 26px; padding: 0 8px; border: 1px dashed var(--ink-3); border-radius: var(--sg-chip-radius); background: none; color: inherit; font: inherit; }
 .sg-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .sg-btn.sg-btn { min-width: 0; max-width: 100%; height: auto; min-height: 28px; padding: 4px 12px; font-size: var(--sg-font-size); line-height: 1.35; white-space: normal; overflow-wrap: anywhere; }
+.sg-btn-label { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
 @container (max-width: 240px) {
   .sg-body, .sg-actions, .sg-more-list { padding-left: 0; }
 }
@@ -477,7 +478,7 @@ button.sg-chip { cursor: pointer; }
 .sg-group { display: grid; gap: 2px; }
 /* Over the e-ink look's border on menus (eink.ts): the card has its own. */
 :root:root .sg-group[role="menu"] { border: 0; }
-.sg-item { display: block; width: 100%; padding: 6px 8px; margin-left: -8px; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.sg-item { display: block; width: calc(100% + 16px); padding: 6px 8px; margin: 0 -8px; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 .sg-item[data-active] { background: var(--surface-2); }
 @media (hover: hover) and (pointer: fine) { .sg-item:hover { background: var(--surface-2); } }
 .sg-ask { display: block; width: 100%; margin-top: 4px; padding: 6px 8px; border: 1px solid var(--sg-line); border-radius: var(--radius-sm); background: var(--sg-surface); color: inherit; font: inherit; }
