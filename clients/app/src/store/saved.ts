@@ -5,7 +5,7 @@ import { TO_RUN } from "../capture";
 import { inTauri } from "../platform";
 import { storageOutbox } from "../outbox_db";
 import { nextTask } from "../next_task";
-import { keptCounts } from "../upload_queue";
+import { keptWhere } from "../upload_queue";
 import { COPY, type CopyPart, TAB_LOCK, baseOf, UNKNOWN_PERSON, lastPerson, webLocks, byAge, relink, keptEntries, type SavedSeal, type Sealable, HOLD_WAIT, RECORDS_DELAY, RECORDS_IDLE_WAIT, SAVE_PASSES, WITHHELD, KEY_WAIT, type Entry, isLocal, isCreate, LOCAL_IDS, madeIds, within, pick, withoutText, splitEntry, joinEntry } from "./shared";
 import { StoreViews } from "./views";
 
@@ -457,26 +457,53 @@ export abstract class StoreSaved extends StoreViews {
   // The person whose files this device keeps, or null while that isn't known.
   // With no workspace open only `signed_in_user` names them.
   protected get person() {
-    return this._outboxKey?.split("|")[2] ?? this.me?.user?.id ?? (this.sessionCurrent ? this.read("signed_in_user") : null);
+    return this.me?.user?.id ?? this._outboxKey?.split("|")[2] ?? (this.sessionCurrent ? this.read("signed_in_user") : null);
   }
-  // This person's files kept in the workspaces that `matches`, by any window.
-  private async keptFiles(matches: (account: string) => boolean) {
-    const { server, person } = this;
-    // Unread, the ones of this workspace are known all the same.
-    let kept = this.attachments.uploads.filter((u) => u.kept).length;
-    await within(keptCounts((s, account, user) => s === server && user === person && matches(account)).then((counts) => {
-      kept = [...counts.values()].reduce((n, c) => n + c, 0);
-    }), HOLD_WAIT);
-    return kept;
+  // This person's files, kept by any window, without the ones sent or
+  // discarded whose copy couldn't be deleted. Null when this device can't
+  // list them.
+  private async keptFiles() {
+    const { server, person, attachments } = this;
+    if (!person) return null;
+    const read = keptWhere((s, _, user, id) => s === server && user === person && !attachments.undeleted.has(id)).catch(() => null);
+    return Promise.race([read, new Promise<null>((resolve) => setTimeout(resolve, HOLD_WAIT, null))]);
   }
-  // The files of the open workspace that aren't uploaded yet.
-  protected async filesWaiting() {
-    const { accountId } = this;
-    return (await this.keptFiles((account) => account === accountId)) + this.heldFiles(false);
+  // The ids of the damaged files, in the open workspace or in `all`. They have
+  // no row to discard them with.
+  async filesUnreadable(all: boolean) {
+    const kept = (await this.keptFiles()) ?? [];
+    return kept.filter((f) => (all || f.account === this.accountId) && this.attachments.unreadable.has(f.id)).map((f) => f.id);
+  }
+  // The files not uploaded yet, in the open workspace or in `all`: how many
+  // wait in each workspace, how many of the open one's `locked` this device
+  // couldn't open yet, and how many damaged ones the person wasn't told of.
+  protected async filesWaiting(all: boolean, told: string[]) {
+    const { server, person, accountId, attachments } = this;
+    const kept = await this.keptFiles();
+    if (!kept) throw new Error("This device couldn't check for files that haven't uploaded yet. Restart Aquamarine, then try again.");
+    const waiting = new Map<string, number>();
+    const add = (account: string, n: number) => { if (n && (all || account === accountId)) waiting.set(account, (waiting.get(account) ?? 0) + n); };
+    let locked = 0;
+    let untold = 0;
+    for (const { account, id } of kept) {
+      if (!attachments.unreadable.has(id)) {
+        add(account, 1);
+        if (account === accountId && attachments.locked.has(id)) locked++;
+      } else if ((all || account === accountId) && !told.includes(id)) untold++;
+    }
+    if (accountId) add(accountId, this.heldFiles(false));
+    for (const [key, draft] of this.trayDrafts) {
+      const [s, account, user] = key.split("|");
+      if (s === server && user === person) add(account, draft.pieces[0]().length);
+    }
+    return { waiting, locked, untold };
   }
   // The files that sign-out loses: also those kept for this person's other
-  // workspaces.
-  async filesLostBySignOut() { return (await this.keptFiles(() => true)) + this.heldFiles(true); }
+  // workspaces. Unread, the open one's are known all the same.
+  async filesLostBySignOut() {
+    const kept = (await this.keptFiles()) ?? this.attachments.uploads.filter((u) => u.kept);
+    return kept.length + this.heldFiles(true);
+  }
   // Closing now would lose something.
   get losesOnClose() { return this.unsaved || this.heldFiles(true) > 0; }
   // A write box has words or links, which are in memory only, or a file is held.

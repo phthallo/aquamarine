@@ -407,6 +407,15 @@ export abstract class StoreSync extends StoreSession {
   // it, so a change not yet sent does not flicker back to the old value.
   protected takeMe(me: Me) {
     this.serverMeFor = me.account.id;
+    // A session from before the id was kept at sign-in has none.
+    if (me.user?.id && this.sessionCurrent && this.read("signed_in_user") !== me.user.id) {
+      try {
+        this.write("signed_in_user", me.user.id);
+      } catch (e) {
+        // A full storage: the next answer tries again.
+        console.warn("The signed-in person could not be saved", e);
+      }
+    }
     const asked = this.meAsked.get(me);
     const older = asked !== undefined && asked < this.prefsAnswered && this.me?.account.id === me.account.id;
     let preferences = older ? this.me!.account.preferences : me.account.preferences;

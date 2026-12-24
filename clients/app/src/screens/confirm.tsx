@@ -46,6 +46,13 @@ export async function withUnopenedKeys(title: string, anyway: string, act: (conf
   }
 }
 
+// What leaving does with the damaged files (Store.filesUnreadable), which have
+// no row to discard them with. "" for none.
+export function unreadableFiles({ length: n }: string[]): string {
+  if (!n) return "";
+  return n === 1 ? "1 file that hasn't uploaded yet is damaged, so it's deleted too." : `${n} files that haven't uploaded yet are damaged, so they're deleted too.`;
+}
+
 // Files that this device couldn't keep are lost with the workspace, and every
 // file not uploaded yet is lost at sign-out, so both ask first.
 // Writes not yet sent stay on this device and go once this person opens the

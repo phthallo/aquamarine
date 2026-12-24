@@ -54,6 +54,9 @@ export interface AttachmentKeys {
   seal(id: string, data: Record<string, unknown>): Promise<{ ciphertext: string; key_version: number }>;
   // Each row's sealed data, or null for one this device cannot open.
   open(rows: StoredAttachment[]): Promise<(Record<string, unknown> | null)[]>;
+  // The sealed data of a file kept on this device, once the keys have loaded.
+  // Null when it is damaged; throws while this device doesn't have its key.
+  openKept(id: string, ciphertext: string, key_version: number): Promise<Record<string, unknown> | null>;
 }
 
 export interface AttachmentHost {
@@ -526,6 +529,7 @@ export class Attachments {
     this.uploads = [];
     this.turn = Promise.resolve();
     this.seen.clear();
+    this.locked.clear();
     this.scannedAt = 0;
   }
 
@@ -687,6 +691,14 @@ export class Attachments {
   private seen = new Set<string>();
   private scannedAt = 0;
 
+  // Ids of the copies on this device that no row shows. Kept over a workspace
+  // switch: the damaged ones, which this device can never open, and the ones
+  // sent or discarded that couldn't be deleted.
+  readonly unreadable = new Set<string>();
+  readonly undeleted = new Set<string>();
+  // The open workspace's that couldn't be opened yet, as with a missing key.
+  readonly locked = new Set<string>();
+
   // One write at a time for all uploads: each may read a whole file into memory.
   private saves = Promise.resolve();
   private save(upload: Upload, work: () => Promise<void>) {
@@ -757,6 +769,10 @@ export class Attachments {
           }
         }
         await forgetFile(place, id);
+      } catch (e) {
+        this.undeleted.add(id);
+        if (upload.id !== id) this.recover(upload, id);
+        throw e;
       } finally {
         upload.kept = null;
         upload.release?.();
@@ -765,12 +781,18 @@ export class Attachments {
     });
   }
 
+  // An upload started again whose bytes couldn't be read: the copy left under
+  // its old id `was` is the only one, so the next `resume` lists it.
+  private recover(upload: Upload, was: string) {
+    if (!upload.file && this.undeleted.delete(was)) this.seen.delete(was);
+  }
+
   // The name and type of a file kept on this device, and the key of its bytes
-  // when they are sealed. Null when this device can't open them.
+  // when they are sealed. Null when they are damaged; throws while this device
+  // doesn't have the key.
   private async openKept(id: string, details: KeptDetails, keys: AttachmentKeys): Promise<{ name: string; type: string; key: string | null } | null> {
     if ("name" in details) return { name: details.name, type: details.type, key: null };
-    const { size, ciphertext, key_version, added } = details;
-    const [data] = await keys.open([{ id, name: null, content_type: "application/octet-stream", size, sha256: "", sealed: true, ciphertext, key_version, created_at: new Date(added).toISOString() }]);
+    const data = await keys.openKept(id, details.ciphertext, details.key_version);
     if (typeof data?.name !== "string" || typeof data.key !== "string") return null;
     return { name: data.name, type: typeof data.content_type === "string" ? data.content_type : "", key: data.key };
   }
@@ -800,7 +822,7 @@ export class Attachments {
     const left = () => host.generation() !== generation;
     const found: Upload[] = [];
     try {
-      const ids = (await keptIds(place)).filter((id) => !this.seen.has(id));
+      const ids = (await keptIds(place)).filter((id) => !this.seen.has(id) && !this.undeleted.has(id));
       if (!ids.length || left()) return;
       const keys = host.keys();
       for (const id of ids) {
@@ -817,13 +839,20 @@ export class Attachments {
           const details = await keptFile(place, id);
           const opened = details && (await this.openKept(id, details, keys));
           if (left()) return;
-          if (!opened) continue;
+          this.locked.delete(id);
+          this.unreadable.delete(id);
+          if (!opened) {
+            if (details) this.unreadable.add(id);
+            continue;
+          }
           const { name, type } = opened;
           const { size, added, page } = details;
           upload = this.upload({ id, file: null, name, type, size, added, inTurn: true, page, edit: { insert: () => {}, replace: (markdown, next) => host.editMessage(markdown, next) } });
           Object.assign(upload, { release, kept: true, sealed: opened.key != null });
           found.push(upload);
         } catch (e) {
+          if (left()) return;
+          this.locked.add(id);
           console.warn("A file not uploaded yet could not be read", e);
         } finally {
           if (!upload) release();
@@ -901,6 +930,7 @@ export class Attachments {
   // caller puts back: its name may have been taken since.
   restart(upload: Upload): string {
     const name = freeName(upload.name, (n) => this.taken(n));
+    this.recover(upload, upload.id);
     // The server deletes what it has under the old id.
     Object.assign(upload, { id: crypto.randomUUID(), name, error: null, refused: false, unsentAt: null, stop: new AbortController() });
     this.seen.add(upload.id);

@@ -8,7 +8,7 @@ import { inTauri } from "../platform";
 import { forgetOfflinePages } from "../offline_shell";
 import { PUSH_ACCOUNT } from "../push_state";
 import { clearNote, clearUndo } from "../notify";
-import { dropFiles, keptCounts, uploadLock } from "../upload_queue";
+import { dropFiles, keptWhere, uploadLock } from "../upload_queue";
 import { SYNC_EVERY, FOCUSED_SYNC_EVERY, REFRESH_EVERY, RECENT_WORKSPACES, COPY, COPY_FORGOTTEN, type CopyForgotten, TAB_LOCK, baseOf, UNKNOWN_PERSON, lastPerson, webLocks, keptEntries, type Leave, HOLD_WAIT, SEND_WAIT, KEYCHAIN_TRIES, KEYCHAIN_LOCKED, within, keychain } from "./shared";
 import { StoreSaved } from "./saved";
 
@@ -119,9 +119,9 @@ export abstract class StoreSession extends StoreSaved {
       // So are the files another tab is sending.
       const left = (s: string, account: string, person: string, id: string) => s === server && person === user && !mine.has(account) && !open.has(uploadLock(id));
       try {
-        const files = await keptCounts(left);
-        if (files.size) await dropFiles(left);
-        for (const [account, count] of files) lost.set(account, (lost.get(account) ?? 0) + count);
+        const files = await keptWhere(left);
+        if (files.length) await dropFiles(left);
+        for (const { account } of files) lost.set(account, (lost.get(account) ?? 0) + 1);
       } catch (e) {
         console.warn("Files not uploaded yet for a workspace you left could not be cleared", e);
       }
@@ -554,30 +554,54 @@ export abstract class StoreSession extends StoreSaved {
 
   // Leaving drops what is still unsent for the workspace, so it is sent
   // first and the leave refused while any is left. A file that can't be sent
-  // has to be discarded.
-  protected async sendAllFirst() {
+  // has to be discarded, or be one of the `unreadable` (leaveMembership).
+  // `all`: also the files of the other workspaces.
+  protected async sendAllFirst(unreadable: string[], all = false) {
     await this.flush();
     if (this.pending) throw new Error(`${this.pending === 1 ? "1 change hasn't" : `${this.pending} changes haven't`} synced yet. Try again once ${this.pending === 1 ? "it has" : "they have"}.`);
-    const files = await this.filesWaiting();
+    const { waiting, locked, untold } = await this.filesWaiting(all, unreadable);
+    // These have no row to discard them with, and only sign-out deletes them.
+    if (locked) throw new Error(`This device can't open ${locked === 1 ? "1 file that hasn't" : `${locked} files that haven't`} uploaded yet. Check that the device is approved and try again, or sign out to delete the file${locked === 1 ? "" : "s"}.`);
+    const files = waiting.get(this.accountId!);
     if (files) throw new Error(`${files === 1 ? "1 file hasn't" : `${files} files haven't`} uploaded yet. Try again once ${files === 1 ? "it has, or discard it" : "they have, or discard them"}.`);
+    // One workspace at a time, as the person has to open it.
+    const [other] = waiting;
+    if (other) {
+      const [id, n] = other;
+      const name = this.accounts.find((a) => a.id === id)?.name || "another workspace";
+      throw new Error(`${n === 1 ? `1 file in ${name} hasn't` : `${n} files in ${name} haven't`} uploaded yet. Open that workspace to upload or discard ${n === 1 ? "it" : "them"}.`);
+    }
+    if (untold) throw new Error(`${untold === 1 ? "1 file that hasn't uploaded yet is damaged. Try again to delete it" : `${untold} files that haven't uploaded yet are damaged. Try again to delete them`} too.`);
   }
 
   // The person leaves the open workspace, as a member other than its owner
-  // may, and moves to another or to the workspace chooser.
-  async leaveMembership(confirmUnopened = false) {
+  // may, and moves to another or to the workspace chooser. `unreadable`: the
+  // files they were told are deleted (filesUnreadable).
+  async leaveMembership(confirmUnopened = false, unreadable: string[] = []) {
     const id = this.accountId;
     if (!id) return;
-    await this.sendAllFirst();
+    await this.sendAllFirst(unreadable);
     await this.api.leaveMembership(confirmUnopened);
     await this.leaveWorkspace(id, this.accounts.filter((a) => a.id !== id));
   }
 
-  // Deletes the person's account, then signs this device out.
-  async deleteAccount(code: string, pending: string, confirm: { takedown?: boolean; unopenedKeys?: boolean } = {}) {
-    await this.sendAllFirst();
+  // Deletes the person's account, then signs this device out. `unreadable` as
+  // for leaveMembership.
+  async deleteAccount(code: string, pending: string, confirm: { takedown?: boolean; unopenedKeys?: boolean } = {}, unreadable: string[] = []) {
+    await this.sendAllFirst(unreadable, true);
+    // Read first: another tab may end the session as soon as the account is
+    // gone, and sign-out then leaves the files alone.
+    const { server, person } = this;
     await this.api.deleteProfile(code, pending, confirm);
-    if (this.server && this.me) void this.phone?.drop(this.server, this.me.user.id, []);
+    if (server && person) {
+      void this.phone?.drop(server, person, []);
+      await this.dropPersonFiles(server, person);
+    }
     await this.signOut();
+  }
+
+  private dropPersonFiles(server: string, person: string) {
+    return within(dropFiles((s, _, user) => s === server && user === person).catch((e) => console.warn("The files not uploaded yet could not be cleared", e)), HOLD_WAIT);
   }
 
   // Moves off a workspace that is gone, to the only one left or to the
@@ -671,9 +695,7 @@ export abstract class StoreSession extends StoreSaved {
       const pushed = current && this.read(PUSH_ACCOUNT) != null;
       this.dropSession("signout");
       this.changed();
-      if (current && person) {
-        await within(dropFiles((s, _, user) => s === server && user === person).catch((e) => console.warn("The files not uploaded yet could not be cleared", e)), HOLD_WAIT);
-      }
+      if (current && server && person) await this.dropPersonFiles(server, person);
       if (pushed) await within(import("../push").then((m) => m.unsubscribe(this.store, api)), HOLD_WAIT);
       try {
         await api.signOut();

@@ -69,14 +69,14 @@ export async function keptIds(place: string) {
   return (await allKeys()).filter((key) => key.startsWith(prefix) && !isBytes(key)).map((key) => key.slice(prefix.length));
 }
 
-// How many files are kept in each place that `matches`.
-export async function keptCounts(matches: (server: string, account: string, user: string, id: string) => boolean) {
-  const counts = new Map<string, number>();
+// The files kept in the places that `matches`.
+export async function keptWhere(matches: (server: string, account: string, user: string, id: string) => boolean) {
+  const kept: { account: string; id: string }[] = [];
   for (const key of await allKeys()) {
     const [server, account, user, id] = key.split("|");
-    if (!isBytes(key) && matches(server, account, user, id)) counts.set(account, (counts.get(account) ?? 0) + 1);
+    if (!isBytes(key) && matches(server, account, user, id)) kept.push({ account, id });
   }
-  return counts;
+  return kept;
 }
 
 export async function dropFiles(matches: (server: string, account: string, user: string, id: string) => boolean) {

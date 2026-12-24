@@ -1,9 +1,11 @@
 // Plays the desktop app's part for tests of the web side: makes account
 // keys, approves a device and signs collection key grants, the way
 // src-tauri/src/keys does.
+import { expect, vi } from "vitest";
 import * as cc from "../src/collection_crypto";
 import { messages, type IdentityIndex, type IdentityKey, type SignedGrant } from "../src/account_keys";
 import { CORE, keysFor } from "../src/collection_keys";
+import { keepFile } from "../src/upload_queue";
 import type { Store } from "../src/store";
 import type { fakeServer } from "./fake_server.js";
 
@@ -115,4 +117,15 @@ export async function encryptPages(server: ReturnType<typeof fakeServer>, store:
   await keys.trustApproval();
   await store.refresh();
   return { id, pagesKey, me, key };
+}
+
+// Encrypts workspace a1 and leaves a file on this device that its key can't
+// open, which the store then finds. For a test that ends with useRealTimers.
+export async function keepDamaged(server: ReturnType<typeof fakeServer>, store: Store) {
+  await encryptPages(server, store, "");
+  await keepFile("https://s|a1|u1", "damaged", { added: 0, page: null, size: 4, ciphertext: "AAAA", key_version: 1 }, new Uint8Array(4));
+  // Past the wait between two looks at the kept files.
+  vi.setSystemTime(Date.now() + 60_000);
+  await store.refresh();
+  await vi.waitFor(async () => expect(await store.filesUnreadable(true)).toEqual(["damaged"]));
 }

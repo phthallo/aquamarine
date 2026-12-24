@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from "vitest";
-import { mockIPC } from "@tauri-apps/api/mocks";
+import { describe, it, expect, onTestFinished, vi } from "vitest";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
 import { eventEditor } from "../src/screens/calendar";
 import { CORE, keysFor } from "../src/collection_keys";
@@ -311,6 +311,26 @@ describe("encryption keys after a restart with no network", () => {
         store.stop();
       }
     });
+  });
+
+  // The desktop app's windows share one key store (src-tauri/src/keys), which
+  // answers null both for a row it can't decrypt and for one without a key.
+  it("calls a kept file damaged only while the desktop's key store has its key", async () => {
+    const { storage, server } = await synced();
+    let emptied = true;
+    mockIPC((cmd, args) => {
+      if (cmd === "keys_load") return { state: "approved", full: true, device_public_key: null, pairing_code: null, held: [{ account_id: "a1", extension_id: CORE, collection: "pages", key_version: 1 }], skipped: 0, members: [], countersign: [], migrate: [] };
+      if (cmd === "keys_open") return (args as { records: { ciphertext: string }[] }).records.map((r) => (!emptied && r.ciphertext === "sealed" ? "{}" : null));
+      if (cmd !== "keys_seal") return null;
+      if (emptied) throw { kind: "no_key", message: "this device has no key" };
+      return "sealed";
+    });
+    const store = new Store(storage, { fetch: server.fetch });
+    onTestFinished(() => { store.stop(); clearMocks(); delete window.__TAURI_INTERNALS__; });
+    const kept = { id: "f1", extension_id: CORE, collection: "pages", ciphertext: "AAAA", key_version: 1 };
+    await expect(keysFor(store).openKept(kept)).rejects.toMatchObject({ message: "this device has no key" });
+    emptied = false;
+    expect(await keysFor(store).openKept(kept)).toBeNull();
   });
 
   it("deletes the cached key answers on a start with no session", async () => {

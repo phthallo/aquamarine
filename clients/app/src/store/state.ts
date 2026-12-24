@@ -109,6 +109,12 @@ export abstract class StoreState extends EventTarget {
           const opened = await keysFor(this).openAll(records);
           current();
           return opened.map((r) => r.data ?? null);
+        },
+        openKept: async (id, ciphertext, key_version) => {
+          current();
+          const data = await keysFor(this).openKept({ id, extension_id: CORE, collection: "pages", ciphertext, key_version });
+          current();
+          return data;
         }
       };
     }

@@ -13,6 +13,8 @@ import { CalendarSources } from "../src/screens/settings/connections";
 import { IntegrationPage, Integrations } from "../src/screens/settings/integrations";
 import { keysFor } from "../src/collection_keys";
 import { createSpeech } from "../src/speech";
+import { memoryIdb } from "./memory_idb";
+import { keepDamaged } from "./account_key_fixture";
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), inTauri: () => false, openExternal: vi.fn(), localFs: () => null, saveFile: vi.fn(async () => true) }));
 
@@ -29,6 +31,16 @@ async function open(preferences: Record<string, unknown>, tab?: string, options:
   const button = (text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text || b.getAttribute("aria-label") === text)!;
   const rowOf = (label: string) => [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector("label")?.textContent === label)!;
   return { server, store, el, show, button, rowOf };
+}
+
+const device = memoryIdb();
+// Settings opened with a damaged file on this device.
+async function openWithDamaged(tab: string, options?: Record<string, unknown>) {
+  vi.stubGlobal("indexedDB", device.indexedDB);
+  onTestFinished(() => { vi.useRealTimers(); vi.unstubAllGlobals(); device.empty(); });
+  const opened = await open({}, tab, options);
+  await keepDamaged(opened.server, opened.store);
+  return opened;
 }
 
 const tagNames = (el: ParentNode) => [...el.querySelectorAll(".tag-name")].map((n) => n.textContent!.replace(/^#/, ""));
@@ -273,6 +285,16 @@ describe("settings", () => {
       el.remove();
     });
 
+    it("goes ahead with a damaged file, once the question said it is deleted", async () => {
+      const { store, el } = await openWithDamaged("workspace", { members: [owner, bo] });
+      leaveButton(el)!.click();
+      await vi.waitFor(() => expect(document.querySelector("[role=dialog]")?.textContent).toContain("1 file that hasn't uploaded yet is damaged, so it's deleted too."));
+      dialogButton("Leave").click();
+      await vi.waitFor(() => expect(store.accountId).toBeNull());
+      await vi.waitFor(() => expect(device.stored("aquamarine_uploads")).toBe("[[]]"));
+      el.remove();
+    });
+
     it("waits until unsent changes have gone, since leaving would drop them", async () => {
       const { server, store, el, rowOf } = await open({}, "workspace", { members: [owner, bo] });
       await tick();
@@ -318,6 +340,18 @@ describe("settings", () => {
       await vi.waitFor(() => expect(store.signedIn).toBe(false));
       expect(deletes(server)).toEqual([{ code: "WRONG123", pending: "pending-1" }, { code: SIGN_IN_CODE, pending: "pending-1" }]);
       expect(dialog()).toBeNull();
+      el.remove();
+    });
+
+    it("goes ahead with a damaged file, once the dialog said it is deleted", async () => {
+      const { store, el, button } = await openWithDamaged("sign-in-and-devices");
+      button("Delete my account").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("1 file that hasn't uploaded yet is damaged, so it's deleted too."));
+      dialogButton("Email me a code").click();
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain("Code sent to ada@example.com"));
+      typeCode(SIGN_IN_CODE);
+      dialogButton("Delete account").click();
+      await vi.waitFor(() => expect(store.signedIn).toBe(false));
       el.remove();
     });
 
