@@ -251,8 +251,9 @@ export interface FrameHandlers {
   // A right-click on one of the frame's records, at a point in the frame,
   // with the record's own items; `pick` runs one in the frame.
   menu?(ref: string, label: string, x: number, y: number, items: FrameMenuItem[], pick: (index: number) => void): void;
-  // Whether the frame shows a form with changes not yet saved.
-  unsaved?(dirty: boolean): void;
+  // Whether the frame shows a form with changes not yet saved, and whether
+  // focus is in one.
+  unsaved?(dirty: boolean, editing: boolean): void;
   // The frame has put a render on its page.
   drawn?(): void;
   // Handwriting in a view registered with `ink: true` (frame.js frameInk).
@@ -470,7 +471,7 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
       case "state":
         frame.el.toggleAttribute("data-open-layer", m.open === true);
         frame.el.toggleAttribute("data-unsaved", m.dirty === true);
-        handlers.unsaved?.(m.dirty === true);
+        handlers.unsaved?.(m.dirty === true, m.editing === true);
         if (m.open === true) layered.add(frame);
         else layered.delete(frame);
         break;

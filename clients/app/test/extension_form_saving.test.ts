@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, onTestFinished } from "vitest";
 import { connectFrame, inlineFrame } from "../src/extensions/frame_host";
 import { html, tabs } from "../src/extensions/ui.js";
 import { sanitizeView } from "../src/extensions/view";
@@ -137,5 +137,70 @@ describe("extension form submit", () => {
     await draw(form("ready", "Ada", error));
     expect(await leave()).toBe("Discard changes?");
     frame.destroy();
+  });
+
+  describe("a form put back as it was", () => {
+    const open = async (fields: string) => {
+      const frame = inlineFrame("view");
+      document.body.append(frame.el);
+      onTestFinished(() => { frame.destroy(); frame.el.remove(); });
+      connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: async () => [{ value: "garden", label: "garden" }], act: () => {} });
+      const draw = async (html: string) => { frame.post({ t: "render", path: "ana", html: `<form data-action="log" data-guard>${html}</form>` }); await settle(); };
+      await draw(fields);
+      const field = () => frame.el.querySelector<HTMLInputElement>("textarea, input:not([type=hidden])")!;
+      const type = async (value: string) => { field().focus(); field().value = value; field().dispatchEvent(new InputEvent("input", { bubbles: true })); await settle(); };
+      return { frame, draw, field, type, unsaved: () => frame.el.hasAttribute("data-unsaved") };
+    };
+
+    it("no longer counts as unsaved", async () => {
+      const { type, unsaved } = await open(`<textarea name="summary"></textarea>`);
+      await type("T");
+      expect(unsaved()).toBe(true);
+      await type("");
+      expect(unsaved()).toBe(false);
+    });
+
+    it("counts as unsaved when it has the text from before the last save", async () => {
+      const { draw, type, field, unsaved } = await open(`<input name="title" value="Lunch">`);
+      field().blur();
+      await draw(`<input name="title" value="Dinner">`);
+      await type("Lunch");
+      expect(unsaved()).toBe(true);
+      await type("Dinner");
+      expect(unsaved()).toBe(false);
+    });
+
+    it("counts as unsaved when it has the text from before a save that the person typed through", async () => {
+      const { frame, draw, type, field, unsaved } = await open(`<input name="title" value="Lunch">`);
+      await type("Dinner");
+      frame.el.querySelector("form")!.requestSubmit();
+      await type("Dinner at 7");
+      await draw(`<input name="title" value="Dinner">`);
+      expect([field().value, unsaved()]).toEqual(["Dinner at 7", true]);
+      await type("Lunch");
+      expect(unsaved()).toBe(true);
+      await type("Dinner");
+      expect(unsaved()).toBe(false);
+    });
+
+    it("counts as unsaved while a tag box has text or another tag", async () => {
+      const { frame, type, field, unsaved } = await open(`<input name="tags" data-picker="tags" value="">`);
+      await type("gar");
+      expect(unsaved()).toBe(true);
+      await type("");
+      expect(unsaved()).toBe(false);
+      frame.el.querySelector("[role=option]")!.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
+      await settle();
+      expect([frame.el.querySelector(".chip")!.textContent, field().value, unsaved()]).toEqual(["garden×", "", true]);
+    });
+
+    it("counts as unsaved while a number box has text that is no number", async () => {
+      const { field, unsaved } = await open(`<input type="number" name="amount" value="">`);
+      // The browser reports such text as an empty value.
+      Object.defineProperty(field(), "validity", { value: { badInput: true, valid: false } });
+      field().dispatchEvent(new InputEvent("input", { bubbles: true }));
+      await settle();
+      expect(unsaved()).toBe(true);
+    });
   });
 });
