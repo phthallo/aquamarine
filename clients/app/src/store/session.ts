@@ -795,6 +795,8 @@ export abstract class StoreSession extends StoreSaved {
   // True when the workspace or session changed since `generation` was read.
   stale(generation: number) { return generation !== this._generation; }
 
+  protected abstract moveRecords(): void;
+
   stop() {
     this.writeRecords();
     if (this._timer) clearInterval(this._timer);
@@ -804,6 +806,8 @@ export abstract class StoreSession extends StoreSaved {
     if (this._extendTimer) clearTimeout(this._extendTimer);
     this._extendTimer = null;
     this._extendAt = 0;
+    // start() calls this too, and its refresh draws them.
+    if (this.recordsTimer) this.moveRecords();
     globalThis.removeEventListener?.("online", this._onOnline);
     globalThis.removeEventListener?.("offline", this._onOffline);
   }
