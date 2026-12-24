@@ -250,6 +250,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - ai/change-marks.md: marks beside notes' blocks that the member's agents, workflows and MCP clients changed, the popover with "Undo", the "Changes" button and sheet, the Notes tree dot, and edit etiquette for writes to records in use.
 - ai/notes-agents.md: the link gardener, contradiction check, distiller, template spotting, merge finder, and homes and tags, which run rule passes over notes with no model and propose links, line updates, gathered daily-note lines, templates, merges of notes, tasks and tags, and folders for notes with no home.
 - ai/drafts.md: notes the assistant makes on request, saved at once as drafts with "Keep" and "Discard".
+- ai/about.md: the `about` tool and `GET /about`: what is connected to one record, for the assistant, workflows, MCP clients and the app's lists.
 - ai/context-now.md: the `context_now` tool (presence, the screen on show, Now and next, focus, what changed since the member was last around, the Needs-you count) and the "Share context" switch for MCP tokens.
 - ai/models-and-servers.md: choosing a provider and model, adding MCP servers for the AI.
 - ai/ai-history.md: past conversations and their records.
@@ -411,6 +412,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | ai/reviewer | drafted |
 | ai/notes-agents | drafted |
 | ai/drafts | drafted |
+| ai/about | drafted |
 | ai/context-now | drafted |
 | ai/models-and-servers | drafted |
 | ai/ai-history | drafted |

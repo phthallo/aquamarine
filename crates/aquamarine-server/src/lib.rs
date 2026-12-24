@@ -137,6 +137,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key, files: Arc<files::Files>) -> Rou
         .merge(routes::needs::router())
         .merge(routes::task_agents::router())
         .merge(routes::related::router())
+        .merge(routes::about::router())
         .merge(routes::working::router())
         .merge(routes::presence::router())
         .merge(routes::reports::router())

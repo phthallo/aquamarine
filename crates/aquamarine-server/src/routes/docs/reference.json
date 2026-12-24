@@ -1373,6 +1373,14 @@
           "path": "/search",
           "scope": "any_read",
           "description": "Searches pages, tasks, projects, routines, `events` (by title and location) and `records` (each enabled extension's records, by the title field its manifest's `references` names, with `extension_id`, `collection`, `title` and `view`) for `q`. Pages, tasks and events come best title match first: the title equal to `q`, then starting with it, then holding it, then a body match only; newest first within each. Filters: `kind` (pages, tasks, projects or routines, which leaves events and records out), `tag` or `not_tag`, `updated` (day, week, month), `status` (open, done) and `archived=1`. A family the token cannot read comes back empty, and so do an extension's records without its read scope. End-to-end encrypted events and records are left out; the device searches them."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/about",
+          "scope": "any_read",
+          "description": "What is connected to the record `ref`, one step away: `connections`, each with `kind` (note, task, event, project, routine or `<extension id>/<collection>`), `id`, `title`, `date`, `how` it is connected, a task's `status`, the rule in `repeats` of a task or event that repeats (`date` is then its next day) and, for a note, the `passage` with the link.`ref` is `note:<id>`, `task:<id>`, `event:<id>`, `project:<id>`, `routine:<id>`, `<extension id>/<record id>` or a name; a name that fits several records, or only part of a word in a title, answers `candidates` instead. Of each kind, what is coming up is first, nearest first, then open tasks without a day, then the rest, newest first: at most 20, and `more` counts the others by kind. With `linking=1` it answers only what links the record, up to 200 of each kind, without passages and without the tasks of a note or project. `encrypted` names the kinds whose end-to-end encrypted records are left out. A kind the token cannot read is neither listed nor counted, and a record it cannot read answers 404."
         }
       ]
     },

@@ -299,6 +299,7 @@ variant of the change feed is in unit 20.
 - [x] GET /api/v1/changes
 - [x] GET /api/v1/today
 - [x] GET /api/v1/search
+- [x] GET /api/v1/about (`about/*`; also the tool `about`)
 - [x] GET /api/v1/report
 - [x] GET /api/v1/reports/time (`reports/time-by-project-and-tag`, `reports/time-refused`, `reports/time-mcp-tool`)
 - [x] POST /api/v1/captures
@@ -309,6 +310,11 @@ variant of the change feed is in unit 20.
 - [x] DELETE /api/v1/journal/:id/workflow (`capture_requests/an-entry-the-ai-reads`)
 
 Each task a capture makes sends `task.created` through `webhooks.rs`.
+
+`GET /about?ref=` answers what is connected to one record (`routes/about.rs`).
+It takes any `read:` scope, and each kind of record needs its own. A record
+that the caller may not read answers 404, as a deleted one does. `linking=1`,
+which the app sends, answers only what links the record.
 
 `POST /journal` adds one entry (`id`, `text`, `written_at`, all required) to
 the Journal section of the daily note, in order of time, or at the end of that

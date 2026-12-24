@@ -9,7 +9,7 @@ import { ChevronRight } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Page } from "../types";
-import { isDaily, linksAround, type GraphNode } from "../link_graph";
+import { isDaily, linksAround, nodeKind, type GraphNode } from "../link_graph";
 import { coreRef, linkedFrom, parseCoreRef, type Backlink } from "../links";
 import { hostFor } from "../extensions/hosts";
 import { firstRows, linkRows } from "../link_list";
@@ -24,7 +24,8 @@ const SNIPPET_FETCHES = 12;
 export interface LinkItem { id: string; node: GraphNode; kind: string; snippet: string }
 
 // The two lists of note `pageId`, kept up to date with the store.
-export function useNoteLinks(store: Store, pageId: () => string): { out: Accessor<LinkItem[]>; here: Accessor<LinkItem[]> } {
+// `more` counts what links here that the server left off a long list.
+export function useNoteLinks(store: Store, pageId: () => string): { out: Accessor<LinkItem[]>; here: Accessor<LinkItem[]>; more: Accessor<number> } {
   const s = useStore(store);
   const near = createMemo(() => linksAround(s(), pageId()), undefined,
     { equals: (a, b) => a === b || (!!a && !!b && JSON.stringify(a) === JSON.stringify(b)) });
@@ -32,12 +33,19 @@ export function useNoteLinks(store: Store, pageId: () => string): { out: Accesso
 
   // What links here that this device has no node for, from the server.
   const [found, setFound] = createSignal<Backlink[]>([]);
+  const [whole, setWhole] = createSignal(0);
   createEffect(on(pageId, (id) => {
     let live = true;
     onCleanup(() => { live = false; });
     setFound([]);
+    setWhole(0);
     void linkedFrom(store, coreRef("note", id), (part) => { if (live) setFound(part); })
-      .catch(() => null).then((all) => { if (live && all) setFound(all); });
+      .catch(() => null).then((all) => {
+        if (!live || !all) return;
+        setFound(all.links);
+        // A record listed twice, such as a person with two hangouts, gets one row.
+        if (all.more) setWhole(new Set(all.links.map((l) => l.ref)).size + all.more);
+      });
   }));
 
   const kindOf = (node: GraphNode) => {
@@ -60,7 +68,7 @@ export function useNoteLinks(store: Store, pageId: () => string): { out: Accesso
       if (seen.has(id) || id === pageId()) continue;
       seen.add(id);
       const page = core?.kind === "note" ? s().pages.get(id) : undefined;
-      nodes.push({ id, kind: link.kind, label: link.label, side: "in", step: 1, parent: null, date: page && isDaily(page) ? page.title.trim() : undefined });
+      nodes.push({ id, kind: nodeKind(core?.kind), label: link.label, side: "in", step: 1, parent: null, date: page && isDaily(page) ? page.title.trim() : undefined });
     }
     return nodes;
   });
@@ -85,11 +93,13 @@ export function useNoteLinks(store: Store, pageId: () => string): { out: Accesso
     const bodyOf = (id: string) => { const p = s().pages.get(id); return typeof p?.body === "string" ? p : bodies().get(id); };
     return hereNodes().map((n) => item(n, n.kind === "note" && self ? linkSnippet(bodyOf(n.id), self, resolve) : ""));
   });
-  return { out, here };
+  // This device may list some that the server left out.
+  const more = () => Math.max(0, whole() - hereNodes().length);
+  return { out, here, more };
 }
 
 // "In this note" and "Links here", side by side where there is room.
-export function LinkLists(props: { store: Store; nav: GraphNav; pageId: string; out: LinkItem[]; here: LinkItem[]; onOpen?: (() => void) | undefined }) {
+export function LinkLists(props: { store: Store; nav: GraphNav; pageId: string; out: LinkItem[]; here: LinkItem[]; more: number; onOpen?: (() => void) | undefined }) {
   const open = (e: MouseEvent, node: GraphNode) => {
     e.preventDefault();
     openNode(props.store, props.nav, node, e.ctrlKey || e.metaKey);
@@ -108,15 +118,15 @@ export function LinkLists(props: { store: Store; nav: GraphNav; pageId: string; 
         <LinkGroup title="In this note" items={props.out} pageId={props.pageId} row={row} />
       </Show>
       <Show when={props.here.length}>
-        <LinkGroup title="Links here" items={props.here} pageId={props.pageId} row={row} />
+        <LinkGroup title="Links here" items={props.here} left={props.more} pageId={props.pageId} row={row} />
       </Show>
     </div>
   );
 }
 
 // One list: daily notes newest first, folded into one row past a few, and
-// the first rows only until "Show N more".
-function LinkGroup(props: { title: string; items: LinkItem[]; pageId: string; row: (i: LinkItem, inDays?: boolean) => JSX.Element }) {
+// the first rows only until "Show N more". `left` counts those not in `items`.
+function LinkGroup(props: { title: string; items: LinkItem[]; left?: number; pageId: string; row: (i: LinkItem, inDays?: boolean) => JSX.Element }) {
   const [all, setAll] = signalPer(() => props.pageId, false);
   const [daysOpen, setDaysOpen] = signalPer(() => props.pageId, false);
   const rows = createMemo(() => firstRows(linkRows(props.items, (i) => i.node.date), all()));
@@ -137,6 +147,7 @@ function LinkGroup(props: { title: string; items: LinkItem[]; pageId: string; ro
             </li>
           )}</Show>
         )}</For>
+        <Show when={props.left && !rows().more}><li class="kind">{props.left} more</li></Show>
       </ul>
       <Show when={rows().more}>
         <button type="button" class="note-links-toggle" onClick={() => setAll(true)}>Show {rows().more} more</button>
@@ -147,7 +158,7 @@ function LinkGroup(props: { title: string; items: LinkItem[]; pageId: string; ro
 
 export function NoteLinks(props: { store: Store; nav: GraphNav; pageId: string; onOpen?: () => void }) {
   const heading = createUniqueId();
-  const { out, here } = useNoteLinks(props.store, () => props.pageId);
+  const { out, here, more } = useNoteLinks(props.store, () => props.pageId);
   const graph = (e: MouseEvent) => {
     e.preventDefault();
     props.onOpen?.();
@@ -160,7 +171,7 @@ export function NoteLinks(props: { store: Store; nav: GraphNav; pageId: string; 
           <h2 id={heading}>Links</h2>
           <a href="#" class="note-links-open" onClick={graph}>Open graph</a>
         </header>
-        <LinkLists store={props.store} nav={props.nav} pageId={props.pageId} out={out()} here={here()} onOpen={props.onOpen} />
+        <LinkLists store={props.store} nav={props.nav} pageId={props.pageId} out={out()} here={here()} more={more()} onOpen={props.onOpen} />
       </section>
     </Show>
   );

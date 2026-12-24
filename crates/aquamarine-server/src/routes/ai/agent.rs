@@ -53,7 +53,7 @@ use crate::params;
 use crate::preferences;
 use crate::queue::{self, Failure, Job, boxed};
 use crate::routes::tasks::Ws;
-use crate::routes::{journal_runs, workflow_keys, workflows};
+use crate::routes::{about, journal_runs, workflow_keys, workflows};
 use crate::{ApiError, jobs, time};
 
 pub(super) const MAX_TURNS: usize = aquamarine_core::agent::MAX_STEPS;
@@ -253,16 +253,17 @@ pub(crate) fn is_light(context: &Value) -> bool {
 /// ids of the records shown (`retold_text`). The reply and the question
 /// the client shows stay. An unattended run there loses its transcript only.
 /// Any run that ended loses the memory note text, and the destination
-/// titles and record labels the app sent, and the titles it showed of
-/// records that are encrypted by now. A run that stopped or failed while the
-/// model wrote its reply again gets the first reply back ([`HELD_REPLY`]), in
-/// place of what the model said on the way to the second.
+/// titles and record labels the app sent, and the titles it showed or was
+/// told of records that are encrypted by now. A run that stopped or failed
+/// while the model wrote its reply again gets the first reply back
+/// ([`HELD_REPLY`]), in place of what the model said on the way to the second.
 pub(crate) async fn forget_sealed_text(
     conn: &mut PgConnection,
     run: Uuid,
 ) -> Result<(), sqlx::Error> {
     crate::routes::workflows::forget_device_notes(conn, run).await?;
     blocks::forget_sealed_titles(conn, run).await?;
+    about::forget_sealed(conn, run).await?;
     let context: Option<Value> = sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1")
         .bind(run)
         .fetch_optional(&mut *conn)
@@ -979,7 +980,10 @@ async fn turns(
     } = mode(&run.context);
     let previous = previous_run(&mut conn, run).await?;
     let (tools, reads) = prepare(&mut conn, run, author, ws.zone, previous.as_ref()).await?;
-    *transcript = opening(&mut conn, ws, run, &tools, &provider, previous).await?;
+    drop(conn);
+    let connected = connected(ws, run, &tools).await;
+    let mut conn = pool.acquire().await?;
+    *transcript = opening(&mut conn, ws, run, &tools, &provider, previous, connected).await?;
     let system = system(&mut conn, run, &setting, &tools).await?;
     drop(conn);
 
@@ -1158,7 +1162,8 @@ fn forget_sent_back(transcript: &mut Vec<Value>, told: &str) {
 }
 
 /// The context key with the reply that the model was asked to write again.
-/// `forget_sealed_text` removes it when the run ends.
+/// `forget_sealed_text` removes it when the run ends, and
+/// `extension_encryptions::REMOVED` with the answer.
 const HELD_REPLY: &str = "held_reply";
 
 /// Takes the reply so far off the run while the model writes it again, and
@@ -1641,6 +1646,14 @@ impl Calls<'_> {
                     keyed_reads(&mut conn, run, workflow, ws.zone).await?;
                 }
                 let now = (saves || drafts(&run.context)).then_some(pool);
+                let _turn = if call.name == about::TOOL {
+                    drop(conn);
+                    let turn = about::turn().await;
+                    conn = pool.acquire().await?;
+                    turn
+                } else {
+                    None
+                };
                 let answer =
                     handle(&mut conn, ws, run, &self.tools, &mut self.seen, call, now).await?;
                 if capture && call.name == toolbox::WEB_FETCH && answer["error"] == json!(false) {
@@ -1854,8 +1867,11 @@ pub(crate) async fn device_offer(pool: &PgPool, id: Uuid) -> Result<Value, ApiEr
         // server's loop would send; a reply retells the earlier runs.
         if run.workflow_id.is_none() {
             let follows = previous.is_some();
+            drop(conn);
+            let connected = connected(&setting.ws, &run, &tools).await;
+            let mut conn = pool.acquire().await?;
             offer["opening"] =
-                json!(first_text(&mut conn, &setting.ws, &run, &tools, follows).await?);
+                json!(first_text(&mut conn, &setting.ws, &run, &tools, follows, connected).await?);
         }
         Ok::<Value, Stop>(offer)
     }
@@ -1956,6 +1972,8 @@ pub(crate) async fn device_calls(
         calls.seen.saved_notice = saved
             .and_then(|s| s["notice"].as_str())
             .and_then(|n| Uuid::parse_str(n).ok());
+        // `answer` takes its own.
+        drop(conn);
         let results = calls.answer(made.iter().collect()).await?;
         let saved = json!({
             "count": calls.seen.saved_after_read,
@@ -1970,7 +1988,7 @@ pub(crate) async fn device_calls(
         .bind(calls.seen.notes.stored_json())
         .bind(time::now())
         .bind(saved)
-        .execute(&mut *conn)
+        .execute(pool)
         .await?;
         Ok::<Vec<Value>, Stop>(results)
     }
@@ -2489,9 +2507,10 @@ async fn first_text(
     run: &Run,
     tools: &Toolbox,
     follows: bool,
+    connected: Option<Value>,
 ) -> Result<String, Stop> {
     let now = time_lines(run, ws.zone);
-    let text = user_text(conn, ws, run).await?;
+    let text = user_text(conn, ws, run, tools, connected).await?;
     let made = earlier_results(conn, run, tools, ws.zone).await?;
     let changes = changes_text(conn, run).await?;
     Ok(if follows {
@@ -2512,10 +2531,11 @@ async fn opening(
     tools: &Toolbox,
     provider: &Provider,
     previous: Option<PgRow>,
+    connected: Option<Value>,
 ) -> Result<Vec<Value>, Stop> {
     let now = time_lines(run, ws.zone);
     let Some(previous) = previous else {
-        let text = first_text(conn, ws, run, tools, false).await?;
+        let text = first_text(conn, ws, run, tools, false, connected).await?;
         return Ok(vec![user_message(text)]);
     };
     let kind: Option<String> = previous.try_get("provider_kind")?;
@@ -2527,7 +2547,7 @@ async fn opening(
     // A transcript cleared because the notes are sealed holds nothing to
     // carry on, and its question's tool call is gone with it.
     if kind.as_deref() != Some(provider.kind()) || transcript.is_empty() {
-        let text = first_text(conn, ws, run, tools, true).await?;
+        let text = first_text(conn, ws, run, tools, true, connected).await?;
         return Ok(vec![user_message(text)]);
     }
     // The settings, notes and tools that the system prompt lists, or the
@@ -2552,7 +2572,7 @@ async fn opening(
         &run.context,
         page_changed,
     );
-    let attached = attached(conn, ws, run, repeat).await?;
+    let attached = attached(conn, ws, run, tools, repeat, connected).await?;
     let attached = if attached.is_empty() {
         String::new()
     } else {
@@ -5042,19 +5062,76 @@ pub(crate) async fn memory_note(
 }
 
 /// `user_text`: the prompt, the selection and the records in context.
-async fn user_text(conn: &mut PgConnection, ws: &Ws, run: &Run) -> Result<String, Stop> {
+async fn user_text(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    run: &Run,
+    tools: &Toolbox,
+    connected: Option<Value>,
+) -> Result<String, Stop> {
     let mut parts = vec![run.prompt.clone()];
-    parts.extend(attached(conn, ws, run, Repeat::default()).await?);
+    parts.extend(attached(conn, ws, run, tools, Repeat::default(), connected).await?);
     Ok(parts.join("\n\n"))
 }
 
-/// The run's selection and the records in its context, less what `repeat`
-/// says the transcript already holds.
+/// The reference of the one record a run starts from: the open note, the
+/// only record selected, the task handed to it, or the only record whose
+/// change started it. A capture and a question about a quote start from
+/// their text instead.
+fn starts_from(run: &Run) -> Option<String> {
+    let context = &run.context;
+    if light(context) || capture(context) {
+        return None;
+    }
+    if let Some(page) = open_page_id(context) {
+        return Some(format!("aquamarine/note-{page}"));
+    }
+    let mut selected: Vec<String> = Vec::new();
+    for (key, kind) in [
+        ("task_ids", "task"),
+        ("event_ids", "event"),
+        ("page_ids", "note"),
+        ("project_ids", "project"),
+    ] {
+        let ids = context_ids(context, key);
+        selected.extend(ids.iter().map(|id| format!("aquamarine/{kind}-{id}")));
+    }
+    for record in workspace::array(context.get("records")) {
+        let mut parts = record.as_str().unwrap_or_default().splitn(3, '/');
+        if let (Some(extension), Some(_), Some(id)) = (parts.next(), parts.next(), parts.next()) {
+            selected.push(format!("{extension}/{id}"));
+        }
+    }
+    match &selected[..] {
+        [only] => return Some(only.clone()),
+        [_, ..] => return None,
+        [] => {}
+    }
+    if !unattended(context) {
+        return None;
+    }
+    let handoff = context.get("handoff").and_then(|h| h.get("task"));
+    handoff
+        .and_then(Value::as_str)
+        .map(|task| format!("aquamarine/task-{task}"))
+        .or_else(|| workflows::changed_record(&run.prompt))
+}
+
+/// The connections of the record the run starts from. The caller holds no
+/// connection meanwhile (`Toolbox::connections`).
+async fn connected(ws: &Ws, run: &Run, tools: &Toolbox) -> Option<Value> {
+    tools.connections(ws, &starts_from(run)?).await
+}
+
+/// The run's selection and the records in its context with what is
+/// `connected`, less what `repeat` says the transcript already holds.
 async fn attached(
     conn: &mut PgConnection,
     ws: &Ws,
     run: &Run,
+    tools: &Toolbox,
     repeat: Repeat,
+    connected: Option<Value>,
 ) -> Result<Vec<String>, Stop> {
     let mut parts = Vec::new();
     let selection: String = run
@@ -5069,12 +5146,19 @@ async fn attached(
         parts.push(format!("<selection>\n{selection}\n</selection>"));
     }
     if !repeat.records {
-        let records = context_records(conn, ws, &run.context).await?;
+        let mut records = context_records(conn, ws, &run.context).await?;
+        if let Some(found) = connected {
+            records.insert("connections".into(), found);
+            let outside = tools.outside();
+            if outside.any() {
+                store_outside(conn, run.id, &outside).await?;
+            }
+        }
         if !records.is_empty() {
-            parts.push(format!(
-                "<context>\n{}\n</context>",
-                workspace::compact(&Value::Object(records))
-            ));
+            // A title with `</context>` in it must not end the block. In
+            // JSON a `<` is only ever inside a string.
+            let records = workspace::compact(&Value::Object(records)).replace('<', "\\u003c");
+            parts.push(format!("<context>\n{records}\n</context>"));
         }
     }
     if searches_first(&run.context) {

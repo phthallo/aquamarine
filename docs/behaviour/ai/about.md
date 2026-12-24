@@ -1,0 +1,76 @@
+# About a record
+
+## Summary
+
+`about` answers what is connected to one record: the notes, tasks, events, projects, routines and extension records that link it, and those it links. One query serves the `about` tool of the assistant, workflows and MCP clients, the "Links here" and "Linked from" lists in the app (`GET /about`), the "Related" list, and the connections in a run's first message. It goes one step from the record and uses only stored links, with no model involved.
+
+## The simple case
+
+The member asks the assistant "What is planned with Lee Park?". The model calls `about` with `{"record": "Lee Park"}` and is given:
+
+```json
+{
+  "record": { "kind": "people/people", "id": "…", "title": "Lee Park", "date": "2026-11-20" },
+  "connections": [
+    { "kind": "note", "id": "…", "title": "Trip", "date": "2026-11-18", "how": "links to it", "passage": "Ask Lee Park about the ferry." },
+    { "kind": "event", "id": "…", "title": "Lunch", "date": "2026-11-27", "how": "links to it" },
+    { "kind": "people/gifts", "id": "…", "title": "Loose leaf tea", "date": "2026-11-02", "how": "links to it in person_id" }
+  ]
+}
+```
+
+## The interaction, event by event
+
+### Starting
+
+`record` is a reference as notes store it (`people/<id>`, `aquamarine/note-<id>`), a short form (`note:<id>`, `task:<id>`, `event:<id>`, `project:<id>`, `routine:<id>`), or a name.
+
+A name is compared with titles, with notes' aliases and with the title field of extension records. An exact match comes before a name that only contains the words. When several records fit, or the name is only part of a word in the title ("Ann" in "Planning"), the answer has `candidates`, at most 10, and no connections; `more` counts the others.
+
+### Finishing
+
+Connections come from:
+
+- the links in notes, and the references that notes, tasks and events store;
+- a project's note and tasks, a task's note, and the notes of a routine's steps;
+- the fields of extension records whose collection says in its schema that they link a record.
+
+Each has its kind, id, title, date and `how` it is connected. A task has its `status`. A task or event that repeats has `repeats`, and its next day as `date`. A note that links the record also has the passage around the link.
+
+Of each kind, what is coming up is first, nearest first. Then come open tasks without a day, and then the rest, newest first: done and overdue tasks, past events and records without a day ahead. There are at most 20 of each kind (200 in the app's lists), and `more` counts the others by kind.
+
+### A run's first message
+
+A run that starts from one record is told that record's connections under `connections` in its context: titles only, 5 of each kind, with the count of the others. It starts from the open note, the only record selected, the task handed to it, or the only record whose change started it. If the connections can't be read within 2 seconds, the run starts without them.
+
+## Modifiers
+
+| Variant | Effect |
+|---|---|
+| Caller lacks a kind's scope | Records of that kind are neither listed, counted nor offered as candidates. |
+| Record out of scope, deleted or unknown | "Not found", the same answer for each. |
+| Extension the caller turned off | Its records are left out, for that member only. |
+| Archived note, project or routine | Left out of the connections. |
+| End-to-end encrypted notes, events or collections | Left out, and their kinds are named in `encrypted`. The app adds those that this device can open. |
+| Text from outside the workspace | The row has `untrusted: true`, and the run counts as having read outside text. |
+
+## Interactions with other systems
+
+**Permissions.** The tool and `GET /about` need any `read:` scope. Each kind needs its own.
+
+**Encryption.** The server never gets the names or links of end-to-end encrypted records. Records that are encrypted only at rest are opened for the answer. When a collection is encrypted later, runs that were given its records by `about` lose their transcript and reply. Runs that were only told of them in the first message lose the transcript and keep the reply. A run in progress is cleared when it ends.
+
+**Offline and sync.** Offline, the app's lists show what this device can find.
+
+**AI and MCP.** `search` finds words and `about` finds links. The logic is in `src/routes/about.rs`.
+
+## Edge cases
+
+- A record that links itself is not listed among its own connections.
+- An extension record that has no page of its own, such as a gift, has `of`: the record it belongs to.
+- An answer too long for a model loses the last rows of its largest kinds, and `more` counts them.
+
+## Open questions and verification
+
+- Contract cases: `crates/aquamarine-contract/tests/cases/about.rs`.
+- Questions that `search` misses, and the time over 10,000 records: `about_finds_the_connections_that_search_misses` in `src/routes/ai/workspace/search_quality.rs`.

@@ -245,6 +245,28 @@ pub fn found(links: Vec<Link>, targets: &HashMap<String, Option<String>>) -> Vec
         .collect()
 }
 
+/// Whether a record under `schema` can link `to`, which is in `collection`
+/// when it is an extension's record. A collection that can't need not be
+/// read to find what links `to`.
+pub fn may_link(schema: &Value, to: &str, collection: Option<&str>) -> bool {
+    let Some(schema) = schema.as_object() else {
+        return false;
+    };
+    let fits = Target::of(schema).is_some_and(|target| match target {
+        Target::Records {
+            collection: wanted, ..
+        } => collection == Some(wanted) && target.reference(to).is_some(),
+        _ => target.reference(to).is_some(),
+    });
+    fits || schema
+        .get("items")
+        .is_some_and(|items| may_link(items, to, collection))
+        || schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .is_some_and(|fields| fields.values().any(|f| may_link(f, to, collection)))
+}
+
 /// What is wrong with the links `extension`'s collections declare. A
 /// collection of another extension may be missing: that extension may not
 /// be installed yet.
@@ -521,6 +543,35 @@ mod tests {
             .collect();
         got.sort();
         assert_eq!(got, ["aquamarine/task-t1", "people/p1", "study/c1"]);
+    }
+
+    #[test]
+    fn a_schema_may_link_only_what_one_of_its_fields_declares() {
+        let field = |declared: &str| json!({ "type": "string", "x-ref": declared });
+        let nested = json!({ "type": "array", "items": {
+            "type": "object", "properties": { "person_id": field("people/people") } } });
+        let person = ("people/p1", Some("people"));
+        let note = ("aquamarine/note-n1", None);
+        for (property, (to, collection), expected) in [
+            (field("people/people"), person, true),
+            (field("people/people"), ("people/g1", Some("gifts")), false),
+            (field("people/people"), note, false),
+            (field("note"), note, true),
+            (field("note"), ("aquamarine/task-t1", None), false),
+            (field("note"), person, false),
+            (field("any"), person, true),
+            (field("any"), note, true),
+            (nested, person, true),
+            (
+                json!({ "type": "array", "x-input": "records", "items": { "type": "string" } }),
+                person,
+                true,
+            ),
+            (json!({ "type": "string" }), person, false),
+        ] {
+            let schema = json!({ "properties": { "title": { "type": "string" }, "f": property } });
+            assert_eq!(may_link(&schema, to, collection), expected, "{schema} {to}");
+        }
     }
 
     #[test]

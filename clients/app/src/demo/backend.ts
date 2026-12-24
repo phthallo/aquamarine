@@ -397,7 +397,7 @@ export class DemoBackend extends EventTarget {
     const records = path.match(/^\/extensions\/([^/]+)\/records\/([^/]+)(?:\/([^/]+))?$/);
     const headers = new Headers(init.headers);
     const byExtension = headers.get("X-Aquamarine-Extension") || headers.get("Authorization")?.match(/^Bearer demo-ext-(.+)/)?.[1] || null;
-    if (records) await this.loadRecords();
+    if (records || path === "/about") await this.loadRecords();
     // Nothing below waits, so `touched` holds this request's changes only.
     this.touched.clear();
     const answer = records
@@ -473,6 +473,24 @@ export class DemoBackend extends EventTarget {
         case "/onboarding": return json({ done: true, at: null, answers: { uses: [], hours: null }, projects: s.projects.map((p) => p.name), preferences: s.preferences, member: { at: 0, answers: {}, follow_ups: {}, facts: [], done: true } });
         case "/today": return json(this.today(q.get("date") || undefined));
         case "/calendar": return json(this.calendar(q.get("from")!, q.get("to")!));
+        case "/about": {
+          const ref = q.get("ref") ?? "";
+          const note = s.pages.find((p) => ref === `aquamarine/note-${p.id}`);
+          const wiki = (body?: string | null) => !!note && linksAndTags(body ?? "").links.some((l) => l.toLowerCase() === note.title.toLowerCase());
+          const row = (kind: string) => (r: { id: string; title?: string; name?: string }) => ({ kind, id: r.id, title: r.title ?? r.name ?? null });
+          return json({ connections: [
+            ...s.pages.filter((p) => p !== note && !p.archived_at && (refers(p.body, ref) || wiki(p.body))).map(row("note")),
+            ...s.tasks.filter((t) => refers(t.notes, ref)).map(row("task")),
+            ...s.projects.filter((p) => note && !p.archived_at && p.page_id === note.id).map(row("project")),
+            // As on the server, a person's own hangouts and gifts aren't
+            // listed for them.
+            ...(s.records ?? []).filter(({ data = {} }) => ref === `people/${data.introduced_by}` || [data.credits, data.refs].some((refs) => Array.isArray(refs) && refs.includes(ref)))
+              .map(({ id, extension_id, collection, data = {} }) => ({
+                kind: `${extension_id}/${collection}`, id, title: data.name ?? data.summary ?? null,
+                ...(Array.isArray(data.person_ids) && { of: `people/${data.person_ids[0]}` })
+              }))
+          ] });
+        }
         case "/tasks": {
           const ref = q.get("reference");
           return json(s.tasks.filter((t) => (ref ? refers(t.notes, ref) : !t.parent_id)));

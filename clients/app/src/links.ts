@@ -11,7 +11,7 @@ import type { ReferenceEntry, ReferenceMatch } from "./extensions/host";
 import { parseCoreRef, referencesIn, type CoreKind } from "./references";
 import { keysFor } from "./collection_keys";
 import { linkIndexFor } from "./link_index";
-import { ApiError } from "./api";
+import { ApiError, type Connections } from "./api";
 import { isClosed } from "./task_status";
 import { dateOrder, datePhrases } from "./date_phrases";
 import { wasmReady } from "./wasm";
@@ -27,8 +27,10 @@ export function coreRef(kind: CoreKind, id: string) {
 }
 
 // A record that links to another. `kind` "record" is an extension's.
-// Projects and routines hold no links, so they never link to a record.
-export interface Backlink { ref: string; label: string; kind: Exclude<CoreKind, "project" | "routine"> | "record" }
+export interface Backlink { ref: string; label: string; kind: CoreKind | "record" }
+
+// What each kind is called beside its title; an extension's record needs no name.
+export const LINK_KINDS: Record<Backlink["kind"], string> = { note: "Note", task: "Task", event: "Event", project: "Project", routine: "Routine", record: "" };
 
 // The current title of a note, task, event, project or routine, or null when
 // it is gone or its text is encrypted under a key this device lacks.
@@ -154,8 +156,12 @@ function coreOfKind(store: Store, kind: CoreKind, text: string): { id: string; l
 export async function notesLinking(store: Store, ref: string): Promise<Page[]> {
   const found = await store.api.pagesReferring(ref);
   const seen = new Set(found.map((p) => p.id));
-  const local = store.pageList.filter((p) => !seen.has(p.id) && !p.archived_at && typeof p.body === "string" && referencesIn(p.body).includes(ref));
-  return [...local, ...found].sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
+  return [...notesHere(store, ref).filter((p) => !seen.has(p.id)), ...found].sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
+}
+
+// Notes that link `ref` in the bodies this device holds.
+function notesHere(store: Store, ref: string): Page[] {
+  return store.pageList.filter((p) => !p.archived_at && typeof p.body === "string" && referencesIn(p.body).includes(ref));
 }
 
 // Encrypted events that link `ref`, from this device's index of them.
@@ -179,27 +185,72 @@ async function sealedEventsLinking(store: Store, ref: string): Promise<Backlink[
   return found.map((e) => ({ ref: e.target, label: e.label, kind: "event" as const }));
 }
 
-// Everything that links `ref`: notes, tasks, events and the records of
-// extensions that declare `links`. Null when none of them could be read.
-// `onPart` gets the list found so far each time one kind of record answers,
-// so a list can show before the slow parts finish.
-export async function linkedFrom(store: Store, ref: string, onPart?: (links: Backlink[]) => void): Promise<Backlink[] | null> {
+// What links to a record. `more` counts those left off a long list.
+export interface Linked { links: Backlink[]; more: number }
+
+const asking = new WeakMap<Store, Map<string, Promise<Linked>>>();
+
+// What the server finds in the text it can read. Two screens that ask about
+// the same record at once share one request.
+function serverLinking(store: Store, ref: string): Promise<Linked> {
+  let asked = asking.get(store);
+  if (!asked) asking.set(store, (asked = new Map()));
+  // Another workspace gets its own answer.
+  const key = `${store.accountId} ${ref}`;
+  const running = asked.get(key);
+  if (running) return running;
+  const answer = store.api.linking(ref).then(
+    (found) => fromServer(store, found),
+    // A record this device made that the server doesn't have yet.
+    (e) => { if (e instanceof ApiError && e.status === 404) return { links: [], more: 0 }; throw e; }
+  ).finally(() => asked.delete(key));
+  asked.set(key, answer);
+  return answer;
+}
+
+function fromServer(store: Store, found: Connections): Linked {
   const host = hostFor(store);
-  const parts: Promise<Backlink[]>[] = [
-    notesLinking(store, ref).then((notes) => notes.map((p) => ({ ref: coreRef("note", p.id), label: noteTitle(p), kind: "note" as const }))),
-    store.api.tasksLinking(ref).then((tasks) => tasks.map((t) => ({ ref: coreRef("task", t.id), label: t.title, kind: "task" as const }))),
-    store.api.eventsLinking(ref).then((events) => events.filter((e) => e.title).map((e) => ({ ref: coreRef("event", e.id), label: e.title, kind: "event" as const }))),
-    sealedEventsLinking(store, ref),
-    host ? host.recordsLinking(ref) : Promise.resolve([])
+  const links = found.connections.flatMap((row): Backlink[] => {
+    const slash = row.kind.indexOf("/");
+    if (slash < 0) {
+      const kind = row.kind as CoreKind;
+      const page = kind === "note" ? store.pages.get(row.id) : undefined;
+      return [{ ref: coreRef(kind, row.id), label: page ? noteTitle(page) : row.title ?? "", kind }];
+    }
+    const extension = row.kind.slice(0, slash);
+    // A record without a view can't be opened.
+    if (!host?.referenceFor(extension, "")) return [];
+    return [{ ref: row.of ?? `${extension}/${row.id}`, label: row.title ?? "", kind: "record" }];
+  });
+  const more = Object.entries(found.more ?? {}).filter(([kind]) => !kind.includes("/") || host?.referenceFor(kind.slice(0, kind.indexOf("/")), ""));
+  return { links, more: more.reduce((sum, [, count]) => sum + count, 0) };
+}
+
+// Everything that links `ref`: what the server finds, and on this device the
+// encrypted notes, events and records it can't read. Null when the server
+// gave no answer and this device knows of none. `onPart` gets the list found
+// so far each time one of them answers.
+export async function linkedFrom(store: Store, ref: string, onPart?: (links: Backlink[]) => void): Promise<Linked | null> {
+  const host = hostFor(store);
+  const here = notesHere(store, ref).map((p) => ({ ref: coreRef("note", p.id), label: noteTitle(p), kind: "note" as const }));
+  let more = 0;
+  const parts: Promise<Backlink[] | null>[] = [
+    Promise.resolve(here),
+    serverLinking(store, ref).then((found) => { more = found.more; return found.links; }, () => null),
+    sealedEventsLinking(store, ref).catch(() => []),
+    host ? host.sealedRecordsLinking(ref).catch(() => []) : Promise.resolve([])
   ];
-  const found: (Backlink[] | null | undefined)[] = parts.map(() => undefined);
+  const found: (Backlink[] | null)[] = parts.map(() => []);
   const list = () => {
     const seen = new Set<string>();
-    return found.flatMap((f) => f || []).filter((l) => l.ref !== ref && !seen.has(`${l.ref} ${l.label}`) && seen.add(`${l.ref} ${l.label}`));
+    // Two hangouts of one person open the same page, so their titles tell them apart.
+    const key = (l: Backlink) => (l.kind === "record" ? `${l.ref} ${l.label}` : l.ref);
+    return found.flatMap((f) => f || []).filter((l) => l.ref !== ref && !seen.has(key(l)) && seen.add(key(l)));
   };
-  await Promise.all(parts.map((part, i) => part.then((links) => links, () => null).then((links) => {
+  await Promise.all(parts.map((part, i) => part.then((links) => {
     found[i] = links;
     if (links?.length) onPart?.(list());
   })));
-  return found.every((f) => f === null) ? null : list();
+  const links = list();
+  return found[1] === null && !links.length ? null : { links, more };
 }

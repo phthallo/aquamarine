@@ -5,7 +5,7 @@ import { For, Show, createEffect, createSignal, on, onCleanup } from "solid-js";
 import type { Store } from "../store";
 import { recordSuggestions } from "../extensions/enhance";
 import { EXTENSION_ICONS } from "../extensions/icons";
-import { linkPill, linkedFrom, type Backlink, type Pill } from "../links";
+import { LINK_KINDS, linkPill, linkedFrom, type Backlink, type Pill } from "../links";
 import { ChipCombobox, type ChipOption, type ChipView } from "~/ui/chip-combobox";
 
 const REF = /^([a-z0-9][a-z0-9-]{1,63})\/([\w-]{1,64})$/;
@@ -43,21 +43,22 @@ export function RecordLinksField(props: { store: Store; id: string; self?: strin
   );
 }
 
-const KIND_NAMES = { note: "Note", task: "Task", event: "Event", record: "" } as const;
-
 // What links to `self`, read when the record opens. What answers first shows
 // first; nothing shows when nothing links here.
 export function LinkedFrom(props: { store: Store; self: string; onOpen: (ref: string) => void }) {
   const [links, setLinks] = createSignal<Backlink[]>([]);
+  const [more, setMore] = createSignal(0);
   const [looking, setLooking] = createSignal(true);
   createEffect(on(() => props.self, (ref) => {
     let live = true;
     onCleanup(() => { live = false; });
     setLinks([]);
+    setMore(0);
     setLooking(true);
     linkedFrom(props.store, ref, (part) => { if (live) setLinks(part); }).catch(() => null).then((all) => {
       if (!live) return;
-      setLinks(all || []);
+      setLinks(all?.links ?? []);
+      setMore(all?.more ?? 0);
       setLooking(false);
     });
   }));
@@ -69,9 +70,10 @@ export function LinkedFrom(props: { store: Store; self: string; onOpen: (ref: st
           <For each={links()}>{(link) => (
             <li>
               <button type="button" class="link" data-tone="quiet" onClick={() => props.onOpen(link.ref)}>{link.label}</button>
-              <Show when={KIND_NAMES[link.kind]}><span class="kind">{KIND_NAMES[link.kind]}</span></Show>
+              <Show when={LINK_KINDS[link.kind]}><span class="kind">{LINK_KINDS[link.kind]}</span></Show>
             </li>
           )}</For>
+          <Show when={more()}><li class="kind">{more()} more</li></Show>
           <Show when={looking()}><li class="kind">Loading</li></Show>
         </ul>
       </div>

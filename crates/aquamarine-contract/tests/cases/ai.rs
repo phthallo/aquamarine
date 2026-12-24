@@ -1019,6 +1019,7 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
         for absent in [
             "notes_get",
             "search",
+            "about",
             "web_fetch",
             "workflows_list",
             "workflows_run",
@@ -3801,7 +3802,7 @@ pub(super) fn listen_in_turn_reading(
 
 /// A local listener that answers each request with `answer(request, number
 /// of requests before it)`'s status and JSON body, and keeps each request.
-fn listen_with(
+pub(super) fn listen_with(
     port: u16,
     requests: std::sync::Arc<std::sync::Mutex<Vec<super::settings::Delivery>>>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -7408,9 +7409,9 @@ fn workflow_extension_steps(
             .filter_map(|t| t["function"]["name"].as_str())
             .collect();
         if !tools.contains(&"tasks_list")
-            || tools
-                .iter()
-                .any(|t| t.starts_with("notes_") || t.starts_with("web_") || *t == "search")
+            || tools.iter().any(|t| {
+                t.starts_with("notes_") || t.starts_with("web_") || *t == "search" || *t == "about"
+            })
         {
             return Err(format!("the extension's run was offered {tools:?}"));
         }
@@ -11067,7 +11068,7 @@ fn workflow_due(env: &Env) -> Outcome {
 }
 
 /// Runs the job that runs each minute and waits until it has ended.
-fn workflows_job(env: &Env) -> Outcome {
+pub(super) fn workflows_job(env: &Env) -> Outcome {
     run_job(env, "WorkflowsDueJob", json!({}))
 }
 
@@ -11091,7 +11092,7 @@ fn workflow_runs(ws: &Workspace, workflow: &str) -> Result<Vec<Value>, String> {
 }
 
 /// The newest run of a workflow once it has ended, when it has `count` runs.
-fn newest_run(
+pub(super) fn newest_run(
     ws: &Workspace,
     workflow: &str,
     count: usize,
@@ -13923,7 +13924,9 @@ fn workflow_call_limited(env: &Env) -> Outcome {
         if !tools.iter().any(|t| t == "recipes_list") {
             return Err(format!("the run lost the caller's recipes: {tools:?}"));
         }
-        let workspace_tools = ["notes_", "tasks_", "events_", "people_", "search", "web_"];
+        let workspace_tools = [
+            "notes_", "tasks_", "events_", "people_", "search", "about", "web_",
+        ];
         if let Some(other) = tools.iter().find(|t| {
             workspace_tools
                 .iter()
@@ -14079,6 +14082,7 @@ fn workflow_change_limited(env: &Env) -> Outcome {
                 "web_fetch",
                 "web_search",
                 "search",
+                "about",
             ] {
                 if tools.iter().any(|t| t == absent) {
                     return Err(format!("a run a tasks client started offers {absent}"));
@@ -14350,6 +14354,7 @@ fn workflow_change_synced(env: &Env) -> Outcome {
             "web_fetch",
             "web_search",
             "search",
+            "about",
         ] {
             if tools.iter().any(|t| t == absent) {
                 return Err(format!("a run Slack started offers {absent}: {tools:?}"));

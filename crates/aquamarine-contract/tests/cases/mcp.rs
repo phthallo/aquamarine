@@ -94,6 +94,7 @@ const ALL_TOOLS: &[&str] = &[
     "reports_time",
     "meetings_tasks",
     "search",
+    "about",
     "workflows_list",
     "workflows_run",
     "workflows_propose",
@@ -469,6 +470,7 @@ fn scopes(env: &Env) -> Outcome {
             json!("tasks_list"),
             json!("tasks_get"),
             json!("search"),
+            json!("about"),
             json!("activity_list"),
         ]
     {

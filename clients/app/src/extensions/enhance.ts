@@ -5,7 +5,7 @@ import type { Store } from "../store";
 import { drawIcons, iconElement } from "./icons";
 import { hostFor } from "./hosts";
 import { fmtDayLabel, fmtDayMonth, fmtFullDate, fmtTime, isoDate, noteTitle } from "../format";
-import { coreSuggestions, linkPill, linkedFrom, parseCoreRef, type Backlink, type Pill } from "../links";
+import { coreSuggestions, LINK_KINDS, linkPill, linkedFrom, parseCoreRef, type Backlink, type Pill } from "../links";
 import { tagName } from "../collection_keys";
 import { markSummary, writerName, type MarksPage } from "../editor/marks";
 
@@ -83,13 +83,12 @@ export function suggestions(store: Store, kind: string, text: string, exclude: s
 
 const escapeText = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-const KIND_NAMES = { note: "Note", task: "Task", event: "Event" } as const;
-
 // A note opens through the frame's note links; anything else as a record.
 function backlinkItem(store: Store, link: Backlink, noteAction: { action: string; label: string } | null) {
   const note = link.kind === "note" ? parseCoreRef(link.ref) : null;
   const target = note ? `class="ext-note" data-note="${escapeText(note.id)}"` : `class="ext-ref" data-ref="${escapeText(link.ref)}"`;
-  const kind = link.kind === "record" ? "" : `<span class="ext-link-kind">${KIND_NAMES[link.kind]}</span>`;
+  const name = LINK_KINDS[link.kind];
+  const kind = name && `<span class="ext-link-kind">${name}</span>`;
   let action = "";
   if (note && noteAction) {
     const page = store.pages.get(note.id);
@@ -141,12 +140,13 @@ export async function fillHostParts(html: string, store: Store | null, extension
   }));
   await Promise.all(parts("[data-mentions]").map(async (el) => {
     const recordId = el.dataset.mentions || "";
-    const links = PAGE_ID.test(recordId) ? await linkedFrom(store!, `${extensionId}/${recordId}`) : [];
-    if (links == null) el.innerHTML = `<p class="ext-empty">Links are not available right now.</p>`;
+    const linked = PAGE_ID.test(recordId) ? await linkedFrom(store!, `${extensionId}/${recordId}`) : { links: [], more: 0 };
+    const links = linked?.links ?? [];
+    if (!linked) el.innerHTML = `<p class="ext-empty">Links are not available right now.</p>`;
     else if (!links.length) el.innerHTML = `<p class="ext-empty">${escapeText(el.dataset.empty || "")}</p>`;
     else {
       const noteAction = el.dataset.noteAction ? { action: el.dataset.noteAction, label: el.dataset.noteActionLabel || "" } : null;
-      el.innerHTML = `<ul class="ext-mention-list">${links.map((link) => backlinkItem(store!, link, noteAction)).join("")}</ul>`;
+      el.innerHTML = `<ul class="ext-mention-list">${links.map((link) => backlinkItem(store!, link, noteAction)).join("")}${linked.more ? `<li class="ext-link-kind">${linked.more} more</li>` : ""}</ul>`;
     }
   }));
   // After the record pills, which would name this link. A record that

@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::about::{self, Field, Kind};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::{ApiError, AppState};
 
@@ -52,7 +53,8 @@ pub(crate) struct Item {
     pub(crate) title: String,
     pub(crate) notes: Vec<Uuid>,
     pub(crate) people: Vec<String>,
-    pub(crate) project: Option<Uuid>,
+    /// Its project's reference.
+    pub(crate) project: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -135,53 +137,27 @@ pub(crate) async fn item(
     let Ok(id) = Uuid::parse_str(id) else {
         return Ok(None);
     };
-    match kind {
-        "task" => {
-            let Some(row) = sqlx::query(
-                "SELECT title, page_id, project_id, record_refs FROM tasks \
-                 WHERE id = $1 AND account_id = $2",
-            )
-            .bind(id)
-            .bind(account)
-            .fetch_optional(&mut *conn)
-            .await?
-            else {
-                return Ok(None);
-            };
-            let refs: Vec<String> = row.try_get("record_refs")?;
-            let mut notes = note_refs(refs.iter().map(String::as_str));
-            notes.extend(row.try_get::<Option<Uuid>, _>("page_id")?);
-            Ok(Some(Item {
-                own_ref: format!("aquamarine/task-{id}"),
-                title: row.try_get("title")?,
-                notes,
-                people: people_refs(refs.iter().map(String::as_str)),
-                project: row.try_get("project_id")?,
-            }))
-        }
-        "event" => {
-            let Some(row) = sqlx::query(
-                "SELECT CASE WHEN ciphertext IS NULL THEN title ELSE '' END AS title, record_refs \
-                 FROM calendar_events WHERE id = $1 AND account_id = $2",
-            )
-            .bind(id)
-            .bind(account)
-            .fetch_optional(&mut *conn)
-            .await?
-            else {
-                return Ok(None);
-            };
-            let refs: String = row.try_get("record_refs")?;
-            Ok(Some(Item {
-                own_ref: format!("aquamarine/event-{id}"),
-                title: row.try_get("title")?,
-                notes: note_refs(refs.split(',')),
-                people: people_refs(refs.split(',')),
-                project: None,
-            }))
-        }
-        _ => Ok(None),
-    }
+    let of = match kind {
+        "task" => Kind::Task,
+        "event" => Kind::Event,
+        _ => return Ok(None),
+    };
+    let Some(holder) = about::held(conn, account, of, id).await? else {
+        return Ok(None);
+    };
+    let refs = || holder.held.iter().map(|held| held.reference.as_str());
+    Ok(Some(Item {
+        own_ref: format!("aquamarine/{kind}-{id}"),
+        notes: note_refs(refs()),
+        people: people_refs(refs()),
+        // A project the text only mentions isn't the item's own.
+        project: holder
+            .held
+            .iter()
+            .find(|held| held.field == Field::Project)
+            .map(|held| held.reference.clone()),
+        title: holder.title,
+    }))
 }
 
 /// SQL for the notes a strip may show: not archived, a template, a daily
@@ -226,17 +202,23 @@ pub(crate) async fn rank(
         Ok(())
     };
     let columns = "p.id, p.title, p.ciphertext IS NOT NULL AS sealed, p.updated_at";
-    for row in sqlx::query(&format!(
-        "SELECT {columns} FROM pages p WHERE {SHOWN} \
-         AND (p.id = ANY($2) OR $3 = ANY(p.record_refs))"
-    ))
-    .bind(account)
-    .bind(&item.notes)
-    .bind(&item.own_ref)
-    .fetch_all(&mut *conn)
-    .await?
-    {
-        add(&row, LINKED)?;
+    let mut linked = about::notes_holding(conn, account, &item.own_ref).await?;
+    linked.extend(&item.notes);
+    let of_project = match &item.project {
+        Some(project) => about::notes_holding(conn, account, project).await?,
+        None => Vec::new(),
+    };
+    for (ids, score) in [(linked, LINKED), (of_project, SAME_PROJECT)] {
+        for row in sqlx::query(&format!(
+            "SELECT {columns} FROM pages p WHERE {SHOWN} AND p.id = ANY($2)"
+        ))
+        .bind(account)
+        .bind(&ids)
+        .fetch_all(&mut *conn)
+        .await?
+        {
+            add(&row, score)?;
+        }
     }
     if !item.people.is_empty() {
         for row in sqlx::query(&format!(
@@ -250,18 +232,6 @@ pub(crate) async fn rank(
         {
             let shared: i64 = row.try_get("shared")?;
             add(&row, SAME_PERSON * shared)?;
-        }
-    }
-    if let Some(project) = item.project {
-        for row in sqlx::query(&format!(
-            "SELECT {columns} FROM pages p WHERE {SHOWN} AND $2 = ANY(p.record_refs)"
-        ))
-        .bind(account)
-        .bind(format!("aquamarine/project-{project}"))
-        .fetch_all(&mut *conn)
-        .await?
-        {
-            add(&row, SAME_PROJECT)?;
         }
     }
     let (query, count) = words(conn, &item.title).await?;

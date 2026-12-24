@@ -6465,6 +6465,26 @@ fn changed_prompt<K: AsRef<str>, A: AsRef<str>>(records: &[(K, A, Uuid)]) -> Str
     )
 }
 
+/// The reference of the only record a [`changed_prompt`] at the end of
+/// `prompt` lists, or `None` when it lists several or none.
+pub(crate) fn changed_record(prompt: &str) -> Option<String> {
+    let (_, list) = prompt.rsplit_once("<changed_records>\n")?;
+    let line = list.strip_suffix("\n</changed_records>")?;
+    let [record, id, _] = line.split(' ').collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    let id: Uuid = id.parse().ok()?;
+    match record {
+        "Task" => Some(format!("aquamarine/task-{id}")),
+        "CalendarEvent" => Some(format!("aquamarine/event-{id}")),
+        "Page" => Some(format!("aquamarine/note-{id}")),
+        _ => {
+            let source = record.strip_prefix(EXTENSION_RECORD)?.strip_prefix(':')?;
+            Some(format!("{}/{id}", source.split_once('/')?.0))
+        }
+    }
+}
+
 /// Whether `prompt` is one [`begin`] makes from `instructions`: the
 /// instructions alone, or followed by [`changed_prompt`] for a list of
 /// records, each of a kind and action a change start may watch, or by a
@@ -7656,6 +7676,33 @@ mod tests {
                 record(1)
             )]
         );
+    }
+
+    #[test]
+    fn a_run_starts_from_the_only_record_its_prompt_lists() {
+        let id = "00000000-0000-0000-0000-000000000001";
+        for (kind, expected) in [
+            ("Task", Some(format!("aquamarine/task-{id}"))),
+            ("CalendarEvent", Some(format!("aquamarine/event-{id}"))),
+            ("Page", Some(format!("aquamarine/note-{id}"))),
+            (
+                "ExtensionRecord:people/people",
+                Some(format!("people/{id}")),
+            ),
+            ("Note", None),
+        ] {
+            let prompt = format!(
+                "Do it.\n\n{}",
+                changed_prompt(&[(kind, "created", record(1))])
+            );
+            assert_eq!(changed_record(&prompt), expected, "{kind}");
+        }
+        let two = changed_prompt(&[
+            ("Task", "created", record(1)),
+            ("Page", "updated", record(2)),
+        ]);
+        assert_eq!(changed_record(&two), None);
+        assert_eq!(changed_record("Do it."), None);
     }
 
     #[test]

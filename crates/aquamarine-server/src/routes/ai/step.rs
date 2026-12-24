@@ -23,6 +23,11 @@ const LINES: &[(&str, &str, Several)] = &[
         Some(("Reading", "web pages")),
     ),
     ("search", "Searching the workspace", None),
+    (
+        crate::routes::about::TOOL,
+        "Looking up connected records",
+        None,
+    ),
     ("notes_list", "Looking through notes", None),
     ("notes_get", "Reading a note", Some(("Reading", "notes"))),
     (
