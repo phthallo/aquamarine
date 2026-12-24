@@ -2,7 +2,7 @@
 //! the query, as written, in another form ("budgeting", "budget"), or, for a
 //! word nothing in the workspace has, spelt nearly the same. The best
 //! matches come first, each with the passage that matched.
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use crate::dates::{DateOrder, DayPattern, daily_title_matches, day_patterns};
@@ -158,7 +158,11 @@ fn stem(word: &str) -> String {
     if let Some((whole, _)) = word.split_once('.') {
         return whole.to_string();
     }
-    if !word.is_ascii() || word.len() < 4 || word.bytes().any(|b| b.is_ascii_digit()) {
+    if !word.is_ascii()
+        || word.len() < 4
+        || word.bytes().any(|b| b.is_ascii_digit())
+        || NO_PLURAL.contains(&word)
+    {
         return word.to_string();
     }
     let vowel = |s: &str| s.contains(['a', 'e', 'i', 'o', 'u', 'y']);
@@ -200,13 +204,112 @@ fn stem(word: &str) -> String {
         stem = s.to_string();
     }
     let ends = stem.as_bytes();
-    if ends.len() >= 3 && ends[ends.len() - 1] == ends[ends.len() - 2] {
+    if ends.len() >= 4 && ends[ends.len() - 1] == ends[ends.len() - 2] {
         stem.pop();
     }
-    if let Some(s) = stem.strip_suffix('y') {
+    // "sky" isn't a form of "ski".
+    if let Some(s) = stem.strip_suffix('y').filter(|s| s.len() >= 3) {
         stem = format!("{s}i");
     }
     stem
+}
+
+/// Words that end in s and aren't plurals, though most look like the plural
+/// of another word.
+const NO_PLURAL: &[&str] = &[
+    "canvas", "hers", "lens", "mars", "news", "ours", "status", "this", "thus", "yours",
+];
+
+/// The longest word, in characters, that a query with other forms can hold.
+const FORMS_WORD_CHARS: usize = 100;
+
+/// The other forms of the words of `query` that a search for each word as
+/// typed misses: the singular of a plural, a word without its possessive 's,
+/// and "parties" for "party". They are whole words, by the word in lower case
+/// without the punctuation after it. A word in quotes has none, and only the
+/// part after its last hyphen changes, which must be English letters. No word
+/// has any in a query with a very long one, such as a pasted link, which is
+/// slow to search for in two forms.
+pub fn other_forms(query: &str) -> BTreeMap<String, Vec<String>> {
+    if query
+        .split_whitespace()
+        .any(|word| word.chars().nth(FORMS_WORD_CHARS).is_some())
+    {
+        return BTreeMap::new();
+    }
+    let query = query.replace(['“', '”'], "\"");
+    let parts: Vec<&str> = query.split('"').collect();
+    let mut out = BTreeMap::new();
+    for (n, part) in parts.iter().enumerate() {
+        // A quote that isn't closed quotes nothing.
+        if n % 2 == 1 && n + 1 < parts.len() {
+            continue;
+        }
+        for word in part.split_whitespace() {
+            let word = word
+                .trim_end_matches([',', '.', ';', ':', '!', '?'])
+                .to_lowercase();
+            let forms = forms_of(&word);
+            if !forms.is_empty() {
+                out.insert(word, forms);
+            }
+        }
+    }
+    out
+}
+
+/// The other forms of `word`, which is in lower case. They go into regular
+/// expressions as they are, so each is letters, digits and hyphens only.
+fn forms_of(word: &str) -> Vec<String> {
+    let owner = ["'s", "’s", "'", "’"]
+        .iter()
+        .find_map(|ending| word.strip_suffix(ending));
+    let whole = owner.unwrap_or(word);
+    let (head, base) = whole.split_at(whole.rfind('-').map_or(0, |at| at + 1));
+    if base.len() < 3
+        || !base.bytes().all(|b| b.is_ascii_lowercase())
+        || head.starts_with('-')
+        || !head
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Vec::new();
+    }
+    let mut forms = Vec::new();
+    let ies: String;
+    // "ups" has a singular in "follow-ups", and "gas" has none.
+    let least = if head.is_empty() { 3 } else { 2 };
+    let one = base
+        .strip_suffix('s')
+        .filter(|s| s.len() >= least && !s.ends_with('s') && !NO_PLURAL.contains(&base));
+    if let Some(one) = one {
+        forms.push(one);
+        let short = one.strip_suffix('e').unwrap_or_default();
+        if let Some(s) = short.strip_suffix('i').filter(|s| s.len() >= 2) {
+            ies = format!("{s}y");
+            forms.push(&ies);
+        } else if short.len() >= 3
+            && (short.ends_with(['s', 'x', 'z', 'o'])
+                || short.ends_with("ch")
+                || short.ends_with("sh"))
+        {
+            forms.push(short);
+            if short.len() > 3 && short.ends_with("zz") {
+                forms.push(&short[..short.len() - 1]);
+            }
+        }
+    } else if let Some(s) = base
+        .strip_suffix('y')
+        .filter(|s| !s.ends_with(['a', 'e', 'i', 'o', 'u']))
+    {
+        ies = format!("{s}ies");
+        forms.push(&ies);
+    }
+    owner
+        .map(str::to_string)
+        .into_iter()
+        .chain(forms.into_iter().map(|form| format!("{head}{form}")))
+        .collect()
 }
 
 #[derive(Debug)]
@@ -218,6 +321,14 @@ struct Word {
     unspaced: bool,
 }
 
+/// Whether `many` is `one`, which ends in u or i, with an s: "menus", "taxis".
+fn plural(many: &str, one: &str) -> bool {
+    one.len() >= 3
+        && one.ends_with(['u', 'i'])
+        && many.strip_suffix('s') == Some(one)
+        && !NO_PLURAL.contains(&many)
+}
+
 /// How `seen`, a word of a note, matches `asked`; 0 when it doesn't.
 fn quality(asked: &Word, seen: &str, seen_stem: &str) -> u8 {
     if asked.text == seen {
@@ -225,6 +336,11 @@ fn quality(asked: &Word, seen: &str, seen_stem: &str) -> u8 {
     }
     // "2.50" and "2.99" are both a form of "2", and not of each other.
     if asked.stem == seen_stem && !(asked.text.contains('.') && seen.contains('.')) {
+        return OTHER_FORM;
+    }
+    // Not left to the stem, where "Harris" would be a form of "Harry" and
+    // "Venus" of "venue".
+    if asked.letters && (plural(&asked.text, seen) || plural(seen, &asked.text)) {
         return OTHER_FORM;
     }
     let (long, other) = (asked.text.chars().count(), seen.chars().count());
@@ -897,6 +1013,129 @@ pub fn excerpt(query: &Query, weights: &Weights, text: &str, limit: usize) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plural_or_possessive_finds_the_word_and_no_other() {
+        for (asked, forms) in [
+            ("stickers", vec!["sticker"]),
+            ("boxes", vec!["boxe", "box"]),
+            ("cases", vec!["case", "cas"]),
+            ("quizzes", vec!["quizze", "quizz", "quiz"]),
+            ("potatoes", vec!["potatoe", "potato"]),
+            ("movies", vec!["movie", "movy"]),
+            ("parties", vec!["partie", "party"]),
+            ("party", vec!["parties"]),
+            ("skies", vec!["skie", "sky"]),
+            ("days", vec!["day"]),
+            ("day", vec![]),
+            ("printer's", vec!["printer"]),
+            ("printer’s", vec!["printer"]),
+            ("party's", vec!["party", "parties"]),
+            ("printers'", vec!["printers", "printer"]),
+            ("menus", vec!["menu"]),
+            ("apis", vec!["api"]),
+            ("lenses", vec!["lense", "lens"]),
+            ("follow-ups", vec!["follow-up"]),
+            ("check-ins'", vec!["check-ins", "check-in"]),
+            ("to-dos", vec!["to-do"]),
+            ("side-parties", vec!["side-partie", "side-party"]),
+        ] {
+            assert_eq!(
+                other_forms(asked).remove(asked).unwrap_or_default(),
+                forms,
+                "{asked}"
+            );
+        }
+        for word in [
+            "bus",
+            "gas",
+            "is",
+            "as",
+            "class",
+            "status",
+            "this",
+            "news",
+            "canvas",
+            "thus",
+            "good-news",
+            "it's",
+            "1990s",
+            "a4s",
+            "cafés",
+            "книги",
+            "node.js",
+            "c++",
+            "-ups",
+            "(pop-ups",
+        ] {
+            assert!(other_forms(word).is_empty(), "{word}");
+        }
+    }
+
+    /// A pasted link or key would make a slow pattern of every word.
+    #[test]
+    fn a_query_with_a_very_long_word_has_no_other_forms() {
+        let query = |length| format!("stickers {}", "a".repeat(length));
+        assert_eq!(other_forms(&query(100)).len(), 1);
+        assert!(other_forms(&query(101)).is_empty());
+    }
+
+    #[test]
+    fn quoted_words_have_no_other_forms() {
+        let forms = |query: &str| -> Vec<String> { other_forms(query).into_keys().collect() };
+        assert_eq!(forms("Stickers, printers?"), ["printers", "stickers"]);
+        assert_eq!(forms("\"old stickers here\" printers"), ["printers"]);
+        assert_eq!(forms("“old stickers here” printers"), ["printers"]);
+        assert_eq!(forms("12\" stickers"), ["stickers"]);
+    }
+
+    /// `other_forms` is for searches that need every word, so that they and
+    /// this one find the same plurals.
+    #[test]
+    fn another_form_of_a_word_is_told_from_a_near_spelling() {
+        let form = |asked: &str, written: &str| {
+            let query = Query::new(asked, None);
+            quality(&query.words[0], written, &stem(written)) >= OTHER_FORM
+        };
+        for (asked, written) in [
+            ("stickers", "sticker"),
+            ("boxes", "box"),
+            ("cases", "case"),
+            ("quizzes", "quiz"),
+            ("potatoes", "potato"),
+            ("movies", "movie"),
+            ("parties", "party"),
+            ("party", "parties"),
+            ("skies", "sky"),
+            ("days", "day"),
+            ("eggs", "egg"),
+            ("fees", "fee"),
+            ("printer's", "printer"),
+            ("menus", "menu"),
+            ("menu", "menus"),
+            ("apis", "api"),
+            ("skis", "ski"),
+            ("tries", "try"),
+            ("lenses", "lens"),
+            ("statuses", "status"),
+        ] {
+            assert!(form(asked, written), "{asked}, {written}");
+        }
+        for (asked, written) in [
+            ("news", "new"),
+            ("mars", "mar"),
+            ("thus", "thu"),
+            ("ski", "sky"),
+            ("skis", "skies"),
+            ("tri", "try"),
+            ("status", "statue"),
+            ("harris", "harry"),
+            ("venus", "venue"),
+        ] {
+            assert!(!form(asked, written), "{asked}, {written}");
+            assert!(!form(written, asked), "{written}, {asked}");
+        }
+    }
 
     /// The notes `ask` finds among `(title, text)`, by title.
     fn found<'a>(ask: &str, notes: &[(&'a str, &str)]) -> Vec<&'a str> {

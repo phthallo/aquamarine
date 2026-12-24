@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { Store } from "../src/store";
+import { holdsWords } from "../src/store/shared";
 import { datePhrases, dailyNotesOn } from "../src/date_phrases";
 import { occurrencesIn } from "../src/recurrence";
 import { capture, watchCrashes } from "../src/crash_report";
@@ -46,6 +47,7 @@ describe("the app before its WebAssembly has loaded", () => {
     expect(datePhrases("lunch on friday", "2026-12-15")).toEqual([]);
     expect(dailyNotesOn("15 december", ["2026-12-15"])).toEqual([]);
     expect(occurrencesIn(daily, days[0], days[2])).toEqual([]);
+    expect([holdsWords("stickers", "Stickers"), holdsWords("stickers", "Sticker")]).toEqual([true, false]);
     const { id: _, ...attrs } = daily;
     const made = store.createEvent(attrs);
     expect(shown(store, made)).toEqual([]);
@@ -65,6 +67,7 @@ describe("the app before its WebAssembly has loaded", () => {
     expect(store.today.events.map((e) => [e.id, e.title, Date.parse(e.starts_at)])).toEqual([[daily.id, "Daily standup", Date.parse(daily.starts_at)]]);
     expect(datePhrases("lunch on friday", "2026-12-15").map((p) => p.date)).toEqual(["2026-12-18"]);
     expect(dailyNotesOn("15 december", ["2026-12-15"])).toEqual([0]);
+    expect(holdsWords("stickers", "Sticker")).toBe(true);
     expect(crashReports().waiting).toHaveLength(1);
     consent = null;
   });

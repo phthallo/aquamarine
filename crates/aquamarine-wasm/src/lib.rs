@@ -17,6 +17,7 @@ use aquamarine_core::estimate;
 use aquamarine_core::ink;
 use aquamarine_core::markdown::highlight;
 use aquamarine_core::note_agents;
+use aquamarine_core::note_search;
 use aquamarine_core::note_write::log;
 use aquamarine_core::plan;
 use aquamarine_core::provider_error;
@@ -326,6 +327,12 @@ pub fn daily_notes_on(query: &str, order: &str, titles: &str) -> Vec<u32> {
         .filter(|(title, _)| daily_title_matches(title, &patterns))
         .map(|(_, i)| i)
         .collect()
+}
+
+/// `note_search::other_forms` for word_forms.ts, as a JSON object.
+#[wasm_bindgen]
+pub fn other_forms(query: &str) -> String {
+    json!(note_search::other_forms(query)).to_string()
 }
 
 /// `plan::free_gaps` for today_timeline.ts, in whole milliseconds: `busy`

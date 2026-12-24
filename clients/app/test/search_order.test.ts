@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import table from "../../../crates/aquamarine-contract/tests/cases/search_order.json";
+import tables from "../../../crates/aquamarine-contract/tests/cases/search_order.json";
 
 // The device has the text of the notes it has opened, so each is opened here.
 async function open(options: { pages: { id: string; [key: string]: unknown }[]; [key: string]: unknown }) {
@@ -13,11 +13,12 @@ async function open(options: { pages: { id: string; [key: string]: unknown }[]; 
 
 // Made in the table's order, so newest first is the wrong order.
 const at = (i: number) => `2026-11-01T10:0${i}:00Z`;
-const rows = [...table.found, ...table.missing];
+const cases = tables.flatMap((table) => table.queries.map((query) => ({ query, table })));
 
 describe("search on this device", () => {
-  // The server's search is checked with the same table (workspace/search-words).
-  it.each(table.queries)("finds the records that hold every word of %j, after those that hold all of it", async (query) => {
+  // The server's search is checked with the same tables (workspace/search-words).
+  it.each(cases)("finds the records that hold every word of $query, after those that hold all of it", async ({ query, table }) => {
+    const rows = [...table.found, ...table.missing];
     const store = await open({
       pages: rows.map((r, i) => ({ id: `n${i}`, kind: "page", title: r.title, body: r.text, updated_at: at(i) })),
       tasks: rows.map((r, i) => ({ id: `t${i}`, title: r.title, notes: r.text, status: "inbox", position: i, tags: [], updated_at: at(i) })),
@@ -32,7 +33,7 @@ describe("search on this device", () => {
     expect(found.tasks.map((t) => t.title)).toEqual(want);
     expect(found.events.map((e) => e.title)).toEqual(want);
     // A project has only its name.
-    expect(found.projects.map((p) => p.name)).toEqual(want.filter((name) => /dentist/i.test(name) && /friday/i.test(name)));
+    expect(found.projects.map((p) => p.name)).toEqual(table.projects);
     store.stop();
   });
 

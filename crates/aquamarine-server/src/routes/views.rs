@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use aquamarine_core::dates::{self, DateOrder};
+use aquamarine_core::note_search::other_forms;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
@@ -549,6 +550,51 @@ fn holds(text: &[char], word: &[char]) -> bool {
     text.windows(word.len()).any(|part| part == word)
 }
 
+/// Text to look for, `folded`, and its other forms, which count only as
+/// whole words.
+struct Sought {
+    text: Vec<char>,
+    forms: Vec<Vec<char>>,
+}
+
+impl Sought {
+    /// The words of `query`.
+    fn words(query: &str) -> Vec<Self> {
+        let forms = other_forms(query);
+        words(query)
+            .into_iter()
+            .map(|word| Self {
+                text: folded(word),
+                forms: forms
+                    .get(&word.to_lowercase())
+                    .map(|forms| forms.iter().map(|form| folded(form)).collect())
+                    .unwrap_or_default(),
+            })
+            .collect()
+    }
+
+    /// The length of the match that starts at `at` in `text`.
+    fn length_at(&self, text: &[char], at: usize) -> Option<usize> {
+        let rest = &text[at..];
+        if rest.starts_with(&self.text) {
+            return Some(self.text.len());
+        }
+        let letter = |c: &char| LETTER.is_match(c.encode_utf8(&mut [0; 4]));
+        self.forms
+            .iter()
+            .find(|form| {
+                rest.starts_with(form)
+                    && !rest.get(form.len()).is_some_and(letter)
+                    && !text[..at].last().is_some_and(letter)
+            })
+            .map(Vec::len)
+    }
+
+    fn within(&self, text: &[char]) -> bool {
+        (0..text.len()).any(|at| self.length_at(text, at).is_some())
+    }
+}
+
 /// The line of `text` that matched, with "…" where it was cut: around the
 /// first place it holds `query`, or else around the place with the most of
 /// its separate words. None when `text` holds none of it, and for separate
@@ -562,15 +608,18 @@ fn snippet(title: &str, text: &str, query: &str) -> Option<String> {
         return None;
     }
     let sought = if holds(&lower, &phrase) {
-        vec![phrase]
+        vec![Sought {
+            text: phrase,
+            forms: Vec::new(),
+        }]
     } else {
         let title = folded(title);
-        let mut words: Vec<Vec<char>> = words(query).iter().map(|w| folded(w)).collect();
-        let missing: Vec<&Vec<char>> = words.iter().filter(|w| !holds(&title, w)).collect();
-        if missing.is_empty() || missing.iter().any(|w| !holds(&lower, w)) {
+        let mut words = Sought::words(query);
+        let missing: Vec<&Sought> = words.iter().filter(|w| !w.within(&title)).collect();
+        if missing.is_empty() || missing.iter().any(|w| !w.within(&lower)) {
             return None;
         }
-        words.sort_by_key(|word| Reverse(word.len()));
+        words.sort_by_key(|word| Reverse(word.text.len()));
         words
     };
     let (at, len) = most_words(&lower, &sought)?;
@@ -600,26 +649,30 @@ fn snippet(title: &str, text: &str, query: &str) -> Option<String> {
     Some(out)
 }
 
-/// Each place `text` holds one of `words`, which come longest first, and
-/// which word it is. Places don't overlap, so "party" holds no "art". A
-/// short word counts inside another only when no word starts with it.
-fn places(text: &[char], words: &[Vec<char>]) -> Vec<(usize, usize)> {
+/// Each place `text` holds one of `words`, which come longest first, which
+/// word it is and how long. Places don't overlap, so "party" holds no "art".
+/// A short word counts inside another only when no word starts with it.
+fn places(text: &[char], words: &[Sought]) -> Vec<(usize, usize, usize)> {
     let short: Vec<bool> = words
         .iter()
-        .map(|word| SHORT.is_match(&word.iter().collect::<String>()))
+        .map(|word| SHORT.is_match(&word.text.iter().collect::<String>()))
         .collect();
-    let inside = |&(at, w): &(usize, usize)| {
+    let inside = |&(at, w, _): &(usize, usize, usize)| {
         short[w] && at > 0 && LATIN.is_match(text[at - 1].encode_utf8(&mut [0; 4]))
     };
     let mut places = Vec::new();
     let mut starts = vec![false; words.len()];
     let mut at = 0;
     while at < text.len() {
-        match words.iter().position(|word| text[at..].starts_with(word)) {
-            Some(w) => {
-                starts[w] |= !inside(&(at, w));
-                places.push((at, w));
-                at += words[w].len();
+        let found = words
+            .iter()
+            .enumerate()
+            .find_map(|(w, word)| Some((at, w, word.length_at(text, at)?)));
+        match found {
+            Some(place) => {
+                starts[place.1] |= !inside(&place);
+                places.push(place);
+                at += place.2;
             }
             None => at += 1,
         }
@@ -630,30 +683,30 @@ fn places(text: &[char], words: &[Vec<char>]) -> Vec<(usize, usize)> {
 
 /// Where the stretch of `text` that holds the most different `words` starts,
 /// the shortest of equals, and the length of the word there.
-fn most_words(text: &[char], words: &[Vec<char>]) -> Option<(usize, usize)> {
+fn most_words(text: &[char], words: &[Sought]) -> Option<(usize, usize)> {
     let places = places(text, words);
     let all = (0..words.len())
-        .filter(|w| places.iter().any(|(_, word)| word == w))
+        .filter(|w| places.iter().any(|(_, word, _)| word == w))
         .count();
     let mut best = None;
     let mut most = (0, Reverse(0));
-    for (i, &(at, word)) in places.iter().enumerate() {
+    for (i, &(at, _, length)) in places.iter().enumerate() {
         let mut seen = vec![false; words.len()];
         let (mut different, mut end) = (0, at);
-        for &(place, w) in &places[i..] {
+        for &(place, w, length) in &places[i..] {
             if place >= at + SNIPPET_AFTER || different == all {
                 break;
             }
             if !seen[w] {
                 seen[w] = true;
                 different += 1;
-                end = end.max(place + words[w].len());
+                end = end.max(place + length);
             }
         }
         let stretch = (different, Reverse(end - at));
         if stretch > most {
             most = stretch;
-            best = Some((at, words[word].len()));
+            best = Some((at, length));
         }
     }
     best
@@ -750,14 +803,14 @@ impl SearchFilter {
     }
 
     /// The SQL the filters add for a table, `taggable` naming its records in
-    /// `taggings`. The tag, when there is one, is bound as `$6`.
+    /// `taggings`. The tag, when there is one, is bound as `$7`.
     fn clauses(&self, table: &str, taggable: &str) -> String {
         let mut sql = String::new();
         if let Some((_, negated)) = &self.tag {
             sql.push_str(&format!(
                 " AND {}EXISTS (SELECT 1 FROM taggings tg JOIN tags t ON t.id = tg.tag_id \
                  WHERE tg.taggable_type = '{taggable}' AND tg.taggable_id = {table}.id \
-                 AND t.account_id = $1 AND lower(t.name) = lower($6))",
+                 AND t.account_id = $1 AND lower(t.name) = lower($7))",
                 if *negated { "NOT " } else { "" }
             ));
         }
@@ -776,26 +829,47 @@ impl SearchFilter {
     }
 }
 
-/// The ILIKE patterns a search binds: `$2`, the whole query, and `$5`, one
-/// for each of its words.
-fn patterns(query: &str) -> (String, Vec<String>) {
+/// The patterns a search binds: for ILIKE `$2`, the whole query, and `$5`,
+/// one for each of its words, and for `~*` `$6`, one for each word or another
+/// form of it, or none when no word has another form.
+fn patterns(query: &str) -> (String, Vec<String>, Option<Vec<String>>) {
     let pattern = |text: &str| format!("%{}%", like_escape(text));
+    let words = words(query);
+    let forms = other_forms(query);
+    let either = |word: &&str| {
+        let typed = regex::escape(word);
+        match forms.get(&word.to_lowercase()) {
+            Some(forms) => format!(
+                "{typed}|(?:^|[^[:alnum:]])(?:{})(?:[^[:alnum:]]|$)",
+                forms.join("|")
+            ),
+            None => typed,
+        }
+    };
     (
         pattern(query),
-        words(query).iter().map(|word| pattern(word)).collect(),
+        words.iter().map(|word| pattern(word)).collect(),
+        (!forms.is_empty()).then(|| words.iter().map(either).collect()),
     )
 }
 
 /// SQL for the records whose `title` and `text` together hold every word of
-/// the query (`$5`). Those that hold the whole query are among them.
+/// the query (`$5`) or, when `$6` isn't null, each word or another form of
+/// it. Those that hold the whole query are among them. Only one of the two
+/// runs, since each reads the full text of every record.
 fn matches(title: &str, text: &str) -> String {
-    format!("concat_ws(E'\\n', {title}, {text}) ILIKE ALL($5::text[])")
+    let both = format!("concat_ws(E'\\n', {title}, {text})");
+    format!(
+        "CASE WHEN $6::text[] IS NULL THEN {both} ILIKE ALL($5::text[]) \
+         ELSE {both} ~* ALL($6::text[]) END"
+    )
 }
 
 /// How well a record matches, as SQL: 0 when `title` is the query (`$4`), 1
 /// when it starts with it, 2 when it holds it (`$2`), 3 when `text` holds
-/// it, 4 when `title` holds each of its words (`$5`), and 5 otherwise, when
-/// `title` and `text` hold them together. The device ranks the same way
+/// it, 4 when `title` holds each of its words (`$5`), and 5 when `title` and
+/// `text` hold them together. With another form of a word (`$6`) it is 6 or
+/// 7 in the same way. The device ranks the same way
 /// (clients/app/src/store/shared.ts `matchRank`).
 fn match_rank(title: &str, text: &str) -> String {
     format!(
@@ -803,7 +877,9 @@ fn match_rank(title: &str, text: &str) -> String {
          WHEN starts_with(lower({title}), lower($4)) THEN 1 \
          WHEN {title} ILIKE $2 THEN 2 \
          WHEN {text} ILIKE $2 THEN 3 \
-         WHEN {title} ILIKE ALL($5::text[]) THEN 4 ELSE 5 END"
+         WHEN {title} ILIKE ALL($5::text[]) THEN 4 \
+         WHEN concat_ws(E'\\n', {title}, {text}) ILIKE ALL($5::text[]) THEN 5 \
+         WHEN {title} ~* ALL($6::text[]) THEN 6 ELSE 7 END"
     )
 }
 
@@ -811,13 +887,13 @@ fn match_rank(title: &str, text: &str) -> String {
 /// from `daily_notes_on`) ranked as titles that start with the query.
 fn page_rank(days: &str) -> String {
     format!(
-        "LEAST({}, CASE WHEN id = ANY({days}) THEN 1 ELSE 5 END)",
+        "LEAST({}, CASE WHEN id = ANY({days}) THEN 1 END)",
         match_rank("title", canvas::SEARCHED_BODY)
     )
 }
 
 /// The same order as `match_rank` for a title read in Rust that holds every
-/// word of the query.
+/// word of the query or another form of it.
 fn rank_of(title: &str, query: &str) -> u8 {
     let (title, query) = (title.to_lowercase(), query.to_lowercase());
     if title == query {
@@ -826,14 +902,16 @@ fn rank_of(title: &str, query: &str) -> u8 {
         1
     } else if title.contains(&query) {
         2
-    } else {
+    } else if words(&query).iter().all(|word| title.contains(word)) {
         3
+    } else {
+        4
     }
 }
 
 /// Events whose title and location hold the words of `query`, best match
 /// first, then latest start first. `clauses` narrows them further and must
-/// not bind past `$5`. A sealed event's title and location are not readable
+/// not bind past `$6`. A sealed event's title and location are not readable
 /// here, so the device searches those.
 async fn matching_events(
     conn: &mut PgConnection,
@@ -842,7 +920,7 @@ async fn matching_events(
     clauses: &str,
     limit: i64,
 ) -> Result<Vec<Value>, ApiError> {
-    let (pattern, words) = patterns(query);
+    let (pattern, words, forms) = patterns(query);
     let rows = sqlx::query(&format!(
         "SELECT {} FROM calendar_events WHERE account_id = $1 \
          AND (ciphertext IS NULL OR ciphertext = '') \
@@ -857,6 +935,7 @@ async fn matching_events(
     .bind(limit)
     .bind(query)
     .bind(words)
+    .bind(forms)
     .fetch_all(&mut *conn)
     .await?;
     let events = rows
@@ -892,10 +971,11 @@ async fn matching_records(
 }
 
 /// Extension records whose title field, as the manifest's `references`
-/// names it, holds every word of `query`, each with that title, newest first
-/// within a collection. Only the enabled extensions the token may read are searched,
-/// and not their end-to-end encrypted collections, which the device
-/// searches. Each result carries the title and not the record's data.
+/// names it, holds every word of `query` or another form of it, each with
+/// that title, newest first within a collection. Only the enabled extensions
+/// the token may read are searched, and not their end-to-end encrypted
+/// collections, which the device searches. Each result carries the title and
+/// not the record's data.
 /// `may_read` says whether the caller may read an extension's records.
 pub(crate) async fn titled_records(
     conn: &mut PgConnection,
@@ -906,7 +986,7 @@ pub(crate) async fn titled_records(
     days: Option<u32>,
     may_read: impl Fn(&str) -> bool,
 ) -> Result<Vec<(String, Value)>, ApiError> {
-    let words: Vec<Vec<char>> = words(query).into_iter().map(folded).collect();
+    let words = Sought::words(query);
     let mut found = Vec::new();
     for install in super::extensions::all(conn, ws.account_id).await? {
         if install.core()
@@ -954,7 +1034,7 @@ pub(crate) async fn titled_records(
                 field,
                 |title| {
                     let title = folded(title);
-                    words.iter().all(|word| holds(&title, word))
+                    words.iter().all(|word| word.within(&title))
                 },
                 days,
                 RECORDS_SCANNED,
@@ -1021,7 +1101,7 @@ async fn search(
         })));
     }
     let ws = Ws::of(&ctx);
-    let (pattern, words) = patterns(query);
+    let (pattern, words, forms) = patterns(query);
     let tag = filter.tag.as_ref().map(|(name, _)| name.clone());
     let mut conn = state.pool.acquire().await?;
     let mut pages = Vec::new();
@@ -1034,7 +1114,7 @@ async fn search(
             tasks::date_order(&ctx.account.preferences),
         )
         .await?;
-        let on = if tag.is_some() { "$7" } else { "$6" };
+        let on = if tag.is_some() { "$8" } else { "$7" };
         let sql = format!(
             "SELECT {} FROM pages WHERE account_id = $1 AND {} AND kind IN ('page', 'canvas') \
              AND ({} OR id = ANY({on})){} \
@@ -1050,7 +1130,8 @@ async fn search(
             .bind(&pattern)
             .bind(SEARCH_LIMIT)
             .bind(query)
-            .bind(&words);
+            .bind(&words)
+            .bind(&forms);
         if let Some(tag) = &tag {
             select = select.bind(tag);
         }
@@ -1088,7 +1169,8 @@ async fn search(
             .bind(&pattern)
             .bind(SEARCH_LIMIT)
             .bind(query)
-            .bind(&words);
+            .bind(&words)
+            .bind(&forms);
         if let Some(tag) = &tag {
             select = select.bind(tag);
         }
@@ -1126,6 +1208,7 @@ async fn search(
         .bind(None::<i64>)
         .bind(query)
         .bind(&words)
+        .bind(&forms)
         .fetch_all(&mut *conn)
         .await?;
         for row in &rows {
@@ -1148,6 +1231,7 @@ async fn search(
         .bind(None::<i64>)
         .bind(query)
         .bind(&words)
+        .bind(&forms)
         .fetch_all(&mut *conn)
         .await?;
         found_routines = records::routines(&mut conn, ws.zone, &rows).await?;
