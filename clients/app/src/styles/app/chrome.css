@@ -5,7 +5,7 @@
 .mobile-bar, .drawer-scrim { display: none; }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto auto auto auto; padding: 0; }
-  .app > .mobile-bar { grid-row: 1; display: flex; align-items: center; gap: 2px; min-width: 0; min-height: calc(52px + var(--safe-under-note)); padding: var(--safe-under-note) max(4px, var(--safe-right)) 0 max(4px, var(--safe-left)); background: var(--case); color: var(--case-ink); }
+  .app > .mobile-bar { grid-row: 1; display: flex; align-items: center; gap: 2px; min-width: 0; min-height: calc(var(--phone-bar) + var(--safe-under-note)); padding: var(--safe-under-note) max(4px, var(--safe-right)) 0 max(4px, var(--safe-left)); background: var(--case); color: var(--case-ink); }
   .mobile-bar .icon-btn { min-width: 44px; min-height: 44px; color: var(--case-ink-3); }
   @media (hover: hover) and (pointer: fine) { .mobile-bar .icon-btn:hover { background: var(--case-fill); color: var(--case-ink); } }
   .mobile-bar .pane-title { font-size: 18px; font-weight: 600; color: var(--case-ink); }
