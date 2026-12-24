@@ -881,7 +881,7 @@ describe("install, enable, disable, uninstall", () => {
     }
   });
 
-  it("holds an update while a view of the extension shows a changed form, and applies it once the view closes", async () => {
+  it("holds an update while a view of the extension shows a changed form or one in use, and applies it once the view closes", async () => {
     const { store } = await workspace();
     // The official index now offers a People newer than the copy in the repository.
     const newer = (url: string) => communityFetch(url).then(async (res) => {
@@ -903,14 +903,20 @@ describe("install, enable, disable, uninstall", () => {
     document.body.append(screen.el);
     const nameField = () => screen.el.querySelector<HTMLInputElement>("form.ext-form-page [name='full_name']");
     const name = await vi.waitFor(() => nameField() ?? Promise.reject(new Error("no form yet")));
-    name.value = "Ana";
-    name.dispatchEvent(new Event("input", { bubbles: true }));
+    const type = (text: string) => { name.value = text; name.dispatchEvent(new Event("input", { bubbles: true })); };
+    name.focus();
+    type("Ana");
 
     host.fetchFn = newer as typeof fetch;
     expect(host.updates(await host.index()).map((e) => e.id)).toEqual(["people"]);
     await host.autoUpdate(true);
     await settle();
     expect([version(), nameField()?.value]).toEqual([before, "Ana"]);
+
+    // Emptied, with the person still in it.
+    type("");
+    await new Promise((r) => setTimeout(r, 300));
+    expect([version(), document.activeElement === nameField()]).toEqual([before, true]);
 
     screen.dispose?.();
     screen.el.remove();
@@ -4619,6 +4625,47 @@ describe("extension tabs", () => {
     await vi.waitFor(() => expect([input("book").value, input("author").value]).toEqual(["", ""]));
     screen.dispose?.();
     screen.el.remove();
+  });
+
+  it("draws a records change held for an emptied form once focus has left the form, and not over what is typed meanwhile", async () => {
+    const { host, store } = await running(`
+      let renders = 0;
+      aquamarine.views.register({ id: "books", name: "Books", render: () => '<p class="count">' + ++renders + '</p>' + aquamarine.ui.formPage({ title: "New book", action: "save", fields: [{ html: aquamarine.ui.raw('<label class="ext-field"><span>Read on</span><input type="date" name="day"></label>') }] }), action: () => {} });
+    `);
+    host.makeFrame = inlineFrame;
+    let arrives: Promise<void> = Promise.resolve();
+    const render = host.renderView.bind(host);
+    const renderView = vi.spyOn(host, "renderView").mockImplementation(async (...args) => { const html = await render(...args); await arrives; return html; });
+    const screen = extensionViewScreen(store, { go: () => {} } as unknown as Nav, viewRoute("probe", "books"));
+    document.body.append(screen.el);
+    onTestFinished(() => { screen.dispose?.(); screen.el.remove(); });
+    const day = () => screen.el.querySelector<HTMLInputElement>("input[name=day]")!;
+    const count = () => Number(screen.el.querySelector(".count")?.textContent);
+    const pick = (value: string) => { day().focus(); day().value = value; day().dispatchEvent(new InputEvent("input", { bubbles: true })); };
+    const settled = () => new Promise((r) => setTimeout(r, 300));
+    await vi.waitFor(() => expect(count()).toBe(1));
+
+    pick("2027-03-10");
+    store.recordsWritten();
+    await settled();
+    pick("");
+    await settled();
+    expect([count(), document.activeElement === day()]).toEqual([1, true]);
+
+    // The held render starts now, and the person is back in the form before it arrives.
+    let arrive = () => {};
+    arrives = new Promise((r) => { arrive = r; });
+    day().blur();
+    await vi.waitFor(() => expect(renderView).toHaveBeenCalledTimes(2));
+    pick("2027-03-12");
+    await settled();
+    arrive();
+    await settled();
+    expect([count(), day().value]).toEqual([1, "2027-03-12"]);
+
+    pick("");
+    day().blur();
+    await vi.waitFor(() => expect(count()).toBeGreaterThan(1));
   });
 
   it("shows why a form's save failed by its Save, not above the view, and keeps it through a render of the same page", async () => {

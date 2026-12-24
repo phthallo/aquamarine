@@ -87,7 +87,7 @@ Extension HTML is cleaned again for each render. What the person typed into the 
 | Server unreachable | Reads and writes made through `aquamarine.*` fail. The tab or widget shows the error. | Same. |
 | Signed out | Extensions stop. | Same. |
 | Key unavailable | Calls on an encrypted collection fail with the key error. | Same. |
-| Changed elsewhere, or by the extension after it drew the tab | The tab renders again when its records change. | A form with unsaved changes keeps every field: the tab renders again once the form is saved or discarded. |
+| Changed elsewhere, or by the extension after it drew the tab | The tab renders again when its records change. | A form with unsaved changes keeps every field: the tab renders again once the form is saved or discarded, or its fields are put back as they were, and focus has left the form. |
 | Deleted elsewhere | The extension's own "not found" message shows. | A save fails with an error. |
 | Input changes | No effect. | No effect. |
 

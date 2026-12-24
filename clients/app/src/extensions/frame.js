@@ -365,6 +365,10 @@ function combo(input, suggest, choose) {
   return list;
 }
 
+// Setting a field from script fires no input event, so the pickers send this
+// one. The first paint sends it before `wrap` is in the page, which marks no form.
+var picked = (wrap) => { wrap.dispatchEvent(new Event("ext-picked", { bubbles: true })); };
+
 // `kind`: "note" offers notes, "folder" offers folders.
 function notePicker(input, suggest, kind) {
   var doc = input.ownerDocument;
@@ -382,7 +386,7 @@ function notePicker(input, suggest, kind) {
   if (input.required) visible.setAttribute("aria-required", "true");
   var wrap = doc.createElement("div");
   wrap.className = "ext-combo";
-  var list = combo(visible, (text) => suggest(kind, text, []), (o) => { hidden.value = o.value; visible.value = o.label; });
+  var list = combo(visible, (text) => suggest(kind, text, []), (o) => { hidden.value = o.value; visible.value = o.label; picked(wrap); });
   // Typing over a chosen page clears it until another is picked.
   visible.addEventListener("input", () => { hidden.value = ""; });
   if (input.required) {
@@ -445,6 +449,7 @@ function tagPicker(input, suggest) {
       h.value = tag;
       return h;
     }));
+    picked(wrap);
   };
   var add = (text) => {
     var tag = text.trim().replace(/^#/, "");
@@ -510,6 +515,7 @@ function chipChooser(field, name, label, chosen, find) {
       h.value = o.value;
       return h;
     }));
+    picked(wrap);
   };
   var list = combo(visible, (text) => find(text, chosen.map((o) => o.value)), (o) => {
     if (!chosen.some((c) => c.value === o.value)) chosen.push(o);
@@ -1162,13 +1168,37 @@ export function runFrame(root, port, keys, own) {
     report();
   };
   var changedForm = () => [...root.querySelectorAll("form[data-guard]")].find((f) => changed.has(f)) || null;
-  // The fields each guarded form first showed on this page. A form sent
-  // back filled in or with errors counts as changed only if they differ,
-  // so pressing Save on an untouched form does not make leaving it ask.
+  // The fields each guarded form last showed on this page before the person
+  // changed any. A form sent back filled in or with errors counts as changed
+  // only if they differ, so pressing Save on an untouched form does not make
+  // leaving it ask.
   var firstFields = new Map();
   var guardKey = (form) => `${shownPath}\n${form.dataset.action ?? ""}`;
-  var fieldsKey = (form) => JSON.stringify(fields(form, null));
-  var sameAsFirst = (form) => firstFields.get(guardKey(form)) === fieldsKey(form);
+  // `fields` leaves out text in a picker's box and text that isn't a valid
+  // number or date. Losing those needs the question too.
+  var unsent = (form) => [...form.querySelectorAll("input, textarea")].filter((el) => !el.name || el.validity.badInput).map((el) => [el.value, el.validity.badInput]);
+  var fieldsKey = (form) => JSON.stringify([fields(form, null), unsent(form)]);
+  // A chosen photo can be 25 MB of text in its field, too much to compare on
+  // each key press.
+  var hasFile = (form) => [...form.querySelectorAll("input[type=file]")].some((el) => el.value);
+  // The fields of `form` with the text `el` was drawn with, not what the
+  // person has typed in it.
+  var drawnKey = (form, el) => {
+    if (!form.contains(el)) return fieldsKey(form);
+    var { value, selectionStart, selectionEnd } = el;
+    el.value = el.defaultValue;
+    var key = fieldsKey(form);
+    el.value = value;
+    try { if (selectionStart != null) el.setSelectionRange(selectionStart, selectionEnd); } catch { /* number inputs have no selection */ }
+    return key;
+  };
+  var sameAsFirst = (form) => !hasFile(form) && firstFields.get(guardKey(form)) === fieldsKey(form);
+  // After each edit: a form put back as it was is no longer changed.
+  var edited = (form) => {
+    if (!form?.hasAttribute("data-guard") || !sameAsFirst(form)) { markChanged(form); return; }
+    changed.delete(form);
+    report();
+  };
 
   // What a phone's Back has to see before it leaves the view: an open menu
   // or list of suggestions, which it closes first, and a changed form.
@@ -1176,10 +1206,15 @@ export function runFrame(root, port, keys, own) {
   var report = () => {
     var open = !!root.querySelector("details.ext-more[open], .ext-combo-list:not([hidden])");
     var dirty = !!changedForm();
-    if (`${open}:${dirty}` === lastState) return;
-    lastState = `${open}:${dirty}`;
-    port.post({ t: "state", open, dirty });
+    // An element keeps being the active one after focus moves out of the frame.
+    var editing = doc.hasFocus() && root.contains(doc.activeElement) && !!doc.activeElement.closest("form[data-guard]");
+    if (`${open}:${dirty}:${editing}` === lastState) return;
+    lastState = `${open}:${dirty}:${editing}`;
+    port.post({ t: "state", open, dirty, editing });
   };
+  root.addEventListener("focusin", report);
+  // Once focus has reached the next field.
+  root.addEventListener("focusout", () => setTimeout(report));
   var closeLayer = () => {
     var list = root.querySelector(".ext-combo-list:not([hidden])");
     if (list) { list.parentElement?.querySelector("input:not([type=hidden]), .ext-select-button")?.blur(); return; }
@@ -1314,7 +1349,9 @@ export function runFrame(root, port, keys, own) {
     // view found an error or the person typed on.
     if (submitted && was && was.el === sentField?.el && was.value === sentField.value && !root.querySelector(".ext-field-error, .ext-error, .ext-field.invalid")) was.edited = false;
     restore(was);
-    if (was?.edited) markChanged(doc.activeElement?.form);
+    var typed = was?.edited ? doc.activeElement : null;
+    markChanged(typed?.form);
+    var saved = submitted;
     // A form the frame checks itself, so the browser's bubbles never show.
     for (var form of root.querySelectorAll("form[data-action]")) form.noValidate = true;
     // A save the view sent back with errors: the first field with one takes focus.
@@ -1345,7 +1382,9 @@ export function runFrame(root, port, keys, own) {
     for (var key of [...firstFields.keys()]) if (!shownKeys.has(key)) firstFields.delete(key);
     for (var guarded of guards) {
       var back = guarded.dataset.guard === "ready" || !!guarded.querySelector(".ext-field-error, .ext-error");
-      if (!back && !was?.edited && !firstFields.has(guardKey(guarded))) firstFields.set(guardKey(guarded), fieldsKey(guarded));
+      // While the person types, only the answer to a save has saved fields: a
+      // data-refresh render is drawn with what they typed.
+      if (!back && (!typed || saved)) firstFields.set(guardKey(guarded), drawnKey(guarded, typed));
       // Filled in for the person, or back with errors: leaving it asks first.
       if (back && !sameAsFirst(guarded)) changed.add(guarded);
     }
@@ -1514,13 +1553,11 @@ export function runFrame(root, port, keys, own) {
       sendSearch();
       return;
     }
-    // A picker's own buttons, such as a chip's remove, change the form.
-    var pressed = target.closest("button");
-    if (pressed && pressed.type === "button" && pressed.form) markChanged(pressed.form);
   });
+  root.addEventListener("ext-picked", (e) => edited(e.target.closest("form")));
   root.addEventListener("input", (e) => {
     var input = e.target;
-    markChanged(input.form);
+    edited(input.form);
     if (input.getAttribute?.("aria-invalid") === "true" && input.checkValidity?.()) clearProblem(input);
     if (input.matches?.("[data-autosave]")) {
       var s = saveState(input);
@@ -1542,7 +1579,7 @@ export function runFrame(root, port, keys, own) {
   });
   root.addEventListener("change", (e) => {
     var input = e.target;
-    markChanged(input.form);
+    edited(input.form);
     if (!input.matches("input[data-action], select[data-action], textarea[data-action]")) return;
     var data = { value: input.type === "checkbox" ? input.checked : input.value };
     if (input.dataset.value != null) data.item = input.dataset.value;

@@ -133,8 +133,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   onCleanup(() => clearTimeout(waiting));
   const arriving = () => (store(), !waited() && (!host() || host()!.arriving(props.extensionId)));
   // A render keeps only the text of the field in use, so while a form has
-  // unsaved changes a move of the records waits here.
+  // unsaved changes a move of the records waits here, and then until focus
+  // has left the form.
   let unsaved = false;
+  let inForm = false;
   let recordsMoved = false;
   let generation = 0;
   let shown = 0;
@@ -146,7 +148,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   // A render for the path still on screen shows even when a newer one has
   // started since: records that keep changing would otherwise hold back
   // every render, and the old path's content stays after a tab click.
-  function load() {
+  // `waits` answers whether the render must not replace the page any more.
+  function load(waits = () => false) {
     recordsMoved = false;
     const h = host();
     const n = ++generation;
@@ -162,13 +165,18 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     ).then(
       (markup) => {
         if (!current()) return;
+        if (waits()) { recordsMoved = true; return; }
         shown = n;
         shownPath = path;
         setHtml(markup);
         setError(null);
         h.keepRender(props.extensionId, props.viewId, path, markup);
       },
-      (e) => { if (n === generation) setError((e as Error).message); }
+      (e) => {
+        if (n !== generation) return;
+        if (waits()) recordsMoved = true;
+        else setError((e as Error).message);
+      }
     );
   }
   // Renders once the running extension has registered this view, again when
@@ -178,8 +186,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   const started = createMemo(() => (entry() ? host()?.viewCopy(props.extensionId, props.viewId) ?? null : null));
   const recordsVersion = createMemo(() => store().extensionRecordsVersion);
   createEffect(on([started, size, () => props.path, recordsVersion], (now, before) => {
-    if (unsaved && before?.slice(0, 3).every((v, i) => v === now[i])) recordsMoved = true;
-    else load();
+    const sameView = before?.slice(0, 3).every((v, i) => v === now[i]);
+    if (sameView && (unsaved || recordsMoved)) recordsMoved = true;
+    // What an action wrote is part of its answer, which always shows.
+    else load(sameView && !busy() ? () => unsaved : undefined);
   }));
   // A render that failed offline is tried again once the server answers.
   const reachable = createMemo(() => !store().offline);
@@ -305,10 +315,14 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         },
         height: (px) => { if (frame) frame.el.style.height = `${px}px`; },
         drawn: () => { setDrawn(posted); props.onPainted?.(); },
-        unsaved: (dirty) => {
-          if (frame) host()?.setUnsaved(props.extensionId, frame, dirty);
+        unsaved: (dirty, editing) => {
+          // An update draws the view again, so it also waits while an emptied
+          // form is in use.
+          if (frame) host()?.setUnsaved(props.extensionId, frame, dirty || editing);
           unsaved = dirty;
-          if (!dirty && recordsMoved) load();
+          inForm = editing;
+          const waits = () => unsaved || inForm;
+          if (recordsMoved && !waits()) load(waits);
         },
         placed: rowsPlaced,
         decide: (ids, verb) => void decideRows(ids, verb),
