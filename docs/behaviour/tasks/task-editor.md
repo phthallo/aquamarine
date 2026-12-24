@@ -8,7 +8,7 @@ The title field also reads dates, lengths, tags and similar from what is typed a
 
 ## The simple case
 
-The user clicks a task. The dialog opens with the title focused. They change the due date to next Friday and press Enter. The dialog closes, the card moves to its new place at once, and the change is sent to the server in the background ([records and sync](../foundations/records-and-sync.md)).
+The user clicks a task. The dialog opens. They change the due date to next Friday and press Enter. The dialog closes, the card moves to its new place at once, and the change is sent to the server in the background ([records and sync](../foundations/records-and-sync.md)).
 
 ## The interaction, event by event
 
@@ -36,7 +36,7 @@ The dialog opens when the user:
 
 Ctrl+N (Cmd+N, desktop app) does not open this dialog. It docks Today's tray for capture ([quick capture](../shell/quick-capture.md), [unscheduled tasks](inbox.md)).
 
-The dialog shows the task's saved values. For a new task the fields are empty except those the starting control gave. The title field has the keyboard. If the task is not on this device when the dialog opens, it shows "This task was deleted." instead of fields.
+The dialog shows the task's saved values. For a new task the fields are empty except those the starting control gave. The title field of a new task has the keyboard. An existing task opens with the focus on the dialog itself, so a second Enter changes nothing and Tab goes to its first control. If the task is not on this device when the dialog opens, it shows "This task was deleted." instead of fields.
 
 ### Ending at once
 

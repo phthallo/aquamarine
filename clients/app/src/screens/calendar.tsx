@@ -1632,7 +1632,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } }}
       onFocusOut={settleStart}
     >
-      <DialogTitle class="sr-only">{existing ? "Event" : "New event"}</DialogTitle>
+      <DialogTitle class="sr-only">{existing ? (existing.title ? `Event: ${existing.title}` : "Event") : "New event"}</DialogTitle>
       <Show when={plain}>
         <Show when={external()} fallback={<p class="muted">From Google Calendar</p>}>
           <Show when={readOnly} fallback={<p class="muted">From {existing!.source}. Change its details in that calendar. Tags and linked records are kept here.</p>}>
