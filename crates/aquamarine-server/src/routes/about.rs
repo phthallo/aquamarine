@@ -161,7 +161,7 @@ impl Kind {
             }
             Self::Event => {
                 "id, title, starts_at AS at, NULL AS day, ciphertext IS NOT NULL AS sealed, \
-                 false AS canvas, '' AS body, source <> 'aquamarine' AS untrusted, \
+                 false AS canvas, '' AS body, false AS untrusted, \
                  coalesce(ends_at, starts_at) AS ends, recurrence, excluded_dates, timezone \
                  FROM calendar_events"
             }
@@ -322,8 +322,9 @@ pub(crate) struct Named {
     repeats: Option<String>,
     /// Its text is end-to-end encrypted: the title is empty.
     sealed: bool,
-    /// Its text came from outside the workspace.
-    pub(crate) untrusted: bool,
+    /// It is a clip, or a record that a public form filled in. A run finds
+    /// synced tasks and events by their ids (`Outside::synced`).
+    untrusted: bool,
     /// The record it belongs to, for one that has no screen of its own, such
     /// as the person of a gift.
     of: Option<String>,
@@ -727,15 +728,14 @@ pub(crate) async fn answer(
     Ok(found.json())
 }
 
-/// The connections of the record a run starts from, for its first message,
-/// and whether any of their titles came from outside the workspace. `None`
-/// when it has none, or the run may not read it.
+/// The connections of the record a run starts from, for its first message.
+/// `None` when it has none, or the run may not read it.
 pub(crate) async fn at_start(
     conn: &mut PgConnection,
     ws: &Ws,
     reader: &Reader<'_>,
     reference: &str,
-) -> Result<Option<(Value, bool)>, ApiError> {
+) -> Result<Option<Value>, ApiError> {
     let Some(key) = Key::parse(reference) else {
         return Ok(None);
     };
@@ -749,15 +749,7 @@ pub(crate) async fn at_start(
         return Ok(None);
     };
     let found = lookup.connections(&key, subject, limits).await?;
-    if found.groups.is_empty() {
-        return Ok(None);
-    }
-    let untrusted = found.subject.untrusted
-        || found
-            .groups
-            .iter()
-            .any(|group| group.rows.iter().any(|row| row.untrusted));
-    Ok(Some((found.json(), untrusted)))
+    Ok((!found.groups.is_empty()).then(|| found.json()))
 }
 
 async fn about(

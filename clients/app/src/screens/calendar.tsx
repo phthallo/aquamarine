@@ -1243,7 +1243,7 @@ export interface EventEditorOptions {
 function applySeries(store: Store, id: string, writes: SeriesWrites) {
   if (writes.update) store.updateEvent(id, writes.update);
   if (writes.remove) store.deleteEvent(id);
-  return writes.create ? store.createEvent(writes.create) : undefined;
+  return writes.create ? store.createEvent(writes.create, undefined, [id]) : undefined;
 }
 
 type EventExtra = "location" | "record_refs" | "meeting_url" | "description" | "tags";

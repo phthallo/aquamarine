@@ -258,6 +258,38 @@ describe("kept outbox", () => {
     }
   });
 
+  it("names the first record in each create after deletes and Undos made offline", async () => {
+    const server = fakeServer();
+    const storage = memoryStorage(signedIn);
+    // The same tab: without Web Locks a store takes over only its own tab's outbox.
+    const session = memoryStorage();
+    const first = new Store(storage, { fetch: server.fetch, session });
+    await first.refresh();
+    server.state.down = true;
+    const task = first.tasks.get("t1");
+    await first.deleteTask("t1");
+    const once = await first.remakeTask(task);
+    await first.deleteTask(once.id);
+    await first.remakeTask(once);
+    const event = first.createEvent({ title: "Fair", starts_at: "2030-01-08T12:00:00Z" }, undefined, ["t1"]);
+    first.createEvent({ title: "Fair", starts_at: "2030-01-08T12:00:00Z" }, undefined, [event]);
+    await first.saveNow();
+    first.stop();
+
+    // The app is opened again before it reaches the server.
+    server.state.down = false;
+    const store = await Store.open(storage, { fetch: server.fetch, session });
+    try {
+      await vi.waitFor(() => expect(server.state.events.filter((e) => e.title === "Fair")).toHaveLength(2));
+      expect(server.state.tasks.filter((t) => t.title === task.title).at(-1).made_from).toContain("t1");
+      const [one, two] = server.state.events.filter((e) => e.title === "Fair");
+      expect(one.made_from).toEqual(["t1"]);
+      expect(two.made_from).toEqual([one.id, "t1"]);
+    } finally {
+      store.stop();
+    }
+  });
+
   // An encrypted workspace's edit whose sealed save is still running when
   // the session or workspace changes, as on a slow key fetch.
   async function editDuringSealedSave(leave) {

@@ -728,12 +728,8 @@ fn first_message(env: &Env) -> Outcome {
         let id = lee.trim_start_matches("people/");
         let run = ask(&ws, json!({ "records": [format!("people/people/{id}")] }))?;
         let told_of = told(requests)?;
-        let marked = told_of["connections"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|row| row["kind"] == json!("event") && row["untrusted"] == json!(true));
-        if !marked || !read_outside(env, &run)? {
+        let event = rows(&told_of).iter().any(|row| row.starts_with("event|"));
+        if !event || !read_outside(env, &run)? {
             return Err(format!("the run is told {told_of} as the workspace's own"));
         }
 

@@ -7,13 +7,13 @@ use axum::http::HeaderMap;
 use chrono::{NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use url::Url;
 use uuid::Uuid;
 
 use super::{
     Answer, Body, BoxFut, Connection, Error, Link, OAuth, Provider, Pushed, Revoke, header_text,
-    payload_text, request_if_match,
+    mark_outside, payload_text, request_if_match, wrote,
 };
 use crate::changes::Changes;
 use crate::params::{self, Params};
@@ -589,6 +589,9 @@ async fn apply_remote(
             let id = match (&record, &local) {
                 (Some((_, id)), Some(local)) => {
                     local.keep(&mut fields);
+                    if wrote_event(&mut tx, *id, &fields).await? {
+                        mark_outside(&mut tx, connection, "CalendarEvent", *id).await?;
+                    }
                     if !fields.is_empty() {
                         calendar::update_event(
                             &mut tx,
@@ -614,10 +617,12 @@ async fn apply_remote(
                         None,
                     )
                     .await?;
-                    saved["id"]
+                    let id = saved["id"]
                         .as_str()
                         .and_then(|s| Uuid::parse_str(s).ok())
-                        .ok_or_else(|| Error::Provider("The event was not saved.".into()))?
+                        .ok_or_else(|| Error::Provider("The event was not saved.".into()))?;
+                    mark_outside(&mut tx, connection, "CalendarEvent", id).await?;
+                    id
                 }
             };
             let link_id = match &link {
@@ -647,6 +652,28 @@ async fn apply_remote(
     tx.commit().await?;
     events.send(pool);
     Ok(())
+}
+
+/// Whether `fields` of Google's copy hold other text than the event does.
+async fn wrote_event(
+    conn: &mut PgConnection,
+    id: Uuid,
+    fields: &Map<String, Value>,
+) -> Result<bool, sqlx::Error> {
+    let stored = sqlx::query(
+        "SELECT title, location, meeting_url, description FROM calendar_events WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut *conn)
+    .await?;
+    for name in ["title", "location", "meeting_url", "description"] {
+        let ours: Option<String> = stored.try_get(name)?;
+        let theirs = fields.get(name).and_then(Value::as_str);
+        if wrote(theirs, ours.as_deref()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// A UTC time as the calendar helpers' `starts_at` and `ends_at` read it.

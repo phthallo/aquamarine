@@ -24,14 +24,15 @@ export abstract class StoreTasks extends StoreCalendar {
     return made;
   }
 
-  async createTask(attrs: Partial<Task>) {
+  // `madeFrom`: the tasks and events whose text it takes over, deleted ones too.
+  async createTask(attrs: Partial<Task>, madeFrom: string[] = []) {
     const task: Task = { status: "inbox", position: 1e9, tags: [], ...attrs, id: localId(), created_at: new Date().toISOString() } as Task;
     // Subtasks stay out of the map, as in the change feed; their parent's
     // editor loads them from the server.
     if (task.parent_id == null) this.tasks.set(task.id, task);
     else if (isLocal(task.parent_id)) this.subtasks.set(task.parent_id, [...(this.subtasks.get(task.parent_id) ?? []), task]);
     else this.keepSubtask(task);
-    this.enqueue({ kind: "task.create", id: task.id, uid: crypto.randomUUID(), attrs });
+    this.enqueue({ kind: "task.create", id: task.id, uid: crypto.randomUUID(), attrs, ...this.sources(task.id, madeFrom) });
     return task;
   }
 
@@ -96,7 +97,7 @@ export abstract class StoreTasks extends StoreCalendar {
   // a deleted id back, so the task gets a new one, which `serverId` answers
   // for the old.
   async remakeTask(task: Task, attrs: Partial<Task> = {}) {
-    const made = await this.createTask({ ...restoredFields(task), ...attrs, status: isClosed(task) ? "inbox" : task.status });
+    const made = await this.createTask({ ...restoredFields(task), ...attrs, status: isClosed(task) ? "inbox" : task.status }, [task.id]);
     if (task.status === "done") await this.completeTask(made.id);
     else if (task.status === "wont_do") await this.wontDoTask(made.id);
     this.remade.set(task.id, made.id);

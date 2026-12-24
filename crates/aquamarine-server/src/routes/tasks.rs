@@ -1323,17 +1323,21 @@ async fn take_back_occurrence(
     Ok(())
 }
 
-/// Marks `copy` as made from `source` by a completion.
+/// Marks `copy` as made from `source` by a completion, with text from the
+/// same place.
 async fn mark_spawned(
     conn: &mut PgConnection,
     copy: Uuid,
     source: Uuid,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE tasks SET spawned_from_id = $2 WHERE id = $1")
-        .bind(copy)
-        .bind(source)
-        .execute(&mut *conn)
-        .await?;
+    sqlx::query(
+        "UPDATE tasks t SET spawned_from_id = s.id, outside_from = s.outside_from \
+         FROM tasks s WHERE t.id = $1 AND s.id = $2",
+    )
+    .bind(copy)
+    .bind(source)
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 
@@ -1754,6 +1758,7 @@ async fn create(
         .map(|name| Creator::Client(name.to_string()));
     task.f.extension_id = ctx.session.token_extension_id().map(str::to_string);
     let task = insert(&mut tx, &mut changes, &ws, task, tag_names).await?;
+    super::client_ids::keep_outside_from(&mut tx, "tasks", ws.account_id, task.id, &params).await?;
     let body = one(&mut tx, &ws, &task).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;

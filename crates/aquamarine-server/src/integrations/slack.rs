@@ -8,7 +8,7 @@ use sqlx::{PgPool, Row};
 
 use super::{
     Body, BoxFut, Connection, Error, Link, OAuth, Provider, Pushed, Revoke, header_text,
-    hmac_sha256, payload_text, request, truncate,
+    hmac_sha256, mark_outside, payload_text, request, truncate,
 };
 use crate::changes::Changes;
 use crate::routes::captures;
@@ -335,14 +335,26 @@ async fn capture_message(
         Some(link) => format!("{text}\n\n{link}"),
         None => text.clone(),
     };
+    save_capture(pool, ws, connection, &external_id, &text, notes).await
+}
+
+pub(super) async fn save_capture(
+    pool: &PgPool,
+    ws: &Ws,
+    connection: &Connection,
+    external_id: &str,
+    text: &str,
+    notes: String,
+) -> Result<(), Error> {
     let mut task = Stored::new();
-    task.f.title = Some(truncate(&text, TITLE_LENGTH));
+    task.f.title = Some(truncate(text, TITLE_LENGTH));
     task.f.notes = Some(notes);
     let mut tx = pool.begin().await?;
     let mut changes = Changes::new(ws.account_id);
     changes.skip_sync(&connection.provider);
     let saved = tasks::insert(&mut tx, &mut changes, ws, task, None).await?;
-    Link::create(&mut tx, connection, "Task", saved.id, &external_id, true).await?;
+    Link::create(&mut tx, connection, "Task", saved.id, external_id, true).await?;
+    mark_outside(&mut tx, connection, "Task", saved.id).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(pool);

@@ -52,7 +52,8 @@ A run that starts from one record is told that record's connections under `conne
 | Extension the caller turned off | Its records are left out, for that member only. |
 | Archived note, project or routine | Left out of the connections. |
 | End-to-end encrypted notes, events or collections | Left out, and their kinds are named in `encrypted`. The app adds those that this device can open. |
-| Text from outside the workspace | The row has `untrusted: true`, and the run counts as having read outside text. |
+| A clip, or a record that a public form filled in | The row has `untrusted: true`, and the run counts as having read outside text. |
+| A task or an event whose text a connected service or a calendar feed wrote | The run counts as having read outside text, as with [any other read](proposed-actions.md). The row looks like any other. |
 
 ## Interactions with other systems
 

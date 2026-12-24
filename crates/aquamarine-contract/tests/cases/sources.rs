@@ -400,6 +400,11 @@ impl Services {
         self.started(ws, turns, || ws.create("/ai/runs", question))
     }
 
+    /// Sets the model's next turns.
+    pub(super) fn next(&self, turns: Vec<Calls>) {
+        *self.script.lock().unwrap() = turns.into();
+    }
+
     /// Waits for the run whose id `start` answers.
     pub(super) fn started(
         &self,
@@ -407,7 +412,7 @@ impl Services {
         turns: Vec<Calls>,
         start: impl FnOnce() -> Result<String, String>,
     ) -> Result<String, String> {
-        *self.script.lock().unwrap() = turns.into();
+        self.next(turns);
         let run = start()?;
         let ended = finished(ws, &run)?;
         ended.same("/status", json!("done"))?;
