@@ -111,15 +111,24 @@ export function PageTree(props: TreeProps) {
   const store = useStore(props.store);
   const selection = createListSelection({ skip: ".tree-section-head" });
   onMount(() => {
-    // When the tree shows, when the window comes back and once a minute.
-    const poll = () => {
-      if (document.visibilityState !== "hidden")
-        props.store.api.get<{ pages: { id: string; writer_kind: string }[] }>("/records/unseen").then((r) => setUnseen(new Map(r.pages.map((p) => [p.id, p.writer_kind]))), () => {});
+    const watched = props.store;
+    let askedAt = -Infinity;
+    let later: ReturnType<typeof setTimeout> | undefined;
+    const ask = () => {
+      clearTimeout(later);
+      later = undefined;
+      if (document.visibilityState === "hidden") return;
+      askedAt = Date.now();
+      watched.api.get<{ pages: { id: string; writer_kind: string }[] }>("/records/unseen").then((r) => setUnseen(new Map(r.pages.map((p) => [p.id, p.writer_kind]))), () => {});
     };
-    poll();
-    const timer = setInterval(poll, 60_000);
-    document.addEventListener("visibilitychange", poll);
-    onCleanup(() => { clearInterval(timer); document.removeEventListener("visibilitychange", poll); });
+    // At once, or a minute after the last time it asked.
+    const noteChanged = () => { later ??= setTimeout(ask, Math.max(0, askedAt + 60_000 - Date.now())); };
+    ask();
+    watched.noteWatch.add(noteChanged);
+    // Changes seen on another device don't come in the change feed.
+    const timer = setInterval(ask, 600_000);
+    document.addEventListener("visibilitychange", ask);
+    onCleanup(() => { clearTimeout(later); clearInterval(timer); watched.noteWatch.delete(noteChanged); document.removeEventListener("visibilitychange", ask); });
   });
   const [open, setOpen] = createSignal(loadOpen());
   const [renamingId, setRenamingId] = createSignal<string | null>(null);
