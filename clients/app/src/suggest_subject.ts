@@ -205,7 +205,9 @@ function newTime(old: SuggestionSubject | undefined, oldText: string, p: Propose
   const { day, time } = p.about;
   if (old && !(day && day !== old.day) && !(time && time !== old.time)) return false;
   if (!day && !time) return false;
-  return addsTime((old && p.about.said) ?? p.text, old?.said ?? oldText);
+  // An older dismissal's sentence lacks its inline code, which can hold a
+  // number ("v2"); its title or its words have it.
+  return addsTime((old && p.about.said) ?? p.text, [old?.said, old?.title, oldText].filter(Boolean).join("\n"));
 }
 
 const sentences = once((text) => text.split(/(?<=[.!?]["')\]]?)\s+|\n/));

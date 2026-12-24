@@ -6,6 +6,8 @@ import { memoryStorage } from "./fake_server.js";
 import { decide, linkWins } from "../src/suggest_policy";
 import { linkBeside, linkBounds, localSameAs, pickCandidates, sentenceTitle, titleBounds } from "../src/suggest_card";
 import { datePhrases } from "../src/date_phrases";
+import { fromMarkdown } from "../src/editor/markdown_doc";
+import { richBlocks } from "../src/editor/suggest_rich";
 import { maskText } from "../src/suggestions";
 import { updateProposal } from "../src/screens/suggest_records";
 import { AiSuggester, CHECK_PAUSE_MS, PAUSE_MS, SENTENCE_PAUSE_MS } from "../src/ai_suggest";
@@ -318,6 +320,23 @@ describe("AiSuggester", () => {
     at(`${typed.text} `);
     await vi.advanceTimersByTimeAsync(PAUSE_MS + 10);
     expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["`mum` needs a call on friday", "mum needs a call on friday", "mum needs a call"],
+    ["please call `mum` on friday", "please call mum on friday", "call mum on"],
+    ["on friday please call `mum`", "on friday please call mum", "call mum"]
+  ])("reads inline code of the rich editor as its words, and places the answer on them: %s", async (line, sent, quote) => {
+    const doc = fromMarkdown(`## Trip to \`oslo\`\n\n${line}`).doc;
+    const start = sent.indexOf(quote);
+    const { ai, request } = setup(async () => ({ suggestions: [answer({ span: [start, start + quote.length], fields: { title: quote } })] }));
+    // The same line with other code of the same length.
+    ai.observe({ blocks: richBlocks(fromMarkdown(`## Trip to \`oslo\`\n\n${line.replace("mum", "dad")}`).doc), caret: null, changed: false }, [], false);
+    const blocks = richBlocks(doc);
+    ai.observe({ blocks, caret: null, changed: true }, [], false);
+    await ai.send();
+    expect(request.mock.calls.map(([body]) => body.paragraphs.map((p) => [p.context, p.text]))).toEqual([[["Trip to oslo", sent]]]);
+    expect(ai.items(blocks).map((i) => [i.text, doc.textBetween(i.from, i.to)])).toEqual([[quote, quote]]);
   });
 
   it("shows a reopened note's answers from the device without asking again, and keeps none where it may not", async () => {

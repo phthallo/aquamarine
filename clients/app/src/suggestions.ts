@@ -359,6 +359,9 @@ export const MAX_CONTEXT = 300;
 const LEAD_IN = /:\s*$/;
 const LINE_MARKERS = /^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+|>\s*)/;
 
+// The text of `block` with its inline code, as the editor gives it back.
+export const typedText = (block: Block) => block.words ?? block.text;
+
 export function plainLine(text: string) {
   return text.replace(LINE_MARKERS, "").replaceAll(MASK, "").trim();
 }
@@ -406,7 +409,7 @@ export function contextText(blocks: Block[], place: Place) {
   const lines: string[] = [];
   let length = 0;
   for (const j of [...place.chain].reverse()) {
-    const line = plainLine(blocks[j].text);
+    const line = plainLine(typedText(blocks[j]));
     if (!lines.length) { lines.unshift(line.slice(0, MAX_CONTEXT)); length = lines[0].length; continue; }
     if (length + line.length + 1 > MAX_CONTEXT) break;
     lines.unshift(line);

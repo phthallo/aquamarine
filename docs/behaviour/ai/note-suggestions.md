@@ -63,7 +63,7 @@ A paragraph is not sent when:
 - it is a line ending in ":" with lines under it, which is read only as context for them;
 - it is a checked item ("- [x] call Sam") or a struck-out line ("~~call Sam~~"). These get no suggestions from the device either, and the server proposes nothing for them.
 
-The app sends at most 8 paragraphs of at most 2,000 characters, closest to the caret first, with the matches it already shows. A match on a collection entry that also goes as a candidate is left out of those, so the server can answer that the words are that entry.
+The app sends at most 8 paragraphs of at most 2,000 characters, closest to the caret first, with the matches it already shows. Inline code is sent with its words, in the paragraphs and in the lines above them. In Edit, a line of only links and code isn't sent. A person, note or entry isn't offered on words that Edit shows as inline code, and no mistake is marked in them. A match on a collection entry that also goes as a candidate is left out of those, so the server can answer that the words are that entry.
 
 The app also sends up to 20 candidate records: up to 10 entries from the user's content collections whose name appears in the paragraphs (People entries as kind "person", others as kind "record" with their collection's name, such as "Recipes"), then open tasks and events on the device within 14 days of a day named in the paragraphs, plus records sharing title words. Entries of a collection that is encrypted while notes are not are never sent. The server can then answer that a suggestion is the same thing as a candidate (`same_as`, with a likelihood), and give suggestions about the same thing a shared `group`.
 

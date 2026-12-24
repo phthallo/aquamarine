@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, untrack, For, Show, type Accessor } from "solid-js";
 import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown } from "../references";
-import { BLANK, contextDay, dayGone, dayInContext, daysNamed, MASK, maskText, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Place, type Result, type Shown, type SuggestionRef } from "../suggestions";
+import { BLANK, contextDay, dayGone, dayInContext, daysNamed, MASK, maskText, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, typedText, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Place, type Result, type Shown, type SuggestionRef } from "../suggestions";
 import { fmtDate, fmtDay, fmtDayMonth, fmtFullDate, fmtWeekday, isoDate, localDay, noteTitle } from "../format";
 import { dateOrder, datePhrases, type DateOrder } from "../date_phrases";
 import { typoName } from "../fuzzy";
@@ -711,9 +711,6 @@ const WRITTEN_LINK = /\[\[[^\]\n]*\]\]|\[[^\]\n]*\]\(([^)\s]*)\)/g;
 // `text` with its Markdown links as the words they show.
 const labelled = (text: string) => text.replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, "$1");
 
-// The text of `block` with its inline code, as the editor gives it back.
-const typedText = (block: Block) => block.words ?? block.text;
-
 // The words of `item` without inline code that the editor masks, so that no
 // day or pipe in it is read.
 const maskedText = ({ block, from, to }: AiShown) => block.text.slice(from - block.from, to - block.from);
@@ -882,7 +879,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (!s || s.ai().sealed) return [];
       const inside = (v: Shown) => blocks.some((b) => v.from >= b.from && v.to <= b.from + b.text.length);
       const days = base.visible.filter((v) => v.kind === "date" && inside(v)).map((v) => (v.refs[0] as DateRef).date).filter((d): d is string => !!d);
-      const text = blocks.map((b) => b.text).join("\n");
+      const text = blocks.map(typedText).join("\n");
       // Entries of an encrypted collection (those with a saved name) stay
       // on the device.
       const entries: AiEntryCandidate[] = s.known().records
@@ -992,7 +989,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // What each proposes, as a dismissal of it is kept and looked up.
   const aiSubject = (item: AiShown, s: SuggestSource): SuggestionSubject => {
     const { kind, fields, same_as } = item.suggestion;
-    if (kind === "task" || kind === "event") return planSubject(fields, item.block.text, item.from - item.block.from, item.to - item.block.from);
+    if (kind === "task" || kind === "event") return planSubject(fields, typedText(item.block), item.from - item.block.from, item.to - item.block.from);
     const [entry] = entriesFor(s, item.suggestion);
     return { names: [fields.name || fields.title || item.text], record: same_as?.id ?? (entry ? entryId(entry) : null) };
   };
@@ -1001,7 +998,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const { date, time } = v.refs[0] as DateRef;
       const block = blockAt(v.from);
       const at = date ? `${date}${time ? `T${time}` : ""}` : time ? `T${time}` : "";
-      return block ? planSubject({ title: localTitle(v.from, v.to), due_on: at }, block.text, v.from - block.from, v.to - block.from) : {};
+      return block ? planSubject({ title: localTitle(v.from, v.to), due_on: at }, typedText(block), v.from - block.from, v.to - block.from) : {};
     }
     const id = (r: SuggestionRef) => (r.kind === "record" ? entryId(r) : r.kind === "note" ? r.id : r.kind === "tag" ? `#${r.name}` : null);
     return {
@@ -1018,7 +1015,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const block = blockAt(from);
     if (!block) return "";
     const [start, end] = sentenceBounds(block.text, from - block.from, to - block.from);
-    return `${kind === "event" ? "task" : kind}|${block.text.slice(start, end)}`;
+    return `${kind === "event" ? "task" : kind}|${typedText(block).slice(start, end)}`;
   };
   const hold = (key: string) => {
     const v = latest.visible.find((x) => x.key === key);
@@ -1402,9 +1399,10 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const others = (from: number, to: number) => () => {
       const own = blockAt(from);
       return frame.blocks.flatMap((b) => {
-        if (b !== own) return [b.text];
+        const words = typedText(b);
+        if (b !== own) return [words];
         const [start, end] = sentenceBounds(b.text, from - b.from, to - b.from);
-        return [b.text.slice(0, start), b.text.slice(end)];
+        return [words.slice(0, start), words.slice(end)];
       });
     };
     const gone = (x: { from: number; to: number }, p: () => Proposed) => (decisions.length + people.length > 0) && isDismissed(decisions, people, p(), others(x.from, x.to));
@@ -1415,7 +1413,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     // the device's reading of the note. Questions and cancellations stay
     // quiet even with Always.
     const contextOf = (block: Block | undefined, owner?: number) => {
-      const c = owner != null ? (owner >= OWNER_AT ? 1 : owner) : block ? contextAt(ctx, block.text) : ctx.score;
+      const c = owner != null ? (owner >= OWNER_AT ? 1 : owner) : block ? contextAt(ctx, typedText(block)) : ctx.score;
       return s.anyway() && c > 0 && c < 1 ? Math.max(c, OVERRIDDEN) : c;
     };
     // Capture read the whole entry when it made a task from it.
@@ -1491,6 +1489,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const sug = item.suggestion;
       // Checking an item keeps its text, so an earlier answer still matches.
       if (item.block.done || (item.block.row && cellPipes(maskedText(item)).length)) continue;
+      // Inline code names no note, person or entry.
+      if (sug.kind !== "task" && sug.kind !== "event" && !/[\p{L}\p{N}]/u.test(maskedText(item))) continue;
       if ((sug.kind === "task" || sug.kind === "event") && isFiled(item.block)) continue;
       // A line already made into a task or event, by the device or an
       // earlier answer, gets no second one.
