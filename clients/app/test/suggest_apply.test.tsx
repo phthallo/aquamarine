@@ -155,6 +155,7 @@ describe("the name of a dot over a day", () => {
     ["## Journal\n\n**10:26** ![[photo.png]]\n\n**10:31** dentist friday 3pm", "Add event: dentist, Fri 18 Dec, 15:00"],
     ["## Journal\n\n**10:26** dentist friday", "Add event: dentist, Fri 18 Dec, no time"],
     ["## Journal\n\n**10:26** gym friday called off\n\n**10:31** dentist friday 3pm", "Add event: dentist, Fri 18 Dec, 15:00"],
+    ["## Journal\n\n**10:26** tired\ngym friday called off\n\n**10:31** dentist friday 3pm", "Add event: dentist, Fri 18 Dec, 15:00"],
     // Inline code is part of the title.
     ["call `mum` on friday", "Add task: call mum, due Fri 18 Dec"],
     ["`gym` with Theo saturday 7pm", "Add event: gym with Theo, Sat 19 Dec, 19:00"],

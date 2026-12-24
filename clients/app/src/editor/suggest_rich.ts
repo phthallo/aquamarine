@@ -23,8 +23,8 @@ function stampIn(node: Node): { stamp: number; entry: string | null } {
 }
 
 // The text blocks of a rich document, without code blocks. Linked and code
-// text and inline nodes (wikilinks, references, breaks) are masked. A journal
-// entry's block starts after the time that Capture wrote.
+// text and inline nodes (wikilinks, references) are masked. A journal entry's
+// block starts after the time that Capture wrote.
 export function richBlocks(doc: Node): Block[] {
   const blocks: Block[] = [];
   let journal = false;
@@ -51,7 +51,7 @@ export function richBlocks(doc: Node): Block[] {
         const merged = title ? mergeDateWords(text, title) : null;
         if (merged) text = merged.before + MASK.repeat(text.length - merged.before.length);
       }
-      text += hidden ? MASK.repeat(child.nodeSize) : child.text!;
+      text += child.type === schema.nodes.hard_break ? "\n" : hidden ? MASK.repeat(child.nodeSize) : child.text!;
     });
     const words = code.reduce((all, c) => all.slice(0, c.at) + c.text + all.slice(c.at + c.text.length), text).slice(stamp);
     text = text.slice(stamp);

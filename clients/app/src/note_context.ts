@@ -1,7 +1,7 @@
 import { fieldsWithoutLinks } from "./markdown";
 import { ERRAND } from "./plan_words";
 import { datePhrases } from "./date_phrases";
-import { journalReader } from "./suggestions";
+import { journalReader, lineAt } from "./suggestions";
 
 // Whether the tasks and events a note's lines describe are the writer's own.
 // Study notes about a book, a story, test cases, recipes and the like
@@ -162,9 +162,11 @@ const PRONOUNS = new Set(["he", "she", "they", "his", "her", "their"]);
 const NARRATIVE_VERB = /^(?:must|will|would|can|could|should|is|was|were|has|had|does|did|says|said|tells|told|decides|decided|wants|wanted|goes|went|throws|threw|meets|met|realises|realizes|realised|realized|asks|asked|kills|killed|dies|died|loves|loved|returns|returned|leaves|left|finds|found|becomes|became|gives|gave|takes|took|tries|tried|sees|saw|marries|married|discovers|discovered|reveals|revealed|refuses|refused|believes|thinks|feels|knows|invites|hosts|lives|lies|lied)$/;
 
 // A line as both the source text and the rich editor show it: without list,
-// task, heading and quote markers or emphasis, in lower case.
+// task, heading and quote markers, emphasis or the backslash of a line break,
+// in lower case.
 export function lineKey(text: string) {
   return text
+    .replace(/\\$/, "")
     .replace(/^\s*(?:>\s*)*/, "")
     .replace(/^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+)/, "")
     .replace(/[*_~`]/g, "")
@@ -173,9 +175,10 @@ export function lineKey(text: string) {
     .toLowerCase();
 }
 
-// The score for a block of the editor with this text.
-export function contextAt(context: NoteContext, text: string) {
-  return context.lines.get(lineKey(text)) ?? context.score;
+// The score for the line at `at` in the text of a block, which in the rich
+// editor can have several lines.
+export function contextAt(context: NoteContext, text: string, at = 0) {
+  return context.lines.get(lineKey(lineAt(text, at))) ?? context.score;
 }
 
 interface Line { text: string; quote: boolean; heading: boolean }

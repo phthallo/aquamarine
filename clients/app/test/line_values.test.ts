@@ -165,6 +165,7 @@ describe("calculator lines", () => {
     ["a table row", "| 2 + 2 | 4 |"],
     ["a heading", "## 2 + 2"],
     ["a masked span", "2 + ￼"],
+    ["two lines of a paragraph", "100\n-20"],
     ["a sum already answered", "2 + 2 = 4"],
     ["a date past year 9999", "today + 9999 years"],
     ["a date before year 1000", "today - 2100 years"],
