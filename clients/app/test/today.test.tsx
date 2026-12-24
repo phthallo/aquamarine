@@ -496,6 +496,23 @@ describe("today timeline", () => {
     screen.dispose!();
   });
 
+  it("opens Needs you on today from another day, and goes back to the timeline with the day arrows", async () => {
+    const { screen } = await mount({ preferences: { timezone: "UTC" } });
+    const shown = () => [screen.el.querySelector("header h1")?.textContent, screen.el.querySelector('[role="tab"][aria-selected="true"]')?.textContent];
+    const needs = [...screen.el.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === "Needs you")!;
+
+    button(screen.el, "Previous day").click();
+    await vi.waitFor(() => expect(shown()).toEqual(["Yesterday", "Timeline"]));
+    needs.click();
+    await vi.waitFor(() => expect(shown()).toEqual(["Today", "Needs you"]));
+
+    button(screen.el, "Previous day").click();
+    await vi.waitFor(() => expect(shown()).toEqual(["Yesterday", "Timeline"]));
+    button(screen.el, "Next day").click();
+    await vi.waitFor(() => expect(shown()).toEqual(["Today", "Timeline"]));
+    screen.dispose!();
+  });
+
   it.each([
     ["its work hours", { work_start: "09:00", work_end: "12:00" }, ["09:00", "10:00", "11:00", "12:00"]],
     ["9 to 5 on a day off", { work_start: "09:00", work_end: "12:00", work_days: ["tuesday"] }, ["09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00"]]

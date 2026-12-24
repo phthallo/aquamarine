@@ -2,7 +2,7 @@
 
 ## Summary
 
-"Needs you" is the second tab of Today. It lists what waits for the member to decide, one card for each: messages to other people that the AI drafted, changes the AI or a workflow proposed (one card for each run), questions the AI asked that nobody answered, questions an extension offers, people an answer named, tasks the journal sweep found, entries waiting to be filed, workflows a journal entry asked for, and workflows that failures paused or that the member's AI limits stopped ([workflows](../workflows.md)). Today has two tabs, "Timeline" and "Needs you", shown on today only. "Needs you" carries the count of what waits.
+"Needs you" is the second tab of Today. It lists what waits for the member to decide, one card for each: messages to other people that the AI drafted, changes the AI or a workflow proposed (one card for each run), questions the AI asked that nobody answered, questions an extension offers, people an answer named, tasks the journal sweep found, entries waiting to be filed, workflows a journal entry asked for, and workflows that failures paused or that the member's AI limits stopped ([workflows](../workflows.md)). Today has two tabs, "Timeline" and "Needs you". The cards show on today only. "Needs you" has a dot while anything waits, with the count in its tooltip.
 
 The count is the number of cards: the people an answer named share one card and count once. The same count shows beside "Today" in the sidebar, beside "Today" in the phone's bottom navigation bar (as "Today 4", read out "Today, 4 need you") and in the "Needs you" widget, and nowhere else: Today's tray has no count of its own, a phone has no "changes to review" row above its bottom bar, and the More button carries no count. The count and the cards are built from what this device already holds, so they show with no request, except for those that come from the server's `GET /needs`: questions that a workflow or agent run asked, workflows a journal entry asked for, paused and stopped workflows, and browser tasks that wait for an answer.
 
@@ -21,6 +21,10 @@ stateDiagram-v2
     [*] --> Timeline: open Today
     Timeline --> NeedsYou: the tab, the tray link, a widget, the Right arrow
     NeedsYou --> Timeline: the Timeline tab, the Left arrow
+    NeedsYou --> OtherDay: "Previous day" or "Next day"
+    Timeline --> OtherDay: "Previous day" or "Next day"
+    OtherDay --> Timeline: "Today", or the day arrows
+    OtherDay --> NeedsYou: the "Needs you" tab
     NeedsYou --> NeedsYou: decide a card (commit)
     NeedsYou --> Away: Answer on an extension question
     Away --> Timeline: the box answers, or Cancel
@@ -28,9 +32,9 @@ stateDiagram-v2
 
 ### Starting
 
-The tab bar (a tab list labelled "Today") shows under the header on today only. Other days show the day without tabs. It follows the setting "Tabs" in Settings, Appearance. The user picks "Needs you" with a click, with the arrow keys, Home or End (which move the focus too), or by a widget's button. A question's line in the "Needs you" widget, and a "Needs an answer" row in the "Working now" widget, open the tab with that question in view and focused, or with the focus on Undo while its dismiss waits. These rows only open the question; "Dismiss" is on its card. Opening the tab asks the server for waiting questions. A failed request keeps the last answer and shows nothing.
+The tab bar (a tab list labelled "Today") shows under the header on every day. On another day "Timeline" is the chosen tab, and "Needs you" returns to today and opens there. The tab bar follows the setting "Tabs" in Settings, Appearance. The user picks "Needs you" with a click, with the arrow keys, Home or End (which move the focus too), or by a widget's button. A question's line in the "Needs you" widget, and a "Needs an answer" row in the "Working now" widget, open the tab with that question in view and focused, or with the focus on Undo while its dismiss waits. These rows only open the question; "Dismiss" is on its card. Opening the tab asks the server for waiting questions. A failed request keeps the last answer and shows nothing.
 
-The tab chosen is remembered for the session on this device, for every Today screen, not saved to the workspace. If the user leaves Today on "Needs you", it opens on "Needs you" next time. On another day the tabs are hidden and that day shows; the choice is kept.
+The tab chosen is remembered for the session on this device, for every Today screen, not saved to the workspace. If the user leaves Today on "Needs you", it opens on "Needs you" next time. The day arrows choose "Timeline", so going to another day and back shows today's timeline.
 
 The page has three parts, top to bottom.
 
@@ -137,7 +141,7 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Not today | No tabs; the day shows. The chosen tab is kept. | No effect. |
+| Not today | The day's timeline shows. | "Needs you" returns to today and opens there. |
 | Count over 99 | The sidebar and the widget read "99+". The tab's tooltip has the full number. | The number follows the cards. |
 | One waiting | "1 needs you" in the widget. | No effect. |
 | Narrow window | The same tab, in the Today screen. The phone's bottom bar shows the count beside "Today". | No effect. |

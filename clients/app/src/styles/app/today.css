@@ -10,14 +10,34 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 
 /* Today timeline: colour marks state only. The accent is now and amber is
    missed; a done row's dot is filled grey. */
-.page > header.tl-head { justify-content: flex-start; gap: 10px; }
+/* Every day's header is the same height, whichever links and actions it
+   has, so stepping through the days moves nothing under the pointer. */
+.page > header.tl-head { flex-wrap: nowrap; justify-content: flex-start; align-items: center; gap: 10px; min-height: var(--btn-h-sm); }
+.tl-head > :is(h1, .sub) { align-self: baseline; }
+.page > .tl-head > h1 { line-height: var(--btn-h-sm); }
+.tl-head > .sub { white-space: nowrap; }
+/* Where the title is hidden the date stands alone. */
+:is(:root[data-phone="on"], .widget-body.screen) .tl-head > .repeats-bar + .sub { align-self: center; }
+/* A narrow tile hides a title that repeats its bar; another day's doesn't. */
+@container (max-width: 260px) {
+  .page > header.tl-head > h1:not(.repeats-bar) { display: block; }
+  /* One row on every day, so the arrows stay put. */
+  .leaf-body .page > header.tl-head:has(> h1:not(.repeats-bar)) { flex-wrap: nowrap; }
+  @media (pointer: coarse) { .page > header.tl-head > h1:not(.repeats-bar) { font-size: var(--text-base); } }
+}
+@media (pointer: coarse) {
+  .tl-head-menu > .back-today { min-width: 44px; min-height: 44px; }
+  /* The last arrow's icon ends at the page's edge, its 44px box past it,
+     which leaves room for "Wednesday" on a 360px phone. */
+  :root[data-phone="on"] .tl-head > .tl-head-menu { margin-right: -14px; }
+}
+/* A long day has a scrollbar and a short one has none. */
+@container pane (width < 760px) { .main:has(> .page > .tl-head) { scrollbar-gutter: stable; } }
+[data-tile-short] .main:has(> .page > .tl-head) { scrollbar-gutter: stable; }
 .tl-head .day-nav { display: flex; gap: 2px; align-self: center; }
 :is(.tl-head .day-nav, .calendar-page > header .actions > .stepper) .icon-btn { width: 28px; height: 28px; }
 .tl-head .tl-head-menu { flex: none; margin-left: auto; }
 .tl-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Narrow, the link takes a row of its own so the day's name and the menu keep theirs. */
-[data-tile="compact"] .page > header.tl-head:has(.back-today) { flex-wrap: wrap; row-gap: 4px; }
-[data-tile="compact"] .tl-head .back-today { order: 1; flex-basis: 100%; justify-content: flex-start; }
 .q-link { align-self: center; gap: 6px; }
 .q-link .presence-dot { --dot: var(--warn); --dot-ring: transparent; width: 6px; height: 6px; }
 .q-pop { display: flex; flex-direction: column; gap: 6px; }
@@ -40,7 +60,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .page > .today-timeline:not([data-tile-short] *) { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 38cqi, 440px); grid-template-rows: minmax(0, 1fr); gap: 32px; }
   /* The inline padding keeps the rows' hover backgrounds and focus rings
      inside the scroll box. */
-  .today-timeline:not([data-tile-short] *) > .tl-main { min-height: 0; overflow-x: hidden; overflow-y: auto; margin-inline: -8px; padding-inline: 8px; }
+  .today-timeline:not([data-tile-short] *) > .tl-main { min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; margin-inline: -8px; padding-inline: 8px; }
   .today-timeline:not([data-tile-short] *) > .today-tray { position: static; min-height: 0; padding: 0 0 var(--tray-foot, 0px) 24px; border-top: 0; border-left: 1px solid var(--line); background: none; }
   .today-timeline:not([data-tile-short] *) > .today-tray .tray-log { flex: 1; overflow-x: hidden; overflow-y: auto; padding-inline: 4px; }
 }
@@ -97,9 +117,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 [data-tile-short] .today-timeline > .today-tray:not(:focus-within, :has(.tray-check[aria-expanded="true"])) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
 [data-tile-short] .today-timeline > .today-tray > .tray-log { max-height: calc((100cqh - var(--kb-inset)) * 0.3); margin-inline: -12px; padding-inline: 12px; overflow-x: hidden; overflow-y: auto; }
 /* Today in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
-   Today and Lists): the day with its arrows, the count done, the Now task
-   with its main action (with none, the first task that fits a gap, with Do
-   now), and the next two rows on one line each. The tray goes. Scoped to
+   Today and Lists): the day with its arrows, the Now task with its main
+   action (with none, the first task that fits a gap, with Do now), the next
+   two rows on one line each, and the count done. The tray goes. Scoped to
    .tl-main: the Routine widget reuses .tl rows. `< 341px` matches the
    code's whole-pixel checks for a fractional width such as 340.4px.
    The header and time-zone rules apply at any window size; the rules that
@@ -110,6 +130,11 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
      .leaf-body prefix outranks the compact-tile nowrap header rule further down. */
   .leaf-body .page > header.tl-head:has(> .tl-head-menu) { flex-wrap: wrap; gap: 4px; }
   .leaf-body .page > header.tl-head:has(> .tl-head-menu) > .tl-head-menu { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+  /* On a phone this narrow only some days' names fit beside the arrows, so
+     the arrows have their own row on every day. */
+  :root[data-phone="on"] .leaf-body .page > header.tl-head:has(> .tl-head-menu) > .tl-head-menu { flex-basis: 100%; min-height: var(--btn-h-sm); }
+  :root[data-phone="on"] .page > .tl-head > :is(h1, .sub) { line-height: var(--btn-h-sm); }
+  @media (pointer: coarse) { :root[data-phone="on"] .page > .tl-head > :is(h1, .sub) { line-height: 44px; } }
   /* The time-zone line, then its buttons under it. */
   .page > .zone-notice { flex-wrap: wrap; row-gap: 0; }
   .page > .zone-notice > .zn-short { flex-basis: 100%; }
@@ -124,7 +149,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 @container pane (width < 341px) {
   .today-timeline > .today-tray, .tl-main > .tl-extras, .page > header.tl-head :is(.sub, .q-link) { display: none; }
   .page > .today-timeline > .tl-main > .tl > .tl-row.tl-tick { display: none; }
-  .tl-main > .tl-progress { display: flex; white-space: nowrap; }
+  .tl-main > .tl-progress { display: flex; order: 1; white-space: nowrap; }
   .tl-main > .tl-progress .meter { flex: 1 1 auto; min-width: 24px; }
   .tl-done-word { display: none; }
   .tl-main > .tl::before, .tl-main > .tl > .tl-row::after, .tl-main > .tl > .tl-band, .tl-main > .tl > .tl-hour { display: none; }
@@ -164,6 +189,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-row > small { color: var(--ink-3); font-size: var(--text-xs); padding-left: 8px; }
 /* A past day with nothing on it: its hours down the time column, no rows. */
 .tl-row.tl-hour { padding-block: 14px; }
+.sr-only + .tl-row.tl-hour { padding-top: 6px; }
 .tl-title { background: none; border: 0; padding: 0 0 0 8px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) { .tl-title:hover { text-decoration: underline; } }
 .tl-row.done > i { background: var(--ink-3); }
@@ -248,7 +274,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 }
 @media (pointer: coarse) { @container (width < 560px) { .zone-notice :is(.zn-use, .zn-keep) { min-height: 44px; } .zone-notice .zn-keep { min-width: 44px; } } }
 .today-tray { position: sticky; bottom: 0; z-index: var(--z-sticky); display: flex; flex-direction: column; gap: 8px; padding: 12px 0 calc(4px + var(--kb-inset)); background: var(--pane-bg, var(--bg)); border-top: 1px solid var(--line); }
-.tray-head { display: flex; align-items: baseline; justify-content: space-between; margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-3); }
+.tray-head { display: flex; align-items: center; justify-content: space-between; min-height: 20px; margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-3); }
 /* Only the Now card uses the accent on Today. */
 .tray-head-actions > button { color: var(--ink-2); }
 @media (hover: hover) and (pointer: fine) { .tray-head-actions > button:hover { color: var(--ink); } }

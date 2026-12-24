@@ -18,7 +18,9 @@ The user opens Today. The heading reads "Today" with the date beside it. Under i
 stateDiagram-v2
     [*] --> Today
     Today --> OtherDay: "Previous day" or "Next day"
-    OtherDay --> Today: "Back to today"
+    OtherDay --> Today: "Today", or the day arrows
+    OtherDay --> NeedsYou: the "Needs you" tab
+    NeedsYou --> OtherDay: "Previous day" or "Next day"
     Today --> Question: the chip ("Overdue", "To decide", "How long?")
     Question --> Today: answer, or click outside
     Today --> NeedsYou: the "Needs you" tab, the tray's link
@@ -31,9 +33,9 @@ The screen opens from the sidebar, Alt+1 in the web app, Mod+1 in the desktop ap
 
 Until the day's data arrives, the screen shows "Loading", or the error text with "Try again" if the store has one.
 
-On today only, a tab list under the header (labelled "Today") has two tabs, "Timeline" and "Needs you". "Needs you" has a dot while something waits for the member, with the number in its tooltip, and shows [Needs you](needs-you.md) in the place of the timeline; the tray stays on the right. The arrow keys, Home and End move between the tabs, whose look follows the setting "Tabs" in Settings, Appearance. The tab chosen is kept in memory for the session and is not saved. Other days have no tabs.
+On every day, a tab list under the header (labelled "Today") has two tabs, "Timeline" and "Needs you". "Needs you" has a dot while something waits for the member, with the number in its tooltip, and shows [Needs you](needs-you.md) in the place of the timeline; the tray stays on the right. The arrow keys, Home and End move between the tabs, whose look follows the setting "Tabs" in Settings, Appearance. The tab chosen is kept in memory for the session and is not saved; the day arrows choose "Timeline" again. Another day always shows its timeline, and "Needs you" there returns to today.
 
-The header shows the title ("Today"; on other days "Yesterday", "Tomorrow" or the weekday), the date, the day arrows ("Previous day" and "Next day"), the question chip when there are questions, and, on today only, a menu with "Autoplan" ( disabled offline with the title "Autoplan needs the server", and while the preview is loading). When this device's clock zone differs from the workspace's, a notice says "Today uses the workspace's <city> time (<time>). This device is on <city> time." with "Keep <city>" and, for managers, "Use <city>" ([preferences](../settings/preferences.md)). "Keep" hides the notice for that pair of zones on this device. In a pane narrower than 560 px, such as on a phone, the notice is one grey line, "Showing <city> time", with "Use <city>" as a link and "Keep" as an ×. In a pane 340 px wide or less, the link and the × go on a second line under it.
+The header shows the title ("Today"; on other days "Yesterday", "Tomorrow" or the weekday), the date, the day arrows ("Previous day" and "Next day"), the question chip when there are questions, on other days a link "Today" beside the arrows ("Back to today" to a screen reader), and, on today only, a menu with "Autoplan" ( disabled offline with the title "Autoplan needs the server", and while the preview is loading). When this device's clock zone differs from the workspace's, a notice says "Today uses the workspace's <city> time (<time>). This device is on <city> time." with "Keep <city>" and, for managers, "Use <city>" ([preferences](../settings/preferences.md)). "Keep" hides the notice for that pair of zones on this device. In a pane narrower than 560 px, such as on a phone, the notice is one grey line, "Showing <city> time", with "Use <city>" as a link and "Keep" as an ×. In a pane 340 px wide or less, the link and the × go on a second line under it.
 
 ### Ending at once
 
@@ -77,7 +79,7 @@ Other days: the arrows move one day at a time with no limit. Questions open on c
 
 **The note tray.** "Today's note" (or "Yesterday's note", "Tomorrow's note", "<date> note") lists the day's journal entries, oldest first, each as a time and its text on one line; a click opens the entry. An entry sent this session also shows what became of it: "Task added" or "<n> tasks added", "Make it a task", "Not in today's note" with "Keep it there", and a check mark whose tip reads "In today's note" with "Undo". "Open" opens the day's note. The box below writes to the day. Placeholder on today: "Write anything: tasks, plans, how the day went"; today's words are handled as in capture ([quick capture](../shell/quick-capture.md)), which docks this same tray on other pages. On today the tray also shows the AI consent prompt, the "Later today" undo note and, while anything waits and the "Needs you" tab is not open, a quiet link "<n> need(s) you" that opens that tab ("99+" past 99). The journal sweep's tasks, the questions an extension offers, such as Personal's later questions ([extension views and widgets](../extensions/extension-views-and-widgets.md)), and the People extension's proposals are no longer in the tray; they are in [Needs you](needs-you.md). "Answer" on an extension question there turns the tray's box to that question. Placeholder on other days: "Add to yesterday's note", "Add to tomorrow's note" or "Add to this day's note"; the words are added to that day's note as written, and the note is made if it does not exist. A failed write puts the words back in the box. Empty text: "Nothing written yet today.", "Nothing was written this day." or "Nothing written yet." In a pane under 420 px tall with the tray under the timeline, the tray is only its box, so the timeline keeps the room; while the box has focus the heading and entries show above it, the entries in at most 30% of the pane's height.
 
-**Other days.** A past day lists what was done, the events, and scheduled tasks left undone (marked "not done"), with "<done> of <total> done". Empty: "Nothing was planned this day." A later day lists planned tasks and events with free time computed from the start of the day, suggests tasks due that day, and has no Now row; "Without a time" lists the rest. Empty: "Nothing planned" and "Add a task".
+**Other days.** A past day lists what was done, the events, and scheduled tasks left undone (marked "not done"), with "<done> of <total> done" under the rows. Empty: "Nothing was planned this day." A later day lists planned tasks and events with free time computed from the start of the day, suggests tasks due that day, and has no Now row; "Without a time" lists the rest. Empty: "Nothing planned" and "Add a task". The title, the arrows, the tabs and the first row are at the same place on every day, with or without a scrollbar.
 
 **The clock.** The timeline recalculates every minute. The time column is as wide as the clock format needs, so a 12-hour time such as "10:30 pm" does not wrap.
 
@@ -93,7 +95,7 @@ Each answer or button writes the task as described above, through the outbox ([r
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Today or another day | Today. | The day arrows; "Back to today". |
+| Today or another day | Today. | The day arrows; the link "Today"; the "Needs you" tab. |
 | Work hours | The "Workday" start, end and days decide the free time. | A change takes effect on the next recalculation. |
 | Narrow window | The sidebar is a drawer; the header menu collapses ([narrow window](../shell/narrow-window.md)). Not confirmed how the note tray lays out. | No effect. |
 | Offline | Shows this device's last day data; "Autoplan" is disabled. Answers and scheduling queue as task writes. | Same. |
