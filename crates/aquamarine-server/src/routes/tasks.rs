@@ -962,6 +962,24 @@ pub(crate) async fn find_for_update(
     find_with(conn, ws, id, " FOR UPDATE").await
 }
 
+/// `find_for_update` for several tasks. They are locked in the order of
+/// their ids, so two requests for the same tasks can't deadlock.
+async fn find_all_for_update(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    ids: &[Uuid],
+) -> Result<Vec<Stored>, sqlx::Error> {
+    let found = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND id = ANY($2) \
+         ORDER BY id FOR UPDATE"
+    ))
+    .bind(ws.account_id)
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows(&found)
+}
+
 async fn find_with(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -1960,14 +1978,7 @@ async fn reorder(
         .filter_map(|id| Uuid::parse_str(id).ok())
         .collect();
     let mut tx = state.pool.begin().await?;
-    let found = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND id = ANY($2)"
-    ))
-    .bind(ws.account_id)
-    .bind(&uuids)
-    .fetch_all(&mut *tx)
-    .await?;
-    let found = rows(&found)?;
+    let found = find_all_for_update(&mut tx, &ws, &uuids).await?;
     let column = match column {
         Some(None) if !found.is_empty() => {
             return Err(params::invalid(&["Board column is not a number".into()]));
@@ -2117,6 +2128,20 @@ async fn autoplan(
     }
     if !preview {
         let mut changes = Changes::new(ws.account_id);
+        let ids: Vec<Uuid> = proposal.placed.iter().map(|(task, _)| task.id).collect();
+        let current = find_all_for_update(&mut tx, &ws, &ids).await?;
+        // A task closed, deleted, scheduled or given another length since it
+        // was planned no longer fits the plan.
+        proposal.placed.retain_mut(|(task, _)| {
+            let Some(now) = current.iter().find(|now| now.id == task.id) else {
+                return false;
+            };
+            let fits = !now.closed()
+                && now.f.scheduled_at == task.f.scheduled_at
+                && now.f.duration_minutes == task.f.duration_minutes;
+            *task = now.clone();
+            fits
+        });
         for (before, slot) in &proposal.placed {
             let mut task = before.clone();
             task.f.scheduled_at = Some(*slot);
