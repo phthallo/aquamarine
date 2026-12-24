@@ -34,6 +34,19 @@ pub const CASES: &[Case] = &[
     case("mcp/canvas-notes", canvas_notes),
     case("mcp/canvas-add-card", canvas_add_card),
     case("mcp/canvas-edit-cards", canvas_edit_cards),
+    case("mcp/canvas-long-card", canvas_long_card),
+    case("mcp/an-overwrite-needs-the-text-it-read", overwrite_read),
+    case("mcp/an-overwrite-never-shows-unread-text", overwrite_unread),
+    case("mcp/overwrites-at-once-save-one", overwrites_at_once),
+    case(
+        "mcp/a-waiting-overwrite-is-checked-on-accept",
+        overwrite_accepted,
+    ),
+    case(
+        "mcp/the-in-app-agent-redoes-a-refused-overwrite",
+        overwrite_redone,
+    ),
+    case("mcp/a-tasks-link-keeps-a-save-made-meanwhile", link_waits),
     case("mcp/writes-are-recorded", writes_are_recorded),
     case(
         "mcp/saved-tasks-and-events-name-their-day",
@@ -176,6 +189,33 @@ fn tool_error(resp: &Resp, text: &str) -> Outcome {
     resp.same("/result/isError", json!(true))?;
     resp.same("/result/content", json!([{ "type": "text", "text": text }]))?;
     resp.same("/result/structuredContent", Value::Null)
+}
+
+/// The version `notes_get` gives of a note's text, or of one section's.
+pub(super) fn version(ws: &Workspace, id: &str, heading: Option<&str>) -> Result<String, String> {
+    let mut arguments = json!({ "id": id });
+    if let Some(heading) = heading {
+        arguments["heading"] = json!(heading);
+    }
+    let read = structured(&call_tool(ws, "notes_get", arguments)?)?;
+    read["version"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("notes_get gave no version: {}", excerpt(&read)))
+}
+
+/// What an overwrite's refusal shows after its message.
+fn overwrite_refused(resp: &Resp) -> Result<Value, String> {
+    resp.same("/result/isError", json!(true))?;
+    let text = resp
+        .at("/result/content/0/text")
+        .as_str()
+        .unwrap_or_default();
+    let (message, shown) = text.split_once('\n').unwrap_or((text, "{}"));
+    if !message.starts_with("Nothing was saved") {
+        return Err(format!("refused with {text:?}"));
+    }
+    serde_json::from_str(shown).map_err(|e| format!("refusal: {e}"))
 }
 
 fn error(resp: &Resp, code: i64, message: &str, data: Value) -> Outcome {
@@ -1396,7 +1436,8 @@ fn canvas_edit_cards(env: &Env) -> Outcome {
         .map_err(|e| format!("stored canvas: {e}"))
     };
 
-    for (arguments, message) in [
+    let read = version(&ws, &id, None)?;
+    for (mut arguments, message) in [
         (
             json!({ "id": id }),
             "give place, connect, remove or disconnect",
@@ -1422,7 +1463,15 @@ fn canvas_edit_cards(env: &Env) -> Outcome {
             "Invalid arguments: value at `/place/0/x` is not an integer",
         ),
     ] {
+        arguments["version"] = json!(read);
         tool_error(&call_tool(&ws, "notes_edit_canvas", arguments)?, message)?;
+    }
+    let unread = json!({ "id": id, "remove": ["b"] });
+    let shown = overwrite_refused(&call_tool(&ws, "notes_edit_canvas", unread)?)?;
+    if shown["version"] != json!(read)
+        || shown["canvas"]["cards"].as_array().map(Vec::len) != Some(4)
+    {
+        return Err(format!("an edit without a version was shown {shown}"));
     }
     if stored()? != body {
         return Err(format!("a refused edit changed the canvas: {}", stored()?));
@@ -1433,6 +1482,7 @@ fn canvas_edit_cards(env: &Env) -> Outcome {
         "notes_edit_canvas",
         json!({
             "id": id,
+            "version": read,
             "remove": ["b"],
             "place": [
                 { "card": "g", "x": 0, "y": 1000 },
@@ -1518,10 +1568,462 @@ fn canvas_edit_cards(env: &Env) -> Outcome {
     let got = structured(&call_tool(
         &ws,
         "notes_edit_canvas",
-        json!({ "id": id, "disconnect": ["e1", "e2"] }),
+        json!({ "id": id, "version": version(&ws, &id, None)?, "disconnect": ["e1", "e2"] }),
     )?)?;
     if got["canvas"]["connections"] != json!([{ "id": "e3", "from": "a", "to": "c" }]) {
         return Err(format!("disconnect answered {}", excerpt(&got)));
+    }
+
+    // Placing and connecting replace no text, so they need no version.
+    let got = structured(&call_tool(
+        &ws,
+        "notes_edit_canvas",
+        json!({ "id": id, "place": [{ "card": "c", "x": 40 }],
+                "connect": [{ "from": "b", "to": "c" }] }),
+    )?)?;
+    if got["canvas"]["cards"][3]["x"] != json!(40)
+        || got["canvas"]["connections"].as_array().map(Vec::len) != Some(2)
+    {
+        return Err(format!("an edit that only adds: {}", excerpt(&got)));
+    }
+    Ok(())
+}
+
+/// A canvas marks a card it shows only the start of, `card` reads that card
+/// whole, and a refused removal shows no cut text and gives no version.
+fn canvas_long_card(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let long = "Ask about the deposit. ".repeat(50);
+    let id = ws.create(
+        "/pages",
+        json!({ "title": "Board", "kind": "canvas", "body": json!({
+            "nodes": [{ "id": "a", "type": "text", "text": long, "x": 0, "y": 0, "width": 240, "height": 120 }],
+            "edges": []
+        }).to_string() }),
+    )?;
+    let read = structured(&call_tool(&ws, "notes_get", json!({ "id": id }))?)?;
+    if read["canvas"]["cards"][0]["text_cut"] != json!(true) {
+        return Err(format!("a cut card is not marked: {}", excerpt(&read)));
+    }
+    let card = structured(&call_tool(
+        &ws,
+        "notes_get",
+        json!({ "id": id, "card": "a" }),
+    )?)?;
+    if card["card"]["text"] != json!(long) || !card["version"].is_null() {
+        return Err(format!("one card was read as {}", excerpt(&card)));
+    }
+    for (arguments, message) in [
+        (
+            json!({ "id": id, "card": "zz" }),
+            "this canvas has no card \"zz\"",
+        ),
+        (
+            json!({ "id": ws.create("/pages", json!({ "title": "Budget" }))?, "card": "a" }),
+            "this note is not a canvas",
+        ),
+    ] {
+        tool_error(&call_tool(&ws, "notes_get", arguments)?, message)?;
+    }
+
+    let remove = |version: &Value| {
+        let arguments = json!({ "id": id, "remove": ["a"], "version": version });
+        call_tool(&ws, "notes_edit_canvas", arguments)
+    };
+    let shown = overwrite_refused(&remove(&json!("0123456789ab"))?)?;
+    if !shown["version"].is_null() || !shown["canvas"].is_null() {
+        return Err(format!("a refusal showed a cut card: {}", excerpt(&shown)));
+    }
+    let left = structured(&remove(&read["version"])?)?;
+    if left["canvas"]["cards"] != json!([]) {
+        return Err(format!("the removal answered {}", excerpt(&left)));
+    }
+    Ok(())
+}
+
+/// An overwrite saves only over the text its caller read. One refused
+/// because a person typed after the read shows the text as it is, with the
+/// version that lets the redone change save. Each saved change answers the
+/// version for the next.
+fn overwrite_read(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let body = "# Trip\r\nintro  \r\n\r\n## Packing\r\nsocks\r\n\r\n## Route\r\nnorth  \r\n";
+    let id = ws.create("/pages", json!({ "title": "Trip", "body": body }))?;
+    let path = format!("/pages/{id}");
+    let stored = |expected: &str| ws.get(&path)?.same("/body", json!(expected));
+    let update = |body: Value, version: Value| {
+        call_tool(
+            &ws,
+            "notes_update",
+            json!({ "id": id, "body": body, "version": version }),
+        )
+    };
+    let section = |heading: &str, text: &str, version: &Value| {
+        call_tool(
+            &ws,
+            "notes_replace_section",
+            json!({ "id": id, "heading": heading, "text": text, "version": version }),
+        )
+    };
+
+    // Without a version, or with a body that empties the note.
+    let unread = json!({ "id": id, "body": "# Mine" });
+    let shown = overwrite_refused(&call_tool(&ws, "notes_update", unread)?)?;
+    let read = version(&ws, &id, None)?;
+    if shown["body"] != json!(body) || shown["version"] != json!(read) {
+        return Err(format!("an update without a version was shown {shown}"));
+    }
+    let emptied = json!({ "id": id, "body": "" });
+    overwrite_refused(&call_tool(&ws, "notes_update", emptied)?)?;
+    let unread = json!({ "id": id, "heading": "Packing", "text": "boots" });
+    let shown = overwrite_refused(&call_tool(&ws, "notes_replace_section", unread)?)?;
+    let packing = json!(version(&ws, &id, Some("Packing"))?);
+    if !shown["body"].is_null() || shown["version"] != packing {
+        return Err(format!(
+            "a section edit without a version was shown {shown}"
+        ));
+    }
+    stored(body)?;
+
+    // A person types in another section: the edit of this one still saves,
+    // and an update of the whole note does not.
+    let typed = body.replace("north", "south");
+    ws.patch(&path, json!({ "body": typed }))?.ok()?;
+    overwrite_refused(&update(json!("# Mine"), json!(read))?)?;
+    stored(&typed)?;
+    let saved = written(&section("Packing", "boots", &packing)?)?;
+    let now = ws
+        .get(&path)?
+        .at("/body")
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    if !now.contains("boots") || !now.contains("south") {
+        return Err(format!("the section edit saved {now:?}"));
+    }
+
+    // A person types in the same section.
+    let typed = now.replace("boots", "boots, tent");
+    ws.patch(&path, json!({ "body": typed }))?.ok()?;
+    let shown = overwrite_refused(&section("Packing", "boots", &saved["version"])?)?;
+    if !shown["section"]
+        .as_str()
+        .is_some_and(|s| s.contains("tent"))
+    {
+        return Err(format!("the refusal shows {shown}"));
+    }
+    stored(&typed)?;
+
+    // The redone change saves, and so does a chain of the agent's own.
+    let mut saved = written(&section("Packing", "boots, tent, map", &shown["version"])?)?;
+    for text in ["one  \r\n", "two", "three\n\n"] {
+        saved = written(&section("Route", text, &saved["version"])?)?;
+    }
+    let saved = written(&update(json!("# Done\r\n"), saved["version"].clone())?)?;
+    if saved["version"] != json!(version(&ws, &id, None)?) {
+        return Err(format!("the last change answered {}", saved["version"]));
+    }
+
+    // A change of the title alone needs no version.
+    let renamed = json!({ "id": id, "title": "Holiday" });
+    written(&call_tool(&ws, "notes_update", renamed)?)?;
+    Ok(())
+}
+
+/// A token that may not read notes is refused without the note's text, a
+/// clip's text comes marked as outside text, a note too long to show gives
+/// no version, and Activity keeps only the refusal's message.
+fn overwrite_unread(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let clip = "---\nuntrusted: true\n---\n## Quote\nMARK-CLIP\n";
+    let id = ws.create("/pages", json!({ "title": "Clip", "body": clip }))?;
+    let edit = |token: &str, version: &str| {
+        rpc(
+            &ws,
+            token,
+            "tools/call",
+            json!({ "name": "notes_replace_section", "arguments":
+                { "id": id, "heading": "Quote", "text": "new", "version": version } }),
+        )
+    };
+    let blind = ws.scoped(&["write:notes"])?;
+    let refused = edit(&blind, "0000")?;
+    if overwrite_refused(&refused)? != json!({}) {
+        return Err(format!(
+            "a write-only token was shown {}",
+            excerpt(&refused.body)
+        ));
+    }
+    let shown = overwrite_refused(&edit(&ws.token, "0000")?)?;
+    if shown["untrusted"] != json!(true) {
+        return Err(format!("the clip was shown as {shown}"));
+    }
+    let kept: String = env.scalar(
+        sqlx::query_scalar(
+            "SELECT string_agg(status || error, ' ') FROM ai_actions \
+             WHERE account_id = $1 AND tool = 'notes_replace_section'",
+        )
+        .bind(ws.account_id),
+    )?;
+    if !kept.contains("Nothing was saved") || kept.contains("MARK-CLIP") {
+        return Err(format!("the refused changes keep {kept:?}"));
+    }
+
+    let long = format!("## Log\n{}\n", "word ".repeat(6_000));
+    let id = ws.create("/pages", json!({ "title": "Log", "body": long }))?;
+    let update = json!({ "id": id, "body": "short", "version": "0000" });
+    let shown = overwrite_refused(&call_tool(&ws, "notes_update", update)?)?;
+    if !shown["version"].is_null() || !shown["body"].is_null() || shown["all_headings"].is_null() {
+        return Err(format!("a long note was shown as {}", excerpt(&shown)));
+    }
+    Ok(())
+}
+
+/// Of several overwrites sent at once from one read, one saves.
+fn overwrites_at_once(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ws.create("/pages", json!({ "title": "Plan", "body": "start" }))?;
+    let read = version(&ws, &id, None)?;
+    let answers: Vec<_> = std::thread::scope(|scope| {
+        let sent: Vec<_> = (0..4)
+            .map(|n| {
+                let (ws, id, read) = (&ws, &id, &read);
+                scope.spawn(move || {
+                    let body = format!("writer {n}");
+                    call_tool(
+                        ws,
+                        "notes_update",
+                        json!({ "id": id, "body": body, "version": read }),
+                    )
+                    .map(|resp| (body, resp))
+                })
+            })
+            .collect();
+        sent.into_iter()
+            .map(|call| {
+                call.join()
+                    .unwrap_or_else(|_| Err("a call panicked".into()))
+            })
+            .collect()
+    });
+    let mut saved = Vec::new();
+    for answer in answers {
+        let (body, resp) = answer?;
+        if resp.at("/result/isError") == &json!(false) {
+            saved.push(body);
+        } else {
+            overwrite_refused(&resp)?;
+        }
+    }
+    let [body] = saved.as_slice() else {
+        return Err(format!("{} overwrites saved", saved.len()));
+    };
+    ws.get(&format!("/pages/{id}"))?.same("/body", json!(body))
+}
+
+/// A section edit that waited saves when only another section changed. When
+/// its own section changed, the first accept saves nothing and a second,
+/// which the member gives after seeing the change again, saves it.
+fn overwrite_accepted(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    let (_, run) = super::ai::conversation(&ws)?;
+    let body = "## Packing\nsocks\n\n## Route\nnorth\n";
+    let id = ws.create("/pages", json!({ "title": "Trip", "body": body }))?;
+    let path = format!("/pages/{id}");
+    let propose = |text: &str| -> Result<String, String> {
+        let arguments = json!({ "id": id, "heading": "Packing", "text": text,
+                                "version": version(&ws, &id, Some("Packing"))? });
+        let action: Uuid = env.insert(
+            sqlx::query(
+                "INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, \
+                 page_updated_at, created_at, updated_at) \
+                 SELECT $1, $2, $3, 'notes_replace_section', $4, 'Edit', updated_at, now(), now() \
+                 FROM pages WHERE id = $5 RETURNING id",
+            )
+            .bind(run)
+            .bind(ws.user_id)
+            .bind(ws.account_id)
+            .bind(arguments)
+            .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?),
+        )?;
+        Ok(format!("/ai/actions/{action}/apply"))
+    };
+    let saved = || -> Result<String, String> {
+        Ok(ws
+            .get(&path)?
+            .at("/body")
+            .as_str()
+            .unwrap_or_default()
+            .to_string())
+    };
+
+    let accept = propose("boots")?;
+    ws.patch(&path, json!({ "body": body.replace("north", "south") }))?
+        .ok()?;
+    ws.post(&accept, json!({}))?.ok()?;
+    let now = saved()?;
+    if !now.contains("boots") || !now.contains("south") {
+        return Err(format!(
+            "accepting over another section's change left {now:?}"
+        ));
+    }
+
+    let accept = propose("sandals")?;
+    let typed = now.replace("boots", "boots, tent");
+    ws.patch(&path, json!({ "body": typed }))?.ok()?;
+    ws.post(&accept, json!({}))?.refused(
+        409,
+        "The note changed since this edit was proposed. Check the changes again.",
+    )?;
+    if saved()? != typed {
+        return Err("the first accept changed the note".into());
+    }
+    ws.post(&accept, json!({}))?.ok()?;
+    let now = saved()?;
+    if !now.contains("sandals") || now.contains("tent") {
+        return Err(format!("the second accept left {now:?}"));
+    }
+    Ok(())
+}
+
+/// An overwrite by the in-app agent with an old version proposes nothing.
+/// The refusal its model reads holds the text and the version, and the same
+/// call with that version is proposed.
+fn overwrite_redone(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    /// The content of the last tool result a request to the model holds.
+    fn told(request: &super::settings::Delivery) -> String {
+        let body: Value = serde_json::from_str(&request.body).unwrap_or_default();
+        let messages = body["messages"].as_array().into_iter().flatten();
+        messages
+            .rev()
+            .find(|m| m["role"] == json!("tool"))
+            .and_then(|m| m["content"].as_str())
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    let ws = super::ai::enabled(env)?;
+    let body = "## Packing\nsocks\n\n## Route\nnorth\n";
+    let id = ws.create("/pages", json!({ "title": "Trip", "body": body }))?;
+    let current = version(&ws, &id, Some("Packing"))?;
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = super::ai::free_port()?;
+    let note = id.clone();
+    let listener = super::ai::listen_raw(
+        port,
+        requests.clone(),
+        stop.clone(),
+        move |request, seen| {
+            let shown = told(request);
+            let shown = shown.split_once('\n').map_or("", |(_, shown)| shown);
+            let sent = match seen {
+                0 => json!("0123456789ab"),
+                _ => serde_json::from_str::<Value>(shown).unwrap_or_default()["version"].clone(),
+            };
+            let message = if seen < 2 {
+                let arguments =
+                    json!({ "id": note, "heading": "Packing", "text": "boots", "version": sent });
+                json!({ "role": "assistant", "content": null, "tool_calls": [{
+                    "id": format!("call_{seen}"), "type": "function",
+                    "function": { "name": "notes_replace_section", "arguments": arguments.to_string() }
+                }] })
+            } else {
+                json!({ "role": "assistant", "content": "Proposed the change." })
+            };
+            let reason = if seen < 2 { "tool_calls" } else { "stop" };
+            let json =
+                json!({ "choices": [{ "index": 0, "message": message, "finish_reason": reason }] })
+                    .to_string();
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}",
+                json.len()
+            )
+        },
+    )?;
+    let result = (|| {
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3", "api_key": "sk-contract-3333" }),
+        )?;
+        let started = ws.post("/ai/runs", json!({ "prompt": "Pack boots instead" }))?;
+        started.status(202)?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        let finished = super::ai::finished(&ws, &run)?;
+        finished.same("/status", json!("done"))?;
+
+        let requests = requests.lock().unwrap();
+        let refused = requests.get(1).map(told).unwrap_or_default();
+        if !refused.starts_with("Error: Nothing was saved") || !refused.contains("socks") {
+            return Err(format!("the model was told {refused:?}"));
+        }
+        finished.same("/actions/0/tool", json!("notes_replace_section"))?;
+        finished.same("/actions/0/status", json!("proposed"))?;
+        finished.same("/actions/0/arguments/version", json!(current))?;
+        finished.same("/actions/1", Value::Null)?;
+        ws.get(&format!("/pages/{id}"))?.same("/body", json!(body))
+    })();
+    stop.store(true, Ordering::Relaxed);
+    listener.join().map_err(|_| "the listener panicked")?;
+    result
+}
+
+/// A task made from a note's words, and the undo of that, each wait for a
+/// save of the note that is under way and keep its text.
+fn link_waits(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    let (_, run) = super::ai::conversation(&ws)?;
+    let id = ws.create(
+        "/pages",
+        json!({ "title": "Party", "body": "- book the venue\n" }),
+    )?;
+    let page = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+    let action = super::ai::proposed(
+        &ws,
+        run,
+        "tasks_create",
+        json!({ "title": "Book it", "page_id": id, "source_text": "book the venue" }),
+    )?;
+    // Posts `step` while a save that adds `line` holds the note, and answers
+    // the note's body after both.
+    let during = |step: &str, line: &str| -> Result<String, String> {
+        let mut tx = env.begin()?;
+        env.exec_in(
+            &mut tx,
+            sqlx::query("UPDATE pages SET body = body || $2 WHERE id = $1")
+                .bind(page)
+                .bind(line.to_string()),
+        )?;
+        std::thread::scope(|scope| {
+            let path = format!("/ai/actions/{action}/{step}");
+            let ws = &ws;
+            let request = scope.spawn(move || ws.post(&path, json!({})));
+            // Dropping the transaction on a failure lets the request go on.
+            let saved = (move || {
+                env.wait_for_lock("SELECT 1 FROM pages")?;
+                env.commit(tx)
+            })();
+            request
+                .join()
+                .map_err(|_| "the request panicked".to_string())??
+                .ok()?;
+            saved
+        })?;
+        let read = ws.get(&format!("/pages/{id}"))?;
+        Ok(read.at("/body").as_str().unwrap_or_default().to_string())
+    };
+
+    let made = during("apply", "- call the caterer\n")?;
+    if !made.starts_with("- [Book it](") || !made.ends_with("\n- call the caterer\n") {
+        return Err(format!("the task's link left {made:?}"));
+    }
+    let undone = during("undo", "- send invites\n")?;
+    if undone != "- book the venue\n- call the caterer\n- send invites\n" {
+        return Err(format!("undo left {undone:?}"));
     }
     Ok(())
 }

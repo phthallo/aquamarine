@@ -266,7 +266,7 @@ async fn keep_plan(
         Some(id) => {
             sqlx::query_as(
                 "SELECT id, body FROM pages WHERE id = $1 AND account_id = $2 \
-             AND archived_at IS NULL",
+             AND archived_at IS NULL FOR UPDATE",
             )
             .bind(id)
             .bind(account)

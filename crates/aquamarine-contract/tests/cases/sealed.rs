@@ -89,11 +89,32 @@ fn key_token_canvas_edit(env: &Env) -> Outcome {
         &[(CORE, "pages", key.as_slice())],
     );
     let header = token.header(&token.send(&ws)?)?;
+    let version_in =
+        |text: &str| -> Result<String, String> {
+            let shown = text.split_once('\n').map_or(text, |(first, rest)| {
+                if first.starts_with('{') { text } else { rest }
+            });
+            serde_json::from_str::<Value>(shown)
+                .ok()
+                .and_then(|v| v["version"].as_str().map(str::to_owned))
+                .ok_or_else(|| format!("no version in {text}"))
+        };
+    // The server opens the canvas with the token's key to compare it.
+    let unread = mcp_tool(
+        &ws,
+        &header,
+        "notes_edit_canvas",
+        json!({ "id": board, "remove": ["b"], "confirm": true }),
+    )?;
+    if !unread.starts_with("Nothing was saved") || !unread.contains("Ask about the deposit") {
+        return Err(format!("an edit without a version: {unread}"));
+    }
+    let read = version_in(&unread)?;
     let edited = mcp_tool(
         &ws,
         &header,
         "notes_edit_canvas",
-        json!({ "id": board, "place": [{ "card": "a", "x": 0, "y": 500 }],
+        json!({ "id": board, "version": read, "place": [{ "card": "a", "x": 0, "y": 500 }],
                 "connect": [{ "from": "b", "to": "c", "label": "then" }] }),
     )?;
     if !edited.contains("then") {
@@ -103,7 +124,7 @@ fn key_token_canvas_edit(env: &Env) -> Outcome {
         &ws,
         &header,
         "notes_edit_canvas",
-        json!({ "id": board, "remove": ["b"] }),
+        json!({ "id": board, "version": version_in(&edited)?, "remove": ["b"] }),
     )?;
     if !unconfirmed.contains("confirm: true") {
         return Err(format!("a removal without confirm: {unconfirmed}"));
@@ -112,8 +133,17 @@ fn key_token_canvas_edit(env: &Env) -> Outcome {
         &ws,
         &header,
         "notes_edit_canvas",
-        json!({ "id": board, "remove": ["b"], "confirm": true }),
+        json!({ "id": board, "version": version_in(&edited)?, "remove": ["b"], "confirm": true }),
     )?;
+    let kept: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT count(*) FROM ai_actions WHERE account_id = $1 AND arguments ? 'version'",
+        )
+        .bind(ws.account_id),
+    )?;
+    if kept != 0 {
+        return Err("a version of sealed text was stored".into());
+    }
 
     let stored = ws.get(&format!("/pages/{board}"))?;
     stored.same("/body", Value::Null)?;

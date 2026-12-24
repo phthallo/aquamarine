@@ -144,6 +144,33 @@ mod log {
         }
     }
 
+    /// Agents may upsert into a note they have not read because of this.
+    #[test]
+    fn an_upsert_never_changes_moves_or_removes_a_line_of_the_note() {
+        let cases = cases("upsert");
+        for note in &cases {
+            let body = s(note, "body");
+            for sent in &cases {
+                let entries: Vec<String> = sent["entries"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|e| e.as_str().unwrap().to_string())
+                    .collect();
+                let got = upsert(body, s(sent, "section"), &entries, &context(note)).body;
+                let mut after = got.lines();
+                for line in body.lines().filter(|l| !l.trim().is_empty()) {
+                    assert!(
+                        after.any(|l| l == line),
+                        "{line:?} of {} after the entries of {}",
+                        note["name"],
+                        sent["name"]
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn an_append_under_a_known_heading_adds_only_what_is_missing() {
         for case in cases("append") {

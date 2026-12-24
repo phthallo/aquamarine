@@ -66,15 +66,17 @@ function taskLine(action: AiAction, store: Store | undefined) {
   return line.charAt(0).toUpperCase() + line.slice(1);
 }
 
-// Arguments no one reads: ids and where a change came from.
-const hidden = (key: string) => key === "id" || key.endsWith("_id") || key === "source_anchor";
+// Arguments no one reads: ids, where a change came from, and the version of
+// the note it was made from.
+const hidden = (key: string, tool: string) => key === "id" || key.endsWith("_id") || key === "source_anchor"
+  || (key === "version" && tool.startsWith("notes_"));
 
 const isTask = (action: AiAction) => !action.remote && (action.tool === "tasks_create" || action.tool === "tasks_update");
 
 // The arguments listed by name: all of them for another server, else those
 // that neither the diff nor `hidden` covers.
 const listed = (action: AiAction, inDiff: boolean) => Object.entries(action.arguments || {})
-  .filter(([k]) => action.remote || (!hidden(k) && (!inDiff || k !== NOTE_TEXT[action.tool])));
+  .filter(([k]) => action.remote || (!hidden(k, action.tool) && (!inDiff || k !== NOTE_TEXT[action.tool])));
 
 // Whether ActionArgs shows anything for the action.
 export function hasDetails(action: AiAction, store: Store | undefined): boolean {

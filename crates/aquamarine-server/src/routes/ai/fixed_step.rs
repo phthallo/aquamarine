@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use super::executor::{self, Failure};
 use super::toolbox::{self, Tool, Wrong};
+use super::workspace::versions;
 use super::{actions, agent, servers};
 use crate::routes::tasks::Ws;
 use crate::{ApiError, params, time};
@@ -179,6 +180,18 @@ const TOOL_HINTS: &[(&str, &str)] = &[
         "Add list items to one section of a note, named by its id or by the day of a daily note. An item for a day the section already has, or with nearly the same words, is left out.",
     ),
     (
+        "notes_update",
+        "Change a note's title, body, parent, tags or star. A new body replaces the whole note. A canvas's body cannot be changed.",
+    ),
+    (
+        "notes_replace_section",
+        "Replace the text under one heading of a note, up to the next heading of the same or a higher level. The heading line stays.",
+    ),
+    (
+        "notes_edit_canvas",
+        "Move, resize, remove, connect or disconnect the cards of a canvas, named by their ids. A change that names a missing card or connection changes nothing.",
+    ),
+    (
         "notes_publish",
         "Publish a note, or republish it with its current text. It fails when links in it would not work for visitors.",
     ),
@@ -325,6 +338,9 @@ async fn tools(conn: &mut PgConnection, account: Uuid, user: Uuid) -> Result<Vec
         }
     }
     let mut tools: Vec<Tool> = own.into_iter().filter(|tool| tool.write).collect();
+    for tool in tools.iter_mut().filter(|tool| tool.extension.is_none()) {
+        versions::without_version(&mut tool.input_schema);
+    }
     tools.extend(passes());
     tools.extend(remote);
     Ok(tools)

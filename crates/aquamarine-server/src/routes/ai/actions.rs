@@ -16,7 +16,7 @@ use sqlx::{FromRow, PgConnection, Row};
 use uuid::Uuid;
 
 use super::executor::{self, Failure};
-use super::workspace::{SEALED_EVENT_FIELDS, SealedEvent, SealedFolder, SealedPage};
+use super::workspace::{SEALED_EVENT_FIELDS, SealedEvent, SealedFolder, SealedPage, versions};
 use super::{agent, fixed_step, require_ai_enabled, toolbox};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Maker;
@@ -990,15 +990,15 @@ const STALE: &str = "The note changed since this edit was proposed. Check the ch
 /// Whether accepting `tool` with `args` replaces text of a note that the
 /// user may have changed since. An append only adds.
 pub(super) fn edits_body(tool: &str, args: &Value) -> bool {
-    match tool {
-        "notes_update" => args.get("body").is_some_and(|b| !b.is_null()),
-        "notes_replace_section" => true,
-        _ => false,
-    }
+    args.as_object()
+        .is_some_and(|args| versions::overwrites(tool, args))
 }
 
 /// The note's `updated_at` when it was saved after the proposed edit was
-/// made or last shown.
+/// made or last shown, and the text the edit replaces is no longer the
+/// version it was made from. A sealed note, and an edit that names no
+/// version, have only `updated_at`. The note is locked first, so nothing
+/// changes it before the edit is saved.
 async fn changed_since(
     conn: &mut PgConnection,
     action: &Action,
@@ -1010,8 +1010,29 @@ async fn changed_since(
     let Some(page) = page_of(action) else {
         return Ok(None);
     };
-    let now = page_updated_at(conn, account, page).await?;
-    Ok(now.filter(|now| stale(action.page_updated_at, *now)))
+    let saved: Option<(NaiveDateTime, Option<String>)> = sqlx::query_as(
+        "SELECT updated_at, CASE WHEN ciphertext IS NULL THEN COALESCE(body, '') END \
+         FROM pages WHERE account_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(account)
+    .bind(page)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((now, body)) = saved.filter(|(now, _)| stale(action.page_updated_at, *now)) else {
+        return Ok(None);
+    };
+    let same = body.is_some_and(|body| made_from(&action.tool, &action.arguments, &body));
+    Ok((!same).then_some(now))
+}
+
+/// Whether the text `tool` with `args` replaces in `body` is still the
+/// version the edit was made from.
+fn made_from(tool: &str, args: &Value, body: &str) -> bool {
+    args.as_object().is_some_and(|args| {
+        let heading = versions::heading_of(tool, args);
+        versions::sent_version(args)
+            .is_some_and(|sent| versions::is_current(body, heading.as_deref(), &sent))
+    })
 }
 
 pub(crate) const NOTE_READ_STALE: &str = "This note changed after the update read it.";
@@ -1086,18 +1107,6 @@ fn page_of(action: &Action) -> Option<Uuid> {
         .and_then(|id| Uuid::parse_str(params::to_s(id).trim()).ok())
 }
 
-async fn page_updated_at(
-    conn: &mut PgConnection,
-    account: Uuid,
-    page: Uuid,
-) -> Result<Option<NaiveDateTime>, sqlx::Error> {
-    sqlx::query_scalar("SELECT updated_at FROM pages WHERE account_id = $1 AND id = $2")
-        .bind(account)
-        .bind(page)
-        .fetch_optional(&mut *conn)
-        .await
-}
-
 /// The `updated_at` of the note or extension record `id`.
 async fn record_updated_at(
     conn: &mut PgConnection,
@@ -1117,7 +1126,9 @@ async fn record_updated_at(
 /// After `applied` saved its note, or a device run's record, the other
 /// changes its run proposed for it were made against it as it was before,
 /// so their base moves to the save. A base that was already older stays,
-/// as does that of a whole-body `notes_update`, which would undo the save.
+/// as does that of a whole-body `notes_update`, which would undo the save,
+/// and of a `notes_replace_section` that names the version it was made
+/// from, which `changed_since` compares.
 async fn carry_siblings(
     conn: &mut PgConnection,
     applied: &Action,
@@ -1139,8 +1150,8 @@ async fn carry_siblings(
          WHERE ai_run_id = (SELECT ai_run_id FROM ai_actions WHERE id = $1) \
          AND id <> $1 AND account_id = $2 AND status = 'proposed' \
          AND lower(arguments->>'id') = $3 AND page_updated_at >= $5 \
-         AND NOT (tool = 'notes_update' \
-                  AND COALESCE(arguments->'body', 'null'::jsonb) <> 'null'::jsonb)",
+         AND NOT (tool = 'notes_update' AND arguments ? 'body') \
+         AND NOT (tool = 'notes_replace_section' AND arguments ? 'version')",
     )
     .bind(applied.id)
     .bind(account)
@@ -1337,7 +1348,7 @@ async fn edit(
     struct Sent {
         arguments: Option<Value>,
     }
-    let Some(Value::Object(arguments)) = params.parse::<Sent>()?.arguments else {
+    let Some(Value::Object(mut arguments)) = params.parse::<Sent>()?.arguments else {
         return Err(unprocessable("Arguments must be an object.".into()));
     };
     let mut tx = state.pool.begin().await?;
@@ -1383,7 +1394,16 @@ async fn edit(
     let Some(tool) = tool else {
         return Err(unprocessable("This change cannot be edited.".into()));
     };
-    if let Some(problem) = toolbox::argument_problem(&tool.input_schema, &arguments) {
+    let mut schema = tool.input_schema.clone();
+    if tool.extension.is_none() {
+        versions::leave_to_tool(&mut schema);
+        // The member edits the change's words, not the version it was made from.
+        arguments.remove(versions::VERSION);
+        if let Some(made_from) = action.arguments.get(versions::VERSION) {
+            arguments.insert(versions::VERSION.into(), made_from.clone());
+        }
+    }
+    if let Some(problem) = toolbox::argument_problem(&schema, &arguments) {
         return Err(unprocessable(problem));
     }
     let args = tool.sent_args(&Value::Object(arguments));
@@ -1842,7 +1862,21 @@ mod tests {
             "notes_update",
             &json!({ "id": "p", "title": "x" })
         ));
+        assert!(edits_body(
+            "notes_update",
+            &json!({ "id": "p", "body": null })
+        ));
         assert!(edits_body("notes_replace_section", &json!({ "id": "p" })));
+        for (canvas_edit, removes) in [
+            (json!({ "id": "p", "remove": ["a"] }), true),
+            (json!({ "id": "p", "disconnect": ["e"] }), true),
+            (
+                json!({ "id": "p", "remove": [], "place": [{ "card": "a", "x": 0 }] }),
+                false,
+            ),
+        ] {
+            assert_eq!(edits_body("notes_edit_canvas", &canvas_edit), removes);
+        }
         assert!(!edits_body("notes_append", &json!({ "id": "p" })));
     }
 

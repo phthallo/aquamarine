@@ -13,6 +13,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::actions::{self, ActionStatus};
+use super::workspace::versions::{Overwrite, VERSION};
 use super::{agent, executor};
 use crate::queue::Failure;
 use crate::routes::tasks::Ws;
@@ -297,7 +298,17 @@ async fn save_one(pool: &PgPool, id: Uuid, since: NaiveDateTime) -> Result<(), F
     release(&mut tx, id).await?;
     let workspace = agent::account(&mut tx, account).await?;
     let ws = Ws::new(&workspace, time::zone_of(&workspace.preferences));
-    match executor::apply_now(&mut tx, &row, &ws).await {
+    // A fixed step names no version: the member chose its arguments.
+    let overwrite = if row.arguments.get(VERSION).is_some() {
+        Overwrite::Checked { shows: false }
+    } else {
+        Overwrite::Unchecked
+    };
+    match executor::apply_now(&mut tx, &row, &ws, overwrite).await {
+        Ok((_, Some(failed))) if failed.outdated => {
+            tx.rollback().await?;
+            release_alone(pool, id).await?;
+        }
         Ok((events, _)) => {
             tx.commit().await?;
             events.send(pool);

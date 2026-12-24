@@ -4652,7 +4652,8 @@ fn day_links_in_note_writes(env: &Env) -> Outcome {
         let ws = enabled(env)?;
         let mine = "Moved on 21 November [[2026-11-21]].";
         let page = ws.create("/pages", json!({ "title": "Home", "body": mine }))?;
-        let update = json!({ "id": page, "body": format!("{mine}\nUnpacked on 30 November [[2026-11-30]].") }).to_string();
+        let version = super::mcp::version(&ws, &page, None)?;
+        let update = json!({ "id": page, "version": version, "body": format!("{mine}\nUnpacked on 30 November [[2026-11-30]].") }).to_string();
         let append =
             json!({ "id": page, "text": "Painted on 2 December [[2026-12-02]]." }).to_string();
         let answers: Vec<&'static str> = [
@@ -4721,7 +4722,8 @@ fn markdown_links_in_note_writes(env: &Env) -> Outcome {
         )?;
         let mine = "Booked [[Trip plan]].";
         let page = ws.create("/pages", json!({ "title": "Home", "body": mine }))?;
-        let update = json!({ "id": page, "body": format!("{mine}\nSee [[Trip plan|the plan]].") })
+        let version = super::mcp::version(&ws, &page, None)?;
+        let update = json!({ "id": page, "version": version, "body": format!("{mine}\nSee [[Trip plan|the plan]].") })
             .to_string();
         let append = json!({ "id": page, "text": "| a | [[Someday\\|later]] |" }).to_string();
         let answers: Vec<&'static str> = [

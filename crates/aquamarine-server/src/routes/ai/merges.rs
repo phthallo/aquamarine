@@ -143,6 +143,11 @@ fn union(a: &str, b: &str) -> String {
     names.join(", ")
 }
 
+/// The active notes the server can read that link to the title `$4`.
+const LINKERS: &str = "archived_at IS NULL AND COALESCE(btrim(ciphertext), '') = '' \
+    AND kind = 'page' AND EXISTS (SELECT 1 FROM unnest(link_titles) t \
+    WHERE lower(btrim(t)) = lower(btrim($4)))";
+
 async fn merge_notes(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -156,6 +161,20 @@ async fn merge_notes(
     if into.id == from.id {
         return Err(refused("a note can't be merged into itself"));
     }
+    // Both notes and those that link to them are locked in one order, so
+    // two merges can't wait for each other, and then read again.
+    sqlx::query(&format!(
+        "SELECT 1 FROM pages WHERE account_id = $1 AND (id = $2 OR id = $3 OR ({LINKERS})) \
+         ORDER BY id FOR UPDATE"
+    ))
+    .bind(account)
+    .bind(into.id)
+    .bind(from.id)
+    .bind(&from.title)
+    .execute(&mut *conn)
+    .await?;
+    let into = page(conn, account, &arg(args, "id")).await?;
+    let from = page(conn, account, &arg(args, "from")).await?;
     let mut steps = vec![json!({
         "kind": "page",
         "id": into.id.to_string(),
@@ -172,12 +191,10 @@ async fn merge_notes(
         body = relinked;
         links += n;
     }
-    let linkers: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT id, COALESCE(body, '') FROM pages WHERE account_id = $1 AND archived_at IS NULL \
-         AND COALESCE(btrim(ciphertext), '') = '' AND id <> $2 AND id <> $3 AND kind = 'page' \
-         AND EXISTS (SELECT 1 FROM unnest(link_titles) t WHERE lower(btrim(t)) = lower(btrim($4))) \
-         ORDER BY id FOR UPDATE",
-    )
+    let linkers: Vec<(Uuid, String)> = sqlx::query_as(&format!(
+        "SELECT id, COALESCE(body, '') FROM pages WHERE account_id = $1 \
+         AND id <> $2 AND id <> $3 AND {LINKERS} ORDER BY id FOR UPDATE"
+    ))
     .bind(account)
     .bind(into.id)
     .bind(from.id)

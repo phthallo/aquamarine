@@ -433,7 +433,10 @@ save (`src/routes/ai/workspace.rs`, `run` and `opened`). The resource
 (`src/routes/ai/endpoint.rs`, `find_record`). The ring reaches
 these tools only on reads and on the writes `/mcp` runs without an undo
 snapshot (`src/routes/ai/executor.rs`, `run_unlogged`), so no opened text is
-kept in `ai_actions`. A token without the keys gets no ciphertext: each sealed
+kept in `ai_actions`. `notes_get` answers a `version`, a short hash of the
+opened text, which a change that replaces the text must send back; the server
+compares it in memory and never stores a hash of sealed text
+(`src/routes/ai/workspace/versions.rs`). A token without the keys gets no ciphertext: each sealed
 record's `ciphertext` and `key_version` give way to `"encrypted": "End-to-end
 encrypted: its text can't be read here."`, in tool answers and resource reads
 (`src/routes/ai/endpoint.rs`, `Caller::readable`). Its writes to sealed text
