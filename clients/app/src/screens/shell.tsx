@@ -598,6 +598,11 @@ export function Shell(props: { store: Store }) {
   };
   const ws = workspace(s, nav, { onTabChange, restoreTab: !location.hash, lead: () => <>{sidebarToggle()}{historyControls()}</> });
 
+  // The answer a phone showed before a reload; on Today, Today's own tray shows it.
+  createEffect(() => {
+    if (narrow() && store().ai.cardWaiting && route().split("/")[0] !== "today" && !todayBox()) setChatOpen(true);
+  });
+
   // The docked tray closes once Today's own box is on screen. That box has the
   // same draft, and takes the focus if the docked one had it.
   createEffect(() => {

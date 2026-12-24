@@ -252,6 +252,17 @@ export function DayTray(props: {
   // The answer to the last question asked here, above the box.
   const answerShown = () => box().answerIn[0]() === me;
   const hideAnswer = () => box().answerIn[1]((shown) => (shown === me ? null : shown));
+  // Asking about a record shows what it is, and what is sent of it, before the first answer.
+  const cardShown = createMemo(() => aiOn() && !anchoredAsk() && (answerShown() || (asking() && !!store().ai.thread.label)));
+  createEffect(() => props.store.ai.cardIn(me, anchoredAsk() ? null : cardShown()));
+  onCleanup(() => props.store.ai.cardIn(me, false));
+  const restoring = props.store.ai.cardWaiting;
+  createEffect(() => {
+    const { ai } = store();
+    if (!ai.cardWaiting || anchoredAsk() || tray.closest(".workspace.narrow .leaf:not(.pane-on)")) return;
+    box().answerIn[1](me);
+    ai.cardWaiting = false;
+  });
   const [wasm, setWasm] = createSignal(wasmLoaded());
   if (!wasm()) void wasmReady.then(() => setWasm(true), () => {});
   // Extension readings whose keyword starts the box; only then does the
@@ -289,7 +300,6 @@ export function DayTray(props: {
     const p = picked();
     return r && p && r.list.some((x) => x.id === p) ? p : r?.fallback ?? "journal";
   };
-  const cardShown = () => aiOn() && !anchoredAsk() && (answerShown() || (asking() && !!store().ai.thread.label));
   // Whether Enter asks the AI. In ask mode another reading can still be
   // picked for the words.
   const boxAsks = () => (draft().trim() ? reading() === "ask" : asking());
@@ -362,7 +372,7 @@ export function DayTray(props: {
   // Docked, the tray hands focus back to what had it before it opened.
   let before: Element | null = null;
   onMount(() => {
-    if (props.docked) { before = document.activeElement; input?.focus(); }
+    if (props.docked) { before = document.activeElement; if (!restoring) input?.focus(); }
     if (isToday()) void props.store.captureChat.sweep();
   });
   // Messages a reload left unwritten, and entries held for filing; read once
@@ -611,7 +621,6 @@ export function DayTray(props: {
       {props.children}
       <Show when={isToday()}><CaptureConsent store={props.store} focusBox={() => input?.focus()} /><LinksConsent store={props.store} focusBox={() => input?.focus()} /></Show>
       <Show when={!archived()} fallback={<p class="tray-archived muted">This note is archived.</p>}>
-        {/* Asking about a record shows what it is, and what is sent of it, before the first answer. */}
         <Show when={cardShown()}>
           <AnswerCard store={props.store} nav={props.nav} route={props.route ?? (() => "today")} onClose={() => { hideAnswer(); setAskMode(false); }} onOpen={(id) => { hideAnswer(); setAskMode(false); props.nav.aiThread?.(id); }} focusBox={() => input?.focus()} line={!!sealedText() && !boxAsks()} said={!!sealedText()} />
         </Show>

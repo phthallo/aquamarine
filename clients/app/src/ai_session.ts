@@ -4,6 +4,7 @@ import { clearDrafts, dropDraft, hasDraft } from "./ai_drafts";
 import { hostFor } from "./extensions/hosts";
 import type { ProposedRecord } from "./extensions/host";
 import type { Store } from "./store";
+import { LOCAL_IDS } from "./store/shared";
 import type { AiAction, AiBlock, AiContext, AiRun, CalendarEvent, DeviceLoopOffer, Task } from "./types";
 import { nowLine } from "./device_time";
 import type { CanvasSpot } from "./point_context";
@@ -71,7 +72,42 @@ export interface Thread {
   noteText?: boolean | undefined;
   // It left the AI chat widget with unsent text, so a card shows it.
   kept?: boolean;
+  // Where the text it is about was drawn, for a thread without an anchor.
+  place?: Place | undefined;
+  // Asked from the header's search field, so its card hangs under it.
+  hung?: boolean | undefined;
+  // Opened again after a reload, before what it is about has been named.
+  unnamed?: boolean | undefined;
+  // The phone's card of it was closed.
+  closed?: boolean;
+  // Opened again after a reload: the ids its last message was sent with, or
+  // null when that message went with text the tab doesn't keep.
+  asked?: AiContext | null | undefined;
 }
+
+// A pane's selector and the index of a block of text in it.
+export interface Place { pane: string; block: number }
+
+// A card as this tab keeps it for a reload. It holds ids and no text, because
+// the text may be encrypted; the messages come from the server again.
+interface KeptCard extends Pick<Thread, "anchor" | "also" | "route" | "place" | "spot" | "noteText" | "hung" | "asked"> {
+  conversation: string;
+  context: AiContext;
+  named: boolean;
+  // The conversation of the card it was started from.
+  parent: string | undefined;
+  active: boolean;
+  // It showed above the composer of a narrow window.
+  phone: boolean;
+}
+// `driven`: the running runs whose model this page calls.
+interface KeptCards { owner: string; cards: KeptCard[]; driven: string[] }
+
+const KEPT_CONTEXT = ["task_ids", "event_ids", "page_ids", "project_ids", "days", "records", "page_id", "extension_id", "screen", "timezone", "search_first"] as const;
+const keptOf = (context: AiContext | undefined): AiContext => Object.fromEntries(KEPT_CONTEXT.flatMap((k) => (context?.[k] ? [[k, context[k]]] : [])));
+
+// Whether a route holds text the user wrote: the words of a search, or a tag.
+export const routeHasText = (route: string) => ["search", "tag"].includes(route.split("/")[0]);
 
 // What a question goes with. `fromNotes`: the parts that hold note text.
 // `highlight`: the text the person selected, which `context.selection` may
@@ -80,7 +116,7 @@ export interface Thread {
 interface Sent { context: AiContext; fromNotes: ("selection" | "days" | "labels" | "found_notes")[]; highlight?: string | undefined; said: boolean; retries?: string }
 export interface Queued { id: string; prompt: string; sent: Sent }
 
-export type Branch = Pick<Thread, "context" | "label" | "kind" | "anchor" | "also" | "others" | "route" | "parent" | "spot" | "noteText">;
+export type Branch = Pick<Thread, "context" | "label" | "kind" | "anchor" | "also" | "others" | "route" | "parent" | "spot" | "noteText" | "place" | "hung">;
 
 let threadCount = 0;
 let queuedCount = 0;
@@ -95,6 +131,7 @@ export const LIVE_CHECK_MS = 5000;
 // A thread worth keeping on screen: it has messages, is waiting, failed,
 // was started about something, or holds unsent text.
 export const hasContent = (t: Thread) => !!(t.runs.length || t.busy || t.queued.length || t.error || t.label || t.kept);
+const conversationOf = (t: Thread | undefined) => t?.runs.at(-1)?.conversation_id;
 
 // A run's answer as blocks. A run from before answers had them shows its
 // reply, and its question apart from it.
@@ -116,10 +153,9 @@ export function offersNext(t: Thread): boolean {
 
 // The AI conversations and the changes they proposed, kept apart from what
 // shows them: closing a thread leaves its proposals on the screens they
-// change. After a reload the conversations start over, and the proposals
-// still waiting come back from the server. Thread objects keep their
-// identity until closed or restarted, so views keyed on them keep their own
-// state.
+// change. After a reload the open cards and the proposals still waiting come
+// back from the server. Thread objects keep their identity until closed or
+// restarted, so views keyed on them keep their own state.
 export class AiSession {
   threads: Thread[] = [newThread()];
   active = this.threads[0].id;
@@ -160,6 +196,9 @@ export class AiSession {
     const i = thread.runs.findIndex((r) => r.id === run.id);
     thread.runs = i < 0 ? [...thread.runs, run] : thread.runs.map((r, n) => (n === i ? run : r));
     for (const action of run.actions) this.actions.set(action.id, action);
+    if (run.status !== "running") this.driven.delete(run.id);
+    // Not for each piece of a reply's text.
+    if (i < 0 || run.status !== "running") this.keep();
     // A draft for encrypted notes is sealed here as soon as it comes, not at the next sync.
     if (run.actions.some((a) => a.auto_apply && a.status === "proposed" && a.tool === "notes_create")) void this.applyWaiting();
     this.store.changed();
@@ -169,7 +208,11 @@ export class AiSession {
   branch(from: Branch = {}): Thread {
     const thread = newThread(from);
     this.threads = [...this.threads.filter((t) => hasContent(t) || t.id === this.chatId), thread];
+    // A narrow window shows one card, so this one closes the one before.
+    const before = this.find(this.active);
+    if (before && this.phoneTrays.size) before.closed = true;
     this.active = thread.id;
+    this.keep();
     this.store.changed();
     return thread;
   }
@@ -186,6 +229,7 @@ export class AiSession {
     if (!this.threads.includes(thread)) this.threads.push(thread);
     this.chatId = thread.id;
     if (this.active === thread.id || !this.find(this.active)) this.writeElsewhere();
+    this.keep();
     this.store.changed();
     return thread;
   }
@@ -193,34 +237,166 @@ export class AiSession {
   // Opens a saved conversation in the AI chat widget. Answers false when it
   // no longer exists.
   async resumeChat(conversation: string): Promise<boolean> {
-    const held = this.threads.find((t) => t.runs.some((r) => r.conversation_id === conversation));
-    if (held) { this.openInChat(held.id); return true; }
     const generation = this.store.generation;
     const before = this.chatId;
-    let runs: AiRun[];
-    try {
-      runs = await this.store.api.aiConversation(conversation);
-    } catch (e) {
-      if (!(e instanceof ApiError && e.status === 404)) throw e;
-      runs = [];
-    }
+    const thread = await this.load(conversation);
     // Another conversation was opened there meanwhile.
     if (this.store.stale(generation) || this.chatId !== before) return true;
-    if (!runs.length) return false;
-    const thread = newThread({ runs });
-    this.threads = [...this.threads, thread];
-    this.openInChat(thread.id);
-    const last = runs.at(-1)!;
-    if (last.status === "running") {
-      thread.busy = true;
-      void this.poll(thread, last, generation);
-    }
+    if (!thread) return false;
+    this.openInChat(this.add(thread).id);
     return true;
+  }
+
+  private holding(conversation: string | undefined) {
+    return this.threads.find((t) => t.runs.some((r) => r.conversation_id === conversation));
+  }
+
+  // The thread of a saved conversation, not yet among `threads` when it had
+  // to be fetched. Null when the conversation no longer exists.
+  private async load(conversation: string, from: Partial<Thread> = {}): Promise<Thread | null> {
+    const held = this.holding(conversation);
+    if (held) return held;
+    try {
+      const runs = await this.store.api.aiConversation(conversation);
+      return runs.length ? newThread({ runs, ...from }) : null;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    }
+  }
+
+  // Adds a loaded thread and follows its running reply. Answers the thread
+  // that has the conversation, which may have been opened meanwhile.
+  private add(thread: Thread): Thread {
+    const held = this.holding(conversationOf(thread));
+    if (held) return held;
+    this.threads = [...this.threads, thread];
+    const last = thread.runs.at(-1);
+    if (last?.status === "running") {
+      thread.busy = true;
+      void this.poll(thread, last, this.store.generation);
+    }
+    return thread;
+  }
+
+  // The cards kept in this tab that are not open again yet, and the runs a
+  // page before this one drove, read once for the open person and workspace.
+  private readFor: string | null = null;
+  private unopened: KeptCard[] = [];
+  private leftRuns = new Set<string>();
+  private driven = new Set<string>();
+  private readCards(owner: string) {
+    if (this.readFor === owner) return;
+    this.readFor = owner;
+    let kept: KeptCards | null = null;
+    try { kept = JSON.parse(this.store.openCards || "null"); } catch { /* starts with none */ }
+    const mine = kept?.owner === owner ? kept : null;
+    this.unopened = mine?.cards ?? [];
+    this.leftRuns = new Set(mine?.driven);
+  }
+
+  private keep() {
+    const owner = this.store.keptKey("ai_cards");
+    if (!owner) return;
+    this.readCards(owner);
+    const cards = [...this.unopened, ...this.threads.flatMap((t) => this.cardOf(t) ?? [])];
+    const driven = [...this.leftRuns, ...this.driven];
+    const kept: KeptCards = { owner, cards, driven };
+    // A record made on this device has its server id by the next load.
+    const text = cards.length || driven.length ? JSON.stringify(kept).replace(LOCAL_IDS, (id) => this.store.serverId(id)) : null;
+    if (text !== this.store.openCards) this.store.openCards = text;
+  }
+
+  private cardOf(t: Thread): KeptCard | null {
+    const conversation = conversationOf(t);
+    if (!conversation || t.id === this.chatId || t.closed) return null;
+    const context = keptOf(t.context);
+    // The days of a thread about note text were read from that text.
+    if (t.noteText) delete context.days;
+    const { anchor, also, place, spot, noteText, hung } = t;
+    const route = t.route && routeHasText(t.route) ? undefined : t.route;
+    const active = t.id === this.active;
+    return { conversation, context, asked: this.askedOf(t), named: !!(t.label || t.unnamed), anchor, also, route, place, spot, noteText, hung, parent: conversationOf(this.find(t.parent)), active, phone: active && (this.phoneTrays.size > 0 || this.cardWaiting) };
+  }
+
+  private askedOf(t: Thread): AiContext | null | undefined {
+    const sent = this.sentWith.get(t.runs.at(-1)!.id)?.context;
+    if (!sent) return t.asked;
+    // A day's own text is made again from its date.
+    const isDay = !t.noteText && !!(t.anchor || t.context?.days) && sent.selection === t.context?.selection;
+    const fromText = sent.found_notes || (t.noteText && sent.days) || (sent.selection && !isDay);
+    return fromText ? null : keptOf(sent);
+  }
+
+  // The trays of a narrow window that show the active thread's card.
+  private phoneTrays = new Set<symbol>();
+  // The card a narrow window showed before a reload is loaded, and waits for
+  // a tray to show it.
+  cardWaiting = false;
+  // `shown` is null on a wide window, whose cards show beside the page.
+  cardIn(tray: symbol, shown: boolean | null) {
+    const was = this.phoneTrays.delete(tray);
+    if (shown) this.phoneTrays.add(tray);
+    if (shown !== false) this.thread.closed = false;
+    else if (was && !this.phoneTrays.size) this.thread.closed = true;
+    this.keep();
+  }
+
+  // Opens the cards from before a reload again. One that can't be fetched
+  // stays kept until the workspace next loads.
+  private reopening = -1;
+  private async reopen() {
+    const owner = this.store.keptKey("ai_cards");
+    const generation = this.store.generation;
+    if (!owner || !this.store.aiEnabled || this.reopening === generation) return;
+    this.readCards(owner);
+    if (!this.unopened.length && !this.leftRuns.size) return;
+    this.reopening = generation;
+    try {
+      await this.endLeftRuns();
+      const loaded = await Promise.all(this.unopened.map(async (card) => {
+        const { context, asked, anchor, also, route, place, spot, noteText, hung, named } = card;
+        try {
+          return { card, thread: await this.load(card.conversation, { context, asked, anchor, also, route, place, spot, noteText, hung, unnamed: named }) };
+        } catch {
+          return null;
+        }
+      }));
+      if (this.store.stale(generation)) return;
+      const opened = loaded.flatMap((l) => {
+        // One deleted in History meanwhile is no longer kept.
+        if (!l || !this.unopened.includes(l.card)) return [];
+        this.unopened = this.unopened.filter((c) => c !== l.card);
+        return l.thread ? [{ card: l.card, thread: this.add(l.thread) }] : [];
+      });
+      const blank = !hasContent(this.thread) && !hasDraft(this.active);
+      for (const { card, thread } of opened) {
+        if (thread.id === this.chatId) continue;
+        thread.parent ??= this.holding(card.parent)?.id;
+        if (!card.active || !blank) continue;
+        this.active = thread.id;
+        this.cardWaiting = card.phone;
+      }
+      this.keep();
+      this.store.changed();
+    } finally {
+      if (this.reopening === generation) this.reopening = -1;
+    }
+  }
+
+  // A run whose model the page called stopped with that page.
+  private async endLeftRuns() {
+    if (!this.leftRuns.size) return;
+    const { api } = this.store;
+    const { endLeftRun } = await import("./device_loop");
+    await Promise.all([...this.leftRuns].map(async (id) => { if (await endLeftRun(api, id)) this.leftRuns.delete(id); }));
   }
 
   // A conversation was deleted in History, so its next message starts another.
   forget(conversation: string) {
+    this.unopened = this.unopened.filter((c) => c.conversation !== conversation);
     for (const t of this.threads) if (t.runs.some((r) => r.conversation_id === conversation)) this.restart(t.id);
+    this.keep();
   }
 
   private writeElsewhere() {
@@ -252,6 +428,7 @@ export class AiSession {
   focus(id: string) {
     if (this.active === id || !this.find(id)) return;
     this.active = id;
+    this.keep();
     this.store.changed();
   }
 
@@ -259,12 +436,14 @@ export class AiSession {
   // of it stay open on their own.
   close(id: string) {
     dropDraft(id);
+    this.cardWaiting = false;
     this.threads = this.threads.filter((t) => t.id !== id);
     if (!this.find(this.active)) {
       const last = this.threads.filter((t) => t.id !== this.chatId).at(-1);
       if (last) this.active = last.id;
       else this.writeElsewhere();
     }
+    this.keep();
     this.store.changed();
   }
 
@@ -349,16 +528,19 @@ export class AiSession {
   // route and selection of now. `screen` stands in for a run whose context
   // this session did not send, such as one from history; `said` as in ask().
   async retry(run: AiRun, screen: AiContext, threadId?: string, off: ReadonlySet<keyof AiContext> = new Set(), said = false): Promise<boolean> {
+    const thread = this.find(threadId) || this.thread;
     const sent = this.sentWith.get(run.id);
-    if (!sent) return this.ask(run.prompt, screen, threadId, off, said, run.id);
-    return this.send(this.find(threadId) || this.thread, run.prompt, { ...sent, retries: run.id }, false);
+    if (!sent) return this.ask(run.prompt, thread.asked ?? screen, thread.id, off, said, run.id);
+    return this.send(thread, run.prompt, { ...sent, retries: run.id }, false);
   }
+  // Not after a reload that dropped text the run was about.
+  canRetry(run: AiRun, thread: Thread) { return this.sentWith.has(run.id) || thread.asked !== null; }
 
   // Whether the latest message has buttons that send what the screen shows
   // now: an answer's options, or Try again on a run from history.
   sendsScreen(t: Thread): boolean {
     const run = t.runs.at(-1);
-    return offersNext(t) || (!t.busy && run?.status === "failed" && !this.sentWith.has(run.id));
+    return offersNext(t) || (!t.busy && run?.status === "failed" && !this.sentWith.has(run.id) && t.asked === undefined);
   }
 
   private async send(thread: Thread, prompt: string, sent: Sent, first = true): Promise<boolean> {
@@ -453,6 +635,7 @@ export class AiSession {
       const store = this.store;
       // Drafts are the assistant's alone, as `makes_draft` on the server.
       const drafts = !context.light && !context.capture;
+      this.driven.add(runId);
       void import("./device_loop").then(async (m) => m.driveDeviceRun(drafts ? await m.draftingApi(store, runId) : store.api, offer, opening));
     }
     this.sentWith.set(run.id, sent);
@@ -742,6 +925,7 @@ export class AiSession {
   // ones this session already has keep their newer state. `again`: asked
   // once more, after a run this device does not follow ended.
   async loadProposals(again = false) {
+    void this.reopen();
     if (this.loaded && !again) return;
     this.loaded = true;
     const generation = this.store.generation;
@@ -887,9 +1071,10 @@ export class AiSession {
     for (const [key, bulk] of this.bulks) if (!bulk.running && !kept.some((p) => key.startsWith(p))) this.bulks.delete(key);
     // noteText goes with the context: without it an encrypted note's text is
     // sent without the opt-in.
-    const { id, context, noteText, label, kind, also, others: labels, anchor, route, parent, spot } = thread;
-    const fresh: Thread = { id, runs: [], busy: false, queued: [], error: null, context, noteText, label, kind, also, others: labels, anchor, route, parent, spot };
+    const { id, context, noteText, label, kind, also, others: labels, anchor, route, parent, spot, place, hung, unnamed } = thread;
+    const fresh: Thread = { id, runs: [], busy: false, queued: [], error: null, context, noteText, label, kind, also, others: labels, anchor, route, parent, spot, place, hung, unnamed };
     this.threads = this.threads.map((t) => (t === thread ? fresh : t));
+    this.keep();
     this.store.changed();
   }
 
@@ -904,6 +1089,11 @@ export class AiSession {
     this.notePages.clear();
     this.parked.clear();
     this.sentWith.clear();
+    this.readFor = null;
+    this.unopened = [];
+    this.leftRuns.clear();
+    this.driven.clear();
+    this.cardWaiting = false;
   }
 }
 

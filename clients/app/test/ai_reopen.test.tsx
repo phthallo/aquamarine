@@ -1,0 +1,372 @@
+// @vitest-environment jsdom
+import { describe, it, expect, afterEach, beforeAll, vi } from "vitest";
+import { render, cleanup, fireEvent, within } from "@solidjs/testing-library";
+import { Store } from "../src/store";
+import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
+import { App } from "../src/app";
+import { setAskMode } from "../src/ask_mode";
+import { keysFor } from "../src/collection_keys";
+import { preload } from "./preload";
+import { narrowWindow } from "./screen_media";
+// The app loads its screens with a dynamic import.
+beforeAll(() => preload("screens/today", "screens/views", "screens/calendar", "screens/pages", "screens/ai_anchored", "device_loop"));
+
+vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null }));
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+globalThis.PointerEvent ??= class extends MouseEvent {
+  pointerId: number;
+  constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 0; }
+} as unknown as typeof PointerEvent;
+
+const { elementsFromPoint } = document;
+const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const found = (selector: string) => vi.waitFor(() => document.querySelector<HTMLElement>(selector) ?? Promise.reject(new Error(`no ${selector}`)));
+const card = () => document.querySelector<HTMLElement>(".ai-card");
+const row = (id = "t1") => document.querySelector<HTMLElement>(`.content [data-ref="task:${id}"]`)!;
+
+interface Run { id: string; conversation_id: string; prompt: string; reply: string | null; status: string; error: string | null; question: null; actions: unknown[]; created_at: string; device_loop?: unknown }
+
+// A server whose runs the test ends itself. It outlives a reload, as do the
+// browser's localStorage and the tab's sessionStorage.
+function world({ data = {}, device = false }: { data?: Record<string, unknown>; device?: boolean } = {}) {
+  const server = fakeServer({ aiEnabled: true, ...data });
+  const ai = fakeAi(server, []);
+  const runs: Run[] = [];
+  const asked: Record<string, any>[] = [];
+  const it = { server, runs, asked, offline: false, persisted: memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), session: memoryStorage(), store: null as unknown as Store };
+  const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+    const path = new URL(String(url)).pathname.replace(/^\/api\/v1/, "");
+    const body = init.body && typeof init.body === "string" ? JSON.parse(init.body) : null;
+    if (path === "/ai/runs" && init.method === "POST") {
+      asked.push(body);
+      const id = `r${runs.length + 1}`;
+      const run: Run = { id, conversation_id: body.conversation_id ?? id, prompt: body.prompt, reply: null, status: "running", error: null, question: null, actions: [], created_at: "2026-12-25T00:00:00Z" };
+      runs.push(run);
+      return json(device ? { ...run, device_loop: { run_id: id, instructions: body.prompt, system_prompt: "", provider_id: "p1", tools: [] } } : run, 202);
+    }
+    const [, id, rest] = path.match(/^\/ai\/runs\/(r\d+)(?:\/(\w+))?$/) ?? [];
+    if (id) {
+      if (it.offline) throw new TypeError("Failed to fetch");
+      const run = runs.find((r) => r.id === id);
+      if (rest === "conversation") {
+        const all = runs.filter((r) => r.conversation_id === id);
+        return all.length ? json(all) : json({ error: "not found" }, 404);
+      }
+      if (rest === "finish" && run) Object.assign(run, { reply: body.reply, status: body.failed ? "failed" : "done", error: body.error });
+      return run ? json(run) : json({ error: "not found" }, 404);
+    }
+    // The model on this device never answers.
+    if (String(url).startsWith("http://localhost:11434/")) return new Promise<Response>(() => {});
+    return ai.fetch(url, init);
+  };
+  const load = async (route = "inbox") => {
+    location.hash = `#/${route}`;
+    it.store = new Store(it.persisted, { fetch, session: it.session });
+    render(() => <App store={it.store} />);
+    await it.store.refresh();
+    await found(".app");
+    await wait();
+  };
+  // The page goes away without running any clean-up, so what the tab kept is
+  // read first.
+  const reload = async (route = "inbox") => {
+    const kept = it.session.getItem("ai_cards");
+    leave();
+    it.session = memoryStorage(kept == null ? {} : { ai_cards: kept });
+    await load(route);
+  };
+  const leave = () => {
+    it.store.stop();
+    cleanup();
+    setAskMode(false);
+    document.body.replaceChildren();
+  };
+  const finish = (id: string, reply: string) => Object.assign(runs.find((r) => r.id === id)!, { status: "done", reply });
+  return Object.assign(it, { load, reload, finish });
+}
+
+function type(input: HTMLTextAreaElement, text: string) {
+  fireEvent.input(input, { target: { value: text } });
+  fireEvent.keyDown(input, { key: "Enter" });
+}
+
+async function askAbout(task: HTMLElement, text: string) {
+  await found(".ai-pill-ask");
+  fireEvent.focusIn(task);
+  fireEvent.keyDown(document.querySelector(".ai-pill-ask .ai-knob")!, { key: "Enter" });
+  type((await found(".ai-card")).querySelector("textarea")!, text);
+  await vi.waitFor(() => expect(card()!.querySelector(".ai-prompt")?.textContent).toBe(text));
+}
+
+const WILL_BE_SENT = "The selected text will be sent to your AI model.";
+function encrypt(store: Store) {
+  const keys = keysFor(store);
+  keys.ready = async () => {};
+  keys.encrypted = () => true;
+}
+// Text selected while an AI field has focus, or before the first press in a
+// pane, doesn't count (screen_context.ts).
+async function highlight(el: Element) {
+  fireEvent.pointerDown(el);
+  (document.activeElement as HTMLElement | null)?.blur();
+  document.getSelection()!.selectAllChildren(el);
+  document.dispatchEvent(new Event("selectionchange"));
+  await wait();
+}
+
+const note = [{ id: "n1", title: "Call", body: "Notes from today.\n\nTheo wants posters", tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" }];
+
+// Drags the crosshair onto a paragraph of the note.
+async function askAboutParagraph(text: string) {
+  const knob = await found(".ai-pill-ask .ai-knob");
+  const paragraph = await vi.waitFor(() => [...document.querySelectorAll(".prose p")].find((p) => p.textContent === text) ?? Promise.reject(new Error("no paragraph")));
+  document.elementsFromPoint = () => [paragraph];
+  fireEvent.pointerDown(knob, { button: 0, pointerId: 1, clientX: 10, clientY: 10 });
+  fireEvent.pointerMove(knob, { pointerId: 1, clientX: 300, clientY: 200 });
+  fireEvent.pointerUp(knob, { pointerId: 1, clientX: 300, clientY: 200 });
+  type((await found(".ai-card")).querySelector("textarea")!, "is that doable?");
+  await vi.waitFor(() => expect(card()!.querySelector(".ai-prompt")?.textContent).toBe("is that doable?"));
+}
+
+let open: ReturnType<typeof world> | null = null;
+const start = (options?: Parameters<typeof world>[0]) => (open = world(options));
+
+afterEach(() => {
+  open?.store.stop();
+  open = null;
+  cleanup();
+  setAskMode(false);
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(navigator, "locks");
+  document.elementsFromPoint = elementsFromPoint;
+  document.body.replaceChildren();
+  location.hash = "";
+});
+
+describe("open answers after a reload, on a wide window", () => {
+  it("shows the card about the same task again and goes on with its reply", async () => {
+    const w = start();
+    await w.load();
+    await askAbout(row(), "split it up");
+    w.runs[0].reply = "First,";
+    await w.reload();
+
+    const again = await found(".ai-card");
+    expect(again.querySelector(".ctx")!.textContent).toContain("Buy milk");
+    expect(again.querySelector(".ai-prompt")!.textContent).toBe("split it up");
+    await vi.waitFor(() => expect(again.textContent).toContain("First,"));
+    expect(again.querySelector(".ai-busy")).not.toBeNull();
+    expect(again.contains(document.activeElement)).toBe(false);
+
+    w.finish("r1", "First, buy a carton.");
+    await vi.waitFor(() => expect(again.textContent).toContain("First, buy a carton."));
+    expect(again.querySelector(".ai-busy")).toBeNull();
+
+    type(again.querySelector("textarea")!, "and then");
+    await vi.waitFor(() => expect(w.asked).toHaveLength(2));
+    expect(w.asked[1]).toMatchObject({ conversation_id: "r1", context: { task_ids: ["t1"] } });
+  });
+
+  it("shows a reply that ended during the reload", async () => {
+    const w = start();
+    await w.load();
+    await askAbout(row(), "split it up");
+    w.finish("r1", "Buy a carton.");
+    await w.reload();
+    await vi.waitFor(() => expect(card()?.textContent).toContain("Buy a carton."));
+    expect(card()!.querySelector(".ai-busy")).toBeNull();
+  });
+
+  it("keeps a closed card closed, and drops one whose conversation was deleted", async () => {
+    const w = start({ data: { tasks: [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }, { id: "t2", title: "Call Sam", status: "inbox", position: 2, tags: [] }] } });
+    await w.load();
+    await askAbout(row(), "split it up");
+    w.finish("r1", "Buy a carton.");
+    await vi.waitFor(() => expect(card()!.textContent).toContain("Buy a carton."));
+    fireEvent.keyDown(card()!.querySelector("textarea")!, { key: "Escape" });
+    await vi.waitFor(() => expect(card()).toBeNull());
+    await askAbout(row("t2"), "when");
+    w.finish("r2", "Today.");
+    await w.reload();
+    await vi.waitFor(() => expect(card()?.textContent).toContain("Today."));
+    expect(document.querySelectorAll(".ai-card")).toHaveLength(1);
+
+    w.runs.length = 0;
+    await w.reload();
+    await wait(100);
+    expect(card()).toBeNull();
+    expect(w.session.getItem("ai_cards")).toBeNull();
+  });
+
+  it("shows the card without its task when the task is gone", async () => {
+    const w = start();
+    await w.load();
+    await askAbout(row(), "split it up");
+    w.finish("r1", "Buy a carton.");
+    w.server.state.tasks.length = 0;
+    await w.reload();
+    await vi.waitFor(() => expect(card()?.textContent).toContain("Buy a carton."));
+  });
+
+  it("keeps a card that couldn't be fetched, and shows it at the next sync that can", async () => {
+    const w = start();
+    await w.load();
+    await askAbout(row(), "split it up");
+    w.finish("r1", "Buy a carton.");
+    w.offline = true;
+    await w.reload();
+    await wait(100);
+    expect(card()).toBeNull();
+    w.offline = false;
+    await w.store.refresh();
+    await vi.waitFor(() => expect(card()?.textContent).toContain("Buy a carton."));
+  });
+
+  it("keeps ids and no words, and its next message about an encrypted note goes without the selected text", async () => {
+    const w = start();
+    await w.load();
+    const thread = w.store.ai.branch({ context: { screen: "notes", page_ids: ["p1"], days: ["2026-12-24"], selection: "secret plan" }, label: "secret plan", anchor: '[data-ref="page:p1"]', route: "search/secret plan", noteText: true });
+    // The person took the selected text off this message.
+    await w.store.ai.ask("what about the secret plan", {}, thread.id, new Set(["selection"]));
+    const kept = w.session.getItem("ai_cards")!;
+    expect(kept).toContain("p1");
+    expect(kept).not.toMatch(/secret|2026-12-24/);
+    w.finish("r1", "Start on Monday.");
+    await w.reload();
+    const again = await found(".ai-card");
+    encrypt(w.store);
+    const input = again.querySelector("textarea")!;
+    type(input, "and then");
+    await vi.waitFor(() => expect(w.asked).toHaveLength(2));
+    expect(w.asked[1].context).toMatchObject({ page_ids: ["p1"] });
+    expect(w.asked[1].context).not.toHaveProperty("selection");
+    w.finish("r2", "Ask Theo.");
+    await vi.waitFor(() => expect(again.textContent).toContain("Ask Theo."));
+
+    // Text highlighted now goes, and the card says so first.
+    await highlight(row());
+    expect(within(again).queryByText(WILL_BE_SENT)).toBeNull();
+    fireEvent.input(input, { target: { value: "and this" } });
+    await within(again).findByText(WILL_BE_SENT);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await vi.waitFor(() => expect(w.asked).toHaveLength(3));
+    expect(w.asked[2].context.selection).toContain("Buy milk");
+  });
+
+  it("points a card about a paragraph at it again, and still does after the note was left", async () => {
+    const rects = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return this.matches(".prose p") ? new DOMRect(300, 200 + 40 * [...document.querySelectorAll(".prose p")].indexOf(this), 300, 30) : new DOMRect();
+    });
+    try {
+      const w = start({ data: { pages: note } });
+      await w.load("page/n1");
+      await askAboutParagraph("Theo wants posters");
+      w.finish("r1", "Yes.");
+      const line = () => document.querySelector(".ai-wires .line")?.getAttribute("d") || "";
+      // The line ends beside the second paragraph, which is 240 to 270 down.
+      const pointsAtIt = () => vi.waitFor(() => expect(line()).toMatch(/ (300|600),2[4-6]\d$/));
+      await pointsAtIt();
+      await w.reload("page/n1");
+      await pointsAtIt();
+      location.hash = "#/inbox";
+      await vi.waitFor(() => expect(line()).toBe(""));
+      location.hash = "#/page/n1";
+      await pointsAtIt();
+    } finally {
+      rects.mockRestore();
+    }
+  });
+
+  it("shows nothing after a sign-out, or to another person", async () => {
+    const w = start();
+    await w.load();
+    await askAbout(row(), "split it up");
+    const kept = w.session.getItem("ai_cards");
+    expect(kept).not.toBeNull();
+    w.server.me.user.id = "u2";
+    await w.reload();
+    await wait(100);
+    expect(card()).toBeNull();
+
+    w.session.setItem("ai_cards", kept!);
+    await w.store.signOut();
+    expect(w.session.getItem("ai_cards")).toBeNull();
+  });
+});
+
+describe("a reply this device's model was writing", () => {
+  const device = { device: true, data: { providerKey: { kind: "openai", base_url: "http://localhost:11434/v1", model: "llama3.1", api_key: null } } };
+
+  it("says that it stopped, and Try again asks once more", async () => {
+    const w = start(device);
+    await w.load();
+    await askAbout(row(), "split it up");
+    await w.reload();
+    await vi.waitFor(() => expect(card()?.querySelector(".ai-error")?.textContent).toContain("The answer stopped because the app was reloaded."));
+    expect(w.asked).toHaveLength(1);
+    // It asks with what the first message went with, not with text highlighted now.
+    encrypt(w.store);
+    await highlight(row());
+    await wait(100);
+    expect(within(card()!).queryByText(WILL_BE_SENT)).toBeNull();
+    fireEvent.click([...card()!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Try again")!);
+    await vi.waitFor(() => expect(w.asked).toHaveLength(2));
+    expect(w.asked[1]).toMatchObject({ prompt: "split it up", context: { task_ids: ["t1"] } });
+    expect(w.asked[1].context).not.toHaveProperty("selection");
+  });
+
+  it("offers no Try again for a question about a paragraph, whose text the tab didn't keep", async () => {
+    const w = start({ ...device, data: { ...device.data, pages: note } });
+    await w.load("page/n1");
+    await askAboutParagraph("Theo wants posters");
+    expect(w.asked[0].context.selection).toBe("Theo wants posters");
+    await w.reload("page/n1");
+    await vi.waitFor(() => expect(card()?.querySelector(".ai-error")?.textContent).toContain("The answer stopped because the app was reloaded."));
+    expect([...card()!.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Try again");
+  });
+
+  it("leaves a reply that another tab is writing", async () => {
+    const w = start(device);
+    await w.load();
+    await askAbout(row(), "split it up");
+    // Another tab holds the run's lock. jsdom has no Web Locks.
+    const locks = {
+      request: async (name: string, options: { ifAvailable?: boolean }, run: (lock: unknown) => unknown) => run(options.ifAvailable && name.includes("run:r1") ? null : {}),
+      query: async () => ({ held: [] })
+    };
+    Object.defineProperty(navigator, "locks", { value: locks, configurable: true });
+    await w.reload();
+    await found(".ai-card .ai-busy");
+    await wait(100);
+    expect(w.runs[0].status).toBe("running");
+  });
+});
+
+describe("an open answer after a reload, on a narrow window", () => {
+  const box = () => document.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
+  const ask = async (text: string) => {
+    fireEvent.focusIn(row());
+    fireEvent.keyDown(document.activeElement || document, { key: "j", ctrlKey: true });
+    await found(".today-tray textarea");
+    type(box(), text);
+    await vi.waitFor(() => expect(document.querySelector(".ai-answer .ai-prompt")?.textContent).toBe(text));
+  };
+
+  it("shows above the write box again without opening the keyboard, and stays away once closed", async () => {
+    narrowWindow();
+    const w = start();
+    await w.load();
+    await ask("split it up");
+    w.finish("r1", "Buy a carton.");
+    await w.reload();
+    await vi.waitFor(() => expect(document.querySelector(".ai-answer")?.textContent).toContain("Buy a carton."));
+    expect(document.activeElement).not.toBe(box());
+
+    fireEvent.keyDown(document.querySelector(".ai-answer")!, { key: "Escape" });
+    await vi.waitFor(() => expect(document.querySelector(".ai-answer")).toBeNull());
+    await w.reload();
+    await wait(100);
+    expect(document.querySelector(".ai-answer")).toBeNull();
+  });
+});

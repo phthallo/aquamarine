@@ -7,11 +7,11 @@ import { safeEdges } from "~/ui/safe_edges";
 import { cn } from "~/lib/utils";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { Thread } from "../ai_session";
+import type { Place, Thread } from "../ai_session";
 import { draftOf } from "../ai_drafts";
 import { chatPane } from "../ask_mode";
 import { motionOff } from "../eink";
-import { hasContent, mergeContext, sameRoute } from "../ai_session";
+import { hasContent, mergeContext, routeHasText, sameRoute } from "../ai_session";
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
 import { keepFocus } from "../keep_focus";
@@ -22,7 +22,7 @@ import { REF_KEYS } from "../ai_refs";
 import { screenContext } from "../screen_context";
 import { placedViews } from "../extensions/placed";
 import { screenName } from "./workspace";
-import { attrIs, contextAt, findWords, type Pointed, type Words } from "../point_context";
+import { attrIs, BLOCKS, contextAt, findWords, type Pointed, type Words } from "../point_context";
 import "../styles/ai_anchored.css";
 
 // The AI on wide windows (restored by the owner on 2026-12-19): a small ask
@@ -97,6 +97,15 @@ const STACK_SHOWN = 2;
 const PILL_PLACE = ["--ai-pill-bottom", "--ai-pill-right", "--ai-pill-width", "--ai-pill-rest"];
 
 type Box = { x: number; y: number; w: number; h: number };
+// Where `el` is drawn, for finding it after a reload: its pane, and its
+// place among the pane's blocks of text (-1 for the pane itself).
+function placeOf(el: Element): Place | undefined {
+  const leaf = el.closest<HTMLElement>(".leaf");
+  if (!leaf) return undefined;
+  const { route, kind } = leaf.dataset;
+  const pane = leaf.matches(".main-leaf") ? ".leaf.main-leaf" : route && !routeHasText(route) ? `.leaf${attrIs("data-route", route)}` : `.leaf${attrIs("data-kind", kind ?? "")}`;
+  return { pane, block: [...leaf.querySelectorAll(BLOCKS)].indexOf(el) };
+}
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const boxOf = (r: DOMRect): Box => ({ x: r.left, y: r.top, w: r.width, h: r.height });
 type Area = { left: number; top: number; right: number; bottom: number };
@@ -155,8 +164,6 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   const moved = new Map<string, { x: number; y: number }>();
   const anchors = new Map<string, Element>();
   const wordsOf = new Map<string, Words>();
-  // Threads asked from the header's field, whose cards hang under it.
-  const hung = new Set<string>();
   // Where each card was last put, and what it was last pointed at.
   const placed = new Map<string, { x: number; y: number }>();
   const found = new Map<string, { key: string; els: Element[] }>();
@@ -280,7 +287,14 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     const onPage = (selector: string) => [...document.querySelectorAll(selector)].find((e) => outsideAi(e) && !e.closest(".side"));
     const out: Element[] = [];
     if (held?.isConnected) out.push(held);
-    else if (t.anchor) {
+    // Words changed in a note that is still open point at nothing.
+    else if (t.place && !words?.root.isConnected) {
+      const pane = document.querySelector(t.place.pane);
+      const block = pane?.querySelectorAll(BLOCKS)[t.place.block];
+      // The pane itself until its text is drawn.
+      if (block) anchors.set(t.id, (held = block));
+      if (block || pane) out.push(block ?? pane!);
+    } else if (t.anchor) {
       const el = onPage(t.anchor);
       if (el) out.push(el);
     }
@@ -382,7 +396,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     const wanted = (m: (typeof measured)[number], w: number, h: number, shut: boolean) => {
       const { t, rects } = m;
       if (m.pin) return m.pin;
-      if (!shut && rects.length && hung.has(t.id)) return { x: rects[0]!.left, y: rects[0]!.bottom + 6 };
+      if (!shut && rects.length && t.hung) return { x: rects[0]!.left, y: rects[0]!.bottom + 6 };
       if (!shut && rects.length) return beside(m, h, area, `${vw} ${vh} ${area.left}`);
       const last = shut || t === stray || m.targets.length ? undefined : placed.get(t.id);
       return last ?? (bar ? { x: bar.left + bar.width / 2 - w / 2, y: bar.top - CARD_GAP / 2 - h } : { x: area.right - w, y: area.bottom - h });
@@ -390,7 +404,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     // A card being dragged keeps the spot under the pointer and the others
     // step aside. Then the oldest go first, so a new card doesn't move them.
     const dragged = [...moved.keys()].reverse();
-    const order = [...dragged.flatMap((key) => measured.filter((m) => m.pin && m.key === key)), ...measured.filter((m) => !m.pin && hung.has(m.t.id)), ...measured.filter((m) => !m.pin && !hung.has(m.t.id))];
+    const order = [...dragged.flatMap((key) => measured.filter((m) => m.pin && m.key === key)), ...measured.filter((m) => !m.pin && m.t.hung), ...measured.filter((m) => !m.pin && !m.t.hung)];
     const folded = new Set(order.filter((m) => m.t === stray && opened() !== m.t.id));
     // An extension's whole page is a target too, and can't be stepped past.
     const frames = placedViews(props.store).map((v) => v.frame);
@@ -410,7 +424,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
         const shut = folded.has(m);
         const size: Size = shut ? heads.get(m.t.id) ?? { w: m.w, h: HEAD_HEIGHT, stack: 0 } : m;
         const { w, h, stack } = size;
-        const own = !m.pin && (shut || !(hung.has(m.t.id) && m.rects.length));
+        const own = !m.pin && (shut || !(m.t.hung && m.rects.length));
         const at = wanted(m, w, h, shut);
         const within = own ? area : { ...area, left: EDGE, top: EDGE };
         const free = (others: Box[]) => freeSpot(at, size, within, [...others, ...(m.pin ? [] : pop), ...(own ? [...titles, ...composer] : [])], own ? [...targets, ...days, ...(shut ? [toolbar] : [])] : [], shut ? HEAD_CLIMB : 0);
@@ -444,7 +458,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
       const height = `${Math.round(room - m.stack)}px`;
       if (m.el.style.getPropertyValue("--ai-card-room") !== height) m.el.style.setProperty("--ai-card-room", height);
       // An extension's page that shows the changes among its entries gets no line.
-      if (!hung.has(t.id) && !folded.has(m)) for (const { el, r } of m.lines) {
+      if (!t.hung && !folded.has(m)) for (const { el, r } of m.lines) {
         if (frames.some((f) => f === el)) continue;
         const right = r.left + r.width / 2 > x + w / 2;
         const x1 = right ? x + w : x, y1 = y + 18;
@@ -533,7 +547,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   // what was kept about it.
   const forget = (id: string) => {
     if (ai().find(id)) return;
-    for (const m of [cards, moved, anchors, placed, found, wordsOf, hung, settled, full, heads, homes]) m.delete(id);
+    for (const m of [cards, moved, anchors, placed, found, wordsOf, settled, full, heads, homes]) m.delete(id);
     moved.delete(awayKey(id));
   };
 
@@ -621,7 +635,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   function open(pointed: Pointed, parent?: string, at?: { x: number; y: number }, rest: Pointed[] = []) {
     const also = rest.length ? rest.flatMap((p) => (p.anchor ? [p.anchor] : [])) : undefined;
     const others = rest.length ? rest.map((p) => p.label) : undefined;
-    const thread = props.store.ai.branch({ context: pointed.context, label: pointed.label, kind: pointed.kind, anchor: pointed.anchor, also, others, route: pointed.route, parent, spot: pointed.spot, noteText: [pointed, ...rest].some((p) => p.noteText) });
+    const thread = props.store.ai.branch({ context: pointed.context, label: pointed.label, kind: pointed.kind, anchor: pointed.anchor, also, others, route: pointed.route, parent, spot: pointed.spot, place: pointed.anchor || !pointed.el ? undefined : placeOf(pointed.el), noteText: [pointed, ...rest].some((p) => p.noteText) });
     if (pointed.el) anchors.set(thread.id, pointed.el);
     if (pointed.words) wordsOf.set(thread.id, pointed.words);
     if (at) moved.set(thread.id, at);
@@ -665,9 +679,8 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   }
 
   function askFrom(text: string, field: Element, said: boolean) {
-    const thread = props.store.ai.branch({ route: props.route() });
+    const thread = props.store.ai.branch({ route: props.route(), anchor: ".head-search", hung: true });
     anchors.set(thread.id, field);
-    hung.add(thread.id);
     void props.store.ai.ask(text, context(), thread.id, undefined, said);
     requestAnimationFrame(() => cards.get(thread.id)?.querySelector<HTMLTextAreaElement>("textarea")?.focus());
   }
