@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use chrono::{Datelike, Months, NaiveDate, NaiveDateTime, NaiveTime};
 use regex::{Captures, Regex};
 
-use crate::recurrence::{self, DayRange};
+use crate::recurrence::{self, JoinedDays};
 
 pub mod intent;
 mod lead;
@@ -29,6 +29,7 @@ const D: &str = "[0-9]";
 struct Patterns {
     repeat: Regex,
     midnight: Regex,
+    length_for: Regex,
     minutes: Regex,
     hours: Regex,
     priority_word: Regex,
@@ -48,6 +49,7 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
             r"(?mi)\b(?:every{S}+(day|week ?day|week|month)|(daily|weekdays|weekly|monthly))\b"
         )),
         midnight: re(format!(r"(?mi)\bat{S}+24:00\b")),
+        length_for: re(format!(r"(?mi)(?:^|{S})for\b")),
         minutes: re(format!(
             r"(?mi)(?:^|{S})({D}{{1,3}}){S}?(m|min|mins|minutes?)\b"
         )),
@@ -158,6 +160,12 @@ pub fn parse_line(
 /// in "conference mon-fri".
 struct Marked {
     line: String,
+    /// The day that a range or a list of days is due. The line then has no
+    /// other date.
+    day: Option<NaiveDate>,
+    /// The day the line says its repeat starts on, which may be none of the
+    /// repeat's own days.
+    start: Option<NaiveDate>,
     /// The last day of the repeat.
     until: Option<NaiveDate>,
     /// The words of each character, in order.
@@ -175,7 +183,7 @@ impl Marked {
     ) -> Self {
         static NOT_A_DATE: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(&format!(
-                r"(?i)\b(?:({}|{})|except(?:[\t ]+for)?|excluding|but[\t ]+not)[\t ]+(?:on[\t ]+)?",
+                r"(?i)\b(?:({}|{})|(starting|starts|from|beginning)|except(?:[\t ]+for)?|excluding|but[\t ]+not)[\t ]+(?:on[\t ]+)?",
                 recurrence::UNTIL,
                 recurrence::ENDING
             ))
@@ -184,20 +192,22 @@ impl Marked {
         let mut line = recurrence::days_spelled(line);
         let mut marked = Self {
             line: String::new(),
+            day: None,
+            start: None,
             until: None,
             words: Vec::new(),
         };
         let mut spans: Vec<(Range<usize>, String, String)> = Vec::new();
         if recurrence::title_phrase(&line, today).is_none() {
             let phrases = |text: &str| phrases::adjacent(text, today, order);
-            match recurrence::day_range(&line, today, phrases) {
-                Some(DayRange::Repeats(every)) => line = every.into(),
+            match recurrence::joined_days(&line, today, phrases) {
+                Some(JoinedDays::Repeat(every)) => line = every.into(),
                 once => {
-                    if let Some(DayRange::Once(ranges, day)) = once {
-                        let mut day = day.map(|day| format!(" {day}"));
+                    if let Some(JoinedDays::Once(ranges, day)) = once {
+                        marked.day = day;
                         spans.extend(ranges.into_iter().map(|days| {
                             let words = line[days.clone()].to_string();
-                            (days, words, day.take().unwrap_or_default())
+                            (days, words, String::new())
                         }));
                     }
                     marked.mark(&line, spans);
@@ -206,29 +216,42 @@ impl Marked {
             }
         }
         let line = &*line;
-        let start = recurrence::first_day(line, today).unwrap_or(today);
+        let first_day = recurrence::first_day(line, today).unwrap_or(today);
         for caps in NOT_A_DATE.captures_iter(line) {
             let word = caps.get(0).expect("group 0");
             if recurrence::in_days(line, word.start()) {
                 continue;
             }
             // Some rules take the word into the phrase.
-            let Some((found, date)) = phrases::adjacent(&line[word.start()..], today, order)
+            let Some((found, date)) = phrases::adjacent(line, today, order)
                 .into_iter()
-                .filter(|found| found.from <= word.len())
+                .filter(|found| (word.start()..=word.end()).contains(&found.from))
                 .find_map(|found| found.date.map(|date| (found, date)))
             else {
                 continue;
             };
-            let span = word.start()..word.start() + found.to;
+            let span = word.start()..found.to;
             let dated = matches!(found.day, Some(DayKind::MonthDay | DayKind::Iso));
             let ends_repeat = marked.until.is_none()
                 && caps.get(1).is_some()
                 && recurrence::repeat_ending(line, &word.range(), span.end, dated)
                     .and_then(|repeat| rule_of(&line[repeat]))
-                    .is_some_and(|rule| date >= rule.aligned_day(start));
-            if ends_repeat {
-                marked.until = Some(date);
+                    .is_some_and(|rule| {
+                        date >= rule.aligned_day(marked.start.unwrap_or(first_day))
+                    });
+            let starts_repeat = marked.start.is_none()
+                && caps.get(2).is_some()
+                && recurrence::repeat_starting(line, &word.range(), span.end, dated)
+                    .is_some_and(|repeat| rule_of(&line[repeat]).is_some());
+            if caps.get(2).is_some() && !starts_repeat {
+                continue;
+            }
+            if ends_repeat || starts_repeat {
+                if starts_repeat {
+                    marked.start = Some(date);
+                } else {
+                    marked.until = Some(date);
+                }
                 let time = |time: NaiveTime| time.format("%H:%M");
                 let clock = match (found.time, found.end) {
                     (Some(from), Some(to)) => format!(" {}-{}", time(from), time(to)),
@@ -265,15 +288,32 @@ impl Marked {
         self.line = out;
     }
 
-    /// `text` with the words in their places again, without a repeat's end or
-    /// the gap that a date taken out leaves before a comma or a bracket.
+    /// `text` with the words in their places again, without a repeat's first
+    /// or last day.
     fn unmark(&self, text: &str) -> String {
         let marks = ('\u{E000}'..='\u{F8FF}').zip(&self.words);
-        marks.fold(squeeze_spaces(text), |text, (mark, words)| {
-            text.replace(&format!("{mark} ,"), &format!("{mark},"))
-                .replace(&format!("{mark} )"), &format!("{mark})"))
-                .replace(mark, words)
+        marks.fold(text.to_string(), |text, (mark, words)| {
+            text.replace(mark, words)
         })
+    }
+
+    /// `unmark`, without the gaps that the words taken out leave: "gym ,
+    /// except 4 jan", "gym ( )".
+    fn title(&self, text: &str) -> String {
+        let mut title = squeeze_spaces(&self.unmark(text));
+        for (gap, closed) in [
+            (" ,", ","),
+            (" :", ":"),
+            (" )", ")"),
+            ("( ", "("),
+            (" ()", ""),
+            ("()", ""),
+        ] {
+            if !self.line.contains(gap) {
+                title = title.replace(gap, closed);
+            }
+        }
+        title
     }
 }
 
@@ -323,6 +363,9 @@ fn parse_rest(
     // A task's repeat cannot hold a number of times, so "for 10 weeks" stays
     // in the title.
     let named = r.recurrence.as_deref().and_then(recurrence::Rule::parse);
+    if let (Some(rule), Some(start)) = (days.as_ref().or(named.as_ref()), marked.start) {
+        r.due_on = Some(rule.aligned_day(start));
+    }
     if let (Some(rule), Some(until)) = (days.clone().or(named), marked.until) {
         days = Some(recurrence::Rule {
             until: Some(until),
@@ -337,6 +380,16 @@ fn parse_rest(
         }
         valid
     };
+    let source = title;
+    let title = remove(&source, &p.length_for, |c| {
+        let word = c.get(0).expect("group 0");
+        leads_to_length(
+            &source[word.end()..],
+            blank(&source[..word.start()]),
+            today,
+            order,
+        )
+    });
     let title = remove(&title, &p.minutes, |c| length(number(&c[1]).into()));
     let title = remove(&title, &p.hours, |c| {
         let hours: f64 = c[1].parse().unwrap_or(0.0);
@@ -374,7 +427,7 @@ fn parse_rest(
         midnight = true;
         true
     });
-    let (title, day, clock) = day_and_time(&title, today, order);
+    let (title, day, clock) = day_and_time(&title, marked.day, today, order);
     if day.is_some() {
         r.due_on = day;
     }
@@ -428,11 +481,11 @@ fn parse_rest(
     r.scheduled_at = clock
         .or(midnight.then_some(NaiveTime::MIN))
         .map(|time| day.and_time(time));
-    let squeezed = squeeze_spaces(&marked.unmark(&title));
-    let mut trimmed = strip(&squeezed);
+    let closed = marked.title(&title);
+    let mut trimmed = strip(&closed);
     // "Every monday: bins", without the repeat.
-    if r.recurrence.is_some() {
-        trimmed = trimmed.trim_start_matches([':', ' ']);
+    if repeated || r.recurrence.is_some() {
+        trimmed = trimmed.trim_start_matches([':', ',', ' ']);
     }
     let asked = without_reminder(trimmed);
     let trimmed = asked.as_deref().unwrap_or(trimmed);
@@ -440,6 +493,36 @@ fn parse_rest(
         r.title = trimmed.to_string();
     }
     r
+}
+
+/// Whether the "for" before `after` goes with a length that a task can have:
+/// "for 45 min", "for 45 min with sam", but not "for 2 hours parking", where
+/// it belongs to "parking". `first` says that it starts the line ("for 45 min
+/// gym"), so it has no words to join.
+fn leads_to_length(after: &str, first: bool, today: NaiveDate, order: Option<DateOrder>) -> bool {
+    static NO_NOUN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^(?:about|after|alone|and|around|at|before|by|during|each|every|from|in|inside|last|max|near|next|on|online|or|outside|per|then|this|to|today|together|tonight|total|until|w|while|with)\b",
+        )
+        .expect("a valid pattern")
+    });
+    let length = |re: &Regex, unit: f64| {
+        let caps = re.captures(after)?;
+        let whole = caps.get(0).filter(|whole| whole.start() == 0)?;
+        Some((whole.end(), caps[1].parse().unwrap_or(0.0) * unit))
+    };
+    let p = &*PATTERNS;
+    let Some((end, minutes)) = length(&p.minutes, 1.0).or_else(|| length(&p.hours, 60.0)) else {
+        return false;
+    };
+    let rest = after[end..].trim_start();
+    let noun = !first
+        && rest.starts_with(|c: char| c.is_alphabetic())
+        && !NO_NOUN.is_match(rest)
+        && !phrases::adjacent(rest, today, order)
+            .iter()
+            .any(|found| found.from == 0);
+    (1.0..=1440.0).contains(&minutes) && !noun
 }
 
 /// `title` without the words that ask for a reminder, once its day and time
@@ -487,7 +570,7 @@ pub fn event_line(
         phrase.rule.until = marked.until.or(phrase.rule.until);
         text = phrase.rest;
         // Read below as the event's day.
-        if let Some(start) = phrase.start {
+        if let Some(start) = marked.start.or(phrase.start) {
             text.push_str(&format!(" {start}"));
             dated = true;
         }
@@ -495,7 +578,10 @@ pub fn event_line(
     }
     let found = phrases::adjacent(&text, today, order);
     let time = found.iter().find(|p| p.time.is_some());
-    let own = past::own_day(&text, today, &found);
+    let own = match marked.day {
+        Some(_) => None,
+        None => past::own_day(&text, today, &found),
+    };
     // "The other night" names no day, so its time stays in the title.
     let unnamed = own.as_ref().is_some_and(|day| day.date.is_none());
     let own = own.and_then(|day| Some((day.date?, day.part, day.span)));
@@ -686,25 +772,35 @@ pub fn time_range(text: &str) -> Option<(Range<usize>, (u32, u32), i64)> {
 /// The day and the time a task line names, and the line without them. Of
 /// several days the first written correctly wins, and a misspelt one
 /// ("fridy") counts only when there is none; the time is the day's own, or
-/// else the first one in the line.
+/// else the first one in the line. `known` is the day when it is read already
+/// and only the time is left to find.
 fn day_and_time(
     text: &str,
+    known: Option<NaiveDate>,
     today: NaiveDate,
     order: Option<DateOrder>,
 ) -> (String, Option<NaiveDate>, Option<NaiveTime>) {
-    let found = phrases::adjacent(text, today, order);
+    let mut found = phrases::adjacent(text, today, order);
+    if known.is_some() {
+        found.retain(|f| f.date.is_none());
+    }
     let day = found
         .iter()
         .filter(|f| f.date.is_some())
         .min_by_key(|f| f.typo);
     // "dinner last night 7pm": the time is not today's, and a task is not
     // planned for a day already gone.
-    if day.is_none() && past::own_day(text, today, &found).is_some() {
+    if day.is_none() && known.is_none() && past::own_day(text, today, &found).is_some() {
         return (text.to_string(), None, None);
     }
     let time = day
         .filter(|d| d.time.is_some())
         .or_else(|| found.iter().find(|f| f.time.is_some()));
+    // "Gym mon 7am and wed 8am" needs both of its days.
+    let main = day.or(time.filter(|_| known.is_some()));
+    if let Some(main) = main.filter(|f| recurrence::beside_day(text, f.from..f.to)) {
+        return (text.to_string(), main.date.or(known), main.time);
+    }
     let mut spans: Vec<Range<usize>> = day
         .iter()
         .chain(&time)
@@ -719,7 +815,8 @@ fn day_and_time(
         kept = span.end;
     }
     rest.push_str(&text[kept..]);
-    (rest, day.and_then(|d| d.date), time.and_then(|t| t.time))
+    let date = day.and_then(|d| d.date).or(known);
+    (rest, date, time.and_then(|t| t.time))
 }
 
 /// The project a "#word" or "@word" names: by keyword, or by its name with
@@ -1829,7 +1926,7 @@ mod tests {
     #[test]
     fn a_day_range_starts_on_the_first_of_its_days_still_to_come() {
         let work_week = Some("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR");
-        let (tue, wed, fri, sat) = (3, 4, 6, 7);
+        let (mon, tue, wed, fri, sat) = (2, 3, 4, 6, 7);
         let mut wrong = Vec::new();
         for (today, line, title, rule, due) in [
             (wed, "standup mon-fri 9am", "standup", work_week, 4),
@@ -1866,6 +1963,13 @@ mod tests {
                 "standup thu-fri this week",
                 None,
                 5,
+            ),
+            (
+                mon,
+                "cabin fri-mon this week",
+                "cabin fri-mon this week",
+                None,
+                6,
             ),
         ] {
             let (today, due) = (date(2026, 11, today), date(2026, 11, due));
@@ -1914,6 +2018,401 @@ mod tests {
             let r = parsed(line);
             assert_eq!((r.title.as_str(), r.recurrence), (line, None), "{line}");
         }
+    }
+
+    /// Each line with its title, repeat and due day as a task, and with the
+    /// first day it names as an event's day.
+    #[test]
+    fn a_repeat_with_a_first_day_is_due_on_the_first_of_its_days_from_then() {
+        let jan = |day| date(2027, 1, day);
+        let mut wrong = Vec::new();
+        for (line, title, rule, due, day) in [
+            // 12 Jan is a Tuesday.
+            (
+                "gym every monday starting 12 jan",
+                "gym",
+                "weekly",
+                jan(18),
+                jan(12),
+            ),
+            (
+                "gym every monday, starting 12 jan 7pm",
+                "gym",
+                "weekly",
+                jan(18),
+                jan(12),
+            ),
+            (
+                "gym every monday from 12 jan",
+                "gym",
+                "weekly",
+                jan(18),
+                jan(12),
+            ),
+            (
+                "starting 12 jan gym every monday",
+                "gym",
+                "weekly",
+                jan(18),
+                jan(12),
+            ),
+            (
+                "every monday starting 12 jan: gym",
+                "gym",
+                "weekly",
+                jan(18),
+                jan(12),
+            ),
+            (
+                "gym every monday starting 12 jan until 30 mar",
+                "gym",
+                "FREQ=WEEKLY;BYDAY=MO;UNTIL=20270330",
+                jan(18),
+                jan(12),
+            ),
+            (
+                "gym every weekday starting 9 jan",
+                "gym",
+                "weekdays",
+                jan(11),
+                jan(9),
+            ),
+            (
+                "gym weekly starting 12 jan",
+                "gym",
+                "weekly",
+                jan(12),
+                jan(12),
+            ),
+            // 4 May is a Tuesday, and 3 March a Wednesday.
+            (
+                "gym every monday starting 4 may",
+                "gym",
+                "weekly",
+                date(2027, 5, 10),
+                date(2027, 5, 4),
+            ),
+            (
+                "gym every monday from march 3",
+                "gym",
+                "weekly",
+                date(2027, 3, 8),
+                date(2027, 3, 3),
+            ),
+            (
+                "gym every day starting tomorrow",
+                "gym",
+                "daily",
+                date(2026, 11, 4),
+                date(2026, 11, 4),
+            ),
+            (
+                "gym daily from friday",
+                "gym",
+                "daily",
+                date(2026, 11, 6),
+                date(2026, 11, 6),
+            ),
+            (
+                "gym every wed starting next week",
+                "gym",
+                "weekly",
+                date(2026, 11, 11),
+                date(2026, 11, 9),
+            ),
+            (
+                "standup mon-fri 9am starting 9 jan",
+                "standup",
+                "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+                jan(11),
+                jan(9),
+            ),
+            // Not where the repeat starts.
+            (
+                "print from friday notes every week",
+                "print from friday notes",
+                "weekly",
+                date(2026, 11, 6),
+                date(2026, 11, 6),
+            ),
+        ] {
+            let r = parsed(line);
+            if (r.title.as_str(), r.recurrence.as_deref(), r.due_on)
+                != (title, Some(rule), Some(due))
+            {
+                wrong.push(format!("{line}: {r:?}"));
+            }
+            let (event, repeat) = event_line(line, TUESDAY, None, &projects());
+            if (event.title.as_str(), event.due_on) != (title, Some(day)) || repeat.is_none() {
+                wrong.push(format!("{line} as an event: {event:?} {repeat:?}"));
+            }
+        }
+        let r = parsed("gym every monday starting 12 jan 7pm");
+        assert_eq!(r.scheduled_at, at(2027, 1, 18, 19, 0));
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn a_repeat_or_length_taken_out_leaves_no_mark_in_the_title() {
+        let mut wrong = Vec::new();
+        for (line, title) in [
+            ("gym every monday, except 4 jan", "gym, except 4 jan"),
+            ("gym every day, with sam", "gym, with sam"),
+            ("yoga every tue, thu: bring mat", "yoga: bring mat"),
+            ("gym (every monday)", "gym"),
+            ("gym (with sam every monday)", "gym (with sam)"),
+            ("Every Wednesday, Friday: gym", "gym"),
+            ("every monday, gym", "gym"),
+            ("daily: meds", "meds"),
+            ("gym every tue 7pm for 45 min", "gym"),
+            ("study mon-fri 7pm for 2 hours", "study"),
+        ] {
+            let r = parsed(line);
+            if r.title != title || r.recurrence.is_none() {
+                wrong.push(format!("{line}: {r:?}"));
+            }
+            let (event, repeat) = event_line(line, TUESDAY, None, &[]);
+            if event.title != title || repeat.is_none() {
+                wrong.push(format!("{line} as an event: {event:?} {repeat:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// Each line on a Tuesday, with its title, repeat and due day.
+    #[test]
+    fn a_list_of_days_with_a_time_repeats_and_any_other_stays_whole() {
+        let mon_wed_fri = Some("FREQ=WEEKLY;BYDAY=MO,WE,FR");
+        let mut wrong = Vec::new();
+        for (line, title, rule, due) in [
+            ("gym mon wed fri 7am", "gym", mon_wed_fri, Some(4)),
+            ("gym mon, wed and fri 7am", "gym", mon_wed_fri, Some(4)),
+            (
+                "gym on monday, wednesday, friday at 6:30",
+                "gym",
+                mon_wed_fri,
+                Some(4),
+            ),
+            ("7am gym mon/wed/fri", "gym", mon_wed_fri, Some(4)),
+            (
+                "gym mon, wed-fri 7am",
+                "gym",
+                Some("FREQ=WEEKLY;BYDAY=MO,WE,TH,FR"),
+                Some(4),
+            ),
+            // No time, or two days.
+            (
+                "gym mon, wed and fri",
+                "gym mon, wed and fri",
+                None,
+                Some(4),
+            ),
+            ("gym tues and thurs", "gym tues and thurs", None, Some(5)),
+            ("gym mon and wed 7am", "gym mon and wed", None, Some(4)),
+            ("gym tue/thu 7am", "gym tue/thu", None, Some(5)),
+            ("gym fri, wed", "gym fri, wed", None, Some(4)),
+            (
+                "mon, wed and fri: gym",
+                "mon, wed and fri: gym",
+                None,
+                Some(4),
+            ),
+            ("call ana mon or tue", "call ana mon or tue", None, Some(9)),
+            (
+                "call ana mon, wed or fri 7am",
+                "call ana mon, wed or fri",
+                None,
+                Some(4),
+            ),
+            (
+                "exams mon, wed and fri 9am",
+                "exams mon, wed and fri",
+                None,
+                Some(4),
+            ),
+            (
+                "gym mon, wed and fri 9am this week",
+                "gym mon, wed and fri this week",
+                None,
+                Some(4),
+            ),
+            (
+                "camp fri and sat 20 nov",
+                "camp fri and sat",
+                None,
+                Some(20),
+            ),
+            (
+                "gym mon and wed starting 20 nov",
+                "gym mon and wed starting 20 nov",
+                None,
+                Some(23),
+            ),
+            (
+                "saw ana last mon and tue",
+                "saw ana last mon and tue",
+                None,
+                None,
+            ),
+            ("gym mon and fri?", "gym mon and fri?", None, Some(6)),
+            (
+                "move gym mon and wed to 9am",
+                "move gym mon and wed to 9am",
+                None,
+                Some(4),
+            ),
+            // Days with a time each.
+            (
+                "gym mon 7am and wed 8am",
+                "gym mon 7am and wed 8am",
+                None,
+                Some(9),
+            ),
+            (
+                "gym mon at 7 and wed at 8",
+                "gym mon at 7 and wed at 8",
+                None,
+                Some(9),
+            ),
+            (
+                "gym mon-fri 7am and sat 9am",
+                "gym mon-fri 7am and sat 9am",
+                None,
+                Some(7),
+            ),
+            (
+                "gym mon-fri 7 and sat 9",
+                "gym mon-fri 7 and sat 9",
+                None,
+                Some(9),
+            ),
+            (
+                "gym mon-fri 7am, sat 9am",
+                "gym mon-fri 7am, sat 9am",
+                None,
+                Some(7),
+            ),
+            (
+                "gym sat 9am, mon-fri 7am",
+                "gym sat 9am, mon-fri 7am",
+                None,
+                Some(7),
+            ),
+            (
+                "gym mon and wed 7am, fri 9am",
+                "gym mon and wed 7am, fri 9am",
+                None,
+                Some(6),
+            ),
+            // A first day, which none of the days is.
+            (
+                "starting 12 nov gym mon and wed",
+                "starting 12 nov gym mon and wed",
+                None,
+                Some(16),
+            ),
+            (
+                "gym mon and wed starting 12 nov 7pm",
+                "gym mon and wed starting 12 nov",
+                None,
+                Some(16),
+            ),
+            (
+                "swim tue and thu from next week",
+                "swim tue and thu from next week",
+                None,
+                Some(10),
+            ),
+            (
+                "gym mon and wed starting friday",
+                "gym mon and wed starting friday",
+                None,
+                Some(9),
+            ),
+            // From the day that "next mon" or "next tue" is.
+            (
+                "conference next tue-thu",
+                "conference next tue-thu",
+                None,
+                Some(10),
+            ),
+            (
+                "gym next mon and wed",
+                "gym next mon and wed",
+                None,
+                Some(9),
+            ),
+            // A change to a plan, a booking, or what is over.
+            (
+                "cancel gym mon, wed and fri 7am",
+                "cancel gym mon, wed and fri",
+                None,
+                Some(4),
+            ),
+            (
+                "book court mon, tue and thu 6pm",
+                "book court mon, tue and thu",
+                None,
+                Some(5),
+            ),
+            (
+                "move gym mon, wed, fri 7am",
+                "move gym mon, wed, fri",
+                None,
+                Some(4),
+            ),
+            ("ran mon wed fri 7am", "ran mon wed fri", None, Some(4)),
+            (
+                "finals mon, wed and thu 9am",
+                "finals mon, wed and thu",
+                None,
+                Some(4),
+            ),
+            (
+                "interviews mon, tue and thu 9am",
+                "interviews mon, tue and thu",
+                None,
+                Some(5),
+            ),
+            // Not a list of days.
+            ("the sun sat low", "the sun sat low", None, None),
+            (
+                "read from 3 may be hard",
+                "read from 3 may be hard",
+                None,
+                None,
+            ),
+            (
+                "notes from march 3 meeting",
+                "notes from march 3 meeting",
+                None,
+                None,
+            ),
+            (
+                "sam and priya wed saturday 2pm",
+                "sam and priya wed",
+                None,
+                Some(7),
+            ),
+            (
+                "report due friday, monday call bank",
+                "report, monday call bank",
+                None,
+                Some(6),
+            ),
+        ] {
+            let due = due.map(|day| date(2026, 11, day));
+            let r = parsed(line);
+            if (r.title.as_str(), r.recurrence.as_deref(), r.due_on) != (title, rule, due) {
+                wrong.push(format!("{line}: {r:?}"));
+            }
+            let (event, repeat) = event_line(line, TUESDAY, None, &[]);
+            let day = due.filter(|_| rule.is_none());
+            if (event.title.as_str(), repeat.as_deref(), event.due_on) != (title, rule, day) {
+                wrong.push(format!("{line} as an event: {event:?} {repeat:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]
@@ -1996,6 +2495,34 @@ mod tests {
             assert_eq!((r.title.as_str(), r.duration_minutes), (line, None));
         }
         assert_eq!(parsed("tomorrow").title, "tomorrow");
+    }
+
+    #[test]
+    fn a_for_before_a_length_stays_only_for_the_words_after_it() {
+        let mut wrong = Vec::new();
+        for (line, title, minutes) in [
+            ("pay for 2 hours parking", "pay for parking", 120),
+            ("wait for 45 min bus", "wait for bus", 45),
+            ("gym for 45 min", "gym", 45),
+            ("gym for 45 min #fit", "gym", 45),
+            ("gym for 45 min with sam", "gym with sam", 45),
+            ("gym for 45 min, bring mat", "gym, bring mat", 45),
+            ("gym for 45 min friday 7am", "gym", 45),
+            ("gym for 45 min tomorrow", "gym", 45),
+            ("gym for 45 min every monday", "gym", 45),
+            ("gym for 45 min @ PureGym", "gym", 45),
+            ("for 45 min gym", "gym", 45),
+        ] {
+            let r = parsed(line);
+            if (r.title.as_str(), r.duration_minutes) != (title, Some(minutes)) {
+                wrong.push(format!("{line}: {r:?}"));
+            }
+        }
+        let r = parsed("rent van for 48 hours");
+        if (r.title.as_str(), r.duration_minutes) != ("rent van for 48 hours", None) {
+            wrong.push(format!("{r:?}"));
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]
