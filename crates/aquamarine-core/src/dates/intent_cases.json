@@ -444,9 +444,9 @@
       "text": "my bedtime rutine on weekdays at 9pm - brush teeth 2 min then read for 20 minutes",
       "readings": [
         {"score": 90, "kind": "routine", "name": "Bedtime", "days": "weekdays", "time": "21:00", "steps": [{"name": "Brush teeth", "minutes": 2}, {"name": "Read", "minutes": 20}]},
-        {"score": 35, "kind": "event", "title": "my bedtime rutine on - brush teeth then read for", "date": "2026-11-03", "time": "21:00", "duration_minutes": 20, "repeat": "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", "location": null, "tags": [], "project_id": null},
+        {"score": 35, "kind": "event", "title": "my bedtime rutine on - brush teeth then read", "date": "2026-11-03", "time": "21:00", "duration_minutes": 20, "repeat": "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", "location": null, "tags": [], "project_id": null},
         {"score": 30, "kind": "workflow", "start": {"kind": "schedule", "days": "weekdays", "run_at": "21:00"}, "instructions": "my bedtime rutine on - brush teeth 2 min then read for 20 minutes"},
-        {"score": 10, "kind": "task", "tasks": [{"title": "my bedtime rutine on - brush teeth then read for", "due_on": null, "scheduled_at": "2026-11-03T21:00", "duration_minutes": 20, "priority": 0, "tags": [], "project_id": null, "recurrence": "weekdays", "location": null}]}
+        {"score": 10, "kind": "task", "tasks": [{"title": "my bedtime rutine on - brush teeth then read", "due_on": null, "scheduled_at": "2026-11-03T21:00", "duration_minutes": 20, "priority": 0, "tags": [], "project_id": null, "recurrence": "weekdays", "location": null}]}
       ]
     },
     {

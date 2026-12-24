@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 use chrono::{Datelike, Days, Months, NaiveDate, NaiveTime};
 use regex::{Captures, Regex};
 
+use crate::recurrence;
 use crate::typo::{self, WEEKDAYS};
 
 /// The rule that named a phrase's day, which decides how sure a match is.
@@ -525,18 +526,23 @@ fn hour_of(hour: u32, meridiem: Option<&str>) -> Option<u32> {
 
 /// "may" and "march" are also words ("act 3 may be", "march 3 miles"): as
 /// months they need an ordinal, "of", a year, a capital after the day ("12
-/// May"), "on", "by" or "due" before, or a clock time after.
+/// May"), "on", "by" or "due" before, or a clock time after. "Starting" or
+/// "from" before will do in a line that names a repeat or a list of days.
 fn word_month(m: &Match) -> bool {
     static WORD: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:may|march|mar)\b"));
     static SURE: LazyLock<Regex> =
         LazyLock::new(|| re(r"(?i)\d(?:st|nd|rd|th)\b|\bof\b|\d{4}|(?-i:\d[\t ]+M)"));
     static LEAD: LazyLock<Regex> =
         LazyLock::new(|| re(r"(?i)\b(?:on|by|due|until|till|before)[\t ]+$"));
+    static START: LazyLock<Regex> =
+        LazyLock::new(|| re(r"(?i)\b(?:starting|starts|from|beginning)[\t ]+$"));
     let text = m.whole().as_str();
+    let starts = || START.is_match(m.before()) && recurrence::names_days(m.text);
     WORD.is_match(text)
         && !SURE.is_match(text)
         && !LEAD.is_match(m.before())
         && !TIME_AFTER.is_match(m.after())
+        && !starts()
 }
 
 /// A day of a named month, the next one from today unless a year is given.
