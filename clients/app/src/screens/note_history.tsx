@@ -6,6 +6,7 @@ import { IconButton } from "~/ui/icon-button";
 import type { Store } from "../store";
 import type { Page, PageVersion } from "../types";
 import { diffText } from "../text_diff";
+import { unescaped } from "../references";
 import { fmtDay, fmtTime } from "../format";
 import { dayOf } from "../zone";
 import { attempt, EditedSince, Refused, undoNote } from "../notify";
@@ -21,7 +22,7 @@ function when(store: Store, v: PageVersion) {
 }
 
 // A link to a record reads as its label; the stored text keeps the link.
-const readable = (markdown: string) => markdown.replace(/\[((?:\\.|[^\]\\])*)\]\(aquamarine:[^)\s]+\)/g, "$1");
+const readable = (markdown: string) => markdown.replace(/\[((?:\\.|[^\]\\])*)\]\(aquamarine:[^)\s]+\)/g, (_, label: string) => unescaped(label));
 
 const CURRENT = "current";
 // The server's limits.

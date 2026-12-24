@@ -524,16 +524,17 @@ describe("page", () => {
   it("renders links and backlinks in read mode and opens a missing page as new", async () => {
     const pages = [
       { id: "p1", title: "Trip", body: "# Plan\n\nSee [[Packing]], [[Nowhere]] and [[Node.js]]\n\nPack [the bags](Packing.md)\n\n## Days", links: ["Packing", "Nowhere", "Node.js"], updated_at: "2026-11-01T00:00:00Z" },
-      { id: "p2", title: "Packing", body: "Back to [[Trip]]", links: ["Trip"], updated_at: "2026-11-01T00:00:00Z" }
+      { id: "p2", title: "Packing", body: "- Before [[Trip]], [buy 2\\*4 wood and fix \\_\\_init\\_\\_.py](aquamarine:aquamarine/task-t1)", links: ["Trip"], updated_at: "2026-11-01T00:00:00Z" }
     ];
     const { el, screen } = await open(pages, "p1");
     // One Links section in edit and read mode; the footer no longer counts backlinks.
-    await vi.waitFor(() => expect(linksIn(el, "Links here")).toEqual(["Packing|note|Back to Trip"]));
+    const packing = "Packing|note|Before Trip, buy 2*4 wood and fix __init__.py";
+    await vi.waitFor(() => expect(linksIn(el, "Links here")).toEqual([packing]));
     expect(q(el, ".doc-status").textContent).not.toMatch(/backlink/);
     await showMode(screen, "Read");
     expect([...el.querySelectorAll(".page-outline a")].map((a) => a.textContent)).toEqual(["Plan", "Days"]);
     expect(linksIn(el, "In this note")).toEqual(["Packing|note|", "Node.js|not created yet|", "Nowhere|not created yet|"]);
-    expect(linksIn(el, "Links here")).toEqual(["Packing|note|Back to Trip"]);
+    expect(linksIn(el, "Links here")).toEqual([packing]);
     q<HTMLAnchorElement>(el, 'a.wikilink[data-wiki="Packing"]').click();
     expect(nav.page).toHaveBeenCalledWith("p2");
     // Obsidian's form with wikilinks turned off.

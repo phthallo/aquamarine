@@ -15,6 +15,12 @@ describe("task lines", () => {
     expect(linkTaskLines(body, [{ text: "milk", id: "t1" }, { text: "eggs", id: "t2" }]).body).toBe(want);
   });
 
+  it("keep their formatting and escapes", () => {
+    const body = "- **milk** [2 l]\n1\\. fix \\_\\_init\\_\\_.py";
+    expect(linkTaskLines(body, [{ text: "**milk** [2 l]", id: "t1" }, { text: "fix __init__.py", id: "t2" }]).body)
+      .toBe(`${link("**milk** \\[2 l\\]", "t1")}\n${link("fix \\_\\_init\\_\\_.py", "t2")}`);
+  });
+
   it("are the lines ticking a task ticks", () => {
     const { body } = linkTaskLines("- milk\n- eggs", [{ text: "milk", id: "t1" }]);
     expect(tickTaskLines(body, "t1", true)).toBe("- [x] [milk](aquamarine:aquamarine/task-t1)\n- eggs");

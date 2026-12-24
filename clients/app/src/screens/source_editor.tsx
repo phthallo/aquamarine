@@ -41,6 +41,7 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
       if (at >= 0) view!.dispatch({ changes: { from: at, to: at + markdown.length, insert: link.markdown }, annotations: Transaction.addToHistory.of(false) });
     },
     text: (from, to) => view?.state.sliceDoc(from, to) ?? "",
+    markdown: true,
     caret: () => view?.state.selection.main.head ?? null,
     anchor: (pos) => {
       const c = view!.coordsAtPos(pos);

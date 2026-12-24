@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, untrack, For, Show, type Accessor } from "solid-js";
 import { Portal } from "solid-js/web";
-import { referenceHref, referenceLabel, referenceMarkdown } from "../references";
+import { referenceHref, referenceLabel, referenceMarkdown, referenceOver } from "../references";
 import { BLANK, contextDay, dayGone, dayInContext, daysNamed, lineAt, MASK, maskText, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, typedText, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Place, type Result, type Shown, type SuggestionRef } from "../suggestions";
 import { fmtDate, fmtDay, fmtDayMonth, fmtFullDate, fmtWeekday, isoDate, localDay, noteTitle } from "../format";
 import { dateOrder, datePhrases, type DateOrder } from "../date_phrases";
@@ -179,6 +179,8 @@ export interface SuggestEdit {
   // editor's undo history so a redo still waiting stays.
   relink: (markdown: string, link: Link) => void;
   text: (from: number, to: number) => string;
+  // `text` answers Markdown, as in Source, and not plain words.
+  markdown?: boolean;
   // The selection head, and where `pos` is in the window: null in a line the
   // editor hasn't drawn.
   caret: () => number | null;
@@ -691,10 +693,11 @@ function whenText(stamp: string, format: string) {
   return time ? `${label} ${timeLabel(time, format)}` : label;
 }
 
-// A link to an existing task or event in place of the words.
-function recordLink(r: AiCandidate): Link {
+// A link to an existing task or event in place of the words. `markdown`:
+// `title` holds words cut from the note's Markdown, not plain ones.
+function recordLink(r: AiCandidate, markdown: boolean): Link {
   const id = `${r.kind}-${r.id}`;
-  return { kind: "reference", markdown: referenceMarkdown("", r.title, CORE, id), href: referenceHref(CORE, id), label: referenceLabel("", r.title) };
+  return { kind: "reference", markdown: markdown ? referenceOver(r.title, CORE, id) : referenceMarkdown("", r.title, CORE, id), href: referenceHref(CORE, id), label: referenceLabel("", r.title) };
 }
 
 const RECORD_HREF = /^aquamarine:aquamarine\/(task|event)-/;
@@ -2025,7 +2028,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (closed) {
       if (pageId && !coded) {
         const [start, end] = linkedPart(src, words.text, [...words.text.matchAll(WRITTEN_LINK)].map((m) => ({ start: m.index!, end: m.index! + m[0].length, href: m[1] ?? "" })), title);
-        const link = recordLink({ kind: made.type, id, title: labelled(words.text.slice(start, end)).trim() || title });
+        const own = labelled(words.text.slice(start, end)).trim();
+        const link = recordLink({ kind: made.type, id, title: own || title }, !!own);
         src.linkSaved(pageId, words.text, `${words.text.slice(0, start)}${link.markdown}${start === end ? " " : ""}${words.text.slice(end)}`);
       }
       return null;
@@ -2099,7 +2103,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     // The link's text is the writer's words as typed, not the record's
     // title; a person linked in them is named by the link's text.
     const typed = labelled(text).replace(new RegExp(MASK, "g"), "").replace(/\s+/g, " ").trim();
-    const link = recordLink({ ...record, title: typed || record.title });
+    const link = recordLink({ ...record, title: typed || record.title }, !!typed && !!edit.markdown);
     writing = true;
     let wrote = false;
     try {
@@ -2357,7 +2361,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (!written) { await linkMade(s, made, words, { from: -1, to: -1, text: words }, entry); return; }
       const id = await s.settled(made);
       if (!id) return;
-      const link = recordLink({ kind: "task", id, title: words });
+      const link = recordLink({ kind: "task", id, title: words }, !!edit.markdown);
       edit.relink(a.link!.markdown, link);
       entry.link = { markdown: link.markdown, text: words };
     }));

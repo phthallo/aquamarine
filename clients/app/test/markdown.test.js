@@ -34,6 +34,9 @@ describe("plainText", () => {
     ["![[photo.png]] ![map](map.png) ~~old~~ ==new==", "old new"],
     ["snake_case_name and 2 * 3 * 4", "snake_case_name and 2 * 3 * 4"],
     ["\\*not emphasis\\*", "*not emphasis*"],
+    ["Reply if x \\< 5 or Q\\&amp;A", "Reply if x < 5 or Q&amp;A"],
+    ["Run \\`npm test\\` in `C:\\` or `__tests__`", "Run `npm test` in C:\\ or __tests__"],
+    ["**[Fix \\_\\_init\\_\\_.py](aquamarine:aquamarine/task-t1)** _\\_now_", "Fix __init__.py _now"],
     ["<div align=\"center\">", ""],
     ["</div>", ""]
   ])("reads %j as %j", (line, want) => {
