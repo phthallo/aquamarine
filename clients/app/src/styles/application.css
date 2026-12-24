@@ -422,6 +422,8 @@ input, select, textarea { font: inherit; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* A menu holds focus while none of its items is highlighted; the highlighted item shows where focus is. */
 [role=menu]:focus-visible { outline: none; }
+/* So does a task or event sheet when it opens (focusOnOpen in screens/task_editor.tsx). */
+:is(.task-editor, .event-editor):focus-visible { outline: none; }
 ::placeholder { color: var(--ink-3); }
 /* --ink-3 is under 4.5:1 on a focused fill over --surface, and so is
    --ink-2 in some themes. */

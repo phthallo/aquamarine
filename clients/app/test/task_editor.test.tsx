@@ -687,17 +687,18 @@ describe("event editor", () => {
   });
 });
 
-describe("the on-screen keyboard when a sheet opens", () => {
+describe("focus when a sheet opens", () => {
   const event = { id: "e1", title: "Standup", starts_at: "2026-11-20T10:00:00.000Z", ends_at: "2026-11-20T10:15:00.000Z", timezone: "UTC", all_day: false, tags: [], record_refs: [] };
   const task = { id: "t1", title: "Book ferry", status: "inbox", position: 1, tags: [] };
-  it.each([
-    ["a new task", ".task-editor", "#task-title", (store: Store) => taskEditor(store, {})],
-    ["an existing task", ".task-editor", null, (store: Store) => taskEditor(store, { id: "t1" })],
-    ["a new event", ".event-editor", "#event-title", (store: Store) => eventEditor(store, { start: new Date("2026-11-20T10:00:00Z"), end: new Date("2026-11-20T11:00:00Z"), zone: "UTC" })],
-    ["an existing event", ".event-editor", null, async (store: Store) => eventEditor(store, { event: (await store.calendar("2026-11-20", "2026-11-20")).days[0].events[0]!, zone: "UTC" })]
-  ] as const)("on a touch screen, opening %s focuses its title only when it is new", async (_, sheet, field, openSheet) => {
+  const sheets = [
+    ["a new task", ".task-editor", "New task", "#task-title", (store: Store) => taskEditor(store, {})],
+    ["an existing task", ".task-editor", "Task: Book ferry", null, (store: Store) => taskEditor(store, { id: "t1" })],
+    ["a new event", ".event-editor", "New event", "#event-title", (store: Store) => eventEditor(store, { start: new Date("2026-11-20T10:00:00Z"), end: new Date("2026-11-20T11:00:00Z"), zone: "UTC" })],
+    ["an existing event", ".event-editor", "Event: Standup", null, async (store: Store) => eventEditor(store, { event: (await store.calendar("2026-11-20", "2026-11-20")).days[0].events[0]!, zone: "UTC" })]
+  ] as const;
+  it.each(["coarse", "fine"].flatMap((pointer) => sheets.map((sheet) => [pointer, ...sheet] as const)))("with a %s pointer, %s focuses its title when it is new and else the sheet, named after it", async (pointer, _, sheet, name, field, openSheet) => {
     const matchMedia = window.matchMedia;
-    window.matchMedia = ((query: string) => ({ matches: query === "(pointer: coarse)", media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+    window.matchMedia = ((query: string) => ({ matches: query === `(pointer: ${pointer})`, media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
     const server = fakeServer({ events: [event], tasks: [task] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
@@ -705,6 +706,7 @@ describe("the on-screen keyboard when a sheet opens", () => {
       void openSheet(store);
       const dialog = await vi.waitFor(() => document.querySelector<HTMLElement>(`${sheet}[role=dialog]`) ?? Promise.reject(new Error("no sheet")));
       expect(document.activeElement).toBe(field ? q(dialog, field) : dialog);
+      expect(document.getElementById(dialog.getAttribute("aria-labelledby")!)!.textContent).toBe(name);
     } finally {
       window.matchMedia = matchMedia;
       document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true }));

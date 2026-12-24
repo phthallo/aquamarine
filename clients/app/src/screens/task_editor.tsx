@@ -4,7 +4,6 @@ import { useStore } from "../solid";
 import { isLocal, type Store } from "../store";
 import type { Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
-import { COARSE } from "~/ui/responsive";
 import { Button, buttonVariants } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { attempt, deleteNote, finishTask, notice, skipTask } from "../notify";
@@ -59,12 +58,12 @@ export function withCompletion(task: Task, next: Task): Task {
 }
 
 // A record sheet's onOpenAutoFocus: a new record's title (`field`) takes
-// focus at once, inside the tap, as iOS opens the keyboard only then. On a
-// touch screen an existing record (no `field`) opens without the keyboard.
+// focus at once, inside the tap, as iOS opens the keyboard only then. An
+// existing record (no `field`) focuses the sheet: its first control finishes
+// a task, and its title would open the keyboard on a touch screen.
 export function focusOnOpen(e: Event, field: string | null) {
   const sheet = e.currentTarget as HTMLElement;
   const title = field ? sheet.querySelector<HTMLElement>(field) : null;
-  if (!title && !window.matchMedia?.(COARSE).matches) return;
   e.preventDefault();
   (title ?? sheet).focus({ preventScroll: true });
 }
@@ -572,7 +571,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       onSubmit={(e) => { e.preventDefault(); save(); }}
       onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } }}
     >
-      <DialogTitle class="sr-only">{id ? "Task" : "New task"}</DialogTitle>
+      <DialogTitle class="sr-only">{id ? (existing?.title ? `Task: ${existing.title}` : "Task") : "New task"}</DialogTitle>
       <div class="te-body">
         <div class="te-main">
           <Show when={id ? store().draftError(id) : null}>{(reason) => (
