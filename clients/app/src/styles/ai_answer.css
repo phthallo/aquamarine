@@ -17,9 +17,14 @@
   .ai-answer-foot .ai-link { min-height: 44px; }
 }
 /* On a phone the tray is sticky over Today's timeline, so the card keeps to
-   under a third of the screen and the note's lines above it step aside until
-   it closes. The timeline keeps the rest. */
+   under a third of the screen, or 45% with buttons or records, and the note's
+   lines above it step aside until it closes. The timeline keeps the rest. The
+   buttons stick to the card's end, so a long reply never cuts through them. */
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
-  .ai-answer { max-height: min(30dvh, 300px); }
+  .ai-answer:not(:has(.ai-next, .ai-records)) { max-height: min(30dvh, 300px); }
+  .ai-answer .ai-next { position: sticky; bottom: -12px; margin: 0 0 -6px; padding: 6px 0 12px; background: var(--surface); }
+  .ai-answer:has(.ai-next) .ai-prompt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  /* The docked tray stops at 45% with the write box in it, so it gets the box's 80px on top. */
+  :root[data-phone="on"]:not([data-keyboard]) .app > .today-tray.docked:has(> .ai-answer :is(.ai-next, .ai-records)) { max-height: min(45vh + 80px, 100vh - var(--phone-bar) - var(--safe-top)); }
   .today-tray:has(> .ai-answer) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
 }

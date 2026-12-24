@@ -4,6 +4,7 @@ mod activity;
 mod agents;
 mod agents_done;
 mod ai;
+mod ai_records;
 mod attachments;
 mod audience_agents;
 mod auth;
@@ -103,6 +104,7 @@ pub fn all() -> Vec<Case> {
         site::CASES,
         published::CASES,
         ai::CASES,
+        ai_records::CASES,
         capture_requests::CASES,
         capture_token::CASES,
         journal::CASES,

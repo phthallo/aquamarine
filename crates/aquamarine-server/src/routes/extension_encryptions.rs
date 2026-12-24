@@ -1129,8 +1129,7 @@ async fn redact_ai_history(
     install: &Install,
     collection: &str,
 ) -> Result<(), ApiError> {
-    let listed = Some(collection).filter(|_| install.core());
-    blocks::forget_collection(tx, account, listed).await?;
+    blocks::forget_collection(tx, account, &install.extension_id, collection).await?;
     // A run still going clears its own when it ends (`agent::forget_sealed_text`);
     // clearing it here would take the prompt from a run not yet started.
     if install.core() && collection == PAGES.table {

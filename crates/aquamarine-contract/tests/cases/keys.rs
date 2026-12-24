@@ -231,11 +231,21 @@ pub(super) fn key_grant(
     collection: &str,
     version: u32,
 ) -> Result<Value, String> {
+    extension_key_grant(workspace, holder, signer, (EXTENSION, collection), version)
+}
+
+fn extension_key_grant(
+    workspace: Uuid,
+    holder: &IdentityKey,
+    signer: &Account,
+    (extension, collection): (&str, &str),
+    version: u32,
+) -> Result<Value, String> {
     let ephemeral = public();
     let wrapped = blob()?;
     let message = messages::collection_grant(
         &workspace.to_string(),
-        EXTENSION,
+        extension,
         collection,
         version,
         &holder.encryption_public_key,
@@ -245,7 +255,7 @@ pub(super) fn key_grant(
     Ok(json!({
         "account_id": workspace.to_string(),
         "identity_key_id": holder.id,
-        "extension_id": EXTENSION,
+        "extension_id": extension,
         "collection": collection,
         "key_version": version,
         "ephemeral_public_key": ephemeral,
@@ -732,13 +742,27 @@ pub(super) fn encrypt_core(
     ws: &Workspace,
     collection: &str,
 ) -> Result<PagesKey, String> {
-    let path = format!("/extensions/aquamarine/encryption/{collection}");
+    encrypt(env, ws, EXTENSION, collection)
+}
+
+fn encrypt(
+    env: &Env,
+    ws: &Workspace,
+    extension: &str,
+    collection: &str,
+) -> Result<PagesKey, String> {
+    let path = format!("/extensions/{extension}/encryption/{collection}");
     let desktop = device(env, ws, ws.token.clone())?;
     let (resp, kim) = create_key(env, ws, &desktop)?;
     resp.status(201)?;
-    let records = sealed(&ws.get(&format!("{path}/records"))?)?;
+    let stored = if extension == EXTENSION {
+        format!("{path}/records")
+    } else {
+        format!("/extensions/{extension}/records/{collection}")
+    };
+    let records = sealed(&ws.get(&stored)?)?;
     let attached = sealed(&ws.get(&format!("{path}/attached"))?)?;
-    let grant = key_grant(ws.account_id, &kim.key, &kim, collection, 1)?;
+    let grant = extension_key_grant(ws.account_id, &kim.key, &kim, (extension, collection), 1)?;
     let put = |attached: &[Value]| {
         call(
             env,
@@ -969,10 +993,15 @@ fn encryption_clears_prompts(env: &Env) -> Outcome {
 /// Stored answers keep the ids of the records they show, not the titles of
 /// those encrypted since, nor text that may quote them. A task and a
 /// Google event stay plain and keep theirs. An answer still being written
-/// loses its titles when it ends.
+/// loses its titles, and the reasons beside them, when it ends.
 fn encryption_clears_titles(env: &Env) -> Outcome {
-    for collection in ["pages", "calendar_events"] {
+    for (extension, collection, read) in [
+        (EXTENSION, "pages", "notes_get"),
+        (EXTENSION, "calendar_events", "events_list"),
+        ("people", "people", "people_get"),
+    ] {
         let ws = env.workspace()?;
+        let person = super::extensions::person(&ws)?.replace("people/", "");
         let note = ws.create("/pages", json!({ "title": "Ideas", "body": "Grow beans" }))?;
         let task = ws.create("/tasks", json!({ "title": "Water beans" }))?;
         let day = json!({
@@ -983,22 +1012,39 @@ fn encryption_clears_titles(env: &Env) -> Outcome {
             sqlx::query("INSERT INTO calendar_events (account_id, title, source, starts_at, ends_at, created_at, updated_at) VALUES ($1, 'Swim', 'google', now(), now(), now(), now()) RETURNING id")
                 .bind(ws.account_id),
         )?;
-        let shown = |note_title: Value, event_title: Value| {
+        let google = google.to_string();
+        let shown = |encrypted: &str, reasons: bool| {
+            let title = |id: &str, title: &str| {
+                if id == encrypted {
+                    Value::Null
+                } else {
+                    json!(title)
+                }
+            };
+            let item = |kind: &str, id: &str, name: &str| {
+                let mut item = json!({ "kind": kind, "id": id, "title": title(id, name) });
+                if reasons && id != encrypted {
+                    item["reason"] = json!("Lee asked about it");
+                }
+                item
+            };
             json!([
                 { "type": "records", "title": "This week", "empty": null, "items": [
-                    { "kind": "note", "id": note, "title": note_title },
-                    { "kind": "task", "id": task, "title": "Water beans" },
-                    { "kind": "event", "id": event, "title": event_title },
-                    { "kind": "event", "id": google.to_string(), "title": "Swim" },
+                    item("note", &note, "Ideas"),
+                    item("task", &task, "Water beans"),
+                    item("event", &event, "Dentist"),
+                    item("event", &google, "Swim"),
+                    item("person", &person, "Lee"),
                 ] },
-                { "type": "sources", "notes": [{ "id": note, "title": note_title }], "web": false, "urls": [] },
+                { "type": "sources", "notes": [{ "id": note, "title": title(&note, "Ideas") }], "web": false, "urls": [] },
             ])
         };
-        let plain = shown(json!("Ideas"), json!("Dentist"));
-        let left = match collection {
-            "pages" => shown(Value::Null, json!("Dentist")),
-            _ => shown(json!("Ideas"), Value::Null),
+        let encrypted = match collection {
+            "pages" => &note,
+            "calendar_events" => &event,
+            _ => &person,
         };
+        let plain = shown("", true);
         let mut quoting = plain.clone();
         for block in [
             json!({ "type": "actions", "items": [{ "label": "Open it", "prompt": "Open Ideas" }] }),
@@ -1018,15 +1064,10 @@ fn encryption_clears_titles(env: &Env) -> Outcome {
                     .bind(status.to_string()),
             )
         };
-        let read = if collection == "pages" {
-            "notes_get"
-        } else {
-            "events_list"
-        };
         let other = run("done", "tasks_list", &quoting)?;
         let reader = run("done", read, &quoting)?;
         let going = run("running", "tasks_list", &plain)?;
-        encrypt_core(env, &ws, collection)?;
+        encrypt(env, &ws, extension, collection)?;
         // What the agent, which read the records before, writes after it.
         env.exec(
             sqlx::query("UPDATE ai_runs SET blocks = $2 WHERE id = $1")
@@ -1036,13 +1077,21 @@ fn encryption_clears_titles(env: &Env) -> Outcome {
         ws.post(&format!("/ai/runs/{going}/cancel"), json!({}))?
             .ok()?;
         for (name, id, want) in [
-            ("an answer from other records", other, &left),
-            ("an answer that read them", reader, &json!([])),
-            ("an answer still being written", going, &left),
+            (
+                "an answer from other records",
+                other,
+                shown(encrypted, false),
+            ),
+            ("an answer that read them", reader, json!([])),
+            (
+                "an answer still being written",
+                going,
+                shown(encrypted, true),
+            ),
         ] {
             let kept: Value = env
                 .scalar(sqlx::query_scalar("SELECT blocks FROM ai_runs WHERE id = $1").bind(id))?;
-            if kept != *want {
+            if kept != want {
                 return Err(format!("{collection}: {name} kept {kept}, not {want}"));
             }
         }

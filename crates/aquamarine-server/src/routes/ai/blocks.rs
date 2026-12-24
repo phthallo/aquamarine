@@ -9,10 +9,12 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::browser::suggest;
-use super::workspace::{array, of_workspace};
-use crate::ApiError;
-use crate::params;
+use super::workspace::{array, of_workspace, task_agents};
+use crate::routes::extensions::CORE;
 use crate::routes::tasks::{self, Ws};
+use crate::{ApiError, params, time};
+
+mod record_facts;
 
 pub(super) const SHOW_RECORDS: &str = "show_records";
 pub(super) const SUGGEST_ACTIONS: &str = "suggest_actions";
@@ -36,12 +38,13 @@ const ACTIONS_LIMIT: usize = 3;
 const LABEL_LIMIT: usize = 40;
 const PROMPT_LIMIT: usize = 300;
 const TITLE_LIMIT: usize = 80;
+const REASON_LIMIT: usize = 40;
 
 pub(super) fn definitions() -> [Value; 2] {
     [
         json!({
             "name": SHOW_RECORDS,
-            "description": "Show tasks, events or notes you looked up as a list under your reply, each with its title, date and status, which the user can open. Use it instead of naming them in your reply. For a period with nothing in it, call it with no records.",
+            "description": "Show tasks, events, notes or people you looked up as a list under your reply, each with its title, date and status, which the user can open. Use it instead of naming them in your reply. The app shows overdue tasks first, then the rest by date. For a period with nothing in it, call it with no records.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -52,8 +55,9 @@ pub(super) fn definitions() -> [Value; 2] {
                         "items": {
                             "type": "object",
                             "properties": {
-                                "kind": { "type": "string", "enum": ["task", "event", "note"] },
+                                "kind": { "type": "string", "enum": ["task", "event", "note", "person"] },
                                 "id": { "type": "string", "description": "The id a tool gave you" },
+                                "reason": { "type": "string", "maxLength": REASON_LIMIT, "description": "A few words on why it is in the list, when its title and date don't say, such as \"check-in due today\"" },
                             },
                             "required": ["kind", "id"],
                         },
@@ -65,7 +69,7 @@ pub(super) fn definitions() -> [Value; 2] {
         }),
         json!({
             "name": SUGGEST_ACTIONS,
-            "description": "Offer 1 to 3 next steps as buttons under your reply. A click sends its prompt as the user's next message. Use it instead of writing a next action or an offer in your reply.",
+            "description": "Offer 1 to 3 next steps as buttons under your reply. A click sends its prompt as the user's next message. Prefer a change you can make, such as \"Remind me to call Mira\", over another question. Use it instead of writing a next action or an offer in your reply.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -99,6 +103,19 @@ fn squished(value: Option<&Value>, limit: usize) -> String {
         .chars()
         .take(limit)
         .collect()
+}
+
+/// `text` within `limit` characters, cut after a whole word with "…".
+fn cut_at_word(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    let start: String = text.chars().take(limit).collect();
+    let end = start
+        .rfind(' ')
+        .or_else(|| start.char_indices().last().map(|(at, _)| at))
+        .unwrap_or_default();
+    format!("{}…", start[..end].trim_end_matches([',', ';', ':', ' ']))
 }
 
 /// A `suggest_actions` call as a block, and what the model is told.
@@ -141,11 +158,13 @@ pub(super) async fn records(
     let title = squished(input.get("title"), TITLE_LIMIT);
     let empty = squished(input.get("empty"), 60);
     let mut wanted: Vec<(&'static str, Uuid)> = Vec::new();
+    let mut reasons: Vec<String> = Vec::new();
     for item in array(input.get("records")) {
         let kind = match item.get("kind").and_then(Value::as_str) {
             Some("task") => "task",
             Some("event") => "event",
             Some("note" | "page") => "note",
+            Some("person") => "person",
             _ => continue,
         };
         let Some(id) = item
@@ -157,10 +176,15 @@ pub(super) async fn records(
         };
         if !wanted.contains(&(kind, id)) {
             wanted.push((kind, id));
+            reasons.push(cut_at_word(
+                &squished(item.get("reason"), usize::MAX),
+                REASON_LIMIT,
+            ));
         }
     }
     wanted.truncate(RECORDS_LIMIT);
     let mut found: Map<String, Value> = Map::new();
+    let mut tasks: Vec<Value> = Vec::new();
     for (kind, source) in [
         ("task", ("tasks", "Task", false)),
         ("event", ("calendar_events", "CalendarEvent", false)),
@@ -177,11 +201,27 @@ pub(super) async fn records(
         for record in of_workspace(conn, ws, source, &ids).await? {
             let id = record["id"].as_str().unwrap_or_default().to_string();
             found.insert(format!("{kind}:{id}"), item(kind, &record));
+            if kind == "task" {
+                tasks.push(record);
+            }
+        }
+    }
+    if wanted.iter().any(|(kind, _)| *kind == "person") {
+        for person in task_agents::people(conn, ws.account_id).await? {
+            let record = json!({ "id": person.id, "title": person.names[0] });
+            found.insert(format!("person:{}", person.id), item("person", &record));
         }
     }
     let shown: Vec<Value> = wanted
         .iter()
-        .filter_map(|(kind, id)| found.remove(&format!("{kind}:{id}")))
+        .zip(reasons)
+        .filter_map(|((kind, id), reason)| {
+            let mut item = found.remove(&format!("{kind}:{id}"))?;
+            if !reason.is_empty() {
+                item["reason"] = json!(reason);
+            }
+            Some(item)
+        })
         .collect();
     let missing = wanted.len() - shown.len();
     let mut told = format!(
@@ -194,6 +234,8 @@ pub(super) async fn records(
             " {missing} id(s) were not found and are left out."
         ));
     }
+    let today = time::today(ws.zone).to_string();
+    told.push_str(&record_facts::facts(conn, ws.account_id, &tasks, &today).await?);
     let block = json!({
         "type": "records",
         "title": title,
@@ -203,7 +245,7 @@ pub(super) async fn records(
     Ok((block, told))
 }
 
-/// One record of a list: the same keys for every kind.
+/// One record of a list: the same keys for every kind, before its `reason`.
 fn item(kind: &str, record: &Value) -> Value {
     let text = |key: &str| {
         record
@@ -650,18 +692,24 @@ pub(super) fn only_notes(block: &Value) -> Option<&Vec<Value>> {
     (!items.is_empty() && items.iter().all(|i| i["kind"] == json!("note"))).then_some(items)
 }
 
-/// The app's own collections that can be end-to-end encrypted, each named by
-/// its table, with the kind its records have in a list.
-const SEALED_KINDS: [(&str, &str); 2] = [("pages", "note"), ("calendar_events", "event")];
+/// The collections that can be end-to-end encrypted and whose records show in
+/// lists: the extension, the collection and the kind of its records.
+const SEALED_KINDS: [(&str, &str, &str); 3] = [
+    (CORE, "pages", "note"),
+    (CORE, "calendar_events", "event"),
+    ("people", "people", "person"),
+];
 
 /// Removes from the workspace's stored answers what quotes the records of a
 /// collection that was just end-to-end encrypted: the titles of its records
-/// in lists and sources, and every block with free text, such as buttons and
-/// journal links. The ids stay, so the app still shows the lists.
+/// in lists and sources, every reason in a list, and every block with free
+/// text, such as buttons and journal links. The ids stay, so the app still
+/// shows the lists.
 pub(crate) async fn forget_collection(
     conn: &mut PgConnection,
     account: Uuid,
-    core: Option<&str>,
+    extension: &str,
+    collection: &str,
 ) -> Result<(), sqlx::Error> {
     // Locks the runs still going too: one that ends meanwhile then sees that
     // the collection is encrypted (`forget_sealed_titles`).
@@ -680,51 +728,64 @@ pub(crate) async fn forget_collection(
                     .map(Some)
                     .contains(&b["type"].as_str())
             });
+            for item in blocks
+                .iter_mut()
+                .filter_map(|b| b.get_mut("items")?.as_array_mut())
+                .flatten()
+                .filter_map(Value::as_object_mut)
+            {
+                item.remove("reason");
+            }
         }
     }
-    if let Some(table) = core {
-        forget_titles(conn, &mut left, table).await?;
+    for sealed in SEALED_KINDS {
+        if (sealed.0, sealed.1) == (extension, collection) {
+            forget_titles(conn, &mut left, sealed).await?;
+        }
     }
     store(conn, &stored, &left).await
 }
 
 /// Removes from the stored answer of `run`, which has ended, the titles of
-/// records that were end-to-end encrypted while it ran.
+/// records that are end-to-end encrypted by now, and the reasons beside them.
 pub(super) async fn forget_sealed_titles(
     conn: &mut PgConnection,
     run: Uuid,
 ) -> Result<(), sqlx::Error> {
-    let found: Option<(Uuid, Value, Value)> = sqlx::query_as(
-        "SELECT r.id, r.blocks, i.encrypted_collections FROM ai_runs r \
-         JOIN extension_installs i ON i.account_id = r.account_id AND i.extension_id = 'aquamarine' \
+    let found: Option<(Uuid, Value, Option<Value>)> = sqlx::query_as(
+        "SELECT r.id, r.blocks, (SELECT jsonb_object_agg(i.extension_id, i.encrypted_collections) \
+         FROM extension_installs i WHERE i.account_id = r.account_id) FROM ai_runs r \
          WHERE r.id = $1 AND r.status <> 'running' AND r.blocks <> '[]'::jsonb",
     )
     .bind(run)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((id, blocks, encrypted)) = found else {
+    let Some((id, blocks, Some(encrypted))) = found else {
         return Ok(());
     };
     let stored = [(id, blocks)];
     let mut left = stored.clone();
-    for (table, _) in SEALED_KINDS {
-        if !encrypted[table].is_null() {
-            forget_titles(conn, &mut left, table).await?;
+    for sealed in SEALED_KINDS {
+        if !encrypted[sealed.0][sealed.1].is_null() {
+            forget_titles(conn, &mut left, sealed).await?;
         }
     }
     store(conn, &stored, &left).await
 }
 
-/// Clears the titles of `table`'s records in the blocks of `runs`, as
-/// [`records`] answers an encrypted one. A record that is still plain, such
-/// as an event from Google Calendar, keeps its title.
+/// Clears the titles and reasons of one collection's records in the blocks
+/// of `runs`. A record that is still plain, such as an event from Google
+/// Calendar, keeps them.
 async fn forget_titles(
     conn: &mut PgConnection,
     runs: &mut [(Uuid, Value)],
-    table: &str,
+    (extension, collection, kind): (&str, &str, &str),
 ) -> Result<(), sqlx::Error> {
-    let Some((table, kind)) = SEALED_KINDS.into_iter().find(|(t, _)| *t == table) else {
-        return Ok(());
+    // The app's own collections are tables; an extension's share one.
+    let table = if extension == CORE {
+        collection
+    } else {
+        "extension_records"
     };
     let id_of = |item: &Value| Uuid::parse_str(item["id"].as_str().unwrap_or_default()).ok();
     let mut items: Vec<&mut Value> = runs
@@ -736,7 +797,7 @@ async fn forget_titles(
         return Ok(());
     }
     let plain: HashSet<Uuid> = sqlx::query_scalar::<_, Uuid>(&format!(
-        "SELECT id FROM {table} WHERE id = ANY($1) AND ciphertext IS NULL"
+        "SELECT id FROM {table} WHERE id = ANY($1) AND (ciphertext IS NULL OR ciphertext = '')"
     ))
     .bind(&ids)
     .fetch_all(&mut *conn)
@@ -746,6 +807,9 @@ async fn forget_titles(
     for item in &mut items {
         if !id_of(item).is_some_and(|id| plain.contains(&id)) {
             item["title"] = Value::Null;
+            if let Some(item) = item.as_object_mut() {
+                item.remove("reason");
+            }
         }
     }
     Ok(())
@@ -792,12 +856,13 @@ async fn store(
     Ok(())
 }
 
-/// The answer in order: the reply, a search-first answer's sources, the
-/// record lists, a capture run's journal, workflow, filing and link blocks,
-/// the proposed changes (shown from the run's actions), a suggested browser
-/// task, then the follow-up buttons. `searched_first`: a finished
-/// search-first run, whose reply says it is not from the notes when nothing
-/// else says where it is from.
+/// The answer in order: the reply, the follow-up buttons, so that a long list
+/// doesn't push them out of view, a search-first answer's sources, the record
+/// lists, a capture run's journal, workflow, filing and link blocks, the
+/// proposed changes (shown from the run's actions) and a suggested browser
+/// task. The buttons come last when there are changes or a question to decide
+/// on first. `searched_first`: a finished search-first run, whose reply says
+/// it is not from the notes when nothing else says where it is from.
 pub(super) fn answer(
     reply: Option<&str>,
     stored: &Value,
@@ -824,6 +889,10 @@ pub(super) fn answer(
     if let Some(reply) = replied {
         out.push(json!({ "type": "text", "text": reply }));
     }
+    let decide_first = proposed || asked.is_some();
+    if !decide_first {
+        out.extend(of("actions"));
+    }
     let mut sources = of(SOURCES).peekable();
     if sources.peek().is_some() {
         out.extend(sources);
@@ -843,7 +912,9 @@ pub(super) fn answer(
     if let (Some(question), Some(asked)) = (question, asked) {
         out.push(json!({ "type": "question", "text": asked, "options": question["options"] }));
     }
-    out.extend(of("actions"));
+    if decide_first {
+        out.extend(of("actions"));
+    }
     Value::Array(out)
 }
 
@@ -1023,6 +1094,36 @@ mod tests {
                 { "type": "actions", "items": [] },
             ])
         );
+    }
+
+    #[test]
+    fn a_long_reason_is_cut_after_a_whole_word() {
+        for (text, want) in [
+            ("due today", "due today"),
+            ("check-in due", "check-in due"),
+            ("check-in due today", "check-in…"),
+            ("sponsors, unpaid", "sponsors…"),
+            ("überfälligkeit", "überfälligk…"),
+        ] {
+            assert_eq!(cut_at_word(text, 12), want);
+        }
+    }
+
+    #[test]
+    fn the_buttons_come_before_the_records_unless_changes_wait_for_a_decision() {
+        let stored =
+            json!([{ "type": "records", "items": [] }, { "type": "actions", "items": [] }]);
+        for (proposed, want) in [
+            (false, json!(["text", "actions", "records"])),
+            (true, json!(["text", "records", "proposals", "actions"])),
+        ] {
+            let got = answer(Some("Theo's pack is late."), &stored, proposed, None, false);
+            let types: Vec<Value> = array(Some(&got))
+                .iter()
+                .map(|b| b["type"].clone())
+                .collect();
+            assert_eq!(json!(types), want, "proposed: {proposed}");
+        }
     }
 
     #[test]

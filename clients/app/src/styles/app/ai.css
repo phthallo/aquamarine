@@ -58,6 +58,7 @@
 .ai-convo .ai-reply.prose :is(ul, ol) { padding-left: 20px; }
 .ai-reply.brief .text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; color: var(--ink-2); }
 .ai-link { padding-left: 6px; font-size: var(--text-xs); text-decoration: underline; }
+.ai-reply.prose > .ai-link { padding-left: 0; }
 .editor-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 12px 0; }
 .editor-failed p { margin: 0; color: var(--ink-2); }
 .editor-failed-body { flex-basis: 100%; margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--ink); }
@@ -103,6 +104,11 @@
 .ai-ref .ref-icon { margin: 0; flex: none; color: var(--ink-3); }
 .ai-ref .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-ref .when { flex: none; font-size: var(--text-xs); color: var(--ink-3); }
+.ai-ref .when .late { color: var(--ink); font-weight: 600; }
+.ai-ref:has(.why) { display: inline-grid; grid-template-columns: auto minmax(0, auto) 1fr; row-gap: 0; }
+.ai-ref:has(.why) .when { white-space: nowrap; }
+.ai-ref .why { grid-column: 2 / -1; min-width: 0; overflow-wrap: anywhere; font-size: var(--text-xs); color: var(--ink-3); }
+.ai-records-more { margin-top: 4px; }
 @media (hover: hover) and (pointer: fine) { .ai-ref:hover { background: var(--state-hover); } }
 .ai-ref:focus-visible, .ai-chip:focus-visible, .ai-due:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .ai-ref.done .t { color: var(--ink-3); text-decoration: line-through; }
@@ -110,6 +116,7 @@
 .ai-records.chips .ai-ref .ref-icon { color: inherit; }
 .ai-next { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
 .ai-chip { text-align: left; white-space: normal; border-radius: var(--radius); }
+@media (pointer: coarse) { :is(.ai-next > .chip.ai-chip, .ai-records.chips .ai-ref, .ai-records > .ai-records-more) { min-height: 44px; } }
 .ai-convo .ai-group { margin: 6px 0; padding: 2px 8px; border: 1px dashed var(--accent); border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 4%, transparent); }
 /* Dashed means waiting on a decision, so a group with none left drops its box. */
 .ai-convo .ai-group[data-settled] { border-color: transparent; background: none; }

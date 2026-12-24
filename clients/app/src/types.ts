@@ -1161,9 +1161,11 @@ export interface BrowserSite {
 }
 
 export interface AiRecordItem {
-  kind: "task" | "event" | "note";
+  kind: "task" | "event" | "note" | "person";
   id: string;
   title: string | null;
+  // Why the record is in the list, in a few words.
+  reason?: string;
   // A task's scheduled time or due date, an event's start.
   when: string | null;
   all_day: boolean;
