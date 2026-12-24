@@ -1,7 +1,7 @@
 {
   "id": "personal",
   "name": "Personal",
-  "version": "2.12.1",
+  "version": "2.12.2",
   "minAppVersion": "0.1.0",
   "description": "Your notes tagged personal, grouped by their category into themes, years and projects, under the first paragraph of your memory note.",
   "capture": "Entries on how the user feels, sees themselves, their health or mood. Add each with notes_append, as a list item under a heading for the month, to the theme page it fits, such as Health. When none fits, notes_create one whose body starts with the frontmatter tags: [personal] and category: theme.",
@@ -60,8 +60,8 @@
           "section": { "enum": ["theme", "year", "project"], "description": "theme for a part of life such as health and routines, year for one year, project for one project" },
           "summary": { "type": "string", "maxLength": 2000, "description": "Two to four sentences that sum up the page, shown above it" },
           "body": { "type": "string", "maxLength": 100000, "description": "Markdown, with ## headings for sub-topics. Link a record as [label](aquamarine:people/<id>) or a note as [title](aquamarine:aquamarine/note-<id>)" },
-          "refs": { "type": "array", "maxItems": 100, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,63}/[\\w-]{1,64}$" }, "description": "People, notes and other records the page is about, as \"<extension>/<record id>\", such as \"people/<id>\"" },
-          "sources": { "type": "array", "maxItems": 500, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,63}/[\\w-]{1,64}$" }, "description": "The notes the page was written from, as \"aquamarine/note-<id>\"" },
+          "refs": { "type": "array", "x-ref": "any", "maxItems": 100, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,63}/[\\w-]{1,64}$" }, "description": "People, notes and other records the page is about, as \"<extension>/<record id>\", such as \"people/<id>\"" },
+          "sources": { "type": "array", "x-ref": "note", "maxItems": 500, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,63}/[\\w-]{1,64}$" }, "description": "The notes the page was written from, as \"aquamarine/note-<id>\"" },
           "order": { "type": "integer", "minimum": 0, "maximum": 10000, "description": "Position in its section; lower comes first. Years sort by title instead" }
         }
       }
@@ -73,11 +73,11 @@
         "additionalProperties": false,
         "required": ["ref", "kind"],
         "properties": {
-          "ref": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,63}/[\\w-]{1,64}$", "description": "The person, as \"people/<id>\"" },
+          "ref": { "type": "string", "x-ref": "people/people", "pattern": "^[a-z0-9][a-z0-9-]{1,63}/[\\w-]{1,64}$", "description": "The person, as \"people/<id>\"" },
           "kind": { "type": "string", "minLength": 1, "maxLength": 60, "description": "What they are to the person, such as partner, sister, best friend or mentor" },
           "since": { "type": "string", "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$", "description": "YYYY, YYYY-MM or YYYY-MM-DD" },
           "summary": { "type": "string", "maxLength": 20000, "description": "Markdown: how they met, what the relationship is like and how it changed" },
-          "sources": { "type": "array", "maxItems": 500, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,63}/[\\w-]{1,64}$" }, "description": "The notes this was written from, as \"aquamarine/note-<id>\"" }
+          "sources": { "type": "array", "x-ref": "note", "maxItems": 500, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,63}/[\\w-]{1,64}$" }, "description": "The notes this was written from, as \"aquamarine/note-<id>\"" }
         }
       }
     },

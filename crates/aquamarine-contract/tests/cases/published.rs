@@ -33,6 +33,7 @@ pub const CASES: &[Case] = &[
     case("published/booking-refusals", booking_refusals),
     case("published/form", form),
     case("published/form-refusals", form_refusals),
+    case("published/form-schema-changes", form_schema_changes),
     case("published/form-answers-read-by-ai", form_answers_read_by_ai),
     case("published/gallery", gallery),
     case("published/visitor-posts-are-limited", visitor_posts_limited),
@@ -1379,7 +1380,11 @@ fn booking_refusals(env: &Env) -> Outcome {
 
 /// Installs an RSVP extension whose `guests` collection a form can fill in.
 fn rsvp(ws: &Workspace) -> Outcome {
-    let schema = json!({
+    rsvp_with(ws, guest_schema())
+}
+
+fn guest_schema() -> Value {
+    json!({
         "type": "object",
         "required": ["name", "coming"],
         "properties": {
@@ -1389,7 +1394,10 @@ fn rsvp(ws: &Workspace) -> Outcome {
             "note": { "type": "string" },
             "seat": { "type": "string" },
         }
-    });
+    })
+}
+
+fn rsvp_with(ws: &Workspace, schema: Value) -> Outcome {
     ws.put(
         "/extensions/rsvp",
         json!({ "name": "RSVP", "version": "1.0.0", "collections": { "guests": { "schema": schema } },
@@ -1618,6 +1626,23 @@ fn form_refusals(env: &Env) -> Outcome {
     )?;
     status(&unknown, 422)?;
     has_error(&unknown, "A form can't show age")?;
+    ws.put(
+        "/extensions/visits",
+        json!({ "name": "Visits", "version": "1.0.0", "collections": { "visits": { "schema": {
+            "type": "object", "required": ["host_id", "day"], "properties": {
+                "host_id": { "type": "string", "x-ref": "people/people" },
+                "day": { "type": "string", "format": "date" } } } } } }),
+    )?
+    .status(200)?;
+    let linked = ws.put(
+        &publication,
+        json!({ "kind": "form", "options": { "extension_id": "visits", "collection": "visits" } }),
+    )?;
+    status(&linked, 422)?;
+    has_error(
+        &linked,
+        "A form can't show Host id, which the collection requires. Choose another collection.",
+    )?;
 
     env.exec(
         sqlx::query(
@@ -1647,6 +1672,91 @@ fn form_refusals(env: &Env) -> Outcome {
     status(&refused, 503)?;
     if !guests(&ws)?.is_empty() {
         return Err("a sealed collection took a visitor's answers".into());
+    }
+    Ok(())
+}
+
+/// An update of the extension can hide a field a published form shows, or
+/// require one more. Publishing the note again leaves the hidden field out
+/// and adds the required one; until then a form that lacks a required field
+/// is closed, as it is for good when no form can show that field.
+fn form_schema_changes(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    rsvp(&ws)?;
+    let (note, slug) = publish(
+        &ws,
+        "Party",
+        "Saturday.",
+        json!({ "kind": "form", "options": { "extension_id": "rsvp", "collection": "guests" } }),
+    )?;
+    let publication = format!("/pages/{note}/publication");
+    let path = format!("/p/{slug}");
+    let mut visitor = Visitor::at(env, "203.0.113.60");
+    let usable = |ws: &Workspace| -> Result<Value, String> {
+        Ok(ws.get("/extensions")?.body[0]["form_collections"].clone())
+    };
+
+    let mut schema = guest_schema();
+    schema["properties"]["seat"]["x-ref"] = json!("people/people");
+    rsvp_with(&ws, schema.clone())?;
+    ws.made("DELETE", &publication, json!({}))?;
+    ws.made("PUT", &publication, json!({}))?;
+    let page = visitor.get(&path)?;
+    has(&page, "name=\"field[note]\"")?;
+    lacks(&page, "field[seat]")?;
+    let sent = answer(
+        &mut visitor,
+        &page,
+        &slug,
+        "field%5Bname%5D=Sam&field%5Bcoming%5D=yes",
+    )?;
+    redirect_to(&sent, &format!("{path}?sent=1"))?;
+    let named = ws.put(
+        &publication,
+        json!({ "kind": "form", "options": { "extension_id": "rsvp", "collection": "guests", "fields": ["name", "coming", "seat"] } }),
+    )?;
+    status(&named, 422)?;
+    has_error(&named, "A form can't show seat")?;
+
+    schema["properties"]["diet"] = json!({ "type": "string" });
+    schema["required"] = json!(["name", "coming", "diet"]);
+    rsvp_with(&ws, schema.clone())?;
+    has(
+        &visitor.get(&path)?,
+        "This form isn't taking answers right now.",
+    )?;
+    ws.made("PUT", &publication, json!({}))?;
+    let page = visitor.get(&path)?;
+    has(&page, "name=\"field[diet]\"")?;
+    if usable(&ws)? != json!(["guests"]) {
+        return Err("a collection a form can use is not listed".into());
+    }
+
+    schema["properties"]["note"] =
+        json!({ "type": "string", "title": "Brought by", "x-ref": "people/people" });
+    schema["required"] = json!(["name", "coming", "note"]);
+    rsvp_with(&ws, schema)?;
+    let closed = visitor.get(&path)?;
+    has(&closed, "This form isn't taking answers right now.")?;
+    lacks(&closed, "field[name]")?;
+    let refused = answer(
+        &mut visitor,
+        &page,
+        &slug,
+        "field%5Bname%5D=Lee&field%5Bcoming%5D=yes",
+    )?;
+    status(&refused, 503)?;
+    let again = ws.put(&publication, json!({}))?;
+    status(&again, 422)?;
+    has_error(
+        &again,
+        "A form can't show Brought by, which the collection requires. Choose another collection.",
+    )?;
+    if usable(&ws)? != json!([]) {
+        return Err("a collection no form can use is listed".into());
+    }
+    if guests(&ws)?.len() != 1 {
+        return Err("only the first answer should have made a record".into());
     }
     Ok(())
 }

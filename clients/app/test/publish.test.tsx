@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { render, cleanup } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
+import { render, cleanup, fireEvent } from "@solidjs/testing-library";
+import type { Api } from "../src/api";
 import { Store } from "../src/store";
+import type { PublicationKind, PublicationOptions, PublicationSettings } from "../src/types";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { PublishButton } from "../src/screens/publish";
+import { PublishKind } from "../src/screens/publish_kind";
 
 afterEach(cleanup);
 
@@ -82,5 +86,29 @@ describe("publish panel", () => {
     await vi.waitFor(() => expect(store.pages.get("p1")!.publication).toMatchObject({ live: true, path: "/p/home-abc123" }));
     await vi.waitFor(() => expect(document.querySelector(".publish-state strong")?.textContent).toBe("Published"));
     store.stop();
+  });
+
+  it("offers a form only the collections it can add to, and asks for another when its own stops being one", async () => {
+    const installs = [
+      { extension_id: "people", name: "People", collections: ["debts", "people"], form_collections: ["people"], encrypted_collections: {} },
+      { extension_id: "rsvp", name: "RSVP", collections: ["guests"], form_collections: ["guests"], encrypted_collections: {} }
+    ];
+    const api = { get: () => Promise.resolve(installs) } as unknown as Api;
+    const change = vi.fn((_: PublicationSettings) => Promise.resolve(true));
+    const [saved, setSaved] = createSignal<PublicationOptions>({});
+    const [kind, setKind] = createSignal<PublicationKind>("page");
+    render(() => <PublishKind api={api} kind={kind()} options={saved()} change={change} />);
+    const type = document.querySelector<HTMLSelectElement>("#publish-kind")!;
+    await vi.waitFor(() => expect(type.querySelector<HTMLOptionElement>("[value=form]")!.disabled).toBe(false));
+    fireEvent.change(type, { target: { value: "form" } });
+    expect(change).toHaveBeenLastCalledWith({ kind: "form", options: { extension_id: "people", collection: "people" } });
+
+    setSaved({ extension_id: "people", collection: "debts" });
+    setKind("form");
+    const collection = document.querySelector<HTMLSelectElement>("#publish-collection")!;
+    expect([...collection.options].map((o) => o.text)).toEqual(["Choose a collection", "People: people", "RSVP: guests"]);
+    expect(collection.selectedOptions[0].text).toBe("Choose a collection");
+    fireEvent.change(collection, { target: { value: "rsvp/guests" } });
+    expect(change).toHaveBeenLastCalledWith({ kind: "form", options: { extension_id: "rsvp", collection: "guests" } });
   });
 });

@@ -99,10 +99,12 @@ fn field(key: &str, property: &Value, required: bool) -> Option<Field> {
     if !KEY.is_match(key) || !property.is_object() || property.get("$ref").is_some() {
         return None;
     }
-    // Hidden, or an image or note picker a form has no way to fill.
-    if property
-        .get("x-input")
-        .is_some_and(|i| ["hidden", "image", "note"].contains(&i.as_str().unwrap_or("")))
+    // Hidden, an image a form has no way to fill, or a link to a record,
+    // which only a member may make.
+    if property.get("x-ref").is_some()
+        || property
+            .get("x-input")
+            .is_some_and(|i| ["hidden", "image", "note"].contains(&i.as_str().unwrap_or("")))
     {
         return None;
     }
@@ -131,18 +133,21 @@ fn field(key: &str, property: &Value, required: bool) -> Option<Field> {
         ("boolean", _) => Input::Check,
         _ => return None,
     };
-    let label = property
+    Some(Field {
+        key: key.to_string(),
+        label: label(key, property),
+        input,
+        required,
+    })
+}
+
+fn label(key: &str, property: &Value) -> String {
+    property
         .get("title")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|t| !t.is_empty())
-        .map_or_else(|| humanize(key), str::to_string);
-    Some(Field {
-        key: key.to_string(),
-        label,
-        input,
-        required,
-    })
+        .map_or_else(|| humanize(key), str::to_string)
 }
 
 /// `due_date` as "Due date", as the app's `viewHumanize` writes it
@@ -192,6 +197,42 @@ pub(crate) fn fields_of(schema: &Value, chosen: &[String]) -> Vec<Field> {
             .collect()
     };
     fields.into_iter().take(MAX_FIELDS).collect()
+}
+
+/// The required fields of `schema` that `fields` leaves out.
+fn missing<'a>(schema: &'a Value, fields: &[Field]) -> Vec<&'a str> {
+    schema
+        .get("required")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|name| !fields.iter().any(|f| f.key == *name))
+        .collect()
+}
+
+/// `fields_of`, or nothing when they leave out a field the collection
+/// requires, since the schema would refuse every answer.
+pub(crate) fn answerable(schema: &Value, chosen: &[String]) -> Vec<Field> {
+    let fields = fields_of(schema, chosen);
+    if missing(schema, &fields).is_empty() {
+        fields
+    } else {
+        Vec::new()
+    }
+}
+
+/// The collections of `install` a form can add to.
+pub(crate) fn collections(install: &Install) -> Vec<&String> {
+    let mut names = install.collection_names();
+    names.retain(|name| {
+        !install.core()
+            && !install.encrypted(name)
+            && install
+                .schema_for(name)
+                .is_some_and(|schema| !answerable(schema, &[]).is_empty())
+    });
+    names
 }
 
 /// A form's settings, from the publication's `options`.
@@ -253,24 +294,43 @@ pub(crate) async fn collection(
 
 /// What the publisher sent, checked against the collection: the fields
 /// must be ones a form can show, and include every field the schema
-/// requires.
+/// requires. The extension may have changed since `stored` options were
+/// checked: fields that can no longer be shown are left out, and newly
+/// required ones are added.
 pub(crate) async fn checked(
     conn: &mut PgConnection,
     account: Uuid,
     sent: &Map<String, Value>,
+    stored: bool,
 ) -> Result<Value, ApiError> {
-    let options = Options::of(&Value::Object(sent.clone()));
+    let mut options = Options::of(&Value::Object(sent.clone()));
     let install = collection(conn, account, &options)
         .await?
         .map_err(|message| params::invalid(&[message]))?;
     let schema = install
         .schema_for(&options.collection)
         .unwrap_or(&Value::Null);
+    if stored {
+        let shown = fields_of(schema, &options.fields);
+        if !shown.is_empty() {
+            let required = missing(schema, &shown);
+            let kept = shown.iter().map(|f| f.key.as_str());
+            options.fields = kept.chain(required).map(str::to_string).collect();
+        }
+    }
     let fields = fields_of(schema, &options.fields);
-    if fields.is_empty() {
-        return Err(params::invalid(&[
-            "This collection has no fields a form can show".to_string(),
-        ]));
+    let missing = missing(schema, &fields);
+    let properties = &schema["properties"];
+    let hidden: Vec<String> = missing
+        .iter()
+        .filter(|name| fields_of(schema, &[(**name).to_string()]).is_empty())
+        .map(|name| label(name, &properties[*name]))
+        .collect();
+    if !hidden.is_empty() {
+        return Err(params::invalid(&[format!(
+            "A form can't show {}, which the collection requires. Choose another collection.",
+            hidden.join(", ")
+        )]));
     }
     let unknown: Vec<&str> = options
         .fields
@@ -284,14 +344,11 @@ pub(crate) async fn checked(
             unknown.join(", ")
         )]));
     }
-    let missing: Vec<&str> = schema
-        .get("required")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .filter(|name| !fields.iter().any(|f| f.key == *name))
-        .collect();
+    if fields.is_empty() {
+        return Err(params::invalid(&[
+            "This collection has no fields a form can show".to_string(),
+        ]));
+    }
     if !missing.is_empty() {
         return Err(params::invalid(&[format!(
             "The form must include every required field: {}",
@@ -474,6 +531,7 @@ mod tests {
                 "vegan": { "type": "boolean" },
                 "tags": { "type": "array", "items": { "type": "string" } },
                 "photo": { "type": "string", "x-input": "image" },
+                "host_id": { "type": "string", "x-ref": "people/people" },
                 "rank": { "type": "integer", "enum": [1, 2] },
                 "bad key": { "type": "string" },
             }

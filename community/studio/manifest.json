@@ -1,7 +1,7 @@
 {
   "id": "studio",
   "name": "Studio",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "minAppVersion": "0.1.9",
   "description": "For making art and writing: a library of reference images, moodboards, colour palettes you can save as a theme or export, commissions with their clients, a posting plan on your calendar, characters, and blueprints for a manuscript and practice routines.",
   "capture": "A reference image, palette, commission, planned post or character the user mentions: add it with the studio_*_add tools, or change one with the matching update tool. A palette's colours are #rrggbb hex codes.",
@@ -92,7 +92,7 @@
         "properties": {
           "title": { "type": "string", "minLength": 1, "maxLength": 200 },
           "tag": { "type": "string", "maxLength": 50, "title": "Library tag", "description": "Library images with this tag go on it; blank for the newest" },
-          "note_id": { "type": "string", "maxLength": 64, "x-input": "hidden", "description": "Kept by the app: the canvas note's id. Leave unset." }
+          "note_id": { "type": "string", "x-ref": "note", "maxLength": 64, "x-input": "hidden", "description": "Kept by the app: the canvas note's id. Leave unset." }
         }
       }
     },

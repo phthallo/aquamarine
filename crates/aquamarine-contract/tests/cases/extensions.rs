@@ -305,6 +305,21 @@ fn refused(env: &Env) -> Outcome {
         422,
         "Declaration collection items's schema must not declare tags, which every record has",
     )?;
+    let linked = |target: &str| {
+        json!({ "name": "Notes", "version": "1.0.0",
+                "collections": { "items": { "schema": { "type": "object", "properties": {
+                    "parent_id": { "type": "string", "x-ref": target } } } } } })
+    };
+    ws.put("/extensions/reading", linked("reading/shelves"))?
+        .refused(
+            422,
+            "Declaration collection items's x-ref on parent_id names shelves, a collection the \
+             extension does not declare",
+        )?;
+    // Another extension's collection may come with a later install.
+    ws.put("/extensions/reading", linked("people/people"))?
+        .status(200)?;
+    ws.delete("/extensions/reading")?.status(204)?;
 
     let account = ws.account();
     let token = ws.scoped(&["read:extensions", "write:extensions"])?;

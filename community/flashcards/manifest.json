@@ -1,7 +1,7 @@
 {
   "id": "flashcards",
   "name": "Flashcards",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "minAppVersion": "0.1.9",
   "description": "Flashcards from your notes: a line written as question :: answer, or with cloze deletions such as {{c1::answer}}, becomes a card reviewed on a spaced schedule (FSRS). Also takes cards pasted from an Anki text export.",
   "capture": "A fact to remember as a question and its answer: add it with flashcards_add, with the question in front and the answer in back.",
@@ -20,7 +20,7 @@
           "back": { "type": "string", "maxLength": 4000, "description": "The answer. Leave unset for a cloze card" },
           "cloze": { "type": "integer", "minimum": 1, "maximum": 99, "description": "For a cloze card, the number of the deletion this card asks for: 1 for {{c1::...}}" },
           "deck": { "type": "string", "maxLength": 200, "description": "The deck it belongs to, such as a course or topic. Cards from a note take the note's title" },
-          "note_id": { "type": "string", "maxLength": 64, "description": "Kept by the app: the note the card was read from. Leave unset." },
+          "note_id": { "type": "string", "x-ref": "note", "maxLength": 64, "description": "Kept by the app: the note the card was read from. Leave unset." },
           "key": { "type": "string", "maxLength": 64, "description": "Kept by the app. Leave unset." },
           "state": { "enum": ["learning", "review", "relearning"], "description": "Kept by the app. Unset for a card never reviewed." },
           "step": { "type": "integer", "minimum": 0, "maximum": 10, "description": "Kept by the app." },

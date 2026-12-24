@@ -1,7 +1,7 @@
 {
   "id": "people",
   "name": "People",
-  "version": "2.21.1",
+  "version": "2.21.2",
   "minAppVersion": "0.1.0",
   "description": "A People tab for the people in your life: photos, ways to reach them, how you met, what they are to you, relationships, birthdays on your calendar, hangouts, life events, gift ideas, money owed, notes and a timeline of when you last talked.",
   "capture": "Entries about someone in the user's life: log a hangout or talk with people_log_interaction, correct a logged one with people_update_interaction, a gift idea with people_add_gift, money lent or owed with people_add_debt, and a new fact about them, such as a birthday or a new job, with people_update.",
@@ -75,7 +75,7 @@
               "additionalProperties": false,
               "required": ["person_id", "kind"],
               "properties": {
-                "person_id": { "type": "string", "description": "The id of another person record" },
+                "person_id": { "type": "string", "x-ref": "people/people", "description": "The id of another person record" },
                 "kind": { "type": "string", "maxLength": 40, "description": "What that person is to this one, such as partner, sibling, child, friend or coworker" }
               }
             }
@@ -98,7 +98,7 @@
           "stay_in_touch_days": { "type": "integer", "minimum": 1, "maximum": 365, "description": "Remind after this many days without contact" },
           "favorite": { "type": "boolean" },
           "archived": { "type": "boolean", "description": "Hidden from the list, reminders and coming-up dates" },
-          "introduced_by": { "type": "string", "description": "The id of the person record who introduced you" },
+          "introduced_by": { "type": "string", "x-ref": "people/people", "description": "The id of the person record who introduced you" },
           "food": { "type": "string", "maxLength": 1000, "description": "Food likes, dislikes and allergies" },
           "pets": {
             "type": "array",
@@ -137,8 +137,8 @@
         "additionalProperties": false,
         "required": ["person_id", "title", "status"],
         "properties": {
-          "person_id": { "type": "string" },
-          "person_ids": { "type": "array", "maxItems": 20, "items": { "type": "string" }, "description": "Everyone a shared gift is for or from, person_id included" },
+          "person_id": { "type": "string", "x-ref": "people/people" },
+          "person_ids": { "type": "array", "x-ref": "people/people", "maxItems": 20, "items": { "type": "string" }, "description": "Everyone a shared gift is for or from, person_id included" },
           "title": { "type": "string", "minLength": 1, "maxLength": 200 },
           "status": { "enum": ["idea", "given", "received"] },
           "occasion": { "type": "string", "maxLength": 60 },
@@ -154,13 +154,13 @@
         "additionalProperties": false,
         "required": ["person_id", "direction", "amount"],
         "properties": {
-          "person_id": { "type": "string" },
+          "person_id": { "type": "string", "x-ref": "people/people" },
           "direction": { "enum": ["they_owe", "you_owe"] },
           "amount": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000000000 },
           "reason": { "type": "string", "maxLength": 200 },
           "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
           "settled": { "type": "boolean" },
-          "with_ids": { "type": "array", "maxItems": 20, "items": { "type": "string" }, "description": "The other people the same bill was split with; each has their own debt" },
+          "with_ids": { "type": "array", "x-ref": "people/people", "maxItems": 20, "items": { "type": "string" }, "description": "The other people the same bill was split with; each has their own debt" },
           "total": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000000000, "description": "The whole bill this debt is a share of" }
         }
       }
@@ -172,13 +172,13 @@
         "additionalProperties": false,
         "required": ["person_ids", "date", "kind"],
         "properties": {
-          "person_ids": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string" } },
+          "person_ids": { "type": "array", "x-ref": "people/people", "minItems": 1, "maxItems": 20, "items": { "type": "string" } },
           "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
           "kind": { "enum": ["talked", "call", "message", "met", "meal", "trip", "email", "gift"], "x-labels": { "met": "Met up" }, "x-nouns": { "talked": "talk", "met": "meetup" } },
           "summary": { "type": "string", "maxLength": 5000 },
           "time": { "type": "string", "pattern": "^\\d{2}:\\d{2}$", "description": "HH:MM, for a hangout at a set time" },
-          "event_id": { "type": "string", "maxLength": 64, "description": "The calendar event for a planned hangout" },
-          "refs": { "type": "array", "maxItems": 20, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,63}/[\\w-]{1,64}$" }, "description": "Records of other extensions this links, as \"<extension>/<record id>\", such as a recipe cooked together" }
+          "event_id": { "type": "string", "x-ref": "event", "maxLength": 64, "description": "The calendar event for a planned hangout" },
+          "refs": { "type": "array", "x-ref": "any", "maxItems": 20, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,63}/[\\w-]{1,64}$" }, "description": "Records of other extensions this links, as \"<extension>/<record id>\", such as a recipe cooked together" }
         }
       }
     }

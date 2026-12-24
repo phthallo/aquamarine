@@ -24,18 +24,19 @@ pub(crate) const VISITOR_KINDS: &[&str] = &[booking::KIND, form::KIND, GALLERY];
 pub(crate) const GALLERY: &str = "gallery";
 
 /// The publisher's settings for a note of `account` published as `kind`,
-/// checked.
+/// checked. `stored` when they are the ones the publication already has.
 pub(crate) async fn options(
     conn: &mut sqlx::PgConnection,
     account: uuid::Uuid,
     kind: &str,
     sent: &Value,
+    stored: bool,
 ) -> Result<Value, ApiError> {
     let empty = Map::new();
     let sent = sent.as_object().unwrap_or(&empty);
     match kind {
         booking::KIND => booking::Options::checked(sent).map_err(|e| params::invalid(&e)),
-        form::KIND => form::checked(conn, account, sent).await,
+        form::KIND => form::checked(conn, account, sent, stored).await,
         _ => Ok(json!({})),
     }
 }

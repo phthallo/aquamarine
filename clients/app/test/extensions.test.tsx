@@ -835,23 +835,30 @@ describe("install, enable, disable, uninstall", () => {
 
   it("updates by itself when a shared cache in front of the server still holds the old version's files", async () => {
     const { store, host } = await workspace();
-    const index = await host.index();
-    const entry = index.find((e) => e.id === "word-count")!;
-    await host.install(entry);
-    const saved = JSON.parse(store.read("ext:a1:word-count")!);
-    const old = { manifest: { ...saved.manifest, version: "0.0.1" }, code: `${saved.code}\n// 0.0.1\n` };
-    store.write("ext:a1:word-count", JSON.stringify({ ...saved, ...old }));
+    // The old version has the same code, so only its manifest differs.
+    let released = "0.0.1";
+    const server = (url: string) => communityFetch(url).then(async (res) => {
+      if (!/(index|word-count\/manifest)\.json$/.test(new URL(url).pathname)) return res;
+      const json = await res.json();
+      const at = (m: { id?: string }) => (m.id === "word-count" ? { ...m, version: released } : m);
+      return new Response(JSON.stringify(Array.isArray(json) ? json.map(at) : at(json)));
+    });
     // A CDN that ignores the request's no-cache and keeps a year-long
-    // max-age answers the files' plain addresses with what it saw first.
-    const cdn = ((url: string) => {
-      const { pathname, search } = new URL(url);
-      if (!search && pathname.endsWith("/word-count/main.js")) return Promise.resolve(new Response(old.code));
-      if (!search && pathname.endsWith("/word-count/manifest.json")) return Promise.resolve(new Response(JSON.stringify(old.manifest)));
-      return communityFetch(url);
+    // max-age answers each address with what it saw first.
+    const kept = new Map<string, Response>();
+    const cdn = (async (url: string) => {
+      if (url.endsWith("/index.json")) return server(url);
+      if (!kept.has(url)) kept.set(url, await server(url));
+      return kept.get(url)!.clone();
     }) as typeof fetch;
+    host.fetchFn = cdn;
+    await host.install((await host.index()).find((e) => e.id === "word-count")!);
+    released = "0.0.2";
     const again = new ExtensionHost(store, { fetch: cdn, sandbox: inlineSandbox, autoUpdate: true });
+    const version = () => again.states().find((s) => s.id === "word-count")!.manifest.version;
     await again.load();
-    await vi.waitFor(() => expect(again.states().find((s) => s.id === "word-count")!.manifest.version).toBe(entry.version));
+    expect(version()).toBe("0.0.1");
+    await vi.waitFor(() => expect(version()).toBe("0.0.2"));
   });
 
   it("shows why an update it tried by itself did not apply, and keeps the Update button", async () => {

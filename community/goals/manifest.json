@@ -1,7 +1,7 @@
 {
   "id": "goals",
   "name": "Goals",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "minAppVersion": "0.1.9",
   "description": "A Goals tab: goals tied to a project or tag, with progress from their tasks, hours this week against a target, where your time went by project and tag, and a weekly review note.",
   "capture": "A goal the user sets, such as finishing a thesis by June or running 5 hours a week: add it with goals_add (title, and project, tag, hours per week or due date when given).",
@@ -16,7 +16,7 @@
         "required": ["title"],
         "properties": {
           "title": { "type": "string", "minLength": 1, "maxLength": 200, "title": "Goal" },
-          "project": { "type": "string", "maxLength": 80, "pattern": "^aquamarine/project-[0-9a-f-]{36}$", "title": "Project" },
+          "project": { "type": "string", "x-ref": "project", "maxLength": 80, "pattern": "^aquamarine/project-[0-9a-f-]{36}$", "title": "Project" },
           "tag": { "type": "string", "maxLength": 60, "title": "Tag" },
           "hours": { "type": "number", "exclusiveMinimum": 0, "maximum": 168, "title": "Hours a week" },
           "due_on": { "type": "string", "format": "date", "title": "Due" },
@@ -33,7 +33,7 @@
         "required": ["week", "page_id"],
         "properties": {
           "week": { "type": "string", "format": "date" },
-          "page_id": { "type": "string", "maxLength": 64 }
+          "page_id": { "type": "string", "x-ref": "note", "maxLength": 64 }
         }
       }
     }

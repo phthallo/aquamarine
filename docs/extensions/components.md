@@ -408,11 +408,43 @@ Each property becomes a field:
 
 `title` labels the field (otherwise the property name, capitalized) and
 `description` goes under it. Properties marked `readOnly` are left out.
-Two keywords the server ignores change how the form looks:
+These keywords change how the form looks:
 
 - `"x-input"`: `"textarea"`, `"tags"` (a [tag picker](#uitagpicker)), `"note"` (a [page picker](#uinotepicker)), `"image"` (an [image input](api.md#client-api-aquamarine) showing the stored image), `"records"` on an array of strings (a [record picker](api.md#registrations) whose links show as `ui.recordLink` on the record page), `"hidden"` or any field kind from the table, such as `"text"`.
 - `"x-original": true` on an `"image"` property keeps the image as chosen, up to 25 MB, as a workspace file; without it the image is shrunk to 1024 pixels a side and encrypted with the record. The field carries the stored handle, so saving without a new image keeps it, and an image chosen before a failed save is kept for the retry. `ui.crud` stores a newly chosen image with `files.put` and saves its handle; with `"x-original"` the workspace file gets a name of its own, such as `references-1a2b3c4d.png`, never the record's title. With `"x-original"`, `"x-name": "<property>"` also saves the workspace file's name in that property (mark it `"x-input": "hidden"`), for a canvas `file` card or an image link in a note.
 - `"x-labels"`: labels for `enum` values, as `{ "value": "Label" }`.
+
+`"x-ref"` says which record a property links to. It does not change the
+form. Use it on a string or an array of strings, at the top level or
+inside nested objects and arrays:
+
+| `x-ref` | Links to |
+|---|---|
+| `"note"`, `"task"`, `"event"`, `"project"` or `"routine"` | One of the app's own records |
+| `"<extension>/<collection>"`, such as `"study/courses"` | A record of that collection |
+| `"any"` | Any of these |
+
+The stored value is a record id or a full [ref](guide.md#7-link-records). A
+value with a `/` is always read as a full ref, and links nothing when it
+is of another kind than `x-ref` names. With `"any"`, only a full ref
+links. A record that was deleted, or that is in another collection, links
+nothing.
+
+`"x-input": "note"` already means `"x-ref": "note"`, and
+`"x-input": "records"` means `"x-ref": "any"`. A public form never shows a
+property with `x-ref`.
+
+The server refuses an extension when an `x-ref`:
+
+- is none of the values in the table;
+- names a collection of its own extension that the extension does not declare;
+- is on something other than a string or an array of strings;
+- is outside `properties` and `items`, such as in `anyOf` or `additionalProperties`; this goes for `"x-input": "note"` and `"records"` too;
+- is on a property with `"x-input": "note"` and is not `"note"`;
+- is on an array's `items` and differs from the array's own. An array with `"any"` may have a narrower one on its `items`.
+
+A collection of another extension may be missing: it links nothing until
+that extension is installed.
 
 The fields are named `f.<property>`, which keeps a property called `name`
 or `id` from being removed with the form properties of the same name.
