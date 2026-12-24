@@ -85,7 +85,7 @@ The user is in the browser. In the app, nothing changes until the window regains
 
 **Disconnect.** Asks `Disconnect <provider>?` with the body "Synced items stay." and "Disconnect" and "Cancel". On accepting, the server asks the provider to revoke access (ignoring a failure there), removes the connection, and the row goes back to "Connect". Items already brought in, such as events and tasks, stay. For the member's own account the body is "Changes waiting for your approval there are dropped. Notes and tasks stay." The server deletes the tokens and skips the changes waiting for approval. It asks the service to revoke access only when the member used their own Slack app: with the server's app, that could also end the workspace's connection. GitHub isn't asked: the app stays authorized in the member's GitHub settings until they revoke it there.
 
-**Sign-in expired.** When a service refuses the member's sign-in, the page shows "Sign in again". A workflow run that needed it names the service.
+**Sign-in expired.** When a service refuses the member's sign-in, the page shows "Sign in again". A workflow run that needed it names the service. A chat names it when a request needs that service.
 
 **Too many requests, or no permission.** When a service answers that it allows no more requests, or refuses permission for one repository or channel, the AI is told which of the two it was. The connection stays as it is.
 
