@@ -166,6 +166,45 @@ describe("device workflows", () => {
     store.stop();
   });
 
+  it.each([
+    ["sends a request once more without any thinking when the provider refuses the thinking of an earlier step, and leaves the provider's own reason, which can quote a note, out of the run's error",
+      { type: "thinking", thinking: "", signature: "s" }, "Invalid value: 'Priya biopsy'",
+      [["text"], ["text", "thinking", "tool_use", "tool_result"], ["text", "tool_use", "tool_result"]],
+      "api.anthropic.com returned an error (400)."],
+    ["does not send a request again when it had no thinking to leave out",
+      { type: "text", text: "Adding it." }, "messages.1: Expected a `thinking` block",
+      [["text"], ["text", "text", "tool_use", "tool_result"]],
+      "api.anthropic.com returned an error (400): it refused the model's earlier steps. Try again."]
+  ])("%s", async (_, first, reason, sent, error) => {
+    const base = "https://api.anthropic.com";
+    const server = fakeServer({
+      workflows: [{ ...due, id: "d1", name: "Brief", instructions: "Summarise", since: "2026-10-01T00:00:00Z" }],
+      providerKey: { kind: "anthropic", base_url: base, model: "m", api_key: "sk-test-secret" }
+    });
+    const ai = fakeAi(server, [], { saved: true, aiProviders: [provider("anthropic", base)] });
+    const call = { type: "tool_use", id: "c1", name: "tasks_create", input: { title: "Call Anna" } };
+    const refusal = (message: string) => Response.json({ type: "error", error: { type: "invalid_request_error", message } }, { status: 400 });
+    const roles: string[][] = [];
+    const fetch: typeof ai.fetch = (input: unknown, init?: any) => {
+      if (!String(input).startsWith(base)) return ai.fetch(input, init);
+      const { messages } = JSON.parse(init.body);
+      roles.push(messages.flatMap((m: any) => (typeof m.content === "string" ? ["text"] : m.content.map((b: any) => b.type))));
+      if (roles.at(-1)!.includes("thinking")) return Promise.resolve(refusal("messages.1.content.0: Invalid `signature` in `thinking` block."));
+      if (messages.length > 1) return Promise.resolve(refusal(reason));
+      return Promise.resolve(Response.json({ content: [first, call], stop_reason: "tool_use" }));
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    server.me.user.ai_enabled = true;
+    await store.refresh();
+
+    await runDueWorkflows(store);
+
+    expect(roles).toEqual(sent);
+    const finished = server.state.requests.filter((r: { path: string }) => r.path === "/ai/runs/wr1/finish").map((r: { body: unknown }) => r.body);
+    expect(finished).toEqual([{ reply: null, failed: true, error }]);
+    store.stop();
+  });
+
   it("on the desktop sends provider requests from the app with no Origin, following no redirect, so a local endpoint without CORS headers can run workflows", async () => {
     const endpoint = "http://localhost:11434/v1";
     const server = fakeServer({

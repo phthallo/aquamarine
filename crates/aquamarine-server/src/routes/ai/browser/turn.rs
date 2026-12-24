@@ -4,7 +4,7 @@
 //! was overtaken, or a job that ran twice, changes nothing.
 use std::time::Duration;
 
-use aquamarine_core::agent::{Turn, now_line, tool_result_messages, user_message};
+use aquamarine_core::agent::{Turn, drop_thinking, now_line, tool_result_messages, user_message};
 use aquamarine_core::labels::{self, Kind, Labels, Sink};
 use aquamarine_core::untrusted;
 use chrono::NaiveDateTime;
@@ -142,14 +142,14 @@ async fn ask(
     run: Uuid,
     provider: &Provider,
     system: &str,
-    transcript: &[Value],
+    transcript: &mut Vec<Value>,
     tools: &[Value],
 ) -> Result<Turn, Stop> {
     let mut failed = 0;
     loop {
         let answer = agent::turn(pool, run, None, provider, system, transcript, tools).await;
         match answer {
-            Err(Stop::Model(said)) if failed < RETRIES && agent::transient(&said) => {
+            Err(Stop::Model(error)) if failed < RETRIES && error.passing => {
                 failed += 1;
                 tokio::time::sleep(Duration::from_secs(4 * failed)).await;
             }
@@ -264,7 +264,7 @@ async fn plan(pool: &PgPool, task: &Task) -> Result<Plan, Stop> {
             task.run,
             &provider,
             PLANNING_SYSTEM,
-            &transcript,
+            &mut transcript,
             &tools,
         )
         .await?;
@@ -401,6 +401,8 @@ struct Answer {
     turn: Turn,
     /// The task's first message, when this answers it.
     opening: Option<Value>,
+    /// Whether the provider refused the thinking of the turns before.
+    thinking_refused: bool,
     /// Why no action may be sent, by the member's send settings.
     refused: Option<String>,
 }
@@ -437,19 +439,28 @@ async fn act(pool: &PgPool, task: &Task) -> Result<Answer, Stop> {
     let verdict = labels::decide(&standing, Sink::Outbound, Kind::Browser);
     let mut tools = protocol::tools();
     tools.push(results::definition());
-    let turn = ask(pool, task.run, &provider, SYSTEM, &transcript, &tools).await?;
+    let sent = transcript.clone();
+    let turn = ask(pool, task.run, &provider, SYSTEM, &mut transcript, &tools).await?;
     Ok(Answer {
         turn,
         opening,
+        thinking_refused: transcript != sent,
         refused: labels::reason(verdict),
     })
 }
 
-/// Leaves out the oldest page text of a long transcript.
-fn shorten(transcript: &mut [Value]) {
+/// Leaves out the oldest page text of a long transcript, and then all of its
+/// thinking, which no longer fits the text before it.
+fn shorten(transcript: &mut Vec<Value>) {
     let total: usize = transcript.iter().map(|m| m.to_string().len()).sum();
     let over = total.saturating_sub(TRANSCRIPT_CHARS);
-    let mut left = over.div_ceil(DROPPED_CHARS) * DROPPED_CHARS;
+    if over > 0 {
+        leave_out(transcript, over.div_ceil(DROPPED_CHARS) * DROPPED_CHARS);
+        drop_thinking(transcript);
+    }
+}
+
+fn leave_out(transcript: &mut [Value], mut left: usize) {
     // The last results are what the model answers now.
     let recent = transcript.len().saturating_sub(2);
     for message in &mut transcript[..recent] {
@@ -475,6 +486,22 @@ fn shorten(transcript: &mut [Value]) {
     }
 }
 
+/// Removes the thinking from the stored transcript of a locked task.
+async fn forget_thinking(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
+    let stored: Value = sqlx::query_scalar("SELECT transcript FROM ai_runs WHERE id = $1")
+        .bind(run)
+        .fetch_one(&mut *conn)
+        .await?;
+    let mut transcript = stored.as_array().cloned().unwrap_or_default();
+    drop_thinking(&mut transcript);
+    sqlx::query("UPDATE ai_runs SET transcript = $2 WHERE id = $1 AND status = 'running'")
+        .bind(run)
+        .bind(Value::Array(transcript))
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 async fn acted(pool: &PgPool, job: (Uuid, Uuid), answer: Answer) -> Result<(), ApiError> {
     let now = time::now();
     let mut tx = pool.begin().await?;
@@ -484,10 +511,15 @@ async fn acted(pool: &PgPool, job: (Uuid, Uuid), answer: Answer) -> Result<(), A
     let Answer {
         turn,
         opening,
+        thinking_refused,
         refused,
     } = answer;
     // A turn without calls ends the task, so nothing reads it again.
     if !turn.calls.is_empty() {
+        if thinking_refused {
+            // Kept, it would be refused again at each later turn.
+            forget_thinking(&mut tx, task.run).await?;
+        }
         let messages: Vec<Value> = opening.into_iter().chain([turn.message]).collect();
         add_to_transcript(&mut tx, task.run, &messages, now).await?;
     }
@@ -562,5 +594,20 @@ mod tests {
         assert_eq!(next[0]["content"][0]["tool_use_id"], "a");
         assert_eq!(next[0]["content"][0]["content"], DROPPED);
         assert_eq!(next.iter().filter(|m| m["content"] == DROPPED).count(), 2);
+
+        let thought = json!({ "role": "assistant", "content": [
+            { "type": "thinking", "thinking": "", "signature": "s" },
+            { "type": "tool_use", "id": "b", "name": "read_page", "input": {} },
+        ] });
+        let blocks = |pages: usize| {
+            let mut transcript: Vec<Value> = (0..pages).map(page).collect();
+            transcript.push(thought.clone());
+            shorten(&mut transcript);
+            transcript
+                .last()
+                .map(|m| m["content"].as_array().map(Vec::len))
+        };
+        assert_eq!(blocks(4), Some(Some(2)));
+        assert_eq!(blocks(6), Some(Some(1)));
     }
 }

@@ -26,6 +26,7 @@ pub mod note_write;
 #[cfg(feature = "dates")]
 pub mod people;
 pub mod plan;
+pub mod provider_error;
 #[cfg(feature = "dates")]
 pub mod recurrence;
 pub mod schedule;
