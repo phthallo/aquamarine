@@ -31,7 +31,7 @@ COPY ci-out/aquamarine-runner /out/aquamarine-runner
 
 FROM ${BIN_SOURCE} AS built
 
-FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 # The TLS verifier reads the system's CA certificates.
 RUN apt-get update -qq && \
