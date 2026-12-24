@@ -689,7 +689,10 @@ export function journalReader() {
   let journal = false;
   let entry: string | null = null;
   return (line: string) => {
-    const heading = line.match(/^ {0,3}(#{1,6})\s/);
+    // Capture puts a space before an entry's line that would read as a heading
+    // (see entryText). Such a line ends neither the Journal nor the entry.
+    const captured = /^ {1,3}#{1,2}\s/.test(line);
+    const heading = captured ? null : line.match(/^ {0,3}(#{1,6})\s/);
     if (heading) journal = inJournal(journal, heading[1].length, line.slice(heading[0].length));
     // The space also matches a stamp with nothing after it.
     const stamped = `${line} `;
@@ -734,7 +737,7 @@ export function sourceBlocks(doc: string): Block[] {
     const text = line.slice(stamp);
     const done = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[xX]\]\s|~~.+~~\s*$)/.test(text);
     const ticked = /^\s*(?:[-*+]|\d+[.)])\s+\[[xX]\]\s/.test(line);
-    blocks.push({ from: from + stamp, text, task: !done && (!!task || isTodo(text)), ...(task ? { box: true } : {}), ...(item ? { level: item[1].replaceAll("\t", "    ").length } : heading ? { heading: heading[1].length } : {}), ...(done ? { done: true } : {}), ...(ticked ? { ticked: true } : {}), ...(row ? { row } : {}), ...(entry ? { entry } : {}) });
+    blocks.push({ from: from + stamp, text, task: !done && (!!task || isTodo(text)), ...(task ? { box: true } : {}), ...(item ? { level: item[1].replaceAll("\t", "    ").length } : heading && !entry ? { heading: heading[1].length } : {}), ...(done ? { done: true } : {}), ...(ticked ? { ticked: true } : {}), ...(row ? { row } : {}), ...(entry ? { entry } : {}) });
   });
   return blocks;
 }

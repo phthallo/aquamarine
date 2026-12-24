@@ -115,6 +115,26 @@ describe("rich editor Markdown", () => {
     expect(format("# Plan\nbody\n", "Plan", "italic")).toBe("# *Plan*\nbody\n");
   });
 
+  // Capture's space keeps the line from ending the Journal section.
+  it.each<[string, Format, string, string]>([
+    ["keeps the space before a rewritten heading", "italic", "**10:26** shopping\n # milk\n", "**10:26** shopping\n\n # *milk*\n"],
+    // There it would count as part of the item's own indent.
+    ["leaves that space out in a list", "bullet", "**10:26** shopping\n # milk\n", "**10:26** shopping\n\n- # milk\n"],
+    ["adds no space to an underlined heading that starts with #", "italic", " #milk\n---\n", "## #*milk*\n"]
+  ])("%s", (_, f, source, expected) => {
+    expect(format(source, "milk", f)).toBe(expected);
+  });
+
+  it("keeps the space before a heading that is cut and pasted", () => {
+    const source = "shopping\n\n # milk\n\n## Plan\n";
+    const view = createView(document.createElement("div"), createState(fromMarkdown(source).doc, { placeholder: "" }), {
+      placeholder: "", renderRaw: (s) => s, onChange: () => {}, onSelection: () => {}, onLinkKey: () => {}, onOpen: () => {}
+    });
+    onTestFinished(() => view.destroy());
+    const { dom } = view.serializeForClipboard(view.state.doc.slice(0, view.state.doc.content.size));
+    expect(toMarkdown(PMDOMParser.fromSchema(schema).parse(dom), fromMarkdown(""))).toBe(source);
+  });
+
   it("keeps a note link and a record link inside a heading", () => {
     const source = "## [[Health]] and [@Anna](aquamarine:people/r1) plan\n\nbody\n";
     const heading = fromMarkdown(source).doc.firstChild!;

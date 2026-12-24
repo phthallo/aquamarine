@@ -2,7 +2,7 @@ import { Plugin, PluginKey, type EditorState as RichState, type Transaction } fr
 import { Decoration as RichDecoration, DecorationSet as RichDecorations, type EditorView as RichView } from "prosemirror-view";
 import type { Node } from "prosemirror-model";
 import { isHistoryTransaction } from "prosemirror-history";
-import { schema, wikiTarget } from "./markdown_doc";
+import { schema, touches, wikiTarget } from "./markdown_doc";
 import { entryAnchor, stampLength } from "../journal";
 import { mergeDateWords } from "../note_links";
 import { MASK, dateSpans, inJournal, isTodo, type Block } from "../suggestions";
@@ -28,11 +28,22 @@ function stampIn(node: Node): { stamp: number; entry: string | null } {
 export function richBlocks(doc: Node): Block[] {
   const blocks: Block[] = [];
   let journal = false;
-  doc.descendants((node, pos, parent) => {
+  // The journal entry that the top-level block before belongs to.
+  let last: string | null = null;
+  doc.descendants((node, pos, parent, index) => {
+    const top = parent === doc;
+    const before = last;
+    if (top) last = null;
     if (!node.isTextblock) return true;
     if (node.type.spec.code) return false;
-    if (parent === doc && node.type === schema.nodes.heading) journal = inJournal(journal, node.attrs.level as number, node.textContent);
-    const { stamp, entry } = journal && parent === doc && node.type === schema.nodes.paragraph ? stampIn(node) : NO_STAMP;
+    // A captured line that starts with "#" is text of the entry, and so are
+    // the lines right below it, which are a block of their own here.
+    const captured = top && node.type === schema.nodes.heading && !!node.attrs.indent && node.attrs.level <= 2;
+    if (top && node.type === schema.nodes.heading && !captured) journal = inJournal(journal, node.attrs.level as number, node.textContent);
+    const paragraph = top && node.type === schema.nodes.paragraph;
+    const { stamp, entry: stamped } = journal && paragraph ? stampIn(node) : NO_STAMP;
+    const entry = stamped ?? (before && (captured || paragraph) && touches(doc, index) ? before : null);
+    if (top) last = entry;
     let text = "";
     let struck = node.childCount > 0;
     const linked: NonNullable<Block["linked"]> = [];
@@ -61,7 +72,7 @@ export function richBlocks(doc: Node): Block[] {
     const at = doc.resolve(pos);
     let level = 0;
     for (let d = at.depth; d > 0; d--) if (at.node(d).type === schema.nodes.list_item) level++;
-    const shape = level ? { level } : node.type === schema.nodes.heading ? { heading: node.attrs.level as number } : {};
+    const shape = level ? { level } : node.type === schema.nodes.heading && !entry ? { heading: node.attrs.level as number } : {};
     const checked = parent?.type === schema.nodes.list_item && parent.attrs.checked === true && parent.firstChild === node;
     blocks.push({ from: pos + 1 + stamp, text, ...(code.length ? { words } : {}), task, ...(box ? { box } : {}), ...shape, ...(checked || (struck && text.trim()) ? { done: true } : {}), ...(checked ? { ticked: true } : {}), ...(entry ? { entry } : {}), ...(linked.length ? { linked } : {}) });
     return false;
