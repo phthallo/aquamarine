@@ -100,10 +100,9 @@ export default function CanvasPage(props: Omit<SurfaceProps, "card" | "onReady" 
     const closed = props.pageId ? canvasOpened(props.pageId, {
       place(text, spot) {
         if (props.readOnly) return false;
-        const own = spot && spot.page === props.pageId;
-        const card = answerCard(text, own ? spot : middle());
-        // In the middle of the view, beside the cards there rather than over them.
-        if (!own) Object.assign(card, freeSpot(card, parseCanvas(props.body)?.nodes ?? []));
+        const card = answerCard(text, spot && spot.page === props.pageId ? spot : middle());
+        // Beside the cards there rather than over them.
+        Object.assign(card, freeSpot(card, parseCanvas(props.body)?.nodes ?? []));
         api.add([card]);
         return true;
       }

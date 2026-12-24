@@ -17,7 +17,7 @@ export interface Pointed {
   // An empty spot of a canvas, in canvas units, where "Place on canvas"
   // puts the answer.
   spot?: CanvasSpot;
-  // The selection was read from a note, such as a canvas's cards. Where
+  // The selection was, or may have been, read from a note, such as a canvas's cards. Where
   // notes are encrypted, that text goes only under the capture opt-in.
   noteText?: boolean;
   // The words in a note it was read from (point_text.ts), highlighted
@@ -155,7 +155,9 @@ export function contextAt(target: Element | null, fallbackRoute: string): Pointe
   const text = squash(part?.textContent);
   if (part && text && !part.matches(ANCHORS)) {
     context.selection = cut(text, TEXT_LIMIT);
-    return { context, label: cut(labelOf(part), LABEL_LIMIT), el: part, route };
+    // Many screens show a note's text, such as cards, history and lists of
+    // links, and nothing marks it there, so any text counts as a note's.
+    return { context, label: cut(labelOf(part), LABEL_LIMIT), el: part, route, noteText: true };
   }
 
   const pane = el.closest(".leaf");

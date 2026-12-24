@@ -619,12 +619,20 @@ describe("AI on a canvas", () => {
       fireEvent.click(button(card()!, "Open in AI"));
       const bar = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-bar") ?? Promise.reject(new Error("no conversation")));
       await vi.waitFor(() => expect(button(bar, "New conversation")).toBeTruthy());
+      await vi.waitFor(() => expect(bar.querySelector(".ai-sealed")?.textContent).toBe("Encrypted. The text isn't sent.Send text too"));
+      const parts = () => [...within(bar).getByRole("group", { name: "Sent with the message" }).children].map((c) => c.textContent);
+      expect(parts()).toEqual(["Note: Launch board"]);
 
       fireEvent.click(button(bar, "New conversation"));
       type(within(bar).getByLabelText<HTMLTextAreaElement>("Ask AI", { selector: "textarea" }), "and the date?");
       await vi.waitFor(() => expect(runs()).toHaveLength(2));
       expect(runs()[1].body.context).toMatchObject({ page_id: "c1" });
       expect(runs()[1].body.context).not.toHaveProperty("selection");
+
+      fireEvent.click(button(bar, "Send text too"));
+      fireEvent.click(await vi.waitFor(() => button(bar, "Allow") ?? Promise.reject(new Error("no question"))));
+      await vi.waitFor(() => expect(parts()).toEqual(["Selection: “Ship the beta”", "Note: Launch board"]));
+      expect(bar.querySelector(".ai-sealed")).toBeNull();
     } finally {
       store.stop();
     }
@@ -634,8 +642,8 @@ describe("AI on a canvas", () => {
     const { store, runs, surface, under } = await openCanvas();
     under(surface);
     try {
-      // The pointer rests 100 px right of the card's middle, on empty space.
-      fireEvent.pointerMove(surface, { clientX: 500, clientY: 300 });
+      // The pointer rests 350 px right of the card's middle, on empty space.
+      fireEvent.pointerMove(surface, { clientX: 750, clientY: 300 });
       fireEvent.keyDown(document, { key: "j", ctrlKey: true });
       await vi.waitFor(() => expect(head()).toContain("Launch board"));
       type(box(), "what comes first?");
@@ -653,7 +661,7 @@ describe("AI on a canvas", () => {
         return found;
       }, { timeout: 4000 });
       expect(node).toMatchObject({ type: "text", text: "**what comes first?**\n\nBook the venue first.", width: 360 });
-      expect(node.x + node.width / 2).toBe(200);
+      expect(node.x + node.width / 2).toBe(450);
       expect(node.y + node.height / 2).toBe(50);
     } finally {
       store.stop();
