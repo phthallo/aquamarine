@@ -779,7 +779,7 @@ pub(super) async fn save_now(
     drop(conn);
     let mut tx = pool.begin().await?;
     let row = actions::locked(&mut tx, user, account, &action.to_string()).await?;
-    match boxed(|| executor::apply_fixed(&mut tx, &row, ws)).await {
+    match boxed(|| executor::apply_fixed(pool, &mut tx, &row, ws)).await {
         Ok(events) => {
             let row = actions::reload(&mut tx, action).await?;
             tx.commit().await?;

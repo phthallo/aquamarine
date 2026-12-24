@@ -18,7 +18,7 @@ use regex::{Captures, Regex};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::{Action, ActionStatus, ActionsController, FROM, columns, require_ai};
@@ -236,14 +236,14 @@ struct Read {
 
 /// The mail thread a draft answers.
 async fn read_mail(
-    conn: &mut PgConnection,
+    pool: &PgPool,
     server: &servers::Stored,
     sends: &Sends,
     target: &Target,
 ) -> Result<Result<Read, Unread>, ApiError> {
     let thread = target.thread.as_deref().unwrap_or_default();
     let args = json!({ (sends.read_thread_at): thread });
-    let called = servers::call_tool(conn, server, sends.read_thread, args).await?;
+    let called = servers::call_tool(pool, server, sends.read_thread, args).await?;
     let text = match mail::answer(server, called) {
         Ok(text) => text,
         Err(failed) => {
@@ -268,13 +268,13 @@ async fn read_mail(
 }
 
 async fn read(
-    conn: &mut PgConnection,
+    pool: &PgPool,
     server: &servers::Stored,
     sends: &Sends,
     target: &Target,
 ) -> Result<Result<Read, Unread>, ApiError> {
     let Some(chat) = &sends.chat else {
-        return read_mail(conn, server, sends, target).await;
+        return read_mail(pool, server, sends, target).await;
     };
     let (tool, args) = match &target.thread {
         Some(thread) => (
@@ -286,7 +286,7 @@ async fn read(
             json!({ (chat.to): target.to, "limit": CONVERSATION_LIMIT }),
         ),
     };
-    let text = match servers::call_tool(conn, server, tool, args).await? {
+    let text = match servers::call_tool(pool, server, tool, args).await? {
         Ok((text, false)) => text,
         Ok((text, true)) => {
             let text = servers::first(&text, 200);
@@ -558,8 +558,10 @@ async fn thread(
     let mut conn = state.pool.acquire().await?;
     let (action, service, sends) = find(&mut conn, &ctx, &id).await?;
     let target = Target::of(sends, &action.arguments);
-    let answer = match server_of(&mut conn, &action, service).await? {
-        Ok(server) => read(&mut conn, &server, sends, &target).await?,
+    let server = server_of(&mut conn, &action, service).await?;
+    drop(conn);
+    let answer = match server {
+        Ok(server) => read(&state.pool, &server, sends, &target).await?,
         Err(why) => Err(why),
     };
     Ok(match answer {
@@ -616,7 +618,8 @@ async fn send(
         Ok(server) => server,
         Err(why) => return Ok(unsent(why)),
     };
-    let now = match read(&mut conn, &server, sends, &target).await? {
+    drop(conn);
+    let now = match read(&state.pool, &server, sends, &target).await? {
         Ok(now) => now,
         Err(why) => return Ok(unsent(why)),
     };
@@ -625,6 +628,7 @@ async fn send(
             "error": NEWER, "code": "newer", "thread": now.json, "action": action.json(ctx.zone),
         })));
     }
+    let mut conn = state.pool.acquire().await?;
     // Committed before the call, so that of two presses only one matches.
     let claimed: Option<NaiveDateTime> = sqlx::query_scalar(
         "UPDATE ai_actions SET send_started_at = $2, error = NULL, updated_at = $2 \
@@ -651,8 +655,7 @@ async fn send(
     // being written.
     let (pool, action_id) = (state.pool.clone(), action.id);
     let done = tokio::spawn(async move {
-        let mut conn = pool.acquire().await?;
-        let called = servers::call_tool(&mut conn, &server, sends.tool, now.arguments).await?;
+        let called = servers::call_tool(&pool, &server, sends.tool, now.arguments).await?;
         let outcome = match called {
             called if sends.chat.is_none() => match mail::answer(&server, called) {
                 Ok(text) => Outcome::Sent(mail::draft_link(&text)),
@@ -668,6 +671,7 @@ async fn send(
             Err(error) if server.signed_out(&error) => Outcome::NotSent(error),
             Err(_) => Outcome::Unknown,
         };
+        let mut conn = pool.acquire().await?;
         settle(&mut conn, action_id, claimed, (service, sends), outcome).await?;
         super::reload(&mut conn, action_id).await
     })
