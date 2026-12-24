@@ -229,6 +229,35 @@ describe("device workflows", () => {
     store.stop();
   });
 
+  it.each(["anthropic/claude-sonnet-5.6", "~anthropic/claude-opus-latest"])("marks the prompt cache for %s through OpenRouter and names the run's chat, so its later requests read the cache", async (model) => {
+    const base = "https://openrouter.ai/api/v1";
+    const server = fakeServer({
+      workflows: [{ ...due, id: "d1", name: "Brief", instructions: "Summarise", since: "2026-10-01T00:00:00Z" }],
+      providerKey: { kind: "openai", base_url: base, model, api_key: "sk-test-secret" },
+      refusedCalls: { notes_replace_section: STALE }
+    });
+    const ai = fakeAi(server, [], { saved: true, aiProviders: [provider("openai", base)] });
+    nativeFetch.mockReset();
+    nativeFetch.mockImplementation(async () => Response.json(formats[1].answers[nativeFetch.mock.calls.length - 1]));
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    server.me.user.ai_enabled = true;
+    await store.refresh();
+    desktop.on = true;
+    try {
+      await runDueWorkflows(store);
+    } finally {
+      desktop.on = false;
+    }
+
+    const bodies = nativeFetch.mock.calls.map(([, init]) => JSON.parse(init.body));
+    expect(bodies.map((body) => body.session_id)).toEqual(["wr1", "wr1"]);
+    const marked = (text: unknown) => [{ type: "text", text, cache_control: { type: "ephemeral" } }];
+    expect(bodies[1].messages.map((m: { content: unknown }) => m.content)).toEqual([
+      marked("You run the member's workflows."), expect.stringMatching(/^Summarise/), null, "tasks_create done", marked(`Error: ${STALE}`)
+    ]);
+    store.stop();
+  });
+
   it("on the desktop sends provider requests from the app with no Origin, following no redirect, so a local endpoint without CORS headers can run workflows", async () => {
     const endpoint = "http://localhost:11434/v1";
     const server = fakeServer({
@@ -242,6 +271,7 @@ describe("device workflows", () => {
       if (!String(input).startsWith(`${origin}/`)) throw new Error("The webview may not call the provider.");
       return ai.fetch(input, init);
     };
+    nativeFetch.mockReset();
     nativeFetch.mockImplementation(async () => Response.json(formats[1].answers[1]));
     const store = new Store(memoryStorage({ server: origin, token: "tok", account: "a1" }), { fetch });
     server.me.user.ai_enabled = true;

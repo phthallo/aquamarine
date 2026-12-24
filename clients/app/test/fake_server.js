@@ -1411,7 +1411,7 @@ export function fakeServer(options = {}) {
           const steps = workflow.steps ? { steps: workflow.steps, preamble: "" } : {};
           const modelFree = workflow.steps && !workflow.steps.some((/** @type {any} */ s) => s.kind === "ai");
           return json({
-            run_id: run.id, instructions: workflow.steps ? "" : workflow.instructions, system_prompt: "You run the member's workflows.", provider_id: modelFree ? null : "p1",
+            run_id: run.id, conversation_id: run.conversation_id, instructions: workflow.steps ? "" : workflow.instructions, system_prompt: "You run the member's workflows.", provider_id: modelFree ? null : "p1",
             tools: [{ name: "tasks_create", description: "Create a task", input_schema: { type: "object", properties: { title: { type: "string" } } } }],
             ...steps
           }, 201);

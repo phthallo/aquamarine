@@ -1437,7 +1437,7 @@ export interface DeviceTool { name: string; description: string; input_schema: R
 // server's own loop would send.
 // `steps`: a workflow's steps, or its one tool, which the device walks;
 // `preamble` leads each AI step's text, as on the server.
-export interface DeviceLoopOffer { run_id: string; instructions: string; system_prompt: string; provider_id: string | null; tools: DeviceTool[]; opening?: string; steps?: WorkflowStep[]; preamble?: string }
+export interface DeviceLoopOffer { run_id: string; conversation_id: string; instructions: string; system_prompt: string; provider_id: string | null; tools: DeviceTool[]; opening?: string; steps?: WorkflowStep[]; preamble?: string }
 
 // The answer to a start sent again with the same run id: the run the first
 // one made, and the workflow it was of.

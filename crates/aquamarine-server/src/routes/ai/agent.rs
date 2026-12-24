@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use aquamarine_core::agent::{
-    Call, Turn, anthropic_turn, drop_thinking, now_line, openai_turn, request_body,
-    tool_result_messages, user_message, written_line,
+    Call, Turn, anthropic_turn, cache_through_openrouter, drop_thinking, is_openrouter, now_line,
+    openai_turn, request_body, tool_result_messages, user_message, written_line,
 };
 use aquamarine_core::failure::{self, Failure as RunFailure};
 use aquamarine_core::labels::{self, Kind, Rule, Sink, Verdict};
@@ -1837,6 +1837,7 @@ pub(crate) async fn device_offer(pool: &PgPool, id: Uuid) -> Result<Value, ApiEr
         let alone = alone(&mut conn, run.account_id).await?;
         let mut offer = json!({
             "instructions": run.prompt,
+            "conversation_id": run.conversation_id.to_string(),
             "system_prompt": system,
             "provider_id": run.ai_provider_id.map(|p| p.to_string()),
             "tools": tools.definitions(),
@@ -2163,9 +2164,32 @@ async fn progress(
 
 /// Whether an OpenAI-compatible endpoint takes `stream_options`.
 fn counts_tokens(endpoint: &str) -> bool {
-    ["https://api.openai.com/", "https://openrouter.ai/"]
-        .iter()
-        .any(|known| endpoint.starts_with(known))
+    endpoint.starts_with("https://api.openai.com/") || is_openrouter(endpoint)
+}
+
+/// The run's chat, which is a random id. A workflow run is its own chat.
+async fn chat_of(pool: &PgPool, run: Uuid) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar("SELECT conversation_id FROM ai_runs WHERE id = $1")
+        .bind(run)
+        .fetch_one(pool)
+        .await
+}
+
+/// Asks for a stream in the `body` of a request of `chat`, with what
+/// `endpoint` needs to count its tokens and to cache it.
+fn stream_through(body: &mut Value, kind: &str, endpoint: &str, chat: Uuid) {
+    body["stream"] = json!(true);
+    if kind == "anthropic" {
+        return;
+    }
+    // Only endpoints known to take it are asked for token counts: another
+    // OpenAI-compatible endpoint may refuse an option it does not know.
+    if counts_tokens(endpoint) {
+        body["stream_options"] = json!({ "include_usage": true });
+    }
+    if is_openrouter(endpoint) {
+        cache_through_openrouter(body, &chat.to_string());
+    }
 }
 
 /// What a run's reply holds during a request.
@@ -2232,12 +2256,8 @@ async fn request(
 ) -> Result<Turn, Stop> {
     let anthropic = provider.kind() == "anthropic";
     let mut body = request_body(provider.kind(), provider.model(), system, transcript, tools);
-    body["stream"] = json!(true);
-    // Only endpoints known to take it are asked for token counts: another
-    // OpenAI-compatible endpoint may refuse an option it does not know.
-    if !anthropic && counts_tokens(&provider.endpoint()) {
-        body["stream_options"] = json!({ "include_usage": true });
-    }
+    let chat = chat_of(pool, run).await?;
+    stream_through(&mut body, provider.kind(), &provider.endpoint(), chat);
     let asked = provider;
     let provider = provider.clone();
     let (sender, receiver) = watch::channel(String::new());
@@ -5993,6 +6013,25 @@ mod tests {
         assert!(!body.to_string().contains("any news?"));
         let told = body["system"][0]["text"].as_str().unwrap();
         assert!(told.contains(&format!("{left} stands where one was")));
+    }
+
+    #[test]
+    fn only_openrouter_is_told_the_chat_and_given_cache_marks() {
+        let sent = |endpoint: &str| {
+            let transcript = [user_message("Hi".into())];
+            let model = "anthropic/claude-sonnet-5.6";
+            let mut body = request_body("openai", model, "fixed", &transcript, &[]);
+            stream_through(&mut body, "openai", endpoint, Uuid::nil());
+            body
+        };
+        let body = sent("https://openrouter.ai/api/v1");
+        assert_eq!(body["session_id"], Uuid::nil().to_string());
+        for message in body["messages"].as_array().unwrap() {
+            assert_eq!(message["content"][0]["cache_control"]["type"], "ephemeral");
+        }
+        let body = sent("https://models.example.com/v1");
+        assert_eq!(body.get("session_id"), None);
+        assert!(!body.to_string().contains("cache_control"));
     }
 
     #[test]

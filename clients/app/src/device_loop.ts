@@ -2,7 +2,7 @@
 // member's AI provider itself, and sends each tool call to the server's
 // run-bound endpoint, which applies the same tools and limits as a server
 // run. Ported from `aquamarine-core/src/agent.rs` (`request_body`,
-// `anthropic_turn`, `openai_turn`, `tool_result_messages`,
+// `cache_through_openrouter`, `anthropic_turn`, `openai_turn`, `tool_result_messages`,
 // `drop_thinking`), which the server and the runner use and this must keep
 // matching.
 import { ApiError, type Api } from "./api";
@@ -73,6 +73,18 @@ function requestBody(kind: Kind, model: string, system: string, transcript: Mess
   const body: Message = { model, max_tokens: MAX_TOKENS, messages: [{ role: "system", content: system }, ...transcript] };
   if (tools.length) body.tools = tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } }));
   return body;
+}
+
+const MARKED_QWEN = ["qwen3-max", "qwen-plus", "qwen3.6-plus", "qwen3-coder-plus", "qwen3-coder-flash"];
+
+function cacheThroughOpenrouter(body: Message, session: string): Message {
+  const [maker, name = ""] = String(body.model).replace(/^~/, "").split(/\/(.*)/s);
+  const messages = body.messages as Message[];
+  if (maker !== "anthropic" && !(maker === "qwen" && MARKED_QWEN.includes(name.split(":")[0]!))) return { ...body, session_id: session };
+  return {
+    ...body, session_id: session,
+    messages: messages.map((m, i) => ((i === 0 || i === messages.length - 1) && !blank(m.content) ? { ...m, content: [{ type: "text", text: m.content, cache_control: { type: "ephemeral" } }] } : m))
+  };
 }
 
 function anthropicTurn(message: Message): Turn {
@@ -327,7 +339,11 @@ async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: Us
   used.endpoint = key.base_url.replace(/\/+$/, "");
   const fetchFn = stoppable(await providerFetch(api), stop);
   let transcript: Message[] = [{ role: "user", content: userText }];
-  const ask = () => providerTurn(fetchFn, key, requestBody(key.kind, key.model, offer.system_prompt, transcript, offer.tools));
+  const ask = () => {
+    const body = requestBody(key.kind, key.model, offer.system_prompt, transcript, offer.tools);
+    const openrouter = key.kind === "openai" && key.base_url.startsWith("https://openrouter.ai/");
+    return providerTurn(fetchFn, key, openrouter ? cacheThroughOpenrouter(body, offer.conversation_id) : body);
+  };
   let said = "";
   while (budget.left > 0) {
     budget.left--;

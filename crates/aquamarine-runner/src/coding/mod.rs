@@ -164,6 +164,10 @@ impl Device for WithCoding<'_> {
         self.runner.turn(body).await
     }
 
+    async fn read(&mut self, body: &Value) -> Result<Turn, Stop> {
+        self.runner.read(body).await
+    }
+
     async fn tool_calls(&mut self, calls: Vec<Value>) -> Result<Vec<Value>, Stop> {
         let (mine, theirs): (Vec<Value>, Vec<Value>) = calls.into_iter().partition(|c| {
             matches!(

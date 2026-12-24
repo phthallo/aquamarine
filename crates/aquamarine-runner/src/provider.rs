@@ -4,7 +4,9 @@
 //! prompt), and the key in memory for this run only.
 use std::time::Duration;
 
-use aquamarine_core::agent::{Device, Stop, Turn, anthropic_turn, openai_turn};
+use aquamarine_core::agent::{
+    Device, Stop, Turn, anthropic_turn, cache_through_openrouter, is_openrouter, openai_turn,
+};
 use aquamarine_core::provider_error::{self, Endpoint};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
@@ -59,6 +61,16 @@ impl ProviderKey {
         }
         key
     }
+
+    /// The `body` of one request of the chat `session`, with what the
+    /// provider needs to cache it.
+    fn cached(&self, body: &Value, session: &str) -> Value {
+        let mut body = body.clone();
+        if self.kind == "openai" && is_openrouter(&self.base_url) {
+            cache_through_openrouter(&mut body, session);
+        }
+        body
+    }
 }
 
 pub use aquamarine_core::api::client::secure_url;
@@ -82,10 +94,8 @@ impl Runner<'_> {
             })
             .ok_or_else(|| Stop::provider("The AI provider's base URL is not valid."))
     }
-}
 
-impl Device for Runner<'_> {
-    async fn turn(&mut self, body: &Value) -> Result<Turn, Stop> {
+    async fn ask(&self, body: &Value) -> Result<Turn, Stop> {
         let name = self.host()?;
         if !secure_url(&self.key.base_url) {
             return Err(Stop::provider(format!(
@@ -167,6 +177,17 @@ impl Device for Runner<'_> {
         };
         turn.map_err(Stop::provider)
     }
+}
+
+impl Device for Runner<'_> {
+    async fn turn(&mut self, body: &Value) -> Result<Turn, Stop> {
+        // A runner drives workflow runs only, each its own chat.
+        self.ask(&self.key.cached(body, self.run_id)).await
+    }
+
+    async fn read(&mut self, body: &Value) -> Result<Turn, Stop> {
+        self.ask(body).await
+    }
 
     async fn tool_calls(&mut self, calls: Vec<Value>) -> Result<Vec<Value>, Stop> {
         let path = format!("/ai/runs/{}/tool_calls", self.run_id);
@@ -179,5 +200,29 @@ impl Device for Runner<'_> {
             Err(e) if e.status == Some(StatusCode::CONFLICT) => Err(Stop::Ended),
             Err(e) => Err(Stop::Server(e.message)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_openrouter_is_told_the_chat_and_given_cache_marks() {
+        let asked = json!({
+            "model": "anthropic/claude-sonnet-5.6",
+            "messages": [{ "role": "system", "content": "fixed" }],
+        });
+        let sent = |base_url: &str| {
+            ProviderKey::from(json!({ "kind": "openai", "base_url": base_url }))
+                .cached(&asked, "run-1")
+        };
+        let body = sent("https://openrouter.ai/api/v1/");
+        assert_eq!(body["session_id"], "run-1");
+        assert_eq!(
+            body["messages"][0]["content"][0]["cache_control"]["type"],
+            "ephemeral"
+        );
+        assert_eq!(sent("https://models.example.com/v1"), asked);
     }
 }
