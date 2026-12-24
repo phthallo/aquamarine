@@ -44,10 +44,10 @@ export function SuggestCard(props: {
       <Show when={props.primary || props.dismiss || hasMore()}>
         <div class="sg-actions">
           <Show when={props.primary}>{(p) => (
-            <Button size="sm" class="sg-btn" data-active={p().active ? "" : undefined} disabled={p().disabled} onClick={() => p().run()}>{p().label}</Button>
+            <Button size="sm" class="sg-btn" data-active={p().active ? "" : undefined} disabled={p().disabled} onClick={() => p().run()}><span class="sg-btn-label" title={p().label}>{p().label}</span></Button>
           )}</Show>
           <Show when={props.dismiss}>{(d) => (
-            <Button size="sm" variant="ghost" class="sg-btn sg-quiet" data-active={d().active ? "" : undefined} onClick={() => d().run()}>{d().label}</Button>
+            <Button size="sm" variant="ghost" class="sg-btn sg-quiet" data-active={d().active ? "" : undefined} onClick={() => d().run()}><span class="sg-btn-label" title={d().label}>{d().label}</span></Button>
           )}</Show>
           <Show when={hasMore()}>
             <Button size="sm" variant="ghost" class="sg-btn sg-quiet sg-more" aria-label="More options" aria-expanded={expanded()} onClick={() => setExpanded(!expanded())}><Ellipsis /></Button>
