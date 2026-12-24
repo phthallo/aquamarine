@@ -19,7 +19,7 @@ import { afterFrontmatter, splitFrontmatter } from "../markdown";
 import { render } from "../markdown_render";
 import type { NoteEdit } from "../attachments";
 import { firstLine, type AttachmentSource, type Open } from "./page_editor_common";
-import { NodeSelection, Plugin, TextSelection } from "prosemirror-state";
+import { NodeSelection, Plugin, Selection, TextSelection } from "prosemirror-state";
 import { splitBlock } from "prosemirror-commands";
 import { closeHistory } from "prosemirror-history";
 import { parseAnyRef, referenceHref, referenceLabel, referenceMarkdown } from "../references";
@@ -114,7 +114,7 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 
 // Edit mode: the page formatted as it reads, edited in place. The
 // frontmatter is not part of the editor; the property fields above edit it.
-export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void; scroller?: () => HTMLElement | null | undefined; onDraftDiscard?: (hash: string) => void; findRef?: ((finder: Finder | null) => void) | undefined }) {
+export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void; scroller?: () => HTMLElement | null | undefined; onDraftDiscard?: (hash: string) => void; findRef?: ((finder: Finder | null) => void) | undefined; onTop?: () => void }) {
   let host!: HTMLDivElement;
   let view: RichView | undefined;
   let parsed: Parsed;
@@ -639,6 +639,19 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     return true;
   }
 
+  // Up from the first line of the text.
+  function topKey(e: KeyboardEvent) {
+    if (e.key !== "ArrowUp" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || !view || !props.onTop) return false;
+    const { doc, selection } = view.state;
+    const first = Selection.atStart(doc);
+    const top = selection instanceof NodeSelection ? selection.from === first.from
+      : selection.empty && selection.$from.start() === first.$from.start() && view.endOfTextblock("up");
+    if (!top) return false;
+    e.preventDefault();
+    props.onTop();
+    return true;
+  }
+
   // The right-click menu of a table cell.
   const [tableMenu, setTableMenu] = createSignal<{ anchor: ReferenceElement; actions: TableAction[]; index: number } | null>(null);
   function runTableAction(i: number) {
@@ -685,7 +698,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       onSelection: (v) => { setTableMenu(null); setMore(false); followSlash(v); place(v); },
       onLinkKey: openLink,
       onOpen: props.onOpen,
-      onKey: (e) => tableMenuKey(e) || insertKey(e) || picker.key(e) || suggestions.key(e) || toolbarKey(e) || moreKey(e),
+      onKey: (e) => tableMenuKey(e) || insertKey(e) || picker.key(e) || suggestions.key(e) || toolbarKey(e) || moreKey(e) || topKey(e),
       onObjectMenu: objectMenu,
       onTableMenu: (at, actions) => { if (actions.length) setTableMenu({ anchor: rectAnchor(() => ({ left: at.left, top: at.top, bottom: at.top }), view!.dom), actions, index: 0 }); },
       referenceLabel: (href, saved) => {

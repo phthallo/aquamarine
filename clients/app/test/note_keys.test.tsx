@@ -12,11 +12,14 @@ beforeAll(() => {
 });
 
 const RICH = ".rich-host .ProseMirror";
+const SOURCE = ".source-host .cm-content";
+const MODES = [["Edit", RICH], ["Source", SOURCE]] as const;
 
 let screen: Screen;
 afterEach(() => { screen.dispose!(); screen.el.remove(); });
 
 const el = <T extends HTMLElement>(selector: string) => vi.waitFor(() => screen.el.querySelector<T>(selector) ?? Promise.reject(new Error(`no ${selector}`)), { timeout: 10000 });
+const title = () => screen.el.querySelector<HTMLTextAreaElement>(".title-input")!;
 const text = (selector: string) => screen.el.querySelector(selector)!.textContent;
 
 async function open(page: { title: string; body: string } | null) {
@@ -26,6 +29,10 @@ async function open(page: { title: string; body: string } | null) {
   screen = pageScreen(store, { page: vi.fn(), newPage: vi.fn(), replace: vi.fn() } as unknown as Nav, page && "p1");
   document.body.append(screen.el);
   await el(RICH);
+}
+async function show(mode: string, selector: string) {
+  screen.el.querySelector<HTMLButtonElement>(`.mode button[aria-label=${mode}]`)!.click();
+  await el(selector);
 }
 // The caret goes after `words`.
 async function caretAfter(selector: string, words: string) {
@@ -45,6 +52,26 @@ function press(selector: string, key: string, more: KeyboardEventInit = {}) {
   screen.el.querySelector(selector)!.dispatchEvent(event);
   return event;
 }
+
+describe("the title and the text", () => {
+  it("keeps the focus of a new note in its title when the shell asks for the screen's focus", async () => {
+    await open(null);
+    expect(screen.focus!()).toBe(true);
+    expect(document.activeElement).toBe(title());
+  });
+
+  it.each(MODES)("goes from the first line to the end of the title on Up in %s mode, and stays in the text on a later line", async (mode, selector) => {
+    await open({ title: "Trip", body: "First\n\nSecond\n" });
+    await show(mode, selector);
+    await caretAfter(selector, "Second");
+    press(selector, "ArrowUp");
+    expect(document.activeElement).not.toBe(title());
+    await caretAfter(selector, "Fir");
+    press(selector, "ArrowUp");
+    expect(document.activeElement).toBe(title());
+    expect(title().selectionStart).toBe("Trip".length);
+  });
+});
 
 it("opens the insert menu with only the rows that match on Tab after '/tab'", async () => {
   await open({ title: "Trip", body: "Pack\n" });
