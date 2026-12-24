@@ -145,13 +145,13 @@ async function providerFetch(api: Api): Promise<ProviderFetch> {
 
 // The error for an answer with an error status. Neither it nor the log gets
 // text of the answer, which can quote the prompt.
-async function refused(name: string, response: Response) {
+async function refused(name: string, key: ProviderKey, response: Response) {
   const text = await response.text().catch(() => "");
   await wasmReady;
   const id = response.headers.get("request-id") ?? response.headers.get("x-request-id") ?? undefined;
-  const error: { message: string; kind: string; request_id: string; thinking: boolean } = JSON.parse(provider_error(name, response.status, text, id));
+  const error: { message: string; cause: string; kind: string; request_id: string } = JSON.parse(provider_error(name, key.model, key.kind === "anthropic", response.status, text, id));
   console.warn("The AI provider answered with an error", { status: response.status, kind: error.kind, request_id: error.request_id });
-  return new ProviderError(error.message, false, error.thinking);
+  return new ProviderError(error.message, false, error.cause === "thinking");
 }
 
 // One request, retried once on a failed connection, 408, 409, 429 or 5xx.
@@ -186,11 +186,7 @@ async function providerTurn(fetchFn: ProviderFetch, key: ProviderKey, body: Mess
     if (!response) throw new ProviderError(timedOut ? `${name} took too long to answer.` : `Could not reach ${name}.`, !timedOut);
     break;
   }
-  const status = response.status;
-  if (status === 401 || status === 403) throw new ProviderError(`${name} rejected the key. Check it in Settings > Models and tools.`);
-  if (status === 404) throw new ProviderError(anthropic ? `${name} does not know the model ${key.model}.` : `${name} does not know the model ${key.model}, or the base URL is wrong.`);
-  if (status === 429) throw new ProviderError(`${name} is rate limiting requests. Try again in a minute.`);
-  if (status < 200 || status > 299) throw await refused(name, response);
+  if (!response.ok) throw await refused(name, key, response);
   let answer: Message;
   try {
     answer = await response.json();

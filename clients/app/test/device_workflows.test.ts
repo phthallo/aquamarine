@@ -205,6 +205,27 @@ describe("device workflows", () => {
     store.stop();
   });
 
+  it("says that the account has no credit left when the provider answers 429 for it, not that it is rate limiting", async () => {
+    const base = "https://api.openai.com/v1";
+    const server = fakeServer({
+      workflows: [{ ...due, id: "d1", name: "Brief", instructions: "Summarise", since: "2026-10-01T00:00:00Z" }],
+      providerKey: { kind: "openai", base_url: base, model: "m", api_key: "sk-test-secret" }
+    });
+    const ai = fakeAi(server, [], { saved: true, aiProviders: [provider("openai", base)] });
+    const fetch: typeof ai.fetch = (input: unknown, init?: any) => String(input).startsWith(base)
+      ? Promise.resolve(Response.json({ error: { message: "You exceeded your current quota.", type: "insufficient_quota", code: "insufficient_quota" } }, { status: 429 }))
+      : ai.fetch(input, init);
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    server.me.user.ai_enabled = true;
+    await store.refresh();
+
+    await runDueWorkflows(store);
+
+    const finished = server.state.requests.filter((r: { path: string }) => r.path === "/ai/runs/wr1/finish").map((r: { body: unknown }) => r.body);
+    expect(finished).toEqual([{ reply: null, failed: true, error: "api.openai.com returned an error (429): the account's credit balance is too low." }]);
+    store.stop();
+  });
+
   it("on the desktop sends provider requests from the app with no Origin, following no redirect, so a local endpoint without CORS headers can run workflows", async () => {
     const endpoint = "http://localhost:11434/v1";
     const server = fakeServer({

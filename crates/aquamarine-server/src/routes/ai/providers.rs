@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use aquamarine_core::api::ai::{Provider, TestResult};
-use aquamarine_core::provider_error;
+use aquamarine_core::provider_error::{self, Cause, Endpoint};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, patch, post};
@@ -741,7 +741,6 @@ pub(super) fn anthropic_messages_streamed(
     stop: &AtomicBool,
 ) -> Result<Value, Failed> {
     let name = provider.name();
-    let model = provider.model();
     let url = format!("{}/v1/messages", provider.endpoint());
     let config = config_for(body);
     let body = body.to_string();
@@ -768,23 +767,29 @@ pub(super) fn anthropic_messages_streamed(
         }
         break got.ok_or_else(|| format!("Could not reach {name}."))?;
     };
-    let said = match reply.status() {
+    match reply.status() {
         200..=299 => {
             let answer = stream::read(reply, stream::Anthropic::new(name), name, on_text, stop)?;
-            return Ok(answer);
+            Ok(answer)
         }
-        300..=399 => "The endpoint answered with a redirect, which is not followed.".into(),
-        401 | 403 => format!("{name} rejected the key. Check it in Settings > Models and tools."),
-        404 => format!("{name} does not know the model {model}."),
-        429 => format!("{name} is rate limiting requests. Try again in a minute."),
-        _ => return Err(refused(name, &reply, &body)),
-    };
-    Err(said.into())
+        300..=399 => Err(String::from(
+            "The endpoint answered with a redirect, which is not followed.",
+        )
+        .into()),
+        _ => {
+            let to = Endpoint {
+                name,
+                model: provider.model(),
+                anthropic: true,
+            };
+            Err(refused(&to, &reply, &body))
+        }
+    }
 }
 
 /// The error for an error answer to the request `body`. The log gets no text
 /// of the answer, which can quote the prompt.
-fn refused(name: &str, reply: &stream::Reply, body: &str) -> Failed {
+fn refused(to: &Endpoint, reply: &stream::Reply, body: &str) -> Failed {
     let (text, request_id) = match reply {
         stream::Reply::Whole {
             text, request_id, ..
@@ -792,7 +797,7 @@ fn refused(name: &str, reply: &stream::Reply, body: &str) -> Failed {
         stream::Reply::Events(..) => ("", None),
     };
     let status = reply.status();
-    let error = provider_error::read(name, status, text, Some(body), request_id);
+    let error = provider_error::read(to, status, text, Some(body), request_id);
     tracing::warn!(
         status,
         kind = error.kind,
@@ -801,8 +806,8 @@ fn refused(name: &str, reply: &stream::Reply, body: &str) -> Failed {
     );
     Failed {
         message: error.message,
-        passing: status >= 500,
-        thinking: error.thinking,
+        passing: error.cause.passing(),
+        thinking: error.cause == Cause::Thinking,
     }
 }
 
@@ -847,7 +852,6 @@ pub(super) fn openai_chat_streamed(
     stop: &AtomicBool,
 ) -> Result<Value, Failed> {
     let name = provider.name();
-    let model = provider.model();
     let url = format!("{}/chat/completions", provider.endpoint());
     let agent = outbound::agent(&url, config_for(body))?;
     let body = body.to_string();
@@ -857,17 +861,16 @@ pub(super) fn openai_chat_streamed(
     }
     let reply = stream::reply(request.send(body.as_str()))
         .ok_or_else(|| format!("Could not reach {name}."))?;
-    let said = match reply.status() {
-        200..=299 => {
-            let answer = stream::read(reply, stream::OpenAi::new(name), name, on_text, stop)?;
-            return Ok(answer);
-        }
-        401 | 403 => format!("{name} rejected the key. Check it in Settings > Models and tools."),
-        404 => format!("{name} does not know the model {model}, or the base URL is wrong."),
-        429 => format!("{name} is rate limiting requests. Try again in a minute."),
-        _ => return Err(refused(name, &reply, &body)),
+    if (200..300).contains(&reply.status()) {
+        let answer = stream::read(reply, stream::OpenAi::new(name), name, on_text, stop)?;
+        return Ok(answer);
+    }
+    let to = Endpoint {
+        name,
+        model: provider.model(),
+        anthropic: false,
     };
-    Err(said.into())
+    Err(refused(&to, &reply, &body))
 }
 
 #[cfg(test)]
@@ -890,6 +893,11 @@ mod tests {
 
     #[test]
     fn an_error_status_and_not_the_providers_text_decides_whether_it_may_pass() {
+        let to = Endpoint {
+            name: "Local",
+            model: "m",
+            anthropic: false,
+        };
         for (status, said, passing) in [
             (
                 400,
@@ -903,7 +911,7 @@ mod tests {
                 text: json!({ "error": { "message": said } }).to_string(),
                 request_id: None,
             };
-            let error = refused("Local", &reply, "{}");
+            let error = refused(&to, &reply, "{}");
             assert!(error.message.contains(said), "{}", error.message);
             assert_eq!(error.passing, passing, "{said}");
         }

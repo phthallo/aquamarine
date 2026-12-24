@@ -8,7 +8,7 @@ use chrono::{NaiveDateTime, TimeZone};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 
-use crate::provider_error::ProviderError;
+use crate::provider_error::{Cause, ProviderError};
 use crate::workflow_steps;
 
 /// The server's `MAX_TURNS`: it refuses tool calls after this many requests.
@@ -327,7 +327,7 @@ impl Stop {
         Self::Provider {
             message: error.message,
             unreachable: false,
-            thinking: error.thinking,
+            thinking: error.cause == Cause::Thinking,
         }
     }
 }
@@ -921,8 +921,13 @@ mod tests {
             let sent = body.to_string();
             if sent.contains("thinking") {
                 let refusal = json!({ "error": { "type": "invalid_request_error", "message": "messages.1.content.0: Invalid `signature` in `thinking` block." } });
+                let to = crate::provider_error::Endpoint {
+                    name: "Claude",
+                    model: "m",
+                    anthropic: true,
+                };
                 return Err(Stop::refused(crate::provider_error::read(
-                    "Claude",
+                    &to,
                     400,
                     &refusal.to_string(),
                     None,
