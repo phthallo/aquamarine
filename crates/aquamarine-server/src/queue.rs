@@ -29,8 +29,10 @@ use crate::{jobs, site, time};
 
 /// Solid Queue's worker `threads: 3` (config/queue.yml).
 const THREADS: usize = 3;
-/// `polling_interval: 1`.
+/// The first wait of a worker that found no job. Each further one is twice as
+/// long, up to `IDLE_POLL`: the longest a due job waits for a free worker.
 const POLL: Duration = Duration::from_secs(1);
+const IDLE_POLL: Duration = Duration::from_secs(5);
 const HEARTBEAT: Duration = Duration::from_secs(30);
 /// Solid Queue's `process_alive_threshold`.
 const STALE: TimeDelta = TimeDelta::minutes(5);
@@ -241,6 +243,7 @@ async fn fail_runs_in_flight(pool: &PgPool, me: Uuid) -> Result<(), sqlx::Error>
 }
 
 async fn work(pool: PgPool, me: Uuid, slots: Arc<Semaphore>, mut stopped: watch::Receiver<bool>) {
+    let mut wait = POLL;
     loop {
         let permit = tokio::select! {
             permit = slots.clone().acquire_owned() => match permit {
@@ -254,6 +257,7 @@ async fn work(pool: PgPool, me: Uuid, slots: Arc<Semaphore>, mut stopped: watch:
         }
         match claim(&pool, me).await {
             Ok(Some(job)) => {
+                wait = POLL;
                 let pool = pool.clone();
                 tokio::spawn(async move {
                     run(&pool, me, job).await;
@@ -263,8 +267,10 @@ async fn work(pool: PgPool, me: Uuid, slots: Arc<Semaphore>, mut stopped: watch:
             Ok(None) => {
                 drop(permit);
                 tokio::select! {
-                    _ = wake().notified() => {}
-                    _ = tokio::time::sleep(POLL) => {}
+                    // A job whose transaction commits after its wake is found
+                    // within a second.
+                    _ = wake().notified() => wait = POLL,
+                    _ = tokio::time::sleep(wait) => wait = (wait * 2).min(IDLE_POLL),
                     _ = stopped.changed() => return,
                 }
             }
@@ -272,7 +278,7 @@ async fn work(pool: PgPool, me: Uuid, slots: Arc<Semaphore>, mut stopped: watch:
                 drop(permit);
                 tracing::error!(%error, "could not claim a job");
                 tokio::select! {
-                    _ = tokio::time::sleep(POLL * 5) => {}
+                    _ = tokio::time::sleep(IDLE_POLL) => {}
                     _ = stopped.changed() => return,
                 }
             }

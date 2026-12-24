@@ -1637,8 +1637,10 @@ The queue:
   write commits. The webhook and push jobs from `Changes::save` events are
   enqueued in a task spawned after commit, as `after_commit` does; a crash
   between the two loses them, as it does in Rails.
-- Three worker slots poll every second and claim with
-  `FOR UPDATE SKIP LOCKED`; an enqueue also wakes them. A claim is
+- Three worker slots claim with `FOR UPDATE SKIP LOCKED`. After a look that
+  finds no job, the next one comes in 1 second, then in 2, 4 and at most 5;
+  an enqueue wakes them at once. A found job or a wake sets the wait back to
+  1 second. A claim is
   heartbeated every 30 seconds. A claim with no heartbeat for 5 minutes is
   released, or failed once its attempts are used up.
 - A failed attempt with attempts left is retried after Active Job's
