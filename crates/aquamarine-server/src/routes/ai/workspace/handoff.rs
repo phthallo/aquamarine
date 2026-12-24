@@ -53,7 +53,8 @@ pub(crate) struct HandOff {
     /// The shared plan note; none where notes are end-to-end encrypted.
     pub(crate) plan_id: Option<Uuid>,
     /// The mark of the run that handed the task on, when it had read outside
-    /// text. The started run keeps it under the context's own keys.
+    /// text, and that of the task's own text. The started run keeps it under
+    /// the context's own keys.
     #[serde(skip)]
     pub(crate) outside: Option<Value>,
 }
@@ -250,7 +251,7 @@ pub(super) async fn hand_off(
         from: from_name,
         chain,
         plan_id,
-        outside: agent::passed_on(&context),
+        outside: agent::handed_on(conn, account, &context, task.id).await?,
     };
     let started = crate::routes::workflows::hand_off(conn, account, owner, to, &handoff)
         .await?

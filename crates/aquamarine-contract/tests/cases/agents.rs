@@ -652,11 +652,38 @@ fn handoffs(env: &Env) -> Outcome {
     )?;
     let run_status: String =
         env.scalar(sqlx::query_scalar("SELECT status FROM ai_runs WHERE id = $1").bind(run))?;
-    drop(held);
     if assignee == Some(uuid(&writer)?) || run_status != "cancelled" {
         return Err(format!(
             "after Undo the task is {assignee:?}'s and the run is {run_status}"
         ));
+    }
+    // A task that a service wrote marks the run as well.
+    let synced = ws.create("/tasks", json!({ "title": "Answer the venue" }))?;
+    let connection = Uuid::new_v4();
+    env.exec(
+        sqlx::query("UPDATE tasks SET outside_from = $2 WHERE id = $1")
+            .bind(uuid(&synced)?)
+            .bind(connection),
+    )?;
+    let handed = run_change(
+        &ws,
+        from,
+        unattended.clone(),
+        "tasks_hand_off",
+        json!({ "id": synced, "agent": "writer", "plan": "Say yes." }),
+    )?;
+    applied(&ws, handed)?;
+    let context: Value = env.scalar(
+        sqlx::query_scalar(
+            "SELECT context FROM ai_runs WHERE workflow_id = $1 ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(to),
+    )?;
+    ws.post(&format!("/ai/actions/{handed}/undo"), json!({}))?
+        .ok()?;
+    drop(held);
+    if context["untrusted_from"] != json!([connection.to_string()]) {
+        return Err(format!("the synced task started a run with {context}"));
     }
 
     // Writer's run, started by Researcher, may not hand back to Researcher.

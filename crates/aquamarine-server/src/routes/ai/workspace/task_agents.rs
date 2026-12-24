@@ -1094,11 +1094,17 @@ pub(crate) async fn split(
     let mut conn = pool.acquire().await?;
     let now = time::now();
     let run = Uuid::new_v4();
+    let read = toolbox::Outside::synced(&mut conn, account, &[task]).await?;
+    let read = if read.any() {
+        read.to_context()
+    } else {
+        json!({})
+    };
     sqlx::query(
         "INSERT INTO ai_runs (id, user_id, account_id, ai_provider_id, prompt, context, \
          conversation_id, workflow_id, status, transcript, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, '{\"unattended\": true, \"split\": true}'::jsonb, $1, $6, \
-         'done', '[]'::jsonb, $7, $7)",
+         VALUES ($1, $2, $3, $4, $5, '{\"unattended\": true, \"split\": true}'::jsonb || $8, $1, \
+         $6, 'done', '[]'::jsonb, $7, $7)",
     )
     .bind(run)
     .bind(user)
@@ -1107,6 +1113,7 @@ pub(crate) async fn split(
     .bind(format!("Split {title}"))
     .bind(workflow)
     .bind(now)
+    .bind(read)
     .execute(&mut *conn)
     .await?;
     sqlx::query(

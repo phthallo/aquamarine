@@ -1902,6 +1902,7 @@ pub(super) mod tests {
 
     use super::*;
     use crate::changes::Changes;
+    use crate::integrations::todoist;
     use crate::params::Params;
     use crate::routes::{calendar, tasks};
 
@@ -2349,6 +2350,15 @@ pub(super) mod tests {
             tx.commit().await.unwrap();
         }
 
+        /// The connection that an AI run counts the record's text as from.
+        async fn outside(&self, table: &str, id: Uuid) -> Option<Uuid> {
+            sqlx::query_scalar(&format!("SELECT outside_from FROM {table} WHERE id = $1"))
+                .bind(id)
+                .fetch_one(&self.pool)
+                .await
+                .unwrap()
+        }
+
         /// The title and location of every event here.
         async fn here(&self) -> Vec<(String, Option<String>)> {
             sqlx::query_as("SELECT title, location FROM calendar_events ORDER BY created_at")
@@ -2471,6 +2481,11 @@ pub(super) mod tests {
         let before = flow.logged().await;
         flow.sync().await.unwrap();
         assert_eq!(flow.logged().await, before);
+        // Nor does it, or a time moved in Google, make the event's text
+        // Google's.
+        google.lock().unwrap().edit(&id, &time(30, 90));
+        flow.sync().await.unwrap();
+        assert_eq!(flow.outside("calendar_events", dentist).await, None);
 
         // Both sides changed: the write is refused once (412), then only the
         // title edited here goes out, and what changed in Google is kept.
@@ -2495,6 +2510,8 @@ pub(super) mod tests {
             }
             let both = vec![(title.to_string(), Some(place.to_string()))];
             assert_eq!(flow.here().await, both);
+            let from = flow.outside("calendar_events", dentist).await;
+            assert_eq!(from, Some(flow.connection), "{title}");
         }
 
         // Permissions that do not cover writing ask for a sign-in, and the
@@ -2714,6 +2731,8 @@ pub(super) mod tests {
                 .fetch_one(&flow.pool)
                 .await
                 .unwrap();
+        let from = flow.outside("calendar_events", lunch).await;
+        assert_eq!(from, Some(flow.connection));
         off().await;
         flow.rename(lunch, "Our lunch").await;
         pause().await;
@@ -2893,6 +2912,7 @@ pub(super) mod tests {
             google.lock().unwrap().only().1["start"],
             time(60, 105)["start"]
         );
+        assert_eq!(flow.outside("tasks", report).await, None);
 
         // The same field changed on both sides takes the value from here,
         // and a change from Todoist counts as one made here.
@@ -2908,6 +2928,11 @@ pub(super) mod tests {
             assert_eq!(task.notes.as_deref(), Some("One\npage"));
             assert_eq!(google.lock().unwrap().only().1["summary"], json!(title));
         }
+        assert_eq!(
+            flow.outside("tasks", report).await,
+            Some(flow.connection),
+            "the notes came from Google"
+        );
 
         // A pull that read Google before an edit was made here.
         let mut theirs = time(0, 30);
@@ -3055,5 +3080,47 @@ pub(super) mod tests {
 
         // No task's event became an event here.
         assert_eq!(flow.here().await.len(), events.len() + 1);
+
+        // A task sent to Todoist is the member's until its text changes
+        // there; one that Todoist made never is.
+        let paint = flow.schedule("Buy paint").await;
+        flow.run(
+            "UPDATE connections SET provider = 'todoist' WHERE id = $1",
+            flow.connection,
+        )
+        .await;
+        let todoist = flow.load().await;
+        flow.run(
+            "INSERT INTO sync_links (account_id, connection_id, record_type, record_id, external_id, created_at, updated_at) \
+             SELECT account_id, (SELECT id FROM connections), 'Task', id, 'item:1', now(), now() \
+             FROM tasks WHERE id = $1",
+            paint,
+        )
+        .await;
+        for (item, from) in [
+            (
+                json!({ "id": "1", "content": "Buy paint", "description": "", "priority": 4 }),
+                None,
+            ),
+            (
+                json!({ "id": "1", "content": "Buy paint", "description": "Ask Lee" }),
+                Some(todoist.id),
+            ),
+        ] {
+            todoist::apply_item(&flow.pool, &flow.ws, &todoist, &item)
+                .await
+                .unwrap_or_else(|_| panic!("applied"));
+            assert_eq!(flow.outside("tasks", paint).await, from, "{item}");
+        }
+        let item = json!({ "id": "2", "content": "Call Lee" });
+        todoist::apply_item(&flow.pool, &flow.ws, &todoist, &item)
+            .await
+            .unwrap_or_else(|_| panic!("applied"));
+        let made: Option<Uuid> =
+            sqlx::query_scalar("SELECT outside_from FROM tasks WHERE title = 'Call Lee'")
+                .fetch_one(&flow.pool)
+                .await
+                .unwrap();
+        assert_eq!(made, Some(todoist.id));
     }
 }

@@ -153,6 +153,7 @@ export function relink(entries: Entry[], local: string, id: string) {
   for (const entry of entries) {
     if ("id" in entry && entry.id === local) entry.id = id;
     if ("ids" in entry) entry.ids = entry.ids.map((i) => (i === local ? id : i));
+    if ("made_from" in entry && entry.made_from) entry.made_from = entry.made_from.map((i) => (i === local ? id : i));
     if ("task_id" in entry && entry.task_id === local) entry.task_id = id;
     if ("parent_id" in entry && entry.parent_id === local) entry.parent_id = id;
     if (entry.kind === "capture" && entry.from?.pageId === local) entry.from.pageId = id;
@@ -248,7 +249,8 @@ export const KEYCHAIN_LOCKED = "Unlock your keychain to sync.";
 // `retryAt`: a write the server refused for now, with `retries` so far, is
 // not sent again before then.
 export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?: number; retries?: number; retryAt?: number } & (
-  | { kind: "task.create"; id: string; uid: string; attrs: Partial<Task> }
+  // `made_from`: the tasks and events whose text the new record takes over.
+  | { kind: "task.create"; id: string; uid: string; attrs: Partial<Task>; made_from?: string[] }
   | ({ kind: "task.update"; id: string; attrs: Partial<Task> } & NotesEdit)
   | { kind: "task.complete" | "task.wont_do" | "task.reopen" | "task.delete" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
   | { kind: "task.reorder"; ids: string[] }
@@ -275,7 +277,7 @@ export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?
   | { kind: "focus.finish"; id: string; outcome: "finished" | "stopped"; then?: FocusThen | undefined; ended_at: string }
   | { kind: "notification.read"; id: string; read: boolean }
   | { kind: "notification.read_all" }
-  | { kind: "event.create"; id: string; uid: string; attrs: Partial<CalendarEvent> }
+  | { kind: "event.create"; id: string; uid: string; attrs: Partial<CalendarEvent>; made_from?: string[] }
   // `external`: from a connected calendar, so its text is never encrypted.
   | { kind: "event.update"; id: string; attrs: Partial<CalendarEvent>; external?: boolean }
   | { kind: "event.delete"; id: string }

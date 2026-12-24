@@ -1090,6 +1090,7 @@ async fn create(
         tag_names,
     )
     .await?;
+    client_ids::keep_outside_from(&mut tx, "calendar_events", account, event.id, &params).await?;
     let events = changes.save(&mut tx).await?;
     let body = answer(&mut tx, &event, ctx.zone).await?;
     tx.commit().await?;

@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::{
     Body, BoxFut, Connection, Error, Link, OAuth, Provider, Pushed, Revoke, header_text,
-    hmac_sha256, payload_text, request, truncate, truthy,
+    hmac_sha256, mark_outside, payload_text, request, truncate, truthy, wrote,
 };
 use crate::changes::Changes;
 use crate::routes::connections::credentials;
@@ -211,7 +211,7 @@ async fn apply_project(
     Ok(())
 }
 
-async fn apply_item(
+pub(super) async fn apply_item(
     pool: &PgPool,
     ws: &Ws,
     connection: &Connection,
@@ -283,10 +283,17 @@ async fn apply_item(
         task.f.completed_at = None;
         task.f.board_column = Some(0);
     }
+    let outside = before.as_ref().is_none_or(|before| {
+        wrote(task.f.title.as_deref(), before.f.title.as_deref())
+            || wrote(task.f.notes.as_deref(), before.f.notes.as_deref())
+    });
     let saved = match &before {
         Some(before) => tasks::save(&mut tx, &mut changes, ws, before, task, None).await?,
         None => tasks::insert(&mut tx, &mut changes, ws, task, None).await?,
     };
+    if outside {
+        mark_outside(&mut tx, connection, "Task", saved.id).await?;
+    }
     if link.is_none() {
         Link::create(&mut tx, connection, "Task", saved.id, &external_id, true).await?;
     }

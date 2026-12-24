@@ -1176,7 +1176,7 @@ async fn event_attrs(conn: &mut PgConnection, id: Uuid) -> Result<Value, sqlx::E
     let row = sqlx::query(
         "SELECT title, starts_at, ends_at, all_day, location, meeting_url, description, \
          record_refs, source, task_id, recurrence, excluded_dates, timezone, series_id, \
-         original_date FROM calendar_events WHERE id = $1",
+         original_date, outside_from FROM calendar_events WHERE id = $1",
     )
     .bind(id)
     .fetch_one(&mut *conn)
@@ -1200,6 +1200,7 @@ async fn event_attrs(conn: &mut PgConnection, id: Uuid) -> Result<Value, sqlx::E
         "original_date": row
             .try_get::<Option<chrono::NaiveDate>, _>("original_date")?
             .map(|d| d.to_string()),
+        "outside_from": row.try_get::<Option<Uuid>, _>("outside_from")?.map(|c| c.to_string()),
         "tag_names": tag_names(conn, "CalendarEvent", id).await?,
     }))
 }
@@ -1889,7 +1890,29 @@ fn event_params(attrs: &Map<String, Value>) -> Params {
     let mut params = attrs.clone();
     params.remove("source");
     params.remove("task_id");
+    params.remove("outside_from");
     Params(params)
+}
+
+/// Marks the event that was made again from `attrs` as holding a service's
+/// text, if the deleted one did.
+async fn keep_outside_from(
+    conn: &mut PgConnection,
+    event: Uuid,
+    attrs: &Map<String, Value>,
+) -> Result<(), sqlx::Error> {
+    let from = attrs
+        .get("outside_from")
+        .and_then(Value::as_str)
+        .and_then(|s| Uuid::parse_str(s).ok());
+    if from.is_some() {
+        sqlx::query("UPDATE calendar_events SET outside_from = $2 WHERE id = $1")
+            .bind(event)
+            .bind(from)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
 }
 
 fn put_task_attrs(f: &mut tasks::Fields, attrs: &Map<String, Value>) {
@@ -1973,11 +1996,15 @@ async fn recreate_event(
         None,
     )
     .await?;
-    let event = event
-        .get("id")
-        .and_then(Value::as_str)
-        .and_then(|s| Uuid::parse_str(s).ok())
-        .ok_or_else(|| internal("the recreated event has no id"))?;
+    let id_of = |event: &Value| {
+        event
+            .get("id")
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok())
+            .ok_or_else(|| internal("the recreated event has no id"))
+    };
+    let event = id_of(&event)?;
+    keep_outside_from(conn, event, attrs).await?;
     // The events that replaced single occurrences come back under the
     // recreated event's id; one the delete kept only points at it again.
     for occurrence in undo
@@ -2001,7 +2028,7 @@ async fn recreate_event(
         params
             .0
             .insert("series_id".into(), Value::String(event.to_string()));
-        calendar::create_event(
+        let made = calendar::create_event(
             conn,
             changes,
             ws.account_id,
@@ -2011,6 +2038,7 @@ async fn recreate_event(
             None,
         )
         .await?;
+        keep_outside_from(conn, id_of(&made)?, occurrence).await?;
     }
     for link in undo
         .get("links")

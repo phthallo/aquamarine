@@ -11290,17 +11290,32 @@ fn workflow_earlier_results(env: &Env) -> Outcome {
                 .bind(read),
             )
         };
-        outside(true)?;
-        let (opening, _) = run_after(&ws.token, &seeds)?;
-        expect(
-            "a run after one that read outside text",
-            &opening,
-            Some(format!(
-                "Task {compost} (title from outside text, left out): made {}, open",
-                day(2)
-            )),
-        )?;
-        outside(false)?;
+        let synced = |read: bool| {
+            env.exec(
+                sqlx::query("UPDATE tasks SET outside_from = $2 WHERE id = $1")
+                    .bind(Uuid::parse_str(&compost).map_err(|e| e.to_string())?)
+                    .bind(read.then(Uuid::new_v4)),
+            )
+        };
+        for (what, mark) in [
+            (
+                "a run after one that read outside text",
+                &outside as &dyn Fn(bool) -> Result<u64, String>,
+            ),
+            ("a run after a service wrote the task", &synced),
+        ] {
+            mark(true)?;
+            let (opening, _) = run_after(&ws.token, &seeds)?;
+            expect(
+                what,
+                &opening,
+                Some(format!(
+                    "Task {compost} (title from outside text, left out): made {}, open",
+                    day(2)
+                )),
+            )?;
+            mark(false)?;
+        }
 
         set(40, "inbox", None)?;
         ws.delete(&format!("/tasks/{compost}"))?.ok()?;

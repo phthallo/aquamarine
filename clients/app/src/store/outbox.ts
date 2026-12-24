@@ -510,6 +510,18 @@ export abstract class StoreOutbox extends StoreSync {
     return current;
   }
 
+  // What each record made on this device is made from.
+  private madeFrom = new Map<string, string[]>();
+
+  // Names in the create of `id` the tasks and events it is made from, and
+  // what those are made from, as the server may never have had them.
+  protected sources(id: string, from: string[]) {
+    if (!from.length) return {};
+    const made_from = [...new Set(from.flatMap((f) => [f, ...(this.madeFrom.get(f) ?? [])]))];
+    this.madeFrom.set(id, made_from);
+    return { made_from };
+  }
+
   // The server's answer to the write being sent, unless a later write to
   // the same record is still waiting: its local version stays until that
   // write's own answer, so an older answer never undoes a newer edit.
@@ -561,7 +573,7 @@ export abstract class StoreOutbox extends StoreSync {
     if (entry.kind.startsWith("event.") && !wasmLoaded()) await wasmReady;
     switch (entry.kind) {
       case "task.create": {
-        const task = await api.createTask(entry.attrs, entry.uid);
+        const task = await api.createTask(entry.attrs, entry.uid, entry.made_from);
         this.adopt(entry.id, task.id);
         this.acceptTask(task);
         break;
@@ -718,7 +730,7 @@ export abstract class StoreOutbox extends StoreSync {
         this.replaceRecords(this.notifications, await api.readAllNotifications());
         break;
       case "event.create": {
-        const event = await api.createEvent(entry.attrs, entry.uid);
+        const event = await api.createEvent(entry.attrs, entry.uid, entry.made_from);
         const local = entry.id;
         this.adopt(local, event.id);
         const deleted = this.outbox.some((e) => e !== this._sending && e.kind === "event.delete" && e.id === event.id);

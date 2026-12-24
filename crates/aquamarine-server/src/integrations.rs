@@ -385,6 +385,36 @@ impl Link {
     }
 }
 
+/// Whether a service's `theirs` has other words than the stored `ours`.
+/// Spaces and line ends don't count, as a service may write those its own
+/// way, and neither does a text the service emptied.
+fn wrote(theirs: Option<&str>, ours: Option<&str>) -> bool {
+    let theirs = theirs.unwrap_or_default().split_whitespace();
+    theirs.clone().next().is_some() && theirs.ne(ours.unwrap_or_default().split_whitespace())
+}
+
+/// Notes that a pull of `connection` wrote text of the record, so that an AI
+/// run that reads it counts as having read outside text.
+async fn mark_outside(
+    conn: &mut PgConnection,
+    connection: &Connection,
+    record_type: &str,
+    id: Uuid,
+) -> Result<(), sqlx::Error> {
+    let table = match record_type {
+        "Task" => "tasks",
+        _ => "calendar_events",
+    };
+    sqlx::query(&format!(
+        "UPDATE {table} SET outside_from = $2 WHERE id = $1"
+    ))
+    .bind(id)
+    .bind(connection.id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 /// Whether a synced record still exists.
 async fn record_exists(
     conn: &mut PgConnection,
@@ -909,4 +939,27 @@ pub(crate) async fn post_daily_plan(
     slack::post_daily_plan(pool, &ws, &connection, date)
         .await
         .map_err(Failure::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wrote;
+
+    #[test]
+    fn a_service_wrote_text_only_when_its_words_differ() {
+        let ours = Some("Buy paint & tape\n\n- 2 < 3 tins\n");
+        for (theirs, expected) in [
+            (ours, false),
+            (Some("Buy paint & tape\r\n\r\n- 2 < 3 tins"), false),
+            (Some(" Buy paint & tape\n- 2 < 3  tins "), false),
+            (Some("Buy paint &amp; tape\n\n- 2 &lt; 3 tins"), true),
+            (Some("Buy paint & tape\n\n- 2 < 3 tins\nCall me"), true),
+            (Some("Buy paint"), true),
+            (Some(" \n"), false),
+            (None, false),
+        ] {
+            assert_eq!(wrote(theirs, ours), expected, "{theirs:?}");
+        }
+        assert!(wrote(Some("Buy paint"), None));
+    }
 }

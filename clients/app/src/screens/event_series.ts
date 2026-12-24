@@ -1,7 +1,7 @@
 import type { Store } from "../store";
 import type { CalendarEvent } from "../types";
 import { attempt, undoNote } from "../notify";
-import { eventCopy } from "../convert";
+import { eventCopy, remakeSeries } from "../convert";
 import { occurrenceDate, parseRule, seriesDelete } from "../recurrence";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { choose, confirm } from "./confirm";
@@ -77,7 +77,7 @@ export async function deleteEvent(store: Store, event: CalendarEvent, moved = st
       for (const one of later) store.deleteEvent(one.id);
       undoNote(scope === "one" ? "Deleted this event" : "Deleted this and following events", () => {
         store.updateEvent(event.id, before);
-        for (const one of later.filter(readable)) store.createEvent(eventCopy(one));
+        for (const one of later.filter(readable)) store.createEvent(eventCopy(one), undefined, [one.id]);
       });
       return true;
     }
@@ -85,10 +85,7 @@ export async function deleteEvent(store: Store, event: CalendarEvent, moved = st
   if (moved()) return false;
   if (!(await attempt(() => store.deleteEvent(event.id)))) return false;
   if (remakeable) {
-    undoNote(`Deleted ${event.title || "event"}`, () => {
-      const id = store.createEvent(eventCopy(event));
-      for (const one of changed.filter(readable)) store.createEvent({ ...eventCopy(one), series_id: id });
-    });
+    undoNote(`Deleted ${event.title || "event"}`, () => remakeSeries(store, event, changed.filter(readable)));
   }
   return true;
 }

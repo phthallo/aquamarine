@@ -405,10 +405,12 @@ export class Api {
   // `id`: picked by this device and sent on every attempt, so a retried
   // create answers the record the first one made. An encrypted event's id
   // is bound into its ciphertext, so one is always picked for it.
-  async createEvent(attrs: Partial<CalendarEvent>, id?: string) {
-    if (!(await this.sealing?.encrypts("calendar_events"))) return this.post<CalendarEvent>("/calendar_events", id ? { ...attrs, id } : attrs);
+  // `madeFrom`: the tasks and events whose text it takes over, by id.
+  async createEvent(attrs: Partial<CalendarEvent>, id?: string, madeFrom?: string[]) {
+    const from = madeFrom && { made_from: madeFrom };
+    if (!(await this.sealing?.encrypts("calendar_events"))) return this.post<CalendarEvent>("/calendar_events", { ...attrs, ...(id && { id }), ...from });
     const sealedId = id ?? crypto.randomUUID();
-    return this.post<CalendarEvent>("/calendar_events", { ...(await this.sealing!.event(sealedId, attrs)), id: sealedId });
+    return this.post<CalendarEvent>("/calendar_events", { ...(await this.sealing!.event(sealedId, attrs)), id: sealedId, ...from });
   }
   // `external`: the event came from a connected calendar, whose text stays plain.
   async updateEvent(id: string, attrs: Partial<CalendarEvent>, external = false) {
@@ -636,7 +638,7 @@ export class Api {
   parse(text: string, kind?: "event") { return this.post<Parsed>("/parse", kind ? { text, kind } : { text }); }
   // The task with its subtasks.
   task(id: string) { return this.get<Task & { subtasks: Task[] }>(`/tasks/${id}`); }
-  createTask(attrs: Partial<Task>, id?: string) { return this.post<Task>("/tasks", id ? { ...attrs, id } : attrs); }
+  createTask(attrs: Partial<Task>, id?: string, madeFrom?: string[]) { return this.post<Task>("/tasks", { ...attrs, ...(id && { id }), ...(madeFrom && { made_from: madeFrom }) }); }
   // A task blocked by an open task is refused unless `anyway`.
   completeTask(id: string, anyway = false) { return this.post<Task>(`/tasks/${id}/complete`, anyway ? { anyway } : {}); }
   wontDoTask(id: string) { return this.post<Task>(`/tasks/${id}/wont_do`); }
