@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, on, onCleanup, untrack, For, Show, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, untrack, For, Show, type Accessor } from "solid-js";
 import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { BLANK, contextDay, dayGone, dayInContext, daysNamed, MASK, maskText, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Place, type Result, type Shown, type SuggestionRef } from "../suggestions";
@@ -535,8 +535,13 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
 
 // `card`: the kind of record the action opens the card for. `same` links
 // to the record the card already offers. `slot` puts it beside the
-// primary action ("dismiss") or behind "More options" ("more").
-interface Action { label: string; run: () => void; card?: CardKind; batch?: true; same?: true; slot?: "dismiss" | "more" }
+// primary action ("dismiss") or behind "More options" ("more"). `to`: the
+// record or note a link goes to, which the card names when the link is its
+// only action.
+interface Action { label: string; run: () => void; card?: CardKind; batch?: true; same?: true; slot?: "dismiss" | "more"; to?: LinkTarget }
+// `collection`: of a record; a note has none.
+interface LinkTarget { name: string; collection?: string }
+const linkAction = (to: LinkTarget, run: () => void): Action => ({ label: `Link to ${to.name} (${to.collection ?? "Note"})`, to, run });
 interface Group { head: string; icon?: Component<LucideProps>; notes?: string[] | undefined; actions: Action[] }
 // `dock`: where the card stands in the margin beside its line, when the
 // pane has room for it.
@@ -2713,22 +2718,21 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       actions.push(dismissLocal(s, kind, src, run));
       return [{ head, icon: iconFor("date"), actions }];
     }
-    // One group for the words. A lone note or tag keeps its short menu;
-    // otherwise each action names its record and where it is.
+    // One group for the words.
     const refs = s.refs.slice(0, MAX_REFS);
     const actions: Action[] = [];
-    const single = refs.length === 1 && refs[0].kind !== "record";
+    const lone = refs.length === 1 ? refs[0] : null;
     for (const ref of refs) {
       const link = linkFor(ref, s.text);
-      if (!link) continue;
-      const label = ref.kind === "tag" ? (single ? "Tag" : `Tag #${ref.name}`) : single ? "Link" : ref.kind === "record" ? `Link to ${ref.name} (${ref.collection})` : `Link to ${ref.kind === "note" ? ref.title : ""} (Note)`;
-      actions.push({ label, run: run(() => linked(s.from, () => { const done = writeLink(s.from, s.to, edit.text(s.from, s.to), link); return done && { link: done }; }, ref.kind === "tag" ? "Tagged" : "Linked")) });
+      if (!link || ref.kind === "date") continue;
+      const act = run(() => linked(s.from, () => { const done = writeLink(s.from, s.to, edit.text(s.from, s.to), link); return done && { link: done }; }, ref.kind === "tag" ? "Tagged" : "Linked"));
+      actions.push(ref.kind === "tag" ? { label: lone ? "Tag" : `Tag #${ref.name}`, run: act } : linkAction(ref.kind === "record" ? ref : { name: ref.title }, act));
     }
     if (refs.length === 1) actions.push({ label: "Open", slot: "more", run: run(() => src.open(refs[0])) });
     actions.push(dismissLocal(s, "link", src, run));
     const ref = refs[0];
     const kind = ref.kind === "record" && ref.person ? "person" : ref.kind;
-    return [{ head: single ? (ref.kind === "note" ? ref.title : ref.kind === "tag" ? `#${ref.name}` : "") : s.text, icon: iconFor(kind), actions }];
+    return [{ head: lone?.kind === "tag" ? `#${lone.name}` : s.text, icon: iconFor(kind), actions }];
   }
 
   function dismissLocal(s: Shown, kind: PolicyKind, src: SuggestSource, run: (fn: () => void) => () => void): Action {
@@ -2791,7 +2795,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     } else {
       // Linking to what the user has comes before making something new.
       const entries = entriesFor(src, sug);
-      for (const entry of entries) actions.push({ label: `Link to ${entry.name} (${entry.collection})`, run: run(() => linkWords(linkFor(entryRef(entry), item.text), "link")) });
+      for (const entry of entries) actions.push(linkAction(entry, run(() => linkWords(linkFor(entryRef(entry), item.text), "link"))));
       const person = src.person;
       if (sug.kind === "person") {
         if (person) actions.push({ label: `Add to ${person.collection}`, run: run(() => void whileMaking("person", [item.text], async () => {
@@ -2805,12 +2809,14 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         const note = src.note(title);
         // The open note's own name is neither linked nor made again.
         const own = ownTitle(src, title);
-        if (note && !own) actions.push({ label: `Link to ${noteTitle(note)}`, run: run(() => linkWords(linkFor({ kind: "note", ...note }, item.text), sug.kind)) });
+        if (note && !own) actions.push(linkAction({ name: noteTitle(note) }, run(() => linkWords(linkFor({ kind: "note", ...note }, item.text), sug.kind))));
         else if (!note && !own && !entries.length) actions.push({ label: "Create note", run: run(() => { const made = src.createNote(title); accepted(sug.kind); linkOver(item, linkFor({ kind: "note", ...made }, item.text)); }) });
       }
     }
+    // Above a lone link stand the words in the note; the card names the rest.
+    const head = actions.length === 1 && actions[0].to ? item.text : name;
     actions.push({ label: "Dismiss", slot: "dismiss", run: run(() => dismiss([aiDismissal(item, src)], item.from)) });
-    return [{ head: name, icon: iconFor(sug.kind), actions }];
+    return [{ head, icon: iconFor(sug.kind), actions }];
   }
 
   const menu = createMemo(() => {
@@ -2980,6 +2986,11 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     );
   };
 
+  // The heading of the open card, and the line that says what its main button
+  // writes. One card is open at a time.
+  const headId = createUniqueId();
+  const aboutId = createUniqueId();
+
   const checkOpen = () => checksShown.get(open()?.key ?? "") ?? null;
 
   // A mistake: what is wrong, and the words to write instead when there are any.
@@ -2996,11 +3007,12 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       dismiss([{ kind: "check", of: { key: dismissKey, text: check.quote } }], from);
     };
     return (
-      <SuggestCard label="Check" icon={SpellCheck} head={<SuggestText title={c().check.quote}>“{c().check.quote}”</SuggestText>}
-        primary={fix() ? { label: `Change to “${fix()}”`, run: apply } : null}
+      <SuggestCard label="Check" icon={SpellCheck} head={<SuggestText id={headId} title={c().check.quote}>“{c().check.quote}”</SuggestText>}
+        primary={fix() ? { label: "Change", run: apply, describedBy: `${headId} ${aboutId}` } : null}
         dismiss={{ label: "Dismiss", run: dismissIt }}
         onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") { e.preventDefault(); close(); } }}>
         <SuggestNote>{c().check.message}</SuggestNote>
+        <Show when={fix()}><div id={aboutId} class="sg-answer">“{fix()}”</div></Show>
       </SuggestCard>
     );
   };
@@ -3082,10 +3094,21 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const lone = () => (menu().length === 1 && main().length === 1 ? main()[0] : undefined);
     const dismiss = () => slotted("dismiss")[0];
     const first = () => menu()[0];
+    const target = () => lone()?.to;
+    // Without the name when the heading reads the same.
+    const about = () => {
+      const to = target();
+      if (!to || to.name.toLowerCase() === first()?.head.toLowerCase()) return to?.collection;
+      return to.collection ? `${to.name} (${to.collection})` : to.name;
+    };
+    const primary = (): CardAction | null => {
+      const card = asCard(lone(), keyed() && index() === 0);
+      return card && target() ? { ...card, label: "Link", describedBy: about() ? `${headId} ${aboutId}` : headId } : card;
+    };
     return (
-      <SuggestCard label={first()?.head || "Suggestion"} icon={first()?.icon ?? Link2} head={<SuggestText title={first()?.head}>{first()?.head || openSpan()?.text}</SuggestText>}
-        primary={asCard(lone(), keyed() && index() === 0)} dismiss={asCard(dismiss(), keyed() && index() === main().length)} more={slotted("more").map((a) => asCard(a)!)} extra={source()?.ask && menuText() ? askBox() : undefined}>
-        <Show when={!lone()} fallback={<For each={first()?.notes ?? []}>{(note) => <SuggestNote>{note}</SuggestNote>}</For>}>
+      <SuggestCard label={first()?.head || "Suggestion"} icon={first()?.icon ?? Link2} head={<SuggestText id={headId} title={first()?.head}>{first()?.head || openSpan()?.text}</SuggestText>}
+        primary={primary()} dismiss={asCard(dismiss(), keyed() && index() === main().length)} more={slotted("more").map((a) => asCard(a)!)} extra={source()?.ask && menuText() ? askBox() : undefined}>
+        <Show when={!lone()} fallback={<Show when={about()} fallback={<For each={first()?.notes ?? []}>{(note) => <SuggestNote>{note}</SuggestNote>}</For>}>{(name) => <SuggestNote id={aboutId}>{name()}</SuggestNote>}</Show>}>
           <For each={menu()}>{(g, gi) => (
             <div class="sg-group" role="menu" aria-label={g.head || "Suggestion"}>
               <Show when={gi() > 0 && g.head}><div class="sg-subhead">{g.head}</div></Show>
@@ -3119,7 +3142,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const add = (): CardAction => ({ label: c().kind === "event" ? "Add event" : "Add task", run: () => addCard(c()), disabled: !canAdd(c()) });
     const link = (): CardAction | null => {
       const same = c().same;
-      return same ? { label: c().linkFirst ? "Link" : `Link to ${same.record.title}`, run: () => linkSame(c()) } : null;
+      return same ? { label: c().linkFirst ? "Link" : `Link to ${same.record.title}`, run: () => linkSame(c()), describedBy: aboutId } : null;
     };
     const primary = () => (c().same && c().linkFirst ? link() : add());
     // The other kind of record, the grouped card, then the full form.
@@ -3134,7 +3157,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         head={<SuggestTitle value={c().title} placeholder="Title" onInput={(title) => patchCard({ title })} ref={focus} />}
         primary={primary()} dismiss={dismiss()} more={more()} extra={askBox()}>
         <Show when={c().same}>{(same) => (
-          <SuggestNote>Same as {same().record.title}{same().record.start || same().record.due ? `, ${whenText((same().record.start || same().record.due)!, fmt())}` : ""}</SuggestNote>
+          <SuggestNote id={aboutId}>Same as {same().record.title}{same().record.start || same().record.due ? `, ${whenText((same().record.start || same().record.due)!, fmt())}` : ""}</SuggestNote>
         )}</Show>
         <div class="sg-chips">
           <Show when={c().editing} fallback={

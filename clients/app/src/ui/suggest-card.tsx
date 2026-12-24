@@ -14,7 +14,13 @@ export interface CardAction {
   disabled?: boolean
   // Highlighted by the arrow keys while focus stays in the editor.
   active?: boolean
+  // The ids of the text that says what a label such as "Link" acts on.
+  describedBy?: string | undefined
 }
+
+// A label of up to this many characters, wide ones too, fits the button's
+// three lines on the narrowest card.
+const LABEL_FITS = 24
 
 // One primary action, Dismiss, then the rest behind "More options", always
 // in that order.
@@ -44,7 +50,7 @@ export function SuggestCard(props: {
       <Show when={props.primary || props.dismiss || hasMore()}>
         <div class="sg-actions">
           <Show when={props.primary}>{(p) => (
-            <Button size="sm" class="sg-btn" data-active={p().active ? "" : undefined} disabled={p().disabled} onClick={() => p().run()}>{p().label}</Button>
+            <Button size="sm" class="sg-btn" data-active={p().active ? "" : undefined} disabled={p().disabled} aria-describedby={p().describedBy} onClick={() => p().run()}><span class="sg-btn-label" title={p().label.length > LABEL_FITS ? p().label : undefined}>{p().label}</span></Button>
           )}</Show>
           <Show when={props.dismiss}>{(d) => (
             <Button size="sm" variant="ghost" class="sg-btn sg-quiet" data-active={d().active ? "" : undefined} onClick={() => d().run()}>{d().label}</Button>
@@ -70,7 +76,7 @@ export const SuggestTitle = (props: { value: string; placeholder: string; onInpu
   <input class="sg-title" type="text" aria-label="Title" placeholder={props.placeholder} value={props.value} onInput={(e) => props.onInput(e.currentTarget.value)} ref={props.ref} />
 )
 
-export const SuggestText = (props: { children: JSX.Element; title?: string | undefined }) => <span class="sg-text" title={props.title}>{props.children}</span>
+export const SuggestText = (props: { children: JSX.Element; id?: string; title?: string | undefined }) => <span class="sg-text" id={props.id} title={props.title}>{props.children}</span>
 
 // A field the suggestion filled in. `blank` is one it left for the person
 // to fill, drawn dashed.
@@ -86,7 +92,7 @@ export function SuggestChip(props: { children: JSX.Element; icon?: Component<Luc
   )
 }
 
-export const SuggestNote = (props: { children: JSX.Element }) => <div class="sg-note">{props.children}</div>
+export const SuggestNote = (props: { children: JSX.Element; id?: string }) => <div class="sg-note" id={props.id}>{props.children}</div>
 
 // A menu item inside a card, for suggestions with several ways to act.
 export const SuggestItem = (props: { label: string; active?: boolean; onHover?: () => void; onClick: () => void }) => (
