@@ -1168,6 +1168,8 @@ export function runFrame(root, port, keys, own) {
   // for it carries back.
   var acts = 0;
   var act = (m) => {
+    // Older than the action, whose answer draws the page.
+    if (held) dropHeld();
     port.post({ t: "act", n: ++acts, ...m });
     return acts;
   };
@@ -1212,14 +1214,18 @@ export function runFrame(root, port, keys, own) {
   // What a phone's Back has to see before it leaves the view: an open menu
   // or list of suggestions, which it closes first, and a changed form.
   var lastState = "";
+  var layerOpen = () => !!root.querySelector("details.ext-more[open], .ext-combo-list:not([hidden])");
+  // An element keeps being the active one after focus moves out of the frame.
+  var inGuarded = () => doc.hasFocus() && root.contains(doc.activeElement) && !!doc.activeElement.closest("form[data-guard]");
   var report = () => {
-    var open = !!root.querySelector("details.ext-more[open], .ext-combo-list:not([hidden])");
+    var open = layerOpen();
     var dirty = !!changedForm();
-    // An element keeps being the active one after focus moves out of the frame.
-    var editing = doc.hasFocus() && root.contains(doc.activeElement) && !!doc.activeElement.closest("form[data-guard]");
-    if (`${open}:${dirty}:${editing}` === lastState) return;
-    lastState = `${open}:${dirty}:${editing}`;
+    var editing = inGuarded();
+    var state = `${open}:${dirty}:${editing}`;
+    if (state === lastState) return;
+    lastState = state;
     port.post({ t: "state", open, dirty, editing });
+    if (held && !open && !pointerDown && !composing) release();
   };
   root.addEventListener("focusin", report);
   // Once focus has reached the next field.
@@ -1283,6 +1289,40 @@ export function runFrame(root, port, keys, own) {
       else draw(held);
     }, 0);
   };
+  // `held` also waits from pointerdown until the click: a button replaced in
+  // between gets none. On touch the click can come some time after pointerup.
+  var CLICK_MS = 300;
+  var pointerDown = false;
+  var releasing = null;
+  // The app draws the page again once no form or action keeps it waiting.
+  var dropHeld = () => { held = null; port.post({ t: "undrawn" }); };
+  var release = () => {
+    pointerDown = false;
+    releasing = null;
+    // The app has to know of a changed form before "undrawn".
+    report();
+    if (!held) return;
+    // The render is older than what the click changed.
+    if (changedForm() || inGuarded()) dropHeld();
+    // An open menu would close, so the render waits until it does (`report`).
+    else if (!layerOpen()) draw(held);
+  };
+  var releaseIn = (ms) => {
+    if (!pointerDown) return;
+    clearTimeout(releasing);
+    releasing = setTimeout(release, ms);
+  };
+  root.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    clearTimeout(releasing);
+    releasing = null;
+    pointerDown = true;
+  }, true);
+  // A drag can end without a pointerup, so a move with no button down counts.
+  // Later moves don't restart the wait.
+  for (var type of ["pointerup", "pointermove"]) doc.addEventListener(type, (e) => { if (!e.buttons && releasing === null) releaseIn(CLICK_MS); }, true);
+  // After the click's own handlers. A cancelled press has no click.
+  for (var end of ["click", "pointercancel"]) doc.addEventListener(end, () => releaseIn(0), true);
   var timers = new Map();
   var queued = [];
   var inFlight = null;
@@ -1488,7 +1528,7 @@ export function runFrame(root, port, keys, own) {
   function draw(m) {
     var path = typeof m.path === "string" ? m.path : null;
     var samePage = path === shownPath;
-    if (samePage && composing && fieldInUse()) { held = m; return; }
+    if (samePage && (pointerDown || (composing && fieldInUse()))) { held = m; return; }
     composing = false;
     held = null;
     saving = null;

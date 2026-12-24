@@ -134,10 +134,14 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   const arriving = () => (store(), !waited() && (!host() || host()!.arriving(props.extensionId)));
   // A render keeps only the text of the field in use, so while a form has
   // unsaved changes a move of the records waits here, and then until focus
-  // has left the form.
+  // has left the form: a new field also has no Ctrl+Z for deleted text.
   let unsaved = false;
   let inForm = false;
+  const formWaits = () => unsaved || inForm;
   let recordsMoved = false;
+  // The frame dropped the last render, so the next one is posted even when
+  // its HTML is the same.
+  let undrawn = false;
   let generation = 0;
   let shown = 0;
   let shownPath: string | null = null;
@@ -169,7 +173,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         shown = n;
         shownPath = path;
         setHtml(markup);
-        if (owed !== null && n > owed) post(markup, listed());
+        if (undrawn || (owed !== null && n > owed)) post(markup, listed());
         setError(null);
         h.keepRender(props.extensionId, props.viewId, path, markup);
       },
@@ -188,7 +192,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   const recordsVersion = createMemo(() => store().extensionRecordsVersion);
   createEffect(on([started, size, () => props.path, recordsVersion], (now, before) => {
     const sameView = before?.slice(0, 3).every((v, i) => v === now[i]);
-    if (sameView && (unsaved || recordsMoved)) recordsMoved = true;
+    if (sameView && (unsaved || (recordsMoved && inForm))) recordsMoved = true;
     // What an action wrote is part of its answer, which always shows.
     else load(sameView && !busy() ? () => unsaved : undefined);
   }));
@@ -280,7 +284,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
           // A finished action renders the view again; anything else hands
           // the frame its submit button back, with why a form's save failed.
           yes.then((ok) => (ok ? act(action, data, sent) : false)).then((done) => {
-            if (done !== true) frame?.post({ t: "idle", n: sent.n, ...(typeof done === "string" ? { error: done } : {}) });
+            if (done === true) return;
+            frame?.post({ t: "idle", n: sent.n, ...(typeof done === "string" ? { error: done } : {}) });
+            // A render that waited for this answer. It would clear an error.
+            if (undrawn && !error() && !formWaits()) load(formWaits);
           });
         },
         suggest: (kind, text, exclude) => suggestions(props.store, kind, text, exclude),
@@ -316,14 +323,14 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         },
         height: (px) => { if (frame) frame.el.style.height = `${px}px`; },
         drawn: () => { setDrawn(posted); props.onPainted?.(); },
+        undrawn: () => { undrawn = recordsMoved = true; },
         unsaved: (dirty, editing) => {
           // An update draws the view again, so it also waits while an emptied
           // form is in use.
           if (frame) host()?.setUnsaved(props.extensionId, frame, dirty || editing);
           unsaved = dirty;
           inForm = editing;
-          const waits = () => unsaved || inForm;
-          if (recordsMoved && !waits()) load(waits);
+          if (recordsMoved && !formWaits()) load(formWaits);
         },
         placed: rowsPlaced,
         decide: (ids, verb) => void decideRows(ids, verb),
@@ -341,6 +348,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     const h = host();
     if (markup === null || !h) return;
     owed = null;
+    undrawn = false;
     posted = props.path;
     ensureFrame(h).post({ t: "render", html: view && !posted ? underTabs(markup, view.listing.form?.path) : markup, path: posted });
     setSlots({ path: props.path, list: slotsOf(markup) });
@@ -510,6 +518,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       return true;
     }
     setBusy(true);
+    const before = owed;
     owed = generation;
     try {
       const version = props.store.extensionRecordsVersion;
@@ -532,7 +541,9 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       else if (recordsMoved || version === props.store.extensionRecordsVersion) load();
       return true;
     } catch (e) {
-      owed = null;
+      // Null means that a render has reached the frame since. Otherwise an
+      // earlier action may still wait for its own.
+      if (owed !== null) owed = before;
       if (form) return (e as Error).message || "Not saved. Try again.";
       setError((e as Error).message);
       return false;

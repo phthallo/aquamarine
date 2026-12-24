@@ -28,6 +28,40 @@ describe("extension form submit", () => {
     frame.destroy();
   });
 
+  it("keeps what a click did when a render arrives before it: Save waits for its answer, and an opened menu stays until it closes", async () => {
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    onTestFinished(() => { frame.destroy(); frame.el.remove(); });
+    let dropped = 0;
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], act: () => {}, undrawn: () => { dropped++; } });
+    const draw = async (count: number, error = "") => {
+      frame.post({ t: "render", html: `<p>${count}</p><details class="ext-more"><summary>More</summary><button type="button" data-go="gifts">Gifts</button></details><form data-action="save" data-guard><label class="ext-field"><input type="text" name="title" value="Netflix">${error}</label><button type="submit">Save</button></form>` });
+      await settle();
+    };
+    const find = (selector: string) => frame.el.querySelector<HTMLElement>(selector)!;
+    const press = async (selector: string, count: number) => {
+      find(selector).dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      await draw(count);
+      find(selector).dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+      await settle();
+      find(selector).click();
+      await settle();
+      await settle();
+    };
+
+    await draw(1);
+    await press("summary", 2);
+    expect([find("details").hasAttribute("open"), find("p").textContent]).toEqual([true, "1"]);
+    find("details").removeAttribute("open");
+    await settle();
+    expect([find("p").textContent, dropped]).toEqual(["2", 0]);
+
+    await press("[type=submit]", 3);
+    expect([find("[type=submit]").textContent, find("p").textContent, dropped]).toEqual(["Saving…", "2", 1]);
+    await draw(4, `<small class="ext-field-error">Pick another title.</small>`);
+    expect(document.activeElement).toBe(find("[name=title]"));
+  });
+
   it("draws a select as the app's menu button that sends the chosen value and runs its action", async () => {
     const frame = inlineFrame("view");
     document.body.append(frame.el);
