@@ -89,7 +89,11 @@ function Row(props: { store: Store; nav: Nav; item: WorkItem; steps?: number | u
   const steps = () => {
     const browser = item().browser;
     if (browser) return browserSteps(browser);
-    return (props.steps == null ? item().steps : item().steps.slice(-props.steps)).map(quotedDays);
+    const lines = item().steps.map(quotedDays);
+    // Always a line for a live run, so its row keeps its height. The widget
+    // shows the last change rather than "Working…".
+    if (live() && (props.steps == null || item().step || !lines.length)) lines.push(`${item().step || "Working"}…`);
+    return props.steps == null ? lines : lines.slice(-props.steps);
   };
   const live = () => {
     const browser = item().browser;
@@ -104,7 +108,7 @@ function Row(props: { store: Store; nav: Nav; item: WorkItem; steps?: number | u
       onOpen={open()}
       live={live()}
       steps={steps()}
-      earlierSteps={item().browser || props.steps != null ? 0 : item().step_count - steps().length}
+      earlierSteps={item().browser || props.steps != null ? 0 : item().step_count - item().steps.length}
       from={item().handed_by && {
         name: item().handed_by!.name,
         onPlan: item().handed_by!.plan_id ? () => props.nav.page(item().handed_by!.plan_id!) : undefined,

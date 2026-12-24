@@ -3920,6 +3920,8 @@ const STREAMED_REPLY: &[Part] = &[Part::Send(concat!(
 
 /// A streamed last turn whose connection closes mid-sentence.
 const STREAMED_CUT: &[Part] = &[
+    // Long enough for the step of the turn before to be read.
+    Part::Pause(500),
     Part::Send(concat!(
         "event: message_start\n",
         "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_3\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-contract\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":30,\"output_tokens\":1}}}\n\n",
@@ -3933,7 +3935,8 @@ const STREAMED_CUT: &[Part] = &[
 ];
 
 /// A streamed run shows its reply while the model is still writing, runs
-/// the tool call whose input came in pieces, and ends on the last reply. A
+/// the tool call whose input came in pieces, and ends on the last reply. The
+/// run and the live stream name the step until the model writes again. A
 /// stream cut off mid-turn fails the run, which keeps the reply of the turn
 /// before rather than the half sentence.
 fn streamed_reply(env: &Env) -> Outcome {
@@ -3993,9 +3996,27 @@ fn streamed_reply(env: &Env) -> Outcome {
             }
         }
 
+        let mut live = env.events("/live", &ws.token, &ws.account())?;
+        live.next_named("ready")?;
         let started = ws.post("/ai/runs", json!({ "prompt": "Add weeding again" }))?;
         started.status(202)?;
         let run = aquamarine_contract::id_of(&started.body)?;
+        // The step stays while the model waits, and goes once it writes.
+        while live.next_named("run")?["step"] != json!("Preparing a change") {}
+        ws.get(&format!("/ai/runs/{run}"))?
+            .same("/step", json!("Preparing a change"))?;
+        // A change waits, so the text itself is not shown before it is checked.
+        loop {
+            let event = live.next_named("run")?;
+            if event["status"] != json!("running") {
+                return Err(format!("the step stayed while the model wrote: {event}"));
+            }
+            if event["step"].is_null() {
+                break;
+            }
+        }
+        ws.get(&format!("/ai/runs/{run}"))?
+            .same("/reply", json!("Adding a weeding task."))?;
         let failed = finished(&ws, &run)?;
         failed.same("/status", json!("failed"))?;
         failed.same("/reply", json!("Adding a weeding task."))?;

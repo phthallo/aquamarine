@@ -54,6 +54,17 @@ describe("Working now", () => {
     expect(el.querySelector(".working-now-more")!.textContent).toBe("+2 more");
   });
 
+  it("shows what a run is doing now in place of its last change, and always a line", async () => {
+    const { rows } = await open([
+      run("r1", "Plan the hackathon schedule", { steps: ["Create note “Agenda”"], step_count: 1, step: "Searching Gmail" }),
+      run("r2", "Just started")
+    ]);
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    const steps = (row: Element) => [...row.querySelectorAll(".uc-work-steps li")].map((li) => li.textContent);
+    expect(rows().map(steps)).toEqual([["Searching Gmail…"], ["Working…"]]);
+    expect(rows()[0].querySelector(".uc-work-meta")!.textContent).toContain("1 change");
+  });
+
   it("stops a run on the server, drops its row and moves the focus to the next one", async () => {
     const { rows, server } = await open([run("r1", "Plan the hackathon schedule", { target: { kind: "task", id: "t1" } }), run("r2", "Second")]);
     await vi.waitFor(() => expect(rows()).toHaveLength(2));

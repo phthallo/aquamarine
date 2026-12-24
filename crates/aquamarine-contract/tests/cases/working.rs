@@ -389,6 +389,7 @@ fn running(env: &Env) -> Outcome {
             .bind(ws.user_id)
             .bind(ws.account_id),
     )?;
+    env.exec(sqlx::query("UPDATE ai_runs SET step = 'Reading 2 notes' WHERE id = $1").bind(asked))?;
     // A finished run is not working.
     env.exec(
         sqlx::query("INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, status, created_at, updated_at) VALUES ($3, $1, $2, $3, 'Done already', 'done', now(), now())")
@@ -420,6 +421,7 @@ fn running(env: &Env) -> Outcome {
     )?;
     resp.same("/items/1/steps", json!(["Create note “Run of show”"]))?;
     resp.same("/items/1/step_count", json!(1))?;
+    resp.same("/items/1/step", json!("Reading 2 notes"))?;
     let first = ws.get("/working?limit=1")?;
     let next = first
         .at("/next")

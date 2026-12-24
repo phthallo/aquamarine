@@ -640,6 +640,7 @@ pub(super) async fn run(
             "{problem}. The tool changed since this step was saved."
         )));
     }
+    super::step::store_one(&mut conn, by.0, &tool).await;
     if super::rule_passes::is_pass(&tool.name) {
         drop(conn);
         return super::rule_passes::run(pool, by, &tool.name, step.saves).await;

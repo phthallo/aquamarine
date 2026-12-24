@@ -362,7 +362,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 /* What the AI did with an entry: one small line under the words, which
    opens the reply under it, in muted ink and in line with the words. */
 .tray-entry > .tray-ai { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; margin: 0; color: var(--ink-3); font-size: var(--text-xs); }
-.tray-ai-toggle { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.tray-ai-toggle { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.tray-ai-toggle > svg { flex: none; }
+.tray-ai-step { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tray-ai-toggle.error { color: var(--danger); }
 @media (hover: hover) and (pointer: fine) { .tray-ai-toggle:hover { color: var(--ink); } }
 .tray-ai-toggle[aria-expanded="true"] > svg { transform: rotate(180deg); }

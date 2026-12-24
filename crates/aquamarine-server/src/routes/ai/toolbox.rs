@@ -372,7 +372,7 @@ pub(super) async fn workspace_tool(
         .map(Tool::of_extension))
 }
 
-fn from_workspace(tool: workspace::Tool) -> Tool {
+pub(super) fn from_workspace(tool: workspace::Tool) -> Tool {
     Tool {
         name: tool.name.into(),
         description: tool.description.into(),

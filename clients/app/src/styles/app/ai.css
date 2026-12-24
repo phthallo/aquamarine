@@ -43,7 +43,6 @@
 .ai-context .ai-chips { flex: 1; display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .ai-chips .ai-part { display: inline-block; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-chips .ai-part[aria-pressed="false"] { color: var(--ink-3); text-decoration: line-through; }
-.ai-busy .ai-stop { margin-left: 6px; }
 .ai-convo .ai-run + .ai-run { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
 .ai-convo .ai-prompt { margin: 4px 0 2px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ai-convo .ai-prompt::before { content: "› "; }
@@ -182,7 +181,9 @@ span.ai-due { cursor: default; line-height: 22px; }
 /* The AI's answer above the composer (screens/ai_answer.tsx). */
 .ai-convo { font-size: var(--text-sm); color: var(--ink); }
 .ai-convo .ai-error { color: var(--danger); font-size: var(--text-xs); margin: 4px 0; overflow-wrap: anywhere; }
-.ai-convo .ai-busy { margin: 4px 0; font-size: var(--text-xs); color: var(--ink-3); }
+.ai-convo .ai-busy { display: flex; align-items: baseline; gap: 6px; margin: 4px 0; font-size: var(--text-xs); color: var(--ink-3); }
+.ai-busy > .ai-step { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-busy > .ai-stop { flex: none; }
 .ai-convo .ai-context { display: flex; align-items: center; gap: 12px; min-width: 0; padding-top: 4px; font-size: var(--text-xs); color: var(--ink-3); }
 .ai-convo .ai-context .with { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-convo .ai-context .ai-link { padding: 0; text-decoration: none; }

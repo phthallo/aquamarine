@@ -32,7 +32,7 @@ The widget shows as many rows as fit its tile, and "+N more" for the rest. Each 
 - after the title, where there is room: "run 3" for a session, "on <device>", and the name of the workflow or the agent where the title is not that name;
 - how far along it is, on one line: "4 changes, 2 min", or "next run 16:00" for a waiting session; a fact with no room is left out;
 - an outline "Stop" button;
-- its step lines: the latest one in the widget; up to 20 in the sheet, with "N earlier" before them when there are more;
+- its step lines: the latest one in the widget, cut with an ellipsis; up to 20 in the sheet, with "N earlier" before them when there are more. While a run uses a tool, the last line says what it is doing, such as "Searching Gmail…", in the same words as [the answer card](../ai/ai-bar.md). Between tools the sheet's last line is "Working…"; the widget shows the last change there, or "Working…" before the first one. A narrow tile leaves the step lines out;
 - a moving bar while it runs; on e-ink and under reduced motion the word "Running" is there instead.
 
 "+N more" below the rows opens a sheet "Working now" with every row, "Show more", and the last runs that ended under "Recently finished". The title opens what the run is on.
@@ -59,7 +59,7 @@ The row stays until the server answers. The list keeps refreshing.
 
 The server cancels the run and the row goes. When a row that holds the focus goes, the focus moves to the row after it, else to the one before it. It goes to the row and not to its "Stop" button. After the widget's last running row it goes to the first finished one, and after its last finished row to the first running one. When a session's "No changes" row is replaced by one with a result, or the other way round, the focus goes to the session's new row. When this device drives a run of the member's local model, the request to the model that is in flight is aborted too.
 
-The list refreshes when the server's live stream ([records and sync](../foundations/records-and-sync.md)) tells of a change: a run started, ended or was stopped, a change was proposed, made or decided, a session's next run was set or cleared, or a browser task took a step. Changes within 0.3 seconds are read with one request. The text of a reply being written causes no refresh. The list also refreshes when the stream opens, when the server may have dropped notices, after "Run now", and when the app becomes visible.
+The list refreshes when the server's live stream ([records and sync](../foundations/records-and-sync.md)) tells of a change: a run started, ended, was stopped or began another step, a change was proposed, made or decided, a session's next run was set or cleared, or a browser task took a step. Changes within 0.3 seconds are read with one request. The text of a reply being written causes no refresh. The list also refreshes when the stream opens, when the server may have dropped notices, after "Run now", and when the app becomes visible.
 
 While no stream is open, or the server's stream does not send these notices, the list refreshes every 4 seconds while something runs and every 30 seconds otherwise. The same timer tries again after a failed refresh. Refresh pauses while the app is hidden.
 
@@ -110,6 +110,7 @@ Pressing a row that reads "Needs an answer" opens Today's "Needs you" tab with t
 | `next_at` | The next run, for a waiting session. |
 | `steps` | The latest 20 change summaries, oldest first. |
 | `step_count` | The number of steps in all. |
+| `step` | What a run is doing now, such as "Searching Gmail". |
 | `browser` | On a browser task only: its state, its sites with their last steps, and what waits for the member. |
 
 `finished` holds up to 10 runs that ended in the last 7 days, the latest first: the last of each conversation or session, one for all of a workflow's that left nothing, one for all of a workflow's with a change that was dismissed and none left, one for those whose changes were all undone, and one for all of a workflow's that failed with the same error and left nothing. Left out are a workflow's tries on past notes, booking requests, failed runs that a second run took over, records of changes made without a run, and captures that only started a workflow, once that workflow has a later run. The server does not store which run a capture started, so any later run of that workflow counts, also one that its schedule started. A capture that stays in the daily note, got a reply, linked words or changed something is listed. Each has:

@@ -91,6 +91,8 @@ struct RunText {
     reply: String,
     error: Option<String>,
     actions: i64,
+    /// What the run is doing now (`ai/step.rs`).
+    step: Option<String>,
 }
 
 /// What a trigger sends: never a record's text.
@@ -333,7 +335,8 @@ async fn run_text(pool: &PgPool, id: Uuid) -> Result<Option<RunText>, sqlx::Erro
     sqlx::query_as(
         "SELECT r.id, r.user_id AS \"user\", r.account_id AS account, r.status, \
          coalesce(r.reply, '') AS reply, r.error, \
-         (SELECT count(*) FROM ai_actions a WHERE a.ai_run_id = r.id) AS actions \
+         (SELECT count(*) FROM ai_actions a WHERE a.ai_run_id = r.id) AS actions, \
+         CASE WHEN r.status = 'running' THEN r.step END AS step \
          FROM ai_runs r WHERE r.id = $1",
     )
     .bind(id)
@@ -493,6 +496,7 @@ impl Live {
                     "status": run.status,
                     "error": run.error,
                     "actions": run.actions,
+                    "step": run.step,
                     "at": at,
                     "text": text,
                 });

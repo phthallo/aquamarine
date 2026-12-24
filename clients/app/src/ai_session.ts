@@ -687,7 +687,7 @@ export class AiSession {
     });
   }
 
-  // A run's text from the live stream. Only the reply is taken from it;
+  // A run's text from the live stream. Only the reply and step are taken from it;
   // an end, a new change or text that doesn't follow on asks for the run.
   // Answers whether a thread on this device follows the run.
   piece(piece: RunPiece): boolean {
@@ -703,7 +703,8 @@ export class AiSession {
       return true;
     }
     const next = reply.slice(0, piece.at) + piece.text;
-    if (next !== reply) this.put(waiting.thread, { ...run, reply: next });
+    const step = piece.step ?? null;
+    if (next !== reply || step !== (run.step ?? null)) this.put(waiting.thread, { ...run, reply: next, step });
     waiting.wake("text");
     return true;
   }
@@ -1241,6 +1242,9 @@ export interface Group { key: string; label: string; actions: AiAction[] }
 // A new note the assistant saved as a draft: its own card keeps or
 // discards it, so it is left out of the run's changes.
 export const isDraftAction = (action: AiAction) => action.tool === "notes_create" && action.arguments.draft === true;
+
+// What stands beside Stop while a run goes on.
+export const busyLine = (run: AiRun | undefined) => `${(run?.status === "running" && run.step) || "Working"}…`;
 
 // A sent notification isn't a change, and can't be undone with the rest of
 // its run.
