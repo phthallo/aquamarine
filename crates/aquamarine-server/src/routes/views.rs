@@ -484,6 +484,14 @@ static MARKS: LazyLock<Regex> =
 static ALIASED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[[^\[\]|]*\|").unwrap());
 static LINK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"!?\[([^\[\]]*)\]\((?:[^()]|\([^()]*\))*\)").unwrap());
+/// A word of one or two Latin letters, which is inside many others.
+static SHORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{Latin}{1,2}$").unwrap());
+/// What a short word is inside another word after. Chinese, Japanese and Thai
+/// put no space before a Latin word.
+static LATIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{Latin}\p{N}]").unwrap());
+/// `char::is_alphanumeric` also takes vowel signs and emoji such as 🅰, which
+/// the app's pattern doesn't.
+static LETTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{N}]").unwrap());
 
 /// Markdown as one line of its words: without frontmatter, heading and quote
 /// marks, checkboxes, emphasis, code ticks, wiki-link brackets or the
@@ -516,7 +524,8 @@ fn folded(text: &str) -> Vec<char> {
 }
 
 /// The different words of a query as typed, without the punctuation after
-/// them. Search finds the records that hold all of them.
+/// them. One without a letter or digit counts only when no word has any.
+/// Search finds the records that hold all of them.
 fn words(query: &str) -> Vec<&str> {
     let mut words: Vec<&str> = Vec::new();
     for typed in query.split_whitespace() {
@@ -527,6 +536,10 @@ fn words(query: &str) -> Vec<&str> {
         if !words.iter().any(|w| folded(w) == folded(word)) {
             words.push(word);
         }
+    }
+    let named = |word: &&str| LETTER.is_match(word);
+    if words.iter().any(named) {
+        words.retain(named);
     }
     words
 }
@@ -548,18 +561,19 @@ fn snippet(title: &str, text: &str, query: &str) -> Option<String> {
     if phrase.is_empty() {
         return None;
     }
-    let (at, len) = match lower.windows(phrase.len()).position(|w| w == phrase) {
-        Some(at) => (at, phrase.len()),
-        None => {
-            let title = folded(title);
-            let words: Vec<Vec<char>> = words(query).iter().map(|w| folded(w)).collect();
-            let missing: Vec<&Vec<char>> = words.iter().filter(|w| !holds(&title, w)).collect();
-            if missing.is_empty() || missing.iter().any(|w| !holds(&lower, w)) {
-                return None;
-            }
-            most_words(&lower, &words)?
+    let sought = if holds(&lower, &phrase) {
+        vec![phrase]
+    } else {
+        let title = folded(title);
+        let mut words: Vec<Vec<char>> = words(query).iter().map(|w| folded(w)).collect();
+        let missing: Vec<&Vec<char>> = words.iter().filter(|w| !holds(&title, w)).collect();
+        if missing.is_empty() || missing.iter().any(|w| !holds(&lower, w)) {
+            return None;
         }
+        words.sort_by_key(|word| Reverse(word.len()));
+        words
     };
+    let (at, len) = most_words(&lower, &sought)?;
     // A line with little after the match has room for more before it.
     let after = chars.len() - at - len;
     let before = (SNIPPET_BEFORE + SNIPPET_AFTER)
@@ -586,24 +600,48 @@ fn snippet(title: &str, text: &str, query: &str) -> Option<String> {
     Some(out)
 }
 
+/// Each place `text` holds one of `words`, which come longest first, and
+/// which word it is. Places don't overlap, so "party" holds no "art". A
+/// short word counts inside another only when no word starts with it.
+fn places(text: &[char], words: &[Vec<char>]) -> Vec<(usize, usize)> {
+    let short: Vec<bool> = words
+        .iter()
+        .map(|word| SHORT.is_match(&word.iter().collect::<String>()))
+        .collect();
+    let inside = |&(at, w): &(usize, usize)| {
+        short[w] && at > 0 && LATIN.is_match(text[at - 1].encode_utf8(&mut [0; 4]))
+    };
+    let mut places = Vec::new();
+    let mut starts = vec![false; words.len()];
+    let mut at = 0;
+    while at < text.len() {
+        match words.iter().position(|word| text[at..].starts_with(word)) {
+            Some(w) => {
+                starts[w] |= !inside(&(at, w));
+                places.push((at, w));
+                at += words[w].len();
+            }
+            None => at += 1,
+        }
+    }
+    places.retain(|place| !starts[place.1] || !inside(place));
+    places
+}
+
 /// Where the stretch of `text` that holds the most different `words` starts,
 /// the shortest of equals, and the length of the word there.
 fn most_words(text: &[char], words: &[Vec<char>]) -> Option<(usize, usize)> {
-    // Each place a word starts, and which word it is.
-    let places: Vec<(usize, usize)> = (0..text.len())
-        .flat_map(|at| {
-            (0..words.len())
-                .filter(move |w| text[at..].starts_with(&words[*w]))
-                .map(move |w| (at, w))
-        })
-        .collect();
+    let places = places(text, words);
+    let all = (0..words.len())
+        .filter(|w| places.iter().any(|(_, word)| word == w))
+        .count();
     let mut best = None;
     let mut most = (0, Reverse(0));
     for (i, &(at, word)) in places.iter().enumerate() {
         let mut seen = vec![false; words.len()];
         let (mut different, mut end) = (0, at);
         for &(place, w) in &places[i..] {
-            if place >= at + SNIPPET_AFTER || different == words.len() {
+            if place >= at + SNIPPET_AFTER || different == all {
                 break;
             }
             if !seen[w] {
@@ -1246,7 +1284,8 @@ mod tests {
         let words = |query: &str| patterns(query).1;
         assert_eq!(words("ΟΔΟΣ İstanbul οδοσ"), ["%ΟΔΟΣ%", "%İstanbul%"]);
         assert_eq!(words("dentist, Friday? friday"), ["%dentist%", "%Friday%"]);
-        assert_eq!(words("c++ c# .env ?"), ["%c++%", "%c#%", "%.env%", "%?%"]);
+        assert_eq!(words("c++ c# .env - ?"), ["%c++%", "%c#%", "%.env%"]);
+        assert_eq!(words("- ?"), ["%-%", "%?%"]);
     }
 
     #[test]
@@ -1310,22 +1349,28 @@ mod tests {
             line.starts_with("…of other plans. Friday: dentist"),
             "{line}"
         );
-        // The title has one of the words and the text the other.
-        assert_eq!(
-            snippet("Dentist", "On friday at 3", "dentist friday").as_deref(),
-            Some("On friday at 3")
-        );
-        // The title has them all, so the text needs no line, unless it holds
-        // the whole query.
-        assert_eq!(
-            snippet("Friday: dentist", "At 3 on friday", "dentist friday"),
-            None
-        );
+        // The title has them all, and the text holds the whole query.
         assert_eq!(
             snippet("Friday: dentist", "A dentist Friday", "dentist friday").as_deref(),
             Some("A dentist Friday")
         );
-        // A daily note found by its date, whose text has one of the words.
-        assert_eq!(snippet("2026-12-14", "Paid 14 invoices", "14 dec"), None);
+    }
+
+    /// The table that search.test.tsx tests the app's own lines with too.
+    #[test]
+    fn snippets_are_the_lines_the_app_makes() {
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("snippet_cases.json")).expect("cases are JSON");
+        let lines = cases.iter().map(|case| {
+            let field = |key: &str| case[key].as_str().unwrap();
+            let line = snippet(field("title"), field("body"), field("query"));
+            (field("name"), line)
+        });
+        let expected = cases.iter().map(|case| {
+            let line = case["line"].as_str().map(String::from);
+            (case["name"].as_str().unwrap(), line)
+        });
+        let wrong: Vec<_> = lines.zip(expected).filter(|(a, b)| a != b).collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }

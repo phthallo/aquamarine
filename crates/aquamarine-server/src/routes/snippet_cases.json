@@ -1,0 +1,104 @@
+[
+  {
+    "name": "a short word where a word starts, before one inside a word",
+    "query": "ai",
+    "title": "Week",
+    "body": "Sent an email about the lease. Then a long walk home along the river with Sam and the dog, soup for dinner and an early night before the trip. AI budget for the year",
+    "line": "…river with Sam and the dog, soup for dinner and an early night before the trip. AI budget for the year",
+    "bold": ["AI"]
+  },
+  {
+    "name": "a short word that is only inside words",
+    "query": "ai",
+    "title": "Week",
+    "body": "Sent an email",
+    "line": "Sent an email",
+    "bold": []
+  },
+  {
+    "name": "a short word among others, where a word starts",
+    "query": "budget ai",
+    "title": "Week",
+    "body": "Budget email went out. Then a long walk home along the river with Sam and the dog, soup for dinner and an early night before the trip. AI and the budget for next year",
+    "line": "…Sam and the dog, soup for dinner and an early night before the trip. AI and the budget for next year",
+    "bold": ["AI", "budget"]
+  },
+  {
+    "name": "a word inside another is not a second one",
+    "query": "party art",
+    "title": "Week",
+    "body": "Party at ours. Then a long walk home along the river with Sam and the dog, soup for dinner and an early night before the trip. Art first, a party after",
+    "line": "…with Sam and the dog, soup for dinner and an early night before the trip. Art first, a party after",
+    "bold": ["Art", "party"]
+  },
+  {
+    "name": "a short word right after a Thai vowel sign",
+    "query": "ai",
+    "title": "Week",
+    "body": "ร้านนี้ดีAI. Then a long walk home along the river with Sam and the dog, soup for dinner and an early night before the trip. AI budget for the year",
+    "line": "ร้านนี้ดีAI. Then a long walk home along the river with Sam and the dog, soup for dinner an…",
+    "bold": ["AI"]
+  },
+  {
+    "name": "a short word right after a Chinese character",
+    "query": "AI 会议",
+    "title": "Week",
+    "body": "AI 计划. Then a long walk home along the river with Sam and the dog, soup for dinner and an early night before the trip. 今天会议讨论AI工具",
+    "line": "…along the river with Sam and the dog, soup for dinner and an early night before the trip. 今天会议讨论AI工具",
+    "bold": ["会议", "AI"]
+  },
+  {
+    "name": "an emoji made of a letter",
+    "query": "🅰 dentist",
+    "title": "Week",
+    "body": "Ring the dentist",
+    "line": "Ring the dentist",
+    "bold": ["dentist"]
+  },
+  {
+    "name": "punctuation after a space",
+    "query": "dentist ?",
+    "title": "Week",
+    "body": "Ring the dentist",
+    "line": "Ring the dentist",
+    "bold": ["dentist"]
+  },
+  {
+    "name": "punctuation between words",
+    "query": "dentist - friday",
+    "title": "Week",
+    "body": "On friday, ring the dentist",
+    "line": "On friday, ring the dentist",
+    "bold": ["friday", "dentist"]
+  },
+  {
+    "name": "only punctuation",
+    "query": "?",
+    "title": "Week",
+    "body": "Is the heating on? Ask Sam",
+    "line": "Is the heating on? Ask Sam",
+    "bold": ["?"]
+  },
+  {
+    "name": "one word in the title, one in the text",
+    "query": "dentist friday",
+    "title": "Dentist",
+    "body": "On friday at 3",
+    "line": "On friday at 3",
+    "bold": ["friday"]
+  },
+  {
+    "name": "every word in the title",
+    "query": "dentist friday",
+    "title": "Friday: dentist",
+    "body": "At 3 on friday",
+    "line": null
+  },
+  {
+    "name": "a daily note found by its date, whose text has one of the words",
+    "query": "14 dec",
+    "title": "2026-12-14",
+    "body": "Paid 14 invoices",
+    "line": null
+  }
+]
