@@ -1,4 +1,4 @@
-import { createSignal, For, Match, Show, Switch } from "solid-js";
+import { createEffect, createSignal, For, Match, Show, Switch } from "solid-js";
 import type { Store } from "../store";
 import type { CalendarEvent, Task } from "../types";
 import type { Nav } from "./shell";
@@ -24,8 +24,10 @@ export function LandedSheet(props: { store: Store; nav: Pick<Nav, "go" | "task">
   const store = useStore(props.store);
   const today = () => store().today?.date || undefined;
   const task = (id: string): Task | undefined => (store(), props.store.tasks.get(props.store.serverId(id)) ?? props.store.tasks.get(id));
-  const ids = (l: Landed) => (l.kind === "task" ? l.ids : []);
+  // The tasks that are still there.
+  const ids = (l: Landed) => (l.kind === "task" ? l.ids.filter(task) : []);
   const many = (l: Landed) => ids(l).length > 1;
+  createEffect(() => { if (props.landed?.kind === "task" && !ids(props.landed).length) props.onClose(); });
   const [undoing, setUndoing] = createSignal(false);
   async function undo(l: Landed) {
     if (undoing()) return;
@@ -34,10 +36,10 @@ export function LandedSheet(props: { store: Store; nav: Pick<Nav, "go" | "task">
   }
   const day = (l: Landed) => {
     if (l.kind === "event") return l.attrs.starts_at ? dayAt(props.store, l.attrs.starts_at) : null;
-    const t = many(l) ? undefined : task(l.ids[0]);
+    const t = many(l) ? undefined : task(ids(l)[0]);
     return t?.scheduled_at ? dayAt(props.store, t.scheduled_at) : t?.due_on ?? null;
   };
-  const title = (l: Landed) => (l.kind === "event" ? l.attrs.title || "Event" : many(l) ? `${l.ids.length} tasks` : task(l.ids[0])?.title || "Task");
+  const title = (l: Landed) => (l.kind === "event" ? l.attrs.title || "Event" : many(l) ? `${ids(l).length} tasks` : task(ids(l)[0])?.title || "Task");
   const kind = (l: Landed) => (l.kind === "event" ? "Event" : many(l) ? "Tasks" : "Task");
   return (
     <Show when={props.landed}>{(l) => (

@@ -785,8 +785,10 @@ export function Shell(props: { store: Store }) {
       return;
     }
     // Outside text fields, Undo and Redo walk the list of library changes, one
-    // for each press. The AI's changes are on it, so also in an answer.
-    if ((key === "undo" || key === "redo") && !typing) {
+    // for each press. The AI's changes are on it, so also in an answer. An empty
+    // write box with no typing of its own to undo counts as outside.
+    const untyped = e.target instanceof HTMLTextAreaElement && e.target.dataset.untyped !== undefined && !e.target.value;
+    if ((key === "undo" || key === "redo") && (untyped || !typing)) {
       e.preventDefault();
       if (!e.repeat) void (key === "redo" ? redoLast : undoLast)(inThisNote());
       return;
@@ -1214,9 +1216,9 @@ export function Shell(props: { store: Store }) {
     const first = store().notSaved[0];
     if (first) (first.kind === "page" ? nav.page(first.id) : nav.task(first.id));
   };
+  const notSavedText = () => `${store().notSaved.length === 1 ? "1 change" : `${store().notSaved.length} changes`} not saved`;
   // Why the last sync failed, as a sentence. Offline says so on its own.
   const syncReason = () => {
-  const notSavedText = () => `${store().notSaved.length === 1 ? "1 change" : `${store().notSaved.length} changes`} not saved`;
     const st = store();
     if (st.offline || !st.error) return "";
     const text = String(st.error).trim();
