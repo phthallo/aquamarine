@@ -14,7 +14,7 @@ import { RUN_POLL_MS } from "./ai_session";
 import type { SweepItem } from "./sweep";
 import { openTwin } from "./task_twin";
 import { recordDecision } from "./suggest_decisions";
-import { captureAiAgreed, countSuggestion, dropAutonomy, notesSealed, providerEndpoint, saveCaptureAiHost, savedAutonomy, type AiEndpoint } from "./suggest_setting";
+import { agreedSave, captureAiAgreed, countSuggestion, dropAutonomy, notesSealed, providerEndpoint, saveCaptureAiHost, savedAutonomy, type AiEndpoint } from "./suggest_setting";
 import { destinations, fileAsNote, fileEntry, unfile, type Filed, type FiledEntry, type FilingBlock } from "./filing";
 import type { Filing } from "./saved";
 
@@ -283,28 +283,34 @@ export class CaptureChat {
 
   // The AI host to ask about, in a workspace whose notes are encrypted,
   // before it reads what is written here. Null when there is nothing to ask.
-  consent: AiEndpoint | null = null;
-  private declined = false;
+  // The question and a "Not now" last until the agreed hosts change, in this
+  // tab or another.
+  get consent(): AiEndpoint | null {
+    const save = agreedSave("entries");
+    return this.question?.save === save ? this.question.endpoint : null;
+  }
+  private question: { endpoint: AiEndpoint; save: number } | null = null;
+  private declinedAt: number | null = null;
 
   constructor(private store: Store) {}
 
   allowAi() {
     if (this.consent) saveCaptureAiHost(this.store, this.consent);
-    this.consent = null;
+    this.question = null;
     this.store.changed();
   }
 
   // Asked from elsewhere, such as an AI card about an encrypted record,
   // even after "Not now".
   askAi(endpoint: AiEndpoint) {
-    this.consent = endpoint;
+    this.question = { endpoint, save: agreedSave("entries") };
     this.store.changed();
   }
 
   // Asked again in the next session.
   declineAi() {
-    this.consent = null;
-    this.declined = true;
+    this.question = null;
+    this.declinedAt = agreedSave("entries");
     this.store.changed();
   }
 
@@ -322,10 +328,7 @@ export class CaptureChat {
     }
     if (!endpoint) return null;
     if (captureAiAgreed(this.store, endpoint)) return { agreed_host: endpoint.host };
-    if (ask && !this.declined) {
-      this.consent = endpoint;
-      this.store.changed();
-    }
+    if (ask && this.declinedAt !== agreedSave("entries")) this.askAi(endpoint);
     return null;
   }
 
@@ -343,8 +346,8 @@ export class CaptureChat {
     this.filingCounted.clear();
     this.sweeping = null;
     this.sweptTo = null;
-    this.consent = null;
-    this.declined = false;
+    this.question = null;
+    this.declinedAt = null;
     this.restoring = null;
     this.restoredToStart = null;
     this.notKept = false;
@@ -1993,7 +1996,7 @@ export class CaptureChat {
   // that question's conversation. The next message starts a new one.
   async answer(text: string, conversation: string) {
     // Today asks for permission again, also after "Not now".
-    this.declined = false;
+    this.declinedAt = null;
     const resume = () => {
       this.conversation = conversation;
       this.conversationDay = isoDate(new Date());

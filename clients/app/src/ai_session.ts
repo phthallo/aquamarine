@@ -70,7 +70,9 @@ export interface Thread {
   noteText?: boolean | undefined;
 }
 
-export interface Queued { id: string; prompt: string; context: AiContext }
+// What a question goes with. `fromNotes`: the parts that hold note text.
+interface Sent { context: AiContext; fromNotes: ("selection" | "days" | "found_notes")[] }
+export interface Queued { id: string; prompt: string; sent: Sent }
 
 export type Branch = Pick<Thread, "context" | "label" | "kind" | "anchor" | "also" | "others" | "route" | "parent" | "spot" | "noteText">;
 
@@ -100,7 +102,7 @@ export class AiSession {
   // Every action seen in this session, newest state, oldest first.
   actions = new Map<string, AiAction>();
   // The context each run of this session was sent with, by run id.
-  private sentWith = new Map<string, AiContext>();
+  private sentWith = new Map<string, Sent>();
 
   constructor(private store: Store) {}
 
@@ -199,15 +201,26 @@ export class AiSession {
     const context = { ...mergeContext(thread.context, screen) };
     for (const part of off) delete context[part];
     const labels = labelsFor(context.labels, context.records);
-    delete context.labels;
-    const allowed = labels && (await allowedLabels(this.store, labels));
-    if (allowed) context.labels = allowed;
+    if (labels) context.labels = labels;
+    else delete context.labels;
+    const fromNotes: Sent["fromNotes"] = ["found_notes"];
     // A day read from a note's words is note text too (point_text.ts).
-    if (thread.noteText && (context.selection || thread.context?.days) && !(await noteTextAllowed(this.store))) {
-      delete context.selection;
-      if (thread.context?.days) delete context.days;
-    }
-    return this.send(thread, prompt, context);
+    if (thread.noteText) fromNotes.push("selection", ...(thread.context?.days ? ["days" as const] : []));
+    return this.send(thread, prompt, { context, fromNotes });
+  }
+
+  // The context without the encrypted text that may not go to the model now:
+  // the permission can end while a question waits, or before it is tried again.
+  private async allowed({ context, fromNotes }: Sent): Promise<Sent> {
+    const kept = { ...context };
+    const [labels, notes] = await Promise.all([
+      context.labels && allowedLabels(this.store, context.labels),
+      !fromNotes.some((part) => context[part]) || noteTextAllowed(this.store)
+    ]);
+    if (labels) kept.labels = labels;
+    else delete kept.labels;
+    if (!notes) for (const part of fromNotes) delete kept[part];
+    return { context: kept, fromNotes };
   }
 
   // Asks a run's prompt again with the context it was sent with, not the
@@ -219,9 +232,9 @@ export class AiSession {
     return this.send(this.find(threadId) || this.thread, run.prompt, sent);
   }
 
-  private async send(thread: Thread, prompt: string, context: AiContext): Promise<boolean> {
-    if (!thread.busy && !thread.queued.length) return this.start(thread, prompt, context);
-    thread.queued.push({ id: `q${++queuedCount}`, prompt, context });
+  private async send(thread: Thread, prompt: string, sent: Sent): Promise<boolean> {
+    if (!thread.busy && !thread.queued.length) return this.start(thread, prompt, sent);
+    thread.queued.push({ id: `q${++queuedCount}`, prompt, sent });
     this.store.changed();
     if (!thread.busy) void this.next(thread);
     return true;
@@ -263,22 +276,24 @@ export class AiSession {
   private async next(thread: Thread) {
     const item = thread.queued.shift();
     if (!item || !this.threads.includes(thread)) return;
-    if (!(await this.start(thread, item.prompt, item.context))) {
+    if (!(await this.start(thread, item.prompt, item.sent))) {
       thread.queued.unshift(item);
       this.store.changed();
     }
   }
 
-  private async start(thread: Thread, prompt: string, context: AiContext): Promise<boolean> {
+  private async start(thread: Thread, prompt: string, wanted: Sent): Promise<boolean> {
     const generation = this.store.generation;
     thread.busy = true;
     thread.error = null;
     thread.starting = true;
     thread.stopAsked = false;
     this.store.changed();
-    let run: AiRun;
+    let run: AiRun, sent: Sent;
     try {
-      run = await this.store.aiRun(prompt, withServerIds(this.store, context), thread.runs.at(-1)?.conversation_id);
+      sent = await this.allowed(wanted);
+      if (this.store.stale(generation)) return false;
+      run = await this.store.aiRun(prompt, withServerIds(this.store, sent.context), thread.runs.at(-1)?.conversation_id);
     } catch (e) {
       thread.starting = thread.stopAsked = false;
       if (this.store.stale(generation)) return false;
@@ -290,6 +305,7 @@ export class AiSession {
     const stop = thread.stopAsked;
     thread.starting = thread.stopAsked = false;
     if (this.store.stale(generation)) return false;
+    const { context } = sent;
     const { device_loop: offer, ...started } = run;
     run = started;
     // A local model: this device calls it, and the run is followed as any other.
@@ -301,7 +317,7 @@ export class AiSession {
       const drafts = !context.light && !context.capture;
       void import("./device_loop").then(async (m) => m.driveDeviceRun(drafts ? await m.draftingApi(store, runId) : store.api, offer, opening));
     }
-    this.sentWith.set(run.id, context);
+    this.sentWith.set(run.id, sent);
     this.put(thread, run);
     if (stop && run.status === "running") run = await this.stopRun(thread, run);
     void this.poll(thread, run, generation);

@@ -14,6 +14,7 @@ import { COARSE, useMedia } from "~/ui/responsive";
 import { Segmented, type SegmentOption } from "~/ui/segmented";
 import { AddForm, Field, FormActions, LoadState, MoreMenu, NEEDS_AI, Row, SwitchRow, undoAdd, useLoad } from "./row";
 import { ManagersOnly, PrefRow, prefField } from "./prefs";
+import { ConsentRows } from "./consent_rows";
 import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, savedSuggestions, saveSuggestions, mistakeChecksOn, saveMistakeChecks, suggestionSaves, aiSuggestionsOn } from "../../suggest_setting";
 import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
 import { saveSums, sumsOn } from "../../line_values/setting";
@@ -104,6 +105,7 @@ export function AiSettingsPanel(props: { store: Store }) {
           <SwitchRow label="Handwriting" checked={handwritingOn()} onChange={saveHandwriting}
             title="Write with a pen on notes in read mode and on a task's notes." />
           <AiWritingSuggestions store={props.store} enabled={s().ai_enabled} settings={s()} />
+          <ConsentRows store={props.store} settings={s()} />
           <MistakeChecks store={props.store} enabled={s().ai_enabled} />
         </div>
         <SuggestionKinds store={props.store} />

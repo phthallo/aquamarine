@@ -230,6 +230,11 @@
 /* Rank: section title, group heading, row label, hint. Groups are set apart
    by space, not boxes. */
 .settings .switch-cell { display: inline-flex; align-items: center; flex: none; }
+/* On touch the whole row is the switch's label. */
+@media (pointer: coarse) {
+  .settings .row:has(> .switch-cell) { position: relative; }
+  .settings .row:has(> .switch-cell) > div:first-child > label[for]::after { content: ""; position: absolute; inset: 0; }
+}
 .settings .group-hint { margin: -2px 0 4px; font-size: var(--text-sm); color: var(--ink-3); }
 .settings .steps { margin: 4px 0 12px; padding-left: 20px; list-style: decimal; font-size: var(--text-sm); color: var(--ink-2); }
 .settings .row .hint { max-width: 60ch; }

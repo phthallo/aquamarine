@@ -2,6 +2,7 @@ import { Show, type JSX } from "solid-js";
 import { linksAsked } from "../saved_consent";
 import { useStore } from "../solid";
 import type { Store } from "../store";
+import { entriesSent } from "../suggest_setting";
 import { Button } from "../ui/button";
 import { useMedia } from "../ui/responsive";
 
@@ -32,7 +33,7 @@ export function CaptureConsent(props: { store: Store; focusBox?: () => void }) {
   return (
     <Show when={asked()}>{(endpoint) => (
       <Question focusBox={props.focusBox} onAnswer={(allowed) => (allowed ? props.store.captureChat.allowAi() : props.store.captureChat.declineAi())}>
-        This is encrypted, so the assistant didn't read it. To let it, what you write, your folder and note titles, the names of your workflows, and the names of records you ask about are sent without encryption to the server and to {endpoint().name} ({endpoint().host}). The server opens links you write, and the page text goes to {endpoint().name} too.
+        This is encrypted, so the assistant didn't read it. To let it, {entriesSent(endpoint().name, endpoint().host)}
       </Question>
     )}</Show>
   );

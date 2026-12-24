@@ -10,7 +10,7 @@ import { einkOn, onDisplayChange } from "./eink";
 import { notice } from "./notify";
 import type { Store } from "./store";
 import type { AiSettings } from "./types";
-import { CAPTURE_TERMS, captureAiAgreed, notesSealed, providerEndpoint, type AiEndpoint } from "./suggest_setting";
+import { agreedHosts, CAPTURE_TERMS, captureAiAgreed, notesSealed, providerEndpoint, type AiEndpoint } from "./suggest_setting";
 
 export interface PhoneCaptures {
   // Deletes this person's text for every workspace not in `accounts`.
@@ -89,10 +89,15 @@ export function watchCapture(store: Store) {
   // Both undefined until this workspace's settings were read.
   let reader: string | undefined;
   let endpoint: AiEndpoint | null | undefined;
-  // Undefined while the box has to keep what it was told.
+  // The hosts agreed to at some point since this workspace opened.
+  let known: string[] = [];
+  // Undefined while the box has to keep what it was told. A host taken back
+  // may be the one it has, so then it doesn't wait for the settings.
   const consent = () => {
     if (!store.aiEnabled) return null;
-    if (endpoint === undefined) return undefined;
+    const hosts = agreedHosts(store, "entries");
+    known = [...new Set([...known, ...hosts])];
+    if (endpoint === undefined) return known.length > hosts.length ? null : undefined;
     return endpoint && captureAiAgreed(store, endpoint) ? { host: endpoint.host, terms: CAPTURE_TERMS } : null;
   };
   // The box opens for the workspace that was open here last.
@@ -281,6 +286,7 @@ export function watchCapture(store: Store) {
       tried = null;
       reader = undefined;
       endpoint = undefined;
+      known = [];
       agreed = false;
       tokenless = false;
       said.clear();

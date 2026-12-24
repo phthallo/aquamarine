@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onMount, For, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, createUniqueId, onMount, For, Show, type JSX } from "solid-js";
 import { ChevronLeft, ChevronRight, Ellipsis } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
@@ -203,11 +203,12 @@ export function SettingsList<T>(props: { items: T[] | null | undefined; error: s
 
 // A yes/no setting on its own line, as a switch.
 export function SwitchRow(props: { label: string; hint?: string | null | undefined; checked: boolean; disabled?: boolean; title?: string | undefined; onChange: (on: boolean) => void }) {
+  const id = createUniqueId();
   return (
-    <Row label={props.label} hint={props.hint}>
+    <Row label={props.label} hint={props.hint} for={id}>
       <span class="switch-cell" title={props.title}>
         <Toggle checked={props.checked} {...(props.disabled !== undefined && { disabled: props.disabled })} onChange={props.onChange}>
-          <SwitchControl size="sm" label={props.label}><SwitchThumb /></SwitchControl>
+          <SwitchControl size="sm" inputId={id} label={props.label}><SwitchThumb /></SwitchControl>
         </Toggle>
       </span>
     </Row>

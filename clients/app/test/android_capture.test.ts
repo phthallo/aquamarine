@@ -6,7 +6,7 @@ import { watchCapture } from "../src/android_capture";
 import { ApiError } from "../src/api";
 import { keysFor } from "../src/collection_keys";
 import { Store } from "../src/store";
-import { saveCaptureAiHost } from "../src/suggest_setting";
+import { saveAgreedHost, saveCaptureAiHost } from "../src/suggest_setting";
 import type { AiProvider } from "../src/types";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 
@@ -878,6 +878,26 @@ describe("text from the phone's capture box", () => {
       store.me = { ...store.me!, user: { ...store.me!.user, id: "u2" } };
       store.changed();
       await vi.waitFor(() => expect(told()).toEqual(["", null]));
+    });
+
+    it("is ended with the consent when that is taken back before the AI settings could be read", async () => {
+      const { phone } = await open([]);
+      const keys = keysFor(store);
+      vi.spyOn(keys, "encrypted").mockReturnValue(true);
+      vi.spyOn(keys, "ready").mockResolvedValue(undefined as never);
+      vi.spyOn(store.api, "aiSettings").mockRejectedValue(new ApiError(0, "Couldn't reach the server"));
+      const target = () => phone.sent.filter((m) => m.do === "target").at(-1);
+      watchCapture(store);
+      await store.refresh();
+      saveAgreedHost(store, "entries", "api.example", true);
+      store.changed();
+      await vi.waitFor(() => expect(phone.sent.some((m) => m.do === "take")).toBe(true));
+      await vi.waitFor(() => expect(target()).toMatchObject({ encrypted: true }));
+      expect(target()).not.toHaveProperty("reads");
+
+      saveAgreedHost(store, "entries", "api.example", false);
+      store.changed();
+      await vi.waitFor(() => expect(target()).toMatchObject({ reads: null }));
     });
   });
 
