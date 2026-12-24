@@ -74,7 +74,8 @@ export interface Thread {
 }
 
 // What a question goes with. `fromNotes`: the parts that hold note text.
-interface Sent { context: AiContext; fromNotes: ("selection" | "days" | "found_notes")[] }
+// `retries`: the failed run it asks again.
+interface Sent { context: AiContext; fromNotes: ("selection" | "days" | "found_notes")[]; retries?: string }
 export interface Queued { id: string; prompt: string; sent: Sent }
 
 export type Branch = Pick<Thread, "context" | "label" | "kind" | "anchor" | "also" | "others" | "route" | "parent" | "spot" | "noteText">;
@@ -260,7 +261,7 @@ export class AiSession {
   // thread is busy, or while earlier ones still wait, joins its queue and
   // goes once the runs before it end. The parts in `off` were switched off
   // and are sent from neither the screen nor the branch.
-  async ask(prompt: string, screen: AiContext, threadId?: string, off: ReadonlySet<keyof AiContext> = new Set()): Promise<boolean> {
+  async ask(prompt: string, screen: AiContext, threadId?: string, off: ReadonlySet<keyof AiContext> = new Set(), retries?: string): Promise<boolean> {
     const thread = this.find(threadId) || this.thread;
     const context = { ...mergeContext(thread.context, screen) };
     for (const part of off) delete context[part];
@@ -270,7 +271,7 @@ export class AiSession {
     const fromNotes: Sent["fromNotes"] = ["found_notes"];
     // A day read from a note's words is note text too (point_text.ts).
     if (thread.noteText) fromNotes.push("selection", ...(thread.context?.days ? ["days" as const] : []));
-    return this.send(thread, prompt, { context, fromNotes });
+    return this.send(thread, prompt, { context, fromNotes, ...(retries && { retries }) });
   }
 
   // The context without the encrypted text that may not go to the model now:
@@ -292,8 +293,8 @@ export class AiSession {
   // this session did not send, such as one from history.
   async retry(run: AiRun, screen: AiContext, threadId?: string, off: ReadonlySet<keyof AiContext> = new Set()): Promise<boolean> {
     const sent = this.sentWith.get(run.id);
-    if (!sent) return this.ask(run.prompt, screen, threadId, off);
-    return this.send(this.find(threadId) || this.thread, run.prompt, sent);
+    if (!sent) return this.ask(run.prompt, screen, threadId, off, run.id);
+    return this.send(this.find(threadId) || this.thread, run.prompt, { ...sent, retries: run.id });
   }
 
   private async send(thread: Thread, prompt: string, sent: Sent): Promise<boolean> {
@@ -357,7 +358,7 @@ export class AiSession {
     try {
       sent = await this.allowed(wanted);
       if (this.store.stale(generation)) return false;
-      run = await this.store.aiRun(prompt, withServerIds(this.store, sent.context), thread.runs.at(-1)?.conversation_id);
+      run = await this.store.aiRun(prompt, withServerIds(this.store, sent.context), thread.runs.at(-1)?.conversation_id, wanted.retries);
     } catch (e) {
       thread.starting = thread.stopAsked = false;
       if (this.store.stale(generation)) return false;

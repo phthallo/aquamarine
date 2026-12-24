@@ -78,6 +78,12 @@ describe("a clicked system notification", () => {
   });
 });
 
+it("opens the failed run that a workflow_failed notification names", () => {
+  const nav = { go: vi.fn(), task: vi.fn() };
+  expect(follow(nav, "/a1/settings/ai?workflow=w2&run=r7")).toBe(true);
+  expect(nav.go).toHaveBeenCalledWith("workflows?workflow=w2&run=r7");
+});
+
 describe("a workflow_review notification", () => {
   it("opens the page on the workflow's runs, with the change to review", async () => {
     const nav = { go: vi.fn(), task: vi.fn() };
@@ -205,7 +211,7 @@ describe("notifications popover", () => {
       id, kind: "workflow_review", title: "News has 4 changes to review", body: "Add to a note", path: "/a1/settings/workflows?workflow=w1",
       read_at, created_at: `2026-12-${String(day).padStart(2, "0")}T07:00:00Z`, waits: true
     });
-    const failed = (id: string, day: number) => ({ id, kind: "workflow_failed", title: "Digest failed", body: null, path: "/a1/settings/workflows?workflow=w3", read_at: "2026-12-09T08:00:00Z", created_at: `2026-12-0${day}T07:00:00Z` });
+    const failed = (id: string, day: number) => ({ id, kind: "workflow_failed", title: "Digest failed", body: null, path: `/a1/settings/workflows?workflow=w3&run=${id}`, read_at: "2026-12-09T08:00:00Z", created_at: `2026-12-0${day}T07:00:00Z` });
     const others = { id: "n9", kind: "workflow_review", title: "Sort has 1 change to review", body: null, path: "/a1/settings/workflows?workflow=w2", read_at: null, created_at: "2026-12-10T07:00:00Z", waits: true };
     const server = fakeServer({ notifications: [review("n3", 12, null), review("n2", 11, null), review("n1", 9, "2026-12-09T08:00:00Z"), others, failed("n8", 8), failed("n7", 7)] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });

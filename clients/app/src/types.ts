@@ -1086,6 +1086,33 @@ export interface AiSuggestion {
   owner?: number;
 }
 
+// Why a run failed (`provider_error::Cause`).
+export type FailureCause =
+  | "key" | "model" | "rate_limit" | "overloaded" | "server" | "balance" | "too_long" | "thinking" | "refused"
+  | "unreachable" | "broke_off" | "ai_off" | "limit" | "access";
+
+// What a device says of the failure of a run it drove: codes and names only.
+export interface DeviceFailure {
+  cause?: FailureCause;
+  // The HTTP status of the provider's answer, its name for the error and its
+  // id of the request.
+  status?: number;
+  kind?: string;
+  request_id?: string;
+  // The last tool the run called.
+  tool?: string;
+  // The workflow step it stopped at, from 1.
+  step?: number;
+}
+
+export interface RunFailure extends DeviceFailure {
+  at: string;
+  provider?: string;
+  model?: string;
+  // How many steps the workflow has.
+  steps?: number;
+}
+
 export interface AiRun {
   id: string;
   conversation_id: string;
@@ -1093,6 +1120,8 @@ export interface AiRun {
   reply: string | null;
   status: "running" | "done" | "failed" | "cancelled";
   error: string | null;
+  // Only on a failed run, and not on one from before it was saved.
+  failure?: RunFailure;
   // A question the model asked; the next message in the conversation answers
   // it. `dismissed`: the member took it out of Needs you.
   question: { text: string; options: string[]; dismissed?: boolean } | null;
@@ -1119,8 +1148,11 @@ export interface AiRun {
   retrying?: boolean;
   // It ended with a question that is in Needs you.
   asks?: boolean;
-  // The failed run this one retries.
+  // The first failed run of the request that this one tries again.
   retry_of?: string | null;
+  // On a failed run: another try of the same request runs, ended well or made
+  // changes, so the server refuses one more.
+  tried_again?: boolean;
   // Only in the runs of every workflow (`allWorkflowRuns`).
   workflow?: { id: string; name: string };
   // Only in the answer to starting a run with a local model: this device
@@ -1201,8 +1233,8 @@ export type AiBlock =
 
 // A past conversation as its first run, with how many runs it holds.
 // `outcomes`: how many of its changes stand at each status, with sent
-// notifications under `sent` and not `applied`.
-export type AiConversation = Omit<AiRun, "actions"> & { runs: number; outcomes?: Partial<Record<AiAction["status"] | "sent", number>> };
+// notifications under `sent` and not `applied`. `failed`: its latest run did.
+export type AiConversation = Omit<AiRun, "actions"> & { runs: number; failed?: true; outcomes?: Partial<Record<AiAction["status"] | "sent", number>> };
 
 // "manual" is a workflow with no start.
 export type WorkflowTrigger = "manual" | "schedule" | "interval" | "change" | "call" | "relative" | "presence";

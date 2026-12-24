@@ -8,6 +8,7 @@ use chrono::{NaiveDateTime, TimeZone};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 
+use crate::failure::Failure;
 use crate::provider_error::{Cause, ProviderError};
 use crate::workflow_steps;
 
@@ -300,12 +301,10 @@ pub fn tool_result_messages(kind: &str, results: &[Value]) -> Vec<Value> {
 #[derive(Debug)]
 pub enum Stop {
     /// The provider failed. The message is written to be the run's error
-    /// and never holds note text or the key. `unreachable`: no request got
-    /// a response. `thinking`: it refused the thinking it was sent back.
+    /// and never holds note text or the key.
     Provider {
         message: String,
-        unreachable: bool,
-        thinking: bool,
+        failure: Box<Failure>,
     },
     /// The server's refusal, with its message.
     Server(String),
@@ -315,19 +314,18 @@ pub enum Stop {
 
 impl Stop {
     pub fn provider(message: impl Into<String>) -> Self {
+        let message = message.into();
         Self::Provider {
-            message: message.into(),
-            unreachable: false,
-            thinking: false,
+            failure: Box::new(Failure::said(&message)),
+            message,
         }
     }
 
-    /// The provider's error answer.
-    pub fn refused(error: ProviderError) -> Self {
+    /// The provider's error answer with `status`.
+    pub fn refused(error: ProviderError, status: u16) -> Self {
         Self::Provider {
+            failure: Box::new(Failure::of(&error, status)),
             message: error.message,
-            unreachable: false,
-            thinking: error.cause == Cause::Thinking,
         }
     }
 }
@@ -347,11 +345,30 @@ pub struct End {
     pub reply: Option<String>,
     pub failed: bool,
     pub error: Option<String>,
+    pub failure: Option<Failure>,
 }
 
 impl End {
+    fn done(reply: Option<String>) -> Self {
+        Self {
+            reply,
+            failed: false,
+            error: None,
+            failure: None,
+        }
+    }
+
+    pub fn failed(message: &str, failure: Failure) -> Self {
+        Self {
+            reply: None,
+            failed: true,
+            error: Some(workflow_steps::shorten(message, ERROR_CHARS)),
+            failure: Some(failure),
+        }
+    }
+
     pub fn json(&self) -> Value {
-        json!({ "reply": self.reply, "failed": self.failed, "error": self.error })
+        json!({ "reply": self.reply, "failed": self.failed, "error": self.error, "failure": self.failure })
     }
 }
 
@@ -368,18 +385,23 @@ pub async fn drive(
 ) -> Option<End> {
     let mut budget = MAX_STEPS;
     let model = (kind, model, system, tools);
-    ended(steps(device, model, user_text, &mut budget).await)
+    let mut tool = None;
+    match steps(device, model, user_text, &mut budget, &mut tool).await {
+        Ok(end) => Some(end),
+        Err(stop) => {
+            let (message, failure) = told(stop)?;
+            Some(End::failed(&message, Failure { tool, ..failure }))
+        }
+    }
 }
 
-fn ended(outcome: Result<End, Stop>) -> Option<End> {
-    match outcome {
-        Ok(end) => Some(end),
-        Err(Stop::Ended) => None,
-        Err(Stop::Provider { message, .. } | Stop::Server(message)) => Some(End {
-            reply: None,
-            failed: true,
-            error: Some(message.chars().take(ERROR_CHARS).collect()),
-        }),
+/// The message and the failure of a run that stopped early; none when the
+/// server ended it.
+fn told(stop: Stop) -> Option<(String, Failure)> {
+    match stop {
+        Stop::Provider { message, failure } => Some((message, *failure)),
+        Stop::Server(message) => Some((message, Failure::default())),
+        Stop::Ended => None,
     }
 }
 
@@ -404,6 +426,7 @@ pub async fn drive_steps(
     let mut budget = MAX_STEPS;
     let mut outputs: Vec<String> = Vec::new();
     for (index, step) in steps.iter().enumerate() {
+        let mut last = None;
         let output = match step {
             workflow_steps::Step::Ai { instructions } => {
                 let text = text_for(&workflow_steps::ai_text(
@@ -413,11 +436,12 @@ pub async fn drive_steps(
                     prompt,
                 ));
                 let model = (kind, model, system, tools);
-                self::steps(device, model, text, &mut budget)
+                self::steps(device, model, text, &mut budget, &mut last)
                     .await
                     .map(|end| end.reply.unwrap_or_default())
             }
             workflow_steps::Step::Tool { tool, arguments } => {
+                last = Some(tool.clone());
                 let call = json!({
                     "id": format!("step-{}", index + 1),
                     "name": tool,
@@ -443,26 +467,28 @@ pub async fn drive_steps(
         };
         match output {
             Ok(output) => outputs.push(output),
-            Err(Stop::Provider { message, .. } | Stop::Server(message)) => {
-                return ended(Err(Stop::Server(workflow_steps::stopped(
-                    &outputs, &message,
-                ))));
+            Err(stop) => {
+                let (message, failure) = told(stop)?;
+                let failure = Failure {
+                    tool: last,
+                    step: Some(index + 1),
+                    ..failure
+                };
+                let message = workflow_steps::stopped(&outputs, &message);
+                return Some(End::failed(&message, failure));
             }
-            Err(Stop::Ended) => return None,
         }
     }
-    ended(Ok(End {
-        reply: Some(workflow_steps::reply(&outputs)),
-        failed: false,
-        error: None,
-    }))
+    Some(End::done(Some(workflow_steps::reply(&outputs))))
 }
 
+/// `tool` is set to the last tool called.
 async fn steps(
     device: &mut impl Device,
     (kind, model, system, tools): (&str, &str, &str, &[Value]),
     user_text: String,
     budget: &mut usize,
+    tool: &mut Option<String>,
 ) -> Result<End, Stop> {
     let mut transcript = vec![user_message(user_text)];
     let mut said = String::new();
@@ -471,7 +497,7 @@ async fn steps(
         let mut answer = device
             .turn(&request_body(kind, model, system, &transcript, tools))
             .await;
-        if matches!(&answer, Err(Stop::Provider { thinking: true, .. }))
+        if matches!(&answer, Err(Stop::Provider { failure, .. }) if failure.cause == Some(Cause::Thinking))
             && drop_thinking(&mut transcript)
         {
             answer = device
@@ -484,11 +510,7 @@ async fn steps(
             if turn.truncated {
                 reply.push_str("\n\n(The reply was cut off at the length limit.)");
             }
-            return Ok(End {
-                reply: (!blank(&reply)).then_some(reply),
-                failed: false,
-                error: None,
-            });
+            return Ok(End::done((!blank(&reply)).then_some(reply)));
         }
         transcript.push(turn.message);
         if !blank(&turn.text) {
@@ -500,6 +522,7 @@ async fn steps(
             .take(CALLS_PER_REQUEST)
             .map(|c| json!({ "id": c.id, "name": c.name, "arguments": c.input }))
             .collect();
+        *tool = sent.last().map(|call| to_s(&call["name"]));
         let mut results = device.tool_calls(sent).await?;
         for result in &mut results {
             read_into_notes(device, kind, model, result).await?;
@@ -926,13 +949,8 @@ mod tests {
                     model: "m",
                     anthropic: true,
                 };
-                return Err(Stop::refused(crate::provider_error::read(
-                    &to,
-                    400,
-                    &refusal.to_string(),
-                    None,
-                    None,
-                )));
+                let error = crate::provider_error::read(&to, 400, &refusal.to_string(), None, None);
+                return Err(Stop::refused(error, 400));
             }
             anthropic_turn(self.turns.remove(0)).map_err(Stop::provider)
         }
@@ -1068,6 +1086,11 @@ mod tests {
                     "Step 1: Made it.\nStep 2 stopped: Step 2 runs notes_append, not tasks_create"
                         .into()
                 ),
+                failure: Some(Failure {
+                    tool: Some("notes_append".into()),
+                    step: Some(2),
+                    ..Failure::default()
+                }),
             })
         );
         assert_eq!(

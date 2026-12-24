@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, onTestFinished } from "vitest";
 import { render, cleanup } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { AiHistory } from "../src/screens/settings/ai_history";
+import { settingsScreen } from "../src/screens/settings";
 
 afterEach(cleanup);
 
@@ -39,6 +40,30 @@ describe("AI history", () => {
     expect(button(container, "Undo")).toBeUndefined();
     expect(facts()).toBe("1 undone · 2 notifications sent");
     expect(server.state.tasks.find((t: { id: string }) => t.id === "t1").title).toBe("Old title");
+    store.stop();
+  });
+
+  it.each([["on the second page", true], ["too old for the list", false]])("opens on the failed run it is given, in a conversation %s", async (_, listed) => {
+    const server = fakeServer({ ai: {} });
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    const run = (id: string, more = {}) => ({ id, conversation_id: id, prompt: id, reply: "Done.", status: "done", error: null, question: null, created_at: "2026-11-03T10:00:00Z", ...more });
+    const talks = Array.from({ length: 12 }, (_, i) => ({ ...run(`c${i}`), runs: i === 10 ? 2 : 1, ...(i === 10 && { failed: true }), outcomes: {} }));
+    const thread = [{ ...run("c10"), actions: [] }, { ...run("f1", { conversation_id: "c10", status: "failed", error: "The model timed out." }), actions: [] }];
+    const fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const path = new URL(String(input)).pathname.replace(/^\/api\/v1/, "");
+      if (path === "/ai/runs") return json(talks.filter((c) => listed || c.id !== "c10"));
+      if (path === "/ai/runs/f1/conversation") return json(thread);
+      return server.fetch(String(input), init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fetch as typeof globalThis.fetch });
+    const { el: container, dispose } = settingsScreen(store, "history?run=f1");
+    document.body.append(container);
+    onTestFinished(() => { dispose?.(); container.remove(); });
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(container.querySelectorAll(".ai-run")[1]?.querySelector(".run-failure summary")));
+    const opened = container.querySelector(".history-open[aria-expanded=true]")!;
+    expect(opened.querySelector(".history-prompt")!.textContent).toBe("c10");
+    if (listed) expect(opened.textContent).toContain("Failed");
     store.stop();
   });
 });

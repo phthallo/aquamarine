@@ -441,6 +441,12 @@ pub fn steps_stopped(outputs: &str, message: &str) -> String {
     workflow_steps::stopped(&outputs_of(outputs), message)
 }
 
+/// A run's `error` in at most `limit` characters, with its cause whole.
+#[wasm_bindgen]
+pub fn steps_shorten(error: &str, limit: usize) -> String {
+    workflow_steps::shorten(error, limit)
+}
+
 /// `ink::anchor` for ink/layout.ts, as JSON.
 #[wasm_bindgen]
 pub fn ink_anchor(text: &str, start: u32, end: u32) -> String {

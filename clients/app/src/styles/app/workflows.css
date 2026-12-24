@@ -17,6 +17,7 @@
 .history-open:hover .history-prompt { text-decoration: underline; }
 .history-open .history-prompt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .history-open .hint { font-size: var(--text-sm); color: var(--ink-3); }
+.history-failed { font-size: var(--text-sm); color: var(--danger); }
 .ai-actions { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
 .ai-actions li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--radius-lg); background: var(--surface); font-size: var(--text-base); }
 .ai-actions li .summary { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
@@ -39,7 +40,22 @@
 .ai-run-when { margin: 8px 0; font-size: var(--text-sm); color: var(--ink-3); }
 .ai-run-limits { margin: -4px 0 8px; font-size: var(--text-sm); color: var(--ink-2); }
 .ai-run-limits .link { font-size: inherit; }
-.workflows .ai-error { margin: 8px 0; font-size: var(--text-sm); color: var(--danger); overflow-wrap: anywhere; }
+:is(.workflows, .ai-history) .ai-error { margin: 8px 0; font-size: var(--text-sm); color: var(--danger); overflow-wrap: anywhere; }
+/* Why a run failed (run_failure.tsx). */
+.run-failure .ai-link { font-size: inherit; }
+.run-failure > .ai-args { margin-bottom: 8px; }
+.run-failure .ai-args > button { margin: 4px 0 0 calc(-1 * var(--btn-pad-sm)); }
+@media (pointer: coarse) {
+  .run-failure .ai-args > summary { padding-block: 12px; }
+  .run-failure .ai-link { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; margin-block: -12px; vertical-align: middle; }
+}
+/* Opened, the run shows its cause under the row. */
+.run-row[open] .run-cause { display: none; }
+.run-row:not([open]) > summary .run-state { flex: 0 1 auto; min-width: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container (max-width: 480px) {
+  .run-row:not([open]) > summary:has(.run-cause) { flex-wrap: wrap; row-gap: 0; }
+  .run-row:not([open]) > summary > .run-state:has(.run-cause) { flex-basis: 100%; max-width: none; padding-left: 19px; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+}
 .workflows .row .row.key-status { justify-content: space-between; }
 .workflows :is(label.check, .hint).sub { padding-left: 22px; }
 /* The starts and conditions of the workflow form, as stacked cards (workflow_blocks.tsx). */

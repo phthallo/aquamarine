@@ -19,7 +19,7 @@ class Notice(val id: String, val title: String, val body: String, val path: Stri
     private const val UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
     private val ID = Regex(UUID)
     // The same shapes as src/android_entry.ts `NOTICE`.
-    private val PATH = Regex("/$UUID/(?:today|activity|tasks/$UUID|settings/ai\\?workflow=$UUID)")
+    private val PATH = Regex("/$UUID/(?:today|activity|tasks/$UUID|settings/ai\\?workflow=$UUID(?:&run=$UUID)?)")
 
     // The server's {id, title, body, path}. Null when it can't be shown. A
     // push service or another app may have written it.

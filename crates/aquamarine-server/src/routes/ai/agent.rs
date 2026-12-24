@@ -12,8 +12,10 @@ use aquamarine_core::agent::{
     Call, Turn, anthropic_turn, drop_thinking, now_line, openai_turn, request_body,
     tool_result_messages, user_message, written_line,
 };
+use aquamarine_core::failure::{self, Failure as RunFailure};
 use aquamarine_core::labels::{self, Kind, Rule, Sink, Verdict};
 use aquamarine_core::note_write::section;
+use aquamarine_core::provider_error::Cause;
 use aquamarine_core::untrusted;
 use aquamarine_core::workflow_steps::{self, Step as WorkflowStep};
 use axum::http::StatusCode;
@@ -442,18 +444,21 @@ pub(super) struct Failed {
     /// The run's error, except for a keyed run, because it may hold the
     /// provider's own text.
     pub(super) message: String,
+    pub(super) failure: Box<RunFailure>,
+}
+
+impl Failed {
     /// Whether the same request may work later.
-    pub(super) passing: bool,
-    /// Whether the provider refused the thinking it was sent back.
-    pub(super) thinking: bool,
+    pub(super) fn passing(&self) -> bool {
+        self.failure.cause.is_some_and(Cause::passing)
+    }
 }
 
 /// For a message in the server's own words only.
 impl From<String> for Failed {
     fn from(message: String) -> Self {
         Self {
-            passing: transient(&message),
-            thinking: false,
+            failure: Box::new(RunFailure::said(&message)),
             message,
         }
     }
@@ -580,13 +585,15 @@ pub(crate) async fn discarded(pool: &PgPool, args: &Value) {
     };
     let failed = async {
         let mut tx = pool.begin().await?;
+        let now = time::now();
         let stopped = sqlx::query(
-            "UPDATE ai_runs SET status = 'failed', error = $2, updated_at = $3 \
+            "UPDATE ai_runs SET status = 'failed', error = $2, updated_at = $3, failure = $4 \
              WHERE id = $1 AND status = 'running'",
         )
         .bind(run)
         .bind(SERVER_ERROR)
-        .bind(time::now())
+        .bind(now)
+        .bind(workflows::said_failure(SERVER_ERROR, now))
         .execute(&mut *tx)
         .await?;
         forget_sealed_text(&mut tx, run).await?;
@@ -633,14 +640,16 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     let run = Run::from(&row)?;
     let mut transcript = Vec::new();
     let mut shown = Vec::new();
+    let mut at = RunFailure::default();
     let steps = steps_of(&run.context);
     // A workflow's fixed step runs its one tool and reaches no model.
     let outcome = match step {
         None if let Some(steps) = steps => {
-            run_steps(pool, &run, &steps, &mut transcript, &mut shown).await
+            run_steps(pool, &run, &steps, &mut transcript, &mut shown, &mut at).await
         }
         Some(Err(message)) => Err(Stop::Provider(message.into())),
         Some(Ok(step)) => {
+            at.tool = failure::name(&step.tool);
             let by = (run.id, run.user_id, run.account_id);
             match fixed_step::run(pool, by, step).await {
                 Ok(Ok(reply)) => Ok((reply, None)),
@@ -652,10 +661,16 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
                 }
             }
         }
-        None => drive(pool, &run, &mut transcript, &mut shown).await,
+        None => {
+            let done = drive(pool, &run, &mut transcript, &mut shown, &mut at.tool).await;
+            if let Err(Stop::Provider(message)) = &done {
+                at.cause = Cause::said(message);
+            }
+            done
+        }
     };
     let keyed = mode(&run.context).keyed;
-    end(pool, id, keyed, outcome, transcript, shown).await?;
+    end(pool, id, keyed, outcome, transcript, shown, at).await?;
     Ok(())
 }
 
@@ -663,13 +678,14 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
 /// make one change set. A later step gets the earlier outputs through
 /// `{{step N}}`: a tool step's output is its line of the reply, an AI step's
 /// its reply. The first step that fails stops the run, with the outputs
-/// before it in the error.
+/// before it in the error, and `at` says which step that is.
 async fn run_steps(
     pool: &PgPool,
     run: &Run,
     steps: &[WorkflowStep],
     transcript: &mut Vec<Value>,
     shown: &mut Vec<Value>,
+    at: &mut RunFailure,
 ) -> Result<(String, Option<Value>), Stop> {
     let saves = run.context.get("saves") == Some(&Value::Bool(true));
     let servers: Vec<Uuid> = run
@@ -692,8 +708,14 @@ async fn run_steps(
     let failed = workflow_steps::stopped;
     for step in steps {
         still_running(pool, run.id).await?;
+        *at = RunFailure {
+            step: Some(outputs.len() + 1),
+            steps: Some(steps.len()),
+            ..RunFailure::default()
+        };
         let output = match step {
             WorkflowStep::Tool { tool, arguments } => {
+                at.tool = failure::name(tool);
                 let arguments = workflow_steps::fill(arguments, &outputs);
                 let saves = saves || notifies_now(&run.context, tool);
                 let step = fixed_step::Step::new(tool.clone(), arguments, saves, servers.clone());
@@ -713,11 +735,12 @@ async fn run_steps(
                     ..run.clone()
                 };
                 let mut turns = Vec::new();
-                let done = drive(pool, &step_run, &mut turns, shown).await;
+                let done = drive(pool, &step_run, &mut turns, shown, &mut at.tool).await;
                 transcript.extend(turns);
                 match done {
                     Ok((reply, _)) => reply,
                     Err(Stop::Provider(message)) => {
+                        at.cause = Cause::said(&message);
                         return Err(Stop::Provider(failed(&outputs, &message)));
                     }
                     Err(Stop::Model(error)) => {
@@ -750,7 +773,8 @@ pub(super) fn run_error(id: Uuid, keyed: bool, stop: Stop) -> Option<String> {
 }
 
 /// Gives a running run its final state, as the server's loop and a device's
-/// end one, and answers whether it was still running.
+/// end one, and answers whether it was still running. A run that fails saves
+/// `at`, where it stopped, with the provider's failure.
 async fn end(
     pool: &PgPool,
     id: Uuid,
@@ -758,13 +782,26 @@ async fn end(
     outcome: Result<(String, Option<Value>), Stop>,
     mut transcript: Vec<Value>,
     shown: Vec<Value>,
+    at: RunFailure,
 ) -> Result<bool, sqlx::Error> {
     // A keyed run's transcript holds what it read from encrypted data, so
     // it is never written, and the provider's error text may quote it.
     if keyed {
         transcript.clear();
     }
-    let passing = matches!(&outcome, Err(Stop::Model(error)) if error.passing);
+    let passing = matches!(&outcome, Err(Stop::Model(error)) if error.passing());
+    let now = time::now();
+    let failure = match &outcome {
+        Ok(_) => None,
+        Err(Stop::Model(error)) => Some(RunFailure {
+            tool: at.tool,
+            step: at.step,
+            steps: at.steps,
+            ..(*error.failure).clone()
+        }),
+        Err(_) => Some(at),
+    }
+    .map(|failure| failure.saved(time::json(now, Tz::UTC)));
     let (reply, mut question, error) = match outcome {
         Ok((reply, question)) => (Some(reply), question, None),
         Err(stop) => match run_error(id, keyed, stop) {
@@ -782,8 +819,8 @@ async fn end(
     let finished = sqlx::query(
         "UPDATE ai_runs SET transcript = $2, status = $3, reply = COALESCE($4, reply), \
          question = COALESCE($5, question), error = $6, updated_at = $7, \
-         blocks = $8, context = context - 'device_note_reads', read_service = $9 \
-         WHERE id = $1 AND status = 'running'",
+         blocks = $8, context = context - 'device_note_reads', read_service = $9, \
+         failure = $10 WHERE id = $1 AND status = 'running'",
     )
     .bind(id)
     .bind(Value::Array(transcript))
@@ -791,9 +828,10 @@ async fn end(
     .bind(reply)
     .bind(question)
     .bind(error)
-    .bind(time::now())
+    .bind(now)
     .bind(Value::Array(shown))
     .bind(read_service)
+    .bind(failure)
     .execute(&mut *tx)
     .await?;
     forget_sealed_text(&mut tx, id).await?;
@@ -816,22 +854,6 @@ async fn end(
     Ok(finished)
 }
 
-/// Whether an error in the server's own words is one that may pass: the
-/// provider could not be reached, the answer broke off, or it is rate
-/// limiting or overloaded. A refused key, an unknown model or an answer that
-/// does not parse fails the same way again. An error status is decided in
-/// `providers::refused`.
-fn transient(message: &str) -> bool {
-    message.starts_with("Could not reach ")
-        || [
-            "closed before the answer finished",
-            "is rate limiting requests",
-            "is overloaded",
-        ]
-        .iter()
-        .any(|said| message.contains(said))
-}
-
 /// The workspace a run works in.
 pub(super) async fn account(conn: &mut PgConnection, id: Uuid) -> Result<Account, sqlx::Error> {
     let row = sqlx::query("SELECT id, name, preferences, onboarded_at FROM accounts WHERE id = $1")
@@ -847,12 +869,14 @@ pub(super) async fn account(conn: &mut PgConnection, id: Uuid) -> Result<Account
 }
 
 /// The turns of one run: its reply and the question it stopped on. The
-/// record lists and buttons the model asked for collect in `shown`.
+/// record lists and buttons the model asked for collect in `shown`, and
+/// `tool` is set to the last tool it called.
 async fn drive(
     pool: &PgPool,
     run: &Run,
     transcript: &mut Vec<Value>,
     shown: &mut Vec<Value>,
+    tool: &mut Option<String>,
 ) -> Result<(String, Option<Value>), Stop> {
     let mut conn = pool.acquire().await?;
     let (setting, author) = setting(&mut conn, pool, run).await?;
@@ -929,6 +953,7 @@ async fn drive(
             return Ok((reply, None));
         }
         transcript.push(turn.message.clone());
+        *tool = turn.calls.last().and_then(|call| failure::name(&call.name));
         if turn.calls.iter().all(|c| blocks::is_display(&c.name)) && !params::blank(&turn.text) {
             said = turn.text.clone();
         }
@@ -995,7 +1020,7 @@ async fn reply_without_text(
     {
         ""
     } else {
-        "The model sent an empty answer. Try again."
+        "The model sent an empty answer."
     })
 }
 
@@ -1653,7 +1678,11 @@ pub(crate) async fn device_offer(pool: &PgPool, id: Uuid) -> Result<Value, ApiEr
         Ok(offer) => Ok(offer),
         Err(stop) => {
             let refused = refusal(&stop, id);
-            end(pool, id, false, Err(stop), Vec::new(), Vec::new()).await?;
+            let at = match &stop {
+                Stop::Provider(message) => RunFailure::said(message),
+                _ => RunFailure::default(),
+            };
+            end(pool, id, false, Err(stop), Vec::new(), Vec::new(), at).await?;
             Err(refused)
         }
     }
@@ -1784,29 +1813,36 @@ pub(crate) async fn device_calls(
 
 /// Ends the run `id`, which a device drives, with the reply or error the
 /// device sends, as the server's loop ends one. It keeps no transcript.
+/// `failure` is the device's account of a failed run.
 pub(crate) async fn device_finish(
     pool: &PgPool,
     id: Uuid,
     reply: Option<&str>,
     failed: bool,
     error: Option<&str>,
+    failure: &Value,
 ) -> Result<(), ApiError> {
     let mut conn = pool.acquire().await?;
     let run = device_run(&mut conn, id)
         .await
         .map_err(|stop| refusal(&stop, id))?;
+    let mut at = RunFailure::from_device(failure);
+    if failed {
+        at.steps = steps_of(&run.context).map(|steps| steps.len());
+        at.step = at.step.filter(|step| at.steps.is_some_and(|n| *step <= n));
+        if let Ok(provider) = provider_of(&mut conn, &run).await {
+            asked_of(&mut at, &provider);
+        }
+    }
     drop(conn);
-    let cut = |text: &str, limit: usize| -> Option<String> {
-        (!params::blank(text)).then(|| text.trim().chars().take(limit).collect())
-    };
     let outcome = if failed {
-        let error = error.and_then(|e| cut(e, DEVICE_ERROR_CHARS));
-        Err(Stop::Provider(
-            error.unwrap_or_else(|| "The run stopped on the device.".into()),
-        ))
+        Err(Stop::Provider(match error.filter(|e| !params::blank(e)) {
+            Some(error) => workflow_steps::shorten(error, DEVICE_ERROR_CHARS),
+            None => "The run stopped on the device.".into(),
+        }))
     } else {
-        let reply = match reply.and_then(|r| cut(r, DEVICE_REPLY_CHARS)) {
-            Some(reply) => reply,
+        let reply = match reply.filter(|r| !params::blank(r)) {
+            Some(reply) => reply.trim().chars().take(DEVICE_REPLY_CHARS).collect(),
             // A device's run stores no blocks, so none count as shown.
             None => reply_without_text(pool, &run, run.workflow_id.is_some(), &[])
                 .await?
@@ -1814,7 +1850,7 @@ pub(crate) async fn device_finish(
         };
         Ok((reply, None))
     };
-    if !end(pool, id, false, outcome, Vec::new(), Vec::new()).await? {
+    if !end(pool, id, false, outcome, Vec::new(), Vec::new(), at).await? {
         return Err(ApiError::new(StatusCode::CONFLICT, RUN_ENDED));
     }
     Ok(())
@@ -1975,11 +2011,20 @@ pub(super) async fn turn(
     tools: &[Value],
 ) -> Result<Turn, Stop> {
     match request(pool, run, before, provider, system, transcript, tools).await {
-        Err(Stop::Model(error)) if error.thinking && drop_thinking(transcript) => {
+        Err(Stop::Model(error))
+            if error.failure.cause == Some(Cause::Thinking) && drop_thinking(transcript) =>
+        {
             request(pool, run, before, provider, system, transcript, tools).await
         }
         answer => answer,
     }
+}
+
+/// Names the provider and the model whose request failed.
+fn asked_of(failure: &mut RunFailure, provider: &Provider) {
+    let named = |name: &str| (!params::blank(name)).then(|| name.to_string());
+    failure.provider = named(provider.name());
+    failure.model = named(provider.model());
 }
 
 /// One streamed request to the provider, off the async workers. The reply
@@ -2003,6 +2048,7 @@ async fn request(
     if !anthropic && counts_tokens(&provider.endpoint()) {
         body["stream_options"] = json!({ "include_usage": true });
     }
+    let asked = provider;
     let provider = provider.clone();
     let (sender, receiver) = watch::channel(String::new());
     let (ended, end) = oneshot::channel();
@@ -2045,7 +2091,10 @@ async fn request(
     let answer = match answer {
         Ok(Ok(turn)) => return Ok(turn),
         Ok(Err(_)) if stopped.load(Ordering::Relaxed) => return Err(Stop::Cancelled),
-        Ok(Err(error)) => Stop::Model(error),
+        Ok(Err(mut error)) => {
+            asked_of(&mut error.failure, asked);
+            Stop::Model(error)
+        }
         Err(_) => Stop::Broken("the provider call panicked"),
     };
     // A failed reset is skipped so that the provider's error still reaches
@@ -5058,18 +5107,16 @@ mod tests {
     fn only_errors_that_may_pass_are_retried() {
         for (message, retried) in [
             ("Could not reach Claude.", true),
-            (
-                "OpenAI is rate limiting requests. Try again in a minute.",
-                true,
-            ),
-            ("Claude is overloaded. Try again in a minute.", true),
+            ("OpenAI is rate limiting requests.", true),
+            ("Claude is overloaded.", true),
             (
                 "The connection to Claude closed before the answer finished.",
                 true,
             ),
             ("Claude returned an error (invalid_request_error).", false),
         ] {
-            assert_eq!(transient(message), retried, "{message}");
+            let error = Failed::from(message.to_string());
+            assert_eq!(error.passing(), retried, "{message}");
         }
     }
 

@@ -15,7 +15,7 @@ use crate::routes::tasks::Ws;
 use crate::{ApiError, params, time};
 
 /// A fixed step that an error of the server's own stopped.
-pub(super) const BROKEN: &str = "The step could not be run. Try again.";
+pub(super) const BROKEN: &str = "The step could not be run.";
 const NAME_LIMIT: usize = 200;
 /// The most characters of JSON a step's arguments may take.
 const ARGUMENTS_LIMIT: usize = 20_000;
@@ -561,7 +561,7 @@ pub(crate) fn mark(context: &mut Value) {
 /// A fixed step: the tool, arguments and servers as the workflow's row
 /// holds them when the run is performed, and `saves` as the run was started.
 pub(super) struct Step {
-    tool: String,
+    pub(super) tool: String,
     arguments: Value,
     saves: bool,
     servers: Vec<Uuid>,

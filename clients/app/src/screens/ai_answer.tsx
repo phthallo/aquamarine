@@ -36,7 +36,7 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
       <div class="ai-run">
         <p class="ai-prompt" title={run.prompt}>{run.prompt}</p>
         <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={false} send={props.send} other={props.other} leave={props.leave} brief={!props.whole} narrow={!!props.narrow} whole={!!props.whole} />
-        <Show when={props.whole}><RunError run={run} /><Stopped run={run} /></Show>
+        <Show when={props.whole}><RunError run={run} store={props.store} /><Stopped run={run} /></Show>
       </div>
     )}</For>
   );
@@ -55,7 +55,7 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
         <div class="ai-run">
           <p class="ai-prompt" title={run().prompt}>{run().prompt}</p>
           <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} other={props.other} leave={props.leave} brief={!!props.narrow} narrow={!!props.narrow} whole={!!props.whole} />
-          <RunError run={run()} retry={busy() ? undefined : () => void props.store.ai.retry(run(), screenContext(props.route()), props.thread.id, props.off)} />
+          <RunError run={run()} store={props.store} retry={busy() ? undefined : () => void props.store.ai.retry(run(), screenContext(props.route()), props.thread.id, props.off)} />
           <Show when={props.whole}><Stopped run={run()} /></Show>
         </div>
       )}</Show>

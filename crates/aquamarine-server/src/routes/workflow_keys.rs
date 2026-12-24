@@ -558,14 +558,16 @@ async fn delete(
     if workflows.is_empty() {
         return Ok(Vec::new());
     }
+    let now = time::now();
     let stopped: Vec<Uuid> = sqlx::query_scalar(
-        "UPDATE ai_runs SET status = 'failed', error = $2, updated_at = $3 \
+        "UPDATE ai_runs SET status = 'failed', error = $2, updated_at = $3, failure = $4 \
          WHERE workflow_id = ANY($1) AND status = 'running' \
          AND context @> '{\"keyed\": true}'::jsonb RETURNING id",
     )
     .bind(&workflows)
     .bind(REMOVED)
-    .bind(time::now())
+    .bind(now)
+    .bind(super::workflows::said_failure(REMOVED, now))
     .fetch_all(&mut *conn)
     .await?;
     for run in stopped {

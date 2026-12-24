@@ -8,6 +8,7 @@ import { ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_f
 import { moreOf, MoreSteps, readMore, type MoreStep } from "./workflow_steps";
 import { Button } from "~/ui/button";
 import { useStore } from "../../solid";
+import { causeOf } from "../../run_result";
 import { attempt, deleteNote, errorText, notice } from "../../notify";
 import { noteTitle } from "../../format";
 import { notesSealed } from "../../suggest_setting";
@@ -155,7 +156,7 @@ function ranOnText(on: RanOn | null | undefined, thisSession: string | null) {
 // changes that wait in `run` when it is given.
 export function Workflows(props: {
   store: Store; workflows: Loaded<Workflow[]>; agents: Agent[]; defaultModel?: string | undefined; bindAdd: (add: () => void) => void; bindOpen: (open: (id: string, run?: string) => void) => void; onNewAgent?: (() => void) | undefined;
-  enabled: boolean; servers: AiServer[]; webSearch: AiWebSearch | null; triggers?: WorkflowTrigger[] | undefined; blocks?: WorkflowBlocks | undefined; focus?: string | undefined; automate?: string | undefined; draft?: string | undefined;
+  enabled: boolean; servers: AiServer[]; webSearch: AiWebSearch | null; triggers?: WorkflowTrigger[] | undefined; blocks?: WorkflowBlocks | undefined; focus?: string | undefined; focusRun?: string | undefined; automate?: string | undefined; draft?: string | undefined;
 }) {
   const api = () => props.store.api;
   const store = useStore(props.store);
@@ -201,6 +202,8 @@ export function Workflows(props: {
 
   const [open, setOpen] = createSignal<string | null>(null);
   const [runs, setRuns] = createSignal<AiRun[]>([]);
+  // Whether each run's row was left open, for when the list is read again.
+  const unfolded = new Map<string, boolean>();
   const rows = new Map<string, HTMLElement>();
 
   // This session's id, to name a run it drove "On this device". Read once,
@@ -277,7 +280,7 @@ export function Workflows(props: {
   createEffect(on([open, toDecide], ([id, now]) => {
     if (!id) return;
     const seen = now > 0 ? ["workflow_paused"] : ["workflow_paused", "workflow_review"];
-    const done = store().notificationList.filter((n) => seen.includes(n.kind) && !n.read_at && n.path?.endsWith(`?workflow=${id}`));
+    const done = store().notificationList.filter((n) => seen.includes(n.kind) && !n.read_at && n.path?.split("&")[0]!.endsWith(`?workflow=${id}`));
     for (const n of done) void props.store.markNotification(n.id).catch(() => {});
   }));
 
@@ -287,10 +290,10 @@ export function Workflows(props: {
     if (focused || !id || !byId(id)) return;
     focused = true;
     // A link to a workflow is about its runs; a proposal has none.
-    void untrack(() => edit(byId(id)!)).then(() => landOnRuns());
+    void untrack(() => edit(byId(id)!)).then(() => landOnRuns(props.focusRun));
   });
-  // Scrolls to the open workflow's runs, with focus on `run`, else on the
-  // newest whose changes wait. Loads older runs until that one shows.
+  // Scrolls to the open workflow's runs and opens `run`, else the newest whose
+  // changes wait, with focus on it. Loads older runs until that one shows.
   async function landOnRuns(run?: string) {
     const id = open();
     const wanted = (r: AiRun) => (run ? r.id === run : r.actions.some((a) => { const now = store().ai.latest(a); return now.status === "proposed" && !now.auto_apply; }));
@@ -303,9 +306,11 @@ export function Workflows(props: {
     requestAnimationFrame(() => {
       if (!runs().length) return;
       document.getElementById("workflow-runs")?.scrollIntoView?.({ block: "start" });
-      const row = group.querySelectorAll<HTMLElement>(".run-row")[runs().findIndex(wanted)];
-      row?.scrollIntoView?.({ block: "nearest" });
-      row?.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
+      const row = group.querySelectorAll<HTMLDetailsElement>(".run-row")[runs().findIndex(wanted)];
+      if (!row) return;
+      row.open = true;
+      row.scrollIntoView?.({ block: "nearest" });
+      row.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
     });
   }
 
@@ -786,9 +791,10 @@ export function Workflows(props: {
     });
   }
 
-  async function run(w: Workflow) {
+  // `retries`: the failed run it runs again.
+  async function run(w: Workflow, retries?: string) {
     let runId = "";
-    if (await attempt(async () => { runId = await startWorkflowRun(props.store, w); })) {
+    if (await attempt(async () => { runId = await startWorkflowRun(props.store, w, retries); })) {
       notice({ text: `Started ${w.name}` });
       void noticeWhenDone(props.store, w, runId);
     }
@@ -977,7 +983,7 @@ export function Workflows(props: {
   const startedAt = (r: AiRun, w: Workflow) => {
     const text = dayAndTime(r.created_at, store().timeFormat, store().timezone);
     const by = r.asked_by ? `asked by ${r.asked_by}` : r.started_by && `started by ${r.started_by.name}`;
-    return [text, by, ranOnText(r.ran_on, thisSession()), r.keyed && keyedRun(w), r.retry_of && "retry", usageText(r)]
+    return [text, by, ranOnText(r.ran_on, thisSession()), r.keyed && keyedRun(w), r.retry_of && "tried again", usageText(r)]
       .filter((p): p is string => !!p).map(capital).join(". ");
   };
   // "1,240 tokens, about 0.02" from the member's prices per million tokens.
@@ -1142,13 +1148,14 @@ export function Workflows(props: {
       <For each={runs()} fallback={<Show when={!waitingForDevice(w)}><p class="muted">No runs yet</p></Show>}>{(r) => {
         const state = () => runState(store(), r);
         return (
-          // Opened once, so a row stays open while its last change is decided.
-          <details class="run-row" open={untrack(() => !!state().open)}>
-            <summary>
+          // Read once, so a row stays open while its last change is decided.
+          <details class="run-row" open={untrack(() => unfolded.get(r.id) ?? state().open)} onToggle={(e) => unfolded.set(r.id, e.currentTarget.open)}>
+            <summary data-focus-key={`run:${r.id}`}>
               <span class="ai-run-when">{startedAt(r, w)}</span>
-              <span class="run-state" data-tone={state().tone}>{state().text}</span>
+              <span class="run-state" data-tone={state().tone}>{state().text}<Show when={r.status === "failed" && unrepeated(r).error}>{(error) => <span class="run-cause">{state().also ? ". " : ": "}{causeOf(error())}</span>}</Show></span>
             </summary>
-            <AiRunView run={unrepeated(r)} store={props.store} bare detail={limits(r, w)} />
+            <AiRunView run={unrepeated(r)} store={props.store} bare detail={limits(r, w)} workflow={w.id}
+              retry={running(w) || needsSave(w).disabled ? undefined : () => void run(w, r.id)} />
           </details>
         );
       }}</For>

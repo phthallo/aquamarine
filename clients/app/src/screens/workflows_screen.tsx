@@ -41,7 +41,7 @@ const PAUSED = "background_paused";
 const tabOf = (params: URLSearchParams): PageTab =>
   TABS.find(({ id }) => id === params.get("tab"))?.id ?? (params.has("agent") ? "agents" : "workflows");
 
-interface Links { workflow?: string | undefined; agent?: string | undefined; automate?: string | undefined; draft?: string | undefined }
+interface Links { workflow?: string | undefined; run?: string | undefined; agent?: string | undefined; automate?: string | undefined; draft?: string | undefined }
 
 function askBudget(budget: number): Promise<number | null> {
   return openDialog<number | null>((close) => {
@@ -131,7 +131,7 @@ function Page(props: { store: Store; nav: Nav; tab: PageTab; setTab: (tab: PageT
         <Show when={settings.value()} fallback={<LoadState error={settings.error()} retry={() => void settings.load()} />}>{(s) => (
           <Workflows store={props.store} workflows={workflows} agents={agents.value()?.agents ?? []}
             defaultModel={s().providers.find((p) => p.selected)?.name} enabled={s().ai_enabled} servers={s().servers} webSearch={s().web_search}
-            triggers={s().workflow_triggers} blocks={s().workflow_blocks} focus={props.links.workflow} automate={props.links.automate} draft={props.links.draft}
+            triggers={s().workflow_triggers} blocks={s().workflow_blocks} focus={props.links.workflow} focusRun={props.links.run} automate={props.links.automate} draft={props.links.draft}
             bindAdd={(add) => { addWorkflow = add; }} bindOpen={(open) => { openWorkflow = open; }} onNewAgent={agentsOff() ? undefined : newAgent} />
         )}</Show>
       </div>
@@ -152,13 +152,14 @@ function Page(props: { store: Store; nav: Nav; tab: PageTab; setTab: (tab: PageT
 }
 
 // `query`: `tab=workflows`, `agents`, `runs` or `ready-made` is the tab shown;
-// `workflow=<id>` and `agent=<id>` open that one; `automate=<task|note>:<id>`
+// `workflow=<id>` and `agent=<id>` open that one, a workflow at its run
+// `run=<id>` when that is given; `automate=<task|note>:<id>`
 // opens a new workflow that starts when that record changes; `draft=<json>`
 // opens a new one filled from the composer's Workflow reading.
 export function workflowsScreen(store: Store, nav: Nav, query: string): Screen {
   const params = new URLSearchParams(query);
   const link = (name: string) => params.get(name) || undefined;
-  const links: Links = { workflow: link("workflow"), agent: link("agent"), automate: link("automate"), draft: link("draft") };
+  const links: Links = { workflow: link("workflow"), run: link("run"), agent: link("agent"), automate: link("automate"), draft: link("draft") };
   // A reload or a saved tab must not fill a new form again.
   if (links.automate || links.draft) nav.replace("workflows");
   // An address that names no tab or record opens on the tab whose form was

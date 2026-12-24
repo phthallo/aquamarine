@@ -38,6 +38,7 @@ use crate::params::{self, Params};
 use crate::queue::Failure;
 use crate::routes::home::{FONT_PRELOAD, Section, SitePage, nonce, site_response};
 use crate::routes::site_assets::versioned;
+use crate::routes::workflows;
 use crate::routes::{live, sealed};
 use crate::{ApiError, AppState, site, time};
 
@@ -359,15 +360,18 @@ async fn end(
         (_, true) => None,
         _ => Some(parts.join("\n\n")),
     };
+    let failure = (status == RunStatus::Failed)
+        .then(|| workflows::said_failure(error.as_deref().unwrap_or_default(), now));
     sqlx::query(
         "UPDATE ai_runs SET status = $2, reply = $3, error = $4, transcript = '[]'::jsonb, \
-         updated_at = $5 WHERE id = $1 AND status = 'running'",
+         updated_at = $5, failure = $6 WHERE id = $1 AND status = 'running'",
     )
     .bind(task.run)
     .bind(status.as_str())
     .bind(reply)
     .bind(error)
     .bind(now)
+    .bind(failure)
     .execute(&mut *conn)
     .await?;
     agent::forget_sealed_text(conn, task.run).await?;

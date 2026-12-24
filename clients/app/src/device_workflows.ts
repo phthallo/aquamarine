@@ -270,13 +270,13 @@ const modelFree = (w: Workflow) => (w.steps?.length ? w.steps.every((s) => s.kin
 // started; `done` settles when it has ended and what it wrote to encrypted
 // notes is sealed. Unless the member `asked` for it now, it is the run this
 // session claimed.
-async function startDeviceRun(store: Store, id: string, since: string | null, { reach, runId, asked }: { reach?: DeviceContextReach | null | undefined; runId?: string | undefined; asked?: true }) {
+async function startDeviceRun(store: Store, id: string, since: string | null, { reach, runId, asked, retries }: { reach?: DeviceContextReach | null | undefined; runId?: string | undefined; asked?: true; retries?: string | undefined }) {
   const { batch, context } = (runId && unanswered.get(runId)) || {
     batch: reach && !reach.changed_notes ? { notes: [], since, through: null, more: false } : await notesSince(store, since),
     context: await deviceContext(store, reach)
   };
   if (runId) unanswered.set(runId, { batch, context });
-  const offer = await store.api.startDeviceLoop(id, { ...(asked && { asked }), ...(runId && { id: runId, driver: DRIVER }), memory_notes: memoryNotes(store, batch, context), through: batch.through, more: batch.more, context: contextIds(context) }).catch((e) => {
+  const offer = await store.api.startDeviceLoop(id, { ...(asked && { asked }), ...(runId && { id: runId, driver: DRIVER }), ...(retries && { retries }), memory_notes: memoryNotes(store, batch, context), through: batch.through, more: batch.more, context: contextIds(context) }).catch((e) => {
     if (runId && e instanceof ApiError && !e.unreachable) unanswered.delete(runId);
     throw e;
   });
@@ -306,18 +306,19 @@ export const onDevice = (w: Workflow) => w.runs_on === "device";
 // starts reading. Its loop goes on after this answers.
 // A device that can't decrypt the notes, or can't reach the provider, has
 // the server start the run, which reads only what it can open itself.
-export async function startWorkflowRun(store: Store, w: Workflow) {
-  return (await startRunOnce(store, w)).run_id;
+// `retries` is the failed run it runs again.
+export async function startWorkflowRun(store: Store, w: Workflow, retries?: string) {
+  return (await startRunOnce(store, w, undefined, retries)).run_id;
 }
 
 // The same with a `runId` picked here: sent again, it starts nothing and
 // answers the first start's run and the workflow that one was of.
-export async function startRunOnce(store: Store, w: Workflow, runId?: string): Promise<{ run_id: string; workflow_id: string }> {
+export async function startRunOnce(store: Store, w: Workflow, runId?: string, retries?: string): Promise<{ run_id: string; workflow_id: string }> {
   const sealed = await notesSealed(store);
   const onServer = !onDevice(w) || (sealed && !store.holdsNotesKey) || !(modelFree(w) || (await providerUsable(store)));
   const started = onServer
-    ? await store.api.runWorkflow(w.id, runId)
-    : await startDeviceRun(store, w.id, w.last_run?.status === "done" ? w.last_run.at : null, { reach: w.device_context, runId, asked: true });
+    ? await store.api.runWorkflow(w.id, runId, retries)
+    : await startDeviceRun(store, w.id, w.last_run?.status === "done" ? w.last_run.at : null, { reach: w.device_context, runId, asked: true, retries });
   // For when no stream is open to tell of it.
   store.workWatch?.changed();
   return { workflow_id: w.id, ...started };

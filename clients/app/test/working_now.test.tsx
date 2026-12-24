@@ -225,7 +225,7 @@ describe("Working now widget", () => {
     expect(nav.open).toHaveBeenCalledWith("today");
     expect(todayTab()).toBe("needs");
     fireEvent.click(rows[1]);
-    expect(nav.go).toHaveBeenLastCalledWith("workflows?workflow=w1");
+    expect(nav.go).toHaveBeenLastCalledWith("workflows?workflow=w1&run=f2");
     fireEvent.click(rows[2]);
     expect(nav.go).toHaveBeenLastCalledWith("settings/history");
   });
@@ -289,7 +289,7 @@ describe("Working now widget", () => {
     const rows = [...el.querySelectorAll<HTMLElement>(".uc-work-ended")];
     expect(rows.map((r) => [r.dataset.tone, r.querySelector(".uc-work-result")?.textContent, r.querySelector(".uc-work-detail")?.textContent])).toEqual([
       [undefined, "Waiting for a device", "Edit note Plan, and 1 more"],
-      ["review", "Retries in 5 min", "529 overloaded"]
+      ["review", "Tries again in 5 min", "529 overloaded"]
     ]);
   });
 

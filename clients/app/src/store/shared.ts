@@ -50,7 +50,8 @@ export const eventStarted = (n: Notification) => n.kind === "event_reminder" && 
 export const needsAttention = (n: Notification, started = eventStarted(n)) => n.read_at == null && !isRoutineNotification(n) && !started;
 // Kinds whose notifications of one workflow share a row, and count as one.
 const FOLDED = ["workflow_review", "workflow_failed", "workflow_paused"];
-export const notificationRow = (n: Notification) => (FOLDED.includes(n.kind) && n.path ? `${n.kind} ${n.path}` : n.id);
+// The path of a failure also names its run, which differs each time.
+export const notificationRow = (n: Notification) => (FOLDED.includes(n.kind) && n.path ? `${n.kind} ${n.path.replace(/&run=[^&]*/, "")}` : n.id);
 // A scheduled task without a length, as the calendar draws it.
 const BLOCK_MINUTES = 30;
 // The server's `MEMORY_LIMIT`, in code points.

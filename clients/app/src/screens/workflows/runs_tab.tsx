@@ -1,12 +1,12 @@
 // Every run of the member's workflows, newest first, each with the one
-// thing to do about it: Stop, Review, Retry or Undo.
+// thing to do about it: Stop, Review, Try again or Undo.
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { AiRun, Workflow } from "../../types";
 import { useStore } from "../../solid";
 import { proseDates } from "../../note_links";
 import { attempt, notice } from "../../notify";
-import { asSentence } from "../../run_result";
+import { asSentence, causeOf, mayRetry } from "../../run_result";
 import { startWorkflowRun } from "../../device_workflows";
 import { noticeWhenDone } from "../../background_notices";
 import { Button } from "~/ui/button";
@@ -90,12 +90,13 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
 
   const filtered = () => !!(q() || workflow() || result() || days());
   const undoable = (r: AiRun) => r.actions.map((a) => store().ai.latest(a)).filter((a) => a.status === "applied" && a.undoable && !a.remote);
-  // The result, with the error of a run that failed. What else came of that run
+  // The result, with the cause of a run that failed. What else came of that run
   // is apart, so that a long error doesn't cut it off.
   const parts = (r: AiRun): [string, string?] => {
     const { text, result, also } = runState(store(), r);
     if (r.status !== "failed" || !r.error) return [text];
-    return also ? [`${result}: ${asSentence(r.error)}`, also] : [`${result}: ${r.error}`];
+    const cause = causeOf(r.error);
+    return also ? [`${result}: ${asSentence(cause)}`, also] : [`${result}: ${cause}`];
   };
   const summary = (r: AiRun) => parts(r).join(" ");
   // The first line of the reply of a run that changed nothing.
@@ -115,7 +116,7 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
     notice({ text: undone === 1 ? "Undone" : `${undone} changes undone` });
   });
   const retry = (r: AiRun, w: Workflow) => act(r, async () => {
-    const id = await startWorkflowRun(props.store, w);
+    const id = await startWorkflowRun(props.store, w, r.id);
     notice({ text: `Started ${w.name}` });
     void noticeWhenDone(props.store, w, id);
   });
@@ -124,7 +125,7 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
     const w = props.workflows.find((x) => x.id === r.workflow?.id);
     if (r.status === "running") return { label: "Stop", run: () => act(r, () => props.store.api.cancelAiRun(r.id)) };
     if (w && r.actions.some((a) => { const now = store().ai.latest(a); return now.status === "proposed" && !now.auto_apply; })) return { label: "Review", run: () => props.onOpen(w.id, r.id) };
-    if (w && r.status === "failed" && !r.retrying) return { label: "Retry", run: () => retry(r, w) };
+    if (w && mayRetry(r, r.actions.map((a) => store().ai.latest(a)))) return { label: "Try again", run: () => retry(r, w) };
     return undoable(r).length ? { label: "Undo", run: () => undo(r) } : null;
   };
 

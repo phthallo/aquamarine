@@ -11,6 +11,7 @@ use super::{Case, case};
 pub const CASES: &[Case] = &[
     case("device/steps-run-on-device", steps_run_on_device),
     case("device/single-tool-on-device", single_tool_on_device),
+    case("device/failed-run-says-why", failed_run_says_why),
 ];
 
 /// Starts a run of `workflow` that this session's device drives, answering
@@ -143,6 +144,95 @@ fn steps_run_on_device(env: &Env) -> Outcome {
     let listed = ws.get(&format!("/workflows/{workflow}/runs"))?;
     listed.same("/0/status", json!("done"))?;
     listed.same("/0/ran_on/kind", json!("device"))
+}
+
+/// A failed run saves the codes and names of its failure and nothing private
+/// that the device sent with them, and its notice leaves out the steps'
+/// outputs. It can't be run again while its change, or that of another try
+/// of it, is in place, and can once its own is undone.
+fn failed_run_says_why(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let steps = json!([
+        { "kind": "tool", "tool": "tasks_create", "arguments": { "title": "Book the venue" } },
+        { "kind": "tool", "tool": "tasks_create", "arguments": { "title": "Call the caterer" } },
+    ]);
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Party", "steps": steps, "runs_on": "device", "level": "auto" }),
+    )?;
+    let offer = drive(&ws, &workflow, true)?;
+    let run = offer["run_id"].as_str().ok_or("no run_id")?.to_string();
+    ws.post(
+        &format!("/ai/runs/{run}/tool_calls"),
+        step_call(0, "tasks_create", json!({ "title": "Book the venue" }), &[]),
+    )?
+    .same("/results/0/is_error", json!(false))?;
+    ws.post(
+        &format!("/ai/runs/{run}/finish"),
+        json!({
+            "failed": true,
+            "error": "Step 1: Dear diary, today\nStep 2 stopped: The provider is busy.",
+            "failure": {
+                "cause": "overloaded", "status": 529, "kind": "Dear diary, today",
+                "request_id": "req_1", "tool": "tasks_create", "step": 2,
+                "provider": "elsewhere.example", "note": "Dear diary",
+            },
+        }),
+    )?
+    .ok()?;
+
+    let listed = ws.get(&format!("/workflows/{workflow}/runs"))?;
+    let mut failure = listed.body[0]["failure"].clone();
+    let at = failure.as_object_mut().and_then(|f| f.remove("at"));
+    if !at.is_some_and(|at| at.is_string()) {
+        return Err(format!("no time in {}", listed.body[0]["failure"]));
+    }
+    let kept = json!({
+        "cause": "overloaded", "status": 529, "request_id": "req_1",
+        "tool": "tasks_create", "step": 2, "steps": 2,
+    });
+    if failure != kept {
+        return Err(format!("the run saved {failure}"));
+    }
+    let told = ws.get("/notifications")?;
+    told.same("/0/kind", json!("workflow_failed"))?;
+    told.same("/0/body", json!("Step 2 stopped: The provider is busy."))?;
+
+    let again = || {
+        ws.post(
+            &format!("/workflows/{workflow}/run"),
+            json!({ "asked": true, "loop": "device", "retries": run }),
+        )
+    };
+    again()?.refused(
+        409,
+        "This run already made changes, so it can't be tried again.",
+    )?;
+    let action = listed.body[0]["actions"][0]["id"]
+        .as_str()
+        .ok_or("the run lists no change")?;
+    ws.post(&format!("/ai/actions/{action}/undo"), json!({}))?
+        .ok()?;
+    // An Undo moves the workflow back to Ask, where its changes only wait.
+    ws.patch(
+        &format!("/workflows/{workflow}"),
+        json!({ "level": "auto" }),
+    )?
+    .status(200)?;
+    let second = again()?;
+    second.status(201)?;
+    let second = second.at("/run_id").as_str().ok_or("no run_id")?;
+    ws.post(
+        &format!("/ai/runs/{second}/tool_calls"),
+        step_call(0, "tasks_create", json!({ "title": "Book the venue" }), &[]),
+    )?
+    .same("/results/0/is_error", json!(false))?;
+    ws.post(
+        &format!("/ai/runs/{second}/finish"),
+        json!({ "failed": true, "error": "The provider is busy." }),
+    )?
+    .ok()?;
+    again()?.refused(409, "This run was already tried again.")
 }
 
 /// A workflow that runs one tool may run on a device, which runs the tool

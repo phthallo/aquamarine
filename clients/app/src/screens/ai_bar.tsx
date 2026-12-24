@@ -23,6 +23,7 @@ import type { RefKey } from "../ai_refs";
 import { placedViews } from "../extensions/placed";
 import { ActionArgs, hasDetails } from "./ai_args";
 import { Records, repeatedNames, Reply, savedWhen } from "./ai_records";
+import { RunFailure } from "./run_failure";
 import { Chip } from "~/ui/chip";
 import "../styles/related.css";
 
@@ -108,13 +109,14 @@ function argsHeading(action: AiAction) {
 
 // One message of a past conversation: what the user asked, the reply, and
 // what became of the changes it proposed. With `onUndo`, an applied change
-// that can be undone gets an Undo button. With `store`, each change shows
-// as the AI session now has it, with Accept, Dismiss and Undo. `when` is
+// that can be undone gets an Undo button. With `store` alone, each change
+// shows as the AI session now has it, with Accept, Dismiss and Undo. `when` is
 // shown in place of the prompt, for a run nobody typed a prompt for.
 // `detail`: a line after the reply, such as whose access a limited run had.
 // `bare`: no heading and no "Stopped", for a run whose row already says both.
-export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => void; store?: Store; when?: string; detail?: JSX.Element; bare?: boolean }) {
-  const session = props.store && useStore(props.store);
+// `retry` and `workflow` as in `RunFailure`.
+export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => void; store?: Store; when?: string; detail?: JSX.Element; bare?: boolean; retry?: (() => void) | undefined; workflow?: string }) {
+  const session = props.store && !props.onUndo ? useStore(props.store) : undefined;
   return (
     <div class="ai-run">
       <Show when={!props.bare}>
@@ -122,7 +124,7 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
       </Show>
       <Show when={props.run.reply}>{(reply) => <div class="ai-reply prose" innerHTML={render(reply(), { remoteImages: "drop", dates: true })} />}</Show>
       {props.detail}
-      <Show when={props.run.status === "failed" && props.run.error}><p class="ai-error" role="alert">{props.run.error}</p></Show>
+      <Show when={props.run.status === "failed"}><RunFailure run={props.run} store={props.store} retry={props.retry} workflow={props.workflow} /></Show>
       <Show when={props.run.status === "cancelled" && !props.bare}><p class="muted">Stopped</p></Show>
       <Show when={props.run.actions.length}>
         <ul class="ai-actions">
@@ -138,7 +140,7 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
                   </details>
                 </Show>
                 <Show when={action().error}><span class="hint">{action().error}</span></Show>
-                <Show when={props.store} fallback={
+                <Show when={!props.onUndo && props.store} fallback={
                   <>
                     <span class="muted">{outcome(action()) || "Dismissed"}</span>
                     <Show when={props.onUndo && action().status === "applied" && action().undoable}>
@@ -436,14 +438,9 @@ function ToCanvas(props: { store: Store; route: () => string; run: AiRun; block:
 
 // A failed run's reason; `retry`, given for the latest run only, sends its
 // message again.
-export function RunError(props: { run: AiRun; retry?: (() => void) | undefined }) {
+export function RunError(props: { run: AiRun; store: Store; retry?: (() => void) | undefined }) {
   return (
-    <Show when={props.run.status === "failed" && props.run.error}>
-      <p class="ai-error" role="alert">
-        {props.run.error}
-        <Show when={props.retry}>{(retry) => <> <button type="button" class="link ai-link" onClick={() => retry()()}>Try again</button></>}</Show>
-      </p>
-    </Show>
+    <Show when={props.run.status === "failed"}><RunFailure run={props.run} store={props.store} retry={props.retry} chat /></Show>
   );
 }
 

@@ -1,18 +1,18 @@
-import { createSignal, For, Show } from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { AiAction, AiConversation, AiRun } from "../../types";
 import { attempt } from "../../notify";
 import { fmtDate, fmtTime } from "../../format";
 import { confirm } from "../confirm";
 import { AiRunView } from "../ai_bar";
-import { LoadState, MoreMenu, useLoad, usePaging } from "./row";
+import { LoadState, MoreMenu, PAGE_SIZE, useLoad, usePaging } from "./row";
 
 // Past this many conversations, a search box filters them by what was asked.
 const SEARCH_FROM = 10;
 
 // The user's past AI conversations, newest first; one opens to show every
-// message and what became of its changes.
-export function AiHistory(props: { store: Store }) {
+// message and what became of its changes. `run`: the run to open on.
+export function AiHistory(props: { store: Store; run?: string | undefined }) {
   const api = () => props.store.api;
   const { value: loaded, setValue: setList, error, load } = useLoad(() => api().aiConversations());
   const list = () => loaded() ?? [];
@@ -24,6 +24,28 @@ export function AiHistory(props: { store: Store }) {
   const paging = usePaging(found);
   const [open, setOpen] = createSignal<string | null>(null);
   const [runs, setRuns] = createSignal<AiRun[]>([]);
+
+  let root!: HTMLDivElement;
+  const landOn = (run: string) => attempt(async () => {
+    const thread = await api().aiConversation(run);
+    const { actions: _, ...first } = thread[0]!;
+    // The list holds the latest conversations only.
+    if (!list().some((c) => c.id === first.id)) setList([...list(), { ...first, runs: thread.length }]);
+    setRuns(thread);
+    paging.setPage(Math.floor(list().findIndex((c) => c.id === first.id) / PAGE_SIZE));
+    setOpen(first.id);
+    requestAnimationFrame(() => {
+      const shown = root.querySelectorAll<HTMLElement>(".ai-history-thread > .ai-run")[thread.findIndex((r) => r.id === run)];
+      shown?.scrollIntoView?.({ block: "center" });
+      shown?.querySelector<HTMLElement>(".run-failure summary")?.focus({ preventScroll: true });
+    });
+  });
+  let landed = false;
+  createEffect(() => {
+    if (landed || !props.run || !loaded()) return;
+    landed = true;
+    void landOn(props.run);
+  });
 
   async function toggle(c: AiConversation) {
     if (open() === c.id) return setOpen(null);
@@ -64,7 +86,7 @@ export function AiHistory(props: { store: Store }) {
       c.runs > 1 && `${c.runs} messages`,
       made > 0 && `${made} ${made === 1 ? "change" : "changes"} made`,
       counts.proposed && `${counts.proposed} waiting`,
-      counts.failed && `${counts.failed} failed`,
+      counts.failed && `${counts.failed} ${counts.failed === 1 ? "change" : "changes"} failed`,
       counts.undone && `${counts.undone} undone`,
       counts.rejected && `${counts.rejected} dismissed`,
       counts.sent && `${counts.sent} ${counts.sent === 1 ? "notification" : "notifications"} sent`
@@ -72,7 +94,7 @@ export function AiHistory(props: { store: Store }) {
   };
 
   return (
-    <div class="group ai-history">
+    <div class="group ai-history" ref={root}>
       <Show when={!loaded()}><LoadState error={error()} retry={load} /></Show>
       <Show when={list().length} fallback={<Show when={loaded()}><p class="muted">No conversations yet</p></Show>}>
         <Show when={list().length > SEARCH_FROM}>
@@ -88,11 +110,12 @@ export function AiHistory(props: { store: Store }) {
               <button type="button" class="history-open" aria-expanded={open() === c.id} onClick={() => toggle(c)}>
                 <span class="history-prompt">{c.prompt}</span>
                 <span class="hint">{facts(c)}</span>
+                <Show when={c.failed}><span class="history-failed">Failed</span></Show>
               </button>
               <MoreMenu label="Conversation actions" actions={[{ label: "Delete", run: () => remove(c) }]} />
             </div>
             <Show when={open() === c.id}>
-              <div class="ai-history-thread"><For each={runs()}>{(run) => <AiRunView run={run} onUndo={undo} />}</For></div>
+              <div class="ai-history-thread"><For each={runs()}>{(run) => <AiRunView run={run} store={props.store} onUndo={undo} />}</For></div>
             </Show>
           </>
         )}</For>

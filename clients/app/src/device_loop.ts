@@ -7,9 +7,9 @@
 // matching.
 import { ApiError, type Api } from "./api";
 import { inTauri } from "./platform";
-import type { DeviceLoopOffer, DeviceTool, DeviceToolCall, DeviceToolResult, ProviderKey, WorkflowStep } from "./types";
+import type { DeviceFailure, DeviceLoopOffer, DeviceTool, DeviceToolCall, DeviceToolResult, FailureCause, ProviderKey, WorkflowStep } from "./types";
 import { wasmReady } from "./wasm";
-import { provider_error, reader_body, reader_failed, reader_notes, steps_ai_text, steps_fill, steps_reply, steps_stopped } from "./wasm/aquamarine_wasm.js";
+import { provider_error, reader_body, reader_failed, reader_notes, steps_ai_text, steps_fill, steps_reply, steps_shorten, steps_stopped } from "./wasm/aquamarine_wasm.js";
 // Loaded with this module rather than on its own: alone, the build's chunk
 // merging puts it in a chunk loaded at startup.
 export { draftingApi } from "./drafts";
@@ -30,18 +30,20 @@ interface Turn { text: string; calls: DeviceToolCall[]; message: Message; trunca
 interface Result { id: unknown; content: unknown; error: boolean }
 
 // An error to finish the run with. Its message never holds note text or
-// the key. `unreachable`: the request failed before any response, as a
-// refused cross-origin request or a lost network does. `thinking`: the
+// the key. The cause `unreachable`: the request failed before any response,
+// as a refused cross-origin request or a lost network does. `thinking`: the
 // provider refused the thinking blocks it was sent back.
 class ProviderError extends Error {
-  unreachable: boolean;
-  thinking: boolean;
-  constructor(message: string, unreachable = false, thinking = false) {
+  failure: DeviceFailure;
+  constructor(message: string, failure: DeviceFailure = {}) {
     super(message);
-    this.unreachable = unreachable;
-    this.thinking = thinking;
+    this.failure = failure;
   }
 }
+
+// What a run has used so far: its provider's base URL, and the last tool it
+// called, in its present step if it has steps.
+interface Used { endpoint: string; tool?: string | undefined }
 
 const blank = (text: unknown) => typeof text !== "string" || !text.trim();
 const asText = (value: unknown) => (typeof value === "string" ? value : value == null ? "" : JSON.stringify(value));
@@ -149,9 +151,9 @@ async function refused(name: string, key: ProviderKey, response: Response) {
   const text = await response.text().catch(() => "");
   await wasmReady;
   const id = response.headers.get("request-id") ?? response.headers.get("x-request-id") ?? undefined;
-  const error: { message: string; cause: string; kind: string; request_id: string } = JSON.parse(provider_error(name, key.model, key.kind === "anthropic", response.status, text, id));
+  const error: { message: string; cause: FailureCause; kind: string; request_id: string } = JSON.parse(provider_error(name, key.model, key.kind === "anthropic", response.status, text, id));
   console.warn("The AI provider answered with an error", { status: response.status, kind: error.kind, request_id: error.request_id });
-  return new ProviderError(error.message, false, error.cause === "thinking");
+  return new ProviderError(error.message, { cause: error.cause, status: response.status, kind: error.kind, request_id: error.request_id });
 }
 
 // One request, retried once on a failed connection, 408, 409, 429 or 5xx.
@@ -183,7 +185,7 @@ async function providerTurn(fetchFn: ProviderFetch, key: ProviderKey, body: Mess
       await sleep(RETRY_MS);
       continue;
     }
-    if (!response) throw new ProviderError(timedOut ? `${name} took too long to answer.` : `Could not reach ${name}.`, !timedOut);
+    if (!response) throw new ProviderError(timedOut ? `${name} took too long to answer.` : `Could not reach ${name}.`, timedOut ? {} : { cause: "unreachable" });
     break;
   }
   if (!response.ok) throw await refused(name, key, response);
@@ -198,7 +200,8 @@ async function providerTurn(fetchFn: ProviderFetch, key: ProviderKey, body: Mess
 
 // Text for a failed run: only messages written for that purpose.
 const said = (e: unknown) => (e instanceof ProviderError || e instanceof ApiError ? e.message : "The run stopped on this device.");
-const errorText = (e: unknown) => Array.from(said(e)).slice(0, ERROR_CHARS).join("");
+// A short text needs no WebAssembly, which may be what failed to load.
+const errorText = (e: unknown) => { const text = said(e); return text.length > ERROR_CHARS ? steps_shorten(text, ERROR_CHARS) : text; };
 
 const ended = (e: unknown) => e instanceof ApiError && e.status === 409;
 
@@ -240,9 +243,9 @@ async function readIntoNotes(fetchFn: ProviderFetch, key: ProviderKey, result: D
 // `unreachable`: the provider's base URL, when no request to it got a
 // response.
 export async function driveDeviceRun(api: Api, offer: DeviceLoopOffer, userText: string | ((instructions: string) => string)): Promise<{ unreachable: string | null }> {
-  const used = { endpoint: "" };
+  const used: Used = { endpoint: "" };
   let unreachable: string | null = null;
-  let end: { reply: string | null; failed: boolean; error: string | null };
+  let end: { reply: string | null; failed: boolean; error: string | null; failure?: DeviceFailure };
   const stop = new AbortController();
   driving.set(offer.run_id, stop);
   const textFor = typeof userText === "string" ? () => userText : userText;
@@ -253,8 +256,9 @@ export async function driveDeviceRun(api: Api, offer: DeviceLoopOffer, userText:
   } catch (e) {
     // Stopped by the member, or failed by the server.
     if (ended(e) || stop.signal.aborted) return { unreachable };
-    end = { reply: null, failed: true, error: errorText(e) };
-    if (e instanceof ProviderError && e.unreachable) unreachable = used.endpoint;
+    const failure = e instanceof ProviderError ? e.failure : {};
+    end = { reply: null, failed: true, error: errorText(e), failure: { ...failure, ...(used.tool && { tool: used.tool }) } };
+    if (failure.cause === "unreachable") unreachable = used.endpoint;
   } finally {
     driving.delete(offer.run_id);
   }
@@ -271,11 +275,12 @@ export async function driveDeviceRun(api: Api, offer: DeviceLoopOffer, userText:
 // server checks against the saved step. The first that fails stops the run.
 // The steps share one budget of provider requests, as the server counts
 // the run's requests whatever the step.
-async function walk(api: Api, offer: DeviceLoopOffer, steps: WorkflowStep[], textFor: (instructions: string) => string, used: { endpoint: string }, stop: AbortSignal) {
+async function walk(api: Api, offer: DeviceLoopOffer, steps: WorkflowStep[], textFor: (instructions: string) => string, used: Used, stop: AbortSignal) {
   await wasmReady;
   const outputs: string[] = [];
   const budget = { left: MAX_STEPS };
   for (const [index, step] of steps.entries()) {
+    used.tool = step.kind === "ai" ? undefined : step.tool;
     try {
       if (step.kind === "ai") {
         const text = textFor(steps_ai_text(offer.preamble ?? "", step.instructions, JSON.stringify(outputs), offer.instructions));
@@ -290,14 +295,14 @@ async function walk(api: Api, offer: DeviceLoopOffer, steps: WorkflowStep[], tex
       outputs.push(asText(result.content));
     } catch (e) {
       if (ended(e) || stop.aborted) throw e;
-      throw new ProviderError(steps_stopped(JSON.stringify(outputs), said(e)), e instanceof ProviderError && e.unreachable);
+      throw new ProviderError(steps_stopped(JSON.stringify(outputs), said(e)), { ...(e instanceof ProviderError && e.failure), step: index + 1 });
     }
   }
   return { reply: steps_reply(JSON.stringify(outputs)), failed: false, error: null };
 }
 
-async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: { endpoint: string }, stop: AbortSignal, budget: { left: number }) {
-  if (!offer.provider_id) throw new ProviderError("No AI model is set up. Add one in Settings > Models and tools.");
+async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: Used, stop: AbortSignal, budget: { left: number }) {
+  if (!offer.provider_id) throw new ProviderError("No AI model is set up. Add one in Settings > Models and tools.", { cause: "model" });
   const key = await api.aiProviderKey(offer.provider_id);
   used.endpoint = key.base_url.replace(/\/+$/, "");
   const fetchFn = stoppable(await providerFetch(api), stop);
@@ -307,7 +312,7 @@ async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: { 
   while (budget.left > 0) {
     budget.left--;
     const turn = await ask().catch((e) => {
-      const kept = e instanceof ProviderError && e.thinking ? withoutThinking(transcript) : null;
+      const kept = e instanceof ProviderError && e.failure.cause === "thinking" ? withoutThinking(transcript) : null;
       if (!kept) throw e;
       transcript = kept;
       return ask();
@@ -317,6 +322,7 @@ async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: { 
       if (turn.truncated) reply += "\n\n(The reply was cut off at the length limit.)";
       return { reply: blank(reply) ? null : reply, failed: false, error: null };
     }
+    used.tool = turn.calls.at(-1)?.name;
     transcript.push(turn.message);
     if (!blank(turn.text)) said = turn.text;
     const sent = turn.calls.slice(0, CALLS_PER_REQUEST);

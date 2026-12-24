@@ -142,7 +142,7 @@ Six kinds show as system notifications. Every other kind is in the list only.
 | Digest (`digest`) | "Digest · N notifications". Their titles, joined by " · ". | No link. |
 | Changes to review (`workflow_review`), when a workflow run ends with changes waiting | "<workflow> has 2 changes to review", counting all its runs, with up to three of the changes under it. | The workflow. |
 | Notify me (`workflow_notice`), when a workflow's "Notify me" step runs | The step's title, and its line when it has one. | Activity. |
-| Workflow paused (`workflow_paused`), when a third failure in a row pauses a workflow | "<workflow> was paused after 3 failures". How to resume it, then the last error. | The workflow's runs. |
+| Workflow paused (`workflow_paused`), when a third failure in a row pauses a workflow | "<workflow> was paused after 3 failures". How to resume it, then the cause of the last failure. | The workflow, at the run that failed. |
 
 HH:MM is in the workspace's time zone and follows its time format, so it can read "2:30 pm". A start on another day names the day: "Starts at 16:00 on Fri 18 Dec" in the system notification, and "Starts at 16:00 tomorrow" or "Starts at 16:00 on Fri 18" in the list. Once the start has passed, the list says "Was due to start at HH:MM". The start is the reminder's `data.starts_at`. A task reminder stored before the server sent that counts as started 7 days after it was made, which is the longest lead.
 
@@ -156,7 +156,7 @@ An end-to-end encrypted event's title is never on the server, so its reminder is
 
 The server checks once a minute for due reminders and for events that moved or were renamed.
 
-**Kinds that are only listed** include a member joining, an extension update, a failed integration sync ("<provider> sync failed"), an agent's change on Auto, the weekly agent report, one failed run of a workflow (`workflow_failed`), and the other workflow notices ([workflows](../workflows.md)). The daily and weekly reports go by email ([week report](../today/week-report.md)).
+**Kinds that are only listed** include a member joining, an extension update, a failed integration sync ("<provider> sync failed"), an agent's change on Auto, the weekly agent report, one failed run of a workflow (`workflow_failed`), which opens that run, and the other workflow notices ([workflows](../workflows.md)). The daily and weekly reports go by email ([week report](../today/week-report.md)).
 
 ### Push
 
