@@ -86,7 +86,6 @@ function ShortcutRow(props: {
     document.addEventListener("pointerdown", pressed, true);
     onCleanup(() => document.removeEventListener("pointerdown", pressed, true));
   });
-  const cancel = () => <Button size="sm" variant="ghost" onClick={() => settle(props.onCancel)}>Cancel</Button>;
   return (
     <Row label={props.label} ref={(el) => { row = el; el.addEventListener("focusout", left); }}>
       <Show when={props.asking} fallback={
@@ -109,7 +108,7 @@ function ShortcutRow(props: {
             <Show when={props.id !== SEARCH && keysOf(props.id)}>
               <Button size="sm" variant="ghost" onClick={() => settle(() => props.onSet(""))}>Turn off</Button>
             </Show>
-            <Show when={!asking().problem}>{cancel()}</Show>
+            <Button size="sm" variant="ghost" onClick={() => settle(props.onCancel)}>Cancel</Button>
           </div>
           <Show when={asking().problem}>
             <div class="shortcut-problem">
@@ -117,7 +116,6 @@ function ShortcutRow(props: {
               <Show when={asking().replace}>
                 <Button size="sm" variant="outline" onClick={() => settle(() => props.onSet(asking().keys!))}>Replace</Button>
               </Show>
-              {cancel()}
             </div>
           </Show>
         </>

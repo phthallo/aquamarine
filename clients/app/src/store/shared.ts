@@ -257,7 +257,8 @@ export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?
   // `base_body`: the body the edit started from, for a body edit, and
   // `base_updated_at` the server's updated_at for it, when known.
   // `copy_uid`: the id of the conflict copy being made.
-  | { kind: "page.update"; id: string; attrs: Partial<Page>; base_body?: string; base_updated_at?: string | undefined; copy_uid?: string }
+  // `keep_version`: the server keeps the replaced text in the history.
+  | { kind: "page.update"; id: string; attrs: Partial<Page>; base_body?: string; base_updated_at?: string | undefined; copy_uid?: string; keep_version?: true }
   | { kind: "page.archive"; id: string; confirm_takedown?: boolean }
   | { kind: "page.restore" | "page.favorite"; id: string }
   | { kind: "project.create"; id: string; uid: string; attrs: Partial<Project> }

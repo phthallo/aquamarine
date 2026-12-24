@@ -5,6 +5,8 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Shell } from "../src/screens/shell";
 import { runFrame } from "../src/extensions/frame.js";
+import { connectFrame } from "../src/extensions/frame_host";
+import { undoNote } from "../src/notify";
 import { contextMenu, rowMenu } from "../src/extensions/ui.js";
 import { MoreMenu } from "../src/screens/settings/row";
 import { Notifications } from "../src/screens/notifications";
@@ -443,6 +445,50 @@ describe("keyboard focus in the shell", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(check(root, "a")));
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Mark ‘Water the plants’ done");
     dispose();
+  });
+});
+
+describe("the Undo key in an extension view", () => {
+  const cyrillicZ = { key: "я", code: "KeyZ", ctrlKey: true };
+  it.each<[string, KeyboardEventInit, object]>([
+    ["Ctrl+Z", { key: "z", code: "KeyZ", ctrlKey: true }, {}],
+    ["Ctrl+Z on a Cyrillic layout", cyrillicZ, {}],
+    ["the member's own Undo key", { key: "u", code: "KeyU", altKey: true }, { shortcuts: { undo: "Alt+U" } }]
+  ])("undoes one change with each press of %s, also from a checkbox, but not from one of the view's text fields", async (_, keys, preferences) => {
+    Object.defineProperty(navigator, "userActivation", { value: { isActive: true }, configurable: true });
+    const { dispose } = await shell("#today", [], { preferences });
+    const el = document.createElement("div");
+    const view = document.createElement("div");
+    view.innerHTML = '<input type="text"><input type="checkbox"><button type="button">Add</button>';
+    // The view stays out of the page, as in its own frame: its keys reach the
+    // app only when the frame relays them.
+    document.body.append(el);
+    let toApp: (m: unknown) => void = () => {};
+    connectFrame({ el, post: () => {}, onMessage: (fn) => { toApp = fn; }, destroy: () => {} }, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [] });
+    runFrame(view, { post: (m: unknown) => toApp(m), onMessage: () => {} }, view, true);
+    const undo = vi.fn(), earlier = vi.fn();
+    undoNote("Note archived", earlier);
+    undoNote("Task done", undo);
+    const press = async (at: string, repeat = false) => {
+      const e = new KeyboardEvent("keydown", { ...keys, repeat, bubbles: true, cancelable: true });
+      view.querySelector(at)!.dispatchEvent(e);
+      await wait(20);
+      return e;
+    };
+
+    const typed = await press("[type=text]");
+    expect(undo).not.toHaveBeenCalled();
+    // The field's own undo still runs.
+    if (keys.ctrlKey) expect(typed.defaultPrevented).toBe(false);
+    await press("[type=checkbox]");
+    expect(undo).toHaveBeenCalledTimes(1);
+    await press("button", true);
+    expect(earlier).not.toHaveBeenCalled();
+    await press("button");
+    expect(earlier).toHaveBeenCalledTimes(1);
+    dispose();
+    el.remove();
+    Reflect.deleteProperty(navigator, "userActivation");
   });
 });
 

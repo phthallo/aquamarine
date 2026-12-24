@@ -87,8 +87,9 @@ export abstract class StorePages extends StoreTasks {
   // `base`: the body the edit started from, when an editor took it before
   // a change from elsewhere replaced the one on this device. The server's
   // body is kept as a conflict copy when it differs from both that and
-  // the body sent.
-  async updatePage(id: string, attrs: Partial<Page>, { base }: { base?: string | undefined } = {}) {
+  // the body sent. `keepVersion`: the text this replaces goes into the
+  // note's history even when a version was kept in the last 10 minutes.
+  async updatePage(id: string, attrs: Partial<Page>, { base, keepVersion }: { base?: string | undefined; keepVersion?: boolean } = {}) {
     id = this.serverId(id);
     const known = this.pages.get(id);
     const now = new Date().toISOString();
@@ -102,7 +103,7 @@ export abstract class StorePages extends StoreTasks {
     const waiting = [...this.outbox].reverse().find((e) => e.kind.startsWith("page.") && "id" in e && e.id === id);
     const stamp = base != null && base !== known?.body ? undefined
       : waiting ? (waiting.kind === "page.update" ? waiting.base_updated_at : undefined) : known?.updated_at;
-    this.enqueue({ kind: "page.update", id, attrs, ...(baseBody != null ? { base_body: baseBody, ...(stamp ? { base_updated_at: stamp } : {}) } : {}) });
+    this.enqueue({ kind: "page.update", id, attrs, ...(baseBody != null ? { base_body: baseBody, ...(stamp ? { base_updated_at: stamp } : {}) } : {}), ...(keepVersion && { keep_version: true }) });
     if (attrs.title != null && attrs.title !== known?.title) this.savedNoteChanged(id, page.parent_id);
     return page;
   }

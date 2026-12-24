@@ -45,8 +45,10 @@ If none is found, the group is loose. A group whose words grew or shrank is spre
 
 ### Erasing
 
-- The pen's eraser end, or the Eraser tool with a mouse, erases whole groups it passes within 8 px of. They fade while it is pressed (on e-ink they hide) and go when it lifts. A notice "Erased ink" (or "Erased 3 groups of ink") has Undo.
-- Ctrl+Z (Cmd+Z), or the toolbar's Undo, takes away the last group drawn on this surface since it opened, or the last stroke of a group not yet saved. It does nothing while a field is focused.
+- The pen's eraser end, or the Eraser tool with a mouse, erases whole groups it passes within 8 px of. They fade while it is pressed (on e-ink they hide) and go when it lifts. A notice such as "Erased ink in Plan" (or "Erased 3 groups of ink in Plan") has Undo.
+- Each group drawn is on the app's [undo list](../foundations/actions-and-input.md), so Ctrl+Z (Cmd+Z) outside a text field takes it back in order with other changes, and Redo brings it back. While a group is not yet saved, Ctrl+Z takes back its last stroke first. The notice names where the ink is, because that can be on another screen: "Undone: Drew ink in Plan". Ink on an extension's record is named by the text under it, and ink on a day by its date.
+- In the task or event dialog, Ctrl+Z takes back only ink drawn or erased since the dialog opened, and the change whose Undo the notice offers.
+- The toolbar's Undo takes away the last group drawn on this surface since it opened, or the last stroke of a group not yet saved. It skips erased groups until the erase is undone, and groups whose change is no longer among the undo list's last 100.
 
 ### Loose ink
 
@@ -70,7 +72,7 @@ On the calendar and in extension views, ink is tied to a box rather than to word
 
 ### Extension views
 
-- A view registered with `ink: true` takes ink on each element it marks with `data-ink-key="<collection>/<record id>"`, optionally with `/<part>` for one part of the record. With Handwriting on, a Pen button shows above the view; a pen writes whether it is pressed or not, except on a link, button or field, and a mouse writes with Pen pressed. Ctrl+Z in the view takes back the last group.
+- A view registered with `ink: true` takes ink on each element it marks with `data-ink-key="<collection>/<record id>"`, optionally with `/<part>` for one part of the record. With Handwriting on, a Pen button shows above the view; a pen writes whether it is pressed or not, except on a link, button or field, and a mouse writes with Pen pressed. Ctrl+Z works as it does in notes. In one of the view's own text fields the keys for Undo and Redo change only the typing there.
 - The view runs in a sandboxed frame. The frame reports where the marked elements are and the strokes drawn over them; the app anchors and saves the groups and sends back the paths to draw. Neither the extension's code nor the frame gets access to the app, and the extension's code never sees the ink.
 - Only records in the extension's own collections take ink, and the server checks that the record is in the collection named. Deleting the record deletes its ink.
 

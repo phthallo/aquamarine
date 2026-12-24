@@ -1,9 +1,10 @@
 //! `GET /pages/:id/versions` and `GET /pages/:id/versions/:version_id`:
 //! earlier text of a page. A save that changes the title or body keeps the
 //! text it replaces, at most once per `PAUSE`, so a burst of saves while
-//! typing keeps one version. A page keeps its newest `KEPT` versions, and
-//! up to `NAMED` more that have a name. POST names the text the page holds
-//! now; PATCH names a version, renames it or removes its name.
+//! typing keeps one version. A save sent with `keep_version` keeps it
+//! whatever the time. A page keeps its newest `KEPT` versions, and up to
+//! `NAMED` more that have a name. POST names the text the page holds now;
+//! PATCH names a version, renames it or removes its name.
 //!
 //! A version of a sealed page keeps the page's ciphertext, sealed for the
 //! page's id under its key version; it is answered opened only to a request
@@ -49,14 +50,15 @@ fn blank(page: &PageRow) -> bool {
 }
 
 /// Keeps `before`, the page's columns as they were, when its text changed
-/// and the page has no version from the last `PAUSE` and no named version
-/// of the same text.
+/// and the page has no version from the last `PAUSE` (which `always` skips)
+/// and no named version of the same text.
 pub(super) async fn keep(
     conn: &mut PgConnection,
     account: Uuid,
     before: &PageRow,
     after: &PageRow,
     stamp: NaiveDateTime,
+    always: bool,
 ) -> Result<(), ApiError> {
     let changed = (&before.title, &before.body, &before.ciphertext)
         != (&after.title, &after.body, &after.ciphertext);
@@ -78,7 +80,7 @@ pub(super) async fn keep(
     .bind(before.key_version)
     .bind(before.updated_at)
     .bind(stamp)
-    .bind(stamp - PAUSE)
+    .bind(if always { stamp } else { stamp - PAUSE })
     .execute(&mut *conn)
     .await?
     .rows_affected();

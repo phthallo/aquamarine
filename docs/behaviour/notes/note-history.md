@@ -10,7 +10,7 @@ The user rewrites a paragraph in the morning and regrets it in the afternoon. Th
 
 ## When a version is kept
 
-- A save that changes a note's title or body keeps the text it replaces, unless the note already has a version from the last 10 minutes. A burst of saves while typing therefore keeps one version, the text from before the burst.
+- A save that changes a note's title or body keeps the text it replaces, unless the note already has a version from the last 10 minutes. A burst of saves while typing therefore keeps one version, the text from before the burst. Restoring a version always keeps the text it replaces.
 - A blank note keeps no version, so a new note's first save keeps nothing.
 - Each note keeps its newest 50 unnamed versions; older ones are deleted as new ones are kept. Named versions don't count towards the 50.
 - The time listed is when the note last held that text, on the workspace's clock.
@@ -37,7 +37,9 @@ The question before such a move says how many versions are deleted and how many 
 ## Restoring
 
 - Opening History first saves an edit still in the editor, so the restored text is not overwritten by it.
-- Restoring saves the version's title and body as an ordinary edit. That edit can itself keep the text it replaces as a version, under the 10-minute rule above; Undo puts the text back either way.
+- Restoring saves the version's title and body as an ordinary edit. The text it replaces is kept as a version, also when the note already has one from the last 10 minutes.
+- Undo changes nothing once the note was edited after the restore: "This was edited after the change, so undo would lose that edit. The text from before the restore is in History." Redo refuses in the same way after an edit that followed the undo.
+- Undo and Redo of a restore say "This note was deleted." once the note was deleted for good. The next Ctrl/Cmd+Z then undoes the change before it.
 - The editor shows the restored text at once.
 
 ## On a phone

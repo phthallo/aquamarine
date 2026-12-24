@@ -1013,11 +1013,6 @@ function frameInk(root, port, doc) {
     doc.addEventListener("pointermove", move, true);
     doc.addEventListener("pointerup", (e) => up(e, false), true);
     doc.addEventListener("pointercancel", (e) => up(e, true), true);
-    doc.addEventListener("keydown", (e) => {
-      if (!on || !tool || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== "z" || typing(e.target)) return;
-      e.preventDefault();
-      port.post({ t: "ink-undo" });
-    });
     doc.addEventListener("scroll", measure, true);
     if (typeof ResizeObserver === "function") new ResizeObserver(measure).observe(doc.body);
   }
@@ -1595,12 +1590,16 @@ export function runFrame(root, port, keys, own) {
       }
     }
     if (e.ctrlKey || e.metaKey || e.altKey || e.key === "Escape") {
-      // The app's own shortcuts still work while the frame has the keyboard.
+      // The app's own shortcuts still work while the frame has the keyboard,
+      // but the app can't see that Undo or Redo was pressed in a field.
       if (own) {
-        port.post({ t: "keydown", key: e.key, code: e.code, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey });
+        var field = typing(e.target) && !/^(checkbox|radio|button)$/.test(e.target.type);
+        port.post({ t: "keydown", key: e.key, code: e.code, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey, repeat: e.repeat, field });
+        // On a Cyrillic or Greek layout the letter is that of the key's place.
+        var letter = /^[^\x00-\x7f]$/.test(e.key) ? e.code.replace(/^Key/, "") : e.key;
         // The webview's own action for the combination (print, find, reload)
         // would run in the frame as well. Ctrl+Alt is AltGr on some layouts.
-        if ((e.ctrlKey || e.metaKey) && !e.altKey && !EDITING.test(e.key)) e.preventDefault();
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && !EDITING.test(letter)) e.preventDefault();
       }
       return;
     }

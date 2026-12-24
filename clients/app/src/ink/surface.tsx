@@ -14,8 +14,8 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Sh
 import { Eraser, PenTool, Undo2 } from "lucide-solid";
 import { IconButton } from "~/ui/icon-button";
 import type { Store } from "../store";
-import { undoNote } from "../notify";
 import { InkCapture } from "./capture";
+import { inkUndo } from "./ink_undo";
 import { loadFreehand, strokePath } from "./path";
 import { erasedBy, type InkPoint, type Sample, type Stroke } from "./stroke";
 import type { Ended, Tool } from "./pen_input";
@@ -25,7 +25,7 @@ import { FirmwareInk, firmwareInkExists, firmwareInkWanted, type Shade } from ".
 import { MASKED, maskOf } from "../canvas/firmware_mask";
 import { activeScheme } from "../theme";
 import { inkCache, type InkGroup, type Target } from "./cache";
-import { encodeGroup, looseGroup, placeGroup, ready, type InkData, type Placed } from "./group";
+import { encodeGroup, looseGroup, placeGroup, ready, type Placed } from "./group";
 import { readText, type TextModel } from "./text";
 import "../styles/ink.css";
 
@@ -177,8 +177,7 @@ export default function InkSurface(props: InkSurfaceProps) {
     return pending().map((s, i) => strokePath(fh, { id: `p${i}`, points: s.map((p) => (pendingPen ? [p.x, p.y, p.pressure ?? 0.5] : [p.x, p.y]) as InkPoint), size: SIZE, ...(pendingPen && { pen: true }) })).join("");
   });
 
-  // Groups drawn here this session, newest last, for Undo.
-  const [drawnHere, setDrawnHere] = createSignal<{ target: Target; id: string; data: InkData }[]>([]);
+  const undoing = inkUndo(props.store, pending, () => setPending((s) => s.slice(0, -1)), () => root);
 
   function finishGroup() {
     clearTimeout(groupTimer);
@@ -197,16 +196,7 @@ export default function InkSurface(props: InkSurfaceProps) {
     firmware?.clear();
     if (!data) return;
     const id = crypto.randomUUID();
-    setDrawnHere((list) => [...list, { target, id, data }]);
-    void cache.add(target, id, data);
-  }
-
-  function undo() {
-    if (pending().length) { setPending((s) => s.slice(0, -1)); return; }
-    const last = drawnHere().at(-1);
-    if (!last) return;
-    setDrawnHere((list) => list.slice(0, -1));
-    void cache.remove(last.target, last.id);
+    undoing.drew(target, id, () => cache.add(target, id, data), () => cache.remove(target, id));
   }
 
   // Erasing: the groups the eraser has touched in this press, faded until it lifts.
@@ -228,13 +218,7 @@ export default function InkSurface(props: InkSurfaceProps) {
     const target = props.target;
     if (!target || !ids.length) return;
     const gone = groups().filter((g) => ids.includes(g.id) && g.data);
-    for (const g of gone) void cache.remove(target, g.id);
-    setDrawnHere((list) => list.filter((d) => !ids.includes(d.id)));
-    undoNote(gone.length === 1 ? "Erased ink" : `Erased ${gone.length} groups of ink`, async () => {
-      for (const g of gone) await cache.add(target, g.id, g.data!);
-    }, async () => {
-      for (const g of gone) await cache.remove(target, g.id);
-    });
+    undoing.erase(gone, (g) => cache.add(target, g.id, g.data!), (g) => cache.remove(target, g.id));
   }
 
   // On a Supernote the firmware draws under the nib while the pen is over
@@ -325,13 +309,6 @@ export default function InkSurface(props: InkSurfaceProps) {
   const penLifted = (e: PointerEvent) => { if (e.pointerType === "pen") firmware?.lifted(); };
   const scrolled = () => { if (!capture.drawing) firmware?.clear(); schedule(); };
 
-  function key(e: KeyboardEvent) {
-    if (!mouseTool() || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "z" || e.shiftKey) return;
-    if (e.target instanceof Element && e.target.closest("input, textarea, [contenteditable=true]")) return;
-    e.preventDefault();
-    undo();
-  }
-
   onMount(() => {
     const detach = capture.attach();
     root.addEventListener("pointerover", penNear);
@@ -340,7 +317,6 @@ export default function InkSurface(props: InkSurfaceProps) {
     document.addEventListener("pointerup", penLifted, true);
     document.addEventListener("pointercancel", penLifted, true);
     document.addEventListener("scroll", scrolled, true);
-    document.addEventListener("keydown", key);
     // Fonts and images move the text once they load.
     root.addEventListener("load", schedule, true);
     void document.fonts?.ready.then(schedule);
@@ -370,7 +346,6 @@ export default function InkSurface(props: InkSurfaceProps) {
       document.removeEventListener("pointerup", penLifted, true);
       document.removeEventListener("pointercancel", penLifted, true);
       document.removeEventListener("scroll", scrolled, true);
-      document.removeEventListener("keydown", key);
       document.removeEventListener("visibilitychange", hidden);
       root.removeEventListener("load", schedule, true);
       field?.removeEventListener("input", schedule);
@@ -394,7 +369,7 @@ export default function InkSurface(props: InkSurfaceProps) {
         <div class="ink-tools" role="toolbar" aria-label="Handwriting">
           <IconButton size="sm" label="Pen" pressed={mouseTool() === "pen"} onClick={() => props.setTool!("pen")}><PenTool size={14} /></IconButton>
           <IconButton size="sm" label="Eraser" pressed={mouseTool() === "eraser"} onClick={() => props.setTool!("eraser")}><Eraser size={14} /></IconButton>
-          <IconButton size="sm" label="Undo" disabled={!drawnHere().length && !pending().length} onClick={undo}><Undo2 size={14} /></IconButton>
+          <IconButton size="sm" label="Undo" disabled={!undoing.canUndo()} onClick={undoing.undo}><Undo2 size={14} /></IconButton>
         </div>
       </Show>
       {props.children}

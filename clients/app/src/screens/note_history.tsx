@@ -4,11 +4,11 @@ import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import type { Store } from "../store";
-import type { PageVersion } from "../types";
+import type { Page, PageVersion } from "../types";
 import { diffText } from "../text_diff";
 import { fmtDay, fmtTime } from "../format";
 import { dayOf } from "../zone";
-import { attempt, undoNote } from "../notify";
+import { attempt, EditedSince, Refused, undoNote } from "../notify";
 import { ApiError } from "../api";
 import { NO_PAGE_KEY } from "../sealing";
 
@@ -138,9 +138,28 @@ export function openNoteHistory(store: Store, pageId: string) {
           showLatest();
           throw new ApiError(409, "Not restored: this note changed on another device. Check the comparison, then restore again.");
         }
-        await store.updatePage(pageId, version);
+        await store.updatePage(pageId, version, { keepVersion: true });
         close();
-        undoNote("Restored an earlier version", () => store.updatePage(pageId, { title, body }), () => store.updatePage(pageId, version));
+        let saved: Partial<Page> = version;
+        const back = (verb: "undo" | "redo", next: Partial<Page>) => async () => {
+          // An open editor saves what is typed, so it counts as an edit here.
+          store.dispatchEvent(new Event("save-drafts"));
+          let now = store.pages.get(pageId);
+          if (now?.body == null) {
+            now = await store.loadPage(pageId).catch((e) => {
+              throw e instanceof ApiError && e.status === 404 ? new Refused("This note was deleted.") : e;
+            });
+          }
+          if (now.title !== saved.title || now.body !== saved.body) {
+            const refusal = new EditedSince(verb);
+            // The server keeps no version of a blank note.
+            if (verb === "undo" && (title || body)) refusal.message += " The text from before the restore is in History.";
+            throw refusal;
+          }
+          await store.updatePage(pageId, next);
+          saved = next;
+        };
+        undoNote("Restored an earlier version", back("undo", { title, body }), back("redo", version));
       });
       setRestoring(false);
     };

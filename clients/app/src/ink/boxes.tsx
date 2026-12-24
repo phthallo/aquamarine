@@ -62,7 +62,7 @@ export default function BoxLayer(props: BoxLayerProps) {
   onCleanup(() => cancelAnimationFrame(frame));
 
   const session = new BoxInk(props, boxes);
-  props.controls?.({ undo: () => session.undo(), canUndo: session.canUndo });
+  props.controls?.({ undo: session.undoing.undo, canUndo: session.undoing.canUndo });
 
   let live: LiveInk | null = null;
   let inking = false;
@@ -108,13 +108,6 @@ export default function BoxLayer(props: BoxLayerProps) {
     dropped: () => { inking = false; live?.clear(); }
   });
 
-  function key(e: KeyboardEvent) {
-    if (!props.tool() || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "z" || e.shiftKey) return;
-    if (e.target instanceof Element && e.target.closest("input, textarea, [contenteditable=true]")) return;
-    e.preventDefault();
-    session.undo();
-  }
-
   onMount(() => {
     const el = root();
     el.classList.add("ink-boxes-host");
@@ -131,7 +124,6 @@ export default function BoxLayer(props: BoxLayerProps) {
     resized.observe(el);
     const changed = new MutationObserver((records) => { if (records.some((r) => !layer.contains(r.target))) measure(); });
     changed.observe(el, { subtree: true, childList: true, attributes: true, attributeFilter: ["style", "data-ink-key"] });
-    document.addEventListener("keydown", key);
     const hidden = () => { if (document.visibilityState === "hidden") session.finish(); };
     document.addEventListener("visibilitychange", hidden);
     void document.fonts?.ready.then(measure);
@@ -144,7 +136,6 @@ export default function BoxLayer(props: BoxLayerProps) {
       el.classList.remove("ink-boxes-host", "ink-tool", "inking");
       resized.disconnect();
       changed.disconnect();
-      document.removeEventListener("keydown", key);
       document.removeEventListener("visibilitychange", hidden);
     });
   });

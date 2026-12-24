@@ -5,7 +5,7 @@ import { fakeServer, memoryStorage } from "./fake_server.js";
 import { render } from "solid-js/web";
 import { openNoteHistory } from "../src/screens/note_history";
 import { Shell } from "../src/screens/shell";
-import { clearNote, undoNote } from "../src/notify";
+import { clearNote, clearUndo, silentUndo, undoLast, undoNote } from "../src/notify";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
@@ -48,7 +48,7 @@ describe("note history", () => {
     button("Restore this version").click();
     await wait(20);
     const patch = server.state.requests.find((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/pages/p1");
-    expect(patch?.body).toMatchObject({ title: "Garden", body: "Grow beans" });
+    expect(patch?.body).toMatchObject({ title: "Garden", body: "Grow beans", keep_version: true });
     expect(document.querySelector(".note-history")).toBeNull();
   });
 
@@ -72,6 +72,33 @@ describe("note history", () => {
     expect(patches()).toMatchObject([{ title: "Plan", body: "Beans" }]);
     button("Undo").click();
     expect(store.pages.get("p1")!.body).toBe("Beans, peas and corn");
+  });
+
+  it("keeps text typed after a restore when the restore is undone, and says why", async () => {
+    const { store } = await open({ p1: [{ id: "v1", saved_at: "2026-12-10T08:05:00.000Z", title: "Plan", body: "Beans" }] });
+    button("Restore this version").click();
+    await wait(20);
+    await store.updatePage("p1", { body: "Beans\n\nBuy string too" });
+    button("Undo").click();
+    await wait(20);
+    expect(store.pages.get("p1")!.body).toBe("Beans\n\nBuy string too");
+    expect(document.getElementById("note")!.textContent).toContain("This was edited after the change, so undo would lose that edit. The text from before the restore is in History.");
+  });
+
+  it("says that the note was deleted when its restore is undone, and the next Undo reaches the change before", async () => {
+    clearUndo();
+    const { server, store } = await open({ p1: [{ id: "v1", saved_at: "2026-12-10T08:05:00.000Z", title: "Plan", body: "Beans" }] });
+    const earlier = vi.fn();
+    undoNote("Task done", earlier);
+    button("Restore this version").click();
+    await wait(20);
+    server.state.pages.length = 0;
+    await store.refresh();
+    await undoLast();
+    expect(document.getElementById("note")!.textContent).toContain("This note was deleted.");
+    expect(earlier).not.toHaveBeenCalled();
+    await undoLast();
+    expect(earlier).toHaveBeenCalledTimes(1);
   });
 
   it("offers no change to a name this device can't open", async () => {
@@ -110,9 +137,20 @@ describe("note history", () => {
     await wait(20);
     await press(".note-history input", keys);
     expect(rows()[1]).not.toContain("Outline");
+    await press(".note-history", { ...keys, repeat: true });
+    expect(rows()[1]).not.toContain("Outline");
     await undoKey();
     expect(rows()[1]).toContain("Outline");
     expect(earlier).not.toHaveBeenCalled();
+
+    // As the ink on a surface in the dialog does.
+    const stroke = vi.fn(), elsewhere = vi.fn();
+    silentUndo("Drew ink", stroke, undefined, { within: () => document.querySelector(".note-history-list")! });
+    silentUndo("Drew ink", elsewhere, undefined, { within: () => root });
+    clearNote();
+    await undoKey();
+    await undoKey();
+    expect([stroke.mock.calls.length, elsewhere.mock.calls.length]).toEqual([1, 0]);
     dispose();
   });
 

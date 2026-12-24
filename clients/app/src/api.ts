@@ -520,16 +520,18 @@ export class Api {
   // `tags`: the page's tags before this write, kept beside those parsed from an encrypted body.
   // `baseUpdatedAt`: the updated_at the edit started from; the server
   // answers 409 with the current page when the page has changed since.
-  async updatePage(id: string, attrs: Partial<Page> & { tag_names?: string }, tags: string[] = [], baseUpdatedAt?: string) {
+  // `keepVersion`: keep the replaced text as a version, however recent the last one is.
+  async updatePage(id: string, attrs: Partial<Page> & { tag_names?: string }, tags: string[] = [], baseUpdatedAt?: string, keepVersion?: true) {
+    const keep = keepVersion && { keep_version: true };
     const base = baseUpdatedAt ? { base_updated_at: baseUpdatedAt } : {};
-    if (!this.sealing || !("title" in attrs || "body" in attrs) || !(await this.sealing.encrypts("pages"))) return this.patch<Page>(`/pages/${id}`, { ...attrs, ...base });
+    if (!this.sealing || !("title" in attrs || "body" in attrs) || !(await this.sealing.encrypts("pages"))) return this.patch<Page>(`/pages/${id}`, { ...attrs, ...base, ...keep });
     // An encrypted title and body are sent together, so the one this write
     // leaves out comes from the server's copy, not from a stale local one.
     const current: Partial<Page> = "title" in attrs && "body" in attrs ? {} : await this.page(id);
     // The half read here goes back to the server, so a write with no base of
     // its own is refused when the page changed after that read.
     const read = !baseUpdatedAt && current.updated_at ? { base_updated_at: current.updated_at } : base;
-    return this.patch<Page>(`/pages/${id}`, { ...(await this.sealing.page(id, attrs, current, tags)), ...read });
+    return this.patch<Page>(`/pages/${id}`, { ...(await this.sealing.page(id, attrs, current, tags)), ...read, ...keep });
   }
   // Sealed page writes the server makes in one transaction: all or none.
   // An id the workspace has replaces that page; any other makes one.

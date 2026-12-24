@@ -11,6 +11,7 @@ import { inkCache } from "../src/ink/cache";
 import { inkChanged } from "../src/ink/feed";
 import { saveHandwriting } from "../src/ink/setting";
 import { sendWaiting } from "../src/ink/waiting";
+import { clearUndo, redoLast, undoLast, undoNote } from "../src/notify";
 import { Vault } from "../src/vault";
 import type { InkData } from "../src/ink/group";
 
@@ -100,6 +101,74 @@ describe("ink", () => {
     expect(posts.map((r: { body: Record<string, unknown> }) => [r.body.target_kind, r.body.target_id, r.body.field, r.body.extension_id, r.body.collection])).toEqual([["record", "p1", "name", "people", "people"]]);
     expect(posts[0].body.data).toMatchObject({ mode: "box", scale: "box", anchor: { quote: "Ada Lovelace" } });
     expect(sent.at(-1)).toEqual({ t: "ink", on: false });
+  });
+
+  it("undoes a stroke, a drawn group and other changes in the order they were made, and redoes ink", async () => {
+    clearUndo();
+    const server = fakeServer();
+    const store = new Store(memoryStorage(signedIn), { fetch: server.fetch });
+    await store.refresh();
+    const frame = { el: document.createElement("div"), post: () => {}, onMessage: () => {}, destroy: () => {} };
+    const link = linkFrameInk(frame, store, "people", ["people"], () => "pen");
+    link.message({ t: "ink-boxes", boxes: [{ key: "people/p1/name", x: 0, y: 0, w: 200, h: 40, em: 16, text: "Ada Lovelace" }] });
+    const write = (y: number) => {
+      link.message({ t: "ink-down" });
+      link.message({ t: "ink-stroke", points: [10, y, -1, 150, y, -1], pen: false });
+    };
+    const groups = inkCache(store).groups({ kind: "record", extension: "people" });
+    write(20);
+    await vi.waitFor(() => expect(groups()).toHaveLength(1), { timeout: 3000 });
+    const task = vi.fn();
+    undoNote("Task done", task);
+    write(30);
+
+    await undoLast();
+    expect([task.mock.calls.length, groups().length]).toEqual([0, 1]);
+    await undoLast();
+    expect([task.mock.calls.length, groups().length]).toEqual([1, 1]);
+    await undoLast();
+    expect(groups()).toHaveLength(0);
+    expect(link.canUndo()).toBe(false);
+    await redoLast();
+    expect(groups()).toHaveLength(1);
+    expect(link.canUndo()).toBe(true);
+    link.dispose();
+  });
+
+  it("names where undone ink was, doesn't wait for the server, and keeps the toolbar's Undo in step with erasing and the list's limit", async () => {
+    clearUndo();
+    const server = fakeServer();
+    let stalled = false;
+    const fetch: typeof globalThis.fetch = (url, init) => (stalled ? new Promise(() => {}) : server.fetch(url, init));
+    const store = new Store(memoryStorage(signedIn), { fetch });
+    await store.refresh();
+    const frame = { el: document.createElement("div"), post: () => {}, onMessage: () => {}, destroy: () => {} };
+    const link = linkFrameInk(frame, store, "people", ["people"], () => "pen");
+    link.message({ t: "ink-boxes", boxes: [{ key: "people/p1/name", x: 0, y: 0, w: 200, h: 40, em: 16, text: "Ada Lovelace" }] });
+    const groups = inkCache(store).groups({ kind: "record", extension: "people" });
+    const said = () => document.getElementById("note")!.textContent;
+    link.message({ t: "ink-down" });
+    link.message({ t: "ink-stroke", points: [10, 20, -1, 150, 20, -1], pen: false });
+    await vi.waitFor(() => expect(groups()).toHaveLength(1), { timeout: 3000 });
+    stalled = true;
+    link.message({ t: "ink-erase", points: [80, 10, 80, 30] });
+    link.message({ t: "ink-erased" });
+    expect([groups().length, link.canUndo()]).toEqual([0, false]);
+    expect(said()).toContain("Erased ink in Ada Lovelace");
+
+    const states: unknown[] = [];
+    for (const step of [undoLast, undoLast, redoLast, redoLast, undoLast]) {
+      await step();
+      states.push([groups().length, link.canUndo()]);
+    }
+    expect(states).toEqual([[1, true], [0, false], [1, true], [0, false], [1, true]]);
+
+    await undoLast();
+    expect(said()).toContain("Undone: Drew ink in Ada Lovelace");
+    await redoLast();
+    for (let i = 0; i < 100; i++) undoNote("Task done", () => {});
+    expect([groups().length, link.canUndo()]).toEqual([1, false]);
+    link.dispose();
   });
 
   it("writes one ink file per note in the workspace folder and removes it with the note's last ink", async () => {
