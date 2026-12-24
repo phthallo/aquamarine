@@ -26,6 +26,17 @@ export function screenKey(e: KeyboardEvent) {
   return !e.defaultPrevented && !isTyping(e.target) && !inAi(e.target) && !overlayOpen();
 }
 
+// The search key: focuses the screen's search field, which `find` answers and
+// may have to show first.
+export function searchKey(e: KeyboardEvent, find: () => HTMLInputElement | undefined) {
+  const field = listShortcut(e) === "search-collection" && screenKey(e) ? find() : undefined;
+  if (!field?.isConnected) return false;
+  e.preventDefault();
+  field.focus();
+  field.select();
+  return true;
+}
+
 // A row held in place after a tick (data-settling) is skipped, so the cursor,
 // Focus and the other row keys never land on a task that is already done.
 const rowsIn = (scope: HTMLElement) =>

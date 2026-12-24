@@ -54,7 +54,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   list("previous", "Previous item", "K"),
   list("focus", "Focus on the task", "F"),
   list("move", "Move the focused item", "M"),
-  list("search-collection", "Search the collection", "/"),
+  list("search-collection", "Search the list or collection", "/"),
   note("find", "Find and replace", "Mod+F"),
   note("link", "Insert link", "Mod+Shift+K"),
   note("bold", "Bold", "Mod+B"),

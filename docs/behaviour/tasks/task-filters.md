@@ -27,6 +27,7 @@ stateDiagram-v2
 ### Starting
 
 - **The filter button** in the Lists header ("Filters") opens and closes the bar. In a pane widget the toggle reads "Filters", or "Filters · 2" when two parts differ from the default. The bar starts closed every time the screen opens, even when a filter is set; the button shows as on while a filter applies.
+- **The / key** in Lists opens the bar if it is closed and selects the text in "Search".
 - **The project row** above the views: "All", "Unscheduled" and each project's chip set the status and project parts at once ([projects](projects.md)).
 - **A link** that opens the task list with a filter: a tag or project chip, the Unscheduled count (Today, Counts widget), the palette's "Unscheduled" and project rows, a project in search results, "New project", and Today's "Left today" and "Overdue" counts. These open a task list tab with that filter ([unscheduled tasks](inbox.md), [navigation](../foundations/navigation.md)).
 
@@ -137,6 +138,6 @@ A stored filter with an unknown status, a missing part or a non-text value is re
 ## Open questions and verification
 
 - **Whether members share one global filter** or each has their own is not confirmed.
-- Kept tests in `clients/app/test/task_filters.test.tsx`: "hides done tasks by default and shows them on request"; "filters by tag, project, priority and date range"; "searches title, notes and tags"; "normalizes unknown values"; "reports every change with the whole filter and clears". In `clients/app/test/views_screen.test.tsx`: "saves the global filter as a preference and applies it to the main tab"; "keeps a local filter to its own screen"; "saves a global filter change made just before the screen closes"; "does not carry a filter change into the workspace switched to"; "keeps the … status when a project chip is picked, except the inbox's". No kept test covers the location and category matches or the 200 character limit.
+- Kept tests in `clients/app/test/task_filters.test.tsx`: "hides done tasks by default and shows them on request"; "filters by tag, project, priority and date range"; "searches title, notes and tags"; "normalizes unknown values"; "reports every change with the whole filter and clears". In `clients/app/test/views_screen.test.tsx`: "saves the global filter as a preference and applies it to the main tab"; "keeps a local filter to its own screen"; "saves a global filter change made just before the screen closes"; "does not carry a filter change into the workspace switched to"; "keeps the … status when a project chip is picked, except the inbox's"; "shows the search field on / and puts the letters typed next in it". No kept test covers the location and category matches or the 200 character limit.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

@@ -11,8 +11,7 @@ import { collectionKey, defaultPick, fieldOf, merged, narrowing, type Collection
 import { ARRIVING_MS, hostFor, inDemo } from "../extensions/hosts";
 import { keysFor } from "../collection_keys";
 import { viewRoute } from "../ext_routes";
-import { screenKey } from "../keys";
-import { listShortcut } from "../shortcuts";
+import { searchKey } from "../keys";
 import { dayLabel } from "../format";
 import { dayOf } from "../zone";
 import { UPDATED, updatedSince, updatedWords, type SearchFilters } from "../search_filters";
@@ -346,14 +345,5 @@ export function collectionsScreen(store: Store, nav: Nav, main: boolean): Screen
     const workspace = createMemo(() => `${live().generation}`);
     return <Show when={workspace()} keyed>{(_) => <Collections store={store} nav={nav} main={main} field={(el) => { field = el; }} />}</Show>;
   }, "page collections-screen");
-  return {
-    ...screen,
-    shortcut: (e) => {
-      if (listShortcut(e) !== "search-collection" || !screenKey(e) || !field?.isConnected) return false;
-      e.preventDefault();
-      field.focus();
-      field.select();
-      return true;
-    }
-  };
+  return { ...screen, shortcut: (e) => searchKey(e, () => field) };
 }

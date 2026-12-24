@@ -87,8 +87,9 @@ export function tagNames(tasks: Task[]) {
   return [...names].sort();
 }
 
-// The bar of controls. `onChange` gets the whole filter after every edit.
-export function FilterBar(props: { filter: unknown; projects?: Project[]; tags?: string[]; onChange: (filter: TaskFilter) => void }) {
+// The bar of controls. `onChange` gets the whole filter after every edit,
+// `field` the search field.
+export function FilterBar(props: { filter: unknown; projects?: Project[]; tags?: string[]; onChange: (filter: TaskFilter) => void; field?: (el: HTMLInputElement) => void }) {
   const f = () => normalizeFilter(props.filter);
   const change = (key: keyof TaskFilter) => (e: Event) => props.onChange({ ...f(), [key]: (e.currentTarget as HTMLInputElement | HTMLSelectElement).value });
   const select = (key: keyof TaskFilter, options: () => [string, string][], label: string) => (
@@ -98,7 +99,7 @@ export function FilterBar(props: { filter: unknown; projects?: Project[]; tags?:
   );
   return (
     <div class={filterActive(f()) ? "vfilter active" : "vfilter"}>
-      <input type="search" enterkeyhint="search" placeholder="Search" aria-label="Search tasks" value={f().text} onInput={change("text")} />
+      <input ref={(el) => props.field?.(el)} type="search" enterkeyhint="search" placeholder="Search" aria-label="Search tasks" value={f().text} onInput={change("text")} />
       {select("status", () => STATUSES, "Status")}
       {select("tag", () => [["", "Any tag"], ...(props.tags || []).map((t): [string, string] => [t, `#${t}`])], "Tag")}
       {select("project_id", () => [["", "Any project"], ...(props.projects || []).map((p): [string, string] => [p.id, p.name])], "Project")}

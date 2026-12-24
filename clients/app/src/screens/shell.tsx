@@ -28,7 +28,7 @@ import { SplitIconButton } from "~/ui/split-icon-button";
 import { Logo } from "~/ui/logo";
 import { COARSE, NARROW, PHONE_BAR_TIGHT, TOUCH_PHONE, useMedia } from "~/ui/responsive";
 import { fmtRelative, isoDate, noteTitle } from "../format";
-import { attempt, notice, redoLast, skipTask, undoIn, undoLast } from "../notify";
+import { attempt, notice, redoLast, Refused, skipTask, undoIn, undoLast, undoNote } from "../notify";
 import { isClosed } from "../task_status";
 import { contextTask, trackContextTask } from "../context_task";
 import { PageTree } from "./page_tree";
@@ -813,7 +813,7 @@ export function Shell(props: { store: Store }) {
     }
     if (screen?.shortcut?.(e)) return;
     if (ws.shortcut(e)) return;
-    if (listKey(e, activePane(ws.main), { focusTask: (id) => attempt(async () => { await s.startFocus(id); nav.go("focus"); }) })) return;
+    if (listKey(e, activePane(ws.main), { focusTask })) return;
     if (key) runKey(key, e);
   }
   function runKey(key: string, e: KeyboardEvent) {
@@ -823,6 +823,25 @@ export function Shell(props: { store: Store }) {
     else if (isRoute(key)) nav.go(key);
     else if (!runExtensionShortcut(s, key)) return;
     e.preventDefault();
+  }
+
+  // The focus key of a list row. One stray letter starts it, so it offers Undo.
+  function focusTask(id: string) {
+    return attempt(async () => {
+      const running = s.runningFocus;
+      const paused = !!s.tasks.get(s.serverId(id))?.paused_at;
+      const from = route();
+      const session = await s.startFocus(id);
+      nav.go("focus");
+      if (running) return;
+      undoNote(session.task_title ? `Started focus on ${session.task_title}` : "Started focus", async () => {
+        const now = s.serverId(session.id);
+        // A session started on another device, for any task, can take this one's place.
+        if (s.runningFocus?.id !== now || s.serverId(s.runningFocus.task_id ?? "") !== s.serverId(id)) throw new Refused("That focus session has already ended.");
+        await s.finishFocus(now, "stopped", paused ? "pause" : undefined);
+        if (route() === "focus") nav.go(from);
+      });
+    });
   }
 
   // Tag chips sit inside rows and cards that open on click, so the chip is
