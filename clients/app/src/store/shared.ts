@@ -117,6 +117,12 @@ export type CopyPart = (typeof COPY)[number];
 // workspace and person takes it over. One without a tab part is from a
 // version before.
 export const TAB_LOCK = "aquamarine:tab:";
+// Where one window asks the others for the files that only they hold
+// (StoreSaved.heldElsewhere). Each window that holds a TAB_LOCK answers, also
+// with none.
+export const WINDOWS = "aquamarine:windows";
+export interface HeldAsk { ask: string; server: string; person: string }
+export interface HeldAnswer { answer: string; tab: string; held: [account: string, files: number][] }
 export const baseOf = (key: string) => key.replace(/\|tab-[^|]*$/, "");
 // The person part of an outbox kept on leaving before the person was known;
 // the next tab to load an outbox for that workspace takes it over.

@@ -1,7 +1,12 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { mockIPC } from "@tauri-apps/api/mocks";
+import { screen, fireEvent, within } from "@solidjs/testing-library";
 import { Store } from "../src/store";
-import { fakeServer, memoryStorage } from "./fake_server.js";
+import { askSignOut } from "../src/screens/confirm";
+import { confirmSignOut } from "../src/screens/settings_tabs";
+import { newPiece } from "../src/capture_kinds";
+import { newTrayDraft } from "../src/tray_draft";
+import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 
 // Tabs of one browser: localStorage shared, sessionStorage each their own.
 type Shared = ReturnType<typeof memoryStorage>;
@@ -269,6 +274,121 @@ describe("two tabs", () => {
     expect(storage.getItem("token")).toBe("tok2");
     const kept = Array.from({ length: storage.length }, (_, i) => storage.key(i)!).filter((k) => k.startsWith("outbox:https://s|a1|u1|"));
     expect(kept.map((k) => storage.getItem(k)).join()).toContain("Call mum");
+  });
+});
+
+describe("a file that only another window holds", () => {
+  async function addTo(b: Store) {
+    void b.attachments.add(new File(["ridge"], "ridge.png", { type: "image/png" }), { insert: () => {}, replace: () => {} }, "p1");
+    await vi.waitFor(() => expect(b.heldFiles(false)).toBe(1));
+  }
+  // A window that never answers.
+  const silent = "aquamarine:tab:silent";
+  const openSilent = () => void (navigator as unknown as { locks: { request(name: string, options: object, run: () => Promise<never>): Promise<unknown> } }).locks.request(silent, {}, () => new Promise(() => {}));
+  async function answer(asked: Promise<void>, title: string, body: string, button: string) {
+    const dialog = await screen.findByRole("dialog", { name: title }, { timeout: 4000 });
+    expect(dialog.textContent).toContain(body);
+    fireEvent.click(within(dialog).getByRole("button", { name: button }));
+    await asked;
+  }
+  // Window b holds one for Personal, as jsdom has no IndexedDB to keep it in.
+  async function heldByB() {
+    const { server, a, b } = await twoTabs();
+    server.state.members.find((m: { you: boolean }) => m.you).role = "member";
+    server.state.uploadsUnreachable = true;
+    await addTo(b);
+    const { pending } = await a.requestCode("ada@example.com");
+    return { server, a, b, remove: () => a.deleteAccount(SIGN_IN_CODE, pending) };
+  }
+  const refusal = "Another window has 1 file that hasn't uploaded yet. Upload or discard it there, then try again.";
+
+  it("stops an account deletion from any workspace, also once that window stopped syncing, until it is discarded", async () => {
+    webLocks();
+    const { server, a, b, remove } = await heldByB();
+    await a.switchWorkspace("a2");
+    await expect(remove()).rejects.toThrow(refusal);
+    b.stop();
+    await expect(remove()).rejects.toThrow(refusal);
+    expect(server.state.accountDeleted).toBe(false);
+    b.attachments.discard(b.attachments.uploads[0].id);
+    // Someone else's, who used that window before.
+    const draft = newTrayDraft();
+    draft.pieces[1]([newPiece(new File(["summit"], "summit.png", { type: "image/png" }))]);
+    b.trayDrafts.set("https://s|a1|u2|draft", draft);
+    await remove();
+    expect(server.state.accountDeleted).toBe(true);
+  });
+
+  it("stops leaving only the workspace it is for", async () => {
+    webLocks();
+    const { a } = await heldByB();
+    await expect(a.leaveMembership()).rejects.toThrow(refusal);
+    await a.switchWorkspace("a2");
+    await a.leaveMembership();
+    expect(a.accountId).not.toBe("a2");
+  });
+
+  it("stops leaving when it is added while the other checks run", async () => {
+    webLocks();
+    const { server, a, b } = await twoTabs();
+    server.state.members.find((m: { you: boolean }) => m.you).role = "member";
+    server.state.uploadsUnreachable = true;
+    const checks = a as unknown as { changesWaiting(all: boolean): Promise<unknown> };
+    const check = checks.changesWaiting.bind(a);
+    vi.spyOn(checks, "changesWaiting").mockImplementationOnce(async (all) => {
+      await addTo(b);
+      return check(all);
+    });
+    await expect(a.leaveMembership()).rejects.toThrow(refusal);
+    expect(server.state.requests.filter((r: { method: string }) => r.method === "DELETE")).toEqual([]);
+    expect(a.accountId).toBe("a1");
+  });
+
+  it.each([
+    ["Settings and the palette", confirmSignOut],
+    ["the gate and onboarding", askSignOut]
+  ])("is asked about at sign-out from %s, which can go ahead", async (_, signOut) => {
+    webLocks();
+    const { a } = await heldByB();
+    await a.switchWorkspace("a2");
+    const ask = (button: string) => answer(signOut(a), "1 file hasn't uploaded yet", "If you sign out now, you lose it.", button);
+    await ask("Cancel");
+    expect(a.signedIn).toBe(true);
+    await ask("Sign out");
+    expect(a.signedIn).toBe(false);
+  });
+
+  it("may be in a window that doesn't answer, which sign-out asks about", async () => {
+    webLocks();
+    const { a } = await heldByB();
+    openSilent();
+    await answer(askSignOut(a), "Waiting files couldn't be checked", "If you sign out now, you lose any files that haven't uploaded yet.", "Sign out");
+    expect(a.signedIn).toBe(false);
+  });
+
+  it("isn't looked for where windows can't ask each other", async () => {
+    webLocks();
+    vi.stubGlobal("BroadcastChannel", undefined);
+    try {
+      const { server, remove } = await heldByB();
+      await remove();
+      expect(server.state.accountDeleted).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("may be in a window that doesn't answer, so that one has to close first", async () => {
+    const locks = webLocks();
+    const { server, a } = await twoTabs();
+    openSilent();
+    const { pending } = await a.requestCode("ada@example.com");
+    await expect(a.deleteAccount(SIGN_IN_CODE, pending)).rejects.toThrow("Another window didn't answer. Close it, then try again.");
+    expect(server.state.accountDeleted).toBe(false);
+    locks.close(silent);
+    await vi.waitFor(() => expect(locks.tabs()).not.toContain(silent));
+    await a.deleteAccount(SIGN_IN_CODE, pending);
+    expect(server.state.accountDeleted).toBe(true);
   });
 });
 

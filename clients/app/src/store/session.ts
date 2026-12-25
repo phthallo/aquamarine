@@ -4,6 +4,7 @@ import type { WebSignInProvider, WebSignInStart } from "../types";
 import { TO_RUN } from "../capture";
 import { forgetKeyAnswers, forgetKeys } from "../collection_keys";
 import { forgetLinkIndex } from "../link_index";
+import { outboxDb } from "../outbox_db";
 import { inTauri } from "../platform";
 import { forgetOfflinePages } from "../offline_shell";
 import { PUSH_ACCOUNT } from "../push_state";
@@ -14,7 +15,7 @@ import { notAdded } from "../box_entries";
 import { StoreSaved, unsentIn, type Unsendable } from "./saved";
 
 const BROWSER_SIGN_IN = "browser_sign_in";
-const NOTHING: Unsendable = { files: [], entries: [], changes: [] };
+const NOTHING: Unsendable = { files: [], entries: [], changes: [], unchecked: [] };
 // The `server|person` whose files a sign-out has yet to delete, as JSON.
 const FILES_TO_DROP = "files_to_drop";
 
@@ -154,7 +155,10 @@ export abstract class StoreSession extends StoreSaved {
     const held = this.held;
     if (held && heldMatches(held.key)) this.write("held_writes", null);
     for (const key of this._unkept.keys()) if (matches(key)) this._unkept.delete(key);
-    for (const key of await this._outboxDb.keys()) if (matches(key)) await this._outboxDb.write(key, null);
+    // IndexedDB may have recovered since this session couldn't read it.
+    for (const db of this._outboxUnread ? [this._outboxDb, outboxDb(this.storage)] : [this._outboxDb]) {
+      for (const key of await db.keys()) if (matches(key)) await db.write(key, null);
+    }
   }
 
   // The writes a session that ended left unsent, and the workspace they go
@@ -567,7 +571,8 @@ export abstract class StoreSession extends StoreSaved {
     await this.flush();
     const refuseChanges = (n = 0) => { if (n) throw new Error(`${n === 1 ? "1 change hasn't" : `${n} changes haven't`} synced yet. Try again once ${n === 1 ? "it has" : "they have"}.`); };
     refuseChanges(this.pending);
-    const { waiting, locked, untold } = await this.filesWaiting(all, told.files);
+    const { waiting, locked, unconfirmed, untold, unread } = await this.filesWaiting(all, told.files);
+    if (unconfirmed) throw new Error(`This device can't open ${unconfirmed === 1 ? "1 file that hasn't" : `${unconfirmed} files that haven't`} uploaded yet. Try again once you're online.`);
     // These have no row to discard them with, and only sign-out deletes them.
     if (locked) throw new Error(`This device can't open ${locked === 1 ? "1 file that hasn't" : `${locked} files that haven't`} uploaded yet. Check that the device is approved and try again, or sign out to delete the file${locked === 1 ? "" : "s"}.`);
     const files = waiting.get(this.accountId!);
@@ -579,6 +584,7 @@ export abstract class StoreSession extends StoreSaved {
       const [id, n] = other;
       throw new Error(`${n === 1 ? `1 file in ${nameOf(id)} hasn't` : `${n} files in ${nameOf(id)} haven't`} uploaded yet. Open that workspace to upload or discard ${n === 1 ? "it" : "them"}.`);
     }
+    await this.refuseHeldElsewhere(all);
     const refused = this.phone?.refused;
     for (const [id, ids] of box.entries) {
       const n = ids.filter((entry) => !refused?.has(entry)).length;
@@ -600,6 +606,17 @@ export abstract class StoreSession extends StoreSaved {
     const stuck = this.boxEntries(box.entries).filter(({ id }) => !told.entries.some((entry) => entry.id === id));
     if (stuck.length) throw new Error(`${notAdded(stuck).map(({ text }) => `${text}.`).join(" ")} Try again to delete ${stuck.length === 1 ? "it" : "them"} too.`);
     if (changes.damaged.some((key) => !told.changes.includes(key))) throw new Error("This device can't open some changes that haven't synced yet. Try again to delete them too.");
+    const unchecked = (what: string) => new Error(`This device couldn't check for ${what} yet. Restart Aquamarine to check again, or try again to delete any there are.`);
+    if (unread && !told.unchecked.includes("files")) throw unchecked("files that haven't uploaded");
+    if (changes.unread && !told.unchecked.includes("changes")) throw unchecked("changes that haven't synced");
+    // Again, as the checks above take time and a file may have been added there.
+    await this.refuseHeldElsewhere(all);
+  }
+
+  private async refuseHeldElsewhere(all: boolean) {
+    const { files, silent } = await this.heldElsewhere(all);
+    if (files) throw new Error(`Another window has ${files === 1 ? "1 file that hasn't" : `${files} files that haven't`} uploaded yet. Upload or discard ${files === 1 ? "it" : "them"} there, then try again.`);
+    if (silent) throw new Error("Another window didn't answer. Close it, then try again.");
   }
 
   // The person leaves the open workspace, as a member other than its owner
