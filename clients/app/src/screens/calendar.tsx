@@ -443,7 +443,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     return before ? [{ action, event: movedEvent(withInstants(props.store, action), before) }] : [];
   }));
   const proposedOn = (ymd: string) => proposedBlocks()
-    .filter(({ event }) => { const at = parseTime(event.starts_at); return !!at && dayIn(at, event.all_day ? event.timezone || zone() : zone()) === ymd; });
+    .filter(({ event }) => { const at = parseTime(event.starts_at); return !!at && dayIn(at, event.all_day ? event.timezone || savedZone() : zone()) === ymd; });
   // The day and time a change puts its event on, and how it repeats:
   // "tomorrow, 07:00–07:30, daily". Empty for an event of days not loaded.
   const proposedWhen = (action: AiAction) => {
@@ -1312,7 +1312,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const [title, setTitle] = createSignal(existing?.title || props.options.title || "");
   // The start and end fields are the wall clock in the event's zone;
   // picking another zone keeps the clock times and moves the event.
-  const [eventZone, setEventZone] = createSignal(validTimezone(existing?.timezone) || validTimezone(props.options.zone) || deviceZone());
+  const [eventZone, setEventZone] = createSignal(validTimezone(existing?.timezone) || (existing?.all_day && props.store.timezone) || validTimezone(props.options.zone) || deviceZone());
   const [starts, setStarts] = createSignal(toInput(existing ? parseTime(existing.starts_at) : props.options.start, eventZone()));
   // An all-day event's end shows as its last day, not the midnight after.
   const endInput = toInput(existing ? parseTime(existing.ends_at) : props.options.end, eventZone());

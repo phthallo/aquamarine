@@ -123,6 +123,10 @@ export abstract class StoreCalendar extends StoreHolds {
     return undefined;
   }
 
+  // The zone the server reads an event without its own in: UTC until the
+  // workspace has one.
+  private get homeZone() { return this.timezone ?? "UTC"; }
+
   protected placeOnToday(id: string, event: CalendarEvent | null) {
     if (!this.today) return;
     if (event?.recurrence && !wasmLoaded()) {
@@ -136,7 +140,7 @@ export abstract class StoreCalendar extends StoreHolds {
     }
     this.unplaced.delete(id);
     const day = { date: this.today.date, events: this.today.events.filter((e) => e.id !== id) };
-    if (event) placeEvent([day], event);
+    if (event) placeEvent([day], event, this.homeZone);
     this.today = { ...this.today, events: day.events };
   }
 
@@ -145,7 +149,7 @@ export abstract class StoreCalendar extends StoreHolds {
   protected settleEvent(ids: string[], event: CalendarEvent | null) {
     for (const calendar of this.calendars.values()) {
       for (const day of calendar.days) day.events = day.events.filter((e) => !ids.includes(e.id));
-      if (event) placeEvent(calendar.days, event);
+      if (event) placeEvent(calendar.days, event, this.homeZone);
     }
     for (const id of ids) {
       this.placeOnToday(id, null);
@@ -166,8 +170,8 @@ export abstract class StoreCalendar extends StoreHolds {
       if (!("id" in entry)) continue;
       const known = entry.kind === "event.create" ? undefined : this.findEvent(entry.id, days);
       for (const day of days) day.events = day.events.filter((e) => e.id !== entry.id);
-      if (entry.kind === "event.create") placeEvent(days, { source: "aquamarine", ...entry.attrs, id: entry.id } as CalendarEvent);
-      else if (entry.kind === "event.update" && known) placeEvent(days, { ...writtenEvent(known, entry.attrs), id: entry.id });
+      if (entry.kind === "event.create") placeEvent(days, { source: "aquamarine", ...entry.attrs, id: entry.id } as CalendarEvent, this.homeZone);
+      else if (entry.kind === "event.update" && known) placeEvent(days, { ...writtenEvent(known, entry.attrs), id: entry.id }, this.homeZone);
     }
     return { ...calendar, days };
   }

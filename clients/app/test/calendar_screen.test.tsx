@@ -9,6 +9,9 @@ import { saveEink } from "../src/eink";
 import { moveTask } from "../src/task_drop";
 import { undoLast } from "../src/notify";
 import { mountScreen } from "../src/solid";
+import { addDays } from "../src/calendar";
+import { instant } from "../src/zone";
+import type { CalendarEvent } from "../src/types";
 
 const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 // The fake server's workspace date is 2026-11-03.
@@ -602,6 +605,17 @@ describe("event sheet all-day dates", () => {
     store.stop();
   });
 
+  it("shows the days of an event with no timezone on the workspace's clock, not the calendar's", async () => {
+    const event = { id: "e1", title: "Away", starts_at: "2026-12-26T13:00:00Z", ends_at: "2026-12-27T13:00:00Z", all_day: true, source: "google", timezone: null };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer({ events: [event], preferences: { timezone: "Australia/Sydney" } }).fetch });
+    await store.refresh();
+    void eventEditor(store, { event, zone: "America/New_York" });
+    await vi.waitFor(() => expect(document.querySelector("#event-start-date")).not.toBeNull());
+    expect(shown()).toEqual(["2026-12-27", "2026-12-27"]);
+    document.body.innerHTML = "";
+    store.stop();
+  });
+
   it("saves a last day picked in the sheet as the midnight after it", async () => {
     const event = { id: "e1", title: "Away", starts_at: midnight(12, 15), ends_at: midnight(12, 16), all_day: true, source: "aquamarine" };
     const server = fakeServer({ events: [event] });
@@ -1036,6 +1050,46 @@ describe("the day New event starts on", () => {
 });
 
 describe("the all-day row", () => {
+  // Monday 21 to Sunday 27 December 2026, or the week in the case.
+  const midnight = (day: string, zone: string) => instant(day, 0, 0, zone).toISOString();
+  const saved = (days: [string, string], timezone: string, extra: Partial<CalendarEvent> = {}) =>
+    ({ title: "Away", all_day: true, timezone, starts_at: midnight(days[0], timezone), ends_at: midnight(days[1], timezone), ...extra });
+  it.each<{ name: string; home?: string; shown: string; event: Partial<CalendarEvent>; days: string[] }>([
+    { name: "west of the event's zone", shown: "America/New_York", event: saved(["2026-12-23", "2026-12-24"], "Australia/Sydney"), days: ["2026-12-23"] },
+    { name: "east of it", shown: "Australia/Sydney", event: saved(["2026-12-23", "2026-12-24"], "America/New_York"), days: ["2026-12-23"] },
+    { name: "a day ahead of it", shown: "Pacific/Kiritimati", event: saved(["2026-12-23", "2026-12-24"], "Etc/GMT+12"), days: ["2026-12-23"] },
+    { name: "with no zone, in the workspace's", home: "Pacific/Kiritimati", shown: "America/New_York", event: { ...saved(["2026-12-23", "2026-12-24"], "Pacific/Kiritimati"), timezone: null }, days: ["2026-12-23"] },
+    { name: "repeating with no zone", home: "Pacific/Kiritimati", shown: "America/New_York", event: { ...saved(["2000-12-23", "2000-12-24"], "Pacific/Kiritimati"), timezone: null, recurrence: "yearly" }, days: ["2026-12-23"] },
+    { name: "several days, past both ends of the week", shown: "America/New_York", event: saved(["2026-12-20", "2026-12-29"], "Australia/Sydney"), days: [21, 22, 23, 24, 25, 26, 27].map((d) => `2026-12-${d}`) },
+    { name: "last on the first day shown", shown: "Australia/Sydney", event: saved(["2026-12-20", "2026-12-22"], "America/New_York"), days: ["2026-12-21"] },
+    { name: "first on the last day shown", shown: "America/New_York", event: saved(["2026-12-27", "2026-12-30"], "Australia/Sydney"), days: ["2026-12-27"] },
+    { name: "the day before the first shown", shown: "Australia/Sydney", event: saved(["2026-12-20", "2026-12-21"], "America/New_York"), days: [] },
+    { name: "an end saved as its start", shown: "America/New_York", event: saved(["2026-12-23", "2026-12-23"], "Australia/Sydney"), days: ["2026-12-23"] },
+    { name: "daily over a clock change", shown: "America/New_York", event: saved(["2026-04-04", "2026-04-05"], "Australia/Sydney", { recurrence: "FREQ=DAILY;COUNT=2" }), days: ["2026-04-04", "2026-04-05"] }
+  ])("shows an event made here on its own days: $name", async ({ home = "Australia/Sydney", shown, event, days }) => {
+    const server = fakeServer({ preferences: { timezone: home } });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const [from, to] = event.starts_at! < "2026-04-10" && event.starts_at! > "2026" ? ["2026-03-30", "2026-04-05"] : ["2026-12-21", "2026-12-27"];
+    await store.calendar(from, to, shown);
+    server.state.down = true;
+    store.createEvent(event);
+    screen = mountScreen(() => <CalendarView store={store} nav={{} as Nav} date={from} settings={{ get: () => ({ mode: "week", zone: shown }), set: () => {} }} />, "page wide calendar-page");
+    document.body.append(screen.el);
+    await vi.waitFor(() => expect(screen!.el.querySelectorAll(".allday, .col")).not.toHaveLength(0));
+    await wait();
+    const drawn = [...screen.el.querySelectorAll(".allday")].flatMap((d, i) => (d.textContent?.includes("Away") ? [addDays(from, i)] : []));
+    expect(drawn).toEqual(days);
+
+    // Once saved, the copy kept for offline has it on the same days.
+    server.state.down = false;
+    await store.flush();
+    server.state.down = true;
+    const kept = store.keptCalendar(from, to, shown)!;
+    expect(kept.days.filter((d) => d.events.length).map((d) => d.date)).toEqual(days);
+    store.stop();
+  });
+
   it("shows three items a day and +N more, which lists all of them and keeps the focus through a sync", async () => {
     const away = (n: number) => ({ id: `a${n}`, title: `Away ${n}`, starts_at: "2026-11-03", ends_at: "2026-11-03", all_day: true, source: "aquamarine", tags: [] });
     const server = fakeServer({ events: [1, 2, 3, 4, 5, 6, 7, 8].map(away) });
