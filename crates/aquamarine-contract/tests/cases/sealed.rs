@@ -1351,7 +1351,12 @@ fn key_token_create(env: &Env) -> Outcome {
 }
 
 /// `tools/call` on `/mcp` with `token`, answering the tool's text.
-fn mcp_tool(ws: &Workspace, token: &str, name: &str, arguments: Value) -> Result<String, String> {
+pub(super) fn mcp_tool(
+    ws: &Workspace,
+    token: &str,
+    name: &str,
+    arguments: Value,
+) -> Result<String, String> {
     let params = json!({ "name": name, "arguments": arguments });
     mcp_text(ws, token, "tools/call", params, "/result/content/0/text")
 }

@@ -64,13 +64,13 @@ export const occurrenceDate = (event: CalendarEvent) => dayOf(new Date(event.sta
 
 // A repeating event once for each occurrence that starts between the days
 // `from` and `to`, with a day's margin either side; any other event as it is.
-// An occurrence keeps the event's id with its own times. None until the
-// WebAssembly has loaded.
-export function occurrencesIn(event: CalendarEvent, from: string, to: string): CalendarEvent[] {
+// An occurrence keeps the event's id with its own times. An all-day event
+// without a zone repeats in `home`. None until the WebAssembly has loaded.
+export function occurrencesIn(event: CalendarEvent, from: string, to: string, home?: string): CalendarEvent[] {
   if (event.recurrence && !wasmLoaded()) return [];
   const rule = parseRule(event.recurrence);
   if (!rule) return [event];
-  const tz = zoneOf(event);
+  const tz = zoneOf(event) ?? (event.all_day ? home : undefined);
   const [starts, ends] = [new Date(seriesStart(event)), new Date(seriesEnd(event))];
   if (Number.isNaN(starts.getTime()) || Number.isNaN(ends.getTime())) return [event];
   const first = dayOf(starts, tz);

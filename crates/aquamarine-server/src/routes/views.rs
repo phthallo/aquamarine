@@ -23,6 +23,7 @@ use super::tasks::{self, Stored, Ws};
 use super::{projects, routines};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
+use crate::recurrence::Span;
 use crate::{ApiError, AppState, preferences, presence, recurrence, reports, time};
 
 pub struct ChangesController;
@@ -370,14 +371,14 @@ pub(crate) async fn day(
     })
 }
 
-/// `CalendarEvent.occurring`: the one-off events overlapping the range and
-/// each repeating event's occurrences in it, by start.
+/// `CalendarEvent.occurring`: the one-off events `span` holds and each
+/// repeating event's occurrences in it, by start.
 async fn occurring(
     conn: &mut PgConnection,
     ws: &Ws,
-    from: NaiveDateTime,
-    to: NaiveDateTime,
+    span: Span,
 ) -> Result<Vec<Event>, sqlx::Error> {
+    let (from, to) = span.reach();
     let once = sqlx::query(&format!(
         "SELECT {} FROM calendar_events WHERE account_id = $1 AND recurrence IS NULL \
          AND starts_at < $3 AND ends_at > $2 ORDER BY starts_at",
@@ -420,8 +421,16 @@ async fn occurring(
             });
         }
     }
-    events.sort_by_key(|e| e.starts_at);
-    Ok(events)
+    let mut on = Vec::with_capacity(events.len());
+    for event in events {
+        let timezone: Option<String> = event.row.try_get("timezone")?;
+        let times = (event.starts_at, event.ends_at);
+        if span.holds(times, event.row.try_get("all_day")?, timezone.as_deref()) {
+            on.push(event);
+        }
+    }
+    on.sort_by_key(|e| e.starts_at);
+    Ok(on)
 }
 
 /// `GET /today`: the date's schedule (`Day`).
@@ -443,7 +452,13 @@ async fn today(
         overdue,
         routines: routine_rows,
     } = day(&mut conn, &ws, Some(me), date).await?;
-    let events = occurring(&mut conn, &ws, from, to).await?;
+    let span = Span {
+        from,
+        to,
+        zone: ws.zone,
+        home: ws.home,
+    };
+    let events = occurring(&mut conn, &ws, span).await?;
     let inbox_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM tasks WHERE account_id = $1 AND parent_id IS NULL AND status = 'inbox' \
          AND (assignee_id IS NULL OR assignee_id = $2)",

@@ -2911,8 +2911,8 @@ async fn result(
                 "overdue": brief_tasks(tasks::serialize(conn, ws, overdue).await?),
                 "overdue_count": overdue_count,
                 "events": events
-                    .iter()
-                    .map(|e| brief(e, TODAY_EVENT_FIELDS, ws.zone))
+                    .into_iter()
+                    .map(|e| brief(&on_own_clock(e, ws), TODAY_EVENT_FIELDS, ws.zone))
                     .collect::<Vec<_>>(),
                 "routines": routines,
             })
@@ -3135,7 +3135,11 @@ fn when(record: &Value, zone: Tz, today: NaiveDate) -> Option<String> {
     };
     let all_day = record.get("all_day").and_then(Value::as_bool) == Some(true);
     if let Some(at) = text("scheduled_at").or(text("starts_at")) {
-        let local = chrono::TimeZone::from_utc_datetime(&zone, &time::parse_time(at, zone)?);
+        let clock = match text("timezone") {
+            Some(own) if all_day => recurrence::zone(Some(own), zone),
+            _ => zone,
+        };
+        let local = chrono::TimeZone::from_utc_datetime(&clock, &time::parse_time(at, clock)?);
         let day = day_words(local.date_naive(), today);
         return Some(if all_day {
             day
@@ -3191,6 +3195,10 @@ mod tests {
             ),
             (
                 json!({ "starts_at": "2026-12-21T00:00:00.000+11:00", "all_day": true }),
+                Some("Monday"),
+            ),
+            (
+                json!({ "starts_at": "2026-12-20T21:00:00.000+11:00", "all_day": true, "timezone": "Pacific/Kiritimati" }),
                 Some("Monday"),
             ),
             (

@@ -19,6 +19,7 @@ pub const CASES: &[Case] = &[
     case("calendar/events-extension-token", extension_token),
     case("calendar/show", calendar_show),
     case("calendar/show-range", calendar_range),
+    case("calendar/all-day-zones", all_day_zones),
     case("calendar/feeds", feeds),
 ];
 
@@ -492,6 +493,238 @@ fn calendar_range(env: &Env) -> Outcome {
 
     ws.get("/calendar?from=yesterday")?
         .refused(400, "dates must be YYYY-MM-DD")
+}
+
+/// All-day events are on the days they name, in whichever zone the calendar
+/// shows and wherever the range starts and ends.
+fn all_day_zones(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "timezone": "Australia/Sydney" } }),
+    )?
+    .ok()?;
+    let sydney = "Australia/Sydney";
+    // Title, zone, first day, the day after the last, rule and the days
+    // it is on. Sydney's clocks go back on 5 April, New York's on 1 November.
+    type Days = &'static [&'static str];
+    type AllDay = (
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        Days,
+    );
+    let events: [AllDay; 10] = [
+        (
+            "Leave",
+            sydney,
+            "2026-12-27",
+            "2026-12-28",
+            "",
+            &["2026-12-27"],
+        ),
+        (
+            "No zone",
+            sydney,
+            "2026-12-27",
+            "2026-12-28",
+            "",
+            &["2026-12-27"],
+        ),
+        (
+            "No length",
+            sydney,
+            "2026-12-27",
+            "2026-12-28",
+            "",
+            &["2026-12-27"],
+        ),
+        (
+            "Visit",
+            "America/New_York",
+            "2026-12-27",
+            "2026-12-28",
+            "",
+            &["2026-12-27"],
+        ),
+        (
+            "First",
+            "Pacific/Kiritimati",
+            "2026-12-27",
+            "2026-12-28",
+            "",
+            &["2026-12-27"],
+        ),
+        (
+            "Last",
+            "Etc/GMT+12",
+            "2026-12-27",
+            "2026-12-28",
+            "",
+            &["2026-12-27"],
+        ),
+        (
+            "Trip",
+            sydney,
+            "2026-12-26",
+            "2026-12-29",
+            "",
+            &["2026-12-26", "2026-12-27", "2026-12-28"],
+        ),
+        (
+            "Birthday",
+            sydney,
+            "2000-12-27",
+            "2000-12-28",
+            "yearly",
+            &["2026-12-27"],
+        ),
+        (
+            "Camp",
+            sydney,
+            "2026-04-04",
+            "2026-04-05",
+            "FREQ=DAILY;COUNT=3",
+            &["2026-04-04", "2026-04-05", "2026-04-06"],
+        ),
+        (
+            "Fair",
+            "America/New_York",
+            "2026-10-31",
+            "2026-11-01",
+            "FREQ=DAILY;COUNT=3",
+            &["2026-10-31", "2026-11-01", "2026-11-02"],
+        ),
+    ];
+    for (title, zone, first, after, rule, _) in events {
+        ws.create(
+            "/calendar_events",
+            json!({ "title": title, "timezone": zone, "all_day": true, "recurrence": rule,
+                "starts_at": format!("{first}T00:00"), "ends_at": format!("{after}T00:00") }),
+        )?;
+    }
+    // 17:00 on the 26th in New York.
+    ws.create(
+        "/calendar_events",
+        json!({ "title": "Swim", "starts_at": "2026-12-27T09:00", "ends_at": "2026-12-27T10:00" }),
+    )?;
+    // As a feed saves its events, and as they were saved before the end was
+    // the day after.
+    env.exec(
+        sqlx::query("UPDATE calendar_events SET timezone = NULL WHERE account_id = $1 AND title = 'No zone'")
+            .bind(ws.account_id),
+    )?;
+    env.exec(
+        sqlx::query("UPDATE calendar_events SET ends_at = starts_at WHERE account_id = $1 AND title = 'No length'")
+            .bind(ws.account_id),
+    )?;
+
+    let on = |from: &str, to: &str, zone: &str| -> Result<Vec<(String, String)>, String> {
+        let resp = ws.get(&format!(
+            "/calendar?from={from}&to={to}&zone={}",
+            zone.replace('+', "%2B")
+        ))?;
+        resp.status(200)?;
+        let mut found = Vec::new();
+        for day in resp.at("/days").as_array().into_iter().flatten() {
+            for event in day["events"].as_array().into_iter().flatten() {
+                let text = |value: &serde_json::Value| value.as_str().unwrap_or("").to_string();
+                found.push((text(&event["title"]), text(&day["date"])));
+            }
+        }
+        found.sort();
+        Ok(found)
+    };
+    let expected = |from: &str, to: &str, swim: &str| {
+        let all_day = events
+            .iter()
+            .flat_map(|e| e.5.iter().map(|day| (e.0, *day)));
+        let mut days: Vec<_> = all_day
+            .chain([("Swim", swim)])
+            .filter(|(_, day)| (from..=to).contains(day))
+            .map(|(title, day)| (title.to_string(), day.to_string()))
+            .collect();
+        days.sort();
+        days
+    };
+    for (zone, swim) in [
+        (sydney, "2026-12-27"),
+        ("America/New_York", "2026-12-26"),
+        ("Etc/UTC", "2026-12-26"),
+        ("Pacific/Kiritimati", "2026-12-27"),
+        ("Etc/GMT+12", "2026-12-26"),
+    ] {
+        for (from, to) in [
+            ("2026-12-21", "2026-12-31"),
+            ("2026-12-25", "2026-12-25"),
+            ("2026-12-26", "2026-12-26"),
+            ("2026-12-27", "2026-12-27"),
+            ("2026-12-28", "2026-12-28"),
+            ("2026-12-29", "2026-12-29"),
+            ("2026-04-01", "2026-04-10"),
+            ("2026-10-28", "2026-11-04"),
+        ] {
+            let (found, expected) = (on(from, to, zone)?, expected(from, to, swim));
+            if found != expected {
+                return Err(format!(
+                    "{from} to {to} in {zone}: {found:?}, expected {expected:?}"
+                ));
+            }
+        }
+    }
+
+    // Today and the AI's tools list the same days, and name them.
+    for date in ["2026-12-26", "2026-12-27", "2026-12-28"] {
+        let titles = |events: &serde_json::Value| {
+            let mut titles: Vec<_> = events
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|e| e["title"].clone())
+                .collect();
+            titles.sort_by_key(ToString::to_string);
+            titles
+        };
+        let expected: Vec<_> = expected(date, date, "2026-12-27")
+            .into_iter()
+            .map(|(title, _)| json!(title))
+            .collect();
+        let listed = titles(ws.get(&format!("/today?date={date}"))?.at("/events"));
+        let tool =
+            |name: &str, arguments: serde_json::Value| -> Result<serde_json::Value, String> {
+                let text = super::sealed::mcp_tool(&ws, &ws.token, name, arguments)?;
+                serde_json::from_str(&text).map_err(|e| format!("{name}: {e}: {text}"))
+            };
+        let brief = tool("today", json!({ "date": date }))?["events"].clone();
+        let range = tool("events_list", json!({ "from": date, "to": date }))?;
+        for (place, found) in [
+            ("/today", listed),
+            ("today", titles(&brief)),
+            ("events_list", titles(&range)),
+        ] {
+            if found != expected {
+                return Err(format!(
+                    "{place} on {date}: {found:?}, expected {expected:?}"
+                ));
+            }
+        }
+        if date == "2026-12-27" {
+            let when = |title: &str| {
+                brief
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|e| e["title"] == title)
+                    .map(|e| e["when"].clone())
+            };
+            if when("Visit") != when("Leave") {
+                return Err(format!("one day named two ways: {brief}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Serves `/school.ics` (a weekly class from tomorrow, three times, with an
