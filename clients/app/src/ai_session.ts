@@ -646,29 +646,38 @@ export class AiSession {
   }
 
   private async poll(thread: Thread, run: AiRun, generation: number) {
+    const stops = this.stops;
+    const over = () => this.stops !== stops || this.store.stale(generation);
     try {
       while (run.status === "running") {
         const heard = await this.wait(thread, run.id, this.store.live.up ? LIVE_CHECK_MS : RUN_POLL_MS);
-        if (this.store.stale(generation)) return;
+        if (over()) return;
         if (heard === "text") {
           run = thread.runs.find((r) => r.id === run.id) ?? run;
           continue;
         }
         run = await this.store.api.aiRunStatus(run.id);
-        if (this.store.stale(generation)) return;
+        if (over()) return;
         this.put(thread, run);
       }
-      await this.refreshReplaced(thread, run, generation);
+      await this.refreshReplaced(thread, run, over);
     } catch (e) {
-      if (!this.store.stale(generation)) thread.error = (e as Error).message;
+      if (!over()) thread.error = (e as Error).message;
     } finally {
-      if (!this.store.stale(generation)) {
+      if (!over()) {
         thread.busy = false;
         this.store.changed();
         void this.next(thread);
       }
     }
   }
+
+  // Follows no run any more: the store stops.
+  stop() {
+    this.stops++;
+    this.heard();
+  }
+  private stops = 0;
 
   // Runs being followed, each with what ends its wait: "text" when a piece
   // from the live stream was put in place, "ask" when the run should be
@@ -735,7 +744,7 @@ export class AiSession {
 
   // A run's proposal can replace one still waiting from an earlier run of
   // the conversation; the earlier runs are fetched again to show that.
-  private async refreshReplaced(thread: Thread, run: AiRun, generation: number) {
+  private async refreshReplaced(thread: Thread, run: AiRun, over: () => boolean) {
     if (!run.actions.length) return;
     const waiting = thread.runs.some((r) => r.id !== run.id && r.actions.some((a) => this.latest(a).status === "proposed"));
     if (!waiting) return;
@@ -746,7 +755,7 @@ export class AiSession {
       // Best effort; the earlier proposal is refused by the server if accepted.
       return;
     }
-    if (this.store.stale(generation)) return;
+    if (over()) return;
     for (const r of all) if (r.id !== run.id && thread.runs.some((x) => x.id === r.id)) this.put(thread, r);
   }
 

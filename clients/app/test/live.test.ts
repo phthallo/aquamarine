@@ -5,6 +5,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
+import { RUN_POLL_MS } from "../src/ai_session";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { needsCount } from "../src/needs";
 
@@ -134,6 +135,28 @@ describe("live stream", () => {
     await vi.waitFor(() => expect(store.ai.runs.at(-1)?.status).toBe("done"));
     expect(polled).toBe(1);
     store.stop();
+  });
+
+  it.each([
+    ["before it asks for the run", 0],
+    ["while its request for the run is out", 1]
+  ])("follows a running reply no more once the store stops %s", async (_, asked) => {
+    const ai = fakeAi(fakeServer(), []);
+    const answers: ((response: Response) => void)[] = [];
+    const fetch = (url: RequestInfo | URL, init?: RequestInit) => {
+      if (/^\/ai\/runs\/r\d+$/.test(pathOf(url))) return new Promise<Response>((resolve) => answers.push(resolve));
+      return ai.fetch(url, init);
+    };
+    const store = await Store.open(memoryStorage(signedIn), { fetch, session: memoryStorage() });
+    await store.refresh();
+    expect(await store.ai.ask("Say hello", {})).toBe(true);
+    await vi.waitFor(() => expect(answers).toHaveLength(asked));
+    store.stop();
+
+    answers[0]?.(json({ ...store.ai.runs.at(-1), reply: "Hello" }));
+    await new Promise((r) => setTimeout(r, 2 * RUN_POLL_MS));
+    expect(answers).toHaveLength(asked);
+    expect(store.ai.runs.at(-1)?.reply).not.toBe("Hello");
   });
 
   it("counts what a run no thread here follows left for Needs you once it ends", async () => {
