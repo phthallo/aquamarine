@@ -86,9 +86,9 @@ A finished row has the icon and the title of a running row, the result, and when
 11. "Notified you", when it changed nothing but sent the member a notification;
 12. "No changes".
 
-The [Runs tab](../workflows.md#the-runs-tab) uses the same words for one run. A row here counts the whole session.
+The [Runs tab](../workflows.md#the-runs-tab) uses the same words for one run. A row here counts a workflow's whole session.
 
-A conversation or a session is one row with the title of its last run, and the changes of all its runs are counted. A run that failed has a second line with the cause (the error's first line, or "Step 2 stopped: …" without what the steps before it gave), and then "2 to review" when it also left changes to decide: "No model key. 2 to review". Where the line is short, the error is cut and "2 to review" stays whole. A run with changes has a second line that names the first one to review, else the first that failed, else the first that a device has yet to save, else the first one made: "Dentist: place to Harris Street, and 1 more". Before it stands "2 to review. ", "1 failed. " or "2 to review, 1 failed. " on a row that reads "Needs an answer". A row that reads "2 changes, 1 failed" has "Stopped. " or "Waiting for a device. " there when that is so too. A stopped run that changed nothing has "Notification sent" or "2 notifications sent" on its second line. Other rows have one line. The AI's reply is not shown.
+A workflow's session is one row that counts the changes of all its runs. A conversation is one row with its last question as the title and the result of that question: after a dismissed change, a follow-up that changes nothing reads "No changes". Changes from earlier questions are counted only while they are still to review. A run that failed has a second line with the cause (the error's first line, or "Step 2 stopped: …" without what the steps before it gave), and then "2 to review" when it also left changes to decide: "No model key. 2 to review". Where the line is short, the error is cut and "2 to review" stays whole. A run with changes has a second line that names the first one to review, else the first that failed, else the first that a device has yet to save, else the first one made: "Dentist: place to Harris Street, and 1 more". Before it stands "2 to review. ", "1 failed. " or "2 to review, 1 failed. " on a row that reads "Needs an answer". A row that reads "2 changes, 1 failed" has "Stopped. " or "Waiting for a device. " there when that is so too. A stopped run that changed nothing has "Notification sent" or "2 notifications sent" on its second line. Other rows have one line. The AI's reply is not shown.
 
 A workflow's runs that left nothing (no change made, failed or to review, no notification, no question and no retry to come) are one row at the place of the latest, with "×3" beside the workflow's name. Those that read "Dismissed" are another such row, those that read "Undone" another, and those that failed with the same cause and left nothing another.
 
@@ -125,12 +125,12 @@ Pressing a row that reads "Needs an answer" opens Today's "Needs you" tab with t
 | `runs` | How many conversations or sessions the item stands for. Over 1 only for a workflow's that left nothing. |
 | `asks` | True when the run ended with a question to the member that is in "Needs you". |
 | `retrying` | True when the run failed and the server runs it once more within 5 minutes. |
-| `made` | How many changes it made, with those that the app saves without asking. This and the counts below are of all runs of the conversation or session in the 7 days. |
+| `made` | How many changes it made, with those that the app saves without asking. For a workflow's session, this and the counts below are of all its runs in the 7 days. For a conversation, they are of its last run. |
 | `saving` | How many of `made` a device has yet to save. |
 | `undone`, `dismissed` | How many of its changes were undone, and how many the member dismissed. |
 | `failed` | How many of its changes could not be made. |
 | `sent` | How many notifications it sent the member. `made` leaves them out. |
-| `proposed` | How many other changes it proposed that are not decided. |
+| `proposed` | How many other changes it proposed that are not decided, with those of a conversation's earlier runs. |
 | `waiting` | How many of its changes wait for a review in "Needs you". The changes of a workflow on Suggest are not counted: they show where they apply. |
 | `change` | `{tool, remote, summary}` of the first change in `proposed`, else of the first in `failed`, else of the first in `saving`, else of the first in `made`, else null. The summary is cut to 120 characters. |
 | `summary` | The cause of a failed run, cut to 120 characters, else empty. |
