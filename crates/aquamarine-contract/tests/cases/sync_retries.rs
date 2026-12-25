@@ -1372,18 +1372,42 @@ fn own_task_not_moved(env: &Env) -> Outcome {
     let task = ws.create("/tasks", json!({ "title": "Water the plants" }))?;
     until("the task's link", || Ok(links(env, connection)? == 2))?;
     retry(env, &task)?;
+    let state = || -> Result<String, String> {
+        let row: String = env.scalar(
+            sqlx::query_scalar(
+                "SELECT row_to_json(c)::text FROM (SELECT clock_timestamp() AS at, status, \
+                 last_error, sync_cursor, last_synced_at, updated_at, \
+                 (SELECT json_agg(row_to_json(l)) FROM sync_links l WHERE l.connection_id = connections.id) AS links, \
+                 (SELECT json_agg(row_to_json(a)) FROM sync_adds a WHERE a.connection_id = connections.id) AS adds, \
+                 (SELECT json_agg(json_build_object('title', t.title, 'project', t.project_id)) FROM tasks t WHERE t.account_id = connections.account_id) AS tasks, \
+                 (SELECT json_agg(row_to_json(q)) FROM queue_jobs q WHERE q.args::text LIKE '%' || connections.id::text || '%') AS jobs \
+                 FROM connections WHERE id = $1) c",
+            )
+            .bind(connection),
+        )?;
+        let held = services.held.lock().unwrap();
+        let items: Vec<String> = held
+            .items
+            .iter()
+            .map(|i| format!("{} project={} changed={}", i.content, i.project, i.changed))
+            .collect();
+        Ok(format!("changes={} items={items:?} {row}", held.changes))
+    };
+    let before = state()?;
     // The push kept the cursor from after its own add.
     services.set(|held| {
         held.changes += 1;
         held.items[0].changed = held.changes;
     });
     // Only the search for the Inbox asks for nothing but the projects.
-    services.holding(
-        env,
-        "resource_types=%5B%22projects%22%5D",
-        || pull(env, connection),
-        || Ok(()),
-    )?;
+    services
+        .holding(
+            env,
+            "resource_types=%5B%22projects%22%5D",
+            || pull(env, connection),
+            || Ok(()),
+        )
+        .map_err(|e| format!("{e}\nBEFORE {before}\nAFTER {:?}", state()))?;
     if in_project(env, &task)? {
         return Err("the task moved to the Inbox project".into());
     }
