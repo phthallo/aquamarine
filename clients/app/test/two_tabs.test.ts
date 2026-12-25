@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
-import { fakeServer, memoryStorage } from "./fake_server.js";
+import { newPiece } from "../src/capture_kinds";
+import { newTrayDraft } from "../src/tray_draft";
+import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 
 // Tabs of one browser: localStorage shared, sessionStorage each their own.
 type Shared = ReturnType<typeof memoryStorage>;
@@ -269,6 +271,72 @@ describe("two tabs", () => {
     expect(storage.getItem("token")).toBe("tok2");
     const kept = Array.from({ length: storage.length }, (_, i) => storage.key(i)!).filter((k) => k.startsWith("outbox:https://s|a1|u1|"));
     expect(kept.map((k) => storage.getItem(k)).join()).toContain("Call mum");
+  });
+});
+
+describe("a file that only another window holds", () => {
+  // Window b holds one for Personal, as jsdom has no IndexedDB to keep it in.
+  async function heldByB() {
+    const { server, a, b } = await twoTabs();
+    server.state.members.find((m: { you: boolean }) => m.you).role = "member";
+    server.state.uploadsUnreachable = true;
+    void b.attachments.add(new File(["ridge"], "ridge.png", { type: "image/png" }), { insert: () => {}, replace: () => {} }, "p1");
+    await vi.waitFor(() => expect(b.heldFiles(false)).toBe(1));
+    const { pending } = await a.requestCode("ada@example.com");
+    return { server, a, b, remove: () => a.deleteAccount(SIGN_IN_CODE, pending) };
+  }
+  const refusal = "Another window has 1 file that hasn't uploaded yet. Upload or discard it there, then try again.";
+
+  it("stops an account deletion from any workspace, also once that window stopped syncing, until it is discarded", async () => {
+    webLocks();
+    const { server, a, b, remove } = await heldByB();
+    await a.switchWorkspace("a2");
+    await expect(remove()).rejects.toThrow(refusal);
+    b.stop();
+    await expect(remove()).rejects.toThrow(refusal);
+    expect(server.state.accountDeleted).toBe(false);
+    b.attachments.discard(b.attachments.uploads[0].id);
+    // Someone else's, who used that window before.
+    const draft = newTrayDraft();
+    draft.pieces[1]([newPiece(new File(["summit"], "summit.png", { type: "image/png" }))]);
+    b.trayDrafts.set("https://s|a1|u2|draft", draft);
+    await remove();
+    expect(server.state.accountDeleted).toBe(true);
+  });
+
+  it("stops leaving only the workspace it is for", async () => {
+    webLocks();
+    const { a } = await heldByB();
+    await expect(a.leaveMembership()).rejects.toThrow(refusal);
+    await a.switchWorkspace("a2");
+    await a.leaveMembership();
+    expect(a.accountId).not.toBe("a2");
+  });
+
+  it("isn't looked for where windows can't ask each other", async () => {
+    webLocks();
+    vi.stubGlobal("BroadcastChannel", undefined);
+    try {
+      const { server, remove } = await heldByB();
+      await remove();
+      expect(server.state.accountDeleted).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("may be in a window that doesn't answer, so that one has to close first", async () => {
+    const locks = webLocks();
+    const { server, a } = await twoTabs();
+    const silent = "aquamarine:tab:silent";
+    void (navigator as unknown as { locks: { request(name: string, options: object, run: () => Promise<never>): Promise<unknown> } }).locks.request(silent, {}, () => new Promise(() => {}));
+    const { pending } = await a.requestCode("ada@example.com");
+    await expect(a.deleteAccount(SIGN_IN_CODE, pending)).rejects.toThrow("Another window didn't answer. Close it, then try again.");
+    expect(server.state.accountDeleted).toBe(false);
+    locks.close(silent);
+    await vi.waitFor(() => expect(locks.tabs()).not.toContain(silent));
+    await a.deleteAccount(SIGN_IN_CODE, pending);
+    expect(server.state.accountDeleted).toBe(true);
   });
 });
 

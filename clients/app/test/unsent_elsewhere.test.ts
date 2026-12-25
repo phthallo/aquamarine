@@ -15,7 +15,7 @@ const OUTBOXES = "aquamarine_outbox";
 beforeAll(() => { vi.stubGlobal("indexedDB", device.indexedDB); });
 afterEach(() => {
   vi.restoreAllMocks();
-  device.state.silent = "";
+  Object.assign(device.state, { silent: "", unreadable: false });
   device.empty();
 });
 afterAll(() => { vi.unstubAllGlobals(); });
@@ -106,6 +106,42 @@ describe("leaving a workspace", () => {
     expect(await store.readKept(key)).not.toBeNull();
     await leave();
     await vi.waitFor(async () => expect(await store.readKept(key)).toBeNull());
+    store.stop();
+  });
+
+  it.each(["fails from the start", "fails later"])("goes ahead where IndexedDB %s, once the person was told", async (when) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    device.state.unreadable = when === "fails from the start";
+    const { storage, store } = await member();
+    await vi.waitFor(() => expect(store.outboxAtRisk).toBe(device.state.unreadable));
+    device.state.unreadable = true;
+    // Another window's, which had to keep it outside IndexedDB.
+    storage.setItem("outbox:https://s|a1|u1|tab-other", task("Call mum"));
+    await expect(store.leaveMembership(false, await store.unsendable(false))).rejects.toThrow("1 change hasn't synced yet. Try again once it has.");
+    storage.removeItem("outbox:https://s|a1|u1|tab-other");
+
+    await expect(store.leaveMembership()).rejects.toThrow("This device couldn't check for files that haven't uploaded yet. Restart Aquamarine to check again, or try again to delete any there are.");
+    const unsendable = await store.unsendable(false);
+    await expect(store.leaveMembership(false, { ...unsendable, unchecked: ["files"] })).rejects.toThrow("This device couldn't check for changes that haven't synced yet. Restart Aquamarine to check again, or try again to delete any there are.");
+    expect(store.accountId).toBe("a1");
+    expect(alsoDeleted(unsendable)).toBe("Any files that haven't uploaded yet are deleted too, as this device couldn't check for them. Any changes that haven't synced yet are deleted too, as this device couldn't check for them.");
+    await store.leaveMembership(false, unsendable);
+    expect(store.accountId).not.toBe("a1");
+    store.stop();
+  });
+
+  it("deletes the changes it couldn't check for where IndexedDB has recovered", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { store: before } = await member();
+    await before.writeKept("https://s|a1|u1|tab-other", task("Call mum"));
+    before.stop();
+    device.state.unreadable = true;
+    const { store } = await member();
+    await vi.waitFor(() => expect(store.outboxAtRisk).toBe(true));
+    const unsendable = await store.unsendable(false);
+    device.state.unreadable = false;
+    await store.leaveMembership(false, unsendable);
+    await vi.waitFor(() => expect(device.stored(OUTBOXES)).not.toContain("Call mum"));
     store.stop();
   });
 
