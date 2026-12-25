@@ -11,6 +11,7 @@ use super::executor::{self, Failure};
 use super::toolbox::{self, Tool, Wrong};
 use super::workspace::versions;
 use super::{actions, agent, servers};
+use crate::queue::boxed;
 use crate::routes::tasks::Ws;
 use crate::{ApiError, params, time};
 
@@ -641,43 +642,44 @@ pub(super) async fn run(
         )));
     }
     super::step::store_one(&mut conn, by.0, &tool).await;
-    if super::rule_passes::is_pass(&tool.name) {
+    let (name, saves) = (tool.name.as_str(), step.saves);
+    if super::rule_passes::is_pass(name) {
         drop(conn);
-        return super::rule_passes::run(pool, by, &tool.name, step.saves).await;
+        return boxed(|| super::rule_passes::run(pool, by, name, saves)).await;
     }
     let workspace = agent::account(&mut conn, account).await?;
     let ws = Ws::new(&workspace, time::zone_of(&workspace.preferences));
     // A task agent's rule pass works out its changes itself and records
     // each one as this step would, so the pass never waits for the member.
-    if super::workspace::task_agents::SCANS.contains(&tool.name.as_str()) {
+    if super::workspace::task_agents::SCANS.contains(&name) {
         drop(conn);
-        return super::workspace::task_agents::scan(pool, by, &tool.name, step.saves, &ws).await;
+        return boxed(|| super::workspace::task_agents::scan(pool, by, name, saves, &ws)).await;
     }
-    if super::workspace::resurfacing::SCANS.contains(&tool.name.as_str()) {
+    if super::workspace::resurfacing::SCANS.contains(&name) {
         drop(conn);
-        return super::workspace::resurfacing::scan(pool, by, &tool.name, step.saves, &ws).await;
+        return boxed(|| super::workspace::resurfacing::scan(pool, by, name, saves, &ws)).await;
     }
-    if super::workspace::people_pages::SCANS.contains(&tool.name.as_str()) {
+    if super::workspace::people_pages::SCANS.contains(&name) {
         drop(conn);
-        return super::workspace::people_pages::scan(pool, by, &tool.name, step.saves, &ws).await;
+        return boxed(|| super::workspace::people_pages::scan(pool, by, name, saves, &ws)).await;
     }
-    if super::workspace::study_agents::SCANS.contains(&tool.name.as_str()) {
+    if super::workspace::study_agents::SCANS.contains(&name) {
         drop(conn);
-        return super::workspace::study_agents::scan(pool, by, &tool.name, step.saves, &ws).await;
+        return boxed(|| super::workspace::study_agents::scan(pool, by, name, saves, &ws)).await;
     }
-    if super::workspace::studio_agents::SCANS.contains(&tool.name.as_str()) {
+    if super::workspace::studio_agents::SCANS.contains(&name) {
         drop(conn);
-        return super::workspace::studio_agents::scan(pool, by, &tool.name, step.saves, &ws).await;
+        return boxed(|| super::workspace::studio_agents::scan(pool, by, name, saves, &ws)).await;
     }
-    if super::workspace::dev_agents::SCANS.contains(&tool.name.as_str()) {
+    if super::workspace::dev_agents::SCANS.contains(&name) {
         drop(conn);
-        return super::workspace::dev_agents::scan(pool, by, &tool.name, step.saves, &ws).await;
+        return boxed(|| super::workspace::dev_agents::scan(pool, by, name, saves, &ws)).await;
     }
     let mut args = tool.sent_args(&Value::Object(sent));
     if let Err(message) = agent::keep_day(&tool, &mut args, ws.zone) {
         return Ok(Err(format!("The step could not be run: {message}.")));
     }
-    record(pool, conn, by, &tool, args, step.saves, &ws).await
+    boxed(|| record(pool, conn, by, &tool, args, saves, &ws)).await
 }
 
 /// Records `tool` with `args` as a change of run `by`, and saves it at once
@@ -777,7 +779,7 @@ pub(super) async fn save_now(
     drop(conn);
     let mut tx = pool.begin().await?;
     let row = actions::locked(&mut tx, user, account, &action.to_string()).await?;
-    match executor::apply_fixed(&mut tx, &row, ws).await {
+    match boxed(|| executor::apply_fixed(&mut tx, &row, ws)).await {
         Ok(events) => {
             let row = actions::reload(&mut tx, action).await?;
             tx.commit().await?;

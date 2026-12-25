@@ -42,6 +42,7 @@ use super::toolbox::RESULT_LIMIT;
 use crate::changes::Changes;
 use crate::key_ring::{KeySource, Keys};
 use crate::params::{self, Params};
+use crate::queue::boxed;
 use crate::routes::pages::publications::{self, DISPLAY, Publisher};
 use crate::routes::pages::vault::file_name;
 use crate::routes::pages::{archive_page, canvas, lock, restore_page, save_page, system_folder};
@@ -1020,7 +1021,8 @@ pub(super) async fn run(
         }
         _ => None,
     };
-    let mut reply = reply(result(conn, ws, keys.as_ref(), writes, name, args).await)?;
+    let answer = boxed(|| result(conn, ws, keys.as_ref(), writes, name, args)).await;
+    let mut reply = reply(answer)?;
     reply.outdated = writes.outdated;
     reply.replaced = writes.replaced.take();
     Ok(reply)

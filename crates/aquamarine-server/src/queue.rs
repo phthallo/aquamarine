@@ -16,6 +16,7 @@
 //! Job arguments are ids and plain values, never secrets: they sit in the
 //! table in clear text.
 use std::collections::HashMap;
+use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -40,6 +41,22 @@ const MAINTENANCE: Duration = Duration::from_secs(60);
 const SCHEDULER: Duration = Duration::from_secs(10);
 /// How long a graceful stop waits for running jobs.
 const STOP_GRACE: Duration = Duration::from_secs(10);
+
+/// A future that is kept on the heap.
+pub(crate) type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// The future that `make` returns, on the heap. A debug build gives an
+/// `async fn` a stack frame that holds several copies of every future it
+/// awaits, and the frames of one job add up to more than a worker thread's
+/// 2 MB. This function is never inlined, so its own copy of the future is off
+/// the stack before the future runs.
+#[inline(never)]
+pub(crate) fn boxed<'a, F>(make: impl FnOnce() -> F) -> Boxed<'a, F::Output>
+where
+    F: Future + Send + 'a,
+{
+    Box::pin(make())
+}
 
 /// One job to enqueue.
 pub(crate) struct Job {
