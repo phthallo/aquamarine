@@ -749,7 +749,8 @@ fn not_confirmed(env: &Env) -> Outcome {
 }
 
 /// Google refuses a permission: the card and the run learn it in the
-/// server's own words, since Google's can quote the mail.
+/// server's own words, since Google's can quote the mail. A workflow's tool
+/// step saves it as a sign-in that is needed.
 fn permission_refused(env: &Env) -> Outcome {
     const REFUSED: &str = "Gmail refused permission. Sign in to it again.";
     let gmail = Gmail::start()?;
@@ -765,6 +766,18 @@ fn permission_refused(env: &Env) -> Outcome {
     let unsaved = send(&ws, action, body)?;
     unsaved.refused(409, REFUSED)?;
     unsaved.same("/action/reply/state", json!("waiting"))?;
+
+    let search = named(server, "gmail_search_threads");
+    let step = ws.create(
+        "/workflows",
+        json!({ "name": "Search", "level": "auto", "tool": search, "tool_arguments": { "query": "in:inbox" },
+                "remote_server_ids": [server.to_string()] }),
+    )?;
+    let started = ws.post(&format!("/workflows/{step}/run"), json!({}))?;
+    let failed = finished(&ws, started.at("/run_id").as_str().ok_or("no run_id")?)?;
+    failed.same("/error", json!(REFUSED))?;
+    failed.same("/failure/cause", json!("sign_in"))?;
+    failed.same("/failure/service", json!("gmail"))?;
 
     let model = Model::start(&ws, move |at, _| match at {
         0 => vec![("find_tools".into(), json!({ "query": "gmail" }))],

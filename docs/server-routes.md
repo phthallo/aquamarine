@@ -2493,8 +2493,10 @@ only on a workflow whose `remote_server_ids` includes that server. The
 workflow stores that name, so a tool whose server is renamed, removed, turned
 off or signed out is no longer in the list, and a run of the workflow fails
 ("The tool <name> is no longer available.", "<server> is turned
-off.", "Sign in to <server> first."). A write checks the tool and its
-arguments when the tool, the arguments or the servers change: the tool must
+off.", "Sign in to <server> first."). When the member is signed
+out, the call shows that the sign-in has ended or Gmail refuses permission, the
+run's `failure` has the cause `sign_in`, and for a listed service its key as `service`. A write checks
+the tool and its arguments when the tool, the arguments or the servers change: the tool must
 be one of that list, and the arguments must fit its input schema with no
 argument the schema does not declare ("Id is required", "Title and Starts at
 are required", "Id is not a string", "Tags has a value that is not a string",

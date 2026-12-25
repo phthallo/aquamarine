@@ -1954,7 +1954,8 @@ const FRESH_TOKENS: &str = r#"{"access_token":"contract-fresh","token_type":"Bea
 /// When an MCP server refuses the access token, the session trades the
 /// refresh token for a new one, keeps it and asks again. When the
 /// authorization server refuses the refresh token, the tokens are dropped
-/// and the server needs a new sign-in.
+/// and the server needs a new sign-in. A workflow whose tool step meets that,
+/// in the call or because the tool is already gone, saves it as the cause.
 fn server_oauth_refresh(env: &Env) -> Outcome {
     use super::integrations::{Jar, browse, location, query_param, redirects_to_path};
     use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -2038,7 +2039,75 @@ fn server_oauth_refresh(env: &Env) -> Outcome {
             }
         }
 
+        let row = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+        let write = format!("wiki_{}__write", &id[..4]);
+        let steps = ws.create(
+            "/workflows",
+            json!({ "name": "File it", "level": "auto", "remote_server_ids": [id], "steps": [
+                { "kind": "tool", "tool": "tasks_create", "arguments": { "title": "Buy soil" } },
+                { "kind": "tool", "tool": write, "arguments": {} },
+            ] }),
+        )?;
+        let one = ws.create(
+            "/workflows",
+            json!({ "name": "Write", "level": "auto", "remote_server_ids": [id], "tool": write, "tool_arguments": {} }),
+        )?;
+        let fails = |workflow: &str, error: &str, failure: Value| -> Outcome {
+            ws.post(&format!("/workflows/{workflow}/run"), json!({}))?
+                .status(201)?;
+            let run = step_run(&ws, workflow, 1)?;
+            let mut saved = run["failure"].clone();
+            if let Some(saved) = saved.as_object_mut() {
+                saved.remove("at");
+            }
+            let told = run["error"].as_str().is_some_and(|e| e.ends_with(error));
+            if !told || saved != failure {
+                return Err(format!("the run whose service is signed out: {run}"));
+            }
+            Ok(())
+        };
+
+        // An older server of the same name, also signed out, isn't blamed.
+        env.exec(
+            sqlx::query(
+                "INSERT INTO remote_mcp_servers (user_id, name, url, preset, auth_kind, created_at, updated_at) \
+                 SELECT user_id, name, url, 'slack', auth_kind, created_at - interval '1 day', updated_at \
+                 FROM remote_mcp_servers WHERE id = $1",
+            )
+            .bind(row),
+        )?;
+
         phase.store(2, Ordering::Relaxed);
+        let tokens: Option<String> = env.scalar(
+            sqlx::query_scalar("SELECT oauth_tokens FROM remote_mcp_servers WHERE id = $1")
+                .bind(row),
+        )?;
+        fails(
+            &steps,
+            "Step 2 stopped: Wiki needs you to sign in again.",
+            json!({ "cause": "sign_in", "tool": write, "step": 2, "steps": 2 }),
+        )?;
+        // As a listed service, it has a page of its own in Settings.
+        env.exec(
+            sqlx::query("UPDATE remote_mcp_servers SET preset = 'linear' WHERE id = $1").bind(row),
+        )?;
+        fails(
+            &one,
+            "Sign in to Wiki first.",
+            json!({ "cause": "sign_in", "service": "linear", "tool": write }),
+        )?;
+        env.exec(
+            sqlx::query(
+                "UPDATE remote_mcp_servers SET preset = NULL, oauth_tokens = $2 WHERE id = $1",
+            )
+            .bind(row)
+            .bind(tokens),
+        )?;
+        env.exec(
+            sqlx::query("DELETE FROM remote_mcp_servers WHERE preset = 'slack' AND user_id = (SELECT user_id FROM remote_mcp_servers WHERE id = $1)")
+                .bind(row),
+        )?;
+
         let failed = ws.post(&refresh, json!({}))?;
         failed.refused(422, "Wiki needs you to sign in again.")?;
         failed.same("/server/status", json!("needs_sign_in"))?;

@@ -8,18 +8,24 @@ const USE_AI = { label: "Behaviour", href: "#/settings/behaviour" };
 
 // Causes that the same request meets again: the page that fixes each, or none.
 const FIXES: Partial<Record<FailureCause, { label: string; href: string } | null>> = {
-  key: MODELS, model: MODELS, balance: MODELS, limit: LIMITS, ai_off: USE_AI, access: null, too_long: null, refused: null
+  key: MODELS, model: MODELS, balance: MODELS, limit: LIMITS, ai_off: USE_AI, access: null, too_long: null, refused: null,
+  sign_in: { label: "MCP servers", href: "#/settings/models-and-tools/mcp-servers" }
 };
-export const fixOf = (run: AiRun) => (run.failure?.cause ? FIXES[run.failure.cause] : undefined);
+export const fixOf = (run: AiRun) => {
+  const { cause, service } = run.failure ?? {};
+  if (cause === "sign_in" && service) return { label: "Reconnect", href: `#/settings/integrations/${service}` };
+  return cause && FIXES[cause];
+};
 
 // Whether "Try again" is offered for a run: it failed on something that can
 // pass, and a new run would not make changes a second time that are in place
 // or that a device is about to save, by it or by another try of it. The
-// server refuses the same ones (`may_repeat`). `actions` are its latest. In a
-// `chat` it stands beside the Models link too, because the message would
-// have to be typed again.
+// server refuses the same ones (`may_repeat`). `actions` are its latest. It
+// stands beside the link to a service, for after the sign-in, and in a `chat`
+// beside the Models link too, because the message would have to be typed again.
 export const mayRetry = (run: AiRun, actions: AiAction[], chat = false) =>
-  run.status === "failed" && !run.retrying && !run.tried_again && (fixOf(run) === undefined || (chat && fixOf(run) === MODELS))
+  run.status === "failed" && !run.retrying && !run.tried_again
+  && (fixOf(run) === undefined || run.failure?.cause === "sign_in" || (chat && fixOf(run) === MODELS))
   && !actions.some((a) => a.status === "applied" || (a.status === "proposed" && a.auto_apply));
 
 // A run's error without the outputs of the steps before the one that stopped,
