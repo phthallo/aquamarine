@@ -123,6 +123,7 @@ export abstract class StoreSync extends StoreSession {
 
   override stop() {
     this.live.close();
+    this.ai.stop();
     super.stop();
   }
 
