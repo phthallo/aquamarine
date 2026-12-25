@@ -54,8 +54,12 @@ function stored(a: AskLater): AskLater[] {
 }
 
 // Tells rows apart. `key` can't: it is the key of the dismissal kept on the
-// server, and two tasks "on friday" share it.
-export const askKey = (a: Pick<AskLater, "pageId" | "key" | "about">) => `${a.pageId}:${a.key}:${a.about?.title ?? ""}`;
+// server, and two tasks "on friday" share it, or a task and an event. A record
+// goes by its id, as its name can change.
+export function askKey({ pageId, key, kind, as, about }: Pick<AskLater, "pageId" | "key" | "kind" | "as" | "about">) {
+  const what = about?.record ?? (about?.title ?? about?.names?.[0] ?? "").toLowerCase();
+  return [pageId, key, kind, as ?? "", what, about?.day ?? "", about?.time ?? ""].join(":");
+}
 
 export const askTitle = (a: AskLater, note: string) => `${a.label} ${a.label.startsWith("Add ") ? "from" : "in"} ${note}`;
 
@@ -74,7 +78,7 @@ function parts(account: string) {
 // comes back from the note's kept answers when the note is opened.
 export function askLater(store: Store): AskLater[] {
   const { stored, memory } = parts(store.accountId ?? "");
-  return [...stored, ...memory];
+  return [...stored, ...memory].filter((a, i, all) => all.findIndex((b) => askKey(b) === askKey(a)) === i);
 }
 
 // Whether some of the list is in memory only, as where notes are encrypted.
@@ -89,9 +93,17 @@ function change(store: Store, account: string, out: (a: AskLater) => boolean, ad
 // The note's entries become `items`, what is unanswered as it closes.
 // `account`: the note's workspace, which may no longer be the open one.
 export function keepAskLater(store: Store, pageId: string, items: AskItem[], sealed: boolean, account = store.accountId ?? "") {
-  // The AI and the device can propose one thing over the same words.
-  const kept = items.flatMap(labelled).filter((a, i, all) => all.findIndex((b) => b.label === a.label && b.text === a.text && wordsOf(b) === wordsOf(a)) === i);
-  const added = kept.map((i) => ({ ...i, pageId, ...(i.kind === "person" ? { rules: PERSON_RULES } : {}) }));
+  // The AI and the device can propose one thing over the same words, and one
+  // of them may lack the record, the day or the time. The one with more stays.
+  const fields = ["record", "day", "time"] as const;
+  const differ = (a: AskItem, b: AskItem) => fields.some((f) => a.about?.[f] && b.about?.[f] && a.about[f] !== b.about[f]);
+  const known = (a: AskItem) => fields.filter((f) => a.about?.[f]).length;
+  const all = items.flatMap(labelled);
+  const kept: typeof all = [];
+  for (const a of [...all].sort((x, y) => known(y) - known(x))) {
+    if (!kept.some((b) => b.label === a.label && b.text === a.text && wordsOf(b) === wordsOf(a) && !differ(a, b))) kept.push(a);
+  }
+  const added = all.filter((a) => kept.includes(a)).map((i) => ({ ...i, pageId, ...(i.kind === "person" ? { rules: PERSON_RULES } : {}) }));
   // The caller's `sealed` may be from before the encryption.
   change(store, account, (a) => a.pageId === pageId, added, !sealed && keysFor(store).notesPlainIn(account));
 }

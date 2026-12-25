@@ -6,10 +6,11 @@ import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import NeedsYou from "../src/screens/needs_you";
 import { watchFocus } from "../src/focus_return";
-import { changeLine, countLabel, dismissQuestion, needsCount, putOff, refreshNeeds, setQuestionToShow, setTitle, waitingCards } from "../src/needs";
+import { changeLine, countLabel, dismissQuestion, needsCount, putOff, refreshNeeds, setQuestionToShow, setTitle, takeBack, waitingCards } from "../src/needs";
 import * as needs from "../src/needs";
 import { needsWords } from "../src/needs_words";
 import { askDetail, askLater, askTitle, dismissAskLater, keepAskLater, openAskLater, type AskItem } from "../src/ask_later";
+import { PERSON_RULES } from "../src/ai_answers";
 import { CORE, keysFor } from "../src/collection_keys";
 import { loadAccepted, saveAccepted, type Accepted } from "../src/screens/suggest_records";
 import { clearNote } from "../src/notify";
@@ -746,23 +747,24 @@ describe("Suggestions to answer", () => {
   const LONG = "Ask the hall about the projector, the spare chairs, the parking and who locks up after the meetup on friday";
   const device = (kind: AskItem["kind"], text: string, about: NonNullable<AskItem["about"]>): AskItem => ({ key: `local|date|${text}`, kind, text, about });
   const ai = (kind: AskItem["kind"], text: string, about: NonNullable<AskItem["about"]>, as?: AskItem["kind"]): AskItem => ({ key: `ai|${kind}|${text}`, kind, text, about, ...(as ? { as } : {}) });
-  const kinds: [string, AskItem, string | null, string][] = [
-    ["a task from a day", device("task", "on friday", { title: "Call the landlord", day: "2027-01-15" }), "Add task “Call the landlord” from Week", "on friday"],
-    ["a task over its whole sentence", ai("task", "Call the landlord", { title: "Call the landlord" }), "Add task “Call the landlord” from Week", ""],
+  // Last, for one of each kind: what else can be proposed over the same words.
+  const kinds: [string, AskItem, string | null, string, AskItem["about"]?][] = [
+    ["a task from a day", device("task", "on friday", { title: "Call the landlord", day: "2027-01-15" }), "Add task “Call the landlord” from Week", "on friday", { title: "Call the landlord", day: "2027-01-22" }],
+    ["a task over its whole sentence", ai("task", "Call the landlord", { title: "Call the landlord" }), "Add task “Call the landlord” from Week", "", { title: "Ring the landlord" }],
     ["a task after words that add nothing", ai("task", "please call the landlord.", { title: "Call the landlord" }), "Add task “Call the landlord” from Week", ""],
-    ["an event with a time", ai("event", "Dentist tuesday 2pm", { title: "Dentist", day: "2027-01-12", time: "14:00" }), "Add event “Dentist” from Week", "Dentist tuesday 2pm"],
-    ["a new person", ai("person", "Sam", { names: ["Sam"], record: null }), "Add person “Sam” from Week", ""],
+    ["an event with a time", ai("event", "Dentist tuesday 2pm", { title: "Dentist", day: "2027-01-12", time: "14:00" }), "Add event “Dentist” from Week", "Dentist tuesday 2pm", { title: "Dentist", day: "2027-01-12", time: "02:00" }],
+    ["a new person", ai("person", "Sam", { names: ["Sam"], record: null }), "Add person “Sam” from Week", "", { names: ["Sam Ito"], record: null }],
     ["a person named as a month", ai("person", "April", { names: ["April"], record: null }), "Add person “April” from Week", ""],
-    ["a person already in People", ai("person", "Sam", { names: ["Sam"], record: "people/s1" }, "link"), "Link “Sam” in Week", ""],
-    ["a new note", ai("note", "Trip budget", { names: ["Trip budget"], record: null }), "Add note “Trip budget” from Week", ""],
-    ["a link", device("link", "Trip", { names: ["Trip", "Trip budget"], record: "n7" }), "Link “Trip” in Week", ""],
+    ["a person already in People", ai("person", "Sam", { names: ["Sam"], record: "people/s1" }, "link"), "Link “Sam” in Week", "", { names: ["Sam"], record: "people/s2" }],
+    ["a new note", ai("note", "Trip budget", { names: ["Trip budget"], record: null }), "Add note “Trip budget” from Week", "", { names: ["Trip budget 2027"], record: null }],
+    ["a link", device("link", "Trip", { names: ["Trip", "Trip budget"], record: "n7" }), "Link “Trip” in Week", "", { names: ["Trip", "Trip budget"], record: "n8" }],
     ["a link to a code", device("link", "Q3", { names: ["Q3"], record: "n8" }), "Link “Q3” in Week", ""],
-    ["a tag", device("link", "budget", { names: ["budget"], record: "#budget" }), "Tag “budget” in Week", ""],
+    ["a tag", device("link", "budget", { names: ["budget"], record: "#budget" }), "Tag “budget” in Week", "", { names: ["budget"], record: "#budgets" }],
     ["a link to a note named by a number", device("link", "42", { names: ["42"], record: "n8" }), "Link “42” in Week", ""],
     ["a link to a note named by a year", device("link", "1984", { names: ["1984"], record: "n8" }), "Link “1984” in Week", ""],
     ["a new note named by a year", ai("note", "1984", { names: ["1984"], record: null }), "Add note “1984” from Week", ""],
     ["a link to a word that says little", device("link", "todo", { names: ["todo", "Todo"], record: "n8" }), "Link “todo” in Week", ""],
-    ["a task that is a link to an open one", ai("task", "Pay rent", { title: "Pay rent" }, "link"), "Link “Pay rent” in Week", ""],
+    ["a task that is a link to an open one", ai("task", "Pay rent", { title: "Pay rent" }, "link"), "Link “Pay rent” in Week", "", { title: "Pay rent for May" }],
     ["a sentence with quotes", device("task", "by friday", { title: "Read “Dune” to page 90" }), "Add task “Read “Dune” to page 90” from Week", "by friday"],
     ["a long sentence", ai("task", LONG, { title: LONG }), `Add task “${LONG.slice(0, 79).trimEnd()}…” from Week`, ""],
     ["a long title from a day", device("task", "on friday", { title: LONG.replace(" on friday", "") }), `Add task “${LONG.slice(0, 79).trimEnd()}…” from Week`, "on friday"],
@@ -789,6 +791,53 @@ describe("Suggestions to answer", () => {
     }
   });
 
+  // Each is kept twice, as an older version could, in storage or in memory.
+  it.each(kinds.flatMap(([name, item, , , other]) => (other ? [false, true].map((sealed) => [name, sealed ? "memory" : "storage", item, other] as const) : [])))("answers two suggestions over the same words apart: %s, in %s", async (_, where, item, other) => {
+    const { store, el } = await open([], { needs: [], changes: [], pages: [{ id: "n1", title: "Week", body: "" }] });
+    await vi.waitFor(() => expect(keysFor(store).loaded).toBe(true));
+    onTestFinished(() => { keepAskLater(store, "n1", [], false); localStorage.clear(); });
+    const items = [item, { ...item, about: other }];
+    keepAskLater(store, "n1", items, where === "memory");
+    expect(askLater(store).map((a) => a.about)).toEqual([item.about, other]);
+    // A rename changes a record's names only.
+    const copies = items.map((i) => ({ ...i, pageId: "n1", ...(item.kind === "person" ? { rules: PERSON_RULES } : {}), ...(i.about!.record ? { about: { ...i.about, names: ["Renamed"] } } : {}) }));
+    localStorage.setItem("aquamarine.ask-later.a1", JSON.stringify([...copies, ...copies]));
+    store.changed();
+    const rows = () => el.querySelectorAll("[aria-label='Suggestions to answer'] .needs-small");
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    expect(needsCount(store)).toBe(2);
+    const [first, second] = waitingCards(store);
+    await putOff(store, first);
+    expect(waitingCards(store)).toEqual([second]);
+    await takeBack(store, first);
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    const dismiss = () => rows()[0].querySelector<HTMLButtonElement>("[aria-label^='Dismiss']")!.click();
+    dismiss();
+    await vi.waitFor(() => expect(waitingCards(store)).toEqual([second]));
+    buttonIn(el.querySelector(".needs-done")!, "Undo").click();
+    await vi.waitFor(() => expect(waitingCards(store)).toEqual([first, second]));
+    dismissAskLater(store, askLater(store)[0]);
+    expect(waitingCards(store)).toEqual([second]);
+  });
+
+  const friday = { title: "Standup", day: "2027-01-15" };
+  const call = (day?: string, time?: string) => ai("task", "Call Sam", { title: "Call Sam", ...(day ? { day } : {}), ...(time ? { time } : {}) });
+  const [first, dayless, second, timed] = [call("2027-01-15"), call(), call("2027-01-22"), call("2027-01-15", "14:00")];
+  it.each<[string, AskItem[], AskItem[]]>([
+    ["a task and an event with one title and day", [device("task", "friday", friday), device("event", "friday", friday)], [device("task", "friday", friday), device("event", "friday", friday)]],
+    ["one without a day between two days", [first, dayless, second], [first, second]],
+    ["one without a day before two days", [dayless, first, second], [first, second]],
+    ["one without a time before one with it", [first, timed], [timed]]
+  ])("keeps each different suggestion over the same words when the note closes: %s", async (_, items, kept) => {
+    const { store } = await open([], { needs: [], changes: [], pages: [{ id: "n1", title: "Week", body: "" }] });
+    onTestFinished(() => { keepAskLater(store, "n1", [], false); localStorage.clear(); });
+    keepAskLater(store, "n1", items, false);
+    expect(askLater(store)).toMatchObject(kept);
+    expect(askLater(store)).toHaveLength(kept.length);
+    dismissAskLater(store, askLater(store)[0]);
+    expect(askLater(store)).toHaveLength(kept.length - 1);
+  });
+
   it("dismisses one of two tasks on the same day, and keeps the other after a restart", async () => {
     const { store, el } = await open([], { needs: [], pages: [{ id: "n1", title: "Week", body: "" }] });
     await vi.waitFor(() => expect(keysFor(store).loaded).toBe(true));
@@ -805,6 +854,30 @@ describe("Suggestions to answer", () => {
     expect(group().textContent).toContain("Add task “Email Dana” from Week");
     dismissAskLater(store, askLater(store)[0]);
     expect(left()).toEqual(["Email Dana", `${long} hall`, `${long} park`]);
+  });
+
+  it("shows one row and one card for a suggestion that is stored twice, and dismisses every copy", async () => {
+    const { store, el } = await open([], { needs: [], changes: [task("a1", "Call the bank")], pages: [{ id: "n1", title: "Week", body: "" }] });
+    await vi.waitFor(() => expect(keysFor(store).loaded).toBe(true));
+    onTestFinished(() => localStorage.clear());
+    const rent = { ...device("task", "on friday", { title: "Pay rent" }), pageId: "n1" };
+    const KEY = "aquamarine.ask-later.a1";
+    // An older version's rows have no `about`.
+    const old = { key: "local|link|trip", kind: "link", text: "Trip", pageId: "n2" };
+    localStorage.setItem(KEY, JSON.stringify([old, { ...old, text: "trip" }]));
+    expect(askLater(store).map((a) => a.label)).toEqual(["Link “Trip”"]);
+    localStorage.setItem(KEY, JSON.stringify([rent, { ...rent, text: "On Friday" }, { ...rent, about: { title: "Email Dana" } }]));
+    store.changed();
+    const group = () => el.querySelector("[aria-label='Suggestions to answer']");
+    const rows = () => [...group()?.querySelectorAll(".needs-text") ?? []].map(text);
+    await vi.waitFor(() => expect(rows()).toEqual(["Add task “Pay rent” from Week on friday", "Add task “Email Dana” from Week on friday"]));
+    expect(needsCount(store)).toBe(3);
+    buttonIn(el, "10 minutes").click();
+    expect(text(el.querySelector(".needs-bar"))).toBe("1 of 3 10 min left");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    dismissAskLater(store, askLater(store)[0]);
+    expect(JSON.parse(localStorage.getItem(KEY)!).map((a: AskItem) => a.about!.title)).toEqual(["Email Dana"]);
+    await vi.waitFor(() => expect(rows()).toEqual(["Add task “Email Dana” from Week on friday"]));
   });
 
   describe("once notes are encrypted", () => {
