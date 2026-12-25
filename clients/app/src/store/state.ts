@@ -90,6 +90,8 @@ export abstract class StoreState extends EventTarget {
       if (place.endsWith(`|${UNKNOWN_PERSON}`)) return undefined;
       return this._outboxDb.indexed ? place : null;
     },
+    read: (key) => this.read(key),
+    write: (key, value) => this.write(key, value),
     keys: () => {
       const generation = this._generation;
       const current = () => { if (this.stale(generation)) throw new Superseded(); };
