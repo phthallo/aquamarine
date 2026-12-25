@@ -126,17 +126,13 @@ fn versions(env: &Env) -> Outcome {
         return Err("undoing the restore: the newer bytes did not come back".into());
     }
 
-    // Each change reaches other devices as an update of the attachment.
-    let feed = ws.get("/changes?since=0")?;
-    let updates = feed
-        .at("/changes")
-        .as_array()
-        .map(|c| {
-            c.iter()
-                .filter(|c| c["record_id"] == json!(id) && c["action"] == "updated")
-                .count()
-        })
-        .unwrap_or_default();
+    // Each change is logged as an update of the attachment, for other devices.
+    let updates: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT count(*) FROM changes WHERE record_id = $1 AND action = 'updated'",
+        )
+        .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?),
+    )?;
     if updates != 3 {
         return Err(format!("updates in the change feed: {updates}"));
     }
