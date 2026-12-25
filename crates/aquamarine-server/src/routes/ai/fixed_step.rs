@@ -680,6 +680,9 @@ pub(super) async fn run(
     if let Err(message) = agent::keep_day(&tool, &mut args, ws.zone) {
         return Ok(Err(format!("The step could not be run: {message}.")));
     }
+    if tool.server.is_none() {
+        agent::link_step_images(&mut conn, by.0, account, &tool, &mut args).await?;
+    }
     boxed(|| record(pool, conn, by, &tool, args, saves, &ws)).await
 }
 

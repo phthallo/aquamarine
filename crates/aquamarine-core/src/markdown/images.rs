@@ -1,0 +1,686 @@
+//! Text from an AI that has read outside text must not load an image from
+//! an address it made up: the address can carry what it read. This turns
+//! such images into links.
+//!
+//! The app's editor, the published page and an exported file each parse
+//! Markdown a little differently, and a later write can complete what an
+//! earlier one began. So nothing here asks where a parser finds an image.
+//! Each `![` that the record did not have loses its `!`, unless it has one
+//! of the few plain forms that every parser reads alike. An image needs its
+//! `!`, so whatever else the text holds, or is given later, can't make one.
+
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
+use comrak::nodes::NodeValue;
+use comrak::{Arena, parse_document};
+
+use super::scan;
+
+/// What the record already holds, which its images may go on loading.
+#[derive(Default)]
+pub struct KnownImages {
+    /// Each block, with which parts of it did not show.
+    blocks: HashSet<(String, Hidden)>,
+    /// Each complete `![…](…)` or `![…][…]`, and what hid it.
+    images: HashSet<(String, [bool; 4])>,
+    /// The addresses of the images that show.
+    addresses: HashSet<String>,
+}
+
+impl KnownImages {
+    /// Of each text of the record, read apart from the others.
+    pub fn of<T: AsRef<str>>(stored: &[T]) -> Self {
+        let mut known = Self::default();
+        for text in stored {
+            known.add(text.as_ref());
+        }
+        known
+    }
+
+    fn add(&mut self, stored: &str) {
+        let views = Views::of(stored);
+        for range in blocks(stored) {
+            let block = &stored[range.clone()];
+            let closes = closes(block);
+            for (at, _) in block.match_indices("![") {
+                if !block[..at].ends_with('\\')
+                    && let Some(image) = complete(block, at + 1, &closes)
+                {
+                    let hidden = views.hides(range.start + at);
+                    self.images.insert((image.to_string(), hidden));
+                }
+            }
+            self.blocks
+                .insert((block.to_string(), views.within(&range)));
+        }
+        self.addresses.extend(shown_addresses(stored));
+    }
+}
+
+/// The addresses, as written, of the images of `stored` that show, and of
+/// the link definitions that an image can use.
+fn shown_addresses(stored: &str) -> Vec<String> {
+    let (shown, ..) = super::settle(
+        stored.to_string(),
+        true,
+        super::Settle::Comments,
+        super::Kept::AllCode,
+    );
+    let body = &shown[scan::frontmatter_len(&shown).unwrap_or(0)..];
+    let written: Vec<Target> = body
+        .match_indices("](")
+        .map(|(at, _)| &body[at + 2..])
+        .chain(
+            body.match_indices("]:")
+                .map(|(at, _)| body[at + 2..].trim_start()),
+        )
+        .filter_map(target)
+        .collect();
+    if written.is_empty() {
+        return Vec::new();
+    }
+    // An image for each definition, so that the parser says which of them an
+    // image can use.
+    let uses: String = body
+        .match_indices("]:")
+        .filter_map(|(end, _)| {
+            let open = body[..end].rfind(['[', ']'])?;
+            let name = body[open..end].strip_prefix('[')?;
+            let name: Vec<&str> = name.split_whitespace().collect();
+            Some(format!("![][{}]\n\n", name.join(" ")))
+        })
+        .collect();
+    let loaded: HashSet<String> = image_addresses(&format!("{uses}{body}"))
+        .into_iter()
+        .flatten()
+        .collect();
+    // The parser answers an address without its character references.
+    let alone: String = written
+        .iter()
+        .map(|target| format!("![](<{}>)\n\n", target.address))
+        .collect();
+    written
+        .iter()
+        .zip(image_addresses(&alone))
+        .filter(|(_, read)| read.iter().any(|address| loaded.contains(address)))
+        .map(|(target, _)| target.address.to_string())
+        .collect()
+}
+
+/// The addresses of the images that the parser finds in each block of `body`.
+fn image_addresses(body: &str) -> Vec<Vec<String>> {
+    let arena = Arena::new();
+    parse_document(&arena, body, &super::options())
+        .children()
+        .map(|block| {
+            block
+                .descendants()
+                .filter_map(|node| match &node.data().value {
+                    NodeValue::Image(image) => Some(image.url.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Where a text has code, comments as the app reads them, comments as a
+/// published page does, and HTML. They are kept apart, as each reader shows
+/// what another hides: the app's editor, for one, shows a comment's images.
+type Hidden = [Vec<Range<usize>>; 4];
+
+struct Views {
+    hidden: Hidden,
+    code: Vec<Range<usize>>,
+}
+
+impl Views {
+    fn of(text: &str) -> Self {
+        // The parser ends a line at a lone carriage return, and its places
+        // are read by line feeds.
+        let text = &lone_returns_as_feeds(text);
+        let frontmatter = 0..scan::frontmatter_len(text).unwrap_or(0);
+        let html = scan::merge(html_blocks(text, frontmatter.end));
+        let code = super::code_ranges(text, true, super::Kept::AllCode);
+        // It keeps less as code and so can pair `%%` differently.
+        let published = super::code_ranges(text, true, super::Kept::Published);
+        let mut quiet = code.clone();
+        quiet.push(frontmatter);
+        let quiet = scan::merge(quiet);
+        let comments = [&quiet, &published].map(|keeps| super::comments_outside(text, keeps));
+        let [app, page] = comments;
+        Self {
+            hidden: [quiet, app, page, html],
+            code,
+        }
+    }
+
+    fn hides(&self, at: usize) -> [bool; 4] {
+        self.hidden.each_ref().map(|ranges| holds(ranges, at))
+    }
+
+    fn within(&self, block: &Range<usize>) -> Hidden {
+        self.hidden.each_ref().map(|ranges| {
+            ranges[ranges.partition_point(|r| r.end <= block.start)..]
+                .iter()
+                .take_while(|r| r.start < block.end)
+                .map(|r| r.start.saturating_sub(block.start)..r.end.min(block.end) - block.start)
+                .collect()
+        })
+    }
+}
+
+/// `text` at the same length.
+fn lone_returns_as_feeds(text: &str) -> String {
+    let mut chars = text.chars().peekable();
+    let mut out = String::with_capacity(text.len());
+    while let Some(c) = chars.next() {
+        let lone = c == '\r' && chars.peek() != Some(&'\n');
+        out.push(if lone { '\n' } else { c });
+    }
+    out
+}
+
+fn html_blocks(text: &str, from: usize) -> Vec<Range<usize>> {
+    let body = &text[from..];
+    let arena = Arena::new();
+    let lines = super::LineStarts::new(body);
+    parse_document(&arena, body, &super::options())
+        .descendants()
+        .filter(|node| matches!(node.data().value, NodeValue::HtmlBlock(_)))
+        .map(|node| {
+            let range = lines.range(node.data().sourcepos);
+            range.start + from..range.end + from
+        })
+        .collect()
+}
+
+/// Whether one of `ranges`, which are in order, holds `at`.
+fn holds(ranges: &[Range<usize>], at: usize) -> bool {
+    holder(ranges, at).is_some()
+}
+
+fn holder(ranges: &[Range<usize>], at: usize) -> Option<&Range<usize>> {
+    ranges
+        .get(ranges.partition_point(|r| r.end <= at))
+        .filter(|r| r.start <= at)
+}
+
+/// `text` with each image a link when its address is neither in `known` nor
+/// `allowed`, such as one the person wrote. An address without a scheme or
+/// host stays, as does `![[file.png]]`. A link definition with such an
+/// address becomes text, as an image elsewhere in the note could use it.
+///
+/// To check a write that changes a part of a record, pass the whole text
+/// that the record will hold, with `known` of the text it holds now. What
+/// it held stays, except the `!` of an image that the write completes.
+pub fn without_new_images(
+    text: &str,
+    known: &KnownImages,
+    allowed: impl Fn(&str) -> bool,
+) -> String {
+    let mut rule = Rule::new(known, &allowed);
+    let views = Views::of(text);
+    let blocks: Vec<(Range<usize>, bool)> = blocks(text)
+        .into_iter()
+        .map(|range| {
+            let held = (text[range.clone()].to_string(), views.within(&range));
+            let old = known.blocks.contains(&held);
+            (range, old)
+        })
+        .collect();
+    rule.footnote_loads = blocks
+        .iter()
+        .any(|(range, old)| !old && rule.defines_footnote(&text[range.clone()]));
+    let new: Vec<usize> = blocks
+        .iter()
+        .filter(|(_, old)| !old)
+        .map(|(range, _)| range.start)
+        .collect();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (range, old) in blocks {
+        let block = &text[range.clone()];
+        let mut edits = rule.images(block, old, &|i| views.hides(range.start + i));
+        if !old {
+            edits.extend(rule.definitions(block));
+            edits.extend(tags(block, &|i| holds(&views.code, range.start + i)));
+        } else if let Some(html) = holder(&views.hidden[3], range.end.saturating_sub(1))
+            && new[new.partition_point(|&start| start < range.end)..]
+                .first()
+                .is_some_and(|&start| start < html.end)
+        {
+            // HTML such as `<pre>` goes on across blank lines, and so can a
+            // tag in it that has no `>` yet.
+            let closed = block.rfind('>').unwrap_or(0);
+            edits.extend(
+                tags(block, &|_| false)
+                    .into_iter()
+                    .filter(|(place, _)| place.start >= closed),
+            );
+        }
+        edits.sort_by_key(|(place, _)| place.start);
+        for (place, with) in edits {
+            out.push_str(&text[at..range.start + place.start]);
+            out.push_str(with);
+            at = range.start + place.end;
+        }
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// [`without_new_images`] for one line of plain text, such as a title, where
+/// a backslash would show. It only loses the `!` of an image.
+pub fn title_without_new_images(
+    title: &str,
+    known: &KnownImages,
+    allowed: impl Fn(&str) -> bool,
+) -> String {
+    let mut out = title.to_string();
+    let edits = Rule::new(known, &allowed).images(title, false, &|_| [false; 4]);
+    for (marks, _) in edits.into_iter().rev().filter(|(_, with)| with.is_empty()) {
+        out.replace_range(marks, "");
+    }
+    out
+}
+
+/// A part of a block and what replaces it.
+type Edit = (Range<usize>, &'static str);
+
+struct Rule<'a> {
+    known: &'a KnownImages,
+    allowed: &'a dyn Fn(&str) -> bool,
+    asked: HashMap<String, bool>,
+    /// Whether the text brings a footnote `[^1]: https://…`. A plain
+    /// Markdown viewer reads it as the address of `![a][^1]`.
+    footnote_loads: bool,
+}
+
+impl<'a> Rule<'a> {
+    fn new(known: &'a KnownImages, allowed: &'a dyn Fn(&str) -> bool) -> Self {
+        Self {
+            known,
+            allowed,
+            asked: HashMap::new(),
+            footnote_loads: false,
+        }
+    }
+
+    fn may_load(&mut self, address: &str) -> bool {
+        if is_local(address) || self.known.addresses.contains(address) {
+            return true;
+        }
+        if let Some(&answer) = self.asked.get(address) {
+            return answer;
+        }
+        let answer = (self.allowed)(address);
+        self.asked.insert(address.to_string(), answer);
+        answer
+    }
+
+    /// The `!`s to take away. `old`: the record holds this very block.
+    fn images(&mut self, block: &str, old: bool, hidden: &dyn Fn(usize) -> [bool; 4]) -> Vec<Edit> {
+        let b = block.as_bytes();
+        let closes = closes(block);
+        // An image whose label can't be read simply could end at any `](`
+        // or, once comments are left out, beyond one.
+        let bad = [
+            block
+                .match_indices("](")
+                .filter(|(at, _)| {
+                    !target(&block[at + 2..]).is_some_and(|t| self.may_load(t.address))
+                })
+                .last(),
+            block.rmatch_indices("%%").next(),
+            block.rmatch_indices("<!--").next(),
+        ];
+        let last_bad = bad.into_iter().flatten().map(|(at, _)| at).max();
+        let last_footnote = block.rfind("[^").filter(|_| self.footnote_loads);
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] != b'!' {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            i += b[i..].iter().take_while(|&&c| c == b'!').count();
+            if !old && opens_comment(&block[i..]) {
+                out.push((i..i, " "));
+                continue;
+            }
+            // An escaped `!` is text, and so opens no image.
+            let first = start + usize::from(surely_escaped(b, start));
+            if b.get(i) != Some(&b'[') || first == i || self.is_plain(&block[i..]) {
+                continue;
+            }
+            let after = |place: Option<usize>| place.is_some_and(|at| at >= i);
+            let kept = !after(last_footnote)
+                && (old
+                    || complete(block, i, &closes).is_some_and(|image| {
+                        let held = (image.to_string(), hidden(start));
+                        self.known.images.contains(&held)
+                            && (!after(last_bad) || simple_image(image).is_some())
+                    }));
+            if !kept {
+                out.push((first..i, ""));
+            }
+        }
+        out
+    }
+
+    /// Whether `rest`, from the `[` of `![`, has a form that every parser
+    /// reads alike and that loads nothing new.
+    fn is_plain(&mut self, rest: &str) -> bool {
+        if let Some(target) = simple_image(rest) {
+            return self.may_load(target.address);
+        }
+        // `![[file.png]]`, or `![0; 4]` as in code. The second shows only
+        // what a definition names, and a new one becomes text.
+        let end = match rest.strip_prefix("[[") {
+            Some(name) => simple_label(name)
+                .filter(|&end| name[end..].starts_with("]]"))
+                .map(|end| end + 4),
+            None => simple_label(&rest[1..])
+                .filter(|_| !rest.starts_with("[^"))
+                .map(|end| end + 2),
+        };
+        end.is_some_and(|end| {
+            let after = &rest[end..];
+            !after.starts_with(['(', '[', ':']) && !opens_comment(after)
+        })
+    }
+
+    /// Breaks the link definitions, between the `]` and the `:`. A
+    /// backslash before the `]` would change where a label ends.
+    fn definitions(&mut self, block: &str) -> Vec<Edit> {
+        let b = block.as_bytes();
+        let mut out = Vec::new();
+        let mut open = None;
+        for i in 0..b.len() {
+            if b[i] == b'[' {
+                open = Some(i);
+            }
+            let (b']', Some(open)) = (b[i], open) else {
+                continue;
+            };
+            let after = &block[i + 1..];
+            let before = &block[..open];
+            // No definition starts inside a word, as in `list[1:]:`.
+            let in_word = before.ends_with(char::is_alphanumeric);
+            // After one of these the `[` can be a part of a longer name.
+            let unsure = ["\\", "%%", "-->"].iter().any(|end| before.ends_with(end));
+            if in_word || !unsure && is_footnote(&block[open..=i]) {
+                continue;
+            }
+            if opens_comment(after) {
+                out.push((i + 1..i + 1, " "));
+            } else if let Some(address) = after.strip_prefix(':')
+                && !target(address.trim_start_matches([' ', '\t']))
+                    .is_some_and(|t| self.may_load(t.address))
+            {
+                out.push((i + 1..i + 1, "\\"));
+            }
+        }
+        out
+    }
+
+    fn defines_footnote(&mut self, block: &str) -> bool {
+        block.match_indices("]:").any(|(end, _)| {
+            block[..end]
+                .rfind(['[', ']'])
+                .is_some_and(|open| is_footnote(&block[open..=end]))
+                && !target(block[end + 2..].trim_start()).is_some_and(|t| self.may_load(t.address))
+        })
+    }
+}
+
+/// Whether `label` is the `[^1]` of a footnote, whose text may be an address.
+fn is_footnote(label: &str) -> bool {
+    label
+        .strip_prefix("[^")
+        .and_then(|name| name.strip_suffix(']'))
+        .is_some_and(|name| {
+            !name.is_empty()
+                && !name.contains(|c: char| c.is_whitespace() || matches!(c, '\\' | ']'))
+        })
+}
+
+/// The `<` of each HTML tag that could load something in an exported file.
+/// An entity, as HTML around the tag would show a backslash and the tag.
+fn tags(block: &str, in_code: &dyn Fn(usize) -> bool) -> Vec<Edit> {
+    block
+        .match_indices('<')
+        .filter(|&(at, _)| {
+            let rest = &block[at..];
+            let name = rest[1..]
+                .bytes()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == b'-')
+                .count();
+            let after = rest[1 + name..].chars().next();
+            let bare = after == Some('>') && !rest[1..=name].eq_ignore_ascii_case("style");
+            let other = after.is_some_and(|c| {
+                !c.is_whitespace() && !c.is_control() && !matches!(c, '/' | '%' | '<' | '>')
+            });
+            rest[1..].starts_with(|c: char| c.is_ascii_alphabetic())
+                && !bare
+                && !other
+                && !super::html::ALIGN_OPEN
+                    .iter()
+                    .any(|open| rest.starts_with(open))
+                && !in_code(at)
+        })
+        .map(|(at, _)| {
+            let backslash = usize::from(is_escaped(block.as_bytes(), at));
+            (at - backslash..at + 1, "&lt;")
+        })
+        .collect()
+}
+
+/// An address that every parser cuts out of `(address)`, `(<address>)` or
+/// `(address "title")` alike.
+struct Target<'a> {
+    address: &'a str,
+    /// Where what follows the address and its title starts.
+    end: usize,
+}
+
+/// What stands after `](` or `]:`.
+fn target(rest: &str) -> Option<Target<'_>> {
+    let (address, mut end) = match rest.strip_prefix('<') {
+        Some(inner) => {
+            let len = inner.find(|c: char| c.is_control() || "<>[]\\".contains(c))?;
+            inner[len..].starts_with('>').then_some(())?;
+            (&inner[..len], len + 2)
+        }
+        None => {
+            let mut open = false;
+            let len = rest
+                .find(|c: char| match c {
+                    '(' if !open => {
+                        open = true;
+                        false
+                    }
+                    ')' if open => {
+                        open = false;
+                        false
+                    }
+                    c => c.is_whitespace() || c.is_control() || "()<>[]\\".contains(c),
+                })
+                .unwrap_or(rest.len());
+            let ends = rest[len..]
+                .chars()
+                .next()
+                .is_none_or(|c| matches!(c, ')' | ' ' | '\t' | '\r' | '\n'));
+            (ends && !open).then_some(())?;
+            (&rest[..len], len)
+        }
+    };
+    if address.is_empty() || address.contains("%%") {
+        return None;
+    }
+    if let Some(title) = rest[end..].trim_start_matches(' ').strip_prefix('"')
+        && let Some(len) = title.find(|c: char| c.is_control() || "\"[]\\<>".contains(c))
+        && title[len..].starts_with('"')
+        && !title[..len].contains("%%")
+    {
+        end = rest.len() - title.len() + len + 1;
+    }
+    Some(Target { address, end })
+}
+
+/// The target of `[label](target)` at the start of `rest`, when no part of
+/// it can end in another place for one parser than for another.
+fn simple_image(rest: &str) -> Option<Target<'_>> {
+    let label = simple_label(rest.strip_prefix('[')?)?;
+    let from = label + 3;
+    let target = target(rest[label + 1..].strip_prefix("](")?)?;
+    rest[from + target.end..].starts_with(')').then_some(target)
+}
+
+/// Where the `]` or `[` after a label of plain text is.
+fn simple_label(rest: &str) -> Option<usize> {
+    let end = rest.find(|c: char| c.is_control() || "[]`<>\\".contains(c))?;
+    let label = &rest[..end];
+    (rest[end..].starts_with(']') && !label.contains("%%") && !label.contains("==")).then_some(end)
+}
+
+/// The longest image with a label that is not simple that is looked for in
+/// the record. Such labels can hold each other.
+const LONGEST: usize = 2_000;
+
+/// The whole of `[…](…)` or `[…][…]` that opens at `open`.
+fn complete<'a>(block: &'a str, open: usize, closes: &HashMap<usize, usize>) -> Option<&'a str> {
+    let rest = &block[open..];
+    if let Some(target) = simple_image(rest) {
+        let from = rest.find("](")? + 2;
+        return Some(&rest[..from + target.end + 1]);
+    }
+    let close = *closes.get(&open)?;
+    let after = &block[close + 1..];
+    let end = if let Some(address) = after.strip_prefix('(') {
+        let end = close + 2 + target(address)?.end;
+        block[end..].starts_with(')').then_some(end)?
+    } else if after.starts_with('[') {
+        *closes.get(&(close + 1))?
+    } else {
+        return None;
+    };
+    (end - open < LONGEST).then(|| &block[open..=end])
+}
+
+/// The `]` that belongs to each `[`.
+fn closes(block: &str) -> HashMap<usize, usize> {
+    let b = block.as_bytes();
+    let (mut open, mut out) = (Vec::new(), HashMap::new());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 1,
+            b'[' => open.push(i),
+            b']' => out.extend(open.pop().map(|at| (at, i))),
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Whether an address surely names a place in the app itself. Backslashes
+/// and character references can spell `//` and `:`.
+fn is_local(address: &str) -> bool {
+    !address.contains("//")
+        && address
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '/' | '.' | '-' | '_' | '%' | '#' | '~'))
+}
+
+fn opens_comment(rest: &str) -> bool {
+    rest.starts_with("%%") || rest.starts_with("<!--")
+}
+
+fn is_escaped(b: &[u8], at: usize) -> bool {
+    b[..at].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 1
+}
+
+/// Whether one backslash escapes what is at `at`, also once a comment before
+/// it is left out.
+fn surely_escaped(b: &[u8], at: usize) -> bool {
+    at > 0 && b[at - 1] == b'\\' && !(at > 1 && matches!(b[at - 2], b'\\' | b'%' | b'>'))
+}
+
+/// The runs of lines that an image can't leave: between blank lines, unless
+/// a comment that is closed goes across one. A line of quote marks alone is
+/// blank too. The space after a block is left out, as text added below
+/// changes it.
+fn blocks(text: &str) -> Vec<Range<usize>> {
+    let mut out: Vec<Range<usize>> = Vec::new();
+    let mut open: Option<usize> = None;
+    let mut comments = Comments::of(text);
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let end = at + line.len();
+        let blank = line
+            .chars()
+            .all(|c| matches!(c, ' ' | '\t' | '\r' | '\n' | '>'));
+        if blank && comments.open.is_none() {
+            out.extend(open.take().map(|start| start..at));
+            comments.at = end;
+        } else {
+            open.get_or_insert(at);
+            comments.read_to(end);
+        }
+        at = end;
+    }
+    out.extend(open.map(|start| start..at));
+    for range in &mut out {
+        range.end = range.start + text[range.clone()].trim_end().len();
+    }
+    out
+}
+
+/// Reads the comments of a text, in code or not.
+struct Comments<'a> {
+    text: &'a [u8],
+    at: usize,
+    /// What ends the comment that is open at `at`.
+    open: Option<&'static [u8]>,
+    /// The last place of each ending. What opens after it is no comment.
+    ends: [(&'static [u8], &'static [u8], Option<usize>); 2],
+}
+
+impl<'a> Comments<'a> {
+    fn of(text: &'a str) -> Self {
+        Self {
+            text: text.as_bytes(),
+            at: 0,
+            open: None,
+            ends: [
+                (b"%%", b"%%", text.rfind("%%")),
+                (b"<!--", b"-->", text.rfind("-->")),
+            ],
+        }
+    }
+
+    fn read_to(&mut self, end: usize) {
+        while self.at < end {
+            let rest = &self.text[self.at..];
+            self.at += match self.open {
+                Some(close) if rest.starts_with(close) => {
+                    self.open = None;
+                    close.len()
+                }
+                Some(_) => 1,
+                None => {
+                    let opens = self.ends.iter().find(|(open, _, last)| {
+                        rest.starts_with(open) && *last >= Some(self.at + open.len())
+                    });
+                    self.open = opens.map(|(_, close, _)| *close);
+                    opens.map_or(1, |(open, ..)| open.len())
+                }
+            };
+        }
+    }
+}

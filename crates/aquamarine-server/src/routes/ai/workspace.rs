@@ -2349,6 +2349,7 @@ async fn result(
                     None,
                 ),
             };
+            let body = super::agent::link_completed_images(conn, writes.run, old, body).await?;
             let page = if body == old {
                 page
             } else {
@@ -2392,6 +2393,7 @@ async fn result(
                 super::rule_passes::replace_line(&old, &text(args, "line"), &text(args, "text"))
             }
             .map_err(refused)?;
+            let body = super::agent::link_completed_images(conn, writes.run, &old, body).await?;
             let mut attrs = Map::new();
             attrs.insert("body".into(), json!(body));
             let page = save_page(

@@ -96,7 +96,7 @@ fn key(node: &AstNode<'_>) -> usize {
 }
 
 /// The lines that open and close an aligned block (`markdown_doc.ts`).
-const ALIGN_OPEN: [&str; 4] = [
+pub(super) const ALIGN_OPEN: [&str; 4] = [
     "<div align=\"left\">",
     "<div align=\"center\">",
     "<div align=\"right\">",
