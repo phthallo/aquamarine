@@ -9,7 +9,7 @@ use aquamarine_contract::{Body, Env, Outcome, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::ai::{enabled, finished, free_port, listen_raw};
+use super::ai::{enabled, finished, free_port, listen_raw, newest_run, workflows_job};
 use super::notifications::listed;
 use super::settings::Delivery;
 use super::slack::http;
@@ -35,6 +35,7 @@ pub const CASES: &[Case] = &[
     case("sources/notice-on-ask", notice_on_ask),
     case("sources/one-reply", one_reply),
     case("sources/disconnected", disconnected),
+    case("sources/section-again", section_again),
 ];
 
 const PULL: &str = "https://github.com/mona/notes/pull/12";
@@ -1165,6 +1166,208 @@ fn one_reply(env: &Env) -> Outcome {
         if left[0]["arguments"] != comment.1 {
             return Err(format!("the comment should be kept: {}", left[0]));
         }
+    }
+    Ok(())
+}
+
+/// A workflow that plans the same day twice leaves one plan to accept, by
+/// whichever name each run calls the note. A run from which the member
+/// accepted something keeps its other changes to a section, but not its new
+/// records; what a run on Auto saved by itself doesn't count.
+fn section_again(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let morning = workflow(&ws, &servers, "Morning", "ask")?;
+    let plans = |note: Value, item: &str| {
+        let mut arguments = note;
+        arguments["text"] = json!(format!("## Dev plan\n\n- {item}"));
+        ("notes_append".to_string(), arguments)
+    };
+    let left = |after: &str, item: &str| -> Result<String, String> {
+        let left = waiting(&ws, after, 1)?;
+        match left[0]["arguments"]["text"].as_str() {
+            Some(text) if text.ends_with(item) => {
+                Ok(left[0]["id"].as_str().unwrap_or_default().to_string())
+            }
+            _ => Err(format!("{after}: {item:?} should wait: {}", left[0])),
+        }
+    };
+    let apply = |id: &str| ws.post(&format!("/ai/actions/{id}/apply"), json!({}));
+    let day = || json!({ "date": "2026-12-28" });
+
+    let first = plans(day(), "Fix the login");
+    services.run(&ws, &morning, vec![vec![first]])?;
+    let first = left("the first plan", "Fix the login")?;
+    let second = plans(day(), "Review the login");
+    services.run(&ws, &morning, vec![vec![second]])?;
+    let second = left("the second plan", "Review the login")?;
+    apply(&first)?;
+    apply(&second)?.ok()?;
+    let note: String = ws.env.scalar(
+        sqlx::query_scalar(
+            "SELECT id::text FROM pages WHERE account_id = $1 AND title = '2026-12-28'",
+        )
+        .bind(ws.account_id),
+    )?;
+    let page = ws.get(&format!("/pages/{note}"))?;
+    let body = page.body["body"].as_str().unwrap_or_default();
+    if !body.contains("Review the login") || body.contains("Fix the login") {
+        return Err(format!("the note should have the second plan: {body}"));
+    }
+
+    let by_id = plans(json!({ "id": note }), "Call Priya");
+    services.run(&ws, &morning, vec![vec![by_id]])?;
+    let write = plans(day(), "Write to Lee");
+    services.run(&ws, &morning, vec![vec![write]])?;
+    left("a plan named by its day", "Write to Lee")?;
+
+    let again = |item: &str| {
+        let demo = self::plans("Demo", "2026-12-30T13:00:00Z", "");
+        vec![plans(day(), item), adds("Call the plumber", &[]), demo]
+    };
+    let mut with_room = again("Tidy the desk");
+    with_room.push(adds("Book a room", &[]));
+    services.run(&ws, &morning, vec![with_room])?;
+    let four = waiting(&ws, "a plan with two tasks and an event", 4)?;
+    let room = four
+        .iter()
+        .find(|change| change["arguments"]["title"] == json!("Book a room"))
+        .ok_or("the room should wait")?;
+    apply(room["id"].as_str().unwrap_or_default())?.ok()?;
+    services.run(&ws, &morning, vec![again("Water the fern")])?;
+    let four = waiting(&ws, "a run after a partly accepted one", 4)?;
+    let demo = four
+        .iter()
+        .find(|change| change["tool"] == json!("events_create"))
+        .and_then(|change| change["id"].as_str())
+        .ok_or("the demo should wait")?;
+    ws.post(&format!("/ai/actions/{demo}/reject"), json!({}))?
+        .ok()?;
+
+    let query = "UPDATE ai_runs SET context = context || '{\"saves\": true}' WHERE id = \
+                 (SELECT ai_run_id FROM ai_actions WHERE id = $1)";
+    let room = Uuid::parse_str(room["id"].as_str().unwrap_or_default());
+    let room = room.map_err(|e| e.to_string())?;
+    ws.env.exec(sqlx::query(query).bind(room))?;
+    services.run(&ws, &morning, vec![again("Sort the post")])?;
+    waiting(&ws, "a run after one on Auto", 3)?;
+    let query = "SELECT string_agg(status, ' ' ORDER BY status) FROM ai_actions \
+                 WHERE id = $1 OR id::text = $2";
+    let decided: String = ws
+        .env
+        .scalar(sqlx::query_scalar(query).bind(room).bind(demo))?;
+    if decided != "applied rejected" {
+        return Err(format!("decided changes should stay so: {decided}"));
+    }
+    sections_apart(env, &services)
+}
+
+/// What a newer change doesn't say again keeps waiting: a try's change, which
+/// nobody can accept, takes no place, and neither does a change to another
+/// sub-section, note or day, or one about another event.
+fn sections_apart(env: &Env, services: &Services) -> Outcome {
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let morning = workflow(&ws, &servers, "Morning", "ask")?;
+    let append = |note: Value, text: &str| {
+        let mut arguments = note;
+        arguments["text"] = json!(text);
+        ("notes_append".to_string(), arguments)
+    };
+    let on = |day: &str| json!({ "date": day });
+    let plan = |part: &str, item: &str| {
+        let text = format!("# Plan\n\n## {part}\n\n- {item}");
+        append(on("2026-12-29"), &text)
+    };
+    let run = |call: (String, Value)| services.run(&ws, &morning, vec![vec![call]]);
+
+    let real = vec![plan("Morning", "Fix the login"), adds("Buy tea", &[])];
+    services.run(&ws, &morning, vec![real.clone()])?;
+    let before = waiting(&ws, "a run", 2)?;
+    let task = ws.create("/tasks", json!({ "title": "Water the fern" }))?;
+    services.started(&ws, vec![real], || {
+        let on = json!({ "on": "record", "record": "Task", "id": task });
+        let started = ws.post(&format!("/workflows/{morning}/try"), on)?;
+        let run = started.at("/run_id").as_str().ok_or("no run id")?;
+        Ok(run.to_string())
+    })?;
+    if waiting(&ws, "a try", 2)? != before {
+        return Err("a try should leave what waits".into());
+    }
+
+    run(plan("Evening", "Call Priya"))?;
+    waiting(&ws, "another sub-section", 3)?;
+    run(plan("Evening", "Write to Lee"))?;
+    let three = waiting(&ws, "the same sub-section", 3)?;
+    for change in three.iter().filter(|c| c["tool"] == json!("notes_append")) {
+        let id = change["id"].as_str().unwrap_or_default();
+        ws.post(&format!("/ai/actions/{id}/apply"), json!({}))?
+            .ok()?;
+    }
+    let body: String = ws.env.scalar(
+        sqlx::query_scalar(
+            "SELECT body::text FROM pages WHERE account_id = $1 AND title = '2026-12-29'",
+        )
+        .bind(ws.account_id),
+    )?;
+    if !body.contains("Fix the login") || !body.contains("Write to Lee") {
+        return Err(format!("the note should have both parts: {body}"));
+    }
+
+    // A template isn't the day's note, whatever its title.
+    let template = json!({ "title": "2026-12-30", "template": true });
+    let template = ws.create("/pages", template)?;
+    run(append(json!({ "id": template }), "## Plan\n\n- Rest"))?;
+    run(append(on("2026-12-30"), "## Plan\n\n- Pack"))?;
+    waiting(&ws, "another note with the day's title", 3)?;
+
+    let row = |day: &str| {
+        let text = format!("## Log\n\n| Day | Did |\n| --- | --- |\n| {day} | Ran |");
+        append(on("2026-12-31"), &text)
+    };
+    run(row("2026-12-24"))?;
+    run(row("2026-12-25"))?;
+    waiting(&ws, "a table row for another day", 5)?;
+
+    let brief = workflow(&ws, &servers, "Brief", "ask")?;
+    let start = json!({ "kind": "relative", "anchor": "event_start", "offset_minutes": -15 });
+    ws.patch(&format!("/workflows/{brief}"), json!({ "starts": [start] }))?
+        .ok()?;
+    let at = |minutes: i64| {
+        (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes))
+            .format("%Y-%m-%dT%H:%M:%SZ")
+            .to_string()
+    };
+    let id = Uuid::parse_str(&brief).map_err(|e| e.to_string())?;
+    for (count, title) in [(1, "Standup"), (2, "Review")] {
+        env.exec(
+            sqlx::query("DELETE FROM calendar_events WHERE account_id = $1").bind(ws.account_id),
+        )?;
+        ws.create(
+            "/calendar_events",
+            json!({ "title": title, "starts_at": at(10), "ends_at": at(25) }),
+        )?;
+        let query = "UPDATE workflow_starts SET checked_through = checked_through \
+                     - interval '10 minutes' WHERE workflow_id = $1";
+        env.exec(sqlx::query(query).bind(id))?;
+        let prep = format!("## Prep\n\n- Read about {title}");
+        services.next(vec![vec![append(on("2026-12-31"), &prep)]]);
+        workflows_job(env)?;
+        newest_run(&ws, &brief, count)?;
+        waiting(&ws, title, 5 + count)?;
+    }
+
+    for (count, start) in [(9, "presence"), (11, "in_place")] {
+        let prep = || append(on("2027-01-01"), &format!("## {start}\n\n- Tidy up"));
+        run(prep())?;
+        let query = "UPDATE ai_runs SET context = context || jsonb_build_object($2, '{}'::jsonb) \
+                     WHERE id = (SELECT id FROM ai_runs WHERE workflow_id = $1 \
+                     ORDER BY created_at DESC LIMIT 1)";
+        let id = Uuid::parse_str(&morning).map_err(|e| e.to_string())?;
+        env.exec(sqlx::query(query).bind(id).bind(start))?;
+        run(prep())?;
+        waiting(&ws, start, count)?;
     }
     Ok(())
 }
