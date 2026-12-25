@@ -100,6 +100,9 @@ jobs:
       # Not a secret: the example key printed in RFC 8291, for the push cases.
       AQUAMARINE_VAPID_PRIVATE_KEY: yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw
       AQUAMARINE_VAPID_SUBJECT: mailto:contract@example.com
+      # Every cargo command names the same packages: cargo picks a shared
+      # crate's features by them, and other features compile it again.
+      PACKAGES: -p aquamarine-server -p aquamarine-runner -p aquamarine-contract -p aquamarine-cli
 
     steps:
       - name: Checkout code
@@ -140,11 +143,7 @@ jobs:
 
       # The runner case runs target/debug/aquamarine-runner.
       - name: Build the server, the runner and the contract suite
-        run: |
-          cargo build -p aquamarine-server --bin aquamarine-server
-          cargo build -p aquamarine-runner --bin aquamarine-runner
-          cargo test -p aquamarine-contract --test contract --no-run
-          cargo test -p aquamarine-cli --test server --no-run
+        run: cargo build $PACKAGES --bin aquamarine-server --bin aquamarine-runner --test contract --test server
 
       # The server creates the schema in the empty database when it starts
       # (crates/aquamarine-server/src/migrate.rs).
@@ -170,10 +169,10 @@ jobs:
             sleep 2
           done
           curl -fsS -o /dev/null "$CONTRACT_BASE_URL/up"
-          cargo test -p aquamarine-contract --test contract
+          cargo test $PACKAGES --test contract
           # aq's add, today, log and note append against the same server.
           if [ "${{ matrix.shard }}" = 1 ]; then
-            cargo test -p aquamarine-cli --test server
+            cargo test $PACKAGES --test server
           fi
 
       # The "Without Docker" commands from /docs/self-hosting
