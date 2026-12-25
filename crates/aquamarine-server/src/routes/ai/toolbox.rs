@@ -21,6 +21,7 @@ use super::browser::suggest::{self, SUGGEST_BROWSER_TASK};
 use super::catalog::Service;
 use super::extension_tools::{self, Declared};
 use super::history;
+use super::sign_in_offer::{self, OFFER_SIGN_IN, Offer};
 use super::workspace::{self, Writes};
 use super::{existing_records, github, internal, mail, servers, sources, web_fetch, web_search};
 use crate::auth::Session;
@@ -56,6 +57,7 @@ const RESERVED: &[&str] = &[
     SUGGEST_FILING,
     START_WORKFLOW,
     SUGGEST_BROWSER_TASK,
+    OFFER_SIGN_IN,
 ];
 const NAME_LIMIT: usize = 64;
 pub(super) const RESULT_LIMIT: usize = 20_000;
@@ -575,6 +577,9 @@ pub(super) struct Toolbox {
     workflows: Vec<(Uuid, String)>,
     /// With `suggest_browser_task`, where the member could start one.
     browser: bool,
+    /// What `offer_sign_in` may name. Empty where a sign-in is offered but
+    /// no service is signed out now; `None` for a run that offers none.
+    sign_ins: Option<Vec<Offer>>,
     /// The workflow whose key copies reads open, for a keyed run.
     reads: Option<Uuid>,
     /// Set once a read of this run opened a key copy, or from the run's row
@@ -883,6 +888,7 @@ impl Toolbox {
             files: false,
             workflows: Vec::new(),
             browser: false,
+            sign_ins: None,
             reads: None,
             read: AtomicBool::new(false),
             read_kinds: Vec::new(),
@@ -1150,6 +1156,9 @@ impl Toolbox {
             if self.suggests_browser() {
                 out.push(suggest::definition());
             }
+            if let Some(offers) = self.sign_ins().filter(|offers| !offers.is_empty()) {
+                out.push(sign_in_offer::definition(offers));
+            }
         }
         out.extend(self.tools.iter().map(definition));
         if !self.remote.is_empty() {
@@ -1292,6 +1301,14 @@ impl Toolbox {
 
     pub(super) fn suggesting_browser(&mut self) {
         self.browser = true;
+    }
+
+    pub(super) fn offering_sign_in(&mut self, offers: Vec<Offer>) {
+        self.sign_ins = Some(offers);
+    }
+
+    pub(super) fn sign_ins(&self) -> Option<&[Offer]> {
+        self.sign_ins.as_deref()
     }
 
     /// Whether `suggest_browser_task` is offered now. A rule that asks lets

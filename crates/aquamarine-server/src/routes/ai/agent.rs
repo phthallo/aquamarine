@@ -45,8 +45,8 @@ use super::toolbox::{self, ASK, Author, FIND_TOOLS, Outside, Toolbox};
 use super::usage::{self, Tokens};
 use super::workspace::versions::{self, Overwrite};
 use super::{
-    actions, ask, executor, existing_records, extension_tools, fixed_step, mail, servers, step,
-    workspace,
+    actions, ask, executor, existing_records, extension_tools, fixed_step, mail, servers,
+    sign_in_offer, step, workspace,
 };
 use crate::auth::Account;
 use crate::params;
@@ -1521,6 +1521,15 @@ async fn prepare(
     {
         tools.suggesting_browser();
     }
+    // A run that a device drives has no service's tools, signed in or not.
+    if (drafts(&run.context) || capture)
+        && run.workflow_id.is_none()
+        && !on_device
+        && !tools.for_caller_only()
+    {
+        let offers = sign_in_offer::offers(conn, run.user_id).await?;
+        tools.offering_sign_in(offers);
+    }
     Ok((tools, reads))
 }
 
@@ -1628,6 +1637,14 @@ impl Calls<'_> {
                     blocks::keep(self.shown, block);
                 }
                 results.push(result(&call.id, told, false));
+            } else if call.name == sign_in_offer::OFFER_SIGN_IN
+                && let Some(offers) = self.tools.sign_ins()
+            {
+                let (block, told) = sign_in_offer::block(&call.input, offers);
+                if let Some(block) = block {
+                    blocks::keep(self.shown, block);
+                }
+                results.push(result(&call.id, told, false));
             } else if call.name == SUGGEST_ACTIONS {
                 let (block, told) = blocks::actions(&call.input);
                 if let Some(block) = block {
@@ -1641,7 +1658,7 @@ impl Calls<'_> {
                     keyed_reads(&mut conn, run, workflow, ws.zone).await?;
                 }
                 let now = (saves || drafts(&run.context)).then_some(pool);
-                let answer =
+                let mut answer =
                     handle(&mut conn, ws, run, &self.tools, &mut self.seen, call, now).await?;
                 if capture && call.name == toolbox::WEB_FETCH && answer["error"] == json!(false) {
                     let url = call.input.get("url").map(params::to_s).unwrap_or_default();
@@ -1659,6 +1676,26 @@ impl Calls<'_> {
                         .then(|| call.input.get("url").map(params::to_s))
                         .flatten();
                     blocks::add_sources(self.shown, &[], true, url.as_deref().map(str::trim));
+                }
+                if self.tools.sign_ins().is_some()
+                    && let Some(tool) = self.tools.find(&call.name)
+                    && let Some(server) = &tool.server
+                {
+                    let told = answer["content"].as_str().unwrap_or_default();
+                    if answer["error"] == json!(true)
+                        && let Some(block) = sign_in_offer::ended(server, told)
+                    {
+                        blocks::keep(self.shown, block);
+                        answer["content"] = json!(format!(
+                            "{told} A \"Sign in\" button for it is shown under your reply."
+                        ));
+                    } else if !tool
+                        .remote_name
+                        .as_deref()
+                        .is_some_and(|name| server.only_reads(name))
+                    {
+                        self.seen.acted = true;
+                    }
                 }
                 results.push(answer);
                 let outside = self.tools.outside();
@@ -1682,6 +1719,9 @@ impl Calls<'_> {
                     self.seen.read_stored = Some(kinds);
                 }
             }
+        }
+        if self.seen.acted {
+            sign_in_offer::acted(self.shown);
         }
         let mut answered: Vec<(usize, Value)> = order.into_iter().zip(results).collect();
         answered.sort_by_key(|(at, _)| *at);
@@ -2466,15 +2506,16 @@ async fn previous_run(conn: &mut PgConnection, run: &Run) -> Result<Option<PgRow
 }
 
 /// What ends each user message: when a capture message was written
-/// (`written_at`), as the app may send it later, and the current time.
-fn time_lines(run: &Run, zone: Tz) -> String {
+/// (`written_at`), as the app may send it later, a sign-in since the last
+/// answer, and the current time.
+fn last_lines(run: &Run, zone: Tz) -> String {
     let written = run
         .context
         .get("written_at")
         .and_then(Value::as_str)
         .and_then(|at| time::parse_time(at, zone))
         .map_or_else(String::new, |at| written_line(zone, at));
-    written + &now_line(zone, time::now())
+    written + &sign_in_offer::signed_in_line(&run.context) + &now_line(zone, time::now())
 }
 
 /// The first user message of a run that starts a new transcript: the
@@ -2490,7 +2531,7 @@ async fn first_text(
     tools: &Toolbox,
     follows: bool,
 ) -> Result<String, Stop> {
-    let now = time_lines(run, ws.zone);
+    let now = last_lines(run, ws.zone);
     let text = user_text(conn, ws, run).await?;
     let made = earlier_results(conn, run, tools, ws.zone).await?;
     let changes = changes_text(conn, run).await?;
@@ -2513,7 +2554,7 @@ async fn opening(
     provider: &Provider,
     previous: Option<PgRow>,
 ) -> Result<Vec<Value>, Stop> {
-    let now = time_lines(run, ws.zone);
+    let now = last_lines(run, ws.zone);
     let Some(previous) = previous else {
         let text = first_text(conn, ws, run, tools, false).await?;
         return Ok(vec![user_message(text)]);
@@ -4529,6 +4570,8 @@ struct Seen {
     /// A change waits that the run would have saved at once, because
     /// the run had read encrypted data.
     held_after_read: bool,
+    /// A service's tool that may change something there was called.
+    acted: bool,
     /// The row's `read_encrypted` as this process last wrote it.
     read_stored: Option<Vec<String>>,
     /// Where the row says outside text came from, as this process last

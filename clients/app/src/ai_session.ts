@@ -5,7 +5,7 @@ import { hostFor } from "./extensions/hosts";
 import type { ProposedRecord } from "./extensions/host";
 import type { Store } from "./store";
 import { LOCAL_IDS } from "./store/shared";
-import type { AiAction, AiBlock, AiContext, AiRun, CalendarEvent, DeviceLoopOffer, Task } from "./types";
+import type { AiAction, AiBlock, AiContext, AiRun, CalendarEvent, DeviceLoopOffer, RunAgain, Task } from "./types";
 import { nowLine } from "./device_time";
 import type { CanvasSpot } from "./point_context";
 import { notice } from "./notify";
@@ -113,8 +113,11 @@ export const routeHasText = (route: string) => ["search", "tag"].includes(route.
 // What a question goes with. `fromNotes`: the parts that hold note text.
 // `highlight`: the text the person selected, which `context.selection` may
 // hold after text picked with the crosshair. `said`: the person saw the line
-// that says it goes (text_sent.tsx). `retries`: the failed run it asks again.
-interface Sent { context: AiContext; fromNotes: ("selection" | "days" | "labels" | "found_notes")[]; highlight?: string | undefined; said: boolean; retries?: string }
+// that says it goes (text_sent.tsx).
+interface Sent extends Repeat { context: AiContext; fromNotes: ("selection" | "days" | "labels" | "found_notes")[]; highlight?: string | undefined; said: boolean }
+// A question asked again: the run it repeats, and the service the member has
+// signed in to since.
+export interface Repeat { again?: RunAgain; signedIn?: string }
 export interface Queued { id: string; prompt: string; sent: Sent }
 
 export type Branch = Pick<Thread, "context" | "label" | "kind" | "anchor" | "also" | "others" | "route" | "parent" | "spot" | "noteText" | "place" | "hung">;
@@ -470,7 +473,7 @@ export class AiSession {
   // goes once the runs before it end. The parts in `off` were switched off
   // and are sent from neither the screen nor the branch. `said`: the line
   // about highlighted text showed as the person sent this.
-  async ask(prompt: string, screen: AiContext, threadId?: string, off: ReadonlySet<keyof AiContext> = new Set(), said = false, retries?: string): Promise<boolean> {
+  async ask(prompt: string, screen: AiContext, threadId?: string, off: ReadonlySet<keyof AiContext> = new Set(), said = false, repeat: Repeat = {}): Promise<boolean> {
     const thread = this.find(threadId) || this.thread;
     const context = { ...mergeContext(thread.context, screen) };
     for (const part of off) delete context[part];
@@ -487,7 +490,7 @@ export class AiSession {
       const generation = this.store.generation;
       if (await this.holds(highlight, said) || this.store.stale(generation)) return false;
     }
-    return this.send(thread, prompt, { context, fromNotes, highlight, said, ...(retries && { retries }) });
+    return this.send(thread, prompt, { context, fromNotes, highlight, said, ...repeat });
   }
 
   // How many questions were held. The fields check the permission again when
@@ -508,7 +511,7 @@ export class AiSession {
   // The context without the encrypted text that may not go to the model now:
   // the permission can end while a question waits, or before it is tried again.
   // Text the person highlighted needs no permission once the field said that it goes.
-  private async allowed({ context, fromNotes, highlight, said }: Sent): Promise<Sent> {
+  private async allowed({ again: _, context, fromNotes, highlight, said, ...rest }: Sent): Promise<Sent> {
     const kept = { ...context };
     const unsaid = !!highlight && !said;
     const [labels, notes] = await Promise.all([
@@ -522,18 +525,25 @@ export class AiSession {
       if (unsaid) delete kept.selection;
       else if (highlight && fromNotes.includes("selection")) kept.selection = highlight;
     }
-    return { context: kept, fromNotes, highlight, said };
+    return { ...rest, context: kept, fromNotes, highlight, said };
   }
 
   // Asks a run's prompt again with the context it was sent with, not the
   // route and selection of now. `screen` stands in for a run whose context
   // this session did not send, such as one from history; `said` as in ask().
-  async retry(run: AiRun, screen: AiContext, threadId?: string, off: ReadonlySet<keyof AiContext> = new Set(), said = false): Promise<boolean> {
+  async retry(run: AiRun, screen: AiContext, threadId?: string, off: ReadonlySet<keyof AiContext> = new Set(), said = false, repeat: Repeat = { again: { retries: run.id } }): Promise<boolean> {
     const thread = this.find(threadId) || this.thread;
     const sent = this.sentWith.get(run.id);
-    if (!sent) return this.ask(run.prompt, thread.asked ?? screen, thread.id, off, said, run.id);
-    return this.send(thread, run.prompt, { ...sent, retries: run.id }, false);
+    if (!sent) return this.ask(run.prompt, thread.asked ?? screen, thread.id, off, said, repeat);
+    return this.send(thread, run.prompt, { ...sent, ...repeat }, false);
   }
+  // Whether the question of `run`, whose service is now signed in to, may run
+  // again by itself: nothing was asked or typed since, and it goes with what
+  // it was sent with, not with what the screen shows now.
+  goesOn(run: AiRun, thread: Thread): boolean {
+    return thread.runs.at(-1)?.id === run.id && !thread.busy && !thread.queued.length && !hasDraft(thread.id) && (this.sentWith.has(run.id) || !!thread.asked);
+  }
+  signedInFor(run: AiRun): string | undefined { return this.sentWith.get(run.id)?.signedIn; }
   // Not after a reload that dropped text the run was about.
   canRetry(run: AiRun, thread: Thread) { return this.sentWith.has(run.id) || thread.asked !== null; }
 
@@ -541,7 +551,8 @@ export class AiSession {
   // now: an answer's options, or Try again on a run from history.
   sendsScreen(t: Thread): boolean {
     const run = t.runs.at(-1);
-    return offersNext(t) || (!t.busy && run?.status === "failed" && !this.sentWith.has(run.id) && t.asked === undefined);
+    const tryAgain = run?.status === "failed" || (!!run && blocksOf(run).some((b) => b.type === "sign_in"));
+    return offersNext(t) || (!t.busy && tryAgain && !this.sentWith.has(run!.id) && t.asked === undefined);
   }
 
   private async send(thread: Thread, prompt: string, sent: Sent, first = true): Promise<boolean> {
@@ -614,10 +625,14 @@ export class AiSession {
         void this.next(thread);
         return false;
       }
-      run = await this.store.aiRun(prompt, withServerIds(this.store, sent.context), thread.runs.at(-1)?.conversation_id, wanted.retries);
+      run = await this.store.aiRun(prompt, withServerIds(this.store, sent.context), thread.runs.at(-1)?.conversation_id, wanted.again);
     } catch (e) {
       thread.starting = thread.stopAsked = false;
       if (this.store.stale(generation)) return false;
+      if (wanted.again && "after_sign_in" in wanted.again && e instanceof ApiError && e.status === 409) {
+        if (await this.caughtUp(thread, generation)) return true;
+        if (this.store.stale(generation)) return false;
+      }
       thread.busy = false;
       thread.error = (e as Error).message;
       this.store.changed();
@@ -643,6 +658,20 @@ export class AiSession {
     this.put(thread, run);
     if (stop && run.status === "running") run = await this.stopRun(thread, run);
     void this.poll(thread, run, generation);
+    return true;
+  }
+
+  // Shows the runs another window added to a thread's conversation, and
+  // follows the last one. Answers false when there are none.
+  private async caughtUp(thread: Thread, generation: number): Promise<boolean> {
+    const stops = this.stops;
+    const known = new Set(thread.runs.map((r) => r.id));
+    const runs = await this.store.api.aiConversation(conversationOf(thread)!).catch(() => []);
+    if (this.stops !== stops) return true;
+    const added = runs.filter((r) => !known.has(r.id));
+    if (this.store.stale(generation) || !added.length) return false;
+    for (const run of added) this.put(thread, run);
+    void this.poll(thread, added.at(-1)!, generation);
     return true;
   }
 

@@ -1,10 +1,11 @@
 //! /ai: per-user settings, model providers, web search, MCP servers, runs and
 //! proposed actions. Nothing here reaches a real model: runs, the provider
 //! and web search tests talk to a local listener, and Ask is only refused.
-use aquamarine_contract::{Body, Env, Outcome, Workspace};
+use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::browser::turn;
 use super::{Case, case, meanwhile, run_job};
 
 pub const CASES: &[Case] = &[
@@ -19,6 +20,7 @@ pub const CASES: &[Case] = &[
     case("ai/server-refusals", server_refusals),
     case("ai/server-oauth-sign-in", server_oauth_sign_in),
     case("ai/server-oauth-refresh", server_oauth_refresh),
+    case("ai/sign-in-offered-in-an-answer", sign_in_offered),
     case("ai/services", services),
     case("ai/service-sign-in", service_sign_in),
     case(
@@ -1951,42 +1953,208 @@ fn server_oauth_sign_in(env: &Env) -> Outcome {
 
 const FRESH_TOKENS: &str = r#"{"access_token":"contract-fresh","token_type":"Bearer","refresh_token":"contract-refresh-2"}"#;
 
-/// When an MCP server refuses the access token, the session trades the
-/// refresh token for a new one, keeps it and asks again. When the
-/// authorization server refuses the refresh token, the tokens are dropped
-/// and the server needs a new sign-in. A workflow whose tool step meets that,
-/// in the call or because the tool is already gone, saves it as the cause.
-fn server_oauth_refresh(env: &Env) -> Outcome {
-    use super::integrations::{Jar, browse, location, query_param, redirects_to_path};
-    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-    use std::sync::{Arc, Mutex};
-
-    let port = free_port()?;
-    let (prm, auth) = stub_documents(port);
-    // 0: tokens work; 1: only the refreshed token works; 2: nothing works.
-    let phase = Arc::new(AtomicU8::new(0));
-    let answer_phase = phase.clone();
-    let stub = move |request: &super::settings::Delivery, _: usize| {
-        let phase = answer_phase.load(Ordering::Relaxed);
+/// [`oauth_stub`] in one of three phases: 0, tokens work; 1, only the
+/// refreshed token works; 2, nothing works.
+fn expiring_stub(
+    port: u16,
+    phase: std::sync::Arc<std::sync::atomic::AtomicU8>,
+) -> impl Fn(&super::settings::Delivery, usize) -> (u16, &'static str) + Send + 'static {
+    let stub = oauth_stub(port);
+    move |request, seen| {
+        let phase = phase.load(std::sync::atomic::Ordering::Relaxed);
         let line = request.head.lines().next().unwrap_or("");
         match line.split(' ').take(2).collect::<Vec<_>>().as_slice() {
-            ["GET", "/.well-known/oauth-protected-resource/mcp"] => (200, prm),
-            ["GET", "/.well-known/oauth-authorization-server/auth"] => (200, auth),
-            ["POST", "/auth/register"] => (201, STUB_CLIENT),
             ["POST", "/auth/token"] if request.body.contains("grant_type=refresh_token") => {
                 match phase {
                     1 => (200, FRESH_TOKENS),
                     _ => (400, r#"{"error":"invalid_grant"}"#),
                 }
             }
-            ["POST", "/auth/token"] => (200, STUB_TOKENS),
             ["POST", "/mcp"] => match (phase, request.header("authorization")) {
                 (0, _) | (1, Some("Bearer contract-fresh")) => (200, MCP_ANSWER),
                 _ => (401, "{}"),
             },
-            _ => (404, "{}"),
+            _ => stub(request, seen),
         }
-    };
+    }
+}
+
+/// Signs the member in to server `id`, whose address is an [`oauth_stub`].
+fn sign_in_to(ws: &Workspace, id: &str) -> Outcome {
+    use super::integrations::{Jar, browse, location, query_param, redirects_to_path};
+
+    let url = ws.post(&format!("/ai/servers/{id}/sign_in"), json!({}))?;
+    let url = url.at("/url").as_str().ok_or("no sign-in url")?.to_string();
+    let path = &url[url
+        .find("/integrations/mcp/start?")
+        .ok_or("not the start route")?..];
+    let mut jar = Jar::default();
+    let started = browse(ws, &mut jar, path)?;
+    let state = query_param(location(&started)?, "state").ok_or("no state")?;
+    let finished = browse(
+        ws,
+        &mut jar,
+        &format!("/integrations/mcp/callback?code=contract-code&state={state}"),
+    )?;
+    redirects_to_path(&finished, &format!("/{}/app", ws.account_id))
+}
+
+/// An answer can offer the sign-in of a service the member added and is
+/// signed out of. Once they have signed in, its question runs again, one
+/// time, unless the first run changed something or was a capture. A sign-in
+/// that ends during a run is offered too.
+fn sign_in_offered(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    const CHANGED: &str = "This run already made changes, so it can't run again by itself.";
+    let phase = Arc::new(AtomicU8::new(0));
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = free_port()?;
+    let service = listen_with(
+        port,
+        Arc::default(),
+        stop.clone(),
+        expiring_stub(port, phase.clone()),
+    )?;
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let add = |name: &str| {
+            ws.create(
+                "/ai/servers",
+                json!({ "name": name, "url": format!("http://127.0.0.1:{port}/mcp"), "auth_kind": "oauth" }),
+            )
+        };
+        let wiki = add("Wiki")?;
+        let offer = |name: &str| ("offer_sign_in", json!({ "service": name }));
+        let search = format!("wiki_{}__search", &wiki[..4]);
+        let search = || (search.as_str(), json!({}));
+        let task = ("tasks_create", json!({ "title": "Buy soil" }));
+        let replied = || json!({ "role": "assistant", "content": "OK" });
+        let answers: Vec<&'static str> = [
+            turn(&[offer("Wiki")]),
+            replied(),
+            replied(),
+            turn(&[offer("Blog"), search()]),
+            replied(),
+            turn(&[offer("Blog"), task]),
+            replied(),
+            turn(&[offer("Blog")]),
+            replied(),
+            turn(&[search()]),
+            replied(),
+        ]
+        .into_iter()
+        .map(|message| {
+            let body =
+                json!({ "choices": [{ "index": 0, "message": message, "finish_reason": "stop" }] });
+            &*Box::leak(body.to_string().into_boxed_str())
+        })
+        .collect();
+        let model_port = free_port()?;
+        model = Some(listen_in_turn_reading(
+            model_port,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{model_port}/v1"), "model": "llama3", "selected": true }),
+        )?;
+
+        let ask = |context: Value| -> Result<Resp, String> {
+            let started = ws.post(
+                "/ai/runs",
+                json!({ "prompt": "Find it", "context": context }),
+            )?;
+            let ended = finished(&ws, &aquamarine_contract::id_of(&started.body)?)?;
+            ended.same("/status", json!("done"))?;
+            Ok(ended)
+        };
+        let again = |run: &Resp| {
+            ws.post(
+                "/ai/runs",
+                json!({ "prompt": "Find it", "conversation_id": run.at("/conversation_id"), "after_sign_in": run.at("/id") }),
+            )
+        };
+        let shows = |run: &Resp, expected: Value| -> Outcome {
+            let blocks = run.at("/blocks").as_array().into_iter().flatten();
+            let shown: Vec<_> = blocks.filter(|b| b["type"] == "sign_in").collect();
+            match shown.as_slice() {
+                [block] if **block == expected => Ok(()),
+                _ => Err(format!("the answer offers {shown:?}, not {expected}")),
+            }
+        };
+        let block = |id: &str, name: &str| json!({ "type": "sign_in", "id": id, "name": name, "service": null });
+
+        let first = ask(json!({}))?;
+        shows(&first, block(&wiki, "Wiki"))?;
+        again(&first)?.refused(409, "The service is still signed out.")?;
+
+        sign_in_to(&ws, &wiki)?;
+        ws.patch(
+            &format!("/ai/servers/{wiki}"),
+            json!({ "allowed_tools": ["search"] }),
+        )?
+        .ok()?;
+        let second = again(&first)?;
+        second.status(202)?;
+        finished(&ws, &aquamarine_contract::id_of(&second.body)?)?
+            .same("/status", json!("done"))?;
+        let sent: Value =
+            serde_json::from_str(&requests.lock().unwrap().last().ok_or("no request")?.body)
+                .map_err(|e| e.to_string())?;
+        let told = sent["messages"].as_array().and_then(|m| m.last());
+        if !told.is_some_and(|m| m.to_string().contains("has signed in to Wiki")) {
+            return Err(format!("the second run was told {told:?}"));
+        }
+        if tool_names(&sent).iter().any(|name| name == "offer_sign_in") {
+            return Err("a sign-in is offered with no service signed out".into());
+        }
+        again(&first)?.refused(409, "This question already ran again.")?;
+
+        let blog = add("Blog")?;
+        let called = ask(json!({}))?;
+        let mut acted = block(&blog, "Blog");
+        acted["acted"] = json!(true);
+        shows(&called, acted)?;
+        again(&called)?.refused(409, CHANGED)?;
+        let proposed = ask(json!({}))?;
+        shows(&proposed, block(&blog, "Blog"))?;
+        again(&proposed)?.refused(409, CHANGED)?;
+        let captured = ask(json!({ "capture": true }))?;
+        shows(&captured, block(&blog, "Blog"))?;
+        again(&captured)?.refused(
+            409,
+            "Only an answer that offered a sign-in can be asked again.",
+        )?;
+
+        phase.store(2, Ordering::Relaxed);
+        shows(&ask(json!({}))?, block(&wiki, "Wiki"))
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = service.join();
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// When an MCP server refuses the access token, the session trades the
+/// refresh token for a new one, keeps it and asks again. When the
+/// authorization server refuses the refresh token, the tokens are dropped
+/// and the server needs a new sign-in. A workflow whose tool step meets that,
+/// in the call or because the tool is already gone, saves it as the cause.
+fn server_oauth_refresh(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let port = free_port()?;
+    let phase = Arc::new(AtomicU8::new(0));
+    let stub = expiring_stub(port, phase.clone());
     let requests = Arc::new(Mutex::new(Vec::new()));
     let stop = Arc::new(AtomicBool::new(false));
     let listener = listen_with(port, requests.clone(), stop.clone(), stub)?;
@@ -1996,20 +2164,7 @@ fn server_oauth_refresh(env: &Env) -> Outcome {
             "/ai/servers",
             json!({ "name": "Wiki", "url": format!("http://127.0.0.1:{port}/mcp"), "auth_kind": "oauth" }),
         )?;
-        let url = ws.post(&format!("/ai/servers/{id}/sign_in"), json!({}))?;
-        let url = url.at("/url").as_str().ok_or("no sign-in url")?.to_string();
-        let path = &url[url
-            .find("/integrations/mcp/start?")
-            .ok_or("not the start route")?..];
-        let mut jar = Jar::default();
-        let started = browse(&ws, &mut jar, path)?;
-        let state = query_param(location(&started)?, "state").ok_or("no state")?;
-        let finished = browse(
-            &ws,
-            &mut jar,
-            &format!("/integrations/mcp/callback?code=contract-code&state={state}"),
-        )?;
-        redirects_to_path(&finished, &format!("/{}/app", ws.account_id))?;
+        sign_in_to(&ws, &id)?;
 
         phase.store(1, Ordering::Relaxed);
         let refresh = format!("/ai/servers/{id}/refresh");

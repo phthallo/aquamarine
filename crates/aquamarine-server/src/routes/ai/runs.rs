@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::agent::{self, AGREED_HOST, SELECTION_LIMIT};
 use super::toolbox::Outside;
-use super::{actions, blocks, browser, fixed_step, providers, require_ai_enabled};
+use super::{actions, blocks, browser, fixed_step, providers, require_ai_enabled, sign_in_offer};
 use crate::auth::{Controller, Ctx, Rule, User};
 use crate::params::{self, Params};
 use crate::routes::{live, needs, tasks, workflows};
@@ -1233,12 +1233,14 @@ async fn create(
         conversation_id: Option<Value>,
         context: Option<Value>,
         retries: Option<Value>,
+        after_sign_in: Option<Value>,
     }
     let Sent {
         prompt,
         conversation_id,
         context,
         retries,
+        after_sign_in,
     } = params.parse()?;
     let retry_of = may_repeat(
         &mut tx,
@@ -1259,6 +1261,13 @@ async fn create(
         }
         None => None,
     };
+    let again = sign_in_offer::may_ask_again(
+        &mut tx,
+        (ctx.account.id, ctx.user.id),
+        conversation.as_ref().map(|c| c.conversation_id),
+        after_sign_in.as_ref(),
+    )
+    .await?;
     let mut context = permitted(context.as_ref());
     if let Some(conversation) = &conversation {
         let (running, count): (bool, i64) = sqlx::query_as(
@@ -1314,6 +1323,10 @@ async fn create(
     }
     if let Some(first) = retry_of {
         context.insert("retry_of".into(), json!(first));
+        sign_in_offer::carry(&mut tx, first, &mut context).await?;
+    }
+    if let Some(again) = again {
+        again.mark(&mut context);
     }
     let run = insert(
         &mut tx,
