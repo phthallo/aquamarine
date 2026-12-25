@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use aquamarine_contract::{Env, Outcome, Workspace};
+use aquamarine_contract::{Body, Env, Outcome, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -32,6 +32,7 @@ pub const CASES: &[Case] = &[
     case("sources/typed-stamp", typed_stamp),
     case("sources/synced", synced),
     case("sources/one-notice", one_notice),
+    case("sources/notice-on-ask", notice_on_ask),
     case("sources/one-reply", one_reply),
     case("sources/disconnected", disconnected),
 ];
@@ -1028,7 +1029,8 @@ fn synced(env: &Env) -> Outcome {
 
 /// What one run has to tell comes as one notification, which says how many
 /// titles it has no room for. `more` tells a device that showed it already
-/// that there is something new in it.
+/// that there is something new in it. Only the second title sets it, so
+/// that later ones don't alert again.
 fn one_notice(env: &Env) -> Outcome {
     let services = Services::start()?;
     let ws = enabled(env)?;
@@ -1060,12 +1062,78 @@ fn one_notice(env: &Env) -> Outcome {
         "It changes the login. Also: Rent is due, Lee moved lunch, The venue wants the deposit \
          before the end of the month, Priya needs the list of speakers by Thursday morning and \
          2 more",
-        6
+        1
     ]]);
     match json!(told) == one {
         true => Ok(()),
         false => Err(format!("told {told:?}")),
     }
+}
+
+/// Where changes wait, an AI step's notification is sent and its task is not
+/// made, also after the run read outside text. A later run doesn't tell the
+/// same thing again. A try sends nothing. In a run that an outside client
+/// asked for, the notification waits too.
+fn notice_on_ask(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    for level in ["suggest", "ask"] {
+        let ws = enabled(env)?;
+        let servers = services.connect(&ws)?;
+        let morning = workflow(&ws, &servers, "Morning", level)?;
+        let path = format!("/workflows/{morning}");
+        ws.patch(
+            &path,
+            json!({ "send_rules": null, "save_after_read": false }),
+        )?
+        .ok()?;
+        let told = ["Sam wants a review"];
+        let calls = vec![
+            tells("Sam wants a review", PULL),
+            adds("Review the login change", &[PULL]),
+        ];
+        services.run(&ws, &morning, vec![servers.pulls(), calls])?;
+        expect(&ws, level, &told, &[])?;
+        let waits = waiting(&ws, level, 1)?;
+        if waits[0]["tool"] != json!("tasks_create") {
+            return Err(format!("{level}: the task should wait: {}", waits[0]));
+        }
+        let again = vec![tells("Sam wants a review", PULL)];
+        services.run(&ws, &morning, vec![servers.pulls(), again])?;
+        expect(&ws, &format!("{level}, a second run"), &told, &[])?;
+
+        let note = ws.create("/pages", json!({ "title": "Bills", "body": "" }))?;
+        let starts = json!([{ "kind": "call" },
+            { "kind": "change", "on_record": "Page", "on_action": "created" }]);
+        ws.patch(&path, json!({ "starts": starts }))?.ok()?;
+        services.started(&ws, vec![vec![tells("Rent is due", ISSUE)]], || {
+            let on = json!({ "on": "record", "record": "Page", "id": note });
+            let tried = ws.post(&format!("{path}/try"), on)?;
+            tried.status(201)?;
+            Ok(tried.at("/run_id").as_str().ok_or("no run id")?.to_string())
+        })?;
+        ws.get(&format!("{path}/try"))?
+            .same("/actions/0/status", json!("tried"))?;
+        expect(&ws, &format!("{level}, a try"), &told, &[])?;
+
+        let client = ws.scoped(&["write:tasks", "run:workflows", "write:notifications"])?;
+        services.started(&ws, vec![vec![tells("Rent is due", ISSUE)]], || {
+            let asked = env.call(
+                "POST",
+                &format!("/workflows/{morning}/run"),
+                Some(&client),
+                Some(&ws.account()),
+                Body::Json(&json!({})),
+            )?;
+            asked.status(201)?;
+            Ok(asked.at("/run_id").as_str().ok_or("no run id")?.to_string())
+        })?;
+        expect(&ws, &format!("{level}, a limited run"), &told, &[])?;
+        let waits = waiting(&ws, &format!("{level}, a limited run"), 2)?;
+        if !waits.iter().any(|w| w["tool"] == json!("notify_me")) {
+            return Err(format!("{level}: the notification should wait: {waits:?}"));
+        }
+    }
+    Ok(())
 }
 
 /// A comment on the pull request and an answer to GitHub's mail about it are
