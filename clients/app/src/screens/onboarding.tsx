@@ -11,7 +11,7 @@ import { Switch as Toggle, SwitchControl, SwitchDescription, SwitchLabel, Switch
 import { PersonPicture, type PictureProject } from "~/ui/person_picture";
 import { fmtTimeOfDay } from "../format";
 import { attempt, errorText } from "../notify";
-import { confirmLeave } from "./confirm";
+import { askSignOut, SignOutButton } from "./confirm";
 import { Gate, GateFoot, SetupSteps } from "./gate";
 import { PREFERENCE_GROUPS } from "../preference_fields.js";
 import { PreferenceControl, fieldsFor, type PreferenceField } from "./preference_control";
@@ -308,10 +308,6 @@ export function Onboarding(props: { store: Store }) {
     setConnected(null);
     if (provider) await attempt(() => api().deleteAiProvider(provider));
     if (aiOn && (await attempt(() => api().updateAiSettings({ ai_enabled: false })))) props.store.setAiEnabled(false);
-  }
-
-  async function signOut() {
-    if (await confirmLeave(props.store, "Sign out")) props.store.signOut();
   }
 
   // The step is recorded so another device opens onboarding where this one
@@ -672,7 +668,7 @@ export function Onboarding(props: { store: Store }) {
         <Show when={step() !== "first"}>
           <Button variant="link" size="sm" class="h-auto p-0" onClick={skip} disabled={finishing() || connecting()}>Skip setup and go to Today</Button>
         </Show>
-        <Show when={previous()} fallback={<Button variant="ghost" size="sm" onClick={signOut}>Sign out</Button>}>{(from) => (
+        <Show when={previous()} fallback={<SignOutButton variant="ghost" signOut={() => askSignOut(props.store)} />}>{(from) => (
           <Button variant="ghost" size="sm" onClick={() => attempt(() => props.store.switchWorkspace(from().id))}>Back to {from().name}</Button>
         )}</Show>
       </div>

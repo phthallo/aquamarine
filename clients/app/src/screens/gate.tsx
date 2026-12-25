@@ -12,7 +12,7 @@ import { DuskField } from "~/ui/dusk_field";
 import { NARROW, useMedia } from "~/ui/responsive";
 import { Mail } from "lucide-solid";
 import { attempt, errorText } from "../notify";
-import { confirmLeave } from "./confirm";
+import { askSignOut, confirmLeave, SignOutButton } from "./confirm";
 import { openExternal } from "../platform";
 
 // Screens before the workspace: server choice, sign-in, first-run profile
@@ -77,7 +77,7 @@ export function Gate(props: { children: JSX.Element; preview?: JSX.Element; pict
 export function GateFoot(props: { store: Store }) {
   return (
     <div class="gate-foot">
-      <div class="row"><Button variant="ghost" size="sm" onClick={async () => { if (await confirmLeave(props.store, "Sign out")) props.store.signOut(); }}>Sign out</Button></div>
+      <div class="row"><SignOutButton variant="ghost" signOut={() => askSignOut(props.store)} /></div>
     </div>
   );
 }
