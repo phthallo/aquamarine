@@ -135,7 +135,7 @@ async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
     let now = crate::time::now();
     let day = chrono::TimeDelta::days(1);
     let browser = now - crate::auth::BROWSER_LIFETIME;
-    let statements: [(&str, chrono::NaiveDateTime); 13] = [
+    let statements: [(&str, chrono::NaiveDateTime); 14] = [
         ("DELETE FROM invitation_mails WHERE sent_at < $1", now - day),
         (
             "DELETE FROM sessions WHERE kind = 'browser' AND created_at < $1",
@@ -182,6 +182,8 @@ async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
             "DELETE FROM left_off_items WHERE created_at < $1",
             now - ai::left_off::KEPT,
         ),
+        // A day late, as a day starts up to 12 hours after UTC's.
+        ("DELETE FROM need_snoozes WHERE back_on < $1", now - day),
     ];
     for (sql, before) in statements {
         sqlx::query(sql).bind(before).execute(pool).await?;

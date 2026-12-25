@@ -8,12 +8,13 @@ import type { FollowUp, StuckTask } from "./types";
 import { attempt, deleteNote } from "./notify";
 import { fetchAgents, type Agent } from "./agents";
 import { hostFor } from "./extensions/hosts";
+import { awake, cardKey } from "./needs";
 
 const [held, setHeld] = createSignal<{ store: Store; generation: number; items: StuckTask[] } | null>(null);
 
 export function stuckTasks(store: Store): StuckTask[] {
   const h = held();
-  return h && h.store === store && !store.stale(h.generation) ? h.items : [];
+  return h && h.store === store && !store.stale(h.generation) ? h.items.filter((s) => awake(store, cardKey.stuck(s))) : [];
 }
 
 export async function refreshStuck(store: Store) {
@@ -78,7 +79,7 @@ const [drafts, setDrafts] = createSignal<{ store: Store; generation: number; ite
 
 export function followUps(store: Store): FollowUp[] {
   const d = drafts();
-  return d && d.store === store && !store.stale(d.generation) ? d.items : [];
+  return d && d.store === store && !store.stale(d.generation) ? d.items.filter((f) => awake(store, cardKey.followUp(f))) : [];
 }
 
 export async function refreshFollowUps(store: Store) {
@@ -89,6 +90,12 @@ export async function refreshFollowUps(store: Store) {
   } catch {
     // Offline or a scoped session: Needs you shows the rest.
   }
+}
+
+// Both lists again, where a screen has asked for them.
+export function refreshAgentCards(store: Store) {
+  if (held()?.store === store) void refreshStuck(store);
+  if (drafts()?.store === store) void refreshFollowUps(store);
 }
 
 export function markSent(store: Store, item: FollowUp, today: string) {

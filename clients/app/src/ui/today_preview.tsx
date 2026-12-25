@@ -128,6 +128,7 @@ export class PreviewStore extends EventTarget {
   // Needs you reads these; the preview never switches workspace.
   generation = 0;
   stale(_generation: number) { return false; }
+  snoozed = {};
   aiEnabled = false;
   captureChat = { messages: [], found: [], toFile: [], consent: null, restore: async () => {}, restoreToFile: async () => {}, sweep: async () => {} };
   get preferences() { return preferencesOf(this.me?.account?.preferences); }

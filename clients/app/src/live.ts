@@ -33,6 +33,8 @@ export interface LiveHandlers {
   run(piece: RunPiece): void;
   // What `GET /working` answers changed.
   working(): void;
+  // The member put a card of Needs you off, or took that back.
+  needs(): void;
   // The server may have dropped notices.
   missed(): void;
 }
@@ -182,6 +184,7 @@ export class Live {
     } else if (event === "changes" && typeof body.cursor === "number") this.handlers.changes(body.cursor);
     else if (event === "run" && typeof body.id === "string") this.handlers.run(body as RunPiece);
     else if (event === "working") this.handlers.working();
+    else if (event === "needs") this.handlers.needs();
     else if (event === "missed") this.handlers.missed();
   }
 

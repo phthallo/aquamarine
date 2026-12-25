@@ -983,6 +983,8 @@ export class AiSession {
     const known = this.actions;
     this.actions = new Map([...saved.reverse().filter((a) => !known.has(a.id)).map((a) => [a.id, a] as const), ...known]);
     this.store.changed();
+    // Which of them the member put off on another device, for the counts.
+    if (!again && this.proposals.length + this.replies.length) void import("./needs").then((m) => m.refreshNeeds(this.store));
   }
   private loaded = false;
 
@@ -1374,7 +1376,7 @@ export function countLabel(actions: AiAction[]) {
   return `${n} ${n === 1 ? verb[1] : verb[2]}`;
 }
 
-const PAST: Record<string, string> = {
+export const PAST: Record<string, string> = {
   Add: "added", Change: "changed", Edit: "edited", Complete: "completed", Reopen: "reopened", Delete: "deleted", Remove: "removed",
   Move: "moved", Archive: "archived", Publish: "published", Unpublish: "unpublished", Start: "started",
   Pause: "paused", Resume: "resumed", Unschedule: "unscheduled", Restore: "restored", Advance: "advanced", Defer: "deferred", Stop: "stopped",

@@ -308,8 +308,17 @@ async fn finished(
     conn: &mut PgConnection,
     ctx: &Ctx<WorkingController>,
 ) -> Result<Value, ApiError> {
-    let waiting = needs::waiting_sql();
-    let asks = needs::question_sql();
+    let today = time::today(ctx.zone);
+    let waiting = format!(
+        "{} AND {}",
+        needs::waiting_sql(),
+        needs::awake_sql("changes", "a.ai_run_id", today)
+    );
+    let asks = format!(
+        "{} AND {}",
+        needs::question_sql(),
+        needs::awake_sql("question", "r.id", today)
+    );
     // Proposed, but saved by the app without asking.
     let saving = format!(
         "(a.status = 'proposed' AND a.agent_pending IS NULL AND {})",

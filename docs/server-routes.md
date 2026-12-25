@@ -2792,7 +2792,7 @@ text. After the listener's connection drops it connects again and every
 stream gets `missed`. Streams end on SIGTERM and ctrl-c like
 `/live_reload`, and send `x-accel-buffering: no`.
 
-- [x] GET /api/v1/live (`text/event-stream`; `ready` `{working}`, whether this session gets `working` events; `working` `{}` for a full token when what `/working` answers its member changed (triggers in migrations `20261222190000` and `20261225093000`); `changes` `{cursor, types}` filtered by the token's read scopes, `run` `{id, status, error, actions, step, at, text}` for a full token whose user has AI on, where `step` is what the run is doing now or null (`routes/ai/step.rs`) and `text` is the reply from UTF-16 offset `at`, and `missed`; a comment every 15 s; ends after 5 min; 4 streams per session (429), 200 per process (503))
+- [x] GET /api/v1/live (`text/event-stream`; `ready` `{working}`, whether this session gets `working` events; `working` `{}` for a full token when what `/working` answers its member changed (triggers in migrations `20261222190000` and `20261225093000`); `needs` `{}` for a full token when its member put a card of Needs you off or took that back; `changes` `{cursor, types}` filtered by the token's read scopes, `run` `{id, status, error, actions, step, at, text}` for a full token whose user has AI on, where `step` is what the run is doing now or null (`routes/ai/step.rs`) and `text` is the reply from UTF-16 offset `at`, and `missed`; a comment every 15 s; ends after 5 min; 4 streams per session (429), 200 per process (503))
 - [x] POST /api/v1/ai/runs with a `local` provider: 422 outside the app's own session; otherwise no job is queued and the answer has `device_loop` (`agent::device_offer` plus `run_id`)
 - [x] `ai_providers.local` (POST and PATCH `/ai/providers`): any http or https URL without userinfo; `POST /ai/providers/:id/test` answers 422
 
@@ -2818,7 +2818,7 @@ Cases: `activity/writes-are-receipts-newest-first`,
 `activity/pages-by-cursor`, `activity/ai-changes-carry-their-actions`,
 `activity/filters-by-writer-and-record`,
 `activity/scoped-token-sees-what-it-reads`, `needs/proposals-and-questions`,
-`activity/mcp-writes-answer-their-receipt`. Both routes only read. A
+`activity/mcp-writes-answer-their-receipt`. `/activity` only reads. A
 receipt is one save in `changes` (saves of one record by one writer close
 together fold into one, with `saves`) or one AI run's or MCP call's rows in
 `ai_actions`; change rows an AI action wrote are left out so a change shows
@@ -2826,7 +2826,9 @@ once. Only the record types the session can read are listed, and other
 members' AI changes are left out.
 
 - [x] GET /api/v1/activity (any read scope; `after`, `limit` 1 to 200, `writer`, `record_type` with `record_id`, `q`)
-- [x] GET /api/v1/needs (full session; proposed changes grouped by run, run questions from the last 7 days that no later run in the conversation answered and the member has not dismissed (`capture: true` for one the capture box's run asked), workflows failures paused (`paused`, with the last failed run's `error` and `failure`), workflows whose newest run a token or run limit stopped (`capped`), workflows that a journal entry of the last 7 days asked for and that wait for the member (`to_start`, with the entry's `id`, `at` when it was written, and the `page_id` of the note that still has its line, or null), and browser tasks with a question that waits in the Task tab (`browser`); a paused or capped agent's workflow carries `agent: {id, name}`; the first page also has `left_off`, what AI runs chose not to propose, which `count` leaves out)
+- [x] GET /api/v1/needs (full session; proposed changes grouped by run, run questions from the last 7 days that no later run in the conversation answered and the member has not dismissed (`capture: true` for one the capture box's run asked), workflows failures paused (`paused`, with the last failed run's `error` and `failure`), workflows whose newest run a token or run limit stopped (`capped`), workflows that a journal entry of the last 7 days asked for and that wait for the member (`to_start`, with the entry's `id`, `at` when it was written, and the `page_id` of the note that still has its line, or null), and browser tasks with a question that waits in the Task tab (`browser`); a paused or capped agent's workflow carries `agent: {id, name}`; the first page also has `left_off`, what AI runs chose not to propose, which `count` leaves out, and `snoozed`, the cards the member put off, which `items` and `count` leave out)
+- [x] PUT /api/v1/needs/snoozes/:key (full session; `back_on`, the next day in the workspace's timezone; 204, 422 for a key that is no card's id; sends the live event `needs` to the member's full sessions; cases `needs/tomorrow`, `needs/tomorrow-of-task-agents`)
+- [x] DELETE /api/v1/needs/snoozes/:key (full session; 204 always)
 - [x] POST /api/v1/ai/left_off/:id/add (Rust only: makes the task of a left-off item once and marks the item; a device sends the `title` of one it sealed; the change it answers is undone with `POST /ai/actions/:id/undo`; cases `left-off/*`)
 - [x] MCP `activity_list` and resource `aquamarine://activity`; every MCP write answers `receipt_id`
 - [x] `context_now` in every AI run, and over MCP with `read:workspace` and the token's `share_context` (contract cases `context/now-in-a-workflow-run`, `context/mcp-needs-share-context`, `context/sealed-note-gives-no-title`)

@@ -5,14 +5,18 @@
 //! journal entry asked for that wait for the member's Run, and the browser
 //! tasks that wait for an answer, which only their Task tab takes. The first
 //! page also has `left_off`, what AI runs chose not to propose, which waits
-//! for nothing and is not counted.
+//! for nothing and is not counted, and `snoozed`, the cards put off.
+//! `PUT /needs/snoozes/:key` puts a card off until the next day in the
+//! workspace's timezone, and `DELETE` takes that back. A card put off is in
+//! no list and no count, here and in `/stuck_tasks` and `/follow_ups`.
 //! Suggestions an extension or this device makes (Today's tray, People
 //! proposals, the journal sweep) live on the device and are counted there.
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::get;
+use axum::routing::{get, put};
 use axum::{Json, Router};
-use chrono::{DateTime, NaiveDateTime};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeDelta};
+use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -21,9 +25,9 @@ use uuid::Uuid;
 use super::activity::limit_of;
 use super::ai::change_titles::{self, Change};
 use super::ai::{actions, browser, left_off};
-use super::{workflow_notices, workflows};
+use super::{live, workflow_notices, workflows};
 use crate::auth::{Controller, Ctx, Rule};
-use crate::params::Params;
+use crate::params::{self, Params};
 use crate::{ApiError, AppState, time};
 
 pub struct NeedsController;
@@ -37,7 +41,9 @@ impl Controller for NeedsController {
 }
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/needs", get(index))
+    Router::new()
+        .route("/needs", get(index))
+        .route("/needs/snoozes/{key}", put(snooze).delete(wake))
 }
 
 /// The changes a set lists; the rest are counted.
@@ -51,6 +57,16 @@ pub(super) const QUESTION_DAYS: i32 = 7;
 struct Sent {
     after: Option<String>,
     limit: Option<Value>,
+}
+
+/// Whether the member has not put a card off past `today`: the card of `kind`
+/// whose id is the column `id`. The statement binds the account and the member
+/// as `$1` and `$2`.
+pub(super) fn awake_sql(kind: &str, id: &str, today: NaiveDate) -> String {
+    format!(
+        "NOT EXISTS (SELECT 1 FROM need_snoozes z WHERE z.account_id = $1 AND z.user_id = $2 \
+         AND z.key = '{kind}:' || {id} AND z.back_on > '{today}'::date)"
+    )
 }
 
 /// The member's proposed changes still waiting, by `ai_actions` row `a`:
@@ -125,24 +141,183 @@ pub(crate) async fn count(
     conn: &mut sqlx::PgConnection,
     account: Uuid,
     user: Uuid,
+    zone: Tz,
 ) -> Result<i64, sqlx::Error> {
+    let today = time::today(zone);
+    let awake = |kind, id| awake_sql(kind, id, today);
     sqlx::query_scalar(&format!(
-        "SELECT (SELECT count(DISTINCT a.ai_run_id) FROM ai_actions a WHERE {}) \
-         + (SELECT count(*) FROM ai_runs r WHERE {}) \
+        "SELECT (SELECT count(DISTINCT a.ai_run_id) FROM ai_actions a WHERE {} AND {}) \
+         + (SELECT count(*) FROM ai_runs r WHERE {} AND {}) \
          + (SELECT count(*) FROM workflows w WHERE {PAUSED_SQL}) \
          + (SELECT count(*) FROM workflows w {LAST_RUN} WHERE {}) \
-         + (SELECT count(*) FROM journal_entries e WHERE {}) \
+         + (SELECT count(*) FROM journal_entries e WHERE {} AND {}) \
          + (SELECT count(*) FROM browser_tasks t JOIN ai_runs r ON r.id = t.run_id \
-            WHERE {BROWSER_SQL})",
+            WHERE {BROWSER_SQL} AND {})",
         waiting_sql(),
+        awake("changes", "a.ai_run_id"),
         question_sql(),
+        awake("question", "r.id"),
         capped_sql(),
-        to_start_sql()
+        to_start_sql(),
+        awake("start", "e.id"),
+        awake("browser", "r.id")
     ))
     .bind(account)
     .bind(user)
     .fetch_one(conn)
     .await
+}
+
+/// Deletes the member's rows of cards that are back, decided or deleted. A
+/// suggestion of the member's device (`ask`) stays until it is back, as the
+/// server does not know it.
+async fn tidy(
+    conn: &mut sqlx::PgConnection,
+    account: Uuid,
+    user: Uuid,
+    zone: Tz,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(&format!(
+        "DELETE FROM need_snoozes z WHERE z.account_id = $1 AND z.user_id = $2 AND (z.back_on <= $3 \
+         OR NOT CASE split_part(z.key, ':', 1) \
+           WHEN 'changes' THEN EXISTS (SELECT 1 FROM ai_actions a \
+             LEFT JOIN review_holds h ON h.ai_run_id = a.ai_run_id \
+             WHERE a.account_id = $1 AND a.user_id = $2 AND a.status = 'proposed' \
+             AND split_part(z.key, ':', 2) IN (a.ai_run_id::text, a.id::text, h.merged_into::text)) \
+           WHEN 'question' THEN EXISTS (SELECT 1 FROM ai_runs r \
+             WHERE r.id::text = split_part(z.key, ':', 2) AND {}) \
+           WHEN 'start' THEN EXISTS (SELECT 1 FROM journal_entries e \
+             WHERE e.id::text = split_part(z.key, ':', 2) AND {}) \
+           WHEN 'browser' THEN EXISTS (SELECT 1 FROM browser_tasks t JOIN ai_runs r ON r.id = t.run_id \
+             WHERE r.id::text = split_part(z.key, ':', 2) AND {BROWSER_SQL}) \
+           WHEN 'stuck' THEN EXISTS (SELECT 1 FROM stuck_tasks s JOIN tasks t ON t.id = s.task_id \
+             WHERE s.account_id = $1 AND s.user_id = $2 AND s.kept_at IS NULL \
+             AND t.completed_at IS NULL AND t.status <> 'wont_do' \
+             AND s.task_id::text = split_part(z.key, ':', 2)) \
+           WHEN 'follow_up' THEN EXISTS (SELECT 1 FROM follow_ups f JOIN tasks t ON t.id = f.task_id \
+             WHERE f.account_id = $1 AND f.user_id = $2 AND f.sent_at IS NULL \
+             AND t.paused_at IS NOT NULL AND t.completed_at IS NULL \
+             AND f.id::text = split_part(z.key, ':', 2)) \
+           ELSE true END)",
+        question_sql(),
+        to_start_sql()
+    ))
+    .bind(account)
+    .bind(user)
+    .bind(time::today(zone))
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The cards the member put off, with the day each is back.
+async fn snoozed(
+    conn: &mut sqlx::PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<Vec<Value>, sqlx::Error> {
+    let rows: Vec<(String, NaiveDate)> = sqlx::query_as(
+        "SELECT key, back_on FROM need_snoozes WHERE account_id = $1 AND user_id = $2 ORDER BY key",
+    )
+    .bind(account)
+    .bind(user)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(key, back_on)| json!({ "key": key, "back_on": back_on.to_string() }))
+        .collect())
+}
+
+/// Every list of cards carries a member's rows, and the server can't tell a
+/// device's hashes from made-up ones.
+const MAX_SNOOZES: i64 = 500;
+
+/// Whether `key` names a card as [`awake_sql`] does, or is a device's hash.
+fn is_key(key: &str) -> bool {
+    match key.split_once(':') {
+        Some(("changes" | "question" | "start" | "browser" | "stuck" | "follow_up", id)) => {
+            Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
+        }
+        Some(("ask", hash)) => {
+            hash.len() == 8 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        }
+        _ => false,
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Snooze {
+    back_on: Option<String>,
+}
+
+/// `back_on` is the day after the one the member pressed Tomorrow on, which a
+/// device that was offline sends late: a day already here puts nothing off.
+async fn snooze(
+    ctx: Ctx<NeedsController>,
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+    params: Params,
+) -> Result<StatusCode, ApiError> {
+    if !is_key(&key) {
+        return Err(params::invalid(&["Key is not a card's".into()]));
+    }
+    let sent: Snooze = params.parse()?;
+    let back_on = sent
+        .back_on
+        .and_then(|day| day.parse::<NaiveDate>().ok())
+        .ok_or_else(|| params::invalid(&["Back on is not a date".into()]))?;
+    let today = time::today(ctx.zone);
+    if back_on > today {
+        let kept = sqlx::query(
+            "INSERT INTO need_snoozes (account_id, user_id, key, back_on) SELECT $1, $2, $3, $4 \
+             WHERE (SELECT count(*) < $5 OR bool_or(key = $3) FROM need_snoozes WHERE account_id = $1 AND user_id = $2) \
+             ON CONFLICT (account_id, user_id, key) DO UPDATE SET back_on = EXCLUDED.back_on",
+        )
+        .bind(ctx.account.id)
+        .bind(ctx.user.id)
+        .bind(&key)
+        .bind(back_on.min(today + TimeDelta::days(1)))
+        .bind(MAX_SNOOZES)
+        .execute(&state.pool)
+        .await?;
+        if kept.rows_affected() == 0 {
+            return Err(params::invalid(&["Too many cards are put off".into()]));
+        }
+        tell(&state.pool, &ctx).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn wake(
+    ctx: Ctx<NeedsController>,
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    if !is_key(&key) {
+        return Err(params::invalid(&["Key is not a card's".into()]));
+    }
+    sqlx::query("DELETE FROM need_snoozes WHERE account_id = $1 AND user_id = $2 AND key = $3")
+        .bind(ctx.account.id)
+        .bind(ctx.user.id)
+        .bind(&key)
+        .execute(&state.pool)
+        .await?;
+    tell(&state.pool, &ctx).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Has the member's other devices ask for what waits again.
+async fn tell(pool: &sqlx::PgPool, ctx: &Ctx<NeedsController>) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_notify($1, $2)")
+        .bind(live::CHANNEL)
+        .bind(
+            json!({ "kind": "needs", "account": ctx.account.id, "user": ctx.user.id }).to_string(),
+        )
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 fn cursor(text: &str) -> Option<(NaiveDateTime, Uuid)> {
@@ -173,7 +348,15 @@ async fn index(
     let capped = capped_sql();
     let to_start = to_start_sql();
     let mut conn = state.pool.acquire().await?;
-    let count = count(&mut conn, ctx.account.id, ctx.user.id).await?;
+    if after.is_none() {
+        tidy(&mut conn, ctx.account.id, ctx.user.id, ctx.zone).await?;
+    }
+    let count = count(&mut conn, ctx.account.id, ctx.user.id, ctx.zone).await?;
+    let today = time::today(ctx.zone);
+    let changes_awake = awake_sql("changes", "a.ai_run_id", today);
+    let question_awake = awake_sql("question", "r.id", today);
+    let start_awake = awake_sql("start", "e.id", today);
+    let browser_awake = awake_sql("browser", "r.id", today);
     let rows = sqlx::query(&format!(
         "SELECT * FROM ( \
            SELECT 'changes' AS kind, a.ai_run_id AS id, max(a.created_at) AS at, count(*) AS n, \
@@ -183,12 +366,12 @@ async fn index(
            FROM ai_actions a \
            LEFT JOIN ai_runs r ON r.id = a.ai_run_id \
            LEFT JOIN workflows w ON w.id = r.workflow_id \
-           WHERE {waiting} GROUP BY a.ai_run_id \
+           WHERE {waiting} AND {changes_awake} GROUP BY a.ai_run_id \
            UNION ALL \
            SELECT 'question', r.id, r.created_at, 1, NULL, w.name, \
              r.question || jsonb_build_object('capture', \
                COALESCE(r.context -> 'capture' = 'true'::jsonb, false)), r.conversation_id, NULL \
-           FROM ai_runs r LEFT JOIN workflows w ON w.id = r.workflow_id WHERE {question} \
+           FROM ai_runs r LEFT JOIN workflows w ON w.id = r.workflow_id WHERE {question} AND {question_awake} \
            UNION ALL \
            SELECT 'paused', w.id, COALESCE(last.created_at, w.updated_at), 1, NULL, w.name, \
              jsonb_build_object('error', last.error, 'failure', last.failure), NULL, {AGENT} \
@@ -204,12 +387,12 @@ async fn index(
              jsonb_build_object('workflow_id', w.id, 'page_id', p.id), NULL, NULL \
            FROM journal_entries e JOIN workflows w ON w.id = e.workflow_id \
            LEFT JOIN pages p ON p.id = e.page_id AND p.archived_at IS NULL \
-             AND strpos(p.body, e.anchor) > 0 WHERE {to_start} \
+             AND strpos(p.body, e.anchor) > 0 WHERE {to_start} AND {start_awake} \
            UNION ALL \
            SELECT 'browser', r.id, \
              to_timestamp((t.state #>> '{{waiting,0,at}}')::bigint / 1000.0) AT TIME ZONE 'UTC', \
              1, NULL, NULL, NULL, r.conversation_id, NULL \
-           FROM browser_tasks t JOIN ai_runs r ON r.id = t.run_id WHERE {BROWSER_SQL} \
+           FROM browser_tasks t JOIN ai_runs r ON r.id = t.run_id WHERE {BROWSER_SQL} AND {browser_awake} \
          ) g WHERE ($3::timestamp IS NULL OR (g.at, g.id) < ($3, $4)) \
          ORDER BY g.at DESC, g.id DESC LIMIT $5"
     ))
@@ -301,6 +484,7 @@ async fn index(
     if after.is_none() {
         page["left_off"] =
             Value::Array(left_off::list(&mut conn, ctx.account.id, ctx.user.id, ctx.zone).await?);
+        page["snoozed"] = Value::Array(snoozed(&mut conn, ctx.account.id, ctx.user.id).await?);
     }
     Ok(Json(page))
 }

@@ -46,6 +46,7 @@ export abstract class StoreSync extends StoreSession {
       this.workWatch?.down();
     },
     working: () => this.workWatch?.changed(),
+    needs: () => this.needsChanged(),
     changes: (cursor) => {
       if (cursor > this.cursor) this.syncSoon();
     },
@@ -83,13 +84,13 @@ export abstract class StoreSync extends StoreSession {
 
   // Proposals and `GET /needs` asked again, once for a burst of run ends.
   // With AI off too: workflow tool steps and task agents need no model.
-  private needsChanged() {
+  protected needsChanged() {
     if (this.needsAsked) return;
     this.needsAsked = true;
     nextTask(() => {
       this.needsAsked = false;
       void this.ai.loadProposals(true);
-      void import("../needs").then((m) => m.refreshNeeds(this as unknown as Store));
+      void import("../needs").then((m) => m.refreshWaiting(this as unknown as Store));
     });
   }
   // A notice came during a sync, which may have read the feed before it.
@@ -390,6 +391,8 @@ export abstract class StoreSync extends StoreSession {
         this.todayAt = Date.now();
       }
       this._syncedDay = day;
+      // What was put off until today waits again.
+      if (newDay) this.needsChanged();
       this.error = null;
       this.offline = false;
       this.syncedAt = new Date();

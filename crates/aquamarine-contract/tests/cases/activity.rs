@@ -1,5 +1,6 @@
 //! /activity and /needs (`src/routes/activity.rs`, `src/routes/needs.rs`).
 use aquamarine_contract::{Body, Env, Outcome, Workspace};
+use chrono::{Days, NaiveDate, TimeDelta, Utc};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -12,6 +13,8 @@ pub const CASES: &[Case] = &[
     case("activity/filters-by-writer-and-record", filters),
     case("activity/scoped-token-sees-what-it-reads", scoped),
     case("needs/proposals-and-questions", needs),
+    case("needs/tomorrow", tomorrow),
+    case("needs/tomorrow-of-task-agents", tomorrow_of_tasks),
     case("activity/mcp-writes-answer-their-receipt", mcp_receipts),
     case("activity/extension-records-are-named", extension_records),
     case("activity/writes-for-an-extension", writes_for_extension),
@@ -300,6 +303,202 @@ fn filters(env: &Env) -> Outcome {
     ws.get("/activity?writer=robots")?.status(400)?;
     ws.get("/activity?record_type=Task")?.status(400)?;
     Ok(())
+}
+
+/// The day in `zone`, `hours` ahead of UTC, once it is the workspace's.
+fn today_in(ws: &Workspace, zone: &str, hours: i64) -> Result<NaiveDate, String> {
+    ws.patch("/me", json!({ "preferences": { "timezone": zone } }))?
+        .ok()?;
+    Ok((Utc::now() + TimeDelta::hours(hours)).date_naive())
+}
+
+fn snoozes(ws: &Workspace) -> Result<i64, String> {
+    ws.env.scalar(
+        sqlx::query_scalar("SELECT count(*) FROM need_snoozes WHERE account_id = $1")
+            .bind(ws.account_id),
+    )
+}
+
+/// The snoozed card is back: its day has come.
+fn day_comes(ws: &Workspace, today: NaiveDate) -> Outcome {
+    ws.env.exec(
+        sqlx::query("UPDATE need_snoozes SET back_on = $2 WHERE account_id = $1")
+            .bind(ws.account_id)
+            .bind(today),
+    )?;
+    Ok(())
+}
+
+/// A card put off is in no list or count of its own member until the next
+/// day in the workspace's timezone, and its row goes once it is back or
+/// decided. No other member or workspace sees or changes it.
+fn tomorrow(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    // Its day starts 13 hours before UTC's.
+    let today = today_in(&ws, "Pacific/Tongatapu", 13)?;
+    let next = (today + Days::new(1)).to_string();
+    let (run, action) = ai_change(&ws, "Order lanyards", "proposed")?;
+    ai_change(&ws, "Book the hall", "proposed")?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+    let key = format!("changes:{run}");
+    let path = format!("/needs/snoozes/{key}");
+    let (_, lee_user, _, lee) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee_user.ok_or("no user")?, 0)?;
+    let side = env.account("Side", ws.user_id)?;
+    let as_lee = |method: &str, path: &str, body: Body| {
+        env.call(method, path, Some(&lee), Some(&ws.account()), body)
+    };
+    let mut mine = env.events("/live", &ws.token, &ws.account())?;
+    mine.next_named("ready")?;
+
+    // A day too far, as from a wrong clock, is the next one.
+    ws.put(&path, json!({ "back_on": today + Days::new(30) }))?
+        .status(204)?;
+    mine.next_named("needs")?;
+    let put_off = ws.get("/needs")?;
+    put_off.same("/count", json!(1))?;
+    put_off.same("/items/1", Value::Null)?;
+    put_off.same("/snoozed", json!([{ "key": key, "back_on": next }]))?;
+    as_lee("GET", "/needs", Body::None)?.same("/snoozed", json!([]))?;
+    env.call(
+        "GET",
+        "/needs",
+        Some(&ws.token),
+        Some(&side.to_string()),
+        Body::None,
+    )?
+    .same("/snoozed", json!([]))?;
+    as_lee("DELETE", &path, Body::None)?.status(204)?;
+    ws.get("/needs")?.same("/count", json!(1))?;
+
+    ws.delete(&path)?.status(204)?;
+    ws.get("/needs")?.same("/count", json!(2))?;
+    // Sent late by a device that was offline: the day is already here.
+    ws.put(&path, json!({ "back_on": today }))?.status(204)?;
+    ws.get("/needs")?.same("/count", json!(2))?;
+
+    ws.put(&path, json!({ "back_on": next }))?.status(204)?;
+    day_comes(&ws, today)?;
+    ws.get("/needs")?.same("/count", json!(2))?;
+    if snoozes(&ws)? != 0 {
+        return Err("the row of a card that is back was kept".into());
+    }
+    ws.put(&path, json!({ "back_on": next }))?.status(204)?;
+    ws.post(&format!("/ai/actions/{action}/reject"), json!({}))?
+        .ok()?;
+    ws.get("/needs")?.same("/snoozed", json!([]))?;
+    if snoozes(&ws)? != 0 {
+        return Err("the row of a decided card was kept".into());
+    }
+
+    for text in ["changes:Order%20lanyards", "ask:Order", "note:1"] {
+        ws.put(
+            &format!("/needs/snoozes/{text}"),
+            json!({ "back_on": next }),
+        )?
+        .status(422)?;
+    }
+    ws.delete("/needs/snoozes/ask:%00")?.status(422)?;
+    env.exec(
+        sqlx::query("INSERT INTO need_snoozes (account_id, user_id, key, back_on) SELECT $1, $2, 'ask:' || lpad(to_hex(n), 8, '0'), $3 FROM generate_series(1, 500) n")
+            .bind(ws.account_id)
+            .bind(ws.user_id)
+            .bind(today + Days::new(1)),
+    )?;
+    ws.put("/needs/snoozes/ask:000001f4", json!({ "back_on": next }))?
+        .status(204)?;
+    ws.put("/needs/snoozes/ask:000001f5", json!({ "back_on": next }))?
+        .status(422)?;
+    env.call(
+        "PUT",
+        &path,
+        Some(&ws.scoped(&["read:tasks", "write:tasks"])?),
+        Some(&ws.account()),
+        Body::Json(&json!({ "back_on": next })),
+    )?
+    .refused(403, "this token cannot use needs")
+}
+
+/// Tomorrow on a question, a stuck task and a drafted follow-up, each in the
+/// list its card comes from.
+fn tomorrow_of_tasks(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let today = today_in(&ws, "Pacific/Honolulu", -10)?;
+    let next = (today + Days::new(1)).to_string();
+    let stuck = task(&ws, "Venue walkthrough")?;
+    let paused = task(&ws, "Ask the printer")?;
+    let uuid = |id: &str| Uuid::parse_str(id).map_err(|e| e.to_string());
+    env.exec(
+        sqlx::query("INSERT INTO stuck_tasks (account_id, user_id, task_id, reason, moves, flagged_at) VALUES ($1, $2, $3, 'moved', 3, now())")
+            .bind(ws.account_id)
+            .bind(ws.user_id)
+            .bind(uuid(&stuck)?),
+    )?;
+    ws.post(&format!("/tasks/{paused}/pause"), json!({}))?
+        .ok()?;
+    let draft = env.insert(
+        sqlx::query("INSERT INTO follow_ups (account_id, user_id, task_id, person_ref, text, created_at) VALUES ($1, $2, $3, 'people/1', 'Any news?', now()) RETURNING id")
+            .bind(ws.account_id)
+            .bind(ws.user_id)
+            .bind(uuid(&paused)?),
+    )?;
+    let asked = Uuid::new_v4();
+    env.exec(
+        sqlx::query("INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, reply, status, question, created_at, updated_at) VALUES ($1, $2, $3, $1, 'Plan', 'Which room?', 'done', $4, now(), now())")
+            .bind(asked)
+            .bind(ws.user_id)
+            .bind(ws.account_id)
+            .bind(json!({ "text": "Which room?", "options": [] })),
+    )?;
+    let waits = |now: &str, wanted: usize| -> Outcome {
+        for (path, list) in [
+            ("/needs", "/items"),
+            ("/stuck_tasks", "/stuck"),
+            ("/follow_ups", "/follow_ups"),
+        ] {
+            let found = ws.get(path)?.at(list).as_array().map_or(0, Vec::len);
+            if found != wanted {
+                return Err(format!("{now}: {path} lists {found}, not {wanted}"));
+            }
+        }
+        Ok(())
+    };
+    waits("before", 1)?;
+    for key in [
+        format!("stuck:{stuck}"),
+        format!("follow_up:{draft}"),
+        format!("question:{asked}"),
+    ] {
+        ws.put(&format!("/needs/snoozes/{key}"), json!({ "back_on": next }))?
+            .status(204)?;
+    }
+    waits("put off", 0)?;
+    if snoozes(&ws)? != 3 {
+        return Err("a waiting card's row was dropped".into());
+    }
+    day_comes(&ws, today)?;
+    waits("the next day", 1)?;
+
+    for id in [&stuck, &paused] {
+        for kind in ["stuck", "follow_up"] {
+            let card = if kind == "stuck" {
+                id.clone()
+            } else {
+                draft.to_string()
+            };
+            ws.put(
+                &format!("/needs/snoozes/{kind}:{card}"),
+                json!({ "back_on": next }),
+            )?
+            .status(204)?;
+        }
+        ws.delete(&format!("/tasks/{id}"))?.status(204)?;
+    }
+    ws.get("/needs")?.ok()?;
+    match snoozes(&ws)? {
+        0 => Ok(()),
+        n => Err(format!("{n} rows of deleted tasks were kept")),
+    }
 }
 
 fn scoped(env: &Env) -> Outcome {

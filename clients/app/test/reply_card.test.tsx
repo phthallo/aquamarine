@@ -18,7 +18,7 @@ let seq = 0;
 
 // Needs you with one drafted reply, and a server whose answer to a send
 // each test sets.
-async function open(answer: (n: number) => Response | Promise<Response>, mail = false) {
+async function open(answer: (n: number) => Response | Promise<Response>, mail = false, needs: object[] = []) {
   const id = `m${++seq}`;
   const reply = { limit: 5000, direct: false, text: DRAFT, state: "waiting", started_at: null };
   let action: AiAction = {
@@ -31,7 +31,7 @@ async function open(answer: (n: number) => Response | Promise<Response>, mail = 
     })
   } as unknown as AiAction;
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-  const server = fakeServer({ needs: [] });
+  const server = fakeServer({ needs });
   server.me.user.ai_enabled = true;
   const ai = fakeAi(server, [action], { saved: true });
   const sends: { text: string; seen: string; again?: string }[] = [];
@@ -91,6 +91,23 @@ describe("A reply in Needs you", () => {
     expect(line.textContent).toBe("Sent to Priya in #studioEdit or delete in Slack");
     expect(line.querySelector("a")!.getAttribute("href")).toBe(LINK);
     expect(page.el.querySelector(".reply-card")).toBeNull();
+  });
+
+  it("goes on to the run's next card once it is sent, with the draft in full and no Tomorrow meanwhile", async () => {
+    const page = await open(() => page.sent(), false, [{ kind: "question", id: "r9", at: "2026-12-21T07:00:00Z", workflow_name: "Inbox", question: { text: "Which project?", options: ["Home"] }, conversation_id: "c9" }]);
+    await vi.waitFor(() => button(page.el, "10 minutes").click());
+    await wait(600);
+    expect(page.el.querySelector(".needs-bar p")!.textContent).toBe("1 of 2");
+    expect(page.el.querySelector(".reply-draft")!.textContent).toBe(DRAFT);
+    expect(button(page.el, "Tomorrow")).toBeTruthy();
+    await vi.waitFor(() => expect(button(page.el, "Send").disabled).toBe(false));
+    button(page.el, "Send").click();
+    expect(button(page.el, "Tomorrow")).toBeUndefined();
+    await wait(5100);
+    expect(page.sends).toHaveLength(1);
+    expect(page.el.querySelector(".needs-bar p")!.textContent).toBe("2 of 2");
+    expect(page.el.querySelector(".needs-done")!.textContent).toBe("Sent to Priya in #studioEdit or delete in Slack");
+    expect(document.activeElement?.textContent).toBe("Which project?");
   });
 
   it("sends nothing after Undo, a closed page or a lost connection during the wait", async () => {

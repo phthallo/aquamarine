@@ -11,7 +11,8 @@
 //! `GET /ai/runs/:id` would answer it. Those of
 //! `create_live_notify_working_triggers` say that what `GET /working`
 //! answers a member may have changed, to their full sessions with AI on or
-//! off: a workflow that asks no model runs with AI off too.
+//! off: a workflow that asks no model runs with AI off too. So does `needs`,
+//! that the member put a card of Needs you off, or took that back.
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::convert::Infallible;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
@@ -48,8 +49,8 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/live", get(live))
 }
 
-/// The `pg_notify` channel the triggers write to, and `dismiss_question`
-/// (routes/ai/runs.rs).
+/// The `pg_notify` channel the triggers write to, `dismiss_question`
+/// (routes/ai/runs.rs) and Tomorrow in Needs you (routes/needs.rs).
 pub(super) const CHANNEL: &str = "aquamarine_live";
 /// Open streams per server process. A tab holds one.
 const MAX_STREAMS: usize = 200;
@@ -75,6 +76,10 @@ enum Notice {
     },
     Run(Arc<RunText>),
     Working {
+        account: Uuid,
+        user: Uuid,
+    },
+    Needs {
         account: Uuid,
         user: Uuid,
     },
@@ -109,6 +114,10 @@ enum Raw {
         user: Uuid,
     },
     Working {
+        account: Uuid,
+        user: Uuid,
+    },
+    Needs {
         account: Uuid,
         user: Uuid,
     },
@@ -288,6 +297,7 @@ async fn pass_on(pool: &PgPool, payloads: &[String]) {
     let mut changes: HashMap<Uuid, (i64, BTreeSet<String>)> = HashMap::new();
     let mut runs: Vec<Uuid> = Vec::new();
     let mut working: HashSet<(Uuid, Uuid)> = HashSet::new();
+    let mut needs: HashSet<(Uuid, Uuid)> = HashSet::new();
     for payload in payloads {
         match serde_json::from_str::<Raw>(payload) {
             Ok(Raw::Changes {
@@ -307,11 +317,17 @@ async fn pass_on(pool: &PgPool, payloads: &[String]) {
             Ok(Raw::Working { account, user }) => {
                 working.insert((account, user));
             }
+            Ok(Raw::Needs { account, user }) => {
+                needs.insert((account, user));
+            }
             Err(error) => tracing::warn!(%error, "live: unreadable notice"),
         }
     }
     for (account, user) in working {
         let _ = HUB.sender.send(Notice::Working { account, user });
+    }
+    for (account, user) in needs {
+        let _ = HUB.sender.send(Notice::Needs { account, user });
     }
     for (account, (cursor, types)) in changes {
         let _ = HUB.sender.send(Notice::Changes {
@@ -471,6 +487,9 @@ impl Live {
             Notice::Working { account, user } => (*account == self.reader.account
                 && self.reader.member == Some(*user))
             .then(|| Event::default().event("working").data("{}")),
+            Notice::Needs { account, user } => (*account == self.reader.account
+                && self.reader.member == Some(*user))
+            .then(|| Event::default().event("needs").data("{}")),
             Notice::Changes {
                 account,
                 cursor,

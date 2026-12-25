@@ -50,7 +50,7 @@ type State =
 // The answers whose people are listed in Today's tray, by
 // `<extension>/<row>`. One whose done line shows stays in `kept` after the
 // host has let it go.
-export default function PeopleProposals(props: { store: Store; host: ExtensionHost; proposals: PeopleProposal[]; go: (route: string) => void }) {
+export default function PeopleProposals(props: { store: Store; host: ExtensionHost; proposals: PeopleProposal[]; go: (route: string) => void; done?: (text: string, undo?: () => Promise<unknown>) => void }) {
   const [kept, setKept] = createSignal(new Map<string, PeopleProposal>());
   const all = createMemo(() => {
     const out = new Map(kept());
@@ -65,12 +65,12 @@ export default function PeopleProposals(props: { store: Store; host: ExtensionHo
   return (
     <For each={[...all().keys()]}>{(key) => {
       const p = untrack(() => all().get(key)!);
-      return <ProposalRow store={props.store} host={props.host} proposal={p} go={props.go} keep={(on) => keep(key, p, on)} />;
+      return <ProposalRow store={props.store} host={props.host} proposal={p} go={props.go} keep={(on) => keep(key, p, on)} done={props.done} />;
     }}</For>
   );
 }
 
-function ProposalRow(props: { store: Store; host: ExtensionHost; proposal: PeopleProposal; go: (route: string) => void; keep: (on: boolean) => void }) {
+function ProposalRow(props: { store: Store; host: ExtensionHost; proposal: PeopleProposal; go: (route: string) => void; keep: (on: boolean) => void; done?: ((text: string, undo?: () => Promise<unknown>) => void) | undefined }) {
   const p = props.proposal;
   const [state, setState] = createSignal<State>({ at: "finding" });
   const [list, setList] = createStore<Proposal>({ rows: [], links: [], skipped: [] });
@@ -111,6 +111,7 @@ function ProposalRow(props: { store: Store; host: ExtensionHost; proposal: Peopl
   const addLabel = () => (creates() ? `Add ${creates()}` : updates() ? `Update ${updates()}` : "Add");
 
   async function add() {
+    const { done } = props;
     setState({ at: "saving" });
     props.keep(true);
     const { applied, error } = await apply(structuredClone(unwrap(list)), api);
@@ -118,6 +119,8 @@ function ProposalRow(props: { store: Store; host: ExtensionHost; proposal: Peopl
     const written = [...applied.created, ...applied.updated, ...applied.kept];
     if (written.length) props.host.peopleEvent(p.extensionId, { id: p.id, added: written.map((w) => ({ text: w.row.typed, href: href(w.id) })) });
     setState({ at: "done", applied, error });
+    const n = applied.created.length + applied.updated.length;
+    if (written.length || applied.entries.length) done?.(n ? `Added ${n} ${n === 1 ? "person" : "people"}` : "Saved how they are related", () => takeBack(applied));
   }
 
   async function takeBack(applied: Applied) {

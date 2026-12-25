@@ -77,6 +77,9 @@ export function askLater(store: Store): AskLater[] {
   return [...stored, ...memory];
 }
 
+// Whether some of the list is in memory only, as where notes are encrypted.
+export const onlyHere = (store: Store) => parts(store.accountId ?? "").memory.length > 0;
+
 // Takes rows off the list and adds `added`. Off the list is off storage at
 // once, also before it is known whether the notes are encrypted; rows are
 // added to storage only when `plain`.

@@ -813,6 +813,8 @@ export class DemoBackend extends EventTarget {
       const out = this.decide(decided[1], decided[2] as DemoVerb);
       return out.status === 404 ? refuse(404, "Not found") : json(out.status === 200 ? out.action : { error: out.error, action: out.action }, out.status);
     }
+    // The app keeps these itself while `/needs` names none.
+    if (/^\/needs\/snoozes\/[^/]+$/.test(path)) return json(null, 204);
     return refuse(403, NOT_IN_DEMO);
   }
 }

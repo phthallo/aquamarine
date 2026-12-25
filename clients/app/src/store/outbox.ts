@@ -15,6 +15,7 @@ const ownNotes = (e: QueuedNotes) => e.own_notes ?? ((e.kind === "task.update" ?
 const RECORDS_SETTLE = 200;
 
 export abstract class StoreOutbox extends StoreSync {
+  protected forgetSnooze(_key: string) {}
   holdRecords() { this.recordsHeld++; }
   // Writes made outside a command or action, close together, render once. The
   // feed doesn't report them in the demo or while the device is offline.
@@ -458,6 +459,8 @@ export abstract class StoreOutbox extends StoreSync {
         this.replaceRecords(this.notifications, await api.notifications());
       } else if (entry.kind === "prefs" || entry.kind === "ext_approvals") {
         this.takeMe(await this.askMe(api));
+      } else if (entry.kind === "need.snooze") {
+        this.forgetSnooze(entry.key);
       } else if (entry.kind === "ext_record") {
         this.extensionSender?.refused(entry);
       } else if (entry.kind.startsWith("event.")) {
@@ -746,6 +749,12 @@ export abstract class StoreOutbox extends StoreSync {
       case "ext_approvals":
         this.takeMe(await api.updateExtensionApprovals(entry.approvals));
         this.prefsAnswered++;
+        break;
+      case "need.snooze":
+        await api.snoozeNeed(entry.key, entry.back_on);
+        // The lists read meanwhile are without a card taken back, or may
+        // still have one put off, which the live stream also tells.
+        if (!entry.back_on || !this.liveUp) this.needsChanged();
         break;
       case "ext_record": {
         const sender = this.extensionSender;

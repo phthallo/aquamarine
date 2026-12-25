@@ -10,6 +10,8 @@
 //! - `POST /follow_ups/:id/sent`: the member sent it themselves.
 //! - `GET /best_hours`: the member's best hours (G26), for Today's band.
 //!
+//! The lists leave out what the member put off with Tomorrow in Needs you.
+//!
 //! Like Needs you, only the member's own full session reads these.
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -21,6 +23,7 @@ use uuid::Uuid;
 
 use crate::auth::{Controller, Ctx, Rule};
 use crate::routes::ai::{require_ai_enabled, task_agents};
+use crate::routes::needs;
 use crate::{ApiError, AppState, time};
 
 pub struct StuckTasksController;
@@ -66,15 +69,16 @@ const STUCK_LIMIT: i64 = 50;
 
 async fn stuck(ctx: StuckCtx, State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    let rows = sqlx::query(
+    let rows = sqlx::query(&format!(
         "SELECT s.task_id, s.reason, s.moves, s.flagged_at, t.title, t.due_on, \
          s.agent_id, u.name AS agent_name \
          FROM stuck_tasks s JOIN tasks t ON t.id = s.task_id \
          LEFT JOIN users u ON u.id = s.agent_id \
          WHERE s.account_id = $1 AND s.user_id = $2 AND s.kept_at IS NULL \
-         AND t.completed_at IS NULL AND t.status <> 'wont_do' \
+         AND t.completed_at IS NULL AND t.status <> 'wont_do' AND {} \
          ORDER BY s.flagged_at, s.task_id LIMIT $3",
-    )
+        needs::awake_sql("stuck", "s.task_id", time::today(ctx.zone))
+    ))
     .bind(ctx.account.id)
     .bind(ctx.user.id)
     .bind(STUCK_LIMIT)
@@ -166,7 +170,7 @@ async fn follow_ups(
     State(state): State<AppState>,
 ) -> Result<Json<Value>, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    let rows = sqlx::query(
+    let rows = sqlx::query(&format!(
         "SELECT f.id, f.task_id, t.title, f.person_ref, f.text, f.created_at, \
          a.id AS agent_id, a.name AS agent_name \
          FROM follow_ups f JOIN tasks t ON t.id = f.task_id \
@@ -174,9 +178,10 @@ async fn follow_ups(
            WHERE w.account_id = f.account_id AND w.user_id = f.user_id AND w.tool = $3 \
            ORDER BY w.created_at LIMIT 1) a ON true \
          WHERE f.account_id = $1 AND f.user_id = $2 AND f.sent_at IS NULL \
-         AND t.paused_at IS NOT NULL AND t.completed_at IS NULL \
+         AND t.paused_at IS NOT NULL AND t.completed_at IS NULL AND {} \
          ORDER BY f.created_at, f.id LIMIT $4",
-    )
+        needs::awake_sql("follow_up", "f.id", time::today(ctx.zone))
+    ))
     .bind(ctx.account.id)
     .bind(ctx.user.id)
     .bind(task_agents::FOLLOW_UPS)

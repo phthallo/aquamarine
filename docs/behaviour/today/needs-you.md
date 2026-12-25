@@ -8,6 +8,8 @@ The count is the number of cards: the people an answer named share one card and 
 
 `GET /needs` also answers `left_off`: what AI runs read and chose not to propose ([left-off items](../ai/proposed-actions.md#left-off-items)). It waits for nothing, so it is in no count, no badge and neither "Needs you" widget. The tab lists it [at its end](#left-off).
 
+A bar at the top of the tab has the number of cards, "6 waiting", and "10 minutes", which starts [the ten-minute run](#run): the same cards, one at a time. The number leaves out the workflows that are paused or stopped, which are status lines and no cards, though the other counts have them.
+
 The proposed changes show with AI off too: a workflow tool step and a task agent's pass need no model, and reading what they proposed calls none.
 
 Nothing here decides by itself. A card with no answer stays, and the count stays with it.
@@ -28,6 +30,9 @@ stateDiagram-v2
     OtherDay --> Timeline: "Today", or the day arrows
     OtherDay --> NeedsYou: the "Needs you" tab
     NeedsYou --> NeedsYou: decide a card (commit)
+    NeedsYou --> Run: "10 minutes" or "Keep going"
+    Run --> Run: decide a card (commit), Skip, Tomorrow (commit), Undo
+    Run --> NeedsYou: Escape, Stop, the last card, or a decision after ten minutes
     NeedsYou --> Away: Answer on an extension question
     Away --> Timeline: the box answers, or Cancel
 ```
@@ -126,6 +131,19 @@ With nothing waiting the tab shows "Nothing needs you".
 
 "Add" makes the task at once, and the row becomes "Added “<title>”" with "Undo", which gets the focus. No notice repeats it. The row stays until the member leaves the tab, but is not in the number. Once "Add" or "Undo" was pressed, so does "0 left off" with no rows under it. An added row whose item is listed again, as another device undid it, has "Add" again. "Undo" deletes the task and brings the row back, with the focus on "Add". `J`, `K` and the filled button skip these rows, and `A`, `D` and `E` do nothing while the focus is on one.
 
+<a id="run"></a>**The ten-minute run.** "10 minutes" shows with two cards or more. It replaces the list, the status lines and "left off" with one card, the first in the page's order, whether or not its group is folded. The bar then reads "2 of 6", "8 min left" and has a Stop button. The card has what it has in the list, with the agent's or workflow's name above its title, as there is no heading.
+
+- **Which cards.** Every card of parts 1 and 2 above, those behind "Show N more" too. The cards are the ones that waited when the run started. One that comes later waits for the list. One decided on another device is left out, so "2 of 6" becomes "2 of 5".
+- **Skip** goes on to the next card and leaves this one in the list.
+- **Tomorrow** hides the card until the next day starts in the workspace's timezone, which is the member's: there is no timezone of one's own. The card is then in no list and no count: not the tab's, the sidebar's, the phone bar's, either "Needs you" widget's or the one the assistant reads.
+- **No Tomorrow** on a card that can't wait that long: a booking request that ends before then, a question or a workflow to run whose 7 days end before then, a message being sent, the people an answer named, tasks from the journal and entries to file (kept for their day only), and suggestions to answer in an encrypted workspace (kept until the app closes). An extension's question has none, as "Not now" does the same.
+- **The last decision** shows under the buttons with "Undo", such as "Added 2 tasks", "Dismissed “…”", "Skipped “…”" or "Back tomorrow: “…”". Several talks on one card are counted: "Skipped 3 talks". Undo of a dismiss, Skip or Tomorrow brings the card back. Undo of an accepted change takes back what it made, and the change does not wait again. An answer, a sent message, a started workflow, "Split", "Keep", "Give to agent" and "Mark sent" have a line without Undo, as they can't be taken back. "Drop" has its own notice with Undo.
+- **After ten minutes** the card stays until it is decided. Then the list is back, and its button reads "Keep going", which starts ten more minutes with the cards that wait.
+- **At the end** the list is back with the last decision and its Undo under the bar, except after Skip. With no card left the tab reads "Nothing needs you", with "1 back tomorrow" when some were put off.
+- **Focus** goes to the title of the next card, and as the run ends to the button that starts one.
+- **A press within half a second** of the card changing does nothing, so that a double press decides one card. The same goes for a talk that leaves a card with others on it, and for the list as the run ends. "Undo" takes a single click at once, and a key after the half second. A key held down counts once, in the run and in the list.
+- **Read out.** The bar announces "2 of 6" and not the minutes. The minutes change once a minute, with nothing else drawn again.
+
 ### Ending at once
 
 Opening the tab and leaving it decides nothing. Closing a card's "Why?" changes nothing.
@@ -138,7 +156,7 @@ Opening the tab and leaving it decides nothing. Closing a card's "Why?" changes 
 
 ### While extended
 
-**Keys.** On the tab, `J` focuses the next card and `K` the one before (the first card when none is focused), or the keys the member [chose](../settings/preferences.md) for "Next item" and "Previous item"; `A` presses the accept button of the card in focus (or of the first card when none is focused): the accept button on a change set ("Add all", or for a set of one change its own verb, such as "Add"), the first suggested answer on a question, "Answer" on an extension question, "Add" on a row; `D` presses "Dismiss" on a change set or an AI question, the ✕ on a row or "Not now" on an extension question; focus then moves to the Undo of the Dismissed line; `E` opens the AI bar for a change set other than a booking request and presses "Reply" on a question. On a reply card `A` presses the main button ("Send", "Try again", "Reconnect" or "Open in Slack"), `E` "Edit" and `D` "Dismiss"; no key presses "Send anyway" or "Send again". While an agent heading has focus, the Up and Down arrows move focus between agent headings; Enter or Space opens or folds the focused group. Any other key with Ctrl, Cmd or Alt is not taken, and neither is a key typed in a field. The keys work from anywhere on Today's page while the tab shows, the tab just clicked included, but not from another pane or a dialog. Not confirmed on a phone.
+**Keys.** On the tab, `J` focuses the next card and `K` the one before (the first card when none is focused), or the keys the member [chose](../settings/preferences.md) for "Next item" and "Previous item"; `A` presses the accept button of the card in focus (or of the first card when none is focused): the accept button on a change set ("Add all", or for a set of one change its own verb, such as "Add"), the first suggested answer on a question, "Answer" on an extension question, "Add" on a row; `D` presses "Dismiss" on a change set or an AI question, the ✕ on a row or "Not now" on an extension question; focus then moves to the Undo of the Dismissed line; `E` opens the AI bar for a change set other than a booking request and presses "Reply" on a question. On a reply card `A` presses the main button ("Send", "Try again", "Reconnect" or "Open in Slack"), `E` "Edit" and `D` "Dismiss"; no key presses "Send anyway" or "Send again". While an agent heading has focus, the Up and Down arrows move focus between agent headings; Enter or Space opens or folds the focused group. In a run `S` presses "Skip", `T` "Tomorrow" and Escape "Stop", without Shift and once for each press. Any other key with Ctrl, Cmd or Alt is not taken, and neither is a key typed in a field. The keys work from anywhere on Today's page while the tab shows, the tab just clicked included, but not from another pane or a dialog. Not confirmed on a phone.
 
 The count and the cards follow the store: a proposal decided in the AI bar, a question answered there or a task added from the journal elsewhere changes them at once.
 
@@ -167,12 +185,12 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | No effect on the tab. | Not confirmed whether Escape cancels an answer to an extension question in the box; its Cancel does. |
+| Escape | Stops a run. No effect on the list. | Not confirmed whether Escape cancels an answer to an extension question in the box; its Cancel does. |
 | Click outside | No effect. | No effect. |
-| Navigate away | The tab choice is kept; nothing is decided. | A decision already sent completes. A dismiss still waiting is sent, and the Dismissed lines go. |
+| Navigate away | The tab choice is kept; nothing is decided. A run ends. | A decision already sent completes. A dismiss still waiting is sent, and the Dismissed lines go. |
 | Switch workspace | The cards and the count are those of the new workspace; questions fetched earlier are dropped. | A decision in flight completes on the server. |
 | Window hidden or closed | Nothing is lost; the cards come from the store and the server. | A dismiss still waiting is sent (see History and undo for what is lost). |
-| Server unreachable | The count stays, from what the device holds. Deciding a change set fails with an error. | Same. |
+| Server unreachable | Tomorrow is queued. The count stays, from what the device holds. Deciding a change set fails with an error. | Same. |
 | Signed out | The tab closes with the shell. | Same. |
 | Key unavailable | No interaction. | No interaction. |
 | Changed elsewhere | A proposal decided on another device leaves the store with the next refresh; the card goes then. | A decision on a card another device has decided fails with the server's message. Not confirmed. |
@@ -185,11 +203,13 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 
 **Encryption.** The cards show the summaries the server holds. Tasks the sweep found and entries to file come from this device's journal, which is read on the device. Suggestions to answer are kept on this device: in local storage where notes aren't encrypted, and in memory only where they are, so there they last until the window closes. Once this device knows that the notes are encrypted, the stored rows are deleted: when the app starts, for every workspace this device has recorded as encrypted, signed out too, and while it runs, when this window, another window or another device turned it on. A window that was open then still lists them, from memory. A row taken off the list leaves storage at once, also before this device knows, and until it knows no new row is stored. A note still open while the workspace is switched leaves its rows under its own workspace, not the one opened. Where notes are encrypted, so are left-off items: the device opens them, keeps them in memory only, and sends the title when the member adds one, because a task is not encrypted.
 
-**Offline and sync.** The count and cards come from this device. Deciding a change set or answering a question needs the server and is not queued ([proposed actions](../ai/proposed-actions.md)). Adding a found task and filing an entry go through the usual writes. Adding a left-off item is not queued: the queue would keep the title of an encrypted one on this device in plain text.
+Tomorrow stores the kind of card and an id, never a title. For a suggestion to answer, which only this device has, it stores a short hash, and nothing where notes are encrypted. A member can put off up to 500 cards; the server refuses one more, and that card stays.
 
-**Other devices and members.** The proposals and questions are the member's across devices. Questions from `GET /needs` are fetched when Today shows. With the live stream open and AI on, a run that no thread on this device follows (a workflow run, an agent run or a booking request) asks for the waiting proposals and `GET /needs` again when it ends, as does a stream that may have missed notices, so the count and the cards change without a reload. A left-off item added or undone on another device leaves or joins the list the same way. An answer to `GET /needs` older than the one shown is dropped, and one asked for before something was added, undone, answered or dismissed here doesn't bring back what that changed. Without the stream, questions change when Today shows and proposals on the next workspace load.
+**Offline and sync.** The count and cards come from this device. Tomorrow and its Undo are queued like other writes, and the cards put off are kept on this device too, so none shows while the app starts. A Tomorrow that the server refuses brings the card back with the reason. One sent only after its day has come puts nothing off. Deciding a change set or answering a question needs the server and is not queued ([proposed actions](../ai/proposed-actions.md)). Adding a found task and filing an entry go through the usual writes. Adding a left-off item is not queued: the queue would keep the title of an encrypted one on this device in plain text.
 
-**History and undo.** A change set's "Undo all" shows for two or more applied changes. A single applied change has no Undo on the card. A found task added or an entry filed keeps a line with "Undo" in its group.
+**Other devices and members.** The proposals and questions are the member's across devices. Questions from `GET /needs` are fetched when Today shows. With the live stream open and AI on, a run that no thread on this device follows (a workflow run, an agent run or a booking request) asks for the waiting proposals and `GET /needs` again when it ends, as does a stream that may have missed notices, so the count and the cards change without a reload. A card put off, or taken back, on another device leaves or joins the list and the counts at once with the live stream open, else with the next `GET /needs`, which the app also asks for as it starts and as a day begins. The server forgets that a card was put off once it is decided, deleted or back. A left-off item added or undone on another device leaves or joins the list the same way. An answer to `GET /needs` older than the one shown is dropped, and one asked for before something was added, undone, answered or dismissed here doesn't bring back what that changed. Without the stream, questions change when Today shows and proposals on the next workspace load.
+
+**History and undo.** [The run](#run) has one line with Undo for its last decision. In the list, a change set's "Undo all" shows for two or more applied changes. A single applied change has no Undo on the card. A found task added or an entry filed keeps a line with "Undo" in its group.
 
 Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the member leaves the tab.
 
@@ -211,7 +231,7 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
 
 **Extensions.** An extension offers one question to Today. It, and the People extension's proposals, show here. An extension may stop offering after "Stop asking".
 
-**AI and MCP.** Questions come from the AI bar, workflows, agents and MCP clients' proposals. The `GET /needs` page also lists proposals; the client counts those from its own store, and uses the route only for questions. The route lists a question 7 days at most, only while its conversation has no later run, other than failed ones, and the member has not dismissed it; and proposals of remote servers (messages to other people included), of tools that apply at once and of runs with no run id are left out. The Android widget takes its count from this route, so a waiting message is not in it. A set of one change comes with its `title` in the words the card uses, for that widget.
+**AI and MCP.** Questions come from the AI bar, workflows, agents and MCP clients' proposals. The `GET /needs` page also lists proposals; the client counts those from its own store, and uses the route only for questions. The route lists a question 7 days at most, only while its conversation has no later run, other than failed ones, and the member has not dismissed it; and proposals of remote servers (messages to other people included), of tools that apply at once and of runs with no run id are left out. The Android widget takes its count from this route, so a waiting message is not in it. A set of one change comes with its `title` in the words the card uses, for that widget. This route, `GET /stuck_tasks` and `GET /follow_ups` leave out what the member put off, and this one lists it as `snoozed`.
 
 **Notifications and webhooks.** No notification is made for a waiting card.
 
@@ -242,6 +262,7 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
   - "shows one card per run's changes and per question, as many as the count says"
   - "dismisses a question with Undo, and tells the server as the tab is left"
   - "brings a question back when its dismiss fails"
+  - the "The ten-minute run" suite, with `clients/app/test/reply_card.test.tsx` "goes on to the run's next card once it is sent, with the draft in full and no Tomorrow meanwhile"
   - "drops a question whose chat was deleted"
   - "opens at the question that was clicked, also one that this device has yet to load"
   - "opens at a question it holds when mounted outside the page, without waiting for the server"
@@ -282,7 +303,7 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
   - "opens a sealed title here, sends it with the add, and keeps none of it on the device before that"
   - the "the title of one change" suite, whose table (`clients/app/test/change_titles.json`) the server's titles are tested with too, and the `setTitle` and `countLabel` ("shows %i as %j") suites.
 
-  `clients/app/test/live.test.ts` "drops a question from the AI bar once another device dismissed it". `clients/app/test/phone_shell.test.tsx` "counts waiting changes once, on Today's Needs you tab, with no row above the bottom bar and no count on More". Contract cases (`crates/aquamarine-contract/tests/cases/activity.rs`): "needs/proposals-and-questions"; (`working.rs` beside it): "working/finished-with-a-dismissed-question"; (`crates/aquamarine-contract/tests/cases/ai.rs`): "ai/reopen-dismissed-change". The reply card: `clients/app/test/reply_card.test.tsx`, and the contract cases that start with "slack/reply" in `crates/aquamarine-contract/tests/cases/slack.rs` and with "mail/" in `mail.rs` beside it.
+  `clients/app/test/live.test.ts` "drops a question from the AI bar once another device dismissed it". `clients/app/test/phone_shell.test.tsx` "counts waiting changes once, on Today's Needs you tab, with no row above the bottom bar and no count on More". Contract cases (`crates/aquamarine-contract/tests/cases/activity.rs`): "needs/proposals-and-questions", "needs/tomorrow" and "needs/tomorrow-of-task-agents"; (`working.rs` beside it): "working/finished-with-a-dismissed-question"; (`crates/aquamarine-contract/tests/cases/ai.rs`): "ai/reopen-dismissed-change". The reply card: `clients/app/test/reply_card.test.tsx`, and the contract cases that start with "slack/reply" in `crates/aquamarine-contract/tests/cases/slack.rs` and with "mail/" in `mail.rs` beside it.
 - **Not confirmed:** the reply card against the real Slack, including the form of its thread text, which the names, the messages and the link are read from. The same card against the real Gmail, including whether the saved draft's link opens the draft.
 
 Verified against Aquamarine commit: Not yet verified against a running build.
