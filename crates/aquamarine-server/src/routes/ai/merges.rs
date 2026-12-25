@@ -244,6 +244,7 @@ async fn merge_notes(
     }
     steps.push(json!({ "kind": "unarchive", "id": from.id.to_string(), "children": [] }));
 
+    writes.changes.moves(&from.body);
     let into_tags = super::executor::page_attrs(conn, into.id).await?;
     let from_tags = super::executor::page_attrs(conn, from.id).await?;
     let mut attrs = Map::new();
@@ -657,7 +658,12 @@ async fn merge_tasks(
     );
     let mut task = into.clone();
     if notes.moved > 0 {
-        task.f.notes = Some(notes.body.trim_end().to_string());
+        let mut body = notes.body.trim_end().to_string();
+        if let Some(run) = changes.run() {
+            let held = [&into.f.notes, &from.f.notes].map(|n| n.clone().unwrap_or_default());
+            body = super::agent::link_completed_images(conn, run, &held, body, false).await?;
+        }
+        task.f.notes = Some(body);
         sqlx::query(
             "UPDATE tasks t SET outside_from = both_outside(t.outside_from, f.outside_from) \
              FROM tasks f WHERE t.id = $1 AND f.id = $2",

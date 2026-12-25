@@ -661,6 +661,7 @@ async fn apply_logged(
         action.workflow_name.as_deref(),
     );
     writes.run = action.ai_run_id;
+    writes.changes.made_by_run(action.ai_run_id);
     writes.overwrite = overwrite;
     let ran = run_workspace(conn, ws, session, &mut writes, tool, args, sealed).await;
     let (reply, undo) = match ran {

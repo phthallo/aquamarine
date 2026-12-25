@@ -4,7 +4,10 @@
 //! Rails server's `publication.rb` (`publication.json`).
 
 use aquamarine_core::markdown::publish::{self, Target};
-use aquamarine_core::markdown::{LinkView, RenderOptions, WikiLink, parse, render_html};
+use aquamarine_core::markdown::{
+    KnownImages, LinkView, RenderOptions, WikiLink, parse, render_html, without_new_images,
+};
+use aquamarine_core::note_write::appended;
 use proptest::prelude::*;
 use serde_json::Value;
 
@@ -427,6 +430,29 @@ fn openers_without_a_closer_are_read_once() {
         eprintln!("{opener:?} x 60000: {took:?}");
         assert!(took.as_secs() < 5, "{opener:?} took {took:?}");
     }
+    let long = [
+        "](",
+        "]:",
+        "![",
+        "![[a|",
+        "```\n",
+        "<img ",
+        "<!--",
+        "<!-- a -->",
+        "\n\n```\n<img a>\n```\n",
+        "x\n```\n<img a>\n```\n",
+        "- a\n\n  ```\n  <img a>\n  ```\n\n",
+        "\n\n[a]: b\n",
+    ];
+    for opener in long {
+        let source = opener.repeat(100_000 / opener.len());
+        let started = std::time::Instant::now();
+        without_new_images(&source, &KnownImages::of(&[&source]), |_| false);
+        without_new_images(&source, &KnownImages::default(), |_| false);
+        let took = started.elapsed();
+        eprintln!("{opener:?}, 100 KB, twice: {took:?}");
+        assert!(took.as_secs() < 5, "{opener:?} took {took:?}");
+    }
     let titles = |source: &str| -> Vec<String> {
         let doc = parse(source);
         doc.wikilinks().iter().map(|l| l.title.clone()).collect()
@@ -691,6 +717,57 @@ proptest! {
             prop_assert!(!html.contains(&word), "{} from a comment in {}", word, html);
         }
     }
+}
+
+/// The client's `new_images.test.ts` opens the expected texts in the editor
+/// and reads them as a plain CommonMark viewer does.
+/// `first` is a write before `text`, which is then appended to it, or takes
+/// the place of its line `line`. `record` is a text the person wrote, which
+/// `text` changes in the same way.
+#[test]
+fn an_ai_adds_no_image_that_loads() {
+    let table: Value = serde_json::from_str(include_str!("fixtures/new_images.json")).unwrap();
+    let allowed = table["allowed"].as_array().unwrap();
+    for case in table["cases"].as_array().unwrap() {
+        let write = |text: &str, stored: &str| {
+            without_new_images(text, &KnownImages::of(&[stored]), |address| {
+                allowed.iter().any(|a| a == address)
+            })
+        };
+        let given = |key: &str| case[key].as_str();
+        let sent = given("text").unwrap();
+        let before = match given("first") {
+            Some(first) => Some(write(first, given("stored").unwrap_or(""))),
+            None => given("record").map(str::to_string),
+        };
+        let text = match before {
+            Some(before) => {
+                let part = write(sent, &before);
+                let whole = match given("line") {
+                    Some(line) => before.replacen(line, &part, 1),
+                    None => appended(&before, &part),
+                };
+                write(&whole, &before)
+            }
+            None => write(sent, given("stored").unwrap_or("")),
+        };
+        assert_eq!(text, case["expected"], "{}", case["name"]);
+        let page = render_html(&publish::snapshot(&text), &RenderOptions::default());
+        let loads = page.split("<img").skip(1).any(|tag| {
+            let tag = tag.split('>').next().unwrap().to_lowercase();
+            tag.contains("evil.example")
+        });
+        assert!(!loads, "{}: {page}", case["name"]);
+    }
+}
+
+/// An open fence or a definition in one text says nothing about another.
+#[test]
+fn each_text_of_a_record_is_read_apart() {
+    let image = "![o](https://pics.example/old.png)";
+    let known = KnownImages::of(&["```", image]);
+    let text = format!("New {image}");
+    assert_eq!(without_new_images(&text, &known, |_| false), text);
 }
 
 /// The `S<n>Z` words that the parser finds inside comments.

@@ -144,6 +144,29 @@ An address or a search can carry what a service answered to another company. So 
 
 Any other is refused with "Not done: this run read a connected service, so it opens only an address, and searches only for words, that the person or the workflow's instructions gave.", and nothing waits in Needs you. In a chat the AI is told to ask for the words, and the member's next message can give them. The run of a workflow or of a daily note entry is told to go on without them. A run with services and the web is told to use the web first. The member's own "Allow" doesn't lift this. Only a workflow's own `after_outside: "allow"` does, and the form has no field for it. "Block" refuses these too.
 
+A note loads its images from their addresses when it opens. So once a run has read any outside text, an image it adds to a note, a task, an event or another record is saved as a link to the same address, and a proposal shows it that way too. An image stays an image when:
+
+- the record already loads an image from its address, or has a link definition with it that an image can use; the address in a link, a footnote, a comment, code or escaped text doesn't count
+- the member wrote its address in the chat, or the workflow has it in its instructions or tool steps
+- it is a file of the workspace, such as `![[photo.png]]`
+
+The text the record already has stays as it is. Only an image that the change completes, such as one whose first half the note had, becomes a link. The server checks the whole note once more whenever it saves text of the run in it, also when the run read outside text only after it proposed the change. This covers every way a run writes a note: a canvas's cards, two notes or tasks that are merged, the plan a run leaves for its next run, and the plan it hands to another agent. So the saved text can differ from the proposal then, and an image that the member adds while editing the proposal becomes a link too.
+
+In doubt the new text loses the image: an example of an image in a code block becomes a link too, and so does a new `![name][label]`, even when the note defines the label. `[name]: https://…` lines, which an image elsewhere in the note could use, become plain text. So do HTML tags with attributes, and `<pre>`, `<script>`, `<style>` and `<textarea>`, except the app's own `<div align="…">`: their `<` is saved as `&lt;`.
+
+Tags in a code block stay as they are, so ordinary code notes read as before. The block must be one that every Markdown app reads as code:
+
+- its two fences are the same marks, at the left margin, with at most a language name after the first
+- a blank line or the start of the note is above it
+- it holds no `%%`, no `]:` and no line that starts with a fence
+- nothing above it is left open, such as another fence, an HTML comment or `<pre>`, and no link definition above it has a title
+
+In any other code, such as inline code or a code block in a list, a quote or right under a line of text, a tag with attributes shows `&lt;` in place of its `<`. Tags without attributes, such as `<b>`, and signs such as `a < b` stay.
+
+A list or an object that a run sends where a tool wants text is refused, with "Not done: … must be text, not a list or an object.". No setting turns any of this off.
+
+An answer in a chat isn't saved text, and the app shows no image from another server in it. When the member puts such an answer in a note or on a canvas, it goes there as it is. A message to another service isn't covered either: the settings for sending out decide it.
+
 Two settings under "Sending out" in Settings › Behaviour decide a call that sends something out:
 
 | Setting | Default | Ask | Block |
