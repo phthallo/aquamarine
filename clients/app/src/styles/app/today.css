@@ -113,6 +113,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
    drawn on the body. */
 [data-tile-short] :is(.main, .widget-body.screen) > .page:has(> .today-timeline) { display: flex; flex-direction: column; min-height: 100%; padding-bottom: 12px; }
 [data-tile-short] .page > .today-timeline { flex: 1 0 auto; }
+/* The tray's own line and padding part it from a past day's rows. */
+[data-tile-short] .today-timeline[data-past] { gap: 0; }
 [data-tile-short] .today-timeline > .today-tray { gap: 4px; margin: auto 0 -12px; padding: 8px 0 calc(12px + var(--tray-foot, 4px) + var(--kb-inset)); }
 [data-tile-short] .today-timeline > .today-tray:not(:focus-within, :has(.tray-check[aria-expanded="true"])) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
 [data-tile-short] .today-timeline > .today-tray > .tray-log { max-height: calc((100cqh - var(--kb-inset)) * 0.3); margin-inline: -12px; padding-inline: 12px; overflow-x: hidden; overflow-y: auto; }
@@ -187,21 +189,24 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-row time { color: var(--ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tl-row > i { justify-self: center; box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%; background: var(--bg); border: 2px solid var(--ink-3); position: relative; top: 1px; z-index: var(--z-raised); }
 .tl-row > small { color: var(--ink-3); font-size: var(--text-xs); padding-left: 8px; }
-/* An empty past day's hours down the time column, no rows. */
-.tl-row.tl-hour { padding-block: 14px; }
-.sr-only + .tl-row.tl-hour { padding-top: 6px; }
-/* Outside a short tile they share the pane's height, at most 48px each, so
-   they rarely add scrolling. The line for screen readers is the list's first
-   child, so the first hour is the second. */
-.today-timeline:not([data-tile-short] *) > .tl-main > .tl:has(> .tl-hour) { flex: 1 0 auto; display: flex; flex-direction: column; padding-bottom: 20px; }
-.today-timeline:not([data-tile-short] *) > .tl-main > .tl:has(> .tl-hour)::before { display: none; }
-.today-timeline:not([data-tile-short] *) > .tl-main > .tl > .tl-hour { flex: 1 1 0; min-height: 6px; max-height: 48px; padding: 0; align-items: start; container: tl-hour / size; }
-.today-timeline:not([data-tile-short] *) .tl-hour::before { content: ""; position: absolute; left: calc(var(--tl-time) + 9px); top: 0; bottom: 0; width: 2px; background: var(--line); }
-.today-timeline:not([data-tile-short] *) .sr-only + .tl-hour::before { top: 12px; }
-.today-timeline:not([data-tile-short] *) .tl-hour:last-child::before { bottom: auto; height: 16px; }
-.today-timeline:not([data-tile-short] *) .tl-hour > time { margin-top: 6px; line-height: 20px; }
-@container tl-hour (height < 24px) { .tl-hour:nth-child(odd) > time { visibility: hidden; } }
-@container tl-hour (height < 12px) { .tl-hour:not(:nth-child(4n + 2)) > time { visibility: hidden; } }
+/* An empty past day's hours down the time column, no rows. They share the
+   pane's height, at most 48px each, so they rarely add scrolling. The last
+   hour's row is as tall as its label, so the label always shows, and the
+   label before it hides where the two would touch. The line for screen
+   readers is the list's first child, so the first hour is the second. */
+.today-timeline > .tl-main:has(> .tl > .tl-hour) { flex: 1 0 auto; }
+.tl:has(> .tl-hour) { flex: 1 0 auto; display: flex; flex-direction: column; }
+.tl:has(> .tl-hour)::before { display: none; }
+.tl-row.tl-hour { flex: 1 1 0; min-height: 2px; max-height: 48px; padding: 0; align-items: start; container: tl-hour / size; }
+.tl-row.tl-hour:last-child { flex: 0 0 26px; }
+.tl-hour::before { content: ""; position: absolute; left: calc(var(--tl-time) + 9px); top: 0; bottom: 0; width: 2px; background: var(--line); }
+.sr-only + .tl-hour::before { top: 12px; }
+.tl-hour:last-child::before { bottom: auto; height: 16px; }
+.tl-hour > time { margin-top: 6px; line-height: 20px; }
+@container tl-hour (height < 24px) { .tl-hour:is(:nth-child(odd), :nth-last-child(2)) > time { visibility: hidden; } }
+@container tl-hour (6px <= height < 12px) { .tl-hour:is(:not(:nth-child(4n + 2)), :nth-last-child(-n + 3)) > time { visibility: hidden; } }
+@container tl-hour (height < 6px) { .tl-hour:is(:not(:nth-child(6n + 2)), :nth-last-child(-n + 6)) > time { visibility: hidden; } }
+@container tl-hour (height < 3px) { .tl-hour:not(:nth-child(2)) > time { visibility: hidden; } }
 .tl-title { background: none; border: 0; padding: 0 0 0 8px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) { .tl-title:hover { text-decoration: underline; } }
 .tl-row.done > i { background: var(--ink-3); }
