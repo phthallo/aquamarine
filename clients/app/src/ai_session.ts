@@ -1270,7 +1270,8 @@ const CORE: Record<string, [string, string]> = {
   routines_abandon: ["Stop", "routine"], routines_create: ["Add", "routine"], workflows_create: ["Add", "workflow"],
   views_create: ["Add", "saved view"],
   notes_merge: ["Merge", "note"], tasks_merge: ["Merge", "task"], tags_merge: ["Merge", "tag"],
-  workflows_tune: ["Change", "workflow"], workflows_set_level: ["Change", "workflow"], notify_me: ["Send", "notification"]
+  workflows_tune: ["Change", "workflow"], workflows_set_level: ["Change", "workflow"], notify_me: ["Send", "notification"],
+  tasks_hand_off: ["Hand off", "task"], notes_add_card: ["Add", "card"], notes_edit_canvas: ["Change", "canvas"]
 };
 const VERBS: Record<string, string> = { create: "Add", add: "Add", new: "Add", update: "Change", edit: "Change", delete: "Delete", remove: "Remove" };
 
@@ -1339,9 +1340,9 @@ function verbOf(action: Named): [string, string, string] | null {
   // set it overlaps (ai/reviewer.rs); its summary starts with which.
   if (action.tool === "needs_hold") return [action.summary.startsWith("Showed") ? "Show" : "Hold back", "change set", "change sets"];
   const core = CORE[action.tool];
-  if (core) return [core[0], core[1], `${core[1]}s`];
+  if (core) return [core[0], core[1], plural(core[1])];
   if (action.remote) return null;
-  const match = action.summary.match(/^([^:]+):\s*([^“(]*)/);
+  const match = action.summary.match(/^([^:“]+):\s*([^“(]*)/);
   const words = match?.[2].trim().toLowerCase().split(/\s+/) ?? [];
   if (!match || !words[0]) return null;
   const at = Math.max(0, words.findIndex((w) => VERBS[w]));
@@ -1378,7 +1379,7 @@ const PAST: Record<string, string> = {
   Add: "added", Change: "changed", Edit: "edited", Complete: "completed", Reopen: "reopened", Delete: "deleted", Remove: "removed",
   Move: "moved", Archive: "archived", Publish: "published", Unpublish: "unpublished", Start: "started",
   Pause: "paused", Resume: "resumed", Unschedule: "unscheduled", Restore: "restored", Advance: "advanced", Defer: "deferred", Stop: "stopped",
-  Log: "logged", Settle: "settled", Import: "imported", Plan: "planned", Merge: "merged", "Hold back": "held back", Show: "showed", Send: "sent"
+  Log: "logged", Settle: "settled", Import: "imported", Plan: "planned", Merge: "merged", "Hold back": "held back", Show: "showed", Send: "sent", "Hand off": "handed off"
 };
 
 // "added", for "6 added · Undo all". A change saved at once was never
@@ -1430,6 +1431,18 @@ export function summaryText(action: Named) {
   return quotedDays(namedSummary(summary));
 }
 
+// An extension's change with its verb first, where `summaryText` keeps the
+// extension's name in front: "Add “Dune” to Reading list", "Change an
+// encrypted record in People". Null for any other change.
+export function extensionTitle(action: AiAction): string | null {
+  const verb = CORE[action.tool] ? null : verbOf(action);
+  const text = summaryText(action);
+  const name = verb && text.match(/^([^:“]+): /)?.[1];
+  if (!verb || !name) return null;
+  const what = text.match(/“.*/s)?.[0] ?? (text.endsWith("(end-to-end encrypted record)") ? "an encrypted record" : `${/^[aeiou]/.test(verb[1]) ? "an" : "a"} ${verb[1]}`);
+  return `${verb[0]} ${what} ${verb[0] === "Add" ? "to" : /^(Delete|Remove)$/.test(verb[0]) ? "from" : "in"} ${name}`;
+}
+
 // The name an action's summary quotes, or the whole summary. A quoted
 // YYYY-MM-DD is a daily note's title, or for an extension's record without a
 // name, its date: "Interaction on 18 Dec" for "People: log interaction
@@ -1457,19 +1470,30 @@ export function extensionOf(action: AiAction, extensionId: string) {
   return !action.remote && !CORE[action.tool] && action.tool.startsWith(`${extensionId.replace(/-/g, "_")}_`);
 }
 
-// A long change set by kind, largest first, as a phrase: "Add 24 tasks,
-// change 6 notes and delete an event", or once done "Added 24 tasks…".
-// With `join`, a list with counts: "Added 24 tasks · changed 1 note".
-export function kindSummary(actions: AiAction[], done = false, join?: " · " | ", ") {
+// The changes by verb and kind of record, largest first. Two edits of one
+// record count it once; an edited line is named by its note's id, so each
+// one counts.
+export function kindsOf(actions: AiAction[]) {
   const kinds = new Map<string, { verb: string; noun: string; many: string; n: number }>();
+  const seen = new Set<string>();
   for (const action of actions) {
     const [verb, noun, many] = verbOf(action) ?? ["Accept", "change", "changes"];
     const key = `${verb} ${noun}`;
+    const id = /^(Change|Edit)$/.test(verb) && noun !== "line" ? action.arguments?.id : null;
+    if (id && seen.has(`${key} ${id}`)) continue;
+    if (id) seen.add(`${key} ${id}`);
     const kind = kinds.get(key) ?? { verb, noun, many, n: 0 };
     kind.n++;
     kinds.set(key, kind);
   }
-  const parts = [...kinds.values()].sort((a, b) => b.n - a.n).map((kind, i) => {
+  return [...kinds.values()].sort((a, b) => b.n - a.n);
+}
+
+// A long change set by kind, largest first, as a phrase: "Add 24 tasks,
+// change 6 notes and delete an event", or once done "Added 24 tasks…".
+// With `join`, a list with counts: "Added 24 tasks · changed 1 note".
+export function kindSummary(actions: AiAction[], done = false, join?: " · " | ", ") {
+  const parts = kindsOf(actions).map((kind, i) => {
     const verb = done ? PAST[kind.verb] ?? "saved" : kind.verb.toLowerCase();
     const one = join ? "1" : /^[aeiou]/.test(kind.noun) ? "an" : "a";
     const text = `${verb} ${kind.n === 1 ? one : kind.n} ${kind.n === 1 ? kind.noun : kind.many}`;

@@ -651,7 +651,7 @@ describe("needs widget", () => {
       <Dynamic component={widgetByKind("needs")!.component} store={store} nav={nav} config={{ kind: "needs" }}
         view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => "full" as const} head={() => head} />
     ));
-    await vi.waitFor(() => expect([...container.querySelectorAll(".needs-widget-list li")].map((li) => li.textContent)).toEqual(["Link gardener · Spring hackathon: 2 changes"]));
+    await vi.waitFor(() => expect([...container.querySelectorAll(".needs-widget-list li")].map((li) => li.textContent)).toEqual(["Link gardener · Check 2 changes to Spring hackathon"]));
     unmount();
     store.stop();
   });

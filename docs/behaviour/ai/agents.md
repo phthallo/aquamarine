@@ -70,7 +70,7 @@ Self-tuning is a team agent the member installs from the agents gallery. When th
 
 ### The simple case
 
-Over a week the member dismisses five change sets from the agent Inbox sorter. The title names the agent, or the workflow when no agent owns it. Needs you then shows a card from "Tune dismissed workflows" titled "Inbox sorter · dismissed 5 times in 14 days". Under the title, the old and new instructions are shown line by line in mono: removed lines start with − on a red tint and are struck through, and added lines start with + on a green tint. Accept saves the new instructions. Dismiss leaves the workflow as it was.
+Over a week the member dismisses five change sets from the agent Inbox sorter. The title names the agent, or the workflow when no agent owns it. Needs you then shows a card from "Tune dismissed workflows" titled "Change the instructions of “Inbox sorter”". Under the title it says "Dismissed 5 times in 14 days", then the old and new instructions are shown line by line in mono: removed lines start with − on a red tint and are struck through, and added lines start with + on a green tint. Accept saves the new instructions. Dismiss leaves the workflow as it was.
 
 ### The interaction, event by event
 

@@ -5,7 +5,7 @@ import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import NeedsYou from "../src/screens/needs_you";
-import { changeLine, countLabel, needsCount, setQuestionToShow } from "../src/needs";
+import { changeLine, countLabel, needsCount, setQuestionToShow, setTitle } from "../src/needs";
 import { needsWords } from "../src/needs_words";
 import { clearNote } from "../src/notify";
 import { fmtTime, setDateFormat } from "../src/format";
@@ -216,7 +216,7 @@ describe("Needs you", () => {
     expect(card("Hall booking").querySelector(".uc-decide .accept")!.textContent).toBe("Merge all");
     expect(card("Hall booking").querySelector(".uc-label")!.textContent).toBe("Merge 1 note, merge 1 task");
     // Both changes are to one note, so the title names it.
-    expect(card("Northside Hall").querySelector(".uc-label")!.textContent).toBe("Home: 2 changes");
+    expect(card("Northside Hall").querySelector(".uc-label")!.textContent).toBe("Check 2 changes to Home");
     expect(card("#meeting").querySelector(".uc-decide .accept")!.textContent).toBe("Merge");
   });
 
@@ -264,7 +264,7 @@ describe("Needs you", () => {
     const set = () => cards().find((c) => c.textContent!.includes("Venue walkthrough"));
     await vi.waitFor(() => expect(set()).toBeDefined());
     expect([...set()!.querySelectorAll(".needs-change-text")].map(text)).toEqual([
-      "Change task “Venue walkthrough”: due Mon Dec 21",
+      "Move “Venue walkthrough” to Mon Dec 21",
       "Change task “Venue walkthrough”: due Wed Dec 23, priority"
     ]);
   });
@@ -727,8 +727,16 @@ describe("changeLine", () => {
     setDateFormat("day_month");
   });
   it.each([
-    ["day_month", update("Change task “Plan: venue”: due on", { due_on: "2026-12-21" }), "Change task “Plan: venue”: due Mon 21 Dec"],
-    ["iso", update("Change task “Plan”: due on", { due_on: "2026-12-21" }), "Change task “Plan”: due Mon 2026-12-21"],
+    ["day_month", update("Change task “Plan: venue”: due on", { due_on: "2026-12-21" }), "Move “Plan: venue” to Mon 21 Dec"],
+    ["iso", update("Change task “Plan”: due on", { due_on: "2026-12-21" }), "Move “Plan” to Mon 2026-12-21"],
+    ["day_month", update("Change task “Plan”: due on", { due_on: "2027-01-04" }), "Move “Plan” to Mon 4 Jan 2027"],
+    ["day_month", update("Change task “Read “Dune” to page 90”: due on", { due_on: "2026-12-21" }), "Move “Read “Dune” to page 90” to Mon 21 Dec"],
+    ["day_month", update(`Change task “${"a".repeat(77)}...”: due on`, { due_on: "2026-12-21" }), `Move “${"a".repeat(77)}...” to Mon 21 Dec`],
+    ["day_month", update("Change task “untitled”: due on", { due_on: "2026-12-21" }), "Move “untitled” to Mon 21 Dec"],
+    ["day_month", update("Change task “unknown task”: due on", { due_on: "2026-12-21" }), "Move a task to Mon 21 Dec"],
+    ["day_month", update("Change task “Plan”: due on", { due_on: null }), "Change task “Plan”: no due date"],
+    ["day_month", update("Change task “Plan”: due on, priority", { due_on: "2026-12-21", priority: 3 }), "Change task “Plan”: due Mon 21 Dec, priority"],
+    ["day_month", update("Change project “Garden”: due on", { due_on: "2026-12-21" }, "projects_update"), "Change project “Garden”: due Mon 21 Dec"],
     ["day_month", update("Change task “Plan”: due on, title to “Plan: v2”", { title: "Plan: v2", due_on: null }), "Change task “Plan”: no due date, title to “Plan: v2”"],
     ["day_month", update("Change event “Standup”: location, notes", { location: "Room 4", notes: "Bring the slides, and the budget sheet." }, "events_update"), "Change event “Standup”: location, notes"],
     ["day_month", update("Change event “Standup”: ends at, starts at", { starts_at: "2026-12-22T10:00:00", ends_at: "2026-12-22T11:00:00" }, "events_update"), "Change event “Standup”: starts Tue 22 Dec 10:00, ends Tue 22 Dec 11:00"],
@@ -738,6 +746,61 @@ describe("changeLine", () => {
   ])("in %s reads %#", (format, action, line) => {
     setDateFormat(format);
     expect(changeLine({ timezone: "Asia/Tokyo", cachedEvents: () => [], clock: (at: string) => fmtTime(at, "24h", "Asia/Tokyo") } as unknown as Store, action)).toBe(line);
+  });
+});
+
+describe("changeLine, for an event this device holds", () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 20) }));
+  afterEach(() => { vi.useRealTimers(); });
+  // 10:00 to 11:00 in Tokyo, and all of the 21st there.
+  const timed = { id: "e1", starts_at: "2026-12-21T01:00:00Z", ends_at: "2026-12-21T02:00:00Z", all_day: false, timezone: "Asia/Tokyo" };
+  const allDay = { ...timed, starts_at: "2026-12-20T15:00:00Z", ends_at: "2026-12-21T15:00:00Z", all_day: true };
+  it.each([
+    ["another day at the same time", timed, { starts_at: "2026-12-22T10:00:00", ends_at: "2026-12-22T11:00:00" }, "Move “Standup” to Tue 22 Dec"],
+    ["another day, all day", allDay, { starts_at: "2026-12-22", ends_at: "2026-12-23" }, "Move “Standup” to Tue 22 Dec"],
+    ["another time", timed, { starts_at: "2026-12-22T14:00:00", ends_at: "2026-12-22T15:00:00" }, "Change event “Standup”: starts Tue 22 Dec 14:00, ends Tue 22 Dec 15:00"],
+    ["another length", timed, { starts_at: "2026-12-22T10:00:00", ends_at: "2026-12-22T12:00:00" }, "Change event “Standup”: starts Tue 22 Dec 10:00, ends Tue 22 Dec 12:00"],
+    ["its start only", timed, { starts_at: "2026-12-20T10:00:00" }, "Change event “Standup”: starts Sun 20 Dec 10:00"]
+  ])("names %s", (_, event, args, line) => {
+    const store = { timezone: "Asia/Tokyo", cachedEvents: () => [event], clock: (at: string) => fmtTime(at, "24h", "Asia/Tokyo") } as unknown as Store;
+    const summary = `Change event “Standup”: ${Object.keys(args).sort().join(", ").replace(/_/g, " ")}`;
+    expect(changeLine(store, { id: "c1", tool: "events_update", summary, arguments: { id: "e1", ...args }, status: "proposed" } as unknown as AiAction)).toBe(line);
+  });
+});
+
+describe("setTitle", () => {
+  const store = { pages: new Map([["p1", { id: "p1", title: "Spring meetup" }], ["p2", { id: "p2", title: "" }]]), serverId: (id: string) => id } as unknown as Store;
+  const set = (...changes: [tool: string, args?: object, more?: object][]) =>
+    changes.map(([tool, args = {}, more = {}], i) => ({ id: `c${i}`, tool, summary: "", arguments: args, status: "proposed", ...more })) as unknown as AiAction[];
+  it.each([
+    ["changes to one note", set(["notes_update", { id: "p1" }], ["notes_append", { id: "p1" }], ["notes_append", { id: "p1" }]), "Check 3 changes to Spring meetup"],
+    ["changes to a note without a title", set(["notes_update", { id: "p2" }], ["notes_append", { id: "p2" }]), "Check 2 changes to Untitled"],
+    ["changes to a note this device lacks", set(["notes_update", { id: "p9" }], ["notes_append", { id: "p9" }]), "Check 2 changes to a note"],
+    ["tasks linked to the entry they came from", set(["tasks_create", { page_id: "p1" }], ["tasks_create", { page_id: "p1" }]), "Add 2 tasks"],
+    ["records an extension adds", set(["tasks_create"], ["tasks_create"], ["people_add", {}, { summary: "People: add person “Wren”" }]), "Add 2 tasks and 1 person"],
+    ["changes in one service", set(["l1__create_issue", {}, { remote: true, server: "Linear" }], ["l1__update_issue", {}, { remote: true, server: "Linear" }]), "Check 2 changes in Linear"],
+    ["one change in a service", set(["l1__create_issue", {}, { remote: true, server: "Linear", summary: "Linear: create issue “Bug”" }]), "Create issue “Bug” in Linear"],
+    ["one change a service names itself", set(["g1__issue_write", {}, { remote: true, server: "GitHub", summary: "Close issue #12 in a/b" }]), "Close issue #12 in a/b"],
+    ["new instructions for a workflow", set(["workflows_tune", {}, { summary: "Sprint planner · dismissed 5 times in 14 days" }]), "Change the instructions of “Sprint planner”"],
+    ["two kinds added", set(["events_create"], ["tasks_create"], ["tasks_create"]), "Add 2 tasks and 1 event"],
+    ["one of each added", set(["tasks_create"], ["events_create"], ["notes_create"]), "Add 1 task, 1 event and 1 note"],
+    ["one kind added", set(["tasks_create"], ["tasks_create"]), "Add 2 tasks"],
+    ["an add and a change", set(["tasks_create"], ["tasks_create"], ["notes_update"]), "Add 2 tasks, edit 1 note"],
+    ["an add and a line in a note", set(["tasks_create"], ["notes_insert_after"]), "Add 1 task and 1 line"],
+    ["adds in another service", set(["tasks_create"], ["tasks_create"], ["issues_create", {}, { remote: true }]), "Add 2 tasks, accept 1 change"],
+    ["one kind added by two extensions", set(["citations_add", {}, { summary: "Citations: add reference “A”" }], ["studio_add", {}, { summary: "Studio: references add “B”" }]), "Add 2 references"],
+    ["a colon in the name of a handed-off task", set(["tasks_hand_off", {}, { summary: "Hand task “Plan: venue” to Bot" }], ["tasks_create"]), "Hand off 1 task, add 1 task"],
+    ["a tool it has no words for", set(["notes_draft_answer", {}, { summary: "Draft an answer to a question in “Plan: venue”" }], ["tasks_create"]), "Accept 1 change, add 1 task"],
+    ["cards on two canvases", set(["notes_edit_canvas", { id: "p1" }], ["notes_edit_canvas", { id: "p2" }]), "Change 2 canvases"],
+    ["two changes to one task", set(["tasks_update", { id: "t1" }], ["tasks_update", { id: "t1" }]), "Change 1 task"],
+    ["two edits to one note and a task", set(["notes_update", { id: "p1" }], ["notes_append", { id: "p1" }], ["tasks_create"]), "Edit 1 note, add 1 task"],
+    ["two lines of one note and a task", set(["notes_replace_line", { id: "p1" }], ["notes_replace_line", { id: "p1" }], ["tasks_create"]), "Edit 2 lines, add 1 task"],
+    ["one record an extension adds", set(["reading_add", {}, { summary: "Reading list: add “Dune: part 1”" }]), "Add “Dune: part 1” to Reading list"],
+    ["one encrypted record", set(["people_update", {}, { summary: "People: update (end-to-end encrypted record)" }]), "Change an encrypted record in People"],
+    ["a deleted record without a name", set(["people_delete_interaction", {}, { summary: "People: delete interaction" }]), "Delete an interaction from People"],
+    ["a notification", set(["notify_me", {}, { summary: "Notify you: “Bins go out”" }]), "Notify you: “Bins go out”"]
+  ])("names %s", (_, actions, title) => {
+    expect(setTitle(store, actions)).toBe(title);
   });
 });
 
