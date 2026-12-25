@@ -79,7 +79,7 @@ function sweepServer(same?: string) {
     if ((body.candidates?.length ?? 0) > 20) return refused("Candidates are too many (maximum is 20)");
     if (body.candidates?.some((c) => [...c.title].length > 200)) return refused("Candidate title is too long (maximum is 200 characters)");
     const suggestions = body.paragraphs.flatMap((p) => {
-      const found = [["email the plumber", "Email the plumber"], ["email Tim", "Email Tim"], ["renew my passport", "Renew passport"]].find(([quote]) => p.text.includes(quote));
+      const found = [["email the plumber", "Email the plumber"], ["order the skylight", "[ ] Order the skylight"], ["email Tim", "Email Tim"], ["renew my passport", "Renew passport"]].find(([quote]) => p.text.includes(quote));
       if (!found) return [];
       const at = p.text.indexOf(found[0]);
       return [{ paragraph_id: p.id, span: [at, at + found[0].length], kind: "task", fields: { title: found[1] }, blanks: [], confidence: 0.8, label: "Task", ...(same ? { same_as: { id: same, p: 0.9 } } : {}) }];
@@ -188,6 +188,16 @@ describe("journal sweep in today's tray", () => {
     await openChat(store);
     if (!listed.length) await vi.waitFor(() => expect(server.me.account.preferences.journal_swept_on).toBe("2026-11-03 17:10"));
     await vi.waitFor(() => expect([...document.querySelectorAll(".needs-group .needs-text")].map((c) => c.firstChild!.textContent)).toEqual(listed));
+    store.stop();
+  });
+
+  it("lists a task without the checkbox the model copied into its title", async () => {
+    const { server, fetch } = sweepServer();
+    server.state.pages[0].body = "## Journal\n\n**09:05** Need to order the skylight.\n";
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await openChat(store);
+    await vi.waitFor(() => expect([...document.querySelectorAll(".needs-group .needs-text")].map((c) => c.firstChild!.textContent)).toEqual(["Order the skylight"]));
     store.stop();
   });
 

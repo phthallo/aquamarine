@@ -5,6 +5,10 @@ import type { AiCandidate } from "./types";
 // existing records the words may be about. Pure, so the card and the
 // request share them.
 
+// Stands in for text that is never matched: code, links, addresses and
+// non-text nodes. One character for one, so offsets keep their place.
+export const MASK = "￼";
+
 const TITLE_MAX = 60;
 const SENTENCE_BREAK = /[.!?]["')\]]?(?=\s|$)|\n/g;
 // A clause joined by one of these is where the thing itself starts:
@@ -18,7 +22,11 @@ const DANGLING_ONLY = /(?:^|\s)(?:for|on|at|by|due|from|until|till|in|to|before|
 // Words that join a day to others, with none of their own to say: the "to" of
 // "from friday to monday".
 const JOINING_ONLY = /^(?:(?:for|on|at|by|due|from|until|till|in|to|before|b4|after|between|through|and|or|then|plus|also|but|so|&)(?:[\s,;&/–—-]+|$))+$/i;
-const MARKERS = /^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+|>\s*)/;
+const MARKERS = /^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]?\]\s+)?|-?\[[ xX]?\]\s+|#{1,6}\s+|>\s*)/;
+
+// A model may copy the checkbox of a line into the title it gives. A title
+// that is only a checkbox stays.
+export const withoutBox = (title: string) => title.replace(/^\s*(?:[-*+]\s*)?\[[ xX]?\]\s+(?=\S)/, "");
 
 // Inline code in Markdown: its backticks, and what is between them.
 const CODE = /(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g;

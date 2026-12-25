@@ -1888,7 +1888,13 @@ fn suggestion_decisions(env: &Env) -> Outcome {
     kept.same("/decision", json!("kept"))?;
     kept.same("/data", json!({ "text": "Water beans" }))?;
 
-    // The auto row still waiting to be kept or undone counts as neither.
+    // A captured line whose task was undone, which the app dismisses itself.
+    ws.create(
+        &path,
+        json!({ "kind": "task", "decision": "dismissed",
+                "data": { "key": "undone|task|buy milk", "text": "buy milk" } }),
+    )?;
+    // Neither that nor the auto row still waiting to be kept or undone counts.
     // The streak counts what was taken since the last skip.
     let counts = ws.get("/suggestion_decisions/counts")?;
     counts.status(200)?;
@@ -1901,7 +1907,7 @@ fn suggestion_decisions(env: &Env) -> Outcome {
 
     ws.delete(&format!("{path}/{dismissed}"))?.status(204)?;
     let ids = ws.get(&path)?.pluck("", "id");
-    if ids.contains(&json!(dismissed)) || ids.len() != 4 {
+    if ids.contains(&json!(dismissed)) || ids.len() != 5 {
         return Err(format!("after the delete the page lists {ids:?}"));
     }
     ws.get("/suggestion_decisions/counts")?.same(

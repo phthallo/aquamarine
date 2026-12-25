@@ -7,7 +7,9 @@ import { typoDistance, typoName } from "./fuzzy";
 import { entryAnchor, stampLength } from "./journal";
 import { dateWordSpans } from "./note_links";
 import { ERRAND, INTENT, isDeadline, NOT_INTENT, OCCASION, opensPlan, PLAN_WORD } from "./plan_words";
-import { clauseBounds, sentenceBounds, TABLE_ROW, type Span } from "./suggest_card";
+import { clauseBounds, MASK, sentenceBounds, TABLE_ROW, type Span } from "./suggest_card";
+
+export { MASK };
 
 // Suggestions while writing: names of notes, people and tags, and day and
 // time phrases, found in the text of a note as it is typed. Everything here
@@ -61,10 +63,6 @@ export const SHOW_AT = 0.6;
 export const HOLD = 3;
 // Shorter names are left out: they match inside ordinary sentences.
 const MIN_NAME = 3;
-
-// Stands in for text that is never matched: code, links, addresses and
-// non-text nodes. One character for one, so offsets keep their place.
-export const MASK = "￼";
 
 const WORD = /[\p{L}\p{N}]+/gu;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
