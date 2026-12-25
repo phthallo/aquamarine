@@ -1012,7 +1012,7 @@
             "read:tasks",
             "read:calendar"
           ],
-          "description": "Events and tasks per day from `from` to `to` (YYYY-MM-DD, at most 31 days; default the current week), with the work hours. Days and times are in `zone` (an IANA name) when given, else the workspace's timezone."
+          "description": "Events and tasks per day from `from` to `to` (YYYY-MM-DD, at most 31 days; default the current week), with the work hours. Days and times are in `zone` (an IANA name) when given, else the workspace's timezone; an all-day event is on the days it names, whatever the zone."
         }
       ]
     },

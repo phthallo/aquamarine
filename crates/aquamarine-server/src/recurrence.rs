@@ -2,7 +2,7 @@
 //! `aquamarine_core::recurrence`; this places their days in an event's
 //! zone. Occurrences keep the event's wall clock in that zone, so a 10:00
 //! class stays at 10:00 across a clock change.
-use chrono::{Days, NaiveDateTime, TimeZone};
+use chrono::{Days, NaiveDate, NaiveDateTime, TimeDelta, TimeZone};
 use chrono_tz::Tz;
 
 pub(crate) use aquamarine_core::recurrence::{Rule, excluded};
@@ -16,6 +16,52 @@ const MAX_OCCURRENCES: usize = 1000;
 /// has none (one from a connected calendar).
 pub(crate) fn zone(timezone: Option<&str>, fallback: Tz) -> Tz {
     timezone.and_then(|z| z.parse().ok()).unwrap_or(fallback)
+}
+
+/// The first and last day of an all-day event in its own `zone`. An end on
+/// or before the start's day counts as that day, for events saved before the
+/// end was exclusive. `allDayDays` in clients/app/src/zone.ts is the same.
+fn all_day_days(
+    (starts, ends): (NaiveDateTime, NaiveDateTime),
+    zone: Tz,
+) -> (NaiveDate, NaiveDate) {
+    let first = time::date_in(starts, zone);
+    let last = time::date_in(ends - TimeDelta::microseconds(1), zone);
+    (first, last.max(first))
+}
+
+/// A part of the calendar, `from..to`, shown in `zone`. `home` is the
+/// workspace's zone, which an all-day event without its own is in.
+#[derive(Clone, Copy)]
+pub(crate) struct Span {
+    pub(crate) from: NaiveDateTime,
+    pub(crate) to: NaiveDateTime,
+    pub(crate) zone: Tz,
+    pub(crate) home: Tz,
+}
+
+impl Span {
+    /// The times to read events between before [`Span::holds`] picks them:
+    /// a date's midnights in two zones are up to 26 hours apart.
+    pub(crate) fn reach(&self) -> (NaiveDateTime, NaiveDateTime) {
+        (self.from - TimeDelta::days(2), self.to + TimeDelta::days(2))
+    }
+
+    /// Whether an event is on this part: a timed one that overlaps it, and
+    /// an all-day one whose own days are among its days, whatever the zone.
+    pub(crate) fn holds(
+        &self,
+        (starts, ends): (NaiveDateTime, NaiveDateTime),
+        all_day: bool,
+        timezone: Option<&str>,
+    ) -> bool {
+        if !all_day {
+            return starts < self.to && ends > self.from;
+        }
+        let (first, last) = all_day_days((starts, ends), zone(timezone, self.home));
+        first <= time::date_in(self.to - TimeDelta::microseconds(1), self.zone)
+            && last >= time::date_in(self.from, self.zone)
+    }
 }
 
 /// The occurrences of an event from `starts` to `ends` that overlap
@@ -63,8 +109,6 @@ pub(crate) fn occurrences(
 
 #[cfg(test)]
 mod tests {
-    use chrono::NaiveDate;
-
     use super::*;
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {

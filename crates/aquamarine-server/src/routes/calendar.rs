@@ -29,6 +29,7 @@ use crate::changes::Changes;
 use crate::integrations::google;
 use crate::key_ring::{KeySource, Keys};
 use crate::params::{self, Params, Patch};
+use crate::recurrence::Span;
 use crate::{ApiError, AppState, preferences, recurrence, tags, time, zones};
 
 mod google_settings;
@@ -190,6 +191,12 @@ impl Event {
             return Err(ApiError::forbidden(FEED_READ_ONLY));
         }
         Ok(())
+    }
+
+    fn on(&self, span: &Span) -> bool {
+        self.starts_at.zip(self.ends_at).is_some_and(|times| {
+            span.holds(times, self.all_day == Some(true), self.timezone.as_deref())
+        })
     }
 
     fn sealed(&self) -> bool {
@@ -1358,9 +1365,9 @@ async fn delete(
     Ok(())
 }
 
-/// `occurring(from, to)` as the API answers it, at most `limit` events,
-/// opened with `keys`. Its times are in `zone`; an event without a zone
-/// repeats in `home`.
+/// [`occurring_in`] `from..to` as the API answers it, at most `limit` events,
+/// opened with `keys`. Its times and days are in `zone`; an event without a
+/// zone is in `home`.
 pub(crate) async fn occurring_json(
     conn: &mut PgConnection,
     account: Uuid,
@@ -1369,7 +1376,13 @@ pub(crate) async fn occurring_json(
     limit: usize,
     keys: Option<&Keys>,
 ) -> Result<Vec<Value>, sqlx::Error> {
-    let mut found = occurring(conn, account, from, to, home).await?;
+    let span = Span {
+        from,
+        to,
+        zone,
+        home,
+    };
+    let mut found = occurring_in(conn, account, span, home).await?;
     found.truncate(limit);
     found.iter_mut().for_each(|e| e.open(keys));
     serialize_all(conn, &found, zone).await
@@ -1451,9 +1464,7 @@ pub(crate) async fn ending(
     )
 }
 
-/// `CalendarEvent.occurring`: events overlapping `from..to`, a repeating
-/// one once for each occurrence in it, in start order. An occurrence keeps
-/// the event's id with its own times.
+/// [`occurring_in`] `from..to` on the workspace's own clock.
 async fn occurring(
     conn: &mut PgConnection,
     account: Uuid,
@@ -1461,6 +1472,26 @@ async fn occurring(
     to: NaiveDateTime,
     zone: Tz,
 ) -> Result<Vec<Event>, sqlx::Error> {
+    let span = Span {
+        from,
+        to,
+        zone,
+        home: zone,
+    };
+    occurring_in(conn, account, span, zone).await
+}
+
+/// `CalendarEvent.occurring`: the events `span` holds, a repeating one once
+/// for each occurrence in it, in start order. An occurrence keeps the
+/// event's id with its own times. A timed event without a zone repeats in
+/// `zone`.
+async fn occurring_in(
+    conn: &mut PgConnection,
+    account: Uuid,
+    span: Span,
+    zone: Tz,
+) -> Result<Vec<Event>, sqlx::Error> {
+    let (from, to) = span.reach();
     let once = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 AND recurrence IS NULL \
          AND starts_at < $3 AND ends_at > $2 ORDER BY starts_at"
@@ -1479,11 +1510,17 @@ async fn occurring(
     .fetch_all(&mut *conn)
     .await?;
     let mut out = events(&once)?;
+    out.retain(|e| e.on(&span));
     for event in events(&repeating)? {
         let (Some(starts), Some(ends)) = (event.starts_at, event.ends_at) else {
             continue;
         };
-        let own = recurrence::zone(event.timezone.as_deref(), zone);
+        let fallback = if event.all_day == Some(true) {
+            span.home
+        } else {
+            zone
+        };
+        let own = recurrence::zone(event.timezone.as_deref(), fallback);
         for (start, finish) in recurrence::occurrences(
             event.recurrence.as_deref(),
             &event.excluded_dates,
@@ -1495,7 +1532,9 @@ async fn occurring(
             copy.starts_at = Some(start);
             copy.ends_at = Some(finish);
             copy.series_times = Some((starts, ends));
-            out.push(copy);
+            if copy.on(&span) {
+                out.push(copy);
+            }
         }
     }
     out.sort_by_key(|e| e.starts_at);
@@ -1530,7 +1569,7 @@ struct RangeParams {
 
 /// `GET /calendar`: events and tasks per day from `from` to `to`, at most
 /// 31 days; without dates, the current week. Days and times are in `zone`
-/// when given, else the workspace's zone.
+/// when given, else the workspace's zone; an all-day event is on its own days.
 async fn calendar(
     ctx: Ctx<CalendarController>,
     State(state): State<AppState>,
@@ -1562,7 +1601,14 @@ async fn calendar(
     // made a month cost about 200 queries.
     let (range_start, _) = tasks::day_range(from, zone);
     let (_, range_end) = tasks::day_range(to, zone);
-    let range_events = occurring(&mut conn, ws.account_id, range_start, range_end, zone).await?;
+    let span = |(from, to)| Span {
+        from,
+        to,
+        zone,
+        home: ws.home,
+    };
+    let range = span((range_start, range_end));
+    let range_events = occurring_in(&mut conn, ws.account_id, range, zone).await?;
     let event_json = answer_all(&mut conn, &range_events, zone).await?;
     let scheduled = sqlx::query(&format!(
         "SELECT {} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
@@ -1597,9 +1643,7 @@ async fn calendar(
         let day_events: Vec<&Value> = range_events
             .iter()
             .zip(&event_json)
-            .filter(|(e, _)| {
-                e.starts_at.is_some_and(|s| s < end) && e.ends_at.is_some_and(|f| f > start)
-            })
+            .filter(|(e, _)| e.on(&span((start, end))))
             .map(|(_, json)| json)
             .collect();
         let day_scheduled: Vec<_> = scheduled

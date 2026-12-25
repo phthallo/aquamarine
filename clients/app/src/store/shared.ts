@@ -3,6 +3,7 @@ import { clockNow, isoDate, parseTime } from "../format";
 import type { OutboxDb } from "../outbox_db";
 import { EVENT_FIELDS, PAGE_FIELDS } from "../sealing";
 import { occurrencesIn } from "../recurrence";
+import { allDayDays, validTimezone } from "../zone";
 import { derivedFields, linkTargets } from "../markdown";
 import { referencesIn } from "../references";
 import { canvasTexts, fileNotes, parseCanvas } from "../canvas/model";
@@ -466,18 +467,20 @@ export function copyKind(text: string): "sealed" | "plain" | null {
 }
 
 // Adds an event to each day it overlaps, in start order; a repeating one
-// once for each of its occurrences in the days.
-export function placeEvent(days: { date: string; events: CalendarEvent[] }[], event: CalendarEvent) {
+// once for each of its occurrences in the days. An all-day event is on its
+// own days, in `home`, the workspace's zone, when it names none.
+export function placeEvent(days: { date: string; events: CalendarEvent[] }[], event: CalendarEvent, home: string) {
   if (!days.length) return;
   const dates = days.map((d) => d.date).sort();
-  for (const one of occurrencesIn(event, dates[0], dates[dates.length - 1])) {
+  for (const one of occurrencesIn(event, dates[0], dates[dates.length - 1], home)) {
     const start = new Date(one.starts_at).getTime();
     const end = new Date(one.ends_at).getTime();
+    const own = one.all_day && !Number.isNaN(start) ? allDayDays(one.starts_at, one.ends_at, validTimezone(one.timezone) ?? home) : null;
     for (const day of days) {
       const [y, m, d] = day.date.split("-").map(Number);
       const dayStart = new Date(y, m - 1, d).getTime();
       const dayEnd = new Date(y, m - 1, d + 1).getTime();
-      if (start < dayEnd && (end > dayStart || start >= dayStart)) {
+      if (own ? own.first <= day.date && day.date <= own.last : start < dayEnd && (end > dayStart || start >= dayStart)) {
         day.events = [...day.events, one].sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime());
       }
     }
