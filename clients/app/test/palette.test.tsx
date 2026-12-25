@@ -13,6 +13,9 @@ import { PaletteSearch, type PaletteNav } from "../src/screens/palette";
 
 beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "screens/settings", "screens/task_editor"));
 
+// jsdom has no PointerEvent; without it the events lose their button and position.
+globalThis.PointerEvent ??= class extends MouseEvent {} as unknown as typeof PointerEvent;
+
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 // The search field, in the header or a phone's top bar, and its results while they are open.
 const palette = () => document.querySelector<HTMLElement>(".head-search .head-results");
@@ -354,6 +357,109 @@ describe("command palette", () => {
     for (const key of keys) fireEvent.keyDown(input, key);
     await pass(1500);
     expect(go).not.toHaveBeenCalled();
+  });
+
+  describe("a press while the server's results arrive", () => {
+    // Headings and rows are 40 px tall, one under the other. A press lands on
+    // whatever is at its height at the time.
+    const lines = () => [...document.querySelectorAll<HTMLElement>("#palette-list :is(.palette-head, [role=option])")];
+    const at = (y: number) => lines()[Math.floor(y / 40)]!;
+    const labels = () => lines().map((l) => l.querySelector(".label")?.textContent ?? l.textContent);
+    const point = (clientY: number) => ({ clientX: 10, clientY, button: 0, detail: 1 });
+    const down = (y: number) => fireEvent.pointerDown(at(y), point(y));
+    const up = (y: number) => fireEvent.pointerUp(at(y), point(y));
+    const press = (y: number) => { down(y); up(y); fireEvent.click(at(y), point(y)); };
+    const ACTIONS = ["Actions", "Printer setup", "Search everything for “printer”"];
+    const ALL = ["Results", "Printer sticker", "Printer paper", ...ACTIONS];
+
+    // The search is sent, and `answer` brings its results.
+    async function typed() {
+      const { store } = await boot();
+      let resolve!: (found: SearchResults) => void;
+      vi.spyOn(store, "search").mockReturnValue(new Promise((done) => { resolve = done; }));
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        return new DOMRect(0, lines().indexOf(this as HTMLElement) * 40, 300, 40);
+      });
+      const action = vi.fn();
+      const page = vi.fn();
+      const { container } = render(() => <PaletteSearch store={store} nav={{ page } as unknown as PaletteNav} commands={() => [{ label: "Printer setup", kind: "Do", glyph: "P", run: action }]} onClose={() => {}} />);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      fireEvent.input(container.querySelector("input")!, { target: { value: "printer" } });
+      await pass(300);
+      expect(labels()).toEqual(ACTIONS);
+      const answer = async () => {
+        resolve({ query: "printer", pages: [{ id: "p1", title: "Printer sticker" }, { id: "p2", title: "Printer paper" }], tasks: [], projects: [], routines: [], events: [], records: [] } as unknown as SearchResults);
+        await pass(0);
+      };
+      return { action, page, answer };
+    }
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    it.each([
+      ["a mouse resting on it", () => fireEvent.mouseMove(at(60), point(60))],
+      ["a finger, which nothing announced", () => {}]
+    ])("runs the action that a result has just replaced under %s, and the result half a second later", async (_, before) => {
+      const { action, page, answer } = await typed();
+      before();
+      await answer();
+      expect(labels()).toEqual(ALL);
+      await pass(300);
+      press(60);
+      expect(action).toHaveBeenCalledOnce();
+      expect(page).not.toHaveBeenCalled();
+      await pass(300);
+      press(60);
+      expect(action).toHaveBeenCalledOnce();
+      expect(page).toHaveBeenCalledExactlyOnceWith("p1");
+    });
+
+    it("runs nothing when a press just after the results slides to another row or lands where no row was", async () => {
+      const { action, page, answer } = await typed();
+      await answer();
+      down(60);
+      up(100);
+      // The browser clicks what holds both rows.
+      fireEvent.click(document.getElementById("palette-list")!, point(100));
+      press(180);
+      expect(action).not.toHaveBeenCalled();
+      expect(page).not.toHaveBeenCalled();
+    });
+
+    it("keeps the rows in place from pointerdown to the click, then adds the results", async () => {
+      const { action, answer } = await typed();
+      down(60);
+      const row = at(60);
+      await answer();
+      await pass(1000);
+      expect(at(60)).toBe(row);
+      up(60);
+      fireEvent.click(row, point(60));
+      expect(action).toHaveBeenCalledOnce();
+      await pass(0);
+      expect(labels()).toEqual(ALL);
+    });
+
+    it("runs the action pressed when a finger's click comes after the results", async () => {
+      const { action, page, answer } = await typed();
+      down(60);
+      await answer();
+      up(60);
+      await pass(50);
+      expect(labels()).toEqual(ALL);
+      fireEvent.click(at(60), point(60));
+      expect(action).toHaveBeenCalledOnce();
+      expect(page).not.toHaveBeenCalled();
+    });
+
+    it("adds the results when a scroll takes over the press", async () => {
+      const { answer } = await typed();
+      down(60);
+      await answer();
+      expect(labels()).toEqual(ACTIONS);
+      fireEvent.pointerCancel(at(60));
+      await pass(0);
+      expect(labels()).toEqual(ALL);
+    });
   });
 
   it("puts focus in the header's field on Ctrl+J while the AI is off, and Escape closes the results", async () => {

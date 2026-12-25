@@ -12,6 +12,7 @@ import { openEvent, openFoundRecord } from "./open_reference";
 import { recentOpened } from "../recent";
 import { isClosed, isWontDo } from "../task_status";
 import { useStore } from "../solid";
+import { nextTask } from "../next_task";
 import { holds, Snippet, snippetOf } from "../ui/snippet";
 import { inSaved } from "../saved_folder";
 import { oneForSaved } from "../saved_search";
@@ -123,6 +124,9 @@ const LOCAL_ENOUGH = 4;
 const DEBOUNCE = 250;
 // How long Enter waits for the server's answer, in ms.
 const ENTER_WAIT = 1000;
+// A press this soon after the server's results moved the rows, in ms, was
+// aimed at the rows as they were.
+const AIMED = 500;
 const SHOWN = 20;
 const RECENT = 5;
 // While typing, the records come first and this many actions follow them.
@@ -173,6 +177,13 @@ export function paletteSearch(props: SearchProps) {
   // Set when Enter is pressed on a row while waiting. The answer or the timer
   // ends the wait, whichever is first.
   let entered: { item: PaletteItem; timer: ReturnType<typeof setTimeout> } | undefined;
+  // The rows just before the server's results moved them, and when that was.
+  let before: { items: PaletteItem[]; boxes: DOMRect[]; at: number } | undefined;
+  let pressed: { clientX: number; clientY: number; at: number } | undefined;
+  // Results that arrive during a press wait for its end: a browser sends no
+  // click when the row pressed has been redrawn.
+  let pressing = false;
+  let held: (() => void) | undefined;
   createEffect(on(query, (raw) => {
     clearTimeout(timer);
     const mine = ++generation;
@@ -209,10 +220,15 @@ export function paletteSearch(props: SearchProps) {
       } catch {
         // Local matches stand on their own when the server is unreachable.
       }
-      if (mine !== generation) return;
-      waiting = false;
-      setRemote(found);
-      if (entered) finishEnter();
+      const add = () => {
+        if (mine !== generation) return;
+        before = { items: items(), boxes: rows().map((row) => row.getBoundingClientRect()), at: performance.now() };
+        waiting = false;
+        setRemote(found);
+        if (entered) finishEnter();
+      };
+      if (pressing) held = add;
+      else add();
     };
     timer = setTimeout(searchNow, DEBOUNCE);
   }, { defer: true }));
@@ -267,6 +283,7 @@ export function paletteSearch(props: SearchProps) {
     });
   });
   const items = () => sections().flatMap((sec) => sec.items);
+  const rows = () => [...document.querySelectorAll("#palette-list [role=option]")];
   const show = (row: number) => document.getElementById(`palette-opt-${row}`)?.scrollIntoView?.({ block: "nearest" });
   // The highlighted row, kept when the server's results arrive and move it if
   // the person moved to it or its name has the words. A fallback row quotes
@@ -306,6 +323,35 @@ export function paletteSearch(props: SearchProps) {
     if (!item.asks) props.onClose(true);
     item.run();
   }
+  function press(e: PointerEvent) {
+    pressed = { clientX: e.clientX, clientY: e.clientY, at: performance.now() };
+    // A right press can open a menu that takes its pointerup.
+    if (e.button !== 0) return;
+    pressing = true;
+    const ended = new AbortController();
+    const end = () => {
+      ended.abort();
+      // A mouse's click comes right after its pointerup.
+      nextTask(() => {
+        pressing = false;
+        held?.();
+        held = undefined;
+      });
+    };
+    for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, end, { capture: true, signal: ended.signal });
+  }
+  function click(e: MouseEvent) {
+    // A click without a pointer, as assistive technology sends, has no detail.
+    if (e.detail && pressed && before && pressed.at - before.at < AIMED) {
+      const { items: were, boxes } = before;
+      const rowAt = (p: { clientX: number; clientY: number }) => boxes.findIndex((b) => p.clientX >= b.left && p.clientX < b.right && p.clientY >= b.top && p.clientY < b.bottom);
+      const row = rowAt(pressed);
+      if (row === rowAt(e)) pick(were[row]);
+      return;
+    }
+    const row = (e.target as Element).closest("[role=option]");
+    if (row) pick(items()[rows().indexOf(row)]);
+  }
   function move(to: number) {
     select(to);
     show(to);
@@ -343,13 +389,14 @@ export function paletteSearch(props: SearchProps) {
   function type(text: string) {
     pinned = null;
     moved = false;
+    before = undefined;
     cancelEnter();
     // The rows change before the effect above can tell whether to wait.
     if (text !== query()) waiting = true;
     setSelected(0);
     setQuery(text);
   }
-  return { query, type, sections, items, selected, hover, pick, keydown, cancelEnter, toAsk };
+  return { query, type, sections, items, selected, hover, press, click, keydown, cancelEnter, toAsk };
 }
 
 // The field's attributes as a combobox over PaletteList.
@@ -368,7 +415,9 @@ export function comboboxProps(search: PaletteState, expanded: () => boolean) {
 export function PaletteList(props: { search: PaletteState; class?: string }) {
   const search = props.search;
   return (
-    <ul id="palette-list" class={props.class} role="listbox" aria-label="Search and commands">
+    // `on:click`, because iOS sends no click for a tap on a heading, where a
+    // row may just have been, when only the document listens.
+    <ul id="palette-list" class={props.class} role="listbox" aria-label="Search and commands" onPointerDown={search.press} on:click={search.click}>
       <For each={search.sections()} fallback={<li class="none" role="presentation">Nothing matches</li>}>{(section, g) => (
         <li class="palette-group" role="group" aria-labelledby={`palette-group-${g()}`}>
           <div class="palette-head" id={`palette-group-${g()}`}>{section.title}</div>
@@ -377,7 +426,7 @@ export function PaletteList(props: { search: PaletteState; class?: string }) {
               const idx = () => section.start + i();
               const detail = () => item.detail?.();
               return (
-                <li {...item.of} id={`palette-opt-${idx()}`} role="option" aria-selected={idx() === search.selected()} onClick={() => search.pick(item)} onMouseMove={() => search.hover(idx())}>
+                <li {...item.of} id={`palette-opt-${idx()}`} role="option" aria-selected={idx() === search.selected()} onMouseMove={() => search.hover(idx())}>
                   <Glyph of={item.glyph} /><span class="label">{item.label}</span>
                   <Show when={item.keys}>{(keys) => <kbd>{keyLabel(keys())}</kbd>}</Show>
                   <Show when={isRecord(item)}><span class="kind">{item.kind}{detail() ? ` · ${detail()}` : ""}</span></Show>
