@@ -1092,6 +1092,8 @@ describe("the calendar on an e-ink display", () => {
 
   it("keeps each hour at least 56px high with Fit day and pages the hours that do not fit", async () => {
     // 600 px for the hours row holds 10 hours; the workday has 11.
+    // The grid also covers the current hour, so it is 10:00 on the device.
+    vi.setSystemTime(at(3, 10));
     vi.stubGlobal("ResizeObserver", class { constructor(private fn: (entries: unknown[]) => void) {} observe(target: Element) { this.fn([{ target, contentRect: { width: 1168, height: 900 } }]); } unobserve() {} disconnect() {} });
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1168);
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
