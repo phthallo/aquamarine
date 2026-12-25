@@ -12,6 +12,7 @@ import { notice } from "./notify";
 import { allowedLabels, noteTextAllowed } from "./suggest_setting";
 import type { RunPiece } from "./live";
 import { noteTitle, quotedDays, titleDay } from "./format";
+import { fieldWord } from "./field_labels";
 
 // The agent's note writes this device builds and encrypts where notes are
 // end-to-end encrypted, as `SEALED_NOTE_WRITES` in the server's toolbox.rs.
@@ -1422,14 +1423,21 @@ export function allVerb(actions: AiAction[]) {
 // change names no record the server holds (an agent left out or garbled the
 // id), the server quotes "unknown task"; that reads as "a task" here.
 const UNKNOWN: Record<string, string> = { task: "task", event: "event", project: "project", page: "note" };
+// An update's fields, which the server lists by their codes ("project id"),
+// read in the app's words. The server does the same (change_titles.rs).
+const UPDATE = /^(Change (?:task|event|project) “.*?”: )([^“”:]+?)(, title to “.*)?$/s;
 const namedSummary = (summary: string) =>
-  summary.replace(/(?:(?:task|event|project) )?“unknown (task|event|project|page)”/g, (_all, kind: string) => `a ${UNKNOWN[kind]}`);
+  summary.replace(UPDATE, (_all, subject: string, fields: string, title = "") =>
+    subject + fields.split(", ").map((field) => fieldWord(field.replace(/ /g, "_"))).join(", ") + title)
+  .replace(/(?:(?:task|event|project) )?“unknown (task|event|project|page)”/g, (_all, kind: string) => `a ${UNKNOWN[kind]}`);
+// A summary the server wrote, as the app shows it.
+export const shownSummary = (summary: string) => quotedDays(namedSummary(summary));
 // An extension's summary reads as a sentence here: "People: update
 // interaction “…”" is "Change interaction “…”".
 export function summaryText(action: Named) {
   const verb = CORE[action.tool] || action.tool === "needs_hold" ? null : verbOf(action);
   const summary = verb && verb[1] !== "record" ? action.summary.replace(/^[^:“]+:[^“(]*(?=“)/, `${verb[0]} ${verb[1]} `) : action.summary;
-  return quotedDays(namedSummary(summary));
+  return shownSummary(summary);
 }
 
 // An extension's change with its verb first, where `summaryText` keeps the

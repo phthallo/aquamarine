@@ -284,8 +284,10 @@ export default defineConfig({
         // solid-js/store, which only lazy screens use, one apart from it so
         // the merge above doesn't put it in a chunk loaded at startup. The
         // code that merges two canvases is kept out of startup, with the
-        // model that startup does load in a chunk of its own.
+        // model that startup does load in a chunk of its own. The workflow
+        // access lists, which only lazy screens use, are kept out too.
         manualChunks: startChunks((id) => /\/src\/ui\/(press|haptics)\.ts$/.test(id) ? "touch" : id.includes("vite/preload-helper") ? "preload"
+          : /\/src\/workflow_(access|levels)\.ts$/.test(id) ? "workflow-access"
           : /\/src\/canvas\/(merge|arrows)\.ts$/.test(id) ? "canvas-merge" : /\/src\/canvas\/model\.ts$/.test(id) ? "canvas-model"
           : /\/src\/canvas\/(pen_crosshair\.tsx|pen_log\.ts|firmware_ink\.ts)$|\/src\/ink\/pen_input\.ts$/.test(id) ? "pen"
           : /\/node_modules\/.*\/solid-js\/store\/dist\//.test(id) ? "solid-store" : /\/node_modules\/.*\/solid-js\/(web\/)?dist\//.test(id) ? "solid" : undefined)

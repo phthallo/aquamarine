@@ -32,7 +32,7 @@ The widget shows as many rows as fit its tile, and "+N more" for the rest. Each 
 - after the title, where there is room: "run 3" for a session, "on <device>", and the name of the workflow or the agent where the title is not that name;
 - how far along it is, on one line: "4 changes, 2 min", or "next run 16:00" for a waiting session; a fact with no room is left out;
 - an outline "Stop" button;
-- its step lines: the latest one in the widget, cut with an ellipsis; up to 20 in the sheet, with "N earlier" before them when there are more. While a run uses a tool, the last line says what it is doing, such as "Searching Gmail…", in the same words as [the answer card](../ai/ai-bar.md). Between tools the sheet's last line is "Working…"; the widget shows the last change there, or "Working…" before the first one. A narrow tile leaves the step lines out;
+- its step lines: the latest one in the widget, cut with an ellipsis; up to 20 in the sheet, with "N earlier" before them when there are more. While a run uses a tool, the last line says what it is doing, such as "Searching Gmail…", in the same words as [the answer card](../ai/ai-bar.md). Between tools the sheet's last line is "Working…"; the widget shows the last change there, or "Working…" before the first one. A change names its fields in the same words as [Needs you](needs-you.md). A narrow tile leaves the step lines out;
 - a moving bar while it runs; on e-ink and under reduced motion the word "Running" is there instead.
 
 "+N more" below the rows opens a sheet "Working now" with every row, "Show more", and the last runs that ended under "Recently finished". The title opens what the run is on.

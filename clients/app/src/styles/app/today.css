@@ -352,6 +352,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 [data-tile-short] .today-timeline > .today-tray { max-height: max(100cqh - var(--today-head, 128px), 200px); justify-content: flex-end; }
 [data-tile-short] .tray-log > .tray-entry:not(:last-child, .failed, .waiting) { display: none; }
 .tray-said { margin: 0; color: var(--ink); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
+.tray-box { display: block; padding-inline-start: 22px; }
+.tray-box > input { width: 14px; height: 14px; margin: 0 8px 0 -22px; vertical-align: -2px; }
 [data-tile-short] .tray-said { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .tray-meta { display: flex; align-items: center; gap: 10px; min-height: 21px; color: var(--ink-3); font-size: var(--text-sm); }
 /* A failed entry keeps its words on their own line, with the reason and actions below. */

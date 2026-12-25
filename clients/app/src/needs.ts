@@ -13,6 +13,7 @@ import { allDayDays, dayOf } from "./zone";
 import { askKey, askLater, type AskLater } from "./ask_later";
 import { extensionTitle, hideUntilSent, kindsOf, kindSummary, laterDismissed, summaryText } from "./ai_session";
 import { fmtDate, fmtFullDate, noteTitle } from "./format";
+import { fieldWord } from "./field_labels";
 
 // Proposed changes, one set per run; an MCP client's change is a set alone.
 // A Suggest workflow's show only where they apply, as change marks. Sets the
@@ -194,7 +195,7 @@ export function changeLine(store: Store, action: AiAction): string {
   // The server lists the fields in key order (a serde_json map).
   const keys = Object.keys(args).filter((k) => k !== "id").sort();
   if (!UPDATES.has(action.tool) || !keys.length) return text;
-  const named = keys.map((k) => (k === "title" ? `title to “${args.title}”` : k.replace(/_/g, " "))).join(", ");
+  const named = keys.map((k) => (k === "title" ? titleTo(args.title) : fieldWord(k))).join(", ");
   if (!text.endsWith(`: ${named}`)) return text;
   const times = keys.some((k) => TIMES[k]) ? nextTimes(store, action) : undefined;
   if (times === null) return text;
@@ -233,7 +234,7 @@ function lengthOf({ start, end, allDay, zone }: ReturnType<typeof eventTimes>): 
 
 function fieldValue(store: Store, action: AiAction, key: string, times?: ReturnType<typeof eventTimes>): string {
   const value = action.arguments[key];
-  if (key === "title") return `title to “${value}”`;
+  if (key === "title") return titleTo(value);
   const day = DAYS[key];
   if (day && value === null) return `no ${day} date`;
   if (day && isDay(value)) return `${day} ${dayText(value)}`;
@@ -245,8 +246,11 @@ function fieldValue(store: Store, action: AiAction, key: string, times?: ReturnT
     if (on) return `${TIMES[key]} ${dayText(on)}${allDay ? "" : ` ${store.clock(at.toISOString())}`}`;
   }
   // Other values are codes, ids or text that read badly on one line.
-  return key.replace(/_/g, " ");
+  return fieldWord(key);
 }
+
+// The model can send any JSON for a title; the server writes an object as JSON.
+const titleTo = (value: unknown) => `title to “${typeof value === "object" ? JSON.stringify(value) : value}”`;
 
 // Whether it is a YYYY-MM-DD on the calendar, which 2026-13-45 isn't.
 const isDay = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && shiftDay(value, 0) === value;

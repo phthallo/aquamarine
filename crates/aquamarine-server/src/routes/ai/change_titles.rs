@@ -2,6 +2,7 @@
 //! workflow's notification and the Android widget. The app's words for one
 //! change are `oneTitle` and `changeLine` in clients/app/src/needs.ts; the
 //! two read the same.
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeDelta};
@@ -105,12 +106,56 @@ fn words(change: &Change, before: Option<&Before>, look: &Look) -> String {
     change_line(change, before, look)
 }
 
+/// A field's name in the app's words (`fieldWord` in
+/// clients/app/src/field_labels.ts). An extension's own keeps its words.
+fn field_word(key: &str) -> String {
+    match key {
+        "assignee_id" => "assignee",
+        "color" => "colour",
+        "due_on" => "due date",
+        "duration_minutes" => "duration",
+        "ends_at" => "end",
+        "excluded_dates" => "skipped dates",
+        "meeting_url" => "meeting link",
+        "page_id" => "linked note",
+        "parent_id" => "parent task",
+        "project_id" => "project",
+        "record_refs" => "links",
+        "recurrence" => "repeat",
+        "reminder_minutes" => "reminder",
+        "scheduled_at" => "scheduled time",
+        "scheduled_on" => "scheduled date",
+        "series_id" => "repeating event",
+        "snoozed_until" => "snooze",
+        "source_anchor" => "journal entry",
+        "starts_at" => "start",
+        "timezone" => "time zone",
+        key => return key.replace('_', " "),
+    }
+    .into()
+}
+
+/// An update's summary, which lists its fields by their codes ("project id"),
+/// in the app's words.
+fn with_field_words(summary: &str) -> Cow<'_, str> {
+    static UPDATE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"(?s)^(Change (?:task|event|project) “.*?”: )([^“”:]+?)(, title to “.*)?$")
+    });
+    UPDATE.replace(summary, |found: &regex::Captures| {
+        let words = |field: &str| field_word(&field.replace(' ', "_"));
+        let fields: Vec<String> = found[2].split(", ").map(words).collect();
+        let title = found.get(3).map_or("", |title| title.as_str());
+        format!("{}{}{title}", &found[1], fields.join(", "))
+    })
+}
+
 /// A summary with "a task" for a record the server didn't find, and its days
-/// as the app shows them.
+/// and an update's fields as the app shows them.
 fn shown(summary: &str, look: &Look) -> String {
     static UNKNOWN: LazyLock<Regex> =
         LazyLock::new(|| regex(r"(?:(?:task|event|project) )?“unknown (task|event|project|page)”"));
-    let known = UNKNOWN.replace_all(summary, |found: &regex::Captures| match &found[1] {
+    let summary = with_field_words(summary);
+    let known = UNKNOWN.replace_all(&summary, |found: &regex::Captures| match &found[1] {
         "page" => "a note".to_string(),
         kind => format!("a {kind}"),
     });
@@ -201,7 +246,7 @@ fn change_line(change: &Change, before: Option<&Before>, look: &Look) -> String 
         .iter()
         .map(|key| match *key {
             "title" => format!("title to “{}”", value(key)),
-            key => key.replace('_', " "),
+            key => field_word(key),
         })
         .collect();
     let Some(subject) = text
@@ -248,14 +293,16 @@ fn change_line(change: &Change, before: Option<&Before>, look: &Look) -> String 
                     match ymd(&value(key)) {
                         Some(day) => format!("{name} {}", day_text(day, look)),
                         None if args[*key].is_null() => format!("no {name} date"),
-                        None => key.replace('_', " "),
+                        None => field_word(key),
                     }
                 }
                 "starts_at" | "ends_at" => event
                     .as_ref()
+                    // An empty value changes nothing, so its time is no news.
+                    .filter(|_| args[*key].is_string() && params::present(&args[*key]))
                     .and_then(|event| event.at(*key == "starts_at", look))
-                    .unwrap_or_else(|| key.replace('_', " ")),
-                key => key.replace('_', " "),
+                    .unwrap_or_else(|| field_word(key)),
+                key => field_word(key),
             };
             (place, words)
         })
@@ -454,5 +501,26 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn every_field_an_update_can_name_has_the_apps_word() {
+        let table: Value = serde_json::from_str(include_str!(
+            "../../../../../clients/app/test/change_titles.json"
+        ))
+        .unwrap();
+        let fields = table["fields"].as_object().unwrap();
+        for (key, word) in fields {
+            assert_eq!(&field_word(key), word, "{key}");
+        }
+        for tool in workspace::tools() {
+            if !["tasks_update", "events_update", "projects_update"].contains(&tool.name) {
+                continue;
+            }
+            for key in tool.input_schema["properties"].as_object().unwrap().keys() {
+                let shown = fields.contains_key(key) || ["id", "title"].contains(&key.as_str());
+                assert!(shown, "{} names {key}", tool.name);
+            }
+        }
     }
 }
