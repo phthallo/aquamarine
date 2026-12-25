@@ -2205,6 +2205,9 @@ async fn destroy(
 /// the run goes with its workflow. The notifications about something the
 /// member could do there go too, logged as deleted.
 async fn delete(conn: &mut PgConnection, workflows: &[Uuid]) -> Result<(), sqlx::Error> {
+    if workflows.is_empty() {
+        return Ok(());
+    }
     sqlx::query("DELETE FROM ai_runs WHERE workflow_id = ANY($1)")
         .bind(workflows)
         .execute(&mut *conn)
