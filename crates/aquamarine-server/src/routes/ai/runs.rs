@@ -237,7 +237,8 @@ async fn with_actions(
         Vec::new()
     } else {
         sqlx::query_scalar(&format!(
-            "SELECT r.id FROM ai_runs r WHERE r.id = ANY($1) AND {}",
+            "SELECT r.id FROM ai_runs r WHERE r.id = ANY($1) AND ({} OR EXISTS \
+             (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = r.id AND {CALLED}))",
             tried_again_sql()
         ))
         .bind(&failed)
@@ -1124,11 +1125,17 @@ fn refused(message: &str) -> Response {
     (StatusCode::CONFLICT, Json(json!({ "error": message }))).into_response()
 }
 
-/// Whether run `table` made changes that are in place or about to be.
+/// SQL for whether a service was called for the action `a` and nobody knows
+/// whether it made the change. Dismissing the change keeps this: the member
+/// is told to dismiss one that is already there.
+const CALLED: &str = "a.send_started_at IS NOT NULL";
+
+/// Whether run `table` made changes that are in place or about to be, or
+/// that a service may have made.
 fn changed_sql(table: &str) -> String {
     format!(
         "EXISTS (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = {table}.id \
-         AND (a.status = 'applied' OR (a.status = 'proposed' AND {})))",
+         AND (a.status = 'applied' OR {CALLED} OR (a.status = 'proposed' AND {})))",
         agent::auto_apply_sql()
     )
 }
@@ -1189,6 +1196,12 @@ pub(crate) async fn may_repeat(
     .fetch_optional(&mut *conn)
     .await?
     .ok_or_else(ApiError::not_found)?;
+    if status == RunStatus::Failed && changed {
+        let actions = actions::of_runs(conn, &[run]).await?;
+        if let Some(message) = actions.iter().find_map(|(_, action)| action.called()) {
+            return Err(ApiError::new(StatusCode::CONFLICT, message));
+        }
+    }
     let refusal = if status != RunStatus::Failed {
         "Only a failed run can be tried again."
     } else if changed {

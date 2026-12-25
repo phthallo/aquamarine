@@ -35,6 +35,10 @@ struct Answers {
     newer: bool,
     /// Closes the connection on a send without an answer.
     drop_sends: bool,
+    /// Answers a send with an error.
+    refuse_sends: bool,
+    /// Answers a send with a JSON-RPC error of this code.
+    error_code: Option<i64>,
 }
 
 pub(super) struct Slack {
@@ -81,6 +85,14 @@ impl Slack {
             .map(|name| json!({ "name": name, "inputSchema": { "type": "object" } }));
             let result = match body["params"]["name"].as_str() {
                 Some("slack_send_message") if now.drop_sends => return String::new(),
+                Some("slack_send_message") if now.error_code.is_some() => {
+                    return http(&json!({ "jsonrpc": "2.0", "id": body["id"], "error": {
+                        "code": now.error_code, "message": "Internal error",
+                    } }));
+                }
+                Some("slack_send_message") if now.refuse_sends => json!({
+                    "content": [{ "type": "text", "text": "is_archived" }], "isError": true,
+                }),
                 Some("slack_send_message") => text(format!("Message sent: {LINK}")),
                 Some("slack_read_thread") => {
                     let newer = match now.newer {
@@ -269,14 +281,15 @@ fn newer_message(env: &Env) -> Outcome {
 }
 
 /// A send without an answer may have arrived: the same press can't send it
-/// again, only the member's decision to repeat that send.
+/// again, only the member's decision to repeat that send. That holds also
+/// after a repeat that was refused or never went out.
 fn not_confirmed(env: &Env) -> Outcome {
     let slack = Slack::start()?;
     let ws = enabled(env)?;
     let server = slack.connect(&ws)?;
     let (run, _) = conversation(&ws)?;
     let action = drafted(&ws, server, run)?;
-    let mut body = json!({ "text": DRAFT, "seen": seen(&ws, action)? });
+    let body = json!({ "text": DRAFT, "seen": seen(&ws, action)? });
     slack.answers.lock().unwrap().drop_sends = true;
     let lost = send(&ws, action, body.clone())?;
     lost.refused(409, "The service didn’t confirm this message.")?;
@@ -284,9 +297,42 @@ fn not_confirmed(env: &Env) -> Outcome {
     slack.answers.lock().unwrap().drop_sends = false;
     send(&ws, action, body.clone())?.refused(409, "The service didn’t confirm this message.")?;
     slack.sent_exactly(&[message(DRAFT)])?;
-    body["again"] = lost.at("/action/reply/started_at").clone();
-    send(&ws, action, body)?.status(200)?;
-    slack.sent_exactly(&[message(DRAFT), message(DRAFT)])
+    let first = lost.at("/action/reply/started_at").clone();
+    let unsure = |answer: &Resp| {
+        answer.same("/action/reply/state", json!("unconfirmed"))?;
+        answer.same("/action/reply/started_at", first.clone())
+    };
+    let again = json!({ "text": DRAFT, "seen": body["seen"], "again": first });
+    slack.answers.lock().unwrap().refuse_sends = true;
+    let refused = send(&ws, action, again.clone())?;
+    refused.refused(409, "Slack answered: is_archived")?;
+    refused.same("/code", json!("refused"))?;
+    unsure(&refused)?;
+    slack.answers.lock().unwrap().refuse_sends = false;
+    let broken = super::unreadable_server(env, server, action)?;
+    send(&ws, action, again.clone())?.status(500)?;
+    drop(broken);
+    unsure(&send(&ws, action, body.clone())?)?;
+    slack.sent_exactly(&[message(DRAFT), message(DRAFT)])?;
+    send(&ws, action, again)?.status(200)?;
+    let mut arrived = vec![message(DRAFT); 3];
+    slack.sent_exactly(&arrived)?;
+
+    for (code, state) in [(-32603, "unconfirmed"), (-32602, "waiting")] {
+        let action = drafted(&ws, server, run)?;
+        let body = json!({ "text": DRAFT, "seen": seen(&ws, action)? });
+        slack.answers.lock().unwrap().error_code = Some(code);
+        let answer = send(&ws, action, body.clone())?;
+        slack.answers.lock().unwrap().error_code = None;
+        arrived.push(message(DRAFT));
+        answer.status(409)?;
+        answer.same("/action/reply/state", json!(state))?;
+        if state == "unconfirmed" {
+            send(&ws, action, body)?.refused(409, "The service didn’t confirm this message.")?;
+        }
+        slack.sent_exactly(&arrived)?;
+    }
+    Ok(())
 }
 
 /// Accepting it like another change sends nothing, and it can't be made a
@@ -315,6 +361,7 @@ fn only_from_its_card(env: &Env) -> Outcome {
 
 /// A card still open after the service was disconnected learns why nothing
 /// can be read or sent, and connecting it again doesn't revive the draft.
+/// So does a send that the disconnecting overtakes.
 fn disconnected(env: &Env) -> Outcome {
     let slack = Slack::start()?;
     let ws = enabled(env)?;
@@ -329,8 +376,16 @@ fn disconnected(env: &Env) -> Outcome {
     };
     gone(ws.get(&format!("/ai/actions/{action}/thread"))?)?;
     gone(send(&ws, action, body.clone())?)?;
-    slack.connect(&ws)?;
+    let server = slack.connect(&ws)?;
     gone(send(&ws, action, body)?)?;
+
+    // Disconnected once the send is marked, just before the service is called.
+    let action = drafted(&ws, server, run)?;
+    let body = json!({ "text": DRAFT, "seen": seen(&ws, action)? });
+    let _disconnects = super::disconnected_meanwhile(env, server, action)?;
+    let late = send(&ws, action, body)?;
+    late.same("/action/status", json!("rejected"))?;
+    gone(late)?;
     slack.sent_exactly(&[])
 }
 
@@ -477,10 +532,17 @@ fn old_text_emptied(env: &Env) -> Outcome {
     let (handled, waiting, other) = (run(true)?, run(true)?, run(false)?);
     let sent = drafted(&ws, server, handled)?;
     let open = drafted(&ws, server, waiting)?;
+    // Dismissed after a send that got no answer, so its run can't be tried
+    // again, which would send it twice.
+    let unsure = drafted(&ws, server, handled)?;
+    env.exec(
+        sqlx::query("UPDATE ai_actions SET status = 'rejected', send_started_at = now() - interval '31 days' WHERE id = $1")
+            .bind(unsure),
+    )?;
     env.exec(sqlx::query("UPDATE ai_actions SET status = 'applied' WHERE id = $1").bind(sent))?;
     env.exec(
         sqlx::query("UPDATE ai_actions SET updated_at = now() - interval '31 days', created_at = now() - interval '31 days' WHERE id = ANY($1)")
-            .bind(vec![sent, open]),
+            .bind(vec![sent, open, unsure]),
     )?;
     super::run_job(env, "WorkflowsDueJob", json!({}))?;
     for (run, kept) in [(handled, false), (waiting, true), (other, true)] {
@@ -502,7 +564,14 @@ fn old_text_emptied(env: &Env) -> Outcome {
             ));
         }
     }
-    for (action, kept) in [(sent, false), (open, true)] {
+    let marked: bool = env.scalar(
+        sqlx::query_scalar("SELECT send_started_at IS NOT NULL FROM ai_actions WHERE id = $1")
+            .bind(unsure),
+    )?;
+    if !marked {
+        return Err("the send without an answer was forgotten with its text".into());
+    }
+    for (action, kept) in [(sent, false), (open, true), (unsure, false)] {
         let full: bool = env.scalar(
             sqlx::query_scalar("SELECT arguments <> '{}'::jsonb FROM ai_actions WHERE id = $1")
                 .bind(action),

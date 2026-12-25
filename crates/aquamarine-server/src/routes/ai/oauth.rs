@@ -6,10 +6,11 @@
 //! the pending sign-in kept encrypted on the server row
 //! (`RemoteMcpServer::OauthStorage`).
 //!
-//! Nothing here logs. The code, PKCE verifier, state, client secret and
-//! tokens only go to the authorization server and the encrypted columns.
+//! Nothing here logs a secret. The code, PKCE verifier, state, client secret
+//! and tokens only go to the authorization server and the encrypted columns.
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
+use std::time::Duration;
 
 use axum::extract::{RawQuery, State};
 use axum::response::Response;
@@ -329,10 +330,11 @@ pub(super) struct Writes {
     client_information: Option<Option<Value>>,
     /// `save_tokens`: `Some(None)` is `clear_tokens!`.
     tokens: Option<Option<Value>>,
-    /// The refresh token whose refusal cleared `tokens`.
-    refused: Option<String>,
-    /// Held until `tokens` are saved.
-    renewal: Option<Renewal>,
+    /// Every token set the session held before `tokens`. The row may have any
+    /// of them, as another session may have saved one meanwhile.
+    replaced: Vec<Value>,
+    /// Its refreshes, held until `tokens` are saved.
+    renewals: Vec<Renewal>,
     /// `save_pending_authorization`: the `{state, pending}` entry.
     pending: Option<Value>,
 }
@@ -395,25 +397,68 @@ async fn begin(pool: &PgPool, server: &Server) -> Result<Result<Started, String>
     })
     .await
     .map_err(|_| internal("the MCP sign-in panicked"))?;
-    save(&mut *pool.acquire().await?, server.id, writes).await?;
+    save(&mut *pool.acquire().await?, server.id, &writes).await?;
     Ok(result.map_err(Error::message))
 }
 
+/// How long renewed tokens that could not be saved wait for the next try.
+const SAVE_AGAIN: Duration = Duration::from_secs(2);
+
+/// [`save`] for a session that has ended, whose answer a failure must not
+/// lose. Renewed tokens that can't be saved now, such as when no connection
+/// frees up, are kept until they are: the service may not take the refresh
+/// token in the row again. Meanwhile [`renewal`] gives them to the sessions
+/// that read the row.
+pub(super) async fn save_or_keep(pool: &PgPool, id: Uuid, mut writes: Writes) -> Option<Value> {
+    let error = match save_with(pool, id, &writes).await {
+        Ok(newer) => return newer,
+        Err(error) => error,
+    };
+    if writes.renewed().is_none() {
+        tracing::warn!(server = %id, %error, "what an MCP session changed in its sign-in was not saved");
+        return None;
+    }
+    tracing::warn!(server = %id, %error, "renewed tokens can't be saved yet and are kept in memory");
+    // A sign-in started meanwhile must not be written over.
+    writes.client_information = None;
+    writes.pending = None;
+    let pool = pool.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(SAVE_AGAIN).await;
+            if save_with(&pool, id, &writes).await.is_ok() {
+                break;
+            }
+        }
+        tracing::info!(server = %id, "the renewed tokens kept in memory, or newer ones, are saved");
+    });
+    None
+}
+
+async fn save_with(pool: &PgPool, id: Uuid, writes: &Writes) -> Result<Option<Value>, sqlx::Error> {
+    save(&mut *pool.acquire().await?, id, writes).await
+}
+
 /// Saves what a session wrote. GitHub accepts a refresh token once, so of
-/// two sessions that refresh with the same one, the second is refused. That
-/// refusal clears only the tokens it was about: when another session has
-/// saved others, they stay and are answered, to go on with.
-pub(super) async fn save(
+/// two sessions that refresh with the same one, the second is refused. Its
+/// tokens, or that it has none left, are saved only over ones it held
+/// itself: any others are newer, from another session or a sign-in. They
+/// stay, and are answered to a session left with none, to go on with.
+///
+/// Another server process may be the one refused, and empty the row first.
+/// It leaves [`refusal`] there, over which the tokens that the same refresh
+/// token brought are saved. A reset of the sign-in leaves NULL, and tokens
+/// from before it are dropped.
+async fn save(
     conn: &mut PgConnection,
     id: Uuid,
-    mut writes: Writes,
-) -> Result<Option<Value>, ApiError> {
-    let _renewal = writes.renewal.take();
+    writes: &Writes,
+) -> Result<Option<Value>, sqlx::Error> {
     let mut tx = conn.begin().await?;
     let mut newer = None;
-    if let Some(refused) = &writes.refused
-        && matches!(writes.tokens, Some(None))
-    {
+    let mut tokens = writes.tokens.as_ref();
+    let mut restored = false;
+    if let Some(ours) = tokens {
         let stored: Option<String> = sqlx::query_scalar(
             "SELECT oauth_tokens FROM remote_mcp_servers WHERE id = $1 FOR UPDATE",
         )
@@ -421,42 +466,66 @@ pub(super) async fn save(
         .fetch_optional(&mut *tx)
         .await?
         .flatten();
-        newer = read_json(stored)?
-            .ok()
-            .flatten()
-            .filter(|t| t["refresh_token"] != json!(refused));
-        if newer.is_some() {
-            writes.tokens = None;
+        let stored = read_json(stored).ok().and_then(Result::ok).flatten();
+        let refused = stored.as_ref().is_some_and(|t| t.get(REFUSED).is_some());
+        let held = |t: &Value| match refused {
+            true => refusal(t) == stored,
+            false => Some(t) == stored.as_ref(),
+        };
+        if !writes.replaced.iter().any(held) {
+            tokens = None;
+            newer = stored.filter(|_| ours.is_none() && !refused);
         }
+        restored = refused && tokens.is_some_and(Option::is_some);
     }
-    if writes.client_information.is_none() && writes.tokens.is_none() && writes.pending.is_none() {
+    if writes.client_information.is_none() && tokens.is_none() && writes.pending.is_none() {
         tx.commit().await?;
         return Ok(newer);
     }
-    let encrypted = |value: &Option<Option<Value>>| match value {
-        Some(Some(value)) => encrypt_json(value).map(Some),
-        _ => Ok(None),
+    let encrypt = |value: &Value| {
+        encryption::encrypt(&value.to_string())
+            .map_err(|_| sqlx::Error::Protocol("there is no encryption key".into()))
     };
-    let pending = writes.pending.as_ref().map(encrypt_json).transpose()?;
+    let encrypted = |value: Option<&Value>| value.map(encrypt).transpose();
+    let left = match tokens {
+        Some(None) => writes.replaced.last().and_then(refusal),
+        tokens => tokens.cloned().flatten(),
+    };
+    let pending = writes.pending.as_ref().map(encrypt).transpose()?;
     sqlx::query(
         "UPDATE remote_mcp_servers SET \
          oauth_client_information = CASE WHEN $2 THEN $3 ELSE oauth_client_information END, \
          oauth_tokens = CASE WHEN $4 THEN $5 ELSE oauth_tokens END, \
          oauth_pending = CASE WHEN $6 THEN $7 ELSE oauth_pending END, \
+         last_error = CASE WHEN $9 AND last_error IN ('Sign in to ' || name || ' first.', \
+         name || ' needs you to sign in again.') THEN NULL ELSE last_error END, \
          updated_at = $8 WHERE id = $1",
     )
     .bind(id)
     .bind(writes.client_information.is_some())
-    .bind(encrypted(&writes.client_information)?)
-    .bind(writes.tokens.is_some())
-    .bind(encrypted(&writes.tokens)?)
+    .bind(encrypted(
+        writes.client_information.as_ref().and_then(Option::as_ref),
+    )?)
+    .bind(tokens.is_some())
+    .bind(encrypted(left.as_ref())?)
     .bind(writes.pending.is_some())
     .bind(pending)
     .bind(time::now())
+    .bind(restored)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     Ok(newer)
+}
+
+const REFUSED: &str = "refused";
+
+/// What stands in the row for `tokens` whose refresh token was refused. It
+/// names that token by its digest and holds no access token, so the server
+/// shows as signed out.
+fn refusal(tokens: &Value) -> Option<Value> {
+    let token = tokens.get("refresh_token").filter(|t| params::present(t))?;
+    Some(json!({ REFUSED: auth::token_digest(&params::to_s(token)) }))
 }
 
 /// `Flow#finish!` for the server: the pending sign-in is checked and used
@@ -908,7 +977,8 @@ impl Provider {
     }
 
     fn save_tokens(&mut self, tokens: Option<Value>) {
-        self.tokens.clone_from(&tokens);
+        let before = std::mem::replace(&mut self.tokens, tokens.clone());
+        self.writes.replaced.extend(before);
         self.writes.tokens = Some(tokens);
     }
 
@@ -988,7 +1058,7 @@ impl Provider {
             self.token("access_token").unwrap_or_default(),
             self.token("refresh_token").unwrap_or_default(),
         ]);
-        self.writes.renewal = Some(renewal.clone());
+        self.writes.renewals.push(renewal.clone());
         let mut renewed = renewal.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(tokens) = renewed.clone() {
             self.save_tokens(Some(tokens));
@@ -1001,7 +1071,6 @@ impl Provider {
                 Ok(true)
             }
             Err(Error::InvalidGrant(_)) => {
-                self.writes.refused = self.token("refresh_token");
                 self.save_tokens(None);
                 Ok(false)
             }

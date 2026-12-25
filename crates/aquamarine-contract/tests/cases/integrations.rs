@@ -5,7 +5,7 @@
 //! mismatch or the provider's refusal, and GitHub's tool server is a
 //! stand-in on this machine.
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use aquamarine_contract::{Env, Outcome, Resp, Workspace};
@@ -489,12 +489,17 @@ struct Github {
     port: u16,
     requests: Arc<Mutex<Vec<Delivery>>>,
     grants: Arc<Mutex<Vec<Grant>>>,
+    /// While set, a request with a token that works gets no answer.
+    held: Arc<AtomicBool>,
+    /// How many times it gave tokens for a refresh token.
+    renewals: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
     listener: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Drop for Github {
     fn drop(&mut self) {
+        self.held.store(false, Ordering::Relaxed);
         self.stop.store(true, Ordering::Relaxed);
         if let Some(listener) = self.listener.take() {
             let _ = listener.join();
@@ -508,7 +513,9 @@ impl Github {
         let requests: Arc<Mutex<Vec<Delivery>>> = Arc::default();
         let grants: Arc<Mutex<Vec<Grant>>> = Arc::default();
         let stop = Arc::new(AtomicBool::new(false));
-        let given = grants.clone();
+        let held = Arc::new(AtomicBool::new(false));
+        let renewals = Arc::new(AtomicUsize::new(0));
+        let (given, holds, renewed) = (grants.clone(), held.clone(), renewals.clone());
         let base = format!("http://127.0.0.1:{port}");
         let listener = listen_raw(
             port,
@@ -555,6 +562,7 @@ impl Github {
                                 }));
                             };
                             (grant.expired, grant.used) = (true, true);
+                            renewed.fetch_add(1, Ordering::Relaxed);
                         }
                         given.push(Grant {
                             number: seen,
@@ -572,6 +580,9 @@ impl Github {
                         status("401 Unauthorized", json!({ "error": "invalid_token" }))
                     }
                     ("POST", "/mcp/") => {
+                        while holds.load(Ordering::Relaxed) {
+                            std::thread::sleep(std::time::Duration::from_millis(20));
+                        }
                         let body: Value = serde_json::from_str(&request.body).unwrap_or_default();
                         let tools = [
                             "search_issues",
@@ -597,6 +608,8 @@ impl Github {
             port,
             requests,
             grants,
+            held,
+            renewals,
             stop,
             listener: Some(listener),
         })
@@ -617,7 +630,10 @@ impl Github {
 /// that change something always ask, also as the step of a workflow that
 /// saves at once. A refresh token works once: of requests that meet, each
 /// goes on with the new tokens, which are saved also when the member has left
-/// the page. Refused with none newer, the member is signed out.
+/// the page or the first save fails, and never give way to older ones.
+/// Refused with none newer, the member is signed out, until another server
+/// process saves what the same refresh token brought it. A sign-in that the
+/// member reset or disconnected meanwhile stays gone.
 ///
 /// The row is pointed at a stand-in on this machine before anything is sent.
 fn github(env: &Env) -> Outcome {
@@ -765,6 +781,188 @@ fn github(env: &Env) -> Outcome {
     let withdrawn = "UPDATE remote_mcp_servers SET allowed_tools = '[]' WHERE id = $1";
     super::meanwhile(env, "remote_mcp_servers", &id, withdrawn, refresh)?
         .same("/tools/1/allowed", json!(false))?;
+    // And allows it.
+    github.expire(1, false);
+    let allowed =
+        "UPDATE remote_mcp_servers SET allowed_tools = '[\"github_read_issue\"]' WHERE id = $1";
+    super::meanwhile(env, "remote_mcp_servers", &id, allowed, refresh)?
+        .same("/tools/1/allowed", json!(true))?;
+    // The inputs in question are those the row has when the member allows it.
+    let listed: Value = env.scalar(
+        sqlx::query_scalar("SELECT tools FROM remote_mcp_servers WHERE id = $1").bind(row),
+    )?;
+    let mut other = listed.clone();
+    other[1]["input_schema"] = json!({ "type": "object" });
+    for (before, after, stays) in [(&other, &listed, true), (&listed, &other, false)] {
+        github.expire(1, false);
+        env.exec(
+            sqlx::query("UPDATE remote_mcp_servers SET tools = $2 WHERE id = $1")
+                .bind(row)
+                .bind(before),
+        )?;
+        let after = after.to_string().replace('\'', "''");
+        let changed = allowed.replace("SET", &format!("SET tools = '{after}',"));
+        super::meanwhile(env, "remote_mcp_servers", &id, &changed, refresh)?
+            .same("/tools/1/allowed", json!(stays))?;
+    }
+    // A refresh takes a tool away while the member changes something else.
+    let turn = |on: bool| ws.patch(&format!("/ai/servers/{id}"), json!({ "enabled": on }));
+    super::meanwhile(env, "remote_mcp_servers", &id, withdrawn, || turn(false))?
+        .same("/tools/1/allowed", json!(false))?;
+    turn(true)?.ok()?;
+
+    // The new tokens can't be saved at first. They are kept until they are,
+    // and requests go on with them meanwhile.
+    let unsaved_while = |condition: &str| {
+        github.expire(1, false);
+        super::trigger(
+            env,
+            ("contract_unsaved", "remote_mcp_servers"),
+            "BEFORE UPDATE OF oauth_tokens",
+            &format!(
+                "IF NEW.id = '{id}' THEN IF {condition} THEN RAISE EXCEPTION 'not saved'; \
+                 END IF; END IF;"
+            ),
+        )
+    };
+    let unsaved = || unsaved_while("true");
+    let before = tokens(env, row)?;
+    let failing = unsaved()?;
+    refresh()?.ok()?;
+    refresh()?.ok()?;
+    drop(failing);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while tokens(env, row)? == before {
+        if std::time::Instant::now() > deadline {
+            return Err("the new tokens were never saved".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    refresh()?.ok()?;
+    // They don't replace those of a sign-in that came first.
+    let failing = unsaved()?;
+    refresh()?.ok()?;
+    env.exec_script(&format!(
+        "{} {}",
+        failing.drop,
+        replaced.replace("$1", &format!("'{id}'"))
+    ))?;
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    if tokens(env, row)?.as_ref() != Some(&first) {
+        return Err("tokens saved late replaced those of a later sign-in".into());
+    }
+    sign_in()?;
+    // Two sets wait to be saved, each renewed from the one before. The first
+    // is tried 1st and 3rd, the second 2nd and 4th, so with 2 failures the
+    // first is saved first, and with 3 the second.
+    for failures in [2, 3] {
+        env.exec_script("CREATE SEQUENCE contract_saves")?;
+        let failing = unsaved_while(&format!("nextval('contract_saves') <= {failures}"))?;
+        refresh()?.ok()?;
+        github.expire(1, false);
+        refresh()?.ok()?;
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        drop(failing);
+        env.exec_script("DROP SEQUENCE contract_saves")?;
+        github.expire(1, false);
+        let signed_in = refresh()?.ok();
+        signed_in
+            .map_err(|e| format!("after {failures} failures the last tokens are lost: {e}"))?;
+    }
+
+    // Another server process refreshes with the same token. `emptied` is what
+    // the one that GitHub refuses leaves in the row.
+    let status = |status: &str, error: Value| -> Outcome {
+        let listed = ws.get("/ai/servers")?;
+        listed.same("/0/status", json!(status))?;
+        listed.same("/0/last_error", error)
+    };
+    let put = |tokens: &Option<String>| match tokens {
+        Some(tokens) => format!("oauth_tokens = '{}'", tokens.replace('\'', "''")),
+        None => "oauth_tokens = NULL".into(),
+    };
+    let set = |tokens: &Option<String>| {
+        env.exec_script(&format!(
+            "UPDATE remote_mcp_servers SET {} WHERE id = '{id}'",
+            put(tokens)
+        ))
+    };
+    sign_in()?;
+    let spent = tokens(env, row)?;
+    github.expire(1, true);
+    refresh()?.refused(422, "GitHub needs you to sign in again.")?;
+    let signed_out = json!("GitHub needs you to sign in again.");
+    status("needs_sign_in", signed_out.clone())?;
+    let emptied = tokens(env, row)?;
+    let empty = format!(
+        "UPDATE remote_mcp_servers SET {} WHERE id = $1",
+        put(&emptied)
+    );
+    // Both are refused.
+    set(&spent)?;
+    super::meanwhile(env, "remote_mcp_servers", &id, &empty, refresh)?
+        .refused(422, "GitHub needs you to sign in again.")?;
+    status("needs_sign_in", signed_out.clone())?;
+    // The refused one ends first.
+    github.grants.lock().unwrap().last_mut().unwrap().used = false;
+    set(&spent)?;
+    let apply = format!("/ai/actions/{action}/apply");
+    super::meanwhile(env, "remote_mcp_servers", &id, &empty, || {
+        ws.post(&apply, json!({}))
+    })?
+    .same("/status", json!("applied"))?;
+    status("ready", Value::Null)?;
+    refresh()?.ok()?;
+    // The other one's tokens are saved right after it ends.
+    let renewed = tokens(env, row)?;
+    set(&spent)?;
+    let saved = super::trigger(
+        env,
+        ("contract_renewed", "remote_mcp_servers"),
+        "BEFORE UPDATE OF oauth_tokens",
+        &format!(
+            "IF NEW.id = '{id}' THEN NEW.{}; END IF;",
+            put(&renewed).replacen('=', ":=", 1)
+        ),
+    )?;
+    refresh()?.refused(422, "GitHub needs you to sign in again.")?;
+    drop(saved);
+    status("ready", Value::Null)?;
+
+    // The member resets the sign-in between the refresh and its save, here by
+    // changing the app and changing it back.
+    let renewing = |change: &dyn Fn() -> Outcome| -> Result<Resp, String> {
+        github.expire(1, false);
+        github.held.store(true, Ordering::Relaxed);
+        let before = github.renewals.load(Ordering::Relaxed);
+        std::thread::scope(|scope| {
+            let sent = scope.spawn(refresh);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while github.renewals.load(Ordering::Relaxed) == before
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let changed = change();
+            github.held.store(false, Ordering::Relaxed);
+            let answer = sent
+                .join()
+                .map_err(|_| "the refresh panicked".to_string())?;
+            changed.and(answer)
+        })
+    };
+    let app = |client: Value| {
+        ws.patch(&format!("/ai/servers/{id}"), client)?
+            .same("/status", json!("needs_sign_in"))
+    };
+    let reset = || {
+        app(json!({ "oauth_client_id": "mine", "oauth_client_secret": "mine-value" }))?;
+        app(json!({ "oauth_client_id": "" }))
+    };
+    renewing(&reset)?;
+    ws.get("/ai/servers")?
+        .same("/0/status", json!("needs_sign_in"))?;
+    sign_in()?;
 
     // The member leaves the page before the new tokens are saved, and
     // `meanwhile` runs before they are.
@@ -776,7 +974,7 @@ fn github(env: &Env) -> Outcome {
             .exec_in(&mut tx, sqlx::query(lock).bind(row))
             .and_then(|_| {
                 let left = raw_post(&web, path, b"Content-Length: 0\r\n\r\n")?;
-                env.wait_for_lock("UPDATE remote_mcp_servers")?;
+                env.wait_for_lock("SELECT oauth_tokens FROM remote_mcp_servers")?;
                 drop(left);
                 // Time for the server to see that the connection closed.
                 std::thread::sleep(std::time::Duration::from_millis(500));
@@ -788,7 +986,10 @@ fn github(env: &Env) -> Outcome {
         refresh()?.ok()
     };
     leave(&format!("/ai/servers/{id}/refresh"), &|| Ok(()))?;
-    let apply = format!("/ai/actions/{action}/apply");
+    env.exec(
+        sqlx::query("UPDATE ai_actions SET status = 'proposed' WHERE id::text = $1")
+            .bind(action.to_string()),
+    )?;
     leave(&apply, &|| {
         let again = ws.post(&apply, json!({}))?;
         again.refused(409, "This change is being saved.")
@@ -805,14 +1006,21 @@ fn github(env: &Env) -> Outcome {
     let sent = github.requests.lock().unwrap();
     let comments = sent.iter().filter(|r| called(r)).count();
     drop(sent);
-    if comments != 1 {
-        return Err(format!("GitHub was asked for the comment {comments} times"));
+    if comments != 2 {
+        return Err(format!(
+            "GitHub was asked for the two comments {comments} times"
+        ));
     }
 
+    // Meanwhile the row was emptied for an older token.
     github.expire(1, true);
-    refresh()?.refused(422, "GitHub needs you to sign in again.")?;
-    ws.get("/ai/servers")?
-        .same("/0/status", json!("needs_sign_in"))
+    super::meanwhile(env, "remote_mcp_servers", &id, &empty, refresh)?
+        .refused(422, "GitHub needs you to sign in again.")?;
+    status("needs_sign_in", signed_out)?;
+
+    sign_in()?;
+    renewing(&|| ws.delete(&format!("/ai/servers/{id}"))?.status(204))?;
+    ws.get("/ai/servers")?.same("", json!([]))
 }
 
 fn tokens(env: &Env, row: Uuid) -> Result<Option<String>, String> {

@@ -3562,10 +3562,13 @@ fn make_note_saves_a_draft(env: &Env) -> Outcome {
 }
 
 /// A change that its service may or may not have made, because its answer was
-/// lost or the server stopped meanwhile, waits and says so. Only an accept
+/// lost or an error that doesn't prove that the tool never ran, or because the
+/// server stopped meanwhile, waits and says so. Only an accept
 /// that names that call calls the service again, so a page that was closed
 /// or never showed the sentence can't. Several accepted together each have
-/// their own answer. A workflow's step that saves at once fails its run.
+/// their own answer. A call that never left changes nothing. A workflow's
+/// step that saves at once fails its run, which can't be tried again, also
+/// when the member repeats the call and that one is refused.
 fn unconfirmed_change(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -3577,6 +3580,8 @@ fn unconfirmed_change(env: &Env) -> Outcome {
     let lost = Arc::new(AtomicBool::new(false));
     let port = free_port()?;
     let loses = lost.clone();
+    let refuses = Arc::new(AtomicBool::new(false));
+    let refusing = refuses.clone();
     let listener = listen_raw(port, requests.clone(), stop.clone(), move |request, _| {
         let body: Value = serde_json::from_str(&request.body).unwrap_or_default();
         let title = body["params"]["arguments"]["title"].as_str();
@@ -3587,13 +3592,22 @@ fn unconfirmed_change(env: &Env) -> Outcome {
         if title.is_some() && loses.load(Ordering::Relaxed) {
             return String::new();
         }
+        if let Some(code) = title.and_then(|t| t.strip_prefix("error ")) {
+            let mut error = json!({ "message": "Internal error" });
+            if let Ok(code) = code.parse::<i64>() {
+                error["code"] = json!(code);
+            }
+            return super::slack::http(
+                &json!({ "jsonrpc": "2.0", "id": body["id"], "error": error }),
+            );
+        }
         super::slack::http(&json!({ "jsonrpc": "2.0", "id": body["id"], "result": {
             "protocolVersion": "2025-06-18",
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "contract", "version": "1" },
             "tools": [{ "name": "write", "inputSchema": { "type": "object" } }],
             "content": [{ "type": "text", "text": "answered" }],
-            "isError": title == Some("refused"),
+            "isError": title == Some("refused") || (title.is_some() && refusing.load(Ordering::Relaxed)),
         } }))
     })?;
     let result = (|| {
@@ -3680,6 +3694,31 @@ fn unconfirmed_change(env: &Env) -> Outcome {
         let mut sent = vec!["unanswered", "unanswered"];
         called(&sent)?;
 
+        for (title, never_ran) in [
+            ("error -32603", false),
+            ("error -32000", false),
+            ("error without a code", false),
+            ("error -32700", true),
+            ("error -32600", true),
+            ("error -32601", true),
+            ("error -32602", true),
+        ] {
+            let action = change(title)?;
+            let answer = accept(action)?;
+            sent.push(title);
+            if never_ran {
+                answer.same("/status", json!("failed"))?;
+                answer.same(
+                    "/error",
+                    json!("Local tools answered with an error: Internal error"),
+                )?;
+            } else {
+                answer.refused(409, UNKNOWN)?;
+                accept(action)?.refused(409, UNKNOWN)?;
+            }
+            called(&sent)?;
+        }
+
         // The app stopped waiting before the service failed to answer.
         let cut_off = change("left meanwhile")?;
         let path = format!("/ai/actions/{cut_off}/apply");
@@ -3756,6 +3795,19 @@ fn unconfirmed_change(env: &Env) -> Outcome {
             called(&sent)?;
         }
 
+        // The server's row can't be read just before the call.
+        let id = Uuid::parse_str(&server).map_err(|e| e.to_string())?;
+        let unread = change("unread")?;
+        for (action, mark) in [(unread, Value::Null), (unanswered, second.clone())] {
+            let broken = super::unreadable_server(env, id, action)?;
+            repeat(action, &mark)?.status(500)?;
+            drop(broken);
+            if listed(action)? != mark {
+                return Err(format!("a call that never left did not leave {mark}"));
+            }
+        }
+        called(&sent)?;
+
         repeat(unanswered, &second)?.same("/status", json!("applied"))?;
         sent.push("unanswered");
         called(&sent)?;
@@ -3774,14 +3826,63 @@ fn unconfirmed_change(env: &Env) -> Outcome {
         ws.post(&format!("/workflows/{workflow}/run"), json!({}))?
             .status(201)?;
         let run = step_run(&ws, &workflow, 1)?;
+        let step = &run["actions"][0];
         if run["status"] != json!("failed")
             || run["error"] != json!(UNKNOWN)
-            || run["actions"][0]["status"] != json!("proposed")
-            || run["actions"][0]["unconfirmed_at"].is_null()
+            || step["status"] != json!("proposed")
+            || step["unconfirmed_at"].is_null()
         {
             return Err(format!("the run whose service did not answer: {run}"));
         }
         sent.push("step");
+        called(&sent)?;
+        // Another run would call the service a second time, also once the
+        // member has dismissed the change because it is already there.
+        let again = |sent: &[&str], runs: usize, error: &str| -> Outcome {
+            let run = &step_run(&ws, &workflow, runs)?;
+            if run["tried_again"] != json!(true) {
+                return Err(format!("the run can be tried again: {run}"));
+            }
+            ws.post(
+                &format!("/workflows/{workflow}/run"),
+                json!({ "retries": run["id"] }),
+            )?
+            .refused(409, error)?;
+            called(sent)
+        };
+        const MADE: &str = "This run already made changes, so it can't be tried again.";
+        again(&sent, 1, UNKNOWN)?;
+        let id_of = |step: &Value| step["id"].as_str().map(str::to_string).ok_or("no change");
+        ws.post(&format!("/ai/actions/{}/reject", id_of(step)?), json!({}))?
+            .same("/status", json!("rejected"))?;
+        again(&sent, 1, MADE)?;
+
+        // The member accepts it again, and the service refuses that call.
+        ws.post(&format!("/workflows/{workflow}/run"), json!({}))?
+            .status(201)?;
+        let run = step_run(&ws, &workflow, 2)?;
+        let step = &run["actions"][0];
+        lost.store(false, Ordering::Relaxed);
+        refuses.store(true, Ordering::Relaxed);
+        let refused = Uuid::parse_str(&id_of(step)?).map_err(|e| e.to_string())?;
+        repeat(refused, &step["unconfirmed_at"])?.same("/status", json!("failed"))?;
+        refuses.store(false, Ordering::Relaxed);
+        sent.extend(["step", "step"]);
+        again(&sent, 2, MADE)?;
+
+        // Disconnected just before the call, so nothing is known to be made.
+        let gone = change("gone")?;
+        let _disconnects = super::disconnected_meanwhile(env, id, gone)?;
+        let late = accept(gone)?;
+        late.refused(409, "Local tools is no longer connected.")?;
+        late.same("/action/status", json!("rejected"))?;
+        let marked: bool = env.scalar(
+            sqlx::query_scalar("SELECT send_started_at IS NOT NULL FROM ai_actions WHERE id = $1")
+                .bind(gone),
+        )?;
+        if marked {
+            return Err("a call that never left counts as made".into());
+        }
         called(&sent)
     })();
     stop.store(true, Ordering::Relaxed);

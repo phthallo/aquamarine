@@ -86,16 +86,17 @@ pub(super) fn answer(
 }
 
 impl Problem {
+    /// By its words only: a number can be any count or place in a text.
     fn known(text: &str) -> Option<Self> {
         static LIMIT: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(
-                r"(?i)\b429\b|resource_exhausted|quota|rate.?limit|(too many|no more) requests",
-            )
-            .unwrap()
+            Regex::new(r"(?i)resource_exhausted|quota|rate.?limit|(too many|no more) requests")
+                .unwrap()
         });
         static PERMISSION: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"(?i)\b403\b|permission|insufficient.{0,20}scope|refused (access|its key)")
-                .unwrap()
+            Regex::new(
+                r"(?i)forbidden|permission|insufficient.{0,20}scope|refused (access|its key)",
+            )
+            .unwrap()
         });
         if LIMIT.is_match(text) {
             Some(Self::Limit)

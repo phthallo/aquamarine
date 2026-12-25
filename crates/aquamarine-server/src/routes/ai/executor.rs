@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
-use super::actions::reply::Claim;
+use super::actions::reply::{Before, Claim};
 use super::actions::service_text::kept;
 use super::actions::{
     Action, ActionStatus, BEING_SAVED, SEALED_PAGE_UNDO, VALID, forget_page_undo,
@@ -940,6 +940,7 @@ pub(super) struct Claimed {
     arguments: Value,
     /// Its `send_started_at`, which no other call of the change has.
     at: NaiveDateTime,
+    before: Before,
     /// The run whose change the member accepted.
     accepted: Option<Uuid>,
 }
@@ -997,6 +998,7 @@ pub(super) async fn claim_remote(
         arguments: action.arguments.clone(),
         server,
         at,
+        before: action.before(),
         accepted,
     })
 }
@@ -1010,7 +1012,13 @@ pub(super) async fn call_claimed(pool: &PgPool, claimed: Claimed) -> Result<(), 
     // being written.
     tokio::spawn(async move {
         let Claimed { server, tool, .. } = &claimed;
-        let called = servers::call(&pool, server, tool, claimed.arguments.clone()).await?;
+        let called = match servers::call(&pool, server, tool, claimed.arguments.clone()).await {
+            Ok(called) => called,
+            Err(error) => {
+                claimed.before.put_back(&pool, claimed.action, claimed.at).await?;
+                return Err(error);
+            }
+        };
         if let Err(failed) = &called
             && failed.unknown
         {
@@ -1049,12 +1057,15 @@ pub(super) async fn call_claimed(pool: &PgPool, claimed: Claimed) -> Result<(), 
         let now = time::now();
         let mut conn = pool.acquire().await?;
         // Whatever happened to the change meanwhile, one that was made is
-        // recorded as made.
+        // recorded as made. A refusal says nothing of an earlier call that
+        // was not confirmed, so that one's mark comes back.
         sqlx::query(
-            "UPDATE ai_actions SET status = $3, result = COALESCE($4, result), error = $5, \
+            "UPDATE ai_actions SET \
+             status = CASE WHEN status = 'proposed' OR $3 = 'applied' THEN $3 ELSE status END, \
+             result = COALESCE($4, result), error = $5, \
              applied_at = CASE WHEN $4 IS NULL THEN applied_at ELSE $6 END, \
-             send_started_at = NULL, updated_at = $6 \
-             WHERE id = $1 AND send_started_at = $2 AND (status = 'proposed' OR $3 = 'applied')",
+             send_started_at = $7, updated_at = $6 \
+             WHERE id = $1 AND send_started_at = $2",
         )
         .bind(claimed.action)
         .bind(claimed.at)
@@ -1062,6 +1073,7 @@ pub(super) async fn call_claimed(pool: &PgPool, claimed: Claimed) -> Result<(), 
         .bind(result)
         .bind(error)
         .bind(now)
+        .bind(claimed.before.mark.filter(|_| status == ActionStatus::Failed))
         .execute(&mut *conn)
         .await?;
         // The change is made and recorded, so a failure here is not the
