@@ -15,17 +15,6 @@ const CHECK_MS = 5000;
 // the box of this conversation holds unsent text.
 export interface AsksAgain { thread: Thread; typed: () => boolean; ask: (run: AiRun, repeat: Repeat) => void }
 
-// Rows that check at the same moment share one request.
-const reading = new WeakMap<Store, Promise<AiServer[]>>();
-function serversOf(store: Store): Promise<AiServer[]> {
-  let asked = reading.get(store);
-  if (!asked) {
-    asked = store.api.aiSettings().then((settings) => settings.servers).finally(() => reading.delete(store));
-    reading.set(store, asked);
-  }
-  return asked;
-}
-
 const Row = (props: { name: string; result: string | undefined; children?: JSX.Element }) => (
   <NoticeRow source="client" sourceLabel="Service" tone="quiet" name={props.name} result={props.result} answers={props.children} />
 );
@@ -72,12 +61,16 @@ export function SignIn(props: { store: Store; run: AiRun; block: Extract<AiBlock
   }
 
   let gone = false;
+  // An earlier check may answer from before the sign-in.
+  let latest = 0;
   async function check() {
-    const list = await serversOf(props.store).catch(() => null);
-    if (gone) return;
+    const turn = ++latest;
+    const list = await props.store.api.aiSettings().then((settings) => settings.servers, () => null);
+    if (gone || turn !== latest) return;
     if (!list) { setUnread(true); return; }
     batch(() => {
       setServer(list.find((s) => s.id === props.block.id) ?? null);
+      if (returned && !signedIn()) clearInterval(timer);
       // The server saves the sign-in before it has listed the service's tools.
       const usable = signedIn() && (server()!.tools.length > 0 || !!server()!.last_error);
       if (!usable || !takePress(props.store, props.run.id)) return;
@@ -87,11 +80,15 @@ export function SignIn(props: { store: Store; run: AiRun; block: Extract<AiBlock
   const seen = () => {
     if (document.hidden) return;
     if (pressed()) setBack(true);
+    returned = true;
+    if (pressedHere(props.store, props.run.id)) follow();
     void check();
   };
 
   // While a sign-in is under way its end is also noticed without a focus event.
+  // A member who came back without signing in ends that until the next focus.
   let timer: ReturnType<typeof setInterval> | undefined;
+  let returned = true;
   const follow = () => {
     clearInterval(timer);
     timer = setInterval(() => {
@@ -113,6 +110,7 @@ export function SignIn(props: { store: Store; run: AiRun; block: Extract<AiBlock
         throw e;
       }
       if (gone) return;
+      returned = false;
       batch(() => { setPressed(true); setBack(false); });
       follow();
     });
