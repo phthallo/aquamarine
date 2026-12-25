@@ -99,6 +99,17 @@ describe("edits in a form whose screen the member left", () => {
     expect(pane()).toBeNull();
   });
 
+  it("come back in a new workflow filled from a request, though the member typed nothing", async () => {
+    const { pane, go, leaveAndReturn } = await shell({ workflows: [workflow()] });
+    const draft = JSON.stringify({ start: { kind: "schedule", days: "FR", run_at: "14:00" }, instructions: "List my overdue tasks" });
+    await go(`workflows?draft=${encodeURIComponent(draft)}`);
+    const filled = () => [pane()?.querySelector<HTMLTextAreaElement>("textarea")?.value, pane()?.querySelector<HTMLInputElement>("input[type=time]")?.value];
+    await vi.waitFor(() => expect(filled()).toEqual(["List my overdue tasks", "14:00"]));
+
+    await leaveAndReturn("workflows");
+    await vi.waitFor(() => expect(filled()).toEqual(["List my overdue tasks", "14:00"]));
+  });
+
   it("stay when the phone's Back closes the form, which the row then says", async () => {
     const { root, pane, go, openRow, type } = await shell({ agents: [agent], workflows: [workflow()] });
     for (const [route, name] of [["workflows", "Water plants"], ["workflows?tab=agents", "Scout"]] as const) {
