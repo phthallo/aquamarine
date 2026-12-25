@@ -19,6 +19,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::activity::limit_of;
+use super::ai::change_titles::{self, Change};
 use super::ai::{actions, browser, left_off};
 use super::{workflow_notices, workflows};
 use crate::auth::{Controller, Ctx, Rule};
@@ -239,8 +240,22 @@ async fn index(
                 .try_get::<Option<Vec<Uuid>>, _>("action_ids")?
                 .unwrap_or_default();
             item["count"] = json!(row.try_get::<i64, _>("n")?);
-            item["actions"] =
-                Value::Array(actions::json_of(&mut conn, ctx.user.id, &ids, ctx.zone).await?);
+            let actions = actions::json_of(&mut conn, ctx.user.id, &ids, ctx.zone).await?;
+            // One change's words, for a widget, which can't run the app's.
+            if let ([action], 1) = (actions.as_slice(), ids.len()) {
+                let text = |key: &str| action[key].as_str();
+                let change = Change {
+                    tool: text("tool").unwrap_or_default(),
+                    summary: text("summary").unwrap_or_default(),
+                    arguments: &action["arguments"],
+                    remote: action["remote"] == json!(true),
+                    server: text("server"),
+                };
+                let preferences = &ctx.account.preferences;
+                let title = change_titles::title(&mut conn, ctx.account.id, preferences, &change);
+                item["title"] = json!(title.await?);
+            }
+            item["actions"] = Value::Array(actions);
         } else if kind == "browser" {
             // `id` is the run's.
             item["browser"] = json!(browser::infos(&mut conn, &[id]).await?.remove(&id));

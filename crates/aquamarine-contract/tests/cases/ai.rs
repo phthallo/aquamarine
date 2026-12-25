@@ -5228,6 +5228,11 @@ fn change_in_the_shown_zone(env: &Env) -> Outcome {
             "events_create",
             json!({ "title": "Expo", "starts_at": "2027-01-14T00:00:00Z", "ends_at": "2027-01-15T00:00:00Z", "all_day": true }),
         ),
+        // A day and no time, without saying that it is all day.
+        (
+            "events_create",
+            json!({ "title": "Open day", "starts_at": "2027-01-14", "ends_at": "2027-01-14" }),
+        ),
         (
             "events_update",
             json!({ "id": leave, "starts_at": "2027-01-14T00:00:00+11:00", "ends_at": "2027-01-15" }),
@@ -5544,6 +5549,13 @@ fn change_in_the_shown_zone(env: &Env) -> Outcome {
                 .ok_or_else(|| format!("no change for {title}: {}", run.body["actions"]))
                 .and_then(aquamarine_contract::id_of)
         };
+        for title in ["Fair", "Expo", "Open day"] {
+            let line = format!("Create event “{title}” on Thu 14 Jan");
+            let mut actions = run.body["actions"].as_array().into_iter().flatten();
+            if !actions.any(|a| a["summary"] == json!(line)) {
+                wrong.push(format!("no change reads {line}"));
+            }
+        }
         let swim = action("Swim")?;
         ws.patch(&format!("/ai/actions/{swim}"), json!({ "arguments": nine }))?
             .same("/arguments/timezone", json!("Australia/Sydney"))?;
@@ -5591,6 +5603,12 @@ fn change_in_the_shown_zone(env: &Env) -> Outcome {
                 action("Expo")?,
                 "starts_at",
                 "2027-01-13T13:00:00.000Z",
+                json!("Australia/Sydney"),
+            ),
+            (
+                action("Open day")?,
+                "ends_at",
+                "2027-01-14T13:00:00.000Z",
                 json!("Australia/Sydney"),
             ),
             // New York is 5 hours behind UTC in January.

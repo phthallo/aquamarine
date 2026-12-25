@@ -1083,7 +1083,7 @@ fn unconfirmed_loss(name: &str, args: &Map<String, Value>) -> bool {
 async fn call(
     caller: &Caller,
     tool: &workspace::Tool,
-    args: Map<String, Value>,
+    mut args: Map<String, Value>,
 ) -> Result<(Reply, Vec<String>), ApiError> {
     let pool = &caller.state.pool;
     let ws = caller.ws();
@@ -1256,6 +1256,7 @@ async fn call(
     let tool = toolbox::workspace_tool(&mut tx, ws.account_id, name, key_ring, false)
         .await?
         .ok_or_else(ApiError::not_found)?;
+    toolbox::whole_days(&tool, &mut args, ws.zone);
     if sealed && unconfirmed_loss(name, &args) {
         return Ok(alone(workspace::failure(SEALED_LOSS, Map::new())));
     }

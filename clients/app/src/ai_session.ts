@@ -1268,7 +1268,9 @@ const CORE: Record<string, [string, string]> = {
   views_create: ["Add", "saved view"],
   notes_merge: ["Merge", "note"], tasks_merge: ["Merge", "task"], tags_merge: ["Merge", "tag"],
   workflows_tune: ["Change", "workflow"], workflows_set_level: ["Change", "workflow"], notify_me: ["Send", "notification"],
-  tasks_hand_off: ["Hand off", "task"], notes_add_card: ["Add", "card"], notes_edit_canvas: ["Change", "canvas"]
+  tasks_hand_off: ["Hand off", "task"], notes_add_card: ["Add", "card"], notes_edit_canvas: ["Change", "canvas"],
+  notes_add_results: ["Add", "result list"], notes_draft_answer: ["Draft", "answer"], notes_check_watches: ["Check", "watch list"],
+  notes_reading_digest: ["Write", "reading digest"], meetings_tasks: ["Add", "meeting task list"]
 };
 const VERBS: Record<string, string> = { create: "Add", add: "Add", new: "Add", update: "Change", edit: "Change", delete: "Delete", remove: "Remove" };
 
@@ -1376,7 +1378,7 @@ const PAST: Record<string, string> = {
   Add: "added", Change: "changed", Edit: "edited", Complete: "completed", Reopen: "reopened", Delete: "deleted", Remove: "removed",
   Move: "moved", Archive: "archived", Publish: "published", Unpublish: "unpublished", Start: "started",
   Pause: "paused", Resume: "resumed", Unschedule: "unscheduled", Restore: "restored", Advance: "advanced", Defer: "deferred", Stop: "stopped",
-  Log: "logged", Settle: "settled", Import: "imported", Plan: "planned", Merge: "merged", "Hold back": "held back", Show: "showed", Send: "sent", "Hand off": "handed off"
+  Log: "logged", Settle: "settled", Import: "imported", Plan: "planned", Merge: "merged", "Hold back": "held back", Show: "showed", Send: "sent", "Hand off": "handed off", Draft: "drafted", Check: "checked", Write: "written"
 };
 
 // "added", for "6 added · Undo all". A change saved at once was never

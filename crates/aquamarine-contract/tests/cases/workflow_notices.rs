@@ -136,10 +136,16 @@ fn review(env: &Env) -> Outcome {
     expect_unread(&ws, "two runs", &["Garden has 4 changes to review"])?;
     decide(&ws, &garden, &first, "accept")?;
     expect_unread(&ws, "a run accepted", &["Garden has 2 changes to review"])?;
+    let mow = ws.create("/tasks", json!({ "title": "Mow" }))?;
+    env.exec(
+        sqlx::query("UPDATE ai_actions SET tool = 'tasks_update', summary = 'Change task “Mow”: due on', arguments = $2 WHERE id = $1")
+            .bind(second[1])
+            .bind(json!({ "id": mow, "due_on": "2040-01-02" })),
+    )?;
     decide(&ws, &garden, &second[..1], "skip")?;
     expect_unread(&ws, "one dismissed", &["Garden has 1 change to review"])?;
     let body = listed(&ws, REVIEW)?[0][1].to_string();
-    if !body.contains("Mow") || body.contains("Prune") {
+    if !body.contains("Move “Mow” to Mon 2 Jan 2040") || body.contains("Prune") {
         return Err(format!("the notification still names {body}"));
     }
     decide(&ws, &garden, &second[1..], "accept")?;

@@ -3587,6 +3587,7 @@ async fn handle(
         return Ok(result(&call.id, message, true));
     }
     let shown = run.context.contains_key("timezone");
+    toolbox::whole_days(tool, &mut args, ws.zone);
     keep_zone(conn, ws, shown, tool, &mut args).await?;
     // Every model's tool call, on the server or sent by a device or runner,
     // passes here. A workflow's fixed step does not: its text is the

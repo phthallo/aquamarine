@@ -10,6 +10,7 @@ use aquamarine_core::labels::{self, Kind, Labels, Rule, SendRules, Setting, Sink
 use aquamarine_core::messages::AfterRead;
 use aquamarine_core::untrusted;
 
+use chrono::Timelike;
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
@@ -2248,9 +2249,9 @@ pub(super) async fn summary(
                 .map(|rule| format!(", {}", rule.describe()))
                 .unwrap_or_default();
             format!(
-                "Create event {} at {}{repeat}",
+                "Create event {}{}{repeat}",
                 quoted(&arg("title")),
-                moment(&arg("starts_at"), zone)
+                event_when(args, zone)
             )
         }
         "events_update" => format!(
@@ -2409,6 +2410,75 @@ fn task_when(args: &Map<String, Value>, zone: Tz) -> String {
     } else {
         String::new()
     }
+}
+
+/// When a new event is, for its summary: " at Sun 27 Dec 09:00", or for an
+/// all-day one the days it is on in its own zone, " on Sun 27 Dec".
+fn event_when(args: &Map<String, Value>, zone: Tz) -> String {
+    let sent = |key: &str| args.get(key).map(params::to_s).unwrap_or_default();
+    if args.get("all_day").and_then(params::boolean) == Some(true) {
+        let own = sent("timezone").parse().unwrap_or(zone);
+        if let Some(starts) = time::parse_time(&sent("starts_at"), own) {
+            let first = time::date_in(starts, own);
+            // Its end is the midnight after its last day.
+            let last = time::parse_time(&sent("ends_at"), own).map_or(first, |ends| {
+                time::date_in(ends - chrono::TimeDelta::microseconds(1), own).max(first)
+            });
+            let day = |day: chrono::NaiveDate| day.format("%a %-d %b");
+            return if first == last {
+                format!(" on {}", day(first))
+            } else {
+                format!(" from {} to {}", day(first), day(last))
+            };
+        }
+    }
+    format!(" at {}", moment(&sent("starts_at"), zone))
+}
+
+/// Makes a new event all day when the call gives days and no time: its times
+/// are days alone, or from midnight to midnight. An all-day event's times
+/// become the days as written, also those with another zone's offset, and an
+/// end on its first day the day after, which the calendar needs. `zone`: the
+/// one the times are in.
+pub(super) fn whole_days(tool: &Tool, args: &mut Map<String, Value>, zone: Tz) {
+    if tool.server.is_some() || tool.extension.is_some() || tool.name != "events_create" {
+        return;
+    }
+    let said = args.get("all_day").and_then(params::boolean);
+    if said == Some(false) {
+        return;
+    }
+    // The day and time as written, unless a new event's are on another clock.
+    let written = |key: &str| {
+        let text = args.get(key).map(params::to_s)?;
+        let text = text.trim();
+        let own = time::parse_time(text.get(..16).unwrap_or(text), Tz::UTC)?;
+        let off = time::parse_time(text, zone)? - time::local(zone, own);
+        (said == Some(true) || off.num_minutes() == 0).then_some(own)
+    };
+    let (Some(starts), Some(ends)) = (written("starts_at"), written("ends_at")) else {
+        return;
+    };
+    // Left as sent, so that saving it is refused.
+    if ends < starts {
+        return;
+    }
+    // Some models write the end of a day as 23:59.
+    let ends = if (ends.hour(), ends.minute()) == (23, 59) {
+        ends + chrono::TimeDelta::minutes(1)
+    } else {
+        ends
+    };
+    if [starts, ends]
+        .iter()
+        .any(|at| at.time() != chrono::NaiveTime::MIN)
+    {
+        return;
+    }
+    let after = ends.date().max(starts.date() + chrono::Days::new(1));
+    args.insert("all_day".into(), json!(true));
+    args.insert("starts_at".into(), json!(starts.date().to_string()));
+    args.insert("ends_at".into(), json!(after.to_string()));
 }
 
 fn moment(text: &str, zone: Tz) -> String {
@@ -2703,6 +2773,173 @@ mod tests {
             };
             assert_eq!(task_when(&args, zone), want, "{args:?}");
         }
+    }
+
+    /// A new event's summary and, where the call's arguments change, the
+    /// `all_day`, start and end that are stored.
+    #[test]
+    fn a_new_event_on_whole_days_names_its_days_and_no_time() {
+        let tool = workspace::tools()
+            .into_iter()
+            .find(|t| t.name == "events_create")
+            .map(from_workspace)
+            .unwrap();
+        // Whether it says it is all day, its start and end, the zone.
+        type Sent = (Option<bool>, &'static str, &'static str, &'static str);
+        let sydney = "Australia/Sydney";
+        let new_york = "America/New_York";
+        type Case = (Sent, &'static str, Option<(&'static str, &'static str)>);
+        let cases: [Case; 21] = [
+            // The day "tomorrow" is, in each way a model writes it.
+            (
+                (
+                    Some(true),
+                    "2026-12-27T00:00:00+11:00",
+                    "2026-12-28T00:00:00+11:00",
+                    sydney,
+                ),
+                " on Sun 27 Dec",
+                Some(("2026-12-27", "2026-12-28")),
+            ),
+            (
+                (Some(true), "2026-12-27", "2026-12-27", sydney),
+                " on Sun 27 Dec",
+                Some(("2026-12-27", "2026-12-28")),
+            ),
+            (
+                (None, "2026-12-27", "2026-12-28", sydney),
+                " on Sun 27 Dec",
+                Some(("2026-12-27", "2026-12-28")),
+            ),
+            (
+                (None, "2026-12-27", "2026-12-27", sydney),
+                " on Sun 27 Dec",
+                Some(("2026-12-27", "2026-12-28")),
+            ),
+            (
+                (None, "2026-12-27T00:00:00", "2026-12-28T00:00:00", sydney),
+                " on Sun 27 Dec",
+                Some(("2026-12-27", "2026-12-28")),
+            ),
+            (
+                (None, "2026-12-27T00:00", "2026-12-27T23:59:59", sydney),
+                " on Sun 27 Dec",
+                Some(("2026-12-27", "2026-12-28")),
+            ),
+            (
+                (
+                    None,
+                    "2026-12-27T00:00:00-05:00",
+                    "2026-12-28T00:00:00-05:00",
+                    new_york,
+                ),
+                " on Sun 27 Dec",
+                Some(("2026-12-27", "2026-12-28")),
+            ),
+            // West of UTC, midnight UTC is on the day before.
+            (
+                (
+                    Some(true),
+                    "2026-12-27T00:00:00Z",
+                    "2026-12-28T00:00:00Z",
+                    new_york,
+                ),
+                " on Sun 27 Dec",
+                Some(("2026-12-27", "2026-12-28")),
+            ),
+            // Several days, over a year end.
+            (
+                (Some(true), "2026-12-31", "2027-01-03", new_york),
+                " from Thu 31 Dec to Sat 2 Jan",
+                Some(("2026-12-31", "2027-01-03")),
+            ),
+            // Days of 23 and 25 hours, and one whose midnight is skipped.
+            (
+                (None, "2026-10-04", "2026-10-05", sydney),
+                " on Sun 4 Oct",
+                Some(("2026-10-04", "2026-10-05")),
+            ),
+            (
+                (None, "2026-11-01", "2026-11-02", new_york),
+                " on Sun 1 Nov",
+                Some(("2026-11-01", "2026-11-02")),
+            ),
+            (
+                (
+                    None,
+                    "2026-09-06T00:00",
+                    "2026-09-07T00:00",
+                    "America/Santiago",
+                ),
+                " on Sun 6 Sep",
+                Some(("2026-09-06", "2026-09-07")),
+            ),
+            // Real times.
+            (
+                (None, "2026-12-27T00:00", "2026-12-27T01:00", sydney),
+                " at Sun 27 Dec 00:00",
+                None,
+            ),
+            (
+                (Some(false), "2026-12-27T00:00", "2026-12-28T00:00", sydney),
+                " at Sun 27 Dec 00:00",
+                None,
+            ),
+            (
+                (None, "2026-12-26T22:00", "2026-12-27T00:00", sydney),
+                " at Sat 26 Dec 22:00",
+                None,
+            ),
+            (
+                (None, "2026-12-27T00:00:00Z", "2026-12-28T00:00:00Z", sydney),
+                " at Sun 27 Dec 11:00",
+                None,
+            ),
+            (
+                (None, "2026-12-27", "2026-12-27T17:00", sydney),
+                " at Sun 27 Dec 00:00",
+                None,
+            ),
+            ((None, "soon", "later", sydney), " at soon", None),
+            // An end before the start, which saving refuses.
+            (
+                (None, "2026-12-30", "2026-01-02", sydney),
+                " at Wed 30 Dec 00:00",
+                None,
+            ),
+            (
+                (Some(true), "2026-12-30", "2026-01-02", sydney),
+                " on Wed 30 Dec",
+                None,
+            ),
+            (
+                (None, "2026-12-27", "2026-12-26T23:59", sydney),
+                " at Sun 27 Dec 00:00",
+                None,
+            ),
+        ];
+        for (sent, want, stored) in cases {
+            let (all_day, starts, ends, zone) = sent;
+            let mut args = json!({ "starts_at": starts, "ends_at": ends });
+            if let Some(all_day) = all_day {
+                args["all_day"] = json!(all_day);
+            }
+            let before = args.clone();
+            let args = args.as_object_mut().unwrap();
+            whole_days(&tool, args, zone.parse().unwrap());
+            assert_eq!(event_when(args, zone.parse().unwrap()), want, "{sent:?}");
+            let kept = stored.map_or(
+                before,
+                |(starts, ends)| json!({ "all_day": true, "starts_at": starts, "ends_at": ends }),
+            );
+            assert_eq!(Value::Object(args.clone()), kept, "{sent:?}");
+        }
+        // Stored before the times were days: its zone is its own, and an end
+        // on its first day is that day.
+        let own = json!({ "all_day": true, "timezone": new_york,
+            "starts_at": "2026-12-27T05:00:00Z", "ends_at": "2026-12-27T05:00:00Z" });
+        let own = own.as_object().unwrap();
+        assert_eq!(event_when(own, sydney.parse().unwrap()), " on Sun 27 Dec");
     }
 
     #[test]

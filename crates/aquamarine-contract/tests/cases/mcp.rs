@@ -2364,7 +2364,12 @@ fn saved_name_their_day(env: &Env) -> Outcome {
     if event["when"] != json!("tomorrow at 14:00") {
         return Err(format!("events_create answered {}", excerpt(&event)));
     }
-    Ok(())
+    // Days alone are all day; an end before the start is still refused.
+    let trip = json!({ "title": "Trip", "starts_at": "2026-12-30", "ends_at": "2026-01-02" });
+    tool_error(
+        &call_tool(&ws, "events_create", trip)?,
+        "Ends at must be after the start",
+    )
 }
 
 fn resources(env: &Env) -> Outcome {

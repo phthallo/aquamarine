@@ -7,8 +7,9 @@ import type { Store } from "./store";
 import type { AiAction, AiRun, BrowserTask, FollowUp, LeftOffItem, RunFailure, StuckTask } from "./types";
 import { followUps, stuckTasks } from "./task_agents";
 import { hostFor } from "./extensions/hosts";
-import { eventTimes } from "./event_times";
-import { dayOf } from "./zone";
+import { eventTimes, nextTimes } from "./event_times";
+import { shiftDay } from "./recurrence";
+import { allDayDays, dayOf } from "./zone";
 import { askKey, askLater } from "./ask_later";
 import { extensionTitle, hideUntilSent, kindsOf, kindSummary, laterDismissed, summaryText } from "./ai_session";
 import { fmtDate, fmtFullDate, noteTitle } from "./format";
@@ -142,11 +143,14 @@ export function tuning(action: AiAction): { name: string; reason: string } | nul
 // the fields only ("Change task “Venue walkthrough”: due on"), so two
 // merged changes read alike; this adds the new values from the arguments:
 // "…: due Mon 21 Dec, priority". A change of the date alone reads "Move
-// “Venue walkthrough” to Mon 21 Dec". Any other summary, or one whose field
+// “Venue walkthrough” to Mon 21 Dec". A repeating event's names its next
+// day and its repeat. The server words the Android widget and notifications
+// the same (routes/ai/change_titles.rs). Any other summary, or one whose field
 // list isn't the server's (such as a sealed change's), stays as it is.
 const UPDATES = new Set(["tasks_update", "events_update", "projects_update"]);
 const DAYS: Record<string, string> = { due_on: "due", scheduled_on: "scheduled" };
 const TIMES: Record<string, string> = { starts_at: "starts", ends_at: "ends" };
+const REPEAT = "repeat";
 export function changeLine(store: Store, action: AiAction): string {
   const text = summaryText(action);
   const args = action.arguments ?? {};
@@ -155,39 +159,49 @@ export function changeLine(store: Store, action: AiAction): string {
   if (!UPDATES.has(action.tool) || !keys.length) return text;
   const named = keys.map((k) => (k === "title" ? `title to “${args.title}”` : k.replace(/_/g, " "))).join(", ");
   if (!text.endsWith(`: ${named}`)) return text;
-  const day = movedTo(store, action, keys);
-  if (day) return `Move ${text.slice(0, -named.length - 2).replace(/^Change (task |event )?/, "")} to ${dayText(day)}`;
-  // An event's start reads before its end.
-  const place = (k: string) => (k === "starts_at" ? "ends_at" : k === "ends_at" ? "ends_at_" : k);
-  const shown = keys.sort((a, b) => (place(a) < place(b) ? -1 : 1));
-  return text.slice(0, text.length - named.length) + shown.map((k) => fieldValue(store, action, k)).join(", ");
+  const times = keys.some((k) => TIMES[k]) ? nextTimes(store, action) : undefined;
+  if (times === null) return text;
+  const fields = times?.repeat ? keys.filter((k) => k !== "recurrence") : keys;
+  const day = movedTo(store, action, fields, times?.start);
+  if (day) return `Move ${text.slice(0, -named.length - 2).replace(/^Change (task |event )?/, "")} to ${[dayText(day), times?.repeat].filter(Boolean).join(", ")}`;
+  // An event's start reads before its end, and its repeat after both.
+  const place = (k: string) => (k === "starts_at" ? "ends_at" : k === "ends_at" ? "ends_at_" : k === REPEAT ? "ends_at__" : k);
+  const shown = [...fields, ...(times?.repeat ? [REPEAT] : [])].sort((a, b) => (place(a) < place(b) ? -1 : 1));
+  return text.slice(0, text.length - named.length) + shown.map((k) => (k === REPEAT ? times!.repeat : fieldValue(store, action, k, times))).join(", ");
 }
 
 // The day a change moves a task's due date or an event to, when it changes
 // nothing else. An event's move names both its times, so its clock times and
-// length must be the ones this device has for it.
-function movedTo(store: Store, action: AiAction, keys: string[]): string | null {
+// length must be the ones this device has for it. `next`: when it starts next.
+function movedTo(store: Store, action: AiAction, keys: string[], next?: Date | null): string | null {
   const { due_on } = action.arguments;
-  if (action.tool === "tasks_update") return keys.length === 1 && typeof due_on === "string" && YMD.test(due_on) ? due_on : null;
+  if (action.tool === "tasks_update") return keys.length === 1 && isDay(due_on) ? due_on : null;
   if (action.tool !== "events_update" || keys.join() !== "ends_at,starts_at") return null;
   const to = eventTimes(store, action);
   const from = eventTimes(store, { ...action, arguments: { id: action.arguments.id } });
   if (!to.start || !to.end || !from.start || !from.end) return null;
-  if (to.end.getTime() - to.start.getTime() !== from.end.getTime() - from.start.getTime()) return null;
+  if (to.allDay !== from.allDay || lengthOf(to) !== lengthOf(from)) return null;
   const zone = to.allDay ? to.zone : store.timezone;
-  const day = dayOf(to.start, zone);
   const sameClock = to.allDay || store.clock(to.start.toISOString()) === store.clock(from.start.toISOString());
-  return sameClock && day !== dayOf(from.start, zone) ? day : null;
+  return sameClock && dayOf(to.start, zone) !== dayOf(from.start, zone) ? dayOf(next ?? to.start, zone) : null;
 }
 
-function fieldValue(store: Store, action: AiAction, key: string): string {
+// An all-day event's is its number of days, which a clock change can make
+// longer or shorter.
+function lengthOf({ start, end, allDay, zone }: ReturnType<typeof eventTimes>): number {
+  if (!allDay) return end!.getTime() - start!.getTime();
+  const { first, last } = allDayDays(start!.toISOString(), end!.toISOString(), zone);
+  return Date.parse(last) - Date.parse(first);
+}
+
+function fieldValue(store: Store, action: AiAction, key: string, times?: ReturnType<typeof eventTimes>): string {
   const value = action.arguments[key];
   if (key === "title") return `title to “${value}”`;
   const day = DAYS[key];
   if (day && value === null) return `no ${day} date`;
-  if (day && typeof value === "string" && YMD.test(value)) return `${day} ${dayText(value)}`;
-  if (TIMES[key] && typeof value === "string") {
-    const { start, end, allDay, zone } = eventTimes(store, action);
+  if (day && isDay(value)) return `${day} ${dayText(value)}`;
+  if (TIMES[key] && times && typeof value === "string") {
+    const { start, end, allDay, zone } = times;
     const at = key === "starts_at" ? start : end;
     // An all-day event ends at the midnight after its last day.
     const on = at && dayOf(allDay && at === end ? new Date(at.getTime() - 1) : at, allDay ? zone : store.timezone);
@@ -197,7 +211,8 @@ function fieldValue(store: Store, action: AiAction, key: string): string {
   return key.replace(/_/g, " ");
 }
 
-const YMD = /^\d{4}-\d{2}-\d{2}$/;
+// Whether it is a YYYY-MM-DD on the calendar, which 2026-13-45 isn't.
+const isDay = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && shiftDay(value, 0) === value;
 function dayText(ymd: string): string {
   const [year, month, day] = ymd.split("-").map(Number);
   const date = new Date(year, month - 1, day);

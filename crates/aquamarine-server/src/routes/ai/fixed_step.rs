@@ -751,6 +751,7 @@ pub(super) async fn record_as(
 ) -> Result<Result<String, String>, ApiError> {
     let (_, user, account) = by;
     let tool = tool.clone();
+    toolbox::whole_days(&tool, &mut args, ws.zone);
     if tool.server.is_none()
         && let Some(refused) =
             agent::link_step_images(&mut conn, by.0, account, &tool, &mut args).await?

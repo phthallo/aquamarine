@@ -1235,9 +1235,25 @@ pub(crate) async fn update_event(
     Ok(serialize(conn, &event, zone).await?)
 }
 
+/// The end of an event that moves to `starts` and keeps its length. An
+/// all-day event keeps its number of days, which a clock change can make
+/// longer or shorter.
+pub(crate) fn moved_end(
+    (from, to): (NaiveDateTime, NaiveDateTime),
+    starts: NaiveDateTime,
+    all_day: bool,
+    zone: Tz,
+) -> NaiveDateTime {
+    if !all_day {
+        return starts + (to - from);
+    }
+    let (first, last) = recurrence::all_day_days((from, to), zone);
+    let after = time::date_in(starts, zone) + (last - first) + TimeDelta::days(1);
+    time::local(zone, after.and_time(NaiveTime::MIN))
+}
+
 /// Gives a change of only the start of event `id` the end that keeps the
-/// event's length. An all-day event keeps its number of days, which a clock
-/// change can make longer or shorter.
+/// event's length.
 pub(crate) async fn keep_length(
     conn: &mut PgConnection,
     account: Uuid,
@@ -1252,17 +1268,8 @@ pub(crate) async fn keep_length(
     else {
         return Ok(());
     };
-    let ends = if after.all_day == Some(true) {
-        let zone = recurrence::zone(after.timezone.as_deref(), zone);
-        let last = time::date_in(to - TimeDelta::microseconds(1), zone);
-        let days = last - time::date_in(from, zone) + TimeDelta::days(1);
-        time::local(
-            zone,
-            (time::date_in(starts, zone) + days).and_time(NaiveTime::MIN),
-        )
-    } else {
-        starts + (to - from)
-    };
+    let zone = recurrence::zone(after.timezone.as_deref(), zone);
+    let ends = moved_end((from, to), starts, after.all_day == Some(true), zone);
     params
         .0
         .insert("ends_at".into(), json!(time::json(ends, Tz::UTC)));
