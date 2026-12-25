@@ -6,7 +6,10 @@
 
 zero=0000000000000000000000000000000000000000
 common=$(cd "$(git rev-parse --git-common-dir)" && pwd)
-check="$common/pre-push-check-$$"
+# Cargo reuses its last results only from the same path. No other build may use
+# this target folder, or Cargo can take that build's results for this commit's.
+check="$common/pre-push-check"
+command -v flock >/dev/null || check="$check-$$"
 status=0
 
 while read -r local_ref local_sha remote_ref remote_sha; do
@@ -26,8 +29,14 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   fi
   printf '%s\n' "$changed" | grep -qE '\.rs$|(^|/)Cargo\.(toml|lock)$|^rust-toolchain\.toml$' || continue
 
-  git worktree remove --force "$check" >/dev/null 2>&1
-  if ! git worktree add --detach --quiet "$check" "$local_sha" </dev/null; then
+  if command -v flock >/dev/null; then
+    exec 9>"$check.lock"
+    flock -n 9 || { echo "pre-push: waiting for another push's clippy..." >&2; flock 9; }
+  fi
+  # An interrupted push can leave a folder that git no longer removes.
+  git worktree remove --force --force "$check" >/dev/null 2>&1
+  rm -rf "$check"
+  if ! git worktree add --force --force --detach --quiet "$check" "$local_sha" </dev/null; then
     echo "pre-push: could not check out $local_sha for clippy." >&2
     status=1
     continue
@@ -45,7 +54,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   else
     echo "pre-push: clippy on $local_ref ($(git rev-parse --short "$local_sha"))..." >&2
     if ! (cd "$check" &&
-      CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$common/../target}" \
+      CARGO_TARGET_DIR="$common/../target/pre-push" CARGO_INCREMENTAL=1 \
         CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" \
         nice -n 19 cargo clippy --workspace --all-targets --quiet -- -D warnings </dev/null); then
       echo "pre-push: clippy failed on $local_ref. Fix it, or push with --no-verify." >&2
