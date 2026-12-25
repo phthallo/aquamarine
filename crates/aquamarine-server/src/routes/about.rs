@@ -162,7 +162,7 @@ impl Kind {
             Self::Event => {
                 "id, title, starts_at AS at, NULL AS day, ciphertext IS NOT NULL AS sealed, \
                  false AS canvas, '' AS body, false AS untrusted, \
-                 coalesce(ends_at, starts_at) AS ends, recurrence, excluded_dates, timezone \
+                 coalesce(ends_at, starts_at) AS ends, all_day, recurrence, excluded_dates, timezone \
                  FROM calendar_events"
             }
             Self::Project => {
@@ -290,8 +290,10 @@ fn placed(
     let excluded: String = row.try_get("excluded_dates")?;
     let own: Option<String> = row.try_get("timezone")?;
     let zone = recurrence::zone(own.as_deref(), zone);
+    let all_day: bool = row.try_get("all_day")?;
     let between = |from, to| {
-        recurrence::occurrences(rule, &excluded, (starts, ends), (from, to), zone).into_iter()
+        recurrence::occurrences(rule, &excluded, (starts, ends), all_day, (from, to), zone)
+            .into_iter()
     };
     let next = NEXT_WITHIN
         .into_iter()
@@ -333,7 +335,8 @@ pub(crate) struct Named {
 }
 
 impl Named {
-    fn from_row(kind: Kind, row: &PgRow, zone: Tz) -> Result<Self, sqlx::Error> {
+    fn from_row(kind: Kind, row: &PgRow, ws: &Ws) -> Result<Self, sqlx::Error> {
+        let zone = ws.zone;
         let mut at: NaiveDateTime = row.try_get("at")?;
         let day: Option<String> = row.try_get("day")?;
         let body: &str = row.try_get("body")?;
@@ -346,12 +349,15 @@ impl Named {
             _ => None,
         };
         let mut place = Place::Past;
+        let mut day = day.and_then(|day| day.parse().ok());
         if kind == Kind::Event {
-            (at, place) = placed(row, at, repeats.as_deref(), zone)?;
+            let all_day: bool = row.try_get("all_day")?;
+            let own: Option<String> = row.try_get("timezone")?;
+            let home = if all_day { ws.home } else { zone };
+            (at, place) = placed(row, at, repeats.as_deref(), home)?;
+            day = Some(recurrence::first_day(at, all_day, own.as_deref(), home));
         }
-        let date = day
-            .and_then(|day| day.parse().ok())
-            .unwrap_or_else(|| time::date_in(at, zone));
+        let date = day.unwrap_or_else(|| time::date_in(at, zone));
         let mut status = None;
         if kind == Kind::Task {
             let stored: String = row.try_get("status")?;
@@ -965,7 +971,7 @@ impl<'a> Lookup<'a> {
                 counts[1] += row.try_get::<i64, _>("others")? as usize;
             }
             for row in &rows {
-                let named = Named::from_row(kind, row, self.ws.zone)?;
+                let named = Named::from_row(kind, row, self.ws)?;
                 found.push((row.try_get("exact")?, named));
             }
         }
@@ -1114,7 +1120,7 @@ impl<'a> Lookup<'a> {
         };
         let mut named = Vec::with_capacity(rows.len());
         for row in &rows {
-            let mut one = Named::from_row(kind, row, self.ws.zone)?;
+            let mut one = Named::from_row(kind, row, self.ws)?;
             one.how = found.get(&one.id).cloned().unwrap_or_default();
             if let Some(mention) = &mention {
                 let body: &str = row.try_get("body")?;
@@ -1337,9 +1343,7 @@ async fn core_row(
     .bind(id)
     .fetch_optional(conn)
     .await?;
-    Ok(row
-        .map(|row| Named::from_row(kind, &row, ws.zone))
-        .transpose()?)
+    Ok(row.map(|row| Named::from_row(kind, &row, ws)).transpose()?)
 }
 
 const LINKS: &str = "links to it";

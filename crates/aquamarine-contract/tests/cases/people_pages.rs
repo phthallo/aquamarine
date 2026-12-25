@@ -120,6 +120,7 @@ fn proposes_once(env: &Env) -> Outcome {
     let ana = person(&ws, "Ana Silva")?;
     let priya = person(&ws, "Priya Rao")?;
     let noor = person(&ws, "Noor Haddad")?;
+    let lena = person(&ws, "Lena Ortiz")?;
     let today = Utc::now().date_naive();
     let ago = |days| today - Days::new(days);
     for (who, day) in [(&ana, today), (&priya, ago(5))] {
@@ -177,10 +178,22 @@ fn proposes_once(env: &Env) -> Outcome {
         "Walkthrough notes",
         &format!("Sam Ito liked the hall [event](aquamarine:aquamarine/event-{event})\n"),
     )?;
+    // Yesterday in its own zone began the day before in UTC.
+    let fair = ws.create(
+        "/calendar_events",
+        json!({ "title": "Fair", "all_day": true, "timezone": "Pacific/Kiritimati",
+            "starts_at": ago(1).to_string(), "ends_at": today.to_string() }),
+    )?;
+    note(
+        env,
+        &ws,
+        "Fair notes",
+        &format!("Lena Ortiz ran a stall [event](aquamarine:aquamarine/event-{fair})\n"),
+    )?;
     let flow = workflow(&ws)?;
     let done = run(&ws, &flow)?;
     let found = proposed(&ws)?;
-    if done["reply"].as_str() != Some("4 talks to log.") || found.len() != 4 {
+    if done["reply"].as_str() != Some("5 talks to log.") || found.len() != 5 {
         return Err(format!("the run answered {done}, proposed {found:?}"));
     }
     let (priya_change, _, args) =
@@ -236,6 +249,9 @@ fn proposes_once(env: &Env) -> Outcome {
     {
         return Err(format!("Sam's talk is {line:?} {args}"));
     }
+    if for_person(&found, &lena).is_none_or(|(_, _, a)| a["date"] != json!(ago(1).to_string())) {
+        return Err(format!("Lena's talk is not on the event's day: {found:?}"));
+    }
     if for_person(&found, &ana).is_some() {
         return Err("Ana got a second interaction on a day she has one".into());
     }
@@ -263,7 +279,7 @@ fn proposes_once(env: &Env) -> Outcome {
     note(env, &ws, "Hiring", "Maya Chen joined the interview\n")?;
     let again = run(&ws, &flow)?;
     let after = proposed(&ws)?;
-    if again["reply"].as_str() != Some("1 talk to log.") || after.len() != 3 {
+    if again["reply"].as_str() != Some("1 talk to log.") || after.len() != 4 {
         return Err(format!(
             "the second run answered {again}, waiting: {after:?}"
         ));

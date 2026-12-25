@@ -167,7 +167,8 @@ fn lecture_cards(env: &Env) -> Outcome {
 
 /// An event called a final 2 days away, and a Study exam whose title says
 /// nothing of one, each get a practice quiz due before them; the Study one
-/// links its assessment. A final draft, an exam 10 days away and a sealed
+/// links its assessment. An all-day exam tomorrow in a zone where that day has
+/// already begun gets one too. A final draft, an exam 10 days away and a sealed
 /// event get none; the sealed one is counted.
 fn exam_practice(env: &Env) -> Outcome {
     let ws = env.workspace()?;
@@ -181,6 +182,12 @@ fn exam_practice(env: &Env) -> Outcome {
         ("BIOL1001 Fianl", 2, json!({})),
         ("Final draft due", 2, json!({})),
         ("Exam", 10, json!({})),
+        (
+            "Physics exam",
+            1,
+            json!({ "all_day": true, "timezone": "Pacific/Kiritimati",
+                "starts_at": day(1).to_string(), "ends_at": day(2).to_string() }),
+        ),
         (
             "Week 6 assessment · BIOL",
             2,
@@ -223,6 +230,7 @@ fn exam_practice(env: &Env) -> Outcome {
     if titles
         != [
             "Practice quiz: BIOL1001 Fianl",
+            "Practice quiz: Physics exam",
             "Practice quiz: Week 6 assessment",
         ]
     {
@@ -237,10 +245,14 @@ fn exam_practice(env: &Env) -> Outcome {
             return Err(format!("not a 45-minute quiz before the exam: {offer}"));
         }
     }
-    if offers[1]["arguments"]["record_refs"] != json!([format!("study/{assessment}")]) {
+    let tomorrow = day(1).format("For Physics exam on %A %-d %B.").to_string();
+    if offers[1]["arguments"]["notes"] != json!(tomorrow) {
+        return Err(format!("not on the exam's own day: {}", offers[1]));
+    }
+    if offers[2]["arguments"]["record_refs"] != json!([format!("study/{assessment}")]) {
         return Err(format!(
             "the quiz does not link its assessment: {}",
-            offers[1]
+            offers[2]
         ));
     }
     stays_dismissed(env, &ws, &workflow, &offers[0])

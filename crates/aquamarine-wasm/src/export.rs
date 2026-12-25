@@ -17,8 +17,9 @@ pub fn csv_write(rows: &str) -> String {
     csv::write(header, rows)
 }
 
-/// The tasks with a day and the event occurrences, both JSON lists as the
-/// API gives them, as one calendar named `name`. `host` ends each UID.
+/// The tasks with a day and the event occurrences, both JSON lists, as
+/// `ics::task_event` and `ics::calendar_event` read them, as one calendar
+/// named `name`. `host` ends each UID.
 #[wasm_bindgen]
 pub fn ics_write(name: &str, tasks: &str, events: &str, host: &str) -> String {
     let list = |text: &str| serde_json::from_str::<Vec<Value>>(text).unwrap_or_default();

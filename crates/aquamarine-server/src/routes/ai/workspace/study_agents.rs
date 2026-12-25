@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::super::fixed_step;
 use super::super::toolbox::{self, Tool};
 use crate::routes::tasks::{self, Only, Ws};
-use crate::{ApiError, encryption, preferences, time};
+use crate::{ApiError, encryption, preferences, recurrence, time};
 
 pub(crate) const LECTURE_CARDS: &str = "lecture_flashcards";
 pub(crate) const EXAM_PRACTICE: &str = "exam_practice_quiz";
@@ -589,16 +589,6 @@ async fn assessment(
         .and_then(|clear| serde_json::from_str(&clear).ok()))
 }
 
-/// The day an event falls on: an all-day event's own date, else the
-/// workspace's day at its start.
-fn event_day(starts_at: NaiveDateTime, all_day: bool, zone: chrono_tz::Tz) -> NaiveDate {
-    if all_day {
-        starts_at.date()
-    } else {
-        time::date_in(starts_at, zone)
-    }
-}
-
 /// The practice quiz task's notes, which name the exam and its day.
 fn quiz_notes(exam: &str, day: NaiveDate) -> String {
     format!("For {exam} on {}.", day.format("%A %-d %B"))
@@ -619,12 +609,12 @@ async fn exam_practice(
     let today = time::today(ws.zone);
     let mut conn = pool.acquire().await?;
     let events = sqlx::query(
-        "SELECT title, starts_at, all_day, extension_id, record_id, ciphertext IS NOT NULL AS sealed \
+        "SELECT title, starts_at, all_day, timezone, extension_id, record_id, ciphertext IS NOT NULL AS sealed \
          FROM calendar_events WHERE account_id = $1 AND starts_at >= $2 AND starts_at < $3 \
          ORDER BY starts_at, id",
     )
     .bind(account)
-    .bind(now - TimeDelta::days(1))
+    .bind(now - TimeDelta::days(2))
     .bind(now + TimeDelta::days(QUIZ_DAYS + 2))
     .fetch_all(&mut *conn)
     .await?;
@@ -644,7 +634,13 @@ async fn exam_practice(
     let (mut proposed, mut skipped) = (0, 0);
     for event in &events {
         let starts_at: NaiveDateTime = event.try_get("starts_at")?;
-        let day = event_day(starts_at, event.try_get("all_day")?, ws.zone);
+        let timezone: Option<String> = event.try_get("timezone")?;
+        let day = recurrence::first_day(
+            starts_at,
+            event.try_get("all_day")?,
+            timezone.as_deref(),
+            ws.zone,
+        );
         if !(1..=QUIZ_DAYS).contains(&(day - today).num_days()) {
             continue;
         }

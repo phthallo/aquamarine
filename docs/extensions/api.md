@@ -399,7 +399,7 @@ signs it out in Settings, Sign-in and devices, under "Apps and tokens".
 | `routines_list` | `read:routines` | none | List active routines with their steps. |
 | `routines_get` | `read:routines` | `id` | A routine with its steps and the id of its running run. |
 | `routines_start` | `write:routines` | `id`, `finish_by?` | Start a routine, or return the run already going. |
-| `events_list` | `read:calendar` | `from?`, `to?` | List calendar events overlapping a range of days, 14 days from today by default. Each occurrence of a repeating event has `occurrence_date`, its day in the event's `timezone`, which `recurrence` and `excluded_dates` are in too. |
+| `events_list` | `read:calendar` | `from?`, `to?` | List calendar events overlapping a range of days, 14 days from today by default. Each occurrence of a repeating event has `occurrence_date`, its day in the event's `timezone`, which `recurrence` and `excluded_dates` are in too. An all-day event has days for `starts_at` and `ends_at`: its first, and the one after its last. |
 | `events_create` | `write:calendar` | `title`, `starts_at`, `ends_at`, `all_day?`, `location?`, `meeting_url?`, `description?`, `tags?`, `record_refs?` | Create a calendar event. |
 | `events_update` | `write:calendar` | `id`, `title?`, `starts_at?`, `ends_at?`, `all_day?`, `location?`, `meeting_url?`, `description?`, `tags?`, `record_refs?` | Change or reschedule a calendar event. A new `starts_at` without `ends_at` moves the event and keeps its length. |
 | `events_delete` | `write:calendar` | `id`, `confirm?` | Delete a calendar event. |

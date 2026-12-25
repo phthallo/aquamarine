@@ -383,7 +383,7 @@ impl Moved {
                     .iter()
                     .find_map(|years| {
                         let range = (look.now, look.now + TimeDelta::days(366 * years));
-                        recurrence::occurrences(rule, &skipped, (start, end), range, zone)
+                        recurrence::occurrences(rule, &skipped, (start, end), all_day, range, zone)
                             .first()
                             .map(|(start, end)| (Some(*start), Some(*end)))
                     })

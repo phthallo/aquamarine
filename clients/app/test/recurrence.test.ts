@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { formatRule, occurrencesIn, parseRule, seriesChange, seriesDelete, withRule, writtenEvent } from "../src/recurrence";
 import type { CalendarEvent } from "../src/types";
+import { allDayDays, allDayRange } from "../src/zone";
 
 // A lecture on Mondays and Wednesdays at 09:00 in Sydney, from Monday
 // 2 March 2026. Sydney's clocks go back an hour on 5 April 2026.
@@ -39,6 +40,27 @@ describe("occurrences", () => {
   ])("ends each Sunday's 02:30 meeting after it starts when the clocks %s that hour", (_change, starts_at, ends_at, [from, to], times) => {
     const event = lecture({ recurrence: "weekly", starts_at: `${starts_at}:00.000Z`, ends_at: `${ends_at}:00.000Z` });
     expect(occurrencesIn(event, from, to).map((e) => [e.starts_at.slice(0, 16), e.ends_at.slice(0, 16)])).toEqual(times);
+  });
+
+  // Cairo's clocks skip the midnight that starts Friday 24 April 2026. The
+  // server's cases are in `all_day_zones`, crates/aquamarine-contract/tests/cases/calendar.rs.
+  it.each([
+    ["a day", "2026-04-22", "2026-04-22", "FREQ=DAILY;COUNT=4", ["2026-04-23"], [["2026-04-22", "2026-04-22"], ["2026-04-24", "2026-04-24"], ["2026-04-25", "2026-04-25"]]],
+    ["a day that ends at that midnight", "2026-04-23", "2026-04-23", "FREQ=WEEKLY;COUNT=2", [], [["2026-04-23", "2026-04-23"], ["2026-04-30", "2026-04-30"]]],
+    ["two days", "2026-04-17", "2026-04-18", "FREQ=WEEKLY;COUNT=2", [], [["2026-04-17", "2026-04-18"], ["2026-04-24", "2026-04-25"]]]
+  ])("keeps %s of a repeating all-day event whole when the clocks skip midnight", (_name, first, last, recurrence, excluded_dates, days) => {
+    const tz = "Africa/Cairo";
+    for (const timezone of [tz, null]) {
+      const event = lecture({ all_day: true, timezone, recurrence, excluded_dates, ...allDayRange(first, last, tz) });
+      const found = occurrencesIn(event, "2026-04-15", "2026-05-02", tz).map((e) => allDayDays(e.starts_at, e.ends_at, tz));
+      expect(found.map((d) => [d.first, d.last])).toEqual(days);
+    }
+  });
+
+  it("gives an all-day event saved with its end at its start its whole day", () => {
+    const { starts_at } = allDayRange("2026-03-02", "2026-03-02", "Australia/Sydney");
+    const found = occurrencesIn(lecture({ all_day: true, recurrence: "weekly", starts_at, ends_at: starts_at }), "2026-03-09", "2026-03-09");
+    expect(found[0]).toMatchObject(allDayRange("2026-03-09", "2026-03-09", "Australia/Sydney"));
   });
 
   it.each([
@@ -104,6 +126,28 @@ describe("changes to a repeating event", () => {
     });
   });
 
+  it("moves all of an all-day event by days, past a midnight the clocks skip", () => {
+    const tz = "Africa/Cairo";
+    const event = lecture({ all_day: true, timezone: tz, recurrence: "FREQ=WEEKLY", ...allDayRange("2026-04-17", "2026-04-17", tz) });
+    const skipping = occurrencesIn(event, "2026-04-24", "2026-04-24").find((e) => allDayDays(e.starts_at, e.ends_at, tz).first === "2026-04-24")!;
+    expect(seriesChange(skipping, allDayRange("2026-04-25", "2026-04-25", tz), "all").update).toMatchObject(allDayRange("2026-04-18", "2026-04-18", tz));
+    // The day before ends at the skipped midnight, an hour late on the clock.
+    expect(seriesChange(skipping, allDayRange("2026-04-23", "2026-04-23", tz), "all").update).toMatchObject(allDayRange("2026-04-16", "2026-04-16", tz));
+  });
+
+  // The device is in UTC, a day behind Sydney's midnight.
+  it("keeps an all-day event without a zone on the workspace's days", () => {
+    const tz = "Australia/Sydney";
+    const day = (ymd: string) => allDayRange(ymd, ymd, tz);
+    const event = lecture({ all_day: true, timezone: null, recurrence: "FREQ=WEEKLY;BYDAY=WE", excluded_dates: ["2026-03-25"], ...day("2026-03-04") });
+    const on11th = occurrencesIn(event, "2026-03-11", "2026-03-11", tz).find((e) => e.starts_at === day("2026-03-11").starts_at)!;
+    const attrs = { title: "Bins", all_day: true, timezone: tz, ...day("2026-03-11") };
+    expect(seriesChange(on11th, attrs, "all", tz).update).toEqual({ ...attrs, ...day("2026-03-04"), recurrence: "FREQ=WEEKLY;BYDAY=WE" });
+    expect(seriesChange(on11th, attrs, "following", tz).create).toMatchObject({ ...day("2026-03-11"), recurrence: "FREQ=WEEKLY;BYDAY=WE", excluded_dates: ["2026-03-25"] });
+    expect(seriesChange(on11th, day("2026-03-12"), "all", tz).update).toMatchObject({ ...day("2026-03-05"), recurrence: "FREQ=WEEKLY;BYDAY=TH", excluded_dates: ["2026-03-26"] });
+    expect(seriesDelete(on11th, "one", tz)).toEqual({ update: { excluded_dates: ["2026-03-11", "2026-03-25"] } });
+  });
+
   it("moves the rule's weekdays and the skipped days with a whole event dragged to the next day", () => {
     const writes = seriesChange(wednesday(), { starts_at: "2026-03-11T22:00:00.000Z", ends_at: "2026-03-11T23:00:00.000Z" }, "all");
     expect(writes.update).toEqual({ starts_at: "2026-03-02T22:00:00.000Z", ends_at: "2026-03-02T23:00:00.000Z", recurrence: "FREQ=WEEKLY;BYDAY=TU,TH", excluded_dates: ["2026-03-05"] });
@@ -147,6 +191,9 @@ describe("writes drawn before they are sent", () => {
       ...attrs, starts_at: "2026-03-03T22:00:00.000Z", ends_at: "2026-03-03T23:00:00.000Z", recurrence: "FREQ=WEEKLY;BYDAY=MO,WE"
     });
     expect(withRule(attrs, null)).toEqual({ ...attrs, recurrence: null });
+    // All day on Thursday 23 April in Cairo, whose clocks skip the midnight after.
+    const day = { all_day: true, timezone: "Africa/Cairo", ...allDayRange("2026-04-23", "2026-04-23", "Africa/Cairo") };
+    expect(withRule(day, parseRule("FREQ=WEEKLY;BYDAY=FR"))).toMatchObject(allDayRange("2026-04-24", "2026-04-24", "Africa/Cairo"));
   });
 
   it("applies a write that names no times to the event's own times, not the occurrence's", () => {

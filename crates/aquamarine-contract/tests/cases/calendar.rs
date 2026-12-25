@@ -506,7 +506,8 @@ fn all_day_zones(env: &Env) -> Outcome {
     .ok()?;
     let sydney = "Australia/Sydney";
     // Title, zone, first day, the day after the last, rule and the days
-    // it is on. Sydney's clocks go back on 5 April, New York's on 1 November.
+    // it is on. Sydney's clocks go back on 5 April, New York's on 1 November;
+    // Cairo's skip the midnight that starts 24 April.
     type Days = &'static [&'static str];
     type AllDay = (
         &'static str,
@@ -516,7 +517,7 @@ fn all_day_zones(env: &Env) -> Outcome {
         &'static str,
         Days,
     );
-    let events: [AllDay; 10] = [
+    let events: [AllDay; 13] = [
         (
             "Leave",
             sydney,
@@ -597,6 +598,30 @@ fn all_day_zones(env: &Env) -> Outcome {
             "FREQ=DAILY;COUNT=3",
             &["2026-10-31", "2026-11-01", "2026-11-02"],
         ),
+        (
+            "Fast",
+            "Africa/Cairo",
+            "2026-04-22",
+            "2026-04-23",
+            "FREQ=DAILY;COUNT=4",
+            &["2026-04-22", "2026-04-23", "2026-04-24", "2026-04-25"],
+        ),
+        (
+            "Eve",
+            "Africa/Cairo",
+            "2026-04-23",
+            "2026-04-24",
+            "FREQ=WEEKLY;COUNT=2",
+            &["2026-04-23", "2026-04-30"],
+        ),
+        (
+            "Feast",
+            "Africa/Cairo",
+            "2026-04-17",
+            "2026-04-19",
+            "FREQ=WEEKLY;COUNT=2",
+            &["2026-04-17", "2026-04-18", "2026-04-24", "2026-04-25"],
+        ),
     ];
     for (title, zone, first, after, rule, _) in events {
         ws.create(
@@ -664,6 +689,7 @@ fn all_day_zones(env: &Env) -> Outcome {
             ("2026-12-28", "2026-12-28"),
             ("2026-12-29", "2026-12-29"),
             ("2026-04-01", "2026-04-10"),
+            ("2026-04-15", "2026-05-02"),
             ("2026-10-28", "2026-11-04"),
         ] {
             let (found, expected) = (on(from, to, zone)?, expected(from, to, swim));
@@ -708,6 +734,49 @@ fn all_day_zones(env: &Env) -> Outcome {
                 return Err(format!(
                     "{place} on {date}: {found:?}, expected {expected:?}"
                 ));
+            }
+        }
+        // Written back as they are listed, an event's days stay its own.
+        for (title, _, first, after, rule, _) in events {
+            let listed = |found: &serde_json::Value| {
+                let mut found = found.as_array().into_iter().flatten();
+                found.find(|e| e["title"] == title).cloned()
+            };
+            let Some(event) = listed(&range).filter(|_| rule.is_empty()) else {
+                continue;
+            };
+            let days = json!([first, after]);
+            let of = |event: &serde_json::Value| json!([event["starts_at"], event["ends_at"]]);
+            let stored = || {
+                ws.get(&format!("/calendar_events/{}", event["id"].as_str()?))
+                    .ok()
+            };
+            let before = stored().ok_or("no event")?;
+            let sent = json!({ "id": event["id"], "starts_at": event["starts_at"], "ends_at": event["ends_at"] });
+            let answered = tool("events_update", sent)?;
+            // Midnight on the day as a client in Sydney writes it.
+            let midnight =
+                json!({ "id": event["id"], "starts_at": format!("{first}T00:00:00+11:00") });
+            let moved = tool("events_update", midnight)?;
+            let found = tool("search", json!({ "query": title }))?["events"].clone();
+            let about = tool(
+                "about",
+                json!({ "record": format!("event:{}", event["id"].as_str().unwrap_or("")) }),
+            )?;
+            for (place, shown) in [
+                ("events_list", of(&event)),
+                ("events_update", of(&answered)),
+                ("events_update to midnight in Sydney", of(&moved)),
+                ("search", of(&listed(&found).ok_or("not found")?)),
+                ("about", json!([about["record"]["date"], after])),
+            ] {
+                if shown != days {
+                    return Err(format!("{title} in {place}: {shown}, expected {days}"));
+                }
+            }
+            let now = stored().ok_or("no event")?;
+            if title != "No length" && of(&now.body) != of(&before.body) {
+                return Err(format!("{title} moved: {} to {}", before.body, now.body));
             }
         }
         if date == "2026-12-27" {

@@ -2,7 +2,7 @@
 //! for the app's .ics exports, so both write the same file. Each occurrence
 //! is placed before it gets here, so events carry no rules and no zones:
 //! timed ones are in UTC and all-day ones are dates.
-use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeDelta};
+use chrono::{DateTime, NaiveDate, NaiveDateTime};
 use serde_json::Value;
 
 /// When an event happens.
@@ -103,6 +103,10 @@ fn local_day(text: &str) -> Option<NaiveDate> {
         .map(|t| t.date_naive())
 }
 
+fn date_of(text: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(text, "%Y-%m-%d").ok()
+}
+
 fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
 }
@@ -113,7 +117,7 @@ fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 pub fn task_day(task: &Value) -> Option<NaiveDate> {
     match str_of(task, "scheduled_at") {
         Some(at) => local_day(at),
-        None => str_of(task, "due_on").and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()),
+        None => str_of(task, "due_on").and_then(date_of),
     }
 }
 
@@ -144,8 +148,10 @@ pub fn task_event(task: &Value, host: &str) -> Option<Event> {
     })
 }
 
-/// One occurrence of a calendar event, as the API gives it, as an event;
-/// none for an encrypted one this side cannot read, or one without `tag`
+/// One occurrence of a calendar event as an event: as the API gives it, but
+/// an all-day one starts on its first day and ends on the day after its last,
+/// as dates, since its times are on other days in another zone than its own.
+/// None for an encrypted one this side cannot read, or one without `tag`
 /// when `tag` is set.
 pub fn calendar_event(e: &Value, tag: &str, host: &str) -> Option<Event> {
     let title = str_of(e, "title")?;
@@ -161,12 +167,7 @@ pub fn calendar_event(e: &Value, tag: &str, host: &str) -> Option<Event> {
     let starts = str_of(e, "starts_at")?;
     let ends = str_of(e, "ends_at")?;
     let when = if e.get("all_day").and_then(Value::as_bool) == Some(true) {
-        let first = local_day(starts)?;
-        // An all-day event ends at the midnight after its last day.
-        let last = DateTime::parse_from_rfc3339(ends)
-            .ok()
-            .map(|t| (t - TimeDelta::seconds(1)).date_naive())?;
-        When::Days(first, last.max(first))
+        When::Days(date_of(starts)?, date_of(ends)?.pred_opt()?)
     } else {
         When::Utc(utc_of(starts)?, utc_of(ends)?)
     };

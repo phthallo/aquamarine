@@ -67,9 +67,9 @@ const InkSurface = lazy(() => import("../ink/surface"));
 // series with that day's date, so it stays when the occurrence is changed
 // on its own.
 const INK_SCOPES: Scope[] = [{ kind: "event" }, { kind: "day" }];
-function eventInkKey(event: CalendarEvent) {
+function eventInkKey(event: CalendarEvent, home?: string) {
   if (event.series_id && event.original_date) return `event:${event.series_id}:block@${event.original_date}`;
-  if (event.recurrence) return `event:${event.id}:block@${occurrenceDate(event)}`;
+  if (event.recurrence) return `event:${event.id}:block@${occurrenceDate(event, home)}`;
   return `event:${event.id}:block`;
 }
 const inkKeyOf = (g: InkGroup) => (g.target_kind === "event" ? `event:${g.target_id}:${g.field ?? "block"}` : g.target_kind === "day" ? `day:${g.field}` : null);
@@ -840,7 +840,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     if (event && parseRule(event.recurrence)) {
       const scope = event.locked ? "all" : await choose("Change repeating event", [["one", "This event"], ["all", "All events"]] as const, { action: "Change" });
       if (!scope) return;
-      applySeries(props.store, event.id, seriesChange(event, times, scope));
+      applySeries(props.store, event.id, seriesChange(event, times, scope, props.store.timezone));
     } else props.store.updateEvent(id, times);
     reload();
   });
@@ -1053,7 +1053,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
               const [moreOpen, setMoreOpen] = createSignal(false);
               const items = (list: { events: CalendarEvent[]; proposals: ReturnType<typeof proposals>; due: Task[] }) => (<>
                 <For each={list.events}>{(event) => (
-                  <button type="button" class={`block event${eventClass(event, store().tagColors)}${struck(event.id) ? " ai-struck" : ""}${notSent(event) ? " not-sent" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} data-ref={`event:${event.id}`} data-ink-key={inkOn() ? eventInkKey(event) : undefined} data-starts={event.starts_at} title={event.title + feedTitle(event) + (notSent(event) ? `, not saved yet: ${notSent(event)}` : "")} onClick={() => { setMoreOpen(false); open({ kind: "event", event }); }}>
+                  <button type="button" class={`block event${eventClass(event, store().tagColors)}${struck(event.id) ? " ai-struck" : ""}${notSent(event) ? " not-sent" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} data-ref={`event:${event.id}`} data-ink-key={inkOn() ? eventInkKey(event, store().timezone) : undefined} data-starts={event.starts_at} title={event.title + feedTitle(event) + (notSent(event) ? `, not saved yet: ${notSent(event)}` : "")} onClick={() => { setMoreOpen(false); open({ kind: "event", event }); }}>
                     <Show when={event.feed}><Link2 class="feed-mark" size={10} aria-hidden="true" /></Show>{event.title}
                   </button>
                 )}</For>
@@ -1165,7 +1165,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                       style={blockBox(block)}
                       title={`${event.title}${feedTitle(event)}, ${timeOf(block.start)}${notSent(event) ? `, not saved yet: ${notSent(event)}` : ""}`}
                       data-ref={`event:${event.id}`}
-                      data-ink-key={inkOn() ? eventInkKey(event) : undefined}
+                      data-ink-key={inkOn() ? eventInkKey(event, store().timezone) : undefined}
                       data-starts={event.starts_at}
                       data-chosen={chosen() === event.id ? "" : undefined}
                       onClick={() => { setChosen(event.id); open(block.item); }}
@@ -1331,7 +1331,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const [descriptionField, setDescriptionField] = createSignal<HTMLTextAreaElement>();
   const descriptionInk = (): Target | null => {
     if (!handwritingOn() || !existing || readOnly || plain || isLocal(existing.id)) return null;
-    const [, id, field] = eventInkKey(existing).split(":");
+    const [, id, field] = eventInkKey(existing, props.store.timezone).split(":");
     return { kind: "event", id, field: field.replace("block", "description") };
   };
   const descriptionInput = () => (
@@ -1547,10 +1547,10 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       // The events changed on their own from this day on go with the event
       // that takes over from here.
       const later = scope === "following"
-        ? (await changedOccurrences(props.store, existing.id)).filter((e) => (e.original_date || "") >= occurrenceDate(existing))
+        ? (await changedOccurrences(props.store, existing.id)).filter((e) => (e.original_date || "") >= occurrenceDate(existing, props.store.timezone))
         : [];
       if (moved()) { setStatus(""); return false; }
-      const made = applySeries(props.store, existing.id, seriesChange(existing, changedRule ? { ...a, recurrence: ruleText() } : a, scope));
+      const made = applySeries(props.store, existing.id, seriesChange(existing, changedRule ? { ...a, recurrence: ruleText() } : a, scope, props.store.timezone));
       if (made) for (const one of later) props.store.updateEvent(one.id, { series_id: made });
     } else if (plain) {
       if (Object.keys(a).length) props.store.updateEvent(existing!.id, a, existing);

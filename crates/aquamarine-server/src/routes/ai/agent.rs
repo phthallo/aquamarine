@@ -4300,25 +4300,8 @@ pub(super) async fn keep_zone(
             }
         }
         "events_update" if args.contains_key("starts_at") || args.contains_key("ends_at") => {
-            let all_day = match args.get("all_day").and_then(params::boolean) {
-                Some(sent) => Some(sent),
-                None => {
-                    let id = args.get("id").map(params::to_s).unwrap_or_default();
-                    let id = id.trim();
-                    sqlx::query_scalar(
-                        "SELECT all_day FROM calendar_events WHERE id = $1 AND account_id = $2 \
-                         UNION ALL SELECT COALESCE(arguments->'all_day' = 'true', false) \
-                         FROM ai_actions WHERE id = $1 AND account_id = $2",
-                    )
-                    .bind(Uuid::parse_str(id.strip_prefix(actions::NEW).unwrap_or(id)).ok())
-                    .bind(ws.account_id)
-                    .fetch_optional(&mut *conn)
-                    .await?
-                }
-            };
-            if all_day == Some(true) {
-                write_days(args);
-            } else {
+            let all_day = keep_days(conn, ws.account_id, args).await?;
+            if !all_day {
                 write_offsets(args, &["starts_at", "ends_at"], ws.zone);
             }
         }
@@ -4338,6 +4321,35 @@ pub(super) async fn keep_zone(
         _ => {}
     }
     Ok(())
+}
+
+/// Writes the times of an `events_update` as days when the event is all day
+/// ([`write_days`]), and answers whether it is.
+pub(super) async fn keep_days(
+    conn: &mut PgConnection,
+    account: Uuid,
+    args: &mut Map<String, Value>,
+) -> Result<bool, sqlx::Error> {
+    let all_day = match args.get("all_day").and_then(params::boolean) {
+        Some(sent) => Some(sent),
+        None => {
+            let id = args.get("id").map(params::to_s).unwrap_or_default();
+            let id = id.trim();
+            sqlx::query_scalar(
+                "SELECT all_day FROM calendar_events WHERE id = $1 AND account_id = $2 \
+                 UNION ALL SELECT COALESCE(arguments->'all_day' = 'true', false) \
+                 FROM ai_actions WHERE id = $1 AND account_id = $2",
+            )
+            .bind(Uuid::parse_str(id.strip_prefix(actions::NEW).unwrap_or(id)).ok())
+            .bind(account)
+            .fetch_optional(&mut *conn)
+            .await?
+        }
+    };
+    if all_day == Some(true) {
+        write_days(args);
+    }
+    Ok(all_day == Some(true))
 }
 
 /// Writes the times `keys` name with the offset of `zone`, which they are

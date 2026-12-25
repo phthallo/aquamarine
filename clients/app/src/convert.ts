@@ -364,7 +364,7 @@ async function remove(store: Store, from: Exclude<Original, { kind: "task" }>, t
   const event = from.event;
   if (from.occurrence) {
     const before = event.excluded_dates || [];
-    store.updateEvent(event.id, seriesDelete(event, "one").update!);
+    store.updateEvent(event.id, seriesDelete(event, "one", store.timezone).update!);
     return { undo: () => store.updateEvent(event.id, { excluded_dates: before }) };
   }
   // Undo makes it again under a new id, as the event sheet's Delete does.

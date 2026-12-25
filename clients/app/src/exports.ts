@@ -10,6 +10,8 @@ import { notice } from "./notify";
 import { inTauriMobile, saveFile } from "./platform";
 import { pageMarkdown, pagePath } from "./vault";
 import { isNote } from "./page_kind";
+import { shiftDay } from "./recurrence";
+import { allDayDays, validTimezone } from "./zone";
 import { wasmReady } from "./wasm";
 import { csv_write, ics_write } from "./wasm/aquamarine_wasm.js";
 
@@ -168,9 +170,17 @@ const host = (store: Store) => {
   try { return new URL(store.server || location.href).host; } catch { return location.host; }
 };
 
+// An all-day event starting on its first day and ending on the day after its
+// last, as the core writer reads one; `home` is the zone of one without its own.
+function namedDays(event: CalendarEvent, home?: string): CalendarEvent {
+  if (!event.all_day) return event;
+  const { first, last } = allDayDays(event.starts_at, event.ends_at, validTimezone(event.timezone) ?? home);
+  return { ...event, starts_at: first, ends_at: shiftDay(last, 1) };
+}
+
 export async function calendarFile(store: Store, name: string, tasks: Task[], events: CalendarEvent[]) {
   await wasmReady;
-  return ics_write(name, JSON.stringify(tasks), JSON.stringify(events), host(store));
+  return ics_write(name, JSON.stringify(tasks), JSON.stringify(events.map((e) => namedDays(e, store.timezone))), host(store));
 }
 
 export async function exportTasks(store: Store, tasks: Task[], format: TaskFormat, name = "Tasks") {

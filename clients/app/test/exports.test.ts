@@ -1,10 +1,10 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { strFromU8, unzipSync } from "fflate";
 import { Store } from "../src/store";
-import type { Task } from "../src/types";
+import type { CalendarEvent, Task } from "../src/types";
 import { bulkActions } from "../src/actions/bulk";
 import { isGroup, type ActionGroup, type MenuEntry } from "../src/actions/action";
-import { exportNote, exportNotes, fileName, recordRows } from "../src/exports";
+import { exportEvents, exportNote, exportNotes, fileName, recordRows } from "../src/exports";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
 
@@ -20,8 +20,8 @@ vi.mock("../src/platform", async (original) => ({
 
 afterEach(() => { saved.length = 0; });
 
-async function signedIn() {
-  const server = fakeServer();
+async function signedIn(preferences = {}) {
+  const server = fakeServer({ preferences });
   const store = new Store(memoryStorage({ server: "https://notes.example", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   return { server, store };
@@ -84,6 +84,19 @@ describe("exports", () => {
     expect(ics).toContain("UID:task-t1@notes.example\r\n");
     expect(ics).toContain("SUMMARY:Pay rent\\, water\r\n");
     expect(ics).not.toContain("hi");
+  });
+
+  it("exports all-day events on the days they name in their own zone", async () => {
+    const { store } = await signedIn({ timezone: "Australia/Sydney" });
+    const event = (id: string, timezone: string | null, starts_at: string, ends_at: string) =>
+      ({ id, title: id, all_day: true, timezone, starts_at, ends_at, tags: [], updated_at: "2026-12-01T00:00:00Z" }) as unknown as CalendarEvent;
+    await exportEvents(store, [
+      event("east", "Pacific/Kiritimati", "2026-12-29T21:00:00.000+11:00", "2026-12-30T21:00:00.000+11:00"),
+      event("west", "America/New_York", "2026-12-30T05:00:00.000Z", "2027-01-01T05:00:00.000Z"),
+      event("bare", null, "2026-12-29T13:00:00.000Z", "2026-12-29T13:00:00.000Z")
+    ]);
+    const days = [...saved[0].text.matchAll(/UID:event-(\w+)@.*?DTSTART;VALUE=DATE:(\d+)\r\nDTEND;VALUE=DATE:(\d+)/gs)].map((m) => m.slice(1));
+    expect(days).toEqual([["east", "20261230", "20261231"], ["west", "20261230", "20270101"], ["bare", "20261230", "20261231"]]);
   });
 
   it.each([

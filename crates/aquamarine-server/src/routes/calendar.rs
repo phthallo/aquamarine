@@ -11,7 +11,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
+use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -1247,9 +1247,7 @@ pub(crate) fn moved_end(
     if !all_day {
         return starts + (to - from);
     }
-    let (first, last) = recurrence::all_day_days((from, to), zone);
-    let after = time::date_in(starts, zone) + (last - first) + TimeDelta::days(1);
-    time::local(zone, after.and_time(NaiveTime::MIN))
+    recurrence::all_day_end((from, to), time::date_in(starts, zone), zone)
 }
 
 /// Gives a change of only the start of event `id` the end that keeps the
@@ -1522,16 +1520,14 @@ async fn occurring_in(
         let (Some(starts), Some(ends)) = (event.starts_at, event.ends_at) else {
             continue;
         };
-        let fallback = if event.all_day == Some(true) {
-            span.home
-        } else {
-            zone
-        };
+        let all_day = event.all_day == Some(true);
+        let fallback = if all_day { span.home } else { zone };
         let own = recurrence::zone(event.timezone.as_deref(), fallback);
         for (start, finish) in recurrence::occurrences(
             event.recurrence.as_deref(),
             &event.excluded_dates,
             (starts, ends),
+            all_day,
             (from, to),
             own,
         ) {

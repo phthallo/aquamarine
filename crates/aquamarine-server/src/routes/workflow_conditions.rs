@@ -17,7 +17,7 @@ use uuid::Uuid;
 use super::sealed;
 use super::workflow_starts::{self, RECORDS, Start, parse_clock};
 use crate::changes::EXTENSION_RECORD;
-use crate::{ApiError, encryption, params, tags, time};
+use crate::{ApiError, encryption, params, recurrence, tags, time};
 
 /// Record and maker conditions; the clock conditions are not counted.
 pub(crate) const MAX_CONDITIONS: usize = 8;
@@ -829,17 +829,15 @@ impl Condition {
             (
                 Condition::EventStartsWithin(days),
                 Fields::Event {
-                    starts_at, all_day, ..
+                    starts_at,
+                    all_day,
+                    timezone,
+                    ..
                 },
-            ) => {
-                // An all-day event is stored at midnight UTC of its date.
-                let date = if *all_day {
-                    starts_at.date()
-                } else {
-                    time::date_in(*starts_at, zone)
-                };
-                within(date, *days)
-            }
+            ) => within(
+                recurrence::first_day(*starts_at, *all_day, timezone.as_deref(), zone),
+                *days,
+            ),
             (Condition::EventAllDay(is), Fields::Event { all_day, .. }) => all_day == is,
             (Condition::EventSource(want), Fields::Event { source, .. }) => source == want,
             (Condition::EventHasLink(is), Fields::Event { link, .. }) => {
@@ -1314,6 +1312,7 @@ pub(crate) enum Fields {
     Event {
         starts_at: NaiveDateTime,
         all_day: bool,
+        timezone: Option<String>,
         source: String,
         /// `None` while the events collection is end-to-end encrypted.
         title: Option<String>,
@@ -1475,7 +1474,7 @@ fn table(record: &str) -> Option<&'static str> {
 pub(crate) fn columns(record: &str, sealed: bool) -> Vec<&'static str> {
     let mut columns = match record {
         "Task" => vec!["project_id", "assignee_id", "priority", "status", "due_on"],
-        "CalendarEvent" => vec!["starts_at", "all_day", "source"],
+        "CalendarEvent" => vec!["starts_at", "all_day", "timezone", "source"],
         "Page" => vec![
             "parent_id",
             "note_date",
@@ -1542,6 +1541,7 @@ pub(crate) async fn load(
             "CalendarEvent" => Fields::Event {
                 starts_at: row.try_get("starts_at")?,
                 all_day: row.try_get("all_day")?,
+                timezone: row.try_get("timezone")?,
                 source: row.try_get("source")?,
                 link: if columns.contains(&"meeting_url") {
                     let url: Option<String> = row.try_get("meeting_url")?;
@@ -1672,9 +1672,25 @@ mod tests {
             fields: Fields::Event {
                 starts_at: utc("2026-12-09 23:30"),
                 all_day: false,
+                timezone: None,
                 source: "google".into(),
                 title: Some("Dentist".into()),
                 link: Some(false),
+            },
+        }
+    }
+
+    /// An all-day event of 2026-12-10 in `timezone`, which starts at `starts`.
+    fn on_the_tenth(starts: &str, timezone: Option<&str>) -> Record {
+        Record {
+            tags: Vec::new(),
+            fields: Fields::Event {
+                starts_at: utc(starts),
+                all_day: true,
+                timezone: timezone.map(String::from),
+                source: "aquamarine".into(),
+                title: None,
+                link: None,
             },
         }
     }
@@ -1852,6 +1868,26 @@ mod tests {
                 Some(event()),
                 true,
             ),
+            // All day on the 10th, two days on, which begins on the 9th in UTC
+            // and, at the edges, on another day in Sydney.
+            (
+                json!({"kind": "event_starts_within", "days": 1}),
+                person("CalendarEvent"),
+                Some(on_the_tenth("2026-12-09 13:00", None)),
+                false,
+            ),
+            (
+                json!({"kind": "event_starts_within", "days": 1}),
+                person("CalendarEvent"),
+                Some(on_the_tenth("2026-12-09 10:00", Some("Pacific/Kiritimati"))),
+                false,
+            ),
+            (
+                json!({"kind": "event_starts_within", "days": 2}),
+                person("CalendarEvent"),
+                Some(on_the_tenth("2026-12-10 12:00", Some("Etc/GMT+12"))),
+                true,
+            ),
             (
                 json!({"kind": "event_all_day", "is": true}),
                 person("CalendarEvent"),
@@ -2026,7 +2062,10 @@ mod tests {
                     "title",
                 ],
             ),
-            ("CalendarEvent", &["starts_at", "all_day", "source"]),
+            (
+                "CalendarEvent",
+                &["starts_at", "all_day", "timezone", "source"],
+            ),
             (
                 "Page",
                 &[

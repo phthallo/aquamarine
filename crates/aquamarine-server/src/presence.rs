@@ -351,6 +351,7 @@ async fn in_event(
             recurrence.as_deref(),
             &excluded,
             (row.try_get("starts_at")?, row.try_get("ends_at")?),
+            false,
             (now, until),
             recurrence::zone(timezone.as_deref(), zone),
         );
