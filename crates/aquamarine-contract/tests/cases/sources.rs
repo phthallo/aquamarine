@@ -34,6 +34,7 @@ pub const CASES: &[Case] = &[
     case("sources/one-notice", one_notice),
     case("sources/one-reply", one_reply),
     case("sources/disconnected", disconnected),
+    case("sources/section-again", section_again),
 ];
 
 const PULL: &str = "https://github.com/mona/notes/pull/12";
@@ -1099,4 +1100,78 @@ fn one_reply(env: &Env) -> Outcome {
         }
     }
     Ok(())
+}
+
+/// A workflow that plans the same day twice leaves one plan to accept, by
+/// whichever name each run calls the note. A run from which the member
+/// accepted something keeps its other changes, to a section or of a title;
+/// what a run on Auto saved by itself doesn't count.
+fn section_again(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let morning = workflow(&ws, &servers, "Morning", "ask")?;
+    let plans = |note: Value, item: &str| {
+        let mut arguments = note;
+        arguments["text"] = json!(format!("## Dev plan\n\n- {item}"));
+        ("notes_append".to_string(), arguments)
+    };
+    let left = |after: &str, item: &str| -> Result<String, String> {
+        let left = waiting(&ws, after, 1)?;
+        match left[0]["arguments"]["text"].as_str() {
+            Some(text) if text.ends_with(item) => {
+                Ok(left[0]["id"].as_str().unwrap_or_default().to_string())
+            }
+            _ => Err(format!("{after}: {item:?} should wait: {}", left[0])),
+        }
+    };
+    let apply = |id: &str| ws.post(&format!("/ai/actions/{id}/apply"), json!({}));
+    let day = || json!({ "date": "2026-12-28" });
+
+    let first = plans(day(), "Fix the login");
+    services.run(&ws, &morning, vec![vec![first]])?;
+    let first = left("the first plan", "Fix the login")?;
+    let second = plans(day(), "Review the login");
+    services.run(&ws, &morning, vec![vec![second]])?;
+    let second = left("the second plan", "Review the login")?;
+    apply(&first)?;
+    apply(&second)?.ok()?;
+    let note: String = ws.env.scalar(
+        sqlx::query_scalar(
+            "SELECT id::text FROM pages WHERE account_id = $1 AND title = '2026-12-28'",
+        )
+        .bind(ws.account_id),
+    )?;
+    let page = ws.get(&format!("/pages/{note}"))?;
+    let body = page.body["body"].as_str().unwrap_or_default();
+    if !body.contains("Review the login") || body.contains("Fix the login") {
+        return Err(format!("the note should have the second plan: {body}"));
+    }
+
+    let by_id = plans(json!({ "id": note }), "Call Priya");
+    services.run(&ws, &morning, vec![vec![by_id]])?;
+    let write = plans(day(), "Write to Lee");
+    services.run(&ws, &morning, vec![vec![write]])?;
+    left("a plan named by its day", "Write to Lee")?;
+
+    let again = |item: &str| vec![plans(day(), item), adds("Call the plumber", &[])];
+    let mut with_room = again("Tidy the desk");
+    with_room.push(adds("Book a room", &[]));
+    services.run(&ws, &morning, vec![with_room])?;
+    let three = waiting(&ws, "a plan with two tasks", 3)?;
+    let room = three
+        .iter()
+        .find(|change| change["arguments"]["title"] == json!("Book a room"))
+        .ok_or("the room should wait")?;
+    apply(room["id"].as_str().unwrap_or_default())?.ok()?;
+    services.run(&ws, &morning, vec![again("Water the fern")])?;
+    waiting(&ws, "a run after a partly accepted one", 4)?;
+
+    let query = "UPDATE ai_runs SET context = context || '{\"saves\": true}' WHERE id = \
+                 (SELECT ai_run_id FROM ai_actions WHERE id = $1)";
+    let room = Uuid::parse_str(room["id"].as_str().unwrap_or_default());
+    let room = room.map_err(|e| e.to_string())?;
+    ws.env.exec(sqlx::query(query).bind(room))?;
+    services.run(&ws, &morning, vec![again("Sort the post")])?;
+    waiting(&ws, "a run after one on Auto", 2).map(drop)
 }

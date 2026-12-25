@@ -46,8 +46,8 @@ use super::usage::{self, Tokens};
 use super::workspace::versions::{self, Overwrite};
 use super::written::Written;
 use super::{
-    actions, ask, executor, existing_records, extension_tools, fixed_step, mail, servers,
-    sign_in_offer, step, workspace,
+    actions, ask, executor, existing_records, extension_tools, fixed_step, mail, same_section,
+    servers, sign_in_offer, step, workspace,
 };
 use crate::auth::Account;
 use crate::params;
@@ -3719,6 +3719,11 @@ async fn handle(
     if effect != Effect::Unknown {
         twins.extend(superseded(conn, run.id, &action_tool, &args).await?);
     }
+    if own_tool {
+        let by = (run.id, run.user_id, run.workflow_id);
+        let same = same_section::waiting(conn, ws, by, &tool.name, &args).await?;
+        twins.extend(same.iter().filter(|id| !apart.changes.contains(id)));
+    }
     let sealed_note =
         tool.server.is_none() && toolbox::seals_note(conn, run.account_id, &tool.name).await?;
     // A version is a hash of the text, which the server must not keep of an
@@ -3784,7 +3789,8 @@ async fn handle(
     // title is replaced in this run too, so the set never lists one record
     // twice. So are the earlier proposals of the same extension record and
     // the one this call corrects (`twins`), and those about the same item of
-    // a service (`older`). One about another item stays (`apart`).
+    // a service (`older`). One about another item stays (`apart`), and so
+    // does one from an earlier run of the workflow that is partly accepted.
     let updates = tool.extension.as_ref().is_some_and(|d| d.updates());
     let same = match action_tool.as_str() {
         "notes_create" | "tasks_create" | "events_create" => Some(("title", args.get("title"))),
@@ -3809,8 +3815,11 @@ async fn handle(
              AND (id = ANY($11) OR ai_run_id IN (SELECT id FROM ai_runs \
                WHERE conversation_id = $6 OR workflow_id = $9) \
              AND (id = ANY($10) OR (id <> ALL($12) AND (ai_run_id <> $7 OR $8) AND (arguments -> $3 = $4 \
-               OR ($8 AND lower(btrim(arguments ->> $3)) = lower(btrim($4 #>> '{{}}'))))))) \
-             RETURNING id, summary"
+               OR ($8 AND lower(btrim(arguments ->> $3)) = lower(btrim($4 #>> '{{}}')))) \
+               AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = ai_actions.ai_run_id \
+                 AND r.conversation_id IS DISTINCT FROM $6 AND {})))) \
+             RETURNING id, summary",
+            same_section::PARTLY_ACCEPTED
         ))
         .bind(run.user_id)
         .bind(&action_tool)
@@ -4430,18 +4439,19 @@ async fn own_waiting(
 }
 
 /// Whether a change of `tool` to the record `id` waits from this conversation
-/// or workflow.
+/// or workflow, for a new one to replace.
 async fn update_waits(
     conn: &mut PgConnection,
     run: &Run,
     tool: &str,
     id: Option<&Value>,
 ) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
+    sqlx::query_scalar(&format!(
         "SELECT EXISTS (SELECT 1 FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
          WHERE a.user_id = $1 AND a.tool = $2 AND a.status = 'proposed' AND a.arguments -> 'id' = $3 \
-         AND (r.conversation_id = $4 OR r.workflow_id = $5))",
-    )
+         AND (r.conversation_id = $4 OR (r.workflow_id = $5 AND NOT {})))",
+        same_section::PARTLY_ACCEPTED
+    ))
     .bind(run.user_id)
     .bind(tool)
     .bind(id)
