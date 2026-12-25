@@ -1011,7 +1011,7 @@ pub(crate) async fn calendar_busy(
         conn,
         account,
         (at, at + TimeDelta::seconds(1)),
-        zone,
+        (zone, zone),
         50,
         None,
     )

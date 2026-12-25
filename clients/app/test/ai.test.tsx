@@ -227,6 +227,18 @@ describe("AI", () => {
     store.stop();
   });
 
+  it("asks in the zone the calendar shows now in a branch made while it showed another", async () => {
+    const { ai, fetch, server } = aiServer();
+    server.me.user.ai_enabled = true;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch });
+    await store.refresh();
+    store.setAiEnabled(true);
+    const thread = store.ai.branch({ context: { screen: "calendar", timezone: "Europe/Paris" }, label: "Standup" });
+    await store.ai.ask("move it", { screen: "calendar", timezone: "Australia/Sydney" }, thread.id);
+    expect(ai.find((r) => r.path === "/ai/runs")!.body.context.timezone).toBe("Australia/Sydney");
+    store.stop();
+  });
+
   it("queues messages typed while a run is going and sends them in order after it, leaving out removed ones", async () => {
     location.hash = "#/tasks/list";
     const { ai, fetch, server } = aiServer();

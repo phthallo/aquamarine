@@ -11,7 +11,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, TimeDelta};
+use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
 use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -1228,6 +1228,40 @@ pub(crate) async fn update_event(
     Ok(serialize(conn, &event, zone).await?)
 }
 
+/// Gives a change of only the start of event `id` the end that keeps the
+/// event's length. An all-day event keeps its number of days, which a clock
+/// change can make longer or shorter.
+pub(crate) async fn keep_length(
+    conn: &mut PgConnection,
+    account: Uuid,
+    zone: Tz,
+    id: &str,
+    params: &mut Params,
+) -> Result<(), ApiError> {
+    let before = find_in(conn, account, id, None, "FOR UPDATE").await?;
+    let mut after = before.clone();
+    after.assign(params, zone)?;
+    let (Some(from), Some(to), Some(starts)) = (before.starts_at, before.ends_at, after.starts_at)
+    else {
+        return Ok(());
+    };
+    let ends = if after.all_day == Some(true) {
+        let zone = recurrence::zone(after.timezone.as_deref(), zone);
+        let last = time::date_in(to - TimeDelta::microseconds(1), zone);
+        let days = last - time::date_in(from, zone) + TimeDelta::days(1);
+        time::local(
+            zone,
+            (time::date_in(starts, zone) + days).and_time(NaiveTime::MIN),
+        )
+    } else {
+        starts + (to - from)
+    };
+    params
+        .0
+        .insert("ends_at".into(), json!(time::json(ends, Tz::UTC)));
+    Ok(())
+}
+
 /// `account.calendar_events.find(id).destroy!`: answers the event as it
 /// was, opened with `keys`.
 pub(crate) async fn destroy_event(
@@ -1325,16 +1359,17 @@ async fn delete(
 }
 
 /// `occurring(from, to)` as the API answers it, at most `limit` events,
-/// opened with `keys`.
+/// opened with `keys`. Its times are in `zone`; an event without a zone
+/// repeats in `home`.
 pub(crate) async fn occurring_json(
     conn: &mut PgConnection,
     account: Uuid,
     (from, to): (NaiveDateTime, NaiveDateTime),
-    zone: Tz,
+    (zone, home): (Tz, Tz),
     limit: usize,
     keys: Option<&Keys>,
 ) -> Result<Vec<Value>, sqlx::Error> {
-    let mut found = occurring(conn, account, from, to, zone).await?;
+    let mut found = occurring(conn, account, from, to, home).await?;
     found.truncate(limit);
     found.iter_mut().for_each(|e| e.open(keys));
     serialize_all(conn, &found, zone).await

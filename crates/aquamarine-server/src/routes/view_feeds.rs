@@ -372,7 +372,8 @@ async fn calendar_events(
         (today + Days::new(AHEAD_DAYS)).and_time(NaiveTime::MIN),
     );
     let found =
-        calendar::occurring_json(conn, account.id, (from, to), zone, FEED_LIMIT, None).await?;
+        calendar::occurring_json(conn, account.id, (from, to), (zone, zone), FEED_LIMIT, None)
+            .await?;
     Ok(found.iter().filter_map(|e| event_of(e, tag)).collect())
 }
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeAll } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Store } from "../src/store";
 import { changeDetail } from "../src/change_detail";
 import { wasmReady } from "../src/wasm";
@@ -13,6 +13,7 @@ const action = (tool: string, args: Record<string, unknown>, more: Partial<AiAct
 
 let store: Store;
 beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T20:00:00Z") });
   await wasmReady;
   const server = fakeServer({
     today: "2026-11-03",
@@ -25,6 +26,7 @@ beforeAll(async () => {
     pages: [{ id: "n1", title: "Hall hire", tags: [] }],
     events: [
       { id: "e1", title: "Committee", starts_at: "2026-11-03T02:00:00Z", ends_at: "2026-11-03T03:00:00Z", all_day: false, location: "Room 1" },
+      { id: "e3", title: "Camp", starts_at: "2026-11-03T05:00:00Z", ends_at: "2026-11-05T05:00:00Z", all_day: true, timezone: "America/New_York" },
       { id: "e2", title: "Stand-up", starts_at: "2026-11-03T04:00:00Z", ends_at: "2026-11-03T05:00:00Z", all_day: false, recurrence: "FREQ=WEEKLY" }
     ]
   });
@@ -32,14 +34,20 @@ beforeAll(async () => {
   await store.refresh();
   store.ai.actions.set(BLOCKER, action("tasks_create", { title: "Print posters" }, { id: BLOCKER, summary: "Add task “Print posters”" }));
 });
+afterAll(() => vi.useRealTimers());
 
 describe("what a change's row says after its name", () => {
   it.each<[string, AiAction, string[]]>([
     ["a new event's day and time", action("events_create", { title: "Open day", starts_at: "2026-11-04T10:00:00Z", ends_at: "2026-11-04T12:00:00Z", location: "Hall" }), ["tomorrow, 10:00–12:00", "Hall"]],
     ["how a new event repeats", action("events_create", { title: "Drinks", starts_at: "2026-11-04T18:00", ends_at: "2026-11-04T19:00", recurrence: "FREQ=WEEKLY" }), ["tomorrow, 18:00–19:00, weekly"]],
     ["an all-day event's day without a time", action("events_create", { title: "Fair", starts_at: "2026-11-04", ends_at: "2026-11-05", all_day: true }), ["tomorrow"]],
-    ["everything else that a new event sets", action("events_create", { title: "Drinks", starts_at: "2026-11-04T18:00", ends_at: "2026-11-04T19:00", description: "Bring a mug", meeting_url: "https://meet.example/a", tags: ["club"], excluded_dates: ["2026-11-05", "2026-11-06"], record_refs: ["people:p1", "people:p2"], timezone: "Europe/Paris", attendees: "all" }), ["tomorrow, 17:00–18:00", "linked to 2 records, #club, skips Thu 5 and Fri 6, Paris time, with a meeting link, with a description, Attendees all"]],
+    ["everything else that a new event sets", action("events_create", { title: "Drinks", starts_at: "2026-11-04T18:00", ends_at: "2026-11-04T19:00", description: "Bring a mug", meeting_url: "https://meet.example/a", tags: ["club"], excluded_dates: ["2026-11-05", "2026-11-06"], record_refs: ["people:p1", "people:p2"], timezone: "Europe/Paris", attendees: "all" }), ["tomorrow, 18:00–19:00", "linked to 2 records, #club, skips Thu 5 and Fri 6, Paris time, with a meeting link, with a description, Attendees all"]],
+    ["a new event's day in the timezone it names, where the day has begun", action("events_create", { title: "Swim", starts_at: "2026-11-04T09:00", ends_at: "2026-11-04T10:00", timezone: "Australia/Sydney" }), ["today, 09:00–10:00", "Sydney time"]],
     ["both times of a moved event", action("events_update", { id: "e1", starts_at: "2026-11-04T05:00:00Z", ends_at: "2026-11-04T06:00:00Z" }), ["today, 02:00–03:00 → tomorrow, 05:00–06:00"]],
+    ["the length that an event moved by its start alone keeps", action("events_update", { id: "e1", starts_at: "2026-11-04T05:30:00Z" }), ["today, 02:00–03:00 → tomorrow, 05:30–06:30"]],
+    // New York's clocks go forward on 14 March 2027.
+    ["the days that an all-day event moved by its start alone keeps", action("events_update", { id: "e3", starts_at: "2027-03-13" }), ["today – tomorrow → Sat 13 Mar 2027 – Sun 14 Mar 2027"]],
+    ["the one day of an event made all-day by its start alone", action("events_update", { id: "e1", starts_at: "2026-11-04", all_day: true }), ["today, 02:00–03:00 → tomorrow"]],
     ["only the field that changes", action("events_update", { id: "e1", starts_at: "2026-11-03T02:00:00Z", location: "Room 2" }), ["Location Room 1 → Room 2"]],
     ["that an event stops repeating", action("events_update", { id: "e2", recurrence: null }), ["today, 04:00–05:00, weekly → today, 04:00–05:00"]],
     ["the new end of an event that this device doesn't have", action("events_update", { id: "gone", ends_at: "2026-11-04T15:00:00Z" }), ["End tomorrow 15:00"]],

@@ -284,9 +284,15 @@ async fn today(
     };
     if reads("calendar") {
         let (_, end) = tasks::day_range(date, ws.zone);
-        let events =
-            calendar::occurring_json(conn, ws.account_id, (now, end), ws.zone, 50, event_keys)
-                .await?;
+        let events = calendar::occurring_json(
+            conn,
+            ws.account_id,
+            (now, end),
+            (ws.zone, ws.home),
+            50,
+            event_keys,
+        )
+        .await?;
         for event in events {
             if event["all_day"].as_bool() == Some(true) {
                 continue;

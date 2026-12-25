@@ -297,6 +297,21 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
+  it("draws an event moved by its start alone, and names it, with the length that it keeps", async () => {
+    const day = "2026-11-17";
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${day}T09:30:00Z`) });
+    const event = (id: string, title: string) => ({ id, title, tags: [], all_day: false, timezone: "UTC", starts_at: `${day}T15:00:00Z`, ends_at: `${day}T16:00:00Z` });
+    const { store } = await ask("calendar", [
+      { id: "a1", tool: "events_update", summary: "Change event “Dentist”", arguments: { id: "e1", starts_at: `${day}T15:30:00Z` } },
+      { id: "a2", tool: "events_update", summary: "Change event “Visit”", arguments: { id: "e2", starts_at: "2026-11-18", all_day: true } }
+    ], { server: { today: day, preferences: { timezone: "UTC", time_format: "24h" }, events: [event("e1", "Dentist"), event("e2", "Visit")] } });
+    const bar = await waitFor(() => content().querySelector<HTMLElement>(".ai-proposal-bar .label") ?? Promise.reject(new Error("no bar")));
+    fireEvent.click(bar);
+    const lines = () => [...content().querySelectorAll(".ai-proposal-bar li")].map((li) => li.textContent);
+    await waitFor(() => expect(lines()).toEqual([expect.stringContaining("today, 15:30–16:30"), expect.stringMatching(/tomorrow(?!, | –)/)]));
+    store.stop();
+  });
+
   it("draws a proposed repeating event on each day it falls on, and decides it as one change", async () => {
     // Monday to Sunday of one week, whatever day the suite runs on.
     const week = ["2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22"];
@@ -312,6 +327,35 @@ describe("AI changes in place", () => {
     fireEvent.click(button(document.querySelector("[role=dialog][aria-label='Revision']")!, "Add event"));
     await waitFor(() => expect(blocks()).toEqual([]));
     expect(applied()).toEqual(["a1"]);
+    store.stop();
+  });
+
+  it("draws a repeating event proposed in another timezone on the days it falls on there", async () => {
+    // 09:00 on Tuesdays in Sydney is 22:00 on Mondays in UTC.
+    const monday = "2026-11-16";
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${monday}T09:30:00Z`) });
+    const event = { title: "Swim", starts_at: "2026-11-17T09:00", ends_at: "2026-11-17T10:00", recurrence: "FREQ=WEEKLY;BYDAY=TU", timezone: "Australia/Sydney" };
+    const { store } = await ask("calendar", [{ id: "a1", tool: "events_create", summary: "Add event “Swim”", arguments: event }], { server: { today: monday, preferences: { timezone: "UTC" } } });
+    const blocks = () => [...content().querySelectorAll<HTMLElement>(".col .block.ai-pending")];
+    await waitFor(() => expect(blocks().map((b) => b.closest<HTMLElement>(".col")!.dataset.date)).toEqual([monday]));
+    expect(button(blocks()[0], "Proposed: Swim, 22:00")).toBeTruthy();
+    store.stop();
+  });
+
+  it("draws a change to or from an all-day event on the days it is on in its own timezone", async () => {
+    const monday = "2026-11-16", tuesday = "2026-11-17", timezone = "Australia/Sydney";
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${monday}T09:30:00Z`) });
+    const events = [
+      { id: "e1", title: "Visit", tags: [], all_day: false, timezone, starts_at: `${monday}T02:00:00Z`, ends_at: `${monday}T03:00:00Z` },
+      { id: "e2", title: "Trip", tags: [], all_day: true, timezone, starts_at: "2026-11-16T13:00:00Z", ends_at: "2026-11-17T13:00:00Z" }
+    ];
+    const { store } = await ask("calendar", [
+      { id: "a1", tool: "events_update", summary: "Change event “Visit”", arguments: { id: "e1", all_day: true, starts_at: tuesday, ends_at: "2026-11-18" } },
+      { id: "a2", tool: "events_update", summary: "Change event “Trip”", arguments: { id: "e2", all_day: false, starts_at: `${tuesday}T09:00:00Z`, ends_at: `${tuesday}T10:00:00Z` } }
+    ], { server: { today: monday, preferences: { timezone: "UTC" }, events } });
+    const drawn = (cells: string) => [...content().querySelectorAll<HTMLElement>(cells)].flatMap((cell, day) => [...cell.querySelectorAll<HTMLElement>(".ai-pending")].map((el) => [day, el.title]));
+    // Monday is the first day shown.
+    await waitFor(() => expect([drawn(".allday"), drawn(".col")]).toEqual([[[1, "Proposed: Visit"]], [[1, "Proposed: Trip, 09:00"]]]));
     store.stop();
   });
 

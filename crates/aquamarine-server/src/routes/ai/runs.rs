@@ -93,7 +93,7 @@ const CONTEXT_SCALARS: &[&str] = &[
 ];
 // Kept from the conversation's first message, so that a reply cannot turn a
 // question into a capture run, which saves changes at once.
-const CONTEXT_OF_CONVERSATION: &[&str] = &["light", "capture", "timezone"];
+const CONTEXT_OF_CONVERSATION: &[&str] = &["light", "capture"];
 // `quick_task_ids`: in a capture run, the tasks the app already made from
 // the message's checkbox lines; the run updates them instead of making them
 // again. `days`: dates as `YYYY-MM-DD`. `records`: extension records as
@@ -1009,8 +1009,8 @@ fn labels(sent: &Value) -> Option<Value> {
 }
 
 /// A reply's context: what the user has selected or open now, with the
-/// kind of run and its time zone from the conversation's first message. The
-/// host agreed to is the first message's too, unless the reply names its own.
+/// kind of run from the conversation's first message. The time zone and the
+/// host agreed to are the first message's too, unless the reply names its own.
 fn follow_up_context(first: &Value, sent: Map<String, Value>) -> Map<String, Value> {
     let mut context: Map<String, Value> = sent
         .into_iter()
@@ -1021,8 +1021,10 @@ fn follow_up_context(first: &Value, sent: Map<String, Value>) -> Map<String, Val
             context.insert((*key).into(), value.clone());
         }
     }
-    if let Some(host) = first.get(AGREED_HOST) {
-        context.entry(AGREED_HOST).or_insert_with(|| host.clone());
+    for key in [AGREED_HOST, "timezone"] {
+        if let Some(value) = first.get(key) {
+            context.entry(key).or_insert_with(|| value.clone());
+        }
     }
     context
 }
@@ -1640,7 +1642,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_carries_its_own_selection_but_keeps_the_kind_of_run() {
+    fn a_reply_carries_its_own_selection_and_zone_but_keeps_the_kind_of_run() {
         let first = json!({
             "selection": "old", "page_id": "a", "task_ids": ["t1"], "capture": true,
             "timezone": "Australia/Sydney",
@@ -1653,10 +1655,11 @@ mod tests {
             Value::Object(follow_up_context(&first, sent)),
             json!({
                 "selection": "new", "page_id": "b", "capture": true,
-                "timezone": "Australia/Sydney", "journal_page_id": "p",
+                "timezone": "UTC", "journal_page_id": "p",
             })
         );
         let unselected = follow_up_context(&first, Map::new());
+        assert_eq!(unselected["timezone"], "Australia/Sydney");
         assert!(!unselected.contains_key("selection"));
         assert!(!unselected.contains_key("task_ids"));
     }
