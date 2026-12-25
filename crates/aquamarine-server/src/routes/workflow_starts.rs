@@ -923,6 +923,9 @@ pub(crate) async fn checked(
     starts: &[Uuid],
     now: NaiveDateTime,
 ) -> Result<(), sqlx::Error> {
+    if starts.is_empty() {
+        return Ok(());
+    }
     sqlx::query(
         "UPDATE workflow_starts SET checked_through = $2 WHERE id = ANY($1) \
          AND (checked_through IS NULL OR checked_through < $2)",
@@ -1014,6 +1017,9 @@ pub(crate) async fn presence_seen(
     conn: &mut PgConnection,
     looked: &[(Uuid, &'static str)],
 ) -> Result<(), sqlx::Error> {
+    if looked.is_empty() {
+        return Ok(());
+    }
     let (ids, states): (Vec<Uuid>, Vec<&str>) = looked.iter().copied().unzip();
     sqlx::query(
         "UPDATE workflow_starts s SET last_presence = seen.state \

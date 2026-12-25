@@ -130,6 +130,9 @@ pub(crate) async fn released(
     conn: &mut PgConnection,
     notifications: &[Uuid],
 ) -> Result<(), sqlx::Error> {
+    if notifications.is_empty() {
+        return Ok(());
+    }
     let workflows: Vec<Uuid> = sqlx::query_scalar(
         "SELECT DISTINCT w.id FROM notifications n JOIN workflows w \
          ON w.account_id = n.account_id \

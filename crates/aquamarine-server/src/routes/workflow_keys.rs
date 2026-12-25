@@ -218,6 +218,9 @@ async fn copies(
     conn: &mut PgConnection,
     workflows: &[Uuid],
 ) -> Result<HashMap<Uuid, Copies>, ApiError> {
+    if workflows.is_empty() {
+        return Ok(HashMap::new());
+    }
     let rows = sqlx::query(
         "SELECT k.workflow_id, k.account_id, k.extension_id, k.collection, k.key_version, \
          k.expires_at, k.ephemeral_public_key, k.wrapped_key, \
