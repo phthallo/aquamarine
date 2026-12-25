@@ -2,7 +2,7 @@ import { createEffect, createMemo, createResource, createSignal, For, type JSX, 
 import { SETTLE_MS, taskDay } from "../views/task_views";
 import { blockedMeta, isSnoozed, openBlockers, workingMeta } from "../views/task_meta";
 import { isClosed } from "../task_status";
-import { Bell, CalendarPlus, Flag, Sun } from "lucide-solid";
+import { Bell, CalendarPlus, Flag, Sun, ZoomIn, ZoomOut } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -39,6 +39,10 @@ import { buildTimeline, endOfWeek, minutesOf as lengthOf, pastDay, questions, to
 import { nearestDuration } from "../task_choices";
 import { fetchBestHours, type BestHours } from "../best_hours";
 import { slippedTasks } from "../views/slipped";
+
+const HOUR = 3_600_000;
+// Hours between the times of an empty day, by how far it is zoomed in.
+const EMPTY_STEPS = [2, 1, 0.5];
 
 // Loaded when the Needs you tab first shows.
 const NeedsYou = lazy(() => import("./needs_you"));
@@ -459,9 +463,9 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
     const rows = rest();
     if (!rows.length) return [];
     const last = Math.max(now(), ...rows.map((r) => r.kind === "event" ? rowEnd(r) : "minutes" in r ? r.at + r.minutes * 60_000 : r.at));
-    const hour = 3_600_000, start = instant(today(), 0, 0, tz()).getTime();
+    const step = 2 * HOUR, start = instant(today(), 0, 0, tz()).getTime();
     const hours: number[] = [];
-    for (let at = start + (Math.floor((last - start) / hour) + 1) * hour; at < dayEnd(); at += hour) hours.push(at);
+    for (let at = start + (Math.floor((last - start) / step) + 1) * step; at < dayEnd(); at += step) hours.push(at);
     return hours;
   });
   const bandOf = createMemo(() => {
@@ -790,21 +794,46 @@ function OtherDay(props: { store: Store; nav: Nav; date: string; past: boolean }
   const total = () => rows().filter((r) => r.kind === "done" || r.kind === "missed").length;
   // A past day with nothing on it draws its work hours, empty; a day off
   // draws 9 to 5.
-  const emptyHours = () => {
-    const window = workWindow(store(), props.date, tz());
-    const hour = 3_600_000;
-    let start = window.start, end = window.end;
-    if (start == null || end == null || end <= start) { start = instant(props.date, 9, 0, tz()).getTime(); end = start + 8 * hour; }
-    // On the hour in the day's own time, which may be offset by a half hour.
-    const first = start + (hour - ((start - instant(props.date, 0, 0, tz()).getTime()) % hour)) % hour;
-    return Array.from({ length: Math.floor((end - first) / hour) + 1 }, (_, i) => first + i * hour);
+  const [zoom, setZoom] = createSignal(0);
+  const zoomBy = (by: -1 | 1) => setZoom((z) => Math.min(Math.max(z + by, 0), EMPTY_STEPS.length - 1));
+  // A trackpad pinch arrives as a wheel with Ctrl held, in many small moves.
+  let pinched = 0;
+  const onWheel = (e: WheelEvent) => {
+    if (!e.ctrlKey || !e.deltaY) return;
+    e.preventDefault();
+    if (Math.sign(e.deltaY) !== Math.sign(pinched)) pinched = 0;
+    pinched += e.deltaY;
+    if (Math.abs(pinched) < 20) return;
+    zoomBy(pinched < 0 ? 1 : -1);
+    pinched = 0;
   };
+  const emptyHours = createMemo(() => {
+    const window = workWindow(store(), props.date, tz());
+    let start = window.start, end = window.end;
+    if (start == null || end == null || end <= start) { start = instant(props.date, 9, 0, tz()).getTime(); end = start + 8 * HOUR; }
+    // On the hour in the day's own time, which may be offset by a half hour.
+    const first = start + (HOUR - ((start - instant(props.date, 0, 0, tz()).getTime()) % HOUR)) % HOUR;
+    const last = first + Math.floor((end - first) / HOUR) * HOUR;
+    const step = EMPTY_STEPS[zoom()]! * HOUR;
+    const marks = [first];
+    // The last hour always shows, and no mark is closer to it than a step.
+    while (marks.at(-1)! + 2 * step <= last) marks.push(marks.at(-1)! + step);
+    if (last > first) marks.push(last);
+    return marks.map((at, i) => ({ at, hours: ((marks[i + 1] ?? at) - at) / HOUR }));
+  });
+  const empty = () => props.past && !events.loading && !rows().length;
   return (
     <>
-      <ol class="tl" data-clock={store().timeFormat}>
+      <Show when={empty()}>
+        <div class="tl-zoom" role="group" aria-label="Zoom">
+          <IconButton size="sm" label="Zoom out" aria-disabled={zoom() === 0} onClick={() => zoomBy(-1)}><ZoomOut size={16} /></IconButton>
+          <IconButton size="sm" label="Zoom in" aria-disabled={zoom() === EMPTY_STEPS.length - 1} onClick={() => zoomBy(1)}><ZoomIn size={16} /></IconButton>
+        </div>
+      </Show>
+      <ol class="tl" data-clock={store().timeFormat} data-zoom={empty() && zoom() ? zoom() : undefined} ref={(el) => el.addEventListener("wheel", (e) => { if (empty()) onWheel(e); }, { passive: false })}>
         <For each={rows()} fallback={events.loading ? <li class="tl-empty" /> : props.past ? (<>
           <li class="sr-only">Nothing was planned this day.</li>
-          <For each={emptyHours()}>{(at) => <li class="tl-row tl-hour" aria-hidden="true"><time>{clock(at, store().timeFormat, tz())}</time></li>}</For>
+          <For each={emptyHours()}>{(mark) => <li class="tl-row tl-hour" style={{ "--hours": mark.hours }} aria-hidden="true"><time>{clock(mark.at, store().timeFormat, tz())}</time></li>}</For>
         </>) : (
           <li class="tl-empty">
             <EmptyState title="Nothing planned" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: props.date })}>Add a task</Button>} />

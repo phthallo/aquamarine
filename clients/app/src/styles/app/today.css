@@ -150,7 +150,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 @media (min-width: 768px) and (min-height: 500.02px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) {
 @container pane (width < 341px) {
   .today-timeline > .today-tray, .tl-main > .tl-extras, .page > header.tl-head :is(.sub, .q-link) { display: none; }
-  .page > .today-timeline > .tl-main > .tl > .tl-row.tl-tick { display: none; }
+  .page > .today-timeline > .tl-main > .tl > .tl-row.tl-tick, .tl-main > .tl-zoom { display: none; }
   .tl-main > .tl-progress { display: flex; order: 1; white-space: nowrap; }
   .tl-main > .tl-progress .meter { flex: 1 1 auto; min-width: 24px; }
   .tl-done-word { display: none; }
@@ -190,15 +190,21 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-row > i { justify-self: center; box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%; background: var(--bg); border: 2px solid var(--ink-3); position: relative; top: 1px; z-index: var(--z-raised); }
 .tl-row > small { color: var(--ink-3); font-size: var(--text-xs); padding-left: 8px; }
 /* An empty past day's hours down the time column, no rows. They share the
-   pane's height, at most 48px each, so they rarely add scrolling. The last
+   pane's height, at most 48px an hour, so they rarely add scrolling until
+   zoomed in, where each row has a fixed height. The last
    hour's row is as tall as its label, so the label always shows, and the
    label before it hides where the two would touch. The line for screen
    readers is the list's first child, so the first hour is the second. */
 .today-timeline > .tl-main:has(> .tl > .tl-hour) { flex: 1 0 auto; }
 .tl:has(> .tl-hour) { flex: 1 0 auto; display: flex; flex-direction: column; }
 .tl:has(> .tl-hour)::before { display: none; }
-.tl-row.tl-hour { flex: 1 1 0; min-height: 2px; max-height: 48px; padding: 0; align-items: start; container: tl-hour / size; }
-.tl-row.tl-hour:last-child { flex: 0 0 26px; }
+.tl-row.tl-hour { flex: var(--hours) 1 0; min-height: 2px; max-height: calc(var(--hours) * 48px); padding: 0; align-items: start; container: tl-hour / size; }
+.tl[data-zoom="1"] > .tl-hour { flex: none; height: 48px; }
+.tl[data-zoom="2"] > .tl-hour { flex: none; height: 40px; max-height: none; }
+.tl-row.tl-hour:last-child { flex: 0 0 26px; max-height: none; }
+/* No height of its own, so the first hour is where any day's first row is. */
+.tl-zoom { position: sticky; top: 0; z-index: var(--z-raised); align-self: flex-end; display: flex; height: 0; margin-bottom: -16px; }
+.tl-zoom [aria-disabled="true"], .tl-zoom [aria-disabled="true"]:is(:hover, :active) { opacity: 0.5; cursor: default; background: none; color: var(--ink-2); }
 .tl-hour::before { content: ""; position: absolute; left: calc(var(--tl-time) + 9px); top: 0; bottom: 0; width: 2px; background: var(--line); }
 .sr-only + .tl-hour::before { top: 12px; }
 .tl-hour:last-child::before { bottom: auto; height: 16px; }

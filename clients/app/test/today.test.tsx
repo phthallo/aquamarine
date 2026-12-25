@@ -514,13 +514,32 @@ describe("today timeline", () => {
   });
 
   it.each([
-    ["its work hours", { work_start: "09:00", work_end: "12:00" }, ["09:00", "10:00", "11:00", "12:00"]],
-    ["9 to 5 on a day off", { work_start: "09:00", work_end: "12:00", work_days: ["tuesday"] }, ["09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00"]]
+    ["its work hours", { work_start: "09:00", work_end: "12:00" }, ["09:00", "12:00"]],
+    ["9 to 5 on a day off", { work_start: "09:00", work_end: "12:00", work_days: ["tuesday"] }, ["09:00", "11:00", "13:00", "15:00", "17:00"]]
   ])("draws a past day with nothing on it as %s, empty", async (_, hours, marks) => {
     const { screen } = await mount({ preferences: { timezone: "UTC", time_format: "24h", ...hours } });
     button(screen.el, "Previous day").click();
     await vi.waitFor(() => expect([...screen.el.querySelectorAll(".tl-hour time")].map((t) => t.textContent)).toEqual(marks));
     expect(screen.el.querySelector(".tl-empty, .tl-row:not(.tl-hour)")).toBeNull();
+    screen.dispose!();
+  });
+
+  it("zooms an empty past day in to every half hour, with the buttons or a pinch", async () => {
+    const { screen } = await mount({ preferences: { timezone: "UTC", time_format: "24h", work_start: "09:00", work_end: "12:00" } });
+    button(screen.el, "Previous day").click();
+    const marks = () => [...screen.el.querySelectorAll(".tl-hour time")].map((t) => t.textContent);
+    await vi.waitFor(() => expect(marks()).toEqual(["09:00", "12:00"]));
+    button(screen.el, "Zoom in").click();
+    expect(marks()).toEqual(["09:00", "10:00", "11:00", "12:00"]);
+    const pinch = (deltaY: number) => screen.el.querySelector(".tl")!.dispatchEvent(new WheelEvent("wheel", { deltaY, ctrlKey: true, cancelable: true }));
+    pinch(-30);
+    expect(marks()).toEqual(["09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "12:00"]);
+    // Not disabled, which would drop the keyboard focus.
+    expect((button(screen.el, "Zoom in") as HTMLButtonElement).disabled).toBe(false);
+    expect(button(screen.el, "Zoom in").getAttribute("aria-disabled")).toBe("true");
+    pinch(30);
+    button(screen.el, "Zoom out").click();
+    expect(marks()).toEqual(["09:00", "12:00"]);
     screen.dispose!();
   });
 
