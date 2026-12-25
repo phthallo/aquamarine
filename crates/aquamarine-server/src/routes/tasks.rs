@@ -26,7 +26,8 @@ use super::projects::{id_list, page_of};
 use crate::auth::{Account, Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params, Patch};
-use crate::{ApiError, AppState, preferences, recurrence, reminders, tags, time};
+use crate::recurrence::{self, Span};
+use crate::{ApiError, AppState, preferences, reminders, tags, time};
 
 pub struct TasksController;
 
@@ -2631,9 +2632,10 @@ pub(crate) struct Busy {
 struct BusyEvent {
     starts: NaiveDateTime,
     ends: NaiveDateTime,
+    all_day: bool,
     recurrence: Option<String>,
     excluded_dates: String,
-    zone: Tz,
+    timezone: Option<String>,
 }
 
 impl Busy {
@@ -2662,26 +2664,33 @@ impl Busy {
             Ok((row.try_get("scheduled_at")?, TimeDelta::minutes(minutes)))
         })
         .collect::<Result<_, sqlx::Error>>()?;
+        let span = Span {
+            from,
+            to,
+            zone: ws.zone,
+            home: ws.home,
+        };
+        let reach = span.reach();
         let events = sqlx::query(
-            "SELECT starts_at, ends_at, recurrence, excluded_dates, timezone \
+            "SELECT starts_at, ends_at, all_day, recurrence, excluded_dates, timezone \
              FROM calendar_events WHERE account_id = $1 \
              AND task_id IS NULL AND starts_at < $3 \
              AND (recurrence IS NOT NULL OR ends_at > $2)",
         )
         .bind(ws.account_id)
-        .bind(from)
-        .bind(to)
+        .bind(reach.0)
+        .bind(reach.1)
         .fetch_all(&mut *conn)
         .await?
         .iter()
         .map(|row| {
-            let timezone: Option<String> = row.try_get("timezone")?;
             Ok(BusyEvent {
                 starts: row.try_get("starts_at")?,
                 ends: row.try_get("ends_at")?,
+                all_day: row.try_get("all_day")?,
                 recurrence: row.try_get("recurrence")?,
                 excluded_dates: row.try_get("excluded_dates")?,
-                zone: recurrence::zone(timezone.as_deref(), ws.zone),
+                timezone: row.try_get("timezone")?,
             })
         })
         .collect::<Result<_, sqlx::Error>>()?;
@@ -2716,17 +2725,35 @@ pub(crate) fn open_day(
         .map(|&(at, length)| (at, at + length))
         .collect();
     // `CalendarEvent.occurring`, less the events that are task blocks.
+    let shown = Span {
+        from: day_start,
+        to: day_end,
+        zone: ws.zone,
+        home: ws.home,
+    };
     for event in &loaded.events {
-        if event.starts >= day_end {
+        let timezone = event.timezone.as_deref();
+        let (range, home) = if event.all_day {
+            (shown.reach(), ws.home)
+        } else {
+            ((day_start, day_end), ws.zone)
+        };
+        if event.starts >= range.1 {
             continue;
         }
-        busy.extend(recurrence::occurrences(
+        let on = recurrence::occurrences(
             event.recurrence.as_deref(),
             &event.excluded_dates,
             (event.starts, event.ends),
-            (day_start, day_end),
-            event.zone,
-        ));
+            event.all_day,
+            range,
+            recurrence::zone(timezone, home),
+        );
+        if !event.all_day {
+            busy.extend(on);
+        } else if on.iter().any(|&times| shown.holds(times, true, timezone)) {
+            busy.push((day_start, day_end));
+        }
     }
     schedule::Day {
         date: day_label(date),

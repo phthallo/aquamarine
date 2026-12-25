@@ -893,7 +893,77 @@ fn autoplan(env: &Env) -> Outcome {
     let resp = ws.post("/tasks/autoplan", json!({ "from": from, "to": to }))?;
     env.expect(&resp, "tasks_autoplan")?;
     resp.same("/from", json!(from))?;
-    resp.same("/to", json!(to))
+    resp.same("/to", json!(to))?;
+
+    // An all-day event takes the days it names in its own zone, seen from
+    // Sydney: its first day from `day(0)`, how many, its rule, the days it
+    // skips and those of the four from `day(0)` without room.
+    let day = |n: u64| (today() + chrono::Days::new(10 + n)).to_string();
+    for (zone, first, count, rule, skipped, full) in [
+        ("Australia/Sydney", 1, 1, "", None, vec![1]),
+        ("America/New_York", 1, 1, "", None, vec![1]),
+        ("Pacific/Kiritimati", 1, 1, "", None, vec![1]),
+        ("Etc/GMT+12", 1, 2, "", None, vec![1, 2]),
+        ("no zone", 1, 1, "", None, vec![1]),
+        ("no length", 1, 1, "", None, vec![1]),
+        (
+            "America/New_York",
+            0,
+            1,
+            "FREQ=DAILY",
+            Some(2),
+            vec![0, 1, 3],
+        ),
+    ] {
+        let ws = env.workspace()?;
+        work_days(&ws, None)?;
+        ws.patch(
+            "/me",
+            json!({ "preferences": { "timezone": "Australia/Sydney" } }),
+        )?
+        .ok()?;
+        ws.create(
+            "/tasks",
+            json!({ "title": "Paint", "duration_minutes": 120 }),
+        )?;
+        let named = if zone.contains('/') {
+            zone
+        } else {
+            "Australia/Sydney"
+        };
+        ws.create(
+            "/calendar_events",
+            json!({ "title": "Fair", "all_day": true, "timezone": named, "recurrence": rule,
+                "starts_at": day(first), "ends_at": day(first + count),
+                "excluded_dates": skipped.map(day).into_iter().collect::<Vec<_>>() }),
+        )?;
+        // As they were saved before events had a zone, and before the end was
+        // the day after.
+        let change = match zone {
+            "no zone" => "timezone = NULL",
+            "no length" => "ends_at = starts_at",
+            _ => "title = title",
+        };
+        env.exec(
+            sqlx::query(&format!(
+                "UPDATE calendar_events SET {change} WHERE account_id = $1"
+            ))
+            .bind(ws.account_id),
+        )?;
+        for n in 0..4 {
+            let plan = json!({ "from": day(n), "to": day(n), "preview": true });
+            let resp = ws.post("/tasks/autoplan", plan)?;
+            resp.ok()?;
+            let placed = !resp.at("/placements/0").is_null();
+            if placed == full.contains(&n) {
+                return Err(format!(
+                    "{zone} {rule}, day {n}: {}",
+                    aquamarine_contract::excerpt(&resp.body)
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A preview saves nothing; applying the ids kept from it saves exactly

@@ -43,7 +43,7 @@ Delete view removes the view and stops its feed, and the notice offers Undo, whi
 "Calendar feed" opens a dialog with "Make feed link". The server makes a 32-character secret and stores only its SHA-256 digest. The dialog shows the link once, `<origin>/feeds/views/<secret>.ics`, with "Copy link". Opened again later, the dialog shows when the feed was last read and "The link is shown once. Stop the feed to make a new one." Stopping the feed and making it again gives a new link.
 
 - **Tasks:** each task with a due day or a scheduled time that passes the view's filter, up to 2,000. A scheduled task is a timed event; a task with only a due day is an all-day event. In a shared workspace a view follows the member's "Show" choice on Lists (their own and unassigned tasks, or everyone's).
-- **Events:** the workspace's events from 60 days back to 400 days ahead, each repeat as its own event, with the view's tag if it has one.
+- **Events:** the workspace's events from 60 days back to 400 days ahead, each repeat as its own event, with the view's tag if it has one. An all-day event is on the days it names in its own timezone.
 - **Sealed sources:** when calendar events are end-to-end encrypted, an events view gets no feed ("Calendar feed" is refused), since the server cannot read their titles. Events the server cannot open are left out of any feed made before encryption was turned on.
 - Every event is marked free (`TRANSP:TRANSPARENT`), so a subscribed calendar does not block time with it.
 - The feed answers with `cache-control: private, max-age=300` and `x-robots-tag: noindex`. A stopped or unknown link answers 404.

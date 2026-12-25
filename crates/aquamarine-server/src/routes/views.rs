@@ -411,6 +411,7 @@ async fn occurring(
             rule.as_deref(),
             &excluded,
             (event.starts_at, event.ends_at),
+            event.row.try_get("all_day")?,
             (from, to),
             recurrence::zone(timezone.as_deref(), ws.zone),
         ) {

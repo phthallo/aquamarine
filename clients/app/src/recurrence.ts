@@ -1,5 +1,5 @@
 import type { CalendarEvent } from "./types";
-import { dayOf, instant, onClock, validTimezone, wallClock } from "./zone";
+import { allDayDays, allDayRange, dayOf, instant, onClock, validTimezone, wallClock } from "./zone";
 import {
   recurrence_aligned_day, recurrence_count_before, recurrence_dates, recurrence_ended_before,
   recurrence_format, recurrence_parse, recurrence_shifted, recurrence_words
@@ -56,37 +56,37 @@ const ruleDays = (rule: Rule, first: string, near: string, last: string): string
 export const seriesStart = (event: CalendarEvent) => event.series_starts_at ?? event.starts_at;
 export const seriesEnd = (event: CalendarEvent) => event.series_ends_at ?? event.ends_at;
 
-const zoneOf = (event: Partial<CalendarEvent>) => validTimezone(event.timezone);
+// `home` is the workspace's zone, which an all-day event without one uses.
+const zoneOf = (event: Partial<CalendarEvent>, home?: string) => validTimezone(event.timezone) ?? (event.all_day ? home : undefined);
 const wallMinutes = (d: Date, tz?: string) => {
   const w = wallClock(d, tz);
   return Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute) / 60000;
 };
 
 // The day, on the event's clock, the occurrence `event` starts on.
-export const occurrenceDate = (event: CalendarEvent) => dayOf(new Date(event.starts_at), zoneOf(event));
+export const occurrenceDate = (event: CalendarEvent, home?: string) => dayOf(new Date(event.starts_at), zoneOf(event, home));
 
 // A repeating event once for each occurrence that starts between the days
 // `from` and `to`, with a day's margin either side; any other event as it is.
-// An occurrence keeps the event's id with its own times. An all-day event
-// without a zone repeats in `home`. None until the WebAssembly has loaded.
+// An occurrence keeps the event's id with its own times. None until the
+// WebAssembly has loaded.
 export function occurrencesIn(event: CalendarEvent, from: string, to: string, home?: string): CalendarEvent[] {
   if (event.recurrence && !wasmLoaded()) return [];
   const rule = parseRule(event.recurrence);
   if (!rule) return [event];
-  const tz = zoneOf(event) ?? (event.all_day ? home : undefined);
+  const tz = zoneOf(event, home);
   const [starts, ends] = [new Date(seriesStart(event)), new Date(seriesEnd(event))];
   if (Number.isNaN(starts.getTime()) || Number.isNaN(ends.getTime())) return [event];
   const first = dayOf(starts, tz);
-  const clock = wallClock(starts, tz);
-  const length = wallMinutes(ends, tz) - wallMinutes(starts, tz);
-  const reach = Math.floor(length / 1440) + 2;
+  const place = placing(starts, ends, !!event.all_day, tz);
+  const reach = Math.floor((wallMinutes(ends, tz) - wallMinutes(starts, tz)) / 1440) + 2;
   const skipped = new Set(event.excluded_dates || []);
   const near = shiftDay(from, -reach);
   return ruleDays(rule, first, near, shiftDay(to, 1))
     .filter((date) => !skipped.has(date))
     .map((date) => ({
       ...event,
-      ...spanOn(date, clock.hour * 60 + clock.minute, length, tz),
+      ...place(date),
       series_starts_at: starts.toISOString(),
       series_ends_at: ends.toISOString()
     }));
@@ -118,6 +118,20 @@ function spanOn(day: string, minutes: number, length: number, tz?: string) {
   const start = instant(day, 0, minutes, tz);
   const w = wallClock(start, tz);
   return { starts_at: start.toISOString(), ends_at: instant(dayOf(start, tz), w.hour, w.minute + length, tz).toISOString() };
+}
+
+// Where `start`..`end` goes on another first day: the same time of day and
+// length on the clock in `tz`, or an all-day event's whole days, also where
+// the clocks skip midnight.
+function placing(start: Date, end: Date, allDay: boolean, tz?: string): (day: string) => { starts_at: string; ends_at: string } {
+  if (allDay) {
+    const { first, last } = allDayDays(start.toISOString(), end.toISOString(), tz);
+    const more = dayNumber(last) - dayNumber(first);
+    return (day) => allDayRange(day, shiftDay(day, more), tz);
+  }
+  const clock = wallClock(start, tz);
+  const length = wallMinutes(end, tz) - wallMinutes(start, tz);
+  return (day) => spanOn(day, clock.hour * 60 + clock.minute, length, tz);
 }
 
 // The first day from `day` on that the rule meets on and that fits. `day`
@@ -164,20 +178,18 @@ export const alignedDay = (rule: Rule | null, ymd: string): string => (rule ? re
 
 // `start`..`end` moved to the first day the rule meets on, at the same
 // time of day on the clock in `tz`.
-function aligned(rule: Rule | null, start: Date, end: Date, tz?: string): { starts_at: string; ends_at: string } {
+function aligned(rule: Rule | null, start: Date, end: Date, allDay: boolean, tz?: string): { starts_at: string; ends_at: string } {
   const day = dayOf(start, tz);
   const to = alignedDay(rule, day);
   if (to === day) return { starts_at: start.toISOString(), ends_at: end.toISOString() };
-  const clock = wallClock(start, tz);
-  const length = wallMinutes(end, tz) - wallMinutes(start, tz);
-  return spanOn(to, clock.hour * 60 + clock.minute, length, tz);
+  return placing(start, end, allDay, tz)(to);
 }
 
 // The attributes a new or single event is saved with: its start moved to
 // the first day its rule meets on.
 export function withRule(attrs: Partial<CalendarEvent>, rule: Rule | null): Partial<CalendarEvent> {
   const out: Partial<CalendarEvent> = { ...attrs, recurrence: rule ? formatRule(rule) : null };
-  if (rule && attrs.starts_at && attrs.ends_at) Object.assign(out, aligned(rule, new Date(attrs.starts_at), new Date(attrs.ends_at), zoneOf(attrs)));
+  if (rule && attrs.starts_at && attrs.ends_at) Object.assign(out, aligned(rule, new Date(attrs.starts_at), new Date(attrs.ends_at), !!attrs.all_day, zoneOf(attrs)));
   return out;
 }
 
@@ -214,11 +226,11 @@ const shiftedRule = (rule: Rule, by: number): Rule => (by ? JSON.parse(recurrenc
 // and `ends_at` are the occurrence's new times; `attrs.recurrence`, when
 // given, is the rule as edited. Without it, an event moved to another day
 // takes its rule's weekdays, last day and skipped days with it.
-export function seriesChange(occurrence: CalendarEvent, attrs: Partial<CalendarEvent>, scope: Scope): SeriesWrites {
-  const tz = validTimezone(attrs.timezone ?? occurrence.timezone);
-  const date = occurrenceDate(occurrence);
+export function seriesChange(occurrence: CalendarEvent, attrs: Partial<CalendarEvent>, scope: Scope, home?: string): SeriesWrites {
+  const tz = zoneOf({ timezone: attrs.timezone ?? occurrence.timezone ?? null, all_day: attrs.all_day ?? !!occurrence.all_day }, home);
+  const date = occurrenceDate(occurrence, home);
   const old = parseRule(occurrence.recurrence);
-  const first = dayOf(new Date(seriesStart(occurrence)), zoneOf(occurrence));
+  const first = dayOf(new Date(seriesStart(occurrence)), zoneOf(occurrence, home));
   const edited = "recurrence" in attrs ? parseRule(attrs.recurrence) : old;
   const start = new Date(attrs.starts_at ?? occurrence.starts_at);
   const end = new Date(attrs.ends_at ?? occurrence.ends_at);
@@ -229,6 +241,7 @@ export function seriesChange(occurrence: CalendarEvent, attrs: Partial<CalendarE
     };
   }
   const kept = !("recurrence" in attrs);
+  const allDay = !!(attrs.all_day ?? occurrence.all_day);
   const earlier = countBefore(old, first, date);
   if (scope === "following" && earlier > 0) {
     const by = kept ? dayNumber(dayOf(start, tz)) - dayNumber(date) : 0;
@@ -241,7 +254,7 @@ export function seriesChange(occurrence: CalendarEvent, attrs: Partial<CalendarE
       update: { recurrence: endedBefore(old, date) },
       create: {
         ...copied(occurrence), ...attrs,
-        ...aligned(rule, start, end, tz),
+        ...aligned(rule, start, end, allDay, tz),
         recurrence: rule ? formatRule(rule) : null,
         excluded_dates: (occurrence.excluded_dates || []).filter((d) => d >= date).map((d) => shiftDay(d, by))
       }
@@ -250,22 +263,24 @@ export function seriesChange(occurrence: CalendarEvent, attrs: Partial<CalendarE
   // The whole event moves by as much as this occurrence did on the clock.
   const moved = wallMinutes(start, tz) - wallMinutes(new Date(occurrence.starts_at), tz);
   const from = new Date(seriesStart(occurrence));
+  // An all-day one by days, since the clocks can skip a midnight.
+  const whole = allDay && placing(start, end, true, tz)(shiftDay(first, dayNumber(dayOf(start, tz)) - dayNumber(date)));
   const w = wallClock(from, tz);
-  const newStart = instant(dayOf(from, tz), w.hour, w.minute + moved, tz);
+  const newStart = whole ? new Date(whole.starts_at) : instant(dayOf(from, tz), w.hour, w.minute + moved, tz);
   const length = wallMinutes(end, tz) - wallMinutes(start, tz);
   const s = wallClock(newStart, tz);
-  const newEnd = instant(dayOf(newStart, tz), s.hour, s.minute + length, tz);
-  const by = kept ? dayNumber(dayOf(newStart, tz)) - dayNumber(dayOf(from, tz)) : 0;
+  const newEnd = whole ? new Date(whole.ends_at) : instant(dayOf(newStart, tz), s.hour, s.minute + length, tz);
+  const by = kept ? dayNumber(dayOf(newStart, tz)) - dayNumber(whole ? first : dayOf(from, tz)) : 0;
   const rule = edited && shiftedRule(edited, by);
   const skipped = by && occurrence.excluded_dates?.length ? { excluded_dates: occurrence.excluded_dates.map((d) => shiftDay(d, by)) } : {};
-  return { update: { ...attrs, ...aligned(rule, newStart, newEnd, tz), recurrence: rule ? formatRule(rule) : null, ...skipped } };
+  return { update: { ...attrs, ...aligned(rule, newStart, newEnd, allDay, tz), recurrence: rule ? formatRule(rule) : null, ...skipped } };
 }
 
 // Deletes the occurrence alone, it and the later ones, or the whole event.
-export function seriesDelete(occurrence: CalendarEvent, scope: Scope): SeriesWrites {
-  const date = occurrenceDate(occurrence);
+export function seriesDelete(occurrence: CalendarEvent, scope: Scope, home?: string): SeriesWrites {
+  const date = occurrenceDate(occurrence, home);
   const rule = parseRule(occurrence.recurrence);
-  const first = dayOf(new Date(seriesStart(occurrence)), zoneOf(occurrence));
+  const first = dayOf(new Date(seriesStart(occurrence)), zoneOf(occurrence, home));
   if (!rule || scope === "all" || (scope === "following" && !countBefore(rule, first, date))) return { remove: true };
   if (scope === "one") return { update: { excluded_dates: withDate(occurrence, date) } };
   return { update: { recurrence: endedBefore(rule, date) } };

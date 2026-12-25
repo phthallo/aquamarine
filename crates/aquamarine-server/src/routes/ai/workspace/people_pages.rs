@@ -15,7 +15,7 @@ use super::super::toolbox::{self, Tool};
 use super::super::{existing_records, fixed_step};
 use super::{log_context, task_agents};
 use crate::routes::tasks::Ws;
-use crate::{ApiError, time};
+use crate::{ApiError, recurrence, time};
 
 pub(crate) const LAST_TALKED: &str = "people_last_talked";
 
@@ -194,7 +194,7 @@ async fn last_talked(
     'notes: for note in &notes {
         let own = format!("aquamarine/note-{}", note.id);
         let event = sqlx::query(
-            "SELECT CASE WHEN ciphertext IS NULL THEN title ELSE '' END AS title, starts_at, all_day \
+            "SELECT CASE WHEN ciphertext IS NULL THEN title ELSE '' END AS title, starts_at, all_day, timezone \
              FROM calendar_events WHERE account_id = $1 \
              AND ($2 = ANY(string_to_array(replace(record_refs, ' ', ''), ',')) \
                OR ('aquamarine/event-' || id) = ANY($3)) \
@@ -215,12 +215,13 @@ async fn last_talked(
         // member dismissed, so those count once a note as well as once a day.
         let (kind, note_day, title, once_a_note) = match &event {
             Some(e) => {
-                let starts: NaiveDateTime = e.try_get("starts_at")?;
-                let day = if e.try_get("all_day")? {
-                    starts.date()
-                } else {
-                    time::date_in(starts, ws.zone)
-                };
+                let timezone: Option<String> = e.try_get("timezone")?;
+                let day = recurrence::first_day(
+                    e.try_get("starts_at")?,
+                    e.try_get("all_day")?,
+                    timezone.as_deref(),
+                    ws.zone,
+                );
                 let title = e.try_get::<String, _>("title")?.trim().to_string();
                 let title = Some(title).filter(|t| !t.is_empty());
                 ("met", Some(day), title.or(note_title), true)

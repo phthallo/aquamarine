@@ -22,7 +22,7 @@ use uuid::Uuid;
 use super::{calendar, sealed, tasks};
 use crate::auth::{Account, Controller, Ctx, Rule, token_digest};
 use crate::params::Params;
-use crate::{ApiError, AppState, preferences, site, time, token};
+use crate::{ApiError, AppState, preferences, recurrence, site, time, token};
 
 pub struct ViewFeedsController;
 
@@ -374,13 +374,17 @@ async fn calendar_events(
     let found =
         calendar::occurring_json(conn, account.id, (from, to), (zone, zone), FEED_LIMIT, None)
             .await?;
-    Ok(found.iter().filter_map(|e| event_of(e, tag)).collect())
+    Ok(found
+        .into_iter()
+        .filter_map(|e| event_of(e, tag, zone))
+        .collect())
 }
 
 /// One occurrence as an iCalendar event; none for an encrypted event or
-/// one without the view's tag.
-fn event_of(e: &Value, tag: &str) -> Option<Event> {
-    ics::calendar_event(e, tag, &site::host())
+/// one without the view's tag. One without a zone is in `home`.
+fn event_of(mut e: Value, tag: &str, home: Tz) -> Option<Event> {
+    recurrence::name_days(&mut e, home);
+    ics::calendar_event(&e, tag, &site::host())
 }
 
 #[cfg(test)]
@@ -389,6 +393,8 @@ mod tests {
     use aquamarine_core::api::tasks::Task;
     use aquamarine_core::ics::When;
     use chrono::NaiveDate;
+
+    const SYDNEY: Tz = Tz::Australia__Sydney;
 
     /// A task as the feed turns it into an event.
     fn task_event(t: &Task) -> Option<Event> {
@@ -452,7 +458,11 @@ mod tests {
                 "updated_at": "2026-12-04T10:00:00.000+11:00"}),
         ];
         let mut events: Vec<Event> = tasks.iter().filter_map(task_event).collect();
-        events.extend(occurrences.iter().filter_map(|e| event_of(e, "")));
+        events.extend(
+            occurrences
+                .into_iter()
+                .filter_map(|e| event_of(e, "", SYDNEY)),
+        );
         let host = site::host();
         let expected = [
             "BEGIN:VCALENDAR",
@@ -510,22 +520,48 @@ mod tests {
         let all_day = json!({"id": "e1", "title": "Holiday", "all_day": true,
             "starts_at": "2026-12-24T00:00:00.000+11:00", "ends_at": "2026-12-26T00:00:00.000+11:00",
             "tags": ["home"], "series_starts_at": null});
-        let e = event_of(&all_day, "").unwrap();
-        assert_eq!(
-            e.when,
-            When::Days(
-                NaiveDate::from_ymd_opt(2026, 12, 24).unwrap(),
-                NaiveDate::from_ymd_opt(2026, 12, 25).unwrap()
-            )
-        );
-        assert!(event_of(&all_day, "work").is_none());
+        let day = |d| NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+        // The zone the event is in, its times as the API gives them in Sydney,
+        // and its first and last day.
+        for (zone, starts, ends, first, last) in [
+            (Value::Null, "24T00:00:00.000", "26T00:00:00.000", 24, 25),
+            (
+                json!("Pacific/Kiritimati"),
+                "29T21:00:00.000",
+                "30T21:00:00.000",
+                30,
+                30,
+            ),
+            (
+                json!("America/New_York"),
+                "24T16:00:00.000",
+                "26T16:00:00.000",
+                24,
+                25,
+            ),
+            (
+                json!("Australia/Sydney"),
+                "24T00:00:00.000",
+                "24T00:00:00.000",
+                24,
+                24,
+            ),
+        ] {
+            let mut e = all_day.clone();
+            e["timezone"] = zone.clone();
+            e["starts_at"] = json!(format!("2026-12-{starts}+11:00"));
+            e["ends_at"] = json!(format!("2026-12-{ends}+11:00"));
+            let e = event_of(e, "", SYDNEY).unwrap();
+            assert_eq!(e.when, When::Days(day(first), day(last)), "{zone}");
+        }
+        assert!(event_of(all_day.clone(), "work", SYDNEY).is_none());
         let mut sealed = all_day.clone();
         sealed["title"] = Value::Null;
-        assert!(event_of(&sealed, "").is_none());
+        assert!(event_of(sealed, "", SYDNEY).is_none());
         let timed = json!({"id": "e2", "title": "Standup", "all_day": false,
             "starts_at": "2026-12-21T09:00:00.000+11:00", "ends_at": "2026-12-21T09:15:00.000+11:00",
             "series_starts_at": "2026-12-01T09:00:00.000+11:00"});
-        let e = event_of(&timed, "").unwrap();
+        let e = event_of(timed, "", SYDNEY).unwrap();
         assert!(e.uid.starts_with("event-e2-2026-12-21@"));
         assert_eq!(
             e.when,

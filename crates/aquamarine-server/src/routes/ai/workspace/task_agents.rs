@@ -930,6 +930,7 @@ async fn defend_focus(
                 rule.as_deref(),
                 excluded,
                 (*starts, *ends),
+                false,
                 (from, to),
                 recurrence::zone(zone.as_deref(), ws.zone),
             )

@@ -5584,7 +5584,7 @@ fn change_in_the_shown_zone(env: &Env) -> Outcome {
             (
                 action("Fair")?,
                 "starts_at",
-                "2027-01-13T13:00:00.000Z",
+                "2027-01-14",
                 json!("Australia/Sydney"),
             ),
             (
@@ -5602,26 +5602,25 @@ fn change_in_the_shown_zone(env: &Env) -> Outcome {
             (
                 action("Expo")?,
                 "starts_at",
-                "2027-01-13T13:00:00.000Z",
+                "2027-01-14",
                 json!("Australia/Sydney"),
             ),
             (
                 action("Open day")?,
                 "ends_at",
-                "2027-01-14T13:00:00.000Z",
+                "2027-01-15",
                 json!("Australia/Sydney"),
             ),
-            // New York is 5 hours behind UTC in January.
             (
                 action(&leave)?,
                 "starts_at",
-                "2027-01-14T05:00:00.000Z",
+                "2027-01-14",
                 json!("America/New_York"),
             ),
             (
                 action(&visit)?,
                 "ends_at",
-                "2027-01-15T05:00:00.000Z",
+                "2027-01-15",
                 json!("America/New_York"),
             ),
             (
@@ -5934,10 +5933,9 @@ fn start_moved_alone(env: &Env) -> Outcome {
     let mut wrong = Vec::new();
     let mut check = |name: &str, action: &str, starts: &str, ends: &str| -> Outcome {
         let applied = ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?;
-        let found = (
-            applied.at("/result/starts_at"),
-            applied.at("/result/ends_at"),
-        );
+        let id = aquamarine_contract::id_of(applied.at("/result"))?;
+        let saved = ws.get(&format!("/calendar_events/{id}"))?;
+        let found = (saved.at("/starts_at"), saved.at("/ends_at"));
         let expected = [starts, ends].map(|at| json!(format!("{at}:00.000Z")));
         if found != (&expected[0], &expected[1]) {
             wrong.push(format!(

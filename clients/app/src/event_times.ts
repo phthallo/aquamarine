@@ -89,7 +89,7 @@ export function nextTimes(store: Store, action: AiAction): (ReturnType<typeof ev
   const rule = parseRule(String(recurrence));
   if (!rule) return { ...times, repeat: "" };
   const series = {
-    recurrence, timezone: times.zone, excluded_dates: skippedDays(args, before),
+    recurrence, all_day: times.allDay, timezone: times.zone, excluded_dates: skippedDays(args, before),
     starts_at: times.start.toISOString(), ends_at: times.end.toISOString()
   } as CalendarEvent;
   const now = Date.now();

@@ -149,7 +149,7 @@ async fn previous_occurrence(
     id: Uuid,
 ) -> Result<Option<Value>, ApiError> {
     let row = sqlx::query(
-        "SELECT starts_at, ends_at, recurrence, excluded_dates, timezone, record_refs \
+        "SELECT starts_at, ends_at, all_day, recurrence, excluded_dates, timezone, record_refs \
          FROM calendar_events WHERE account_id = $1 AND id = $2",
     )
     .bind(ws.account_id)
@@ -174,6 +174,7 @@ async fn previous_occurrence(
         Some(&rule),
         &excluded,
         (starts, ends),
+        row.try_get("all_day")?,
         (now - OCCURRENCE_REACH, now),
         zone,
     )

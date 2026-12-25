@@ -515,7 +515,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "events_list",
             "read:calendar",
-            "List calendar events overlapping a range of days, 14 days from today by default. A repeating event is listed once for each occurrence, with `occurrence_date`, its day on the event's own clock (`timezone`), which recurrence and excluded_dates are on too. Events from a calendar feed carry read_only: true and their feed, and cannot be changed or deleted.",
+            "List calendar events overlapping a range of days, 14 days from today by default. A repeating event is listed once for each occurrence, with `occurrence_date`, its day on the event's own clock (`timezone`), which recurrence and excluded_dates are on too. An all-day event has days (YYYY-MM-DD) for starts_at and ends_at: its first, and the one after its last. Events from a calendar feed carry read_only: true and their feed, and cannot be changed or deleted.",
             json!({
                 "from": { "type": "string", "description": "YYYY-MM-DD" },
                 "to": { "type": "string", "description": "YYYY-MM-DD, inclusive" },
@@ -2135,6 +2135,7 @@ fn on_own_clock(mut event: Value, ws: &Ws) -> Value {
         event["occurrence_date"] = json!(time::date_in(start, own).to_string());
     }
     event["timezone"] = json!(own.name());
+    recurrence::name_days(&mut event, ws.home);
     event
 }
 
@@ -2618,23 +2619,33 @@ async fn result(
             Value::Array(found.into_iter().map(|e| on_own_clock(e, ws)).collect())
         }
         "events_create" | "events_update" => {
+            let mut args = args.clone();
+            if name == "events_update" {
+                super::agent::keep_days(conn, account, &mut args).await?;
+            }
+            let args = &args;
             let mut params = event_params(ws, args)?;
             if name == "events_update" && present(args, "starts_at") && !present(args, "ends_at") {
                 calendar::keep_length(conn, account, ws.zone, &id, &mut params).await?;
             }
             let changes = &mut writes.changes;
-            let event = if name == "events_create" {
+            let mut event = if name == "events_create" {
                 calendar::create_event(conn, changes, account, ws.zone, &params, None, keys).await?
             } else {
                 calendar::update_event(conn, changes, account, ws.zone, &id, &params, keys).await?
             };
+            recurrence::name_days(&mut event, ws.home);
             with_when(event, ws.zone)
         }
         "events_delete" => {
             if args.get("keep_changed").and_then(Value::as_bool) == Some(true) {
                 calendar::keep_changed(conn, &mut writes.changes, account, &id).await?;
             }
-            calendar::destroy_event(conn, &mut writes.changes, account, ws.zone, &id, keys).await?
+            let mut event =
+                calendar::destroy_event(conn, &mut writes.changes, account, ws.zone, &id, keys)
+                    .await?;
+            recurrence::name_days(&mut event, ws.home);
+            event
         }
         "tasks_list" => {
             let status = present(args, "status").then(|| text(args, "status"));

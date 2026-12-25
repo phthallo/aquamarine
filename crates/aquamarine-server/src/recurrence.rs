@@ -2,8 +2,9 @@
 //! `aquamarine_core::recurrence`; this places their days in an event's
 //! zone. Occurrences keep the event's wall clock in that zone, so a 10:00
 //! class stays at 10:00 across a clock change.
-use chrono::{Days, NaiveDate, NaiveDateTime, TimeDelta, TimeZone};
+use chrono::{Days, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
 use chrono_tz::Tz;
+use serde_json::{Value, json};
 
 pub(crate) use aquamarine_core::recurrence::{Rule, excluded};
 
@@ -28,6 +29,50 @@ pub(crate) fn all_day_days(
     let first = time::date_in(starts, zone);
     let last = time::date_in(ends - TimeDelta::microseconds(1), zone);
     (first, last.max(first))
+}
+
+/// The end of an all-day event moved to start on `day`, which keeps its
+/// number of days: the midnight after its last.
+pub(crate) fn all_day_end(
+    times: (NaiveDateTime, NaiveDateTime),
+    day: NaiveDate,
+    zone: Tz,
+) -> NaiveDateTime {
+    let (first, last) = all_day_days(times, zone);
+    let after = day + (last - first) + TimeDelta::days(1);
+    time::local(zone, after.and_time(NaiveTime::MIN))
+}
+
+/// The day an event starts on: an all-day one's first day in its own zone,
+/// any other's in `home`.
+pub(crate) fn first_day(
+    starts: NaiveDateTime,
+    all_day: bool,
+    timezone: Option<&str>,
+    home: Tz,
+) -> NaiveDate {
+    time::date_in(starts, if all_day { zone(timezone, home) } else { home })
+}
+
+/// Gives an all-day event, as the API answers it, its first day and the day
+/// after its last in place of the times, which are on other days in another
+/// zone.
+pub(crate) fn name_days(event: &mut Value, home: Tz) {
+    if event["all_day"] != json!(true) {
+        return;
+    }
+    let own = zone(event["timezone"].as_str(), home);
+    for (starts, ends) in [
+        ("starts_at", "ends_at"),
+        ("series_starts_at", "series_ends_at"),
+    ] {
+        let at = |key: &str| time::parse_time(event[key].as_str()?, own);
+        if let Some(times) = at(starts).zip(at(ends)) {
+            let (first, last) = all_day_days(times, own);
+            event[starts] = json!(first.to_string());
+            event[ends] = json!((last + Days::new(1)).to_string());
+        }
+    }
 }
 
 /// A part of the calendar, `from..to`, shown in `zone`. `home` is the
@@ -67,11 +112,13 @@ impl Span {
 /// The occurrences of an event from `starts` to `ends` that overlap
 /// `from..to`, earliest first: those of its rule less the excluded dates,
 /// or the event itself when it has no rule this calendar draws. `zone` is
-/// the event's own.
+/// the event's own. Those of an all-day event are whole days, also where
+/// the clocks skip midnight.
 pub(crate) fn occurrences(
     recurrence: Option<&str>,
     excluded_dates: &str,
     (starts, ends): (NaiveDateTime, NaiveDateTime),
+    all_day: bool,
     (from, to): (NaiveDateTime, NaiveDateTime),
     zone: Tz,
 ) -> Vec<(NaiveDateTime, NaiveDateTime)> {
@@ -94,9 +141,17 @@ pub(crate) fn occurrences(
         if skipped.contains(&date) {
             continue;
         }
-        let start = time::local(zone, date.and_time(first.time()));
-        // A start that a clock change skips is moved on, and the end with it.
-        let end = time::local(zone, time::wall(start, zone) + length);
+        let (start, end) = if all_day {
+            (
+                time::local(zone, date.and_time(NaiveTime::MIN)),
+                all_day_end((starts, ends), date, zone),
+            )
+        } else {
+            let start = time::local(zone, date.and_time(first.time()));
+            // A start that a clock change skips is moved on, and the end with it.
+            let end = time::local(zone, time::wall(start, zone) + length);
+            (start, end)
+        };
         if start < to && end > from {
             out.push((start, end));
             if out.len() >= MAX_OCCURRENCES {
@@ -134,6 +189,7 @@ mod tests {
             Some(rule),
             excluded,
             (utc(first.0), utc(first.1)),
+            false,
             (from, to),
             zone,
         )
@@ -170,7 +226,7 @@ mod tests {
         let sundays = |first: NaiveDate, range: (NaiveDateTime, NaiveDateTime)| {
             let utc = |h, m| time::local(zone, first.and_hms_opt(h, m, 0).expect("a time"));
             let event = (utc(2, 30), utc(3, 0));
-            occurrences(Some("weekly"), "", event, range, zone)
+            occurrences(Some("weekly"), "", event, false, range, zone)
         };
         // The clocks go from 02:00 to 03:00 on 4 October.
         assert_eq!(
@@ -294,10 +350,10 @@ mod tests {
         let march = (at(2026, 3, 1, 0, 0), at(2026, 4, 1, 0, 0));
         for recurrence in [None, Some("sometimes")] {
             assert_eq!(
-                occurrences(recurrence, "", event, january, Tz::UTC),
+                occurrences(recurrence, "", event, false, january, Tz::UTC),
                 [event]
             );
-            assert!(occurrences(recurrence, "", event, march, Tz::UTC).is_empty());
+            assert!(occurrences(recurrence, "", event, false, march, Tz::UTC).is_empty());
         }
     }
 }
