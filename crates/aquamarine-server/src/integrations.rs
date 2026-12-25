@@ -581,6 +581,8 @@ pub(crate) struct Pushed {
     pub action: String,
     /// `saved_change_to_status?`.
     pub status_changed: bool,
+    /// Names this change to one connection, the same in every retry.
+    pub change_id: Uuid,
 }
 
 /// A boxed future, so [`Provider`] can be used as `dyn`.
@@ -703,10 +705,18 @@ fn payload_text(value: Option<&Value>) -> Option<String> {
     value.filter(|v| !v.is_null()).map(params::to_s)
 }
 
-/// `Integrations::PushJob#perform`.
+/// The address of a provider's API. `variable` replaces it, so the contract
+/// suite can run its own.
+fn api(variable: &str, address: &str) -> String {
+    std::env::var(variable).unwrap_or_else(|_| address.into())
+}
+
+/// `Integrations::PushJob#perform`, for one connection.
 pub(crate) async fn push(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     let uuid = |key: &str| args[key].as_str().and_then(|s| Uuid::parse_str(s).ok());
-    let (Some(account_id), Some(record_id)) = (uuid("account_id"), uuid("record_id")) else {
+    let (Some(connection_id), Some(record_id), Some(change_id)) =
+        (uuid("connection_id"), uuid("record_id"), uuid("change_id"))
+    else {
         return Err(Failure::Fail("bad arguments".into()));
     };
     let pushed = Pushed {
@@ -716,9 +726,16 @@ pub(crate) async fn push(pool: &PgPool, args: &Value) -> Result<(), Failure> {
         status_changed: args["changed"]
             .as_array()
             .is_some_and(|keys| keys.iter().any(|k| k == "status")),
+        change_id,
     };
+    let Some(connection) = Connection::load(pool, connection_id).await? else {
+        return Ok(());
+    };
+    // A failed push marks the connection `error`; the retry must still reach it.
+    let handler = provider(&connection.provider)
+        .filter(|_| connection.status == "connected" || connection.status == "error");
     let mut conn = pool.acquire().await?;
-    let Some((_, ws)) = workspace(&mut conn, account_id).await? else {
+    let Some((_, ws)) = workspace(&mut conn, connection.account_id).await? else {
         return Ok(());
     };
     if pushed.action != "deleted"
@@ -727,19 +744,7 @@ pub(crate) async fn push(pool: &PgPool, args: &Value) -> Result<(), Failure> {
         return Ok(());
     }
     drop(conn);
-    // A failed push marks the connection `error`; the retry must still reach it.
-    let connected = Connection::all(
-        pool,
-        "account_id = $1::uuid AND status IN ('connected', 'error')",
-        &[Some(account_id.to_string())],
-    )
-    .await?;
-    // One broken connection must not keep the write from the others.
-    let mut failed = None;
-    for connection in connected {
-        let Some(handler) = provider(&connection.provider) else {
-            continue;
-        };
+    if let Some(handler) = handler {
         match handler.push(pool, &ws, connection.clone(), &pushed).await {
             Ok(()) => {}
             Err(Error::Provider(message)) => {
@@ -748,21 +753,18 @@ pub(crate) async fn push(pool: &PgPool, args: &Value) -> Result<(), Failure> {
                     notify_failure(pool, connection.account_id, &connection.provider, &message)
                         .await?;
                 }
-                failed.get_or_insert(message);
+                return Err(Failure::Retry(message));
             }
             Err(other) => return Err(other.into()),
         }
     }
-    if let Some(message) = failed {
-        return Err(Failure::Retry(message));
-    }
-    // Links outlive the record so the delete can be pushed; they go once
-    // every provider has been told.
+    // A link outlives its record so the delete can be pushed; it goes once
+    // the provider has been told.
     if pushed.action == "deleted" {
         sqlx::query(
-            "DELETE FROM sync_links WHERE account_id = $1 AND record_type = $2 AND record_id = $3",
+            "DELETE FROM sync_links WHERE connection_id = $1 AND record_type = $2 AND record_id = $3",
         )
-        .bind(account_id)
+        .bind(connection.id)
         .bind(&pushed.record_type)
         .bind(record_id)
         .execute(pool)

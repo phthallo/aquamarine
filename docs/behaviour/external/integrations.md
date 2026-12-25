@@ -47,7 +47,7 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 
 - The user can keep working. Changes made meanwhile are pushed after.
 - A second "Sync now" queues another run.
-- Failed pushes are tried again up to 5 times with growing waits.
+- A failed push is tried up to 5 times with growing waits. Only the provider that failed gets the change again.
 
 ### Finishing
 
@@ -55,7 +55,7 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 - A message with the capture emoji (default `white_check_mark`; set in Settings, "Capture emoji") becomes an unscheduled task. The title is the message text, cut to 140 characters; the notes hold the full text and a link to the message. A message is captured once.
 - The reaction can come as a push event (the server checks Slack's signature) or be found by the regular check.
 - The slash command adds its text as an unscheduled task; Slack shows the user, privately, "Added to your Aquamarine inbox."
-- When a captured task is done, Slack gets a thread reply "Done: <title>", if "Reply in the thread when a captured task is done" is on (default on).
+- When a captured task is done, Slack gets a thread reply "Done: <title>", if "Reply in the thread when a captured task is done" is on (default on). If Slack refuses the reply, it is tried again. If Slack's answer is lost, the reply may not have arrived; it is not sent again, and the connection shows the error.
 - The daily plan is posted to the channel named in "Channel for the daily plan", at the end of the workday, when it is set and the day has scheduled tasks.
 
 **Google Calendar.**
@@ -80,6 +80,7 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 - Projects and tasks are copied in, including finished and deleted ones. Priority, due date, time, description and project are kept. A task ticked or unticked in Todoist follows.
 - New Aquamarine tasks are sent to Todoist when "Send new Aquamarine tasks to Todoist" is on (default on); later edits update the same Todoist task. New projects are always sent.
 - If Todoist rejects a change, the connection shows an error and the change is tried again. A rate limit is reported with the delay.
+- A task or project is added to Todoist once, even when Todoist's answer is lost. This relies on Todoist, which remembers a change it has done for at least 14 days.
 
 **Disconnecting.** The provider is told to revoke the login (an error there is ignored) and the connection is removed. Items already copied stay, on both sides. Task and calendar event changes that were waiting to go to Google are dropped with the connection; the tasks and events themselves stay. After connecting to the same Google account again, events made in Aquamarine are linked to their copies in Google without changing either; events that came from Google are copied in again.
 
@@ -163,6 +164,7 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 - **Not confirmed:** field mapping for Google Calendar and Todoist beyond what is listed above.
 - Kept tests, contract cases in `crates/aquamarine-contract/tests/cases/integrations.rs`: "integrations/oauth-start-and-callback", "integrations/slack-events", "integrations/slack-commands", "integrations/google-notifications", "integrations/todoist-webhooks-need-the-client-secret"; and in `settings.rs`: "settings/connections", "settings/connections-update-sync-and-destroy", "settings/connections-create-refusals".
 - `settings/connections-google-calendar` covers the settings and refusals of sending events. The rules for sending are unit tests in `crates/aquamarine-server/src/integrations/google/events.rs`, and those for reading a task's event in `scheduled.rs` beside it; the test "events_reach_google_once_and_nothing_is_lost" in `events.rs` runs the pull and push of events and tasks against a stand-in for Google, needs Postgres and is not part of CI.
-- No kept test covers the pull and push logic of Slack and Todoist, the regular 5-minute check, or the connections screen.
+- The "service-sync/" contract cases in `sync_retries.rs` cover changes sent to Todoist and Slack again after a failure.
+- No kept test covers the rest of the pull and push logic of Slack and Todoist, the regular 5-minute check, or the connections screen.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

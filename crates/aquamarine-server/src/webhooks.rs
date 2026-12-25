@@ -167,21 +167,32 @@ impl Events {
             }
         }
         if !self.pushes.is_empty() {
-            let connected: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM connections WHERE account_id = $1 AND status IN ('connected', 'error'))",
+            // A failed push marks its connection `error`; later ones still
+            // go to it.
+            let connections: Vec<(Uuid, bool)> = sqlx::query_as(
+                "SELECT id, status IN ('connected', 'error') FROM connections \
+                 WHERE account_id = $1 ORDER BY id",
             )
             .bind(self.account_id)
-            .fetch_one(&mut *tx)
+            .fetch_all(&mut *tx)
             .await?;
-            if connected {
-                for push in &self.pushes {
-                    let changed: &[&str] = if push.status_changed {
-                        &["status"]
-                    } else {
-                        &[]
-                    };
+            for push in &self.pushes {
+                let changed: &[&str] = if push.status_changed {
+                    &["status"]
+                } else {
+                    &[]
+                };
+                // One job each, so that a retry reaches only the service
+                // that failed. A delete also ends the link of a connection
+                // that is signed out.
+                for (connection, connected) in &connections {
+                    if !connected && push.action != "deleted" {
+                        continue;
+                    }
                     let args = json!({
-                        "account_id": self.account_id,
+                        // Chosen here, so that every retry has the same one.
+                        "change_id": Uuid::new_v4(),
+                        "connection_id": connection,
                         "record_type": push.record_type,
                         "record_id": push.id,
                         "action": push.action,

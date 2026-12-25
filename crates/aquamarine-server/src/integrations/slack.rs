@@ -7,7 +7,7 @@ use serde_json::Value;
 use sqlx::{PgPool, Row};
 
 use super::{
-    Body, BoxFut, Connection, Error, Link, OAuth, Provider, Pushed, Revoke, header_text,
+    Body, BoxFut, Connection, Error, Link, OAuth, Provider, Pushed, Revoke, api, header_text,
     hmac_sha256, mark_outside, payload_text, request, truncate,
 };
 use crate::changes::Changes;
@@ -18,6 +18,8 @@ use crate::{auth, params};
 
 const TITLE_LENGTH: usize = 140;
 const UNREACHABLE: &str = "Slack could not be reached.";
+/// Starts the message of an answer that names no error of Slack's.
+const ANSWERED: &str = "Slack answered";
 
 /// Which token a Web API call uses.
 enum Token {
@@ -44,7 +46,10 @@ async fn call(
     let form = form.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
     let answer = request(
         "POST",
-        format!("https://slack.com/api/{method}"),
+        format!(
+            "{}/{method}",
+            api("AQUAMARINE_SLACK_API_URL", "https://slack.com/api")
+        ),
         Some(token),
         Body::Form(form),
         UNREACHABLE,
@@ -58,8 +63,17 @@ async fn call(
         .get("error")
         .filter(|v| !v.is_null())
         .map(params::to_s)
-        .unwrap_or_else(|| format!("Slack answered {}", answer.status));
+        .unwrap_or_else(|| format!("{ANSWERED} {}", answer.status));
     Err(Error::Provider(error))
+}
+
+/// Whether Slack refused a call without doing anything: not when its answer
+/// was lost, nor with the two errors that Slack documents as possibly partly
+/// done.
+fn refused(message: &str) -> bool {
+    message != UNREACHABLE
+        && !message.starts_with(ANSWERED)
+        && !["internal_error", "fatal_error"].contains(&message)
 }
 
 /// `Client#reactions(limit: 100)`: items the user reacted to, newest
@@ -226,16 +240,30 @@ async fn push(
         Some((channel, ts)) => (channel.to_string(), Some(ts.to_string())),
         None => (link.external_id.clone(), None),
     };
+    // Slack posts a repeated message again, so the change is kept before the
+    // reply goes: when the answer is lost, a retry doesn't send it twice.
+    let change = pushed.change_id.to_string();
+    if link.external_version.as_ref() == Some(&change) {
+        return Ok(());
+    }
+    Link::touch(&mut conn, link.id, false, Some(&change)).await?;
     let title = task.f.title.clone().unwrap_or_default();
-    post(
+    let sent = post(
         connection,
         &channel,
         &format!("Done: {title}"),
         ts.as_deref(),
     )
-    .await?;
-    Link::touch(&mut conn, link.id, false, None).await?;
-    Ok(())
+    .await;
+    if let Err(Error::Provider(message)) = &sent
+        && refused(message)
+    {
+        sqlx::query("UPDATE sync_links SET external_version = NULL WHERE id = $1")
+            .bind(link.id)
+            .execute(&mut *conn)
+            .await?;
+    }
+    sent
 }
 
 /// Everyone in the Slack team sends events here; only the person who
