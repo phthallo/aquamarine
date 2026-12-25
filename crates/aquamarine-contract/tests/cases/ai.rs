@@ -6751,6 +6751,44 @@ fn capture_lines(env: &Env) -> Outcome {
         return Err(format!("the parents are {parents:?}"));
     }
 
+    // A subtask that the model adds can have the next line's number. The line
+    // keeps its task when both come in one turn; in separate turns both tasks
+    // are still there.
+    let (cake, guests) = ("Order cake", "Invite friends");
+    let added = [
+        ([vec![cake, guests], vec![]], "invite friends"),
+        ([vec![guests, cake], vec![]], "invite friends"),
+        ([vec![cake], vec![guests]], cake),
+    ];
+    for (turns, kept) in added {
+        let ws = member(false)?;
+        let party = ws.create("/tasks", json!({ "title": "plan party" }))?;
+        let friends = ws.create("/tasks", json!({ "title": "invite friends" }))?;
+        let about = format!("a subtask added in {turns:?}");
+        let turns = turns.into_iter().filter(|turn| !turn.is_empty());
+        services.ask(
+            &ws,
+            json!({
+                "prompt": NESTED.replace('\n', "\r\n"),
+                "context": { "capture": true, "quick_task_ids": [party, friends] },
+            }),
+            turns
+                .map(|turn| {
+                    turn.into_iter()
+                        .map(|title| make(title, Some(2), Some(&party)))
+                        .collect()
+                })
+                .collect(),
+        )?;
+        let other = if kept == cake { guests } else { cake };
+        let mut expected = [kept, other, "plan party"];
+        expected.sort_unstable();
+        settled(&ws, &about, &expected)?;
+        ws.get(&format!("/tasks/{friends}"))?
+            .same("/title", json!(kept))
+            .map_err(|e| format!("{about}: {e}"))?;
+    }
+
     // The model is told each line's number. A task that was removed before it
     // was sent has no id, and a retry isn't sent any.
     let ws = member(false)?;
@@ -6793,7 +6831,71 @@ fn capture_lines(env: &Env) -> Outcome {
         )?
         .ok()?;
     }
-    settled(&ws, "a device's run", &["Ring dad", "Ring mum"])
+    settled(&ws, "a device's run", &["Ring dad", "Ring mum"])?;
+
+    // Subtasks of the party: two lines with the same words keep a task each,
+    // the parent's id counts in capitals too, and a call that comes again after
+    // the member renamed its task makes nothing.
+    const TWINS: &str = "- [ ] plan party\n  - [ ] call mum\n  - [ ] call mum";
+    let (about, party, everyone) = ("Call mum about the cake", "plan party", "Ask everyone");
+    for (message, saved, turns, expected) in [
+        (
+            TWINS,
+            vec!["call mum", "call mum"],
+            vec![vec![("Call mum", 2, false), (about, 3, false)]],
+            [about, "call mum", party].as_slice(),
+        ),
+        (
+            NESTED,
+            vec!["invite friends"],
+            vec![vec![(cake, 2, true), (guests, 2, false)]],
+            &[cake, "invite friends", party],
+        ),
+        (
+            NESTED,
+            vec!["invite friends"],
+            vec![vec![(guests, 2, false)], vec![(guests, 2, false)]],
+            &[everyone, party],
+        ),
+    ] {
+        let ws = member(true)?;
+        let mut ids = vec![ws.create("/tasks", json!({ "title": party }))?];
+        for title in saved {
+            ids.push(ws.create("/tasks", json!({ "title": title }))?);
+        }
+        let run = ws.create(
+            "/ai/runs",
+            json!({ "prompt": message, "context": { "capture": true, "quick_task_ids": ids } }),
+        )?;
+        for (at, turn) in turns.iter().enumerate() {
+            if at > 0 {
+                ws.patch(&format!("/tasks/{}", ids[1]), json!({ "title": everyone }))?
+                    .ok()?;
+            }
+            let calls: Vec<Value> = turn
+                .iter()
+                .map(|(title, line, capitals)| {
+                    let parent = if *capitals {
+                        ids[0].to_uppercase()
+                    } else {
+                        ids[0].clone()
+                    };
+                    let (name, arguments) = make(title, Some(*line), Some(&parent));
+                    json!({ "id": format!("{at} {title}"), "name": name, "arguments": arguments })
+                })
+                .collect();
+            ws.post(
+                &format!("/ai/runs/{run}/tool_calls"),
+                json!({ "calls": calls }),
+            )?
+            .ok()?;
+        }
+        wrong.extend(settled(&ws, &format!("the subtasks {turns:?}"), expected).err());
+    }
+    if !wrong.is_empty() {
+        return Err(wrong.join("\n"));
+    }
+    Ok(())
 }
 
 /// A capture run made after the notes are encrypted keeps its prompt, and
