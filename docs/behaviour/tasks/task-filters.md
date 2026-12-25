@@ -4,7 +4,7 @@
 
 A filter decides which tasks a task view shows. It has eight parts: a text search, a status, a tag, a project, a lowest priority, a first and last day, and who made the task. The filter bar sits above the views and is closed until the user opens it with the filter button. The project row in the header ([projects](projects.md)) edits the same filter.
 
-There are two kinds of filter. The main Tasks tab uses the workspace's global filter, which is saved as a preference (it has no control in Settings) and follows the user to other devices. Any other task list (a pane widget, or a tab opened from a link such as Today's counts) keeps its own filter on that tab or widget and does not touch the global one. The default filter shows every task that is not done.
+There are two kinds of filter. The main Tasks tab uses the workspace's global filter, which is saved as a preference (it has no control in Settings) and follows the user to other devices. Any other task list (a pane widget, or a tab opened from a link such as Today's counts) keeps its own filter on that tab or widget and does not touch the global one. Text typed in the bar of Lists is not saved, so it is empty after a reload. In the main Tasks tab it stays while the user moves between screens. In another tab or a pane it stays while that list is open, also when another window opens, closes or moves other tabs and panes. The default filter shows every task that is not done.
 
 ## The simple case
 
@@ -16,7 +16,7 @@ The user opens Tasks and presses the filter button in the header. The bar opens 
 stateDiagram-v2
     [*] --> Closed: bar closed (filter may still apply)
     Closed --> Open: filter button
-    Open --> Closed: filter button
+    Open --> Closed: filter button (clears the text)
     Open --> Changed: any field changes
     Changed --> Changed: another change (applies at once)
     Changed --> Saved: 400 ms after the last change (global filter only)
@@ -26,14 +26,14 @@ stateDiagram-v2
 
 ### Starting
 
-- **The filter button** in the Lists header ("Filters") opens and closes the bar. In a pane widget the toggle reads "Filters", or "Filters · 2" when two parts differ from the default. The bar starts closed every time the screen opens, even when a filter is set; the button shows as on while a filter applies.
+- **The filter button** in the Lists header ("Filters") opens and closes the bar. In a pane widget the toggle reads "Filters", or "Filters · 2" when two parts differ from the default. When the screen opens, the bar is open if text applies and closed otherwise, even when another part is set; the button shows as on while a filter applies. Closing the bar clears the text and keeps the other parts.
 - **The / key** in Lists opens the bar if it is closed and selects the text in "Search".
 - **The project row** above the views: "All", "Unscheduled" and each project's chip set the status and project parts at once ([projects](projects.md)).
 - **A link** that opens the task list with a filter: a tag or project chip, the Unscheduled count (Today, Counts widget), the palette's "Unscheduled" and project rows, a project in search results, "New project", and Today's "Left today" and "Overdue" counts. These open a task list tab with that filter ([unscheduled tasks](inbox.md), [navigation](../foundations/navigation.md)).
 
 ### Ending at once
 
-Opening the bar and closing it again without a change does nothing. Choosing the value a part already has changes nothing and sends nothing.
+Opening the bar and closing it again without text in it does nothing. Choosing the value a part already has changes nothing and sends nothing.
 
 ### Becoming extended
 
@@ -56,17 +56,17 @@ All the parts must match. "Clear" appears once any part differs from the default
 ### While extended
 
 - Every change applies to the views at once. Nothing else on the screen moves except the cards.
-- For the global filter, each change restarts a 400 ms timer. Changes in that time are one write of the whole filter. Until it is sent, the screen shows the user's version even if another device changes the preference.
+- For the global filter, text is kept in this window and never saved. Each change of another part restarts a 400 ms timer. Changes in that time are one write of all the other parts. Until it is sent, the screen shows the user's version even if another device changes the preference.
 - Changing the view, opening a card or dragging a card does not change the filter.
 - The project row can change the filter while the bar is open; the bar shows the new values.
 
 ### Finishing
 
-For the global filter, 400 ms after the last change the filter is written as the task filter preference, which has no control in Settings. It is queued like any preference, and a burst of changes becomes one write ([records and sync](../foundations/records-and-sync.md)). When the write is accepted nothing visible changes. When it is refused, an error note shows and the screen keeps the unsaved filter until the screen closes.
+For the global filter, 400 ms after the last change the filter, without its text, is written as the task filter preference, which has no control in Settings. It is queued like any preference, and a burst of changes becomes one write ([records and sync](../foundations/records-and-sync.md)). When the write is accepted nothing visible changes. When it is refused, an error note shows and the screen keeps the unsaved filter until the screen closes.
 
-For a local filter, nothing is written to the preference. The tab or widget keeps the filter, and the layout saves it with the tab or widget 400 ms later ([navigation](../foundations/navigation.md)). Opening a task list with a filter, when an open tab has the same route and a filter with the same keys, retargets that tab to the new filter and switches to it ([tabs](../shell/tabs.md)).
+For a local filter, nothing is written to the preference. The tab or widget keeps the filter, and the layout saves it with the tab or widget 400 ms later ([navigation](../foundations/navigation.md)). For Lists, in a tab or a pane, the text is left out of what is saved. A Task list widget keeps its text, as a [saved view](saved-views.md) does. Opening a task list with a filter, when an open tab has the same route and a filter with the same keys, retargets that tab to the new filter and switches to it ([tabs](../shell/tabs.md)).
 
-A stored filter with an unknown status, a missing part or a non-text value is repaired when it is read: an unknown status becomes "Open", and a missing part becomes empty. The server keeps only the eight known parts, each cut to 200 characters.
+A stored filter with an unknown status, a missing part or a non-text value is repaired when it is read: an unknown status becomes "Open", and a missing part becomes empty. Text that an older version saved for Lists is ignored. The server keeps only the eight known parts, each cut to 200 characters.
 
 ## Modifiers
 
@@ -88,13 +88,13 @@ A stored filter with an unknown status, a missing part or a non-text value is re
 |---|---|---|
 | Escape | A focused search field keeps the key; no effect on the filter. | Same. Escape does not undo a change. |
 | Click outside | No effect. | The change already applies and is kept. |
-| Navigate away | The bar closes with the screen. | A global change made less than 400 ms earlier is saved at once. |
-| Switch workspace | The other workspace's filter loads. | A change still in its 400 ms is dropped, never sent to either workspace. |
-| Window hidden or closed | Nothing to keep. | A global change within the last 400 ms is lost. A saved change waits in the outbox and is kept ([records and sync](../foundations/records-and-sync.md)). |
+| Navigate away | The bar closes with the screen. In the main Tasks tab its text is kept and the bar opens with it when the user comes back. A tab with its own filter loses the filter and the text. | A global change made less than 400 ms earlier is saved at once. |
+| Switch workspace | The other workspace's filter loads, with no text. | A change still in its 400 ms is dropped, never sent to either workspace. |
+| Window hidden or closed | The text goes when the window is closed or reloaded. | A global change within the last 400 ms is lost. A saved change waits in the outbox and is kept ([records and sync](../foundations/records-and-sync.md)). |
 | Server unreachable | No effect. | The write is queued; the screen already shows the new filter. |
 | Signed out | The app returns to sign-in. | The change is lost. |
 | Key unavailable | Cannot happen. | Cannot happen. Tasks and preferences are not encrypted. |
-| Changed elsewhere | A new saved filter from another device replaces the shown one. | The user's unsaved filter stays on screen until it is saved, then replaces the other device's. |
+| Changed elsewhere | A new saved filter from another device or window replaces the shown one, except its text. | The user's unsaved filter stays on screen until it is saved, then replaces the other device's. |
 | Deleted elsewhere | If the chosen project is deleted, cards of that project are gone and the project part still applies, showing nothing. | Same. |
 | Input changes | No effect. | No effect. |
 
@@ -128,16 +128,16 @@ A stored filter with an unknown status, a missing part or a non-text value is re
 
 ## Edge cases
 
-- **The filter bar is closed while a filter applies.** The user sees fewer tasks than expected; only the highlighted filter button says why.
+- **The filter bar is closed while a filter applies.** The user sees fewer tasks than expected; only the highlighted filter button says why. Text never applies in Lists with the bar closed. A Task list widget with text starts with its bar closed.
 - **Tag list.** The "Tag" drop-down lists tags that are on at least one task. A saved tag that is on no task any more has no entry but still applies.
 - **A saved status of "Planned" or "Unscheduled"** hides every other task from the Tasks tab on every device until it is cleared.
 - **Filters do not look at subtasks.** Views show root tasks only ([subtasks](subtasks.md)); text in a subtask does not match its parent.
 - **"Search" is not the workspace search.** It only filters tasks already on this device and does not search pages ([search](../search/search.md)).
-- **Text is cut to 200 characters** when saved as a preference.
+- **Text of a Task list widget** goes with "Open list" to the tab it opens, and is empty there after a reload.
 
 ## Open questions and verification
 
 - **Whether members share one global filter** or each has their own is not confirmed.
-- Kept tests in `clients/app/test/task_filters.test.tsx`: "hides done tasks by default and shows them on request"; "filters by tag, project, priority and date range"; "searches title, notes and tags"; "normalizes unknown values"; "reports every change with the whole filter and clears". In `clients/app/test/views_screen.test.tsx`: "saves the global filter as a preference and applies it to the main tab"; "keeps a local filter to its own screen"; "saves a global filter change made just before the screen closes"; "does not carry a filter change into the workspace switched to"; "keeps the … status when a project chip is picked, except the inbox's"; "shows the search field on / and puts the letters typed next in it". No kept test covers the location and category matches or the 200 character limit.
+- Kept tests in `clients/app/test/task_filters.test.tsx`: "hides done tasks by default and shows them on request"; "filters by tag, project, priority and date range"; "searches title, notes and tags"; "normalizes unknown values"; "reports every change with the whole filter and clears". In `clients/app/test/views_screen.test.tsx`: "saves the global filter as a preference and applies it to the main tab"; "keeps typed text between screens, with the bar open, and drops it on a reload, which keeps the other parts"; "does not bring back text that an older version saved"; "does not carry typed text into the workspace switched to"; "clears the text and keeps the other parts when the bar of a … filter closes"; "opens the bar of a list opened with text"; "keeps a local filter to its own screen"; "saves a global filter change made just before the screen closes"; "does not carry a filter change into the workspace switched to"; "keeps the … status when a project chip is picked, except the inbox's"; "shows the search field on / and puts the letters typed next in it". In `clients/app/test/layout.test.js`: "opens … with its saved tag, and text only in the widget". In `clients/app/test/workspace.test.js`: "keeps text typed in a local tab through a sync, and saves the layout without it". No kept test covers the location and category matches or the 200 character limit.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

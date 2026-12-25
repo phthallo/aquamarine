@@ -36,6 +36,18 @@ export function normalizeFilter(filter: unknown): TaskFilter {
   return out;
 }
 
+// The text typed in the bar of the main Lists tab, kept for this visit to the
+// workspace and never saved. A store's `generation` changes with the
+// workspace and at sign-out.
+const TYPED = new WeakMap<Store, { generation: number; text: string }>();
+export function typedText(store: Store) {
+  const typed = TYPED.get(store);
+  return typed?.generation === store.generation ? typed.text : "";
+}
+export function keepTypedText(store: Store, text: string) {
+  TYPED.set(store, { generation: store.generation, text });
+}
+
 export function filterCount(filter: unknown) {
   const f = normalizeFilter(filter);
   return KEYS.filter((key) => f[key] !== EMPTY_FILTER[key]).length;

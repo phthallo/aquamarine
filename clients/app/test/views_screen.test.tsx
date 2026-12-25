@@ -45,6 +45,70 @@ describe("views screen filters", () => {
     expect(viewsScreen(store, nav, "list").filter.tag).toBe("home");
   });
 
+  const type = (el: HTMLElement, text: string) => {
+    const search = el.querySelector<HTMLInputElement>("input[type=search]")!;
+    search.value = text;
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const toggle = (el: HTMLElement) => el.querySelector<HTMLButtonElement>(".filter-btn")!.click();
+  const bar = (el: HTMLElement) => el.querySelector<HTMLInputElement>("input[type=search]")?.value ?? null;
+
+  it("keeps typed text between screens, with the bar open, and drops it on a reload, which keeps the other parts", async () => {
+    const { server, store } = await setup();
+    const main = viewsScreen(store, nav, "list");
+    pickTag(main.el, "home");
+    type(main.el, "milk");
+    main.dispose!();
+    main.el.remove();
+    const back = viewsScreen(store, nav, "list");
+    expect([titles(back.el), bar(back.el)]).toEqual([["Buy milk"], "milk"]);
+    await store.flush();
+    expect(server.me.account.preferences.task_filter).toMatchObject({ tag: "home", text: "" });
+
+    const again = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await again.refresh();
+    const reloaded = viewsScreen(again, nav, "list");
+    expect([reloaded.filter.tag, reloaded.filter.text, bar(reloaded.el)]).toEqual(["home", "", null]);
+  });
+
+  it("does not bring back text that an older version saved", async () => {
+    const server = fakeServer({ tasks: structuredClone(tasks), preferences: { task_filter: { status: "open", text: "report" } } });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const main = viewsScreen(store, nav, "list");
+    expect([titles(main.el), filterCount(main.filter)]).toEqual([["Buy milk", "Write report"], 0]);
+  });
+
+  it("does not carry typed text into the workspace switched to", async () => {
+    const { store } = await setup();
+    const main = viewsScreen(store, nav, "list");
+    pickTag(main.el, "");
+    type(main.el, "milk");
+    store.chooseWorkspace("a2");
+    main.dispose!();
+    main.el.remove();
+    expect(viewsScreen(store, nav, "list").filter.text).toBe("");
+  });
+
+  it.each(["global", "local"] as const)("clears the text and keeps the other parts when the bar of a %s filter closes", async (scope) => {
+    const { store } = await setup();
+    const { el } = viewsScreen(store, nav, "list", { scope });
+    pickTag(el, "home");
+    type(el, "report");
+    expect(titles(el)).toEqual([]);
+    toggle(el);
+    expect([titles(el), bar(el)]).toEqual([["Buy milk"], null]);
+    toggle(el);
+    expect(bar(el)).toBe("");
+    el.remove();
+  });
+
+  it("opens the bar of a list opened with text", async () => {
+    const { store } = await setup();
+    const { el } = viewsScreen(store, nav, "list", { scope: "local", filter: { text: "milk" } });
+    expect([titles(el), bar(el)]).toEqual([["Buy milk"], "milk"]);
+  });
+
   it("shows finished tasks in the board's Done column under the default Open filter, and nowhere in the planner", async () => {
     const server = fakeServer({ tasks: [...tasks, { id: "t3", title: "Filed taxes", status: "done", position: 3, board_column: 0, due_on: "2026-11-02", completed_at: "2026-11-02T10:00:00Z", tags: [] }] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });

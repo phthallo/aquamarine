@@ -78,6 +78,11 @@ export function emptyLayout(): Layout {
   return { tabs: [{ route: "today" }], active: 0, root: MAIN };
 }
 
+// Text typed in a Lists filter bar lasts for the visit, so a saved layout
+// opens without it. A Task list widget keeps its own.
+export const withoutText = (route: string | undefined, filter: any) =>
+  (filter?.text && route?.split("/")[0] === "tasks" ? { ...filter, text: "" } : filter);
+
 export function normalizeLayout(raw: unknown): Layout {
   const out = emptyLayout();
   if (!raw || typeof raw !== "object") return out;
@@ -85,7 +90,7 @@ export function normalizeLayout(raw: unknown): Layout {
   if (Array.isArray(data.tabs) && data.tabs.length) {
     out.tabs = data.tabs.filter((t: any) => t && typeof t.route === "string").map((t: any) => {
       const merged = currentRoute(t.route);
-      const filter = merged.filter || t.filter;
+      const filter = merged.filter || withoutText(merged.route, t.filter);
       return { route: merged.route, ...(filter ? { filter } : {}) };
     });
     if (!out.tabs.length) out.tabs = [{ route: "today" }];
@@ -97,7 +102,7 @@ export function normalizeLayout(raw: unknown): Layout {
 }
 
 function normalizeWidgets(raw: unknown): Widget[] {
-  return (Array.isArray(raw) ? raw : []).filter((w) => w && typeof w.kind === "string").map((w) => ({ ...w }));
+  return (Array.isArray(raw) ? raw : []).filter((w) => w && typeof w.kind === "string").map((w) => ({ ...w, ...(w.filter && { filter: withoutText(w.route, w.filter) }) }));
 }
 
 function normalizeNode(raw: any): LayoutNode | null {
