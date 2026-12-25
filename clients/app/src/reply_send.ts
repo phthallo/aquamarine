@@ -12,6 +12,8 @@ import { ApiError } from "./api";
 import { errorText, holdNote, notice, undoFirst } from "./notify";
 import { summaryText } from "./ai_session";
 import { openNeeds } from "./needs";
+import { retries } from "./note_words";
+import { DRAFTS, keepText, openText, unstored } from "./stored_text";
 
 export const WAIT_MS = 5000;
 // A wait that ends this much later than it should ran in a page the system
@@ -48,7 +50,7 @@ const cards = new Map<string, Sent>();
 
 function put<T>(map: ReadonlyMap<string, T>, id: string, value: T | null) {
   const next = new Map(map);
-  if (value) next.set(id, value);
+  if (value != null) next.set(id, value);
   else next.delete(id);
   return next;
 }
@@ -59,25 +61,60 @@ export const flowOf = (id: string) => flows().get(id);
 export const conversationOf = (id: string) => conversations().get(id);
 
 // Edits not on the server yet, kept on this device: one made offline, or
-// still being typed.
-const DRAFTS = "aquamarine.reply-drafts";
+// still being typed. `sealed` (stored_text.ts) in place of `text` unless the
+// notes of its workspace, `account`, are known to be plain: the AI may have
+// quoted them. An earlier build's draft has no `account`.
+export interface StoredDraft { text?: string; sealed?: string; account?: string; at: number }
 const DRAFTS_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
-type Drafts = Record<string, { text: string; at: number }>;
-function loadDrafts(): Drafts {
+function loadDrafts(): Record<string, StoredDraft> {
   try {
-    const all = JSON.parse(localStorage.getItem(DRAFTS) || "{}") as Drafts;
+    const all = JSON.parse(localStorage.getItem(DRAFTS) || "{}") as Record<string, StoredDraft>;
     return Object.fromEntries(Object.entries(all).filter(([, d]) => d.at > Date.now() - DRAFTS_KEPT_MS));
   } catch { return {}; }
 }
-const [drafts, setDrafts] = createSignal<Drafts>(loadDrafts());
-export function setDraft(action: AiAction, text: string | null) {
+function storeDraft(id: string, draft: StoredDraft | null) {
   // Read again: another tab may have added one.
-  const { [action.id]: _, ...next } = loadDrafts();
-  if (text !== null && text !== action.reply!.text) next[action.id] = { text, at: Date.now() };
-  setDrafts(next);
+  const { [id]: stored, ...next } = loadDrafts();
+  // One stored late doesn't replace another tab's newer one. A time still to
+  // come is from before the clock was set back.
+  if (draft && stored && stored.at > draft.at && stored.at <= Date.now()) return;
+  if (draft) next[id] = draft;
   try { localStorage.setItem(DRAFTS, JSON.stringify(next)); } catch { /* storage unavailable */ }
 }
-export const draftOf = (action: AiAction) => drafts()[action.id]?.text ?? action.reply!.text;
+const [drafts, setDrafts] = createSignal<ReadonlyMap<string, string>>(new Map());
+// The sealed drafts this device had at start and could not open yet.
+const unopened = new Set<string>();
+for (const [id, { text }] of Object.entries(loadDrafts())) {
+  if (text != null) setDrafts((all) => put(all, id, text));
+  else unopened.add(id);
+}
+function openDrafts() {
+  for (const id of [...unopened]) {
+    unopened.delete(id);
+    const { sealed, account } = loadDrafts()[id] ?? {};
+    // Typed on or sent meanwhile.
+    if (!sealed || drafts().has(id)) continue;
+    openText(account ?? "", id, sealed).catch(() => null).then((text) => {
+      if (text == null || loadDrafts()[id]?.sealed !== sealed) unopened.add(id);
+      else if (!drafts().has(id)) setDrafts((all) => put(all, id, text));
+    });
+  }
+}
+openDrafts();
+retries.add(openDrafts);
+export function setDraft(store: Store, action: AiAction, text: string | null) {
+  const { id } = action;
+  const account = store.accountId ?? "";
+  const at = Date.now();
+  const kept = text !== action.reply!.text ? text : null;
+  setDrafts((all) => put(all, id, kept));
+  if (kept == null) {
+    unstored.delete(id);
+    return storeDraft(id, null);
+  }
+  void keepText(store, account, id, kept, (value) => storeDraft(id, { ...(value === kept ? { text: kept } : { sealed: value }), account, at }));
+}
+export const draftOf = (action: AiAction) => drafts().get(action.id) ?? action.reply!.text;
 
 const edit = async (store: Store, action: AiAction, text: string) => {
   const generation = store.generation;
@@ -85,7 +122,7 @@ const edit = async (store: Store, action: AiAction, text: string) => {
   if (store.stale(generation)) return;
   store.ai.set(edited);
   // Unless it was typed on meanwhile.
-  if (drafts()[action.id]?.text === text) setDraft(edited, null);
+  if (drafts().get(action.id) === text) setDraft(store, edited, null);
 };
 
 // Saves an edited draft. Without a connection it stays on this device and
@@ -265,7 +302,7 @@ function sent(p: Pick<Pending, "store" | "id" | "name" | "draft" | "generation">
     setFlow(p.id, null);
     setConversation(p.id, null);
     if (p.store.stale(p.generation)) return;
-    if (done.reply) setDraft(done, null);
+    if (done.reply) setDraft(p.store, done, null);
     show?.(p.name, link);
     p.store.ai.set(done);
   });

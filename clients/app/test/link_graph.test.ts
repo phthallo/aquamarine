@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, onTestFinished } from "vitest";
 import { render, cleanup, fireEvent, screen } from "@solidjs/testing-library";
 import { LinkGraphWidget } from "../src/screens/link_graph_widget";
 import { NoteLinks } from "../src/screens/note_links";
@@ -13,8 +13,8 @@ import { linkIndexFor, type IndexSource } from "../src/link_index";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import type { Page, Project, Task } from "../src/types";
 
-function workspace(pages: Partial<Page>[], extra: Record<string, string> = {}) {
-  const store = new Store(memoryStorage({ account: "a1", ...extra }));
+function workspace(pages: Partial<Page>[]) {
+  const store = new Store(memoryStorage({ account: "a1" }));
   for (const p of pages) store.pages.set(p.id!, { title: p.id!, tags: [], links: [], body: "", ...p } as Page);
   return store;
 }
@@ -64,14 +64,12 @@ describe("graphAround", () => {
     expect(g!.nodes.map((n) => n.id)).toEqual(["a", "b"]);
   });
 
-  it("draws tasks, events and records it links, and those that link it, as leaves", () => {
+  it("draws tasks, events and records it links, and those that link it, as leaves", async () => {
     const store = workspace([
       { id: "n", title: "N", body: "[@Anna](aquamarine:people/p1) and [Call](aquamarine:aquamarine/task-t1) and [x](aquamarine:aquamarine/note-m) and [Yard](aquamarine:aquamarine/project-pr1) and [Old](aquamarine:aquamarine/task-gone)" },
       { id: "m", title: "M" }
-    ], {
-      server: "https://s",
-      "link_index:https://s|a1": JSON.stringify({ sources: { "aquamarine/calendar_events": { e9: { at: "1", refs: ["aquamarine/note-n"], target: "aquamarine/event-e9", label: "Sealed dinner" } } } })
-    });
+    ]);
+    await linkIndexFor(store).linking(sealedEvents("e9", "Sealed dinner"), "aquamarine/note-n");
     store.tasks.set("t1", { id: "t1", title: "Call the bank", tags: [] } as unknown as Task);
     store.tasks.set("t2", { id: "t2", title: "Read N", tags: [], record_refs: ["aquamarine/note-n"] } as unknown as Task);
     store.projects.set("pr1", { id: "pr1", name: "Garden" } as unknown as Project);
@@ -338,7 +336,40 @@ describe("note footer links", () => {
   });
 });
 
+// One encrypted event that links the note "n".
+const sealedEvents = (id: string, title: string, stamped?: Promise<void>) => ({
+  key: "aquamarine/calendar_events", path: "/records", extensionId: "aquamarine", collection: "calendar_events",
+  api: { get: vi.fn(async (_: string, query: Record<string, string>) => query.stamps ? (await stamped, [{ id, updated_at: "1" }]) : [{ id, ciphertext: "x", key_version: 1 }]) },
+  keys: { openAll: async (rows: object[]) => rows.map((r) => ({ ...r, data: { title } })) },
+  entry: (_: string, data: Record<string, unknown>) => ({ refs: ["aquamarine/note-n"], target: `aquamarine/event-${id}`, label: String(data.title) })
+}) as unknown as IndexSource;
+
 describe("link index", () => {
+  it("keeps the titles of encrypted events in memory only, also through a switch and back", async () => {
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const store = new Store(storage, { fetch: fakeServer().fetch });
+    await store.refresh();
+    const source = sealedEvents("e1", "Secret dinner");
+    expect((await linkIndexFor(store).linking(source, "aquamarine/note-n")).map((e) => e.label)).toEqual(["Secret dinner"]);
+    await store.switchWorkspace("a2");
+    expect(linkIndexFor(store).known("aquamarine/note-n")).toEqual([]);
+    await store.switchWorkspace("a1");
+    expect(linkIndexFor(store).known("aquamarine/note-n")).toHaveLength(1);
+    await linkIndexFor(store).linking(source, "aquamarine/note-n");
+    // The second look read the stamps alone.
+    expect(source.api.get).toHaveBeenCalledTimes(3);
+    expect(Array.from({ length: storage.length }, (_, i) => storage.getItem(storage.key(i)!)).join()).not.toContain("Secret dinner");
+  });
+
+  it("deletes the index an earlier version stored, of every workspace, as the app loads", async () => {
+    onTestFinished(() => localStorage.clear());
+    localStorage.setItem("link_index:https://s|a1", "{}");
+    localStorage.setItem("link_index:https://s|a2", "{}");
+    vi.resetModules();
+    await import("../src/note_words");
+    expect(Object.keys({ ...localStorage })).toEqual([]);
+  });
+
   it("keeps nothing a catch-up still running at sign-out opened", async () => {
     const server = fakeServer();
     const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
@@ -346,17 +377,11 @@ describe("link index", () => {
     await store.refresh();
     let answer!: () => void;
     const stamped = new Promise<void>((r) => { answer = r; });
-    const source = {
-      key: "aquamarine/calendar_events", path: "/records", extensionId: "aquamarine", collection: "calendar_events",
-      api: { get: async (_: string, query: Record<string, string>) => query.stamps ? (await stamped, [{ id: "e1", updated_at: "1" }]) : [{ id: "e1", ciphertext: "x", key_version: 1 }] },
-      keys: { openAll: async (rows: object[]) => rows.map((r) => ({ ...r, data: { title: "Dinner" } })) },
-      entry: (_: string, data: Record<string, unknown>) => ({ refs: ["aquamarine/note-n"], target: "aquamarine/event-e1", label: String(data.title) })
-    } as unknown as IndexSource;
+    const source = sealedEvents("e1", "Dinner", stamped);
     const looking = linkIndexFor(store).linking(source, "aquamarine/note-n");
     await store.signOut();
     answer();
     await looking;
-    const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i)!);
-    expect(keys.filter((k) => k.startsWith("link_index:"))).toEqual([]);
+    expect(linkIndexFor(store).known("aquamarine/note-n")).toEqual([]);
   });
 });

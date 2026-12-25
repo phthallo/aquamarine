@@ -4,6 +4,7 @@
 // a keychain key has no `derive` here; a browser keeps a non-extractable
 // CryptoKey in IndexedDB.
 import * as cc from "./collection_crypto";
+import { openHeldOnDesktop } from "./account_keys";
 import { inTauri } from "./platform";
 import { request } from "./idb";
 
@@ -170,4 +171,25 @@ export function deviceKeys(): DeviceKeys {
   // The desktop's Rust side falls back to a file itself when the system has
   // no keychain, so the key never moves into the webview.
   return new DeviceKeys(inTauri() ? [keychainStore()] : [browser]);
+}
+
+// Text sealed to the device key; `device` is that key's public key.
+export interface HeldForm extends cc.HeldSeal { device: string }
+
+// Seals text kept on this device to the device's own key: a queued edit it
+// has no collection key to seal, or what stored_text.ts keeps. See heldAad.
+// Never makes a device key.
+export async function sealToDevice(devices: DeviceKeys, account: string, collection: string, id: string, json: string): Promise<HeldForm> {
+  // A key kept only in memory would be gone before the text could be opened.
+  const device = (await devices.keys()).find((k) => k.durable);
+  if (!device) throw new Error("this device has no lasting key");
+  const held = await cc.sealHeld(json, device.publicKey, cc.heldAad(account, collection, id, device.publicKey));
+  return { ...held, device: device.publicKey };
+}
+
+export async function openFromDevice(devices: DeviceKeys, account: string, collection: string, id: string, form: HeldForm): Promise<string> {
+  if (inTauri()) return openHeldOnDesktop(account, collection, id, form);
+  const device = (await devices.keys()).find((k) => k.publicKey === form.device);
+  if (!device?.derive) throw new Error("this device no longer has the key this edit was kept for");
+  return cc.openHeld(device.derive, form.device, form, cc.heldAad(account, collection, id, form.device));
 }

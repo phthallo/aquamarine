@@ -153,7 +153,7 @@ minutes first.
 
 | Method | Scope | Returns | Description |
 | --- | --- | --- | --- |
-| `settings.get()` | none | object | The extension's own saved settings, kept on this device for the open workspace. |
+| `settings.get()` | none | object | The extension's own saved settings, kept on this device for the open workspace. Fails while this device's key can't be read, as with a locked keychain, where notes are end-to-end encrypted. |
 | `settings.set(values)` | none | object | Replaces the extension's saved settings on this device for the open workspace. Signing out removes them. |
 
 ### `aquamarine.state`

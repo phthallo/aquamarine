@@ -3,59 +3,38 @@ import type { Store } from "./store";
 import { isNoteOrCanvas } from "./page_kind";
 import type { CalendarEvent, Page, Task } from "./types";
 
-// The notes, tasks and events opened on this device and the searches made on
-// it, newest first, which Search and the palette offer before anything is
-// typed. Kept per server and workspace, and never sent.
+// The notes, tasks and events opened on this device, newest first, which
+// Search and the palette offer before anything is typed. Kept per server and
+// workspace, and never sent.
 
 export type Opened = { kind: "page" | "task" | "event"; id: string };
 const KINDS: string[] = ["page", "task", "event"];
 
 const OPENED = 8;
-const SEARCHES = 5;
 const [version, setVersion] = createSignal(0);
 
-const key = (store: Store, part: string) => `aquamarine.${part}:${store.server}|${store.accountId}`;
-
-function read<T>(store: Store, part: string, valid: (v: unknown) => v is T): T[] {
-  version();
-  try {
-    const list: unknown = JSON.parse(localStorage.getItem(key(store, part)) || "[]");
-    return Array.isArray(list) ? list.filter(valid) : [];
-  } catch { return []; }
-}
-
-// Untracked: a screen opened inside an effect would otherwise re-run it.
-function update<T>(store: Store, part: string, valid: (v: unknown) => v is T, next: (list: T[]) => T[]) {
-  untrack(() => write(store, part, next(read(store, part, valid))));
-}
-
-function write(store: Store, part: string, list: unknown[]) {
-  try { localStorage.setItem(key(store, part), JSON.stringify(list)); } catch { /* storage unavailable */ }
-  setVersion((v) => v + 1);
-}
+const key = (store: Store) => `aquamarine.opened:${store.server}|${store.accountId}`;
 
 const isOpened = (v: unknown): v is Opened =>
   !!v && typeof v === "object" && KINDS.includes((v as Opened).kind) && typeof (v as Opened).id === "string";
-const isText = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
 
 export function noteOpened(store: Store, kind: Opened["kind"], id: string) {
   if (!store.accountId) return;
-  update(store, "opened", isOpened, (list) => [{ kind, id }, ...list.filter((o) => !(o.kind === kind && o.id === id))].slice(0, OPENED * 2));
+  // Untracked: a screen opened inside an effect would otherwise re-run it.
+  const list = untrack(() => openedRecently(store));
+  try {
+    localStorage.setItem(key(store), JSON.stringify([{ kind, id }, ...list.filter((o) => !(o.kind === kind && o.id === id))].slice(0, OPENED * 2)));
+  } catch { /* storage unavailable */ }
+  setVersion((v) => v + 1);
 }
 
 // Kept beyond what is shown, since an archived or deleted record drops out.
 function openedRecently(store: Store): Opened[] {
-  return read(store, "opened", isOpened);
-}
-
-export function noteSearched(store: Store, query: string) {
-  const q = query.trim();
-  if (!store.accountId || !q) return;
-  update(store, "searches", isText, (list) => [q, ...list.filter((s) => s.toLowerCase() !== q.toLowerCase())].slice(0, SEARCHES));
-}
-
-export function searchedRecently(store: Store): string[] {
-  return read(store, "searches", isText);
+  version();
+  try {
+    const list: unknown = JSON.parse(localStorage.getItem(key(store)) || "[]");
+    return Array.isArray(list) ? list.filter(isOpened) : [];
+  } catch { return []; }
 }
 
 export type RecentRow = { kind: "page"; page: Page } | { kind: "task"; task: Task } | { kind: "event"; event: CalendarEvent };

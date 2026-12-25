@@ -7,15 +7,23 @@ import { CORE, keysFor } from "../src/collection_keys";
 import * as cc from "../src/collection_crypto";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages, grant } from "./account_key_fixture";
+import { deviceKeys } from "../src/device_key";
+import { noteSearched, searchedRecently } from "../src/searches";
+import type { AiAction } from "../src/types";
 
 // jsdom has no IndexedDB, where a browser keeps its device key across a
 // restart; one key store serves every Store here, and its keys count as
 // lasting, as IndexedDB's would.
+const device = vi.hoisted(() => ({ keys: null as unknown, lasting: true, locked: false }));
 vi.mock("../src/device_key", async (load) => {
   const actual = await load<typeof import("../src/device_key")>();
-  const shared = actual.deviceKeys();
-  const keys = shared.keys.bind(shared);
-  shared.keys = async () => (await keys()).map((k) => ({ ...k, durable: true }));
+  const made = actual.deviceKeys();
+  const keys = made.keys.bind(made);
+  made.keys = async () => {
+    if (device.locked) throw new Error("locked");
+    return (await keys()).map((k) => ({ ...k, durable: device.lasting }));
+  };
+  const shared = (device.keys ??= made) as typeof made;
   return { ...actual, deviceKeys: () => shared };
 });
 
@@ -422,5 +430,265 @@ describe("encryption keys after a restart with no network", () => {
     await store.signOut();
     expect(storage.getItem("key_answers")).toBeNull();
     store.stop();
+  });
+});
+
+describe("words from notes in this device's plain storage", () => {
+  const PINNED = "encrypted_collections";
+  const pages = { [`${CORE}|pages`]: 1 };
+  const snapshot = (words: string) => JSON.stringify({ me: null, tasks: [{ id: "t1", title: "Task" }], pages: [{ id: "n1", title: words, body: words, updated_at: "1" }, { id: "n2", sealed: { id: "n2", ciphertext: "x", key_version: 1 } }] });
+  // Workspaces a1 and a2 were encrypted since; a3 is plain.
+  const KEPT: [string, (account: string, words: string) => [string, string]][] = [
+    ["searches", (a, words) => [`aquamarine.searches:https://old|${a}`, JSON.stringify([words])]],
+    ["answers about people", (a, words) => [`people-proposals.${a}`, JSON.stringify([{ extensionId: "personal", id: "people", text: words, day: "2026-12-25" }])]],
+    ["extension settings", (a, words) => [`ext_settings:${a}:probe`, JSON.stringify({ last: words })]],
+    ["snapshots", (a, words) => [`snapshot:https://s|${a}`, snapshot(words)]]
+  ];
+  const DRAFTS = "aquamarine.reply-drafts";
+  const all = () => Object.entries({ ...localStorage }).map(([k, v]) => `${k}=${v}`).join("\n");
+  const reply = (id: string) => ({ id, arguments: {}, reply: { text: "Hi", field: "text" } }) as unknown as AiAction;
+
+  function begin() {
+    localStorage.clear();
+    Object.assign(device, { lasting: true, locked: false });
+    onTestFinished(() => { localStorage.clear(); Object.assign(device, { lasting: true, locked: false }); });
+    return deviceKeys().create();
+  }
+  const pinnedElsewhere = (pins: object) => {
+    localStorage.setItem(PINNED, JSON.stringify(pins));
+    window.dispatchEvent(new StorageEvent("storage", { key: PINNED, storageArea: localStorage }));
+  };
+  const signedInHere = async (server: ReturnType<typeof fakeServer>, more: Record<string, string> = {}) => {
+    for (const [k, v] of Object.entries({ ...signedIn, ...more })) localStorage.setItem(k, v);
+    const store = new Store(localStorage, { fetch: server.fetch });
+    onTestFinished(() => store.stop());
+    await store.refresh();
+    await keysFor(store).ready();
+    return store;
+  };
+
+  describe.each([
+    ["as the app loads, signed out", async () => { vi.resetModules(); await import("../src/collection_keys"); }],
+    ["when another window recorded the encryption", async () => { window.dispatchEvent(new StorageEvent("storage", { key: PINNED })); }]
+  ])("%s", (_, learn) => {
+    it.each(KEPT)("takes %s out for every workspace recorded as encrypted, and no other", async (_name, at) => {
+      await begin();
+      for (const account of ["a1", "a2", "a3"]) localStorage.setItem(...at(account, `secret-${account}`));
+      localStorage.setItem(PINNED, JSON.stringify({ a1: pages, a2: pages, a3: {} }));
+      await learn();
+      await vi.waitFor(() => expect(all()).not.toMatch(/secret-a[12]/));
+      expect(localStorage.getItem(at("a3", "")[0])).toBe(at("a3", "secret-a3")[1]);
+    });
+
+    it("seals reply drafts, those with no workspace too, and opens them again after a restart", async () => {
+      await begin();
+      const at = Date.now();
+      localStorage.setItem(DRAFTS, JSON.stringify({ old: { text: "secret old", at }, r1: { text: "secret one", account: "a1", at }, r3: { text: "plain three", account: "a3", at } }));
+      localStorage.setItem(PINNED, JSON.stringify({ a1: pages, a3: {} }));
+      await learn();
+      await vi.waitFor(() => expect(all()).not.toContain("secret"));
+      expect(all()).toContain("plain three");
+      vi.resetModules();
+      const { draftOf } = await import("../src/reply_send");
+      await vi.waitFor(() => expect(["old", "r1", "r3"].map((id) => draftOf(reply(id)))).toEqual(["secret old", "secret one", "plain three"]));
+    });
+  });
+
+  it("leaves settings and drafts as they are on a device with no lasting key", async () => {
+    await begin();
+    device.lasting = false;
+    const drafts = JSON.stringify({ r1: { text: "secret", account: "a1", at: Date.now() } });
+    localStorage.setItem(DRAFTS, drafts);
+    localStorage.setItem("ext_settings:a1:probe", "{\"last\":\"secret\"}");
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    onTestFinished(() => warned.mockRestore());
+    pinnedElsewhere({ a1: pages });
+    await vi.waitFor(() => { for (const key of [DRAFTS, "ext_settings:a1:probe"]) expect(warned).toHaveBeenCalledWith(`${key} could not be sealed`, expect.anything()); });
+    expect(localStorage.getItem(DRAFTS)).toBe(drafts);
+    expect(localStorage.getItem("ext_settings:a1:probe")).toBe("{\"last\":\"secret\"}");
+  });
+
+  it("starts when local storage can't be read", async () => {
+    const broken = vi.spyOn(window, "localStorage", "get").mockImplementation(() => { throw new Error("denied"); });
+    onTestFinished(() => broken.mockRestore());
+    vi.resetModules();
+    await import("../src/reply_send");
+    const { noteSearched, searchedRecently } = await import("../src/searches");
+    const store = { server: "https://s", accountId: "a1", read: () => null } as unknown as Store;
+    noteSearched(store, "secret");
+    expect(searchedRecently(store)).toEqual(["secret"]);
+  });
+
+  it("keeps searches for the session, newest first, through a switch and back, and stores none", async () => {
+    await begin();
+    const store = await signedInHere(fakeServer());
+    noteSearched(store, "first secret");
+    noteSearched(store, "second secret");
+    expect(all()).toContain("second secret");
+    pinnedElsewhere({ a1: pages, a2: {} });
+    noteSearched(store, "third secret");
+    expect(searchedRecently(store)).toEqual(["third secret", "second secret", "first secret"]);
+    await store.switchWorkspace("a2");
+    expect(searchedRecently(store)).toEqual([]);
+    noteSearched(store, "plain");
+    await store.switchWorkspace("a1");
+    expect(searchedRecently(store)).toEqual(["third secret", "second secret", "first secret"]);
+    expect(all()).not.toContain("secret");
+    expect(localStorage.getItem("aquamarine.searches:https://s|a2")).toBe('["plain"]');
+  });
+
+  it("seals a reply draft as it is typed, and drops it once it is the saved text again", async () => {
+    await begin();
+    const { draftOf, setDraft } = await import("../src/reply_send");
+    const store = await signedInHere(fakeServer());
+    setDraft(store, reply("r1"), "first secret");
+    expect(all()).toContain("first secret");
+    pinnedElsewhere({ a1: pages });
+    setDraft(store, reply("r1"), "second secret");
+    setDraft(store, reply("r1"), "third secret");
+    expect(draftOf(reply("r1"))).toBe("third secret");
+    await vi.waitFor(() => expect(all()).not.toContain("secret"));
+    vi.resetModules();
+    const restarted = await import("../src/reply_send");
+    await vi.waitFor(() => expect(restarted.draftOf(reply("r1"))).toBe("third secret"));
+    setDraft(store, reply("r1"), "fourth secret");
+    setDraft(store, reply("r1"), "Hi");
+    await new Promise((done) => setTimeout(done, 50));
+    expect(localStorage.getItem(DRAFTS)).toBe("{}");
+  });
+
+  // The modules as after a restart: nothing of the last run in memory.
+  async function startedAgain() {
+    vi.resetModules();
+    // The store test/setup.ts mocks outlives a reset. One import after the
+    // other: together they wait for each other.
+    vi.doUnmock("../src/store");
+    const { Store } = await import("../src/store");
+    const { keysFor } = await import("../src/collection_keys");
+    const replies = await import("../src/reply_send");
+    const searches = await import("../src/searches");
+    for (const [k, v] of Object.entries(signedIn)) localStorage.setItem(k, v);
+    const store = new Store(localStorage, { fetch: fakeServer().fetch });
+    onTestFinished(() => store.stop());
+    return { store, keys: keysFor(store), ...replies, ...searches };
+  }
+  type App = Awaited<ReturnType<typeof startedAgain>>;
+  const quiet = () => {
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    onTestFinished(() => warned.mockRestore());
+    return warned;
+  };
+
+  it.each<[string, (app: App) => unknown]>([
+    ["at the next sync", (app) => app.store.sync()],
+    ["once the keys load", (app) => app.keys.ready(true)],
+    ["at the next change", (app) => app.setDraft(app.store, reply("r2"), "other secret")]
+  ])("stores a draft typed while the device key could not be read, %s", async (_, chance) => {
+    await begin();
+    const warned = quiet();
+    const app = await startedAgain();
+    await app.store.refresh();
+    await app.keys.ready();
+    pinnedElsewhere({ a1: pages });
+    app.setDraft(app.store, reply("r1"), "old secret");
+    await vi.waitFor(() => expect(all()).toContain("sealed:"));
+    const before = localStorage.getItem(DRAFTS)!;
+    device.locked = true;
+    app.setDraft(app.store, reply("r1"), "new secret");
+    await vi.waitFor(() => expect(warned).toHaveBeenCalledWith(expect.stringContaining("r1 is in memory only")));
+    expect(localStorage.getItem(DRAFTS)).toBe(before);
+    device.locked = false;
+    await chance(app);
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(DRAFTS)!).r1).not.toEqual(JSON.parse(before).r1));
+    expect(all()).not.toContain("secret");
+    const { draftOf } = await startedAgain();
+    await vi.waitFor(() => expect(draftOf(reply("r1"))).toBe("new secret"));
+  });
+
+  it("stores a search and a draft made before the keys loaded once the notes are known to be plain", async () => {
+    await begin();
+    quiet();
+    device.lasting = false;
+    const searches = "aquamarine.searches:https://s|a1";
+    localStorage.setItem(searches, '["older"]');
+    const app = await startedAgain();
+    app.noteSearched(app.store, "lunch");
+    app.setDraft(app.store, reply("r1"), "typed early");
+    await new Promise((done) => setTimeout(done));
+    await app.store.switchWorkspace("a2");
+    await app.keys.ready();
+    expect(all()).not.toMatch(/lunch|typed early/);
+    await app.store.switchWorkspace("a1");
+    await app.keys.ready();
+    expect(localStorage.getItem(searches)).toBe('["lunch","older"]');
+    expect(localStorage.getItem("aquamarine.searches:https://s|a2")).toBeNull();
+    expect(JSON.parse(localStorage.getItem(DRAFTS)!).r1).toMatchObject({ text: "typed early", account: "a1" });
+    const again = await startedAgain();
+    expect(again.searchedRecently(again.store)).toEqual(["lunch", "older"]);
+    expect(again.draftOf(reply("r1"))).toBe("typed early");
+  });
+
+  it("stores no early search or draft in plain text when the notes turn out to be encrypted", async () => {
+    await begin();
+    quiet();
+    device.lasting = false;
+    const app = await startedAgain();
+    app.noteSearched(app.store, "secret lunch");
+    app.setDraft(app.store, reply("r1"), "secret draft");
+    // Its storage event has not arrived yet.
+    localStorage.setItem(PINNED, JSON.stringify({ a1: pages }));
+    await app.store.refresh();
+    await app.keys.ready();
+    expect(all()).not.toContain("secret");
+    expect(app.searchedRecently(app.store)).toEqual(["secret lunch"]);
+    expect(app.draftOf(reply("r1"))).toBe("secret draft");
+  });
+
+  it("opens a draft whose key could not be read at start once it can, but not over one typed since", async () => {
+    await begin();
+    quiet();
+    localStorage.setItem(PINNED, JSON.stringify({ a1: pages }));
+    const first = await startedAgain();
+    first.setDraft(first.store, reply("r1"), "secret one");
+    first.setDraft(first.store, reply("r2"), "secret two");
+    await vi.waitFor(() => expect(Object.keys(JSON.parse(localStorage.getItem(DRAFTS)!))).toHaveLength(2));
+    device.locked = true;
+    const app = await startedAgain();
+    app.setDraft(app.store, reply("r2"), "typed since");
+    await new Promise((done) => setTimeout(done, 20));
+    expect(app.draftOf(reply("r1"))).toBe("Hi");
+    device.locked = false;
+    await app.store.sync();
+    await vi.waitFor(() => expect(app.draftOf(reply("r1"))).toBe("secret one"));
+    expect(app.draftOf(reply("r2"))).toBe("typed since");
+    const again = await startedAgain();
+    await vi.waitFor(() => expect(["r1", "r2"].map((id) => again.draftOf(reply(id)))).toEqual(["secret one", "typed since"]));
+  });
+
+  it("writes no plain snapshot that was waiting when another window recorded the encryption", async () => {
+    await begin();
+    const store = await signedInHere(fakeServer({ pages: [{ id: "n1", title: "lunch", body: "" }] }));
+    await store.saveNow();
+    store.pages.set("n1", { ...store.pages.get("n1")!, title: "roast dinner" });
+    await store.snapshot();
+    // Its storage event has not arrived yet.
+    localStorage.setItem(PINNED, JSON.stringify({ a1: pages }));
+    const refreshed = "refreshed_at:https://s|a1";
+    await vi.waitFor(() => expect(localStorage.getItem(refreshed) == null || all().includes("roast")).toBe(true));
+    expect(all()).not.toContain("roast");
+  });
+
+  it("writes no plain snapshot over a sealed one while another window has recorded the encryption", async () => {
+    await begin();
+    const server = fakeServer({ pages: [{ id: "n1", title: "secret lunch", body: "" }] });
+    const store = await signedInHere(server);
+    await store.saveNow();
+    expect(all()).toContain("secret lunch");
+    pinnedElsewhere({ a1: pages });
+    store.pages.set("n1", { ...store.pages.get("n1")!, title: "secret dinner" });
+    await store.snapshot();
+    await store.saveNow();
+    expect(all()).not.toContain("secret");
+    expect(store.pages.get("n1")!.title).toBe("secret dinner");
   });
 });

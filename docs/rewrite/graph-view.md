@@ -39,7 +39,7 @@ One function, `graphAround(store, pageId, depth): { nodes, edges }`, in a new `c
 
 - Note to note: wikilinks, from `store.linksOf` and `store.linkResolver()`. A name with no matching note becomes a "missing" node. Clicking it creates the note, as the Links widget does now (`nav.newPage`).
 - Note to task, event or record: core references (`clients/app/src/links.ts`, `parseCoreRef`) and extension record references (`clients/app/src/references.ts`). They are drawn as leaf nodes with their kind's icon. They are not followed further out.
-- Encrypted events and records: their outgoing links come from `clients/app/src/link_index.ts`, which already opens only changed rows on the device. The graph reads the index; it never opens rows itself.
+- Encrypted events and records: their outgoing links come from `clients/app/src/link_index.ts`, which already opens only changed rows on the device. The index is in memory only, so the first look at a note's links in a session builds it. The graph reads the index; it never opens rows itself.
 - Left out: archived notes, conflict copies, templates. Daily notes are included at one step and folded into one "N daily notes" node at two steps.
 - Tags are nodes only with the "Tags" filter on (since 2026-12-21; off by default).
 - Cap: at most 40 nodes. Past that, the outer ring is folded into a "+N more" node that opens a list.

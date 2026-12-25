@@ -34,7 +34,7 @@ Leaving the box empty, with no filter chosen, shows no results. Instead it shows
 - "Recent": the last 8 notes and tasks opened on this device that are still there (archived notes and deleted records drop out);
 - "Searches": the last 5 searches on this device whose results were opened, by click or Enter. Clicking one searches it again.
 
-Both lists are kept per server and workspace on this device and never sent. With nothing recent, only the chips show. Opening and leaving does nothing else.
+Both lists are kept per server and workspace on this device and never sent. Where notes are encrypted, the searches are kept in memory only, so they last until the window closes. With nothing recent, only the chips show. Opening and leaving does nothing else.
 
 ### Becoming extended
 

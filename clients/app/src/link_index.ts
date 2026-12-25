@@ -1,7 +1,8 @@
-// What this device's encrypted events and records link, kept in storage so
-// that finding links reads only the rows changed since the last look. The
-// server cannot read these links; it lists each encrypted row's id and
-// updated_at, and this device opens only the rows that are new or changed.
+// What this device's encrypted events and records link, so that finding
+// links reads only the rows changed since the last look. In memory only: it
+// holds their titles. The server cannot read these links; it lists each
+// encrypted row's id and updated_at, and this device opens only the rows
+// that are new or changed.
 import type { Api } from "./api";
 import type { Store } from "./store";
 import type { CollectionKeys, StoredRecord } from "./collection_keys";
@@ -22,8 +23,7 @@ export interface IndexSource {
 
 const BATCH = 100;
 
-// `account`: the workspace it is kept for, in memory only.
-interface Saved { account: string | null; sources: Record<string, Record<string, IndexEntry>> }
+type Sources = Record<string, Record<string, IndexEntry>>;
 
 const INDEXES = new WeakMap<Store, LinkIndex>();
 
@@ -39,59 +39,52 @@ export function forgetLinkIndex(store: Store) {
 
 class LinkIndex {
   private store: Store;
-  private saved: Saved;
+  // By workspace, for a switch and back.
+  private indexes = new Map<string | null, Sources>();
+  private account: string | null = null;
   private looks = new Map<string, Promise<void>>();
 
   constructor(store: Store) {
     this.store = store;
-    this.saved = this.read();
   }
 
-  // The index kept for the open workspace.
-  private read(): Saved {
+  private current(): Sources {
     const account = this.store.accountId;
-    try {
-      const raw = JSON.parse((account && this.store.read(this.store.copyKey("link_index"))) || "null") as Saved | null;
-      if (raw?.sources && typeof raw.sources === "object") return { account, sources: raw.sources };
-    } catch { /* an unreadable index is rebuilt */ }
-    return { account, sources: {} };
-  }
-
-  private current() {
-    if (this.saved.account === this.store.accountId) return this.saved;
-    this.looks.clear();
-    return (this.saved = this.read());
+    if (account !== this.account) this.looks.clear();
+    this.account = account;
+    let sources = this.indexes.get(account);
+    if (!sources) this.indexes.set(account, (sources = {}));
+    return sources;
   }
 
   // The rows of `source` that link `ref`, once the index has caught up.
   async linking(source: IndexSource, ref: string): Promise<IndexEntry[]> {
-    this.current();
     await this.update(source);
-    return Object.values(this.current().sources[source.key] || {}).filter((e) => e.refs.includes(ref));
+    return Object.values(this.current()[source.key] || {}).filter((e) => e.refs.includes(ref));
   }
 
   // The rows of every source that linked `ref` when the index last caught
   // up, read without asking the server or opening any row.
   known(ref: string): IndexEntry[] {
-    return Object.values(this.current().sources).flatMap((rows) => Object.values(rows).filter((e) => e.refs.includes(ref)));
+    return Object.values(this.current()).flatMap((rows) => Object.values(rows).filter((e) => e.refs.includes(ref)));
   }
 
   // Looks at the same source share one request while it runs.
   private update(source: IndexSource) {
+    const sources = this.current();
     const running = this.looks.get(source.key);
     if (running) return running;
-    const done = this.catchUp(source).finally(() => this.looks.delete(source.key));
+    const done = this.catchUp(source, sources).finally(() => this.looks.delete(source.key));
     this.looks.set(source.key, done);
     return done;
   }
 
   // Lands in the index of the workspace it started in, even after a switch,
   // but not after a sign-out or into another person's session.
-  private async catchUp(source: IndexSource) {
-    const saved = this.saved;
+  private async catchUp(source: IndexSource, sources: Sources) {
     const token = this.store.token;
     const stamps = await source.api.get<{ id: string; updated_at: string }[]>(source.path, { stamps: "1" });
-    const old = saved.sources[source.key] || {};
+    const old = sources[source.key] || {};
     const next: Record<string, IndexEntry> = {};
     const stale: { id: string; updated_at: string }[] = [];
     for (const s of stamps) {
@@ -110,8 +103,7 @@ class LinkIndex {
       }
     }
     if (this.store.token !== token) return;
-    saved.sources[source.key] = next;
-    this.store.writeCopy("link_index", JSON.stringify({ sources: saved.sources }), saved.account);
+    sources[source.key] = next;
   }
 }
 

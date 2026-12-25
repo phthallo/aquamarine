@@ -4,7 +4,7 @@ import { POLICY_KINDS, type PolicyKind } from "./suggest_policy";
 import type { SuggestionSubject } from "./types";
 import { countSuggestion } from "./suggest_setting";
 import { keysFor } from "./collection_keys";
-import { holdWords, noteWords, storeWords } from "./note_words";
+import { changeRows, noteWords } from "./note_words";
 import { recordDecision } from "./suggest_decisions";
 import { PERSON_RULES } from "./ai_answers";
 import { addsWords, onlyDays } from "./suggest_subject";
@@ -80,17 +80,8 @@ export function askLater(store: Store): AskLater[] {
 // Whether some of the list is in memory only, as where notes are encrypted.
 export const onlyHere = (store: Store) => parts(store.accountId ?? "").memory.length > 0;
 
-// Takes rows off the list and adds `added`. Off the list is off storage at
-// once, also before it is known whether the notes are encrypted; rows are
-// added to storage only when `plain`.
 function change(store: Store, account: string, out: (a: AskLater) => boolean, added: AskLater[] = [], plain = false) {
-  const { stored, memory } = parts(account);
-  if (!added.length && ![...stored, ...memory].some(out)) return;
-  const left = stored.filter((a) => !out(a));
-  const rest = [...memory.filter((a) => !out(a)), ...added].slice(-LIMIT);
-  if (plain) storeWords(KEY, account, [...left, ...rest].slice(-LIMIT));
-  else if (left.length < stored.length) storeWords(KEY, account, left);
-  holdWords(KEY, account, plain ? null : rest);
+  if (!changeRows(KEY, account, parts(account), out, added, plain, LIMIT)) return;
   setVersion((n) => n + 1);
   store.changed();
 }

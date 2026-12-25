@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, onTestFinished } from "vitest";
+import { DeviceKeys, deviceKeys, type DeviceKey } from "../src/device_key";
+import { openText } from "../src/stored_text";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -2124,6 +2126,45 @@ describe("the aquamarine object", () => {
     await call("records.update", "books", book.id, { read: true });
     await host.runCommand("probe", "next");
     expect(opened).toEqual(["ext/reading-list/books/new", `ext/reading-list/books/${book.id}`, "ext/reading-list/books/new"]);
+  });
+
+  it("seals settings and keeps an answer about people in memory once notes are encrypted, and removes settings on sign-out", async () => {
+    // jsdom has no IndexedDB, so a lasting device key is one kept in memory.
+    const lasting = vi.spyOn(DeviceKeys.prototype, "keys");
+    const made = (await deviceKeys().create()) as DeviceKey;
+    lasting.mockImplementation(async () => [{ ...made, durable: true }]);
+    onTestFinished(() => lasting.mockRestore());
+    localStorage.clear();
+    const { call, host, store } = await running("", []);
+    const key = "ext_settings:a1:probe";
+    await call("settings.set", { last: "secret one" });
+    expect(store.read(key)).toContain("secret one");
+    const pinned = { a1: { "aquamarine|pages": 1 } };
+    store.write("encrypted_collections", JSON.stringify(pinned));
+    await Promise.all([call("settings.set", { last: "secret two" }), call("settings.set", { last: "secret three" })]);
+    expect(store.read(key)).toMatch(/^sealed:/);
+    expect(await call("settings.get")).toEqual({ last: "secret three" });
+
+    lasting.mockResolvedValue([made]);
+    await call("settings.set", { last: "secret four" });
+    expect(await call("settings.get")).toEqual({ last: "secret four" });
+    const old = store.read(key);
+    expect(old).not.toContain("secret");
+    lasting.mockResolvedValue([{ ...made, durable: true }]);
+    await store.sync();
+    await vi.waitFor(() => expect(store.read(key)).not.toBe(old));
+    expect(await openText("a1", key, store.read(key)!)).toBe('{"last":"secret four"}');
+
+    const inMemory = () => (host as any).savedProposals().memory.filter((p: { extensionId: string }) => p.extensionId === "probe");
+    (host as any).changeProposals(() => false, [{ extensionId: "probe", id: "people", text: "Sam, my sister", day: "2026-11-03", question: "", places: [] }]);
+    expect(inMemory()).toHaveLength(1);
+    expect(localStorage.getItem("people-proposals.a1")).toBeNull();
+    host.endPeopleProposal("probe", "people");
+    expect(inMemory()).toEqual([]);
+
+    await store.signOut();
+    await settle();
+    expect(store.read(key)).toBeNull();
   });
 
   it("keeps per-extension settings and opens routes only from a command", async () => {
