@@ -721,8 +721,8 @@ pub(crate) async fn queue_pushes(
     changes: &[Value],
 ) -> Result<(), sqlx::Error> {
     // A failed push marks its connection `error`; later ones still go to it.
-    let connections: Vec<(Uuid, bool)> = sqlx::query_as(
-        "SELECT id, status IN ('connected', 'error') FROM connections \
+    let connections: Vec<(Uuid, String, bool)> = sqlx::query_as(
+        "SELECT id, provider, status IN ('connected', 'error') FROM connections \
          WHERE account_id = $1 ORDER BY id",
     )
     .bind(account_id)
@@ -731,8 +731,15 @@ pub(crate) async fn queue_pushes(
     for change in changes {
         // One job each, so that a retry reaches only the service that failed.
         // A delete also ends the link of a connection that is signed out.
-        for (connection, connected) in &connections {
+        for (connection, provider, connected) in &connections {
             if !connected && change["action"] != "deleted" {
+                continue;
+            }
+            // Slack hears only of a task's new status.
+            if provider == slack::KEY
+                && change["action"] != "deleted"
+                && !(change["record_type"] == "Task" && status_changed(change))
+            {
                 continue;
             }
             let mut args = change.clone();
@@ -743,6 +750,12 @@ pub(crate) async fn queue_pushes(
         }
     }
     Ok(())
+}
+
+fn status_changed(change: &Value) -> bool {
+    change["changed"]
+        .as_array()
+        .is_some_and(|keys| keys.iter().any(|k| k == "status"))
 }
 
 /// `Integrations::PushJob#perform`, for one connection.
@@ -766,9 +779,7 @@ pub(crate) async fn push(pool: &PgPool, args: &Value) -> Result<(), Failure> {
         record_type: args["record_type"].as_str().unwrap_or_default().to_string(),
         record_id,
         action: args["action"].as_str().unwrap_or_default().to_string(),
-        status_changed: args["changed"]
-            .as_array()
-            .is_some_and(|keys| keys.iter().any(|k| k == "status")),
+        status_changed: status_changed(args),
         change_id,
     };
     let Some(connection) = Connection::load(pool, connection_id).await? else {

@@ -479,7 +479,7 @@ fn signed(headers: &HeaderMap, body: &[u8]) -> bool {
     )
 }
 
-const KEY: &str = "slack";
+pub(super) const KEY: &str = "slack";
 
 const OAUTH: OAuth = OAuth {
     authorize: "https://slack.com/oauth/v2/authorize",
