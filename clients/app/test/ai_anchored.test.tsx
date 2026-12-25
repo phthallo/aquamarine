@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, it, expect, afterEach, beforeAll, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
+import { Api } from "../src/api";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
 import { keysFor } from "../src/collection_keys";
@@ -200,6 +203,35 @@ describe("the AI beside what it is about, on a wide window", () => {
     expect(cards().map((c) => [c.querySelector(".ai-prompt")!.textContent, c.querySelector("textarea")!.value])).toEqual([["book the flight", "half-typed"]]);
     expect(chats()[0]!.querySelector("textarea")!.value).toBe("");
     store.stop();
+  });
+
+  it("hides the round Ask AI button while the AI chat widget is open or loading, and shows it when the conversation couldn't be loaded", async () => {
+    const css = document.createElement("style");
+    css.textContent = readFileSync(resolve(__dirname, "../src/styles/ai_anchored.css"), "utf8");
+    document.head.append(css);
+    let fail!: (e: Error) => void;
+    const saved = vi.spyOn(Api.prototype, "aiConversation").mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    try {
+      const chat = { type: "leaf", widgets: [{ kind: "ai-chat", conversation: "c1" }], active: 0 };
+      const layout = { tabs: [{ route: "inbox" }], active: 0, root: { type: "split", dir: "row", sizes: [2, 1], children: [{ type: "main" }, chat] } };
+      const { store } = await open("inbox", { preferences: { layout } });
+      const hidden = () => getComputedStyle(document.querySelector(".ai-pill-ask")!).opacity === "0";
+      await vi.waitFor(() => expect(saved).toHaveBeenCalledWith("c1"));
+      expect(hidden()).toBe(true);
+
+      fail(new Error("offline"));
+      const again = await vi.waitFor(() => button(document, "Try again") ?? Promise.reject(new Error("no Try again")));
+      expect(hidden()).toBe(false);
+
+      saved.mockResolvedValueOnce([]);
+      fireEvent.click(again);
+      await vi.waitFor(() => expect(document.querySelector(".ai-chat textarea")).not.toBeNull());
+      expect(hidden()).toBe(true);
+      store.stop();
+    } finally {
+      css.remove();
+      saved.mockRestore();
+    }
   });
 
   it("the keys for panes and the app work from the AI chat widget's box, and Ctrl+J leaves the full screen of another pane for it", async () => {

@@ -9,7 +9,6 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { Place, Thread } from "../ai_session";
 import { draftOf } from "../ai_drafts";
-import { chatPane } from "../ask_mode";
 import { motionOff } from "../eink";
 import { hasContent, mergeContext, routeHasText, sameRoute } from "../ai_session";
 import { useStore } from "../solid";
@@ -94,7 +93,7 @@ const FLASH_MS = 300;
 // The `data-ref` kind of the records each tool family changes.
 const RECORD_KIND: Record<string, string> = { tasks: "task", events: "event", notes: "page" };
 const STACK_SHOWN = 2;
-const PILL_PLACE = ["--ai-pill-bottom", "--ai-pill-right", "--ai-pill-width", "--ai-pill-rest"];
+const PILL_PLACE = ["--ai-pill-bottom", "--ai-pill-right", "--ai-pill-width"];
 
 type Box = { x: number; y: number; w: number; h: number };
 // Where `el` is drawn, for finding it after a reload: its pane, and its
@@ -194,25 +193,13 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
 
   // The open field sits bottom right. It moves up off any bar under it, such
   // as Today's write box (whose width it then takes) or a canvas's zoom
-  // control and pen tools; those carry data-bottom-chrome. Folded, it moves up
-  // only off the write box of the AI chat widget.
+  // control and pen tools; those carry data-bottom-chrome.
   let box: HTMLDivElement | undefined;
   const lift = () => {
     if (!box) return;
     for (const p of PILL_PLACE) box.style.removeProperty(p);
-    const open = box.matches(":focus-within, :has(textarea:not(:placeholder-shown))");
-    const pane = open ? undefined : chatPane();
-    pane?.style.removeProperty("--ai-pill-room");
-    const chat = pane?.querySelector(".composer")?.getBoundingClientRect();
-    if (!open && !chat?.width) return;
+    if (!box.matches(":focus-within, :has(textarea:not(:placeholder-shown))")) return;
     const r = box.getBoundingClientRect();
-    if (chat) {
-      if (!overlaps(boxOf(chat), boxOf(r))) return;
-      box.style.setProperty("--ai-pill-rest", `${Math.round(innerHeight - chat.top + 8)}px`);
-      // The end of the conversation scrolls clear of the pill.
-      pane!.style.setProperty("--ai-pill-room", `${Math.round(r.height + 8)}px`);
-      return;
-    }
     let top = Infinity;
     let right = -Infinity;
     let composer: DOMRect | undefined;
@@ -233,14 +220,6 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   };
   addEventListener("resize", lift);
   onCleanup(() => removeEventListener("resize", lift));
-  createEffect(() => {
-    const chat = chatPane();
-    if (!chat) return lift();
-    // Its first size is reported too, once it is laid out.
-    const sized = new ResizeObserver(lift);
-    for (const el of [chat, chat.querySelector(".composer")]) if (el) sized.observe(el);
-    onCleanup(() => sized.disconnect());
-  });
 
   // The knob's job is said once per device, the first time the pill gets focus.
   const [knobHint, setKnobHint] = createSignal(false);

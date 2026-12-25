@@ -1,11 +1,11 @@
-import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, Suspense } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, on, Show, Suspense } from "solid-js";
 import { Button } from "~/ui/button";
 import { Composer } from "~/ui/composer";
 import { DropdownMenuItem } from "~/ui/dropdown-menu";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
 import { draftOf } from "../ai_drafts";
 import { hasContent, mergeContext, type Thread } from "../ai_session";
-import { chatFocus, setChatFocus, setChatPane } from "../ask_mode";
+import { chatFocus, setChatFocus } from "../ask_mode";
 import { followBottom } from "../follow_bottom";
 import { keepFocus } from "../keep_focus";
 import { screenContext } from "../screen_context";
@@ -58,7 +58,7 @@ export function AiChatWidget(props: WidgetProps) {
         <DropdownMenuItem onSelect={() => props.nav.go("settings/history")}>History</DropdownMenuItem>
       </WidgetMenu>
       <Show when={thread()?.id} keyed fallback={
-        <WidgetBody><Show when={failed()} fallback={<WidgetEmpty text="Loading" />}>
+        <WidgetBody class={failed() ? undefined : "ai-chat-loading"}><Show when={failed()} fallback={<WidgetEmpty text="Loading" />}>
           <WidgetEmpty text="Couldn't load the conversation" action={<Button variant="link" size="sm" onClick={() => void load()}>Try again</Button>} />
         </Show></WidgetBody>
       }>{(id) => <Chat {...props} id={id} />}</Show>
@@ -122,11 +122,7 @@ function Chat(props: WidgetProps & { id: string }) {
   };
 
   return (
-    <WidgetBody class="ai-chat ai-convo" data-ai-ui role="group" aria-label="AI chat" tabIndex={-1} ref={(el: HTMLDivElement) => {
-      keepFocus(el, () => input.focus());
-      setChatPane(el);
-      onCleanup(() => setChatPane((now) => (now === el ? undefined : now)));
-    }}>
+    <WidgetBody class="ai-chat ai-convo" data-ai-ui role="group" aria-label="AI chat" tabIndex={-1} ref={(el: HTMLDivElement) => { keepFocus(el, () => input.focus()); }}>
       <div class="ai-thread" ref={(el) => { list = el; follow.watch(el); }} onScroll={follow.onScroll}>
         <Show when={hasContent(thread())}>
           <Suspense><Sealed store={props.store} thread={thread()} /></Suspense>

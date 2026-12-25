@@ -36,7 +36,7 @@
    over its box, which stays in view. */
 .widget-body.ai-chat { display: flex; flex-direction: column; overflow: hidden; }
 .ai-chat:focus { outline: none; }
-.ai-chat > .ai-thread { flex: 1 1 auto; min-height: 0; margin: 0 -12px; padding: 0 12px calc(8px + var(--ai-pill-room, 0px)); overflow: hidden auto; }
+.ai-chat > .ai-thread { flex: 1 1 auto; min-height: 0; margin: 0 -12px; padding: 0 12px 8px; overflow: hidden auto; }
 .ai-chat .ai-reply.prose { max-width: none; }
 .ai-chat .ai-prompt { white-space: normal; overflow-wrap: anywhere; }
 .ai-chat > :is(.ai-ask, .ai-context) { flex: none; }
