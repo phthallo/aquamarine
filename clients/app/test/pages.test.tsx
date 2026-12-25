@@ -1358,6 +1358,93 @@ describe("page", () => {
     localStorage.clear();
   }, 15000);
 
+  it("names the AI's suggestions kept for Needs you by what Add would do, and leaves out one that is only a date", async () => {
+    const page = (id: string, title: string) => ({ id, title, body: "", updated_at: "2026-11-01T10:00:00Z" });
+    const server = fakeServer({ pages: [page("ask2", "Week"), page("ask3", "Trip budget")], tasks: [] });
+    server.me.user.ai_enabled = true;
+    const line = "Dentist 2pm, ask about Trip budget, start Packing list, 17 Jan 2027";
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
+      const p = (JSON.parse(String(init.body)) as AiSuggestionRequest).paragraphs[0];
+      const found = (kind: string, words: string, fields: object) => ({ paragraph_id: p.id, span: [p.text.indexOf(words), p.text.indexOf(words) + words.length], kind, fields, blanks: [], confidence: 0.9, owner: 1, label: `${kind} · title ___` });
+      const suggestions = p.text === line ? [
+        found("event", "Dentist 2pm", { title: "Dentist", starts_at: "2027-01-17T14:00" }),
+        found("note", "Trip budget", { title: "Trip budget" }),
+        found("note", "Packing list", { title: "Packing list" }),
+        found("task", "17 Jan 2027", { title: "17 Jan 2027" })
+      ] : [];
+      return new Response(JSON.stringify({ suggestions }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    for (const kind of ["task", "event", "note", "link"] as const) saveAutonomy(store, kind, "ask");
+    const screen = pageScreen(store, nav, "ask2");
+    onTestFinished(() => localStorage.clear());
+    document.body.append(screen.el);
+    await wait(20);
+    await showMode(screen, "Source");
+    typeSource(screen.el, `${line}\n`);
+    await vi.waitFor(() => expect(screen.el.querySelector(".source-host .suggest-ai")).not.toBeNull(), { timeout: 8000 });
+    screen.dispose!();
+    expect(askLater(store).map((a) => a.label).sort()).toEqual(["Add event “Dentist”", "Add note “Packing list”", "Link “Trip budget”"]);
+  }, 15000);
+
+  it.each([
+    ["a task the device read", null, "Call the landlord on friday", "Link “Call the landlord”"],
+    ["a task the AI read", "task", "Phone the landlord", "Link “Phone the landlord”"],
+    ["an event the AI read", "event", "Phone the landlord", "Link “Phone the landlord”"],
+    ["a new task", null, "Water the plants on friday", "Add task “Water the plants”"]
+  ])("names %s for Needs you by its card's button", async (_, kind, line, label) => {
+    const server = fakeServer({ pages: [{ id: "ask4", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], tasks: [{ id: "t1", title: "Call the landlord", status: "inbox", position: 1, tags: [] }] });
+    server.me.user.ai_enabled = !!kind;
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
+      const p = (JSON.parse(String(init.body)) as AiSuggestionRequest).paragraphs[0];
+      const suggestion = { paragraph_id: p.id, span: [0, line.length], kind, fields: { title: line }, blanks: [], confidence: 0.8, owner: 1, label: "", same_as: { id: "t1", p: 0.85 } };
+      return new Response(JSON.stringify({ suggestions: p.text === line ? [suggestion] : [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    // With links off the card still links first.
+    saveAutonomy(store, "link", "off");
+    for (const k of ["task", "event"] as const) saveAutonomy(store, k, "ask");
+    const screen = pageScreen(store, nav, "ask4");
+    onTestFinished(() => localStorage.clear());
+    document.body.append(screen.el);
+    await wait(20);
+    await showMode(screen, "Source");
+    typeSource(screen.el, `${line}\n`);
+    await openDot(screen.el, /./);
+    expect(q<HTMLButtonElement>(panel(), ".sg-actions button").textContent).toBe(label.startsWith("Link") ? "Link" : "Add task");
+    screen.dispose!();
+    expect(askLater(store).map((a) => a.label)).toEqual([label]);
+  }, 15000);
+
+  it("keeps one of two tasks on the same day when the other is dismissed in Needs you, also once its sentence is edited", async () => {
+    const server = fakeServer({ pages: [{ id: "ask5", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    for (const kind of ["task", "event"] as const) saveAutonomy(store, kind, "ask");
+    onTestFinished(() => localStorage.clear());
+    const write = async (text: string, marks: string[]) => {
+      const screen = pageScreen(store, nav, "ask5");
+      document.body.append(screen.el);
+      await wait(20);
+      await showMode(screen, "Source");
+      typeSource(screen.el, text);
+      await vi.waitFor(() => expect(matched(screen.el)).toEqual(marks));
+      screen.dispose!();
+    };
+    await write("Call the landlord on friday\n\nWater the plants on friday\n", ["on friday", "on friday"]);
+    const titles = () => askLater(store).map((a) => a.about!.title);
+    expect(titles()).toEqual(["Call the landlord", "Water the plants"]);
+    dismissAskLater(store, askLater(store)[0]);
+    expect(titles()).toEqual(["Water the plants"]);
+    await store.flush();
+    await write("Please call teh landlord on friday\n\nWater the plants on friday\n", ["on friday"]);
+    expect(titles()).toEqual(["Water the plants"]);
+  }, 15000);
+
   it("keeps a suggestion set to Ask that is unanswered when the note closes for Needs you, until dismissed there", async () => {
     // Its own note: a note's decisions are kept for the session, and the
     // dismissal would hide the day in later tests of "p1".
@@ -1377,7 +1464,7 @@ describe("page", () => {
 
     const [held, ...more] = askLater(store);
     expect(more).toEqual([]);
-    expect(held).toMatchObject({ pageId: "ask1", text: "on friday" });
+    expect(held).toMatchObject({ pageId: "ask1", text: "on friday", label: `Add ${held.kind} “Call the landlord”` });
     expect(needsCount(store)).toBe(1);
     dismissAskLater(store, held);
     await store.flush();

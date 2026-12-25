@@ -9,7 +9,7 @@ import { followUps, stuckTasks } from "./task_agents";
 import { hostFor } from "./extensions/hosts";
 import { eventTimes } from "./event_times";
 import { dayOf } from "./zone";
-import { askLater } from "./ask_later";
+import { askKey, askLater } from "./ask_later";
 import { extensionTitle, hideUntilSent, kindsOf, kindSummary, laterDismissed, summaryText } from "./ai_session";
 import { fmtDate, fmtFullDate, noteTitle } from "./format";
 
@@ -95,7 +95,7 @@ export const laterKey = {
   found: (f: { key: string }) => `found:${f.key}`,
   file: (f: { key: string }) => `file:${f.key}`,
   question: (id: string) => `question:${id}`,
-  ask: (a: { pageId: string; key: string }) => `ask:${a.pageId}:${a.key}`,
+  ask: (a: Parameters<typeof askKey>[0]) => `ask:${askKey(a)}`,
   offer: (o: { extensionId: string; id: string }) => `offer:${o.extensionId}:${o.id}`,
   start: (w: { id: string }) => `start:${w.id}`
 };
