@@ -21,7 +21,7 @@ import { summaryText, type BulkVerb } from "../ai_session";
 import { fmtDate, localDay, noteTitle } from "../format";
 import { dayOf } from "../zone";
 import { pageOf } from "../filing";
-import { askLater, dismissAskLater } from "../ask_later";
+import { askDetail, askLater, askTitle, dismissAskLater } from "../ask_later";
 import { isTyping } from "../keys";
 import { nextTask } from "../next_task";
 import { listShortcut } from "../shortcuts";
@@ -385,7 +385,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
             add={(f) => props.store.captureChat.addFiling(f.key)} dismiss={(f) => props.store.captureChat.dismissFiling(f.key)}
             undo={(f) => props.store.captureChat.dismissFiling(f.key, (id) => props.nav.page(id))} />
           <Group title="Suggestions to answer" items={asks()} action="Open" keyOf={laterKey.ask}
-            label={(a) => `${a.label} in ${noteTitleOf(a.pageId)}`} detail={(a) => a.text} done={() => null}
+            label={(a) => askTitle(a, noteTitleOf(a.pageId))} detail={askDetail} done={() => null}
             add={async (a) => props.nav.page(a.pageId)} dismiss={async (a) => dismissAskLater(props.store, a)} />
         </Show>
         <Show when={status()}>

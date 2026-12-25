@@ -67,6 +67,10 @@ describe("a dismissed task or event", () => {
     const other: Proposed = { ...plan("task", "book the vet [on friday]", "Book the vet", FRI), key: "local|date|on friday" };
     const hides = (a: Proposed, b: Proposed) => isDismissed([row(a)], [], b, () => []);
     expect([hides(ai, device), hides(device, ai), hides(device, other)]).toEqual([true, true, false]);
+
+    // A second plan like it, of the same day, while the first is in the note.
+    const second = { ...plan("task", "call the landlord on friday\ncall the landlord about parking [on friday]", "Call the landlord about parking", FRI), key: device.key };
+    expect(isDismissed([row(device)], [], second, () => [second.rest])).toBe(false);
   });
 
   it("without a subject, as an earlier build kept it, is matched by its words", () => {
