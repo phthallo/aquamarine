@@ -1384,6 +1384,19 @@ fn sections_apart(env: &Env, services: &Services) -> Outcome {
         run(prep())?;
         waiting(&ws, start, count)?;
     }
+
+    // A fixed step replaces what its own earlier runs left, as "Run now"
+    // starts it here.
+    let stretch = append(json!({ "id": template }), "## Stretch\n\n- Ten minutes").1;
+    let fixed = json!({ "name": "Stretch", "instructions": null, "level": "ask",
+        "tool": "notes_append", "tool_arguments": stretch });
+    let fixed = ws.create("/workflows", fixed)?;
+    for count in [1, 2] {
+        ws.post(&format!("/workflows/{fixed}/run"), json!({}))?
+            .ok()?;
+        newest_run(&ws, &fixed, count)?;
+        waiting(&ws, "a fixed step", 12)?;
+    }
     Ok(())
 }
 
