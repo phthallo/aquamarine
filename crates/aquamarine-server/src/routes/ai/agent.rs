@@ -49,7 +49,7 @@ use super::{
 use crate::auth::Account;
 use crate::params;
 use crate::preferences;
-use crate::queue::{self, Failure, Job};
+use crate::queue::{self, Failure, Job, boxed};
 use crate::routes::tasks::Ws;
 use crate::routes::{journal_runs, workflow_keys, workflows};
 use crate::{ApiError, jobs, time};
@@ -657,13 +657,13 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     // A workflow's fixed step runs its one tool and reaches no model.
     let outcome = match step {
         None if let Some(steps) = steps => {
-            run_steps(pool, &run, &steps, &mut transcript, &mut shown, &mut at).await
+            boxed(|| run_steps(pool, &run, &steps, &mut transcript, &mut shown, &mut at)).await
         }
         Some(Err(message)) => Err(Stop::Provider(message.into())),
         Some(Ok(step)) => {
             at.tool = failure::name(&step.tool);
             let by = (run.id, run.user_id, run.account_id);
-            match fixed_step::run(pool, by, step).await {
+            match boxed(|| fixed_step::run(pool, by, step)).await {
                 Ok(Ok(reply)) => Ok((reply, None)),
                 Ok(Err(message)) => Err(Stop::Provider(message)),
                 Err(error) => {
@@ -674,7 +674,7 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
             }
         }
         None => {
-            let done = drive(pool, &run, &mut transcript, &mut shown, &mut at.tool).await;
+            let done = boxed(|| drive(pool, &run, &mut transcript, &mut shown, &mut at.tool)).await;
             if let Err(Stop::Provider(message)) = &done {
                 at.cause = Cause::said(message);
             }
@@ -682,7 +682,7 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
         }
     };
     let keyed = mode(&run.context).keyed;
-    end(pool, id, keyed, outcome, transcript, shown, at).await?;
+    boxed(|| end(pool, id, keyed, outcome, transcript, shown, at)).await?;
     Ok(())
 }
 
@@ -731,7 +731,7 @@ async fn run_steps(
                 let arguments = workflow_steps::fill(arguments, &outputs);
                 let saves = saves || notifies_now(&run.context, tool);
                 let step = fixed_step::Step::new(tool.clone(), arguments, saves, servers.clone());
-                match fixed_step::run(pool, by, step).await {
+                match boxed(|| fixed_step::run(pool, by, step)).await {
                     Ok(Ok(reply)) => reply,
                     Ok(Err(message)) => return Err(Stop::Provider(failed(&outputs, &message))),
                     Err(error) => {
@@ -747,7 +747,7 @@ async fn run_steps(
                     ..run.clone()
                 };
                 let mut turns = Vec::new();
-                let done = drive(pool, &step_run, &mut turns, shown, &mut at.tool).await;
+                let done = boxed(|| drive(pool, &step_run, &mut turns, shown, &mut at.tool)).await;
                 transcript.extend(turns);
                 match done {
                     Ok((reply, _)) => reply,

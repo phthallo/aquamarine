@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde_json::Value;
 use sqlx::PgPool;
 
-use crate::queue::Failure;
+use crate::queue::{Failure, boxed};
 use crate::routes::{self, ai};
 use crate::{integrations, mailer, reports, webhooks};
 
@@ -79,37 +79,39 @@ pub(crate) fn timeout(kind: &str) -> Duration {
 
 /// Runs one job.
 pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<(), Failure> {
-    match kind {
-        DELIVER_WEBHOOK => webhooks::deliver(pool, &args).await,
-        PUSH => integrations::push(pool, &args).await,
-        SYNC => integrations::sync(pool, &args).await,
-        SYNC_ALL => integrations::sync_all(pool).await,
-        PROCESS_INBOUND => integrations::process_inbound(pool, &args).await,
-        FEED_SYNC => integrations::feeds::perform(pool, &args).await,
-        AI_RUN => ai::agent::perform_job(pool, &args).await,
-        DAILY_REPORT => reports::daily(pool, &args).await,
-        WEEKLY_REPORT => reports::weekly(pool, &args).await,
-        SESSION_CLEANUP => session_cleanup(pool).await,
-        CHECK_PUBLISHING_DOMAIN => routes::publishing_domains::perform_check(pool, &args).await,
-        WORKFLOWS_DUE => routes::workflows::run_due(pool).await,
-        WORKFLOW_RETRY => routes::workflows::retry(pool, &args).await,
-        REMINDERS_DUE => crate::reminders::send_due(pool).await,
-        PUSH_NOTIFICATION => crate::push::deliver(pool, &args).await,
-        FOCUS_EXTEND_DUE => routes::focus::extend_due(pool).await,
-        HELD_DUE => ai::etiquette::save_held(pool).await,
-        AGENTS_WEEKLY => routes::agent_report::write_due(pool).await,
-        REVIEW_OVERLAP => ai::reviewer::merge_overlap(pool, &args).await,
-        SELF_TUNE => ai::self_tuning::tune(pool, &args).await,
-        AUTO_OFFER => ai::auto_offer::offer(pool, &args).await,
-        WORKFLOW_NOTICES => routes::workflow_notices::perform(pool, &args).await,
-        INSTANCE_STATS => crate::instance_stats::nightly(pool).await,
-        BROWSER_TURN => ai::browser::perform(pool, &args).await,
-        BROWSER_DUE => ai::browser::sweep(pool).await,
+    let args = &args;
+    let job = match kind {
+        DELIVER_WEBHOOK => boxed(|| webhooks::deliver(pool, args)),
+        PUSH => boxed(|| integrations::push(pool, args)),
+        SYNC => boxed(|| integrations::sync(pool, args)),
+        SYNC_ALL => boxed(|| integrations::sync_all(pool)),
+        PROCESS_INBOUND => boxed(|| integrations::process_inbound(pool, args)),
+        FEED_SYNC => boxed(|| integrations::feeds::perform(pool, args)),
+        AI_RUN => boxed(|| ai::agent::perform_job(pool, args)),
+        DAILY_REPORT => boxed(|| reports::daily(pool, args)),
+        WEEKLY_REPORT => boxed(|| reports::weekly(pool, args)),
+        SESSION_CLEANUP => boxed(|| session_cleanup(pool)),
+        CHECK_PUBLISHING_DOMAIN => boxed(|| routes::publishing_domains::perform_check(pool, args)),
+        WORKFLOWS_DUE => boxed(|| routes::workflows::run_due(pool)),
+        WORKFLOW_RETRY => boxed(|| routes::workflows::retry(pool, args)),
+        REMINDERS_DUE => boxed(|| crate::reminders::send_due(pool)),
+        PUSH_NOTIFICATION => boxed(|| crate::push::deliver(pool, args)),
+        FOCUS_EXTEND_DUE => boxed(|| routes::focus::extend_due(pool)),
+        HELD_DUE => boxed(|| ai::etiquette::save_held(pool)),
+        AGENTS_WEEKLY => boxed(|| routes::agent_report::write_due(pool)),
+        REVIEW_OVERLAP => boxed(|| ai::reviewer::merge_overlap(pool, args)),
+        SELF_TUNE => boxed(|| ai::self_tuning::tune(pool, args)),
+        AUTO_OFFER => boxed(|| ai::auto_offer::offer(pool, args)),
+        WORKFLOW_NOTICES => boxed(|| routes::workflow_notices::perform(pool, args)),
+        INSTANCE_STATS => boxed(|| crate::instance_stats::nightly(pool)),
+        BROWSER_TURN => boxed(|| ai::browser::perform(pool, args)),
+        BROWSER_DUE => boxed(|| ai::browser::sweep(pool)),
         MAGIC_LINK_MAIL | INVITATION_MAIL | DAILY_REPORT_MAIL | WEEKLY_REPORT_MAIL => {
-            mailer::deliver(pool, kind, &args).await
+            boxed(|| mailer::deliver(pool, kind, args))
         }
-        _ => Err(Failure::Fail(format!("unknown job {kind}"))),
-    }
+        _ => return Err(Failure::Fail(format!("unknown job {kind}"))),
+    };
+    job.await
 }
 
 /// What a job that failed for good leaves behind (Solid Queue's failed
