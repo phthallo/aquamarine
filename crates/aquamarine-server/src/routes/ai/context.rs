@@ -121,7 +121,7 @@ pub(super) async fn context_now(
         None => json!({ "receipts": [], "next": null }),
     };
     let needs = if asker.full {
-        json!(needs::count(conn, ws.account_id, asker.user).await?)
+        json!(needs::count(conn, ws.account_id, asker.user, ws.zone).await?)
     } else {
         Value::Null
     };

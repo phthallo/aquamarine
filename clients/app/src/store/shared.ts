@@ -299,6 +299,8 @@ export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?
   | { kind: "prefs"; prefs: Record<string, unknown> }
   // Changes to the `extensions` preference by id: an approval, or null to remove it.
   | { kind: "ext_approvals"; approvals: Record<string, unknown> }
+  // A card of Needs you, by key, put off until the day `back_on`; null takes that back.
+  | { kind: "need.snooze"; key: string; back_on: string | null }
   | ({ kind: "ext_record" } & ExtensionRecordWrite));
 
 // What a change of a task's notes is merged on. `base_notes`: the notes the

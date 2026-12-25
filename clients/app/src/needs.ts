@@ -5,12 +5,12 @@ import { createSignal } from "solid-js";
 import { ApiError, Superseded } from "./api";
 import type { Store } from "./store";
 import type { AiAction, AiRun, BrowserTask, FollowUp, LeftOffItem, RunFailure, StuckTask } from "./types";
-import { followUps, stuckTasks } from "./task_agents";
+import { followUps, refreshAgentCards, stuckTasks } from "./task_agents";
 import { hostFor } from "./extensions/hosts";
 import { eventTimes, nextTimes } from "./event_times";
 import { shiftDay } from "./recurrence";
 import { allDayDays, dayOf } from "./zone";
-import { askKey, askLater } from "./ask_later";
+import { askKey, askLater, type AskLater } from "./ask_later";
 import { extensionTitle, hideUntilSent, kindsOf, kindSummary, laterDismissed, summaryText } from "./ai_session";
 import { fmtDate, fmtFullDate, noteTitle } from "./format";
 
@@ -32,7 +32,7 @@ export function proposalSets(store: Store): AiAction[][] {
     const key = into ?? action.run_id ?? action.id;
     sets.set(key, [...(sets.get(key) ?? []), action]);
   }
-  return [...sets.values()];
+  return [...sets].filter(([key]) => awake(store, `changes:${key}`)).map(([, set]) => set);
 }
 
 // The run whose card shows this held change; null when its set stands alone.
@@ -62,7 +62,7 @@ export function heldSets(store: Store): AiAction[][] {
 // `workflow`: the group is a plain workflow's, keyed by its name.
 export type AgentRef = { id: string; name: string; workflow?: boolean };
 const workflowRef = (name: string): AgentRef => ({ id: `workflow:${name}`, name, workflow: true });
-const ownerOf = (action: AiAction | undefined): AgentRef | null =>
+export const ownerOf = (action: AiAction | undefined): AgentRef | null =>
   action?.agent ?? (action?.workflow_name && !action.booking ? workflowRef(action.workflow_name) : null);
 export interface AgentGroup { agent: AgentRef | null; sets: AiAction[][]; held: AiAction[][]; stuck: StuckTask[]; followUps: FollowUp[]; paused: PausedWorkflow[]; capped: PausedWorkflow[] }
 export interface GroupSources { sets: AiAction[][]; held?: AiAction[][]; stuck?: StuckTask[]; followUps?: FollowUp[]; paused?: PausedWorkflow[]; capped?: PausedWorkflow[]; kept?: (AgentRef | null)[] }
@@ -101,6 +101,37 @@ export const laterKey = {
   start: (w: { id: string }) => `start:${w.id}`
 };
 
+// One key for each card, which the run (screens/needs_run.tsx) and Tomorrow go
+// by. Those that the server knows are a kind and an id.
+export const cardKey = {
+  ...laterKey,
+  changes: ([first]: AiAction[]) => `changes:${first.reply ? first.id : mergedInto(first) ?? first.run_id ?? first.id}`,
+  stuck: (s: StuckTask) => `stuck:${s.task_id}`,
+  followUp: (f: FollowUp) => `follow_up:${f.id}`,
+  browser: (b: { id: string }) => `browser:${b.id}`
+};
+
+// The key Tomorrow is stored under. A suggestion's own key has its title,
+// which stays on this device.
+function snoozeKey(key: string) {
+  if (!key.startsWith("ask:")) return key;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193);
+  return `ask:${(h >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+// Whether the card has not been put off to a later day.
+export const awake = (store: Store, key: string) => !((store.snoozed[snoozeKey(key)] ?? "") > todayOf(store));
+export const putOff = (store: Store, key: string) => store.snooze(snoozeKey(key), shiftDay(todayOf(store), 1));
+export const takeBack = (store: Store, key: string) => store.snooze(snoozeKey(key), null);
+
+// How many cards are put off. A set decided in the AI bar meanwhile is not.
+export function putOffCount(store: Store) {
+  const today = todayOf(store);
+  const sets = new Set(store.ai.proposals.concat(store.ai.replies).map((a) => cardKey.changes([a])));
+  return Object.entries(store.snoozed).filter(([key, day]) => day > today && (!key.startsWith("changes:") || sets.has(key))).length;
+}
+
 // A set's title in Needs you: the change itself for one; "Check N changes
 // to <note>" when every change is to one note, or "… in <service>" to one
 // service; "Add 2 tasks and 1 event" when every change adds; else the
@@ -122,9 +153,15 @@ export function setTitle(store: Store, actions: AiAction[]): string {
   return `Add ${parts.length ? `${parts.join(", ")} and ` : ""}${last}`;
 }
 
+// A talk a workflow found in a note, such as People pages' "Maya Chen ·
+// last talked about: budget, 18 Dec": one row each, not a change set. An
+// added one leaves; Activity keeps its Undo.
+export const isTalk = (a: AiAction) => a.tool === "people_log_interaction" && !!a.workflow_name;
+
 // The summaries of these start with a name: "Linear: create issue “Bug”",
 // "Sprint planner · dismissed 5 times in 14 days", "Reading list: add “Dune”".
 function oneTitle(store: Store, action: AiAction): string {
+  if (isTalk(action)) return summaryText(action);
   if (action.remote && action.server && action.summary.startsWith(`${action.server}: `)) {
     const text = action.summary.slice(action.server.length + 2);
     return `${text.charAt(0).toUpperCase()}${text.slice(1)} in ${action.server}`;
@@ -239,7 +276,7 @@ export async function putBack(store: Store, set: AiAction[]) {
 export function openQuestions(store: Store): AiRun[] {
   return store.ai.threads.flatMap((thread) => {
     const last = thread.runs[thread.runs.length - 1];
-    return last && !thread.busy && last.status === "done" && last.question && !last.question.dismissed ? [last] : [];
+    return last && !thread.busy && last.status === "done" && last.question && !last.question.dismissed && awake(store, laterKey.question(last.id)) ? [last] : [];
   });
 }
 
@@ -288,7 +325,7 @@ export function cappedWorkflows(store: Store): PausedWorkflow[] {
 
 export function workflowsToStart(store: Store): ToStart[] {
   const { generation, toStart } = remote();
-  return store.stale(generation) ? [] : toStart;
+  return store.stale(generation) ? [] : toStart.filter((w) => awake(store, laterKey.start(w)));
 }
 
 // What AI runs chose not to propose. It waits for nothing, so it is not in
@@ -358,13 +395,13 @@ export function remoteQuestions(store: Store): RemoteQuestion[] {
   const { generation, items } = remote();
   if (store.stale(generation)) return [];
   const local = new Set(store.ai.threads.flatMap((t) => t.runs.map((r) => r.id)));
-  return items.filter((q) => !local.has(q.id));
+  return items.filter((q) => !local.has(q.id) && awake(store, laterKey.question(q.id)));
 }
 
 // Browser tasks that wait for the member's approval or answer.
 export function browserNeeds(store: Store): BrowserNeed[] {
   const { generation, browser } = remote();
-  return store.stale(generation) ? [] : browser;
+  return store.stale(generation) ? [] : browser.filter((b) => awake(store, cardKey.browser(b)));
 }
 
 // Fetched when Today shows and after an answer; a failure keeps the last.
@@ -372,7 +409,7 @@ export async function refreshNeeds(store: Store) {
   const generation = store.generation;
   const mine = ++asked;
   try {
-    const page = await store.api.get<{ items: ({ kind: "question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | { kind: "to_start" } & ToStart | { kind: "changes" })[]; left_off?: LeftOffItem[] }>("/needs", { limit: "50" });
+    const page = await store.api.get<{ items: ({ kind: "question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | { kind: "to_start" } & ToStart | { kind: "changes" })[]; left_off?: LeftOffItem[]; snoozed?: { key: string; back_on: string }[] }>("/needs", { limit: "50" });
     if (store.stale(generation) || mine < shown) return;
     shown = mine;
     changes = changes.filter((c) => c.asked >= mine);
@@ -385,9 +422,15 @@ export async function refreshNeeds(store: Store) {
       paused: page.items.filter((i): i is { kind: "paused" } & PausedWorkflow => i.kind === "paused"),
       capped: page.items.filter((i): i is { kind: "capped" } & PausedWorkflow => i.kind === "capped")
     }));
+    if (page.snoozed) store.takeSnoozed(page.snoozed);
   } catch {
     // Offline or a scoped session: the count leaves these out.
   }
+}
+
+export function refreshWaiting(store: Store) {
+  refreshAgentCards(store);
+  return refreshNeeds(store);
 }
 
 export function dropRemoteQuestion(id: string) {
@@ -424,26 +467,37 @@ export function todayOf(store: Store) {
   return store.today?.date || dayOf(new Date(), store.timezone);
 }
 
-// One per card Needs you shows: the people an answer named share one card.
-export function needsCount(store: Store): number {
+// The suggestions kept to answer later.
+export const asksToAnswer = (store: Store): AskLater[] => askLater(store).filter((a) => awake(store, laterKey.ask(a)));
+
+export const PEOPLE = "people";
+// The keys of the cards that wait, in the order Needs you shows them, one
+// card each: the people an answer named share one.
+export function waitingCards(store: Store): string[] {
   const host = hostFor(store);
   const today = todayOf(store);
   const chat = store.captureChat;
   const hidden = laterDismissed();
-  return proposalSets(store).length
-    + waitingQuestions(store).length
-    + pausedWorkflows(store).length
-    + cappedWorkflows(store).length
-    + browserNeeds(store).length
-    + workflowsToStart(store).filter((w) => !hidden.has(laterKey.start(w))).length
-    + (host?.trayRows(today).filter((o) => !hidden.has(laterKey.offer(o))).length ?? 0)
-    + (host?.peopleProposals(today).length ? 1 : 0)
-    + chat.found.filter((f) => !f.added && !hidden.has(laterKey.found(f))).length
-    + chat.toFile.filter((f) => !f.filed && !hidden.has(laterKey.file(f))).length
-    + askLater(store).filter((a) => !hidden.has(laterKey.ask(a))).length
-    + stuckTasks(store).length
-    + followUps(store).length;
+  const groups = agentGroups({ sets: proposalSets(store), stuck: stuckTasks(store), followUps: followUps(store) });
+  return [
+    ...groups.flatMap((g) => [
+      ...g.stuck.map(cardKey.stuck),
+      ...g.followUps.map(cardKey.followUp),
+      ...[...g.sets.filter((s) => s[0].reply), ...g.sets.filter((s) => !s[0].reply)].map(cardKey.changes)
+    ]),
+    ...waitingQuestions(store).map((q) => laterKey.question(q.id)),
+    ...workflowsToStart(store).sort((a, b) => b.at.localeCompare(a.at)).map(laterKey.start),
+    ...browserNeeds(store).map(cardKey.browser),
+    ...(host?.trayRows(today).map(laterKey.offer) ?? []),
+    ...(host?.peopleProposals(today).length ? [PEOPLE] : []),
+    ...chat.found.filter((f) => !f.added).map(laterKey.found),
+    ...chat.toFile.filter((f) => !f.filed).map(laterKey.file),
+    ...asksToAnswer(store).map(laterKey.ask)
+  ].filter((key) => !hidden.has(key));
 }
+
+// The cards, and the workflows paused or stopped at an AI limit.
+export const needsCount = (store: Store): number => waitingCards(store).length + pausedWorkflows(store).length + cappedWorkflows(store).length;
 
 // Which of Today's tabs shows: links to Needs you set it before going to Today.
 export const [todayTab, setTodayTab] = createSignal<"timeline" | "needs">("timeline");

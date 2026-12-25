@@ -169,6 +169,9 @@ export function fakeServer(options = {}) {
     // GET /presence/away: what waited while the member was away.
     away: options.away || { away_since: null, held: [], waiting_for_device: 0 },
     needs: options.needs || [],
+    // The cards put off, by key, with the day each is back.
+    snoozed: /** @type {Record<string, string>} */ (options.snoozed || {}),
+    today,
     leftOff: options.leftOff,
     // GET /records/:kind/:id/marks, by "<kind>/<id>", and each path asked.
     marks: /** @type {Record<string, any[]>} */ (options.marks || {}),
@@ -605,7 +608,7 @@ export function fakeServer(options = {}) {
       return new Response(null, { status: 303, headers: { location: "/a1/app/settings/sign-in-and-devices" } });
     }
     if (path === "/report" && options.report) return json(options.report);
-    if (path === "/today") return json({ date: today, scheduled: [], due: [], overdue: [], events: state.events.filter((e) => onDay(e.starts_at, new Date(`${today}T00:00:00`))), routines: [], inbox_count: state.tasks.filter((t) => t.status === "inbox").length, next_task: null });
+    if (path === "/today") return json({ date: state.today, scheduled: [], due: [], overdue: [], events: state.events.filter((e) => onDay(e.starts_at, new Date(`${state.today}T00:00:00`))), routines: [], inbox_count: state.tasks.filter((t) => t.status === "inbox").length, next_task: null });
     if (path === "/calendar") {
       const from = u.searchParams.get("from");
       const to = u.searchParams.get("to");
@@ -614,7 +617,7 @@ export function fakeServer(options = {}) {
         const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
         days.push({ date, events: state.events.filter((e) => onDay(e.starts_at, d)), scheduled: state.tasks.filter((t) => onDay(t.scheduled_at, d)), due: state.tasks.filter((t) => t.due_on === date && !t.scheduled_at) });
       }
-      return json({ from, to, today, hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], days });
+      return json({ from, to, today: state.today, hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], days });
     }
     if (path === "/calendar_events" && method === "GET" && u.searchParams.get("extension_id")) {
       const record = u.searchParams.get("record_id");
@@ -1049,7 +1052,20 @@ export function fakeServer(options = {}) {
     }
     // routes/presence.rs: what waited while the member was away.
     if (path === "/presence/away" && method === "GET") return json(state.away);
-    if (path === "/needs" && method === "GET") return json({ count: state.needs.length, items: state.needs, next: null, ...(state.leftOff && { left_off: state.leftOff }) });
+    // Without the cards put off, as routes/needs.rs answers it.
+    const putOff = (/** @type {string} */ key) => (state.snoozed[key] ?? "") > state.today;
+    const needKind = { question: "question", to_start: "start", browser: "browser" };
+    if (path === "/needs" && method === "GET") {
+      const items = state.needs.filter((n) => !putOff(`${needKind[/** @type {keyof typeof needKind} */ (n.kind)]}:${n.id}`));
+      return json({ count: items.length, items, next: null, snoozed: Object.entries(state.snoozed).map(([key, back_on]) => ({ key, back_on })), ...(state.leftOff && { left_off: state.leftOff }) });
+    }
+    const snoozeOf = path.match(/^\/needs\/snoozes\/(.+)$/);
+    if (snoozeOf) {
+      const key = decodeURIComponent(snoozeOf[1]);
+      if (method === "PUT") state.snoozed[key] = body.back_on;
+      else delete state.snoozed[key];
+      return json(null, 204);
+    }
     const marksOf = /^\/records\/(page|task|event)\/([\w-]+)\/marks$/.exec(path);
     if (marksOf && method === "GET") {
       state.marksAsked.push(path);
@@ -1065,7 +1081,7 @@ export function fakeServer(options = {}) {
       const notes = state.related[u.searchParams.get("ref") || ""];
       return json({ on: !!notes, notes: notes || [] });
     }
-    if (path === "/stuck_tasks" && method === "GET") return json({ stuck: state.stuck });
+    if (path === "/stuck_tasks" && method === "GET") return json({ stuck: state.stuck.filter((/** @type {any} */ s) => !putOff(`stuck:${s.task_id}`)) });
     const stuckAction = path.match(/^\/stuck_tasks\/([^/]+)\/(keep|split)$/);
     if (stuckAction && method === "POST") {
       const [, id, action] = stuckAction;
@@ -1075,7 +1091,7 @@ export function fakeServer(options = {}) {
       state.stuckSplit.push(id);
       return json({ run_id: "split1", count: 2 });
     }
-    if (path === "/follow_ups" && method === "GET") return json({ follow_ups: state.followUps });
+    if (path === "/follow_ups" && method === "GET") return json({ follow_ups: state.followUps.filter((/** @type {any} */ f) => !putOff(`follow_up:${f.id}`)) });
     const sent = path.match(/^\/follow_ups\/([^/]+)\/sent$/);
     if (sent && method === "POST") {
       if (!state.followUps.some((/** @type {any} */ f) => f.id === sent[1])) return json({ error: "not found" }, 404);

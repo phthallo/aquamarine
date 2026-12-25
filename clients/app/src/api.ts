@@ -998,6 +998,10 @@ export class Api {
   // Makes the task of a left-off item, once however often it is asked. The
   // server reads `title` only of an item it holds sealed.
   addLeftOff(id: string, title: string) { return this.post<{ action: AiAction }>(`/ai/left_off/${id}/add`, { title }); }
+  snoozeNeed(key: string, back_on: string | null) {
+    const path = `/needs/snoozes/${encodeURIComponent(key)}`;
+    return back_on ? this.put(path, { back_on }) : this.delete(path);
+  }
   undoAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/undo`); }
   mcpChanges() { return this.get<AiAction[]>("/ai/actions"); }
   aiSuggestions(request: AiSuggestionRequest) {

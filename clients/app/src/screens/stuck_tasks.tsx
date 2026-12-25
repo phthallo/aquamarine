@@ -19,14 +19,17 @@ export function stuckWhy(item: StuckTask, today: string): string {
 // G22 in Needs you, in its agent's group: Split (it needs AI), Give to
 // agent, Drop with Undo, and Keep. Split is filled when the card is
 // `primary`, the one Needs you gives its filled button.
-export function StuckCard(props: { store: Store; item: StuckTask; today: string; open: (id: string) => void; primary?: boolean; ref?: (el: HTMLElement) => void }) {
+export function StuckCard(props: { store: Store; item: StuckTask; today: string; open: (id: string) => void; primary?: boolean; ref?: (el: HTMLElement) => void; done?: (text: string) => void }) {
   const store = useStore(props.store);
   const [busy, setBusy] = createSignal(false);
   const [menu, setMenu] = createSignal(false);
   const [agents] = createResource(menu, () => agentsFor(props.store).catch(() => [] as Agent[]));
+  // Read now: once it is done the card is gone, and its props with it.
+  const done = props.done;
+  const title = props.item.title || "Untitled";
   const split = async () => {
     setBusy(true);
-    await splitStuck(props.store, props.item);
+    if (await splitStuck(props.store, props.item)) done?.(`Split “${title}”`);
     setBusy(false);
   };
   return (
@@ -42,13 +45,13 @@ export function StuckCard(props: { store: Store; item: StuckTask; today: string;
           <DropdownMenuContent>
             <Show when={agents()} fallback={<DropdownMenuItem disabled>Loading…</DropdownMenuItem>}>{(list) => (
               <For each={list()} fallback={<DropdownMenuItem disabled>No agents yet</DropdownMenuItem>}>{(agent) => (
-                <DropdownMenuItem onSelect={() => void giveToAgent(props.store, props.item, agent)}>{agent.name}</DropdownMenuItem>
+                <DropdownMenuItem onSelect={async () => { if (await giveToAgent(props.store, props.item, agent)) done?.(`Gave “${title}” to ${agent.name}`); }}>{agent.name}</DropdownMenuItem>
               )}</For>
             )}</Show>
           </DropdownMenuContent>
         </DropdownMenu>
         <Button size="sm" variant="ghost" onClick={() => dropStuck(props.store, props.item)}>Drop</Button>
-        <Button size="sm" variant="ghost" data-key="d" onClick={() => void keepStuck(props.store, props.item)}>Keep</Button>
+        <Button size="sm" variant="ghost" data-key="d" onClick={async () => { if (await keepStuck(props.store, props.item)) done?.(`Kept “${title}”`); }}>Keep</Button>
       </div>
     </section>
   );
@@ -57,7 +60,9 @@ export function StuckCard(props: { store: Store; item: StuckTask; today: string;
 // G24 in Needs you, in Waiting-on's group: the drafted follow-up, which is
 // never sent from here. Copy (filled when `primary`), then Mark sent once
 // it went.
-export function FollowUpCard(props: { store: Store; item: FollowUp; today: string; open: (id: string) => void; primary?: boolean; ref?: (el: HTMLElement) => void }) {
+export function FollowUpCard(props: { store: Store; item: FollowUp; today: string; open: (id: string) => void; primary?: boolean; ref?: (el: HTMLElement) => void; done?: (text: string) => void }) {
+  const done = props.done;
+  const title = props.item.title || "Untitled";
   const copy = async () => {
     if (await attempt(() => navigator.clipboard.writeText(props.item.text))) notice({ text: "Copied" });
   };
@@ -68,7 +73,7 @@ export function FollowUpCard(props: { store: Store; item: FollowUp; today: strin
       <p class="follow-up-text">{props.item.text}</p>
       <div class="needs-actions">
         <Button size="sm" variant={props.primary ? "default" : "outline"} data-key="a" onClick={() => void copy()}>Copy</Button>
-        <Button size="sm" variant="ghost" data-key="d" onClick={() => void markSent(props.store, props.item, props.today)}>Mark sent</Button>
+        <Button size="sm" variant="ghost" data-key="d" onClick={async () => { if (await markSent(props.store, props.item, props.today)) done?.(`Sent “${title}”`); }}>Mark sent</Button>
       </div>
     </section>
   );

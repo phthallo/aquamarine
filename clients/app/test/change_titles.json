@@ -35,6 +35,7 @@
     {"tool": "workflows_tune", "summary": "Sprint planner · dismissed 5 times in 14 days", "arguments": {}, "title": "Change the instructions of “Sprint planner”"},
     {"tool": "reading_add", "summary": "Reading list: add “Dune: part 1”", "arguments": {}, "title": "Add “Dune: part 1” to Reading list"},
     {"tool": "people_log_interaction", "summary": "People: log interaction “2026-12-18”", "arguments": {}, "title": "Log interaction “18 Dec”"},
+    {"tool": "people_log_interaction", "workflow_name": "People pages", "summary": "Maya Chen · last talked about: budget, 18 Dec", "arguments": {}, "title": "Maya Chen · last talked about: budget, 18 Dec"},
     {"tool": "people_update", "summary": "People: update (end-to-end encrypted record)", "arguments": {}, "title": "Change an encrypted record in People"},
     {"tool": "people_delete_interaction", "summary": "People: delete interaction", "arguments": {}, "title": "Delete an interaction from People"},
     {"tool": "l1__create_issue", "summary": "Linear: create issue “Bug”", "arguments": {}, "server": "Linear", "title": "Create issue “Bug” in Linear"},

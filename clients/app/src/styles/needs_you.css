@@ -3,8 +3,27 @@
    fill. The page's one filled button is the focused
    card's accept. */
 .needs { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-/* The count the Needs you tab's dot stands for. */
-.needs-lede { margin: 0 0 -8px; font-size: var(--text-sm); color: var(--ink-2); }
+/* How many cards wait and the start of a run; in a run its place and the
+   minutes left. As high as Stop, so that the page stays where it is. */
+.needs-bar { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-bottom: -8px; font-size: var(--text-sm); color: var(--ink-2); }
+/* Its icon ends where the card does. */
+.needs-bar .icon-btn { margin-inline-end: -14px; }
+.needs-bar p { flex: 1; min-width: 0; margin: 0; }
+.needs-bar p, .needs-left { font-variant-numeric: tabular-nums; }
+/* The run's card. Its height covers most cards, with the buttons at its end,
+   so that the buttons stay in one place from card to card. */
+.needs-run { container-type: inline-size; display: flex; flex-direction: column; gap: 8px; }
+.needs-run-card, .needs-run-card :is(p, span, h3)[tabindex], .needs .empty-state-title[tabindex] { outline: none; }
+.needs-run-card:empty, .needs-run-card .needs-card { min-height: 168px; }
+.needs-run-card .needs-set .uc-set { flex: 1; }
+.needs-run-card :is(.uc-foot, .needs-actions, .reply-foot) { margin-top: auto; }
+.needs-run-card .needs-card.needs-small { flex-wrap: wrap; align-content: space-between; padding: 12px 14px; }
+.needs-run-card .needs-small > .needs-text { flex-basis: 100%; font-size: var(--text-md); font-weight: 600; }
+.needs-run-card .needs-small :is(.needs-detail, .needs-open) { font-weight: 400; }
+.needs-run-foot { display: flex; gap: 8px; }
+@container (max-width: 480px) {
+  .needs-run-foot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .needs-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); }
 :root[data-eink="on"] .needs-card { border-color: var(--line); }
 .needs-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

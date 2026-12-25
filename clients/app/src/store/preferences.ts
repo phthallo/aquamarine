@@ -38,6 +38,44 @@ export abstract class StorePreferences extends StoreProjects {
     this.enqueue({ kind: "ext_approvals", approvals: change });
   }
 
+  // The cards of Needs you put off with Tomorrow, by key, with the day each is
+  // back. Kept on this device too, so that none shows while the app starts.
+  get snoozed(): Readonly<Record<string, string>> {
+    const key = this.keptKey("snoozed");
+    const text = (key && this.read(key)) || "{}";
+    if (text !== this.snoozedText) {
+      this.snoozedText = text;
+      try { this.snoozedAll = JSON.parse(text); } catch { this.snoozedAll = {}; }
+    }
+    return this.snoozedAll;
+  }
+  private snoozedText = "{}";
+  private snoozedAll: Record<string, string> = {};
+  private keepSnoozed(all: Record<string, string>) {
+    const key = this.keptKey("snoozed");
+    if (key) this.write(key, Object.keys(all).length ? JSON.stringify(all) : null);
+  }
+  snooze(key: string, back_on: string | null) {
+    const { [key]: _, ...rest } = this.snoozed;
+    this.keepSnoozed(back_on ? { ...rest, [key]: back_on } : rest);
+    this.outbox = this.outbox.filter((e) => e === this._sending || e.kind !== "need.snooze" || e.key !== key);
+    this.enqueue({ kind: "need.snooze", key, back_on });
+  }
+  // The server's list, with the writes still queued laid over it.
+  takeSnoozed(list: { key: string; back_on: string }[]) {
+    const all = Object.fromEntries(list.map((s) => [s.key, s.back_on]));
+    for (const e of this.outbox) if (e.kind === "need.snooze") {
+      if (e.back_on) all[e.key] = e.back_on;
+      else delete all[e.key];
+    }
+    this.keepSnoozed(all);
+    this.changed();
+  }
+  protected override forgetSnooze(key: string) {
+    const { [key]: _, ...rest } = this.snoozed;
+    this.keepSnoozed(rest);
+  }
+
   // Onboarding writes go straight to the server: each step is validated
   // there, and finishing adds projects and starter content the client then
   // fetches with a refresh.

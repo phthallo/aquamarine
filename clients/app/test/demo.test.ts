@@ -236,7 +236,7 @@ describe("the demo", () => {
     for (const path of ["/needs", "/working", "/presence/away", "/best_hours", "/stuck_tasks", "/follow_ups", "/related?ref=task:1", "/records/unseen", `/records/page/${note.id}/marks`, "/web/watches", "/focus_sessions", "/activity"]) {
       expect((await call(backend, "GET", path)).status, path).toBe(200);
     }
-    for (const [method, path] of [["PUT", `/records/page/${note.id}/viewing`], ["DELETE", `/records/page/${note.id}/viewing`], ["POST", `/records/page/${note.id}/seen`], ["POST", "/notifications/read_all"]]) {
+    for (const [method, path] of [["PUT", `/records/page/${note.id}/viewing`], ["DELETE", `/records/page/${note.id}/viewing`], ["POST", `/records/page/${note.id}/seen`], ["POST", "/notifications/read_all"], ["PUT", "/needs/snoozes/changes:1"], ["DELETE", "/needs/snoozes/changes:1"]]) {
       expect((await call(backend, method, path, {})).status, `${method} ${path}`).toBeLessThan(400);
     }
   });
