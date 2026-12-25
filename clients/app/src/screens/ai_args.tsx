@@ -3,10 +3,9 @@ import type { Store } from "../store";
 import type { AiAction } from "../types";
 import { diffText } from "../text_diff";
 import { fmtDay, isoDate } from "../format";
-import { taskDetail } from "../change_detail";
+import { changeClock, moment, taskDetail } from "../change_detail";
 import { changeTime } from "../event_times";
 import { addedNow } from "../note_log";
-import { dayOf } from "../zone";
 import { SentArgs } from "./sent_args";
 
 // The text a note tool writes, under the argument that holds it.
@@ -48,12 +47,13 @@ const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
 // A date or time as the lists write it: "tomorrow", "tomorrow 09:30".
 function readable(value: string, action: AiAction, store: Store | undefined) {
-  const today = store?.today?.date || isoDate(new Date());
+  const clock = store && changeClock(store, action);
+  const today = clock?.today || isoDate(new Date());
   if (ISO_DAY.test(value)) return fmtDay(value, today);
   if (!ISO_TIME.test(value)) return value;
-  if (!store) return `${fmtDay(value.slice(0, 10), today)} ${value.slice(11, 16)}`;
+  if (!store || !clock) return `${fmtDay(value.slice(0, 10), today)} ${value.slice(11, 16)}`;
   const at = changeTime(store, action, value);
-  return at ? `${fmtDay(dayOf(at, store.timezone), today)} ${store.clock(at.toISOString())}` : value;
+  return at ? moment(at, clock) : value;
 }
 
 // A task change in one line, as its row in a list would read.

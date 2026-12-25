@@ -1507,11 +1507,35 @@ async fn edit(
     if let Some(problem) = toolbox::argument_problem(&schema, &arguments) {
         return Err(unprocessable(problem));
     }
-    let args = tool.sent_args(&Value::Object(arguments));
-    let run: Option<Uuid> = sqlx::query_scalar("SELECT ai_run_id FROM ai_actions WHERE id = $1")
-        .bind(action.id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let mut args = tool.sent_args(&Value::Object(arguments));
+    let (run, shown): (Option<Uuid>, Option<String>) = sqlx::query_as(
+        "SELECT r.id, r.context->>'timezone' FROM ai_actions a \
+         LEFT JOIN ai_runs r ON r.id = a.ai_run_id WHERE a.id = $1",
+    )
+    .bind(action.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    // Read as the run's own times were.
+    let zone = shown.as_deref().and_then(|zone| zone.parse().ok());
+    let ws = Ws::new(&ctx.account, zone.unwrap_or(ctx.zone));
+    let sent = args.clone();
+    agent::keep_zone(&mut tx, &ws, shown.is_some(), &tool, &mut args).await?;
+    // What the edit leaves keeps the time its card shows. A change stored
+    // before `keep_zone` has times without an offset, which its card and
+    // accepting it read in the workspace's zone or the moved event's own.
+    for (key, value) in sent {
+        let stored = action.arguments.get(&key);
+        if stored == Some(&value) || (without_offset(&value) && stored.is_some_and(without_offset))
+        {
+            args.insert(key, value);
+        }
+    }
+    if tool.extension.is_none() && tool.name == "events_create" {
+        args.remove("timezone");
+        if let Some(own) = action.arguments.get("timezone") {
+            args.insert("timezone".into(), own.clone());
+        }
+    }
     let mut depends_on = Vec::new();
     for earlier in references(&Value::Object(args.clone())) {
         let usable = match run {
@@ -1531,7 +1555,7 @@ async fn edit(
         &tool,
         &args,
         ctx.account.id,
-        ctx.zone,
+        ws.zone,
         Some(&ctx.session),
     )
     .await?;
@@ -1550,6 +1574,16 @@ async fn edit(
     let body = reload(&mut tx, action.id).await?.json(ctx.zone);
     tx.commit().await?;
     Ok(Json(body).into_response())
+}
+
+/// Whether `value` is a day and time that names no offset.
+fn without_offset(value: &Value) -> bool {
+    value.as_str().map(str::trim).is_some_and(|at| {
+        time::parse_time(at, Tz::UTC).is_some()
+            && at
+                .split_once(['T', 't', ' '])
+                .is_some_and(|(_, clock)| !clock.contains(['Z', 'z', '+', '-', 'U', 'u']))
+    })
 }
 
 /// `reject`: an undecided change is skipped. A skipped event for an end-to-

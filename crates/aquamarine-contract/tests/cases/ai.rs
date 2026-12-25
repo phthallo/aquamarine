@@ -64,6 +64,13 @@ pub const CASES: &[Case] = &[
     ),
     case("ai/action-edit", action_edit),
     case("ai/run-against-a-local-model", run_against_local_model),
+    case("ai/change-in-the-shown-zone", change_in_the_shown_zone),
+    case(
+        "ai/change-stored-without-its-zone",
+        change_stored_without_zone,
+    ),
+    case("ai/start-moved-alone", start_moved_alone),
+    case("ai/reply-in-the-shown-zone", reply_in_the_shown_zone),
     case("ai/streamed-reply", streamed_reply),
     case("ai/publish-is-proposed", publish_is_proposed),
     case("ai/day-links-in-note-writes", day_links_in_note_writes),
@@ -5063,6 +5070,834 @@ fn run_against_local_model(env: &Env) -> Outcome {
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
     result
+}
+
+/// A question asked on a calendar shown in another zone than the
+/// workspace's: the times the model gives without an offset are saved as
+/// times in the zone shown, a new event is in that zone, and a moved event
+/// keeps its own. Repeat rules and the days of occurrences are on the event's
+/// own clock, both as the model reads them and as they are saved.
+/// All-day events keep the days given. What the member edits is read in the
+/// zone shown too.
+fn change_in_the_shown_zone(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let ws = enabled(env)?;
+    let moved = ws.create(
+        "/calendar_events",
+        json!({ "title": "Standup", "starts_at": "2027-01-10T15:00:00Z",
+                "ends_at": "2027-01-10T16:00:00Z", "timezone": "America/New_York" }),
+    )?;
+    let new_york = |title: &str, all_day: bool, recurrence: &str| {
+        let (start, end) = match all_day {
+            true => ("2027-01-10T00:00", "2027-01-11T00:00"),
+            // 09:00 on Monday 11 January in Sydney.
+            false => ("2027-01-10T17:00", "2027-01-10T18:00"),
+        };
+        ws.create(
+            "/calendar_events",
+            json!({ "title": title, "starts_at": start, "ends_at": end, "all_day": all_day,
+                    "recurrence": recurrence, "timezone": "America/New_York" }),
+        )
+    };
+    let leave = new_york("Leave", true, "")?;
+    let visit = new_york("Visit", false, "")?;
+    let trip = new_york("Trip", true, "")?;
+    let daily = new_york("Walk", false, "FREQ=DAILY")?;
+    let weekly = new_york("Class", false, "FREQ=WEEKLY;BYDAY=SU")?;
+    let longer = new_york("Choir", false, "FREQ=WEEKLY;BYDAY=SU")?;
+    let nine =
+        json!({ "title": "Swim", "starts_at": "2027-01-12T09:00", "ends_at": "2027-01-12T10:00" });
+    let calls = [
+        ("events_create", nine.clone()),
+        (
+            "events_create",
+            json!({ "title": "Fair", "starts_at": "2027-01-14", "ends_at": "2027-01-15", "all_day": true }),
+        ),
+        (
+            "events_update",
+            json!({ "id": moved, "starts_at": "2027-01-12T09:00", "ends_at": "2027-01-12T10:00" }),
+        ),
+        (
+            "tasks_create",
+            json!({ "title": "Pack", "scheduled_at": "2027-01-12T09:00" }),
+        ),
+        (
+            "events_create",
+            json!({ "title": "Expo", "starts_at": "2027-01-14T00:00:00Z", "ends_at": "2027-01-15T00:00:00Z", "all_day": true }),
+        ),
+        (
+            "events_update",
+            json!({ "id": leave, "starts_at": "2027-01-14T00:00:00+11:00", "ends_at": "2027-01-15" }),
+        ),
+        (
+            "events_update",
+            json!({ "id": visit, "starts_at": "2027-01-14", "ends_at": "2027-01-15", "all_day": true }),
+        ),
+        (
+            "events_update",
+            json!({ "id": trip, "starts_at": "2027-01-12T09:00", "ends_at": "2027-01-12T10:00", "all_day": false }),
+        ),
+        // Monday 18 January in Sydney is moved, which is the 17th in New York.
+        (
+            "events_update",
+            json!({ "id": daily, "excluded_dates": ["2027-01-17"] }),
+        ),
+        (
+            "events_create",
+            json!({ "title": "Late walk", "starts_at": "2027-01-18T11:00", "ends_at": "2027-01-18T12:00", "series_id": daily, "original_date": "2027-01-17" }),
+        ),
+        (
+            "events_update",
+            json!({ "id": weekly, "starts_at": "2027-01-12T09:00", "ends_at": "2027-01-12T10:00", "recurrence": "FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20270217" }),
+        ),
+        // The rule's days as the event has them, with a new last day.
+        (
+            "events_update",
+            json!({ "id": longer, "recurrence": "FREQ=WEEKLY;BYDAY=SU;UNTIL=20270214" }),
+        ),
+    ];
+    // A series' name, first start, whether it is all day, its rule and the
+    // days it skips, all on New York's clock, then what a change sends.
+    type Series = (
+        &'static str,
+        &'static str,
+        bool,
+        &'static str,
+        &'static [&'static str],
+        Value,
+    );
+    let sunday = "2027-01-10T17:00";
+    let table: [Series; 13] = [
+        (
+            "a day added",
+            sunday,
+            false,
+            "FREQ=WEEKLY;BYDAY=MO,SU",
+            &[],
+            json!({ "recurrence": "FREQ=WEEKLY;BYDAY=MO,WE,SU" }),
+        ),
+        (
+            "another day and a last day",
+            sunday,
+            false,
+            "FREQ=WEEKLY;BYDAY=SU",
+            &[],
+            json!({ "recurrence": "FREQ=WEEKLY;BYDAY=WE;UNTIL=20270301" }),
+        ),
+        (
+            "another weekday",
+            sunday,
+            false,
+            "FREQ=WEEKLY;BYDAY=SU",
+            &[],
+            json!({ "recurrence": "FREQ=WEEKLY;BYDAY=MO" }),
+        ),
+        (
+            "another day skipped",
+            sunday,
+            false,
+            "FREQ=DAILY",
+            &["2027-01-17"],
+            json!({ "excluded_dates": ["2027-01-16", "2027-01-17"] }),
+        ),
+        (
+            "a new last day of months",
+            sunday,
+            false,
+            "FREQ=MONTHLY",
+            &[],
+            json!({ "recurrence": "FREQ=MONTHLY;UNTIL=20270610" }),
+        ),
+        (
+            "a new last day of years",
+            sunday,
+            false,
+            "FREQ=YEARLY",
+            &[],
+            json!({ "recurrence": "FREQ=YEARLY;UNTIL=20300110" }),
+        ),
+        // 08:00 in New York is the next day in Sydney until New York's clocks
+        // change on 14 March, so both the 13th and the 14th are on 14 March.
+        (
+            "the second of two in one shown day",
+            "2027-03-10T08:00",
+            false,
+            "FREQ=DAILY",
+            &[],
+            json!({ "excluded_dates": ["2027-03-14"] }),
+        ),
+        (
+            "weeks sent back",
+            sunday,
+            false,
+            "FREQ=WEEKLY;BYDAY=MO,SU;UNTIL=20270301",
+            &["2027-01-18"],
+            json!({ "recurrence": "FREQ=WEEKLY;BYDAY=MO,SU;UNTIL=20270301", "excluded_dates": ["2027-01-18"] }),
+        ),
+        (
+            "months sent back",
+            "2027-01-31T17:00",
+            false,
+            "FREQ=MONTHLY;UNTIL=20271231",
+            &["2027-02-28"],
+            json!({ "recurrence": "FREQ=MONTHLY;UNTIL=20271231", "excluded_dates": ["2027-02-28"] }),
+        ),
+        (
+            "years sent back",
+            sunday,
+            false,
+            "FREQ=YEARLY;UNTIL=20300110",
+            &["2028-01-10"],
+            json!({ "recurrence": "FREQ=YEARLY;UNTIL=20300110", "excluded_dates": ["2028-01-10"] }),
+        ),
+        (
+            "clock change sent back",
+            "2027-03-10T08:00",
+            false,
+            "FREQ=WEEKLY;BYDAY=WE;UNTIL=20270714",
+            &["2027-03-17", "2027-07-07"],
+            json!({ "recurrence": "FREQ=WEEKLY;BYDAY=WE;UNTIL=20270714", "excluded_dates": ["2027-03-17", "2027-07-07"] }),
+        ),
+        (
+            "all days",
+            "2027-01-10T00:00",
+            true,
+            "FREQ=WEEKLY;BYDAY=SU",
+            &["2027-01-17"],
+            json!({ "recurrence": "FREQ=WEEKLY;BYDAY=TU,SU;UNTIL=20270301", "excluded_dates": ["2027-01-17", "2027-01-19"] }),
+        ),
+        (
+            "no timezone",
+            sunday,
+            false,
+            "FREQ=WEEKLY;BYDAY=SU",
+            &[],
+            json!({ "recurrence": "FREQ=WEEKLY;BYDAY=WE,SU;UNTIL=20270301" }),
+        ),
+    ];
+    let mut calls = calls.to_vec();
+    let mut series = std::collections::HashMap::new();
+    for (name, start, all_day, rule, skipped, sent) in &table {
+        let id = ws.create(
+            "/calendar_events",
+            json!({ "title": name, "starts_at": start, "all_day": all_day,
+                    "ends_at": if *all_day { "2027-01-11T00:00".to_string() } else { start.replace(":00", ":30") },
+                    "recurrence": rule, "excluded_dates": skipped, "timezone": "America/New_York" }),
+        )?;
+        let mut args = sent.clone();
+        args["id"] = json!(id);
+        calls.push(("events_update", args));
+        series.insert(*name, id);
+    }
+    // As events were stored before they had a timezone.
+    let bare = uuid::Uuid::parse_str(&series["no timezone"]).map_err(|e| e.to_string())?;
+    env.exec(sqlx::query("UPDATE calendar_events SET timezone = NULL WHERE id = $1").bind(bare))?;
+    // Sydney's 17 January, of a series that skips New York's 17th already.
+    calls.push((
+        "events_create",
+        json!({ "title": "Moved", "starts_at": "2027-01-17T11:00", "ends_at": "2027-01-17T12:00",
+                "series_id": series["another day skipped"], "original_date": "2027-01-16" }),
+    ));
+    let page = ws.create("/pages", json!({ "title": "Ideas", "body": "Grow beans" }))?;
+    calls.push((
+        "notes_publish",
+        json!({ "id": page, "confirm": true, "expires_at": "2027-01-12T09:00" }),
+    ));
+    let reads: Vec<Value> = [
+        (
+            "events_list",
+            json!({ "from": "2027-01-17", "to": "2027-01-17" }),
+        ),
+        (
+            "events_list",
+            json!({ "from": "2027-01-18", "to": "2027-01-18" }),
+        ),
+        (
+            "events_list",
+            json!({ "from": "2027-03-14", "to": "2027-03-14" }),
+        ),
+        ("search", json!({ "query": "no timezone" })),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(n, (name, args))| {
+        json!({ "id": format!("read_{n}"), "type": "function",
+                "function": { "name": name, "arguments": args.to_string() } })
+    })
+    .collect();
+    let calls: Vec<Value> = calls
+        .iter()
+        .enumerate()
+        .map(|(n, (name, args))| {
+            json!({ "id": format!("call_{n}"), "type": "function",
+                    "function": { "name": name, "arguments": args.to_string() } })
+        })
+        .collect();
+    let turn = |message: Value, reason: &str| -> &'static str {
+        let answer =
+            json!({ "choices": [{ "index": 0, "message": message, "finish_reason": reason }] });
+        Box::leak(answer.to_string().into_boxed_str())
+    };
+    let turns: &'static [&'static str] = Box::leak(Box::new([
+        turn(
+            json!({ "role": "assistant", "content": null, "tool_calls": reads }),
+            "tool_calls",
+        ),
+        turn(
+            json!({ "role": "assistant", "content": null, "tool_calls": calls }),
+            "tool_calls",
+        ),
+        turn(
+            json!({ "role": "assistant", "content": "Proposed." }),
+            "stop",
+        ),
+    ]));
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = free_port()?;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let listener = listen_in_turn(port, requests.clone(), stop.clone(), turns)?;
+    let result = (|| {
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3", "api_key": "sk-contract-3333" }),
+        )?;
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "Plan Tuesday", "context": { "screen": "calendar", "timezone": "Australia/Sydney", "event_ids": [bare] } }),
+        )?;
+        started.status(202)?;
+        let run = finished(&ws, &aquamarine_contract::id_of(&started.body)?)?;
+        run.same("/status", json!("done"))?;
+        // What is wrong in the table, all of it.
+        let mut wrong = Vec::new();
+        let sent: Vec<Value> = requests
+            .lock()
+            .map_err(|e| e.to_string())?
+            .iter()
+            .filter_map(|r| serde_json::from_str(&r.body).ok())
+            .collect();
+        let read = |n: usize| -> Result<Value, String> {
+            let id = json!(format!("read_{n}"));
+            sent.iter()
+                .filter_map(|body| body["messages"].as_array())
+                .flatten()
+                .find(|m| m["tool_call_id"] == id)
+                .and_then(|m| serde_json::from_str(m["content"].as_str()?).ok())
+                .ok_or_else(|| format!("no answer to {id}"))
+        };
+        let days = |events: &Value, name: &str| -> Vec<Value> {
+            events
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|e| e["title"] == json!(name))
+                .map(|e| json!([e["occurrence_date"], e["timezone"], e["recurrence"]]))
+                .collect()
+        };
+        let new_york = "America/New_York";
+        for (read, name, expected) in [
+            (
+                read(0)?,
+                "another day skipped",
+                json!([["2027-01-16", new_york, "FREQ=DAILY"]]),
+            ),
+            (
+                read(1)?,
+                "no timezone",
+                json!([["2027-01-17", "Etc/UTC", "FREQ=WEEKLY;BYDAY=SU"]]),
+            ),
+            (
+                read(2)?,
+                "the second of two in one shown day",
+                json!([
+                    ["2027-03-13", new_york, "FREQ=DAILY"],
+                    ["2027-03-14", new_york, "FREQ=DAILY"]
+                ]),
+            ),
+            (
+                read(3)?["events"].clone(),
+                "no timezone",
+                json!([["2027-01-10", "Etc/UTC", "FREQ=WEEKLY;BYDAY=SU"]]),
+            ),
+        ] {
+            let found = json!(days(&read, name));
+            if found != expected {
+                wrong.push(format!("{name}: read as {found}, not {expected}"));
+            }
+        }
+        // The picked event is in the prompt, as text.
+        if !sent[0]
+            .to_string()
+            .contains(r#"occurrence_date\":\"2027-01-10"#)
+        {
+            wrong.push("the picked event is read without its day".to_string());
+        }
+        let action = |title: &str| -> Result<String, String> {
+            run.body["actions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|a| a["arguments"]["title"] == json!(title) || title == a["arguments"]["id"])
+                .ok_or_else(|| format!("no change for {title}: {}", run.body["actions"]))
+                .and_then(aquamarine_contract::id_of)
+        };
+        let swim = action("Swim")?;
+        ws.patch(&format!("/ai/actions/{swim}"), json!({ "arguments": nine }))?
+            .same("/arguments/timezone", json!("Australia/Sydney"))?;
+        let ten =
+            json!({ "id": moved, "starts_at": "2027-01-12T10:00", "ends_at": "2027-01-12T11:00" });
+        ws.patch(
+            &format!("/ai/actions/{}", action(&moved)?),
+            json!({ "arguments": ten }),
+        )?
+        .status(200)?;
+        let pack = format!("/ai/actions/{}", action("Pack")?);
+        // As the app sends a new title: with the rest as it was stored.
+        let stored = json!({ "title": "Pack", "scheduled_at": "2027-01-12T09:00:00.000+11:00" });
+        ws.patch(&pack, json!({ "arguments": stored }))?
+            .same("/summary", json!("Create task “Pack” at Tue 12 Jan 09:00"))?;
+        let ten = json!({ "title": "Pack", "scheduled_at": "2027-01-12T10:00" });
+        ws.patch(&pack, json!({ "arguments": ten }))?.status(200)?;
+        // Sydney is 11 hours ahead of UTC in January.
+        let cases = [
+            (
+                swim,
+                "starts_at",
+                "2027-01-11T22:00:00.000Z",
+                json!("Australia/Sydney"),
+            ),
+            (
+                action("Fair")?,
+                "starts_at",
+                "2027-01-13T13:00:00.000Z",
+                json!("Australia/Sydney"),
+            ),
+            (
+                action(&moved)?,
+                "starts_at",
+                "2027-01-11T23:00:00.000Z",
+                json!("America/New_York"),
+            ),
+            (
+                action("Pack")?,
+                "scheduled_at",
+                "2027-01-11T23:00:00.000Z",
+                Value::Null,
+            ),
+            (
+                action("Expo")?,
+                "starts_at",
+                "2027-01-13T13:00:00.000Z",
+                json!("Australia/Sydney"),
+            ),
+            // New York is 5 hours behind UTC in January.
+            (
+                action(&leave)?,
+                "starts_at",
+                "2027-01-14T05:00:00.000Z",
+                json!("America/New_York"),
+            ),
+            (
+                action(&visit)?,
+                "ends_at",
+                "2027-01-15T05:00:00.000Z",
+                json!("America/New_York"),
+            ),
+            (
+                action(&trip)?,
+                "starts_at",
+                "2027-01-11T22:00:00.000Z",
+                json!("America/New_York"),
+            ),
+            (
+                action("Late walk")?,
+                "original_date",
+                "2027-01-17",
+                json!("Australia/Sydney"),
+            ),
+            (
+                action(&weekly)?,
+                "recurrence",
+                "FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20270217",
+                json!("America/New_York"),
+            ),
+            (
+                action(&longer)?,
+                "recurrence",
+                "FREQ=WEEKLY;BYDAY=SU;UNTIL=20270214",
+                json!("America/New_York"),
+            ),
+        ];
+        for (id, key, at, zone) in cases {
+            let applied = ws.post(&format!("/ai/actions/{id}/apply"), json!({}))?;
+            applied.same("/status", json!("applied"))?;
+            let found = applied.at(&format!("/result/{key}"));
+            if *found != json!(at) {
+                wrong.push(format!("{key} saved as {found}, not {at}"));
+            }
+            applied.same("/result/timezone", zone)?;
+        }
+        let mut check = |name: &str, id: String, expected: &Value| -> Outcome {
+            let path = format!("/ai/actions/{id}");
+            let stored = run.body["actions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|a| a["id"] == json!(id))
+                .map(|a| a["arguments"].clone());
+            // Saved again as it is: an edit moves no day.
+            ws.patch(&path, json!({ "arguments": stored }))?
+                .status(200)?;
+            let applied = ws.post(&format!("{path}/apply"), json!({}))?;
+            applied.same("/status", json!("applied"))?;
+            for (key, value) in expected.as_object().into_iter().flatten() {
+                let found = applied.at(&format!("/result/{key}"));
+                if key != "id" && found != value {
+                    wrong.push(format!("{name}: {key} saved as {found}, not {value}"));
+                }
+            }
+            Ok(())
+        };
+        let skips = json!({ "excluded_dates": ["2027-01-17"] });
+        check("the shown 18 January skipped", action(&daily)?, &skips)?;
+        for (name, .., sent) in &table {
+            check(name, action(&series[name])?, sent)?;
+        }
+        check(
+            "the shown 17 January moved",
+            action("Moved")?,
+            &json!({ "original_date": "2027-01-16" }),
+        )?;
+        ws.post(&format!("/ai/actions/{}/apply", action(&page)?), json!({}))?
+            .same("/status", json!("applied"))?;
+        let expires = ws
+            .get(&format!("/pages/{page}/publication"))?
+            .at("/expires_at")
+            .clone();
+        if expires != json!("2027-01-11T22:00:00.000Z") {
+            wrong.push(format!("the note's page expires at {expires}"));
+        }
+        match wrong.is_empty() {
+            true => Ok(()),
+            false => Err(wrong.join("\n  ")),
+        }
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// Asks `prompt` with `context` of a model that calls `calls`, and answers
+/// the finished run.
+fn proposed_by(ws: &Workspace, calls: &[(&str, Value)], sent: Value) -> Result<Resp, String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let calls: Vec<Value> = calls
+        .iter()
+        .enumerate()
+        .map(|(n, (name, args))| {
+            json!({ "id": format!("call_{n}"), "type": "function",
+                    "function": { "name": name, "arguments": args.to_string() } })
+        })
+        .collect();
+    let turn = |message: Value, reason: &str| -> &'static str {
+        let answer =
+            json!({ "choices": [{ "index": 0, "message": message, "finish_reason": reason }] });
+        Box::leak(answer.to_string().into_boxed_str())
+    };
+    let turns: &'static [&'static str] = Box::leak(Box::new([
+        turn(
+            json!({ "role": "assistant", "content": null, "tool_calls": calls }),
+            "tool_calls",
+        ),
+        turn(
+            json!({ "role": "assistant", "content": "Proposed." }),
+            "stop",
+        ),
+    ]));
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = free_port()?;
+    let listener = listen_in_turn(port, Arc::new(Mutex::new(Vec::new())), stop.clone(), turns)?;
+    let result = (|| {
+        let provider = ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3", "api_key": "sk-contract-3333" }),
+        )?;
+        let started = ws.post("/ai/runs", sent)?;
+        started.status(202)?;
+        let run = finished(ws, &aquamarine_contract::id_of(&started.body)?)?;
+        run.same("/status", json!("done"))?;
+        ws.delete(&format!("/ai/providers/{provider}"))?;
+        Ok(run)
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// The context of a question asked on a calendar shown in Sydney's zone.
+fn on_a_sydney_calendar() -> Value {
+    json!({ "screen": "calendar", "timezone": "Australia/Sydney" })
+}
+
+/// Changes stored before their times were kept in the zone shown: their
+/// cards show them on the workspace's clock, or on a moved event's own, and
+/// an edit of them leaves them there.
+fn change_stored_without_zone(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let standup = ws.create(
+        "/calendar_events",
+        json!({ "title": "Standup", "starts_at": "2027-01-10T15:00:00Z",
+                "ends_at": "2027-01-10T16:00:00Z", "timezone": "America/New_York" }),
+    )?;
+    let at = |clock: &str| json!(format!("2027-01-12T{clock}"));
+    let task = json!({ "title": "Pack", "scheduled_at": at("09:00") });
+    let event = json!({ "title": "Swim", "starts_at": at("09:00"), "ends_at": at("10:00") });
+    let moved = json!({ "id": standup, "starts_at": at("09:00"), "ends_at": at("10:00") });
+    let cases = [
+        (
+            "tasks_create",
+            &task,
+            json!({ "title": "Pack bags" }),
+            "scheduled_at",
+            "09:00",
+        ),
+        (
+            "tasks_create",
+            &task,
+            json!({ "scheduled_at": at("10:00") }),
+            "scheduled_at",
+            "10:00",
+        ),
+        (
+            "events_create",
+            &event,
+            json!({ "title": "Swim club" }),
+            "starts_at",
+            "09:00",
+        ),
+        (
+            "events_create",
+            &event,
+            json!({ "starts_at": at("09:30") }),
+            "ends_at",
+            "10:00",
+        ),
+        // New York is 5 hours behind UTC in January.
+        (
+            "events_update",
+            &moved,
+            json!({ "location": "Hall" }),
+            "starts_at",
+            "14:00",
+        ),
+        (
+            "events_update",
+            &moved,
+            json!({ "starts_at": at("09:30") }),
+            "starts_at",
+            "14:30",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (tool, stored, edit, key, saved) in cases {
+        let run = proposed_by(
+            &ws,
+            &[(tool, stored.clone())],
+            json!({ "prompt": "Plan Tuesday", "context": on_a_sydney_calendar() }),
+        )?;
+        let id = aquamarine_contract::id_of(run.at("/actions/0"))?;
+        let uuid = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+        env.exec(
+            sqlx::query("UPDATE ai_actions SET arguments = $2 WHERE id = $1")
+                .bind(uuid)
+                .bind(stored),
+        )?;
+        let mut args = stored.clone();
+        for (key, value) in edit.as_object().into_iter().flatten() {
+            args[key] = value.clone();
+        }
+        ws.patch(&format!("/ai/actions/{id}"), json!({ "arguments": args }))?
+            .status(200)?;
+        let applied = ws.post(&format!("/ai/actions/{id}/apply"), json!({}))?;
+        applied.same("/status", json!("applied"))?;
+        let found = applied.at(&format!("/result/{key}"));
+        let expected = json!(format!("2027-01-12T{saved}:00.000Z"));
+        if *found != expected {
+            wrong.push(format!(
+                "{tool} with {edit}: {key} saved as {found}, not {expected}"
+            ));
+        }
+    }
+    match wrong.is_empty() {
+        true => Ok(()),
+        false => Err(wrong.join("\n  ")),
+    }
+}
+
+/// A change of an event's start alone keeps its length: the same time for a
+/// timed event, whole days in its own zone for an all-day one. An all-day
+/// event that is only proposed stays on whole days too.
+fn start_moved_alone(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let sydney = |title: &str, all_day: bool, starts: &str, ends: &str, rule: &str| {
+        ws.create(
+            "/calendar_events",
+            json!({ "title": title, "starts_at": starts, "ends_at": ends, "all_day": all_day,
+                    "recurrence": rule, "timezone": "Australia/Sydney" }),
+        )
+    };
+    let dentist = sydney("Dentist", false, "2027-01-12T15:00", "2027-01-12T16:00", "")?;
+    let later = sydney("Later", false, "2027-01-12T15:00", "2027-01-12T16:00", "")?;
+    let given = sydney("Given", false, "2027-01-12T15:00", "2027-01-12T16:00", "")?;
+    let class = sydney(
+        "Class",
+        false,
+        "2027-01-12T15:00",
+        "2027-01-12T16:00",
+        "FREQ=DAILY",
+    )?;
+    // Sydney's clocks go back on 4 April 2027, a day of 25 hours.
+    let camp = sydney("Camp", true, "2027-01-12", "2027-01-14", "")?;
+    let visit = sydney("Visit", false, "2027-01-12T15:00", "2027-01-12T16:00", "")?;
+    let cases = [
+        (
+            &dentist,
+            json!({ "starts_at": "2027-01-12T15:30" }),
+            "2027-01-12T04:30",
+            "2027-01-12T05:30",
+        ),
+        // After the old end.
+        (
+            &later,
+            json!({ "starts_at": "2027-01-13T09:00" }),
+            "2027-01-12T22:00",
+            "2027-01-12T23:00",
+        ),
+        (
+            &given,
+            json!({ "starts_at": "2027-01-12T15:30", "ends_at": "2027-01-12T16:00" }),
+            "2027-01-12T04:30",
+            "2027-01-12T05:00",
+        ),
+        (
+            &class,
+            json!({ "starts_at": "2027-01-12T18:00" }),
+            "2027-01-12T07:00",
+            "2027-01-12T08:00",
+        ),
+        (
+            &camp,
+            json!({ "starts_at": "2027-04-04T00:00:00Z" }),
+            "2027-04-03T13:00",
+            "2027-04-05T14:00",
+        ),
+        (
+            &visit,
+            json!({ "starts_at": "2027-01-14", "all_day": true }),
+            "2027-01-13T13:00",
+            "2027-01-14T13:00",
+        ),
+    ];
+    let calls: Vec<(&str, Value)> = cases
+        .iter()
+        .map(|(id, change, ..)| {
+            let mut args = change.clone();
+            args["id"] = json!(id);
+            ("events_update", args)
+        })
+        .collect();
+    let asked = |prompt: &str| json!({ "prompt": prompt, "context": on_a_sydney_calendar() });
+    let run = proposed_by(&ws, &calls, asked("Move them"))?;
+    let mut wrong = Vec::new();
+    let mut check = |name: &str, action: &str, starts: &str, ends: &str| -> Outcome {
+        let applied = ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?;
+        let found = (
+            applied.at("/result/starts_at"),
+            applied.at("/result/ends_at"),
+        );
+        let expected = [starts, ends].map(|at| json!(format!("{at}:00.000Z")));
+        if found != (&expected[0], &expected[1]) {
+            wrong.push(format!(
+                "{name}: {found:?}, not {expected:?}: {}",
+                applied.at("/error")
+            ));
+        }
+        Ok(())
+    };
+    for (n, (_, change, starts, ends)) in cases.iter().enumerate() {
+        let action = aquamarine_contract::id_of(run.at(&format!("/actions/{n}")))?;
+        check(&change.to_string(), &action, starts, ends)?;
+        if n == 0 {
+            ws.post(&format!("/ai/actions/{action}/undo"), json!({}))?
+                .status(200)?;
+            let undone = ws.get(&format!("/calendar_events/{dentist}"))?;
+            undone.same("/starts_at", json!("2027-01-12T04:00:00.000Z"))?;
+            undone.same("/ends_at", json!("2027-01-12T05:00:00.000Z"))?;
+        }
+    }
+    let fair = json!({ "title": "Fair", "starts_at": "2027-01-14", "ends_at": "2027-01-15", "all_day": true });
+    let run = proposed_by(&ws, &[("events_create", fair)], asked("Add the fair"))?;
+    let made = aquamarine_contract::id_of(run.at("/actions/0"))?;
+    let mut follow = asked("A day later");
+    follow["conversation_id"] = run.at("/conversation_id").clone();
+    let moved = json!({ "id": format!("new:{made}"), "starts_at": "2027-01-15T00:00:00Z", "ends_at": "2027-01-16T00:00:00Z" });
+    let run = proposed_by(&ws, &[("events_update", moved)], follow)?;
+    let moved = aquamarine_contract::id_of(run.at("/actions/0"))?;
+    ws.post(&format!("/ai/actions/{made}/apply"), json!({}))?
+        .same("/status", json!("applied"))?;
+    check(
+        "a proposed all-day event",
+        &moved,
+        "2027-01-14T13:00",
+        "2027-01-15T13:00",
+    )?;
+    match wrong.is_empty() {
+        true => Ok(()),
+        false => Err(wrong.join("\n  ")),
+    }
+}
+
+/// A reply sent from a calendar is read in the zone that calendar shows,
+/// and one sent from elsewhere in the zone the conversation started in. What
+/// earlier messages proposed keeps theirs, also when it is edited after.
+fn reply_in_the_shown_zone(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let messages = [
+        // Asked on, the zone it is read in, 09:00 there in UTC.
+        (json!({ "screen": "today" }), "2027-01-12T09:00"),
+        (
+            json!({ "screen": "calendar", "timezone": "Australia/Sydney" }),
+            "2027-01-11T22:00",
+        ),
+        (
+            json!({ "screen": "calendar", "timezone": "America/New_York" }),
+            "2027-01-12T14:00",
+        ),
+        (json!({ "screen": "today" }), "2027-01-12T09:00"),
+    ];
+    let mut conversation = Value::Null;
+    let mut waiting = Vec::new();
+    for (n, (context, at)) in messages.iter().enumerate() {
+        let pack = json!({ "title": format!("Pack {n}"), "scheduled_at": "2027-01-12T09:00" });
+        let mut sent = json!({ "prompt": "Add it", "context": context });
+        if n > 0 {
+            sent["conversation_id"] = conversation.clone();
+        }
+        let run = proposed_by(&ws, &[("tasks_create", pack.clone())], sent)?;
+        conversation = run.at("/conversation_id").clone();
+        waiting.push((aquamarine_contract::id_of(run.at("/actions/0"))?, pack, at));
+    }
+    for (id, pack, at) in waiting {
+        ws.patch(&format!("/ai/actions/{id}"), json!({ "arguments": pack }))?
+            .status(200)?;
+        ws.post(&format!("/ai/actions/{id}/apply"), json!({}))?
+            .same("/result/scheduled_at", json!(format!("{at}:00.000Z")))?;
+    }
+    Ok(())
 }
 
 /// A model that asks to publish a note proposes it; the page goes on the

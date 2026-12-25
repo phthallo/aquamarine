@@ -166,7 +166,7 @@ async fn previous_occurrence(
     };
     let zone = recurrence::zone(
         row.try_get::<Option<String>, _>("timezone")?.as_deref(),
-        ws.zone,
+        ws.home,
     );
     let now = time::now();
     let excluded: String = row.try_get("excluded_dates")?;

@@ -4,7 +4,7 @@ import type { AiAction, CalendarEvent } from "./types";
 import { parseTime } from "./format";
 import { occursAfter } from "./recurrence";
 import { wasmLoaded } from "./wasm";
-import { instant, validTimezone } from "./zone";
+import { allDayDays, dayOf, instant, validTimezone } from "./zone";
 
 export const TIME_PASSED = "This time has passed.";
 
@@ -43,18 +43,30 @@ export function withInstants(store: Store, action: AiAction): AiAction {
     const at = changeTime(store, action, args[key]);
     if (at) args[key] = at.toISOString();
   }
+  if (action.tool === "events_update" && args.starts_at && !args.ends_at) args.ends_at = eventTimes(store, action).end?.toISOString();
   return { ...action, arguments: args };
 }
 
+// The end of an event moved to `start` that keeps its length. An all-day event
+// keeps its number of days, which a clock change can make longer or shorter.
+function movedEnd(start: Date, before: { start: string; end: string }, allDay: boolean, zone: string): Date {
+  if (!allDay) return new Date(start.getTime() + Date.parse(before.end) - Date.parse(before.start));
+  const { first, last } = allDayDays(before.start, before.end, zone);
+  const day = new Date(`${dayOf(start, zone)}T00:00Z`);
+  day.setUTCDate(day.getUTCDate() + (Date.parse(last) - Date.parse(first)) / 86_400_000 + 1);
+  return instant(day.toISOString().slice(0, 10), 0, 0, zone);
+}
+
 // The start and end an event has once the change is accepted. A move keeps
-// what it doesn't name.
+// what it doesn't name, and one of the start alone the event's length.
 export function eventTimes(store: Store, action: AiAction): { start: Date | null; end: Date | null; allDay: boolean; zone: string } {
   const args = action.arguments;
   const before = eventOf(store, action);
   const zone = eventZone(store, action, before);
   const start = serverTime(args.starts_at ?? before?.series_starts_at ?? before?.starts_at, zone);
-  let end = serverTime(args.ends_at ?? before?.series_ends_at ?? before?.ends_at, zone);
   const allDay = (args.all_day ?? before?.all_day) === true;
+  const was = before && { start: before.series_starts_at ?? before.starts_at, end: before.series_ends_at ?? before.ends_at };
+  let end = was && start && args.starts_at && !args.ends_at ? movedEnd(start, was, allDay, zone) : serverTime(args.ends_at ?? was?.end, zone);
   // An all-day event may name its one day as both start and end.
   if (allDay && start && (!end || end.getTime() === start.getTime())) end = new Date(start.getTime() + 86_400_000);
   return { start, end, allDay, zone };

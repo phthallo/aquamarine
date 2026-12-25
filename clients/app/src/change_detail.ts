@@ -10,14 +10,18 @@ import { parseRule } from "./recurrence";
 import { repeatText } from "./repeat";
 import { PRIORITIES } from "./task_choices";
 import { wasmLoaded } from "./wasm";
-import { allDayDays, dayOf, zoneCity } from "./zone";
+import { allDayDays, dayOf, validTimezone, zoneCity } from "./zone";
 
 type Clock = { today: string; timeFormat?: string | undefined; zone?: string | undefined };
 type Times = { start: Date | null; end: Date | null; allDay: boolean; zone?: string | undefined; recurrence?: unknown };
 
-const clockOf = (store: Store | undefined): Clock => ({ today: store?.today?.date || dayOf(new Date(), store?.timezone), timeFormat: store?.timeFormat, zone: store?.timezone });
+const clockOf = (store: Store | undefined, zone = store?.timezone): Clock => ({ today: (zone === store?.timezone && store?.today?.date) || dayOf(new Date(), zone), timeFormat: store?.timeFormat, zone });
 
-function moment(at: Date, clock: Clock) {
+// The clock a change's times are shown on: a new event's is that of the
+// timezone it names, which is shown beside them.
+export const changeClock = (store: Store, action: AiAction): Clock => clockOf(store, (action.tool === "events_create" && validTimezone(action.arguments.timezone as string | null)) || store.timezone);
+
+export function moment(at: Date, clock: Clock) {
   return `${fmtDay(dayOf(at, clock.zone), clock.today)} ${fmtTime(at.toISOString(), clock.timeFormat, clock.zone)}`;
 }
 
@@ -202,7 +206,7 @@ export function changeDetail(store: Store, action: AiAction, leaveOut: string[] 
   const args = action.arguments;
   switch (action.tool) {
     case "tasks_create": case "tasks_update": case "tasks_schedule": return taskDetail(store, action, leaveOut);
-    case "events_create": return linesOf([eventWhen({ ...eventTimes(store, action), recurrence: args.recurrence }, clockOf(store))], newFields(store, args, EVENT_TIMES));
+    case "events_create": return linesOf([eventWhen({ ...eventTimes(store, action), recurrence: args.recurrence }, changeClock(store, action))], newFields(store, args, EVENT_TIMES));
     case "events_update": return eventChanges(store, action);
     case "events_delete": {
       const event = store.cachedEvents().find((e) => e.id === args.id);

@@ -124,6 +124,8 @@ impl Creator {
 pub(crate) struct Ws {
     pub(crate) account_id: Uuid,
     pub(crate) zone: Tz,
+    /// The workspace's own zone, also when `zone` is the one a calendar shows.
+    pub(crate) home: Tz,
     pub(crate) default_minutes: i64,
     /// How the quick-add parser reads numeric dates like 11/12.
     pub(crate) date_order: Option<DateOrder>,
@@ -138,6 +140,7 @@ impl Ws {
         Self {
             account_id: account.id,
             zone,
+            home: time::zone_of(&account.preferences),
             default_minutes: preferences::get(&account.preferences, "default_task_minutes")
                 .as_i64()
                 .unwrap_or(30),
@@ -1084,10 +1087,8 @@ pub(crate) async fn create_task(
 ) -> Result<Uuid, ApiError> {
     let ws = Ws {
         account_id: account.id,
-        zone: time::zone(&preferences::text(&preferences::get(
-            &account.preferences,
-            "timezone",
-        ))),
+        zone: time::zone_of(&account.preferences),
+        home: time::zone_of(&account.preferences),
         default_minutes: preferences::integer(&preferences::get(
             &account.preferences,
             "default_task_minutes",
@@ -1610,6 +1611,7 @@ pub(crate) async fn webhook_record(
     let ws = Ws {
         account_id,
         zone: Tz::UTC,
+        home: time::zone_of(&preferences),
         default_minutes: preferences::get(&preferences, "default_task_minutes")
             .as_i64()
             .unwrap_or(30),
