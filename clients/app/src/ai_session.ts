@@ -1192,6 +1192,8 @@ export function mergeContext(base: AiContext | undefined, now: AiContext): AiCon
   const labels = labelsFor({ ...now.labels, ...base.labels }, out.records);
   if (labels) out.labels = labels;
   else delete out.labels;
+  // The calendar the message is sent from may show another zone by now.
+  if (now.timezone) out.timezone = now.timezone;
   const selection = [base.selection, now.selection].filter(Boolean).join("\n\n");
   if (selection) out.selection = selection;
   return out;
@@ -1240,22 +1242,17 @@ export function pendingEvent(action: AiAction): CalendarEvent {
     starts_at: str(a.starts_at) || "",
     ends_at: str(a.ends_at) || "",
     all_day: a.all_day === true,
+    timezone: str(a.timezone),
     location: str(a.location),
     tags: Array.isArray(a.tags) ? a.tags.filter((t): t is string => typeof t === "string") : []
   };
 }
 
-// The event a proposed events_update would leave. A new start without a
-// new end keeps the event's length.
+// The event a proposed events_update would leave. Its times are the ones
+// `withInstants` gives, which adds the end of an event moved by its start.
 export function movedEvent(action: AiAction, before: CalendarEvent): CalendarEvent {
   const a = action.arguments;
-  const starts = str(a.starts_at) || before.starts_at;
-  let ends = str(a.ends_at);
-  if (!ends) {
-    const length = new Date(before.ends_at).getTime() - new Date(before.starts_at).getTime();
-    ends = new Date(new Date(starts).getTime() + length).toISOString();
-  }
-  return { ...before, id: `ai-${action.id}`, title: str(a.title) || before.title, starts_at: starts, ends_at: ends };
+  return { ...before, id: `ai-${action.id}`, title: str(a.title) || before.title, starts_at: str(a.starts_at) || before.starts_at, ends_at: str(a.ends_at) || before.ends_at, ...(typeof a.all_day === "boolean" && { all_day: a.all_day }) };
 }
 
 const CORE: Record<string, [string, string]> = {

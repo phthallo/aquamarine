@@ -1483,6 +1483,7 @@ async fn starter_set(
     let ws = tasks::Ws {
         account_id: account.id,
         zone,
+        home: zone,
         default_minutes: preferences::integer(&preferences::get(
             &account.preferences,
             "default_task_minutes",

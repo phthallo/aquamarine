@@ -421,15 +421,17 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const eventById = (id: unknown) => data()?.days.flatMap((d) => d.events).find((e) => e.id === id);
   // Repeats can be drawn once the WebAssembly has loaded.
   const repeatsReady = createMemo(() => { store(); return wasmLoaded(); });
-  // The server reads a new event's repeat rule in the workspace's timezone.
+  // The server reads a new event's repeat rule in the event's timezone, which
+  // is the workspace's when the change names none.
   const savedZone = createMemo(workspaceZone);
   // A proposed event that repeats is drawn on each day it falls on.
   const proposedBlocks = createMemo(() => proposed().flatMap((action): { action: AiAction; event: CalendarEvent }[] => {
     if (action.tool === "events_create") {
       const { recurrence, excluded_dates: skipped } = action.arguments;
+      const pending = pendingEvent(withInstants(props.store, action));
       const event: CalendarEvent = {
-        ...pendingEvent(withInstants(props.store, action)),
-        timezone: savedZone(),
+        ...pending,
+        timezone: validTimezone(pending.timezone) ?? savedZone(),
         recurrence: typeof recurrence === "string" ? recurrence : null,
         excluded_dates: Array.isArray(skipped) ? skipped.map(String) : []
       };
@@ -441,7 +443,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     return before ? [{ action, event: movedEvent(withInstants(props.store, action), before) }] : [];
   }));
   const proposedOn = (ymd: string) => proposedBlocks()
-    .filter(({ event }) => { const at = parseTime(event.starts_at); return !!at && dayIn(at, zone()) === ymd; });
+    .filter(({ event }) => { const at = parseTime(event.starts_at); return !!at && dayIn(at, event.all_day ? event.timezone || zone() : zone()) === ymd; });
   // The day and time a change puts its event on, and how it repeats:
   // "tomorrow, 07:00–07:30, daily". Empty for an event of days not loaded.
   const proposedWhen = (action: AiAction) => {

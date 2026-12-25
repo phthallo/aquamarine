@@ -3555,6 +3555,8 @@ async fn handle(
     if let Err(message) = keep_day(tool, &mut args, ws.zone) {
         return Ok(result(&call.id, message, true));
     }
+    let shown = run.context.contains_key("timezone");
+    keep_zone(conn, ws, shown, tool, &mut args).await?;
     // Every model's tool call, on the server or sent by a device or runner,
     // passes here. A workflow's fixed step does not: its text is the
     // owner's own.
@@ -4230,6 +4232,97 @@ pub(super) fn keep_day(
         }
     }
     Ok(())
+}
+
+/// Stores the times of a workspace change so that accepting it reads them
+/// in the zone the model wrote them in. `shown`: the run is in the zone the
+/// calendar on screen shows, which accepting doesn't know. A new event is
+/// then in that zone, as one made on that calendar is. A moved event keeps
+/// its own zone, which its times would be read in, so they get an offset;
+/// the days of an all-day one are days in its own zone and stay as they are,
+/// also of one that an earlier change (`new:<id>`) still proposes.
+pub(super) async fn keep_zone(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    shown: bool,
+    tool: &toolbox::Tool,
+    args: &mut Map<String, Value>,
+) -> Result<(), sqlx::Error> {
+    if tool.server.is_some() || tool.extension.is_some() {
+        return Ok(());
+    }
+    match tool.name.as_str() {
+        "events_create" if shown => {
+            args.insert("timezone".into(), json!(ws.zone.name()));
+            if args.get("all_day").and_then(params::boolean) == Some(true) {
+                write_days(args);
+            }
+        }
+        "events_update" if args.contains_key("starts_at") || args.contains_key("ends_at") => {
+            let all_day = match args.get("all_day").and_then(params::boolean) {
+                Some(sent) => Some(sent),
+                None => {
+                    let id = args.get("id").map(params::to_s).unwrap_or_default();
+                    let id = id.trim();
+                    sqlx::query_scalar(
+                        "SELECT all_day FROM calendar_events WHERE id = $1 AND account_id = $2 \
+                         UNION ALL SELECT COALESCE(arguments->'all_day' = 'true', false) \
+                         FROM ai_actions WHERE id = $1 AND account_id = $2",
+                    )
+                    .bind(Uuid::parse_str(id.strip_prefix(actions::NEW).unwrap_or(id)).ok())
+                    .bind(ws.account_id)
+                    .fetch_optional(&mut *conn)
+                    .await?
+                }
+            };
+            if all_day == Some(true) {
+                write_days(args);
+            } else {
+                write_offsets(args, &["starts_at", "ends_at"], ws.zone);
+            }
+        }
+        _ if shown => {
+            write_offsets(
+                args,
+                &["scheduled_at", "snoozed_until", "expires_at"],
+                ws.zone,
+            );
+            if let Some(at) = args
+                .get("finish_by")
+                .and_then(|at| crate::routes::routines::moment(&params::to_s(at), ws.zone))
+            {
+                args.insert("finish_by".into(), json!(time::json(at, ws.zone)));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Writes the times `keys` name with the offset of `zone`, which they are
+/// in when they have none. What is not a time stays, to be refused later.
+fn write_offsets(args: &mut Map<String, Value>, keys: &[&str], zone: Tz) {
+    for key in keys {
+        if let Some(Value::String(text)) = args.get_mut(*key)
+            && let Some(at) = time::parse_time(text, zone)
+        {
+            *text = time::json(at, zone);
+        }
+    }
+}
+
+/// Writes an all-day event's midnights as days alone: with the offset of
+/// another zone than the event's, midnight is in the middle of its day.
+fn write_days(args: &mut Map<String, Value>) {
+    for key in ["starts_at", "ends_at"] {
+        if let Some(Value::String(text)) = args.get_mut(key)
+            && text.get(11..16) == Some("00:00")
+            && time::parse_time(text, Tz::UTC).is_some()
+            && let Some(day) = text.get(..10).and_then(time::parse_date)
+        {
+            *text = day.to_string();
+        }
+    }
 }
 
 /// Which argument holds the Markdown a note tool writes, and whether it

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { render } from "solid-js/web";
 import { ActionArgs } from "../src/screens/ai_args";
 import { AiRunView } from "../src/screens/ai_bar";
@@ -116,6 +116,15 @@ describe("a proposed change's details", () => {
     const el = document.createElement("div");
     render(() => <ActionArgs action={action("events_create", { starts_at: "2026-12-14T00:30", ends_at: "2026-12-13T22:30:00Z" })} store={inZone} />, el);
     expect([...el.querySelectorAll("dd")].map((n) => n.textContent)).toEqual(["tomorrow 00:30", late]);
+  });
+
+  it("show a new event's times on the clock of the timezone it names", () => {
+    const inZone = { ...store, timezone: "UTC", cachedEvents: () => [] } as unknown as Store;
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-13T09:00:00Z") });
+    const el = document.createElement("div");
+    render(() => <ActionArgs action={action("events_create", { starts_at: "2026-12-14T09:00", ends_at: "2026-12-13T23:00:00Z", timezone: "Australia/Sydney" })} store={inZone} />, el);
+    expect([...el.querySelectorAll("dd")].map((n) => n.textContent)).toEqual(["tomorrow 09:00", "tomorrow 10:00", "Australia/Sydney"]);
+    vi.useRealTimers();
   });
 
   it("are open in a run while a change to another server waits for an answer", () => {

@@ -344,6 +344,7 @@ mod tests {
         let ws = Ws {
             account_id: Uuid::nil(),
             zone: "Australia/Sydney".parse().unwrap(),
+            home: "Australia/Sydney".parse().unwrap(),
             default_minutes: 30,
             date_order: None,
         };

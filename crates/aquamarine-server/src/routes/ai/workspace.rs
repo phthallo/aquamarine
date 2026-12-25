@@ -51,7 +51,7 @@ use crate::routes::{
     ROLES, about, calendar, notifications, projects, records, routines, sealed, views,
 };
 use crate::webhooks::Events;
-use crate::{ApiError, time};
+use crate::{ApiError, recurrence, time};
 
 /// A tool's answer: the text the model reads, the JSON an action keeps as
 /// its result, and whether it failed.
@@ -242,10 +242,10 @@ pub(super) fn tools() -> Vec<Tool> {
         "location": text,
         "meeting_url": text,
         "description": { "type": "string", "description": "Markdown" },
-        "recurrence": { "type": "string", "description": "How the event repeats, as an iCalendar RRULE: FREQ (DAILY, WEEKLY, MONTHLY or YEARLY), then optionally INTERVAL, BYDAY (weekly only) and UNTIL (YYYYMMDD) or COUNT. A class on Mondays and Wednesdays until 12 December 2026 is FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20261212. starts_at and ends_at are the first occurrence. An empty string stops the event repeating." },
-        "excluded_dates": { "type": "array", "items": { "type": "string" }, "description": "The dates (YYYY-MM-DD) of the occurrences a repeating event skips; send the whole list. To move one occurrence, add its date here and create a separate event at the new time with series_id and original_date." },
+        "recurrence": { "type": "string", "description": "How the event repeats, as an iCalendar RRULE: FREQ (DAILY, WEEKLY, MONTHLY or YEARLY), then optionally INTERVAL, BYDAY (weekly only) and UNTIL (YYYYMMDD) or COUNT. A class on Mondays and Wednesdays until 12 December 2026 is FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20261212. starts_at and ends_at are the first occurrence. BYDAY and UNTIL are days on the event's own clock (its `timezone`; the user's time zone for a new event), whatever zone other times are in: a class at 09:00 on Mondays in Sydney that is in America/New_York is BYDAY=SU, and UNTIL is a day there too. When a new starts_at changes the day on that clock, send the rule for the new day. An empty string stops the event repeating." },
+        "excluded_dates": { "type": "array", "items": { "type": "string" }, "description": "The dates (YYYY-MM-DD) of the occurrences a repeating event skips, each its `occurrence_date` in events_list, a day on the event's own clock; send the whole list. To move one occurrence, add its date here and create a separate event at the new time with series_id and original_date." },
         "series_id": { "type": "string", "description": "On the separate event that replaces one occurrence of a repeating event: that event's id, so deleting the repeating event deletes this one too. Needs original_date." },
-        "original_date": { "type": "string", "description": "With series_id: the date (YYYY-MM-DD) of the occurrence this event replaces." },
+        "original_date": { "type": "string", "description": "With series_id: the `occurrence_date` (YYYY-MM-DD) in events_list of the occurrence this event replaces, as added to the repeating event's excluded_dates." },
         "tags": tags,
         "record_refs": record_refs,
     });
@@ -515,7 +515,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "events_list",
             "read:calendar",
-            "List calendar events overlapping a range of days, 14 days from today by default. Events from a calendar feed carry read_only: true and their feed, and cannot be changed or deleted.",
+            "List calendar events overlapping a range of days, 14 days from today by default. A repeating event is listed once for each occurrence, with `occurrence_date`, its day on the event's own clock (`timezone`), which recurrence and excluded_dates are on too. Events from a calendar feed carry read_only: true and their feed, and cannot be changed or deleted.",
             json!({
                 "from": { "type": "string", "description": "YYYY-MM-DD" },
                 "to": { "type": "string", "description": "YYYY-MM-DD, inclusive" },
@@ -532,7 +532,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "events_update",
             "write:calendar",
-            "Change or reschedule a calendar event.",
+            "Change or reschedule a calendar event. A new starts_at without ends_at moves the event and keeps its length.",
             with_id(&event_fields),
             &["id"],
         ),
@@ -1277,6 +1277,7 @@ fn event_params(ws: &Ws, args: &Map<String, Value>) -> Result<Params, ApiError> 
         "excluded_dates",
         "series_id",
         "original_date",
+        "timezone",
     ] {
         if let Some(value) = args.get(key) {
             attrs.insert(key.into(), value.clone());
@@ -2112,7 +2113,29 @@ pub(super) async fn serialized(
     let mut found: HashMap<Uuid, Value> = records::by_ids(conn, ws, None, record_type, ids)
         .await?
         .unwrap_or_default();
-    Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
+    let found = ids.iter().filter_map(|id| found.remove(id));
+    Ok(if record_type == "CalendarEvent" {
+        found.map(|event| on_own_clock(event, ws)).collect()
+    } else {
+        found.collect()
+    })
+}
+
+/// An event with the clock its repeat days, last day and skipped days are
+/// on, and a repeating one with the day of this occurrence there. They are
+/// read and written on that clock as they are: in another zone an occurrence
+/// can change weekday when the clocks do, and two can fall on one day.
+fn on_own_clock(mut event: Value, ws: &Ws) -> Value {
+    let own = recurrence::zone(event["timezone"].as_str(), ws.home);
+    if !event["recurrence"].is_null()
+        && let Some(start) = event["starts_at"]
+            .as_str()
+            .and_then(|at| time::parse_time(at, own))
+    {
+        event["occurrence_date"] = json!(time::date_in(start, own).to_string());
+    }
+    event["timezone"] = json!(own.name());
+    event
 }
 
 /// The workspace's records among `ids` as the API answers them, in the
@@ -2583,12 +2606,22 @@ async fn result(
             };
             let start = time::local(ws.zone, from.and_time(NaiveTime::MIN));
             let end = time::local(ws.zone, (to + Days::new(1)).and_time(NaiveTime::MIN));
-            let found =
-                calendar::occurring_json(conn, account, (start, end), ws.zone, 500, keys).await?;
-            Value::Array(found)
+            let found = calendar::occurring_json(
+                conn,
+                account,
+                (start, end),
+                (ws.zone, ws.home),
+                500,
+                keys,
+            )
+            .await?;
+            Value::Array(found.into_iter().map(|e| on_own_clock(e, ws)).collect())
         }
         "events_create" | "events_update" => {
-            let params = event_params(ws, args)?;
+            let mut params = event_params(ws, args)?;
+            if name == "events_update" && present(args, "starts_at") && !present(args, "ends_at") {
+                calendar::keep_length(conn, account, ws.zone, &id, &mut params).await?;
+            }
             let changes = &mut writes.changes;
             let event = if name == "events_create" {
                 calendar::create_event(conn, changes, account, ws.zone, &params, None, keys).await?
@@ -2848,8 +2881,15 @@ async fn result(
             let overdue = &day.overdue[..overdue_count.min(TODAY_OVERDUE)];
             let start = time::local(ws.zone, date.and_time(NaiveTime::MIN));
             let end = time::local(ws.zone, (date + Days::new(1)).and_time(NaiveTime::MIN));
-            let events =
-                calendar::occurring_json(conn, account, (start, end), ws.zone, 500, keys).await?;
+            let events = calendar::occurring_json(
+                conn,
+                account,
+                (start, end),
+                (ws.zone, ws.home),
+                500,
+                keys,
+            )
+            .await?;
             let routines = records::routines(conn, ws.zone, &day.routines).await?;
             let brief_tasks = |found: Vec<aquamarine_core::api::tasks::Task>| -> Vec<Value> {
                 found
