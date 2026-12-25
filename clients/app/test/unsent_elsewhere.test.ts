@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 // Changes on the device that this window doesn't send, when the person leaves
-// the workspace. The files that wait are in upload_queue.test.ts.
+// the workspace or deletes their account. The files that wait are in upload_queue.test.ts.
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { CORE, keysFor } from "../src/collection_keys";
 import { alsoDeleted } from "../src/screens/confirm";
 import { Store } from "../src/store";
+import type { Unsendable } from "../src/store/saved";
 import { encryptPages } from "./account_key_fixture";
-import { fakeServer, memoryStorage } from "./fake_server.js";
+import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 import { memoryIdb } from "./memory_idb";
 
 const device = memoryIdb();
@@ -114,6 +115,57 @@ describe("leaving a workspace", () => {
     await expect(store.leaveMembership()).rejects.toThrow("This device couldn't check for changes that haven't synced yet. Restart Aquamarine, then try again.");
     expect(store.accountId).toBe("a1");
     device.state.silent = "";
+    store.stop();
+  });
+});
+
+describe("deleting the account", () => {
+  // `made` offline waits in Personal, and Work is open and online.
+  async function waitingElsewhere(made?: string) {
+    const server = fakeServer();
+    server.me.accounts.push({ id: "a2", name: "Work" });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    server.state.down = true;
+    if (made) await store.capture(made);
+    await store.switchWorkspace("a2");
+    server.state.down = false;
+    await store.refresh();
+    const { pending } = await store.requestCode("ada@example.com");
+    return { server, store, remove: (told?: Unsendable) => store.deleteAccount(SIGN_IN_CODE, pending, {}, told) };
+  }
+
+  it("waits for a change in another workspace, which it names, until that workspace has sent it", async () => {
+    const { server, store, remove } = await waitingElsewhere("Call mum");
+    await expect(remove()).rejects.toThrow("1 change in Personal hasn't synced yet. Open that workspace to sync it.");
+    expect(server.state.accountDeleted).toBe(false);
+
+    await store.switchWorkspace("a1");
+    await vi.waitFor(() => expect([...store.tasks.values()].map((t) => t.title)).toContain("Call mum"));
+    await store.refresh();
+    await remove();
+    expect(server.state.accountDeleted).toBe(true);
+    store.stop();
+  });
+
+  it("deletes damaged changes of another workspace once the person was told", async () => {
+    const { server, store, remove } = await waitingElsewhere();
+    await store.writeKept("https://s|a1|u1", "{\"outbox\": [");
+    await expect(remove()).rejects.toThrow("This device can't open some changes that haven't synced yet. Try again to delete them too.");
+    expect(server.state.accountDeleted).toBe(false);
+    await remove(await store.unsendable(true));
+    expect(server.state.accountDeleted).toBe(true);
+    expect(await store.readKept("https://s|a1|u1")).toBeNull();
+    store.stop();
+  });
+
+  it("doesn't wait for a workspace the person is no longer in, nor for someone else's changes", async () => {
+    const { server, store, remove } = await waitingElsewhere("Call mum");
+    server.me.accounts =server.me.accounts.filter((a: { id: string }) => a.id !== "a1");
+    await store.writeKept("https://s|a2|u2|tab-other", task("Pack bags"));
+    await remove();
+    expect(server.state.accountDeleted).toBe(true);
+    expect(await store.readKept("https://s|a2|u2|tab-other")).toBe(task("Pack bags"));
     store.stop();
   });
 });

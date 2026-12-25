@@ -545,6 +545,13 @@ describe("text from the phone's capture box", () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain("Files from the phone's box are not in your notes yet"));
     await expect(store.leaveMembership()).rejects.toThrow("1 entry from the phone's box couldn't be added to your notes. Try again to delete it too.");
     expect(store.accountId).toBe("a1");
+    phone.waiting = phone.waiting.filter((e) => e.id === UUID);
+    const { pending } = await store.requestCode("ada@example.com");
+    await store.switchWorkspace("a2");
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending)).rejects.toThrow("1 entry from the phone's box couldn't be added to the notes of Personal. Try again to delete it too.");
+    expect(alsoDeleted(await store.unsendable(true))).toBe("1 entry from the phone's box couldn't be added to the notes of Personal, so it's deleted too.");
+    await store.switchWorkspace("a1");
+    phone.waiting.push({ id: OTHER, at: "2026-11-03T09:00:00Z", text: "club dinner", account: "a2" });
 
     const unsendable = await store.unsendable(false);
     expect(alsoDeleted(unsendable)).toBe("1 entry from the phone's box couldn't be added to your notes, so it's deleted too.");
