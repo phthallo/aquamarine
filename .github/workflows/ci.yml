@@ -80,7 +80,7 @@ jobs:
           POSTGRES_DB: aquamarine_contract
         ports:
           - 5432:5432
-        options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=3
+        options: --health-cmd="pg_isready" --health-interval=1s --health-timeout=5s --health-retries=30
 
     env:
       DATABASE_URL: postgres://aquamarine:aquamarine@127.0.0.1:5432/aquamarine_contract
@@ -344,7 +344,7 @@ jobs:
           POSTGRES_DB: aquamarine
         ports:
           - 5432:5432
-        options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=3
+        options: --health-cmd="pg_isready" --health-interval=1s --health-timeout=5s --health-retries=30
 
     steps:
       - name: Checkout code
