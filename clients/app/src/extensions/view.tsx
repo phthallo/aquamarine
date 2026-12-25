@@ -39,6 +39,7 @@ import { IconButton } from "~/ui/icon-button";
 import { Eraser, PenTool, Undo2 } from "lucide-solid";
 import { Button } from "~/ui/button";
 import type { IndexEntry } from "./manifest";
+import "../styles/missing_extension.css";
 
 // How long the list of suggestions above a view waits to hear which of them
 // the view shows among its entries.
@@ -200,7 +201,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   const reachable = createMemo(() => !store().offline);
   createEffect(on(reachable, (up) => { if (up && error()) load(); }, { defer: true }));
   const missing = createMemo(() => !entry() && !arriving() && !!host() && !host()!.installed.has(props.extensionId));
-  createEffect(() => { if (missing() && reachable()) void host()!.learnNames(); });
+  const indexToRead = createMemo(() => (store(), missing() && reachable() ? host()!.indexUrl : null));
+  createEffect(() => { if (indexToRead()) void host()!.learnNames(); });
   const missingName = () => (store(), host()?.missingName(props.extensionId));
   createEffect(() => { if (error()) props.onPainted?.(); });
 
@@ -603,7 +605,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       <Show when={entry()} fallback={
         <Show when={!arriving()} fallback={<p class="empty ext-loading">Loading</p>}>
         <Show when={missing()} fallback={<p class="empty">This tab's extension is off. <a href={`#/${extensionSettingsRoute(props.extensionId)}`}>Turn it on</a></p>}>
-          <p class="empty">{missingName() ?? "This tab's extension"} isn't installed on this device. <Button variant="link" onClick={() => void installHere()}>Install it</Button></p>
+          <p class="empty"><Show when={missingName()} fallback="This tab's extension">{(name) => <span class="missing-name" title={name()}>{name()}</span>}</Show> isn't installed on this device. <Button variant="link" onClick={() => void installHere()}>Install it</Button></p>
         </Show>
         </Show>
       }>

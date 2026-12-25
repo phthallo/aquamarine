@@ -1,0 +1,2 @@
+/* The name in "<name> isn't installed on this device", cut as the tab cuts it. */
+.missing-name { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }

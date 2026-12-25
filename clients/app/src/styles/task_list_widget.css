@@ -1,0 +1,4 @@
+/* The filter's typed text above a Task list widget's tasks. */
+.filter-text { padding: 6px 8px 0; }
+.filter-text + .vfilter { margin-top: 6px; }
+@media (pointer: coarse) { .filter-text > .chip { min-height: 44px; min-width: 44px; justify-content: center; } }

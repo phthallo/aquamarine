@@ -39,6 +39,8 @@ import { coreLabel, notesLinking, parseCoreRef, type Backlink } from "../links";
 import { linkIndexFor, refsIn } from "../link_index";
 import * as cc from "../collection_crypto";
 import { hostFor, registerHost } from "./hosts";
+import { parseExtRoute } from "../ext_routes";
+import { leaves, normalizeLayout } from "../layout";
 import { keptView, keptViews, keptViewsKey } from "./kept_views";
 import { parseRule } from "../recurrence";
 import { wasmLoaded, wasmReady } from "../wasm";
@@ -377,6 +379,7 @@ export class ExtensionHost extends EventTarget {
     } else if (this.loaded) {
       this.followApprovals();
       this.keepOrder();
+      this.nameTabs();
       void this.autoUpdate();
     }
     if (this.syncWaiters.length && this.syncedState()) {
@@ -914,18 +917,31 @@ export class ExtensionHost extends EventTarget {
   }
 
   private lastIndex: { url: string; entries: IndexEntry[] } | null = null;
+  // Requests under way, by address, so callers at the same time share one.
+  private indexReads = new Map<string, Promise<IndexEntry[]>>();
 
-  async index(): Promise<IndexEntry[]> {
+  index(): Promise<IndexEntry[]> {
     const url = this.indexUrl;
+    let read = this.indexReads.get(url);
+    if (!read) {
+      read = this.readIndex(url).finally(() => this.indexReads.delete(url));
+      this.indexReads.set(url, read);
+    }
+    return read;
+  }
+
+  private async readIndex(url: string) {
     const entries = validateIndex(await (await this.fetchOk(url)).json());
-    this.lastIndex = { url, entries };
+    // The address may have changed while this was on its way.
+    if (url === this.indexUrl) this.lastIndex = { url, entries };
     return entries;
   }
 
-  // What the index calls an extension that isn't installed, once it was read.
+  // What the index read last calls an extension that isn't installed. After
+  // the address changes, that is the old index until the new one was read.
   missingName(id: string): string | undefined {
-    if (this.installed.has(id) || this.lastIndex?.url !== this.indexUrl) return undefined;
-    return this.lastIndex.entries.find((e) => e.id === id)?.name;
+    if (this.installed.has(id)) return undefined;
+    return this.lastIndex?.entries.find((e) => e.id === id)?.name.trim() || undefined;
   }
 
   // Reads the index for missingName, unless it was read already.
@@ -933,6 +949,22 @@ export class ExtensionHost extends EventTarget {
     if (this.lastIndex?.url === this.indexUrl) return;
     try { await this.index(); } catch { return; }
     this.changed();
+  }
+
+  // Reads the index for the names of saved tabs whose extension is missing
+  // here: a tab that isn't opened has no view to ask for its name. Once for
+  // each address and connection, as the store changes often.
+  private namedFrom: string | null = null;
+  private nameTabs() {
+    const layout = normalizeLayout(this.store.preferences.layout);
+    const missing = [...layout.tabs, ...leaves(layout).flatMap((n) => (n.type === "leaf" ? n.widgets : []))].some(({ route }) => {
+      const id = route?.startsWith("ext/") && parseExtRoute(route).extensionId;
+      return id && !this.installed.has(id) && !this.arriving(id);
+    });
+    const url = missing && this.startedEnabled && !this.store.offline ? this.indexUrl : null;
+    if (url === this.namedFrom) return;
+    this.namedFrom = url;
+    if (url) void this.learnNames();
   }
 
   // Index entries that are newer than the copy installed from this same index.
