@@ -2413,26 +2413,31 @@ fn task_when(args: &Map<String, Value>, zone: Tz) -> String {
 }
 
 /// When a new event is, for its summary: " at Sun 27 Dec 09:00", or for an
-/// all-day one the days it is on in its own zone, " on Sun 27 Dec".
+/// all-day one its days.
 fn event_when(args: &Map<String, Value>, zone: Tz) -> String {
-    let sent = |key: &str| args.get(key).map(params::to_s).unwrap_or_default();
-    if args.get("all_day").and_then(params::boolean) == Some(true) {
-        let own = sent("timezone").parse().unwrap_or(zone);
-        if let Some(starts) = time::parse_time(&sent("starts_at"), own) {
-            let first = time::date_in(starts, own);
-            // Its end is the midnight after its last day.
-            let last = time::parse_time(&sent("ends_at"), own).map_or(first, |ends| {
-                time::date_in(ends - chrono::TimeDelta::microseconds(1), own).max(first)
-            });
-            let day = |day: chrono::NaiveDate| day.format("%a %-d %b");
-            return if first == last {
-                format!(" on {}", day(first))
-            } else {
-                format!(" from {} to {}", day(first), day(last))
-            };
-        }
+    let starts = args.get("starts_at").map(params::to_s).unwrap_or_default();
+    all_day_when(args, zone).unwrap_or_else(|| format!(" at {}", moment(&starts, zone)))
+}
+
+/// The days a new all-day event is on in its own zone, " on Sun 27 Dec".
+/// None for any other event.
+pub(super) fn all_day_when(args: &Map<String, Value>, zone: Tz) -> Option<String> {
+    if args.get("all_day").and_then(params::boolean) != Some(true) {
+        return None;
     }
-    format!(" at {}", moment(&sent("starts_at"), zone))
+    let sent = |key: &str| args.get(key).map(params::to_s).unwrap_or_default();
+    let own = sent("timezone").parse().unwrap_or(zone);
+    let first = time::date_in(time::parse_time(&sent("starts_at"), own)?, own);
+    // Its end is the midnight after its last day.
+    let last = time::parse_time(&sent("ends_at"), own).map_or(first, |ends| {
+        time::date_in(ends - chrono::TimeDelta::microseconds(1), own).max(first)
+    });
+    let day = |day: chrono::NaiveDate| day.format("%a %-d %b");
+    Some(if first == last {
+        format!(" on {}", day(first))
+    } else {
+        format!(" from {} to {}", day(first), day(last))
+    })
 }
 
 /// Makes a new event all day when the call gives days and no time: its times

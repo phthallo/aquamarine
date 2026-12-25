@@ -1972,7 +1972,8 @@ describe("the title of one change", () => {
   it.each((titles.cases as Case[]).map((c) => [c.title, c] as const))("reads %s", (title, { event, server, now, date_format, time_format, ...change }) => {
     vi.setSystemTime(now ?? titles.now);
     setDateFormat(date_format ?? "day_month");
-    const held = event ? [{ id: "e1", ...titles.events[event] }] : [];
+    const of: Partial<CalendarEvent> & { times_skipped?: number } = event ? titles.events[event] : {};
+    const held = event ? [{ id: "e1", ...of, excluded_dates: Array(of.times_skipped ?? 1).fill(of.excluded_dates ?? []).flat() }] : [];
     const store = { timezone: titles.timezone, cachedEvents: () => held, clock: (at: string) => fmtTime(at, time_format ?? "24h", titles.timezone) } as unknown as Store;
     expect(setTitle(store, [{ id: "c1", status: "proposed", remote: !!server, server, ...change } as unknown as AiAction])).toBe(title);
   });
