@@ -4,6 +4,7 @@ import type { WebSignInProvider, WebSignInStart } from "../types";
 import { TO_RUN } from "../capture";
 import { forgetKeyAnswers, forgetKeys } from "../collection_keys";
 import { forgetLinkIndex } from "../link_index";
+import { outboxDb } from "../outbox_db";
 import { inTauri } from "../platform";
 import { forgetOfflinePages } from "../offline_shell";
 import { PUSH_ACCOUNT } from "../push_state";
@@ -14,9 +15,11 @@ import { notAdded } from "../box_entries";
 import { StoreSaved, unsentIn, type Unsendable } from "./saved";
 
 const BROWSER_SIGN_IN = "browser_sign_in";
-const NOTHING: Unsendable = { files: [], entries: [], changes: [] };
-// The `server|person` whose files a sign-out has yet to delete, as JSON.
+const NOTHING: Unsendable = { files: [], entries: [], changes: [], unchecked: [] };
+// The `server|person` whose files a sign-out, or whose changes an account
+// deletion, has yet to delete, as JSON.
 const FILES_TO_DROP = "files_to_drop";
+const CHANGES_TO_DROP = "changes_to_drop";
 
 interface BrowserSignIn {
   provider: WebSignInProvider;
@@ -72,9 +75,15 @@ export abstract class StoreSession extends StoreSaved {
     const ended = inTauri() ? this._keychainToken === null : !this.signedIn;
     if (ended) forgetKeyAnswers(this);
     // Not while someone unknown is signed in: the files may be theirs.
-    if (ended || this.person) for (const place of this.placesToDrop()) {
-      const [server, person] = place.split("|");
-      void this.dropPersonFiles(server, person);
+    if (ended || this.person) {
+      for (const place of this.placesToDrop(FILES_TO_DROP)) {
+        const [server, person] = place.split("|");
+        void this.dropPersonFiles(server, person);
+      }
+      for (const place of this.placesToDrop(CHANGES_TO_DROP)) {
+        const [server, person] = place.split("|");
+        void this.dropPersonChanges(server, person, true);
+      }
     }
     if (this.signedIn && this.hasWorkspace) {
       if (this._snapshot) void this.openSaved();
@@ -154,7 +163,10 @@ export abstract class StoreSession extends StoreSaved {
     const held = this.held;
     if (held && heldMatches(held.key)) this.write("held_writes", null);
     for (const key of this._unkept.keys()) if (matches(key)) this._unkept.delete(key);
-    for (const key of await this._outboxDb.keys()) if (matches(key)) await this._outboxDb.write(key, null);
+    // IndexedDB may have recovered since this session couldn't read it.
+    for (const db of this._outboxUnread ? [this._outboxDb, outboxDb(this.storage)] : [this._outboxDb]) {
+      for (const key of await db.keys()) if (matches(key)) await db.write(key, null);
+    }
   }
 
   // The writes a session that ended left unsent, and the workspace they go
@@ -567,18 +579,11 @@ export abstract class StoreSession extends StoreSaved {
     await this.flush();
     const refuseChanges = (n = 0) => { if (n) throw new Error(`${n === 1 ? "1 change hasn't" : `${n} changes haven't`} synced yet. Try again once ${n === 1 ? "it has" : "they have"}.`); };
     refuseChanges(this.pending);
-    const { waiting, locked, untold } = await this.filesWaiting(all, told.files);
-    // These have no row to discard them with, and only sign-out deletes them.
-    if (locked) throw new Error(`This device can't open ${locked === 1 ? "1 file that hasn't" : `${locked} files that haven't`} uploaded yet. Check that the device is approved and try again, or sign out to delete the file${locked === 1 ? "" : "s"}.`);
-    const files = waiting.get(this.accountId!);
-    if (files) throw new Error(`${files === 1 ? "1 file hasn't" : `${files} files haven't`} uploaded yet. Try again once ${files === 1 ? "it has, or discard it" : "they have, or discard them"}.`);
-    // One workspace at a time, as the person has to open it.
-    const nameOf = (id: string) => this.accounts.find((a) => a.id === id)?.name || "another workspace";
-    const [other] = waiting;
-    if (other) {
-      const [id, n] = other;
-      throw new Error(`${n === 1 ? `1 file in ${nameOf(id)} hasn't` : `${n} files in ${nameOf(id)} haven't`} uploaded yet. Open that workspace to upload or discard ${n === 1 ? "it" : "them"}.`);
-    }
+    const refuseUntold = (untold: number) => { if (untold) throw new Error(`${untold === 1 ? "1 file that hasn't uploaded yet is damaged. Try again to delete it" : `${untold} files that haven't uploaded yet are damaged. Try again to delete them`} too.`); };
+    const unchecked = (what: string) => new Error(`This device couldn't check for ${what} yet. Restart Aquamarine to check again, or try again to delete any there are.`);
+    const refuseUnread = (unread: boolean) => { if (unread && !told.unchecked.includes("files")) throw unchecked("files that haven't uploaded"); };
+    const { untold, unread } = await this.refuseWaitingFiles(all, told);
+    await this.refuseHeldElsewhere(all);
     const refused = this.phone?.refused;
     for (const [id, ids] of box.entries) {
       const n = ids.filter((entry) => !refused?.has(entry)).length;
@@ -587,19 +592,53 @@ export abstract class StoreSession extends StoreSaved {
       throw new Error(`${n === 1 ? "1 entry from the phone's box isn't" : `${n} entries from the phone's box aren't`} in ${this.notesOf(id)} yet. ${here ? `Try again once ${n === 1 ? "it is" : "they are"}` : `Open that workspace to add ${n === 1 ? "it" : "them"}`}.`);
     }
     const [draft] = box.drafts;
-    if (draft) throw new Error(draft === this.accountId ? "The phone's box has files you haven't saved. Save or clear them there, then try again." : `The phone's box has files for ${nameOf(draft)} you haven't saved. Open that workspace, then save or clear them in the box.`);
+    if (draft) throw new Error(draft === this.accountId ? "The phone's box has files you haven't saved. Save or clear them there, then try again." : `The phone's box has files for ${this.nameOf(draft)} you haven't saved. Open that workspace, then save or clear them in the box.`);
     const changes = await this.changesWaiting(all);
     refuseChanges(changes.waiting.get(this.accountId!));
     if (changes.entries) throw new Error(`${changes.entries === 1 ? "1 entry isn't" : `${changes.entries} entries aren't`} in your notes yet. Try again once ${changes.entries === 1 ? "it is, or discard it" : "they are, or discard them"} on Today.`);
     const [elsewhere] = changes.waiting;
     if (elsewhere) {
       const [id, n] = elsewhere;
-      throw new Error(`${n === 1 ? `1 change in ${nameOf(id)} hasn't` : `${n} changes in ${nameOf(id)} haven't`} synced yet. Open that workspace to sync ${n === 1 ? "it" : "them"}.`);
+      throw new Error(`${n === 1 ? `1 change in ${this.nameOf(id)} hasn't` : `${n} changes in ${this.nameOf(id)} haven't`} synced yet. Open that workspace to sync ${n === 1 ? "it" : "them"}.`);
     }
-    if (untold) throw new Error(`${untold === 1 ? "1 file that hasn't uploaded yet is damaged. Try again to delete it" : `${untold} files that haven't uploaded yet are damaged. Try again to delete them`} too.`);
+    refuseUntold(untold);
     const stuck = this.boxEntries(box.entries).filter(({ id }) => !told.entries.some((entry) => entry.id === id));
     if (stuck.length) throw new Error(`${notAdded(stuck).map(({ text }) => `${text}.`).join(" ")} Try again to delete ${stuck.length === 1 ? "it" : "them"} too.`);
     if (changes.damaged.some((key) => !told.changes.includes(key))) throw new Error("This device can't open some changes that haven't synced yet. Try again to delete them too.");
+    refuseUnread(unread);
+    if (changes.unread && !told.unchecked.includes("changes")) throw unchecked("changes that haven't synced");
+    // Again, as the checks above take time and a file may have been added. In
+    // this order: a file another window held is on the device once it isn't.
+    await this.refuseHeldElsewhere(all);
+    const last = await this.refuseWaitingFiles(all, told);
+    refuseUntold(last.untold);
+    refuseUnread(last.unread);
+  }
+
+  private nameOf(id: string) { return this.accounts.find((a) => a.id === id)?.name || "another workspace"; }
+
+  // Answers what is refused only where the person wasn't told of it.
+  private async refuseWaitingFiles(all: boolean, told: Unsendable) {
+    const { waiting, locked, unconfirmed, untold, unread } = await this.filesWaiting(all, told.files);
+    if (unconfirmed) throw new Error(`This device can't open ${unconfirmed === 1 ? "1 file that hasn't" : `${unconfirmed} files that haven't`} uploaded yet. Try again once you're online.`);
+    // These have no row to discard them with, and only sign-out deletes them.
+    if (locked) throw new Error(`This device can't open ${locked === 1 ? "1 file that hasn't" : `${locked} files that haven't`} uploaded yet. Check that the device is approved and try again, or sign out to delete the file${locked === 1 ? "" : "s"}.`);
+    const files = waiting.get(this.accountId!);
+    if (files) throw new Error(`${files === 1 ? "1 file hasn't" : `${files} files haven't`} uploaded yet. Try again once ${files === 1 ? "it has, or discard it" : "they have, or discard them"}.`);
+    // One workspace at a time, as the person has to open it.
+    const [other] = waiting;
+    if (other) {
+      const [id, n] = other;
+      throw new Error(`${n === 1 ? `1 file in ${this.nameOf(id)} hasn't` : `${n} files in ${this.nameOf(id)} haven't`} uploaded yet. Open that workspace to upload or discard ${n === 1 ? "it" : "them"}.`);
+    }
+    return { untold, unread };
+  }
+
+  private async refuseHeldElsewhere(all: boolean) {
+    const { files, silent } = await this.heldElsewhere(all);
+    const n = files.length;
+    if (n) throw new Error(`Another window has ${n === 1 ? "1 file that hasn't" : `${n} files that haven't`} uploaded yet. Upload or discard ${n === 1 ? "it" : "them"} there, then try again.`);
+    if (silent) throw new Error("Another window didn't answer. Close it, then try again.");
   }
 
   // The person leaves the open workspace, as a member other than its owner
@@ -624,12 +663,7 @@ export abstract class StoreSession extends StoreSaved {
     if (server && person) {
       void this.phone?.drop(server, person, []);
       await this.dropPersonFiles(server, person);
-      const dropped = this._outboxWrites.then(() => this.dropOutboxes((key) => {
-        const [s, account, user] = key.split("|");
-        return s === server && this.keptFor(server, account, user, person);
-      }));
-      this._outboxWrites = dropped.catch((e) => console.warn("The changes kept for a deleted account could not be cleared", e));
-      await within(this._outboxWrites, HOLD_WAIT);
+      await this.dropPersonChanges(server, person);
     }
     await this.signOut();
   }
@@ -637,35 +671,48 @@ export abstract class StoreSession extends StoreSaved {
   // Kept in FILES_TO_DROP until the files are gone, so that the next start
   // tries again.
   private dropPersonFiles(server: string, person: string) {
-    this.filesToDrop(server, person, true);
-    const dropped = dropFiles((s, _, user) => s === server && user === person).then(() => this.filesToDrop(server, person, false));
+    this.setToDrop(FILES_TO_DROP, server, person, true);
+    const dropped = dropFiles((s, _, user) => s === server && user === person).then(() => this.setToDrop(FILES_TO_DROP, server, person, false));
     return within(dropped.catch((e) => console.warn("The files not uploaded yet could not be cleared", e)), HOLD_WAIT);
   }
 
-  private filesToDrop(server: string, person: string, waiting: boolean) {
+  // The same for a deleted account's changes, in CHANGES_TO_DROP. `later`: at a
+  // later start, whose `session_mark` can be someone else's.
+  private dropPersonChanges(server: string, person: string, later = false) {
+    this.setToDrop(CHANGES_TO_DROP, server, person, true);
+    const dropped = this._outboxWrites.then(() => this.dropOutboxes((key) => {
+      const [s, account, user] = key.split("|");
+      if (s !== server) return false;
+      return later && user === UNKNOWN_PERSON ? this.read(lastPerson(server, account)) === person : this.keptFor(server, account, user, person);
+    })).then(() => this.setToDrop(CHANGES_TO_DROP, server, person, false));
+    this._outboxWrites = dropped.catch((e) => console.warn("The changes kept for a deleted account could not be cleared", e));
+    return within(this._outboxWrites, HOLD_WAIT);
+  }
+
+  private setToDrop(list: string, server: string, person: string, waiting: boolean) {
     const place = `${server}|${person}`;
-    const others = this.placesToDrop().filter((p) => p !== place);
+    const others = this.placesToDrop(list).filter((p) => p !== place);
     const places = waiting ? [...others, place] : others;
     try {
-      this.write(FILES_TO_DROP, places.length ? JSON.stringify(places) : null);
+      this.write(list, places.length ? JSON.stringify(places) : null);
     } catch (e) {
-      console.warn("The files to clear at the next start could not be saved", e);
+      console.warn("What to clear at the next start could not be saved", e);
     }
   }
 
-  private placesToDrop(): string[] {
+  private placesToDrop(list: string): string[] {
     try {
-      const places = JSON.parse(this.read(FILES_TO_DROP) || "[]");
+      const places = JSON.parse(this.read(list) || "[]");
       return Array.isArray(places) ? places : [];
     } catch {
       return [];
     }
   }
 
-  // The person is signed in here again, so their files are no longer to drop:
+  // The person is signed in here again, so theirs are no longer to drop:
   // they may add new ones.
   protected signedInAs(id: string | null) {
-    if (id && this.server) this.filesToDrop(this.server, id, false);
+    if (id && this.server) for (const list of [FILES_TO_DROP, CHANGES_TO_DROP]) this.setToDrop(list, this.server, id, false);
     this.write("signed_in_user", id);
   }
 

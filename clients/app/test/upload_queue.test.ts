@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen, within } from "@solidjs/testing-lib
 import { File as NodeFile } from "node:buffer";
 import { Store } from "../src/store";
 import { confirmSignOut } from "../src/screens/settings_tabs";
-import { confirmLeave } from "../src/screens/confirm";
+import { alsoDeleted, confirmLeave } from "../src/screens/confirm";
 import { GateFoot } from "../src/screens/gate";
 import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 import { memoryIdb } from "./memory_idb";
@@ -36,7 +36,7 @@ afterAll(() => { vi.unstubAllGlobals(); });
 const png = (name: string) => new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" });
 
 // The person was told that this damaged file is deleted.
-const toldOf = (file: string) => ({ files: [file], entries: [], changes: [] });
+const toldOf = (file: string) => ({ files: [file], entries: [], changes: [], unchecked: [] });
 
 async function open(options: Record<string, unknown> = {}) {
   const server = fakeServer({ ...options, today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: "2026-11-03T09:00:00Z" }] });
@@ -247,13 +247,102 @@ describe("files not uploaded yet", () => {
     const { pending } = await store.requestCode("ada@example.com");
     await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, await store.unsendable(true))).rejects.toThrow("This device can't open 1 file that hasn't uploaded yet. Check that the device is approved and try again, or sign out to delete the file.");
     expect(server.state.accountDeleted).toBe(false);
-    expect(await store.filesLostBySignOut()).toBe(1);
+    expect(await store.filesLostBySignOut()).toHaveLength(1);
 
     server.state.identity = approved;
     await keysFor(store).ready(true);
     vi.setSystemTime(new Date("2026-11-03T10:05:00Z"));
     await store.sync();
     await vi.waitFor(() => expect(uploaded()).toHaveLength(1));
+    store.stop();
+  });
+
+  it("stop an account deletion while the device is offline without the keys, and go up once it is online", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, storage, uploaded, store: first } = await open();
+    await encryptPages(server, first, "");
+    server.state.uploadsUnreachable = true;
+    void first.attachments.add(png("ridge.png"), { insert: () => {}, replace: () => {} }, "bob");
+    await keptOnDevice(first, 1);
+    await first.flush();
+    await first.snapshot();
+    const { pending } = await first.requestCode("ada@example.com");
+    first.stop();
+    storage.removeItem("key_answers");
+    server.state.down = true;
+    const store = Store.load(storage, { fetch: server.fetch });
+    await vi.waitFor(() => expect(store.attachments.locked.size).toBe(1));
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, await store.unsendable(true))).rejects.toThrow("This device can't open 1 file that hasn't uploaded yet. Try again once you're online.");
+    expect(server.state.accountDeleted).toBe(false);
+
+    Object.assign(server.state, { down: false, uploadsUnreachable: false });
+    vi.setSystemTime(new Date("2026-11-03T10:05:00Z"));
+    await store.sync();
+    await vi.waitFor(() => expect(uploaded()).toHaveLength(1));
+    store.stop();
+  });
+
+  it("aren't said to need approval while the server doesn't answer for a newer key", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, start, store: first } = await open();
+    await encryptPages(server, first, "");
+    const { pending } = await first.requestCode("ada@example.com");
+    first.stop();
+    const { fetch } = server;
+    let failing = false;
+    server.fetch = (url: RequestInfo | URL, init: RequestInit = {}) => failing && new URL(String(url)).pathname.endsWith("/extensions")
+      ? Promise.resolve(new Response(JSON.stringify({ error: "The server had a problem." }), { status: 500 })) : fetch(url, init);
+    const store = await start();
+    await keysFor(store).ready();
+    // Kept by another window, which had the newer key.
+    await keepFile("https://s|a1|u1", "newer", { added: 0, page: null, size: 4, ciphertext: "AAAA", key_version: 2 }, new Uint8Array(4));
+    failing = true;
+    vi.setSystemTime(new Date("2026-11-03T10:05:00Z"));
+    await store.sync();
+    await vi.waitFor(() => expect(store.attachments.locked.size).toBe(1));
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, await store.unsendable(true))).rejects.toThrow("Try again once you're online.");
+    store.stop();
+  });
+
+  it.each([
+    ["leaving", "this window"],
+    ["leaving", "another window"],
+    ["an account deletion", "this window"],
+    ["an account deletion", "another window"]
+  ])("stop %s when %s adds one and the device keeps it while the other checks run", async (what, where) => {
+    const { server, store } = await open();
+    server.state.uploadsUnreachable = true;
+    const { pending } = await store.requestCode("ada@example.com");
+    const checks = store as unknown as { changesWaiting(all: boolean): Promise<unknown> };
+    const check = checks.changesWaiting.bind(store);
+    vi.spyOn(checks, "changesWaiting").mockImplementationOnce(async (all) => {
+      const waiting = await check(all);
+      if (where === "this window") {
+        void store.attachments.add(png("ridge.png"), { insert: () => {}, replace: () => {} }, "p1");
+        await keptOnDevice(store, 1);
+      } else await keepFile("https://s|a1|u1", "up1", { added: 1, page: "p1", size: 4, name: "ridge.png", type: "image/png" }, new Uint8Array(4));
+      return waiting;
+    });
+    await expect(what === "leaving" ? store.leaveMembership() : store.deleteAccount(SIGN_IN_CODE, pending)).rejects.toThrow("1 file hasn't uploaded yet. Try again once it has, or discard it.");
+    expect(server.state.requests.filter((r: { method: string }) => r.method === "DELETE")).toEqual([]);
+    expect(store.accountId).toBe("a1");
+    expect(device.stored(FILES)).toContain("ridge.png");
+    store.stop();
+  });
+
+  it("are asked about again at sign-out only when one was added while the question was open", async () => {
+    const { store } = await open();
+    const keep = (id: string) => keepFile("https://s|a1|u1", id, { added: 1, page: "p1", size: 4, name: `${id}.png`, type: "image/png" }, new Uint8Array(4));
+    const accept = async (title: string) => fireEvent.click(within(await screen.findByRole("dialog", { name: title })).getByRole("button", { name: "Sign out" }));
+    const asked = confirmLeave(store, "Sign out", "Sign out of this device?");
+    await screen.findByRole("dialog", { name: "Sign out of this device?" });
+    await keep("ridge");
+    await accept("Sign out of this device?");
+    await screen.findByRole("dialog", { name: "1 file hasn't uploaded yet" });
+    await keep("summit");
+    await accept("1 file hasn't uploaded yet");
+    await accept("2 files haven't uploaded yet");
+    expect(await asked).toBe(true);
     store.stop();
   });
 
@@ -276,22 +365,37 @@ describe("files not uploaded yet", () => {
     store.stop();
   });
 
-  it("stop an account deletion when the device can't list them", async () => {
+  it("stop an account deletion when the device can't list them, until the person was told", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { server, store } = await open();
+    const { server, storage, store } = await open();
     server.state.uploadsUnreachable = true;
     void store.captureChat.sendFiles([png("ridge.png")]);
     await vi.waitFor(() => expect(store.captureChat.messages[0]?.written).toBeTruthy());
     await keptOnDevice(store, 1);
-    await store.switchWorkspace("a2");
     const { pending } = await store.requestCode("ada@example.com");
     await store.flush();
     device.state.unreadable = true;
-    await expect(store.deleteAccount(SIGN_IN_CODE, pending)).rejects.toThrow("This device couldn't check for files that haven't uploaded yet. Restart Aquamarine, then try again.");
+    // This window knows of its own, which can still upload.
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, await store.unsendable(true))).rejects.toThrow("1 file hasn't uploaded yet. Try again once it has, or discard it.");
     device.state.unreadable = false;
+    await store.switchWorkspace("a2");
+    await store.flush();
+    device.state.unreadable = true;
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending)).rejects.toThrow("This device couldn't check for files that haven't uploaded yet. Restart Aquamarine to check again, or try again to delete any there are.");
     expect(server.state.accountDeleted).toBe(false);
+    const unsendable = await store.unsendable(true);
+    expect(alsoDeleted(unsendable)).toContain("Any files that haven't uploaded yet are deleted too, as this device couldn't check for them.");
+
+    // They can be read again: being told doesn't cover one that can upload.
+    device.state.unreadable = false;
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, unsendable)).rejects.toThrow("1 file in Personal hasn't uploaded yet.");
     expect(device.stored(FILES)).toContain("ridge.png");
-    store.stop();
+    device.state.unreadable = true;
+    await store.deleteAccount(SIGN_IN_CODE, pending, {}, unsendable);
+    expect(server.state.accountDeleted).toBe(true);
+    device.state.unreadable = false;
+    Store.load(storage, { fetch: server.fetch });
+    await vi.waitFor(() => expect(device.stored(FILES)).toBe("[[]]"));
   });
 
   it("are deleted with the account when another tab ends the session first", async () => {
@@ -410,7 +514,7 @@ describe("files not uploaded yet", () => {
     storage.removeItem("account");
     const chooser = new Store(storage, { fetch: server.fetch });
     expect(chooser.hasWorkspace).toBe(false);
-    expect(await chooser.filesLostBySignOut()).toBe(1);
+    expect(await chooser.filesLostBySignOut()).toHaveLength(1);
   });
 
   it("stay, without a question, at a sign-out before the server says who is signed in", async () => {
