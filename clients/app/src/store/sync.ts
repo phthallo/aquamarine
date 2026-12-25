@@ -17,6 +17,7 @@ import type { Store } from "../store";
 // listeners go on at the first sync: a module side effect would stop the
 // bundler merging this chunk.
 const REPORT_EVERY = 60_000;
+const TODAY_EVERY = 5 * 60_000;
 let usedAt = 0;
 let reportedAt = -1;
 function usedSinceReport() {
@@ -93,6 +94,7 @@ export abstract class StoreSync extends StoreSession {
   }
   // A notice came during a sync, which may have read the feed before it.
   private _syncAgain = false;
+  private todayAt = 0;
 
   // Preference writes the server has answered. A /me asked for before one of
   // them answered can carry the value that write replaced, and taking it
@@ -182,6 +184,7 @@ export abstract class StoreSync extends StoreSession {
       if (this.stale(generation)) return;
       this.takeMe(me);
       this.today = today;
+      this.todayAt = Date.now();
       this.calendarVersion++;
       this.replaceRecords(this.tasks, tasks);
       this.replaceRecords(this.projects, projects);
@@ -382,7 +385,10 @@ export abstract class StoreSync extends StoreSession {
         this.accounts = me.accounts;
         this.loadMembers(generation);
       }
-      if (today) this.today = today;
+      if (today) {
+        this.today = today;
+        this.todayAt = Date.now();
+      }
       this._syncedDay = day;
       this.error = null;
       this.offline = false;
@@ -462,7 +468,10 @@ export abstract class StoreSync extends StoreSession {
     if (!map) return type === "CalendarEvent" || type === "RoutineRun";
     // This device's own save comes back with the time it already has.
     if (type === "Page" && record && record.updated_at !== this.pages.get(id)?.updated_at) this.tellNotes();
-    const touchesToday = type !== "FocusSession" && type !== "Notification";
+    // Today holds nothing of a note, but a deleted one leaves its tasks. An
+    // edit still asks every few minutes, for what the feed doesn't bring.
+    const touchesToday = type !== "FocusSession" && type !== "Notification"
+      && (type !== "Page" || change.action === "deleted" || Date.now() - this.todayAt >= TODAY_EVERY);
     // A record with a write still waiting keeps the local version; the
     // flush brings the server's answer.
     if (this.heldBack(id) || this.outbox.some((e) => "id" in e && e.id === id)) return false;
