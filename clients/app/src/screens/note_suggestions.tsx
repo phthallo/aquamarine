@@ -12,7 +12,7 @@ import { hostFor } from "../extensions/host";
 import { CORE, coreRef, savedName } from "../links";
 import { cellPipes, clauseBounds, CODE_CHAR, dayIsFor, hideCode, isRepeat, likelyTime, linkBeside, linkBounds, localSameAs, MAX_CANDIDATES, onlyLeadIn, pickCandidates, sentenceBounds, sentenceTitle, timesOf, titleBounds, type Span } from "../suggest_card";
 import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countSuggestion, dropAutonomy, markTrustOffered, noteSuggestMode, notesSealed, saveAutonomy, savedAiSuggestions, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts, trustOffer } from "../suggest_setting";
-import { keepAskLater, openAskLater } from "../ask_later";
+import { keepAskLater, openAskLater, type AskItem } from "../ask_later";
 import { decidedValues, dismissedPeople, noteDecisions, recordDecision, type DecidedValue } from "../suggest_decisions";
 import { forgetDecision, isDismissed, namesDiffer, planSubject, type Proposed } from "../suggest_subject";
 import { askAbout, COMMENT_LIMIT, dismissComment, noteComments } from "../note_comments";
@@ -52,8 +52,6 @@ interface ValueShown { line: ValueLine; block: Block; value: AiLineValue }
 const QUOTE_SHOWN = 160;
 const ICONS: Record<string, Component<LucideProps>> = { check: SpellCheck, answer: MessageCircle, task: Square, event: CalendarDays, date: CalendarDays, person: UserRound, note: FileText, tag: Hash, link: Link2, record: Link2, outdated: RefreshCw, batch: ListChecks };
 const iconFor = (kind: string) => ICONS[kind] ?? Link2;
-// How a device suggestion held for Needs you is named there.
-const ASK_LABEL: Record<PolicyKind, string> = { link: "Link", task: "Task", event: "Event", note: "Note", person: "Person", file: "File" };
 // An accept and the done line it added come this close together.
 const OFFER_WITHIN_MS = 2000;
 
@@ -87,7 +85,7 @@ export interface SuggestSource {
   trust?: { offer: (kind: PolicyKind) => boolean; shown: (kind: PolicyKind) => void; take: (kind: PolicyKind) => void; drop: (kind: PolicyKind) => void; last: () => Accept | null };
   // Keeps the Ask-tier suggestions still unanswered as the note closes, for
   // Needs you on this device.
-  askLater?: (pageId: string, items: { key: string; kind: PolicyKind; label: string; text: string; about: SuggestionSubject }[]) => void;
+  askLater?: (pageId: string, items: AskItem[]) => void;
   // The note's decisions made on any device, and the people not in People
   // dismissed in any note.
   decisions: () => { note: SuggestionDecision[]; people: SuggestionDecision[] };
@@ -1076,7 +1074,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // when the note closes, the editor moves to another note or the window
   // goes. `keep` is taken from the source then: by the time the editor's
   // cleanup runs, the source may be gone.
-  let asking: { pageId: string | null; items: Parameters<NonNullable<SuggestSource["askLater"]>>[1]; keep?: SuggestSource["askLater"] } = { pageId: null, items: [] };
+  let asking: { pageId: string | null; items: AskItem[]; keep?: SuggestSource["askLater"] } = { pageId: null, items: [] };
   const keepAsking = () => {
     if (asking.keep && asking.pageId) asking.keep(asking.pageId, asking.items);
     asking = { pageId: null, items: [] };
@@ -1646,14 +1644,29 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       .filter((v) => v.kind === "date" || (!askedFor.has(refKey(v.refs[0])) && !!askedFor.add(refKey(v.refs[0]))))
       .slice(0, ASK_LOCAL)
       .sort((a, b) => a.from - b.from);
+    // What the button of each one's card does.
+    const planAs = (kind: PolicyKind, block: Block, x: { from: number; to: number }, day: string | null, p: number, server: AiSuggestion["same_as"]): PolicyKind => {
+      const same = sameFor(s, block, x.from, x.to, day, server ?? null);
+      return same && linkWins(kind, p, same.p) ? "link" : kind;
+    };
+    const askedAs = (a: AiShown): PolicyKind => {
+      const { kind, fields, confidence, same_as } = a.suggestion;
+      if (kind === "task" || kind === "event") return planAs(kind, a.block, a, fieldsDay(taskFields(a)), confidence, same_as);
+      if (links.has(a)) return "link";
+      // A new note is what a link to a missing one makes.
+      return kind === "note" || kind === "link" ? (s.note(fields.title ?? "") ? "link" : "note") : kind;
+    };
     asking = {
       pageId: pageNow,
       keep: s.askLater,
       items: [
-        ...shownAi.filter((a) => autonomy[a.suggestion.kind] === "ask").map((a) => ({ key: aiQuote(a), kind: a.suggestion.kind, label: a.suggestion.label, text: a.text, about: aiSubject(a, s) })),
+        ...shownAi.filter((a) => autonomy[a.suggestion.kind] === "ask").map((a) => ({ key: aiQuote(a), kind: a.suggestion.kind, as: askedAs(a), text: a.text, about: aiSubject(a, s) })),
         ...askable.map((v) => {
-          const kind = localKind(v, blockAt(v.from), frame.blocks, places);
-          return { key: localQuote(v), kind, label: `${ASK_LABEL[kind]} “${v.text}”`, text: v.text, about: localSubject(v) };
+          const block = blockAt(v.from);
+          const kind = localKind(v, block, frame.blocks, places);
+          const ref = v.refs[0];
+          const as = ref.kind === "date" && block ? { as: planAs(kind, block, v, ref.date ?? (ref.time ? s.anchor() ?? today : null), v.confidence, null) } : {};
+          return { key: localQuote(v), kind, ...as, text: v.text, about: localSubject(v) };
         })
       ]
     };

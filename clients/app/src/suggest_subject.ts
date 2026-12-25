@@ -192,6 +192,21 @@ export function namesDiffer(a: string, b: string): boolean {
   return x.numbers.some((n) => !y.numbers.includes(n)) && y.numbers.some((n) => !x.numbers.includes(n));
 }
 
+// Whether `text` is only a day or a time, "Sun 17 Jan 2027". A code such as
+// "Q3" is a name.
+export function onlyDays(text: string): boolean {
+  const lower = text.toLowerCase();
+  const rest = lower.replace(TIME_NUMBER, " ");
+  const left = words(rest).filter((w) => !w.filler);
+  return (left.length > 0 || rest !== lower) && left.every((w) => w.time && !/\p{L}.*\d|\d.*\p{L}/u.test(w.word));
+}
+
+// Whether `text` has a word of its own that `other` lacks.
+export const addsWords = (text: string, other: string) => {
+  const said = new Set(words(other).map((w) => w.word));
+  return words(text).some((w) => !w.filler && !said.has(w.word));
+};
+
 type Data = NonNullable<SuggestionDecision["data"]>;
 
 const timeWords = (text: string) => words(text).filter((w) => w.time).map((w) => w.word);
@@ -240,7 +255,7 @@ function covers(row: SuggestionDecision, data: Data, p: Proposed, others: () => 
   if (data.key === p.key && !(dayOnly && old?.title)) return true;
   const best = (text: string, title: string | undefined) => (bare(text) && title ? title : text);
   const same = (!!old?.title && !!p.about.title && alike(old.title, p.about.title)) || alike(best(data.text, old?.title), best(p.text, p.about.title));
-  return same && (data.key === p.key || !standsElsewhere(old?.said ?? data.text, p.about.said ?? p.text, others()));
+  return same && !standsElsewhere(old?.said ?? data.text, p.about.said ?? p.text, others());
 }
 
 // Whether `p` was dismissed in this note or, for a person not in People, in
