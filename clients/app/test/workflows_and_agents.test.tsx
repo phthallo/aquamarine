@@ -281,6 +281,23 @@ describe("Workflows and agents", () => {
     await vi.waitFor(() => expect(question()).toContain("Discard changes?"));
   });
 
+  it("closes a form filled from a request without asking, until it is edited", async () => {
+    const draft = JSON.stringify({ start: { kind: "schedule", days: "FR", run_at: "14:00" }, instructions: "List my overdue tasks" });
+    for (const edited of [false, true]) {
+      const { tab, button } = await open(`draft=${encodeURIComponent(draft)}`);
+      const name = () => tab().querySelector<HTMLInputElement>("#workflow-name");
+      const question = () => document.querySelector("[role=alertdialog], [role=dialog]")?.textContent;
+      await vi.waitFor(() => expect(name()?.value).toBe("List my overdue tasks"));
+      if (edited) {
+        name()!.value = "Overdue";
+        name()!.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      button(tab().querySelector(".workflow-pane")!, "Cancel").click();
+      if (edited) await vi.waitFor(() => expect(question()).toContain("Discard changes?"));
+      else await vi.waitFor(() => expect([name(), question()]).toEqual([null, undefined]));
+    }
+  });
+
   it.each([
     { kind: "workflow", query: "", first: "Distill notes", second: "Quiet", title: "workflow-pane-title", save: "/workflows/w1" },
     { kind: "agent", query: "tab=agents", first: "Link gardener", second: "Scout", title: "agent-pane-title", save: "/settings/agents/g1" }
