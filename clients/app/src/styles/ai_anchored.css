@@ -23,7 +23,7 @@
 /* A round button in the bottom-right corner until it has focus or text,
    then the full field. The textarea stays focusable while folded so
    Mod+J and Tab still reach it. */
-.ai-pill-ask { --pill-inset: var(--sidebar, 0px); --pill-right: calc(16px + var(--safe-right)); position: fixed; right: var(--pill-right); bottom: var(--ai-pill-rest, calc(36px + var(--safe-bottom))); z-index: var(--z-fixed); box-sizing: border-box; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); }
+.ai-pill-ask { --pill-inset: var(--sidebar, 0px); --pill-right: calc(16px + var(--safe-right)); position: fixed; right: var(--pill-right); bottom: calc(36px + var(--safe-bottom)); z-index: var(--z-fixed); box-sizing: border-box; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); }
 /* It floats over the page, so its fill is opaque, focused or not. */
 .ai-pill-ask .composer-box, .ai-pill-ask .composer-box:focus-within { border-color: transparent; border-radius: var(--radius-key); background: var(--field); box-shadow: var(--shadow); }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ai-pill-ask { --pill-inset: 0px; --pill-right: calc(84px + var(--safe-right)); } }
@@ -41,12 +41,12 @@ body:has(.ai-pill-ask) .doc .doc-status { justify-content: flex-start; }
 /* E-ink: a 48px target, level with the page bar, whose Next button stops
    before it (--ai-pill-room, styles/notes.css). */
 :root[data-eink="on"] body:has(.ai-pill-ask) { --ai-pill-room: 56px; }
-:root[data-eink="on"] .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) { bottom: var(--ai-pill-rest, calc(var(--foot) + 13px + var(--safe-bottom))); }
+:root[data-eink="on"] .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) { bottom: calc(var(--foot) + 13px + var(--safe-bottom)); }
 :root[data-eink="on"] .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))), :root[data-eink="on"] .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) .composer-box { width: 48px; height: 48px; }
-/* Today's write box and a canvas's top bar hold the ask entry, so the
-   folded button is not drawn over them. Its field stays focusable for Mod+J
-   and their Ask buttons, and opens above any bar under it. */
-body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) { opacity: 0; pointer-events: none; }
+/* Today's write box, a canvas's top bar and the AI chat widget hold the ask
+   entry, so the folded button is not drawn over them. Its field stays
+   focusable for Mod+J and their Ask buttons, and opens above any bar under it. */
+body:has(.today-tray .composer, .canvas-page, .ai-chat, .ai-chat-loading) .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) { opacity: 0; pointer-events: none; }
 /* Opening reveals the field from the round button at the right edge. A clip
    repaints; animating width would lay the page out on every frame. */
 .ai-pill-ask:is(:focus-within, :has(textarea:not(:placeholder-shown))) { animation: ai-pill-open 160ms var(--ease-out); }

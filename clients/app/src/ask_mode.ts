@@ -11,6 +11,3 @@ export const [anchoredAsk, setAnchoredAsk] = createSignal(false);
 // Set as a conversation opens in the AI chat widget, which then focuses its
 // box once and clears this.
 export const [chatFocus, setChatFocus] = createSignal(false);
-
-// The AI chat widget on the screen, which the folded Ask button stays clear of.
-export const [chatPane, setChatPane] = createSignal<HTMLElement>();
