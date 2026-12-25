@@ -270,7 +270,7 @@ describe("Needs you", () => {
   });
 
   it("shows a plain workflow paused after 3 failed runs as a status line, whose Resume turns it back on and Runs opens", async () => {
-    const paused = { kind: "paused", id: "w1", at: "2026-11-03T07:00:00Z", workflow_name: "Morning summary", error: "The model could not be reached." };
+    const paused = { kind: "paused", id: "w1", at: "2026-11-03T07:00:00Z", workflow_name: "Morning summary", error: "Gmail needs you to sign in again.", failure: { cause: "sign_in", service: "gmail" } };
     const workflow = { id: "w1", name: "Morning summary", instructions: "Sum up my day.", enabled: false, failures: 3, starts: [], conditions: null, last_run: null, next_run_at: null };
     const { server, store, el, nav } = await open([], { needs: [paused], workflows: [workflow] });
     const line = () => [...el.querySelectorAll<HTMLElement>(".needs-status .needs-status-line")].find((l) => l.textContent!.includes("Morning summary"));
@@ -281,8 +281,10 @@ describe("Needs you", () => {
     const why = buttonIn(line()!, "Why?");
     expect(why.getAttribute("aria-expanded")).toBe("false");
     why.click();
-    await vi.waitFor(() => expect(text(line())).toBe("Morning summary Paused after 3 failed runs Resume Runs Why? The model could not be reached."));
-    expect(document.getElementById(why.getAttribute("aria-controls")!)!.textContent).toBe("The model could not be reached.");
+    await vi.waitFor(() => expect(text(line())).toBe("Morning summary Paused after 3 failed runs Resume Runs Why? Gmail needs you to sign in again. Reconnect"));
+    expect(document.getElementById(why.getAttribute("aria-controls")!)!.textContent).toBe("Gmail needs you to sign in again. Reconnect");
+    buttonIn(line()!, "Reconnect").click();
+    expect(nav.go).toHaveBeenCalledWith("settings/integrations/gmail");
     why.click();
     await vi.waitFor(() => expect(text(line())).toBe("Morning summary Paused after 3 failed runs Resume Runs Why?"));
     // Status is no decision: no card, and no filled or outline button.

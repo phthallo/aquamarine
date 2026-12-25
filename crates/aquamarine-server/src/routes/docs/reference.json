@@ -1237,7 +1237,7 @@
           ],
           "path": "/needs",
           "scope": "full",
-          "description": "What waits for the person, for Needs you: `{count, items, next}`, where an item is `{kind: \"changes\", id, at, workflow_name, count, actions}` for one run's proposed changes or `{kind: \"question\", id, at, workflow_name, question {text, options}, conversation_id}` for a question a run asked in the last 7 days that no later run answered and the member has not dismissed, or `{kind: \"paused\", id, at, workflow_name, error}` for one of the member's workflows paused after 3 failed runs, with its last run's error, or `{kind: \"browser\", id, at, conversation_id, browser}` for a browser task with a question that waits in its Task tab, where alone it can be answered; `browser` is as `GET /ai/runs/:id` answers it. A full session only."
+          "description": "What waits for the person, for Needs you: `{count, items, next}`, where an item is `{kind: \"changes\", id, at, workflow_name, count, actions}` for one run's proposed changes or `{kind: \"question\", id, at, workflow_name, question {text, options}, conversation_id}` for a question a run asked in the last 7 days that no later run answered and the member has not dismissed, or `{kind: \"paused\", id, at, workflow_name, error, failure}` for one of the member's workflows paused after 3 failed runs, with its last failed run's `error` and `failure`, which is null for a run from before it was saved, or `{kind: \"browser\", id, at, conversation_id, browser}` for a browser task with a question that waits in its Task tab, where alone it can be answered; `browser` is as `GET /ai/runs/:id` answers it. A full session only."
         },
         {
           "verbs": [

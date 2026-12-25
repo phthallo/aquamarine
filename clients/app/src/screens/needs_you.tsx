@@ -16,7 +16,7 @@ import type { ExtensionHost, TrayOffer } from "../extensions/host";
 import { hostFor } from "../extensions/hosts";
 import { keysFor } from "../collection_keys";
 import { attempt, notice } from "../notify";
-import { causeOf } from "../run_result";
+import { causeOf, fixOf } from "../run_result";
 import { summaryText, type BulkVerb } from "../ai_session";
 import { fmtDate, localDay, noteTitle } from "../format";
 import { dayOf } from "../zone";
@@ -534,7 +534,12 @@ function WorkflowStatus(props: { store: Store; nav: Nav; workflow: PausedWorkflo
         {whyLink()}
       </span>
     </Show>
-    <Show when={why() && props.workflow.error}>{(error) => <span class="needs-status-error" id={errorId}>{causeOf(error())}</span>}</Show>
+    <Show when={why() && props.workflow.error}>{(error) => (
+      <span class="needs-status-error" id={errorId}>
+        {causeOf(error())}
+        <Show when={fixOf(props.workflow)}>{(page) => <>{" "}<Button variant="link" size="sm" tone="quiet" onClick={() => props.nav.go(page().href.slice(2))}>{page().label}</Button></>}</Show>
+      </span>
+    )}</Show>
   </>;
 }
 

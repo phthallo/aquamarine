@@ -1,6 +1,6 @@
 // What came of a run, in the same words wherever a run is listed.
 import { sentText } from "./ai_session";
-import type { AiAction, AiRun, FailureCause } from "./types";
+import type { AiAction, AiRun, FailureCause, RunFailure } from "./types";
 
 const MODELS = { label: "Models", href: "#/settings/models-and-tools/models" };
 const LIMITS = { label: "Models and tools", href: "#/settings/models-and-tools" };
@@ -11,7 +11,7 @@ const FIXES: Partial<Record<FailureCause, { label: string; href: string } | null
   key: MODELS, model: MODELS, balance: MODELS, limit: LIMITS, ai_off: USE_AI, access: null, too_long: null, refused: null,
   sign_in: { label: "MCP servers", href: "#/settings/models-and-tools/mcp-servers" }
 };
-export const fixOf = (run: AiRun) => {
+export const fixOf = (run: { failure?: RunFailure | null }) => {
   const { cause, service } = run.failure ?? {};
   if (cause === "sign_in" && service) return { label: "Reconnect", href: `#/settings/integrations/${service}` };
   return cause && FIXES[cause];
