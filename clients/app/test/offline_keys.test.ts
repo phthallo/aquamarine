@@ -554,7 +554,7 @@ describe("words from notes in this device's plain storage", () => {
     setDraft(store, reply("r1"), "fourth secret");
     setDraft(store, reply("r1"), "Hi");
     await new Promise((done) => setTimeout(done, 50));
-    expect(localStorage.getItem(DRAFTS)).toBe("{}");
+    expect(JSON.parse(localStorage.getItem(DRAFTS)!)).toEqual({ r1: { at: expect.any(Number) } });
   });
 
   // The modules as after a restart: nothing of the last run in memory.
@@ -663,6 +663,98 @@ describe("words from notes in this device's plain storage", () => {
     expect(app.draftOf(reply("r2"))).toBe("typed since");
     const again = await startedAgain();
     await vi.waitFor(() => expect(["r1", "r2"].map((id) => again.draftOf(reply(id)))).toEqual(["secret one", "typed since"]));
+  });
+
+  it.each([
+    ["with an older one stored", true],
+    ["with none stored", false]
+  ])("does not bring back a draft another window cleared while the device key could not be read, %s", async (_, stored) => {
+    await begin();
+    const warned = quiet();
+    localStorage.setItem(PINNED, JSON.stringify({ a1: pages }));
+    const later = () => new Promise((done) => setTimeout(done, 5));
+    const app = await startedAgain();
+    if (stored) {
+      app.setDraft(app.store, reply("r1"), "old secret");
+      await vi.waitFor(() => expect(all()).toContain("sealed:"));
+    }
+    const other = await startedAgain();
+    device.locked = true;
+    app.setDraft(app.store, reply("r1"), "late secret");
+    app.setDraft(app.store, reply("r2"), "kept secret");
+    await vi.waitFor(() => expect(warned).toHaveBeenCalledWith(expect.stringContaining("r2 is in memory only")));
+    await later();
+    other.setDraft(other.store, reply("r1"), "Hi");
+    device.locked = false;
+    await app.store.sync();
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(DRAFTS)!).r2).toBeDefined());
+    const again = await startedAgain();
+    await vi.waitFor(() => expect(again.draftOf(reply("r2"))).toBe("kept secret"));
+    expect(again.draftOf(reply("r1"))).toBe("Hi");
+    expect(JSON.parse(localStorage.getItem(DRAFTS)!).r1).not.toHaveProperty("sealed");
+    // Typed since the clearing, it is stored again.
+    await later();
+    app.setDraft(app.store, reply("r1"), "newest secret");
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(DRAFTS)!).r1).toHaveProperty("sealed"));
+  });
+
+  it("seals and opens the other drafts when one entry is null", async () => {
+    await begin();
+    quiet();
+    localStorage.setItem(DRAFTS, JSON.stringify({ bad: null, r1: { text: "secret one", account: "a1", at: Date.now() } }));
+    pinnedElsewhere({ a1: pages });
+    await vi.waitFor(() => expect(all()).not.toContain("secret"));
+    const app = await startedAgain();
+    await vi.waitFor(() => expect(app.draftOf(reply("r1"))).toBe("secret one"));
+    app.setDraft(app.store, reply("r2"), "secret two");
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(DRAFTS)!)).toMatchObject({ r1: { sealed: expect.any(String) }, r2: { sealed: expect.any(String) } }));
+  });
+
+  function noRoomForDrafts() {
+    const set = Storage.prototype.setItem;
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key === DRAFTS) throw new DOMException("full", "QuotaExceededError");
+      set.call(this, key, value);
+    });
+    onTestFinished(() => full.mockRestore());
+    return full;
+  }
+
+  it("does not bring back a draft another window cleared while storage was full", async () => {
+    await begin();
+    localStorage.setItem(PINNED, JSON.stringify({ a1: pages }));
+    const app = await startedAgain();
+    const other = await startedAgain();
+    const full = noRoomForDrafts();
+    app.setDraft(app.store, reply("r1"), "late secret");
+    await vi.waitFor(() => expect(full).toHaveBeenCalledWith(DRAFTS, expect.anything()));
+    await new Promise((done) => setTimeout(done, 5));
+    other.setDraft(other.store, reply("r1"), "Hi");
+    full.mockRestore();
+    await app.store.sync();
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(DRAFTS) ?? "{}")).toHaveProperty("r1.sealed"));
+    await other.store.sync();
+    expect(JSON.parse(localStorage.getItem(DRAFTS)!)).toEqual({ r1: { at: expect.any(Number) } });
+  });
+
+  it.each<[string, (app: App) => unknown]>([
+    ["at the next sync", (app) => app.store.sync()],
+    ["at the next change", (app) => app.setDraft(app.store, reply("r2"), "other secret")]
+  ])("stores a draft that did not fit in storage once there is room, %s", async (_, chance) => {
+    await begin();
+    localStorage.setItem(PINNED, JSON.stringify({ a1: pages }));
+    const app = await startedAgain();
+    const full = noRoomForDrafts();
+    app.setDraft(app.store, reply("r1"), "secret");
+    await vi.waitFor(() => expect(full).toHaveBeenCalledWith(DRAFTS, expect.anything()));
+    await new Promise((done) => setTimeout(done));
+    expect(localStorage.getItem(DRAFTS)).toBeNull();
+    full.mockRestore();
+    await chance(app);
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(DRAFTS) ?? "{}")).toHaveProperty("r1.sealed"));
+    expect(all()).not.toContain("secret");
+    const again = await startedAgain();
+    await vi.waitFor(() => expect(again.draftOf(reply("r1"))).toBe("secret"));
   });
 
   it("writes no plain snapshot that was waiting when another window recorded the encryption", async () => {

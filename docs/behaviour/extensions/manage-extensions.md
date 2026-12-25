@@ -122,7 +122,7 @@ The person is left with the extension in its last settled state: installed or no
 
 **Notifications and webhooks.** None.
 
-**Preferences.** The index address, the installed extensions, the list of turned-on ones, and their tokens and settings are kept on this device. Where notes are encrypted, the settings are sealed to this device's key; on a device with no lasting key, or until the key can be read, settings changed since are in memory only. The approvals of turned-on extensions are in the person's preferences for the workspace. "Apply custom CSS to extension views and widgets" in the theme settings applies to extension frames.
+**Preferences.** The index address, the installed extensions, the list of turned-on ones, and their tokens and settings are kept on this device. Where notes are encrypted, the settings are sealed to this device's key; on a device with no lasting key, or until the key can be read, settings changed since are in memory only, and once they can be stored they don't replace newer ones another window saved. Settings that are damaged read as none, and stay stored until the extension saves new ones. The approvals of turned-on extensions are in the person's preferences for the workspace. "Apply custom CSS to extension views and widgets" in the theme settings applies to extension frames.
 
 ## Edge cases
 
