@@ -2634,11 +2634,54 @@ describe("end-to-end encrypted collections", () => {
       screen.el.remove();
       return shown;
     };
-    expect(await text()).toContain("This tab's extension isn't installed on this device. Install it");
+    expect(await text()).toContain("Recipes isn't installed on this device. Install it");
     await host.install((await host.index()).find((e) => e.id === "recipes")!);
     await host.disable("recipes");
     await settle();
     expect(await text()).toContain("This tab's extension is off. Turn it on");
+  });
+
+  it.each([
+    ["with its name from the index, read once", "recipes", communityFetch, "Recipes isn't installed", 1],
+    ["without a name when the index has none for it", "nowhere", communityFetch, "This tab's extension isn't installed", 1],
+    ["without a name when the index can't be read", "recipes", () => Promise.resolve(new Response("down", { status: 503 })), "This tab's extension isn't installed", 2]
+  ])("says a tab's extension is not installed %s", async (_, id, fetchFn, says, reads) => {
+    const { store, host } = await workspace();
+    const urls: string[] = [];
+    host.fetchFn = ((url: string) => { urls.push(url); return fetchFn(url); }) as typeof fetch;
+    const nav = { go: vi.fn() } as unknown as Nav;
+    for (let i = 0; i < 2; i++) {
+      expect(urls).toHaveLength(i && 1);
+      const screen = extensionViewScreen(store, nav, viewRoute(id, id));
+      document.body.append(screen.el);
+      const button = screen.el.querySelector("button")!;
+      button.focus();
+      for (let n = 0; n < 4; n++) await settle();
+      expect(screen.el.textContent).toBe(`${says} on this device. Install it`);
+      expect(document.activeElement).toBe(button);
+      screen.dispose?.();
+      screen.el.remove();
+    }
+    expect(urls).toEqual(Array(reads).fill("https://s/extensions/index.json"));
+  });
+
+  it("reads the index for a missing extension's name once the connection is back", async () => {
+    const { server, store, host } = await workspace();
+    let reads = 0;
+    host.fetchFn = ((url: string) => { reads++; return communityFetch(url); }) as typeof fetch;
+    server.state.down = true;
+    await store.sync();
+    const screen = extensionViewScreen(store, { go: vi.fn() } as unknown as Nav, viewRoute("recipes", "recipes"));
+    document.body.append(screen.el);
+    await settle();
+    expect([store.offline, reads]).toEqual([true, 0]);
+    expect(screen.el.textContent).toContain("This tab's extension isn't installed");
+    server.state.down = false;
+    await store.sync();
+    await vi.waitFor(() => expect(screen.el.textContent).toContain("Recipes isn't installed"));
+    expect(reads).toBe(1);
+    screen.dispose?.();
+    screen.el.remove();
   });
 
   it("installs a tab's missing extension from the tab with Settings' prompt, and shows the tab in place", async () => {

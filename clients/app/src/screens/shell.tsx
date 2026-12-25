@@ -2,7 +2,7 @@ import { createSignal, createEffect, createMemo, lazy, on, onCleanup, For, Index
 import { Dynamic } from "solid-js/web";
 import { Sun, Repeat, FileText, Search, Bell, BellDot, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Rows3, FolderPlus, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
 import { hostFor, viewIdsOf, whenHost } from "../extensions/hosts";
-import { extensionViewsFrom, sameExtView } from "../ext_routes";
+import { extensionViewsFrom, parseExtRoute, sameExtView } from "../ext_routes";
 import { needsWords } from "../needs_words";
 import { keptViews } from "../extensions/kept_views";
 import { useStore } from "../solid";
@@ -1090,6 +1090,7 @@ export function Shell(props: { store: Store }) {
     .filter((route) => route !== "focus" && !BOTTOM_ROUTES.includes(route))
     .map((route) => builtinItems.find((item) => item.route === route)!);
   const listedView = createMemo(() => navItems().find((item) => item.under && route().startsWith("ext/") && sameExtView(route(), item.route)));
+  const missingName = () => (store(), route().startsWith("ext/") ? hostFor(s)?.missingName(parseExtRoute(route()).extensionId) : undefined);
   const bellLabel = () => (store().attentionCount ? `Notifications, ${store().attentionCount} new` : "Notifications");
   // Both bells: the glyph's own dot says something is new; the number is in
   // the tooltip, the name and the panel. The tooltip stands in for the title.
@@ -1327,7 +1328,7 @@ export function Shell(props: { store: Store }) {
         {/* A pane shown full screen covers it. */}
         <header class="app-head" inert={ws.full()}>
           <span class="app-head-logo" aria-hidden="true"><Logo size={18} /></span>
-          <PathCrumbs store={s} route={route} listed={listedView()?.label} workspace={workspaceSwitcher({ logo: false })} reveal={revealFolder} />
+          <PathCrumbs store={s} route={route} listed={listedView()?.label} missing={missingName()} workspace={workspaceSwitcher({ logo: false })} reveal={revealFolder} />
           <HeadSearch store={s} nav={nav} commands={commands} ask={askWords} selected={() => screenContext(route()).selection} register={(h) => (headSearch = h)}
             onFocus={() => setSearchUsed(true)} onClose={(picked) => { fromPalette = !!picked; }} />
           <div class="head-status">
