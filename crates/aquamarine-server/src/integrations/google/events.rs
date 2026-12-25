@@ -2934,6 +2934,19 @@ pub(super) mod tests {
             "the notes came from Google"
         );
 
+        // Text from elsewhere, as after a merge, stays marked beside Google's.
+        sqlx::query("UPDATE tasks SET outside_from = $2 WHERE id = $1")
+            .bind(report)
+            .bind(Uuid::nil())
+            .execute(&flow.pool)
+            .await
+            .unwrap();
+        let theirs = json!({ "description": "Two pages" });
+        google.lock().unwrap().edit(&id, &theirs);
+        flow.sync().await.unwrap();
+        assert_eq!(flow.task(report).await.notes.as_deref(), Some("Two pages"));
+        assert_eq!(flow.outside("tasks", report).await, Some(Uuid::max()));
+
         // A pull that read Google before an edit was made here.
         let mut theirs = time(0, 30);
         theirs["summary"] = json!("Theirs");

@@ -394,7 +394,8 @@ fn wrote(theirs: Option<&str>, ours: Option<&str>) -> bool {
 }
 
 /// Notes that a pull of `connection` wrote text of the record, so that an AI
-/// run that reads it counts as having read outside text.
+/// run that reads it counts as having read outside text. A mark from
+/// elsewhere stays beside this one (`both_outside` in the migrations).
 async fn mark_outside(
     conn: &mut PgConnection,
     connection: &Connection,
@@ -406,7 +407,7 @@ async fn mark_outside(
         _ => "calendar_events",
     };
     sqlx::query(&format!(
-        "UPDATE {table} SET outside_from = $2 WHERE id = $1"
+        "UPDATE {table} SET outside_from = both_outside(outside_from, $2) WHERE id = $1"
     ))
     .bind(id)
     .bind(connection.id)

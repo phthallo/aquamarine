@@ -668,7 +668,9 @@ impl Outside {
 
     /// What a run reads with the tasks and events among `ids`: text a
     /// connected service or a calendar feed wrote (`outside_text_from` in
-    /// the migrations). A feed is no connection, so it counts as elsewhere.
+    /// the migrations). A feed is no connection, so it counts as elsewhere:
+    /// the nil uuid, or the max one for text from a service too, which stays
+    /// among `services` in place of that service's id.
     pub(super) async fn synced(
         conn: &mut PgConnection,
         account: Uuid,
@@ -689,7 +691,7 @@ impl Outside {
         .await?
         .into_iter()
         .collect();
-        read.elsewhere = read.services.remove(&Uuid::nil());
+        read.elsewhere = read.services.remove(&Uuid::nil()) | read.services.contains(&Uuid::max());
         Ok(read)
     }
 
