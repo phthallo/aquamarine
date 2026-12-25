@@ -2,7 +2,7 @@ import type {
   Answer, AskSettings, Autoplan, Calendar, CalendarEvent, CalendarFeed, Change, Device, EarlierEvents, FocusSession, FocusThen, GoogleCalendars, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
   SearchResults, SignInMethodList, StoredAttachment, StoredAttachmentVersion, TagUse, Task, Today, Webhook
 } from "./types";
-import type { PageVersion, PageVersionText } from "./types";
+import type { PageVersion, PageVersionText, RunAgain } from "./types";
 import type { Access, AdminSignups, AdminStats, CrashGroup, LaunchList } from "./types";
 import type { DraftTask, Fact, FollowUp, MemberAnswers, Question, SetupState, SetupStep, SetupUpdate } from "./onboarding_plan";
 import type { WebSignInProvider, WebSignInStart, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
@@ -798,10 +798,9 @@ export class Api {
   aiServerSignIn(id: string) { return this.post<{ url: string }>(`/ai/servers/${id}/sign_in`); }
   // Starts the agent; the run comes back "running" and is polled with aiRunStatus.
   // A reply passes the conversation it belongs to and its own context; the
-  // server keeps the conversation's kind of run and time zone. `retries` is
-  // the failed run it asks again: 409 while that run's changes are in place.
-  aiRun(prompt: string, context: AiContext, conversationId?: string, retries?: string) {
-    return this.post<AiRun>("/ai/runs", { prompt, context, ...(conversationId && { conversation_id: conversationId }), ...(retries && { retries }) });
+  // server keeps the conversation's kind of run and time zone.
+  aiRun(prompt: string, context: AiContext, conversationId?: string, again?: RunAgain) {
+    return this.post<AiRun>("/ai/runs", { prompt, context, ...(conversationId && { conversation_id: conversationId }), ...again });
   }
   aiRunStatus(id: string) { return this.get<AiRun>(`/ai/runs/${id}`); }
   // Stops the run before its next request to the model.

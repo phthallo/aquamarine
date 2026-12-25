@@ -45,6 +45,7 @@ pub mod runs;
 pub(crate) mod self_tuning;
 pub mod servers;
 pub mod settings;
+mod sign_in_offer;
 pub(crate) mod sources;
 mod step;
 mod stream;

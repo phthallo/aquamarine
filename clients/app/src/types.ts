@@ -1240,11 +1240,19 @@ export type AiBlock =
   // A task the AI suggests for the member's own browser. Nothing runs until
   // the member starts it. `sites`: addresses it named, which may be none.
   | { type: "browser_task"; title: string; prompt: string; sites: string[] }
+  // A service the member added, which was signed out during the run. `id`: its
+  // AiServer. `acted`: the run may have changed something in another service.
+  | { type: "sign_in"; id: string; name: string; service?: string | null; acted?: true }
   // A capture run's guess at where an entry belongs besides the daily note,
   // which the app files itself. `anchor`: the entry's stamp. `destination_id`:
   // a folder or note for "note" (null for the top level), a note for
   // "append", a project for "project", null for "recipe".
   | { type: "filing"; anchor: string | null; kind: "note" | "append" | "project" | "recipe"; destination_id: string | null; title: string; confidence: number; reason: string };
+
+// The run whose question a new one asks again. `retries`: a failed run; 409
+// while its changes are in place. `after_sign_in`: a run that offered a
+// sign-in the member has done; 409 when it made a change or ran again already.
+export type RunAgain = { retries: string } | { after_sign_in: string };
 
 // A past conversation as its first run, with how many runs it holds.
 // `outcomes`: how many of its changes stand at each status, with sent

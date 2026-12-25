@@ -27,8 +27,10 @@ import { changeDetail } from "../change_detail";
 import { Records, repeatedNames, Reply, savedWhen } from "./ai_records";
 import { RunFailure } from "./run_failure";
 import { Chip } from "~/ui/chip";
+import type { AsksAgain } from "./ai_sign_in";
 import "../styles/related.css";
 
+const SignIn = lazy(() => import("./ai_sign_in").then((m) => ({ default: m.SignIn })));
 const RunDrafts = lazy(() => import("./run_drafts").then((m) => ({ default: m.RunDrafts })));
 const SuggestedTask = lazy(() => import("./browser_task").then((m) => ({ default: m.SuggestedTask })));
 
@@ -486,8 +488,9 @@ export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
 // shows its reply and changes. A block type this client does not know
 // shows its text, if it has any, but a journal block never does: in an older
 // run its text is not the reply. `whole` shows the reply uncut, for an answer
-// the person opened.
-export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void; leave?: (() => void) | undefined; brief?: boolean; narrow?: boolean; whole?: boolean }) {
+// the person opened. `again` asks its question again after a sign-in; a
+// capture has none.
+export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void; leave?: (() => void) | undefined; brief?: boolean; narrow?: boolean; whole?: boolean; again?: AsksAgain }) {
   const store = useStore(props.store);
   const drafted = () => store().ai.draftIds(props.run).length > 0;
   const blocks = (): AiBlock[] => {
@@ -526,6 +529,9 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
         )}</Match>
         <Match when={block().type === "browser_task" && (block() as Extract<AiBlock, { type: "browser_task" }>)}>{(b) => (
           <SuggestedTask store={props.store} nav={props.nav} route={props.route} run={props.run} at={blockIndex(props.run, block())} block={b()} />
+        )}</Match>
+        <Match when={block().type === "sign_in" && (block() as Extract<AiBlock, { type: "sign_in" }>)}>{(b) => (
+          <SignIn store={props.store} run={props.run} block={b()} again={props.again} />
         )}</Match>
         <Match when={block().type === "proposals"}>
           <Index each={groupActions(props.run)}>{(group) => <RunGroup store={props.store} nav={props.nav} group={group()} route={props.route} narrow={!!props.narrow} leave={props.leave} />}</Index>

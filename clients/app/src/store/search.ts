@@ -1,4 +1,4 @@
-import type { AiContext, CalendarEvent, Members, Page, SearchResults, Task } from "../types";
+import type { AiContext, CalendarEvent, Members, Page, RunAgain, SearchResults, Task } from "../types";
 import { dailyNotesOn, dateOrder } from "../date_phrases";
 import { CORE, keysFor } from "../collection_keys";
 import { anyFilter, passes, typedFilters, type SearchFilters } from "../search_filters";
@@ -15,9 +15,9 @@ export abstract class StoreSearch extends StoreNotifications {
   // Asks the AI. Where notes are end-to-end encrypted the server can't read
   // the note titled "memory", so its text goes with the request; the server
   // reads it only in a one-member workspace and keeps it until the run ends.
-  async aiRun(prompt: string, context: AiContext, conversationId?: string, retries?: string) {
+  async aiRun(prompt: string, context: AiContext, conversationId?: string, again?: RunAgain) {
     const memory = await this.sealedMemory().catch(() => undefined);
-    return this.api.aiRun(prompt, memory ? { ...context, memory } : context, conversationId, retries);
+    return this.api.aiRun(prompt, memory ? { ...context, memory } : context, conversationId, again);
   }
   get shared() { return this.members.length > 1; }
   // Whether a task is for the signed-in member: theirs, or nobody's. Without
