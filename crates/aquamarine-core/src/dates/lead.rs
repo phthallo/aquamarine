@@ -56,6 +56,19 @@ pub(super) fn span(text: &str, phrase: &DatePhrase) -> Range<usize> {
     start..to
 }
 
+/// Whether the line is due by its first day, and not "drop by friday".
+pub(super) fn due_by(text: &str, found: &[DatePhrase]) -> bool {
+    found.iter().find(|p| p.date.is_some()).is_some_and(|day| {
+        // Some rules take the lead word into the phrase.
+        let own = text[day.from..day.to].to_lowercase();
+        let own = own.get(..3).filter(|own| *own == "by ");
+        let before = text[..day.from].to_lowercase() + own.unwrap_or_default();
+        let mut words = words(&before).into_iter().rev();
+        words.find(|w| !matches!(*w, "the" | "this" | "next" | "on")) == Some("by")
+            && !words.next().is_some_and(|w| BY_VERBS.contains(&w))
+    })
+}
+
 /// The date or time after a lead word.
 struct At {
     /// It starts with a clock time.

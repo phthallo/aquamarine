@@ -944,6 +944,9 @@ describe("today tray readings", () => {
     ["call mum tomorow 5pm", "Task · Tomorrow 17:00", ["Adds a task: call mum", "tomorrow 17:00"]],
     ["gotta ring the landlord fri", "Task · Fri 6", ["Adds a task: gotta ring the landlord", "Fri 6"]],
     ["lunch with sam friday 12:30", "Event · Fri 6 12:30–13:30", ["Adds an event: lunch with sam", "Fri 6 12:30–13:30"]],
+    ["dentist friday 3pm, should take half an hour", "Event · Fri 6 15:00–16:00", ["Adds an event: dentist, should take half an hour", "Fri 6 15:00–16:00"]],
+    ["meeting notes by friday", "Task · Fri 6", ["Adds a task: meeting notes", "Fri 6"]],
+    ["dentist friday 3pm\nlunch with sam saturday 1pm", "Journal", null],
     ["buy milk", "Journal", null],
     ["slept badly, coffee helped", "Journal", null],
     ["went for a run\n- [ ] book physio tomorrow", "Journal", null],
@@ -953,6 +956,26 @@ describe("today tray readings", () => {
     type(screen.el, typed);
     await vi.waitFor(() => expect(reading(screen.el)).toEqual([checked, preview]));
     expect(parses(server)).toEqual([]);
+    screen.dispose!();
+    store.stop();
+  });
+
+  const entry = "print stage meeting: need to order the lanyards wednesday. Tomas said he will book the van. maybe we could repaint the sign one day, not sure";
+  it.each([
+    ["Journal", null, 1, 0],
+    ["Event", "Event · Tomorrow", 0, 1]
+  ])("keeps a line of several sentences as an entry unless Event is picked (%s)", async (_name, chip, notes, events) => {
+    const { server, store, screen } = await mount({ preferences: { timezone: "UTC" } });
+    const made = server.state.events.length;
+    type(screen.el, entry);
+    await vi.waitFor(() => expect(reading(screen.el)).toEqual(["Journal", null]));
+    if (chip) button(screen.el, chip).click();
+    box(screen.el).focus();
+    key(screen.el, "Enter");
+    await vi.waitFor(() => expect([
+      server.state.pages.filter((p: { body?: string }) => p.body?.includes(entry)).length,
+      server.state.events.length - made
+    ]).toEqual([notes, events]));
     screen.dispose!();
     store.stop();
   });

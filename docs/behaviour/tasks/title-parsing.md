@@ -132,6 +132,12 @@ The same parser also says what else a typed line could be for, as a list of read
 - A suggested length tapped while the line was one task ("Use 2 h") is not given to the tasks of a line that became several.
 - A weekday that is not the written date's ("Fri 19 Nov" when 19 Nov is a Thursday) gives a second task reading on the weekday's date, one point lower.
 - A numeric date such as "4/12" with no date format chosen gives two more task readings, one for each order, the nearer date first.
+- A line that holds several plans scores at most 60 as a task and as an event, so it goes to the journal. It has one of these:
+  - a sentence beside the one with the day or time that says something of its own: what someone needs to do or will do ("stage meeting wednesday. Tomas will book the van"), or a plan with another day. "Dentist friday 3pm. Bring the forms" is still an event, and so is a line whose second sentence may only be about the plan. A full stop in "Dr. Lee", "3 p.m." or "ch. 3" ends no sentence;
+  - over 14 words, of which some after the plan start more things to do, with words such as "I", "we", "need", "will" or "should": "gym class monday 6pm then i need to call the bank and sort out the boiler and pay jo back".
+
+  A comma, an "and" or a second time does not make a line several plans. A bullet or a task box keeps its score as a task.
+- "By" before a day makes it a deadline, so a word such as "meeting" does not make the line an event: "meeting notes by friday" is a task. "Drop by friday for lunch" is an event.
 - A line over 14 words that is one task, or a line ending in "?", scores lower as a task, so that prose and questions can go to the journal or to the AI.
 - An "@name" that names a member is taken out before the line is read, as for a task.
 

@@ -16,12 +16,12 @@ use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime, Weekda
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
-use super::past;
 use super::phrases::{adjacent, day_name, weekday_from};
 use super::{
     Candidate, DateOrder, Parsed, candidates, event_line, parse_candidate, parse_line, phrases,
     strip,
 };
+use super::{lead, past};
 use crate::recurrence::{self, Freq};
 use crate::typo;
 
@@ -207,7 +207,13 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
     } else {
         None
     };
-    let event = (lines.len() == 1).then(|| event(text, &words, s)).flatten();
+    let mut event = (lines.len() == 1).then(|| event(text, &words, s)).flatten();
+    let due_by = |text: &str| lead::due_by(text, &adjacent(text, s.today, s.order));
+    // "Meeting notes by friday" is as sure a task as it was an event.
+    let deadline = event.as_ref().is_some_and(|e| e.score >= 75) && due_by(text);
+    if let Some(e) = event.as_mut().filter(|_| deadline) {
+        e.score -= 40;
+    }
     let routine = routine(text, &lines, s);
     let workflow = (lines.len() == 1)
         .then(|| workflow(text, &words, s))
@@ -229,7 +235,7 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
         {
             task_score += 10;
         }
-        if words.len() > 14 {
+        if words.len() > 14 && !deadline {
             task_score -= 25;
         }
         if text.ends_with('?') {
@@ -246,7 +252,6 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
     .flatten()
     .max()
     .unwrap_or(0);
-    let mut event = event;
     if strongest >= 80 {
         task_score -= 35;
         if let Some(e) = event.as_mut() {
@@ -272,6 +277,7 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
     } else {
         Vec::new()
     };
+    let entry = lines.len() == 1 && several_plans(text, &words, parts.is_empty(), s);
     let mut names = Vec::new();
     if !parts.is_empty() {
         // Several events can't be made at once, so none of them is picked.
@@ -279,6 +285,7 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
         let events = parts.iter().all(|(part, _)| {
             let words = self::words(part);
             !words.iter().any(|w| near(&w.lower, "exam"))
+                && !due_by(part)
                 && self::event(part, &words, s).is_some_and(|e| e.score >= 65)
         });
         // A list of deadlines is long too, but each of its parts is short.
@@ -313,8 +320,10 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
             .into_iter()
             .flatten(),
     );
-    if told {
-        for reading in &mut out {
+    for reading in &mut out {
+        // A list item is one task, however it is written.
+        let one = matches!(reading.intent, Intent::Task { .. }) && !item;
+        if told || entry && (one || matches!(reading.intent, Intent::Event(_))) {
             reading.score = reading.score.min(PROSE);
         }
     }
@@ -830,6 +839,104 @@ fn without(text: &str, mut cut: Vec<(usize, usize)>) -> String {
     }
     out.push_str(&text[kept..]);
     out
+}
+
+// Entries: lines that say more than one thing.
+
+/// Words whose full stop may end no sentence: "3 p.m. at the clinic".
+const SHORT: &str = " dr mr mrs ms prof vs re ch no approx etc e.g i.e a.m p.m st rd ave mon tue \
+     tues wed thu thurs fri sat sun jan feb mar apr jun jul aug sep sept oct nov dec min hr inc ";
+/// Words near the start of a statement that only adds to the plan.
+const DETAIL: &str = " arrive ask be booked bring bringing check close closes come coming cost \
+     doors dress drive driving early end entry forget join last late leave link meet meeting open \
+     opens paid parking pick remember remind room start table take taxi there tickets try wear ";
+/// First words of a sentence that may be about the plan too.
+const ABOUT: &str = " the a my our your these here same at in on with for near next from to about \
+     call please pls no dont don't don’t cant can't can’t looking hope happy ";
+
+/// Before the name: "lunch with will friday".
+const BEFORE_WILL: &str = " with w w/ and & for from to see meet call at by ";
+
+fn listed(list: &str, word: &str) -> bool {
+    list.contains(&format!(" {word} "))
+}
+
+/// Whether a sentence beside the plan says something of its own, or a long
+/// `whole` line goes on to what else to do. A detail of the plan is neither.
+fn several_plans(text: &str, words: &[Word], whole: bool, s: &Settings) -> bool {
+    static END: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"[.!?…]+["”’)]*\s+|$"#).expect("a valid pattern"));
+    let dates = adjacent(text, s.today, s.order);
+    let dated = |w: &Word| dates.iter().any(|p| (p.from..p.to).contains(&w.start));
+    let person = |w: &Word| listed(" i we he she they you ", &w.lower);
+    let speaks = |i: usize| {
+        let next = words.get(i + 1).map_or("", |w| &w.lower);
+        let before = i.checked_sub(1).map_or("", |k| &words[k].lower);
+        match words[i].lower.split(['\'', '’']).next().unwrap_or_default() {
+            "will" => !matches!(next, "" | "and" | "&") && !listed(BEFORE_WILL, before),
+            "have" | "has" => next == "to",
+            word => listed(" i we need needs must should would could gotta ", word),
+        }
+    };
+    let goes_on = |i: usize| {
+        let who = (i - usize::from(person(&words[i - 1]))).max(1);
+        let last = &words[who - 1];
+        let ties = |w: &Word| TIES.contains(&w.lower.as_str()) && !person(w);
+        // "The place we went to" and "if sam will" belong to the plan.
+        let apart = dated(last) || listed(" and then also maybe said says ", &last.lower);
+        if !speaks(i)
+            || speaks(i - 1)
+            || person(&words[who]) && !apart
+            || words[who.saturating_sub(2)..who].iter().any(ties)
+            || words[i..].iter().take(5).any(|w| listed(DETAIL, &w.lower))
+        {
+            return 0;
+        }
+        // Not "where sam and i met".
+        let duty = !person(&words[i]) || i + 1 < words.len() && speaks(i + 1);
+        1 + i32::from(duty && apart && !last.lower.starts_with("sa"))
+    };
+    let quoted = past::quoted(text);
+    let (mut from, mut unsure, mut planned, mut others) = (0, false, false, 0);
+    for m in END.find_iter(text) {
+        let before = text[..m.start()].to_lowercase();
+        let last = before.rsplit([' ', '(']).next().unwrap_or_default();
+        // "Milk !! friday" is a priority.
+        if last.is_empty() || quoted.iter().any(|q| q.contains(&m.start())) {
+            continue;
+        }
+        let at = from..m.start();
+        let clear = planned && !unsure;
+        (from, unsure) = (m.end(), last.len() == 1 || listed(SHORT, last));
+        let plan = !planned && dates.iter().any(|p| at.contains(&p.from));
+        planned |= plan;
+        let own: Vec<usize> = (0..words.len())
+            .filter(|&i| at.contains(&words[i].start) && !dated(&words[i]))
+            .collect();
+        let word = |n: usize| own.get(n).map_or("", |&i| &words[i].lower);
+        let ties = TIES.contains(&word(0)) && !listed(" i we ", word(0));
+        if plan || ties || (0..6).any(|n| listed(DETAIL, word(n))) {
+            continue;
+        }
+        let full = own.len() > 3;
+        if full
+            && own
+                .iter()
+                .any(|&i| speaks(i) && (i == own[0] || goes_on(i) > 0))
+        {
+            others += 2;
+        } else if clear && !listed(ABOUT, word(0)) {
+            let doing = full && word(1) == "is" && word(2).ends_with("ing");
+            let mut days = dates.iter().filter(|p| p.date.is_some());
+            let day = days.any(|p| at.contains(&p.from)) && !tied(&text[at], s);
+            let chore = listed(" book buy clean email fix order pay send ", word(0));
+            others += 2 * i32::from(doing || day) + i32::from(full || chore && own.len() > 1);
+        }
+    }
+    let plan = |w: &Word| dated(w) || EVENT_WORDS.contains(&w.lower.as_str());
+    let after = words.iter().position(plan).map_or(words.len(), |i| i + 1);
+    planned && others > 1
+        || whole && words.len() > 14 && (after..words.len()).map(goes_on).sum::<i32>() > 1
 }
 
 // Events.
@@ -3018,11 +3125,145 @@ mod tests {
             ("sun 5pm dentist", "event"),
             ("check the hotel is booked tomorrow 5pm", "task"),
             ("pay for the van sam booked friday 5pm", "task"),
+            // Several plans are an entry.
+            (
+                "print stage meeting: need to order the lanyards wednesday. Tomas said he will book the van. maybe we could repaint the sign one day, not sure",
+                "journal",
+            ),
+            (
+                "stage meeting wednesday. Tomas will book the van",
+                "journal",
+            ),
+            (
+                "Tomas will book the van. Stage meeting wednesday",
+                "journal",
+            ),
+            ("dentist friday 3 p.m. Tomas will book the van", "journal"),
+            ("dentist fri. tomas will book the van", "journal"),
+            (
+                "order the lanyards by wednesday. Tomas is booking the van.",
+                "journal",
+            ),
+            ("Stage meeting friday. Order lanyards. Book van.", "journal"),
+            (
+                "essay friday, quiz monday. Ana is painting the sign",
+                "journal",
+            ),
+            ("Dentist friday 3pm. Lunch with sam saturday 1pm", "journal"),
+            (
+                "Haircut saturday 10am. Mum rang about the garden fence again. Jo wants the ladder back.",
+                "journal",
+            ),
+            (
+                "print stage meeting need to order the lanyards wednesday tomas said he will book the van",
+                "journal",
+            ),
+            (
+                "gym class monday 6pm then i need to call the bank and sort out the boiler and pay jo back",
+                "journal",
+            ),
+            (
+                "meeting with priya friday we should repaint the sign and i need to call the bank about the loan",
+                "journal",
+            ),
+            (
+                "- stage meeting wednesday. Tomas will book the van",
+                "journal",
+            ),
+            // One plan, whatever its commas, times and full stops.
+            ("we have dinner with sam and ana friday 7pm", "event"),
+            ("flight fri 6am arrives 11am", "event"),
+            ("lunch tomorrow 1pm not 12pm", "event"),
+            ("concert friday doors 7pm starts 8pm", "event"),
+            ("gig sat doors 6pm, show 7pm", "event"),
+            ("gym 5pm, dinner 7pm", "event"),
+            ("dentist friday 3pm, should take half an hour", "event"),
+            ("meeting with sam re. budget friday 2pm", "event"),
+            (
+                "lunch with approx. 12 people from the choir friday 1pm",
+                "event",
+            ),
+            ("game vs. the hawks saturday 2pm", "event"),
+            ("meeting no. 4 with ana friday 2pm", "event"),
+            ("dentist fri 3 p.m.", "event"),
+            (
+                "dentist fri 3 p.m. at the new clinic on Smith St. near the station",
+                "event",
+            ),
+            (
+                "dentist at 3 p.m. Smith Street clinic near the big park",
+                "event",
+            ),
+            ("mtg w/ Dr. Lee tues 10am", "event"),
+            (
+                "meeting with J. Smith about the new stage lighting tues 10am",
+                "event",
+            ),
+            ("meeting friday 3.30pm", "event"),
+            (
+                "meeting friday 3pm about the 2.5 m banner https://example.com/a.b?c=d. ",
+                "event",
+            ),
+            ("\"we need to talk. now\" movie friday 8pm", "event"),
+            // What is added is about the plan.
+            ("dentist friday 3pm. Bring the forms", "event"),
+            ("dentist friday 3pm. I need to bring the forms", "event"),
+            ("Lunch with Sam friday 1pm. Yay!", "event"),
+            ("haircut fri 4pm. Cash only at the front desk", "event"),
+            ("dinner friday 7pm. The place we went to last time", "event"),
+            (
+                "exhibition opening party friday 6pm. Closes 12 jan.",
+                "event",
+            ),
+            ("lunch with will friday 1pm", "event"),
+            ("stage meeting friday: lanyards, van, sign", "event"),
+            (
+                "i need to go to the dentist friday 3pm to get the back tooth looked at and pay the old bill",
+                "event",
+            ),
+            (
+                "lunch with sam friday 1pm at the place we went to last time with ana and the kids and the dog",
+                "event",
+            ),
+            (
+                "swimming class for mia saturday 9am at the leisure centre, she will need goggles and a towel and a snack",
+                "event",
+            ),
+            (
+                "meeting with sam friday 2pm about the van we need for the stage show in march next year at the hall",
+                "event",
+            ),
+            (
+                "opening night party for the summer theatre festival friday 7pm at the Old Town Hall on Station Street",
+                "event",
+            ),
+            ("need to buy milk and eggs tomorrow", "task"),
+            ("read ch. 3 and ch. 4 by friday", "task"),
+            (
+                "Reunión a las 15:30. Tomás va a reservar la furgoneta",
+                "task",
+            ),
+            (
+                "- order the lanyards by wednesday. Tomas is booking the van.",
+                "task",
+            ),
+            // The last day for something.
+            ("meeting notes by wednesday", "task"),
+            ("meetng notes by wensday", "task"),
+            ("send the meeting agenda by friday 5pm", "task"),
+            ("book the dentist by the 23rd", "task"),
+            ("print the class handouts by next friday", "task"),
+            (
+                "print the notes for the stage meeting with ana and the lighting crew at the town hall by friday 5pm",
+                "task",
+            ),
+            ("drop by friday for lunch", "event"),
+            ("lunch by the river friday", "event"),
         ];
         for (text, kind) in arranged {
-            assert!(is_picked(text), "{text}");
             let first = &readings(text, &december())[0].intent;
             let read = match first {
+                _ if !is_picked(text) => "journal",
                 Intent::Event(_) => "event",
                 Intent::Task { .. } => "task",
                 _ => "other",
