@@ -486,9 +486,10 @@ export abstract class StoreSaved extends StoreViews {
   // discarded whose copy couldn't be deleted. Null when this device can't
   // list them.
   private async keptFiles() {
-    const { server, person, attachments } = this;
+    const { server, person } = this;
     if (!person) return null;
-    const read = keptWhere((s, _, user, id) => s === server && user === person && !attachments.undeleted.has(id)).catch(() => null);
+    const dropped = this.attachments.dropped();
+    const read = keptWhere((s, account, user, id) => s === server && user === person && !dropped.has([s, account, user, id].join("|"))).catch(() => null);
     return Promise.race([read, new Promise<null>((resolve) => setTimeout(resolve, HOLD_WAIT, null))]);
   }
   protected notesOf(account: string) {

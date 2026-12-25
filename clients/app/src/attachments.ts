@@ -17,6 +17,7 @@ import { namesImage, noteWikilinks } from "./markdown";
 import type { Change, StoredAttachment } from "./types";
 import { claimFile, forgetFile, keepFile, keptFile, keptIds, keptWhole, moveFile, type KeptDetails } from "./upload_queue";
 
+const DROPPED = "files_dropped";
 const IV_BYTES = 12;
 const KEY_BYTES = 32;
 
@@ -77,6 +78,9 @@ export interface AttachmentHost {
   // Where files not uploaded yet are kept on this device (upload_queue.ts).
   // Null where there is no such place, undefined while the person isn't known.
   place(): string | null | undefined;
+  // This device's storage, which its windows share.
+  read(key: string): string | null;
+  write(key: string, value: string | null): void;
 }
 
 // An upload on its way, or one the server refused, kept with its reason
@@ -691,13 +695,40 @@ export class Attachments {
   private seen = new Set<string>();
   private scannedAt = 0;
 
-  // Ids of the copies on this device that no row shows. Kept over a workspace
-  // switch: the damaged ones, which this device can never open, and the ones
-  // sent or discarded that couldn't be deleted.
+  // Ids of the damaged copies on this device, which it can never open. No row
+  // shows them. Kept over a workspace switch.
   readonly unreadable = new Set<string>();
-  readonly undeleted = new Set<string>();
   // The open workspace's that couldn't be opened yet, as with a missing key.
   readonly locked = new Set<string>();
+
+  // The copies, as `place|id`, of files sent or discarded: these never upload
+  // again. Stored before the delete, which can fail. `undeleted` are the ones
+  // where it did, also when the list couldn't be stored.
+  private undeleted = new Set<string>();
+  private storedDropped(): string[] {
+    try {
+      const list = JSON.parse(this.host.read(DROPPED) || "[]");
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  }
+  dropped() { return new Set([...this.undeleted, ...this.storedDropped()]); }
+  private setDropped(copy: string, dropped: boolean) {
+    const before = this.storedDropped();
+    if (before.includes(copy) === dropped) return;
+    const list = dropped ? [...before, copy] : before.filter((c) => c !== copy);
+    try {
+      this.host.write(DROPPED, list.length ? JSON.stringify(list) : null);
+    } catch (e) {
+      console.warn("A discarded file could not be remembered", e);
+    }
+  }
+  private async deleteCopy(place: string, id: string) {
+    await forgetFile(place, id);
+    this.undeleted.delete(`${place}|${id}`);
+    this.setDropped(`${place}|${id}`, false);
+  }
 
   // One write at a time for all uploads: each may read a whole file into memory.
   private saves = Promise.resolve();
@@ -755,11 +786,12 @@ export class Attachments {
   private forget(upload: Upload, undo = false) {
     const { id } = upload;
     const place = this.host.place();
+    if (place) this.setDropped(`${place}|${id}`, true);
     this.save(upload, async () => {
       try {
         if (!place) return;
         // Read whole, as the copy's Blob may not outlast it. If that fails, the
-        // copy stays and goes up after the next start.
+        // copy stays until the next start.
         if (undo && !upload.file) {
           try {
             const copy = await this.keptCopy(place, id, upload);
@@ -768,10 +800,10 @@ export class Attachments {
             if (!(e instanceof CopyGone)) throw e;
           }
         }
-        await forgetFile(place, id);
+        await this.deleteCopy(place, id);
       } catch (e) {
-        this.undeleted.add(id);
-        if (upload.id !== id) this.recover(upload, id);
+        this.undeleted.add(`${place}|${id}`);
+        if (upload.id !== id) this.recover(upload, place!, id);
         throw e;
       } finally {
         upload.kept = null;
@@ -781,10 +813,17 @@ export class Attachments {
     });
   }
 
-  // An upload started again whose bytes couldn't be read: the copy left under
-  // its old id `was` is the only one, so the next `resume` lists it.
-  private recover(upload: Upload, was: string) {
-    if (!upload.file && this.undeleted.delete(was)) this.seen.delete(was);
+  // An upload started again. While the copy under its old id `was` may be the
+  // only one, closing the app doesn't lose it. If its bytes couldn't be read,
+  // the next `resume` lists it.
+  private recover(upload: Upload, place: string, was: string) {
+    const copy = `${place}|${was}`;
+    const failed = this.undeleted.has(copy);
+    if (failed && !upload.file) {
+      this.undeleted.delete(copy);
+      this.seen.delete(was);
+    }
+    this.setDropped(copy, failed && !!upload.file);
   }
 
   // The name and type of a file kept on this device, and the key of its bytes
@@ -822,7 +861,9 @@ export class Attachments {
     const left = () => host.generation() !== generation;
     const found: Upload[] = [];
     try {
-      const ids = (await keptIds(place)).filter((id) => !this.seen.has(id) && !this.undeleted.has(id));
+      const dropped = this.dropped();
+      const ids = (await keptIds(place)).filter((id) => !this.seen.has(id) && !dropped.has(`${place}|${id}`));
+      void this.deleteDropped(place, dropped);
       if (!ids.length || left()) return;
       const keys = host.keys();
       for (const id of ids) {
@@ -870,6 +911,25 @@ export class Attachments {
       for (const u of found) {
         this.seen.delete(u.id);
         u.release?.();
+      }
+    }
+  }
+
+  // Tries again to delete the copies dropped before this session of the
+  // workspace. One that another window holds may still be needed for its Undo.
+  private async deleteDropped(place: string, dropped: Set<string>) {
+    for (const copy of dropped) {
+      const id = copy.slice(copy.lastIndexOf("|") + 1);
+      if (copy !== `${place}|${id}` || this.seen.has(id)) continue;
+      const release = await claimFile(id);
+      if (!release) continue;
+      try {
+        // An Undo meanwhile keeps it.
+        if (this.dropped().has(copy)) await this.deleteCopy(place, id);
+      } catch (e) {
+        console.warn("The copy of a discarded file could not be deleted", e);
+      } finally {
+        release();
       }
     }
   }
@@ -930,7 +990,8 @@ export class Attachments {
   // caller puts back: its name may have been taken since.
   restart(upload: Upload): string {
     const name = freeName(upload.name, (n) => this.taken(n));
-    this.recover(upload, upload.id);
+    const place = this.host.place();
+    if (place) this.recover(upload, place, upload.id);
     // The server deletes what it has under the old id.
     Object.assign(upload, { id: crypto.randomUUID(), name, error: null, refused: false, unsentAt: null, stop: new AbortController() });
     this.seen.add(upload.id);

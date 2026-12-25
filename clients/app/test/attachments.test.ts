@@ -129,7 +129,8 @@ function setUp(keys: AttachmentKeys = plainKeys, { srv = server(), place = null 
 
 function attachmentsOn(srv: ReturnType<typeof server>, keys: () => AttachmentKeys, host: Partial<AttachmentHost> = {}) {
   const api = new Api({ server: "https://notes.test", token: "t", account: ACCOUNT, fetch: srv.fetch as typeof fetch });
-  return new Attachments({ api: () => api, keys, account: () => ACCOUNT, generation: () => 0, changed: () => {}, noteId: (id) => id, editNote: () => {}, editMessage: () => {}, place: () => null, ...host });
+  const storage = new Map<string, string | null>();
+  return new Attachments({ api: () => api, keys, account: () => ACCOUNT, generation: () => 0, changed: () => {}, noteId: (id) => id, editNote: () => {}, editMessage: () => {}, place: () => null, read: (key) => storage.get(key) ?? null, write: (key, value) => { storage.set(key, value); }, ...host });
 }
 
 // A note held as text, edited the way the editors edit it.
