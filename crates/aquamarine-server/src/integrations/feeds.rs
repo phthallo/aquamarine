@@ -861,6 +861,10 @@ pub(crate) async fn replace_rows(
          FROM UNNEST($4::uuid[], $5::text[], $6::timestamp[], $7::timestamp[], $8::bool[], \
          $9::text[], $10::text[], $11::text[]) \
          AS u(id, title, starts_at, ends_at, all_day, location, description, meeting_url) \
+         WHERE NOT EXISTS (SELECT 1 FROM calendar_events e WHERE e.id = u.id AND e.feed_id = $2 \
+         AND (e.title, e.starts_at, e.ends_at, e.all_day, e.location, e.description, e.meeting_url) \
+         IS NOT DISTINCT FROM (u.title, u.starts_at, u.ends_at, u.all_day, u.location, \
+         u.description, u.meeting_url)) \
          ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, starts_at = EXCLUDED.starts_at, \
          ends_at = EXCLUDED.ends_at, all_day = EXCLUDED.all_day, location = EXCLUDED.location, \
          description = EXCLUDED.description, meeting_url = EXCLUDED.meeting_url, \
