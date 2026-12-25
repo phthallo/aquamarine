@@ -231,3 +231,9 @@ export function parseTime(value: unknown): Date | null {
 function two(n: number) {
   return String(n).padStart(2, "0");
 }
+
+// The text, or its start and an ellipsis when it is over `most` characters.
+export function cutLabel(text: string, most: number) {
+  const chars = [...text];
+  return chars.length <= most ? text : `${chars.slice(0, most - 1).join("").trimEnd()}…`;
+}

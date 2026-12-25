@@ -5,7 +5,7 @@ import type { Task } from "./types";
 import { todayOf } from "./needs";
 import { isClosed } from "./task_status";
 import { saveWithUndo } from "./notify";
-import { moveToDay } from "./views/task_views";
+import { moveToDay } from "./views/task_day";
 
 export type TaskDestination =
   | { kind: "inbox" }

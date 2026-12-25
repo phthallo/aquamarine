@@ -3,8 +3,9 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import {
-  VIEW_IDS, TaskView, taskDay, skylineBucket, workloadBucket, moveToDay, planMove, isUrgent, endOfWeek, type ViewOptions
+  VIEW_IDS, TaskView, skylineBucket, workloadBucket, planMove, isUrgent, endOfWeek, type ViewOptions
 } from "../src/views/task_views";
+import { moveToDay, taskDay } from "../src/views/task_day";
 import type { Task } from "../src/types";
 
 afterEach(cleanup);

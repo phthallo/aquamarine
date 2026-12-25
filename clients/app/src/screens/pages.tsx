@@ -30,7 +30,7 @@ import { fitTables } from "../table_fit";
 import { parseCanvas, type FileNode } from "../canvas/model";
 import { LoadState } from "./load_state";
 import { editedAt, fmtDate, fmtFullDate, fmtRelative, isoDate, noteTitle } from "../format";
-import { tagChipClass } from "../views/task_views";
+import { tagChipClass } from "../views/task_day";
 import { PageTree } from "./page_tree";
 import { PathLine } from "./path_crumbs";
 import { notesView, saveNotesView, type NotesView } from "../notes_view";

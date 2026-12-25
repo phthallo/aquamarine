@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js";
 import type { Task, Project } from "../types";
 import type { Store } from "../store";
-import { taskDay } from "./task_views";
+import { taskDay } from "./task_day";
 import { isClosed } from "../task_status";
 import { Button } from "~/ui/button";
 

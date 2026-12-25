@@ -7,8 +7,8 @@ import { keysFor } from "./collection_keys";
 import { changeRows, noteWords } from "./note_words";
 import { recordDecision } from "./suggest_decisions";
 import { PERSON_RULES } from "./ai_answers";
-import { addsWords, onlyDays } from "./suggest_subject";
-import { cutLabel } from "./link_graph_layout";
+import { addsWords, onlyDays } from "./subject_words";
+import { cutLabel } from "./format";
 
 // Suggestions of a kind set to Ask that were still unanswered when their
 // note closed. Needs you lists them on this device until they are opened,

@@ -3,6 +3,8 @@
 // No store or DOM code, so the home page can lay out a graph of its own and
 // tests can run it without a browser.
 
+import { cutLabel } from "./format";
+
 export type NodeKind = "note" | "missing" | "task" | "event" | "record" | "tag" | "daily" | "more";
 // "out" holds what the centre links, "in" what links the centre.
 export type Side = "centre" | "out" | "in";
@@ -263,11 +265,6 @@ export const LABEL_CHAR = 6.6;
 export const LABEL_ZOOM = 0.7;
 const LABEL_CHARS = 24;
 const FORCED_CHARS = 48;
-
-export function cutLabel(text: string, most: number) {
-  const chars = [...text];
-  return chars.length <= most ? text : `${chars.slice(0, most - 1).join("").trimEnd()}…`;
-}
 
 export interface LabelCandidate {
   id: string;

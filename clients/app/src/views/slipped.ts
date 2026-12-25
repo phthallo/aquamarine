@@ -1,7 +1,7 @@
 import type { Store } from "../store";
 import type { Task } from "../types";
 import { dayOf, validTimezone } from "../zone";
-import { taskDay } from "./task_views";
+import { taskDay } from "./task_day";
 import { isSnoozed, openBlockers } from "./task_meta";
 import { isClosed } from "../task_status";
 
