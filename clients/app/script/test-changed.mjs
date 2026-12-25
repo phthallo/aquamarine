@@ -95,5 +95,8 @@ checkParser();
 const files = named.length ? named : affected();
 console.log(files.length ? `${files.length} test files:\n${files.join("\n")}` : "No client tests are affected.");
 if (files.length && !args.includes("--list")) {
-  run(["pnpm", "exec", "vitest", "run", "--maxWorkers=1", ...files], files.length > LIGHT_FILES ? HEAVY : LIGHT);
+  // Many tests wait on real timers, so a second worker cuts the time under
+  // the heavy lock by a third to a half. Two come close to the light memory cap.
+  const [limit, workers] = files.length > LIGHT_FILES ? [HEAVY, 2] : [LIGHT, 1];
+  run(["pnpm", "exec", "vitest", "run", `--maxWorkers=${workers}`, ...files], limit);
 }
