@@ -839,6 +839,15 @@ fn reorder(env: &Env) -> Outcome {
     let shown = ws.get(&format!("/tasks/{b}"))?;
     shown.same("/board_column", json!(1))?;
     shown.same("/position", json!(0))?;
+    // The tasks that stay where they are log no change.
+    let cursor = ws.get("/me")?.at("/cursor").clone();
+    ws.post(
+        "/tasks/reorder",
+        json!({ "ids": [b, a], "board_column": 1 }),
+    )?
+    .status(204)?;
+    ws.get(&format!("/changes?since={cursor}"))?
+        .same("/changes", json!([]))?;
     // Moving into the done column completes the task.
     ws.post("/tasks/reorder", json!({ "ids": [a], "board_column": 3 }))?
         .status(204)?;
