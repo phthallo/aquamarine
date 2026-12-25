@@ -4,7 +4,9 @@ import { keysFor } from "../src/collection_keys";
 import { saveAutonomy } from "../src/suggest_setting";
 import { fileEntry, unfile } from "../src/filing";
 import { CaptureChat } from "../src/capture";
-import { clearUndo, undoLast } from "../src/notify";
+import { clearUndo, redoLast, undoLast } from "../src/notify";
+import { pageScreen } from "../src/screens/pages";
+import type { Nav } from "../src/screens/shell";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
 import { File as NodeFile } from "node:buffer";
@@ -383,15 +385,19 @@ describe("capture chat checkbox lines with the AI on", () => {
   const provider = { id: "p1", name: "Claude", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true };
   // Every POST in the order it was sent; the run can fail or never answer.
   // `applies`: the server applies the first action, to the first task, during the run.
-  async function quickChat(actions: unknown[] = [], run: "answers" | "fails" | "hangs" | "applies" = "answers") {
+  async function quickChat(actions: unknown[] = [], run: "answers" | "fails" | "hangs" | "applies" | "waits" = "answers", note = "p1") {
     const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
-    const server = fakeServer({ today: "2026-11-03", tasks: [], pages: [{ id: "p1", title: "2026-11-03", body: "", updated_at: "2026-11-03T10:00:00Z" }] });
+    const server = fakeServer({ today: "2026-11-03", tasks: [], pages: [{ id: note, title: "2026-11-03", body: "", updated_at: "2026-11-03T10:00:00Z" }] });
     const ai = fakeAi(server, actions);
     const order: string[] = [];
+    let release!: () => void;
+    const released = new Promise<void>((done) => { release = done; });
+    const finish = Object.assign(vi.fn(() => released), { release });
     const fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
       const path = new URL(String(input)).pathname.replace(/^\/api\/v1/, "");
       if (init.method === "POST") order.push(path);
       if (path === "/ai/settings") return new Response(JSON.stringify({ ai_enabled: true, providers: [provider], servers: [] }));
+      if (path === "/ai/runs" && init.method === "POST" && run === "waits") await finish();
       if (path === "/ai/runs" && init.method === "POST" && run === "fails") return new Response(JSON.stringify({ error: "The provider is down." }), { status: 502 });
       if (path === "/ai/runs" && init.method === "POST" && run === "hangs") return new Promise<Response>(() => {});
       if (path === "/ai/runs" && init.method === "POST" && run === "applies") {
@@ -408,7 +414,7 @@ describe("capture chat checkbox lines with the AI on", () => {
     await store.refresh();
     const captures = () => server.state.requests.filter((r: { path: string }) => r.path === "/captures").map((r: { body: { text: string } }) => r.body.text);
     const runBodies = () => ai.requests.filter((r: { method: string; path: string }) => r.method === "POST" && r.path === "/ai/runs").map((r: { body: any }) => r.body);
-    return { store, server, order, storage, captures, runBodies };
+    return { store, server, order, storage, captures, runBodies, finish };
   }
 
   it.each([
@@ -462,6 +468,134 @@ describe("capture chat checkbox lines with the AI on", () => {
     await store.flush();
     expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["pay rent"]);
     expect(store.captureChat.messages[0].tasks).toBe(1);
+    store.stop();
+  });
+
+  // What the note's dots offer.
+  async function offers(store: Store) {
+    const screen = pageScreen(store, { page: vi.fn(), newPage: vi.fn(), replace: vi.fn() } as unknown as Nav, "p1");
+    // jsdom lays nothing out.
+    Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
+    document.body.append(screen.el);
+    (await vi.waitFor(() => screen.el.querySelector<HTMLButtonElement>(".mode button[aria-label=Edit]") ?? Promise.reject(new Error("no mode buttons")))).click();
+    const names = () => [...screen.el.querySelectorAll(".sg-dots .mark-dot")].flatMap((d) => d.ariaLabel!.replace(/^\d+ suggestions: /, "").split("; "));
+    onTestFinished(() => { screen.dispose!(); screen.el.remove(); });
+    return { names, close: () => { screen.dispose!(); screen.el.remove(); } };
+  }
+  const milk = "[ ] buy milk friday 3pm";
+  const DENTIST = "Add event: dentist, Fri 6 Nov, 15:00";
+  const MILK = "Add event: buy milk, Fri 6 Nov, 15:00";
+  const later = { timeout: 5000 };
+
+  it("offers a line again only once it's captured again or Redo made its task, after Undo deleted the task", async () => {
+    localStorage.clear();
+    const { store, server, storage } = await quickChat();
+    clearUndo();
+    await store.captureChat.send(`${milk}\ndentist friday 3pm`);
+    const note = await offers(store);
+    [...document.querySelectorAll<HTMLButtonElement>("#note button")].find((b) => b.textContent === "Undo")!.click();
+    await vi.waitFor(() => expect(note.names()).toEqual([DENTIST]), later);
+    await store.flush();
+    expect(server.state.tasks).toEqual([]);
+    expect(server.state.decisions).toMatchObject([{ page_id: "p1", kind: "task", decision: "dismissed", data: { text: "buy milk friday 3pm" } }]);
+    expect(store.captureChat.messages[0].tasks).toBe(0);
+
+    // Another device, with the AI off.
+    server.me.user.ai_enabled = false;
+    const other = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await other.refresh();
+    note.close();
+    const there = await offers(other);
+    await vi.waitFor(() => expect(there.names()).toEqual([DENTIST]), later);
+    there.close();
+    other.stop();
+    server.me.user.ai_enabled = true;
+
+    await redoLast();
+    await store.flush();
+    expect(server.state.tasks).toMatchObject([{ title: "buy milk friday 3pm", page_id: "p1", source_anchor: "10:00" }]);
+    await vi.waitFor(() => expect(server.state.decisions).toEqual([]));
+    expect(store.captureChat.messages[0].tasks).toBe(1);
+
+    await undoLast();
+    await vi.waitFor(() => expect(server.state.decisions).toHaveLength(1));
+    store.stop();
+    // After a reload, a minute later.
+    vi.setSystemTime(new Date(2026, 10, 3, 10, 1));
+    const again = new Store(storage, { fetch: store.api.fetch as typeof fetch });
+    await again.refresh();
+    await again.captureChat.send(milk);
+    await again.flush();
+    await vi.waitFor(() => expect(server.state.decisions).toEqual([]));
+    expect(server.state.tasks).toHaveLength(1);
+    const last = await offers(again);
+    await vi.waitFor(() => expect(last.names()).toEqual([MILK, DENTIST]), later);
+    again.stop();
+  }, 40_000);
+
+  it("makes the task while the note's dismissals can't be read, and keeps that of an Undo pressed meanwhile", async () => {
+    // A note whose dismissals no other test has read.
+    const { store, server } = await quickChat([], "answers", "slow");
+    clearUndo();
+    server.state.decisions.push({ id: "old", page_id: "slow", kind: "task", decision: "dismissed", data: { key: "undone|task|buy milk", text: "buy milk" }, created_at: "2026-11-02T09:00:00Z" });
+    let answer!: () => void;
+    const { suggestionDecisions } = store.api;
+    vi.spyOn(store.api, "suggestionDecisions").mockImplementation(async (page) => {
+      await new Promise<void>((done) => { answer = done; });
+      return suggestionDecisions.call(store.api, page);
+    });
+    await store.captureChat.send("rough day\n[ ] buy milk");
+    await store.flush();
+    expect(server.state.tasks).toHaveLength(1);
+    vi.setSystemTime(new Date(2026, 10, 3, 10, 0, 2));
+    await undoLast();
+    await store.flush();
+    expect(server.state.tasks).toEqual([]);
+    await vi.waitFor(() => expect(server.state.decisions).toHaveLength(2));
+    answer();
+    await vi.waitFor(() => expect(server.state.decisions.map((d: { id: string }) => d.id)).not.toContain("old"));
+    expect(server.state.decisions).toHaveLength(1);
+    store.stop();
+  });
+
+  it("makes the task and shows no error when the note's dismissals can't be read", async () => {
+    const { store, server } = await quickChat([], "answers", "unread");
+    const read = vi.spyOn(store.api, "suggestionDecisions").mockRejectedValue(new TypeError("Failed to fetch"));
+    await store.captureChat.send("rough day\n[ ] buy milk");
+    await store.flush();
+    expect(server.state.tasks).toHaveLength(1);
+    expect(read).toHaveBeenCalled();
+    expect(store.captureChat.messages[0]).toMatchObject({ tasks: 1, error: null, failed: null });
+    store.stop();
+  });
+
+  it("keeps a long line's dismissal in whole characters", async () => {
+    const { store, server } = await quickChat();
+    clearUndo();
+    await store.captureChat.send(`rough day\n[ ] ${"a".repeat(499)}🥛 milk`);
+    await undoLast();
+    await store.flush();
+    await vi.waitFor(() => expect(server.state.decisions).toHaveLength(1));
+    const { key, text, about } = server.state.decisions[0].data;
+    expect([key, text, about.said]).toEqual([`undone|task|${"a".repeat(499)}`, "a".repeat(499), "a".repeat(499)]);
+    store.stop();
+  });
+
+  it.each([
+    ["stays in the note once Undo deleted its task during the run", true],
+    ["leaves the note when the run ends", false]
+  ])("a one-line message %s", async (_name, undo) => {
+    const { store, server, finish } = await quickChat([], "waits");
+    clearUndo();
+    const sent = store.captureChat.send("[ ] buy milk");
+    await vi.waitFor(() => expect(finish).toHaveBeenCalled());
+    if (undo) await undoLast();
+    finish.release();
+    await sent;
+    await store.flush();
+    expect(server.state.tasks).toHaveLength(undo ? 0 : 1);
+    expect(server.state.pages[0].body.includes("buy milk")).toBe(undo);
     store.stop();
   });
 

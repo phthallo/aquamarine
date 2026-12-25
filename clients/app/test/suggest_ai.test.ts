@@ -339,6 +339,18 @@ describe("AiSuggester", () => {
     expect(ai.items(blocks).map((i) => [i.text, doc.textBetween(i.from, i.to)])).toEqual([[quote, quote]]);
   });
 
+  it.each([
+    ["task", "[ ] call mum friday", "[ ] call mum", "call mum"],
+    ["event", "[ ] dentist friday 3pm", "- [ ] dentist", "dentist"],
+    ["task", "[ ] call mum friday", "[ ] ", "[ ] "]
+  ] as const)("leaves a copied checkbox out of a %s's title, unless it is all of it: %s, titled %j", async (kind, line, title, shown) => {
+    const { ai } = setup(async () => ({ suggestions: [answer({ kind, span: [0, line.length], fields: { title } })] }));
+    ai.observe({ blocks: [], caret: null, changed: false }, [], false);
+    ai.observe({ blocks: [block(line)], caret: null, changed: true }, [], false);
+    await ai.send();
+    expect(ai.items([block(line)]).map((i) => i.suggestion.fields.title)).toEqual([shown]);
+  });
+
   it("shows a reopened note's answers from the device without asking again, and keeps none where it may not", async () => {
     const request = vi.fn(async (_: AiSuggestionRequest) => ({ suggestions: [answer({})] }));
     const open = (answers: () => AnswerStore | null) => new AiSuggester({ request, allowed: () => ({ allowSealed: false }), pageId: () => "p1", changed: () => {}, answers });

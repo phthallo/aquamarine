@@ -9,6 +9,7 @@ import { alsoDeleted } from "../src/screens/confirm";
 import { Store } from "../src/store";
 import { saveAgreedHost, saveCaptureAiHost } from "../src/suggest_setting";
 import type { AiProvider } from "../src/types";
+import { clearUndo, undoLast } from "../src/notify";
 import { encryptPages } from "./account_key_fixture";
 import { fakeAi, fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 
@@ -320,6 +321,25 @@ describe("text from the phone's capture box", () => {
     await store.refresh();
     await vi.waitFor(() => expect([...store.tasks.values()].map((t) => t.title)).toContain("Sign the lease"));
     expect(JSON.parse(storage.getItem(keptLists(storage)[0])!)).toMatchObject({ running: [{ id: `c-${UUID}` }], waiting: [] });
+  });
+
+  it("dismisses the lines whose tasks Undo deleted, in the note of each entry", async () => {
+    clearUndo();
+    const { server, phone } = await open([
+      { id: UUID, at: "2026-11-02T08:00:00Z", text: "tired\n- [ ] Sign the lease" },
+      { id: OTHER, at: "2026-11-03T09:00:00Z", text: "slept in\n[ ] buy milk" }
+    ]);
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await vi.waitFor(() => expect(document.querySelector("#note")?.textContent).toContain("Added 2 tasks"));
+    await undoLast();
+    await store.flush();
+    expect(server.state.tasks.filter((t: any) => t.source_anchor)).toEqual([]);
+    await vi.waitFor(() => expect(server.state.decisions.map((d: any) => [d.page_id, d.kind, d.decision, d.data.text])).toEqual([
+      [YESTERDAY.id, "task", "dismissed", "Sign the lease"],
+      [TODAY.id, "task", "dismissed", "buy milk"]
+    ]));
   });
 
   it("waits when an encrypted workspace's AI settings can't be fetched", async () => {

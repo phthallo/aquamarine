@@ -1,11 +1,13 @@
 // What a dismissed suggestion was about, and whether another one is about
 // the same thing, so a dismissal outlives edits to its sentence.
 import { typoDistance } from "./fuzzy";
+import { linkWords } from "./journal_links";
 import { RELATIONS, shortFor } from "./people_words";
 import { ERRAND } from "./plan_words";
 import type { Store } from "./store";
 import { sentenceBounds } from "./suggest_card";
-import { dismissedPeople, noteDecisions, removeDecisions } from "./suggest_decisions";
+import { dismissedPeople, noteDecisions, removeDecisions, UNDONE_LINE } from "./suggest_decisions";
+import { MASK } from "./suggestions";
 import type { SuggestionDecision, SuggestionSubject } from "./types";
 
 // A suggestion as the note shows it: its dismissal key, its kind, the words
@@ -72,6 +74,10 @@ const plain = once((text): string[] => {
   const kept = all.filter((w) => !w.filler);
   return [...new Set((kept.length ? kept : all).map((w) => w.word))];
 });
+
+// The words of a sentence as a note's editors give it: a link is Markdown, or
+// hidden behind MASK with a "'s" left after it.
+const ownWords = once((text) => words(linkWords(text).replace(new RegExp(`${MASK}['’]\\p{L}+`, "gu"), " ")).filter((w) => !w.time && !w.filler).map((w) => w.word));
 
 const has = (list: string[], w: string) => list.some((l) => near(w, l));
 
@@ -234,6 +240,12 @@ function covers(row: SuggestionDecision, data: Data, p: Proposed, others: () => 
   }
   if (!PLANS.has(row.kind) || !PLANS.has(p.kind)) return data.key === p.key;
   if (newTime(old, data.text, p)) return false;
+  // Every plan in an undone line: "gym friday, lunch saturday" is two.
+  if (data.key.startsWith(UNDONE_LINE)) {
+    const said = ownWords(p.about.said ?? "");
+    const line = words(data.text).map((w) => w.word);
+    if (said.length && said.every((w) => has(line, w))) return true;
+  }
   // The device's match covers only the day, which two plans can share.
   const bare = (text: string) => words(text).every((w) => w.time || w.filler);
   const dayOnly = bare(p.text);
