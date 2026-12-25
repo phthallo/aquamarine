@@ -519,6 +519,26 @@ describe("sync", () => {
     expect(todayCalls()).toBe(2);
   });
 
+  it("asks open calendars for their days again only after a change or five minutes", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    const due = store.calendarDueAt;
+    expect(due).toBeGreaterThan(0);
+    vi.useFakeTimers({ toFake: ["Date"], now: due + 30_000 });
+    try {
+      await store.sync();
+      expect(store.calendarDueAt).toBe(due);
+      server.change("CalendarEvent", { id: "e9", title: "Lab" });
+      await store.sync();
+      expect(store.calendarDueAt).toBe(due + 30_000);
+      vi.setSystemTime(due + 30_000 + 5 * 60_000);
+      await store.sync();
+      expect(store.calendarDueAt).toBe(due + 30_000 + 5 * 60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("leaves a workspace deleted elsewhere only once the workspace list confirms it", async () => {
     const server = fakeServer();
     server.me.accounts.push({ id: "a2", name: "Work" }, { id: "a3", name: "Club" });

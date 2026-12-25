@@ -448,6 +448,7 @@ describe("calendar while the server is slow", () => {
     screen = calendarScreen(store, {} as Nav);
     document.body.append(screen.el);
     await vi.waitFor(() => expect(slow.held.length).toBe(1));
+    slow.server.change("CalendarEvent", { id: "elsewhere", title: "Lab" });
     await store.sync();
     await vi.waitFor(() => expect(slow.held.length).toBe(2));
     slow.held[0]();

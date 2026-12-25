@@ -17,6 +17,8 @@ export const FOCUSED_SYNC_EVERY = 5000;
 // prunes the change feed after 90 days, and the page list is capped.
 export const REFRESH_EVERY = 24 * 60 * 60 * 1000;
 export const CALENDARS_KEPT = 12;
+// An open calendar asks again this often when no sync brings a change.
+export const CALENDAR_EVERY = 5 * 60_000;
 export const RECENT_WORKSPACES = 5;
 export const CONFLICT_COPY = " (conflict copy)";
 // Preferences whose writes do not draw screens again: the pane layout is

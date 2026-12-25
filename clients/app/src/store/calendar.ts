@@ -46,6 +46,7 @@ export abstract class StoreCalendar extends StoreHolds {
       if (this.stale(generation)) return calendar;
       return this.withPendingEvents(calendar);
     } catch (e) {
+      this.calendarMissed = true;
       if (!(e instanceof ApiError) || !e.unreachable || this.stale(generation)) throw e;
       const wasOffline = this.offline;
       this.fail(e);

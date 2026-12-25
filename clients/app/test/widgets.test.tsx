@@ -300,7 +300,7 @@ describe("calendar widget", () => {
   });
 
   // This week's range follows the workspace's today, which the store holds.
-  it("fetches events again for a sync, not for every other store change", async () => {
+  it("fetches events again when they are due, not for every other store change", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
     const { store, done } = await mountWidget("week", { today: "2026-11-03" });
     const calendar = vi.spyOn(store, "calendar");
@@ -308,6 +308,9 @@ describe("calendar widget", () => {
     store.dispatchEvent(new Event("change"));
     expect(calendar).not.toHaveBeenCalled();
     store.syncedAt = new Date("2026-11-03T07:05:00Z");
+    store.dispatchEvent(new Event("change"));
+    expect(calendar).not.toHaveBeenCalled();
+    store.calendarDueAt = store.syncedAt.getTime();
     store.dispatchEvent(new Event("change"));
     expect(calendar).toHaveBeenCalledTimes(1);
     done();

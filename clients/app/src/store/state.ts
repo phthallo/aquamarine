@@ -164,6 +164,10 @@ export abstract class StoreState extends EventTarget {
   // Counts task and event changes from the feed and every full read, so the
   // Android widgets' days are asked for again only after one.
   calendarVersion = 0;
+  // When open calendars last had to ask for their days again.
+  calendarDueAt = 0;
+  // A calendar's days could not be read since then.
+  protected calendarMissed = false;
   // Above zero while an extension command or view action runs: record
   // changes wait for the last one to end, so its writes render once.
   protected recordsHeld = 0;

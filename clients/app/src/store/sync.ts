@@ -3,7 +3,7 @@ import type { Change, Me, Page, Task } from "../types";
 import { dayOf } from "../zone";
 import { CORE, keysFor, loadedKeys } from "../collection_keys";
 import { takeBootMe } from "../boot_me";
-import { editingText, withApprovals } from "./shared";
+import { CALENDAR_EVERY, editingText, withApprovals } from "./shared";
 import { StoreSession } from "./session";
 import { Live } from "../live";
 import { desktopKeys } from "../platform";
@@ -206,6 +206,7 @@ export abstract class StoreSync extends StoreSession {
       this.accounts = me.accounts;
       this.offline = false;
       this.syncedAt = new Date();
+      this.calendarDueAt = this.syncedAt.getTime();
       this.writeCopy("refreshed_at", Date.now());
       this.snapshot();
       this.loadMembers(generation);
@@ -387,12 +388,17 @@ export abstract class StoreSync extends StoreSession {
       this.error = null;
       this.offline = false;
       this.syncedAt = new Date();
+      // A subscribed calendar's own changes are not in the feed.
+      if (received || me || today || wasDown || this.calendarMissed || this.syncedAt.getTime() - this.calendarDueAt >= CALENDAR_EVERY) {
+        this.calendarDueAt = this.syncedAt.getTime();
+        this.calendarMissed = false;
+      }
       if (received || me || today) this.snapshot();
       // This runs every five seconds while the app has focus. One that
       // brought nothing, while text is being edited, does not draw every
       // screen again: on an e-ink tablet that held up typing. Otherwise it
       // still does, because screens such as the calendar fetch their range
-      // again on a sync, for changes that come in without records.
+      // again on some syncs, for changes that come in without records.
       quiet = !received && !me && !today && !wasDown && this._changes === seen && editingText();
       void this.captureChat.retryWaiting().catch(() => {});
       this.attachments.retryUnsent();

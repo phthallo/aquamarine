@@ -84,7 +84,7 @@ A removal still in its Undo window is sent when the settings section closes.
 
 **Encryption.** The link is stored encrypted on the server and only its host is ever sent back. Feed events are stored plain even when the calendar is end-to-end encrypted, since the server fetches them; the first add on an encrypted workspace says so.
 
-**Offline and sync.** Adding needs the server. A feed's fetch writes no change to the change feed, so it starts no workflow or webhook and is not pushed to Google Calendar. The calendar reads its days again on every visit and sync; Today shows new feed events after its next refresh.
+**Offline and sync.** Adding needs the server. A feed's fetch writes no change to the change feed, so it starts no workflow or webhook and is not pushed to Google Calendar. The calendar reads its days again on every visit, on a sync that brings or sends a change, and otherwise every 5 minutes; Today shows new feed events after its next refresh.
 
 **Other devices and members.** They see a new or changed feed's events the next time their calendar loads its days.
 

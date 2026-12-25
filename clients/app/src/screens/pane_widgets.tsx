@@ -200,7 +200,7 @@ function shiftMonth(month: string, by: number) {
 function useEvents(store: Store, range: () => [string, string]) {
   const s = useStore(store);
   const [events, setEvents] = createSignal(new Map<string, CalendarEvent[]>());
-  const syncedAt = createMemo(() => s().syncedAt?.getTime());
+  const syncedAt = createMemo(() => s().calendarDueAt);
   // False until the first fetch answers, so "nothing here" isn't said early.
   const [loaded, setLoaded] = createSignal(false);
   // An answer shows unless a later one for the same days already has, so
