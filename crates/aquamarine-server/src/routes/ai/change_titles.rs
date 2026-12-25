@@ -1,0 +1,453 @@
+//! What a waiting change is called where the app's own code can't run: a
+//! workflow's notification and the Android widget. The app's words for one
+//! change are `oneTitle` and `changeLine` in clients/app/src/needs.ts; the
+//! two read the same.
+use std::sync::LazyLock;
+
+use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeDelta};
+use chrono_tz::Tz;
+use regex::Regex;
+use serde_json::{Map, Value, json};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use super::actions::with_day_labels;
+use super::toolbox::capitalize;
+use super::workspace;
+use crate::recurrence::{self, Rule};
+use crate::routes::calendar;
+use crate::{params, preferences, time};
+
+pub(crate) struct Change<'a> {
+    pub(crate) tool: &'a str,
+    pub(crate) summary: &'a str,
+    pub(crate) arguments: &'a Value,
+    pub(crate) remote: bool,
+    /// The service a remote change is for.
+    pub(crate) server: Option<&'a str>,
+}
+
+/// The event a change moves, as it is now.
+#[derive(sqlx::FromRow)]
+struct Before {
+    starts_at: NaiveDateTime,
+    ends_at: NaiveDateTime,
+    all_day: bool,
+    timezone: Option<String>,
+    recurrence: Option<String>,
+    excluded_dates: String,
+}
+
+/// How the workspace writes days and times, and when it is now.
+struct Look<'a> {
+    preferences: &'a Value,
+    zone: Tz,
+    now: NaiveDateTime,
+}
+
+pub(crate) async fn title(
+    conn: &mut PgConnection,
+    account: Uuid,
+    preferences: &Value,
+    change: &Change<'_>,
+) -> Result<String, sqlx::Error> {
+    let id = change.arguments.get("id").map(params::to_s);
+    let before = match id.and_then(|id| Uuid::parse_str(id.trim()).ok()) {
+        Some(id) if change.tool == "events_update" => {
+            sqlx::query_as(
+                "SELECT starts_at, ends_at, all_day, timezone, recurrence, excluded_dates \
+                 FROM calendar_events WHERE id = $1 AND account_id = $2",
+            )
+            .bind(id)
+            .bind(account)
+            .fetch_optional(&mut *conn)
+            .await?
+        }
+        _ => None,
+    };
+    let look = Look {
+        preferences,
+        zone: time::zone_of(preferences),
+        now: time::now(),
+    };
+    Ok(words(change, before.as_ref(), &look))
+}
+
+fn regex(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("a valid pattern")
+}
+
+fn words(change: &Change, before: Option<&Before>, look: &Look) -> String {
+    static TUNED: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"^(.+) · dismissed \d+ times in \d+ days$"));
+    if change.remote {
+        let named = change.server.and_then(|server| {
+            let text = change.summary.strip_prefix(server)?.strip_prefix(": ")?;
+            Some(format!("{} in {server}", capitalize(text)))
+        });
+        return named.unwrap_or_else(|| shown(change.summary, look));
+    }
+    if change.tool == super::self_tuning::TOOL
+        && let Some(found) = TUNED.captures(change.summary)
+    {
+        return format!("Change the instructions of “{}”", &found[1]);
+    }
+    if !workspace::tools().iter().any(|t| t.name == change.tool)
+        && let Some(title) = extension_title(change.summary, look)
+    {
+        return title;
+    }
+    change_line(change, before, look)
+}
+
+/// A summary with "a task" for a record the server didn't find, and its days
+/// as the app shows them.
+fn shown(summary: &str, look: &Look) -> String {
+    static UNKNOWN: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?:(?:task|event|project) )?“unknown (task|event|project|page)”"));
+    let known = UNKNOWN.replace_all(summary, |found: &regex::Captures| match &found[1] {
+        "page" => "a note".to_string(),
+        kind => format!("a {kind}"),
+    });
+    with_day_labels(&known, look.preferences, time::date_in(look.now, look.zone))
+}
+
+/// "Add “Dune” to Reading list" for "Reading list: add “Dune”".
+fn extension_title(summary: &str, look: &Look) -> Option<String> {
+    static ACT: LazyLock<Regex> = LazyLock::new(|| regex(r"^([^:“]+):\s*([^“(]*)"));
+    let found = ACT.captures(summary)?;
+    let (name, act) = (&found[1], found[2].trim().to_lowercase());
+    let mut act: Vec<&str> = act.split_whitespace().collect();
+    let known = |word: &str| {
+        Some(match word {
+            "create" | "add" | "new" => "Add",
+            "update" | "edit" => "Change",
+            "delete" => "Delete",
+            "remove" => "Remove",
+            _ => return None,
+        })
+    };
+    let at = act.iter().position(|w| known(w).is_some()).unwrap_or(0);
+    if act.is_empty() {
+        return None;
+    }
+    let verb = act.remove(at);
+    let verb = known(verb).map_or_else(|| capitalize(verb), String::from);
+    let named = if act.is_empty() {
+        name.to_lowercase()
+    } else {
+        act.join(" ")
+    };
+    let kind = match singular(&named) {
+        _ if named.contains(" and ") => "record".into(),
+        Some(one) => one,
+        None if act.is_empty() => "record".into(),
+        None => named,
+    };
+    let rest = summary.find('“').map(|at| &summary[at..]);
+    // An act that names what it is on needs no extension: "Change person “Wren”".
+    if let Some(rest) =
+        rest.filter(|_| kind != "record" && summary[found[0].len()..].starts_with('“'))
+    {
+        return Some(shown(&format!("{verb} {kind} {rest}"), look));
+    }
+    let what = match rest {
+        Some(rest) => shown(rest, look),
+        None if summary.ends_with("(end-to-end encrypted record)") => "an encrypted record".into(),
+        None if kind.starts_with(['a', 'e', 'i', 'o', 'u']) => format!("an {kind}"),
+        None => format!("a {kind}"),
+    };
+    let joined = match verb.as_str() {
+        "Add" => "to",
+        "Delete" | "Remove" => "from",
+        _ => "in",
+    };
+    Some(format!("{verb} {what} {joined} {name}"))
+}
+
+fn singular(word: &str) -> Option<String> {
+    match word {
+        "people" => Some("person".into()),
+        "syllabi" => Some("syllabus".into()),
+        _ if word.ends_with("ss") => None,
+        _ => match word.strip_suffix("ies") {
+            Some(stem) => Some(format!("{stem}y")),
+            None => word.strip_suffix('s').map(String::from),
+        },
+    }
+}
+
+/// The server's summary of an update names its fields only, "Change task
+/// “Pay rent”: due on". This gives their new values, and "Move “Pay rent” to
+/// Mon 21 Dec" for a change of the date alone.
+fn change_line(change: &Change, before: Option<&Before>, look: &Look) -> String {
+    let text = shown(change.summary, look);
+    let none = Map::new();
+    let args = change.arguments.as_object().unwrap_or(&none);
+    let mut keys: Vec<&str> = args.keys().map(String::as_str).collect();
+    keys.retain(|key| *key != "id");
+    keys.sort_unstable();
+    let updates = ["tasks_update", "events_update", "projects_update"];
+    if keys.is_empty() || !updates.contains(&change.tool) {
+        return text;
+    }
+    let value = |key: &str| params::to_s(&args[key]);
+    let named: Vec<String> = keys
+        .iter()
+        .map(|key| match *key {
+            "title" => format!("title to “{}”", value(key)),
+            key => key.replace('_', " "),
+        })
+        .collect();
+    let Some(subject) = text
+        .strip_suffix(&named.join(", "))
+        .and_then(|text| text.strip_suffix(": "))
+    else {
+        return text;
+    };
+    let event = (change.tool == "events_update").then(|| Moved::of(args, before, look));
+    let repeat = event
+        .as_ref()
+        .filter(|_| keys.contains(&"starts_at") || keys.contains(&"ends_at"))
+        .and_then(|event| event.repeat.clone());
+    if repeat.is_some() {
+        keys.retain(|key| *key != "recurrence");
+    }
+    let day = match &event {
+        Some(event) if keys == ["ends_at", "starts_at"] => event.day(before, look),
+        None if change.tool == "tasks_update" && keys == ["due_on"] => ymd(&value("due_on")),
+        _ => None,
+    };
+    if let Some(day) = day {
+        let subject = subject.strip_prefix("Change ").unwrap_or(subject);
+        let subject = ["task ", "event "]
+            .iter()
+            .find_map(|kind| subject.strip_prefix(kind))
+            .unwrap_or(subject);
+        let repeat = repeat.map(|words| format!(", {words}")).unwrap_or_default();
+        return format!("Move {subject} to {}{repeat}", day_text(day, look));
+    }
+    // An event's start reads before its end, and its repeat after both.
+    let mut said: Vec<(&str, String)> = keys
+        .iter()
+        .map(|key| {
+            let place = match *key {
+                "starts_at" => "ends_at",
+                "ends_at" => "ends_at_",
+                key => key,
+            };
+            let words = match *key {
+                "title" => format!("title to “{}”", value(key)),
+                "due_on" | "scheduled_on" => {
+                    let name = if *key == "due_on" { "due" } else { "scheduled" };
+                    match ymd(&value(key)) {
+                        Some(day) => format!("{name} {}", day_text(day, look)),
+                        None if args[*key].is_null() => format!("no {name} date"),
+                        None => key.replace('_', " "),
+                    }
+                }
+                "starts_at" | "ends_at" => event
+                    .as_ref()
+                    .and_then(|event| event.at(*key == "starts_at", look))
+                    .unwrap_or_else(|| key.replace('_', " ")),
+                key => key.replace('_', " "),
+            };
+            (place, words)
+        })
+        .collect();
+    said.extend(repeat.map(|words| ("ends_at__", words)));
+    said.sort_by_key(|(place, _)| *place);
+    let said: Vec<String> = said.into_iter().map(|(_, words)| words).collect();
+    format!("{subject}: {}", said.join(", "))
+}
+
+fn ymd(text: &str) -> Option<NaiveDate> {
+    (text.len() == 10)
+        .then(|| NaiveDate::parse_from_str(text, "%Y-%m-%d").ok())
+        .flatten()
+}
+
+/// "Mon 21 Dec" in the workspace's date format, with a year that isn't this
+/// one.
+fn day_text(day: NaiveDate, look: &Look) -> String {
+    let format = params::to_s(&preferences::get(look.preferences, "date_format"));
+    let label = aquamarine_core::markdown::day_label(&day.to_string(), &format)
+        .unwrap_or_else(|| day.to_string());
+    let this_year = format!(" {}", time::date_in(look.now, look.zone).year());
+    let label = label.strip_suffix(&this_year).unwrap_or(&label);
+    format!("{} {label}", day.format("%a"))
+}
+
+/// The times an event has once its change is accepted.
+struct Moved {
+    /// The event's own, which for a repeating one are its first.
+    first: (Option<NaiveDateTime>, Option<NaiveDateTime>),
+    /// Those of the occurrence that comes next.
+    next: (Option<NaiveDateTime>, Option<NaiveDateTime>),
+    all_day: bool,
+    zone: Tz,
+    repeat: Option<String>,
+}
+
+impl Moved {
+    fn of(args: &Map<String, Value>, before: Option<&Before>, look: &Look) -> Self {
+        let own = match args.get("timezone") {
+            Some(sent) => sent.as_str(),
+            None => before.and_then(|b| b.timezone.as_deref()),
+        };
+        let zone = recurrence::zone(own, look.zone);
+        let sent = |key: &str| args.get(key).filter(|at| params::present(at));
+        let read = |at: &Value| time::parse_time(&params::to_s(at), zone);
+        let start = match sent("starts_at") {
+            Some(at) => read(at),
+            None => before.map(|b| b.starts_at),
+        };
+        let all_day = match args.get("all_day") {
+            Some(sent) => params::boolean(sent) == Some(true),
+            None => before.is_some_and(|b| b.all_day),
+        };
+        let end = match sent("ends_at") {
+            Some(at) => read(at),
+            None => start.zip(before).map(|(start, b)| {
+                calendar::moved_end((b.starts_at, b.ends_at), start, all_day, zone)
+            }),
+        };
+        let rule = match args.get("recurrence") {
+            Some(sent) => sent.as_str(),
+            None => before.and_then(|b| b.recurrence.as_deref()),
+        };
+        let parsed = rule.and_then(Rule::parse);
+        let skipped = match args.get("excluded_dates") {
+            Some(Value::Array(days)) => {
+                let days: Vec<String> = days.iter().map(params::to_s).collect();
+                days.join(",")
+            }
+            _ => before.map(|b| b.excluded_dates.clone()).unwrap_or_default(),
+        };
+        let next = match (start, end, &parsed) {
+            (Some(start), Some(end), Some(parsed)) => {
+                let skips = i64::try_from(recurrence::excluded(&skipped).len()).unwrap_or(0);
+                [1, i64::from(parsed.interval) * (skips + 1)]
+                    .iter()
+                    .find_map(|years| {
+                        let range = (look.now, look.now + TimeDelta::days(366 * years));
+                        recurrence::occurrences(rule, &skipped, (start, end), range, zone)
+                            .first()
+                            .map(|(start, end)| (Some(*start), Some(*end)))
+                    })
+            }
+            _ => None,
+        };
+        Self {
+            first: (start, end),
+            next: next.unwrap_or((start, end)),
+            all_day,
+            zone,
+            repeat: parsed.map(|rule| rule.describe()),
+        }
+    }
+
+    /// The zone its days are read in.
+    fn days_in(&self, look: &Look) -> Tz {
+        if self.all_day { self.zone } else { look.zone }
+    }
+
+    /// The day it moves to, when it keeps its clock times and length.
+    fn day(&self, before: Option<&Before>, look: &Look) -> Option<NaiveDate> {
+        let before = before?;
+        let (start, end) = (self.first.0?, self.first.1?);
+        let zone = self.days_in(look);
+        let (to, from) = (time::wall(start, zone), time::wall(before.starts_at, zone));
+        let was = (before.starts_at, before.ends_at);
+        let same_length = if self.all_day {
+            let days = |times| {
+                let (first, last) = recurrence::all_day_days(times, zone);
+                last - first
+            };
+            days((start, end)) == days(was)
+        } else {
+            end - start == was.1 - was.0
+        };
+        let same_clock = self.all_day || to.time() == from.time();
+        (self.all_day == before.all_day && same_length && same_clock && to.date() != from.date())
+            .then(|| time::date_in(self.next.0.unwrap_or(start), zone))
+    }
+
+    /// "starts Tue 22 Dec 10:00", or its last day for the end of an all-day
+    /// event, which is the midnight after it.
+    fn at(&self, starts: bool, look: &Look) -> Option<String> {
+        let (word, at) = if starts {
+            ("starts", self.next.0?)
+        } else {
+            ("ends", self.next.1?)
+        };
+        let zone = self.days_in(look);
+        if self.all_day {
+            let day = if starts {
+                time::date_in(at, zone)
+            } else {
+                let last = time::date_in(at - TimeDelta::microseconds(1), zone);
+                self.next
+                    .0
+                    .map_or(last, |start| last.max(time::date_in(start, zone)))
+            };
+            return Some(format!("{word} {}", day_text(day, look)));
+        }
+        let twelve = preferences::get(look.preferences, "time_format") == json!("12h");
+        let clock = if twelve { "%-I:%M %P" } else { "%H:%M" };
+        let wall = time::wall(at, zone);
+        Some(format!(
+            "{word} {} {}",
+            day_text(wall.date(), look),
+            wall.format(clock)
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The app's own test reads the same table (clients/app/test/needs_you.test.tsx).
+    #[test]
+    fn a_change_is_called_what_the_app_calls_it() {
+        let table: Value = serde_json::from_str(include_str!(
+            "../../../../../clients/app/test/change_titles.json"
+        ))
+        .unwrap();
+        let zone = table["timezone"].as_str().unwrap().parse().unwrap();
+        let at = |value: &Value| time::parse_time(value.as_str().unwrap(), Tz::UTC).unwrap();
+        let mut wrong = Vec::new();
+        for case in table["cases"].as_array().unwrap() {
+            let before = case["event"].as_str().map(|name| {
+                let event = &table["events"][name];
+                let skipped = event["excluded_dates"].as_array().into_iter().flatten();
+                Before {
+                    starts_at: at(&event["starts_at"]),
+                    ends_at: at(&event["ends_at"]),
+                    all_day: event["all_day"] == json!(true),
+                    timezone: event["timezone"].as_str().map(String::from),
+                    recurrence: event["recurrence"].as_str().map(String::from),
+                    excluded_dates: skipped.map(params::to_s).collect::<Vec<_>>().join(","),
+                }
+            });
+            let change = Change {
+                tool: case["tool"].as_str().unwrap(),
+                summary: case["summary"].as_str().unwrap(),
+                arguments: &case["arguments"],
+                remote: case["server"].is_string(),
+                server: case["server"].as_str(),
+            };
+            let look = Look {
+                preferences: case,
+                zone,
+                now: at(case.get("now").unwrap_or(&table["now"])),
+            };
+            let title = words(&change, before.as_ref(), &look);
+            if case["title"] != title.as_str() {
+                wrong.push(format!("{title}, not {}", case["title"]));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+}

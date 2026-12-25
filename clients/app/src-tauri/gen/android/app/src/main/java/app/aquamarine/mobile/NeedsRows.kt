@@ -2,8 +2,6 @@ package app.aquamarine.mobile
 
 import java.text.ParseException
 import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
@@ -41,7 +39,6 @@ object NeedsRows {
   private const val TEXT_MAX = 120
   private val ID = Regex("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
   private val QUOTED = Regex("“([^”]+)”")
-  private val DAY = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
   // The proposed changes the widget may accept. They reach nobody but the
   // member and need no key. Any tool that is not here opens the app: notes
@@ -54,6 +51,8 @@ object NeedsRows {
   private val UPDATES = setOf("tasks_update", "projects_update")
   // The fields of an update whose new values fit in the row's title.
   private val SHOWN = setOf("id", "title", "due_on", "scheduled_on")
+  // A day in the server's words, in any of its date formats.
+  private const val DAY = "[A-Z][a-z]{2} [^“”,]*[0-9][^“”,]*"
 
   fun isId(text: String) = ID.matches(text)
 
@@ -71,37 +70,21 @@ object NeedsRows {
     0
   }
 
-  private fun day(text: String): String? = try {
-    val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }.parse(text)!!
-    val year = { at: Date -> Calendar.getInstance().apply { time = at }.get(Calendar.YEAR) }
-    SimpleDateFormat(if (year(date) == year(Date())) "d MMM" else "d MMM yyyy", Locale.getDefault()).format(date)
-  } catch (e: ParseException) {
-    null
-  }
-
-  // A daily note's title is its ISO day. The server does the same for
-  // notifications (`with_day_labels` in routes/ai/actions.rs).
-  private fun withDays(summary: String) = QUOTED.replace(summary) { found ->
-    found.groupValues[1].takeIf(DAY::matches)?.let(::day)?.let { "“$it”" } ?: found.value
-  }
-
-  // The server's summary of an update names its fields only, "Change task
-  // “Pay rent”: due on". This gives their new values, as src/needs.ts
-  // `changeLine` does, or null when the title cannot show all of them.
-  private fun updateLine(summary: String, sent: JSONObject): String? {
+  // Whether `title`, the server's words for an update, has all of its new
+  // values: a value it can't word is there as the field's name only.
+  private fun tellsAll(title: String?, sent: JSONObject): Boolean {
     val keys = sent.keys().asSequence().filter { it != "id" }.toList().sorted()
-    if (keys.isEmpty() || !SHOWN.containsAll(keys)) return null
-    val named = keys.joinToString(", ") { if (it == "title") "title to “${sent.optString(it)}”" else it.replace('_', ' ') }
-    if (!summary.endsWith(": $named")) return null
+    if (title == null || keys.isEmpty() || !SHOWN.containsAll(keys)) return false
+    if (keys == listOf("due_on") && Regex("Move .*” to $DAY").matches(title)) return true
     val values = keys.map { key ->
-      val value = sent.text(key)
+      val name = if (key == "due_on") "due" else "scheduled"
       when {
-        key == "title" -> "title to “${value ?: return null}”"
-        value == null -> if (key == "due_on") "no due date" else "no scheduled date"
-        else -> (if (key == "due_on") "due " else "scheduled ") + (day(value) ?: return null)
+        key == "title" -> Regex.escape("title to “${sent.text("title") ?: return false}”")
+        sent.isNull(key) -> "no $name date"
+        else -> "$name $DAY"
       }
     }
-    return summary.removeSuffix(named) + values.joinToString(", ")
+    return Regex(".*”: ${values.joinToString(", ")}").matches(title)
   }
 
   private fun present(action: JSONObject, key: String) = !action.isNull(key) && action.opt(key) != false
@@ -132,13 +115,15 @@ object NeedsRows {
     val first = actions.firstOrNull()
     val source = first?.text("workflow_name") ?: first?.optJSONObject("agent")?.text("name") ?: item.text("workflow_name") ?: first?.text("client") ?: "AI"
     val tool = first?.optString("tool").orEmpty()
-    // What the widget can accept keeps its exact text: a task may have a day as its title.
-    val summary = first?.text("summary").orEmpty().let { if (tool in DECIDED) it else withDays(it) }
+    val summary = first?.text("summary").orEmpty()
     val ids = actions.map { it.optString("id") }
     if (actions.size == 1 && item.optInt("count") == 1) {
-      val line = if (tool in UPDATES) updateLine(summary, first?.optJSONObject("arguments") ?: JSONObject()) else summary
-      val fits = !line.isNullOrEmpty() && line.length <= TEXT_MAX && decided(actions, 1)
-      return row(id, if (fits) NeedsRow.SET else NeedsRow.OPEN, line ?: summary) {
+      // The title the app gives it. A server from before it sent one leaves the summary.
+      val named = item.text("title")
+      val line = named ?: summary
+      val told = tool !in UPDATES || tellsAll(named, first?.optJSONObject("arguments") ?: JSONObject())
+      val fits = told && line.isNotEmpty() && line.length <= TEXT_MAX && decided(actions, 1)
+      return row(id, if (fits) NeedsRow.SET else NeedsRow.OPEN, line) {
         put("note", cut(source))
         if (fits) put("actions", JSONArray(ids)).put("version", ids[0])
       }

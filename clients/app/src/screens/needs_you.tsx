@@ -673,7 +673,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
     <section class="needs-card needs-set" data-need tabindex="-1" ref={ref}>
       <Show when={!props.agent}><p class="needs-from">{from()}</p></Show>
       <ChangeSet label={title()} actions={actions()} busy={busy()} decide={decide} layout="foot" ticks="quiet" primary={primary()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
-        verbs={isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : undefined} buttonsFirst={isResults(props.actions)}
+        verbs={isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : props.actions.length === 1 && title().startsWith("Move ") ? { accept: "Move", dismiss: "Dismiss" } : undefined} buttonsFirst={isResults(props.actions)}
         status={<Show when={why()}>
           <p class="needs-why" classList={{ clamp: wrote() }}>{reason()}</p>
         </Show>}

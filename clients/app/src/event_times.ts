@@ -2,7 +2,7 @@
 import type { Store } from "./store";
 import type { AiAction, CalendarEvent } from "./types";
 import { parseTime } from "./format";
-import { occursAfter } from "./recurrence";
+import { occurrencesIn, occursAfter, parseRule, ruleWords, shiftDay } from "./recurrence";
 import { wasmLoaded } from "./wasm";
 import { allDayDays, dayOf, instant, validTimezone } from "./zone";
 
@@ -72,6 +72,36 @@ export function eventTimes(store: Store, action: AiAction): { start: Date | null
   return { start, end, allDay, zone };
 }
 
+// The server stores a proposal's arguments as the model sent them.
+const skippedDays = (args: AiAction["arguments"], before?: CalendarEvent) =>
+  Array.isArray(args.excluded_dates) ? args.excluded_dates : before?.excluded_dates;
+
+// For a title: the times `eventTimes` gives, or for a repeating event those
+// of the occurrence that comes next, with the repeat in words. Null for one
+// until the WebAssembly has loaded.
+export function nextTimes(store: Store, action: AiAction): (ReturnType<typeof eventTimes> & { repeat: string }) | null {
+  const times = eventTimes(store, action);
+  const args = action.arguments;
+  const before = eventOf(store, action);
+  const recurrence = args.recurrence === undefined ? before?.recurrence : args.recurrence;
+  if (!recurrence || !times.start || !times.end) return { ...times, repeat: "" };
+  if (!wasmLoaded()) return null;
+  const rule = parseRule(String(recurrence));
+  if (!rule) return { ...times, repeat: "" };
+  const series = {
+    recurrence, timezone: times.zone, excluded_dates: skippedDays(args, before),
+    starts_at: times.start.toISOString(), ends_at: times.end.toISOString()
+  } as CalendarEvent;
+  const now = Date.now();
+  const today = dayOf(new Date(now), times.zone);
+  // A month holds the next one of most rules.
+  for (const days of [31, 366, 366 * rule.interval * ((series.excluded_dates?.length ?? 0) + 1)]) {
+    const next = occurrencesIn(series, today, shiftDay(today, days)).find((one) => Date.parse(one.ends_at) > now);
+    if (next) return { ...times, start: new Date(next.starts_at), end: new Date(next.ends_at), repeat: ruleWords(rule) };
+  }
+  return { ...times, repeat: ruleWords(rule) };
+}
+
 // Whether the time a proposed event is for went by while it waited: for a
 // repeating one, its last time. An event that was already over when proposed
 // is a record of the past. A move needs the event itself, for the times it
@@ -91,7 +121,7 @@ export function timePassed(store: Store, action: AiAction, now: number): boolean
   if (!recurrence) return over <= now && !(proposed >= over);
   if (!wasmLoaded()) return false;
   const series = {
-    recurrence, timezone: zone, excluded_dates: args.excluded_dates ?? before?.excluded_dates,
+    recurrence, timezone: zone, excluded_dates: skippedDays(args, before),
     starts_at: start.toISOString(), ends_at: new Date(over).toISOString()
   } as CalendarEvent;
   return !occursAfter(series, now) && occursAfter(series, proposed);

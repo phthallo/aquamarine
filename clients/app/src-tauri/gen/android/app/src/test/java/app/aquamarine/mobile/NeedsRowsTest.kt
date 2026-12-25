@@ -1,36 +1,42 @@
 package app.aquamarine.mobile
 
-import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class NeedsRowsTest {
-  private val phone = Locale.getDefault()
-
-  @After
-  fun restoreLocale() = Locale.setDefault(phone)
-
-  private fun title(tool: String, summary: String): String {
+  private fun row(tool: String, summary: String, title: String?, sent: JSONObject = JSONObject()): JSONObject {
     val action = JSONObject().put("id", "0f8fad5b-d9cb-469f-a165-70867728950e").put("tool", tool)
-      .put("status", "proposed").put("summary", summary).put("arguments", JSONObject())
-    val item = JSONObject().put("id", "run").put("kind", "changes").put("count", 1).put("actions", JSONArray(listOf(action)))
+      .put("status", "proposed").put("summary", summary).put("arguments", sent)
+    val item = JSONObject().put("id", "run").put("kind", "changes").put("count", 1).put("title", title).put("actions", JSONArray(listOf(action)))
     val none = JSONObject()
-    return NeedsRows.waiting(JSONObject().put("items", JSONArray(listOf(item))), none, none, none).getJSONArray("rows").getJSONObject(0).getString("title")
+    return NeedsRows.waiting(JSONObject().put("items", JSONArray(listOf(item))), none, none, none).getJSONArray("rows").getJSONObject(0)
   }
 
   @Test
-  fun namesADailyNoteByItsDate() {
-    Locale.setDefault(Locale.US)
-    val titles = listOf(
-      Triple("notes_append", "Add to “2020-12-18”", "Add to “18 Dec 2020”"),
-      Triple("notes_append", "Add to “2020-13-45”", "Add to “2020-13-45”"),
-      Triple("notes_append", "Add to “Trip 2020-12-18”", "Add to “Trip 2020-12-18”"),
-      Triple("notes_append", "Add 2020-12-18 to “Trips”", "Add 2020-12-18 to “Trips”"),
-      Triple("tasks_create", "Add task “2020-12-18”", "Add task “2020-12-18”")
+  fun namesAChangeAsTheServerDoes() {
+    assertEquals("Add to “18 Dec 2020”", row("notes_append", "Add to “2020-12-18”", "Add to “18 Dec 2020”").getString("title"))
+    assertEquals("Add to “2020-12-18”", row("notes_append", "Add to “2020-12-18”", null).getString("title"))
+  }
+
+  @Test
+  fun decidesAnUpdateOnlyWhenItsTitleHasEveryNewValue() {
+    val due = JSONObject().put("due_on", "2026-12-21")
+    val summary = "Change task “Pay rent”: due on"
+    val named = { title: String -> JSONObject().put("title", title) }
+    val cases = listOf(
+      row("tasks_update", summary, "Move “Pay rent” to Mon 21 Dec", due) to NeedsRow.SET,
+      row("tasks_update", summary, summary, due) to NeedsRow.OPEN,
+      row("tasks_update", summary, null, due) to NeedsRow.OPEN,
+      row("tasks_update", "$summary, priority", "Change task “Pay rent”: due Mon 21 Dec, priority", JSONObject().put("due_on", "2026-12-21").put("priority", 3)) to NeedsRow.OPEN,
+      row("tasks_update", "Change task “Rent”: title to “Pay: rent”", "Change task “Rent”: title to “Pay: rent”", named("Pay: rent")) to NeedsRow.SET,
+      row("tasks_update", "Change task “Rent”: title to “Pay...”", "Change task “Rent”: title to “Pay...”", named("Pay rent")) to NeedsRow.OPEN,
+      row("tasks_update", "Change task “2026-12-18”: due on", "Change task “18 Dec”: due on", JSONObject().put("due_on", "")) to NeedsRow.OPEN,
+      row("tasks_update", summary, "Change task “Pay rent”: no due date", JSONObject().put("due_on", JSONObject.NULL)) to NeedsRow.SET,
+      row("tasks_update", "Change task “Rent”: due on, scheduled on", "Change task “Rent”: due Mon 21 Dec, scheduled on", JSONObject().put("due_on", "2026-12-21").put("scheduled_on", "")) to NeedsRow.OPEN,
+      row("projects_update", "Change project “Rent”: due on, title to “Pay: rent”", "Change project “Rent”: due Mon 2026-12-21, title to “Pay: rent”", named("Pay: rent").put("due_on", "2026-12-21")) to NeedsRow.SET
     )
-    for ((tool, summary, shown) in titles) assertEquals(shown, title(tool, summary))
+    for ((row, kind) in cases) assertEquals(row.getString("title"), kind, row.getString("kind"))
   }
 }

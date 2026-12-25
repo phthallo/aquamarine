@@ -18,7 +18,8 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::ai::auto_offer::{self, NOTICE};
-use super::ai::{actions, agent, reviewer};
+use super::ai::change_titles::{self, Change};
+use super::ai::{agent, reviewer};
 use super::notifications;
 use super::workflows::path;
 use crate::queue::{self, Failure, Job};
@@ -65,8 +66,12 @@ pub(crate) async fn review(
     .bind(workflow)
     .fetch_one(&mut *conn)
     .await?;
-    let waiting: Vec<(String, i64)> = sqlx::query_as(&format!(
-        "SELECT a.summary, count(*) OVER () FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
+    type Row = (Uuid, String, String, Value, bool, Option<String>, i64);
+    let waiting: Vec<Row> = sqlx::query_as(&format!(
+        "SELECT a.account_id, a.tool, a.summary, a.arguments, \
+           a.remote_mcp_server_id IS NOT NULL OR a.tool LIKE '%\\_\\_%', s.name, count(*) OVER () \
+         FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
+         LEFT JOIN remote_mcp_servers s ON s.id = a.remote_mcp_server_id \
          WHERE r.workflow_id = $1 AND a.tool <> $2 AND {} \
          ORDER BY r.created_at DESC, r.id, a.created_at, a.id LIMIT 3",
         waits_sql()
@@ -75,19 +80,25 @@ pub(crate) async fn review(
     .bind(auto_offer::TOOL)
     .fetch_all(&mut *conn)
     .await?;
-    let Some((_, count)) = waiting.first() else {
+    let Some((.., count)) = waiting.first() else {
         return Ok(None);
     };
     let title = match count {
         1 => format!("{name} has 1 change to review"),
         n => format!("{name} has {n} changes to review"),
     };
-    let summaries: Vec<&str> = waiting
-        .iter()
-        .map(|(summary, _)| summary.as_str())
-        .collect();
-    let today = time::today(time::zone_of(&preferences));
-    let body = actions::with_day_labels(&summaries.join(" · "), &preferences, today);
+    let mut changes = Vec::new();
+    for (account, tool, summary, arguments, remote, server, _) in &waiting {
+        let change = Change {
+            tool,
+            summary,
+            arguments,
+            remote: *remote,
+            server: server.as_deref(),
+        };
+        changes.push(change_titles::title(conn, *account, &preferences, &change).await?);
+    }
+    let body = changes.join(" · ");
     Ok(Some(Review { title, body }))
 }
 

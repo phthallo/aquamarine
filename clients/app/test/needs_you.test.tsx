@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, onTestFinished, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, onTestFinished, beforeAll, beforeEach, afterEach } from "vitest";
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
@@ -12,6 +12,8 @@ import { askDetail, askLater, askTitle, dismissAskLater, keepAskLater, type AskI
 import { clearNote } from "../src/notify";
 import { fmtTime, setDateFormat } from "../src/format";
 import { timePassed } from "../src/event_times";
+import { wasmReady } from "../src/wasm";
+import titles from "./change_titles.json";
 import type { Nav } from "../src/screens/shell";
 import type { AiAction, CalendarEvent, LeftOffItem } from "../src/types";
 import { encryptPages } from "./account_key_fixture";
@@ -274,6 +276,18 @@ describe("Needs you", () => {
     ]);
   });
 
+  it("words the button of a card for one change as its title does", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 20) });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const change = (id: string, title: string, field: string, args: object) => ({ id, run_id: `run-${id}`, tool: "tasks_update", summary: `Change task “${title}”: ${field}`, arguments: { id: `t-${id}`, ...args } });
+    const { cards } = await open([change("m1", "Venue: walkthrough", "due on", { due_on: "2026-12-21" }), change("m2", "Move house", "priority", { priority: 3 })], { needs: [] });
+    const of = (title: string) => cards().find((c) => c.textContent!.includes(title))!;
+    await vi.waitFor(() => expect(of("Move house")).toBeDefined());
+    const words = (title: string) => [of(title).querySelector(".uc-label"), ...of(title).querySelectorAll(".uc-decide button")].map((n) => n!.textContent);
+    expect(words("Venue: walkthrough")).toEqual(["Move “Venue: walkthrough” to Mon 21 Dec", "Move", "Dismiss"]);
+    expect(words("Move house")).toEqual(["Change task “Move house”: priority", "Change", "Dismiss"]);
+  });
+
   it("shows a plain workflow paused after 3 failed runs as a status line, whose Resume turns it back on and Runs opens", async () => {
     const paused = { kind: "paused", id: "w1", at: "2026-11-03T07:00:00Z", workflow_name: "Morning summary", error: "Gmail needs you to sign in again.", failure: { cause: "sign_in", service: "gmail" } };
     const workflow = { id: "w1", name: "Morning summary", instructions: "Sum up my day.", enabled: false, failures: 3, starts: [], conditions: null, last_run: null, next_run_at: null };
@@ -409,6 +423,7 @@ describe("Needs you", () => {
       ["repeating, over by its count", true, passed({ starts_at: "2026-12-21T10:00:00Z", ends_at: "2026-12-21T11:00:00Z", recurrence: "FREQ=DAILY;COUNT=2" })],
       ["repeating, over by its last day", true, passed({ starts_at: "2026-12-08T10:00:00Z", ends_at: "2026-12-08T11:00:00Z", recurrence: "FREQ=WEEKLY;UNTIL=20261224" })],
       ["repeating, with only a skipped day to come", true, passed({ ...over, recurrence: "FREQ=DAILY;COUNT=2", excluded_dates: ["2026-12-23"] })],
+      ["repeating, with skipped days that aren't a list", false, passed({ ...over, recurrence: "FREQ=DAILY;COUNT=2", excluded_dates: {} })],
       ["repeating, with the next time years away", false, passed({ ...over, recurrence: "FREQ=YEARLY;INTERVAL=3;UNTIL=20400101" })],
       ["repeating, over before it was proposed", false, passed({ starts_at: "2026-12-14T10:00:00Z", ends_at: "2026-12-14T11:00:00Z", recurrence: "FREQ=DAILY;COUNT=3" })],
       ["an all-day event that names its one day twice", false, passed({ starts_at: "2026-12-22T00:00:00Z", ends_at: "2026-12-22T00:00:00Z", all_day: true })],
@@ -1166,53 +1181,21 @@ describe("What AI runs left off", () => {
   });
 });
 
-describe("changeLine", () => {
-  const update = (summary: string, args: Record<string, unknown>, tool = "tasks_update") => ({ id: "c1", tool, summary, arguments: { id: "t1", ...args }, status: "proposed" }) as unknown as AiAction;
-  // A day of this year shows without its year.
-  beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 20) }));
+// The server's test reads the same table (crates/aquamarine-server/src/routes/ai/change_titles.rs).
+describe("the title of one change", () => {
+  beforeAll(() => wasmReady);
+  beforeEach(() => vi.useFakeTimers({ toFake: ["Date"] }));
   afterEach(() => {
     vi.useRealTimers();
     setDateFormat("day_month");
   });
-  it.each([
-    ["day_month", update("Change task “Plan: venue”: due on", { due_on: "2026-12-21" }), "Move “Plan: venue” to Mon 21 Dec"],
-    ["iso", update("Change task “Plan”: due on", { due_on: "2026-12-21" }), "Move “Plan” to Mon 2026-12-21"],
-    ["day_month", update("Change task “Plan”: due on", { due_on: "2027-01-04" }), "Move “Plan” to Mon 4 Jan 2027"],
-    ["day_month", update("Change task “Read “Dune” to page 90”: due on", { due_on: "2026-12-21" }), "Move “Read “Dune” to page 90” to Mon 21 Dec"],
-    ["day_month", update(`Change task “${"a".repeat(77)}...”: due on`, { due_on: "2026-12-21" }), `Move “${"a".repeat(77)}...” to Mon 21 Dec`],
-    ["day_month", update("Change task “untitled”: due on", { due_on: "2026-12-21" }), "Move “untitled” to Mon 21 Dec"],
-    ["day_month", update("Change task “unknown task”: due on", { due_on: "2026-12-21" }), "Move a task to Mon 21 Dec"],
-    ["day_month", update("Change task “Plan”: due on", { due_on: null }), "Change task “Plan”: no due date"],
-    ["day_month", update("Change task “Plan”: due on, priority", { due_on: "2026-12-21", priority: 3 }), "Change task “Plan”: due Mon 21 Dec, priority"],
-    ["day_month", update("Change project “Garden”: due on", { due_on: "2026-12-21" }, "projects_update"), "Change project “Garden”: due Mon 21 Dec"],
-    ["day_month", update("Change task “Plan”: due on, title to “Plan: v2”", { title: "Plan: v2", due_on: null }), "Change task “Plan”: no due date, title to “Plan: v2”"],
-    ["day_month", update("Change event “Standup”: location, notes", { location: "Room 4", notes: "Bring the slides, and the budget sheet." }, "events_update"), "Change event “Standup”: location, notes"],
-    ["day_month", update("Change event “Standup”: ends at, starts at", { starts_at: "2026-12-22T10:00:00", ends_at: "2026-12-22T11:00:00" }, "events_update"), "Change event “Standup”: starts Tue 22 Dec 10:00, ends Tue 22 Dec 11:00"],
-    // A sealed change keeps its id only, so the server's words stay.
-    ["day_month", update("Change task “Plan”: due on", {}), "Change task “Plan”: due on"],
-    ["day_month", { ...update("Add task “Plan”", { title: "Plan" }), tool: "tasks_create" } as AiAction, "Add task “Plan”"]
-  ])("in %s reads %#", (format, action, line) => {
-    setDateFormat(format);
-    expect(changeLine({ timezone: "Asia/Tokyo", cachedEvents: () => [], clock: (at: string) => fmtTime(at, "24h", "Asia/Tokyo") } as unknown as Store, action)).toBe(line);
-  });
-});
-
-describe("changeLine, for an event this device holds", () => {
-  beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 20) }));
-  afterEach(() => { vi.useRealTimers(); });
-  // 10:00 to 11:00 in Tokyo, and all of the 21st there.
-  const timed = { id: "e1", starts_at: "2026-12-21T01:00:00Z", ends_at: "2026-12-21T02:00:00Z", all_day: false, timezone: "Asia/Tokyo" };
-  const allDay = { ...timed, starts_at: "2026-12-20T15:00:00Z", ends_at: "2026-12-21T15:00:00Z", all_day: true };
-  it.each([
-    ["another day at the same time", timed, { starts_at: "2026-12-22T10:00:00", ends_at: "2026-12-22T11:00:00" }, "Move “Standup” to Tue 22 Dec"],
-    ["another day, all day", allDay, { starts_at: "2026-12-22", ends_at: "2026-12-23" }, "Move “Standup” to Tue 22 Dec"],
-    ["another time", timed, { starts_at: "2026-12-22T14:00:00", ends_at: "2026-12-22T15:00:00" }, "Change event “Standup”: starts Tue 22 Dec 14:00, ends Tue 22 Dec 15:00"],
-    ["another length", timed, { starts_at: "2026-12-22T10:00:00", ends_at: "2026-12-22T12:00:00" }, "Change event “Standup”: starts Tue 22 Dec 10:00, ends Tue 22 Dec 12:00"],
-    ["its start only", timed, { starts_at: "2026-12-20T10:00:00" }, "Change event “Standup”: starts Sun 20 Dec 10:00"]
-  ])("names %s", (_, event, args, line) => {
-    const store = { timezone: "Asia/Tokyo", cachedEvents: () => [event], clock: (at: string) => fmtTime(at, "24h", "Asia/Tokyo") } as unknown as Store;
-    const summary = `Change event “Standup”: ${Object.keys(args).sort().join(", ").replace(/_/g, " ")}`;
-    expect(changeLine(store, { id: "c1", tool: "events_update", summary, arguments: { id: "e1", ...args }, status: "proposed" } as unknown as AiAction)).toBe(line);
+  type Case = { tool: string; summary: string; arguments: object; title: string; event?: keyof typeof titles.events; server?: string; now?: string; date_format?: string; time_format?: string };
+  it.each((titles.cases as Case[]).map((c) => [c.title, c] as const))("reads %s", (title, { event, server, now, date_format, time_format, ...change }) => {
+    vi.setSystemTime(now ?? titles.now);
+    setDateFormat(date_format ?? "day_month");
+    const held = event ? [{ id: "e1", ...titles.events[event] }] : [];
+    const store = { timezone: titles.timezone, cachedEvents: () => held, clock: (at: string) => fmtTime(at, time_format ?? "24h", titles.timezone) } as unknown as Store;
+    expect(setTitle(store, [{ id: "c1", status: "proposed", remote: !!server, server, ...change } as unknown as AiAction])).toBe(title);
   });
 });
 
@@ -1227,9 +1210,6 @@ describe("setTitle", () => {
     ["tasks linked to the entry they came from", set(["tasks_create", { page_id: "p1" }], ["tasks_create", { page_id: "p1" }]), "Add 2 tasks"],
     ["records an extension adds", set(["tasks_create"], ["tasks_create"], ["people_add", {}, { summary: "People: add person “Wren”" }]), "Add 2 tasks and 1 person"],
     ["changes in one service", set(["l1__create_issue", {}, { remote: true, server: "Linear" }], ["l1__update_issue", {}, { remote: true, server: "Linear" }]), "Check 2 changes in Linear"],
-    ["one change in a service", set(["l1__create_issue", {}, { remote: true, server: "Linear", summary: "Linear: create issue “Bug”" }]), "Create issue “Bug” in Linear"],
-    ["one change a service names itself", set(["g1__issue_write", {}, { remote: true, server: "GitHub", summary: "Close issue #12 in a/b" }]), "Close issue #12 in a/b"],
-    ["new instructions for a workflow", set(["workflows_tune", {}, { summary: "Sprint planner · dismissed 5 times in 14 days" }]), "Change the instructions of “Sprint planner”"],
     ["two kinds added", set(["events_create"], ["tasks_create"], ["tasks_create"]), "Add 2 tasks and 1 event"],
     ["one of each added", set(["tasks_create"], ["events_create"], ["notes_create"]), "Add 1 task, 1 event and 1 note"],
     ["one kind added", set(["tasks_create"], ["tasks_create"]), "Add 2 tasks"],
@@ -1238,15 +1218,16 @@ describe("setTitle", () => {
     ["adds in another service", set(["tasks_create"], ["tasks_create"], ["issues_create", {}, { remote: true }]), "Add 2 tasks, accept 1 change"],
     ["one kind added by two extensions", set(["citations_add", {}, { summary: "Citations: add reference “A”" }], ["studio_add", {}, { summary: "Studio: references add “B”" }]), "Add 2 references"],
     ["a colon in the name of a handed-off task", set(["tasks_hand_off", {}, { summary: "Hand task “Plan: venue” to Bot" }], ["tasks_create"]), "Hand off 1 task, add 1 task"],
-    ["a tool it has no words for", set(["notes_draft_answer", {}, { summary: "Draft an answer to a question in “Plan: venue”" }], ["tasks_create"]), "Accept 1 change, add 1 task"],
+    ["a tool it has no words for", set(["notes_later_tool", {}, { summary: "Do it" }], ["tasks_create"]), "Accept 1 change, add 1 task"],
+    ["an answer", set(["notes_draft_answer", {}, { summary: "Draft an answer to a question in “Plan: venue”" }], ["tasks_create"], ["tasks_create"]), "Add 2 tasks, draft 1 answer"],
+    ["watched pages", set(["notes_check_watches", {}, { summary: "Check the pages you watch for changes" }], ["tasks_create"], ["tasks_create"]), "Add 2 tasks, check 1 watch list"],
+    ["the reading digest", set(["notes_reading_digest", {}, { summary: "Write this week's reading digest" }], ["tasks_create"], ["tasks_create"]), "Add 2 tasks, write 1 reading digest"],
+    ["a meeting's tasks", set(["meetings_tasks", { page_id: "p1" }, { summary: "Make tasks from the action items in “Plan: venue”" }], ["tasks_create"], ["tasks_create"]), "Add 2 tasks and 1 meeting task list"],
+    ["what a browser task found", set(["notes_add_results", {}, { summary: "Add 3 results to a new canvas “Fares: May”" }], ["tasks_create"], ["tasks_create"]), "Add 2 tasks and 1 result list"],
     ["cards on two canvases", set(["notes_edit_canvas", { id: "p1" }], ["notes_edit_canvas", { id: "p2" }]), "Change 2 canvases"],
     ["two changes to one task", set(["tasks_update", { id: "t1" }], ["tasks_update", { id: "t1" }]), "Change 1 task"],
     ["two edits to one note and a task", set(["notes_update", { id: "p1" }], ["notes_append", { id: "p1" }], ["tasks_create"]), "Edit 1 note, add 1 task"],
-    ["two lines of one note and a task", set(["notes_replace_line", { id: "p1" }], ["notes_replace_line", { id: "p1" }], ["tasks_create"]), "Edit 2 lines, add 1 task"],
-    ["one record an extension adds", set(["reading_add", {}, { summary: "Reading list: add “Dune: part 1”" }]), "Add “Dune: part 1” to Reading list"],
-    ["one encrypted record", set(["people_update", {}, { summary: "People: update (end-to-end encrypted record)" }]), "Change an encrypted record in People"],
-    ["a deleted record without a name", set(["people_delete_interaction", {}, { summary: "People: delete interaction" }]), "Delete an interaction from People"],
-    ["a notification", set(["notify_me", {}, { summary: "Notify you: “Bins go out”" }]), "Notify you: “Bins go out”"]
+    ["two lines of one note and a task", set(["notes_replace_line", { id: "p1" }], ["notes_replace_line", { id: "p1" }], ["tasks_create"]), "Edit 2 lines, add 1 task"]
   ])("names %s", (_, actions, title) => {
     expect(setTitle(store, actions)).toBe(title);
   });

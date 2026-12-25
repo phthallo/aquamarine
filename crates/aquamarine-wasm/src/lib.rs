@@ -200,6 +200,14 @@ pub fn recurrence_format(
         .unwrap_or_default()
 }
 
+/// The rule in the words the server's titles use, or empty when it is none.
+#[wasm_bindgen]
+pub fn recurrence_words(freq: &str, interval: u32, days: &[u8], until: &str, count: u32) -> String {
+    rule_of(freq, interval, days, until, count)
+        .map(|r| r.describe())
+        .unwrap_or_default()
+}
+
 /// The YYYY-MM-DD days a series from `first` meets on from `near` to
 /// `last`, as a JSON array.
 #[wasm_bindgen]

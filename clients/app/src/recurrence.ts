@@ -2,7 +2,7 @@ import type { CalendarEvent } from "./types";
 import { dayOf, instant, onClock, validTimezone, wallClock } from "./zone";
 import {
   recurrence_aligned_day, recurrence_count_before, recurrence_dates, recurrence_ended_before,
-  recurrence_format, recurrence_parse, recurrence_shifted
+  recurrence_format, recurrence_parse, recurrence_shifted, recurrence_words
 } from "./wasm/aquamarine_wasm.js";
 import { wasmLoaded } from "./wasm";
 
@@ -34,6 +34,9 @@ export function parseRule(text?: string | null): Rule | null {
 }
 
 export const formatRule = (rule: Rule): string => recurrence_format(...fields(rule));
+
+// "every week on Tue", as the server's titles say it.
+export const ruleWords = (rule: Rule): string => recurrence_words(...fields(rule));
 
 // Days since 1970 of a YYYY-MM-DD, and back.
 const dayNumber = (ymd: string) => {

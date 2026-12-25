@@ -21,7 +21,7 @@ pub(crate) fn zone(timezone: Option<&str>, fallback: Tz) -> Tz {
 /// The first and last day of an all-day event in its own `zone`. An end on
 /// or before the start's day counts as that day, for events saved before the
 /// end was exclusive. `allDayDays` in clients/app/src/zone.ts is the same.
-fn all_day_days(
+pub(crate) fn all_day_days(
     (starts, ends): (NaiveDateTime, NaiveDateTime),
     zone: Tz,
 ) -> (NaiveDate, NaiveDate) {

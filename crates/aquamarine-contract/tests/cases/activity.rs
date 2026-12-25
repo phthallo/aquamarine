@@ -352,6 +352,21 @@ fn needs(env: &Env) -> Outcome {
     resp.same("/items/1/kind", json!("changes"))?;
     resp.same("/items/1/id", json!(run.to_string()))?;
     resp.same("/items/1/actions/0/id", json!(waiting.to_string()))?;
+    resp.same("/items/1/title", json!("Create task Order lanyards"))?;
+    // A weekly event's title names its new day and repeat, not its fields.
+    let event = ws.create(
+        "/calendar_events",
+        json!({ "title": "Standup: team", "starts_at": "2040-01-02T10:00", "ends_at": "2040-01-02T11:00", "recurrence": "FREQ=WEEKLY;BYDAY=MO" }),
+    )?;
+    env.exec(
+        sqlx::query("UPDATE ai_actions SET tool = 'events_update', summary = 'Change event “Standup: team”: ends at, recurrence, starts at', arguments = $2 WHERE id = $1")
+            .bind(waiting)
+            .bind(json!({ "id": event, "starts_at": "2040-01-03T10:00", "ends_at": "2040-01-03T11:00", "recurrence": "FREQ=WEEKLY;BYDAY=TU" })),
+    )?;
+    ws.get("/needs")?.same(
+        "/items/1/title",
+        json!("Move “Standup: team” to Tue 3 Jan 2040, every week on Tue"),
+    )?;
     let first = ws.get("/needs?limit=1")?;
     let next = first
         .at("/next")

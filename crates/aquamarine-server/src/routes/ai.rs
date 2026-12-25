@@ -18,6 +18,7 @@ pub(crate) mod auto_offer;
 pub(crate) mod blocks;
 pub mod browser;
 mod catalog;
+pub(crate) mod change_titles;
 mod checks;
 mod context;
 mod decision;
