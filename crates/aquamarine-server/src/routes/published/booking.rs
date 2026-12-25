@@ -28,6 +28,13 @@ impl Entered {
             .find(|(f, _)| *f == field)
             .map(|(_, message)| message.as_str())
     }
+
+    fn notes(&self, field: &str) -> Notes<'_> {
+        Notes {
+            error: self.error(field),
+            given: None,
+        }
+    }
 }
 
 /// What the block says above the form instead of the times: a request was
@@ -142,7 +149,7 @@ pub(super) fn block(
             "text",
             &entered.name,
             "autocomplete=\"name\" maxlength=\"80\" required",
-            entered.error("name")
+            entered.notes("name")
         ),
         email = input(
             "booking-email",
@@ -151,7 +158,7 @@ pub(super) fn block(
             "email",
             &entered.email,
             "autocomplete=\"email\" maxlength=\"254\" required",
-            entered.error("email")
+            entered.notes("email")
         ),
         message = textarea(
             "booking-message",
@@ -159,7 +166,7 @@ pub(super) fn block(
             "Message (optional)",
             &entered.message,
             booking::MESSAGE_LIMIT,
-            entered.error("message")
+            entered.notes("message")
         ),
     )
 }
@@ -181,7 +188,41 @@ pub(super) fn field_error(error: Option<&str>, id: &str) -> String {
     })
 }
 
-/// A labelled field with its error under it.
+/// The lines under a field: what is wrong with it, and what the visitor sent
+/// when its control can't show that.
+#[derive(Clone, Copy)]
+pub(super) struct Notes<'a> {
+    pub(super) error: Option<&'a str>,
+    pub(super) given: Option<&'a str>,
+}
+
+impl Notes<'_> {
+    /// The attributes that tie the control `id` to its lines.
+    pub(super) fn attrs(self, id: &str) -> String {
+        let (error, given) = (format!("{id}-error"), format!("{id}-given"));
+        match (self.error, self.given) {
+            (None, None) => String::new(),
+            (None, Some(_)) => described(self.given, &given),
+            (Some(_), None) => format!(" aria-invalid=\"true\"{}", described(self.error, &error)),
+            (Some(_), Some(_)) => format!(
+                " aria-invalid=\"true\"{}",
+                described(self.error, &format!("{error} {given}"))
+            ),
+        }
+    }
+
+    pub(super) fn html(self, id: &str) -> String {
+        let given = self.given.map_or_else(String::new, |given| {
+            format!(
+                "<p class=\"published-form-given\" id=\"{id}-given\">You sent: {}</p>",
+                esc(given)
+            )
+        });
+        field_error(self.error, &format!("{id}-error")) + &given
+    }
+}
+
+/// A labelled field with its notes under it.
 pub(super) fn input(
     id: &str,
     name: &str,
@@ -189,44 +230,34 @@ pub(super) fn input(
     kind: &str,
     value: &str,
     attrs: &str,
-    error: Option<&str>,
+    notes: Notes,
 ) -> String {
-    let error_id = format!("{id}-error");
-    let invalid = if error.is_some() {
-        format!(" aria-invalid=\"true\" aria-describedby=\"{error_id}\"")
-    } else {
-        String::new()
-    };
     format!(
         "<div class=\"published-field\"><label for=\"{id}\">{label}</label>\
-         <input id=\"{id}\" name=\"{name}\" type=\"{kind}\" value=\"{value}\" {attrs}{invalid}>{error}</div>",
+         <input id=\"{id}\" name=\"{name}\" type=\"{kind}\" value=\"{value}\" {attrs}{tied}>{notes}</div>",
         label = esc(label),
         value = esc(value),
-        error = field_error(error, &error_id),
+        tied = notes.attrs(id),
+        notes = notes.html(id),
     )
 }
 
-/// A labelled text area with its error under it.
+/// A labelled text area with its notes under it.
 pub(super) fn textarea(
     id: &str,
     name: &str,
     label: &str,
     value: &str,
     max: usize,
-    error: Option<&str>,
+    notes: Notes,
 ) -> String {
-    let error_id = format!("{id}-error");
-    let invalid = if error.is_some() {
-        format!(" aria-invalid=\"true\" aria-describedby=\"{error_id}\"")
-    } else {
-        String::new()
-    };
     format!(
         "<div class=\"published-field\"><label for=\"{id}\">{label}</label>\
-         <textarea id=\"{id}\" name=\"{name}\" rows=\"3\" maxlength=\"{max}\"{invalid}>{value}</textarea>{error}</div>",
+         <textarea id=\"{id}\" name=\"{name}\" rows=\"3\" maxlength=\"{max}\"{tied}>{value}</textarea>{notes}</div>",
         label = esc(label),
         value = esc(value),
-        error = field_error(error, &error_id),
+        tied = notes.attrs(id),
+        notes = notes.html(id),
     )
 }
 

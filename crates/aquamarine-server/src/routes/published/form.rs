@@ -6,7 +6,7 @@ use crate::public_form::HONEYPOT_FIELD;
 use crate::public_form::form::{CHANGED, Field, Input, Sent, TICKED};
 use crate::routes::home::{NoticeKind, notice as notice_line};
 
-use super::booking::{field_error, input, textarea};
+use super::booking::{Notes, field_error, input, textarea};
 
 /// The block's id, where the page opens after Send. A heading's id never has
 /// an underscore, so no heading can take it.
@@ -80,6 +80,9 @@ pub(super) fn block(
         }
         None => {}
     }
+    // A page opened without a Send answers nothing, so nothing has changed.
+    let posted = answers.sent != Sent::default();
+    let mut changed = false;
     let mut out = String::new();
     for (n, field) in fields.iter().enumerate() {
         let id = format!("form-field-{n}");
@@ -89,17 +92,23 @@ pub(super) fn block(
         } else {
             format!("{} (optional)", field.label)
         };
-        let fits = answers.sent.fits(field);
-        let value = if fits {
+        let value = if answers.sent.fits(field) {
             answers.sent.value(&field.key)
         } else {
             String::new()
         };
-        let error = answers.error(&field.key);
-        let error_id = format!("{id}-error");
+        let given = answers.sent.given(field);
+        // The kinds below are the form's own, so the next Send can't tell
+        // that a question changed: this answer has to say so.
+        let now_changed = posted && answers.sent.changed(field);
+        changed |= now_changed;
+        let notes = Notes {
+            error: answers.error(&field.key).or(now_changed.then_some(CHANGED)),
+            given: given.as_deref(),
+        };
         let required = if field.required { " required" } else { "" };
         out.push_str(&match &field.input {
-            Input::Text { long: true, max } => textarea(&id, &name, &label, &value, *max, error),
+            Input::Text { long: true, max } => textarea(&id, &name, &label, &value, *max, notes),
             Input::Text { long: false, max } => input(
                 &id,
                 &name,
@@ -107,9 +116,9 @@ pub(super) fn block(
                 "text",
                 &value,
                 &format!("maxlength=\"{max}\"{required}"),
-                error,
+                notes,
             ),
-            Input::Typed(kind) => input(&id, &name, &label, kind, &value, required.trim(), error),
+            Input::Typed(kind) => input(&id, &name, &label, kind, &value, required.trim(), notes),
             Input::Number { integer, min, max } => {
                 let mut attrs = format!(
                     "inputmode=\"{}\" step=\"{}\"{required}",
@@ -122,16 +131,16 @@ pub(super) fn block(
                 if let Some(max) = max {
                     attrs.push_str(&format!(" max=\"{max}\""));
                 }
-                input(&id, &name, &label, "number", &value, &attrs, error)
+                input(&id, &name, &label, "number", &value, &attrs, notes)
             }
             Input::Check => {
                 let checked = if value.is_empty() { "" } else { " checked" };
                 format!(
                     "<div class=\"published-field published-check\"><label for=\"{id}\">\
                      <input id=\"{id}\" name=\"{name}\" type=\"checkbox\" value=\"{TICKED}\"{checked}{}>{}</label>{}</div>",
-                    invalid(error, &error_id),
+                    notes.attrs(&id),
                     esc(&field.label),
-                    field_error(error, &error_id)
+                    notes.html(&id)
                 )
             }
             Input::Choice(choices) => {
@@ -148,24 +157,26 @@ pub(super) fn block(
                     "<div class=\"published-field\"><label for=\"{id}\">{}</label>\
                      <select id=\"{id}\" name=\"{name}\"{required}{}>{options}</select>{}</div>",
                     esc(&label),
-                    invalid(error, &error_id),
-                    field_error(error, &error_id)
+                    notes.attrs(&id),
+                    notes.html(&id)
                 )
             }
         });
-        if !fits {
+        let mut hidden = |name: &str, value: &str| {
             out.push_str(&format!(
-                "<p class=\"published-form-given\">You sent: {}</p>",
-                esc(&answers.sent.text(&field.key))
+                "<input type=\"hidden\" name=\"{name}[{}]\" value=\"{}\">",
+                field.key,
+                esc(value)
             ));
+        };
+        hidden("shown", field.input.kind());
+        if let Some(labels) = field.input.labels() {
+            hidden("labels", &labels);
         }
-        out.push_str(&format!(
-            "<input type=\"hidden\" name=\"shown[{}]\" value=\"{}\">",
-            field.key,
-            field.input.kind()
-        ));
+        if let Some(given) = &given {
+            hidden("given", given);
+        }
     }
-    let changed = answers.errors.iter().any(|(_, message)| message == CHANGED);
     let notice = if !unshown.is_empty() {
         unsent(
             "Not sent yet. The form has changed and no longer asks for:",
@@ -185,12 +196,4 @@ pub(super) fn block(
          {notice}{general}{out}<button type=\"submit\">Send</button></form>",
         action = esc(action),
     ))
-}
-
-fn invalid(error: Option<&str>, error_id: &str) -> String {
-    if error.is_some() {
-        format!(" aria-invalid=\"true\" aria-describedby=\"{error_id}\"")
-    } else {
-        String::new()
-    }
 }

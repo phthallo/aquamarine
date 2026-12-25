@@ -1248,7 +1248,7 @@ export class ExtensionHost extends EventTarget {
     this.sendBlocked.delete(id);
     if (this.store.extensionWrites(id).length) void this.store.flush();
     if (this.store.read(this.key("ext_registered", id)) !== manifest.version) {
-      this.registerData(manifest).catch((e) => { this.errors.set(id, `The server did not take its data: ${(e as Error).message}`); this.changed(); });
+      this.registerData(manifest).catch((e) => { this.errors.set(id, `The server did not take its data: ${(e as Error).message}`); }).then(() => this.changed());
     }
     if (manifest.scopes.includes("read:notes")) void this.warnPlainCollections(manifest);
   }
@@ -1334,6 +1334,11 @@ export class ExtensionHost extends EventTarget {
     await this.store.api.put(`/extensions/${manifest.id}`, { name: manifest.name, version: manifest.version, description: manifest.description, capture: manifest.capture, collections: manifest.collections, tools: manifest.tools, workflows: manifest.workflows, scopes, scope_choices: choices, references: manifest.references });
     if (manifest.workflows.length) await this.store.api.setExtensionWorkflowScopes(manifest.id, scopes);
     this.store.write(key, manifest.version);
+  }
+
+  // Changes when the server may list different collections.
+  registered(): string {
+    return [...this.installed.keys()].map((id) => `${id}@${this.store.read(this.key("ext_registered", id))}`).join(" ");
   }
 
   // `restarting`: it starts again at once, so nothing is told it stopped and

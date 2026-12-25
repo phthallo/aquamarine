@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::attachments::{PNG, upload};
 use super::integrations::Jar;
 use super::keys;
-use super::signin::{flags_are, page, status};
+use super::signin::{encode, flags_are, page, status};
 use super::{Case, case};
 
 pub const CASES: &[Case] = &[
@@ -37,6 +37,7 @@ pub const CASES: &[Case] = &[
     case("published/form-schema-changes", form_schema_changes),
     case("published/form-changed-while-open", form_changed_while_open),
     case("published/form-field-kinds-change", form_field_kinds_change),
+    case("published/form-earlier-answers", form_earlier_answers),
     case("published/form-full-of-fields", form_full_of_fields),
     case(
         "published/form-closed-by-encryption",
@@ -1415,16 +1416,23 @@ fn rsvp_with(ws: &Workspace, schema: Value) -> Outcome {
     .map(|_| ())
 }
 
-/// Sends `form` through the form `shown` carries, with the kinds of fields
-/// it says it shows.
+/// Sends `form` through the form `shown` carries, with its hidden fields.
 fn answer(visitor: &mut Visitor<'_>, shown: &Resp, slug: &str, form: &str) -> Result<Resp, String> {
     let token = between(text(shown), r#"name="authenticity_token" value=""#, "\"")
         .ok_or("the form carries no authenticity_token")?;
     let mut form = format!("{form}&authenticity_token={token}");
-    for part in text(shown).split("name=\"shown[").skip(1) {
-        let key = part.split(']').next().unwrap_or_default();
-        let kind = between(part, "value=\"", "\"").ok_or("a field without its kind")?;
-        form.push_str(&format!("&shown%5B{key}%5D={kind}"));
+    for name in ["shown", "labels", "given"] {
+        for part in text(shown).split(&format!("name=\"{name}[")).skip(1) {
+            let key = part.split(']').next().unwrap_or_default();
+            let value = between(part, "value=\"", "\"").ok_or("a hidden field without a value")?;
+            let value = value
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&amp;", "&");
+            form.push_str(&format!("&{name}%5B{key}%5D={}", encode(&value)));
+        }
     }
     visitor.send("POST", &format!("/p/{slug}/form"), Some(form))
 }
@@ -1897,7 +1905,8 @@ fn form_changed_while_open(env: &Env) -> Outcome {
     Ok(())
 }
 
-/// A visitor has the form open while an update makes a field another kind.
+/// A visitor has the form open while an update makes a field another kind, or
+/// gives the choice they picked another label.
 /// Nothing is saved for a question they didn't see: the form comes back with
 /// what they sent beside the field, and saves once they answer it.
 fn form_field_kinds_change(env: &Env) -> Outcome {
@@ -1923,8 +1932,12 @@ fn form_field_kinds_change(env: &Env) -> Outcome {
     let choice = json!({ "type": "string", "enum": ["Cake", "Salad"] });
     let day = json!({ "type": "string", "format": "date" });
     let number = json!({ "type": "integer" });
-    // The kind before, the kind after, what was sent, how it reads.
+    let fish = json!({ "type": "string", "enum": ["a"], "x-labels": { "a": "Fish" } });
+    let salad = json!({ "type": "string", "enum": ["a"], "x-labels": { "a": "Salad" } });
+    // The field before, the field after, what was sent, how it reads.
     let changes = [
+        (&fish, &words, "&field%5Bnote%5D=a", "Fish"),
+        (&fish, &salad, "&field%5Bnote%5D=a", "Fish"),
         (&words, &tick, note, "no, I eat meat"),
         (&words, &choice, note, "no, I eat meat"),
         (&words, &day, note, "no, I eat meat"),
@@ -1944,6 +1957,7 @@ fn form_field_kinds_change(env: &Env) -> Outcome {
         has(&back, &format!("You sent: {reads}</p>"))?;
         lacks(&back, " checked")?;
         lacks(&back, ">1</textarea>")?;
+        lacks(&back, ">a</textarea>")?;
         if !guests(&ws)?.is_empty() {
             return Err(format!(
                 "{before} to {after}: saved an answer to another question"
@@ -1953,7 +1967,7 @@ fn form_field_kinds_change(env: &Env) -> Outcome {
 
     // An unticked box is an answer too, so a text field that became one asks
     // again also when it was left empty.
-    let mut visitor = Visitor::at(env, "203.0.113.76");
+    let mut visitor = Visitor::at(env, "203.0.113.79");
     let page = visitor.get(&path)?;
     with_note(tick)?;
     let back = answer(&mut visitor, &page, &slug, &filled("&field%5Bnote%5D="))?;
@@ -1977,6 +1991,85 @@ fn form_field_kinds_change(env: &Env) -> Outcome {
     let back = answer(&mut visitor, &page, &slug, &filled("&field%5Bnote%5D=1"))?;
     status(&back, 422)?;
     has(&back, "<dt>Note</dt><dd>Yes</dd>")
+}
+
+/// An answer that its field can't show stays beside it, as the visitor read
+/// it, through every Send that fails. One refused for its rate also says
+/// that the question changed, since the next Send doesn't.
+fn form_earlier_answers(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let with_note = |note: Value| {
+        let mut schema = guest_schema();
+        schema["properties"]["note"] = note;
+        rsvp_with(&ws, schema)
+    };
+    with_note(json!({ "type": "string", "enum": ["a", "b"],
+        "x-labels": { "a": "Fish & \"chips\"", "b": "Salad" } }))?;
+    let (_, slug) = publish(
+        &ws,
+        "Party",
+        "Saturday.",
+        json!({ "kind": "form", "options": { "extension_id": "rsvp", "collection": "guests",
+            "fields": ["name", "coming", "note"] } }),
+    )?;
+    let path = format!("/p/{slug}");
+    let mut visitor = Visitor::at(env, "203.0.113.77");
+    let page = visitor.get(&path)?;
+    let filled = "field%5Bname%5D=Sam&field%5Bcoming%5D=yes&field%5Bnote%5D=a";
+    let earlier = "id=\"form-field-2-given\">You sent: Fish &amp; &quot;chips&quot;</p>";
+    let changed = "This question has changed.</p>";
+
+    // The choice itself is gone.
+    with_note(json!({ "type": "string", "enum": ["b"] }))?;
+    let back = answer(&mut visitor, &page, &slug, filled)?;
+    status(&back, 422)?;
+    has(&back, "Pick one of the choices.")?;
+    has(&back, earlier)?;
+    for _ in 0..4 {
+        status(&answer(&mut visitor, &page, &slug, filled)?, 422)?;
+    }
+
+    with_note(json!({ "type": "boolean" }))?;
+    let limited = answer(&mut visitor, &page, &slug, filled)?;
+    status(&limited, 429)?;
+    has(&limited, "Not sent yet. The form has changed.")?;
+    has(&limited, changed)?;
+    has(&limited, earlier)?;
+    has(
+        &limited,
+        "aria-describedby=\"form-field-2-error form-field-2-given\"",
+    )?;
+
+    // Another address, in place of waiting for the limit to pass.
+    visitor.from = Some("203.0.113.78".into());
+    let back = answer(&mut visitor, &limited, &slug, "field%5Bname%5D=Sam")?;
+    status(&back, 422)?;
+    has(&back, "Fill this in.")?;
+    lacks(&back, changed)?;
+    has(&back, earlier)?;
+    has(&back, "aria-describedby=\"form-field-2-given\"")?;
+    let fresh = visitor.get(&path)?;
+    lacks(&fresh, changed)?;
+    lacks(&fresh, "You sent:")?;
+
+    let mut schema = guest_schema();
+    schema["properties"]
+        .as_object_mut()
+        .ok_or("the schema has no properties")?
+        .remove("note");
+    rsvp_with(&ws, schema)?;
+    let gone = answer(
+        &mut visitor,
+        &back,
+        &slug,
+        "field%5Bname%5D=Sam&field%5Bcoming%5D=yes",
+    )?;
+    status(&gone, 422)?;
+    has(&gone, "<dt>Note</dt><dd>Fish &amp; &quot;chips&quot;</dd>")?;
+    if !guests(&ws)?.is_empty() {
+        return Err("a refused Send left a record".into());
+    }
+    Ok(())
 }
 
 /// A form of the most fields one can have still gets a field that the

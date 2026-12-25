@@ -60,23 +60,42 @@ impl Input {
             Self::Typed(kind) => kind,
             Self::Number { .. } => "number",
             Self::Check => CHECK,
-            Self::Choice(_) => "choice",
+            Self::Choice(_) => CHOICE,
         }
+    }
+
+    /// The label of each choice that isn't its value, as the form posts them:
+    /// a later Send names a choice the question no longer has with it.
+    pub(crate) fn labels(&self) -> Option<String> {
+        let Self::Choice(choices) = self else {
+            return None;
+        };
+        let labels: Map<String, Value> = choices
+            .iter()
+            .filter(|(value, label)| value != label)
+            .map(|(value, label)| (value.clone(), json!(label)))
+            .collect();
+        (!labels.is_empty()).then(|| Value::Object(labels).to_string())
     }
 }
 
 const CHECK: &str = "check";
+const CHOICE: &str = "choice";
 /// What a ticked box sends.
 pub(crate) const TICKED: &str = "1";
 /// The error of a field that is not the one the visitor answered.
 pub(crate) const CHANGED: &str = "This question has changed.";
 
-/// What a visitor sent, by field key: each value, and the kind of the field
-/// it was typed in ([`Input::kind`]).
-#[derive(Debug, Clone, Default)]
+/// What a visitor sent, by field key.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Sent {
     values: Map<String, Value>,
+    /// The kind of the field each value was typed in ([`Input::kind`]).
     kinds: Map<String, Value>,
+    /// The [`Input::labels`] of the choices it was picked from.
+    labels: Map<String, Value>,
+    /// An earlier answer that the field could not show ([`Sent::given`]).
+    given: Map<String, Value>,
 }
 
 impl Sent {
@@ -91,6 +110,8 @@ impl Sent {
         Self {
             values: map("field"),
             kinds: map("shown"),
+            labels: map("labels"),
+            given: map("given"),
         }
     }
 
@@ -102,43 +123,80 @@ impl Sent {
         self.kinds.get(key).and_then(Value::as_str)
     }
 
-    /// The value as the visitor would read it.
-    pub(crate) fn text(&self, key: &str) -> String {
+    /// The value as the visitor would read it, or the earlier one when they
+    /// left the field empty since.
+    fn text(&self, key: &str) -> String {
         let value = self.value(key).trim().to_string();
-        if self.kind(key) == Some(CHECK) && value == TICKED {
-            "Yes".into()
-        } else {
-            value
+        match self.kind(key) {
+            _ if value.is_empty() => {
+                let given = self.given.get(key).map(params::to_s);
+                given.unwrap_or_default().trim().to_string()
+            }
+            Some(CHECK) if value == TICKED => "Yes".into(),
+            Some(CHOICE) => self.picked(key).unwrap_or(value),
+            _ => value,
         }
     }
 
+    /// The label the visitor picked, when the field was a choice.
+    fn picked(&self, key: &str) -> Option<String> {
+        if self.kind(key) != Some(CHOICE) {
+            return None;
+        }
+        let value = self.value(key);
+        let labels = self
+            .labels
+            .get(key)
+            .and_then(Value::as_str)
+            .and_then(|labels| serde_json::from_str::<Value>(labels).ok());
+        let label = labels.and_then(|labels| Some(labels.get(&value)?.as_str()?.to_string()));
+        Some(label.unwrap_or(value))
+    }
+
+    /// The answer to show beside `field`, when its control doesn't hold it.
+    pub(crate) fn given(&self, field: &Field) -> Option<String> {
+        let shown = !self.value(&field.key).is_empty() && self.fits(field);
+        Some(self.text(&field.key)).filter(|text| !shown && !text.is_empty())
+    }
+
     /// Whether the visitor answered another kind of field than `field` is
-    /// now. A box counts without a value, since an unticked one is an answer.
-    fn changed(&self, field: &Field) -> bool {
+    /// now, or picked a choice that has another label now. A box counts
+    /// without a value, since an unticked one is an answer.
+    pub(crate) fn changed(&self, field: &Field) -> bool {
         let value = self.value(&field.key);
         let was = self.kind(&field.key);
         let boxed = field.input == Input::Check;
-        (was != Some(field.input.kind())
-            && (boxed || was == Some(CHECK) || !value.trim().is_empty()))
+        let picked = self.picked(&field.key);
+        let relabelled = |(choice, label): &(String, String)| {
+            *choice == value && picked.as_ref().is_some_and(|picked| picked != label)
+        };
+        matches!(&field.input, Input::Choice(choices) if choices.iter().any(relabelled))
+            || (was != Some(field.input.kind())
+                && (boxed || was == Some(CHECK) || !value.trim().is_empty()))
             || (boxed && !value.is_empty() && value != TICKED)
     }
 
-    /// Whether the control of `field` can show the value. A browser leaves
-    /// a date, number or choice empty when it can't read the value.
+    /// Whether the control of `field` can show the value as the visitor read
+    /// it. A browser leaves a date, number or choice empty when it can't read
+    /// the value.
     pub(crate) fn fits(&self, field: &Field) -> bool {
         let value = self.value(&field.key);
         let was_box = self.kind(&field.key) == Some(CHECK);
+        let picked = self.picked(&field.key);
         value.is_empty()
             || match &field.input {
                 Input::Check => was_box && value == TICKED,
                 _ if was_box => false,
+                Input::Choice(choices) => choices.iter().any(|(choice, label)| {
+                    *choice == value && picked.as_ref().is_none_or(|picked| picked == label)
+                }),
+                _ if picked.as_ref().is_some_and(|picked| *picked != value) => false,
                 Input::Text { long: true, .. } => true,
                 Input::Text { .. } | Input::Typed("email" | "url") => !value.contains(['\r', '\n']),
                 Input::Typed(_) => NaiveDate::parse_from_str(&value, "%Y-%m-%d").is_ok(),
                 Input::Number { .. } => {
                     !value.starts_with('+') && value.parse::<f64>().is_ok_and(f64::is_finite)
                 }
-                Input::Choice(choices) => choices.iter().any(|(choice, _)| *choice == value),
             }
     }
 }
@@ -401,9 +459,11 @@ pub(crate) fn unshown(
     sent: &Sent,
 ) -> Vec<(String, String)> {
     let chosen = &options.fields;
+    let earlier = sent.given.keys();
     let mut keys: Vec<&String> = sent
         .values
         .keys()
+        .chain(earlier.filter(|key| !sent.values.contains_key(*key)))
         .filter(|key| KEY.is_match(key) && !fields.iter().any(|f| f.key == **key))
         .collect();
     keys.sort_by_key(|key| chosen.iter().position(|c| c == *key).unwrap_or(usize::MAX));
@@ -413,21 +473,12 @@ pub(crate) fn unshown(
             if value.is_empty() {
                 return None;
             }
-            let public = schema["properties"]
+            let label = schema["properties"]
                 .get(key)
                 .filter(|_| chosen.contains(key))
-                .and_then(|property| field(key, property, false));
-            let Some(field) = public else {
-                return Some((humanize(key), value));
-            };
-            let value = match field.input {
-                Input::Choice(choices) => choices
-                    .into_iter()
-                    .find(|(choice, _)| *choice == value)
-                    .map_or(value, |(_, shown)| shown),
-                _ => value,
-            };
-            Some((field.label, value))
+                .and_then(|property| field(key, property, false))
+                .map_or_else(|| humanize(key), |field| field.label);
+            Some((label, value))
         })
         .collect()
 }
@@ -667,6 +718,17 @@ pub(crate) fn read(
             data.insert(field.key.clone(), json!(!raw.is_empty()));
             continue;
         }
+        // Compared before cleaning, which could change a choice's own value.
+        if let Input::Choice(choices) = &field.input {
+            if !raw.is_empty() && choices.iter().any(|(value, _)| *value == raw) {
+                data.insert(field.key.clone(), json!(raw));
+            } else if !raw.trim().is_empty() {
+                errors.push(wrong("Pick one of the choices."));
+            } else if field.required {
+                errors.push(wrong("Fill this in."));
+            }
+            continue;
+        }
         let text = match &field.input {
             Input::Text { long: true, .. } => {
                 aquamarine_core::untrusted::clean(&raw.replace("\r\n", "\n"))
@@ -711,13 +773,6 @@ pub(crate) fn read(
                 continue;
             }
             Input::Typed(_) => json!(text),
-            Input::Choice(choices) => {
-                if !choices.iter().any(|(value, _)| *value == text) {
-                    errors.push(wrong("Pick one of the choices."));
-                    continue;
-                }
-                json!(text)
-            }
             Input::Number { integer, min, max } => {
                 let number = text.parse::<f64>().ok().filter(|n| n.is_finite());
                 let number = number.filter(|n| !*integer || n.fract() == 0.0);
@@ -745,7 +800,7 @@ pub(crate) fn read(
                     Number::from_f64(number).map_or(Value::Null, Value::Number)
                 }
             }
-            Input::Check => unreachable!("handled above"),
+            Input::Check | Input::Choice(_) => unreachable!("handled above"),
         };
         data.insert(field.key.clone(), value);
     }
@@ -880,22 +935,30 @@ mod tests {
 
     #[test]
     fn answers_are_cleaned_and_checked_against_their_fields() {
-        let fields = fields_of(&schema(), &[]);
+        let mut schema = schema();
+        // Cleaning would change this choice.
+        schema["properties"]["size"]["enum"][2] = json!("Extra  large ");
+        let fields = fields_of(&schema, &[]);
         let sent = |values: Value| Sent {
             values: values.as_object().unwrap().clone(),
             kinds: fields
                 .iter()
                 .map(|f| (f.key.clone(), json!(f.input.kind())))
                 .collect(),
+            labels: fields
+                .iter()
+                .filter_map(|f| Some((f.key.clone(), json!(f.input.labels()?))))
+                .collect(),
+            ..Sent::default()
         };
         let given = sent(json!({
-            "name": " Sam\u{200b} Lee ", "size": "M", "guests": "2", "vegan": "1",
+            "name": " Sam\u{200b} Lee ", "size": "Extra  large ", "guests": "2", "vegan": "1",
             "notes": "Line one\r\n<!-- hide -->Line two", "dueDate": ""
         }));
         let data = read(&fields, &given).unwrap();
         assert_eq!(
             Value::Object(data),
-            json!({ "name": "Sam Lee", "size": "M", "guests": 2, "vegan": true, "notes": "Line one\nLine two" })
+            json!({ "name": "Sam Lee", "size": "Extra  large ", "guests": 2, "vegan": true, "notes": "Line one\nLine two" })
         );
 
         let wrong =

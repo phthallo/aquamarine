@@ -24,9 +24,14 @@ export function PublishKind(props: {
   kind: PublicationKind;
   options: PublicationOptions;
   replacements?: string[] | undefined;
+  /** Another value reads the collections again. */
+  registered: string;
   change: (settings: PublicationSettings) => Promise<boolean>;
 }) {
-  const [forms] = createResource(() => props.api, (api) => targets(api).catch(() => []));
+  const [loaded] = createResource<Target[], string>(() => `registered ${props.registered}`, (_, { value }) => targets(props.api).catch(() => value ?? []));
+  // The last list until the new one is here: reading the resource itself
+  // would hide these settings meanwhile.
+  const forms = () => loaded.latest;
   const booking = (patch: PublicationOptions) => props.change({ kind: "booking", options: { ...props.options, ...patch } });
   const form = (target: Target | undefined) =>
     target ? props.change({ kind: "form", options: { extension_id: target.extension_id, collection: target.collection } }) : Promise.resolve(false);
