@@ -517,6 +517,14 @@ describe("sync", () => {
     expect(todayCalls()).toBe(2);
     await store.sync();
     expect(todayCalls()).toBe(2);
+    // Today shows nothing of a note, but its tasks lose a deleted one.
+    server.change("Page", { id: "p1", title: "Trip", body: "Pack", kind: "page" });
+    await store.sync();
+    expect(store.pages.get("p1")?.body).toBe("Pack");
+    expect(todayCalls()).toBe(2);
+    server.change("Page", { id: "p1" }, "deleted");
+    await store.sync();
+    expect(todayCalls()).toBe(3);
   });
 
   it("leaves a workspace deleted elsewhere only once the workspace list confirms it", async () => {
