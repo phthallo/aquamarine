@@ -29,7 +29,7 @@ const SHOP: &str = "https://shop.example/lamp";
 const CARD: &str = "4111 1111 1111 1111";
 
 /// An answer of the model that calls `calls`, each a tool and its arguments.
-fn turn(calls: &[(&str, Value)]) -> Value {
+pub(super) fn turn(calls: &[(&str, Value)]) -> Value {
     let calls: Vec<Value> = calls
         .iter()
         .map(|(name, arguments)| {

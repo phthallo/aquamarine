@@ -9,8 +9,8 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::browser::suggest;
-use super::reply_check;
 use super::workspace::{array, of_workspace, task_agents};
+use super::{reply_check, sign_in_offer};
 use crate::routes::extensions::CORE;
 use crate::routes::tasks::{self, Ws};
 use crate::{ApiError, params, time};
@@ -301,6 +301,7 @@ pub(super) fn is_display(name: &str) -> bool {
         || name == SUGGEST_FILING
         || name == START_WORKFLOW
         || name == suggest::SUGGEST_BROWSER_TASK
+        || name == sign_in_offer::OFFER_SIGN_IN
 }
 
 /// Offered only in capture runs, beside `journal_note`. The app takes the
@@ -901,6 +902,7 @@ pub(super) fn answer(
     if let Some(reply) = replied {
         out.push(json!({ "type": "text", "text": reply }));
     }
+    out.extend(of(sign_in_offer::BLOCK));
     let decide_first = proposed || asked.is_some();
     if !decide_first {
         out.extend(of("actions"));
@@ -970,9 +972,10 @@ pub(super) fn link(url: &str, text: &str) -> Option<Value> {
 }
 
 /// Keeps the newest `suggest_actions`, `start_workflow` (with `more` when it
-/// takes the place of another workflow) and `suggest_browser_task`, at most
-/// `LISTS_LIMIT` lists, the newest filing of each journal entry, one card for
-/// each link, and one journal block with the first link of the same words.
+/// takes the place of another workflow), `suggest_browser_task` and
+/// `offer_sign_in`, at most `LISTS_LIMIT` lists, the newest filing of each
+/// journal entry, one card for each link, and one journal block with the
+/// first link of the same words.
 pub(super) fn keep(stored: &mut Vec<Value>, mut block: Value) {
     if block["type"] == json!("journal") {
         let earlier = stored
@@ -1001,9 +1004,15 @@ pub(super) fn keep(stored: &mut Vec<Value>, mut block: Value) {
         if stored.iter().filter(|b| b["type"] == block["type"]).count() >= FILINGS_LIMIT {
             return;
         }
-    } else if ["actions", NOT_JOURNAL, WORKFLOW, suggest::BLOCK]
-        .map(Value::from)
-        .contains(&block["type"])
+    } else if [
+        "actions",
+        NOT_JOURNAL,
+        WORKFLOW,
+        suggest::BLOCK,
+        sign_in_offer::BLOCK,
+    ]
+    .map(Value::from)
+    .contains(&block["type"])
     {
         if block["type"] == json!(WORKFLOW)
             && stored.iter().any(|b| {

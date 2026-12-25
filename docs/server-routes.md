@@ -907,7 +907,7 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 
 - [x] GET /api/v1/ai/runs
 - [x] GET /api/v1/ai/runs/:id (Rust only: `step`, what a running run is doing now, left out when there is none)
-- [x] POST /api/v1/ai/runs (enqueues `Ai::RunJob`)
+- [x] POST /api/v1/ai/runs (enqueues `Ai::RunJob`. Rust only: `after_sign_in`, with the run's `conversation_id`, asks the question of an ended run again whose `sign_in` block names a service that the member has signed in to since. 409 when that run changed or proposed something, already ran again, offered no sign-in, or its service is still signed out; 404 for a run that isn't the member's own; case `ai/sign-in-offered-in-an-answer`)
 - [x] DELETE /api/v1/ai/runs/:id
 - [x] GET /api/v1/ai/runs/:id/conversation
 - [x] POST /api/v1/ai/runs/:id/forget_reply (Rust only: clears the reply of an ended "Ask about this" run; case `ai/runs-forget-reply`)

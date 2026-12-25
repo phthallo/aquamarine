@@ -339,6 +339,9 @@ export abstract class StoreState extends EventTarget {
   // This tab's open AI cards, as ai_session.ts writes them for a reload.
   get openCards() { return this._session.getItem("ai_cards"); }
   set openCards(text: string | null) { this.remember("ai_cards", text); }
+  // The sign-ins started from an answer in this window (sign_in_presses.ts).
+  get signInPresses() { return this._session.getItem("sign_in_presses"); }
+  set signInPresses(text: string | null) { this.remember("sign_in_presses", text); }
 
   get connected() { return this.server != null; }
   get signedIn() { return this.token != null || this.keychainLocked; }
