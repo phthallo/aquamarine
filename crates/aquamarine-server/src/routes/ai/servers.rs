@@ -1275,7 +1275,7 @@ mod tests {
                 description: String::new(),
                 input_schema: json!({}),
                 write: !allowed,
-                server: Some(server),
+                server: Some(server.into()),
                 remote_name: Some(name.into()),
                 extension: None,
             }
