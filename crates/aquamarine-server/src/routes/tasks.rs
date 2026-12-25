@@ -1104,6 +1104,27 @@ pub(crate) async fn create_task(
     Ok(insert(conn, changes, &ws, task, None).await?.id)
 }
 
+/// Whether task `id` is `parent` or one of the tasks above it. A task under
+/// itself would never be listed. CYCLE ends the walk on a loop already in the
+/// table.
+pub(crate) async fn inside(
+    conn: &mut PgConnection,
+    parent: Uuid,
+    id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE up(id, parent_id) AS ( \
+           SELECT id, parent_id FROM tasks WHERE id = $1 \
+           UNION ALL SELECT t.id, t.parent_id FROM tasks t JOIN up ON t.id = up.parent_id) \
+           CYCLE id SET is_cycle USING path \
+         SELECT EXISTS (SELECT 1 FROM up WHERE id = $2)",
+    )
+    .bind(parent)
+    .bind(id)
+    .fetch_one(conn)
+    .await
+}
+
 /// `update!`: new tags replace the old ones before the task is checked;
 /// `updated_at` moves only when a column changed, and the update is
 /// logged either way.
@@ -1130,25 +1151,11 @@ pub(crate) async fn save(
     }
     if task.f.parent_id != before.f.parent_id
         && let Some(parent) = task.f.parent_id
+        && inside(conn, parent, task.id).await?
     {
-        // A task under itself would never be listed. CYCLE ends the walk on
-        // a loop already in the table.
-        let inside: bool = sqlx::query_scalar(
-            "WITH RECURSIVE up(id, parent_id) AS ( \
-               SELECT id, parent_id FROM tasks WHERE id = $1 \
-               UNION ALL SELECT t.id, t.parent_id FROM tasks t JOIN up ON t.id = up.parent_id) \
-               CYCLE id SET is_cycle USING path \
-             SELECT EXISTS (SELECT 1 FROM up WHERE id = $2)",
-        )
-        .bind(parent)
-        .bind(task.id)
-        .fetch_one(&mut *conn)
-        .await?;
-        if inside {
-            return Err(params::invalid(&[
-                "Parent cannot be the task itself or one of its subtasks".to_string(),
-            ]));
-        }
+        return Err(params::invalid(&[
+            "Parent cannot be the task itself or one of its subtasks".to_string(),
+        ]));
     }
     if task.f.blocked_by != before.f.blocked_by
         && !task.f.blocked_by.is_empty()

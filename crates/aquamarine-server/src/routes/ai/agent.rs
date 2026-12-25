@@ -1551,6 +1551,9 @@ async fn prepare(
     {
         tools.suggesting_browser();
     }
+    if !numbered_lines(run).is_empty() {
+        tools.numbering_lines();
+    }
     if tools.find("tasks_create").is_some()
         && left_off::offered(conn, run.account_id, &run.context).await?
     {
@@ -2049,6 +2052,11 @@ pub(crate) async fn device_calls(
             shown: &mut shown,
         };
         calls.seen.notes = NoteReads::stored(run.context.get("device_note_reads"));
+        calls.seen.quick = run
+            .context
+            .get("device_quick_lines")
+            .and_then(|lines| serde_json::from_value(lines.clone()).ok())
+            .unwrap_or_default();
         // Each request answers its calls afresh, and the owner is told of
         // saves after reading once per run, so the notice carries over.
         let saved = run.context.get("device_saved_after_read");
@@ -2067,14 +2075,15 @@ pub(crate) async fn device_calls(
             "notice": calls.seen.saved_notice.map(|n| n.to_string()),
         });
         sqlx::query(
-            "UPDATE ai_runs SET context = jsonb_set(jsonb_set(context, '{device_note_reads}', $2), \
-             '{device_saved_after_read}', $4), step = NULL, updated_at = $3 \
+            "UPDATE ai_runs SET context = jsonb_set(jsonb_set(jsonb_set(context, '{device_note_reads}', $2), \
+             '{device_saved_after_read}', $4), '{device_quick_lines}', $5), step = NULL, updated_at = $3 \
              WHERE id = $1 AND status = 'running'",
         )
         .bind(id)
         .bind(calls.seen.notes.stored_json())
         .bind(time::now())
         .bind(saved)
+        .bind(json!(calls.seen.quick))
         .execute(pool)
         .await?;
         Ok::<Vec<Value>, Stop>(results)
@@ -3139,7 +3148,7 @@ enum Quick {
     Same(Uuid),
     /// `tasks_update` arguments for what the model read differently.
     Update(Map<String, Value>),
-    /// The message holds only checkbox lines and their tasks are gone.
+    /// The line's saved task was removed.
     Gone,
 }
 
@@ -3151,55 +3160,114 @@ struct QuickTask {
     due_on: Option<chrono::NaiveDate>,
     scheduled_at: Option<NaiveDateTime>,
     project_id: Option<Uuid>,
+    parent_id: Option<Uuid>,
     tags: Vec<String>,
+}
+
+/// The task the app saved from each checkbox line, in the lines' order. None
+/// for one that was removed.
+fn quick_ids(run: &Run) -> Vec<Option<Uuid>> {
+    let ids = run.context.get("quick_task_ids").and_then(Value::as_array);
+    ids.into_iter()
+        .flatten()
+        .map(|id| Uuid::parse_str(&params::to_s(id)).ok())
+        .collect()
+}
+
+/// The checkbox lines the model can name by number. None when the app sent
+/// fewer tasks than lines, as older ones do after an Undo: which line each
+/// task is from is then unknown.
+fn numbered_lines(run: &Run) -> Vec<Line<'_>> {
+    let lines = checkbox_lines(&run.prompt);
+    if lines.len() == quick_ids(run).len() {
+        lines
+    } else {
+        Vec::new()
+    }
 }
 
 async fn quick_task(
     conn: &mut PgConnection,
     ws: &Ws,
     run: &Run,
-    claimed: &mut Vec<Uuid>,
+    claimed: &mut Vec<usize>,
+    line: Option<usize>,
     args: &Map<String, Value>,
 ) -> Result<Quick, ApiError> {
-    let ids: Vec<Uuid> = run
-        .context
-        .get("quick_task_ids")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|id| Uuid::parse_str(&params::to_s(id)).ok())
-        .collect();
+    let ids = quick_ids(run);
     if ids.is_empty() {
         return Ok(Quick::Create);
     }
-    let mut tags = crate::tags::names(conn, "Task", &ids).await?;
+    let parent = args.get("parent_id").filter(|id| params::present(id));
+    let parent = parent.map(|id| params::to_s(id).trim().to_owned());
+    let parent_id = parent.as_deref().and_then(|id| Uuid::parse_str(id).ok());
+    let mut under = parent
+        .as_ref()
+        .map(|_| ids.iter().position(|id| id.is_some() && *id == parent_id));
+    // The parent can be a task that the model added under the numbered line's.
+    if under == Some(None)
+        && let Some(parent) = parent_id
+        && let Some(at) = line.and_then(|line| line.checked_sub(1))
+        && let Some(Some(id)) = ids.get(at)
+        && crate::routes::tasks::inside(conn, parent, *id).await?
+    {
+        under = Some(Some(at));
+    }
+    let known: Vec<Uuid> = ids.iter().flatten().copied().collect();
+    let mut tags = crate::tags::names(conn, "Task", &known).await?;
     let mut saved = Vec::new();
     for id in ids {
-        let Ok(task) = crate::routes::tasks::find(conn, ws, &id.to_string()).await else {
-            continue;
+        let found = match id {
+            Some(id) => match crate::routes::tasks::find(conn, ws, &id.to_string()).await {
+                Ok(task) => Some((id, task)),
+                Err(error) if error.status() == StatusCode::NOT_FOUND => None,
+                Err(error) => return Err(error),
+            },
+            None => None,
         };
-        saved.push(QuickTask {
+        saved.push(found.map(|(id, task)| QuickTask {
             id,
             title: task.f.title.unwrap_or_default(),
             due_on: task.f.due_on,
             scheduled_at: task.f.scheduled_at,
             project_id: task.f.project_id,
+            parent_id: task.f.parent_id,
             tags: tags.remove(&id).unwrap_or_default(),
-        });
+        }));
     }
     let title = args.get("title").map(params::to_s).unwrap_or_default();
-    let only = only_checkbox_lines(&run.prompt);
-    let titles: Vec<&str> = saved.iter().map(|t| t.title.as_str()).collect();
-    let taken: Vec<bool> = saved.iter().map(|t| claimed.contains(&t.id)).collect();
-    let Some(at) = pair_quick(&titles, &taken, &title, only) else {
-        return Ok(if only { Quick::Gone } else { Quick::Create });
+    let titles: Vec<Option<&str>> = saved
+        .iter()
+        .map(|task| task.as_ref().map(|task| task.title.as_str()))
+        .collect();
+    let lines = numbered_lines(run);
+    let Some(at) = pair_quick(&titles, &lines, claimed, &title, line, under) else {
+        return Ok(Quick::Create);
     };
-    let task = &saved[at];
-    if taken[at] {
+    let Some(task) = &saved[at] else {
+        return Ok(Quick::Gone);
+    };
+    if claimed.contains(&at) {
         return Ok(Quick::Same(task.id));
     }
-    claimed.push(task.id);
-    let changes = quick_changes(task, args, ws.zone);
+    claimed.push(at);
+    let mut changes = quick_changes(task, args, ws.zone);
+    // `tasks_update` refuses all of a change that has a parent it can't take.
+    let takes = match parent_id {
+        Some(id) if task.parent_id == Some(id) => false,
+        Some(id) => match crate::routes::tasks::find(conn, ws, &id.to_string()).await {
+            Ok(_) => !crate::routes::tasks::inside(conn, id, task.id).await?,
+            Err(error) if error.status() == StatusCode::NOT_FOUND => false,
+            Err(error) => return Err(error),
+        },
+        // A task this run has still to make.
+        None => parent
+            .as_ref()
+            .is_some_and(|id| id.starts_with(actions::NEW)),
+    };
+    if takes {
+        changes.insert("parent_id".into(), json!(parent));
+    }
     Ok(if changes.len() > 1 {
         Quick::Update(changes)
     } else {
@@ -3207,56 +3275,118 @@ async fn quick_task(
     })
 }
 
-/// Whether every line of the message with text is a checkbox line, as the
-/// app reads one: "- [ ] call mum", "[ ] call mum".
-fn only_checkbox_lines(prompt: &str) -> bool {
-    let checkbox = |line: &str| {
-        let rest = line.trim_start();
-        let rest = rest.strip_prefix('-').map_or(rest, str::trim_start);
-        let rest = rest.strip_prefix("[ ]").or_else(|| rest.strip_prefix("[]"));
-        rest.is_some_and(|r| r.starts_with(char::is_whitespace) && !r.trim().is_empty())
-    };
-    let mut lines = prompt.lines().filter(|l| !l.trim().is_empty()).peekable();
-    lines.peek().is_some() && lines.all(checkbox)
+/// A checkbox line of the message: how far it is indented, and its text.
+#[derive(Clone, Copy)]
+struct Line<'a> {
+    indent: usize,
+    text: &'a str,
 }
 
-/// Lowercase words of three letters or more.
+/// The message's checkbox lines, as the app reads them (`taskLines` in
+/// clients/app/src/capture.ts): "- [ ] call mum", "[ ] call mum".
+fn checkbox_lines(prompt: &str) -> Vec<Line<'_>> {
+    // What JavaScript's `\s` matches.
+    let space = |c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}');
+    let read = |whole| {
+        let line = str::trim_matches(whole, space);
+        let rest = line
+            .strip_prefix('-')
+            .map_or(line, |r| r.trim_start_matches(space));
+        let rest = rest.strip_prefix('[')?;
+        let rest = rest.strip_prefix(space).unwrap_or(rest).strip_prefix(']')?;
+        let text = rest.trim_start_matches(space);
+        let ends = ['\r', '\u{2028}', '\u{2029}'];
+        if text.is_empty() || text.len() == rest.len() || text.contains(ends) {
+            return None;
+        }
+        let before = whole.chars().take_while(|c| space(*c));
+        let indent = before.map(|c| if c == '\t' { 4 } else { 1 }).sum();
+        Some(Line { indent, text })
+    };
+    prompt.split('\n').filter_map(read).collect()
+}
+
+/// Whether line `at` is written under line `parent`, indented further.
+fn is_under(lines: &[Line], parent: usize, at: usize) -> bool {
+    at < lines.len()
+        && parent < at
+        && lines[parent + 1..=at]
+            .iter()
+            .all(|line| line.indent > lines[parent].indent)
+}
+
+/// The line number a model sent: 1, "1", 1.0 or [1].
+fn line_number(sent: &Value) -> Option<usize> {
+    let sent = match sent {
+        Value::Array(only) if only.len() == 1 => &only[0],
+        other => other,
+    };
+    params::number(sent)?.to_string().parse().ok()
+}
+
+/// Lowercase words, without spacing and punctuation. An emoji is part of one.
 fn title_words(text: &str) -> Vec<String> {
+    let mark = |c: char| {
+        !c.is_alphanumeric() && (c < '\u{2100}' || ('\u{3000}'..='\u{303f}').contains(&c))
+    };
     text.to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.chars().count() >= 3)
+        .split(mark)
+        .filter(|w| !w.is_empty())
         .map(str::to_owned)
         .collect()
 }
 
-/// The saved task the model's title stands for: the one sharing the most
-/// words with it, a word counting when one is the start of the other
-/// ("cal" and "call"). With no shared word, a message of only checkbox
-/// lines still means one of them: the first not yet matched.
-fn pair_quick(saved: &[&str], taken: &[bool], title: &str, only: bool) -> Option<usize> {
-    let words = title_words(title);
-    let shared = |saved: &str| {
-        title_words(saved)
-            .iter()
-            .filter(|s| {
-                words
-                    .iter()
-                    .any(|w| w.starts_with(s.as_str()) || s.starts_with(w.as_str()))
-            })
-            .count()
+/// The checkbox line the model's task is from: the one it numbered, or one
+/// with exactly its words. `saved` has the title of each line's task, None
+/// for a removed one. Another line with exactly those words goes before the
+/// number, as the model can miscount. `under` is set for a subtask, to the
+/// line its parent was saved from, if any. The number of a subtask that the
+/// model adds can be its parent's, so there it counts only for a line
+/// written under the parent's.
+fn pair_quick(
+    saved: &[Option<&str>],
+    lines: &[Line],
+    taken: &[usize],
+    title: &str,
+    line: Option<usize>,
+    under: Option<Option<usize>>,
+) -> Option<usize> {
+    let title = title_words(title);
+    let same = |at: &usize| {
+        let texts = [saved[*at], lines.get(*at).map(|line| line.text)];
+        !title.is_empty()
+            && texts
+                .iter()
+                .flatten()
+                .any(|text| title_words(text) == title)
     };
-    let best = (0..saved.len())
-        .map(|i| (shared(saved[i]), !taken[i], std::cmp::Reverse(i)))
-        .enumerate()
-        .max_by_key(|(_, key)| *key)
-        .filter(|(_, (count, _, _))| *count > 0)
-        .map(|(i, _)| i);
-    if best.is_some() || !only {
-        return best;
-    }
-    (0..saved.len())
-        .find(|&i| !taken[i])
-        .or(if saved.is_empty() { None } else { Some(0) })
+    let parent = under.flatten();
+    let fits = |at: &usize| parent.is_none_or(|parent| is_under(lines, parent, *at));
+    let named = line.and_then(|line| line.checked_sub(1));
+    let numbered = named
+        .filter(|at| *at < lines.len() && !(taken.contains(at) && saved[*at].is_some()))
+        .filter(fits);
+    // A subtask can have a line's words without being it: when that line is
+    // used already, or written under the line of another task.
+    let apart = |at: &usize| {
+        let own = parent.is_some_and(|parent| parent == *at || fits(at));
+        let elsewhere = || parent.is_some() && (0..*at).any(|line| is_under(lines, line, *at));
+        under.is_some() && named != Some(*at) && !own && (taken.contains(at) || elsewhere())
+    };
+    let exact = (0..saved.len()).filter(same).filter(|at| !apart(at));
+    let exact = exact.min_by_key(|at| {
+        (
+            parent == Some(*at),
+            !fits(at),
+            taken.contains(at),
+            saved[*at].is_none(),
+        )
+    });
+    numbered
+        .filter(same)
+        .or(exact.filter(|at| !taken.contains(at)))
+        .or(numbered)
+        .or(exact)
 }
 
 /// `tasks_update` arguments: the id, then each of title, due date,
@@ -3535,9 +3665,10 @@ async fn handle(
             return Ok(result(&call.id, problem.to_string(), true));
         }
         from_journal(&run.context, &mut args);
-        match quick_task(conn, ws, run, &mut seen.quick, &args).await? {
+        let line = args.remove(toolbox::LINE).as_ref().and_then(line_number);
+        match quick_task(conn, ws, run, &mut seen.quick, line, &args).await? {
             Quick::Create => {}
-            Quick::Gone => return Ok(result(&call.id, QUICK_GONE, true)),
+            Quick::Gone => return Ok(result(&call.id, QUICK_GONE, false)),
             Quick::Same(id) => {
                 return Ok(result(
                     &call.id,
@@ -5092,13 +5223,13 @@ const SECTIONS_ONLY_REFUSED: &str = "You read only sections of this note, so a n
 struct NoteReads(HashMap<String, bool>);
 
 /// What a run's earlier calls did that its later ones depend on: the notes
-/// read, the saved checkbox tasks a `tasks_create` already matched, and how
+/// read, the checkbox lines a `tasks_create` already matched, and how
 /// many `web_fetch` calls were made.
 #[derive(Default)]
 struct Seen {
     notes: NoteReads,
     made: sources::Made,
-    quick: Vec<Uuid>,
+    quick: Vec<usize>,
     fetches: usize,
     /// A `web_fetch` answered a page's text.
     fetched: bool,
@@ -5412,7 +5543,8 @@ const CAPTURE_RULES: &str = " Make only the changes their words support, once ea
 - Give each task the project_id of the project in <projects> it most likely belongs to, on a loose match too
   (\"check the deploy\" goes to a releases project). Leave it out only when no project has anything to do with it.
 - A checkbox line (\"- [ ] call mum\") is saved as a task before you read it. Create it as usual with the title, date,
-  time, tags and project you read; the saved task changes to match instead of a second one being made.
+  time, tags and project you read, and its number in <checkbox_lines> as `line`; the saved task changes to match
+  instead of a second one being made. A line indented under another is its subtask, with a number of its own.
 - A task for a named day (\"tomorrow\", \"on Friday\"): set due_on to that date, worked out from the time the
   message was written, which can be earlier than the current time. The same goes for \"today\" and \"in an hour\".
 - Most messages need no reply: end without text, since saved changes and filed entries show themselves. Reply in one
@@ -5759,6 +5891,17 @@ async fn attached(
                 .add(Outside::synced(conn, run.account_id, &toolbox::record_ids(&records)).await?);
             parts.push(format!("<context>\n{records}\n</context>"));
         }
+    }
+    let lines = numbered_lines(run);
+    if !lines.is_empty() {
+        let lines: Vec<String> = (1..)
+            .zip(lines)
+            .map(|(n, line)| format!("{n}. {}", line.text))
+            .collect();
+        parts.push(format!(
+            "<checkbox_lines>\n{}\n</checkbox_lines>",
+            lines.join("\n")
+        ));
     }
     if searches_first(&run.context) {
         let found = found_notes(conn, run).await?;
@@ -6426,47 +6569,180 @@ mod tests {
     }
 
     #[test]
-    fn a_message_of_only_checkbox_lines_is_told_apart_from_a_mixed_one() {
+    fn the_checkbox_lines_of_a_message_are_read_as_the_app_reads_them() {
+        let table: Value = serde_json::from_str(include_str!(
+            "../../../../aquamarine-core/tests/fixtures/checkbox_lines.json"
+        ))
+        .unwrap();
+        for case in table["cases"].as_array().unwrap() {
+            let lines = checkbox_lines(case["text"].as_str().unwrap());
+            let texts: Vec<&str> = lines.iter().map(|line| line.text).collect();
+            assert_eq!(json!(texts), case["lines"], "{}", case["name"]);
+        }
+    }
+
+    #[test]
+    fn a_line_number_is_read_in_every_shape_a_model_sends() {
         let cases = [
-            ("- [ ] call mum", true),
-            ("[ ] call mum\n\n-[] buy milk", true),
-            ("  - [ ] tmrw arvo dentist", true),
-            ("- [ ] call mum\nfelt tired today", false),
-            ("call mum tomorrow", false),
-            ("- [ ]", false),
-            ("- [x] done already", false),
-            ("", false),
+            (json!(2), Some(2)),
+            (json!(2.0), Some(2)),
+            (json!(" 2 "), Some(2)),
+            (json!("2.0"), Some(2)),
+            (json!([2]), Some(2)),
+            (json!(["2"]), Some(2)),
+            (json!([2.0]), Some(2)),
+            (json!(1.5), None),
+            (json!(-1), None),
+            (json!([1, 2]), None),
+            (json!([]), None),
+            (json!("two"), None),
+            (json!(1e300), None),
+            (Value::Null, None),
         ];
-        for (prompt, only) in cases {
-            assert_eq!(only_checkbox_lines(prompt), only, "{prompt:?}");
+        for (sent, line) in cases {
+            assert_eq!(line_number(&sent), line, "{sent}");
+        }
+    }
+
+    #[test]
+    fn a_subtask_pairs_with_a_line_only_when_it_is_that_line() {
+        let saved = [
+            Some("plan party"),
+            Some("invite friends"),
+            Some("buy milk"),
+            None,
+        ];
+        let lines = checkbox_lines(
+            "- [ ] plan party\n\t- [ ] invite friends\n- [ ] buy milk\n    - [ ] pay rent",
+        );
+        // The line of the subtask's parent; None for a task from no line.
+        let (party, milk, other) = (Some(Some(0)), Some(Some(2)), Some(None));
+        // (lines taken, model title, its number, its parent, expected)
+        type Told = (
+            &'static [usize],
+            &'static str,
+            Option<usize>,
+            Option<Option<usize>>,
+            Option<usize>,
+        );
+        let cases: [Told; 19] = [
+            (&[0], "Invite friends", Some(2), party, Some(1)),
+            (&[0], "Invite friends", None, party, Some(1)),
+            (&[0], "Freunde einladen", Some(2), party, Some(1)),
+            (&[0, 1], "Invite friends", Some(2), party, Some(1)),
+            (&[2], "Miete zahlen", Some(4), milk, Some(3)),
+            (&[], "Miete zahlen", Some(4), other, Some(3)),
+            (&[], "Milch kaufen", Some(3), other, Some(2)),
+            // Not indented under its parent, but with the line's words.
+            (&[0], "Buy milk", Some(3), party, Some(2)),
+            // One that the model adds.
+            (&[0], "Order cake", Some(1), party, None),
+            (&[], "Order cake", Some(1), party, None),
+            (&[0], "Order cake", Some(3), party, None),
+            (&[0], "Order cake", Some(4), party, None),
+            (&[0, 1], "Order cake", Some(2), party, None),
+            (&[0], "Order cake", Some(1), other, None),
+            (&[0, 1, 2], "Invite friends", Some(3), milk, None),
+            (&[0, 2], "Invite friends", Some(3), milk, None),
+            (&[0, 1], "Invite friends", None, other, None),
+            // Its parent is the line's own task.
+            (&[0], "Plan party", Some(1), party, Some(0)),
+            (&[], "Plan party", None, party, Some(0)),
+        ];
+        for (taken, title, line, under, expected) in cases {
+            assert_eq!(
+                pair_quick(&saved, &lines, taken, title, line, under),
+                expected,
+                "{title:?} numbered {line:?} under {under:?}, taken {taken:?}"
+            );
+        }
+        // Of two lines with the same words, the one under the parent.
+        let lines = checkbox_lines(
+            "- [ ] call mum\n- [ ] trip\n  - [ ] call mum\n- [ ] party\n  - [ ] call mum",
+        );
+        let saved = [
+            Some("call mum"),
+            Some("trip"),
+            Some("call mum"),
+            Some("party"),
+            Some("call mum"),
+        ];
+        for (parent, expected) in [(1, 2), (3, 4)] {
+            assert_eq!(
+                pair_quick(&saved, &lines, &[], "Call mum", None, Some(Some(parent))),
+                Some(expected)
+            );
         }
     }
 
     #[test]
     fn the_model_task_pairs_with_the_saved_task_it_stands_for() {
-        let saved = ["call mum tmrw arvo", "buy milk"];
-        let free = [false, false];
-        // (saved titles taken, model title, only checkbox lines, expected)
-        let cases: [(&[bool], &str, bool, Option<usize>); 9] = [
-            (&free, "Call Mum", true, Some(0)),
-            (&free, "Cal mum", true, Some(0)),
-            (&free, "Pick up milk", false, Some(1)),
-            (&free, "Ring my mother", true, Some(0)),
-            (&[true, false], "Phone the parents", true, Some(1)),
-            (&[true, true], "Phone the parents", true, Some(0)),
-            (&free, "Book physio", false, None),
-            (&[true, false], "Call mum", false, Some(0)),
-            (&free, "", true, Some(0)),
+        const LINES: &[&str] = &["call mum tmrw arvo", "buy milk"];
+        const BOTH: &[Option<&str>] = &[Some("call mum"), Some("buy milk")];
+        const MUM_GONE: &[Option<&str>] = &[None, Some("buy milk")];
+        const MILK_GONE: &[Option<&str>] = &[Some("call mum"), None];
+        const MILK_ONLY: &[Option<&str>] = &[Some("buy milk")];
+        const TWICE: &[&str] = &["water plants", "water plants"];
+        const ONE_GONE: &[Option<&str>] = &[None, Some("water plants")];
+        const RENAMED: &[Option<&str>] = &[Some("Ring mum"), Some("buy milk")];
+        type Told = (
+            &'static [Option<&'static str>],
+            &'static [&'static str],
+            &'static [usize],
+            &'static str,
+            Option<usize>,
+            Option<usize>,
+        );
+        // (saved titles, numbered lines, lines taken, model title, its
+        // number, expected)
+        let cases: [Told; 26] = [
+            (BOTH, LINES, &[], "Appeler maman", Some(1), Some(0)),
+            (MILK_GONE, LINES, &[], "Acheter du lait", Some(2), Some(1)),
+            (MILK_GONE, LINES, &[], "Appeler maman", Some(1), Some(0)),
+            (MUM_GONE, LINES, &[], "Call mum", Some(1), Some(0)),
+            // An older app sent only the task that is left.
+            (MILK_ONLY, &[], &[], "Call mum", None, None),
+            (MILK_ONLY, &[], &[], "Call mum", Some(1), None),
+            (MILK_ONLY, &[], &[], "Buy milk", None, Some(0)),
+            // Similar words are not enough.
+            (BOTH, LINES, &[], "Invite friends", None, None),
+            (BOTH, LINES, &[], "Pick up milk", None, None),
+            (BOTH, LINES, &[], "Call mum about dinner", None, None),
+            (BOTH, LINES, &[], "  BUY, milk! ", None, Some(1)),
+            (BOTH, LINES, &[], "Call mum tmrw arvo", None, Some(0)),
+            (MILK_GONE, LINES, &[], "Buy milk", None, Some(1)),
+            (BOTH, LINES, &[], "", None, None),
+            (BOTH, LINES, &[], "Book physio", Some(0), None),
+            (BOTH, LINES, &[], "Book physio", Some(3), None),
+            // A line is used once, but a removed one is never made.
+            (BOTH, LINES, &[0], "Call dad", Some(1), None),
+            (RENAMED, LINES, &[0], "Ring mum", Some(1), Some(0)),
+            (MUM_GONE, LINES, &[0], "Call dad", Some(1), Some(0)),
+            // Miscounted.
+            (BOTH, LINES, &[], "Buy milk", Some(1), Some(1)),
+            (MILK_GONE, LINES, &[], "Buy milk", Some(1), Some(1)),
+            (ONE_GONE, TWICE, &[], "Water plants", None, Some(1)),
+            (ONE_GONE, TWICE, &[1], "Water plants", None, Some(0)),
+            (ONE_GONE, TWICE, &[], "Water plants", Some(1), Some(0)),
+            (&[Some("buy 🥛")], &["buy 🥛"], &[], "Buy 🍞", None, None),
+            (
+                &[Some("pay 1.50")],
+                &["pay 1.50"],
+                &[],
+                "Pay 150",
+                None,
+                None,
+            ),
         ];
-        for (taken, title, only, expected) in cases {
+        for (saved, texts, taken, title, line, expected) in cases {
+            let line_of = |text| Line { indent: 0, text };
+            let lines: Vec<Line> = texts.iter().copied().map(line_of).collect();
             assert_eq!(
-                pair_quick(&saved, taken, title, only),
+                pair_quick(saved, &lines, taken, title, line, None),
                 expected,
-                "{title:?}"
+                "{title:?} numbered {line:?} of {saved:?}"
             );
         }
-        assert_eq!(pair_quick(&[], &[], "Call mum", true), None);
-        assert_eq!(pair_quick(&[], &[], "Call mum", false), None);
     }
 
     #[test]
@@ -6479,6 +6755,7 @@ mod tests {
             due_on: chrono::NaiveDate::from_ymd_opt(2026, 11, 4),
             scheduled_at: None,
             project_id: Some(project),
+            parent_id: None,
             tags: vec!["family".into()],
         };
         let id = json!(task.id.to_string());

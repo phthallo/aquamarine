@@ -133,9 +133,10 @@ or run to write this update.
   from it (`src/quick_parse.ts`), except while notes are encrypted. With
   the AI on, a sent message's `- [ ]` lines become tasks through that parser
   before the run starts, with Undo, and the run gets their ids as
-  `quick_task_ids`. The run's `tasks_create` for such a line becomes a
-  `tasks_update` of the saved task for the fields it read differently, or
-  nothing when they agree (`routes/ai/agent.rs`). Extensions can add a
+  `quick_task_ids`, null for one removed before it was sent. The run's
+  `tasks_create` names such a line by number, and becomes a `tasks_update`
+  of the saved task for the fields it read differently, or nothing when they
+  agree or the task was removed (`routes/ai/agent.rs`). Extensions can add a
   question row to the tray.
 - Other screens: tasks with nine views (list, kanban, grid, planner,
   skyline, stream, workload, matrix, calendar), calendar (day and week, drag

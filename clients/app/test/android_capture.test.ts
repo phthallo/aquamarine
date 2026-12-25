@@ -9,7 +9,7 @@ import { alsoDeleted } from "../src/screens/confirm";
 import { Store } from "../src/store";
 import { saveAgreedHost, saveCaptureAiHost } from "../src/suggest_setting";
 import type { AiProvider } from "../src/types";
-import { clearUndo, undoLast } from "../src/notify";
+import { clearUndo, redoLast, undoLast } from "../src/notify";
 import { encryptPages } from "./account_key_fixture";
 import { fakeAi, fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 
@@ -96,6 +96,8 @@ describe("text from the phone's capture box", () => {
     const start = () => {
       store?.stop();
       const opened = new Store(storage, {
+        // The phone app's one window keeps its id, and so its unsent changes.
+        session: storage,
         fetch: (async (input: RequestInfo | URL, init: RequestInit = {}) => {
           if (String(input).endsWith("/ai/runs") && init.method === "POST") {
             atRuns.push([...opened.pages.values()].map((p) => p.body).join("\n"));
@@ -340,6 +342,128 @@ describe("text from the phone's capture box", () => {
       [YESTERDAY.id, "task", "dismissed", "Sign the lease"],
       [TODAY.id, "task", "dismissed", "buy milk"]
     ]));
+  });
+
+  // `sent`: whether the server ever had each task. One that it had goes by its
+  // id, any other as null.
+  it.each([
+    ["", [true, true], false],
+    [" after a restart", [true, true], true],
+    // The first one's create was tried, so it is still sent, and deleted after.
+    [" when the server was lost before it had them", [true, false], false],
+    [" after a restart when the server was lost before it had them", [true, false], true]
+  ])("still names the tasks that Undo deleted when a phone entry's run is tried again%s", async (_, sent, restarted) => {
+    clearUndo();
+    const reached = sent.every(Boolean);
+    const { server, phone, prompts, start } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "slept in\n[ ] buy milk\n[ ] pay rent" }]);
+    if (reached) vi.spyOn(store.api, "aiRun").mockRejectedValueOnce(new ApiError(429, "Too many requests"));
+    const lost = reached ? null : vi.spyOn(store.api, "capture").mockRejectedValue(new ApiError(0, "Couldn't reach the server"));
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await vi.waitFor(() => expect(document.querySelector("#note")?.textContent).toContain("Added 2 tasks"));
+    await undoLast();
+    expect(prompts).toEqual([]);
+    expect(await store.writesKept()).toBe(true);
+
+    lost?.mockRestore();
+    if (restarted) start();
+    const asked = vi.spyOn(store.api, "aiRun");
+    if (restarted) watchCapture(store);
+    await store.refresh();
+    await store.captureChat.retryWaiting();
+    await vi.waitFor(() => expect(prompts).toHaveLength(1));
+    await store.flush();
+    expect(asked.mock.calls[0][1]).toMatchObject({ quick_task_ids: sent.map((had) => (had ? expect.any(String) : null)) });
+    expect(server.state.tasks.filter((t: any) => t.source_anchor)).toEqual([]);
+  });
+
+  // `again`: the server is lost once more after the restart.
+  it.each([["", false], [", and the server is lost again", true]])("names every task when the app restarts after only the first of a phone entry's creates was sent%s", async (_, again) => {
+    const { server, phone, prompts, start, storage } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "slept in\n[ ] buy milk\n[ ] pay rent" }]);
+    // The copy of the records, which has the ids that the server gave, is not kept.
+    const { setItem } = storage;
+    storage.setItem = (key: string, value: string) => {
+      if (key.startsWith("snapshot:")) throw new Error("The storage is full");
+      return setItem(key, value);
+    };
+    const loseSecond = () => {
+      const capture = store.api.capture.bind(store.api);
+      return vi.spyOn(store.api, "capture").mockImplementation(async (text, ...rest) => {
+        if (text === "pay rent") throw new ApiError(0, "Couldn't reach the server");
+        return capture(text, ...rest);
+      });
+    };
+    let lost = loseSecond();
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await vi.waitFor(() => expect(lost).toHaveBeenCalledTimes(2));
+    await store.captureChat.retryWaiting();
+    expect(await store.writesKept()).toBe(true);
+
+    start();
+    if (again) lost = loseSecond();
+    const asked = vi.spyOn(store.api, "aiRun");
+    watchCapture(store);
+    await store.refresh();
+    await store.captureChat.retryWaiting();
+    if (again) {
+      expect(prompts).toEqual([]);
+      lost.mockRestore();
+      await store.refresh();
+      await store.captureChat.retryWaiting();
+    }
+    await vi.waitFor(() => expect(prompts).toHaveLength(1));
+    const made = server.state.tasks.filter((t: any) => t.source_anchor);
+    expect(made).toMatchObject([{ title: "buy milk" }, { title: "pay rent" }]);
+    expect(asked.mock.calls[0][1]).toMatchObject({ quick_task_ids: made.map((t: any) => t.id) });
+  });
+
+  it.each([["", false], [" after a restart", true]])("names the task that Redo made when a phone entry's run is tried again%s", async (_, restarted) => {
+    clearUndo();
+    const { server, phone, prompts, start } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "slept in\n[ ] buy milk" }]);
+    let asked = vi.spyOn(store.api, "aiRun").mockRejectedValueOnce(new ApiError(429, "Too many requests"));
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await vi.waitFor(() => expect(document.querySelector("#note")?.textContent).toContain("Added 1 task"));
+    await undoLast();
+    await redoLast();
+    if (restarted) {
+      await store.flush();
+      expect(await store.writesKept()).toBe(true);
+      start();
+      asked = vi.spyOn(store.api, "aiRun");
+      watchCapture(store);
+      await store.refresh();
+    }
+    await store.captureChat.retryWaiting();
+    await vi.waitFor(() => expect(prompts).toHaveLength(1));
+    const made = server.state.tasks.filter((t: any) => t.source_anchor);
+    expect(made).toMatchObject([{ title: "buy milk" }]);
+    expect(asked.mock.lastCall![1]).toMatchObject({ quick_task_ids: [made[0].id] });
+  });
+
+  it("makes no task again that Undo deleted when AI is off by the time its phone entry is tried again", async () => {
+    clearUndo();
+    const { server, phone, start, storage } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "slept in\n[ ] buy milk" }]);
+    vi.spyOn(store.api, "aiRun").mockRejectedValueOnce(new ApiError(429, "Too many requests"));
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await vi.waitFor(() => expect(document.querySelector("#note")?.textContent).toContain("Added 1 task"));
+    await undoLast();
+    await store.flush();
+    expect(await store.writesKept()).toBe(true);
+
+    server.me.user.ai_enabled = false;
+    start();
+    watchCapture(store);
+    await store.refresh();
+    await vi.waitFor(() => expect(JSON.parse(storage.getItem(keptLists(storage)[0])!).waiting).toEqual([]));
+    await store.flush();
+    expect(server.state.tasks.filter((t: any) => t.source_anchor)).toEqual([]);
   });
 
   it("waits when an encrypted workspace's AI settings can't be fetched", async () => {
