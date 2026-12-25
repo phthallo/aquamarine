@@ -56,6 +56,27 @@ pub(super) fn span(text: &str, phrase: &DatePhrase) -> Range<usize> {
     start..to
 }
 
+/// Whether `phrase` is the last day for something ("by friday"), and not the
+/// day of a visit ("drop by friday").
+pub(super) fn is_deadline(text: &str, phrase: &DatePhrase) -> bool {
+    static BY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?:^|(\S+)\s+|[(,;:–—])by\s+(?:(?:the|this|next|on)\s+)*$")
+            .expect("a valid pattern")
+    });
+    // Some rules take the lead word into the phrase.
+    let own = &text[phrase.from..phrase.to];
+    let taken = own
+        .split_whitespace()
+        .next()
+        .filter(|word| word.eq_ignore_ascii_case("by"))
+        .map_or(0, |word| word.len() + 1);
+    BY.captures(&text[..phrase.from + taken])
+        .is_some_and(|found| {
+            let before = found.get(1).map_or("", |m| m.as_str()).to_lowercase();
+            !BY_VERBS.contains(&before.as_str())
+        })
+}
+
 /// The date or time after a lead word.
 struct At {
     /// It starts with a clock time.

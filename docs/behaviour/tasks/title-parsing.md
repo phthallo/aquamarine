@@ -132,6 +132,14 @@ The same parser also says what else a typed line could be for, as a list of read
 - A suggested length tapped while the line was one task ("Use 2 h") is not given to the tasks of a line that became several.
 - A weekday that is not the written date's ("Fri 19 Nov" when 19 Nov is a Thursday) gives a second task reading on the weekday's date, one point lower.
 - A numeric date such as "4/12" with no date format chosen gives two more task readings, one for each order, the nearer date first.
+- A line that says several things scores at most 60 as a task and 65 as an event, so it goes to the journal. It has one of these:
+  - three sentences, or two of which one has over three words besides its day and time and names no day, or both have over three: "stage meeting wednesday. Tomas will book the van". "Dentist friday 3pm. Bring the forms" is still an event. A full stop in "Dr. Lee", "3 p.m.", "3.30" or an address ends no sentence;
+  - a clause of three words or more, after a comma, colon, dash, "and" or "then", that starts with "I" or "we" or has a word such as "need", "should", "will" or "could": "dentist friday 3pm, Tomas will book the van";
+  - with no punctuation, two such words, or "he", "she" or "they", three or more words apart, or one of them in a line over 14 words.
+
+  A long title with none of these is still an event. A bullet or a task box keeps its score as a task.
+- Two times ("gym 5pm, dinner 7pm"), a list after a colon ("stage meeting friday: lanyards, van") or three parts between semicolons score at most 65 as an event. "Shopping friday: milk, eggs" is still a task.
+- "By" before a day makes it a deadline, so a word such as "meeting" does not make the line an event: "meeting notes by friday" is a task. "Drop by friday for lunch" is an event.
 - A line over 14 words that is one task, or a line ending in "?", scores lower as a task, so that prose and questions can go to the journal or to the AI.
 - An "@name" that names a member is taken out before the line is read, as for a task.
 

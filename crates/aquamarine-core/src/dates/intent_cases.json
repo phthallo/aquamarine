@@ -17,6 +17,20 @@
       ]
     },
     {
+      "text": "print stage meeting: need to order the lanyards by wednesday. Tomas said he will book the van. maybe we could repaint the sign one day, not sure",
+      "readings": [
+        {"score": 45, "kind": "task", "tasks": [{"title": "print stage meeting: need to order the lanyards. Tomas said he will book the van. maybe we could repaint the sign one day, not sure", "due_on": "2026-11-04", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "print stage meeting: need to order the lanyards. Tomas said he will book the van. maybe we could repaint the sign one day, not sure", "date": "2026-11-04", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "book the dentist by wensday",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "book the dentist", "due_on": "2026-11-04", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "book the dentist", "date": "2026-11-04", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
       "text": "dinner with sam last nite 7pm",
       "readings": [
         {"score": 75, "kind": "event", "title": "dinner with sam", "date": "2026-11-02", "time": "19:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
