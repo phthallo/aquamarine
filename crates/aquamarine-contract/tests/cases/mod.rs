@@ -26,6 +26,7 @@ mod ink;
 mod integrations;
 mod journal;
 mod keys;
+mod left_off;
 mod live;
 mod mail;
 mod marks;
@@ -143,6 +144,7 @@ pub fn all() -> Vec<Case> {
         slack::CASES,
         mail::CASES,
         sources::CASES,
+        left_off::CASES,
         services::CASES,
         sync_retries::CASES,
         thinking::CASES,

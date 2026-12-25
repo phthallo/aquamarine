@@ -47,8 +47,8 @@ use super::usage::{self, Tokens};
 use super::workspace::versions::{self, Overwrite};
 use super::written::Written;
 use super::{
-    actions, ask, executor, existing_records, extension_tools, fixed_step, mail, same_section,
-    servers, sign_in_offer, step, workspace,
+    actions, ask, executor, existing_records, extension_tools, fixed_step, left_off, mail,
+    same_section, servers, sign_in_offer, step, workspace,
 };
 use crate::auth::Account;
 use crate::params;
@@ -267,6 +267,7 @@ pub(crate) async fn forget_sealed_text(
     crate::routes::workflows::forget_device_notes(conn, run).await?;
     blocks::forget_sealed_titles(conn, run).await?;
     about::forget_sealed(conn, run).await?;
+    left_off::forget_transcript(conn, run).await?;
     let context: Option<Value> = sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1")
         .bind(run)
         .fetch_optional(&mut *conn)
@@ -1100,7 +1101,8 @@ async fn turns(
         }
         transcript.push(turn.message.clone());
         *tool = turn.calls.last().and_then(|call| failure::name(&call.name));
-        if turn.calls.iter().all(|c| blocks::is_display(&c.name)) && !params::blank(&turn.text) {
+        let beside = |name: &str| blocks::is_display(name) || name == left_off::TOOL;
+        if turn.calls.iter().all(|c| beside(&c.name)) && !params::blank(&turn.text) {
             said = turn.text.clone();
         }
         let (asks, made): (Vec<&Call>, Vec<&Call>) = turn
@@ -1549,6 +1551,11 @@ async fn prepare(
     {
         tools.suggesting_browser();
     }
+    if tools.find("tasks_create").is_some()
+        && left_off::offered(conn, run.account_id, &run.context).await?
+    {
+        tools.leaving_off();
+    }
     // A run that a device drives has no service's tools, signed in or not.
     if (drafts(&run.context) || capture)
         && run.workflow_id.is_none()
@@ -1619,6 +1626,17 @@ impl Calls<'_> {
                 results.push(result(&call.id, self.tools.not_called(&call.input), true));
             } else if unattended && (call.name == ASK || blocks::is_display(&call.name)) {
                 results.push(result(&call.id, NOBODY_HERE, true));
+            } else if call.name == left_off::TOOL
+                && let Some(tool) = self.tools.leaves_off()
+            {
+                let by = sources::By {
+                    run: run.id,
+                    user: run.user_id,
+                    account: run.account_id,
+                };
+                let (told, error) =
+                    left_off::report(pool, by, tool, &self.seen.made, &call.input).await;
+                results.push(result(&call.id, told, error));
             } else if call.name == SHOW_RECORDS {
                 let mut conn = pool.acquire().await?;
                 let (block, told) = blocks::records(&mut conn, ws, &call.input).await?;
@@ -1925,6 +1943,12 @@ pub(crate) async fn device_offer(pool: &PgPool, id: Uuid) -> Result<Value, ApiEr
         if let Some(steps) = run.context.get("steps") {
             offer["steps"] = steps.clone();
             offer["preamble"] = run.context.get("preamble").cloned().unwrap_or(json!(""));
+        }
+        if tools.leaves_off().is_some() && run.context.get(left_off::SEALS) == Some(&json!(true)) {
+            offer["left_off"] = Value::Array(
+                left_off::sealed_of(&mut conn, run.account_id, run.user_id, setting.ws.zone)
+                    .await?,
+            );
         }
         // A run asked from the app starts from the first user message the
         // server's loop would send; a reply retells the earlier runs.

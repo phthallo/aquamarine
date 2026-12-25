@@ -3,7 +3,9 @@
 //! that nobody has answered or dismissed, the workflows paused after 3
 //! failures, the workflows the member's AI limits stopped, the workflows a
 //! journal entry asked for that wait for the member's Run, and the browser
-//! tasks that wait for an answer, which only their Task tab takes.
+//! tasks that wait for an answer, which only their Task tab takes. The first
+//! page also has `left_off`, what AI runs chose not to propose, which waits
+//! for nothing and is not counted.
 //! Suggestions an extension or this device makes (Today's tray, People
 //! proposals, the journal sweep) live on the device and are counted there.
 use axum::extract::State;
@@ -17,7 +19,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::activity::limit_of;
-use super::ai::{actions, browser};
+use super::ai::{actions, browser, left_off};
 use super::{workflow_notices, workflows};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::Params;
@@ -280,7 +282,10 @@ async fn index(
     let next = more
         .then(|| last.map(|(at, id)| format!("{}_{id}", at.and_utc().timestamp_micros())))
         .flatten();
-    Ok(Json(
-        json!({ "count": count, "items": items, "next": next }),
-    ))
+    let mut page = json!({ "count": count, "items": items, "next": next });
+    if after.is_none() {
+        page["left_off"] =
+            Value::Array(left_off::list(&mut conn, ctx.account.id, ctx.user.id, ctx.zone).await?);
+    }
+    Ok(Json(page))
 }

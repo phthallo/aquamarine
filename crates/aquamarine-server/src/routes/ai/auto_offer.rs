@@ -5,7 +5,8 @@
 //!
 //! A set counts once its 24 hours of Undo have passed with every change
 //! still applied. Any change of the workflow dismissed or undone in the 14
-//! days stops the offer. A workflow whose tools may reach other people
+//! days stops the offer. A left-off item the member added is no change of
+//! the workflow. A workflow whose tools may reach other people
 //! (another service's tools, fetching web pages, publishing) or delete a
 //! record is never offered Auto.
 //!
@@ -129,12 +130,16 @@ fn job(workflow: Uuid, at: NaiveDateTime) -> Job {
     .at(at)
 }
 
-/// After the member undid a change of run `run`: an offer waiting for its
-/// workflow goes, since an undone change stops it.
-pub(super) async fn after_undo(
-    conn: &mut PgConnection,
-    run: Option<Uuid>,
-) -> Result<(), sqlx::Error> {
+/// After the member undid the change `action`: an offer waiting for its
+/// run's workflow goes, since an undone change stops it.
+pub(super) async fn after_undo(conn: &mut PgConnection, action: Uuid) -> Result<(), sqlx::Error> {
+    let run: Option<Uuid> = sqlx::query_scalar(
+        "SELECT ai_run_id FROM ai_actions \
+         WHERE id = $1 AND NOT left_off AND ai_run_id IS NOT NULL",
+    )
+    .bind(action)
+    .fetch_optional(&mut *conn)
+    .await?;
     let Some(run) = run else { return Ok(()) };
     let Some(workflow) = workflow_of(conn, run).await? else {
         return Ok(());
@@ -188,7 +193,7 @@ async fn due(conn: &mut PgConnection, workflow: Uuid, now: NaiveDateTime) -> Res
     // A change dismissed or undone since then stops it.
     let refused: bool = sqlx::query_scalar(&format!(
         "SELECT EXISTS (SELECT 1 FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
-         WHERE r.workflow_id = $1 \
+         WHERE r.workflow_id = $1 AND NOT a.left_off \
          AND a.status IN ('rejected', 'undone') AND a.updated_at >= $2 AND NOT ({NOT_COUNTED}))"
     ))
     .bind(workflow)
@@ -203,7 +208,7 @@ async fn due(conn: &mut PgConnection, workflow: Uuid, now: NaiveDateTime) -> Res
     // run on Ask sends it without the member's accept.
     let accepted: Vec<NaiveDateTime> = sqlx::query_scalar(&format!(
         "SELECT max(a.applied_at) FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
-         WHERE r.workflow_id = $1 AND NOT ({NOT_COUNTED}) \
+         WHERE r.workflow_id = $1 AND NOT ({NOT_COUNTED}) AND NOT a.left_off \
          AND NOT (a.tool = $3 AND a.status IN ('applied', 'failed')) \
          GROUP BY r.id HAVING bool_and(a.status = 'applied') AND min(a.applied_at) >= $2 \
          ORDER BY 1"
@@ -408,7 +413,7 @@ pub(crate) async fn first_auto_run(conn: &mut PgConnection, run: Uuid) -> Result
     let row: Option<(Uuid, String, Uuid, Uuid, i64)> = sqlx::query_as(
         "SELECT w.id, w.name, w.account_id, w.user_id, \
          (SELECT count(*) FROM ai_actions a WHERE a.ai_run_id = r.id AND a.status = 'applied' \
-          AND a.tool <> $3) \
+          AND a.tool <> $3 AND NOT a.left_off) \
          FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
          WHERE r.id = $1 AND w.saves AND r.created_at >= w.auto_since \
          AND r.context @> '{\"unattended\": true, \"saves\": true}'::jsonb \
@@ -449,7 +454,8 @@ pub(crate) async fn first_auto_run(conn: &mut PgConnection, run: Uuid) -> Result
 
 /// What `workflow`'s [`NOTICE`] `notification` says now, about the run it
 /// was sent for; `None` when that run's changes are gone. A margin
-/// suggestion is only saved when the member accepts it, so none counts.
+/// suggestion is only saved when the member accepts it, and a left-off item
+/// when they add it, so neither counts.
 pub(crate) async fn first_auto_text(
     conn: &mut PgConnection,
     workflow: Uuid,
@@ -468,7 +474,7 @@ pub(crate) async fn first_auto_text(
              AND r.context @> '{\"unattended\": true, \"saves\": true}'::jsonb \
              ORDER BY r.created_at DESC LIMIT 1)) \
          WHERE n.id = $2 AND a.status IN ('applied', 'undone') AND a.tool <> $3 \
-         AND NOT a.margin_only",
+         AND NOT a.margin_only AND NOT a.left_off",
     )
     .bind(workflow)
     .bind(notification)

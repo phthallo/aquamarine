@@ -272,7 +272,7 @@ Only the member moves a workflow up: in the "Changes" menu of its row, in its fo
 
 - **The menu in the row** saves at once and shows "<name> set to Ask" with "Undo", which puts the earlier level back. The change is refused with "<name>'s level was changed since." when another device changed the level first. "Off" for an extension's workflow asks first, with "Pause" and "Keep running".
 - **An Undo moves it down.** Undoing a change that a workflow on "Auto" saved without asking sets that workflow to "Ask". On the page, its row and its open form show "Ask" at once. Other workflows of the same agent keep their level. An Undo of a change the member accepted moves nothing.
-- **Low kept.** A workflow's share kept for the week is (done minus undone) over (done plus dismissed), as a whole percent. "Done" counts changes saved and changes saved then undone. Changes still waiting and notifications do not count. When at least 4 changes were decided this week and fewer than 50% were kept, a workflow on "Ask" or "Auto" shows "40% kept" and the link "Lower to Suggest", which sets that level with the same "Undo".
+- **Low kept.** A workflow's share kept for the week is (done minus undone) over (done plus dismissed), as a whole percent. "Done" counts changes saved and changes saved then undone. Changes still waiting, notifications and [left-off items](ai/proposed-actions.md#left-off-items) that the member added do not count. When at least 4 changes were decided this week and fewer than 50% were kept, a workflow on "Ask" or "Auto" shows "40% kept" and the link "Lower to Suggest", which sets that level with the same "Undo".
 - **On Auto.** A workflow with a key copy that moves to or from "Auto" loses the copy, because the copy was given for the other setting ("Key copies").
 
 **Edit.** "Save" sends the form, and the level only when the member changed it, so an edit does not undo a level set on another device. The new instructions, tools and level apply to the next run; a run under way is not changed. Changing a time start or the clock conditions works out the next start from now.
@@ -454,6 +454,10 @@ An outside client with the permission "Propose" ("Propose workflows for you to r
 - **The buttons.** "Save and turn on" saves every setting and turns the workflow on. The workflow is then the member's own. With "Use AI" off and instructions, the form shows "Paused while Use AI is off." and the button reads "Save", which saves the workflow paused. "Cancel" closes the form and leaves the proposal. "Discard" removes the row and shows "Discarded <name>" with "Undo", as for "Delete".
 - **It never runs before that.** No time start, change, outside ask or "Run now" starts it. The client that proposed it can replace or withdraw it until the member saves it, and the member is not notified again. After the member saves it, the client can no longer reach it.
 - **Limits.** A proposal does not count toward the member's 40 workflows until the member saves it. At most 10 proposals wait for review at once. One client proposes at most 10 in 24 hours. A proposal that nobody reviews is deleted after 30 days, with its notification. A proposal cannot use remote servers, hold a key copy or run on a device. A proposal that follows instructions is refused while "Use AI" is off.
+
+### What a run leaves off
+
+A run that can make tasks also reports what it read and chose not to propose, each with a reason. The member can add one later, for 14 days. A try reports nothing, and neither does a run on the server where notes are encrypted. See [left-off items](ai/proposed-actions.md#left-off-items).
 
 ### Tasks assigned to an agent
 

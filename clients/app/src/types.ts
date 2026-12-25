@@ -753,6 +753,24 @@ export interface StoredAttachmentVersion {
   created_at: string;
 }
 
+// What an AI run read and chose not to propose, in GET /needs and the change
+// feed. `data` is null in an encrypted workspace this device has no key for.
+// `outside`: its run read text from outside the workspace.
+export interface LeftOffItem {
+  id: string;
+  run_id: string;
+  workflow_name: string | null;
+  reason: "unsure" | "other_person" | "done" | "duplicate";
+  data: { title: string; name: string | null } | null;
+  source: LeftOffRecord | null;
+  service: string | null;
+  record: LeftOffRecord | null;
+  outside: boolean;
+  added_at: string | null;
+  at: string;
+}
+export interface LeftOffRecord { type: "Task" | "CalendarEvent" | "Page"; id: string }
+
 export interface Change {
   id: number;
   type: string;
@@ -1447,9 +1465,10 @@ export interface DeviceTool { name: string; description: string; input_schema: R
 // drive the run itself.
 // `opening`: for a run asked in the AI bar, the first user message the
 // server's own loop would send.
+// `left_off`: the sealed items of earlier runs, so that none is kept twice.
 // `steps`: a workflow's steps, or its one tool, which the device walks;
 // `preamble` leads each AI step's text, as on the server.
-export interface DeviceLoopOffer { run_id: string; conversation_id: string; instructions: string; system_prompt: string; provider_id: string | null; tools: DeviceTool[]; opening?: string; steps?: WorkflowStep[]; preamble?: string }
+export interface DeviceLoopOffer { run_id: string; conversation_id: string; instructions: string; system_prompt: string; provider_id: string | null; tools: DeviceTool[]; opening?: string; steps?: WorkflowStep[]; preamble?: string; left_off?: LeftOffItem[] }
 
 // The answer to a start sent again with the same run id: the run the first
 // one made, and the workflow it was of.

@@ -3,6 +3,8 @@ import { Store } from "../src/store";
 import { CORE, keysFor } from "../src/collection_keys";
 import { NOT_SET_UP, OFFLINE, SERVER_ERROR } from "../src/sealing";
 import * as cc from "../src/collection_crypto";
+import { leftOffItems, needsCount, refreshNeeds } from "../src/needs";
+import type { Task } from "../src/types";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages, grant, identityIndex, identityKey, person } from "./account_key_fixture";
 
@@ -313,6 +315,54 @@ describe("sealed calendar events", () => {
     store.updateEvent("g1", { record_refs: ["people/ada-1"], tags: [] });
     await store.flush();
     expect(patches(server, "g1")[0].body).toEqual({ record_refs: ["people/ada-1"], tags: [] });
+    store.stop();
+  });
+});
+
+describe("what a run leaves off", () => {
+  const call = (...items: unknown[]) => ({ id: "c1", name: "left_off", arguments: { items } });
+
+  it("goes to the server sealed while notes are encrypted, without what an earlier run left off, and opens again from GET /needs", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage(signedIn), { fetch: server.fetch });
+    await store.refresh();
+    await encryptPages(server, store, "Lunch with Anna");
+    const known = [{ data: { title: "Print signs", name: null } }];
+    const venue = { title: " Call\u200B the\nvenue ", name: "Mina", reason: "unsure", source: "bob", note: "Lunch" };
+    const sent = await store.api.sealedLeftOff(call(venue, { title: "print SIGNS", reason: "done" }, { title: "call the venue", reason: "done" }, { title: " ", reason: "done" }), known);
+    const { items } = sent.arguments as { items: Record<string, unknown>[] };
+    expect(items).toEqual([{ id: expect.any(String), reason: "unsure", source: "bob", record: undefined, ciphertext: expect.stringMatching(/^v1\./), key_version: 1 }]);
+    expect(JSON.stringify(sent)).not.toMatch(/venue|Mina|signs|Lunch/i);
+
+    const { ciphertext, key_version, id } = items[0];
+    server.state.leftOff = [{ id, run_id: "r1", workflow_name: null, reason: "unsure", data: null, ciphertext, key_version, source: null, service: null, record: null, outside: false, added_at: null, at: "2026-11-02T08:00:00Z" }];
+    await refreshNeeds(store);
+    expect(leftOffItems(store).map((i) => i.data)).toEqual([{ title: "Call the venue", name: "Mina" }]);
+    expect(needsCount(store)).toBe(0);
+    // The server can't compare a sealed title with the member's tasks.
+    store.tasks.set("t1", { id: "t1", title: "call the venue", status: "inbox" } as Task);
+    expect(leftOffItems(store)).toEqual([]);
+    store.stop();
+  });
+
+  it("sends nothing of it when this device can't seal, and the call as it is in a plain workspace", async () => {
+    const { store } = await sealedCalendar();
+    const venue = call({ title: "Call the venue", reason: "unsure" });
+    expect(await store.api.sealedLeftOff(venue, [])).toBe(venue);
+    vi.spyOn(store.api.sealing!, "encrypts").mockResolvedValue(true);
+    expect((await store.api.sealedLeftOff(venue, [])).arguments).toEqual({ items: [] });
+    store.stop();
+  });
+
+  it("is asked for again when the change feed names one, and an old server that answers none leaves the list empty", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage(signedIn), { fetch: server.fetch });
+    await store.refresh();
+    const asked = () => server.state.requests.filter((r) => r.path === "/needs").length;
+    const before = asked();
+    expect(store.apply({ id: 1, type: "LeftOffItem", record_id: "i1", record: null, action: "created" })).toBe(false);
+    await vi.waitFor(() => expect(asked()).toBe(before + 1));
+    expect(leftOffItems(store)).toEqual([]);
     store.stop();
   });
 });

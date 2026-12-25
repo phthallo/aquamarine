@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::ai::{left_off, sources};
 use super::members::lock_account;
 use super::notifications;
 use super::pages::link;
@@ -676,6 +677,15 @@ async fn destroy_profile(
             }
             super::members::unopened_refusal(unopened)?;
         }
+        // Other members' runs can have read a task that one of these wrote.
+        let servers: Vec<Uuid> =
+            sqlx::query_scalar("DELETE FROM remote_mcp_servers WHERE user_id = $1 RETURNING id")
+                .bind(user.id)
+                .fetch_all(&mut *tx)
+                .await?;
+        for server in servers {
+            left_off::forget_service(&mut tx, server, sources::Of::Member(user.id)).await?;
+        }
         for (membership, account, role, _) in memberships {
             if role == OWNER {
                 let grants = grants_of(&mut tx, account).await?;
@@ -692,7 +702,6 @@ async fn destroy_profile(
             "ai_actions",
             "ai_runs",
             "ai_providers",
-            "remote_mcp_servers",
             "web_search_providers",
         ] {
             sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1"))
