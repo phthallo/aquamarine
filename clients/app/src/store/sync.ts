@@ -454,6 +454,10 @@ export abstract class StoreSync extends StoreSession {
       this.recordsChanged();
       return false;
     }
+    if (type === "LeftOffItem") {
+      this.needsChanged();
+      return false;
+    }
     if (type === "Attachment") {
       void this.attachments.apply(change).catch(() => {});
       return false;

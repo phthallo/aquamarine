@@ -29,6 +29,7 @@ mod extension_tools;
 pub(crate) mod fixed_step;
 mod github;
 mod history;
+pub(crate) mod left_off;
 mod mail;
 mod mcp;
 pub(crate) mod merges;
@@ -79,6 +80,7 @@ pub fn router() -> Router<AppState> {
         .merge(web_search::router())
         .merge(runs::router())
         .merge(actions::router())
+        .merge(left_off::router())
         .merge(browser::router())
         .merge(ask::router())
         .merge(suggestions::router())

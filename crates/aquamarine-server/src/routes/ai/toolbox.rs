@@ -23,6 +23,7 @@ use super::browser::suggest::{self, SUGGEST_BROWSER_TASK};
 use super::catalog::Service;
 use super::extension_tools::{self, Declared};
 use super::history;
+use super::left_off;
 use super::sign_in_offer::{self, OFFER_SIGN_IN, Offer};
 use super::workspace::{self, Writes};
 use super::{existing_records, github, internal, mail, servers, sources, web_fetch, web_search};
@@ -60,6 +61,7 @@ const RESERVED: &[&str] = &[
     START_WORKFLOW,
     SUGGEST_BROWSER_TASK,
     OFFER_SIGN_IN,
+    left_off::TOOL,
 ];
 const NAME_LIMIT: usize = 64;
 pub(super) const RESULT_LIMIT: usize = 20_000;
@@ -584,6 +586,9 @@ pub(super) struct Toolbox {
     /// What `offer_sign_in` may name. Empty where a sign-in is offered but
     /// no service is signed out now; `None` for a run that offers none.
     sign_ins: Option<Vec<Offer>>,
+    /// With `left_off`, for a run that can propose tasks and whose text can
+    /// be kept.
+    left_off: bool,
     /// The workflow whose key copies reads open, for a keyed run.
     reads: Option<Uuid>,
     /// Set once a read of this run opened a key copy, or from the run's row
@@ -626,11 +631,12 @@ pub(super) struct Toolbox {
 /// built again from its row, or a reply that carries on its transcript,
 /// holds to the send rules.
 const UNTRUSTED_READ: &str = "untrusted_read";
-/// Beside it, where the text came from: connection ids, `ELSEWHERE` and
-/// `SERVER`.
+/// Beside it, where the text came from: connection ids, `ELSEWHERE`,
+/// `SERVER` and, after `SERVER_ID`, the id of each such server.
 const UNTRUSTED_FROM: &str = "untrusted_from";
 const ELSEWHERE: &str = "other";
 const SERVER: &str = "server";
+const SERVER_ID: &str = "server:";
 
 /// Where the outside text a run has read came from.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -642,6 +648,8 @@ pub(super) struct Outside {
     elsewhere: bool,
     /// Whether another MCP server's answer is among `elsewhere`.
     server: bool,
+    /// The ids of those servers. A run from before they were kept has none.
+    servers: BTreeSet<Uuid>,
 }
 
 impl Outside {
@@ -654,6 +662,7 @@ impl Outside {
             },
             Kind::Remote => Self {
                 server: true,
+                servers: tool.server.iter().map(|server| server.id).collect(),
                 ..Self::elsewhere()
             },
             _ => Self::elsewhere(),
@@ -712,6 +721,9 @@ impl Outside {
                 None => {
                     read.elsewhere = true;
                     read.server |= source.as_str() == Some(SERVER);
+                    let id = source.as_str().and_then(|s| s.strip_prefix(SERVER_ID));
+                    read.servers
+                        .extend(id.and_then(|id| Uuid::parse_str(id).ok()));
                 }
             }
         }
@@ -726,6 +738,7 @@ impl Outside {
             .map(Uuid::to_string)
             .chain(self.elsewhere.then(|| ELSEWHERE.to_string()))
             .chain(self.server.then(|| SERVER.to_string()))
+            .chain(self.servers.iter().map(|id| format!("{SERVER_ID}{id}")))
             .collect();
         json!({ UNTRUSTED_READ: true, UNTRUSTED_FROM: from })
     }
@@ -738,6 +751,23 @@ impl Outside {
         self.services.extend(other.services);
         self.elsewhere |= other.elsewhere;
         self.server |= other.server;
+        self.servers.extend(other.servers);
+    }
+
+    /// The ids of the connections and servers among the sources.
+    pub(super) fn connections(&self) -> Vec<Uuid> {
+        let ids = self.services.union(&self.servers).copied();
+        ids.filter(|id| !id.is_max()).collect()
+    }
+
+    /// The `outside_from` of a record written after reading all this, as
+    /// `both_outside` in the migrations makes it.
+    pub(super) fn mark(&self) -> Option<Uuid> {
+        match (self.services.last(), self.elsewhere) {
+            (Some(_), true) => Some(Uuid::max()),
+            (service, false) => service.copied(),
+            (None, true) => Some(Uuid::nil()),
+        }
     }
 
     /// The mark of a run that goes on from text a run with this mark wrote,
@@ -960,6 +990,7 @@ impl Toolbox {
             workflows: Vec::new(),
             browser: false,
             sign_ins: None,
+            left_off: false,
             reads: None,
             read: AtomicBool::new(false),
             read_kinds: Vec::new(),
@@ -1266,6 +1297,9 @@ impl Toolbox {
                 out.push(sign_in_offer::definition(offers));
             }
         }
+        if self.left_off {
+            out.push(left_off::definition());
+        }
         out.extend(self.tools.iter().map(definition));
         if !self.remote.is_empty() {
             out.push(find_definition());
@@ -1423,6 +1457,10 @@ impl Toolbox {
         self.files && !self.bare
     }
 
+    pub(super) fn leaving_off(&mut self) {
+        self.left_off = true;
+    }
+
     pub(super) fn suggesting_browser(&mut self) {
         self.browser = true;
     }
@@ -1433,6 +1471,12 @@ impl Toolbox {
 
     pub(super) fn sign_ins(&self) -> Option<&[Offer]> {
         self.sign_ins.as_deref()
+    }
+
+    /// The tool that adds what the run reports with `left_off`, when it is
+    /// offered that.
+    pub(super) fn leaves_off(&self) -> Option<&Tool> {
+        self.find("tasks_create").filter(|_| self.left_off)
     }
 
     /// Whether `suggest_browser_task` is offered now. A rule that asks lets
@@ -2468,6 +2512,7 @@ mod tests {
         };
         let server = Outside {
             server: true,
+            servers: BTreeSet::from([two]),
             ..Outside::elsewhere()
         };
         let with = |parts: &[Outside]| {
@@ -2483,7 +2528,7 @@ mod tests {
             (with(&[service(one), Outside::elsewhere()]), false, true),
             (with(&[Outside::elsewhere(), service(one)]), false, true),
             (with(&[Outside::elsewhere(), server.clone()]), false, true),
-            (server, false, true),
+            (server.clone(), false, true),
             (Outside::elsewhere(), false, false),
         ] {
             assert_eq!(read.only_services(), only, "{read:?}");
@@ -2496,6 +2541,19 @@ mod tests {
             assert_eq!(passed.service_read(), any_service, "{read:?}");
         }
         assert!(Outside::default().passed_on().is_none());
+
+        let both = with(&[service(one), server.clone()]);
+        assert_eq!(both.connections(), [one, two]);
+        assert!(service(Uuid::max()).connections().is_empty());
+        for (read, mark) in [
+            (Outside::default(), None),
+            (service(one), Some(one)),
+            (with(&[service(one), service(two)]), Some(two)),
+            (server, Some(Uuid::nil())),
+            (both, Some(Uuid::max())),
+        ] {
+            assert_eq!(read.mark(), mark, "{read:?}");
+        }
 
         let of = |context: Value| Outside::of_context(context.as_object().unwrap());
         assert!(!of(json!({})).any());

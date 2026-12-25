@@ -590,6 +590,9 @@ async fn update(
         &mut changes,
     )
     .await?;
+    if version == 1 || (install.core() && collection == PAGES.table) {
+        ai::left_off::forget_account(&mut tx, account, &mut changes).await?;
+    }
     if version == 1 {
         redact_ai_history(&mut tx, account, &install, &collection).await?;
     }

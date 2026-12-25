@@ -169,6 +169,7 @@ export function fakeServer(options = {}) {
     // GET /presence/away: what waited while the member was away.
     away: options.away || { away_since: null, held: [], waiting_for_device: 0 },
     needs: options.needs || [],
+    leftOff: options.leftOff,
     // GET /records/:kind/:id/marks, by "<kind>/<id>", and each path asked.
     marks: /** @type {Record<string, any[]>} */ (options.marks || {}),
     marksAsked: /** @type {string[]} */ ([]),
@@ -1048,7 +1049,7 @@ export function fakeServer(options = {}) {
     }
     // routes/presence.rs: what waited while the member was away.
     if (path === "/presence/away" && method === "GET") return json(state.away);
-    if (path === "/needs" && method === "GET") return json({ count: state.needs.length, items: state.needs, next: null });
+    if (path === "/needs" && method === "GET") return json({ count: state.needs.length, items: state.needs, next: null, ...(state.leftOff && { left_off: state.leftOff }) });
     const marksOf = /^\/records\/(page|task|event)\/([\w-]+)\/marks$/.exec(path);
     if (marksOf && method === "GET") {
       state.marksAsked.push(path);

@@ -127,14 +127,15 @@ pub(crate) async fn discarded(pool: &PgPool, kind: &str, args: &Value) {
 /// `SessionCleanupJob`, plus the queue's failed jobs after 30 days, a
 /// notification 30 days after every member it is for has read it, every
 /// notification after 90, the record of a sent report after 30, an
-/// invitation mail, which only counts for an hour, after a day, and the
-/// record of a journal entry once it can't be sent again.
+/// invitation mail, which only counts for an hour, after a day, the
+/// record of a journal entry once it can't be sent again, and what AI runs
+/// left off after 14.
 async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
     crate::routes::ai::sources::clean_up(pool).await?;
     let now = crate::time::now();
     let day = chrono::TimeDelta::days(1);
     let browser = now - crate::auth::BROWSER_LIFETIME;
-    let statements: [(&str, chrono::NaiveDateTime); 12] = [
+    let statements: [(&str, chrono::NaiveDateTime); 13] = [
         ("DELETE FROM invitation_mails WHERE sent_at < $1", now - day),
         (
             "DELETE FROM sessions WHERE kind = 'browser' AND created_at < $1",
@@ -176,6 +177,10 @@ async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
         (
             "DELETE FROM journal_entries WHERE created_at < $1",
             now - crate::routes::journal::KEPT,
+        ),
+        (
+            "DELETE FROM left_off_items WHERE created_at < $1",
+            now - ai::left_off::KEPT,
         ),
     ];
     for (sql, before) in statements {

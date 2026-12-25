@@ -362,6 +362,7 @@ async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: Us
     transcript.push(turn.message);
     if (!blank(turn.text)) said = turn.text;
     const sent = turn.calls.slice(0, CALLS_PER_REQUEST);
+    for (const [i, call] of sent.entries()) if (call.name === "left_off") sent[i] = await api.sealedLeftOff(call, (offer.left_off ??= []));
     stop.throwIfAborted();
     const { results } = await api.deviceToolCalls(offer.run_id, sent);
     const read: DeviceToolResult[] = [];

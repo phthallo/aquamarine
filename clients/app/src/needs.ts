@@ -4,7 +4,7 @@
 import { createSignal } from "solid-js";
 import { ApiError } from "./api";
 import type { Store } from "./store";
-import type { AiAction, AiRun, BrowserTask, FollowUp, RunFailure, StuckTask } from "./types";
+import type { AiAction, AiRun, BrowserTask, FollowUp, LeftOffItem, RunFailure, StuckTask } from "./types";
 import { followUps, stuckTasks } from "./task_agents";
 import { hostFor } from "./extensions/hosts";
 import { eventTimes } from "./event_times";
@@ -247,7 +247,7 @@ export interface ToStart { id: string; at: string; workflow_id: string; workflow
 // With the store generation they were fetched in, so another workspace's
 // questions never show. `capped`: workflows the member's monthly token or
 // daily run limit stopped, shaped as paused ones, with the limit's message.
-const [remote, setRemote] = createSignal<{ generation: number; items: RemoteQuestion[]; paused: PausedWorkflow[]; capped: PausedWorkflow[]; browser: BrowserNeed[]; toStart: ToStart[] }>({ generation: -1, items: [], paused: [], capped: [], browser: [], toStart: [] });
+const [remote, setRemote] = createSignal<{ generation: number; items: RemoteQuestion[]; paused: PausedWorkflow[]; capped: PausedWorkflow[]; browser: BrowserNeed[]; toStart: ToStart[]; leftOff: LeftOffItem[] }>({ generation: -1, items: [], paused: [], capped: [], browser: [], toStart: [], leftOff: [] });
 
 export function pausedWorkflows(store: Store): PausedWorkflow[] {
   const { generation, paused } = remote();
@@ -262,6 +262,20 @@ export function cappedWorkflows(store: Store): PausedWorkflow[] {
 export function workflowsToStart(store: Store): ToStart[] {
   const { generation, toStart } = remote();
   return store.stale(generation) ? [] : toStart;
+}
+
+// What AI runs chose not to propose. It waits for nothing, so it is not in
+// the count. The server can't compare a sealed title with what the member
+// has, so that is done here.
+export function leftOffItems(store: Store): LeftOffItem[] {
+  const { generation, leftOff } = remote();
+  if (store.stale(generation)) return [];
+  const key = (title: unknown) => String(title ?? "").trim().toLowerCase();
+  const had = new Set([
+    ...[...store.tasks.values()].filter((t) => t.status !== "done" && t.status !== "wont_do").map((t) => key(t.title)),
+    ...store.ai.proposals.filter((a) => a.tool === "tasks_create" || a.tool === "events_create").map((a) => key(a.arguments?.title))
+  ]);
+  return leftOff.filter((item) => item.data && !had.has(key(item.data.title)));
 }
 
 export function dropToStart(id: string) {
@@ -289,10 +303,11 @@ export function browserNeeds(store: Store): BrowserNeed[] {
 export async function refreshNeeds(store: Store) {
   const generation = store.generation;
   try {
-    const page = await store.api.get<{ items: ({ kind: "question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | { kind: "to_start" } & ToStart | { kind: "changes" })[] }>("/needs", { limit: "50" });
+    const page = await store.api.get<{ items: ({ kind: "question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | { kind: "to_start" } & ToStart | { kind: "changes" })[]; left_off?: LeftOffItem[] }>("/needs", { limit: "50" });
     if (store.stale(generation)) return;
     setRemote({
       generation,
+      leftOff: page.left_off ?? [],
       browser: page.items.filter((i): i is { kind: "browser" } & BrowserNeed => i.kind === "browser"),
       toStart: page.items.filter((i): i is { kind: "to_start" } & ToStart => i.kind === "to_start"),
       items: page.items.filter((i): i is { kind: "question" } & RemoteQuestion => i.kind === "question"),
