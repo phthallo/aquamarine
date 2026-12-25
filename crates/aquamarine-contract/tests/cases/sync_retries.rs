@@ -42,8 +42,18 @@ pub const CASES: &[Case] = &[
     ),
 ];
 
-/// In `AQUAMARINE_TODOIST_SYNC_URL` and `AQUAMARINE_SLACK_API_URL`.
-const PORT: u16 = 28787;
+/// The port in `AQUAMARINE_TODOIST_SYNC_URL`, or 28787. The server's
+/// `AQUAMARINE_SLACK_API_URL` must have the same one.
+fn port() -> Result<u16, String> {
+    let Ok(url) = std::env::var("AQUAMARINE_TODOIST_SYNC_URL") else {
+        return Ok(28787);
+    };
+    url.trim_end_matches("/todoist")
+        .rsplit(':')
+        .next()
+        .and_then(|port| port.parse().ok())
+        .ok_or_else(|| format!("AQUAMARINE_TODOIST_SYNC_URL has no port: {url}"))
+}
 
 #[derive(Default)]
 struct Item {
@@ -218,7 +228,7 @@ impl Services {
         let stop = Arc::new(AtomicBool::new(false));
         let requests: Arc<Mutex<Vec<Delivery>>> = Arc::default();
         let now = held.clone();
-        let listener = listen_raw(PORT, requests, stop.clone(), move |request, _| {
+        let listener = listen_raw(port()?, requests, stop.clone(), move |request, _| {
             let mut now = now.lock().unwrap();
             if request.head.starts_with("POST /todoist ") {
                 now.todoist(&request.body)
