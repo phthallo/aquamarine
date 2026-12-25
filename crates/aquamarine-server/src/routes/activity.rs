@@ -250,13 +250,14 @@ pub(crate) async fn list(
                UNION ALL SELECT id FROM pages WHERE account_id = $1 AND title ILIKE $8 \
                UNION ALL SELECT id FROM calendar_events WHERE account_id = $1 AND title ILIKE $8 \
                UNION ALL SELECT id FROM projects WHERE account_id = $1 AND name ILIKE $8)) \
-             AND (c.origin IS NULL OR c.origin NOT IN ('agent', 'mcp') OR NOT EXISTS ( \
+             AND (c.origin IS NULL OR c.origin NOT IN ('agent', 'mcp') OR NOT (EXISTS ( \
                SELECT 1 FROM ai_actions a WHERE a.account_id = c.account_id \
-               AND (a.applied_at BETWEEN c.created_at - interval '{COVERED_WITHIN}' \
-                 AND c.created_at + interval '{COVERED_WITHIN}' \
-                 OR (a.status = 'undone' AND a.updated_at BETWEEN \
-                   c.created_at - interval '{COVERED_WITHIN}' \
-                   AND c.created_at + interval '{COVERED_WITHIN}')))) \
+               AND a.applied_at BETWEEN c.created_at - interval '{COVERED_WITHIN}' \
+                 AND c.created_at + interval '{COVERED_WITHIN}') OR EXISTS ( \
+               SELECT 1 FROM ai_actions a WHERE a.account_id = c.account_id \
+               AND a.status = 'undone' AND a.updated_at BETWEEN \
+                 c.created_at - interval '{COVERED_WITHIN}' \
+                 AND c.created_at + interval '{COVERED_WITHIN}'))) \
            GROUP BY c.created_at, c.origin, c.client, c.writer_id, c.writer_identity_id \
          ), c_kinds AS ( \
            SELECT g.at, g.tie, g.n, g.change_ids, NULL::uuid[] AS action_ids, \
