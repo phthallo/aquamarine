@@ -680,7 +680,46 @@ pub(super) async fn run(
     if let Err(message) = agent::keep_day(&tool, &mut args, ws.zone) {
         return Ok(Err(format!("The step could not be run: {message}.")));
     }
-    boxed(|| record(pool, conn, by, &tool, args, saves, &ws)).await
+    let older = if tool.server.is_none() {
+        let workflow: Option<Uuid> = sqlx::query_scalar(
+            "SELECT workflow_id FROM ai_runs WHERE id = $1 AND NOT context ? 'replay'",
+        )
+        .bind(by.0)
+        .fetch_optional(&mut *conn)
+        .await?
+        .flatten();
+        super::same_section::waiting(&mut conn, &ws, (by.0, user, workflow), name, &args).await?
+    } else {
+        Vec::new()
+    };
+    let done = boxed(|| record(pool, conn, by, &tool, args, saves, &ws)).await?;
+    // Only now, so that the older change still waits when this one fails.
+    if done.is_ok() && !older.is_empty() {
+        replace(pool, account, name, &older).await?;
+    }
+    Ok(done)
+}
+
+/// Takes back waiting changes to a section of a note that a new one of the
+/// same tool says again.
+async fn replace(pool: &PgPool, account: Uuid, tool: &str, ids: &[Uuid]) -> Result<(), ApiError> {
+    let mut tx = pool.begin().await?;
+    // The server keeps no text of an encrypted note once it is decided.
+    let forget = toolbox::seals_note(&mut tx, account, tool).await?;
+    sqlx::query(
+        "UPDATE ai_actions SET status = 'replaced', updated_at = $2, \
+         arguments = CASE WHEN $3 THEN '{}'::jsonb ELSE arguments END, \
+         result = CASE WHEN $3 THEN NULL ELSE result END \
+         WHERE id = ANY($1) AND status = 'proposed'",
+    )
+    .bind(ids)
+    .bind(time::now())
+    .bind(forget)
+    .execute(&mut *tx)
+    .await?;
+    actions::forget_keyed(&mut tx, ids).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Records `tool` with `args` as a change of run `by`, and saves it at once

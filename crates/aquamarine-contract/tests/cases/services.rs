@@ -1042,7 +1042,9 @@ fn marks_from_before(env: &Env) -> Outcome {
         .split_once("\n\nUPDATE ")
         .ok_or("the migration marks nothing")?;
     let ws = env.workspace()?;
-    let mut records = Vec::new();
+    // A record made after its connection is pushed, and the push can reach the
+    // stand-in service of a later case.
+    let mut made = Vec::new();
     for (provider, there, expected) in [
         ("todoist", true, true),
         ("todoist", false, false),
@@ -1055,6 +1057,10 @@ fn marks_from_before(env: &Env) -> Outcome {
             _ => ("CalendarEvent", "calendar_events"),
         };
         let id = ws.create(&format!("/{table}"), event_on("Old", "2030-01-08"))?;
+        made.push((provider, there, expected, kind, table, id));
+    }
+    let mut records = Vec::new();
+    for (provider, there, expected, kind, table, id) in made {
         let pulled = there || kind == "CalendarEvent";
         env.exec(
             sqlx::query(
