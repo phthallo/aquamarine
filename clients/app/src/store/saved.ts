@@ -1,6 +1,7 @@
 import type { Calendar, CalendarDay, CalendarEvent, Page, Task, Today } from "../types";
 import { CORE, keysFor, loadedKeys, type Sealer } from "../collection_keys";
 import { EVENT_FIELDS, PAGE_FIELDS } from "../sealing";
+import type { BoxEntry } from "../box_entries";
 import { KEPT, KEPT_ID, TO_RUN } from "../capture";
 import { inTauri } from "../platform";
 import { storageOutbox } from "../outbox_db";
@@ -12,11 +13,11 @@ import { StoreViews } from "./views";
 const UNCHECKED = "This device couldn't check for files that haven't uploaded yet. Restart Aquamarine, then try again.";
 const CHANGES_UNCHECKED = "This device couldn't check for changes that haven't synced yet. Restart Aquamarine, then try again.";
 
-// What leaving deletes because it can't be sent: the ids of damaged files and
-// of entries in the phone's box that can't be added to the notes, and the keys
-// of lists of changes that this device can't open. The person has no other way
-// to delete them.
-export interface Unsendable { files: string[]; entries: string[]; changes: string[] }
+// What leaving deletes because it can't be sent: the ids of damaged files,
+// entries in the phone's box that can't be added to the notes, and the keys of
+// lists of changes that this device can't open. The person has no other way to
+// delete them.
+export interface Unsendable { files: string[]; entries: BoxEntry[]; changes: string[] }
 
 // How many changes that haven't synced a kept list holds: an outbox, or the
 // captures that aren't in a note. 0 for any other list, null for a damaged one.
@@ -490,25 +491,32 @@ export abstract class StoreSaved extends StoreViews {
     const read = keptWhere((s, _, user, id) => s === server && user === person && !attachments.undeleted.has(id)).catch(() => null);
     return Promise.race([read, new Promise<null>((resolve) => setTimeout(resolve, HOLD_WAIT, null))]);
   }
+  protected notesOf(account: string) {
+    return account === this.accountId ? "your notes" : `the notes of ${this.accounts.find((a) => a.id === account)?.name || "another workspace"}`;
+  }
+  protected boxEntries(entries: [string, string[]][]): BoxEntry[] {
+    return entries.flatMap(([account, ids]) => ids.map((id) => ({ id, notes: this.notesOf(account) })));
+  }
   // What leaving the open workspace, or `all` of them, deletes unsent.
   async unsendable(all: boolean): Promise<Unsendable> {
     const { attachments, accountId, phone } = this;
     const files = ((await this.keptFiles()) ?? []).filter((f) => (all || f.account === accountId) && attachments.unreadable.has(f.id)).map((f) => f.id);
     const box = phone?.refused.size ? await this.boxWaiting(all).catch(() => null) : null;
-    const entries = box?.entries.flatMap(([, ids]) => ids).filter((id) => phone!.refused.has(id)) ?? [];
-    const { damaged } = await this.changesWaiting().catch(() => ({ damaged: [] }));
+    const entries = this.boxEntries(box?.entries ?? []).filter(({ id }) => phone!.refused.has(id));
+    const { damaged } = await this.changesWaiting(all).catch(() => ({ damaged: [] }));
     return { files, entries, changes: damaged };
   }
-  // The person's changes for the open workspace that wait on this device, but
-  // not those `pending` counts: another window's, and captures that aren't in
-  // a note (`entries`). `damaged`: the keys of the lists that this device can't
-  // open. readOutbox takes a closed tab's changes over only with Web Locks. Of
-  // the browsers with the crypto.randomUUID that the app needs, only Firefox 95
-  // doesn't have them.
-  protected async changesWaiting() {
+  // The person's changes that wait on this device for the open workspace, or
+  // for `all` they are in, but not those `pending` counts: another window's,
+  // and captures that aren't in a note (the open workspace's are `entries`).
+  // `damaged`: the keys of the lists that this device can't open. readOutbox
+  // takes a closed tab's changes over only with Web Locks. Of the browsers with
+  // the crypto.randomUUID that the app needs, only Firefox 95 doesn't have them.
+  protected async changesWaiting(all: boolean) {
     const { server, person, accountId } = this;
     if (!server || !person || !accountId || this._outboxUnread) throw new Error(CHANGES_UNCHECKED);
-    const mine = new Set([accountId]);
+    // Another window may have joined or left one since this one asked.
+    const mine = new Set([accountId, ...(all ? (await this.api.me()).accounts.map((a) => a.id) : [])]);
     const count = async () => {
       await this.savesDone();
       await this.captureChat.settled;

@@ -10,6 +10,7 @@ import { PUSH_ACCOUNT } from "../push_state";
 import { clearNote, clearUndo } from "../notify";
 import { dropFiles, keptWhere, uploadLock } from "../upload_queue";
 import { SYNC_EVERY, FOCUSED_SYNC_EVERY, REFRESH_EVERY, RECENT_WORKSPACES, COPY, COPY_FORGOTTEN, type CopyForgotten, TAB_LOCK, baseOf, UNKNOWN_PERSON, lastPerson, webLocks, keptEntries, type Leave, HOLD_WAIT, SEND_WAIT, KEYCHAIN_TRIES, KEYCHAIN_LOCKED, within, keychain } from "./shared";
+import { notAdded } from "../box_entries";
 import { StoreSaved, unsentIn, type Unsendable } from "./saved";
 
 const BROWSER_SIGN_IN = "browser_sign_in";
@@ -549,8 +550,8 @@ export abstract class StoreSession extends StoreSaved {
 
   // Leaving drops what is still unsent for the workspace, so it is sent
   // first and the leave refused while any is left, but for what can't be sent
-  // and the person was `told` of. `all`: also the files and entries of the
-  // other workspaces.
+  // and the person was `told` of. `all`: also what waits for the other
+  // workspaces.
   protected async sendAllFirst(told: Unsendable, all = false) {
     // Asked before the flush: an entry that leaves the box after this is a
     // change by then.
@@ -575,16 +576,21 @@ export abstract class StoreSession extends StoreSaved {
       const n = ids.filter((entry) => !refused?.has(entry)).length;
       if (!n) continue;
       const here = id === this.accountId;
-      throw new Error(`${n === 1 ? "1 entry from the phone's box isn't" : `${n} entries from the phone's box aren't`} in ${here ? "your notes" : `the notes of ${nameOf(id)}`} yet. ${here ? `Try again once ${n === 1 ? "it is" : "they are"}` : `Open that workspace to add ${n === 1 ? "it" : "them"}`}.`);
+      throw new Error(`${n === 1 ? "1 entry from the phone's box isn't" : `${n} entries from the phone's box aren't`} in ${this.notesOf(id)} yet. ${here ? `Try again once ${n === 1 ? "it is" : "they are"}` : `Open that workspace to add ${n === 1 ? "it" : "them"}`}.`);
     }
     const [draft] = box.drafts;
     if (draft) throw new Error(draft === this.accountId ? "The phone's box has files you haven't saved. Save or clear them there, then try again." : `The phone's box has files for ${nameOf(draft)} you haven't saved. Open that workspace, then save or clear them in the box.`);
-    const changes = await this.changesWaiting();
+    const changes = await this.changesWaiting(all);
     refuseChanges(changes.waiting.get(this.accountId!));
     if (changes.entries) throw new Error(`${changes.entries === 1 ? "1 entry isn't" : `${changes.entries} entries aren't`} in your notes yet. Try again once ${changes.entries === 1 ? "it is, or discard it" : "they are, or discard them"} on Today.`);
+    const [elsewhere] = changes.waiting;
+    if (elsewhere) {
+      const [id, n] = elsewhere;
+      throw new Error(`${n === 1 ? `1 change in ${nameOf(id)} hasn't` : `${n} changes in ${nameOf(id)} haven't`} synced yet. Open that workspace to sync ${n === 1 ? "it" : "them"}.`);
+    }
     if (untold) throw new Error(`${untold === 1 ? "1 file that hasn't uploaded yet is damaged. Try again to delete it" : `${untold} files that haven't uploaded yet are damaged. Try again to delete them`} too.`);
-    const stuck = box.entries.flatMap(([, ids]) => ids).filter((id) => !told.entries.includes(id)).length;
-    if (stuck) throw new Error(`${stuck === 1 ? "1 entry from the phone's box couldn't be added to your notes. Try again to delete it" : `${stuck} entries from the phone's box couldn't be added to your notes. Try again to delete them`} too.`);
+    const stuck = this.boxEntries(box.entries).filter(({ id }) => !told.entries.some((entry) => entry.id === id));
+    if (stuck.length) throw new Error(`${notAdded(stuck).map(({ text }) => `${text}.`).join(" ")} Try again to delete ${stuck.length === 1 ? "it" : "them"} too.`);
     if (changes.damaged.some((key) => !told.changes.includes(key))) throw new Error("This device can't open some changes that haven't synced yet. Try again to delete them too.");
   }
 
