@@ -32,13 +32,14 @@ import { afterText, type Anchor, type SuggestHooks } from "../editor/suggest";
 import type { AiLines, AiLineValue } from "../editor/line_values";
 import { DOCK_LEFT, MARK_X, markHue, ROWS_AT, suggestionLane } from "../editor/marks";
 import { deviceLocale, editableNumber, typedValue, type Rates } from "../line_values/calc";
-import { forgetRemembered, lineKey, readValuesSpec, rememberedValue, rememberValue, valueLines, ValueSuggester, valueText, type Estimate, type RememberScope, type ValueLine, type ValuesSpec } from "../line_values/ai_values";
+import { lineKey, readValuesSpec, rememberedValue, rememberValue, valueLines, ValueSuggester, valueText, type Estimate, type RememberScope, type ValueLine, type ValuesSpec } from "../line_values/ai_values";
 import { currencyRates, wantRates } from "../line_values/rates";
 import { sumsOn } from "../line_values/setting";
 import { Calculator, CalendarDays, FileText, Hash, Link2, ListChecks, MessageCircle, RefreshCw, SpellCheck, Square, UserRound, type LucideProps } from "lucide-solid";
 import { SuggestCard, SuggestChip, SuggestItem, SuggestNote, SuggestRow, SuggestText, SuggestTitle, type CardAction } from "../ui/suggest-card";
 import { MarkDot, MarkTint, type TintBox } from "../ui/mark-dot";
 import { safeEdges } from "../ui/safe_edges";
+import { forgetRemembered } from "../note_words";
 import type { Component } from "solid-js";
 import { noteLinkParts, proseDates } from "../note_links";
 import { openTwin } from "../task_twin";
@@ -280,8 +281,19 @@ export const aiNoteKind = (pageId: string) => aiNoteKinds().get(pageId) ?? null;
 
 // The source of a note's suggestions from the store: its notes, tags and
 // People records, the settings, and the create flows.
-export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai?: () => void }, page: { pageId: Accessor<string | null>; self: Accessor<string[]>; anchor?: () => string | null; note?: Accessor<{ title: string; body: string }>; open: (link: { wiki?: string; href?: string; text?: string }) => void }): SuggestSource {
+export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai?: () => void }, page: { account?: string; pageId: Accessor<string | null>; self: Accessor<string[]>; anchor?: () => string | null; note?: Accessor<{ title: string; body: string }>; open: (link: { wiki?: string; href?: string; text?: string }) => void }): SuggestSource {
   const watched = useStore(store);
+  // The note's workspace. The note can stay open for a while after a switch
+  // to another one: what is kept from it still goes under its own, by the
+  // id it had there.
+  const account = page.account ?? store.accountId ?? "";
+  const moved = () => (store.accountId ?? "") !== account;
+  const openId = page.pageId;
+  let lastId = untrack(openId);
+  page = { ...page, pageId: () => {
+    const id = openId();
+    return moved() ? lastId : (lastId = id);
+  } };
   const [enabled, setEnabled] = createSignal(false);
   // Both are read again on every store change, a keystroke included. Equal
   // values must not notify: each notification recomputes the note's
@@ -296,14 +308,15 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
   const tiers = createMemo(() => JSON.stringify(watched().preferences.suggest_tiers ?? null));
   createEffect(on([suggestionSaves, page.pageId, () => watched().aiEnabled, tiers], () => {
     const current = ++asked;
+    if (moved()) return;
     setAutonomy(autonomyIn(store, page.pageId()));
     // An "off" doesn't wait for the settings below, which may ask the server.
     if (savedAiSuggestions(store) === "off") setAi((model) => ({ ...model, on: false }));
     void Promise.all([suggestionsOn(store), aiSuggestionsOn(store), notesSealed(store)]).then(([local, model, isSealed]) => {
-      if (current !== asked) return;
+      if (current !== asked || moved()) return;
       if (isSealed) {
-        forgetAnswers(store.accountId ?? "");
-        forgetRemembered(store.accountId ?? "");
+        forgetAnswers(account);
+        forgetRemembered(account);
       }
       setEnabled(local);
       setAi(model);
@@ -313,7 +326,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
   }));
   // Suggestions held for Needs you show in the note again once it is open.
   const opened = createMemo(page.pageId);
-  createEffect(on(opened, (id) => { if (id) openAskLater(store, store.serverId(id)); }));
+  createEffect(on(opened, (id) => { if (id) openAskLater(store, store.serverId(id), account); }));
   const notes = createMemo<Names>(() => watched().noteNames().map(({ page: p, aliases }) => ({ id: p.id, title: p.title, aliases })), [], { equals: sameNames });
   const tags = createMemo(() => (watched(), knownTags(store)), [], { equals: sameList });
   const self = createMemo(() => page.self().map((s) => s.trim()).filter(Boolean), [], { equals: sameList });
@@ -368,13 +381,13 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     load: () => {
       const id = page.pageId();
       if (!id) return [];
-      if (loaded?.id !== id) loaded = { id, list: loadAccepted(store, id, sealed()) };
+      if (loaded?.id !== id) loaded = { id, list: loadAccepted(store, id, account) };
       return loaded.list;
     },
     save: (list: Accepted[]) => {
       const id = page.pageId();
       if (!id) return;
-      saveAccepted(store, id, sealed(), list);
+      saveAccepted(store, id, sealed(), list, account);
       loaded = null;
     }
   };
@@ -394,9 +407,9 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     counts: () => suggestionCounts(store),
     count(kind, decision, of) {
       if (decision === "accepted") lastAccept = { kind, at: Date.now(), about: of };
-      countSuggestion(store, kind, decision === "accepted" || decision === "kept");
+      if (!moved()) countSuggestion(store, kind, decision === "accepted" || decision === "kept");
       const id = page.pageId();
-      if (id) recordDecision(store, id, kind, decision, { key: of.key, text: of.text.slice(0, 500), ...(of.about ? { about: of.about } : {}) });
+      if (id) recordDecision(store, id, kind, decision, { key: of.key, text: of.text.slice(0, 500), ...(of.about ? { about: of.about } : {}) }, account);
     },
     trust: {
       offer: (kind) => trustOffer(store, kind),
@@ -405,14 +418,14 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       drop: (kind) => dropAutonomy(store, kind),
       last: () => lastAccept
     },
-    askLater: (pageId, items) => keepAskLater(store, store.serverId(pageId), items, sealed()),
+    askLater: (pageId, items) => keepAskLater(store, store.serverId(pageId), items, sealed(), account),
     decisions() {
       const id = page.pageId();
-      return { note: id ? noteDecisions(store, id)() : [], people: dismissedPeople(store)() };
+      return { note: id ? noteDecisions(store, id, account)() : [], people: dismissedPeople(store, account)() };
     },
     saved(dismissed) {
       const id = page.pageId();
-      if (id) for (const d of [...dismissed].reverse()) if (d.data) recordDecision(store, id, d.kind, "dismissed", d.data);
+      if (id) for (const d of [...dismissed].reverse()) if (d.data) recordDecision(store, id, d.kind, "dismissed", d.data, account);
     },
     open(ref) {
       if (ref.kind === "note") page.open({ wiki: ref.title });
@@ -423,17 +436,17 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     request: (body) => store.api.aiSuggestions(body),
     values: {
       spec: () => readValuesSpec(properties(page.note?.().body ?? "").values),
-      account: () => store.accountId ?? "",
+      account: () => account,
       decided() {
         const id = page.pageId();
-        return id ? decidedValues(noteDecisions(store, id)()) : new Map();
+        return id ? decidedValues(noteDecisions(store, id, account)()) : new Map();
       },
       decide(key, decision, text, value) {
         const id = page.pageId();
-        if (id) recordDecision(store, id, "value", decision, { key, text: text.slice(0, 500), ...(value ? { number: value.number, unit: value.unit, ...(value.written ? { written: true } : {}) } : {}) });
+        if (id) recordDecision(store, id, "value", decision, { key, text: text.slice(0, 500), ...(value ? { number: value.number, unit: value.unit, ...(value.written ? { written: true } : {}) } : {}) }, account);
       }
     },
-    answers: (note) => (ai().on && !ai().sealed ? answerStore(store.accountId ?? "", note ? store.serverId(note) : null) : null),
+    answers: (note) => (ai().on && !ai().sealed ? answerStore(account, note ? store.serverId(note) : null) : null),
     // The day and time were read on the device, so the title, which may be
     // from an encrypted note, is not sent to be parsed.
     async more(kind, f, refs, onCreated) {
@@ -528,7 +541,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     checks: () => ai().on && checksOn(),
     dismissCheck(key, text) {
       const id = page.pageId();
-      if (id) recordDecision(store, id, "check", "dismissed", { key, text: text.slice(0, 500) });
+      if (id) recordDecision(store, id, "check", "dismissed", { key, text: text.slice(0, 500) }, account);
     },
     restore(kind, key) {
       const id = page.pageId();

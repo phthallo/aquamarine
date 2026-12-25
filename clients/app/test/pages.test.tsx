@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createRoot } from "solid-js";
 import { afterEach, beforeAll, describe, it, expect, vi, onTestFinished } from "vitest";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
@@ -11,7 +12,8 @@ import { EditorView } from "@codemirror/view";
 import { redo, undo } from "@codemirror/commands";
 import { encryptPages } from "./account_key_fixture";
 import * as cc from "../src/collection_crypto";
-import { CORE } from "../src/collection_keys";
+import { CORE, keysFor } from "../src/collection_keys";
+import { suggestSource } from "../src/screens/note_suggestions";
 import { saveAccepted } from "../src/screens/suggest_records";
 import { saveAutonomy, saveSuggestions } from "../src/suggest_setting";
 import { askLater, dismissAskLater } from "../src/ask_later";
@@ -1484,6 +1486,59 @@ describe("page", () => {
     await vi.waitFor(() => expect(marks()).toEqual(["monday"]));
     again.dispose!();
   }, 15000);
+
+  it("files what is left of an encrypted note under its own workspace when it closes after a switch to a plain one", async () => {
+    localStorage.clear();
+    onTestFinished(() => localStorage.clear());
+    for (const [k, v] of Object.entries({ server: "https://s", token: "tok", account: "a1" })) localStorage.setItem(k, v);
+    const sealed = fakeServer();
+    const plain = fakeServer({ pages: [{ id: "plain1", title: "Shopping", body: "", updated_at: "2026-11-01T10:00:00Z" }] });
+    const both = [{ id: "a1", name: "Personal", onboarded: true }, { id: "a2", name: "Work", onboarded: true }];
+    for (const server of [sealed, plain]) server.me.accounts = both;
+    plain.me.account = { ...plain.me.account, ...both[1] };
+    const store: Store = new Store(localStorage, { fetch: ((url: string, init?: RequestInit) => (store.accountId === "a2" ? plain : sealed).fetch(url, init)) as typeof fetch });
+    onTestFinished(() => store.stop());
+    await store.refresh();
+    const { id } = await encryptPages(sealed, store, "Call the landlord on friday\n\nWater the plants on friday\n");
+    for (const kind of ["task", "event"] as const) saveAutonomy(store, kind, "ask");
+    saveSuggestions(store, true);
+    await store.flush();
+    const screen = pageScreen(store, nav, id);
+    document.body.append(screen.el);
+    await showMode(screen, "Source");
+    await vi.waitFor(() => expect(matched(screen.el)).toEqual(["on friday", "on friday"]));
+
+    const { late, dispose } = createRoot((dispose) => ({ dispose, late: suggestSource(store, nav, { pageId: () => id, self: () => [], open: () => {} }) }));
+    onTestFinished(dispose);
+    await vi.waitFor(() => expect(late.on()).toBe(true));
+
+    await store.switchWorkspace("a2");
+    await store.refresh();
+    await keysFor(store).ready();
+    for (const kind of ["task", "event"] as const) saveAutonomy(store, kind, "ask");
+    screen.dispose!();
+    late.count("task", "dismissed", { key: "local|date|landlord", text: "Call the landlord" });
+    late.accepted.save([{ quote: "Ring the landlord", made: { type: "task", id: "t1" }, written: { title: "Ring the landlord" } }]);
+    const other = pageScreen(store, nav, "plain1");
+    document.body.append(other.el);
+    await showMode(other, "Source");
+    typeSource(other.el, "Buy milk on friday\n");
+    await vi.waitFor(() => expect(matched(other.el)).toEqual(["on friday"]));
+    other.dispose!();
+    saveAccepted(store, "plain1", false, []);
+    await wait(50);
+
+    expect(askLater(store).map((a) => a.about!.title)).toEqual(["Buy milk"]);
+    expect(localStorage.getItem("aquamarine.ask-later.a2")).toContain("Buy milk");
+    expect(plain.state.decisions).toEqual([]);
+    expect(Object.values({ ...localStorage }).join("\n")).not.toMatch(/landlord|plants/i);
+    await store.switchWorkspace("a1");
+    await store.refresh();
+    expect(askLater(store).map((a) => [a.pageId, a.about!.title])).toEqual([[id, "Call the landlord"], [id, "Water the plants"]]);
+    expect(late.accepted.load().map((a) => a.quote)).toEqual(["Ring the landlord"]);
+    await vi.waitFor(() => expect(sealed.state.decisions).toEqual([expect.objectContaining({ page_id: id, decision: "dismissed", ciphertext: expect.any(String) })]));
+    expect(JSON.stringify(sealed.state.decisions)).not.toMatch(/landlord/i);
+  }, 20000);
 
   const LEAD_IN_LIST = "Written before today.\nnext week i need to:\n- pay rent\n- call the landlord friday\n- book flights\n";
 

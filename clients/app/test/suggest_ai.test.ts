@@ -434,7 +434,7 @@ describe("AiSuggester", () => {
   });
 
   it("drops new people an earlier build held for Needs you", () => {
-    const store = { accountId: "a1", changed: () => {} } as unknown as Store;
+    const store = { accountId: "a1", read: () => JSON.stringify({ a1: {} }), changed: () => {} } as unknown as Store;
     const held = (kind: "person" | "task", text: string) => ({ key: `ai|${kind}|${text}`, kind, label: `${kind} · ${text}`, text });
     localStorage.setItem("aquamarine.ask-later.a1", JSON.stringify([held("person", "David Bowie"), held("task", "Call David")].map((a) => ({ ...a, pageId: "n1" }))));
     onTestFinished(() => localStorage.clear());

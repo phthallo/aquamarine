@@ -9,6 +9,7 @@ import { deviceKeys, type DeviceKey } from "./device_key";
 import { desktopBackend, openHeldOnDesktop, webBackend, type IdentityIndex, type IdentityKey, type KeyBackend, type KeyStatus, type SignedGrant, type TokenHolder, type WorkflowKeyRequest } from "./account_keys";
 import { inTauri } from "./platform";
 import { notice } from "./notify";
+import { PAGES, PINNED, unstoreWords } from "./note_words";
 
 export interface StoredRecord {
   id: string;
@@ -62,7 +63,6 @@ export interface KeyOwner {
 
 // Where versions before the keychain kept the private key, as PKCS8.
 const LEGACY_DEVICE_KEY = "collection_device_key";
-const PINNED = "encrypted_collections";
 const PAGE = 500;
 // The app's own install: pages and calendar events encrypt under its keys.
 export const CORE = "aquamarine";
@@ -221,15 +221,22 @@ export class CollectionKeys {
   // real one, and kept by that load), a synced plain one as plain.
   private storedPins(account: string | null): Record<string, number> | null {
     if (!account) return null;
-    let pins: unknown = null;
-    try {
-      pins = JSON.parse(this.owner.read(PINNED) || "{}")?.[account];
-    } catch { /* read as missing */ }
-    if (pins && typeof pins === "object") return { ...(pins as Record<string, number>) };
+    const pins = this.recordedPins(account);
+    if (pins) return pins;
     const copy = this.owner.deviceCopy?.() ?? null;
     if (copy === "plain") return {};
-    if (copy === "sealed") return { [`${CORE}|pages`]: 0, [`${CORE}|calendar_events`]: 0 };
-    return null;
+    if (copy !== "sealed") return null;
+    unstoreWords(account);
+    return { [`${CORE}|pages`]: 0, [`${CORE}|calendar_events`]: 0 };
+  }
+
+  private recordedPins(account: string): Record<string, number> | null {
+    try {
+      const pins = JSON.parse(this.owner.read(PINNED) || "{}")?.[account];
+      return pins && typeof pins === "object" ? { ...pins } : null;
+    } catch {
+      return null;
+    }
   }
 
   // Uses the workspace and API it started with, even if they change while
@@ -419,6 +426,7 @@ export class CollectionKeys {
       }
     }
     if (account === this.stateFor) this.pins = { ...pins };
+    if (PAGES in pins) unstoreWords(account);
     return pins;
   }
 
@@ -428,6 +436,19 @@ export class CollectionKeys {
   }
 
   encrypted(extensionId: string, collection: string) { return this.version(extensionId, collection) != null; }
+
+  // Whether notes may be kept in plain text right now. Reads storage, where
+  // another window may have recorded the encryption since this one's load.
+  get notesPlain() {
+    return !this.stateUnknown && !this.encrypted(CORE, "pages") && !(PAGES in (this.storedPins(this.owner.accountId) ?? {}));
+  }
+
+  // The same for any workspace: one that isn't open is known by its entry alone.
+  notesPlainIn(account: string) {
+    if (account === (this.owner.accountId ?? "")) return this.notesPlain;
+    const pins = this.recordedPins(account);
+    return !!pins && !(PAGES in pins);
+  }
 
   holds(extensionId: string, collection: string, version = this.version(extensionId, collection)) {
     this.current();

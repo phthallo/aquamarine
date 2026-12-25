@@ -1,5 +1,5 @@
-import { createSignal } from "solid-js";
 import { ApiError } from "../api";
+import { remembered, storeRemembered } from "../note_words";
 import { MAX_CHARS, MAX_PARAGRAPHS, paragraphHash } from "../ai_suggest";
 import { contextText, noteStructure, plainLine, typedText, type Block } from "../suggestions";
 import type { AiSuggestionAnswer, AiSuggestionRequest } from "../types";
@@ -86,21 +86,7 @@ export function valueText(v: Estimate, locale: NumberLocale) {
 // tracks the same thing gets the value without asking the model, on this
 // device only. The key holds the line's words, so nothing is kept in a
 // workspace whose notes are end-to-end encrypted.
-const REMEMBERED = "aquamarine.remembered-line-values";
-// The earlier store, kept for every workspace and spec alike.
-const OLD_REMEMBERED = "aquamarine.remembered-values";
 const REMEMBER_LIMIT = 500;
-const [remembered, setRemembered] = createSignal(loadRemembered());
-
-function loadRemembered(): Record<string, Estimate> {
-  try {
-    localStorage.removeItem(OLD_REMEMBERED);
-    const raw = JSON.parse(localStorage.getItem(REMEMBERED) ?? "{}");
-    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-  } catch {
-    return {};
-  }
-}
 
 // Where a remembered value applies. `sealed`: the workspace's notes are
 // encrypted, or that is not known yet.
@@ -111,19 +97,8 @@ const rememberKey = (scope: RememberScope, text: string) =>
 
 export function rememberedValue(scope: RememberScope, text: string): Estimate | null {
   if (scope.sealed) return null;
-  const v = remembered()[rememberKey(scope, text)];
+  const v = remembered()[rememberKey(scope, text)] as Estimate | undefined;
   return v && Number.isFinite(v.number) && typeof v.unit === "string" && v.unit ? v : null;
-}
-
-// Drops a workspace's values once its notes are found to be encrypted:
-// they were kept while it was not.
-export function forgetRemembered(account: string) {
-  const next = Object.fromEntries(Object.entries(remembered()).filter(([key]) => {
-    try { return JSON.parse(key)[0] !== account; } catch { return false; }
-  }));
-  if (Object.keys(next).length === Object.keys(remembered()).length) return;
-  setRemembered(next);
-  try { localStorage.setItem(REMEMBERED, JSON.stringify(next)); } catch { /* kept for this session */ }
 }
 
 // False where nothing may be kept.
@@ -133,9 +108,7 @@ export function rememberValue(scope: RememberScope, text: string, value: Estimat
   // Moved to the end, so the oldest are dropped first.
   const rest = { ...remembered() };
   delete rest[key];
-  const next = Object.fromEntries(Object.entries({ ...rest, [key]: value }).slice(-REMEMBER_LIMIT));
-  setRemembered(next);
-  try { localStorage.setItem(REMEMBERED, JSON.stringify(next)); } catch { /* kept for this session */ }
+  storeRemembered(Object.fromEntries(Object.entries({ ...rest, [key]: value }).slice(-REMEMBER_LIMIT)));
   return true;
 }
 

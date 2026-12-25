@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, onTestFinished } from "vitest";
 import { calculate, deviceLocale, editableNumber, typedValue, type CalcOptions, type Rates } from "../src/line_values/calc";
 import { placeValues } from "../src/editor/line_values";
 import { fromMarkdown } from "../src/editor/markdown_doc";
@@ -416,12 +416,62 @@ describe("remembered values", () => {
 
   it("drops a workspace's values once its notes turn out to be encrypted", async () => {
     localStorage.clear();
-    const { forgetRemembered, rememberValue, rememberedValue } = await fresh();
+    const { rememberValue, rememberedValue } = await fresh();
+    const { forgetRemembered } = await import("../src/note_words");
     rememberValue(plain, "secret lunch", { number: 900, unit: "kcal" });
     rememberValue({ ...plain, account: "a2" }, "toast", { number: 80, unit: "kcal" });
     forgetRemembered("a1");
     expect(Object.values({ ...localStorage }).join("\n")).not.toMatch(/secret/);
     expect(rememberedValue({ ...plain, account: "a2" }, "toast")).toEqual({ number: 80, unit: "kcal" });
+  });
+
+  const KEY = "aquamarine.remembered-line-values";
+  const PINNED = "encrypted_collections";
+  const at = (account: string, words: string) => JSON.stringify([account, "calories", "", words]);
+  const kcal = (number: number) => ({ number, unit: "kcal" });
+  const stored = () => Object.keys(JSON.parse(localStorage.getItem(KEY) ?? "{}"));
+
+  it("drops the values of every workspace recorded as encrypted as the app loads, signed out too", async () => {
+    localStorage.clear();
+    onTestFinished(() => localStorage.clear());
+    localStorage.setItem(PINNED, JSON.stringify({ a1: { "aquamarine|pages": 1 }, a2: {}, a3: { "aquamarine|calendar_events": 1 } }));
+    localStorage.setItem("aquamarine.remembered-values", JSON.stringify({ "secret plan": kcal(1) }));
+    localStorage.setItem(KEY, JSON.stringify({ [at("a1", "secret lunch")]: kcal(900), [at("a2", "toast")]: kcal(80), [at("a3", "tea")]: kcal(2), "secret snack": kcal(5), '"secret tea"': kcal(5) }));
+    vi.resetModules();
+    await import("../src/store");
+    expect(stored()).toEqual([at("a2", "toast"), at("a3", "tea")]);
+    expect(Object.values({ ...localStorage }).join("\n")).not.toMatch(/secret/);
+  });
+
+  it("forgets them in a window that is open when another one finds the encryption, and writes none back", async () => {
+    localStorage.clear();
+    onTestFinished(() => localStorage.clear());
+    const { rememberValue, rememberedValue } = await fresh();
+    rememberValue(plain, "secret lunch", kcal(900));
+    rememberValue({ ...plain, account: "a2" }, "toast", kcal(80));
+    // The other window recorded it and cleaned up; its events are on their way.
+    localStorage.setItem(PINNED, JSON.stringify({ a1: { "aquamarine|pages": 1 } }));
+    localStorage.setItem(KEY, JSON.stringify({ [at("a2", "toast")]: kcal(80) }));
+    rememberValue({ ...plain, account: "a2" }, "tea", kcal(2));
+    expect(stored()).toEqual([at("a2", "toast"), at("a2", "tea")]);
+    expect(rememberedValue(plain, "secret lunch")).toBeNull();
+    // An older window writes them back.
+    localStorage.setItem(KEY, JSON.stringify({ [at("a1", "secret lunch")]: kcal(900), [at("a2", "toast")]: kcal(80) }));
+    window.dispatchEvent(new StorageEvent("storage", { key: KEY }));
+    expect(stored()).toEqual([at("a2", "toast")]);
+    expect(rememberedValue(plain, "secret lunch")).toBeNull();
+    expect(rememberedValue({ ...plain, account: "a2" }, "toast")).toEqual(kcal(80));
+  });
+
+  it("forgets them on the storage event that says another window recorded the encryption", async () => {
+    localStorage.clear();
+    onTestFinished(() => localStorage.clear());
+    const { rememberValue, rememberedValue } = await fresh();
+    rememberValue(plain, "secret lunch", kcal(900));
+    localStorage.setItem(PINNED, JSON.stringify({ a1: { "aquamarine|pages": 1 } }));
+    window.dispatchEvent(new StorageEvent("storage", { key: PINNED }));
+    expect(rememberedValue(plain, "secret lunch")).toBeNull();
+    expect(stored()).toEqual([]);
   });
 });
 
