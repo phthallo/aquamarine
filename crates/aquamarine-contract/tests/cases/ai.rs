@@ -85,6 +85,7 @@ pub const CASES: &[Case] = &[
     ),
     case("ai/answer-blocks", answer_blocks),
     case("ai/capture-tasks-link-their-entry", capture_links_entry),
+    case("ai/capture-numbers-its-checkbox-lines", capture_lines),
     case(
         "ai/capture-in-encrypted-notes-keeps-no-prompt",
         capture_sealed_prompt,
@@ -6508,6 +6509,291 @@ fn capture_links_entry(env: &Env) -> Outcome {
         let _ = model.join();
     }
     result
+}
+
+/// The tasks the app saved from checkbox lines stand for the AI's tasks of
+/// those lines. One that was removed, before the run or while it reads, is not
+/// made again, and no other task takes its title.
+fn capture_lines(env: &Env) -> Outcome {
+    const MILK_MUM: &str = "- [ ] buy milk\n- [ ] call mum";
+    const MUM_MILK: &str = "- [ ] call mum\n- [ ] buy milk";
+    const PARTY: &str = "- [ ] plan party\n- [ ] buy milk";
+    const NESTED: &str = "- [ ] plan party\n  - [ ] invite friends";
+    let services = super::sources::Services::start()?;
+    let member = |local: bool| -> Result<Workspace, String> {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": services.at("/v1"), "model": "llama3", "local": local, "selected": true }),
+        )?;
+        Ok(ws)
+    };
+    let settled = |ws: &Workspace, about: &str, expected: &[&str]| -> Outcome {
+        let made: Vec<String> = env.scalar(
+            sqlx::query_scalar(
+                "SELECT coalesce(array_agg(title::text ORDER BY title::text COLLATE \"C\"), '{}') FROM tasks WHERE account_id = $1",
+            )
+            .bind(ws.account_id),
+        )?;
+        if made != expected {
+            return Err(format!("{about}: the tasks are {made:?}"));
+        }
+        Ok(())
+    };
+    let make = |title: &str, line: Option<usize>, parent: Option<&String>| {
+        let mut args = json!({ "title": title });
+        if let Some(line) = line {
+            args["line"] = json!(line);
+        }
+        if let Some(parent) = parent {
+            args["parent_id"] = json!(parent);
+        }
+        ("tasks_create".to_string(), args)
+    };
+
+    // (message, titles of the saved tasks, which are removed, whether the app
+    // leaves those out, what the model makes with each line and the saved task
+    // it is a subtask of, the tasks at the end)
+    type Told = (
+        &'static str,
+        [&'static str; 2],
+        &'static [usize],
+        bool,
+        &'static [(&'static str, Option<usize>, Option<usize>)],
+        &'static [&'static str],
+    );
+    let cases: [Told; 9] = [
+        (
+            MILK_MUM,
+            ["buy milk", "call mum"],
+            &[1],
+            false,
+            &[
+                ("Appeler maman", Some(2), None),
+                ("Acheter du lait", Some(1), None),
+            ],
+            &["Acheter du lait"],
+        ),
+        (
+            MUM_MILK,
+            ["call mum", "buy milk"],
+            &[0],
+            false,
+            &[("Call mum", Some(1), None), ("Buy milk", Some(2), None)],
+            &["buy milk"],
+        ),
+        // An older app doesn't say that a task was removed, so the task is
+        // made again, but the other one stays.
+        (
+            MUM_MILK,
+            ["call mum", "buy milk"],
+            &[0],
+            true,
+            &[("Call mum", Some(1), None), ("Buy milk", Some(2), None)],
+            &["Call mum", "buy milk"],
+        ),
+        (
+            PARTY,
+            ["plan party", "buy milk"],
+            &[],
+            false,
+            &[
+                ("Plan party", Some(1), None),
+                ("Invite friends", None, Some(0)),
+                ("Buy milk", Some(2), None),
+            ],
+            &["Invite friends", "buy milk", "plan party"],
+        ),
+        (
+            PARTY,
+            ["plan party", "buy milk"],
+            &[],
+            false,
+            &[("Invite friends", Some(2), Some(0))],
+            &["Invite friends", "buy milk", "plan party"],
+        ),
+        (
+            MUM_MILK,
+            ["call mum", "buy milk"],
+            &[0],
+            false,
+            &[("Call mum", None, None), ("Buy oat milk", None, None)],
+            &["Buy oat milk", "buy milk"],
+        ),
+        (
+            MUM_MILK,
+            ["call mum", "buy milk"],
+            &[],
+            false,
+            &[("Ring mum", Some(1), None), ("Ring dad", Some(1), None)],
+            &["Ring dad", "Ring mum", "buy milk"],
+        ),
+        (
+            NESTED,
+            ["plan party", "invite friends"],
+            &[],
+            false,
+            &[
+                ("Plan party", Some(1), None),
+                ("Invite friends", Some(2), Some(0)),
+                ("Order cake", Some(1), Some(0)),
+            ],
+            &["Order cake", "invite friends", "plan party"],
+        ),
+        (
+            NESTED,
+            ["plan party", "invite friends"],
+            &[1],
+            false,
+            &[
+                ("Freunde einladen", Some(2), Some(0)),
+                ("Invite friends", None, Some(0)),
+            ],
+            &["plan party"],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (message, saved, removed, older, makes, expected) in cases {
+        for during in [false, true] {
+            if during && (older || removed.is_empty()) {
+                continue;
+            }
+            let ws = member(false)?;
+            let mut ids = Vec::new();
+            for title in saved {
+                ids.push(ws.create("/tasks", json!({ "title": title }))?);
+            }
+            let remove = || -> Outcome {
+                for at in removed {
+                    ws.delete(&format!("/tasks/{}", ids[*at]))?.ok()?;
+                }
+                Ok(())
+            };
+            if !during {
+                remove()?;
+            }
+            let sent: Vec<&String> = (0..ids.len())
+                .filter(|at| !older || !removed.contains(at))
+                .map(|at| &ids[at])
+                .collect();
+            let turns = makes
+                .iter()
+                .map(|(title, line, parent)| vec![make(title, *line, parent.map(|at| &ids[at]))])
+                .collect();
+            services.ask_and(
+                &ws,
+                json!({ "prompt": message, "context": { "capture": true, "quick_task_ids": sent } }),
+                turns,
+                || if during { remove() } else { Ok(()) },
+            )?;
+            let about = format!("{message:?} and {makes:?}, removed during the run: {during}");
+            wrong.extend(settled(&ws, &about, expected).err());
+        }
+    }
+    if !wrong.is_empty() {
+        return Err(wrong.join("\n"));
+    }
+
+    // A saved task goes under the parent the model gives it, never under itself
+    // or one of its subtasks, and a parent that isn't there leaves it as it
+    // was. A task under one of a line's subtasks is not the line. The numbers
+    // come in the shapes that models send.
+    let ws = member(false)?;
+    let party = ws.create("/tasks", json!({ "title": "plan party" }))?;
+    let friends = ws.create("/tasks", json!({ "title": "invite friends" }))?;
+    let milk = ws.create("/tasks", json!({ "title": "buy milk" }))?;
+    let oats = ws.create("/tasks", json!({ "title": "oat milk", "parent_id": milk }))?;
+    let gone = ws.create("/tasks", json!({ "title": "gone" }))?;
+    ws.delete(&format!("/tasks/{gone}"))?.ok()?;
+    let read = |title: &str, line: Value, parent: &String| {
+        let args = json!({ "title": title, "line": line, "parent_id": parent });
+        vec![("tasks_create".to_string(), args)]
+    };
+    services.ask(
+        &ws,
+        json!({
+            "prompt": "- [ ] plan party\r\n  - [\t] invite friends\r\n- [ ] buy milk",
+            "context": { "capture": true, "quick_task_ids": [party, friends, milk] },
+        }),
+        vec![
+            read("Freunde einladen", json!([2]), &party),
+            read("Plan party", json!(1.0), &friends),
+            read("Compare prices", json!(3), &oats),
+            read("Milch kaufen", json!("3.0"), &gone),
+        ],
+    )?;
+    settled(
+        &ws,
+        "tasks given a parent",
+        &[
+            "Compare prices",
+            "Freunde einladen",
+            "Milch kaufen",
+            "oat milk",
+            "plan party",
+        ],
+    )?;
+    let parents: Vec<Option<String>> = env.scalar(
+        sqlx::query_scalar(
+            "SELECT array_agg(p.title::text ORDER BY t.title::text COLLATE \"C\") \
+             FROM tasks t LEFT JOIN tasks p ON p.id = t.parent_id WHERE t.account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    let expected = [
+        Some("oat milk"),
+        Some("plan party"),
+        None,
+        Some("Milch kaufen"),
+        None,
+    ];
+    if parents.iter().map(Option::as_deref).ne(expected) {
+        return Err(format!("the parents are {parents:?}"));
+    }
+
+    // The model is told each line's number. A task that was removed before it
+    // was sent has no id, and a retry isn't sent any.
+    let ws = member(false)?;
+    let milk = ws.create("/tasks", json!({ "title": "buy milk" }))?;
+    let failed = services.ask(
+        &ws,
+        json!({ "prompt": MUM_MILK, "context": { "capture": true, "quick_task_ids": [null, milk] } }),
+        vec![],
+    )?;
+    let asked = services.last_asked().to_string();
+    if !asked.contains("1. call mum\\n2. buy milk") {
+        return Err(format!("the lines have no numbers: {asked}"));
+    }
+    env.exec(
+        sqlx::query("UPDATE ai_runs SET status = 'failed' WHERE id::text = $1")
+            .bind(failed.clone()),
+    )?;
+    services.ask(
+        &ws,
+        json!({ "prompt": MUM_MILK, "retries": failed, "context": { "capture": true } }),
+        vec![
+            vec![make("Appeler maman", Some(1), None)],
+            vec![make("Acheter du lait", Some(2), None)],
+        ],
+    )?;
+    settled(&ws, "a retried run", &["Acheter du lait"])?;
+
+    // A device that drives the run sends each call in a request of its own.
+    let ws = member(true)?;
+    let mum = ws.create("/tasks", json!({ "title": "call mum" }))?;
+    let run = ws.create(
+        "/ai/runs",
+        json!({ "prompt": "- [ ] call mum", "context": { "capture": true, "quick_task_ids": [mum] } }),
+    )?;
+    for title in ["Ring mum", "Ring dad"] {
+        let (name, arguments) = make(title, Some(1), None);
+        ws.post(
+            &format!("/ai/runs/{run}/tool_calls"),
+            json!({ "calls": [{ "id": title, "name": name, "arguments": arguments }] }),
+        )?
+        .ok()?;
+    }
+    settled(&ws, "a device's run", &["Ring dad", "Ring mum"])
 }
 
 /// A capture run made after the notes are encrypted keeps its prompt, and

@@ -417,6 +417,23 @@ impl Services {
         self.started(ws, turns, || ws.create("/ai/runs", question))
     }
 
+    /// Asks as `ask` does, and runs `meanwhile` once the run is accepted and
+    /// before the model answers.
+    pub(super) fn ask_and(
+        &self,
+        ws: &Workspace,
+        question: Value,
+        turns: Vec<Calls>,
+        meanwhile: impl FnOnce() -> Outcome,
+    ) -> Result<String, String> {
+        self.started(ws, turns, || {
+            let _held = self.script.lock().unwrap();
+            let run = ws.create("/ai/runs", question)?;
+            meanwhile()?;
+            Ok(run)
+        })
+    }
+
     /// Sets the model's next turns.
     pub(super) fn next(&self, turns: Vec<Calls>) {
         *self.script.lock().unwrap() = turns.into();

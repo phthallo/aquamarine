@@ -97,9 +97,9 @@ const CONTEXT_SCALARS: &[&str] = &[
 // question into a capture run, which saves changes at once.
 const CONTEXT_OF_CONVERSATION: &[&str] = &["light", "capture"];
 // `quick_task_ids`: in a capture run, the tasks the app already made from
-// the message's checkbox lines; the run updates them instead of making them
-// again. `days`: dates as `YYYY-MM-DD`. `records`: extension records as
-// `<extension>/<collection>/<id>`.
+// the message's checkbox lines, or null for a removed one; the run updates
+// them instead of making them again. `days`: dates as `YYYY-MM-DD`.
+// `records`: extension records as `<extension>/<collection>/<id>`.
 const CONTEXT_LISTS: &[&str] = &[
     "task_ids",
     "event_ids",
@@ -1070,21 +1070,29 @@ async fn journal_entry(
     Ok(())
 }
 
-/// Keeps `quick_task_ids` only in a capture run, and only the workspace's
-/// own tasks, in the order sent.
+/// Keeps `quick_task_ids` only in a capture run, in the order sent, with null
+/// for one that is no task of the workspace now, so that each keeps its
+/// line's place. A retry has those of the first run, as it isn't sent them.
 async fn quick_tasks(
     conn: &mut PgConnection,
     account: Uuid,
+    retry_of: Option<Uuid>,
     context: &mut Map<String, Value>,
 ) -> Result<(), ApiError> {
-    let sent: Vec<Uuid> = context
-        .remove("quick_task_ids")
-        .and_then(|ids| ids.as_array().cloned())
-        .unwrap_or_default()
+    let mut sent = context.remove("quick_task_ids");
+    if let Some(first) = retry_of {
+        sent = sqlx::query_scalar("SELECT context -> 'quick_task_ids' FROM ai_runs WHERE id = $1")
+            .bind(first)
+            .fetch_one(&mut *conn)
+            .await?;
+    } else if context.get("capture").and_then(params::boolean) != Some(true) {
+        return Ok(());
+    }
+    let sent: Vec<Option<Uuid>> = super::workspace::array(sent.as_ref())
         .iter()
-        .filter_map(|id| Uuid::parse_str(&params::to_s(id)).ok())
+        .map(|id| Uuid::parse_str(&params::to_s(id)).ok())
         .collect();
-    if sent.is_empty() || context.get("capture").and_then(params::boolean) != Some(true) {
+    if sent.is_empty() {
         return Ok(());
     }
     let known: Vec<Uuid> =
@@ -1093,14 +1101,11 @@ async fn quick_tasks(
             .bind(&sent)
             .fetch_all(&mut *conn)
             .await?;
-    let kept: Vec<String> = sent
-        .iter()
-        .filter(|id| known.contains(id))
-        .map(Uuid::to_string)
+    let kept: Vec<Option<Uuid>> = sent
+        .into_iter()
+        .map(|id| id.filter(|id| known.contains(id)))
         .collect();
-    if !kept.is_empty() {
-        context.insert("quick_task_ids".into(), json!(kept));
-    }
+    context.insert("quick_task_ids".into(), json!(kept));
     Ok(())
 }
 
@@ -1312,7 +1317,7 @@ async fn create(
         return Ok(refused(why));
     }
     journal_entry(&mut tx, ctx.account.id, &mut context).await?;
-    quick_tasks(&mut tx, ctx.account.id, &mut context).await?;
+    quick_tasks(&mut tx, ctx.account.id, retry_of, &mut context).await?;
     if context.get("capture").and_then(params::boolean) != Some(true) {
         context.remove("destinations");
         context.remove("written_at");

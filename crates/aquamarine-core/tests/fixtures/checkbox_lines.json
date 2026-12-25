@@ -1,0 +1,18 @@
+{
+  "cases": [
+    { "name": "a dash", "text": "- [ ] call mum", "lines": ["call mum"] },
+    { "name": "no dash, no space in the box", "text": "[ ] call mum\n\n-[] buy milk", "lines": ["call mum", "buy milk"] },
+    { "name": "indented", "text": "- [ ] plan party\n  - [ ] invite friends \n\t- [ ] order cake", "lines": ["plan party", "invite friends", "order cake"] },
+    { "name": "beside other text", "text": "felt tired today\n- [ ] call mum", "lines": ["call mum"] },
+    { "name": "Windows line ends", "text": "- [ ] call mum\r\n- [ ] buy milk\r\nfelt tired", "lines": ["call mum", "buy milk"] },
+    { "name": "a tab in the box", "text": "- [\t] call mum\n- [ ] buy milk", "lines": ["call mum", "buy milk"] },
+    { "name": "a no-break space in the box", "text": "- [\u00a0] call mum", "lines": ["call mum"] },
+    { "name": "a byte order mark", "text": "felt tired\n\ufeff- [ ] call mum", "lines": ["call mum"] },
+    { "name": "a next line character after the box", "text": "felt tired\n- [ ]\u0085call mum", "lines": [] },
+    { "name": "other line ends inside a line", "text": "- [ ] call\rmum\n- [ ] buy\u2028milk\n- [ ] pay rent", "lines": ["pay rent"] },
+    { "name": "two spaces in the box", "text": "- [  ] call mum", "lines": [] },
+    { "name": "no box", "text": "call mum tomorrow", "lines": [] },
+    { "name": "no words", "text": "felt tired\n- [ ]", "lines": [] },
+    { "name": "ticked", "text": "- [x] done already", "lines": [] }
+  ]
+}

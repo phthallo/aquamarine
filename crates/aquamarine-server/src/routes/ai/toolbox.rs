@@ -566,6 +566,9 @@ pub(super) async fn own_tools(
     Ok(tools)
 }
 
+/// The argument [`Toolbox::numbering_lines`] adds. It is never saved.
+pub(super) const LINE: &str = "line";
+
 pub(super) struct Toolbox {
     tools: Vec<Tool>,
     /// Other services' tools, which `find_tools` answers and `call_tool`
@@ -1456,6 +1459,16 @@ impl Toolbox {
 
     pub(super) fn files(&self) -> bool {
         self.files && !self.bare
+    }
+
+    /// Lets `tasks_create` name the checkbox line that a task is from.
+    pub(super) fn numbering_lines(&mut self) {
+        if let Some(create) = self.tools.iter_mut().find(|t| t.name == "tasks_create") {
+            create.input_schema["properties"][LINE] = json!({
+                "type": "integer", "minimum": 1,
+                "description": "The number in <checkbox_lines> of the line this task comes from. Leave it out for a task from other text and for a subtask with no line of its own",
+            });
+        }
     }
 
     pub(super) fn leaving_off(&mut self) {

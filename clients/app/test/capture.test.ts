@@ -10,6 +10,8 @@ import type { Nav } from "../src/screens/shell";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
 import { File as NodeFile } from "node:buffer";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 // The fake server's today.
 beforeEach(() => {
@@ -397,6 +399,8 @@ describe("capture chat checkbox lines with the AI on", () => {
       const path = new URL(String(input)).pathname.replace(/^\/api\/v1/, "");
       if (init.method === "POST") order.push(path);
       if (path === "/ai/settings") return new Response(JSON.stringify({ ai_enabled: true, providers: [provider], servers: [] }));
+      // The server lists only the tasks that aren't subtasks.
+      if (path === "/tasks" && (init.method ?? "GET") === "GET") return Response.json(server.state.tasks.filter((t: { parent_id?: string }) => !t.parent_id));
       if (path === "/ai/runs" && init.method === "POST" && run === "waits") await finish();
       if (path === "/ai/runs" && init.method === "POST" && run === "fails") return new Response(JSON.stringify({ error: "The provider is down." }), { status: 502 });
       if (path === "/ai/runs" && init.method === "POST" && run === "hangs") return new Promise<Response>(() => {});
@@ -468,6 +472,45 @@ describe("capture chat checkbox lines with the AI on", () => {
     await store.flush();
     expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["pay rent"]);
     expect(store.captureChat.messages[0].tasks).toBe(1);
+    store.stop();
+  });
+
+  it("deletes a task that the AI put under another line's task on Undo, and Redo makes both again", async () => {
+    const nesting = { id: "a1", tool: "tasks_update", summary: "Change task", arguments: { parent_id: "" } };
+    const { store, server } = await quickChat([nesting], "applies");
+    clearUndo();
+    const run = store.api.aiRun.bind(store.api);
+    vi.spyOn(store.api, "aiRun").mockImplementationOnce((...sent) => {
+      // `quickChat` has the first task changed.
+      const [party, friends] = server.state.tasks;
+      nesting.arguments.parent_id = party.id;
+      server.state.tasks = [friends, party];
+      return run(...sent);
+    });
+    await store.captureChat.send("- [ ] plan party\n  - [ ] invite friends");
+    await store.flush();
+    await undoLast();
+    await store.flush();
+    expect(server.state.tasks).toEqual([]);
+    await redoLast();
+    await store.flush();
+    const [party, friends] = server.state.tasks;
+    expect([party, friends]).toMatchObject([{ title: "plan party" }, { title: "invite friends", parent_id: party.id }]);
+    store.stop();
+  });
+
+  it("takes a one-line message out of the note when the AI put its task under another one", async () => {
+    const nesting = { id: "a1", tool: "tasks_update", summary: "Change task", arguments: { parent_id: "old" } };
+    const { store, server } = await quickChat([nesting], "applies");
+    const run = store.api.aiRun.bind(store.api);
+    vi.spyOn(store.api, "aiRun").mockImplementationOnce((...sent) => {
+      server.state.tasks.push({ id: "old", title: "plan party", status: "inbox", tags: [] });
+      return run(...sent);
+    });
+    await store.captureChat.send("- [ ] invite friends");
+    await store.flush();
+    expect(server.state.tasks[0]).toMatchObject({ title: "invite friends", parent_id: "old" });
+    expect(server.state.pages.find((p: { id: string }) => p.id === "p1")!.body).not.toContain("invite friends");
     store.stop();
   });
 
@@ -673,6 +716,41 @@ describe("capture chat filing", () => {
     await store.flush();
     expect(server.state.tasks).toMatchObject([{ title: "ask the florist about peonies", project_id: "w1" }]);
     expect(store.captureChat.messages[0].filed).toMatchObject({ task: { made: false } });
+    store.stop();
+  });
+
+  it("makes a task from each checkbox line that the server counts", async () => {
+    const { cases } = JSON.parse(readFileSync(resolve(__dirname, "../../../crates/aquamarine-core/tests/fixtures/checkbox_lines.json"), "utf8"));
+    localStorage.clear();
+    const { store, server } = await chat([]);
+    server.me.user.ai_enabled = false;
+    await store.refresh();
+    const made = vi.spyOn(store, "capture");
+    for (const { name, text, lines } of cases) {
+      made.mockClear();
+      await store.captureChat.send(text);
+      expect(made.mock.calls.map(([line]) => line), name).toEqual(lines);
+    }
+    store.stop();
+  });
+
+  it("makes no task for a project from a line whose task Undo deleted", async () => {
+    localStorage.clear();
+    clearUndo();
+    const { store, server } = await chat([filing("project", "w1")], [], { projects: [{ id: "w1", name: "Wedding", position: 1 }] });
+    server.state.tasks = [];
+    const run = store.api.aiRun.bind(store.api);
+    vi.spyOn(store.api, "aiRun").mockImplementation(async (...sent) => {
+      await undoLast();
+      return run(...sent);
+    });
+    await store.captureChat.send("long day\n- [ ] ask the florist about peonies");
+    await store.flush();
+    expect(server.state.tasks).toEqual([]);
+    expect(store.captureChat.messages[0].filed).toBeFalsy();
+    await redoLast();
+    await store.flush();
+    expect(server.state.tasks).toMatchObject([{ title: "ask the florist about peonies" }]);
     store.stop();
   });
 
