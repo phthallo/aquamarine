@@ -17704,6 +17704,7 @@ fn workflow_key_after_read(env: &Env) -> Outcome {
         let calls = |calls: Vec<Value>| json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": calls } }] });
         let search = |id: &str, query: &str| call(id, "web_search", json!({ "query": query }));
         let task = |id: &str, title: &str| call(id, "tasks_create", json!({ "title": title }));
+        let notify = |id: &str, title: &str| call(id, "notify_me", json!({ "title": title }));
         let read = |id: &str| call(id, "notes_get", json!({ "id": note }));
         let done = json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Done." } }] });
         let answers: Vec<&'static str> = [
@@ -17719,6 +17720,7 @@ fn workflow_key_after_read(env: &Env) -> Outcome {
                     "notes_append",
                     json!({ "id": note, "text": "MARK-SEALED" }),
                 ),
+                notify("n1", "MARK-HELD-NOTICE"),
             ]),
             done.clone(),
             // The search and the save come before the read in one turn.
@@ -17739,6 +17741,7 @@ fn workflow_key_after_read(env: &Env) -> Outcome {
                     "notes_append",
                     json!({ "id": published, "text": "MARK-PUBLIC" }),
                 ),
+                notify("n2", "MARK-SENT-NOTICE"),
             ]),
             done,
         ]
@@ -17826,9 +17829,13 @@ fn workflow_key_after_read(env: &Env) -> Outcome {
             (json!("applied"), json!(false)),
             (json!("proposed"), json!(false)),
             (json!("proposed"), json!(true)),
+            (json!("proposed"), json!(false)),
         ];
         if statuses(&first) != expected {
             return Err(format!("the changes stand as {:?}", statuses(&first)));
+        }
+        if !notified(ws, &ws.token, "workflow_notice")?.is_empty() {
+            return Err("a notification was sent after the read, without the permission".into());
         }
         first.same("/actions/1/arguments/title", json!("MARK-LATE"))?;
         let lines = searched()?;
@@ -17926,12 +17933,17 @@ fn workflow_key_after_read(env: &Env) -> Outcome {
             (json!("applied"), json!(false)),
             (json!("applied"), json!(false)),
             (json!("proposed"), json!(false)),
+            (json!("applied"), json!(false)),
         ];
         if statuses(&allowed) != expected {
             return Err(format!(
                 "the permitted changes stand as {:?}",
                 statuses(&allowed)
             ));
+        }
+        let told = notified(ws, &ws.token, "workflow_notice")?;
+        if told.len() != 1 || told[0]["title"] != json!("MARK-SENT-NOTICE") {
+            return Err(format!("the permitted notification: {told:?}"));
         }
         let lines = searched()?;
         if lines.len() != 2 || !lines[1].contains("MARK-PERMITTED") {
@@ -17946,7 +17958,7 @@ fn workflow_key_after_read(env: &Env) -> Outcome {
             ),
             (
                 "workflow_key_saved",
-                "Digest saved 2 changes outside encrypted data after reading it",
+                "Digest saved 3 changes outside encrypted data after reading it",
             ),
         ] {
             let told = notified(ws, &ws.token, kind)?;

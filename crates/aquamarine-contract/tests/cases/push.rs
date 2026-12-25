@@ -426,8 +426,8 @@ fn decided(env: &Env) -> Outcome {
 }
 
 /// A second title of one run alerts the device that already showed the first,
-/// also while the push to another device waits to be tried again. That one
-/// then brings both titles.
+/// also while the push to another device waits to be tried again. A third
+/// title brings no further alert. The late push then counts all three.
 fn more(env: &Env) -> Outcome {
     let kim = with_model(env)?;
     let (phone, laptop) = (Device::new()?, Device::new()?);
@@ -484,7 +484,12 @@ fn more(env: &Env) -> Outcome {
             json!({ "calls": tells("Rent is due") }),
         )?
         .same("/results/0/is_error", json!(false))?;
-        until("the second push to the laptop", &|| reached(2))
+        until("the second push to the laptop", &|| reached(2))?;
+        kim.post(
+            &format!("/ai/runs/{run}/tool_calls"),
+            json!({ "calls": tells("Lee moved lunch") }),
+        )?
+        .same("/results/0/is_error", json!(false))
     })?;
     phone.status.store(201, Ordering::Relaxed);
     env.exec(
@@ -495,9 +500,15 @@ fn more(env: &Env) -> Outcome {
         )
         .bind(kim.account_id),
     )?;
-    let both = ["Water the ferns", "Water the ferns and 1 more"];
-    expect_titles(&laptop.messages(&kim)?, &both)?;
-    expect_titles(&phone.messages(&kim)?, &both)
+    let first = "Water the ferns";
+    expect_titles(
+        &phone.messages(&kim)?,
+        &[first, "Water the ferns and 2 more"],
+    )?;
+    expect_titles(
+        &laptop.messages(&kim)?,
+        &[first, "Water the ferns and 1 more"],
+    )
 }
 
 /// Signing out ends the subscription, and so does a push service that says

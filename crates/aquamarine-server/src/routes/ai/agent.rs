@@ -1684,7 +1684,9 @@ impl Calls<'_> {
                 if let Some(workflow) = reads {
                     keyed_reads(&mut conn, run, workflow, ws.zone).await?;
                 }
-                let now = (saves || drafts(&run.context)).then_some(pool);
+                let at_once =
+                    saves || drafts(&run.context) || notifies_now(&run.context, &call.name);
+                let now = at_once.then_some(pool);
                 let _turn = if call.name == about::TOOL {
                     drop(conn);
                     let turn = about::turn().await;
