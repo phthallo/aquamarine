@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeAll } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -57,6 +57,8 @@ async function shell(hash: string, tasks: object[] = [], more: Record<string, un
   await wait(30);
   return { server, store, root, dispose };
 }
+
+afterEach(() => vi.useRealTimers());
 
 describe("right-clicking in the shell", () => {
   it("opens a task's actions on its row, and Mark done completes it", async () => {
@@ -169,6 +171,7 @@ describe("right-clicking in the shell", () => {
   });
 
   it("deletes an event from its calendar block", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T10:00:00Z") });
     const { server, store, root, dispose } = await shell("#/calendar");
     const block = () => root.querySelector<HTMLElement>('[data-ref="event:e1"]');
     await vi.waitFor(() => expect(block()).not.toBeNull());

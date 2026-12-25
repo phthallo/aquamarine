@@ -224,6 +224,7 @@ export function paletteSearch(props: SearchProps) {
         ];
       } catch {
         // Local matches stand on their own when the server is unreachable.
+        if (mine !== generation) return;
       }
       const add = () => {
         if (mine !== generation) return;

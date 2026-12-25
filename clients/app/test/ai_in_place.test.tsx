@@ -300,6 +300,7 @@ describe("AI changes in place", () => {
   it("draws a proposed repeating event on each day it falls on, and decides it as one change", async () => {
     // Monday to Sunday of one week, whatever day the suite runs on.
     const week = ["2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22"];
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${week[1]}T09:30:00Z`) });
     const event = { title: "Revision", starts_at: `${week[1]}T10:00:00`, ends_at: `${week[1]}T11:00:00`, recurrence: "FREQ=DAILY;COUNT=5", excluded_dates: [week[3]] };
     const { store, applied } = await ask("calendar", [{ id: "a1", tool: "events_create", summary: "Add event “Revision”", arguments: event }], { server: { today: week[1], preferences: { timezone: "UTC" } } });
     const blocks = () => [...content().querySelectorAll<HTMLElement>(".col .block.ai-pending")];
