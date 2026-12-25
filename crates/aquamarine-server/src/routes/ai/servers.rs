@@ -22,7 +22,7 @@ use uuid::Uuid;
 use super::catalog::{self, Service};
 use super::mcp::{self, Client, Failure};
 use super::{
-    decrypt, github, http_config, internal, oauth, require_ai_enabled, set_secret, settings,
+    decrypt, github, http_config, internal, mail, oauth, require_ai_enabled, set_secret, settings,
     sources, text_param,
 };
 use crate::auth::{Controller, Ctx, Rule};
@@ -172,6 +172,17 @@ impl Stored {
     pub(super) fn signed_out(&self, error: &str) -> bool {
         error == format!("Sign in to {} first.", self.name())
             || error == format!("{} needs you to sign in again.", self.name())
+    }
+
+    /// What `call_tool` answers when the server refuses the call with a 401
+    /// or 403 that no new token helps with.
+    pub(super) fn denied(&self) -> String {
+        let name = self.name();
+        match self.auth_kind() {
+            "oauth" => mail::no_permission(name),
+            "header" => format!("{name} refused its key."),
+            _ => format!("{name} refused access."),
+        }
     }
 
     pub(super) fn host(&self) -> String {
@@ -1053,6 +1064,7 @@ fn connected<T>(
         Ok(answer) => Ok(answer),
         Err(Failure::SignIn) => Err(format!("{name} needs you to sign in again.")),
         Err(Failure::Refused(message)) => Err(message),
+        Err(Failure::Denied) => Err(server.denied()),
         Err(Failure::Message(message)) => Err(answered_with(&message)),
     }
 }

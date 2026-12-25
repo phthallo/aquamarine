@@ -714,7 +714,9 @@ async fn blame_sign_in(pool: &PgPool, user: Uuid, tool: &str, error: &str, at: &
     let servers = servers::of_user(&mut conn, user).await.unwrap_or_default();
     let blamed = servers.iter().find(|server| {
         tool.starts_with(&format!("{}__", server.slug()))
-            && (server.signed_out(error) || error == mail::no_permission(server.name()))
+            && (server.signed_out(error)
+                || error == mail::no_permission(server.name())
+                || error == server.denied())
     });
     if let Some(server) = blamed {
         at.cause = Some(Cause::SignIn);

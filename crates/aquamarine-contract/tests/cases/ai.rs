@@ -1953,8 +1953,8 @@ fn server_oauth_sign_in(env: &Env) -> Outcome {
 
 const FRESH_TOKENS: &str = r#"{"access_token":"contract-fresh","token_type":"Bearer","refresh_token":"contract-refresh-2"}"#;
 
-/// [`oauth_stub`] in one of three phases: 0, tokens work; 1, only the
-/// refreshed token works; 2, nothing works.
+/// [`oauth_stub`] in one of four phases: 0, tokens work; 1, only the
+/// refreshed token works; 2, nothing works; 3, every call is forbidden.
 fn expiring_stub(
     port: u16,
     phase: std::sync::Arc<std::sync::atomic::AtomicU8>,
@@ -1972,6 +1972,7 @@ fn expiring_stub(
             }
             ["POST", "/mcp"] => match (phase, request.header("authorization")) {
                 (0, _) | (1, Some("Bearer contract-fresh")) => (200, MCP_ANSWER),
+                (3, _) => (403, "{}"),
                 _ => (401, "{}"),
             },
             _ => stub(request, seen),
@@ -2147,7 +2148,8 @@ fn sign_in_offered(env: &Env) -> Outcome {
 /// refresh token for a new one, keeps it and asks again. When the
 /// authorization server refuses the refresh token, the tokens are dropped
 /// and the server needs a new sign-in. A workflow whose tool step meets that,
-/// in the call or because the tool is already gone, saves it as the cause.
+/// in the call or because the tool is already gone, saves it as the cause. So
+/// does one whose server forbids the call or refuses the member's key.
 fn server_oauth_refresh(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
     use std::sync::{Arc, Mutex};
@@ -2165,6 +2167,12 @@ fn server_oauth_refresh(env: &Env) -> Outcome {
             json!({ "name": "Wiki", "url": format!("http://127.0.0.1:{port}/mcp"), "auth_kind": "oauth" }),
         )?;
         sign_in_to(&ws, &id)?;
+        let keyed = ws.create(
+            "/ai/servers",
+            json!({ "name": "Files", "url": format!("http://127.0.0.1:{port}/mcp"), "auth_kind": "header", "header_name": "X-Key", "header_value": "contract-key" }),
+        )?;
+        ws.post(&format!("/ai/servers/{keyed}/refresh"), json!({}))?
+            .same("/status", json!("ready"))?;
 
         phase.store(1, Ordering::Relaxed);
         let refresh = format!("/ai/servers/{id}/refresh");
@@ -2203,10 +2211,16 @@ fn server_oauth_refresh(env: &Env) -> Outcome {
                 { "kind": "tool", "tool": write, "arguments": {} },
             ] }),
         )?;
-        let one = ws.create(
-            "/workflows",
-            json!({ "name": "Write", "level": "auto", "remote_server_ids": [id], "tool": write, "tool_arguments": {} }),
-        )?;
+        let calling = |server: &str, tool: &str| {
+            ws.create(
+                "/workflows",
+                json!({ "name": "Write", "level": "auto", "remote_server_ids": [server], "tool": tool, "tool_arguments": {} }),
+            )
+        };
+        let one = calling(&id, &write)?;
+        let forbidden = calling(&id, &write)?;
+        let keyed_write = format!("files_{}__write", &keyed[..4]);
+        let with_key = calling(&keyed, &keyed_write)?;
         let fails = |workflow: &str, error: &str, failure: Value| -> Outcome {
             ws.post(&format!("/workflows/{workflow}/run"), json!({}))?
                 .status(201)?;
@@ -2222,6 +2236,13 @@ fn server_oauth_refresh(env: &Env) -> Outcome {
             Ok(())
         };
 
+        phase.store(3, Ordering::Relaxed);
+        fails(
+            &forbidden,
+            "Wiki refused permission. Sign in to it again.",
+            json!({ "cause": "sign_in", "tool": write }),
+        )?;
+
         // An older server of the same name, also signed out, isn't blamed.
         env.exec(
             sqlx::query(
@@ -2233,6 +2254,11 @@ fn server_oauth_refresh(env: &Env) -> Outcome {
         )?;
 
         phase.store(2, Ordering::Relaxed);
+        fails(
+            &with_key,
+            "Files refused its key.",
+            json!({ "cause": "sign_in", "tool": keyed_write }),
+        )?;
         let tokens: Option<String> = env.scalar(
             sqlx::query_scalar("SELECT oauth_tokens FROM remote_mcp_servers WHERE id = $1")
                 .bind(row),
@@ -10045,10 +10071,14 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
         return Err(format!("another member's feed shows {leaked}"));
     }
     let needs = ws.get("/needs")?;
-    let error = ws.get("/workflows")?.at("/0/last_run/error").clone();
+    let runs = ws.get(&format!("{path}/runs"))?;
+    let (error, failure) = (runs.at("/0/error"), runs.at("/0/failure"));
+    if !failure["cause"].is_string() {
+        return Err(format!("the run has no cause: {}", runs.at("/0")));
+    }
     needs.same(
         "/items/0",
-        json!({ "kind": "paused", "id": id, "at": needs.at("/items/0/at"), "workflow_name": "News", "error": error }),
+        json!({ "kind": "paused", "id": id, "at": needs.at("/items/0/at"), "workflow_name": "News", "error": error, "failure": failure }),
     )?;
     // Its retry gives way to the pause, and the run counts.
     let (again, first) = fail(4)?;

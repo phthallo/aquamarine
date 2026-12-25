@@ -2494,7 +2494,9 @@ workflow stores that name, so a tool whose server is renamed, removed, turned
 off or signed out is no longer in the list, and a run of the workflow fails
 ("The tool <name> is no longer available.", "<server> is turned
 off.", "Sign in to <server> first."). When the member is signed
-out, the call shows that the sign-in has ended or Gmail refuses permission, the
+out, the call shows that the sign-in has ended, or the service answers 401 or 403
+("<server> refused permission. Sign in to it again.", "<server> refused its
+key." for one with a header, "<server> refused access." for one with neither), the
 run's `failure` has the cause `sign_in`, and for a listed service its key as `service`. A write checks
 the tool and its arguments when the tool, the arguments or the servers change: the tool must
 be one of that list, and the arguments must fit its input schema with no
@@ -2811,7 +2813,7 @@ once. Only the record types the session can read are listed, and other
 members' AI changes are left out.
 
 - [x] GET /api/v1/activity (any read scope; `after`, `limit` 1 to 200, `writer`, `record_type` with `record_id`, `q`)
-- [x] GET /api/v1/needs (full session; proposed changes grouped by run, run questions from the last 7 days that no later run in the conversation answered and the member has not dismissed (`capture: true` for one the capture box's run asked), workflows failures paused (`paused`), workflows whose newest run a token or run limit stopped (`capped`), workflows that a journal entry of the last 7 days asked for and that wait for the member (`to_start`, with the entry's `id`, `at` when it was written, and the `page_id` of the note that still has its line, or null), and browser tasks with a question that waits in the Task tab (`browser`); a paused or capped agent's workflow carries `agent: {id, name}`)
+- [x] GET /api/v1/needs (full session; proposed changes grouped by run, run questions from the last 7 days that no later run in the conversation answered and the member has not dismissed (`capture: true` for one the capture box's run asked), workflows failures paused (`paused`, with the last failed run's `error` and `failure`), workflows whose newest run a token or run limit stopped (`capped`), workflows that a journal entry of the last 7 days asked for and that wait for the member (`to_start`, with the entry's `id`, `at` when it was written, and the `page_id` of the note that still has its line, or null), and browser tasks with a question that waits in the Task tab (`browser`); a paused or capped agent's workflow carries `agent: {id, name}`)
 - [x] MCP `activity_list` and resource `aquamarine://activity`; every MCP write answers `receipt_id`
 - [x] `context_now` in every AI run, and over MCP with `read:workspace` and the token's `share_context` (contract cases `context/now-in-a-workflow-run`, `context/mcp-needs-share-context`, `context/sealed-note-gives-no-title`)
 
