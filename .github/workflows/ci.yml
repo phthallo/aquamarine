@@ -295,16 +295,26 @@ jobs:
 
       # The date parser (crates/aquamarine-wasm), which the type check and
       # the tests import.
+      - name: Restore the date parser
+        id: wasm
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: clients/app/src/wasm
+          key: client-wasm-build-${{ hashFiles('crates/aquamarine-core/**', 'crates/aquamarine-wasm/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clients/app/script/build-wasm.mjs') }}
+
       - name: Set up Rust
+        if: steps.wasm.outputs.cache-hit != 'true'
         uses: ./.github/actions/rust
         with:
           cache-key: client-wasm
           save-cache: ${{ matrix.shard == 1 }}
 
       - name: Set up wasm-bindgen
+        if: steps.wasm.outputs.cache-hit != 'true'
         uses: ./.github/actions/wasm-bindgen
 
       - name: Build the date parser
+        if: steps.wasm.outputs.cache-hit != 'true'
         working-directory: clients/app
         run: pnpm build:wasm
 
@@ -371,7 +381,15 @@ jobs:
         with:
           cache-key: click-walk
 
+      - name: Restore the date parser
+        id: wasm
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: clients/app/src/wasm
+          key: client-wasm-build-${{ hashFiles('crates/aquamarine-core/**', 'crates/aquamarine-wasm/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clients/app/script/build-wasm.mjs') }}
+
       - name: Set up wasm-bindgen
+        if: steps.wasm.outputs.cache-hit != 'true'
         uses: ./.github/actions/wasm-bindgen
 
       # At the same time: the server builds in target/debug and the client's
@@ -380,7 +398,8 @@ jobs:
         run: |
           cargo build -p aquamarine-server --bin aquamarine-server >"$RUNNER_TEMP/server-build.log" 2>&1 &
           server=$!
-          pnpm --dir clients/app build
+          [ "${{ steps.wasm.outputs.cache-hit }}" = true ] || pnpm --dir clients/app build:wasm
+          pnpm --dir clients/app exec vite build
           wait "$server" || { cat "$RUNNER_TEMP/server-build.log"; exit 1; }
 
       - name: Read the Playwright version
