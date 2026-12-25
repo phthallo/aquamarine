@@ -399,6 +399,8 @@ struct Patterns {
     every_days: Regex,
     plural_days: Regex,
     on_days: Regex,
+    /// Days at the end of the text, with an "on" before them.
+    days_ending: Regex,
     weekdays: Regex,
     every_unit: Regex,
     word: Regex,
@@ -468,6 +470,7 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
             r"(?i)\b(?:on\s+)?({full}(?:{join}{day})*)\b"
         )),
         on_days: re(format!(r"(?i)\bon\s+({list})\b")),
+        days_ending: re(format!(r"(?i)\b(?:on\s+)?({list}|week\s?day)\s+$")),
         weekdays: re(r"(?i)\b(?:(?:every|each)\s+week\s?days?|weekdays)\b".to_string()),
         every_unit: re(
             r"(?i)\b(?:every|each)\s+(?:(other|second|2nd|third|3rd|two|three|four|\d{1,2})\s+)?(day|week|month|year)s?\b"
@@ -867,6 +870,22 @@ pub(crate) fn repeat_ending(
     repeats
         .into_iter()
         .find(|found| until && found.start >= to && line[to..found.start].trim().is_empty())
+}
+
+/// Where the first repeat of `line` is.
+pub(crate) fn first_repeat(line: &str) -> Option<Range<usize>> {
+    PATTERNS
+        .repeat
+        .find_iter(line)
+        .map(|found| found.range())
+        .find(|found| !part_of_name(line, found))
+}
+
+/// The days that end `text`, and where they start, an "on" before them
+/// included.
+pub(crate) fn days_ending(text: &str) -> Option<(usize, &str)> {
+    let caps = PATTERNS.days_ending.captures(text)?;
+    Some((caps.get(0)?.start(), caps.get(1)?.as_str()))
 }
 
 /// The date the line says its repeat starts on.

@@ -281,6 +281,29 @@ describe("Workflows and agents", () => {
     await vi.waitFor(() => expect(question()).toContain("Discard changes?"));
   });
 
+  it("asks before closing a form filled from a request, and not before closing an empty one", async () => {
+    const draft = JSON.stringify({ start: { kind: "schedule", days: "FR", run_at: "14:00" }, instructions: "List my overdue tasks" });
+    const question = () => document.querySelector<HTMLElement>("[role=alertdialog], [role=dialog]");
+    for (const how of ["Cancel", "Escape"]) {
+      const { screen, tab, button } = await open(`draft=${encodeURIComponent(draft)}`);
+      const name = () => tab().querySelector<HTMLInputElement>("#workflow-name");
+      const close = () => how === "Cancel"
+        ? button(tab().querySelector(".workflow-pane")!, "Cancel").click()
+        : name()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await vi.waitFor(() => expect(name()?.value).toBe("List my overdue tasks"));
+      close();
+      await vi.waitFor(() => expect(question()?.textContent).toContain("Discard changes?"));
+      button(question()!, "Discard").click();
+      await vi.waitFor(() => expect([name(), question()]).toEqual([null, null]));
+
+      screen.el.querySelector<HTMLButtonElement>(".workflows-new")!.click();
+      await vi.waitFor(() => expect(name()?.value).toBe(""));
+      close();
+      await vi.waitFor(() => expect(name()).toBeNull());
+      expect(question()).toBeNull();
+    }
+  });
+
   it.each([
     { kind: "workflow", query: "", first: "Distill notes", second: "Quiet", title: "workflow-pane-title", save: "/workflows/w1" },
     { kind: "agent", query: "tab=agents", first: "Link gardener", second: "Scout", title: "agent-pane-title", save: "/settings/agents/g1" }

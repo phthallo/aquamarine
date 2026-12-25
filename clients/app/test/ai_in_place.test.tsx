@@ -436,6 +436,13 @@ describe("AI changes in place", () => {
 
   it.each([
     ["every monday summarise my week", { kind: "schedule", days: "MO" }, "Summarise my week"],
+    ["every friday afternoon, list my overdue tasks in my daily note", { days: "FR", run_at: "14:00" }, "List my overdue tasks in my daily note"],
+    ["every friday arvo, list my overdue tasks in my daily note", { days: "FR", run_at: "14:00" }, "List my overdue tasks in my daily note"],
+    ["friday afternoons, list my overdue tasks in my daily note", { days: "FR", run_at: "14:00" }, "List my overdue tasks in my daily note"],
+    ["each weekday morning, list my tasks", { days: "weekdays", run_at: "08:00" }, "List my tasks"],
+    ["every evening, list my tasks", { days: "daily", run_at: "18:00" }, "List my tasks"],
+    ["every friday at 4pm, list my tasks", { days: "FR", run_at: "16:00" }, "List my tasks"],
+    ["every friday, plan my saturday afternoon", { days: "FR", run_at: null }, "Plan my saturday afternoon"],
     ["can you keep an eye on my garden notes", undefined, "Can you keep an eye on my garden notes"]
   ])("opens a new workflow filled from the request %j, instead of sending the button's message", async (prompt, start, instructions) => {
     const { store, ai } = await ask("settings", [], { prompt, blocks: [{ type: "actions", items: [{ label: "Open Workflows", prompt: "Open Workflows", open: "workflows" }] }] });

@@ -12,7 +12,7 @@
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
+use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Weekday};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -1240,20 +1240,104 @@ fn asks_ai(text: &str) -> bool {
     verb && (names || to_me)
 }
 
+/// The usual hour of a part of the day, also in the plural.
+fn part_hour(word: &str) -> Option<&'static str> {
+    match word.strip_suffix('s').unwrap_or(word) {
+        "morning" => Some("08:00"),
+        "afternoon" | "arvo" => Some("14:00"),
+        "evening" => Some("18:00"),
+        "night" => Some("21:00"),
+        _ => None,
+    }
+}
+
+/// The time written as `written`, in the part of the day whose usual hour is
+/// `hour`: "at 8" is 20:00 in the evening, "at 7" is 07:00 in the morning, and
+/// at night "at 12" is midnight and "at 1" 01:00.
+fn time_in_part(time: NaiveTime, written: &str, hour: &str) -> String {
+    let written = written.to_lowercase();
+    let written = written
+        .trim_start_matches("at")
+        .trim_start_matches(['@', ' ', '\t']);
+    let bare = !written
+        .trim_end_matches("ish")
+        .contains(char::is_alphabetic);
+    // Not for "16:00", which is on the 24-hour clock.
+    let read_as_pm = !written.starts_with(&time.hour().to_string());
+    let half_a_day = chrono::Duration::hours(12);
+    clock(match (hour, time.hour()) {
+        _ if !bare => time,
+        ("18:00" | "21:00", 8..=11) => time + half_a_day,
+        ("21:00", 12) => time - half_a_day,
+        ("08:00", 13..=19) | ("21:00", 13..=16) if read_as_pm => time - half_a_day,
+        _ => time,
+    })
+}
+
+/// The usual hour of the part of the day right after a clock time, and the
+/// text without it: "6:30 in the morning", "1 at night".
+fn part_of_time(text: &str) -> Option<(&'static str, String)> {
+    static PART: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?:(?:\bat\s+|@\s*)\d{1,2}|:\d{2})(?:\s?[ap]m?)?(\s+(?:in\s+the|at)\s+(morning|afternoon|arvo|evening|night))\b")
+            .expect("a valid pattern")
+    });
+    let caps = PART.captures(text)?;
+    let cut = caps.get(1)?.range();
+    Some((
+        part_hour(&caps[2].to_lowercase())?,
+        without(text, vec![(cut.start, cut.end)]),
+    ))
+}
+
 /// "every morning" or "each evening": daily, at that part of the day's
-/// usual hour, with the rest of the text.
-fn part_of_day(text: &str, words: &[Word]) -> Option<(&'static str, String)> {
+/// usual hour or at the time right after it, with the rest of the text.
+fn part_of_day(text: &str, words: &[Word], s: &Settings) -> Option<(String, String)> {
     words.windows(2).find_map(|p| {
         let every =
             matches!(p[0].lower.as_str(), "every" | "each" | "evry") || near(&p[0].lower, "every");
-        let at = match p[1].lower.trim_matches(PUNCTUATION) {
-            "morning" => "08:00",
-            "afternoon" => "14:00",
-            "evening" => "18:00",
-            "night" => "21:00",
-            _ => return None,
-        };
-        every.then(|| (at, without(text, vec![(p[0].start, p[1].end)])))
+        let hour = part_hour(&p[1].lower).filter(|_| every)?;
+        let tail = &text[p[1].end..];
+        let timed = phrases(tail, s.today, s.order)
+            .into_iter()
+            .find(|t| t.date.is_none() && tail[..t.from].trim().is_empty())
+            .and_then(|t| {
+                let at = time_in_part(t.time?, tail[t.from..t.to].trim(), hour);
+                Some((at, p[1].end + t.to))
+            });
+        let (at, end) = timed.unwrap_or_else(|| (hour.into(), p[1].end));
+        Some((at, without(text, vec![(p[0].start, end)])))
+    })
+}
+
+/// The usual hour of the part of the day right after the days of the text's
+/// repeat, and the text without it: "every friday afternoon", "weekdays in
+/// the evening". "friday afternoons" repeats by its plural, so its days get
+/// an "every".
+fn part_of_repeat(text: &str) -> Option<(&'static str, String)> {
+    let Some(repeat) = recurrence::first_repeat(text) else {
+        return words(text).iter().find_map(|part| {
+            let hour = part_hour(&part.lower).filter(|_| part.lower.ends_with('s'))?;
+            let (from, days) = recurrence::days_ending(&text[..part.start])?;
+            let rest = &text[part.end..];
+            Some((hour, format!("{}every {days}{rest}", &text[..from])))
+        });
+    };
+    let tail = &text[repeat.end..];
+    let words = words(tail);
+    let lead = match words.first()?.lower.as_str() {
+        "in" if words.get(1)?.lower == "the" => 2,
+        "at" => 1,
+        _ => 0,
+    };
+    let part = words.get(lead)?;
+    let hour = part_hour(&part.lower)?;
+    let tied = tail.starts_with(char::is_whitespace)
+        && tail[..part.start]
+            .chars()
+            .all(|c| c.is_alphabetic() || c.is_whitespace());
+    tied.then(|| {
+        let cut = (repeat.end, repeat.end + part.end);
+        (hour, without(text, vec![cut]))
     })
 }
 
@@ -1275,30 +1359,36 @@ fn workflow(text: &str, words: &[Word], s: &Settings) -> Option<Reading> {
             ));
         }
     }
-    if let Some((run_at, rest)) = part_of_day(text, words) {
+    if let Some((run_at, rest)) = part_of_day(text, words, s) {
         let instructions = tidy(&rest);
         if !instructions.is_empty() {
             let value = if asks_ai(&instructions) { 80 } else { 30 };
-            let run_at = Some(run_at.into());
             return Some(workflow_reading(
                 value,
                 Start::Schedule {
                     days: "daily".into(),
-                    run_at,
+                    run_at: Some(run_at),
                 },
                 instructions,
             ));
         }
     }
-    let phrase = recurrence::phrase(&every_fixed(text), s.today)?;
+    let text = every_fixed(text);
+    let (hour, text) =
+        part_of_repeat(&text).map_or((None, text), |(hour, rest)| (Some(hour), rest));
+    let (hour, text) = part_of_time(&text).map_or((hour, text), |(hour, rest)| (Some(hour), rest));
+    let phrase = recurrence::phrase(&text, s.today)?;
     let days = day_codes(&phrase.rule)?;
     let mut rest = phrase.rest;
-    let mut run_at = None;
+    let mut run_at = hour.map(String::from);
     if let Some(p) = phrases(&rest, s.today, s.order)
         .into_iter()
         .find(|p| p.time.is_some() && p.date.is_none())
     {
-        run_at = p.time.map(clock);
+        let written = rest[p.from..p.to].trim();
+        run_at = p
+            .time
+            .map(|t| time_in_part(t, written, hour.unwrap_or_default()));
         rest = without(&rest, vec![(p.from, p.to)]);
     }
     let instructions = tidy(&rest);
@@ -2251,6 +2341,198 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn a_part_of_the_day_after_a_repeat_sets_the_workflows_time() {
+        // The days, the time and the rest of the text.
+        let cases = [
+            (
+                "every fridy afternoon, list my tasks",
+                "FR",
+                Some("14:00"),
+                "list my tasks",
+            ),
+            (
+                "monday and wednesday nights, list my tasks",
+                "MO,WE",
+                Some("21:00"),
+                "list my tasks",
+            ),
+            (
+                "weekday mornings, list my tasks",
+                "weekdays",
+                Some("08:00"),
+                "list my tasks",
+            ),
+            (
+                "list my tasks on friday afternoons",
+                "FR",
+                Some("14:00"),
+                "list my tasks",
+            ),
+            (
+                "every friday in the evening, list my tasks",
+                "FR",
+                Some("18:00"),
+                "list my tasks",
+            ),
+            (
+                "every friday afternoon at 4pm, list my tasks",
+                "FR",
+                Some("16:00"),
+                "list my tasks",
+            ),
+            (
+                "every friday evening at 8, list my tasks",
+                "FR",
+                Some("20:00"),
+                "list my tasks",
+            ),
+            (
+                "every evening at 8, list my tasks",
+                "daily",
+                Some("20:00"),
+                "list my tasks",
+            ),
+            (
+                "every morning at 7, list my tasks",
+                "daily",
+                Some("07:00"),
+                "list my tasks",
+            ),
+            (
+                "every friday at 6:30 in the morning, list my tasks",
+                "FR",
+                Some("06:30"),
+                "list my tasks",
+            ),
+            (
+                "every day at 7 in the morning, list my tasks",
+                "daily",
+                Some("07:00"),
+                "list my tasks",
+            ),
+            (
+                "every morning at 7pm, list my tasks",
+                "daily",
+                Some("19:00"),
+                "list my tasks",
+            ),
+            (
+                "every morning at 13:00, list my tasks",
+                "daily",
+                Some("13:00"),
+                "list my tasks",
+            ),
+            (
+                "every night at 12, list my tasks",
+                "daily",
+                Some("00:00"),
+                "list my tasks",
+            ),
+            (
+                "every night at 12pm, list my tasks",
+                "daily",
+                Some("12:00"),
+                "list my tasks",
+            ),
+            (
+                "every night at noon, list my tasks",
+                "daily",
+                Some("12:00"),
+                "list my tasks",
+            ),
+            (
+                "friday nights at 1, list my tasks",
+                "FR",
+                Some("01:00"),
+                "list my tasks",
+            ),
+            (
+                "every night at 4:30, list my tasks",
+                "daily",
+                Some("04:30"),
+                "list my tasks",
+            ),
+            (
+                "every night at 1p, list my tasks",
+                "daily",
+                Some("13:00"),
+                "list my tasks",
+            ),
+            (
+                "every night at 7, list my tasks",
+                "daily",
+                Some("19:00"),
+                "list my tasks",
+            ),
+            (
+                "every afternoon at 1, list my tasks",
+                "daily",
+                Some("13:00"),
+                "list my tasks",
+            ),
+            (
+                "every evening at 6:30, list my tasks",
+                "daily",
+                Some("18:30"),
+                "list my tasks",
+            ),
+            (
+                "every friday, list my top 3 in the morning",
+                "FR",
+                None,
+                "list my top 3 in the morning",
+            ),
+            (
+                "every morning, list events after 3pm",
+                "daily",
+                Some("08:00"),
+                "list events after 3pm",
+            ),
+            (
+                "every friday, list my monday afternoons tasks",
+                "FR",
+                None,
+                "list my monday afternoons tasks",
+            ),
+            (
+                "every friday, afternoon tasks need a review",
+                "FR",
+                None,
+                "afternoon tasks need a review",
+            ),
+            (
+                "send me a daily morning briefing",
+                "daily",
+                None,
+                "send me a morning briefing",
+            ),
+        ];
+        let s = Settings {
+            today: NaiveDate::from_ymd_opt(2026, 11, 3).expect("a date"),
+            order: DateOrder::of_format(""),
+            projects: &[],
+        };
+        for (text, days, run_at, instructions) in cases {
+            let got = readings(text, &s)
+                .into_iter()
+                .find_map(|r| match r.intent {
+                    Intent::Workflow(w) => Some(w),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{text:?} names no workflow"));
+            let start = Start::Schedule {
+                days: days.into(),
+                run_at: run_at.map(String::from),
+            };
+            assert_eq!(
+                (got.start, got.instructions.as_str()),
+                (start, instructions),
+                "{text}"
+            );
+        }
     }
 
     /// Today is Thursday 24 December 2026.
