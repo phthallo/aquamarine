@@ -1821,6 +1821,8 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
   const propose = (a) => stored.set(a.id, { error: null, remote: false, server: null, undoable: true, result: null, ...a, status: "proposed" });
   actions.forEach(propose);
   const undo = new Map();
+  // The left-off item each change was made from.
+  const leftOff = new Map();
   const requests = [];
   let prompt = "";
   let runs = 0;
@@ -1925,6 +1927,23 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
         return status === 200 ? { id, status, action: body } : { id, status, error: body.error };
       }) });
     }
+    // An item added twice answers the same change.
+    const left = path.match(/^\/ai\/left_off\/([^/]+)\/add$/);
+    if (left && method === "POST") {
+      const id = `left-${left[1]}`;
+      const item = state.leftOff?.find((/** @type {any} */ i) => i.id === left[1]);
+      if (!item && stored.get(id)?.status !== "applied") return json({ error: "Not found" }, 404);
+      if (item) {
+        const title = item.data?.title ?? JSON.parse(init.body).title;
+        const twin = state.tasks.find((/** @type {any} */ t) => t.status !== "done" && t.title.toLowerCase() === title.toLowerCase());
+        if (twin) return json({ error: `Task ${twin.id} with this title is already open.` }, 409);
+        propose({ id, run_id: item.run_id, tool: "tasks_create", summary: `Add task “${title}”`, arguments: { title } });
+        decide(id, "apply");
+        state.leftOff = state.leftOff.filter((/** @type {any} */ i) => i !== item);
+        leftOff.set(id, item);
+      }
+      return json({ action: stored.get(id) });
+    }
     const edit = path.match(/^\/ai\/actions\/([^/]+)$/);
     if (edit && method === "PATCH") {
       const a = stored.get(edit[1]);
@@ -1964,8 +1983,10 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
       if (a.status !== "rejected") return [409, { error: `This change was already ${a.status}.`, action: a }];
       stored.set(a.id, { ...a, status: "proposed" });
     } else {
+      if (a.status !== "applied") return [409, { error: "This change cannot be undone.", action: a }];
       undo.get(a.id)();
       stored.set(a.id, { ...a, status: "undone" });
+      if (leftOff.has(a.id)) state.leftOff = [...state.leftOff, leftOff.get(a.id)];
     }
     // Receipts are built from the stored changes at each read.
     for (const r of server.state.activity) r.actions = r.actions.map((/** @type {any} */ x) => stored.get(x.id) ?? x);

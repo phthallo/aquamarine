@@ -5,26 +5,30 @@ import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import NeedsYou from "../src/screens/needs_you";
-import { changeLine, countLabel, needsCount, setQuestionToShow, setTitle } from "../src/needs";
+import { watchFocus } from "../src/focus_return";
+import { changeLine, countLabel, dismissQuestion, needsCount, refreshNeeds, setQuestionToShow, setTitle } from "../src/needs";
 import { needsWords } from "../src/needs_words";
 import { askDetail, askLater, askTitle, dismissAskLater, keepAskLater, type AskItem } from "../src/ask_later";
 import { clearNote } from "../src/notify";
 import { fmtTime, setDateFormat } from "../src/format";
 import { timePassed } from "../src/event_times";
 import type { Nav } from "../src/screens/shell";
-import type { AiAction, CalendarEvent } from "../src/types";
+import type { AiAction, CalendarEvent, LeftOffItem } from "../src/types";
+import { encryptPages } from "./account_key_fixture";
 
 const task = (id: string, title: string, run_id?: string) => ({ id, run_id, tool: "tasks_create", summary: `Add task “${title}”`, arguments: { title } });
 const question = { kind: "question", id: "r9", at: "2026-11-03T07:00:00Z", workflow_name: "Inbox", question: { text: "Which project?", options: ["Home", "Work"] }, conversation_id: "c9" };
 
 type Fetch = typeof fetch;
 
-async function open(more: object[] = [], options: Record<string, unknown> = { needs: [question] }, wrap: (fetch: Fetch) => Fetch = (f) => f) {
+// `changes`: in place of the three that wait by default.
+async function open(more: object[] = [], { changes = [task("a1", "Call the bank", "r1"), task("a2", "Pay rent", "r1"), task("a3", "Water the plants")], ...options }: Record<string, unknown> & { changes?: object[] } = { needs: [question] }, wrap: (fetch: Fetch) => Fetch = (f) => f) {
   const server = fakeServer(options);
   server.me.user.ai_enabled = true;
   // Two changes from one run, and one an MCP client proposed alone.
-  const ai = fakeAi(server, [task("a1", "Call the bank", "r1"), task("a2", "Pay rent", "r1"), task("a3", "Water the plants"), ...more], { saved: true });
-  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: wrap(ai.fetch) });
+  const ai = fakeAi(server, [...changes, ...more], { saved: true });
+  const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+  const store = new Store(storage, { fetch: wrap(ai.fetch) });
   await store.refresh();
   await store.ai.loadProposals();
   // Today's page, with the tab that was clicked to show the list.
@@ -44,7 +48,7 @@ async function open(more: object[] = [], options: Record<string, unknown> = { ne
   };
   onTestFinished(() => { dispose(); el.remove(); store.stop(); });
   const cards = () => [...el.querySelectorAll<HTMLElement>("[data-need]")];
-  return { server, store, el, tab, cards, nav, remount, leave: () => dispose() };
+  return { server, store, storage, el, tab, cards, nav, remount, leave: () => dispose() };
 }
 
 // The words a node shows, a space between each element's.
@@ -816,6 +820,349 @@ describe("Suggestions to answer", () => {
     ]);
     // With the two sets that `open` proposes.
     await vi.waitFor(() => expect(needsCount(store)).toBe(7));
+  });
+});
+
+describe("What AI runs left off", () => {
+  let n = 0;
+  const left = (title: string, reason: LeftOffItem["reason"] = "unsure", more: object = {}) => {
+    n++;
+    return { id: `i${n}`, run_id: "r1", workflow_name: null, reason, data: { title, name: null }, source: null, service: null, record: null, outside: false, added_at: null, at: `2026-11-02T08:00:${String(60 - n).padStart(2, "0")}.000Z`, ...more };
+  };
+  beforeEach(() => { n = 0; });
+  const LONG = "Ask the venue whether the main hall can stay open until ten on the Friday before the spring hackathon starts";
+  type Opened = Awaited<ReturnType<typeof open>>;
+  const section = (at: Opened) => at.el.querySelector<HTMLElement>("[data-left-off]");
+  const heading = (at: Opened) => section(at)!.querySelector<HTMLButtonElement>("[aria-expanded]")!;
+  const rows = (at: Opened) => [...section(at)!.querySelectorAll(".needs-card, .needs-done")].map(text);
+  const button = (at: Opened, name: string) => section(at)!.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+  const undo = (at: Opened) => buttonIn(section(at)!, "Undo");
+  const titles = (at: Opened) => [...at.store.tasks.values()].map((t) => t.title).filter((t) => t !== "Buy milk");
+  const noted = () => { const el = document.getElementById("note"); return el && !el.hidden ? el.textContent : null; };
+  const start = async (leftOff: object[], options: Record<string, unknown> = {}, wrap?: (fetch: Fetch) => Fetch) => {
+    clearNote();
+    const at = await open([], { needs: [], changes: [], leftOff, ...options }, wrap);
+    await refreshNeeds(at.store);
+    heading(at).click();
+    return at;
+  };
+  // Counts the adds, and holds or answers each as `answer` says.
+  const adds = (answer: (send: () => Promise<Response>) => Promise<Response>) => {
+    const sent: unknown[] = [];
+    const wrap = (fetch: Fetch): Fetch => async (url, init) => {
+      if (!/\/ai\/left_off\/[^/]+\/add$/.test(String(url))) return fetch(url, init);
+      sent.push(JSON.parse(String(init!.body)));
+      return answer(() => fetch(url, init));
+    };
+    return { sent, wrap };
+  };
+
+  it("shows them as one closed row after everything else, in no count, whose list gives each title and why", async () => {
+    const leftOff = [
+      left(LONG), left("Order the badges", "other_person", { data: { title: "Order the badges", name: "Mina" } }), left("Print the maps", "other_person"),
+      left("Pay the deposit", "done"),
+      left("Book a room", "duplicate", { record: { type: "Task", id: "t1" } }),
+      left("Book a train", "duplicate", { record: { type: "Task", id: "gone" } }),
+      left("Meet Sam", "duplicate", { record: { type: "CalendarEvent", id: "gone" } }),
+      left("Write the brief", "duplicate", { record: { type: "Page", id: "gone" } })
+    ];
+    const at = await open([], { needs: [question], leftOff, tasks: [{ id: "t1", title: "Reserve the hall", status: "inbox", position: 1, tags: [] }] });
+    await vi.waitFor(() => expect(section(at)).toBeTruthy());
+    await vi.waitFor(() => expect(at.cards()).toHaveLength(3));
+    expect(at.el.querySelector(".needs")!.lastElementChild).toBe(section(at));
+    expect(text(section(at))).toBe("8 left off");
+    expect(heading(at).getAttribute("aria-expanded")).toBe("false");
+    expect(needsCount(at.store)).toBe(3);
+    expect(at.el.querySelector(".needs-lede")!.textContent).toBe("3 waiting");
+    heading(at).click();
+    expect(rows(at)).toEqual([
+      `${LONG} Might not be for you Add`, "Order the badges Mina was asked Add", "Print the maps Someone else was asked Add",
+      "Pay the deposit Already done Add", "Book a room Same as “Reserve the hall” Add", "Book a train Already in your tasks Add",
+      "Meet Sam Already in your calendar Add", "Write the brief Already in your notes Add"
+    ]);
+    expect(at.cards()).toHaveLength(3);
+    // The keys act on what waits, not from here.
+    button(at, "Add Order the badges").focus();
+    expect(filled(at.el).map((b) => b.textContent)).toEqual(["Add all"]);
+    fireEvent.keyDown(document.activeElement!, { key: "a" });
+    await new Promise((done) => setTimeout(done, 20));
+    expect(needsCount(at.store)).toBe(3);
+    at.remount();
+    expect(heading(at).getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("stays under Nothing needs you, and goes with nothing left off or with AI off", async () => {
+    const at = await start([left("Call the venue")]);
+    expect(text(at.el.querySelector(".needs"))).toMatch(/^Nothing needs you 1 left off/);
+    at.store.setAiEnabled(false);
+    await vi.waitFor(() => expect(section(at)).toBeNull());
+    at.store.setAiEnabled(true);
+    await vi.waitFor(() => expect(section(at)).toBeTruthy());
+    at.server.state.leftOff = [];
+    await refreshNeeds(at.store);
+    expect(section(at)).toBeNull();
+  });
+
+  it("makes one task of two presses, says so in the row alone, and Undo takes it back, with the focus on what took the button's place", async () => {
+    // The shell watches focus for every screen.
+    onTestFinished(watchFocus());
+    const { sent, wrap } = adds((send) => send());
+    // The stream names the item an undo put back before the undo has answered.
+    const at: Opened = await start([left("Call the venue"), left("Print the maps")], {}, (fetch) => async (url, init) => {
+      const answer = await wrap(fetch)(url, init);
+      if (String(url).endsWith("/undo")) await refreshNeeds(at.store);
+      return answer;
+    });
+    button(at, "Add Call the venue").focus();
+    button(at, "Add Call the venue").click();
+    button(at, "Add Call the venue").click();
+    await vi.waitFor(() => expect(rows(at)).toEqual(["Added “Call the venue” Undo", "Print the maps Might not be for you Add"]));
+    expect(sent).toHaveLength(1);
+    await vi.waitFor(() => expect(document.activeElement).toBe(undo(at)));
+    expect(document.getElementById(undo(at).getAttribute("aria-describedby")!)!.textContent).toBe("Added “Call the venue”");
+    await vi.waitFor(() => expect(titles(at)).toEqual(["Call the venue"]));
+    expect(rows(at)[0]).toBe("Added “Call the venue” Undo");
+    expect(needsCount(at.store)).toBe(0);
+    expect(noted()).toBeNull();
+    const took: unknown[] = [];
+    const note = (e: FocusEvent) => took.push(e.target);
+    document.addEventListener("focusin", note);
+    onTestFinished(() => document.removeEventListener("focusin", note));
+    undo(at).click();
+    await vi.waitFor(() => expect(rows(at)).toEqual(["Call the venue Might not be for you Add", "Print the maps Might not be for you Add"]));
+    await vi.waitFor(() => expect(document.activeElement).toBe(button(at, "Add Call the venue")));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(took).toEqual([button(at, "Add Call the venue")]);
+    expect(titles(at)).toEqual([]);
+    // An added one goes once the tab is left.
+    button(at, "Add Call the venue").click();
+    await vi.waitFor(() => expect(undo(at)).toBeTruthy());
+    at.remount();
+    await vi.waitFor(() => expect(text(section(at))).toBe("1 left off"));
+  });
+
+  it("keeps the row and says why when the request fails, queues nothing, and makes one task when the answer was lost", async () => {
+    let network: "down" | "loses the answer" | "up" = "down";
+    const { sent, wrap } = adds(async (send) => {
+      const answer = network === "down" ? null : await send();
+      if (network !== "up") throw new TypeError("Failed to fetch");
+      return answer!;
+    });
+    const at = await start([left("Call the venue")], {}, wrap);
+    button(at, "Add Call the venue").click();
+    await vi.waitFor(() => expect(noted()).toContain("Can't reach the server."));
+    expect(rows(at)).toEqual(["Call the venue Might not be for you Add"]);
+    expect(at.store.outbox).toEqual([]);
+    for (const next of ["loses the answer", "up"] as const) {
+      network = next;
+      await new Promise((done) => setTimeout(done, 20));
+      button(at, "Add Call the venue").click();
+      await vi.waitFor(() => expect(sent).toHaveLength(next === "up" ? 3 : 2));
+    }
+    await vi.waitFor(() => expect(rows(at)).toEqual(["Added “Call the venue” Undo"]));
+    await vi.waitFor(() => expect(titles(at)).toEqual(["Call the venue"]));
+  });
+
+  it("says that an open task has the title, or that the item is gone, and drops the row", async () => {
+    const at = await start([left("Call the venue"), left("Print the maps"), left("Order the badges")]);
+    at.server.state.tasks.push({ id: "t9", title: "call the venue", status: "inbox", position: 1, tags: [] });
+    button(at, "Add Call the venue").click();
+    await vi.waitFor(() => expect(noted()).toContain("You already have an open task with this title."));
+    at.server.state.leftOff = at.server.state.leftOff.filter((i: LeftOffItem) => i.data!.title !== "Print the maps");
+    button(at, "Add Print the maps").click();
+    await vi.waitFor(() => expect(noted()).toContain("This is no longer in the list."));
+    await vi.waitFor(() => expect(rows(at)).not.toContain("Print the maps Might not be for you Add"));
+    // One whose title a task took is left out as soon as this device has the task.
+    await at.store.refresh();
+    await vi.waitFor(() => expect(rows(at)).toEqual(["Order the badges Might not be for you Add"]));
+  });
+
+  it("follows what another device adds and undoes", async () => {
+    const at = await start([left("Call the venue"), left("Print the maps")]);
+    const all = at.server.state.leftOff;
+    at.server.state.leftOff = [all[1]];
+    await refreshNeeds(at.store);
+    expect(rows(at)).toEqual(["Print the maps Might not be for you Add"]);
+    button(at, "Add Print the maps").click();
+    await vi.waitFor(() => expect(rows(at)).toEqual(["Added “Print the maps” Undo"]));
+    await vi.waitFor(() => expect(titles(at)).toEqual(["Print the maps"]));
+    await at.store.api.undoAiAction("left-i2");
+    // Undone there already, which this device has yet to hear.
+    undo(at).click();
+    await vi.waitFor(() => expect(rows(at)).toEqual(["Print the maps Might not be for you Add"]));
+    expect(noted()).toBeNull();
+    button(at, "Add Print the maps").click();
+    await vi.waitFor(() => expect(undo(at)).toBeTruthy());
+    await at.store.api.undoAiAction("left-i2");
+    await at.store.refresh();
+    await refreshNeeds(at.store);
+    await vi.waitFor(() => expect(rows(at)).toEqual(["Print the maps Might not be for you Add"]));
+  });
+
+  it("lets go of one added here that another device undid and added again", async () => {
+    const at = await start([left("Call the venue"), left("Print the maps")]);
+    button(at, "Add Call the venue").click();
+    await vi.waitFor(() => expect(titles(at)).toEqual(["Call the venue"]));
+    await at.store.api.undoAiAction("left-i1");
+    await at.store.refresh();
+    await refreshNeeds(at.store);
+    await vi.waitFor(() => expect(rows(at)).toEqual(["Call the venue Might not be for you Add", "Print the maps Might not be for you Add"]));
+    await at.store.api.addLeftOff("i1", "Call the venue");
+    await at.store.refresh();
+    await refreshNeeds(at.store);
+    expect(rows(at)).toEqual(["Print the maps Might not be for you Add"]);
+    expect(titles(at)).toEqual(["Call the venue"]);
+  });
+
+  // Answers each GET /needs with what the server had when it was asked, once
+  // its number is let go; `lost` fails it instead.
+  const slowNeeds = () => {
+    const asked: ((lost?: boolean) => Promise<void>)[] = [];
+    let slow = false;
+    const wrap = (fetch: Fetch): Fetch => async (url, init) => {
+      const answer = await fetch(url, init);
+      if (!slow || !/\/needs(\?|$)/.test(String(url))) return answer;
+      const lost = await new Promise<boolean>((go) => asked.push(async (fails = false) => {
+        go(fails);
+        await new Promise((done) => setTimeout(done, 20));
+      }));
+      if (lost) throw new TypeError("Failed to fetch");
+      return answer;
+    };
+    const ask = async (at: Opened) => {
+      slow = true;
+      const n = asked.length;
+      void refreshNeeds(at.store);
+      await vi.waitFor(() => expect(asked).toHaveLength(n + 1));
+      return asked[n];
+    };
+    return { asked, wrap, ask };
+  };
+
+  it("keeps an Add and an Undo when GET /needs answers what it was asked before them", async () => {
+    const { wrap, ask, asked } = slowNeeds();
+    const at = await start([left("Call the venue"), left("Print the maps")], {}, wrap);
+    const beforeAdd = await ask(at);
+    button(at, "Add Call the venue").click();
+    await vi.waitFor(() => expect(titles(at)).toEqual(["Call the venue"]));
+    await beforeAdd();
+    expect(rows(at)).toEqual(["Added “Call the venue” Undo", "Print the maps Might not be for you Add"]);
+    const beforeUndo = await ask(at);
+    undo(at).click();
+    const both = ["Call the venue Might not be for you Add", "Print the maps Might not be for you Add"];
+    await vi.waitFor(() => expect(rows(at)).toEqual(both));
+    // The request the Undo makes fails, so the older answer is the only one.
+    await vi.waitFor(() => expect(asked).toHaveLength(3));
+    await asked[2](true);
+    await beforeUndo();
+    expect(rows(at)).toEqual(both);
+  });
+
+  it("drops a GET /needs answer older than the one shown, and uses the only one when a newer request fails", async () => {
+    const { wrap, ask } = slowNeeds();
+    const at = await start([left("Call the venue")], { needs: [question] }, wrap);
+    const asks = () => at.cards().filter((c) => c.dataset.question).length;
+    await vi.waitFor(() => expect(asks()).toBe(1));
+    const older = await ask(at);
+    at.server.state.needs = [];
+    at.server.state.leftOff = [];
+    const newer = await ask(at);
+    await newer();
+    await older();
+    expect(asks()).toBe(0);
+    expect(section(at)).toBeNull();
+
+    at.server.state.needs = [question, { ...question, id: "r8" }];
+    const only = await ask(at);
+    const failed = await ask(at);
+    await failed(true);
+    await only();
+    expect(asks()).toBe(2);
+    // A question dismissed since is not asked again.
+    const beforeDismiss = await ask(at);
+    await dismissQuestion(at.store, "r8");
+    await beforeDismiss();
+    expect(asks()).toBe(1);
+  });
+
+  it("counts only what can still be added, and hides an added one too while AI is off", async () => {
+    const at = await start([left("Call the venue"), left("Print the maps")]);
+    button(at, "Add Call the venue").click();
+    await vi.waitFor(() => expect(undo(at)).toBeTruthy());
+    expect(text(heading(at))).toBe("1 left off");
+    at.store.setAiEnabled(false);
+    await vi.waitFor(() => expect(section(at)).toBeNull());
+    at.store.setAiEnabled(true);
+    await vi.waitFor(() => expect(rows(at)).toEqual(["Added “Call the venue” Undo", "Print the maps Might not be for you Add"]));
+  });
+
+  it("keeps the focus in the row when an open task has the title, also of the last one, so A decides no card", async () => {
+    onTestFinished(watchFocus());
+    const at = await start([left("Call the venue"), left("Print the maps")], { changes: [task("a1", "Water the plants")] });
+    for (const [id, title, next] of [["t8", "Call the venue", "Add Print the maps"], ["t9", "Print the maps", null]] as const) {
+      at.server.state.tasks.push({ id, title, status: "inbox", position: 1, tags: [] });
+      button(at, `Add ${title}`).focus();
+      button(at, `Add ${title}`).click();
+      await at.store.refresh();
+      await vi.waitFor(() => expect(button(at, `Add ${title}`)).toBeNull());
+      await vi.waitFor(() => expect(document.activeElement).toBe(next ? button(at, next) : heading(at)));
+    }
+    expect(text(section(at))).toBe("0 left off");
+    fireEvent.keyDown(document.activeElement!, { key: "a" });
+    await new Promise((done) => setTimeout(done, 20));
+    expect(needsCount(at.store)).toBe(1);
+  });
+
+  it("keeps the task when it was edited after the add, and says why", async () => {
+    const why = "This was edited after the change, so undo would lose that edit.";
+    const at = await start([left("Call the venue")], {}, (fetch) => async (url, init) => (String(url).endsWith("/undo")
+      ? new Response(JSON.stringify({ error: why, action: { id: "left-i1", status: "applied" } }), { status: 409, headers: { "Content-Type": "application/json" } })
+      : fetch(url, init)));
+    button(at, "Add Call the venue").click();
+    await vi.waitFor(() => expect(undo(at)).toBeTruthy());
+    undo(at).click();
+    await vi.waitFor(() => expect(noted()).toContain(why));
+    expect(rows(at)).toEqual(["Added “Call the venue” Undo"]);
+    await vi.waitFor(() => expect(titles(at)).toEqual(["Call the venue"]));
+  });
+
+  it("shows nothing of it in the workspace switched to while the request ran", async () => {
+    let answer!: () => void;
+    const { sent, wrap } = adds(async (send) => {
+      await new Promise<void>((done) => { answer = done; });
+      return send();
+    });
+    const at = await start([left("Call the venue")], { accounts: [{ id: "a1", name: "Home" }, { id: "a2", name: "Work" }] }, wrap);
+    button(at, "Add Call the venue").click();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    at.server.state.leftOff = undefined;
+    const switched = at.store.switchWorkspace("a2");
+    await vi.waitFor(() => expect(section(at)).toBeNull());
+    answer();
+    await switched;
+    await new Promise((done) => setTimeout(done, 20));
+    expect(section(at)).toBeNull();
+    expect(noted()).toBeNull();
+  });
+
+  it("opens a sealed title here, sends it with the add, and keeps none of it on the device before that", async () => {
+    const { sent, wrap } = adds(async () => { throw new TypeError("Failed to fetch"); });
+    const at = await open([], { needs: [], changes: [] }, wrap);
+    await encryptPages(at.server, at.store, "Lunch");
+    const call = await at.store.api.sealedLeftOff({ id: "c1", name: "left_off", arguments: { items: [{ title: "Call the venue", name: "Mina", reason: "other_person" }] } }, []);
+    const [{ id, ciphertext, key_version }] = (call.arguments as { items: { id: string; ciphertext: string; key_version: number }[] }).items;
+    at.server.state.leftOff = [left("", "other_person", { id, data: null, ciphertext, key_version })];
+    await refreshNeeds(at.store);
+    heading(at).click();
+    expect(rows(at)).toEqual(["Call the venue Mina was asked Add"]);
+    button(at, "Add Call the venue").click();
+    await vi.waitFor(() => expect(noted()).toContain("Can't reach the server."));
+    expect(sent).toEqual([{ title: "Call the venue" }]);
+    await at.store.saveNow();
+    for (const kept of [at.storage, localStorage]) {
+      const values = Array.from({ length: kept.length }, (_, i) => kept.getItem(kept.key(i)!));
+      expect(values.join()).not.toMatch(/venue|Mina/);
+    }
   });
 });
 

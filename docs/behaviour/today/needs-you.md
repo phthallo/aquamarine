@@ -6,7 +6,7 @@
 
 The count is the number of cards: the people an answer named share one card and count once. The same count shows beside "Today" in the sidebar, beside "Today" in the phone's bottom navigation bar (as "Today 4", read out "Today, 4 need you") and in the "Needs you" widget, and nowhere else: Today's tray has no count of its own, a phone has no "changes to review" row above its bottom bar, and the More button carries no count. The count and the cards are built from what this device already holds, so they show with no request, except for those that come from the server's `GET /needs`: questions that a workflow or agent run asked, workflows a journal entry asked for, paused and stopped workflows, and browser tasks that wait for an answer.
 
-`GET /needs` also answers `left_off`: what AI runs read and chose not to propose ([left-off items](../ai/proposed-actions.md#left-off-items)). It waits for nothing, so it is in no count. No screen shows it yet.
+`GET /needs` also answers `left_off`: what AI runs read and chose not to propose ([left-off items](../ai/proposed-actions.md#left-off-items)). It waits for nothing, so it is in no count, no badge and neither "Needs you" widget. The tab lists it [at its end](#left-off).
 
 The proposed changes show with AI off too: a workflow tool step and a task agent's pass need no model, and reading what they proposed calls none.
 
@@ -115,6 +115,17 @@ The small suggestions ("Tasks from your journal", "Entries to file", "Suggestion
 
 With nothing waiting the tab shows "Nothing needs you".
 
+<a id="left-off"></a>**Left off.** The last row of the tab, also under "Nothing needs you", is "5 left off": what AI runs read and chose not to propose. It starts closed on each visit, and a click opens the list, newest first. It doesn't show with nothing in the list, or while "Use AI" is off, also with an item already added: the server adds nothing then. Each row has the title in full, the reason under it and "Add", which is never the filled button.
+
+| Reason | The row says |
+|---|---|
+| Not sure it is for the member | "Might not be for you" |
+| For another person | "Mina was asked", or "Someone else was asked" when the run gave no name |
+| Done | "Already done" |
+| Repeats a record | "Same as “<the record's title>”". When this device can't read the record: "Already in your tasks", "Already in your calendar" or "Already in your notes". When the run named no record: "Already exists". |
+
+"Add" makes the task at once, and the row becomes "Added “<title>”" with "Undo", which gets the focus. No notice repeats it. The row stays until the member leaves the tab, but is not in the number. Once "Add" or "Undo" was pressed, so does "0 left off" with no rows under it. An added row whose item is listed again, as another device undid it, has "Add" again. "Undo" deletes the task and brings the row back, with the focus on "Add". `J`, `K` and the filled button skip these rows, and `A`, `D` and `E` do nothing while the focus is on one.
+
 ### Ending at once
 
 Opening the tab and leaving it decides nothing. Closing a card's "Why?" changes nothing.
@@ -138,6 +149,8 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 - **A suggested answer.** Sends the answer as the next message of the conversation (for a question from a workflow or agent run, as a new run in its conversation) and the question leaves. An error shows as a status note and the question stays, also when the run that reads the answer fails.
 - **"Not now" and "Stop asking".** "Not now" hides that question for today and counts the refusal for that extension; "Stop asking" marks the extension stopped, so it asks no more.
 - **"Add" on a row.** Makes the task or files the entry; a failed write shows its error and the row stays. The dismiss removes the row and leaves a Dismissed line.
+- **"Add" on a left-off row.** Needs the server, which makes one task however often it is asked. A request that fails shows a notice, and the row stays. When an open task has the title, the notice says "You already have an open task with this title." and the row goes, with the focus on a row beside it, or on "0 left off" when there is none. When the item is gone, it says "This is no longer in the list.".
+- **"Undo" on a left-off row.** Refused with a notice once the task was edited, and the task stays.
 
 ## Modifiers
 
@@ -170,11 +183,11 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 
 **Permissions.** Proposals and questions are the member's own AI's. `GET /needs` answers only a session with every scope; a scoped token gets 403 and the client leaves workflow and agent questions out of the count. No other member sees them.
 
-**Encryption.** The cards show the summaries the server holds. Tasks the sweep found and entries to file come from this device's journal, which is read on the device.
+**Encryption.** The cards show the summaries the server holds. Tasks the sweep found and entries to file come from this device's journal, which is read on the device. Where notes are encrypted, so are left-off items: the device opens them, keeps them in memory only, and sends the title when the member adds one, because a task is not encrypted.
 
-**Offline and sync.** The count and cards come from this device. Deciding a change set or answering a question needs the server and is not queued ([proposed actions](../ai/proposed-actions.md)). Adding a found task and filing an entry go through the usual writes.
+**Offline and sync.** The count and cards come from this device. Deciding a change set or answering a question needs the server and is not queued ([proposed actions](../ai/proposed-actions.md)). Adding a found task and filing an entry go through the usual writes. Adding a left-off item is not queued: the queue would keep the title of an encrypted one on this device in plain text.
 
-**Other devices and members.** The proposals and questions are the member's across devices. Questions from `GET /needs` are fetched when Today shows. With the live stream open and AI on, a run that no thread on this device follows (a workflow run, an agent run or a booking request) asks for the waiting proposals and `GET /needs` again when it ends, as does a stream that may have missed notices, so the count and the cards change without a reload. Without the stream, questions change when Today shows and proposals on the next workspace load.
+**Other devices and members.** The proposals and questions are the member's across devices. Questions from `GET /needs` are fetched when Today shows. With the live stream open and AI on, a run that no thread on this device follows (a workflow run, an agent run or a booking request) asks for the waiting proposals and `GET /needs` again when it ends, as does a stream that may have missed notices, so the count and the cards change without a reload. A left-off item added or undone on another device leaves or joins the list the same way. An answer to `GET /needs` older than the one shown is dropped, and one asked for before something was added, undone, answered or dismissed here doesn't bring back what that changed. Without the stream, questions change when Today shows and proposals on the next workspace load.
 
 **History and undo.** A change set's "Undo all" shows for two or more applied changes. A single applied change has no Undo on the card. A found task added or an entry filed keeps a line with "Undo" in its group.
 
@@ -253,6 +266,20 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
   - "shows Waiting-on's drafted follow-up in its group, where Copy copies the words and Mark sent clears it"
   - "shows each talk People pages found as its own row, where Add logs it and ✕ dismisses it with its own Undo"
   - the "Suggestions to answer" suite, with `clients/app/test/pages.test.tsx` "names the AI's suggestions kept for Needs you by what Add would do, and leaves out one that is only a date", "names %s for Needs you by its card's button" and "keeps one of two tasks on the same day when the other is dismissed in Needs you, also once its sentence is edited"
+  - "shows them as one closed row after everything else, in no count, whose list gives each title and why"
+  - "stays under Nothing needs you, and goes with nothing left off or with AI off"
+  - "makes one task of two presses, says so in the row alone, and Undo takes it back, with the focus on what took the button's place"
+  - "keeps the row and says why when the request fails, queues nothing, and makes one task when the answer was lost"
+  - "says that an open task has the title, or that the item is gone, and drops the row"
+  - "follows what another device adds and undoes"
+  - "lets go of one added here that another device undid and added again"
+  - "keeps an Add and an Undo when GET /needs answers what it was asked before them"
+  - "drops a GET /needs answer older than the one shown, and uses the only one when a newer request fails"
+  - "counts only what can still be added, and hides an added one too while AI is off"
+  - "keeps the focus in the row when an open task has the title, also of the last one, so A decides no card"
+  - "keeps the task when it was edited after the add, and says why"
+  - "shows nothing of it in the workspace switched to while the request ran"
+  - "opens a sealed title here, sends it with the add, and keeps none of it on the device before that"
   - the `changeLine`, `setTitle` and `countLabel` ("shows %i as %j") suites.
 
   `clients/app/test/live.test.ts` "drops a question from the AI bar once another device dismissed it". `clients/app/test/phone_shell.test.tsx` "counts waiting changes once, on Today's Needs you tab, with no row above the bottom bar and no count on More". Contract cases (`crates/aquamarine-contract/tests/cases/activity.rs`): "needs/proposals-and-questions"; (`working.rs` beside it): "working/finished-with-a-dismissed-question"; (`crates/aquamarine-contract/tests/cases/ai.rs`): "ai/reopen-dismissed-change". The reply card: `clients/app/test/reply_card.test.tsx`, and the contract cases that start with "slack/reply" in `crates/aquamarine-contract/tests/cases/slack.rs` and with "mail/" in `mail.rs` beside it.

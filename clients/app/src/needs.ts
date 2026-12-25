@@ -2,7 +2,7 @@
 // the Needs you widget and the phone's bottom bar show. It is read from what
 // this device already holds, so it shows with no request.
 import { createSignal } from "solid-js";
-import { ApiError } from "./api";
+import { ApiError, Superseded } from "./api";
 import type { Store } from "./store";
 import type { AiAction, AiRun, BrowserTask, FollowUp, LeftOffItem, RunFailure, StuckTask } from "./types";
 import { followUps, stuckTasks } from "./task_agents";
@@ -247,7 +247,19 @@ export interface ToStart { id: string; at: string; workflow_id: string; workflow
 // With the store generation they were fetched in, so another workspace's
 // questions never show. `capped`: workflows the member's monthly token or
 // daily run limit stopped, shaped as paused ones, with the limit's message.
-const [remote, setRemote] = createSignal<{ generation: number; items: RemoteQuestion[]; paused: PausedWorkflow[]; capped: PausedWorkflow[]; browser: BrowserNeed[]; toStart: ToStart[]; leftOff: LeftOffItem[] }>({ generation: -1, items: [], paused: [], capped: [], browser: [], toStart: [], leftOff: [] });
+interface Remote { generation: number; items: RemoteQuestion[]; paused: PausedWorkflow[]; capped: PausedWorkflow[]; browser: BrowserNeed[]; toStart: ToStart[]; leftOff: LeftOffItem[] }
+const [remote, setRemote] = createSignal<Remote>({ generation: -1, items: [], paused: [], capped: [], browser: [], toStart: [], leftOff: [] });
+
+// An answer older than the one shown is dropped. One asked for before a
+// change made here is still used, as a newer request may fail, with that
+// change made to it again.
+let asked = 0;
+let shown = 0;
+let changes: { asked: number; make: (all: Remote) => Remote }[] = [];
+function change(make: (all: Remote) => Remote) {
+  changes.push({ asked, make });
+  setRemote(make);
+}
 
 export function pausedWorkflows(store: Store): PausedWorkflow[] {
   const { generation, paused } = remote();
@@ -278,12 +290,53 @@ export function leftOffItems(store: Store): LeftOffItem[] {
   return leftOff.filter((item) => item.data && !had.has(key(item.data.title)));
 }
 
+// Makes the task of a left-off item. Not queued while offline: the outbox
+// would keep the title of a sealed one on this device in plain text.
+export async function addLeftOff(store: Store, item: LeftOffItem): Promise<AiAction> {
+  const generation = store.generation;
+  try {
+    const { action } = await store.api.addLeftOff(item.id, item.data!.title);
+    if (store.stale(generation)) throw new Superseded();
+    change((all) => ({ ...all, leftOff: all.leftOff.filter((i) => i.id !== item.id) }));
+    void store.refresh();
+    return action;
+  } catch (e) {
+    if (store.stale(generation)) throw new Superseded();
+    if (!(e instanceof ApiError) || e.unreachable) throw e;
+    // Another device added it, or made the task, or it was deleted.
+    void store.sync();
+    void refreshNeeds(store);
+    if (e.status === 404) throw new Error("This is no longer in the list.");
+    // The server's words name the task by its id.
+    if (/^Task \S+ with this title is already open\.$/.test(e.message)) throw new Error("You already have an open task with this title.");
+    throw e;
+  }
+}
+
+// Takes back the task that `action` made, which puts the item in the list again.
+export async function undoLeftOff(store: Store, item: LeftOffItem, action: AiAction) {
+  const generation = store.generation;
+  try {
+    await store.api.undoAiAction(action.id);
+  } catch (e) {
+    if (store.stale(generation)) throw new Superseded();
+    // Another device undid it first.
+    if (!(e instanceof ApiError && e.data?.action?.status === "undone")) throw e;
+  }
+  // First the task goes from this device, as the list leaves out what has
+  // the title of an open one.
+  await store.refresh();
+  if (store.stale(generation)) throw new Superseded();
+  change((all) => ({ ...all, leftOff: [...all.leftOff.filter((i) => i.id !== item.id), item] }));
+  void refreshNeeds(store);
+}
+
 export function dropToStart(id: string) {
-  setRemote((all) => ({ ...all, toStart: all.toStart.filter((w) => w.id !== id) }));
+  change((all) => ({ ...all, toStart: all.toStart.filter((w) => w.id !== id) }));
 }
 
 export function dropPaused(id: string) {
-  setRemote((all) => ({ ...all, paused: all.paused.filter((w) => w.id !== id) }));
+  change((all) => ({ ...all, paused: all.paused.filter((w) => w.id !== id) }));
 }
 
 export function remoteQuestions(store: Store): RemoteQuestion[] {
@@ -302,10 +355,13 @@ export function browserNeeds(store: Store): BrowserNeed[] {
 // Fetched when Today shows and after an answer; a failure keeps the last.
 export async function refreshNeeds(store: Store) {
   const generation = store.generation;
+  const mine = ++asked;
   try {
     const page = await store.api.get<{ items: ({ kind: "question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | { kind: "to_start" } & ToStart | { kind: "changes" })[]; left_off?: LeftOffItem[] }>("/needs", { limit: "50" });
-    if (store.stale(generation)) return;
-    setRemote({
+    if (store.stale(generation) || mine < shown) return;
+    shown = mine;
+    changes = changes.filter((c) => c.asked >= mine);
+    setRemote(changes.reduce<Remote>((all, c) => c.make(all), {
       generation,
       leftOff: page.left_off ?? [],
       browser: page.items.filter((i): i is { kind: "browser" } & BrowserNeed => i.kind === "browser"),
@@ -313,14 +369,14 @@ export async function refreshNeeds(store: Store) {
       items: page.items.filter((i): i is { kind: "question" } & RemoteQuestion => i.kind === "question"),
       paused: page.items.filter((i): i is { kind: "paused" } & PausedWorkflow => i.kind === "paused"),
       capped: page.items.filter((i): i is { kind: "capped" } & PausedWorkflow => i.kind === "capped")
-    });
+    }));
   } catch {
     // Offline or a scoped session: the count leaves these out.
   }
 }
 
 export function dropRemoteQuestion(id: string) {
-  setRemote((all) => ({ ...all, items: all.items.filter((q) => q.id !== id) }));
+  change((all) => ({ ...all, items: all.items.filter((q) => q.id !== id) }));
 }
 
 // The questions that wait, by the id of the run that asked, without those
