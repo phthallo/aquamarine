@@ -969,29 +969,50 @@ describe("event sheet title", () => {
 });
 
 describe("the day New event starts on", () => {
+  let store: Store;
+  afterEach(() => {
+    document.body.innerHTML = "";
+    store.stop();
+  });
+
+  const show = async (server: ReturnType<typeof fakeServer>, settings: CalendarSettings, date: string) => {
+    store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    screen = mountScreen(() => <CalendarView store={store} nav={{} as Nav} date={date} settings={{ get: () => settings, set: () => {} }} />, "page wide calendar-page");
+    document.body.append(screen.el);
+  };
+  const newEventStart = async () => {
+    [...screen!.el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("New event"))!.click();
+    const input = (id: string) => document.querySelector<HTMLInputElement>(`.event-editor #${id}`);
+    await vi.waitFor(() => expect(input("event-start-date")).not.toBeNull());
+    return [input("event-start-date")!.value, input("event-start-time")!.value];
+  };
+
   // Today is Tue 3 Nov 2026.
-  it.each<{ name: string; settings: CalendarSettings; date: string; day: string }>([
+  it.each<{ name: string; settings: CalendarSettings; weekStart?: string; date: string; day: string }>([
     { name: "a week away from today", settings: { mode: "week" }, date: "2026-11-12", day: "2026-11-09" },
+    { name: "a week that starts on Sunday, away from today", settings: { mode: "week" }, weekStart: "sunday", date: "2026-11-12", day: "2026-11-08" },
     { name: "a week with today in it", settings: { mode: "week" }, date: "2026-11-05", day: "2026-11-03" },
     { name: "a week from the day shown, away from today", settings: { mode: "week", rolling: true }, date: "2026-11-12", day: "2026-11-12" },
     { name: "3 days away from today", settings: { mode: "three" }, date: "2026-11-12", day: "2026-11-12" },
     { name: "3 days that end today", settings: { mode: "three" }, date: "2026-11-01", day: "2026-11-03" },
     { name: "a day away from today", settings: { mode: "day" }, date: "2026-11-12", day: "2026-11-12" },
     { name: "today", settings: { mode: "day" }, date: "2026-11-03", day: "2026-11-03" }
-  ])("$name: $day", async ({ settings, date, day }) => {
+  ])("$name: $day", async ({ settings, weekStart = "monday", date, day }) => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T10:00:00Z") });
-    const server = fakeServer({ preferences: { timezone: "UTC", work_start: "08:30" } });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    await store.refresh();
-    screen = mountScreen(() => <CalendarView store={store} nav={{} as Nav} date={date} settings={{ get: () => settings, set: () => {} }} />, "page wide calendar-page");
-    document.body.append(screen.el);
+    await show(fakeServer({ preferences: { timezone: "UTC", work_start: "08:30", week_start: weekStart } }), settings, date);
     await vi.waitFor(() => expect(screen!.el.querySelector(`.col[data-date="${day}"]`)).not.toBeNull());
-    [...screen.el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("New event"))!.click();
-    const input = (id: string) => document.querySelector<HTMLInputElement>(`.event-editor #${id}`);
-    await vi.waitFor(() => expect(input("event-start-date")).not.toBeNull());
-    expect([input("event-start-date")!.value, input("event-start-time")!.value]).toEqual([day, "08:30"]);
-    document.body.innerHTML = "";
-    store.stop();
+    expect(await newEventStart()).toEqual([day, "08:30"]);
+  });
+
+  it("the new day once midnight passes offline", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: new Date("2026-11-03T23:58:00Z") });
+    const server = fakeServer({ preferences: { timezone: "UTC", work_start: "08:30" } });
+    await show(server, { mode: "week" }, "2026-11-03");
+    await vi.waitFor(() => expect(screen!.el.querySelector('.col[data-date="2026-11-04"]')).not.toBeNull());
+    server.state.down = true;
+    vi.advanceTimersByTime(3 * 60000);
+    expect(await newEventStart()).toEqual(["2026-11-04", "08:30"]);
   });
 });
 
