@@ -19,8 +19,57 @@ import { wasmReady } from "./wasm";
 export { parseAnyRef, parseCoreRef, type AnyRef, type CoreKind } from "./references";
 
 export const CORE = "aquamarine";
-const CORE_ICONS: Record<CoreKind, string> = { note: "file", task: "check-square", event: "calendar", project: "folder", routine: "refresh" };
 const SUGGESTIONS = 8;
+
+interface Titled { id: string; label: string }
+
+interface KindRow {
+  icon: string;
+  // What a record is called beside its title.
+  word: string;
+  // The current title, or null when the record is gone.
+  title(store: Store, id: string): string | null | undefined | Promise<string | null | undefined>;
+  // The records on this device that a link may be made to, by title.
+  matching(store: Store, hit: (title: string | null | undefined) => boolean): Titled[];
+}
+
+// The app's own kinds of record, in the order suggestions list them.
+const KINDS: Record<CoreKind, KindRow> = {
+  note: {
+    icon: "file",
+    word: "Note",
+    title: (store, id) => {
+      const page = store.pages.get(id);
+      return page && !page.archived_at ? noteTitle(page) : null;
+    },
+    matching: (store, hit) => store.pageList.filter((p) => (p.kind ?? "page") === "page" && !p.archived_at && (hit(p.title) || hit(noteTitle(p)))).map((p) => ({ id: p.id, label: noteTitle(p) }))
+  },
+  task: {
+    icon: "check-square",
+    word: "Task",
+    title: async (store, id) => (store.tasks.get(id) ?? await fetched(`task-${id}`, () => store.api.task(id)))?.title,
+    matching: (store, hit) => [...store.tasks.values()].filter((t) => !isClosed(t) && hit(t.title)).map((t) => ({ id: t.id, label: t.title }))
+  },
+  event: {
+    icon: "calendar",
+    word: "Event",
+    title: async (store, id) => (store.cachedEvents().find((e) => e.id === id) ?? await fetched(`event-${id}`, () => store.api.event(id)))?.title,
+    // Only those of the days last shown.
+    matching: (store, hit) => store.cachedEvents().filter((e) => hit(e.title)).map((e) => ({ id: e.id, label: e.title }))
+  },
+  project: {
+    icon: "folder",
+    word: "Project",
+    title: async (store, id) => (store.projects.get(id) ?? await fetched(`project-${id}`, () => store.api.project(id)))?.name,
+    matching: (store, hit) => store.projectList.filter((p) => hit(p.name)).map((p) => ({ id: p.id, label: p.name }))
+  },
+  routine: {
+    icon: "refresh",
+    word: "Routine",
+    title: async (store, id) => (store.routines.get(id) ?? await fetched(`routine-${id}`, () => store.api.routine(id)))?.name,
+    matching: (store, hit) => store.routineList.filter((r) => hit(r.name)).map((r) => ({ id: r.id, label: r.name }))
+  }
+};
 
 export function coreRef(kind: CoreKind, id: string) {
   return `${CORE}/${kind}-${id}`;
@@ -30,29 +79,12 @@ export function coreRef(kind: CoreKind, id: string) {
 export interface Backlink { ref: string; label: string; kind: CoreKind | "record" }
 
 // What each kind is called beside its title; an extension's record needs no name.
-export const LINK_KINDS: Record<Backlink["kind"], string> = { note: "Note", task: "Task", event: "Event", project: "Project", routine: "Routine", record: "" };
+export const linkWord = (kind: Backlink["kind"]) => (kind === "record" ? "" : KINDS[kind].word);
 
 // The current title of a note, task, event, project or routine, or null when
 // it is gone or its text is encrypted under a key this device lacks.
 export async function coreLabel(store: Store, kind: CoreKind, id: string): Promise<string | null> {
-  if (kind === "note") {
-    const page = store.pages.get(id);
-    return page && !page.archived_at ? noteTitle(page) : null;
-  }
-  if (kind === "task") {
-    const task = store.tasks.get(id) ?? await fetched(`task-${id}`, () => store.api.task(id));
-    return task?.title || null;
-  }
-  if (kind === "project") {
-    const project = store.projects.get(id) ?? await fetched(`project-${id}`, () => store.api.project(id));
-    return project?.name || null;
-  }
-  if (kind === "routine") {
-    const routine = store.routines.get(id) ?? await fetched(`routine-${id}`, () => store.api.routine(id));
-    return routine?.name || null;
-  }
-  const event = store.cachedEvents().find((e) => e.id === id) ?? await fetched(`event-${id}`, () => store.api.event(id));
-  return event?.title || null;
+  return (await KINDS[kind].title(store, id)) || null;
 }
 
 // Records the server answered 404 for. A note that still links a deleted
@@ -72,7 +104,7 @@ async function fetched<T>(key: string, load: () => Promise<T>): Promise<T | null
 // The app's own claims, so "note:", "task:" and "event:" in a note pick a
 // note, task or event. They have no prefix character.
 export const CORE_CLAIMS: ReferenceEntry[] = ([["note", "Notes"], ["task", "Tasks"], ["event", "Calendar"]] as const)
-  .map(([kind, name]) => ({ prefix: "", keyword: kind, icon: CORE_ICONS[kind], collection: kind, title: "title", subtitle: null, view: "", extensionId: CORE, extensionName: name }));
+  .map(([kind, name]) => ({ prefix: "", keyword: kind, icon: KINDS[kind].icon, collection: kind, title: "title", subtitle: null, view: "", extensionId: CORE, extensionName: name }));
 
 // Notes, tasks or events whose title matches `query`, for the note picker,
 // with ids written as "<kind>-<id>". `pageId` is the note being edited,
@@ -120,7 +152,7 @@ async function holdsDay(store: Store, text: string) {
 // before the record's current name is read.
 export function savedPill(store: Store, extensionId: string, recordId: string, label: string): Pill {
   const core = parseCoreRef(`${extensionId}/${recordId}`);
-  if (core) return { text: label, icon: CORE_ICONS[core.kind] };
+  if (core) return { text: label, icon: KINDS[core.kind].icon };
   const claim = hostFor(store)?.referenceFor(extensionId, label);
   return claim?.icon && label.startsWith(claim.prefix) ? { text: label.slice(claim.prefix.length), icon: claim.icon } : { text: label, icon: null };
 }
@@ -134,21 +166,16 @@ export function linkPill(store: Store, ref: string): Promise<Pill | null> {
 export interface Pill { text: string; icon: string | null }
 
 // Notes, tasks, events, projects and routines on this device whose title
-// matches `text`, to link. Events are only those of the days last shown.
+// matches `text`, to link.
 export function coreSuggestions(store: Store, text: string, exclude: string[]) {
-  return (["note", "task", "event", "project", "routine"] as const)
-    .flatMap((kind) => coreOfKind(store, kind, text).map((s) => ({ value: coreRef(kind, s.id), label: s.label, icon: CORE_ICONS[kind] })))
+  return (Object.keys(KINDS) as CoreKind[])
+    .flatMap((kind) => coreOfKind(store, kind, text).map((s) => ({ value: coreRef(kind, s.id), label: s.label, icon: KINDS[kind].icon })))
     .filter((s) => !exclude.includes(s.value)).slice(0, SUGGESTIONS);
 }
 
-function coreOfKind(store: Store, kind: CoreKind, text: string): { id: string; label: string }[] {
+function coreOfKind(store: Store, kind: CoreKind, text: string): Titled[] {
   const needle = text.trim().toLowerCase();
-  const hit = (title: string | null | undefined): title is string => !!title && (!needle || title.toLowerCase().includes(needle));
-  if (kind === "note") return store.pageList.filter((p) => (p.kind ?? "page") === "page" && !p.archived_at && (hit(p.title) || hit(noteTitle(p)))).map((p) => ({ id: p.id, label: noteTitle(p) }));
-  if (kind === "task") return [...store.tasks.values()].filter((t) => !isClosed(t) && hit(t.title)).map((t) => ({ id: t.id, label: t.title }));
-  if (kind === "project") return store.projectList.filter((p) => hit(p.name)).map((p) => ({ id: p.id, label: p.name }));
-  if (kind === "routine") return store.routineList.filter((r) => hit(r.name)).map((r) => ({ id: r.id, label: r.name }));
-  return store.cachedEvents().filter((e) => hit(e.title)).map((e) => ({ id: e.id, label: e.title }));
+  return KINDS[kind].matching(store, (title) => !!title && (!needle || title.toLowerCase().includes(needle)));
 }
 
 // Notes that link `ref`: the server finds them in the bodies it can read,

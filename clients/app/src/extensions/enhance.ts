@@ -5,7 +5,7 @@ import type { Store } from "../store";
 import { drawIcons, iconElement } from "./icons";
 import { hostFor } from "./hosts";
 import { fmtDayLabel, fmtDayMonth, fmtFullDate, fmtTime, isoDate, noteTitle } from "../format";
-import { coreSuggestions, LINK_KINDS, linkPill, linkedFrom, parseCoreRef, type Backlink, type Pill } from "../links";
+import { coreSuggestions, linkPill, linkWord, linkedFrom, parseCoreRef, type Backlink, type Pill } from "../links";
 import { tagName } from "../collection_keys";
 import { markSummary, writerName, type MarksPage } from "../editor/marks";
 
@@ -87,7 +87,7 @@ const escapeText = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 function backlinkItem(store: Store, link: Backlink, noteAction: { action: string; label: string } | null) {
   const note = link.kind === "note" ? parseCoreRef(link.ref) : null;
   const target = note ? `class="ext-note" data-note="${escapeText(note.id)}"` : `class="ext-ref" data-ref="${escapeText(link.ref)}"`;
-  const name = LINK_KINDS[link.kind];
+  const name = linkWord(link.kind);
   const kind = name && `<span class="ext-link-kind">${name}</span>`;
   let action = "";
   if (note && noteAction) {

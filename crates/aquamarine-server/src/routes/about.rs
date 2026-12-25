@@ -23,6 +23,11 @@ use sqlx::{PgConnection, Row};
 use tokio::sync::{Semaphore, SemaphorePermit};
 use uuid::Uuid;
 
+mod kinds;
+
+pub(crate) use kinds::{Field, Kind};
+use kinds::{LINKS, Timing};
+
 use super::extension_encryptions::{REMOVED, UNTOLD, removed};
 use super::extension_records::{self, Opened, Records};
 use super::extensions::{self, Install};
@@ -83,7 +88,7 @@ pub(crate) struct Reader<'a> {
 
 impl Reader<'_> {
     fn reads(&self, kind: Kind) -> bool {
-        (self.allows)(kind.scope())
+        (self.allows)(kind.spec().scope)
     }
 
     fn reads_install(&self, install: &Install) -> bool {
@@ -100,114 +105,6 @@ struct Limits {
     passages: bool,
     /// Only what links the record, not what it links.
     inward: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Kind {
-    Note,
-    Task,
-    Event,
-    Project,
-    Routine,
-}
-
-impl Kind {
-    const ALL: [Self; 5] = [
-        Self::Note,
-        Self::Task,
-        Self::Event,
-        Self::Project,
-        Self::Routine,
-    ];
-
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Note => "note",
-            Self::Task => "task",
-            Self::Event => "event",
-            Self::Project => "project",
-            Self::Routine => "routine",
-        }
-    }
-
-    fn of(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.name() == name)
-    }
-
-    fn scope(self) -> &'static str {
-        match self {
-            Self::Note => "read:notes",
-            Self::Task => "read:tasks",
-            Self::Event => "read:calendar",
-            Self::Project => "read:projects",
-            Self::Routine => "read:routines",
-        }
-    }
-
-    /// The table, and what each row is called, ordered and dated by.
-    fn columns(self) -> &'static str {
-        match self {
-            Self::Note => {
-                "id, title, coalesce(edited_at, updated_at) AS at, note_date AS day, \
-                 ciphertext IS NOT NULL AS sealed, kind = 'canvas' AS canvas, body, \
-                 false AS untrusted FROM pages"
-            }
-            Self::Task => {
-                "id, title, coalesce(scheduled_at, due_on::timestamp, updated_at) AS at, \
-                 CASE WHEN scheduled_at IS NULL THEN due_on::text END AS day, \
-                 false AS sealed, false AS canvas, '' AS body, false AS untrusted, \
-                 status, recurrence, scheduled_at IS NOT NULL OR due_on IS NOT NULL AS dated \
-                 FROM tasks"
-            }
-            Self::Event => {
-                "id, title, starts_at AS at, NULL AS day, ciphertext IS NOT NULL AS sealed, \
-                 false AS canvas, '' AS body, source <> 'aquamarine' AS untrusted, \
-                 coalesce(ends_at, starts_at) AS ends, recurrence, excluded_dates, timezone \
-                 FROM calendar_events"
-            }
-            Self::Project => {
-                "id, name AS title, updated_at AS at, NULL AS day, false AS sealed, \
-                 false AS canvas, '' AS body, false AS untrusted FROM projects"
-            }
-            Self::Routine => {
-                "id, name AS title, updated_at AS at, NULL AS day, false AS sealed, \
-                 false AS canvas, '' AS body, false AS untrusted FROM routines"
-            }
-        }
-    }
-
-    /// The rows a list may name.
-    fn shown(self) -> &'static str {
-        match self {
-            Self::Note => {
-                "archived_at IS NULL AND ciphertext IS NULL AND kind IN ('page', 'canvas')"
-            }
-            Self::Task => "true",
-            Self::Event => "ciphertext IS NULL",
-            Self::Project | Self::Routine => "archived_at IS NULL",
-        }
-    }
-
-    /// The rows named `$2`, with `$3` in their name, or called so.
-    fn called(self) -> &'static str {
-        match self {
-            Self::Note => {
-                "(title ILIKE $3 OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE lower(a) = lower($2)))"
-            }
-            Self::Task | Self::Event => "title ILIKE $3",
-            Self::Project | Self::Routine => "name ILIKE $3",
-        }
-    }
-
-    fn exactly(self) -> &'static str {
-        match self {
-            Self::Note => {
-                "(lower(title) = lower($2) OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE lower(a) = lower($2)))"
-            }
-            Self::Task | Self::Event => "lower(title) = lower($2)",
-            Self::Project | Self::Routine => "lower(name) = lower($2)",
-        }
-    }
 }
 
 /// One of the app's own records, or an extension's by its extension.
@@ -338,21 +235,22 @@ impl Named {
         let body: &str = row.try_get("body")?;
         let sealed: bool = row.try_get("sealed")?;
         let title: &str = row.try_get("title")?;
-        let repeats = match kind {
-            Kind::Task | Kind::Event => row
+        let timing = kind.spec().timing;
+        let repeats = match timing {
+            Timing::Task | Timing::Event => row
                 .try_get::<Option<String>, _>("recurrence")?
                 .filter(|rule| !params::blank(rule)),
-            _ => None,
+            Timing::Changed => None,
         };
         let mut place = Place::Past;
-        if kind == Kind::Event {
+        if timing == Timing::Event {
             (at, place) = placed(row, at, repeats.as_deref(), zone)?;
         }
         let date = day
             .and_then(|day| day.parse().ok())
             .unwrap_or_else(|| time::date_in(at, zone));
         let mut status = None;
-        if kind == Kind::Task {
+        if timing == Timing::Task {
             let stored: String = row.try_get("status")?;
             if !matches!(stored.as_str(), "done" | "wont_do") {
                 if !row.try_get::<bool, _>("dated")? {
@@ -573,11 +471,10 @@ pub(crate) async fn linking(
 /// `collection`, from the tool's answer or a run's first message. Either is
 /// JSON inside a JSON string, so `_` stands for the backslash of each quote.
 pub(crate) fn kept_in_transcripts(extension: &str, collection: &str) -> Option<String> {
-    let kind = match (extension, collection) {
-        (CORE, "pages") => Kind::Note.name().to_string(),
-        (CORE, "calendar_events") => Kind::Event.name().to_string(),
-        (CORE, _) => return None,
-        _ => like_escape(&format!("{extension}/{collection}")),
+    let kind = if extension == CORE {
+        Kind::sealed_in(collection)?.name().to_string()
+    } else {
+        like_escape(&format!("{extension}/{collection}"))
     };
     Some(format!("%\"kind_\":_\"{kind}_\"%"))
 }
@@ -598,9 +495,7 @@ impl Told {
         row["title"].as_str()?;
         let kind = row["kind"].as_str()?;
         let (extension, collection) = match Kind::of(kind) {
-            Some(Kind::Note) => (CORE, "pages"),
-            Some(Kind::Event) => (CORE, "calendar_events"),
-            Some(_) => return None,
+            Some(kind) => (CORE, kind.collection()?),
             None => kind.split_once('/')?,
         };
         Some(Self {
@@ -673,7 +568,8 @@ pub(crate) async fn forget_sealed(conn: &mut PgConnection, run: Uuid) -> Result<
     let sealed = |t: &Told| !installs[&t.extension]["sealed"][&t.collection].is_null();
     found.retain(sealed);
     // One still in plain text, such as an event from Google Calendar, may stay.
-    for table in ["pages", "calendar_events", "extension_records"] {
+    let own = Kind::all().filter_map(Kind::collection);
+    for table in own.chain(["extension_records"]) {
         let kept_in = |t: &Told| match t.extension.as_str() {
             CORE => t.collection == table,
             _ => table == "extension_records",
@@ -830,12 +726,10 @@ impl<'a> Lookup<'a> {
         reader: &'a Reader<'a>,
     ) -> Result<Self, ApiError> {
         let mut installs = extensions::all(conn, ws.account_id).await?;
-        let sealed = [(Kind::Note, "pages"), (Kind::Event, "calendar_events")]
-            .into_iter()
-            .filter(|(kind, collection)| {
-                reader.reads(*kind) && installs.iter().any(|i| i.core() && i.encrypted(collection))
-            })
-            .map(|(kind, _)| kind)
+        let encrypted =
+            |collection: &str| installs.iter().any(|i| i.core() && i.encrypted(collection));
+        let sealed = Kind::all()
+            .filter(|kind| reader.reads(*kind) && kind.collection().is_some_and(encrypted))
             .collect();
         installs.retain(|install| reader.reads_install(install));
         Ok(Self {
@@ -948,20 +842,22 @@ impl<'a> Lookup<'a> {
         }
         let mut found: Vec<(bool, Named)> = Vec::new();
         let mut counts = [0_usize; 2];
-        for kind in Kind::ALL {
+        for kind in Kind::all() {
             if !self.reader.reads(kind) {
                 continue;
             }
+            let spec = kind.spec();
             let rows = sqlx::query(&format!(
                 "SELECT *, count(*) FILTER (WHERE exact) OVER () AS exacts, \
                  count(*) FILTER (WHERE NOT exact) OVER () AS others \
-                 FROM (SELECT {exactly} AS exact, {columns} \
+                 FROM (SELECT {exactly} AS exact, {columns} FROM {table} \
                        WHERE account_id = $1 AND {shown} AND {called}) named \
                  ORDER BY exact DESC, at DESC, id LIMIT {CANDIDATES}",
-                exactly = kind.exactly(),
-                columns = kind.columns(),
-                shown = kind.shown(),
-                called = kind.called(),
+                exactly = spec.exactly(),
+                columns = spec.columns,
+                table = spec.table,
+                shown = spec.shown,
+                called = spec.called(),
             ))
             .bind(self.ws.account_id)
             .bind(name)
@@ -1027,13 +923,11 @@ impl<'a> Lookup<'a> {
     ) -> Result<Connections, ApiError> {
         let mut links = Links::default();
         let mut records: HashMap<String, HashMap<Uuid, Named>> = HashMap::new();
-        for kind in Kind::ALL {
+        for kind in Kind::all() {
             if self.reader.reads(kind) {
-                for (id, how) in inward(self.conn, self.ws.account_id, kind, key).await? {
-                    // The screens list a note's and a project's own tasks apart.
-                    if kind != Kind::Task || how == LINKS || !limits.inward {
-                        links.add(kind, id, how);
-                    }
+                let account = self.ws.account_id;
+                for (id, how) in inward(self.conn, account, kind, key, !limits.inward).await? {
+                    links.add(kind, id, how);
                 }
             }
         }
@@ -1059,14 +953,14 @@ impl<'a> Lookup<'a> {
         }
 
         let mut groups = Vec::new();
-        for kind in Kind::ALL {
+        for kind in Kind::all() {
             let Some(found) = links.core.remove(&kind) else {
                 continue;
             };
             let passage_of = limits
                 .passages
                 .then(|| Mention::new(key, &subject))
-                .filter(|_| kind == Kind::Note);
+                .filter(|_| kind.spec().quoted);
             let group = self.group(kind, &found, key, limits.each, passage_of);
             groups.push(group.await?);
         }
@@ -1102,15 +996,15 @@ impl<'a> Lookup<'a> {
             .collect();
         // Tasks and events are cut below: a repeating event's row has only
         // its first day.
-        let cut = match kind {
-            Kind::Task | Kind::Event => String::new(),
-            _ => format!("ORDER BY at DESC, id LIMIT {each}"),
+        let spec = kind.spec();
+        let cut = match spec.timing {
+            Timing::Task | Timing::Event => String::new(),
+            Timing::Changed => format!("ORDER BY at DESC, id LIMIT {each}"),
         };
         let rows = sqlx::query(&format!(
-            "SELECT count(*) OVER () AS whole, {} \
+            "SELECT count(*) OVER () AS whole, {} FROM {} \
              WHERE account_id = $1 AND id = ANY($2) AND {} {cut}",
-            kind.columns(),
-            kind.shown(),
+            spec.columns, spec.table, spec.shown,
         ))
         .bind(self.ws.account_id)
         .bind(&ids)
@@ -1337,9 +1231,10 @@ async fn core_row(
     kind: Kind,
     id: Uuid,
 ) -> Result<Option<Named>, ApiError> {
+    let spec = kind.spec();
     let row = sqlx::query(&format!(
-        "SELECT {} WHERE account_id = $1 AND id = $2",
-        kind.columns()
+        "SELECT {} FROM {} WHERE account_id = $1 AND id = $2",
+        spec.columns, spec.table,
     ))
     .bind(ws.account_id)
     .bind(id)
@@ -1350,68 +1245,39 @@ async fn core_row(
         .transpose()?)
 }
 
-const LINKS: &str = "links to it";
-
 /// The `kind` rows of a workspace that link `to`, by id. Sealed and
-/// archived ones may be among them.
+/// archived ones may be among them. `apart` adds those that the screens
+/// list apart, such as a project's own tasks.
 async fn inward(
     conn: &mut PgConnection,
     account: Uuid,
     kind: Kind,
     to: &Key,
+    apart: bool,
 ) -> Result<Vec<(Uuid, &'static str)>, sqlx::Error> {
     let mut found: Vec<(Uuid, &'static str)> = Vec::new();
-    let reference = to.reference();
-    let by_reference = match kind {
-        Kind::Note => Some(
-            "SELECT id FROM pages WHERE account_id = $1 AND record_refs @> ARRAY[$2]::varchar[]",
-        ),
-        Kind::Task => Some("SELECT id FROM tasks WHERE account_id = $1 AND $2 = ANY(record_refs)"),
-        Kind::Event => Some(
-            "SELECT id FROM calendar_events WHERE account_id = $1 \
-             AND $2 = ANY(string_to_array(record_refs, ','))",
-        ),
-        Kind::Project | Kind::Routine => None,
-    };
-    if let Some(sql) = by_reference {
-        let ids: Vec<Uuid> = sqlx::query_scalar(sql)
+    let spec = kind.spec();
+    if let Some(refs) = &spec.refs {
+        let ids: Vec<Uuid> = sqlx::query_scalar(refs.holders)
             .bind(account)
-            .bind(&reference)
+            .bind(to.reference())
             .fetch_all(&mut *conn)
             .await?;
         found.extend(ids.into_iter().map(|id| (id, LINKS)));
     }
-    let by_id = match (kind, to) {
-        (Kind::Note, Key::Core(Kind::Note, _)) => Some((
-            "SELECT p.id FROM page_links l JOIN pages p ON p.id = l.source_page_id \
-             WHERE p.account_id = $1 AND l.target_page_id = $2",
-            LINKS,
-        )),
-        (Kind::Task, Key::Core(Kind::Note, _)) => Some((
-            "SELECT id FROM tasks WHERE account_id = $1 AND page_id = $2",
-            "has it as its note",
-        )),
-        (Kind::Project, Key::Core(Kind::Note, _)) => Some((
-            "SELECT id FROM projects WHERE account_id = $1 AND page_id = $2",
-            "has it as its note",
-        )),
-        (Kind::Routine, Key::Core(Kind::Note, _)) => Some((
-            "SELECT DISTINCT routine_id FROM routine_steps WHERE account_id = $1 AND page_id = $2",
-            "a step has it as its note",
-        )),
-        (Kind::Task, Key::Core(Kind::Project, _)) => Some((
-            "SELECT id FROM tasks WHERE account_id = $1 AND project_id = $2",
-            "is in it",
-        )),
-        _ => None,
+    let Key::Core(target, id) = to else {
+        return Ok(found);
     };
-    if let Some((sql, how)) = by_id {
-        let ids: Vec<Uuid> = sqlx::query_scalar(sql)
+    for pointer in spec.pointers {
+        if pointer.to != *target || (pointer.apart && !apart) {
+            continue;
+        }
+        let ids: Vec<Uuid> = sqlx::query_scalar(pointer.holders)
             .bind(account)
-            .bind(to.id())
+            .bind(id)
             .fetch_all(&mut *conn)
             .await?;
-        found.extend(ids.into_iter().map(|id| (id, how)));
+        found.extend(ids.into_iter().map(|id| (id, pointer.how)));
     }
     Ok(found)
 }
@@ -1425,28 +1291,8 @@ pub(crate) async fn notes_holding(
     let Some(key) = Key::parse(reference) else {
         return Ok(Vec::new());
     };
-    let found = inward(conn, account, Kind::Note, &key).await?;
+    let found = inward(conn, account, Kind::Note, &key, true).await?;
     Ok(found.into_iter().map(|(id, _)| id).collect())
-}
-
-/// Where one of the app's own records keeps a reference.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Field {
-    Text,
-    Note,
-    Project,
-    Step,
-}
-
-impl Field {
-    fn how(self) -> &'static str {
-        match self {
-            Self::Text => "it links to this",
-            Self::Note => "its note",
-            Self::Project => "its project",
-            Self::Step => "the note of one of its steps",
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -1468,64 +1314,41 @@ pub(crate) async fn held(
     kind: Kind,
     id: Uuid,
 ) -> Result<Option<Holder>, sqlx::Error> {
-    let sql = match kind {
-        Kind::Note => {
-            "SELECT CASE WHEN ciphertext IS NULL THEN title ELSE '' END AS title, \
-             record_refs AS refs, ARRAY(SELECT target_page_id FROM page_links \
-             WHERE source_page_id = pages.id) AS notes, NULL::uuid AS project \
-             FROM pages WHERE account_id = $1 AND id = $2"
-        }
-        Kind::Task => {
-            "SELECT title, record_refs AS refs, array_remove(ARRAY[page_id], NULL) AS notes, \
-             project_id AS project FROM tasks WHERE account_id = $1 AND id = $2"
-        }
-        Kind::Event => {
-            "SELECT CASE WHEN ciphertext IS NULL THEN title ELSE '' END AS title, \
-             string_to_array(record_refs, ',')::varchar[] AS refs, '{}'::uuid[] AS notes, \
-             NULL::uuid AS project FROM calendar_events WHERE account_id = $1 AND id = $2"
-        }
-        Kind::Project => {
-            "SELECT name AS title, '{}'::varchar[] AS refs, \
-             array_remove(ARRAY[page_id], NULL) AS notes, \
-             NULL::uuid AS project FROM projects WHERE account_id = $1 AND id = $2"
-        }
-        Kind::Routine => {
-            "SELECT name AS title, '{}'::varchar[] AS refs, ARRAY(SELECT page_id FROM routine_steps \
-             WHERE routine_id = routines.id AND page_id IS NOT NULL) AS notes, \
-             NULL::uuid AS project FROM routines WHERE account_id = $1 AND id = $2"
-        }
-    };
-    let Some(row) = sqlx::query(sql)
-        .bind(account)
-        .bind(id)
-        .fetch_optional(conn)
-        .await?
-    else {
+    let spec = kind.spec();
+    // The title, the references, then each pointer, by position.
+    let mut columns = vec![spec.plain_title()];
+    columns.extend(spec.refs.iter().map(|refs| refs.held.to_string()));
+    columns.extend(spec.pointers.iter().map(|p| p.held.to_string()));
+    let row = sqlx::query(&format!(
+        "SELECT {} FROM {} WHERE account_id = $1 AND id = $2",
+        columns.join(", "),
+        spec.table,
+    ))
+    .bind(account)
+    .bind(id)
+    .fetch_optional(conn)
+    .await?;
+    let Some(row) = row else {
         return Ok(None);
     };
-    let refs: Vec<String> = row.try_get("refs")?;
-    let notes: Vec<Uuid> = row.try_get("notes")?;
-    let project: Option<Uuid> = row.try_get("project")?;
-    let of_note = match kind {
-        Kind::Note => Field::Text,
-        Kind::Routine => Field::Step,
-        _ => Field::Note,
-    };
-    let core = |field: Field, kind: Kind, id: Uuid| Held {
-        field,
-        reference: Key::Core(kind, id).reference(),
-    };
-    let mut held: Vec<Held> = refs
-        .into_iter()
-        .map(|reference| Held {
+    let mut held: Vec<Held> = Vec::new();
+    if spec.refs.is_some() {
+        let refs: Vec<String> = row.try_get(1)?;
+        held.extend(refs.into_iter().map(|reference| Held {
             field: Field::Text,
             reference: reference.trim().to_string(),
-        })
-        .collect();
-    held.extend(notes.into_iter().map(|id| core(of_note, Kind::Note, id)));
-    held.extend(project.map(|id| core(Field::Project, Kind::Project, id)));
+        }));
+    }
+    let first = 1 + usize::from(spec.refs.is_some());
+    for (at, pointer) in spec.pointers.iter().enumerate() {
+        let ids: Vec<Uuid> = row.try_get(first + at)?;
+        held.extend(ids.into_iter().map(|id| Held {
+            field: pointer.field,
+            reference: Key::Core(pointer.to, id).reference(),
+        }));
+    }
     Ok(Some(Holder {
-        title: row.try_get("title")?,
+        title: row.try_get(0)?,
         held,
     }))
 }
