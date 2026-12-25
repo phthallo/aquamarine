@@ -2,12 +2,13 @@ import type { Calendar, CalendarDay, CalendarEvent, Page, Task, Today } from "..
 import { CORE, keysFor, loadedKeys, type Sealer } from "../collection_keys";
 import { EVENT_FIELDS, PAGE_FIELDS } from "../sealing";
 import type { BoxEntry } from "../box_entries";
+import { sameWindow, type SilentWindow } from "../silent_windows";
 import { KEPT, KEPT_ID, TO_RUN } from "../capture";
 import { inTauri } from "../platform";
 import { type OutboxDb, storageOutbox } from "../outbox_db";
 import { nextTask } from "../next_task";
-import { keptWhere } from "../upload_queue";
-import { COPY, type CopyPart, TAB_LOCK, baseOf, UNKNOWN_PERSON, lastPerson, webLocks, byAge, relink, keptEntries, type SavedSeal, type Sealable, HOLD_WAIT, RECORDS_DELAY, RECORDS_IDLE_WAIT, SAVE_PASSES, WINDOWS, type HeldAnswer, type HeldAsk, WITHHELD, KEY_WAIT, type Entry, isLocal, isCreate, LOCAL_IDS, madeIds, within, pick, withoutText, splitEntry, joinEntry } from "./shared";
+import { keptWhere, uploadLock } from "../upload_queue";
+import { COPY, type CopyPart, TAB_LOCK, baseOf, UNKNOWN_PERSON, lastPerson, webLocks, byAge, relink, keptEntries, type SavedSeal, type Sealable, HOLD_WAIT, RECORDS_DELAY, RECORDS_IDLE_WAIT, SAVE_PASSES, WINDOWS, WINDOW_LOCK, type HeldAnswer, type HeldAsk, type Unkept, WITHHELD, KEY_WAIT, type Entry, isLocal, isCreate, LOCAL_IDS, madeIds, within, pick, withoutText, splitEntry, joinEntry } from "./shared";
 import { StoreViews } from "./views";
 
 const UNCHECKED = "This device couldn't check for files that haven't uploaded yet. Restart Aquamarine, then try again.";
@@ -17,7 +18,8 @@ const CHANGES_UNCHECKED = "This device couldn't check for changes that haven't s
 // entries in the phone's box that can't be added to the notes, and the keys of
 // lists of changes that this device can't open. The person has no other way to
 // delete them. `unchecked`: what this device can't read, so there may be some.
-export interface Unsendable { files: string[]; entries: BoxEntry[]; changes: string[]; unchecked: ("files" | "changes")[] }
+// `windows`: the open windows that didn't answer, which may have some too.
+export interface Unsendable { files: string[]; entries: BoxEntry[]; changes: string[]; unchecked: ("files" | "changes")[]; windows: SilentWindow[] }
 
 // How many changes that haven't synced a kept list holds: an outbox, or the
 // captures that aren't in a note. 0 for any other list, null for a damaged one.
@@ -47,7 +49,7 @@ export abstract class StoreSaved extends StoreViews {
             return lock == null ? Promise.resolve() : new Promise(() => {});
           }).catch(() => resolve(true));
         });
-        if (got) return;
+        if (got) return this.labelWindow();
         this._tabKept = false;
         this._tab = this.newTab();
       }
@@ -55,39 +57,115 @@ export abstract class StoreSaved extends StoreViews {
     return this._tabHeld;
   }
 
+  private _unlabel?: () => void;
+  // After every change of the open workspace, also to none.
+  protected relabelWindow() { void this._tabHeld?.then(() => this.labelWindow()); }
+  private labelWindow() {
+    this._unlabel?.();
+    const open = new Promise<void>((resolve) => { this._unlabel = resolve; });
+    const drafts = [...this.trayDrafts].filter(([, draft]) => draft.pieces[0]().length).map(([key]) => key);
+    const holds = [...this._unkept.keys(), ...drafts].map((key) => key.split("|")).filter(([server]) => server === this.server).map(([, account]) => account);
+    const workspaces = new Set([this.accountId ?? "", ...holds]);
+    webLocks()?.request(`${WINDOW_LOCK}${this._tab}|${[...workspaces].join("|")}`, {}, () => open).catch(() => {});
+  }
+
   // Never closed: the others expect an answer for as long as the lock is held.
   private answerWindows() {
     if (typeof BroadcastChannel === "undefined") return;
     const channel = new BroadcastChannel(WINDOWS);
     channel.onmessage = ({ data }: MessageEvent<HeldAsk | HeldAnswer>) => {
-      if ("ask" in data) channel.postMessage({ answer: data.ask, tab: this._tab, held: [...this.heldHere(data.server, data.person)] } satisfies HeldAnswer);
+      if (!("ask" in data)) return;
+      const { ask, server, person } = data;
+      this.unkeptHere(server, person)
+        .then((unsent) => channel.postMessage({ answer: ask, tab: this._tab, held: [...this.heldHere(server, person)], unsent } satisfies HeldAnswer))
+        .catch((e) => console.warn("Another window's question could not be answered", e));
     };
   }
 
+  private async heldLocks() { return ((await webLocks()?.query())?.held ?? []).map(({ name = "", clientId }) => ({ name, clientId })); }
+
+  // The windows that didn't answer when last asked.
+  private _silent: SilentWindow[] = [];
+
   // The ids of the files only the other windows hold, for the open workspace or
-  // for `all`. `silent`: a window didn't answer, so there may be more.
-  protected async heldElsewhere(all: boolean): Promise<{ files: string[]; silent: boolean }> {
+  // for `all`, and the changes only they have for any. `silent`: the windows
+  // that didn't answer, so there may be more. The ones in `known` aren't waited for.
+  protected async heldElsewhere(all: boolean, known: SilentWindow[] = []): Promise<{ files: string[]; unsent: Unkept; silent: SilentWindow[] }> {
     const { server, person, accountId } = this;
     const locks = webLocks();
-    if (!server || !person || !locks || typeof BroadcastChannel === "undefined") return { files: [], silent: false };
+    if (!server || !person || !locks || typeof BroadcastChannel === "undefined") return { files: [], unsent: [], silent: [] };
     await this.holdTab();
-    const names = ((await locks.query()).held ?? []).map((l) => l.name ?? "");
-    const silent = new Set(names.filter((n) => n.startsWith(TAB_LOCK) && n !== TAB_LOCK + this._tab));
-    if (!silent.size) return { files: [], silent: false };
+    const silent = new Map((await this.otherWindows(all)).map((w) => [w.tab, w]));
+    this._silent = [];
+    if (!silent.size) return { files: [], unsent: [], silent: [] };
+    const waited = () => [...silent.values()].some((w) => !known.some(sameWindow(w)));
     const channel = new BroadcastChannel(WINDOWS);
     const ask = crypto.randomUUID();
     const files: string[] = [];
+    const unsent: Unkept = [];
     const answered = new Promise<void>((resolve) => {
       channel.onmessage = ({ data }: MessageEvent<HeldAsk | HeldAnswer>) => {
-        if (!("answer" in data) || data.answer !== ask || !silent.delete(TAB_LOCK + data.tab)) return;
+        if (!("answer" in data) || data.answer !== ask || !silent.has(data.tab)) return;
         for (const [account, ids] of data.held) if (all || account === accountId) files.push(...ids);
-        if (!silent.size) resolve();
+        // It didn't say whether it has changes, so it stays among the silent ones.
+        if (!data.unsent) return;
+        unsent.push(...data.unsent);
+        silent.delete(data.tab);
+        if (!waited()) resolve();
       };
     });
     channel.postMessage({ ask, server, person } satisfies HeldAsk);
-    await within(answered, HOLD_WAIT);
+    if (waited()) await within(answered, HOLD_WAIT);
     channel.close();
-    return { files, silent: silent.size > 0 };
+    // One that closed meanwhile has nothing in memory any more.
+    if (silent.size) {
+      const open = new Set((await this.heldLocks()).map(({ name }) => name));
+      for (const tab of silent.keys()) if (!open.has(TAB_LOCK + tab)) silent.delete(tab);
+    }
+    this._silent = [...silent.values()];
+    return { files, unsent, silent: this._silent };
+  }
+
+  // The other windows that may have something unsent of the open workspace, or
+  // of any for `all`.
+  private async otherWindows(all: boolean): Promise<SilentWindow[]> {
+    const { server, accountId } = this;
+    const held = await this.heldLocks();
+    const nameOf = (id: string | null | undefined) => this.accounts.find((a) => a.id === id)?.name ?? "";
+    const windows = held.filter(({ name }) => name.startsWith(TAB_LOCK) && name !== TAB_LOCK + this._tab).map((lock) => {
+      const tab = lock.name.slice(TAB_LOCK.length);
+      const label = `${WINDOW_LOCK}${tab}|`;
+      const locks = held.filter(({ name, clientId }) => name.startsWith(label) || (lock.clientId != null && clientId === lock.clientId)).map(({ name }) => name);
+      const workspaces = locks.find((name) => name.startsWith(label))?.slice(label.length).split("|");
+      const workspace = workspaces?.[0];
+      const window = { tab, workspace, name: nameOf(workspace), left: all || workspace === accountId ? "" : nameOf(accountId), locks };
+      return { window, may: all || !workspaces || workspaces.includes(accountId ?? "") };
+    });
+    if (windows.every(({ may }) => may)) return windows.map(({ window }) => window);
+    // What a window kept for a workspace before it opened another one. Where
+    // the keys can't be read, changesWaiting says so.
+    const keys = await Promise.race([this._outboxDb.keys().catch(() => []), new Promise<string[]>((resolve) => setTimeout(resolve, HOLD_WAIT, []))]);
+    return windows.filter(({ window: { tab }, may }) => may || keys.some((key) => key.startsWith(`${server}|${accountId}|`) && key.endsWith(`|tab-${tab}`))).map(({ window }) => window);
+  }
+
+  // What this window has for `person` in memory only, in any workspace, once
+  // the saves under way are done.
+  private async unkeptHere(server: string, person: string): Promise<Unkept> {
+    await this.saveNow();
+    const item = (e: Entry) => [e.kind, "id" in e ? e.id : "", e.at].join("|");
+    const lists = new Map([...this._unkept].map(([key, list]) => [key, list.map(item)]));
+    const { accountId, outbox } = this;
+    if (accountId && this.server === server && (this.person ?? person) === person) {
+      const base = `${server}|${accountId}|${person}`;
+      const kept = this._outboxKey != null && this._outboxText !== undefined && this._savedSeq === this._saveSeq;
+      if (outbox.length && !kept) lists.set(this._outboxKey ?? `${base}|tab-${this._tab}`, outbox.map(item));
+      const captures = this.captureChat.onlyHere;
+      if (captures.length) lists.set(`${base}|${KEPT}|${this._tab}`, captures);
+    }
+    return [...lists].filter(([key]) => {
+      const [s, account, user] = key.split("|");
+      return s === server && this.keptFor(server, account, user, person);
+    });
   }
 
   // Reads this tab's kept outbox, after taking over those of closed tabs
@@ -342,6 +420,8 @@ export abstract class StoreSaved extends StoreViews {
     if ([...this._forgotten].some((prefix) => key.startsWith(prefix))) return;
     if (cut >= 0) {
       this._unkept.set(key, outbox.slice(cut));
+      // Of a workspace that this window has left: a sealed save can end late.
+      if (key !== this._outboxKey) this.relabelWindow();
       outbox = outbox.slice(0, cut);
       this.atRisk();
     } else if (this._unkept.delete(key)) {
@@ -542,17 +622,21 @@ export abstract class StoreSaved extends StoreViews {
     const files = (Array.isArray(kept) ? kept : []).filter((f) => (all || f.account === accountId) && attachments.unreadable.has(f.id)).map((f) => f.id);
     const box = phone?.refused.size ? await this.boxWaiting(all).catch(() => null) : null;
     const entries = this.boxEntries(box?.entries ?? []).filter(({ id }) => phone!.refused.has(id));
-    const { damaged, unread } = await this.changesWaiting(all).catch(() => ({ damaged: [], unread: false }));
-    return { files, entries, changes: damaged, unchecked: [...(kept === "unread" ? ["files" as const] : []), ...(unread ? ["changes" as const] : [])] };
+    // As they are now: one may have closed or opened another workspace since.
+    const windows = this._silent.length ? (await this.otherWindows(all)).filter(({ tab }) => this._silent.some((w) => w.tab === tab)) : [];
+    const { damaged, unread } = await this.changesWaiting(all, windows).catch(() => ({ damaged: [], unread: false }));
+    return { files, entries, changes: damaged, windows, unchecked: [...(kept === "unread" ? ["files" as const] : []), ...(unread ? ["changes" as const] : [])] };
   }
   // The person's changes that wait on this device for the open workspace, or
   // for `all` they are in, but not those `pending` counts: another window's,
   // and captures that aren't in a note (the open workspace's are `entries`).
+  // Nor those of the windows in `except`. `unsent`: what the others have in
+  // memory only, which may also be in part on the device.
   // `damaged`: the keys of the lists that this device can't open. `unread`:
   // IndexedDB can't be read, so only the lists in localStorage count. readOutbox
   // takes a closed tab's changes over only with Web Locks. Of the browsers with
   // the crypto.randomUUID that the app needs, only Firefox 95 doesn't have them.
-  protected async changesWaiting(all: boolean) {
+  protected async changesWaiting(all: boolean, except: SilentWindow[] = [], unsent: Unkept = []) {
     const { server, person, accountId } = this;
     if (!server || !person || !accountId) throw new Error(CHANGES_UNCHECKED);
     // Another window may have joined or left one since this one asked.
@@ -573,11 +657,13 @@ export abstract class StoreSaved extends StoreViews {
         lists.set(key, unsentIn(text));
       }
       for (const [key, entries] of this._unkept) lists.set(key, (lists.get(key) ?? 0) + entries.length);
+      for (const [key, items] of unsent) lists.set(key, Math.max(lists.get(key) ?? 0, items.length));
       for (const [key, n] of lists) {
         const [s, account, user, name] = key.split("|");
         if (s !== server || !mine.has(account) || !this.keptFor(server, account, user, person)) continue;
         // Not the other lists kept for the person (keptKey).
         if (name != null && name !== KEPT && !name.startsWith("tab-")) continue;
+        if (except.some(({ tab }) => name === `tab-${tab}`)) continue;
         if (n == null) damaged.push(key);
         else if (name === KEPT && account === accountId) { if (n) entries.set(key, { n, text: texts.get(key) ?? null }); }
         else if (key !== this._outboxKey) add(account, n);
@@ -588,7 +674,7 @@ export abstract class StoreSaved extends StoreViews {
     const counted = await Promise.race([read.catch(() => null), new Promise<null>((resolve) => setTimeout(resolve, HOLD_WAIT, null))]);
     if (!counted) throw new Error(CHANGES_UNCHECKED);
     const { waiting, damaged } = counted;
-    let entries = this.captureChat.onlyHere;
+    let entries = this.captureChat.onlyHere.length;
     for (const [key, { n, text }] of counted.entries) {
       const sealed = text && JSON.parse(text).sealed;
       if (sealed && (await this.cantOpenEntries(sealed))) damaged.push(key);
@@ -617,9 +703,11 @@ export abstract class StoreSaved extends StoreViews {
   // The files not uploaded yet, in the open workspace or in `all`: how many
   // wait in each workspace, how many of the open one's `locked` this device
   // has no key for or, `unconfirmed`, couldn't ask about yet, and how many
-  // damaged ones the person wasn't told of. `unread`: the kept ones couldn't be
+  // damaged ones the person wasn't told of. `fault`: the server's error, where
+  // that is why it couldn't ask. `unread`: the kept ones couldn't be
   // read, so only those this window knows count.
-  protected async filesWaiting(all: boolean, told: string[]) {
+  // Not the files that a window in `except` is uploading.
+  protected async filesWaiting(all: boolean, told: string[], except: SilentWindow[]) {
     const { server, person, accountId, attachments } = this;
     const kept = await this.keptFiles();
     if (!kept || !server || !person) throw new Error(UNCHECKED);
@@ -628,17 +716,22 @@ export abstract class StoreSaved extends StoreViews {
     const add = (account: string, n: number) => { if (n && (all || account === accountId)) waiting.set(account, (waiting.get(account) ?? 0) + n); };
     let locked = 0;
     let unconfirmed = 0;
+    let fault = "";
     let untold = 0;
     for (const { account, id } of unread ? this.keptHere : kept) {
+      if (except.some(({ locks }) => locks.includes(uploadLock(id)))) continue;
       if (!attachments.unreadable.has(id)) {
         add(account, 1);
         const missing = account === accountId ? attachments.locked.get(id) : undefined;
-        if (missing) locked++;
-        else if (missing === false) unconfirmed++;
+        if (missing === true) locked++;
+        else if (missing != null) {
+          unconfirmed++;
+          if (missing) fault = missing;
+        }
       } else if ((all || account === accountId) && !told.includes(id)) untold++;
     }
     for (const [account, ids] of this.heldHere(server, person)) add(account, ids.length);
-    return { waiting, locked, unconfirmed, untold, unread };
+    return { waiting, locked, unconfirmed, fault, untold, unread };
   }
   // This window's uploads that this device keeps.
   private get keptHere() {
@@ -659,13 +752,29 @@ export abstract class StoreSaved extends StoreViews {
   }
   // The ids of the files that sign-out loses: also those kept for this person's
   // other workspaces, and those only another window holds, as it is signed out too.
-  // Null when this device can't list the kept ones or a window doesn't answer.
   // Until the person is known, sign-out deletes none of the kept ones.
-  async filesLostBySignOut() {
-    // In this order: a file is no longer held once it is kept.
+  // `changes`: those that a window couldn't keep on this device. `later`: how
+  // many of this window's sync at the next sign-in instead.
+  // Null when this device can't list the kept files or a window doesn't answer.
+  async lostBySignOut() {
+    // In this order: a file or change is no longer held once it is kept.
     const theirs = await this.heldElsewhere(true).catch(() => null);
-    const kept = this.person ? await this.keptFiles() : [];
-    return Array.isArray(kept) && theirs && !theirs.silent ? [...new Set([...kept.map(({ id }) => id), ...this.heldIds(true), ...theirs.files])] : null;
+    const { server, person } = this;
+    const timeout = new Promise<null>((resolve) => setTimeout(resolve, HOLD_WAIT, null));
+    const [kept, unkept] = await Promise.all([
+      person ? this.keptFiles() : [],
+      server && person ? Promise.race([this.unkeptHere(server, person).catch(() => null), timeout]) : []
+    ]);
+    if (!Array.isArray(kept) || !unkept || !theirs || theirs.silent.length) return null;
+    // Not the open workspace's while they have no key: leaving gives them one (runLeave).
+    const open = this._outboxKey ?? `${server}|${this.accountId}|${person}|tab-${this._tab}`;
+    const mine = this._outboxKey == null ? unkept.filter(([key]) => key !== open) : unkept;
+    const own = mine.find(([key]) => key === open)?.[1].length ?? 0;
+    return {
+      files: [...new Set([...kept.map(({ id }) => id), ...this.heldIds(true), ...theirs.files])],
+      changes: [...mine, ...theirs.unsent].flatMap(([key, items]) => items.map((item) => `${key}|${item}`)),
+      later: Math.max(0, this.outbox.length - own)
+    };
   }
   // Closing now would lose something.
   get losesOnClose() { return this.unsaved || this.heldFiles(true) > 0; }

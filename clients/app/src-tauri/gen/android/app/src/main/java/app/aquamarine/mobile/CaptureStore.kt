@@ -6,6 +6,7 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.security.MessageDigest
+import java.security.UnrecoverableKeyException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -125,8 +126,9 @@ class SendRound {
 class CaptureStore(
   private val dir: File,
   private val seal: (ByteArray) -> ByteArray,
-  // Throws AEADBadTagException for a file that can never be opened. After any
-  // other exception the file is kept and tried again.
+  // Throws AEADBadTagException or KeyLost for a file that can never be opened.
+  // After any other exception the file is kept and tried again. An
+  // UnrecoverableKeyException may never pass, so the person may delete the file.
   private val open: (ByteArray) -> ByteArray,
   private val now: () -> Long
 ) {
@@ -424,15 +426,25 @@ class CaptureStore(
 
   // What this person would lose with `account`, or with each workspace: the
   // ids of the captures that aren't known to be in a note, and which boxes hold
-  // files that weren't saved. Throws when one of those boxes can't be opened yet.
+  // files that weren't saved. A box that there is no key for counts as a
+  // capture. Throws when one can't be opened yet for another reason.
   private fun waiting(server: String?, user: String, account: String?): JSONObject {
     val entries = JSONObject()
     val drafts = JSONArray()
     for (kept in files().filter { it.server == server && it.user == user && (account == null || it.account == account) }) {
-      if (kept.waits) entries.put(kept.account, (entries.optJSONArray(kept.account) ?: JSONArray()).put(kept.id))
+      if (kept.waits || (kept.kind == "draft" && keyless(kept))) entries.put(kept.account, (entries.optJSONArray(kept.account) ?: JSONArray()).put(kept.id ?: kept.file.name))
       else if (kept.kind == "draft" && draftHoldsFiles(kept.file)) drafts.put(kept.account)
     }
     return JSONObject().put("entries", entries).put("drafts", drafts)
+  }
+
+  private fun keyless(kept: Kept) = try {
+    read(kept.file)
+    false
+  } catch (_: UnrecoverableKeyException) {
+    true
+  } catch (_: Exception) {
+    false
   }
 
   // Also a file that is still being copied, which `draft` reads as failed.
@@ -447,6 +459,8 @@ class CaptureStore(
 
   private fun take(key: String): JSONObject {
     val entries = mutableListOf<JSONObject>()
+    val unread = JSONArray()
+    files().find { it.kind == "draft" && it.key == key && keyless(it) }?.let { unread.put(it.file.name) }
     var lost = 0
     for (kept in files().filter { it.isNote && it.key == key }) {
       val entry = try {
@@ -455,6 +469,9 @@ class CaptureStore(
         null
       } catch (_: JSONException) {
         null
+      } catch (_: UnrecoverableKeyException) {
+        if (kept.waits) unread.put(kept.id)
+        continue
       } catch (_: Exception) {
         continue
       }
@@ -469,7 +486,7 @@ class CaptureStore(
       entries += entry.put("id", kept.id).put("again", kept.kind != "note")
       if (kept.kind == "sent" || kept.kind == "done" || kept.kind == "read") entry.put("sent", true)
     }
-    return JSONObject().put("entries", JSONArray(entries.sortedBy { it.optLong("written_at") })).put("lost", lost)
+    return JSONObject().put("entries", JSONArray(entries.sortedBy { it.optLong("written_at") })).put("lost", lost).put("unread", unread)
       .put("token", files().any { it.kind == "token" && it.key == key && attempt { session(it) } != null })
   }
 
@@ -581,7 +598,11 @@ class CaptureStore(
     file.name.split('_').takeIf { it.size in 4..5 }?.let { Kept(file, it) }
   }
 
-  private fun read(file: File) = JSONObject(String(open(AtomicFile(file).readFully())))
+  private fun read(file: File) = try {
+    JSONObject(String(open(AtomicFile(file).readFully())))
+  } catch (_: KeyLost) {
+    throw AEADBadTagException()
+  }
 
   private fun listed(record: JSONObject) = drafted(record).mapNotNull { it.copy }
 

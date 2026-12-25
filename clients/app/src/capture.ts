@@ -380,7 +380,7 @@ export class CaptureChat {
   // has every change made so far.
   get settled(): Promise<unknown> { return Promise.all(this.writes.values()).then(() => this.keeping); }
   // This window's messages that are neither in a note nor on the kept list.
-  get onlyHere() { return [...this.live.values()].filter((m) => m.failed && !this.onDisk.has(this.keepId(m))).length; }
+  get onlyHere() { return [...this.live.values()].filter((m) => m.failed && !this.onDisk.has(this.keepId(m))).map((m) => m.id); }
   private notKept = false;
   private keepsRunning = 0;
   private restoring: { generation: number; done: Promise<void> } | null = null;

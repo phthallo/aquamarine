@@ -3,6 +3,7 @@ import { Dialog, DialogContent, DialogTitle, DialogDescription, openDialog } fro
 import { Button } from "~/ui/button";
 import { ApiError } from "../api";
 import { notAdded } from "../box_entries";
+import { windowNames } from "../silent_windows";
 import type { Store } from "../store";
 import type { Unsendable } from "../store/saved";
 
@@ -50,45 +51,51 @@ export async function withUnopenedKeys(title: string, anyway: string, act: (conf
 }
 
 // What leaving does with what can't be sent (Store.unsendable). "" for nothing.
-export function alsoDeleted({ files, entries, changes, unchecked }: Unsendable): string {
+export function alsoDeleted({ files, entries, changes, unchecked, windows }: Unsendable): string {
   const count = ({ length: n }: string[], one: string, many: string) => (n ? [n === 1 ? one : `${n} ${many}`] : []);
   return [
     ...count(files, "1 file that hasn't uploaded yet is damaged, so it's deleted too.", "files that haven't uploaded yet are damaged, so they're deleted too."),
     ...notAdded(entries).map(({ n, text }) => `${text}, so ${n === 1 ? "it's" : "they're"} deleted too.`),
     ...(changes.length ? ["This device can't open some changes that haven't synced yet, so they're deleted too."] : []),
     ...(unchecked.includes("files") ? ["Any files that haven't uploaded yet are deleted too, as this device couldn't check for them."] : []),
-    ...(unchecked.includes("changes") ? ["Any changes that haven't synced yet are deleted too, as this device couldn't check for them."] : [])
+    ...(unchecked.includes("changes") ? ["Any changes that haven't synced yet are deleted too, as this device couldn't check for them."] : []),
+    ...windowNames(windows).map(({ n, text, where }) => `Anything ${text} ${n === 1 ? "hasn't" : "haven't"} synced or uploaded yet${where} is deleted too, as ${n === 1 ? "it" : "they"} didn't answer.`)
   ].join(" ");
 }
 
 // Files that this device couldn't keep are lost with the workspace, and every
 // file not uploaded yet is lost at sign-out, so both ask first.
-// Writes not yet sent stay on this device and go once this person opens the
-// workspace again. Only signing out puts that off until the next sign-in,
-// so only it asks about them. With nothing to ask about it asks `otherwise`,
-// or resolves true without one.
-export async function confirmLeave(store: { pending: number; heldFiles(signOut: boolean): number; filesLostBySignOut(): Promise<string[] | null> }, action: string, otherwise?: string): Promise<boolean> {
+// Writes not yet sent stay on this device, unless it couldn't keep them, and go
+// once this person opens the workspace again. Only signing out puts that off
+// until the next sign-in, so only it asks about them. With nothing to ask about
+// it asks `otherwise`, or resolves true without one.
+export async function confirmLeave(store: { pending: number; heldFiles(signOut: boolean): number; lostBySignOut(): Promise<Lost | null> }, action: string, otherwise?: string): Promise<boolean> {
   const signOut = action === "Sign out";
-  if (!signOut) return askLeave(store.heldFiles(false), 0, action, otherwise);
-  let lost = await store.filesLostBySignOut();
-  if (lost?.length === 0 && !store.pending && !otherwise) return true;
-  // Asked again only if a file was added while the question was open.
+  if (!signOut) return askLeave(store.heldFiles(false), 0, 0, action, otherwise);
+  let lost = await store.lostBySignOut();
+  if (lost && !lost.files.length && !lost.changes.length && !lost.later && !otherwise) return true;
+  // Asked again only if there is more to lose than while the question was open.
   for (;;) {
-    if (!(await askLeave(lost && lost.length, store.pending, action, otherwise))) return false;
+    if (!(await askLeave(lost && lost.files.length, lost?.changes.length ?? 0, lost?.later ?? store.pending, action, otherwise))) return false;
     if (!lost) return true;
-    const told = new Set(lost);
-    lost = await store.filesLostBySignOut();
-    if (lost?.every((id) => told.has(id))) return true;
+    const told = new Set([...lost.files, ...lost.changes]);
+    lost = await store.lostBySignOut();
+    if (lost && [...lost.files, ...lost.changes].every((id) => told.has(id))) return true;
   }
 }
 
-async function askLeave(files: number | null, n: number, action: string, otherwise?: string): Promise<boolean> {
+interface Lost { files: string[]; changes: string[]; later: number }
+
+// `files` and `changes` are lost, and `n` changes are not.
+async function askLeave(files: number | null, changes: number, n: number, action: string, otherwise?: string): Promise<boolean> {
   const signOut = action === "Sign out";
   const unsynced = `${n === 1 ? "1 change hasn't" : `${n} changes haven't`} synced yet`;
   const syncs = `${n === 1 ? "It syncs" : "They sync"} when you sign in again on this device.`;
-  if (files !== 0) {
-    const title = files === null ? "Waiting files couldn't be checked" : `${files === 1 ? "1 file hasn't" : `${files} files haven't`} uploaded yet`;
-    const lost = files === null ? "any files that haven't uploaded yet" : files === 1 ? "it" : "them";
+  if (files !== 0 || changes) {
+    const title = files === null ? "Waiting files couldn't be checked"
+      : files ? `${files === 1 ? "1 file hasn't" : `${files} files haven't`} uploaded yet` : `${changes === 1 ? "1 change hasn't" : `${changes} changes haven't`} synced yet`;
+    const lost = files === null ? "any files that haven't uploaded yet, and any changes that this device couldn't keep"
+      : `${(files || changes) === 1 ? "it" : "them"}${files && changes ? ` and ${changes === 1 ? "1 change that hasn't" : `${changes} changes that haven't`} synced yet` : ""}`;
     return confirm(title, { body: `If you ${signOut ? "sign out" : "leave this workspace"} now, you lose ${lost}.${n ? ` ${unsynced}. ${syncs}` : ""}`, action, danger: true });
   }
   if (n) return confirm(unsynced, { body: syncs, action });

@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.security.UnrecoverableKeyException
 import javax.crypto.AEADBadTagException
 import kotlin.io.encoding.Base64
 import org.json.JSONArray
@@ -26,6 +27,8 @@ class CaptureTest {
   private var clock = 1_700_000_000_000L
   private var full = false
   private var locked = false
+  private var keyless = false
+  private var unsure = false
 
   // Stands in for the Keystore, whose cipher rejects a file that was changed.
   private fun seal(plain: ByteArray): ByteArray {
@@ -35,6 +38,8 @@ class CaptureTest {
 
   private fun unseal(bytes: ByteArray): ByteArray {
     if (locked) throw IOException("the Keystore is not ready")
+    if (keyless) throw KeyLost()
+    if (unsure) throw UnrecoverableKeyException()
     if (!String(bytes).startsWith("sealed:")) throw AEADBadTagException()
     return bytes.drop(7).map { (it.toInt() xor 0x55).toByte() }.toByteArray()
   }
@@ -184,6 +189,54 @@ class CaptureTest {
   }
 
   @Test
+  fun saysWhatALostKeyCostAndThenNothingWaits() {
+    signIn(home)
+    allow(home)
+    capture("Call the bank")
+    capture("Buy milk")
+    box().apply { share(Shared("half a thought", listOf(file("lease.jpg")))); keep() }
+    keyless = true
+    assertEquals(emptyList<String>(), sent(written))
+    assertEquals("""{"entries":{"acc-1":2},"drafts":[]}""", waiting())
+    val answer = ask("take", home)!!
+    assertEquals(0, answer.getJSONArray("entries").length())
+    assertEquals(2, answer.getInt("lost"))
+    assertFalse(answer.getBoolean("token"))
+    assertEquals("""{"entries":{},"drafts":[]}""", waiting())
+    assertEquals("", box().text)
+  }
+
+  @Test
+  fun keepsEverythingWhileTheKeyMayComeBackAndSaysWhatItCannotOpen() {
+    signIn(home)
+    allow(home)
+    capture("Call the bank", file("lease.jpg"))
+    box().apply { share(Shared("half a thought", listOf(file("plan.jpg")))); keep() }
+    unsure = true
+    clock += 2 * 24 * 60 * 60 * 1000L
+    store().expire()
+    val answer = ask("take", home)!!
+    assertEquals(0, answer.getInt("lost"))
+    val unread = answer.getJSONArray("unread")
+    val waiting = ask("waiting", home + ("account" to ""))!!
+    assertEquals(0, waiting.getJSONArray("drafts").length())
+    assertEquals(ids(waiting.getJSONObject("entries").getJSONArray("acc-1")), ids(unread))
+    assertEquals("", box().text)
+
+    unsure = false
+    assertEquals("half a thought", box().text)
+    assertEquals("""{"entries":{"acc-1":1},"drafts":["acc-1"]}""", waiting())
+    assertEquals(0, ask("take", home)!!.getJSONArray("unread").length())
+    assertArrayEquals("lease.jpg".toByteArray(), shared())
+  }
+
+  @Test
+  fun aMissingKeyIsLostOnlyWhereTheKeystoreSaysSo() {
+    for (sdk in 24..30) assertFalse(KeyFiles.noKey(sdk) is KeyLost)
+    assertTrue(KeyFiles.noKey(31) is KeyLost)
+  }
+
+  @Test
   fun dropsWhatBelongsToWorkspacesThePersonLeft() {
     for (who in listOf(home, work, other)) {
       signIn(who)
@@ -237,6 +290,7 @@ class CaptureTest {
 
   // How many captures wait in each workspace, and the workspaces with unsaved files.
   private fun waiting(account: String = "") = ask("waiting", home + ("account" to account))!!.let { """{"entries":${sorted(it.getJSONObject("entries"))},"drafts":${it.getJSONArray("drafts")}}""" }
+  private fun ids(list: JSONArray) = (0 until list.length()).map(list::getString).toSet()
   private fun sorted(ids: JSONObject) = ids.keys().asSequence().sorted().joinToString(",", "{", "}") { "\"$it\":${ids.getJSONArray(it).length()}" }
 
   @Test

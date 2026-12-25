@@ -67,6 +67,21 @@ describe("leaving a workspace", () => {
     store.stop();
   });
 
+  it("says that a change made while the server answers is lost", async () => {
+    const { server, store } = await member();
+    const { fetch } = server;
+    server.fetch = (async (url: string, init: RequestInit = {}) => {
+      if (init.method === "PATCH") return Response.json({ error: "Starting." }, { status: 503 });
+      if (init.method === "DELETE") await store.updateTask("t1", { title: "Buy oat milk" });
+      return fetch(url, init);
+    }) as typeof server.fetch;
+    const said: string[] = [];
+    store.addEventListener("refused", (e) => said.push((e as CustomEvent<string>).detail));
+    await store.leaveMembership();
+    expect(said).toEqual(["1 unsent change for Personal was dropped because you no longer have access."]);
+    store.stop();
+  });
+
   it("deletes damaged changes once the person was told", async () => {
     const { store } = await member();
     const key = "https://s|a1|u1|tab-other";
