@@ -930,6 +930,10 @@ describe("today's tray entries written as a list item", () => {
     ["alone", "- [ ] return the folding table on Tuesday", "☐return the folding table on Tuesday"],
     ["ticked", "* [x] call Sam", "☑call Sam"],
     ["under text and before more", "a long day\n- [ ] return the [[Table|folding table]]\n  1. [X] pay rent\nthen home\nand bed", "a long day☐return the folding table☑pay rentthen home\nand bed"],
+    ["with no words yet", "- [ ]", "☐"],
+    ["with no words between others", "- [x] pay rent\n- [ ]\n- [ ] call Sam", "☑pay rent☐☐call Sam"],
+    ["outside code only", "- [ ] try this\n```md\n- [ ] in code\n~~~\n```\n- [x] tried\n~~~\n- [ ] in code", "☐try this```md\n- [ ] in code\n~~~\n```☑tried~~~\n- [ ] in code"],
+    ["after code on one line", "```ls```\n- [ ] read it", "```ls```☐read it"],
     ["in words that only look like one", "[ ] milk or -[ ] eggs", "[ ] milk or -[ ] eggs"]
   ])("draws a checkbox line %s as a box", async (_name, said, shown) => {
     const body = `## Journal\n\n**09:00** ${said}\n`;
@@ -942,7 +946,7 @@ describe("today's tray entries written as a list item", () => {
     // Only drawn, and named by its line for a screen reader.
     for (const box of boxes) {
       expect(box.disabled).toBe(true);
-      expect(box.labels![0].textContent).not.toBe("");
+      expect(box.labels).toHaveLength(1);
       fireEvent.click(box.labels![0]);
       box.before(box.checked ? "☑" : "☐");
     }

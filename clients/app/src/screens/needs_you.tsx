@@ -12,6 +12,7 @@ import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, AiContext, AiRun, LeftOffItem } from "../types";
+import { Superseded } from "../api";
 import { startAsked, type FileFound } from "../capture";
 import type { ExtensionHost, TrayOffer } from "../extensions/host";
 import { hostFor } from "../extensions/hosts";
@@ -97,13 +98,21 @@ function usePrimary() {
   return [setEl, () => !!el() && needs.primary() === el()] as const;
 }
 
+// Built anew for each workspace: the tab can stay open through a switch, and
+// nothing of the last one may show, also once an answer it waited for comes.
 export default function NeedsYou(props: { store: Store; nav: Nav }) {
   const store = useStore(props.store);
+  return <Show when={`${store().generation}`} keyed><Waiting store={props.store} nav={props.nav} /></Show>;
+}
+
+function Waiting(props: { store: Store; nav: Nav }) {
+  const store = useStore(props.store);
+  const { generation } = props.store;
   const cardKeys = createMemo(() => (store(), waitingCards(props.store)));
   const run = createRun(cardKeys);
   // The run's last decision, on the card `of`. `placed`: the list shows it at
   // the item's own place too.
-  const [last, setLast] = createSignal<{ of: string; line: Dismissed; skip?: true; placed?: boolean; generation: number } | null>(null);
+  const [last, setLast] = createSignal<{ of: string; line: Dismissed; skip?: true; placed?: boolean } | null>(null);
   const host = () => (store(), hostFor(props.store));
   const today = () => (store(), todayOf(props.store));
   const sets = createMemo(() => (store(), laterDismissed(), proposalSets(props.store)));
@@ -170,6 +179,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
     // The first press tells how it went.
     if (props.store.ai.bulks.get(key)?.running) return false;
     await props.store.ai.bulk(key, actions, verb);
+    if (props.store.stale(generation)) return false;
     const failed = props.store.ai.bulks.get(key)?.failed ?? [];
     if (failed.length) notice({ kind: "failed", text: failed[0].error });
     return failed.length === 0;
@@ -177,15 +187,14 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   const addLine = (line: Dismissed, of = run.card()) => batch(() => {
     setLines([...allLines().filter((l) => l.key !== line.key), line]);
     if (of && of === run.card()) run.settle();
-    setLast(of ? { of, line, generation: props.store.generation } : null);
+    setLast(of ? { of, line } : null);
   });
   const decided = (placed = false): Decided => {
     const of = run.card();
-    const { generation } = props.store;
     return (text, undo) => {
       if (!of) return;
       if (of === run.card()) run.settle();
-      setLast({ of, placed, generation, line: { key: of, agent: null, text, ...(undo && { undo }) } });
+      setLast({ of, placed, line: { key: of, agent: null, text, ...(undo && { undo }) } });
     };
   };
   const accept = async (key: string, actions: AiAction[]) => {
@@ -216,6 +225,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
     const strips = keysFor(props.store).encryptedCollections().length > 0
       || actions.some((a) => a.read_updated_at)
       || (await Promise.all(actions.map((a) => props.store.sealsNoteOf(a)))).some(Boolean);
+    if (props.store.stale(generation)) return;
     if (strips) {
       hideUntilSent(ids, true);
       addLine({ key, agent, text, undo: async () => hideUntilSent(ids, false), send: async () => {
@@ -231,7 +241,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
     // watcher sees that the card is gone and moves it to the page's heading.
     // An item whose dismiss fails shows again beside the notice.
     addLine({ key, agent: null, text, inline: true, undo: async () => hideUntilSent([key], false), send: async () => {
-      try { await send(); } finally { hideUntilSent([key], false); }
+      try { await send(); } catch (e) { throw props.store.stale(generation) ? new Superseded() : e; } finally { hideUntilSent([key], false); }
     } });
     hideUntilSent([key], true);
   };
@@ -251,6 +261,8 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
     setLines([]);
     for (const line of waiting) void attempt(line.send!);
   };
+  // While the store still sends to the workspace being left.
+  const sendBeforeLeaving = () => { if (props.store.leaving) sendAll(); };
 
   const askedOn = (w: ToStart) => {
     const day = dayOf(new Date(w.at), props.store.timezone);
@@ -299,22 +311,24 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
     if (!now && last()?.skip) setLast(null);
     focusRun();
   }, { defer: true }));
-  // The run's card can hold several talks, which go one by one.
+  // The run's card can hold several talks, which go one by one, or talks with
+  // other changes, whose title doesn't read well in a line.
   const named = () => {
-    const talks = sets().find((set) => cardKey.changes(set) === run.card())?.filter(isTalk) ?? [];
-    return talks.length > 1 ? `${talks.length} talks` : quoteTitle(titleText(runBox!));
+    const set = sets().find((set) => cardKey.changes(set) === run.card()) ?? [];
+    if (set.length > 1 && set.some(isTalk)) return `${set.length} ${set.every(isTalk) ? "talks" : "changes"}`;
+    return quoteTitle(titleText(runBox!));
   };
   const skip = () => {
     const of = run.card();
     if (!of || !runBox || run.settling()) return;
-    setLast({ of, skip: true, generation: props.store.generation, line: { key: of, agent: null, text: `Skipped ${named()}`, undo: async () => run.skip(of, false) } });
+    setLast({ of, skip: true, line: { key: of, agent: null, text: `Skipped ${named()}`, undo: async () => run.skip(of, false) } });
     run.skip(of, true);
   };
   const tomorrow = () => {
     const of = run.card();
     if (!of || !runBox || run.settling() || !canPutOff(props.store, of)) return;
     run.press();
-    setLast({ of, generation: props.store.generation, line: { key: of, agent: null, text: `Back tomorrow: ${named()}`, undo: async () => takeBack(props.store, of) } });
+    setLast({ of, line: { key: of, agent: null, text: `Back tomorrow: ${named()}`, undo: async () => takeBack(props.store, of) } });
     putOff(props.store, of);
   };
   const press = (selector: string) => {
@@ -327,6 +341,9 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   // but not from another pane or a dialog.
   const onKey = (e: KeyboardEvent) => {
     if (e.defaultPrevented || isTyping(e.target)) return;
+    // The focus can move to another button while Enter is down, and each
+    // repeat would click it.
+    if (e.repeat && e.key === "Enter" && e.target instanceof Node && list.contains(e.target)) return e.preventDefault();
     const asked = listShortcut(e);
     if (!asked && (e.ctrlKey || e.metaKey || e.altKey)) return;
     const scope = list.closest(".page") ?? list;
@@ -390,11 +407,13 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
     pick();
     // A dismiss still waiting is sent as the tab or the window goes.
     window.addEventListener("pagehide", sendAll);
+    props.store.addEventListener("save-drafts", sendBeforeLeaving);
     onCleanup(() => {
       document.removeEventListener("keydown", onKey);
       window.removeEventListener("pagehide", sendAll);
+      props.store.removeEventListener("save-drafts", sendBeforeLeaving);
       watch.disconnect();
-      sendAll();
+      if (!props.store.stale(generation)) sendAll();
     });
   });
 
@@ -511,7 +530,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
       default: return peopleCard();
     }
   });
-  const lastLine = () => <Show when={last()} keyed>{(l) => <Show when={!(store(), props.store.stale(l.generation))}><DismissedLine line={l.line} /></Show>}</Show>;
+  const lastLine = () => <Show when={last()} keyed>{(l) => <DismissedLine line={l.line} />}</Show>;
 
   return (
     <NeedsContext.Provider value={needs}>
@@ -1088,12 +1107,11 @@ function GroupRow(props: { label: string; detail: string; open?: (() => void) | 
 function LeftOff(props: { store: Store }) {
   const store = useStore(props.store);
   const [open, setOpen] = createSignal(false);
-  // `action` is null while the task is being made. The tab can stay mounted
-  // through a workspace switch, so each has the generation it was added in.
-  const [added, setAdded] = createSignal<ReadonlyMap<string, { item: LeftOffItem; action: AiAction | null; generation: number }>>(new Map());
-  // The workspace an item was pressed in: the row stays there with nothing
-  // left in it, so focus is not sent to where A acts on the first card.
-  const [used, setUsed] = createSignal(-1);
+  // `action` is null while the task is being made.
+  const [added, setAdded] = createSignal<ReadonlyMap<string, { item: LeftOffItem; action: AiAction | null }>>(new Map());
+  // Once an item was pressed the row stays with nothing left in it, so focus
+  // is not sent to where A acts on the first card.
+  const [used, setUsed] = createSignal(false);
   const listed = createMemo(() => (store(), leftOffItems(props.store)));
   // One that is listed again was undone on another device.
   createEffect(() => {
@@ -1103,7 +1121,7 @@ function LeftOff(props: { store: Store }) {
   });
   const rows = createMemo(() => {
     store();
-    const kept = [...added().values()].filter((a) => !props.store.stale(a.generation)).map((a) => a.item);
+    const kept = [...added().values()].map((a) => a.item);
     const all = new Map([...kept, ...listed()].map((i) => [i.id, i]));
     return [...all.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
   });
@@ -1114,7 +1132,7 @@ function LeftOff(props: { store: Store }) {
     const put = (action?: AiAction | null) => {
       const next = new Map(added());
       if (action === undefined) next.delete(id);
-      else next.set(id, { item: item(), action, generation: props.store.generation });
+      else next.set(id, { item: item(), action });
       setAdded(next);
     };
     let busy = false;
@@ -1122,7 +1140,7 @@ function LeftOff(props: { store: Store }) {
     const run = async (work: () => Promise<void>) => {
       if (busy) return;
       busy = pressed = true;
-      setUsed(props.store.generation);
+      setUsed(true);
       try { await attempt(work); } finally { busy = false; }
     };
     const add = () => run(async () => {
@@ -1156,7 +1174,7 @@ function LeftOff(props: { store: Store }) {
     );
   };
   // The server adds nothing while AI is off.
-  const shows = () => (store(), props.store.aiEnabled && (rows().length > 0 || !props.store.stale(used())));
+  const shows = () => (store(), props.store.aiEnabled && (rows().length > 0 || used()));
   return (
     <Show when={shows()}>
       <section class="needs-group" aria-label="Left off" data-left-off>

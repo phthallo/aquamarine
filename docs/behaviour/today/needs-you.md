@@ -137,7 +137,7 @@ With nothing waiting the tab shows "Nothing needs you".
 - **Skip** goes on to the next card and leaves this one in the list.
 - **Tomorrow** hides the card until the next day starts in the workspace's timezone, which is the member's: there is no timezone of one's own. The card is then in no list and no count: not the tab's, the sidebar's, the phone bar's, either "Needs you" widget's or the one the assistant reads.
 - **No Tomorrow** on a card that can't wait that long: a booking request that ends before then, a question or a workflow to run whose 7 days end before then, a message being sent, the people an answer named, tasks from the journal and entries to file (kept for their day only), and suggestions to answer in an encrypted workspace (kept until the app closes). An extension's question has none, as "Not now" does the same.
-- **The last decision** shows under the buttons with "Undo", such as "Added 2 tasks", "Dismissed “…”", "Skipped “…”" or "Back tomorrow: “…”". Several talks on one card are counted: "Skipped 3 talks". Undo of a dismiss, Skip or Tomorrow brings the card back. Undo of an accepted change takes back what it made, and the change does not wait again. An answer, a sent message, a started workflow, "Split", "Keep", "Give to agent" and "Mark sent" have a line without Undo, as they can't be taken back. "Drop" has its own notice with Undo.
+- **The last decision** shows under the buttons with "Undo", such as "Added 2 tasks", "Dismissed “…”", "Skipped “…”" or "Back tomorrow: “…”". Several talks on one card are counted: "Skipped 3 talks". So are talks with other changes: "Skipped 3 changes". Undo of a dismiss, Skip or Tomorrow brings the card back. Undo of an accepted change takes back what it made, and the change does not wait again. An answer, a sent message, a started workflow, "Split", "Keep", "Give to agent" and "Mark sent" have a line without Undo, as they can't be taken back. "Drop" has its own notice with Undo.
 - **After ten minutes** the card stays until it is decided. Then the list is back, and its button reads "Keep going", which starts ten more minutes with the cards that wait.
 - **At the end** the list is back with the last decision and its Undo under the bar, except after Skip. With no card left the tab reads "Nothing needs you", with "1 back tomorrow" when some were put off.
 - **Focus** goes to the title of the next card, and as the run ends to the button that starts one.
@@ -188,7 +188,7 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 | Escape | Stops a run. No effect on the list. | Not confirmed whether Escape cancels an answer to an extension question in the box; its Cancel does. |
 | Click outside | No effect. | No effect. |
 | Navigate away | The tab choice is kept; nothing is decided. A run ends. | A decision already sent completes. A dismiss still waiting is sent, and the Dismissed lines go. |
-| Switch workspace | The cards and the count are those of the new workspace; questions fetched earlier are dropped. | A decision in flight completes on the server. |
+| Switch workspace | The cards and the count are those of the new workspace; questions fetched earlier are dropped. A run ends. | A decision in flight completes on the server. A dismiss still waiting is sent first, and the Dismissed lines go. |
 | Window hidden or closed | Nothing is lost; the cards come from the store and the server. | A dismiss still waiting is sent (see History and undo for what is lost). |
 | Server unreachable | Tomorrow is queued. The count stays, from what the device holds. Deciding a change set fails with an error. | Same. |
 | Signed out | The tab closes with the shell. | Same. |
@@ -263,6 +263,7 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
   - "dismisses a question with Undo, and tells the server as the tab is left"
   - "brings a question back when its dismiss fails"
   - the "The ten-minute run" suite, with `clients/app/test/reply_card.test.tsx` "goes on to the run's next card once it is sent, with the draft in full and no Tomorrow meanwhile"
+  - the "Needs you after a switch of workspace" suite
   - "drops a question whose chat was deleted"
   - "opens at the question that was clicked, also one that this device has yet to load"
   - "opens at a question it holds when mounted outside the page, without waiting for the server"

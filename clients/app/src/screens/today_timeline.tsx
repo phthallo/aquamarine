@@ -11,7 +11,8 @@ import { movedEvent, pendingEvent, pendingTask } from "../ai_session";
 import { eventTimes, workspaceTime } from "../event_times";
 import { marks } from "./ai_marks";
 import { Decide, TimePassed } from "../ui/proposal-row";
-import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, isoDate } from "../format";
+import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, isoDate, localDay } from "../format";
+import { addDays } from "../calendar";
 import { dayOf, instant, validTimezone, wallClock } from "../zone";
 import { draggable } from "../dnd";
 import { desktopKeys } from "../platform";
@@ -50,22 +51,14 @@ const NeedsYou = lazy(() => import("./needs_you"));
 // Desktop app only; shows nothing while the activity log is off.
 const TodayActivity = lazy(() => import("../activity_log_view").then((m) => ({ default: m.TodayActivity })));
 
-const DAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 // "Without a time" shows this many before "Show more".
 const SHOWN_LEFT = 5;
 
-const noon = (date: string) => new Date(`${date}T12:00:00`);
-function addDays(date: string, n: number) {
-  const d = noon(date);
-  d.setDate(d.getDate() + n);
-  return isoDate(d);
-}
-
 // A day's work window as instants, or nulls when it isn't a work day.
 function workWindow(store: Store, date: string, tz: string | undefined) {
   const days = store.preferences.work_days;
-  const weekday = DAY_NAMES[noon(date).getDay()];
+  const weekday = WEEKDAYS[localDay(date).getDay()].toLowerCase();
   if (Array.isArray(days) && !days.includes(weekday)) return { start: null, end: null };
   const at = (value: string) => {
     const [h, m] = value.split(":").map(Number);
@@ -110,7 +103,7 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
   const date = () => (today() ? addDays(today()!, offset()) : isoDate(new Date()));
   const isToday = () => offset() === 0;
   const draft = keptDraft(props.store, () => props.store.keptKey(isToday() ? "draft" : `draft ${date()}`));
-  const title = () => offset() === 0 ? "Today" : offset() === -1 ? "Yesterday" : offset() === 1 ? "Tomorrow" : WEEKDAYS[noon(date()).getDay()];
+  const title = () => offset() === 0 ? "Today" : offset() === -1 ? "Yesterday" : offset() === 1 ? "Tomorrow" : WEEKDAYS[localDay(date()).getDay()];
   // Session only: questions answered or put off, shared by the header link
   // and the timeline, which keeps the asked task out of the free time.
   const [dismissed, setDismissed] = createSignal<ReadonlySet<string>>(new Set());
@@ -123,7 +116,7 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
   return (
     <>
       <header class="tl-head">
-        <h1 classList={{ "repeats-bar": isToday() }}>{title()}</h1><span class="sub">{fmtDate(noon(date()))}</span>
+        <h1 classList={{ "repeats-bar": isToday() }}>{title()}</h1><span class="sub">{fmtDate(localDay(date()))}</span>
         <Show when={isToday() && store().today}>{(d) => <QuestionLink store={props.store} overdue={d().overdue || []} dismissed={dismissed()} dismiss={(id) => setDismissed(new Set([...dismissed(), id]))} restore={(id) => setDismissed(new Set([...dismissed()].filter((d) => d !== id)))} />}</Show>
         <div class="actions tl-head-menu">
           <OverflowMenu actions={props.actions(date(), isToday())} />

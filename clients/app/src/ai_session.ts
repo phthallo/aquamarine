@@ -1014,6 +1014,7 @@ export class AiSession {
     update({});
     const decision = verb === "apply" ? "accept" : verb === "reject" ? "skip" : verb;
     const proposed: ProposedRecord[] = [];
+    const { generation } = this.store;
     let chunk: AiAction[] = [];
     let records: Record<string, SealedRecord> = {};
     const send = async () => {
@@ -1024,6 +1025,7 @@ export class AiSession {
       if (!sent.length) return;
       try {
         const { results } = await this.store.api.decideAiActions(sent, decision, sealed, together);
+        if (this.store.stale(generation)) return;
         let done = 0;
         const failed: Bulk["failed"] = [];
         for (const [n, result] of results.entries()) {

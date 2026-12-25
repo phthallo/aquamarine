@@ -132,7 +132,7 @@ Pressing a row that reads "Needs an answer" opens Today's "Needs you" tab with t
 | `sent` | How many notifications it sent the member. `made` leaves them out. |
 | `proposed` | How many other changes it proposed that are not decided, with those of a conversation's earlier runs. |
 | `waiting` | How many of its changes wait for a review in "Needs you". The changes of a workflow on Suggest are not counted: they show where they apply. |
-| `change` | `{tool, remote, summary}` of the first change in `proposed`, else of the first in `failed`, else of the first in `saving`, else of the first in `made`, else null. The summary is cut to 120 characters. |
+| `change` | `{tool, remote, summary}` of the first change in `proposed`, else of the first in `failed`, else of the first in `saving`, else of the first in `made`, else null. The summary names an update's fields in the app's words and is then cut to 120 characters. |
 | `summary` | The cause of a failed run, cut to 120 characters, else empty. |
 
 `GET /api/v1/live` sends the event `working` with no contents to the member's full sessions when the answer changed, with AI on or off. Its `ready` event has `working: true` for a session that gets them.

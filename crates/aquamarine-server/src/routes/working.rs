@@ -18,6 +18,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::activity::limit_of;
+use super::ai::change_titles::with_field_words;
 use super::ai::workspace::handoff::HandOff;
 use super::ai::workspace::in_place::InPlace;
 use super::ai::{agent, browser, workspace};
@@ -82,6 +83,12 @@ fn title_of(prompt: &str) -> String {
     } else {
         line.to_string()
     }
+}
+
+/// A change's summary, cut to a row's width. The fields are put in words
+/// first, as the app can't read a code that the cut left half of.
+fn summary_of(summary: &str) -> String {
+    title_of(&with_field_words(summary))
 }
 
 /// The record a run works on: the note the member asked in, the task another
@@ -407,7 +414,7 @@ async fn finished(
         let error: Option<String> = row.try_get("error")?;
         let mut change: Option<Value> = row.try_get("change")?;
         if let Some(change) = &mut change {
-            change["summary"] = json!(title_of(change["summary"].as_str().unwrap_or("")));
+            change["summary"] = json!(summary_of(change["summary"].as_str().unwrap_or("")));
         }
         list.push(json!({
             "id": row.try_get::<Uuid, _>("id")?.to_string(),
@@ -519,5 +526,14 @@ mod tests {
             json!({ "kind": "task", "id": task.to_string() })
         );
         assert_eq!(target_of(&json!({}), "Do it", true), Value::Null);
+    }
+
+    #[test]
+    fn a_long_summary_is_cut_after_its_fields_are_put_in_words() {
+        let change = format!("Change task “{}”: ", "a".repeat(79));
+        assert_eq!(
+            summary_of(&format!("{change}due on, notes, project id, tags")),
+            format!("{change}due date, notes, project…")
+        );
     }
 }
