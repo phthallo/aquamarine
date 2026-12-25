@@ -117,12 +117,20 @@ export type CopyPart = (typeof COPY)[number];
 // workspace and person takes it over. One without a tab part is from a
 // version before.
 export const TAB_LOCK = "aquamarine:tab:";
-// Where one window asks the others for the files that only they hold
-// (StoreSaved.heldElsewhere). Each window that holds a TAB_LOCK answers, also
-// with none.
+// Where one window asks the others for the files and changes that only they
+// hold (StoreSaved.heldElsewhere). Each window that holds a TAB_LOCK answers,
+// also with none.
 export const WINDOWS = "aquamarine:windows";
+// Each window also holds this lock + `<tab id>|<workspace>` for the workspace
+// it has open, which names one that doesn't answer. `|<workspace>` follows for
+// each other one that it still holds something of in memory only.
+export const WINDOW_LOCK = "aquamarine:window:";
 export interface HeldAsk { ask: string; server: string; person: string }
-export interface HeldAnswer { answer: string; tab: string; held: [account: string, files: string[]][] }
+// `unsent`: a window of an earlier version leaves it out.
+export interface HeldAnswer { answer: string; tab: string; held: [account: string, files: string[]][]; unsent?: Unkept }
+// Lists of changes and captures that a window couldn't keep on this device,
+// under the keys they would have, each with what tells its items apart.
+export type Unkept = [key: string, items: string[]][];
 export const baseOf = (key: string) => key.replace(/\|tab-[^|]*$/, "");
 // The person part of an outbox kept on leaving before the person was known;
 // the next tab to load an outbox for that workspace takes it over.
@@ -132,7 +140,7 @@ export const UNKNOWN_PERSON = "?";
 export const lastPerson = (server: string, account: string) => `last_person:${server}|${account}`;
 interface Locks {
   request(name: string, options: { ifAvailable?: boolean }, run: (lock: unknown) => Promise<unknown>): Promise<unknown>;
-  query(): Promise<{ held?: { name?: string }[] }>;
+  query(): Promise<{ held?: { name?: string; clientId?: string }[] }>;
 }
 // Without the Web Locks API this is taken to be the only tab.
 export function webLocks(): Locks | null {
