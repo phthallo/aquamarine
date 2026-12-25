@@ -87,13 +87,12 @@ pub(crate) async fn keep_outside_from(
     if from.is_empty() {
         return Ok(());
     }
-    // The nil uuid, text from elsewhere, sorts first and is the stricter mark.
     sqlx::query(&format!(
-        "UPDATE {table} SET outside_from = (SELECT o.outside_from FROM unnest($3::uuid[]) record \
+        "UPDATE {table} SET outside_from = (SELECT all_outside(o.outside_from) \
+         FROM unnest($3::uuid[]) record \
          CROSS JOIN LATERAL (SELECT outside_text_from($2, record) UNION ALL \
             SELECT outside_from FROM deleted_outside \
-            WHERE account_id = $2 AND record_id = record) AS o (outside_from) \
-         WHERE o.outside_from IS NOT NULL ORDER BY o.outside_from LIMIT 1) \
+            WHERE account_id = $2 AND record_id = record) AS o (outside_from)) \
          WHERE id = $1 AND account_id = $2 AND outside_from IS NULL"
     ))
     .bind(id)
