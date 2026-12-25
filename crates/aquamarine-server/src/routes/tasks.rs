@@ -2024,6 +2024,9 @@ async fn reorder(
         if column.is_some() {
             task.f.board_column = column;
         }
+        if task.f == current.f {
+            continue;
+        }
         save(&mut tx, &mut changes, &ws, &current, task, None).await?;
     }
     let events = changes.save(&mut tx).await?;
