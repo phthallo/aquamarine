@@ -58,14 +58,22 @@ jobs:
           cache: pnpm
           cache-dependency-path: clients/app/pnpm-lock.yaml
 
-      - name: Set up Rust
+      - name: Restore the date parser
+        id: wasm
         if: steps.dist.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: clients/app/src/wasm
+          key: client-wasm-build-${{ hashFiles('crates/aquamarine-core/**', 'crates/aquamarine-wasm/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clients/app/script/build-wasm.mjs') }}
+
+      - name: Set up Rust
+        if: steps.dist.outputs.cache-hit != 'true' && steps.wasm.outputs.cache-hit != 'true'
         uses: ./.github/actions/rust
         with:
           cache-key: client-wasm
 
       - name: Set up wasm-bindgen
-        if: steps.dist.outputs.cache-hit != 'true'
+        if: steps.dist.outputs.cache-hit != 'true' && steps.wasm.outputs.cache-hit != 'true'
         uses: ./.github/actions/wasm-bindgen
 
       # A cached build keeps the commit it was built at in dist/version.json,
@@ -77,7 +85,8 @@ jobs:
           AQUAMARINE_GIT_SHA: ${{ github.sha }}
         run: |
           pnpm install --frozen-lockfile
-          AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) pnpm build
+          [ "${{ steps.wasm.outputs.cache-hit }}" = true ] || pnpm build:wasm
+          AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) pnpm exec vite build
           node script/precompress.mjs dist
 
       - name: Upload the client build
