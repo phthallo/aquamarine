@@ -702,17 +702,24 @@ try {
   const { chromium } = await import("playwright-core");
   browser = await chromium.launch({ headless: true });
   // One context for both walks: People stays installed on this device.
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  await authorize(context, started.url, seeded);
-  await installPeople(context, started.url, seeded);
-  for (const doubleClick of [false, true]) await walk(context, started.url, seeded, doubleClick);
-  await shellStays(context, started.url, `/${seeded.account}/app`);
-  await tabStrip(context, started.url, seeded);
-  await narrowPanes(context, started.url, seeded);
-  await screenWidths(browser, started.url, seeded);
-  await widgetTitles(browser, started.url, seeded);
-  const state = await context.storageState({ indexedDB: true });
-  for (const doubleClick of [false, true]) await walkPhone(browser, started.url, seeded, state, doubleClick);
+  const walks = async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authorize(context, started.url, seeded);
+    await installPeople(context, started.url, seeded);
+    for (const doubleClick of [false, true]) await walk(context, started.url, seeded, doubleClick);
+    await shellStays(context, started.url, `/${seeded.account}/app`);
+    await tabStrip(context, started.url, seeded);
+    await narrowPanes(context, started.url, seeded);
+    const state = await context.storageState({ indexedDB: true });
+    for (const doubleClick of [false, true]) await walkPhone(browser, started.url, seeded, state, doubleClick);
+  };
+  // In a workspace of its own, so its extensions and settings don't reach the walks beside it.
+  const widths = async () => {
+    const own = await seed(started.url);
+    await screenWidths(browser, started.url, own);
+    await widgetTitles(browser, started.url, own);
+  };
+  await Promise.all([walks(), widths()]);
   console.log(failures.length ? `${failures.length} failed; screenshots and the server log are in ${out}` : "click walk passed");
 } catch (e) {
   failures.push(e.message);
