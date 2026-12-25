@@ -61,15 +61,17 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo test -p aquamarine-server --lib
 
-  # The cases in three parts. To change the number, change only the list:
-  # it must count up from 1.
+  # The cases in two jobs. To change the number, change only the list: it must
+  # count up from 1. Most cases wait on the server's timers, so each job runs
+  # SERVERS parts at once, each on its own server and database. Postgres allows
+  # 100 connections; a server and its cases take up to 8.
   contract:
     name: Contract ${{ matrix.shard }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        shard: [ 1, 2, 3 ]
+        shard: [ 1, 2 ]
 
     services:
       postgres:
@@ -83,8 +85,6 @@ jobs:
         options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=3
 
     env:
-      DATABASE_URL: postgres://aquamarine:aquamarine@127.0.0.1:5432/aquamarine_contract
-      CONTRACT_DATABASE_URL: postgres://aquamarine:aquamarine@127.0.0.1:5432/aquamarine_contract
       AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS: "true"
       AQUAMARINE_WEBHOOKS_ALLOW_PRIVATE_HOSTS: "true"
       # Not secrets: the values the integrations cases sign and compare with
@@ -150,31 +150,51 @@ jobs:
       # (crates/aquamarine-server/src/migrate.rs).
       - name: Contract suite against the Rust server
         env:
-          CONTRACT_BASE_URL: http://127.0.0.1:3971
           CONTRACT_TARGET: rust
-          CONTRACT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-          CONTRACT_MAIL_DIR: ${{ runner.temp }}/mail/rust
+          SERVERS: 8
           AQUAMARINE_ENV: test
           # Logs each request's start and status, kept in the uploaded server log.
           AQUAMARINE_LOG: info,tower_http=debug
-          AQUAMARINE_BIND: 127.0.0.1:3971
-          AQUAMARINE_MAIL_DIR: ${{ runner.temp }}/mail/rust
           AQUAMARINE_WEB_DIST: ${{ github.workspace }}/clients/app/dist
+          PGPASSWORD: aquamarine
         run: |
-          mkdir -p "$CONTRACT_MAIL_DIR"
-          target/debug/aquamarine-server >"$RUNNER_TEMP/rust.log" 2>&1 &
-          server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
-          for _ in $(seq 90); do
-            curl -fsS -o /dev/null "$CONTRACT_BASE_URL/up" && break
-            sleep 2
+          part() (
+            database=aquamarine_contract_$1
+            psql -qh 127.0.0.1 -U aquamarine -d aquamarine_contract -c "CREATE DATABASE $database"
+            export DATABASE_URL="postgres://aquamarine:aquamarine@127.0.0.1:5432/$database"
+            export CONTRACT_DATABASE_URL="$DATABASE_URL"
+            export AQUAMARINE_BIND="127.0.0.1:$((3980 + $1))"
+            export CONTRACT_BASE_URL="http://$AQUAMARINE_BIND"
+            export AQUAMARINE_MAIL_DIR="$RUNNER_TEMP/mail/$1"
+            export CONTRACT_MAIL_DIR="$AQUAMARINE_MAIL_DIR"
+            export CONTRACT_SHARD="$(((${{ matrix.shard }} - 1) * SERVERS + $1))/$((${{ strategy.job-total }} * SERVERS))"
+            mkdir -p "$CONTRACT_MAIL_DIR"
+            # 1792 KB: worker threads have 2048 KB in prod, so this fails before they overflow.
+            RUST_MIN_STACK=1835008 target/debug/aquamarine-server >"$RUNNER_TEMP/rust-$1.log" 2>&1 &
+            server=$!
+            trap 'kill "$server" 2>/dev/null || true' EXIT
+            for _ in $(seq 90); do
+              curl -fsS -o /dev/null "$CONTRACT_BASE_URL/up" && break
+              sleep 2
+            done
+            curl -fsS -o /dev/null "$CONTRACT_BASE_URL/up"
+            cargo test -p aquamarine-contract --test contract
+            # aq's add, today, log and note append against the same server.
+            if [ "${{ matrix.shard }}-$1" = 1-1 ]; then
+              cargo test -p aquamarine-cli --test server
+            fi
+          )
+          parts=()
+          for n in $(seq "$SERVERS"); do
+            part "$n" >"$RUNNER_TEMP/part-$n.txt" 2>&1 &
+            parts+=($!)
           done
-          curl -fsS -o /dev/null "$CONTRACT_BASE_URL/up"
-          cargo test -p aquamarine-contract --test contract
-          # aq's add, today, log and note append against the same server.
-          if [ "${{ matrix.shard }}" = 1 ]; then
-            cargo test -p aquamarine-cli --test server
-          fi
+          failed=0
+          for n in $(seq "$SERVERS"); do
+            wait "${parts[n - 1]}" || failed=1
+            cat "$RUNNER_TEMP/part-$n.txt"
+          done
+          exit "$failed"
 
       # The "Without Docker" commands from /docs/self-hosting
       # (crates/aquamarine-server/src/routes/docs/self-hosting.md) on the
@@ -194,8 +214,6 @@ jobs:
           sed -i -e 's/^AQUAMARINE_DATABASE_HOST=.*/AQUAMARINE_DATABASE_HOST=127.0.0.1/' \
             -e 's/^AQUAMARINE_DATABASE_PASSWORD=.*/AQUAMARINE_DATABASE_PASSWORD=aquamarine/' \
             -e 's/^AQUAMARINE_DATABASE_NAME=.*/AQUAMARINE_DATABASE_NAME=aquamarine_self_host/' aquamarine.env
-          # The job's DATABASE_URL would win over the AQUAMARINE_DATABASE_* lines.
-          unset DATABASE_URL
           set -a && . ./aquamarine.env && set +a
           export AQUAMARINE_ENV=production AQUAMARINE_BIND=127.0.0.1:3972
           AQUAMARINE_WEB_DIST="$PWD/aquamarine-web" AQUAMARINE_COMMUNITY_DIR="$PWD/community" ./aquamarine-server >"$RUNNER_TEMP/self-host.log" 2>&1 &
@@ -218,7 +236,7 @@ jobs:
         with:
           name: contract-server-log-${{ matrix.shard }}
           path: |
-            ${{ runner.temp }}/rust.log
+            ${{ runner.temp }}/rust-*.log
             ${{ runner.temp }}/self-host.log
           if-no-files-found: ignore
 
