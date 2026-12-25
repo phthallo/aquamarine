@@ -20,7 +20,7 @@ ureq = "3"
 uuid = { version = "1.29.2", features = ["v4"] }
 
 [dev-dependencies]
-aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc"] }
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
 aquamarine-core = { path = "../aquamarine-core", features = ["agent"] }
 getrandom = "0.2.17"
 hkdf = "0.12.4"
