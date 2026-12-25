@@ -264,7 +264,7 @@ pub fn section_key(heading: &str, cx: &Context) -> SectionKey {
 
 /// The text of a list item at the start of a line: after "- ", "* ", "+ "
 /// or "1. ", and after a task box.
-fn bullet(line: &str) -> Option<&str> {
+pub fn bullet(line: &str) -> Option<&str> {
     let digits = line.bytes().take_while(u8::is_ascii_digit).count();
     let rest = if digits > 0 {
         line[digits..].strip_prefix(['.', ')'])?
@@ -383,7 +383,8 @@ fn starts_item(line: &str, code: bool) -> bool {
     !code && bullet(line).is_some()
 }
 
-fn year_of(key: &SectionKey) -> Option<i32> {
+/// The year a section's heading names.
+pub fn year_of(key: &SectionKey) -> Option<i32> {
     match key {
         SectionKey::Month { year, .. } | SectionKey::Year(year) => Some(*year),
         SectionKey::Text(_) => None,
@@ -645,7 +646,7 @@ fn nearest_year(month: u32, day: u32, today: NaiveDate) -> Option<i32> {
 
 /// The days the start of an entry's text names, if it starts with any.
 /// `year`: the section's, for a day written without one.
-fn days(text: &str, year: Option<i32>, cx: &Context) -> Option<BTreeSet<NaiveDate>> {
+pub fn days(text: &str, year: Option<i32>, cx: &Context) -> Option<BTreeSet<NaiveDate>> {
     days_at(&mut Cursor { s: text, at: 0 }, year, cx)
 }
 

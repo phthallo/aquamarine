@@ -4602,6 +4602,9 @@ async fn begin(
             "since": change.since,
         });
     }
+    if reached.is_some() {
+        context["reached"] = json!(true);
+    }
     // The member's own "Run now", which the daily run limit leaves out.
     if matches!(trigger, Trigger::Asked(_) | Trigger::Requested(_)) {
         context["asked"] = json!(true);
