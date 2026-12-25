@@ -317,14 +317,15 @@ export abstract class StoreSaved extends StoreViews {
     // Until they load, the collections this device pinned as encrypted for
     // this workspace say what has to be sealed.
     const keys = keysFor(this);
-    let sealer = keys.loaded && account ? keys.sealer() : null;
+    const found = keys.takeRecorded();
+    let sealer = keys.loaded && account && !found ? keys.sealer() : null;
     const encrypts = (s: Sealer | null) => ({ pages: (s ?? keys).encrypted(CORE, "pages"), calendar_events: (s ?? keys).encrypted(CORE, "calendar_events") });
     // The feed's place is kept with the records it brought, never ahead of
     // them; a copy that could not be saved makes the next start refresh.
     const cursor = this._cursor;
-    const store = (text: string) => {
+    const store = (text: string | null) => {
       if (!account) return;
-      if (text === this._snapshot || this.saveCopy(account, text)) this.writeCopy("cursor", cursor, account);
+      if (text != null && (text === this._snapshot || this.saveCopy(account, text))) this.writeCopy("cursor", cursor, account);
       else this.writeCopy("refreshed_at", null, account);
     };
     // Which text to seal is not known: a workspace this device has never
@@ -342,7 +343,8 @@ export abstract class StoreSaved extends StoreViews {
       // just kept holds the change. It is written once for a run of
       // changes, after the last, or at once by writeRecords (saveNow,
       // leaving the workspace, stop).
-      this._recordsDue = () => store(this.savedText(data, new Map()));
+      // Not over the copy before once another window recorded the encryption.
+      this._recordsDue = () => store(keys.recordedSealed(account) ? null : this.savedText(data, new Map()));
       this.recordsLater();
       this._savedSeq = seq;
       return this._outboxWrites;
@@ -351,7 +353,7 @@ export abstract class StoreSaved extends StoreViews {
     this._recordsDue = null;
     this._saving = this._saving.then(async () => {
       if (waiting) {
-        await keysFor(this).ready().catch(() => {});
+        await keysFor(this).ready(found).catch(() => {});
         const loaded = loadedKeys(this);
         if (!this.stale(generation) && loaded?.loaded) sealer = loaded.sealer();
       }

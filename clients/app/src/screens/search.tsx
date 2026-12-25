@@ -20,7 +20,8 @@ import { LoadState } from "./load_state";
 import { draggable } from "../dnd";
 import { editedAt, fmtDate, fmtRelative, noteTitle } from "../format";
 import { render } from "../markdown_render";
-import { noteSearched, recentRecords, searchedRecently } from "../recent";
+import { recentRecords } from "../recent";
+import { noteSearched, searchedRecently } from "../searches";
 import { openEvent, openFoundRecord } from "./open_reference";
 import { oneForSaved } from "../saved_search";
 

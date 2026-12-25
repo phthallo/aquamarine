@@ -37,6 +37,8 @@ import type { TileSize } from "../ui/responsive";
 import { referenceLabel } from "../references";
 import { coreLabel, notesLinking, parseCoreRef, type Backlink } from "../links";
 import { linkIndexFor, refsIn } from "../link_index";
+import { changeRows, noteWords } from "../note_words";
+import { keepText, openText, unstored } from "../stored_text";
 import * as cc from "../collection_crypto";
 import { hostFor, registerHost } from "./hosts";
 import { parseExtRoute } from "../ext_routes";
@@ -1074,7 +1076,7 @@ export class ExtensionHost extends EventTarget {
     this.errors.delete(id);
     this.store.write(this.key("ext", id), null);
     this.store.write(this.key("ext_origin", id), null);
-    this.store.write(this.key("ext_settings", id), null);
+    this.dropSettings(this.key("ext_settings", id));
     // Kept out of the installs this device makes by itself until the person
     // installs it here again.
     this.store.write(this.key("ext_removed", id), "1");
@@ -1240,7 +1242,7 @@ export class ExtensionHost extends EventTarget {
       const rest = key.slice("ext_token:".length);
       for (const name of TOKEN_KEYS) this.store.write(`${name}:${rest}`, null);
     }
-    for (const key of this.storedKeys("ext_settings:")) this.store.write(key, null);
+    for (const key of [...this.storedKeys("ext_settings:"), ...[...unstored.keys()].filter((k) => k.startsWith("ext_settings:"))]) this.dropSettings(key);
     // The approvals of whoever signs in next decide what is on.
     for (const key of this.storedKeys("ext_enabled:")) this.store.write(key, null);
     this.autoTried.clear();
@@ -1253,8 +1255,14 @@ export class ExtensionHost extends EventTarget {
     this.stop(id);
     const token = this.store.read(this.key("ext_token", id));
     if (token && this.store.server) new Api({ server: this.store.server, token, fetch: this.store.fetchFn }).delete("/session").catch(() => {});
-    for (const name of [...TOKEN_KEYS, "ext_registered", "ext_settings"]) this.store.write(this.key(name, id), null);
+    for (const name of [...TOKEN_KEYS, "ext_registered"]) this.store.write(this.key(name, id), null);
+    this.dropSettings(this.key("ext_settings", id));
     this.setList(this.enabledKey, this.list(this.enabledKey).filter((i) => i !== id));
+  }
+
+  private dropSettings(key: string) {
+    unstored.delete(key);
+    this.store.write(key, null);
   }
 
   private storedKeys(prefix: string) {
@@ -1582,22 +1590,24 @@ export class ExtensionHost extends EventTarget {
     this.saveTrayAnswers(extensionId, (a) => ({ ...a, stopped: true }));
   }
 
-  private get proposalKey() { return `people-proposals.${this.store.accountId ?? ""}`; }
-
-  private savedProposals(): PeopleProposal[] {
-    try {
-      const saved = JSON.parse(this.store.read(this.proposalKey) || "[]");
-      return Array.isArray(saved) ? saved.filter((p) => p && typeof p.extensionId === "string" && typeof p.id === "string" && typeof p.text === "string" && typeof p.day === "string").map((p) => ({ question: "", places: [], ...p })) : [];
-    } catch {
-      return [];
-    }
+  // The answers are words from the person's notes (note_words.ts).
+  private savedProposals() {
+    const { stored, memory } = noteWords("people-proposals", this.store.accountId ?? "");
+    const listed = (saved: object | null): PeopleProposal[] => (Array.isArray(saved) ? saved.filter((p) => p && typeof p.extensionId === "string" && typeof p.id === "string" && typeof p.text === "string" && typeof p.day === "string").map((p) => ({ question: "", places: [], ...p })) : []);
+    return { stored: listed(stored), memory: listed(memory) };
+  }
+  private changeProposals(out: (p: PeopleProposal) => boolean, added: PeopleProposal[] = []) {
+    const account = this.store.accountId ?? "";
+    changeRows("people-proposals", account, this.savedProposals(), out, added, keysFor(this.store).notesPlainIn(account), Infinity);
+    this.changed();
   }
 
   // The answers to list in Today's tray: today's, from an extension still
   // running with People, which can still reach People.
   peopleProposals(today: string): PeopleProposal[] {
     if (!this.running.has("people")) return [];
-    return this.savedProposals().filter((p) => p.day === today && this.running.has(p.extensionId) && this.reachesPeople(p.extensionId, true));
+    const { stored, memory } = this.savedProposals();
+    return [...stored, ...memory].filter((p) => p.day === today && this.running.has(p.extensionId) && this.reachesPeople(p.extensionId, true));
   }
 
   // Today's tray rows for them. Loaded from here and not from the tray,
@@ -1608,9 +1618,7 @@ export class ExtensionHost extends EventTarget {
 
   // After Add or Not now, or a day later.
   endPeopleProposal(extensionId: string, id: string) {
-    const left = this.savedProposals().filter((p) => !(p.extensionId === extensionId && p.id === id));
-    this.store.write(this.proposalKey, left.length ? JSON.stringify(left) : null);
-    this.changed();
+    this.changeProposals((p) => p.extensionId === extensionId && p.id === id);
   }
 
   private reachesPeople(extensionId: string, write: boolean) {
@@ -2981,13 +2989,18 @@ const HANDLERS: Record<string, Handler> = {
     if (result.undone) void this.store.sync();
     return result;
   },
-  "settings.get"(ext) {
-    try { return JSON.parse(this.store.read(`ext_settings:${this.store.accountId}:${ext.manifest.id}`) || "{}"); } catch { return {}; }
+  async "settings.get"(ext) {
+    const key = this.key("ext_settings", ext.manifest.id);
+    const kept = unstored.get(key)?.text ?? this.store.read(key);
+    const text = kept && await openText(this.store.accountId!, key, kept);
+    try { return JSON.parse(text || "{}"); } catch { return {}; }
   },
-  "settings.set"(ext, [values]) {
+  async "settings.set"(ext, [values]) {
     const json = JSON.stringify(obj(values, "settings"));
     if (json.length > SETTINGS_LIMIT) throw new Error(`settings are larger than ${SETTINGS_LIMIT / 1024} KB`);
-    this.store.write(`ext_settings:${this.store.accountId}:${ext.manifest.id}`, json);
+    const key = this.key("ext_settings", ext.manifest.id);
+    // An extension that reads notes may copy their text into its settings.
+    await keepText(this.store, this.store.accountId!, key, json, (kept) => this.store.write(key, kept));
     return JSON.parse(json);
   },
   async "state.get"(ext) {
@@ -3027,10 +3040,8 @@ const HANDLERS: Record<string, Handler> = {
     const places = Array.isArray(o.places) ? o.places.filter((p: unknown): p is string => typeof p === "string").map((p) => p.slice(0, 200)).slice(0, 10) : [];
     if (!answer || !this.running.has("people")) return false;
     const day = this.store.today?.date ?? "";
-    const kept = (this.savedProposals() as PeopleProposal[]).filter((p) => p.day === day && !(p.extensionId === ext.manifest.id && p.id === id));
     const question = ext.tray?.id === id ? ext.tray.text : "";
-    this.store.write(this.proposalKey, JSON.stringify([...kept, { extensionId: ext.manifest.id, id, question, text: answer, places, day }]));
-    this.changed();
+    this.changeProposals((p: PeopleProposal) => p.day !== day || (p.extensionId === ext.manifest.id && p.id === id), [{ extensionId: ext.manifest.id, id, question, text: answer, places, day }]);
     return true;
   },
   async "records.list"(ext, [name, options]) {

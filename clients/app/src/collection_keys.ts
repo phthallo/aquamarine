@@ -5,11 +5,11 @@
 import { ApiError, Superseded, type Api } from "./api";
 import type { Device } from "./types";
 import * as cc from "./collection_crypto";
-import { deviceKeys, type DeviceKey } from "./device_key";
-import { desktopBackend, openHeldOnDesktop, webBackend, type IdentityIndex, type IdentityKey, type KeyBackend, type KeyStatus, type SignedGrant, type TokenHolder, type WorkflowKeyRequest } from "./account_keys";
+import { deviceKeys, openFromDevice, sealToDevice, type DeviceKey, type HeldForm } from "./device_key";
+import { desktopBackend, webBackend, type IdentityIndex, type IdentityKey, type KeyBackend, type KeyStatus, type SignedGrant, type TokenHolder, type WorkflowKeyRequest } from "./account_keys";
 import { inTauri } from "./platform";
 import { notice } from "./notify";
-import { PAGES, PINNED, unstoreWords } from "./note_words";
+import { PAGES, PINNED, retryStored, storeHeld, unstoreWords } from "./note_words";
 
 export interface StoredRecord {
   id: string;
@@ -32,9 +32,6 @@ interface NamedVersion {
   data?: { title: string; body: string }; name?: string;
   ciphertext?: string; name_ciphertext?: string; key_version?: number;
 }
-
-// A queued edit sealed to the device key; `device` is that key's public key.
-export interface HeldForm extends cc.HeldSeal { device: string }
 
 interface Install { extension_id: string; encrypted_collections: Record<string, number> }
 interface Held { extension_id: string; collection: string; key_version: number }
@@ -427,6 +424,8 @@ export class CollectionKeys {
     }
     if (account === this.stateFor) this.pins = { ...pins };
     if (PAGES in pins) unstoreWords(account);
+    else storeHeld(account);
+    retryStored();
     return pins;
   }
 
@@ -436,6 +435,23 @@ export class CollectionKeys {
   }
 
   encrypted(extensionId: string, collection: string) { return this.version(extensionId, collection) != null; }
+
+  // Takes the encrypted collections another window recorded since this one's
+  // load. True when one is new here, whose key a load has yet to bring.
+  takeRecorded() {
+    this.current();
+    const recorded = this.pins && this.recordedPins(this.owner.accountId ?? "");
+    if (!recorded || Object.keys(recorded).every((k) => k in this.pins!)) return false;
+    this.pins = { ...recorded, ...this.pins };
+    return true;
+  }
+
+  // Whether this device, in any window, recorded the workspace's notes or
+  // events as encrypted.
+  recordedSealed(account: string | null) {
+    const pins = this.recordedPins(account ?? "") ?? {};
+    return PAGES in pins || `${CORE}|calendar_events` in pins;
+  }
 
   // Whether notes may be kept in plain text right now. Reads storage, where
   // another window may have recorded the encryption since this one's load.
@@ -455,22 +471,8 @@ export class CollectionKeys {
     return version != null && this.held.has(this.id(extensionId, collection, version));
   }
 
-  // Seals a queued edit to this device's own key, for an edit it has no
-  // collection key to seal; see heldAad. Never makes a device key.
-  async sealHeld(account: string, collection: string, id: string, json: string): Promise<HeldForm> {
-    // A key kept only in memory would be gone before the edit could be opened.
-    const device = (await this.deviceKeys.keys()).find((k) => k.durable);
-    if (!device) throw new Error("this device has no lasting key");
-    const held = await cc.sealHeld(json, device.publicKey, cc.heldAad(account, collection, id, device.publicKey));
-    return { ...held, device: device.publicKey };
-  }
-
-  async openHeld(account: string, collection: string, id: string, form: HeldForm): Promise<string> {
-    if (this.desktop) return openHeldOnDesktop(account, collection, id, form);
-    const device = (await this.deviceKeys.keys()).find((k) => k.publicKey === form.device);
-    if (!device?.derive) throw new Error("this device no longer has the key this edit was kept for");
-    return cc.openHeld(device.derive, form.device, form, cc.heldAad(account, collection, id, form.device));
-  }
+  sealHeld(account: string, collection: string, id: string, json: string) { return sealToDevice(this.deviceKeys, account, collection, id, json); }
+  openHeld(account: string, collection: string, id: string, form: HeldForm) { return openFromDevice(this.deviceKeys, account, collection, id, form); }
 
   private missing(extensionId: string, collection: string) {
     return new Error(`This device has no key for ${extensionId}'s ${collection}. Approve this device from one that has the key, or ask a member who holds it to share it.`);

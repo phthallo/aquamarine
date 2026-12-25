@@ -111,7 +111,7 @@ export default function ReplyCard(props: {
   };
   const done = () => {
     setEditing(false);
-    if (!text().trim()) setDraft(action(), null);
+    if (!text().trim()) setDraft(props.store, action(), null);
     else if (!tooLong()) void saveDraft(props.store, action());
     focusNext();
   };
@@ -155,7 +155,7 @@ export default function ReplyCard(props: {
       <p class="reply-by"><b>You</b></p>
       <Show when={inline()} fallback={<p class="reply-draft">{text()}</p>}>
         <textarea class="reply-field" data-next aria-label="Message" value={text()} rows={Math.min(12, text().split("\n").length + 2)}
-          onInput={(e) => setDraft(action(), e.currentTarget.value)}
+          onInput={(e) => setDraft(props.store, action(), e.currentTarget.value)}
           onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(); } }} />
       </Show>
       <div role="status" class="reply-status">
@@ -190,10 +190,10 @@ export default function ReplyCard(props: {
         <Show when={inline()} fallback={
           <Show when={at() !== "unconfirmed" && (!unnamed() || lost() || unread()) && link()}>{(url) => <Button as="a" size="sm" variant="link" tone="quiet" class="reply-after" href={url()} target="_blank" rel="noopener noreferrer">Open in {reply().service}</Button>}</Show>
         }>
-          <Show when={text() !== reply().text}><Button size="sm" variant="link" tone="quiet" class="reply-after" onClick={() => { setDraft(action(), null); focusNext(); }}>Restore draft</Button></Show>
+          <Show when={text() !== reply().text}><Button size="sm" variant="link" tone="quiet" class="reply-after" onClick={() => { setDraft(props.store, action(), null); focusNext(); }}>Restore draft</Button></Show>
         </Show>
       </div>
-      <Show when={narrow() && editing()}><EditSheet title={title()} text={text()} limit={reply().limit} input={(next) => setDraft(action(), next)} original={reply().text} done={done} cancel={() => setEditing(false)} /></Show>
+      <Show when={narrow() && editing()}><EditSheet title={title()} text={text()} limit={reply().limit} input={(next) => setDraft(props.store, action(), next)} original={reply().text} done={done} cancel={() => setEditing(false)} /></Show>
     </section>
   );
 

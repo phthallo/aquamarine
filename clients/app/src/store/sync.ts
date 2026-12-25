@@ -2,6 +2,7 @@ import { Api, ApiError } from "../api";
 import type { Change, Me, Page, Task } from "../types";
 import { dayOf } from "../zone";
 import { CORE, keysFor, loadedKeys } from "../collection_keys";
+import { retryStored } from "../note_words";
 import { takeBootMe } from "../boot_me";
 import { editingText, withApprovals } from "./shared";
 import { StoreSession } from "./session";
@@ -260,6 +261,7 @@ export abstract class StoreSync extends StoreSession {
 
   protected endSync(quiet = false) {
     this.stopSyncing();
+    retryStored();
     if (quiet) this.changedQuietly();
     else this.changed();
     const again = this._refreshAgain;

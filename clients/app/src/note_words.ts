@@ -5,8 +5,11 @@ import { createSignal, untrack } from "solid-js";
 // are in memory only, so they last until the window closes. The names are
 // listed here because this file loads on start, signed out too, and the
 // code that uses them may load later.
-const NAMES = ["aquamarine.ask-later", "aquamarine.suggest-accepted"] as const;
-type Name = (typeof NAMES)[number];
+const NAMES = ["aquamarine.ask-later", "aquamarine.suggest-accepted", "people-proposals"] as const;
+// The last searches, under `aquamarine.searches:<server>|<workspace>`.
+const SEARCHES = "aquamarine.searches:";
+type Name = (typeof NAMES)[number] | `${typeof SEARCHES}${string}|`;
+const keyOf = (name: Name, account: string) => (name.startsWith(SEARCHES) ? `${name}${account}` : `${name}.${account}`);
 
 // The values remembered for lines (line_values/ai_values.ts), of every
 // workspace in one object. Its keys are JSON: [workspace, preset, prompt,
@@ -33,6 +36,14 @@ function parsed(text: string | null): object | null {
   }
 }
 
+function storedKeys(): string[] {
+  try {
+    return Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) ?? "");
+  } catch {
+    return [];
+  }
+}
+
 function recordedSealed(): string[] {
   try {
     return Object.entries(parsed(localStorage.getItem(PINNED)) ?? {}).flatMap(([account, pins]) => (PAGES in Object(pins) ? [account] : []));
@@ -44,12 +55,17 @@ function recordedSealed(): string[] {
 // Adds what storage held to what memory has. Two windows can both take the
 // same rows out.
 function hold(key: string, taken: object | null) {
-  if (!taken) return;
+  if (taken) held.set(key, withHeld(key, taken));
+}
+function withHeld(key: string, taken: object | null) {
   const now = held.get(key);
   if (Array.isArray(taken) && Array.isArray(now)) {
     const known = new Set(now.map((v) => JSON.stringify(v)));
-    held.set(key, [...taken.filter((v) => !known.has(JSON.stringify(v))), ...now]);
-  } else held.set(key, now ? { ...taken, ...now } : taken);
+    const older = taken.filter((v) => !known.has(JSON.stringify(v)));
+    // Searches are kept newest first.
+    return key.startsWith(SEARCHES) ? [...now, ...older] : [...older, ...now];
+  }
+  return taken && now ? { ...taken, ...now } : taken ?? now!;
 }
 
 function withoutSealed(values: object, sealed: string[]): Record<string, unknown> {
@@ -83,26 +99,56 @@ export function forgetRemembered(...sealed: string[]) {
   if (JSON.stringify(kept) !== JSON.stringify(untrack(remembered))) setRemembered(kept);
 }
 
+// Run when the device key may be readable again, or the notes of a workspace
+// are known to be plain: what stored_text.ts could not store or open yet.
+export const retries = new Set<() => void>();
+export const retryStored = () => retries.forEach((retry) => retry());
+
+// Stores a workspace's searches and answers about people that waited in
+// memory: its notes are plain. Suggestions held for a note stay there.
+export function storeHeld(account: string) {
+  for (const key of held.keys()) {
+    if (key !== keyOf("people-proposals", account) && !key.endsWith(`|${account}`)) continue;
+    try {
+      localStorage.setItem(key, JSON.stringify(withHeld(key, parsed(localStorage.getItem(key)))));
+      held.delete(key);
+      setReturned((n) => n + 1);
+    } catch { /* storage unavailable */ }
+  }
+}
+
 // Moves a workspace's words from storage to memory: its notes are encrypted.
 export function unstoreWords(account: string) {
   unstoreNames(account);
   forgetRemembered(account);
+  sealStored(account);
 }
 
+function unstore(key: string) {
+  try {
+    hold(key, parsed(localStorage.getItem(key)));
+    localStorage.removeItem(key);
+  } catch { /* storage unavailable */ }
+}
 function unstoreNames(account: string) {
-  for (const name of NAMES) {
-    const key = `${name}.${account}`;
-    try {
-      hold(key, parsed(localStorage.getItem(key)));
-      localStorage.removeItem(key);
-    } catch { /* storage unavailable */ }
-  }
+  for (const name of NAMES) unstore(keyOf(name, account));
+  for (const key of storedKeys()) if (key.startsWith(SEARCHES) && key.endsWith(`|${account}`)) unstore(key);
 }
 function unstoreRecorded() {
   recordedSealed().forEach(unstoreNames);
   forgetRemembered();
+  sealStored();
 }
-try { localStorage.removeItem(OLD_REMEMBERED); } catch { /* storage unavailable */ }
+// What memory alone can't keep. Not loaded with the first screen.
+function sealStored(...sealed: string[]) {
+  sealed.push(...recordedSealed());
+  if (sealed.length) void import("./stored_text").then((m) => m.sealStored(storedKeys(), sealed)).catch(() => {});
+}
+try {
+  localStorage.removeItem(OLD_REMEMBERED);
+  // An earlier build's index of what encrypted events and records link, with their titles.
+  for (const key of storedKeys()) if (key.startsWith("link_index:")) localStorage.removeItem(key);
+} catch { /* storage unavailable */ }
 unstoreRecorded();
 
 // Another window recorded the encryption, took the words out of storage, or
@@ -110,7 +156,7 @@ unstoreRecorded();
 globalThis.window?.addEventListener("storage", ({ key, oldValue, newValue }) => {
   if (key === PINNED) return unstoreRecorded();
   if (key === REMEMBERED) return forgetRemembered();
-  if (!key || !NAMES.some((name) => key.startsWith(`${name}.`))) return;
+  if (!key || ![SEARCHES, ...NAMES.map((name) => `${name}.`)].some((start) => key.startsWith(start))) return;
   if (newValue == null) hold(key, parsed(oldValue));
   else unstoreRecorded();
   setReturned((n) => n + 1);
@@ -120,19 +166,32 @@ globalThis.window?.addEventListener("storage", ({ key, oldValue, newValue }) => 
 // suggestions in memory replace the stored ones.
 export function noteWords(name: Name, account: string): { stored: object | null; memory: object | null } {
   returned();
-  const key = `${name}.${account}`;
+  const key = keyOf(name, account);
   // Its storage event may not have arrived yet.
-  if (recordedSealed().includes(account)) unstoreNames(account);
+  if (recordedSealed().includes(account)) unstore(key);
   let stored: object | null = null;
   try { stored = parsed(localStorage.getItem(key)); } catch { /* storage unavailable */ }
   return { stored, memory: held.get(key) ?? null };
 }
 
 export function storeWords(name: Name, account: string, value: object) {
-  try { localStorage.setItem(`${name}.${account}`, JSON.stringify(value)); } catch { /* storage unavailable */ }
+  try { localStorage.setItem(keyOf(name, account), JSON.stringify(value)); } catch { /* storage unavailable */ }
 }
 
 export function holdWords(name: Name, account: string, value: object | null) {
-  if (value) held.set(`${name}.${account}`, value);
-  else held.delete(`${name}.${account}`);
+  if (value) held.set(keyOf(name, account), value);
+  else held.delete(keyOf(name, account));
+}
+
+// Takes rows off a list and adds `added`. Off the list is off storage at
+// once, also before it is known whether the notes are encrypted; rows are
+// added to storage only when `plain`. False when nothing changed.
+export function changeRows<T>(name: Name, account: string, { stored, memory }: { stored: T[]; memory: T[] }, out: (row: T) => boolean, added: T[], plain: boolean, limit: number) {
+  if (!added.length && ![...stored, ...memory].some(out)) return false;
+  const left = stored.filter((row) => !out(row));
+  const rest = [...memory.filter((row) => !out(row)), ...added].slice(-limit);
+  if (plain) storeWords(name, account, [...left, ...rest].slice(-limit));
+  else if (left.length < stored.length) storeWords(name, account, left);
+  holdWords(name, account, plain ? null : rest);
+  return true;
 }
