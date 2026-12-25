@@ -9,6 +9,7 @@ pub const CASES: &[Case] = &[
     case("working/running-runs-with-steps-and-target", running),
     case("working/last-finished-runs", finished),
     case("working/finished-counts-the-whole-session", whole_session),
+    case("working/finished-follow-up-question", follow_up),
     case("working/finished-with-a-question", question),
     case(
         "working/finished-with-a-dismissed-question",
@@ -166,7 +167,7 @@ fn saving(env: &Env) -> Outcome {
     )
 }
 
-/// A session or a chat is one row, whose counts and named change are those
+/// A workflow's session is one row, whose counts and named change are those
 /// of all its runs and not only of the last.
 fn whole_session(env: &Env) -> Outcome {
     let ws = env.workspace()?;
@@ -184,29 +185,43 @@ fn whole_session(env: &Env) -> Outcome {
     }
     // Left nothing, so it folds, and not together with the session.
     let idle = ended(&ws, "Recap", json!({}), Some(recap), "done", 2)?;
-    let asked = ended(&ws, "Plan the week", json!({}), None, "done", 8)?;
-    let thanked = ended(&ws, "Thanks", json!({}), None, "done", 3)?;
-    env.exec(
-        sqlx::query("UPDATE ai_runs SET conversation_id = $2 WHERE id = $1")
-            .bind(thanked)
-            .bind(asked),
-    )?;
-    action(&ws, asked, "proposed", "Create event Mon")?;
-    let change =
-        |summary: &str| json!({ "tool": "tasks_create", "remote": false, "summary": summary });
-    let [last, idle, thanked] = [last, idle, thanked].map(|id| id.to_string());
-    let [session, asked] = [session, asked].map(|id| id.to_string());
+    let change = json!({ "tool": "tasks_create", "remote": false, "summary": "Create task Read" });
+    let [last, idle, session] = [last, idle, session].map(|id| id.to_string());
     expect(
-        rows(
-            &ws,
-            &["id", "group_id", "runs", "made", "proposed", "change"],
-        )?,
+        rows(&ws, &["id", "group_id", "runs", "made", "change"])?,
         vec![
-            json!([last, session, 1, 2, 0, change("Create task Read")]),
-            json!([idle, idle, 1, 0, 0, null]),
-            json!([thanked, asked, 1, 0, 1, change("Create event Mon")]),
+            json!([last, session, 1, 2, change]),
+            json!([idle, idle, 1, 0, null]),
         ],
     )
+}
+
+/// A conversation's row is titled with its last question, so an earlier
+/// question's change is on it only while the member has yet to decide it.
+fn follow_up(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let earlier = ["rejected", "applied", "failed", "undone", "proposed"];
+    let task = json!({ "tool": "tasks_create", "remote": false, "summary": "Create task Read" });
+    let mut wanted = vec![];
+    for (minutes, status) in (1..).zip(earlier) {
+        let asked = ended(&ws, "Add a task", json!({}), None, "done", 60)?;
+        action(&ws, asked, status, "Create task Read")?;
+        let next = ended(&ws, "How many are due?", json!({}), None, "done", minutes)?;
+        env.exec(
+            sqlx::query("UPDATE ai_runs SET conversation_id = $2 WHERE id = $1")
+                .bind(next)
+                .bind(asked),
+        )?;
+        let (proposed, change) = match status {
+            "proposed" => (1, task.clone()),
+            _ => (0, Value::Null),
+        };
+        let [next, asked] = [next, asked].map(|id| id.to_string());
+        wanted.push(json!([next, asked, 0, 0, 0, 0, proposed, change]));
+    }
+    let fields = "id group_id made undone dismissed failed proposed change";
+    let fields: Vec<&str> = fields.split(' ').collect();
+    expect(rows(&ws, &fields)?, wanted)
 }
 
 /// A run that ended with a question says so until the member answers, and

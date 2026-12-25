@@ -293,15 +293,17 @@ async fn index(
 }
 
 /// The member's last conversations and sessions with a run that ended, the
-/// latest first: each as its newest such run, with the changes of all of
-/// them. A workflow's that left nothing are one row, those whose changes were
-/// all dismissed or undone two more, and those that failed with the same
-/// error and left nothing another. Left out are tries, booking requests,
-/// failed runs that a second run took over, rows that only record changes
-/// (those of the Reviewer, tuning and task splits), which are made `done` and
-/// never ran, and captures that only started a workflow and are not in the
-/// daily note, once the workflow has a later run. Which run a capture started
-/// is not stored, so any later one counts.
+/// latest first, each as its newest such run. A workflow's session has the
+/// changes of all its runs. A conversation is titled with its last question,
+/// so it has only the changes of that run and earlier ones still to review. A
+/// workflow's that left nothing are one row, those whose changes were all
+/// dismissed or undone two more, and those that failed with the same error
+/// and left nothing another. Left out are tries, booking requests, failed
+/// runs that a second run took over, rows that only record changes (those of
+/// the Reviewer, tuning and task splits), which are made `done` and never
+/// ran, and captures that only started a workflow and are not in the daily
+/// note, once the workflow has a later run. Which run a capture started is
+/// not stored, so any later one counts.
 async fn finished(
     conn: &mut PgConnection,
     ctx: &Ctx<WorkingController>,
@@ -373,7 +375,9 @@ async fn finished(
                (a.status = 'applied' OR {saving}) AND a.tool = $5 AS sent, \
                a.status = 'failed' AS failed, \
                a.status = 'proposed' AND NOT {saving} AS proposed, {waiting} AS waiting \
-             FROM ended e JOIN ai_actions a ON a.ai_run_id = e.id WHERE e.chain = g.chain) k) c \
+             FROM ended e JOIN ai_actions a ON a.ai_run_id = e.id WHERE e.chain = g.chain \
+               AND (g.workflow_id IS NOT NULL OR e.id = g.id \
+                 OR (a.status = 'proposed' AND NOT {saving}))) k) c \
          LEFT JOIN workflows w ON w.id = g.workflow_id \
          LEFT JOIN users ag ON ag.id = w.agent_id AND ag.is_agent \
          ORDER BY g.at DESC, g.id DESC"
