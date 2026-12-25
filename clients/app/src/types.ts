@@ -1096,7 +1096,7 @@ export interface AiSuggestion {
 // Why a run failed (`provider_error::Cause`).
 export type FailureCause =
   | "key" | "model" | "rate_limit" | "overloaded" | "server" | "balance" | "too_long" | "thinking" | "refused"
-  | "unreachable" | "broke_off" | "ai_off" | "limit" | "access";
+  | "unreachable" | "broke_off" | "ai_off" | "limit" | "access" | "sign_in";
 
 // What a device says of the failure of a run it drove: codes and names only.
 export interface DeviceFailure {
@@ -1116,6 +1116,9 @@ export interface RunFailure extends DeviceFailure {
   at: string;
   provider?: string;
   model?: string;
+  // With `sign_in`: the key of the service under Integrations. A server that
+  // was added by its address has none.
+  service?: string;
   // How many steps the workflow has.
   steps?: number;
 }

@@ -1554,7 +1554,7 @@ describe("settings sections", () => {
       button(rowOf(el, "Event"), "Event").click();
       await wait();
       expect(el.querySelector(".ai-history-thread")!.textContent!.split("Starts at is not a time")).toHaveLength(2);
-      expect([...el.querySelectorAll(".ai-history-thread .ai-error")].map((p) => p.textContent)).toEqual(["Local returned an error (500). Try again"]);
+      expect([...el.querySelectorAll(".ai-history-thread .run-failure > p")].map((p) => [p.textContent, p.getAttribute("role")])).toEqual([["Try again", null], ["Local returned an error (500). Try again", "alert"]]);
     } finally {
       vi.useRealTimers();
     }

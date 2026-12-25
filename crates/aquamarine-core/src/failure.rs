@@ -29,6 +29,10 @@ pub struct Failure {
     /// The last tool the run called.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool: Option<String>,
+    /// For `Cause::SignIn`, the key of the listed service. None for a server
+    /// that was added by its address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
     /// The workflow step it stopped at, from 1.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<usize>,

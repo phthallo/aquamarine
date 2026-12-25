@@ -178,7 +178,7 @@ impl Stored {
         super::providers::url_host(&self.url)
     }
 
-    fn service(&self) -> Option<&'static Service> {
+    pub(super) fn service(&self) -> Option<&'static Service> {
         catalog::service(self.preset.as_deref()?)
     }
 

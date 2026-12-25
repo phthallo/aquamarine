@@ -43,6 +43,7 @@
 :is(.workflows, .ai-history) .ai-error { margin: 8px 0; font-size: var(--text-sm); color: var(--danger); overflow-wrap: anywhere; }
 /* Why a run failed (run_failure.tsx). */
 .run-failure .ai-link { font-size: inherit; }
+.run-failure > .ai-fix { margin: 8px 0; font-size: var(--text-sm); }
 .run-failure > .ai-args { margin-bottom: 8px; }
 .run-failure .ai-args > button { margin: 4px 0 0 calc(-1 * var(--btn-pad-sm)); }
 @media (pointer: coarse) {

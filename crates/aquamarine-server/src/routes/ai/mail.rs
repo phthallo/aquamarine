@@ -54,6 +54,11 @@ pub(super) struct Failed {
     pub(super) message: String,
 }
 
+/// What a run is told when the mail service `name` refuses permission.
+pub(super) fn no_permission(name: &str) -> String {
+    format!("{name} refused permission. Sign in to it again.")
+}
+
 /// The text of the answer to `servers::call_tool`.
 pub(super) fn answer(
     server: &servers::Stored,
@@ -73,7 +78,7 @@ pub(super) fn answer(
     let name = server.name();
     let message = match problem {
         Problem::Limit => format!("{name} allows no more requests for now. Try again later."),
-        Problem::Permission => format!("{name} refused permission. Sign in to it again."),
+        Problem::Permission => no_permission(name),
         Problem::Refused => format!("{name} refused this request."),
         _ => format!("{name} couldn’t be reached."),
     };
