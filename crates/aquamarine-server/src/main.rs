@@ -4,6 +4,7 @@ use std::process::ExitCode;
 use aquamarine_server::{
     Config, app, check, migrate, queue, sweep_files, warn_of_private_hosts, warn_of_push_settings,
 };
+use sqlx::Executor;
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt;
@@ -46,6 +47,11 @@ async fn run() -> Result<(), String> {
     warn_of_push_settings();
     let pool = PgPoolOptions::new()
         .max_connections(config.pool_size)
+        // Compiling these queries takes longer than running them. Set here
+        // because a connection pooler may refuse it as a startup option.
+        .after_connect(|conn, _| {
+            Box::pin(async move { conn.execute("SET jit = off").await.map(|_| ()) })
+        })
         .connect(&config.database_url)
         .await
         .map_err(|e| format!("cannot reach the database: {e}"))?;
