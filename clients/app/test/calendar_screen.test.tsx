@@ -15,7 +15,10 @@ const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const at = (day: number, hour: number) => new Date(2026, 10, day, hour).toISOString();
 
 let screen: Screen | null = null;
-beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} }));
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T10:00:00Z") });
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+});
 afterEach(() => {
   screen?.dispose?.();
   screen = null;
@@ -1006,12 +1009,28 @@ describe("the day New event starts on", () => {
   });
 
   it("the new day once midnight passes offline", async () => {
+    // The clock beforeEach set has no intervals.
+    vi.useRealTimers();
     vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: new Date("2026-11-03T23:58:00Z") });
     const server = fakeServer({ preferences: { timezone: "UTC", work_start: "08:30" } });
     await show(server, { mode: "week" }, "2026-11-03");
     await vi.waitFor(() => expect(screen!.el.querySelector('.col[data-date="2026-11-04"]')).not.toBeNull());
     server.state.down = true;
     vi.advanceTimersByTime(3 * 60000);
+    expect(await newEventStart()).toEqual(["2026-11-04", "08:30"]);
+  });
+
+  it("the new day in the workspace's zone when Calendar opens offline after midnight", async () => {
+    // 23:58 on 3 November in Auckland, 13 hours ahead of UTC.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T10:58:00Z") });
+    const server = fakeServer({ preferences: { timezone: "Pacific/Auckland", work_start: "08:30" } });
+    store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    expect(store.today?.date).toBe("2026-11-03");
+    server.state.down = true;
+    vi.setSystemTime(new Date("2026-11-03T11:01:00Z"));
+    screen = mountScreen(() => <CalendarView store={store} nav={{} as Nav} settings={{ get: () => ({ mode: "day" }), set: () => {} }} />, "page wide calendar-page");
+    document.body.append(screen.el);
     expect(await newEventStart()).toEqual(["2026-11-04", "08:30"]);
   });
 });

@@ -394,7 +394,7 @@ describe("command palette", () => {
         resolve({ query: "printer", pages: [{ id: "p1", title: "Printer sticker" }, { id: "p2", title: "Printer paper" }], tasks: [], projects: [], routines: [], events: [], records: [] } as unknown as SearchResults);
         await pass(0);
       };
-      return { action, page, go, input, answer };
+      return { store, action, page, go, input, answer };
     }
     afterEach(() => {
       scroll = 0;
@@ -455,6 +455,23 @@ describe("command palette", () => {
       fireEvent.click(at(60), point(60));
       expect(action).toHaveBeenCalledOnce();
       expect(page).not.toHaveBeenCalled();
+    });
+
+    it("keeps the results that wait for the press when an older search fails during it", async () => {
+      const { store, input, answer } = await typed();
+      let fail!: (e: Error) => void;
+      vi.mocked(store.search).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+      fireEvent.input(input, { target: { value: "printe" } });
+      await pass(300);
+      fireEvent.input(input, { target: { value: "printer" } });
+      await pass(300);
+      down(60);
+      await answer();
+      fail(new Error("offline"));
+      await pass(0);
+      up(60);
+      await pass(0);
+      expect(labels()).toEqual(ALL);
     });
 
     it("adds the results when a scroll takes over the press", async () => {

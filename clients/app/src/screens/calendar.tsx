@@ -272,7 +272,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
       else localStorage.removeItem(ZONE_KEY);
     } catch { /* storage unavailable */ }
   };
-  const [anchor, setAnchor] = createSignal(props.date || store().today?.date || dayIn(new Date(), zone()));
+  const [anchor, setAnchor] = createSignal(props.date || dayIn(new Date(), zone()));
   const [screenRolling, setScreenRolling] = createSignal(storedRolling());
   const rolling = () => (props.settings ? !!own()?.rolling : screenRolling());
   const toggleRolling = () => {

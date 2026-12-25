@@ -35,6 +35,7 @@ const status = (server: ReturnType<typeof fakeServer>, id: string) => server.sta
 let screen: Screen | null = null;
 beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} }));
 afterEach(() => {
+  vi.useRealTimers();
   screen?.dispose?.();
   screen = null;
   vi.unstubAllGlobals();
@@ -42,6 +43,7 @@ afterEach(() => {
 
 describe("autoplan preview", () => {
   it("on the calendar, shows dashed blocks, drops the one clicked and adds only the rest", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T10:00:00Z") });
     const { store, server } = await storeWith();
     screen = calendarScreen(store, {} as Nav);
     document.body.append(screen.el);
