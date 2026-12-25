@@ -9,7 +9,7 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone}
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::{Connection, PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use crate::changes::Changes;
@@ -647,18 +647,23 @@ async fn send_events(pool: &PgPool) -> Result<(), Failure> {
         .bind(now - TimeDelta::days(1))
         .execute(pool)
         .await?;
-    let accounts: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT DISTINCT account_id FROM calendar_events WHERE all_day = false \
-           AND (recurrence IS NOT NULL OR (starts_at >= $1 AND starts_at <= $2))",
+    let accounts: Vec<(Uuid, Value)> = sqlx::query_as(
+        "SELECT id, preferences FROM accounts WHERE id IN (SELECT account_id \
+           FROM calendar_events WHERE all_day = false \
+           AND (recurrence IS NOT NULL OR (starts_at >= $1 AND starts_at <= $2)))",
     )
     .bind(from)
     .bind(to)
     .fetch_all(pool)
     .await?;
-    for account in accounts {
-        let mut tx = pool.begin().await?;
-        let workspace = preferences::of_account(&mut tx, account).await?;
+    for (account, workspace) in accounts {
         let zone = time::zone_of(&workspace);
+        let mut conn = pool.acquire().await?;
+        let events = calendar::starting(&mut conn, account, (from, to), zone).await?;
+        if events.is_empty() {
+            continue;
+        }
+        let mut tx = conn.begin().await?;
         let members: Vec<(Uuid, i64)> =
             sqlx::query("SELECT user_id, preferences FROM memberships WHERE account_id = $1")
                 .bind(account)
@@ -676,7 +681,6 @@ async fn send_events(pool: &PgPool) -> Result<(), Failure> {
         if members.is_empty() {
             continue;
         }
-        let events = calendar::starting(&mut tx, account, (from, to), zone).await?;
         let tasks: Vec<Uuid> = events.iter().filter_map(|e| e.task_id).collect();
         let reminded_tasks: Vec<Uuid> = sqlx::query_scalar(
             "SELECT id FROM tasks WHERE id = ANY($1) AND reminder_minutes IS NOT NULL",
