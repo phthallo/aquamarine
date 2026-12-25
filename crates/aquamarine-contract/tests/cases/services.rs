@@ -486,6 +486,7 @@ fn later_step(env: &Env) -> Outcome {
 /// has read.
 struct Sender<'a> {
     services: Services,
+    servers: Servers,
     ws: Workspace<'a>,
     unlisted: Uuid,
 }
@@ -494,10 +495,11 @@ impl<'a> Sender<'a> {
     fn start(env: &'a Env) -> Result<Self, String> {
         let services = Services::start()?;
         let ws = enabled(env)?;
-        services.connect(&ws)?;
+        let servers = services.connect(&ws)?;
         let unlisted = services.add(&ws, "Notes", false, "search_pull_requests")?;
         Ok(Self {
             services,
+            servers,
             ws,
             unlisted,
         })
@@ -770,6 +772,127 @@ fn kept_marks(env: &Env) -> Outcome {
     ws.delete(&format!("/tasks/{kept}"))?.ok()?;
     let kept = made("/tasks", json!({ "title": "Paint" }), &[&kept])?;
     check("Undo of a task", tasks, &kept, true)?;
+
+    // Text from elsewhere (nil) and a service's make the mark of both (max) in
+    // a merge, either way round, for the events of both tasks and after Undo.
+    // Two services stay a service.
+    let mark_of = |id: &str| -> Result<Option<Uuid>, String> {
+        let query = sqlx::query_scalar("SELECT outside_text_from($1, $2)");
+        env.scalar(query.bind(ws.account_id).bind(uuid(id)?))
+    };
+    let (nil, both) = (Uuid::nil(), Uuid::max());
+    let (one, two) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let page = sender.services.at("/page");
+    let github = sender.servers.github.to_string();
+    let morning = ws.create(
+        "/workflows",
+        json!({ "name": "Morning", "instructions": "Look at the paint task.", "level": "auto",
+            "fetches": true, "remote_server_ids": [github] }),
+    )?;
+    let mut marks = Vec::new();
+    for (into, from, expected) in [
+        (one, nil, both),
+        (nil, one, both),
+        (nil, both, both),
+        (both, one, both),
+        (nil, nil, nil),
+        (one, two, two),
+        (two, one, two),
+    ] {
+        let mut pair = Vec::new();
+        for mark in [into, from] {
+            let task = ws.create(
+                "/tasks",
+                json!({ "title": "Paint", "notes": mark.to_string() }),
+            )?;
+            sender.mark(tasks, &task, Some(mark))?;
+            let block = ws.create("/calendar_events", event_on("Block", day))?;
+            let query = sqlx::query(
+                "UPDATE calendar_events SET task_id = $2, outside_from = $3 WHERE id = $1",
+            );
+            env.exec(query.bind(uuid(&block)?).bind(uuid(&task)?).bind(mark))?;
+            pair.push((task, block));
+        }
+        let [(kept, block), (gone, moved)] = pair.as_slice() else {
+            return Err("no pair".into());
+        };
+        let merge = sender.apply("tasks_merge", json!({ "id": kept, "from": gone }))?;
+        for (what, id) in [
+            ("task", kept),
+            ("its event", block),
+            ("the moved event", moved),
+        ] {
+            let mark = mark_of(id)?;
+            if mark != Some(expected) {
+                marks.push(format!("{from} merged into {into}: {what} has {mark:?}"));
+            }
+        }
+        // A run that reads both kinds may do neither afterwards.
+        for (next, told, held) in [
+            (
+                sender.servers.pulls(),
+                HELD,
+                expected == nil || expected == both,
+            ),
+            (fetch(&page), WEB_HELD, expected != nil),
+        ] {
+            let read = vec![("tasks_get".to_string(), json!({ "id": kept }))];
+            sender.services.run(ws, &morning, vec![read, next])?;
+            let answer = sender.services.told();
+            if answer.contains(told) != held {
+                marks.push(format!(
+                    "{from} merged into {into}: a run was told {answer}"
+                ));
+            }
+        }
+        ws.post(&format!("/ai/actions/{merge}/undo"), json!({}))?
+            .ok()?;
+        for (what, id, expected) in [
+            ("the kept task", kept, expected),
+            ("the task made again", gone, from),
+            ("its event", moved, expected),
+        ] {
+            let mark = mark_of(id)?;
+            if mark != Some(expected) {
+                marks.push(format!("Undo of {from} into {into}: {what} has {mark:?}"));
+            }
+        }
+    }
+    // An occurrence that a service changed leaves a series from elsewhere.
+    let mut feed = event_on("Match", day);
+    feed["recurrence"] = json!("daily");
+    let feed = ws.create("/calendar_events", feed)?;
+    sender.mark(events, &feed, Some(nil))?;
+    let mut match_two = event_on("Match, moved", "2030-01-09");
+    match_two["series_id"] = json!(feed);
+    match_two["original_date"] = json!("2030-01-09");
+    let match_two = ws.create("/calendar_events", match_two)?;
+    sender.mark(events, &match_two, Some(one))?;
+    ws.patch(
+        &format!("/calendar_events/{match_two}"),
+        json!({ "series_id": null, "original_date": null }),
+    )?
+    .ok()?;
+    if mark_of(&match_two)? != Some(both) {
+        marks.push("an occurrence that left lost a mark".into());
+    }
+    // A record made from both, one of them deleted by then.
+    let (theirs, elsewhere) = (
+        ws.create("/tasks", json!({ "title": "Paint" }))?,
+        ws.create("/tasks", json!({ "title": "Paint" }))?,
+    );
+    sender.mark(tasks, &theirs, Some(one))?;
+    sender.mark(tasks, &elsewhere, Some(nil))?;
+    ws.delete(&format!("/tasks/{elsewhere}"))?.ok()?;
+    let copy = made(
+        "/tasks",
+        json!({ "title": "Paint" }),
+        &[&theirs, &elsewhere],
+    )?;
+    if mark_of(&copy)? != Some(both) {
+        marks.push("a copy of both lost a mark".into());
+    }
+    none_wrong(&marks)?;
 
     let weekly = ws.create(
         "/tasks",
