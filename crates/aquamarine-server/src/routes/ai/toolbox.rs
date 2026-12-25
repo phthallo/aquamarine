@@ -1,6 +1,7 @@
 //! `Ai::Toolbox` and `Ai::Summary`: the tools one user's assistant can call
 //! in one workspace, and the line a proposed change shows the user.
 use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -182,7 +183,7 @@ pub(super) struct Tool {
     pub(super) description: String,
     pub(super) input_schema: Value,
     pub(super) write: bool,
-    pub(super) server: Option<servers::Stored>,
+    pub(super) server: Option<Arc<servers::Stored>>,
     pub(super) remote_name: Option<String>,
     pub(super) extension: Option<Declared>,
 }
@@ -872,6 +873,7 @@ pub(super) async fn server_tools(
         if !server.enabled || !server.authorized() {
             continue;
         }
+        let server = Arc::new(server);
         for tool in server.tools.as_array().into_iter().flatten() {
             let remote = tool.get("name").map(params::to_s).unwrap_or_default();
             let name: String = format!("{}__{remote}", server.slug())

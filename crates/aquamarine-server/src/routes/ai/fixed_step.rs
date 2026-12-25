@@ -381,7 +381,7 @@ pub(crate) async fn listed(
                 "label": label(tool),
                 "description": description,
                 "input_schema": input_schema,
-                "server": tool.server.as_ref().map(servers::Stored::name),
+                "server": tool.server.as_ref().map(|server| server.name()),
                 "server_id": tool.server.as_ref().map(|server| server.id.to_string()),
             })
         })
