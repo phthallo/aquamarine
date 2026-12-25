@@ -22,8 +22,8 @@ use uuid::Uuid;
 use super::catalog::{self, Service};
 use super::mcp::{self, Client, Failure};
 use super::{
-    decrypt, github, http_config, internal, mail, oauth, require_ai_enabled, set_secret, settings,
-    sources, text_param,
+    decrypt, github, http_config, internal, left_off, mail, oauth, require_ai_enabled, set_secret,
+    settings, sources, text_param,
 };
 use crate::auth::{Controller, Ctx, Rule};
 use crate::outbound::{self, Uri};
@@ -702,6 +702,8 @@ async fn destroy(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let mut tx = state.pool.begin().await?;
+    let of = sources::Of::Member(ctx.user.id);
+    left_off::lock_accounts_of(&mut tx, of).await?;
     let server = find(&mut tx, ctx.user.id, &id).await?;
     sqlx::query(
         "UPDATE workflows SET remote_server_ids = array_remove(remote_server_ids, $1) \
@@ -714,13 +716,14 @@ async fn destroy(
     if server.preset.is_some() {
         super::actions::skip_of_server(&mut tx, server.id).await?;
     }
-    if let Some(service) = server.reached() {
-        sources::forget(&mut tx, service.key, sources::Of::Member(ctx.user.id)).await?;
-    }
     sqlx::query("DELETE FROM remote_mcp_servers WHERE id = $1")
         .bind(server.id)
         .execute(&mut *tx)
         .await?;
+    left_off::forget_service(&mut tx, server.id, of).await?;
+    if let Some(service) = server.reached() {
+        sources::forget(&mut tx, service.key, of).await?;
+    }
     tx.commit().await?;
     // Only for the member's own app: the operator's Slack app may also hold
     // the workspace's connection, which revoking could end. The operator's

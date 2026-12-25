@@ -981,7 +981,7 @@ async fn decide_in<C: Controller>(
             None => {
                 let undone = executor::undo(conn, action, &ws).await;
                 if undone.is_ok() {
-                    super::auto_offer::after_undo(conn, action.ai_run_id).await?;
+                    super::auto_offer::after_undo(conn, action.id).await?;
                 }
                 undone
             }

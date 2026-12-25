@@ -8492,7 +8492,7 @@ fn suggestion_references(env: &Env) -> Outcome {
 }
 
 /// A second member of `ws`'s workspace, with AI on: their token.
-fn other_member(ws: &Workspace) -> Result<String, String> {
+pub(super) fn other_member(ws: &Workspace) -> Result<String, String> {
     let (_, user, _, token) = ws.env.identity("lee", Some("Lee"))?;
     let user = user.ok_or("the identity has no user")?;
     ws.env.member(ws.account_id, user, 0)?;

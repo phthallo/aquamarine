@@ -122,6 +122,7 @@ A calendar event or a task counts too when a connected service wrote its text:
 - What the member made in Aquamarine doesn't count, also once it is synced to the service. A new time, a tick in Todoist, or other spaces and line breaks don't change that. Any other difference counts, so a description that Google Calendar sends back with HTML codes does.
 - An event from a calendar feed always counts.
 - A task or an event made from one that counts does too: with Undo after a delete, by converting or copying it, or by changing this and the following events of a series. The app names the old record when it makes the new one, and the server copies the mark. A request can't remove a mark. The server keeps the mark of a deleted record for 90 days.
+- A task that the member added from a [left-off item](#left-off-items) of a run that had read outside text does.
 
 These don't count, although the text may have come from a service:
 
@@ -132,7 +133,7 @@ These don't count, although the text may have come from a service:
 
 It counts in every way a run can get it: a list, a search, the record that is open or selected, what is connected to it, or a task handed to an agent. An occurrence counts with its series, a repeated task with the one before it, and an event with its task.
 
-The run also records where its outside text came from (`untrusted_from` in the run's context: the ids of the connected services, Google Calendar and Todoist included, `other`, or `other` and `server` for a server that the member added by address). While all of it came from services connected in Settings › Integrations, the run can go on reading any of them without asking under "Ask", so one run can read GitHub, then Gmail, then Slack. This covers only the reads that Aquamarine lists for the service and the member allowed; today Slack, Gmail and GitHub have listed reads. Linear, Notion, Todoist and Atlassian have none, so each read there asks first, in a chat and in a workflow. After a web page, a clip or another MCP server, a listed read is refused with "Not done: a read can't wait for the person's answer, and this run read outside text (Settings › Behaviour: After reading outside text, sending out: Ask).". A tool that isn't a listed read waits. "Block" blocks them all.
+The run also records where its outside text came from (`untrusted_from` in the run's context: the ids of the connected services, Google Calendar and Todoist included, `other`, or `other`, `server` and `server:` with its id for a server that the member added by address). While all of it came from services connected in Settings › Integrations, the run can go on reading any of them without asking under "Ask", so one run can read GitHub, then Gmail, then Slack. This covers only the reads that Aquamarine lists for the service and the member allowed; today Slack, Gmail and GitHub have listed reads. Linear, Notion, Todoist and Atlassian have none, so each read there asks first, in a chat and in a workflow. After a web page, a clip or another MCP server, a listed read is refused with "Not done: a read can't wait for the person's answer, and this run read outside text (Settings › Behaviour: After reading outside text, sending out: Ask).". A tool that isn't a listed read waits. "Block" blocks them all.
 
 An address or a search can carry what a service answered to another company. So once a run has read any connected service, `web_fetch` opens only an address, and `web_search` searches only for words, that the member or the workflow wrote:
 
@@ -257,6 +258,33 @@ The reason shows as the step's result: "It is saved once nobody has the record o
 A job tries the waiting writes every minute. When the record is free, it takes the record's lock for the write's run and saves the write. The saved write then gets a [change mark](change-marks.md) like any other change. If the record changed while the write waited (any change not made by an agent), or the write has waited over 24 hours, it is not saved. It becomes a proposal instead: a suggestion with a hollow diamond mark that also shows under Needs you.
 
 The app counts a note as open and reported while the member uses it, so a write never lands above the viewport. Not covered: changes the app applies itself to encrypted notes (they happen on the device), and `notes_append` by date. Tests: contract cases `marks/an-open-note-holds-an-agents-write`, `marks/a-note-changed-while-held-gets-a-proposal` and `marks/a-locked-note-waits-for-the-other-run`, and the unit tests in `crates/aquamarine-server/src/routes/ai/etiquette.rs`.
+
+## Left-off items
+
+A run that reads messages, notes or services also decides not to propose some things. It reports them with the tool `left_off`, and the server keeps them for the member to add later. No screen shows them yet: `GET /needs` answers them as `left_off`, and the change feed names them as `LeftOffItem`, so another device asks for the list again.
+
+- **What is kept.** A title of at most 120 characters, a reason (`unsure`, `other_person`, `done` or `duplicate`), and optionally a name of at most 80 characters, the record that the reason refers to, and the record or service that the item comes from. The reason is only a code: any other is refused, and the app writes the words. Titles and names are one line, without invisible characters. A run keeps at most 10.
+- **What is not listed.** An item that the member added; one whose title is that of an open task, of an event that is not over, or of a new task or event that waits or that the member dismissed; and one whose source record was deleted. Titles are compared up to case and outer spaces. The next run's item with the same title is not a second one. An item about the same mail, issue or thread of a connected service takes the place of an earlier run's, also when the two name it by different links or one names a mail about it, and is not kept when the member already has a change about it. The list has the 100 newest.
+- **Adding.** `POST /ai/left_off/:id/add` makes the task as an accepted change of the run that left it off, and marks the item. A second call makes no second task and answers the same change. That change's Undo removes the task and puts the item back in the list. It doesn't move a workflow off "Auto" or stop the [offer of Auto](../agents/standing.md#offering-auto), because the member added the task. For the same reason, neither the notification of the first run on Auto nor the share kept in the week counts the change. As for any accept, "Use AI" must be on, and a title that an open task has is refused.
+- **Outside text.** An item of a run that read outside text says so (`outside`). The task it becomes is that run's change, so it follows the same rules as the run's other proposals: a later run that reads the same item of the service is told that the member already has it. The task itself counts as outside text too, from the connection that the run had read, so a run that reads the task later is held to the same rules.
+- **How long.** The daily clean-up deletes items after 14 days. An item goes with its run or its workflow, when the member is removed or the workspace is deleted, and when a connection or a server that it was read from is disconnected. An item that names a mail, issue or thread was read from the service whose tool gave that; one that names a record here, from the connection that wrote the record, if any; and one that names neither, from all that the run had read by then. An item read from several goes when any of them is disconnected. This holds for every member's items: another member's run can read a task that the service wrote. What a run reports once the service is disconnected isn't kept either, also when it comes from a task or an event that the service wrote and that is still here.
+- **Encrypted workspaces.** Where notes are end-to-end encrypted, the device that drives the run seals the title and the name under the notes key before the server gets them, and leaves out a title that it already has. The member's device sends the title when it adds one, because a task is not encrypted. Where only another collection is encrypted, nothing is kept. Encrypting a collection, or moving the notes to a new key, empties the list for every member and clears the transcripts of the runs that reported items, also of one that ends later.
+
+| Run | Reports left-off items |
+|---|---|
+| AI bar and AI chat | Yes, when it can make tasks. |
+| Workflow, whatever starts it, and each AI step of a workflow of steps | Yes, when it can make tasks. |
+| Run that a device or a self-hosted runner drives | Yes. Where notes are encrypted, only one that the app drives, as a runner doesn't seal them. |
+| Run on the server where notes are encrypted, with a key copy or without | No: no device is there to seal the text. |
+| "Ask about this", and a run whose scopes don't reach new tasks | No: it can't propose a task. |
+| Capture box | No: its text is the member's own request. |
+| A question asked in a note's margin | No: it answers only in that note. |
+| Try of a workflow | No: a try saves nothing. |
+| "Run one tool" workflow, and a tool step | No: no model reads anything. |
+| Suggestions on notes (`POST /ai/suggestions`) | No: the server saves nothing of them, and the note still shows the line. |
+| Browser task, MCP client | No: neither runs this loop. |
+
+Contract cases: those that start with `left-off/`.
 
 ## Edge cases
 

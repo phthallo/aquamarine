@@ -19,7 +19,7 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
-use super::ai::sources;
+use super::ai::{left_off, sources};
 use crate::auth::{self, Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, encryption, time, verifier};
@@ -386,6 +386,8 @@ async fn destroy(
     let refresh: Option<String> = tokens.try_get("refresh_token")?;
     super::integrations::oauth::revoke(&key, access, refresh).await;
     let mut tx = state.pool.begin().await?;
+    let of = sources::Of::Account(ctx.account.id);
+    left_off::lock_accounts_of(&mut tx, of).await?;
     sqlx::query("DELETE FROM sync_links WHERE connection_id = $1")
         .bind(connection.id)
         .execute(&mut *tx)
@@ -394,7 +396,8 @@ async fn destroy(
         .bind(connection.id)
         .execute(&mut *tx)
         .await?;
-    sources::forget(&mut tx, &key, sources::Of::Account(ctx.account.id)).await?;
+    left_off::forget_service(&mut tx, connection.id, of).await?;
+    sources::forget(&mut tx, &key, of).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

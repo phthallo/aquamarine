@@ -363,6 +363,11 @@ pub(crate) async fn remove(
     }
     let events = changes.save(&mut *tx).await?;
     super::workflows::delete_of_member(&mut *tx, account, user).await?;
+    sqlx::query("DELETE FROM left_off_items WHERE account_id = $1 AND user_id = $2")
+        .bind(account)
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
     let theirs = "account_id = $1 AND (identity_key_id IN (SELECT id FROM identity_keys WHERE identity_id = $2) \
                   OR session_id IN (SELECT id FROM sessions WHERE identity_id = $2))";
     let held = sqlx::query(&format!(

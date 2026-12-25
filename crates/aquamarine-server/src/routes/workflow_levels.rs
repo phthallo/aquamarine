@@ -113,12 +113,13 @@ async fn set(conn: &mut PgConnection, id: Uuid, level: Level) -> Result<(), sqlx
 }
 
 /// After the member undid change `action`: when a workflow on Auto saved it
-/// without asking, that workflow drops to Ask. Nothing ever moves up.
+/// without asking, that workflow drops to Ask. Nothing ever moves up. A
+/// left-off item was added by the member.
 pub(crate) async fn step_down(conn: &mut PgConnection, action: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE workflows w SET saves = false, auto_since = NULL, updated_at = $2 \
          FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
-         WHERE a.id = $1 AND w.id = r.workflow_id AND w.saves \
+         WHERE a.id = $1 AND NOT a.left_off AND w.id = r.workflow_id AND w.saves \
          AND r.context @> '{\"unattended\": true, \"saves\": true}'::jsonb",
     )
     .bind(action)

@@ -6,7 +6,7 @@ import type { PageVersion, PageVersionText, RunAgain } from "./types";
 import type { Access, AdminSignups, AdminStats, CrashGroup, LaunchList } from "./types";
 import type { DraftTask, Fact, FollowUp, MemberAnswers, Question, SetupState, SetupStep, SetupUpdate } from "./onboarding_plan";
 import type { WebSignInProvider, WebSignInStart, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiService, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, ReplyThread, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceFailure, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, RepeatedRun, Runner, WebWatch } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiService, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, LeftOffItem, AiWebSearch, JournalSource, ReplyThread, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceFailure, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, RepeatedRun, Runner, WebWatch } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { WorkflowVersion } from "./workflow_export";
 import type { Sealing } from "./sealing";
@@ -94,6 +94,12 @@ function refusalText(status: number) {
   if (status === 413) return "This is too large to save.";
   return `The server refused this (${status}).`;
 }
+
+// `text` on one line without invisible characters, cut to `limit`.
+const oneLine = (text: unknown, limit: number) => {
+  const line = Array.from(typeof text === "string" ? text.replace(/[^\P{C}\s]/gu, "").replace(/\s+/g, " ").trim() : "");
+  return line.length > limit ? `${line.slice(0, limit - 1).join("").trimEnd()}…` : line.join("");
+};
 
 // Work started in a workspace the person has since left: it stops and
 // writes nothing, with no message.
@@ -801,8 +807,8 @@ export class Api {
   // Starts the agent; the run comes back "running" and is polled with aiRunStatus.
   // A reply passes the conversation it belongs to and its own context; the
   // server keeps the conversation's kind of run and time zone.
-  aiRun(prompt: string, context: AiContext, conversationId?: string, again?: RunAgain) {
-    return this.post<AiRun>("/ai/runs", { prompt, context, ...(conversationId && { conversation_id: conversationId }), ...again });
+  async aiRun(prompt: string, context: AiContext, conversationId?: string, again?: RunAgain) {
+    return this.post<AiRun>("/ai/runs", { prompt, context, ...(conversationId && { conversation_id: conversationId }), ...again, ...(await this.sealsLeftOff()) });
   }
   aiRunStatus(id: string) { return this.get<AiRun>(`/ai/runs/${id}`); }
   // Stops the run before its next request to the model.
@@ -870,13 +876,42 @@ export class Api {
   // the member starts now, otherwise the one this session claimed, and 409
   // when it no longer holds the claim. No note text is sent.
   // `driver`, this window's key, gets a start sent again the same offer.
-  startDeviceLoop(id: string, attrs: { asked?: boolean | undefined; id?: string | undefined; driver?: string | undefined; retries?: string | undefined; memory_notes: string[]; through: string | null; more: boolean; context?: DeviceContextIds | undefined }) {
-    return this.post<DeviceLoopOffer | RepeatedRun>(`/workflows/${id}/run`, { loop: "device", ...attrs });
+  async startDeviceLoop(id: string, attrs: { asked?: boolean | undefined; id?: string | undefined; driver?: string | undefined; retries?: string | undefined; memory_notes: string[]; through: string | null; more: boolean; context?: DeviceContextIds | undefined }) {
+    return this.post<DeviceLoopOffer | RepeatedRun>(`/workflows/${id}/run`, { loop: "device", ...attrs, ...(await this.sealsLeftOff()) });
   }
   // The member's own provider settings with the key, for a run this device drives.
   aiProviderKey(id: string) { return this.get<ProviderKey>(`/ai/providers/${id}/key`); }
   // 409 once the run has ended.
   deviceToolCalls(runId: string, calls: DeviceToolCall[]) { return this.post<{ results: DeviceToolResult[] }>(`/ai/runs/${runId}/tool_calls`, { calls }); }
+  // Tells the server that this device seals what a run it drives leaves off,
+  // which it asks of no other run while notes are encrypted.
+  private async sealsLeftOff() {
+    return (await this.sealing?.blocked("pages")) === null && (await this.sealing!.encrypts("pages")) ? { seals_left_off: true } : {};
+  }
+  // A `left_off` call as the server may see it. While notes are encrypted,
+  // each item goes sealed, without those of `known`, which gets the new ones;
+  // one this device can't seal is left out.
+  async sealedLeftOff(call: DeviceToolCall, known: Pick<LeftOffItem, "data">[]): Promise<DeviceToolCall> {
+    const items = (call.arguments as { items?: unknown } | null)?.items;
+    if (call.name !== "left_off" || !Array.isArray(items)) return call;
+    const sealed: unknown[] = [];
+    try {
+      if (!(await this.sealing?.encrypts("pages"))) return call;
+      for (const item of items.slice(0, 10)) {
+        const { reason, record, source } = item ?? {};
+        const title = oneLine(item?.title, 120);
+        if (!title || known.some((k) => k.data?.title.toLowerCase() === title.toLowerCase())) continue;
+        const data = { title, name: oneLine(item?.name, 80) || null };
+        const id = crypto.randomUUID();
+        const { ciphertext, key_version } = await this.sealing!.wrapped(id, data);
+        sealed.push({ id, reason, record, source, ciphertext, key_version });
+        known.push({ data });
+      }
+    } catch (e) {
+      if (e instanceof Superseded) throw e;
+    }
+    return { ...call, arguments: { items: sealed } };
+  }
   finishDeviceRun(runId: string, end: { reply: string | null; failed: boolean; error: string | null; failure?: DeviceFailure }) { return this.post<AiRun>(`/ai/runs/${runId}/finish`, end); }
   // Sets up the workflow an extension's manifest declares, or resumes it.
   // `scopes`: those of the scope option this member picked, which the member's runs of the extension's workflows get.

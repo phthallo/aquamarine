@@ -98,7 +98,7 @@ pub(super) fn definitions() -> [Value; 2] {
     ]
 }
 
-fn squished(value: Option<&Value>, limit: usize) -> String {
+pub(super) fn squished(value: Option<&Value>, limit: usize) -> String {
     value
         .map(params::to_s)
         .unwrap_or_default()

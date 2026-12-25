@@ -2627,6 +2627,8 @@ pub(crate) struct DeviceLoop {
     /// A key the window that starts the run made up, by which it is known when
     /// it sends the start again.
     driver: Option<String>,
+    /// The device seals what the run leaves off (`left_off::SEALS`).
+    seals_left_off: bool,
 }
 
 /// What `POST /workflows/:id/run` sends, as sent: each reader answers its
@@ -2643,6 +2645,7 @@ struct RunSent {
     more: Option<Value>,
     context: Option<Value>,
     driver: Option<Value>,
+    seals_left_off: Option<Value>,
     asked: Option<Value>,
     /// The failed run that this one runs again.
     retries: Option<Value>,
@@ -2709,6 +2712,7 @@ impl DeviceLoop {
             more: sent.more(),
             context: DeviceContext::parse_ids(sent.context.as_ref(), zone)?,
             driver,
+            seals_left_off: sent.seals_left_off.as_ref().and_then(params::boolean) == Some(true),
         }))
     }
 }
@@ -4690,6 +4694,7 @@ async fn begin(
     }
     if let Some(driven) = driven {
         context["device_loop"] = json!(true);
+        context[super::ai::left_off::SEALS] = json!(driven.seals_left_off);
         if let Some(driver) = &driven.driver {
             context["driver"] = json!(driver);
         }

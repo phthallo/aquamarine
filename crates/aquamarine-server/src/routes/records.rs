@@ -500,6 +500,12 @@ pub(crate) async fn by_ids(
             .await?
             .into_iter()
             .unzip(),
+        super::ai::left_off::LEFT_OFF => {
+            super::ai::left_off::by_ids(conn, ws.account_id, user, zone, ids)
+                .await?
+                .into_iter()
+                .unzip()
+        }
         // `data` is Active Record encrypted; until that is ported (with the
         // extension records routes) a plain record answers it as null.
         crate::changes::EXTENSION_RECORD => {

@@ -1,5 +1,6 @@
 //! Which thing in a connected service a link or a mail is about, so that a
 //! GitHub mention and GitHub's mail about it count as one.
+use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use base64::Engine;
@@ -29,7 +30,7 @@ pub(super) struct Key {
 }
 
 impl Key {
-    fn new(service: &'static str, id: impl Into<String>) -> Self {
+    pub(super) fn new(service: &'static str, id: impl Into<String>) -> Self {
         Self {
             service,
             id: id.into(),
@@ -411,7 +412,7 @@ fn of_thread(thread: &Value) -> Option<Report> {
 
 /// A key as it is stored: nobody can read the repository or the thread from
 /// it, or see that two members have the same one.
-fn hashed(user: Uuid, key: &Key) -> Vec<u8> {
+pub(super) fn hashed(user: Uuid, key: &Key) -> Vec<u8> {
     static KEY: LazyLock<[u8; 32]> = LazyLock::new(|| signing_key("handled items"));
     let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&*KEY).expect("any key length");
     mac.update(user.as_bytes());
@@ -608,7 +609,7 @@ struct Unread {
 }
 
 impl About {
-    fn keys(&self) -> impl Iterator<Item = &[u8]> {
+    pub(super) fn keys(&self) -> impl Iterator<Item = &[u8]> {
         self.items
             .iter()
             .flatten()
@@ -618,6 +619,27 @@ impl About {
     fn all_keys(&self) -> Vec<&[u8]> {
         let unread = self.unread.iter().map(|unread| unread.key.as_slice());
         self.keys().chain(unread).collect()
+    }
+
+    /// The services whose tools told of the items.
+    pub(super) fn reporters(&self) -> BTreeSet<&str> {
+        let read = self.items.iter().flatten();
+        read.map(|named| named.reporter.as_str()).collect()
+    }
+
+    /// The services that told of the items a read gave, then those they are of.
+    pub(super) fn services(&self) -> Vec<String> {
+        let read = || self.items.iter().flatten();
+        let mut names: Vec<String> = Vec::new();
+        for name in read()
+            .map(|named| &named.reporter)
+            .chain(read().map(|named| &named.service))
+        {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        names
     }
 
     /// An issue and the mail about it are one item, also when both are named.
@@ -1260,16 +1282,23 @@ pub(crate) enum Of {
     Account(Uuid),
 }
 
+impl Of {
+    /// The member's id, or the workspace's.
+    pub(super) fn ids(self) -> (Option<Uuid>, Option<Uuid>) {
+        match self {
+            Self::Member(id) => (Some(id), None),
+            Self::Account(id) => (None, Some(id)),
+        }
+    }
+}
+
 /// Deletes what is kept of a service that was disconnected.
 pub(crate) async fn forget(
     conn: &mut PgConnection,
     service: &str,
     of: Of,
 ) -> Result<(), sqlx::Error> {
-    let (user, account) = match of {
-        Of::Member(id) => (Some(id), None),
-        Of::Account(id) => (None, Some(id)),
-    };
+    let (user, account) = of.ids();
     for query in [
         "DELETE FROM ai_run_sources WHERE (service = $1 OR reporter = $1) AND ai_run_id IN (\
          SELECT id FROM ai_runs WHERE user_id = $2 OR account_id = $3)",
