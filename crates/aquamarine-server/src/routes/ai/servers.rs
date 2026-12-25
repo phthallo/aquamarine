@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::Sha256;
 use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::catalog::{self, Service};
@@ -778,19 +778,10 @@ async fn refresh(
 /// `Ai::RemoteSession#refresh_tools!`: caches the tools the server lists,
 /// or saves the error as the server's last error and answers it.
 pub(super) async fn refresh_tools(
-    pool: &sqlx::PgPool,
-    mut server: Stored,
+    pool: &PgPool,
+    server: Stored,
 ) -> Result<Result<(), String>, ApiError> {
-    // Its own task: GitHub takes a refresh token once, so a client that goes
-    // away must not stop the new one from being saved.
-    let db = pool.clone();
-    let (listed, server) = tokio::spawn(async move {
-        let listed = in_session(Db::Pool(&db), &mut server, |client| client.tools()).await;
-        (listed, server)
-    })
-    .await
-    .map_err(|_| internal("the MCP session panicked"))?;
-    let listed = listed?;
+    let (listed, server) = in_session(pool, server, |client| client.tools()).await?;
     let now = time::now();
     let listed = match listed {
         Ok(listed) => listed,
@@ -912,9 +903,10 @@ pub(super) async fn load(
 /// columns are read again first, as an earlier call may have refreshed the
 /// tokens, and what the session wrote to them is saved. Every remote call
 /// goes through here, so a tool that `catalog` does not list for a service
-/// with its own list is refused here, before anything is sent.
+/// with its own list is refused here, before anything is sent. A caller
+/// holds no connection meanwhile, as the server may take a minute.
 pub(super) async fn call_tool(
-    conn: &mut PgConnection,
+    pool: &PgPool,
     server: &Stored,
     name: &str,
     arguments: Value,
@@ -933,55 +925,50 @@ pub(super) async fn call_tool(
         "SELECT oauth_tokens, oauth_client_information FROM remote_mcp_servers WHERE id = $1",
     )
     .bind(server.id)
-    .fetch_optional(&mut *conn)
+    .fetch_optional(pool)
     .await?;
     if let Some((tokens, information)) = stored {
         server.oauth_tokens = decrypt(tokens)?;
         server.oauth_client_information = decrypt(information)?;
     }
-    let called = in_session(Db::Held(conn), &mut server, move |client| {
-        client.call_tool(&name, &arguments)
-    })
-    .await?;
+    let work = move |client: &mut Client| client.call_tool(&name, &arguments);
+    let (called, _) = in_session(pool, server, work).await?;
     Ok(called.map(|response| tool_text(&response, structured)))
 }
 
-/// Where a session saves what it wrote: over a connection taken only for
-/// that, or over the caller's.
-enum Db<'a> {
-    Pool(&'a sqlx::PgPool),
-    Held(&'a mut PgConnection),
-}
-
-/// Runs `work` in a session and saves what the session wrote, leaving
+/// Runs `work` in a session and saves what the session wrote, answering
 /// `server` with its present tokens. When the tokens were refused, so that
 /// nothing ran, and another request has saved newer ones, it runs once more
 /// with those.
 async fn in_session<T: Send + 'static>(
-    mut db: Db<'_>,
-    server: &mut Stored,
+    pool: &PgPool,
+    mut server: Stored,
     work: impl Fn(&mut Client) -> Result<T, Failure> + Clone + Send + 'static,
-) -> Result<Result<T, String>, ApiError> {
-    let mut first_try = true;
-    loop {
-        let (remote, work) = (server.clone(), work.clone());
-        let (answered, writes) = tokio::task::spawn_blocking(move || session(&remote, work))
-            .await
-            .map_err(|_| internal("the MCP session panicked"))?;
-        let renewed = writes.renewed();
-        let newer = match &mut db {
-            Db::Pool(pool) => oauth::save(&mut *pool.acquire().await?, server.id, writes).await?,
-            Db::Held(conn) => oauth::save(conn, server.id, writes).await?,
-        };
-        let again = first_try && answered.is_err() && newer.is_some();
-        if let Some(tokens) = newer.or(renewed) {
-            server.oauth_tokens = Some(tokens.to_string());
+) -> Result<(Result<T, String>, Stored), ApiError> {
+    let pool = pool.clone();
+    // Its own task: GitHub takes a refresh token once, so a client that goes
+    // away must not stop the new one from being saved.
+    tokio::spawn(async move {
+        let mut first_try = true;
+        loop {
+            let (remote, work) = (server.clone(), work.clone());
+            let (answered, writes) = tokio::task::spawn_blocking(move || session(&remote, work))
+                .await
+                .map_err(|_| internal("the MCP session panicked"))?;
+            let renewed = writes.renewed();
+            let newer = oauth::save(&mut *pool.acquire().await?, server.id, writes).await?;
+            let again = first_try && answered.is_err() && newer.is_some();
+            if let Some(tokens) = newer.or(renewed) {
+                server.oauth_tokens = Some(tokens.to_string());
+            }
+            if !again {
+                return Ok((answered, server));
+            }
+            first_try = false;
         }
-        if !again {
-            return Ok(answered);
-        }
-        first_try = false;
-    }
+    })
+    .await
+    .map_err(|_| internal("the MCP session panicked"))?
 }
 
 /// The text and error flag of a `tools/call` answer, with the text of

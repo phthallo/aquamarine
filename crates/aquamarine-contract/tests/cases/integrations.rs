@@ -705,7 +705,9 @@ fn github(env: &Env) -> Outcome {
     )?;
     let started = ws.post(&format!("/workflows/{workflow}/run"), json!({}))?;
     let run = started.at("/run_id").as_str().ok_or("no run_id")?;
-    finished(&ws, run)?.same("/actions/0/status", json!("proposed"))?;
+    let proposed = finished(&ws, run)?;
+    proposed.same("/actions/0/status", json!("proposed"))?;
+    let action = proposed.at("/actions/0/id").as_str().ok_or("no action")?;
     let called = |r: &Delivery| r.body.contains("tools/call");
     if github.requests.lock().unwrap().iter().any(called) {
         return Err("the workflow commented without asking".into());
@@ -759,18 +761,21 @@ fn github(env: &Env) -> Outcome {
     }
 
     // The member leaves the page before the new tokens are saved.
-    github.expire(1, false);
-    let mut tx = env.begin()?;
-    let lock = "SELECT 1 FROM remote_mcp_servers WHERE id = $1 FOR UPDATE";
-    env.exec_in(&mut tx, sqlx::query(lock).bind(row))?;
-    let path = format!("/ai/servers/{id}/refresh");
-    let left = raw_post(&web, &path, b"Content-Length: 0\r\n\r\n")?;
-    env.wait_for_lock("UPDATE remote_mcp_servers")?;
-    drop(left);
-    // Time for the server to see that the connection closed.
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    env.commit(tx)?;
-    refresh()?.ok()?;
+    let leave = |path: &str| -> Outcome {
+        github.expire(1, false);
+        let mut tx = env.begin()?;
+        let lock = "SELECT 1 FROM remote_mcp_servers WHERE id = $1 FOR UPDATE";
+        env.exec_in(&mut tx, sqlx::query(lock).bind(row))?;
+        let left = raw_post(&web, path, b"Content-Length: 0\r\n\r\n")?;
+        env.wait_for_lock("UPDATE remote_mcp_servers")?;
+        drop(left);
+        // Time for the server to see that the connection closed.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        env.commit(tx)?;
+        refresh()?.ok()
+    };
+    leave(&format!("/ai/servers/{id}/refresh"))?;
+    leave(&format!("/ai/actions/{action}/apply"))?;
 
     github.expire(1, true);
     refresh()?.refused(422, "GitHub needs you to sign in again.")?;
