@@ -705,13 +705,19 @@ pub(super) async fn record_as(
     mut conn: sqlx::pool::PoolConnection<sqlx::Postgres>,
     by: (Uuid, Uuid, Uuid),
     tool: &Tool,
-    args: Map<String, Value>,
+    mut args: Map<String, Value>,
     saves: bool,
     ws: &Ws,
     summary: Option<String>,
 ) -> Result<Result<String, String>, ApiError> {
     let (_, user, account) = by;
     let tool = tool.clone();
+    if tool.server.is_none()
+        && let Some(refused) =
+            agent::link_step_images(&mut conn, by.0, account, &tool, &mut args).await?
+    {
+        return Ok(Err(refused));
+    }
     let summary = match summary {
         Some(summary) => summary,
         None => toolbox::summary(&mut conn, &tool, &args, account, ws.zone, None).await?,

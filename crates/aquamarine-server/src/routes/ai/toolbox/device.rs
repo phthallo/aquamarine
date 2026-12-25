@@ -849,6 +849,12 @@ impl Toolbox {
         self.device.as_ref()?.read_at.get(&id).copied()
     }
 
+    /// The text of the note `id`, when the device sent it.
+    pub(in crate::routes::ai) fn device_body(&self, id: Uuid) -> Option<&str> {
+        let note = self.device.as_ref()?.note(&id.to_string())?;
+        note.body.as_deref()
+    }
+
     /// A read of People's people answered from what the device sent, as
     /// the read tool answers: `None` for any other tool.
     pub(in crate::routes::ai) fn device_read(

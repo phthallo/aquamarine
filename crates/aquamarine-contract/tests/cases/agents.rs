@@ -21,7 +21,7 @@ pub const CASES: &[Case] = &[
 ];
 
 /// The workflow that acts for `agent` on tasks assigned to it.
-fn agent_workflow(ws: &Workspace, agent: &str) -> Result<Uuid, String> {
+pub(super) fn agent_workflow(ws: &Workspace, agent: &str) -> Result<Uuid, String> {
     let listed = ws.get("/workflows")?;
     let id = listed
         .body
@@ -45,7 +45,7 @@ fn listed_workflow(ws: &Workspace, id: Uuid) -> Result<Value, String> {
 
 /// A finished run of `workflow` with `context`, and a waiting change of it
 /// that calls `tool` with `arguments`; answers the change's id.
-fn run_change(
+pub(super) fn run_change(
     ws: &Workspace,
     workflow: Uuid,
     context: Value,
@@ -540,7 +540,7 @@ fn hold_runs(env: &Env) -> Result<HeldRuns<'_>, String> {
 }
 
 /// A change's status and error once the member applied it.
-fn applied(ws: &Workspace, change: Uuid) -> Result<(String, Option<String>), String> {
+pub(super) fn applied(ws: &Workspace, change: Uuid) -> Result<(String, Option<String>), String> {
     ws.post(&format!("/ai/actions/{change}/apply"), json!({}))?;
     let row: Value = ws.env.scalar(
         sqlx::query_scalar(
@@ -1183,7 +1183,7 @@ fn asked_from_outside(env: &Env) -> Outcome {
 }
 
 /// Adds an agent and answers its user id.
-fn add_agent(ws: &Workspace, body: Value) -> Result<String, String> {
+pub(super) fn add_agent(ws: &Workspace, body: Value) -> Result<String, String> {
     let made = ws.post("/settings/agents", body.clone())?;
     made.status(201)?;
     let name = body["name"].clone();

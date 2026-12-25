@@ -203,6 +203,7 @@ pub(crate) async fn keep_plan(
     let session = row.try_get::<Option<Uuid>, _>("session_id")?.unwrap_or(run);
     let mut changes = Changes::new(account);
     changes.by_agent();
+    changes.made_by_run(Some(run));
     let existing =
         match plan_of(&context) {
             Some(id) => sqlx::query_scalar::<_, Uuid>(
