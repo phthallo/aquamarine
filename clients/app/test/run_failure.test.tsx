@@ -59,6 +59,7 @@ describe("a failed run", () => {
   it.each([
     [{ actions: [change({})] }, null], [{ actions: [change({ status: "proposed", auto_apply: true })] }, null],
     [{ actions: [change({ status: "proposed" })] }, "Try again"], [{ actions: [change({ status: "undone" })] }, "Try again"],
+    [{ actions: [change({ status: "proposed", remote: true, unconfirmed_at: "2026-12-07T01:01:00Z" })] }, null],
     [{ tried_again: true }, null], [{ retrying: true }, null]
   ])("offers to try again only where that repeats no change (%#)", (more, expected) => {
     const { container, offered } = show(failed({ cause: "overloaded" }, { ...more, error: "Step 1: Dear diary\nStep 2 stopped: OpenAI is overloaded." }));

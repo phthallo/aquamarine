@@ -224,3 +224,80 @@ pub fn meanwhile<T: Send>(
 pub fn today() -> chrono::NaiveDate {
     chrono::Utc::now().date_naive()
 }
+
+/// A trigger that runs `body` for each row a statement writes to, until this
+/// is dropped: `on` is what comes after its name, up to `FOR EACH ROW`.
+pub(super) struct Trigger<'a> {
+    env: &'a Env,
+    drop: String,
+}
+
+impl Drop for Trigger<'_> {
+    fn drop(&mut self) {
+        let _ = self.env.exec_script(&self.drop);
+    }
+}
+
+pub(super) fn trigger<'a>(
+    env: &'a Env,
+    (name, table): (&str, &str),
+    on: &str,
+    body: &str,
+) -> Result<Trigger<'a>, String> {
+    let drop = format!("DROP TRIGGER IF EXISTS {name} ON {table}; ");
+    env.exec_script(&format!(
+        "{drop} CREATE OR REPLACE FUNCTION {name}() RETURNS trigger AS $$ BEGIN \
+         {body} RETURN NEW; END $$ LANGUAGE plpgsql; \
+         CREATE TRIGGER {name} {on} ON {table} FOR EACH ROW EXECUTE FUNCTION {name}();"
+    ))?;
+    Ok(Trigger { env, drop })
+}
+
+/// Runs `change` as soon as `action` is marked as being saved, just before
+/// its service is called.
+fn once_marked<'a>(
+    env: &'a Env,
+    name: &str,
+    action: uuid::Uuid,
+    change: &str,
+) -> Result<Trigger<'a>, String> {
+    trigger(
+        env,
+        (name, "ai_actions"),
+        "AFTER UPDATE OF send_started_at",
+        &format!(
+            "IF NEW.id = '{action}' AND NEW.send_started_at > (now() AT TIME ZONE 'utc') - \
+             interval '1 minute' AND NEW.error IS NULL THEN {change} END IF;"
+        ),
+    )
+}
+
+/// The member disconnects `server` just before the call of `action`.
+pub(super) fn disconnected_meanwhile(
+    env: &Env,
+    server: uuid::Uuid,
+    action: uuid::Uuid,
+) -> Result<Trigger<'_>, String> {
+    let name = format!("contract_disconnect_{}", action.simple());
+    let change = format!(
+        "UPDATE ai_actions SET status = 'rejected' WHERE id = NEW.id; \
+         DELETE FROM remote_mcp_servers WHERE id = '{server}';"
+    );
+    once_marked(env, &name, action, &change)
+}
+
+/// Reading `server` fails just before the call of `action`, until this is
+/// dropped.
+pub(super) fn unreadable_server(
+    env: &Env,
+    server: uuid::Uuid,
+    action: uuid::Uuid,
+) -> Result<Trigger<'_>, String> {
+    let name = format!("contract_unreadable_{}", action.simple());
+    let change =
+        format!("UPDATE remote_mcp_servers SET oauth_tokens = 'unreadable' WHERE id = '{server}';");
+    let mut broken = once_marked(env, &name, action, &change)?;
+    broken.drop +=
+        &format!("UPDATE remote_mcp_servers SET oauth_tokens = NULL WHERE id = '{server}';");
+    Ok(broken)
+}

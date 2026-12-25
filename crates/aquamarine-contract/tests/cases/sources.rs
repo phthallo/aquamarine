@@ -56,7 +56,8 @@ pub(super) struct World {
     threads: HashMap<String, Value>,
     /// What follows the first line of the Slack thread.
     said: String,
-    /// A service that answers its tool calls with this HTTP status.
+    /// A service that answers its tool calls with this HTTP status, and with
+    /// 200 with a text that can't be read from column 429 on.
     pub(super) refuses: Option<(&'static str, u16)>,
     /// A service whose tools answer with this error text.
     pub(super) fails: Option<(&'static str, &'static str)>,
@@ -234,6 +235,15 @@ fn turn(script: &Mutex<VecDeque<Calls>>, request: &Value) -> Value {
     }
 }
 
+/// An answer that is no JSON, at a place whose number is also a status.
+pub(super) fn garbled() -> String {
+    let body = format!("{:>429}", "x");
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
 impl Services {
     pub(super) fn start() -> Result<Self, String> {
         let port = free_port()?;
@@ -271,6 +281,9 @@ impl Services {
                 && line.contains(service)
                 && body["method"] == "tools/call"
             {
+                if status == 200 {
+                    return garbled();
+                }
                 return http(&json!({})).replacen("200 OK", &format!("{status} Refused"), 1);
             }
             let result = match now.fails {

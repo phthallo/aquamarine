@@ -38,7 +38,8 @@ const PULLS: &str = "https://github.com/mona/notes/pull/12";
 const WEB_HELD: &str = "this run read a connected service, so it opens only an address";
 
 /// A service that is out of requests, or refuses permission, says so to the
-/// run, which can then tell the member the reason.
+/// run, which can then tell the member the reason. A number in an error's
+/// text is no status.
 fn refused(env: &Env) -> Outcome {
     let services = Services::start()?;
     let ws = enabled(env)?;
@@ -49,6 +50,8 @@ fn refused(env: &Env) -> Outcome {
         ("gmail", 403, "Gmail refused permission."),
         ("github", 429, "allows no more requests for now."),
         ("github", 403, "GitHub refused its key."),
+        ("gmail", 200, "Gmail couldn’t be reached."),
+        ("github", 200, "column 429"),
     ] {
         services.change(|w| w.refuses = Some((service, status)));
         let read = match service {
@@ -60,6 +63,15 @@ fn refused(env: &Env) -> Outcome {
         if !answer.contains(told) {
             return Err(format!("{service} answered {status}, told {answer}"));
         }
+    }
+    services.change(|w| {
+        w.refuses = None;
+        w.fails = Some(("gmail", "No message 429 on page 403."));
+    });
+    services.run(&ws, &morning, vec![servers.mail("t-ping")])?;
+    let answer = services.told();
+    if !answer.contains("Gmail refused this request.") {
+        return Err(format!("with numbers in the error, told {answer}"));
     }
     Ok(())
 }

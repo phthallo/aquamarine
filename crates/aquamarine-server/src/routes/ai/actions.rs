@@ -129,7 +129,7 @@ pub(super) struct Action {
     server_url: Option<String>,
     /// When the message this change sends was last being sent, or a change
     /// of another service last being saved (`reply::Claim`). Null again
-    /// once it is known how that ended.
+    /// once it is known how each of its calls ended.
     send_started_at: Option<NaiveDateTime>,
     /// The workflow whose run made the change.
     pub(super) workflow_name: Option<String>,
@@ -260,6 +260,24 @@ impl Action {
         self.send_started_at
             .filter(|_| waits && self.claim() == reply::Claim::Unconfirmed)
             .map(|at| time::json(at, zone))
+    }
+
+    /// What the member sees of a waiting change whose service was called.
+    pub(super) fn called(&self) -> Option<String> {
+        let sends = self.sends().map(|(_, sends)| sends);
+        match self.claim() {
+            _ if self.status != ActionStatus::Proposed => None,
+            reply::Claim::None => None,
+            reply::Claim::Sending => Some(
+                sends
+                    .map_or(BEING_SAVED, |s| reply::IN_PROGRESS.of(s))
+                    .into(),
+            ),
+            reply::Claim::Unconfirmed => Some(sends.map_or_else(
+                || self.not_confirmed(),
+                |s| reply::NOT_CONFIRMED.of(s).into(),
+            )),
+        }
     }
 
     /// What the member sees while nobody knows whether the change was made.
@@ -859,7 +877,13 @@ async fn decide_one<C: Controller>(
             let action = reload(&mut conn, action.id).await?;
             let body = action.json(ctx.zone);
             Ok(match action.error {
-                Some(error) if action.status == ActionStatus::Proposed => {
+                // Rejected: its service was disconnected meanwhile.
+                Some(error)
+                    if matches!(
+                        action.status,
+                        ActionStatus::Proposed | ActionStatus::Rejected
+                    ) =>
+                {
                     Decided::Refused(error, body)
                 }
                 _ => Decided::Done(body),

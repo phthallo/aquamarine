@@ -5,6 +5,7 @@
 //! use them.
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -20,6 +21,9 @@ const HANDSHAKE_VERSION: &str = "2025-11-25";
 const HANDSHAKE_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_MESSAGE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_PAGES: usize = 1000;
+/// The JSON-RPC errors that prove that the server ran nothing: it could not
+/// parse the request or took it for invalid, or the method or its params.
+const NOT_RUN: &[i64] = &[-32700, -32600, -32601, -32602];
 const ACCEPT: &str = "application/json, text/event-stream";
 
 /// The gem's default `clientInfo`, which Rails sends.
@@ -41,7 +45,7 @@ pub(super) enum Failure {
     /// The gem's error message.
     Message(String),
     /// The gem's error message for a request that went out and got no answer
-    /// that can be read: the server may have carried it out.
+    /// that says what became of it: the server may have carried it out.
     NoAnswer(String),
 }
 
@@ -214,12 +218,27 @@ impl<'a> Client<'a> {
     fn request(&mut self, method: &str, params: Option<Value>) -> Result<Value, Failure> {
         let response = self.send(method, params, true)?.unwrap_or(Value::Null);
         if let Some(error) = response.get("error") {
-            return Err(message(match error.get("message") {
+            let text = match error.get("message") {
                 None | Some(Value::Null) => "MCP::Client::ServerError".into(),
                 Some(text) => params::to_s(text),
-            }));
+            };
+            let code = error.get("code").and_then(Value::as_i64);
+            return Err(match code.is_some_and(|code| NOT_RUN.contains(&code)) {
+                true => message(text),
+                false => no_answer(text),
+            });
         }
         Ok(response)
+    }
+
+    /// Runs `work`, which sends requests. A panic in it may come after one
+    /// went out.
+    pub(super) fn run<T>(
+        &mut self,
+        work: impl FnOnce(&mut Self) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        catch_unwind(AssertUnwindSafe(|| work(self)))
+            .unwrap_or_else(|_| Err(no_answer("Internal error handling the request")))
     }
 
     /// `MCP::Client::HTTP#send_request`: one POST, answered by a JSON body,
@@ -465,6 +484,21 @@ fn event_stream(reader: impl Read) -> Result<Option<Value>, ReadError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panic_after_the_connection_leaves_the_result_unknown() {
+        let mut client = Client {
+            agent: ureq::agent(),
+            url: "",
+            headers: &[],
+            oauth: None,
+            session_id: None,
+            protocol_version: None,
+            modern: false,
+        };
+        let ran = client.run(|_| -> Result<(), Failure> { panic!("after the request") });
+        assert!(matches!(ran, Err(Failure::NoAnswer(_))));
+    }
 
     // The contract listener only answers JSON, so event streams are proven here.
     #[test]

@@ -19,14 +19,15 @@ export const fixOf = (run: { failure?: RunFailure | null }) => {
 
 // Whether "Try again" is offered for a run: it failed on something that can
 // pass, and a new run would not make changes a second time that are in place
-// or that a device is about to save, by it or by another try of it. The
+// or may be at a service that didn't confirm them, or that a device is about
+// to save, by it or by another try of it. The
 // server refuses the same ones (`may_repeat`). `actions` are its latest. It
 // stands beside the link to a service, for after the sign-in, and in a `chat`
 // beside the Models link too, because the message would have to be typed again.
 export const mayRetry = (run: AiRun, actions: AiAction[], chat = false) =>
   run.status === "failed" && !run.retrying && !run.tried_again
   && (fixOf(run) === undefined || run.failure?.cause === "sign_in" || (chat && fixOf(run) === MODELS))
-  && !actions.some((a) => a.status === "applied" || (a.status === "proposed" && a.auto_apply));
+  && !actions.some((a) => a.status === "applied" || a.unconfirmed_at || (a.status === "proposed" && a.auto_apply));
 
 // A run's error without the outputs of the steps before the one that stopped,
 // and its cause in one line (`workflow_steps::cause`).

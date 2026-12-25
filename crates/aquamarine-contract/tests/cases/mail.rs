@@ -12,6 +12,7 @@ use uuid::Uuid;
 use super::ai::{conversation, enabled, finished, free_port, listen_raw, proposed};
 use super::settings::Delivery;
 use super::slack::{Slack, http, seen, send};
+use super::sources::garbled;
 use super::{Case, case};
 
 pub const CASES: &[Case] = &[
@@ -37,6 +38,10 @@ const SENDERS: [&str; 3] = ["send_message", "reply", "forward"];
 struct Answers {
     /// Closes the connection on a save without an answer.
     drop_saves: bool,
+    /// Answers a save with a text that can't be read.
+    garbles_saves: bool,
+    /// Answers a save with a JSON-RPC error.
+    fails_saves: bool,
     /// Every call is answered with Google's refusal, which quotes the mail.
     forbidden: bool,
     /// The access token has expired and can't be refreshed.
@@ -134,6 +139,14 @@ impl Gmail {
                 }
                 ("POST", "/mcp") => {
                     let body: Value = serde_json::from_str(&request.body).unwrap_or_default();
+                    if now.garbles_saves && body["params"]["name"] == "create_draft" {
+                        return garbled();
+                    }
+                    if now.fails_saves && body["params"]["name"] == "create_draft" {
+                        return http(&json!({ "jsonrpc": "2.0", "id": body["id"], "error": {
+                            "code": -32603, "message": "Internal error",
+                        } }));
+                    }
                     match called(&now, &body["params"]) {
                         Some(result) => {
                             http(&json!({ "jsonrpc": "2.0", "id": body["id"], "result": result }))
@@ -736,26 +749,37 @@ fn saved_once(env: &Env) -> Outcome {
     gmail.wrote_exactly(&[draft(REPLY)])
 }
 
-/// A save without an answer may have made the draft: only the member's
-/// decision to repeat it makes another.
+/// A save without an answer that can be read, or with an internal error, may
+/// have made the draft: only the member's decision to repeat it makes another.
 fn not_confirmed(env: &Env) -> Outcome {
     const NOT_CONFIRMED: &str = "The service didn’t confirm this draft.";
     let gmail = Gmail::start()?;
     let ws = enabled(env)?;
     let server = gmail.connect(&ws)?;
     let (run, _) = conversation(&ws)?;
-    let action = drafted(&ws, server, run)?;
-    let mut body = json!({ "text": REPLY, "seen": seen(&ws, action)? });
-    gmail.answers.lock().unwrap().drop_saves = true;
-    let lost = send(&ws, action, body.clone())?;
-    lost.refused(409, NOT_CONFIRMED)?;
-    lost.same("/action/reply/state", json!("unconfirmed"))?;
-    gmail.answers.lock().unwrap().drop_saves = false;
-    send(&ws, action, body.clone())?.refused(409, NOT_CONFIRMED)?;
-    gmail.wrote_exactly(&[draft(REPLY)])?;
-    body["again"] = lost.at("/action/reply/started_at").clone();
-    send(&ws, action, body)?.status(200)?;
-    gmail.wrote_exactly(&[draft(REPLY), draft(REPLY)])
+    let mut saved = Vec::new();
+    for failure in [
+        |a: &mut Answers, on: bool| a.drop_saves = on,
+        |a: &mut Answers, on: bool| a.garbles_saves = on,
+        |a: &mut Answers, on: bool| a.fails_saves = on,
+    ] {
+        let fails = |on: bool| failure(&mut gmail.answers.lock().unwrap(), on);
+        let action = drafted(&ws, server, run)?;
+        let mut body = json!({ "text": REPLY, "seen": seen(&ws, action)? });
+        fails(true);
+        let lost = send(&ws, action, body.clone())?;
+        lost.refused(409, NOT_CONFIRMED)?;
+        lost.same("/action/reply/state", json!("unconfirmed"))?;
+        fails(false);
+        send(&ws, action, body.clone())?.refused(409, NOT_CONFIRMED)?;
+        saved.push(draft(REPLY));
+        gmail.wrote_exactly(&saved)?;
+        body["again"] = lost.at("/action/reply/started_at").clone();
+        send(&ws, action, body)?.status(200)?;
+        saved.push(draft(REPLY));
+        gmail.wrote_exactly(&saved)?;
+    }
+    Ok(())
 }
 
 /// Google refuses a permission: the card and the run learn it in the
