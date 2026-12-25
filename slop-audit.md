@@ -1,0 +1,1429 @@
+# Slop audit
+
+Read-only audit of `main` at `a22cdd5`, 2026-12-25. No source code was changed.
+
+## Totals
+
+- Files read in full: 1960 of 1960
+- Findings: 410 kept. A second reader tried to prove each one wrong: 716 were reported with bugs included, all 716 were checked, 171 were dropped and 30 merged into another.
+- Lines that can go: about 6,423
+- Real bugs: 86
+
+Not read: lock files, generated permission files, images, fonts, vendored code, large JSON test fixtures, design mockups and Markdown. The checks were made by reading the code and searching the repository. Nothing was built or run, so let the compiler and the tests confirm each removal. Overlapping findings can make the line count a little high.
+
+| Group | Findings | Lines | Low risk | Medium risk | High risk |
+|---|---:|---:|---:|---:|---:|
+| Dead code: nothing uses it | 97 | 627 | 594 | 33 | 0 |
+| Support for old data and old versions | 59 | 1,779 | 791 | 988 | 0 |
+| Duplicated logic | 145 | 3,309 | 2,908 | 401 | 0 |
+| Over-built code | 19 | 267 | 222 | 45 | 0 |
+| Wrappers that add nothing | 7 | 27 | 27 | 0 | 0 |
+| Handling of cases that cannot happen | 12 | 112 | 92 | 20 | 0 |
+| Defaults and catches that hide errors | 10 | 0 | 0 | 0 | 0 |
+| Tests that prove nothing or repeat others | 8 | 39 | 39 | 0 | 0 |
+| Comments that are stale or repeat the code | 53 | 263 | 263 | 0 | 0 |
+
+## Dead code: nothing uses it
+
+- **`crates/aquamarine-server/assets/application.css:59`**, 150 lines, low risk. Leftover styles of the old server-rendered app that no server or published page emits: app shell/sidebar/topbar (59-107), .page-stats (36), .grid-2/.section/.card.soft/.row.between (178-181), .inline-form/.check/.choices/.swatches/.form-grid (261-271,273), task rows/.check-btn/.chip/.prio/.subcount (275-315), .properties/.outline/.breadcrumbs (404-412), report .stats/.bars (414-422), settings/provider/token/theme-preview (424-436), dialog/.palette/.shortcuts/.badge (438-452), .onboard (454-458), the print rule (465). Keep .prose, .btn block, .ws-*, .published-list, .public, .or-row.
+  - Also: `crates/aquamarine-server/assets/application.css:465`
+  - Checked: Listed classes appear in no class attribute, classList call or format string of server, core or server assets; application.css feeds only app.css and published.css, and home-sync-check compares only the Buttons block. The `pre` rule inside the 96-107 media query is not shell-specific and needs a glance.
+- **`crates/aquamarine-core/src/api/workspace.rs:185`**, 31 lines, low risk. FollowUpRequest and DraftTasksRequest are used nowhere: the server does not deserialize into them and no native client builds them.
+  - Checked: grep of the whole repo finds only the two definitions; no route, client or test deserializes or builds them.
+- **`clients/app/src/activity_log.ts:80`**, 28 lines, low risk. activeMinutesByHour and minutesByHour (for 'Best hours' G26) have no production caller; only test/activity_log.test.ts uses them. The Best hours agent and today_timeline do not call them, although docs/behaviour/focus/activity-log.md:75 says they feed it.
+  - Also: `clients/app/test/activity_log.test.ts:21`, `docs/behaviour/focus/activity-log.md:75`
+  - Checked: Only the definition, its test and the behaviour doc name these; the Best hours agent never calls them and the log is never sent. Update activity-log.md with the removal.
+- **`crates/aquamarine-core/src/markdown/html.rs:13`**, 28 lines, low risk. render_html's link callback is never used outside tests: every product caller passes RenderOptions::default(), so missing:true and the Href, Off and EmbedOff arms of render_html are never run. RenderOptions can go (keep the plain wikilink drawing); LinkView only needs to live in publish.rs.
+  - Also: `crates/aquamarine-core/src/markdown/html.rs:216`, `crates/aquamarine-core/src/markdown/publish.rs:157`
+  - Checked: All product callers (executor.rs, published/canvas.rs, page.rs) pass default(), and publish.rs consumes LinkView itself without handing it to render_html; only core tests pass a callback. The default Wiki{missing:false} drawing must stay.
+- **`crates/aquamarine-wasm/src/lib.rs:723`**, 27 lines, low risk. Wasm exports with no caller in the client, extension or community code: record_links, record_links_found and plan_estimate. They only bloat the wasm build; the server calls the core functions directly.
+  - Also: `crates/aquamarine-wasm/src/lib.rs:359`
+  - Checked: git grep finds no caller for any of them, but docs/behaviour/ai/notes-agents.md:101 says the note_agents exports are kept deliberately for device runs; only record_links, record_links_found and plan_estimate are left.
+- **`clients/app/src-tauri/gen/android/app/src/main/res/layout/activity_main.xml:1`**, 22 lines, low risk. Android template leftovers: activity_main.xml ('Hello World!') is never inflated, and colors purple_200/500/700 and teal_200/700 are never referenced.
+  - Also: `clients/app/src-tauri/gen/android/app/src/main/res/values/colors.xml:3`
+  - Checked: MainActivity is a TauriActivity and never inflates R.layout.activity_main; no purple_/teal_ reference in any kt or xml.
+- **`clients/app/src/styles/ui.css:28`**, 22 lines, low risk. Theme tokens with no user: --card*, --secondary*, --success*, --warning*, --error*, --ring and their --color-* mappings; no bg-/text-/border-/ring- utility or var() names them.
+  - Checked: No utility or var() in clients, crates, community, extensions or docs names these tokens. 11 variables plus 11 mappings.
+- **`clients/app/src/screens/preference_control.tsx:61`**, 18 lines, medium risk. The Accent preference has no control anywhere (presets reset it), so the `accent` field type, its ColorSwatches branch and ACCENTS/the accent row in preference_fields.js render nowhere.
+  - Also: `clients/app/src/preference_fields.js:7`, `clients/app/src/preference_fields.js:20`, `clients/app/src/preference_fields.d.ts:4`
+  - Checked: accent is listed as set elsewhere in settings.test.tsx and no screen asks for that field; the preference itself stays (theme presets, server).
+- **`clients/app/test/app.test.tsx:32`**, 18 lines, low risk. test/setup.ts:51 already installs a no-op ResizeObserver for every file, so the `globalThis.ResizeObserver ??= class...` lines never assign, and the stubGlobal calls with an empty observe/disconnect replace a no-op with the same no-op. All are dead.
+  - Also: `clients/app/test/ai_sign_in.test.tsx:16`, `clients/app/test/app_links.test.tsx:22`, `clients/app/test/ai_anchored.test.tsx:27`, `clients/app/test/ai_answer.test.tsx:22`, `clients/app/test/ai_chat_widget.test.tsx:17`, `clients/app/test/ai_in_place.test.tsx:18`, `clients/app/test/ai_reopen.test.tsx:15`, `clients/app/test/note_marks.test.tsx:14`, `clients/app/test/text_sent.test.tsx:15`, `clients/app/test/autoplan.test.tsx:36`, `clients/app/test/calendar_screen.test.tsx:20`, `clients/app/test/composer.test.tsx:77`, `clients/app/test/multi_select.test.tsx:35`, `clients/app/test/widgets.test.tsx:216`, `clients/app/test/widgets.test.tsx:242`, `clients/app/test/widgets.test.tsx:612`
+  - Checked: setup.ts installs the stub for every file, so the ??= lines never assign; the empty stubGlobal calls are undone by unstubAllGlobals and only replace one no-op with another.
+- **`clients/app/src/canvas/surface.tsx:1748`**, 15 lines, medium risk. The plain card bodies (`CardBody` and the `props.body ? ... : ...` fallbacks) are used only by surface tests: both app callers pass `card`. The comment 'until phase 4's cards draw notes and records' is stale; phase 4's cards are in canvas/cards. Making `card` required needs a stub body in the tests.
+  - Also: `clients/app/src/canvas/surface.tsx:1731`, `clients/app/src/canvas/surface.tsx:93`
+  - Checked: Both app callers (canvas_page.tsx, home_replicas/canvas.tsx) pass `card`; only surface tests use the plain bodies (e.g. .canvas-card-text), so they need a stub.
+- **`clients/app/src/screens/confirm.tsx:17`**, 14 lines, low risk. ConfirmOptions.typed (type-the-name-to-confirm field, `field` ref, `matches` and the disabled state) is set by no caller.
+  - Checked: No confirm caller, including the extension path (confirmOf passes title/body/label/danger), sets typed; delete_account has its own field.
+- **`clients/app/src/importers/types.ts:79`**, 12 lines, low risk. Importer.id and Importer.name are set by all five importers and never read; the source label shown comes from emptyPreview("...").
+  - Also: `clients/app/src/importers/keep.ts:37`, `clients/app/src/importers/logseq.ts:31`, `clients/app/src/importers/notion.ts:48`, `clients/app/src/importers/obsidian.ts:8`, `clients/app/src/importers/things.ts:37`
+  - Checked: Importer is used only via detect() and preview(); nothing reads id or name in src or tests.
+- **`clients/app/src/eink.ts:106`**, 11 lines, low risk. E-ink selectors '.timeline .item.now' (l.106) and '.focus .bar' (l.255) match nothing: no element gets class 'timeline' (Today uses tl-*), and no element under .focus has class 'bar' (routines use Progress, class 'meter'). The matching base rules in application.css (.timeline* 641-647, .focus .bar* 930-932) are dead too.
+  - Also: `clients/app/src/styles/application.css:641`, `clients/app/src/styles/application.css:930`
+  - Checked: No element has class 'timeline', and the only .focus element (routines.tsx) has no .bar or .side child; .focus .side is dead too.
+- **`clients/app/src/screens/ai_inline.tsx:121`**, 11 lines, low risk. ProposalBar's `label` and `nav` props are passed by no caller, so the showNext/next cycling to each change, the `label` overrides and the `Given nav` part of the comment are dead.
+  - Also: `clients/app/src/screens/ai_inline.tsx:130`, `clients/app/src/screens/ai_inline.tsx:179`
+  - Checked: All four ProposalBar uses checked: none passes label or nav, so showNext only ever toggles the list; showChange stays, ai_bar uses it.
+- **`crates/aquamarine-server/src/routes/home/app_hero.html:85`**, 11 lines, low risk. Leftovers in the hero replica that nothing reads or fills: the always-hidden 'Upcoming' group (85-87), four empty hidden data-upcoming divs (171,182,191,198), the unstyled empty span.home-cal-today (55), data-count (80,86,89) and data-toolbar (47,73,98) attributes, and .home-upcoming/.home-upcoming-row CSS.
+  - Also: `crates/aquamarine-server/assets/site/home.css:311-313`, `crates/aquamarine-server/src/routes/home/app_hero.html:55`, `crates/aquamarine-server/src/routes/home/app_hero.html:171`
+  - Checked: git grep finds no reader of data-upcoming, data-count, data-toolbar or home-cal-today in home.js, home.css or home-sync-check.mjs; the CSS rules style only the never-unhidden blocks.
+- **`clients/app/src/quick_parse.ts:136`**, 8 lines, low risk. taskAtCaret has no caller anywhere, not even a test.
+  - Checked: taskAtCaret has no caller; TASK_LINE stays in use elsewhere.
+- **`clients/app/src/styles/application.css:640`**, 8 lines, low risk. Rails .timeline .item/.when rules: no element has class "timeline" (Today uses .today-timeline/.tl-*).
+  - Checked: No element or template-built class is 'timeline' (generic Timeline view and Today tab only use it as a value); extensions don't use or document it.
+- **`crates/aquamarine-core/src/ink.rs:45`**, 8 lines, low risk. Placed.exact is computed in reanchor, passed through ink_reanchor and copied into the TS Placed type (box.ts and looseGroup hardcode it), but nothing in the app ever reads .exact; only Rust tests do.
+  - Also: `crates/aquamarine-wasm/src/lib.rs:464`, `clients/app/src/ink/group.ts:123`, `clients/app/src/ink/box.ts:66`, `clients/app/src/ink/group.ts:131`, `clients/app/src/ink/group.ts:147`, `clients/app/src/ink/group.ts:162`
+  - Checked: git grep over clients/ finds no read of .exact; box.ts and group.ts only set it. Rust tests that assert it need trimming too.
+- **`crates/aquamarine-server/src/routes/routines.rs:1108`**, 7 lines, low risk. routine_step_runs.paused_seconds is never written except reset to 0 in defer_current, so reading it (StepRun.paused_seconds, elapsed, recent_actuals) and resetting it do nothing.
+  - Also: `crates/aquamarine-server/src/routes/routines.rs:723`, `crates/aquamarine-server/src/routes/routines.rs:727`, `crates/aquamarine-server/src/routes/routines.rs:1081`, `crates/aquamarine-server/src/routes/routines.rs:1100`, `crates/aquamarine-server/src/routes/routines.rs:1499`
+  - Checked: The only write in the repo is the reset to 0, and the column defaults to 0 (the column itself stays, migrations are frozen).
+- **`clients/app/src/ai_session.ts:192`**, 6 lines, low risk. AiSession.proposalsOutside has no caller.
+  - Checked: git grep finds only the definition; no dynamic or string use.
+- **`clients/app/src/screens/gate.tsx:46`**, 6 lines, low risk. Gate's `phone` prop is passed by no caller, so the with-phone class and its CSS rules never apply.
+  - Also: `clients/app/src/styles/app/gate.css:53`, `clients/app/src/styles/app/gate.css:55`
+  - Checked: All <Gate uses, including the multi-line ones, checked: none passes phone; with-phone appears only in gate.tsx and gate.css.
+- **`clients/app/src/screens/shared_fields.tsx:87`**, 6 lines, low risk. DateField's only caller (pages.tsx:1497) always passes `shown` and never `label`, so the plain-input branch, the `overlay` parameter and the label prop are unused.
+  - Checked: The only caller, pages.tsx:1497, passes `shown` (always a string) and no `label`.
+- **`clients/app/src/styles/app/today.css:314`**, 6 lines, low risk. .tray-ask / .tray-ask-text rules (an extension question line in the tray): nothing renders these classes.
+  - Checked: Only this CSS names tray-ask; tray.offer and today_tray render tray-asked/tray-question instead.
+- **`clients/app/src/today_timeline.ts:255`**, 6 lines, low risk. nextQuestion's `overdue` parameter and its overdue branch are used only by tests: the one production caller, questions() at line 227, passes []. It can be a stale-question function without that parameter; the test at 131-135 is covered by the questions() test at 144-149.
+  - Also: `clients/app/test/today_timeline.test.ts:131`, `clients/app/src/today_timeline.ts:227`
+  - Checked: git grep: the only production caller passes []; the overdue branch and two test assertions exist only for each other, and questions() already covers overdue-before-stale.
+- **`crates/aquamarine-core/src/markdown/publish.rs:155`**, 6 lines, low risk. publish::render, and the undated publish::view it wraps, are used only by core tests (tests/markdown.rs). The server calls view_dated and render_html itself.
+  - Also: `crates/aquamarine-core/src/markdown/publish.rs:46`
+  - Checked: git grep shows publish::render only in core tests and publish::view only there and inside render; tests would need a small local helper.
+- **`clients/app/src-tauri/src/keys/store.rs:40`**, 5 lines, low risk. impl From<&str> for Error appears unused: every &str error is turned into String inside crypto (Result<_, String>) before it reaches a store::Result.
+  - Checked: Every &str error in store::Result code goes through Error::other or a Result<_, String> (workflow_key.rs:209 is String). Not compiled, so let the compiler confirm.
+- **`clients/app/src/ai_session.ts:945`**, 5 lines, low risk. AiSession.editAndApply has no caller (callers use edit() and decide()).
+  - Checked: git grep finds only the definition; callers use edit() and decide().
+- **`clients/app/src/api.ts:647`**, 5 lines, low risk. Api.parse (POST /parse) is never called by the app, which parses lines on the device; the demo backend's /parse branch and the Parsed import in api.ts go with it. Tests only assert that no /parse request is made.
+  - Also: `clients/app/src/demo/backend.ts:651`, `clients/app/test/fake_server.js:1593`
+  - Checked: No api.parse caller in the app, extensions host or community; the server's POST /parse route stays, only the client method and its demo and fake-server stubs go.
+- **`clients/app/src/screens/templates.tsx:9`**, 5 lines, low risk. pickTemplate exported here has no importer (pages.tsx and shell.tsx import only newFromTemplate/setTemplate), so its re-export in importers/ui.ts is unused too.
+  - Also: `clients/app/src/importers/ui.ts:6`
+  - Checked: No importer of pickTemplate from screens/templates (static or dynamic); template_picker's own export is still used internally.
+- **`clients/app/src/ui/progress.tsx:9`**, 5 lines, low risk. The `class` prop of Progress, ReadingChips, InstructionsDiff, SplitIconButton and ReceiptRow is never passed by any caller.
+  - Also: `clients/app/src/ui/reading-chips.tsx:19`, `clients/app/src/ui/instructions-diff.tsx:41`, `clients/app/src/ui/split-icon-button.tsx:24`, `clients/app/src/ui/receipt-row.tsx:26`
+  - Checked: Checked every JSX use and import of the five components in src and test: none passes class or a spread.
+- **`clients/app/test/fake_server.js:199`**, 5 lines, low risk. state.workflowScopes is written by the extension workflow routes and read by nothing.
+  - Also: `clients/app/test/fake_server.js:1330`, `clients/app/test/fake_server.js:1341`, `clients/app/test/fake_server.js:1353`
+  - Checked: grep: workflowScopes is declared and written three times in fake_server.js and never read.
+- **`.github/workflows/image.yml:9`**, 4 lines, low risk. Special cases for the feat/rust-server branch (push trigger, and two job `if:` guards at lines 32-33 and 93). The Rust server is on main, so they are leftovers from the cutover.
+  - Also: `.github/workflows/image.yml:32`, `.github/workflows/image.yml:93`
+  - Checked: Deploy already requires refs/heads/main, so these guards are cutover leftovers. The remote branch feat/rust-server still exists (last commit 2026-11-17, not in main as far as the shallow clone shows), so it would stop getting image builds.
+- **`clients/app/src/exports.ts:37`**, 4 lines, low risk. canPrint() has no caller; screens/pages.tsx:1323 tests !inTauriMobile() directly. Delete it (and its comment) or use it there.
+  - Checked: git grep finds only the definition; pages.tsx tests inTauriMobile() directly.
+- **`clients/app/src/screens/ai_bar.tsx:417`**, 4 lines, low risk. AI_PLACED is dispatched on 'Place on canvas' but nothing listens, so the export, its comment (which says it closes the phone's command box) and the dispatchEvent are dead.
+  - Also: `clients/app/src/screens/ai_bar.tsx:440`
+  - Checked: git grep finds only the definition and the dispatch; the 'command box' layout it served was removed on 2026-12-19 (docs/behaviour/ai/ai-bar.md), so no listener is missing.
+- **`clients/app/src/screens/ai_bar.tsx:117`**, 4 lines, low risk. AiRunView's `when` prop is passed by no caller, so the ai-run-when branch and its comment are dead.
+  - Checked: All AiRunView uses in src and test checked: none passes when. The .ai-run-when CSS stays, workflows.tsx uses the class on its own span.
+- **`clients/app/src/styles/application.css:930`**, 4 lines, low risk. .focus .bar / .focus .bar.over / .focus .side (and the header comment): no element in the focus or routine screens has class bar or side; they use the .meter/Progress kit.
+  - Checked: No class bar or side inside .focus (focus.tsx, routines.tsx, classList and templates checked). The header comment also covers the .steps rules that stay.
+- **`clients/app/src/styles/application.css:467`**, 4 lines, low risk. .published-list rules: nothing renders class published-list.
+  - Checked: No app, preview, extension or server markup has published-list; server pages only get the tokens part of this file.
+- **`clients/app/src/styles/application.css:1032`**, 4 lines, low risk. .outline / .outline a rules: nothing renders class "outline" (the note outline is .page-outline; variant="outline" is unrelated).
+  - Checked: No class 'outline' anywhere (variant="outline" is a Button prop; docs-outline and page-outline differ).
+- **`clients/app/src/ui/add-row.tsx:14`**, 4 lines, low risk. AddRow props `autofocus` (and its onMount) is never passed, and `autocomplete` is only ever passed as its default "off".
+  - Also: `clients/app/src/ui/add-row.tsx:35`, `clients/app/src/ui/add-row.tsx:68`
+  - Checked: All nine AddRow uses read; none passes autofocus and only one passes autocomplete, as "off". The test passes neither.
+- **`clients/app/src/ai_session.ts:178`**, 3 lines, low risk. AiSession getters `error` and `working` have no reader.
+  - Checked: No .error or .working reader of AiSession in src or test; live.ts 'working' is a different handler.
+- **`clients/app/src/calendar.ts:55`**, 3 lines, low risk. lanes() is used only by test/calendar.test.ts; the app calls fitLanes. The test can call fitLanes(items, Infinity).placed.
+  - Also: `clients/app/test/calendar.test.ts:2`
+  - Checked: Only test/calendar.test.ts imports lanes(); the screen uses fitLanes.
+- **`clients/app/src/importers/plan.ts:39`**, 3 lines, low risk. The note write's `copy` field and ChangeSetPlan.source are stored but never read (the local `copy` only picks the summary text).
+  - Also: `clients/app/src/importers/plan.ts:47`
+  - Checked: Grep finds no read of the note write's copy or of ChangeSetPlan.source.
+- **`clients/app/src/screens/tasks.tsx:41`**, 3 lines, low risk. The showTime prop of TaskRow, PendingTasks and PendingTaskRow is never passed by any caller, so the time span, the scheduled_at branch of changeDetail and the .task .time rule are dead.
+  - Also: `clients/app/src/screens/ai_inline.tsx:221`, `clients/app/src/screens/ai_inline.tsx:227`, `clients/app/src/screens/ai_inline.tsx:231`, `clients/app/src/screens/ai_inline.tsx:245`, `clients/app/src/screens/ai_inline.tsx:258`, `clients/app/src/styles/app/content.css:41`
+  - Checked: git grep finds no caller passing showTime; changeDetail's leaveOut stays (ai_bar uses it), only this argument goes.
+- **`clients/app/src/styles/app/extensions.css:79`**, 3 lines, low risk. .ext-rows.static rules: nothing emits or writes the `static` modifier and it is not in the extension vocabulary.
+  - Checked: No `static` modifier on ext-rows anywhere in app or community, and it is not in the extension vocabulary.
+- **`clients/app/src/styles/application.css:1057`**, 3 lines, low risk. .palette li a / li button rules: palette, record picker, canvas add picker and head search render li[role=option] with no a or button inside; li is styled in app/ai.css.
+  - Checked: palette.tsx, record picker, canvas add picker, head_search and launcher render no a or button inside .palette li.
+- **`clients/app/src/styles/application.css:602`**, 3 lines, low risk. .task .title a, .task.done .title a and .task .meta form: task titles are a <button class="title open-task"> (tasks.tsx) and no .task meta holds a form.
+  - Checked: Task titles are a button (tasks.tsx), the ai_inline pending row uses a span, and no .task .meta holds a form.
+- **`clients/app/src/styles/application.css:1029`**, 3 lines, low risk. Base .properties/.properties dt/dd styling is shadowed by the .doc .properties rules in app/screens.css:552-558; the only .properties is in the note view inside .doc.
+  - Also: `clients/app/src/styles/app/screens.css:552`
+  - Checked: The only .properties is PropertyList inside the note screen (.doc), whose rules override or make inert every base declaration.
+- **`crates/aquamarine-core/tests/markdown/make_client_fixtures.mjs:37`**, 3 lines, low risk. The generator writes linkTargets, links and properties for every case into client.json, but markdown.rs reads only name and html from it, so those fields (in the script and in the JSON) are never checked.
+  - Also: `crates/aquamarine-core/tests/markdown/client.json`, `crates/aquamarine-core/tests/markdown.rs:44`
+  - Checked: markdown.rs reads only client[name] and client[html], and no other file reads client.json.
+- **`clients/app/package.json:26`**, 2 lines, low risk. @lezer/highlight and @lezer/markdown are direct dependencies that no app source, test, script or config imports (they still arrive transitively through CodeMirror).
+  - Checked: No import of either package in src, test, script or vite config; the other hits are prose.
+- **`clients/app/script/cold-load.mjs:35`**, 2 lines, low risk. `t0 = performance.timeOrigin` in probe() is never used; line 72 `void t0;` only silences that.
+  - Also: `clients/app/script/cold-load.mjs:72`
+  - Checked: t0 is read only by `void t0`.
+- **`clients/app/src-tauri/gen/android/app/build.gradle.kts:105`**, 2 lines, low risk. androidTestImplementation dependencies (ext:junit, espresso-core) have no instrumented tests to use them.
+  - Checked: app/src has only main and test, and no instrumentation runner is configured in Gradle or CI.
+- **`clients/app/src/dnd.ts:25`**, 2 lines, low risk. Drag Payload variant {type:"card"; index} ("a card on the Today dashboard") is never created or matched.
+  - Checked: Only the declaration mentions a 'card' drag payload; no producer or matcher in src or test.
+- **`clients/app/src/styles/app/extensions.css:205`**, 2 lines, low risk. .ext-date rules: no markup in the app, builders or community extensions uses it, and it is not in spec.json's class list or the extension docs.
+  - Checked: No markup, builder, community extension or spec.json class uses ext-date.
+- **`clients/app/src/styles/application.css:1048`**, 2 lines, low risk. .provider / .provider h3 rules: no element has class provider.
+  - Checked: No class 'provider' in app, extensions or server pages.
+- **`clients/app/src/styles/application.css:597`**, 2 lines, low risk. .swatches label and .swatches .dot: the only .swatches element is the ThemeSwatch span (settings/theme.tsx:37), which has no label or .dot.
+  - Checked: The only .swatches element is ThemeSwatch, which holds two <i> and no label or .dot; eink's .preset .swatches rule is separate.
+- **`clients/app/src/styles/application.css:651`**, 2 lines, low risk. .project-row a and .project-row .count: the only .project-row (ArchivedRow) has no link or count.
+  - Checked: ArchivedRow is the only .project-row and has a dot, name and button only.
+- **`clients/app/src/styles/application.css:941`**, 2 lines, low risk. .doc textarea.body rules: the note editor is ProseMirror/CodeMirror; no textarea with class body exists.
+  - Checked: No textarea with class body; the editor is ProseMirror/CodeMirror.
+- **`clients/app/src/styles/application.css:459`**, 2 lines, low risk. .main.narrow and .main.wide: .main is created only as class "main" (workspace.tsx:157, previews); nothing adds narrow/wide to it (.page.wide is separate).
+  - Checked: Only the .workspace element gets 'narrow' toggled; nothing adds narrow or wide to .main.
+- **`clients/app/src/styles/app/widgets.css:21`**, 2 lines, low risk. .ext-index and .ext-entry: no user; docs/rewrite/kit-spec.md:275 lists them as 0 uses.
+  - Checked: No app or extension markup uses ext-index or ext-entry, and they are not in the extension docs vocabulary.
+- **`clients/app/src/ui/app_preview.tsx:47`**, 2 lines, low risk. AppPreview highlight="notes" (and the note-actions classList for it) and the `class` prop are never passed; the one caller only passes highlight="workspace" or nothing.
+  - Also: `clients/app/src/ui/app_preview.tsx:123`
+  - Checked: Gate is the only user: highlight="workspace" or nothing, and no class.
+- **`clients/app/test/fake_server.js:1260`**, 2 lines, low risk. The fake server's `keyHolder` option (false -> 422, or spread into the answer) is never passed by any test.
+  - Also: `clients/app/test/fake_server.js:1258`
+  - Checked: grep: keyHolder appears only in fake_server.js and no test passes it, so the branch and the spread are dead.
+- **`crates/aquamarine-server/assets/site/home.css:313`**, 2 lines, low risk. .home-upcoming-row and .home-replica.is-card are used by no page or script.
+  - Also: `crates/aquamarine-server/assets/site/home.css:138`
+  - Checked: git grep over the whole repo finds both selectors only in home.css, and no script builds them.
+- **`.github/workflows/ci.yml:157`**, 1 lines, low risk. CONTRACT_TARGET is set for the contract run but nothing reads it.
+  - Also: `docs/server-routes.md:61`
+  - Checked: git grep finds no reader of CONTRACT_TARGET, and the contract crate reads only the other four CONTRACT_* names. The example command in docs/server-routes.md should drop it too.
+- **`clients/app/package.json:62`**, 1 lines, low risk. @testing-library/jest-dom is installed but no test uses any of its matchers. vite-plugin-solid loads it into every test file just because it is installed.
+  - Checked: No jest-dom matcher or import anywhere in test/; vite-plugin-solid only adds it when it is installed.
+- **`clients/app/script/mockup-kit/mockup-kit.js:108`**, 1 lines, low risk. The `.sr` CSS rule in the kit's shadow root has no element: no markup or JS gives anything class `sr`.
+  - Checked: No element or script in the kit gives anything the class `sr`, and the rule is inside its shadow root.
+- **`clients/app/src-tauri/gen/android/app/src/main/java/app/aquamarine/mobile/CaptureActivity.kt:442`**, 1 lines, low risk. private fun say(view: Int, text: Int) overload has no caller; every say() call passes a String.
+  - Checked: All other say() calls pass a String (getString, getQuantityString or the Pair's String), so the Int overload is unused.
+- **`clients/app/src/canvas/surface.tsx:1286`**, 1 lines, low risk. `copySelection(cut = false)` is only ever called as `copySelection()` (both context-menu Copy entries); Cut goes through `onCopy`/onCut. Drop the `cut` parameter and the `if (cut) removeSelected()` line.
+  - Checked: Both calls pass no argument; the parameter is dead.
+- **`clients/app/src/extensions/host.ts:92`**, 1 lines, low risk. ViewEntry.wide is registered, kept and copied but never read by the app (spec.json says `wide` is accepted and changes nothing).
+  - Also: `clients/app/src/extensions/host.ts:1419`, `clients/app/src/extensions/kept_views.ts:35`, `clients/app/src/extensions/guest.js:105`
+  - Checked: wide is only written and copied (host, guest, kept_views, demo); nothing reads it and spec.json says it changes nothing.
+- **`clients/app/src/importers/index.ts:34`**, 1 lines, low risk. The re-export of batches, ImportStopped and typeFor from ../vault_import has no importer: every user imports from vault_import directly.
+  - Checked: No file imports batches, ImportStopped or typeFor through importers/index or importers/ui (which re-exports *).
+- **`clients/app/src/ink/surface.tsx:411`**, 1 lines, low risk. `export type { InkGroup }` has no importer; everyone imports InkGroup from ./cache.
+  - Checked: Every InkGroup import is from ./cache.
+- **`clients/app/src/screens/ai_inline.tsx:20`**, 1 lines, low risk. `hovered` and `setHovered` are re-exported by ai_inline and exported by ai_marks but imported by nobody.
+  - Also: `clients/app/src/screens/ai_marks.ts:7`
+  - Checked: No import of hovered or setHovered from ai_inline or ai_marks in src or test; note_marks has its own signal of that name.
+- **`clients/app/src/screens/attachment_history.tsx:45`**, 1 lines, low risk. Side.at is set for both sides but never read.
+  - Checked: Side is file-local and Compare, SideImage and SidePdf never read at.
+- **`clients/app/src/styles/app/extensions.css:226`**, 1 lines, low risk. .ext-row-actions is used nowhere and is not in the extension class vocabulary.
+  - Checked: No markup or spec.json class uses ext-row-actions; only a rewrite spec doc names it.
+- **`clients/app/src/styles/app/extensions.css:123`**, 1 lines, low risk. .ext-facts (not .ext-facts-list) is used nowhere and is not in spec.json's classes.
+  - Checked: Only ext-facts-list and ext-facts-aligned are emitted or listed in spec.json; no class name is built that yields ext-facts.
+- **`clients/app/src/styles/app/content.css:17`**, 1 lines, low risk. `.page > header .btn.icon`: no element gets both btn and icon classes.
+  - Checked: Found no element with both btn and icon classes in app or community markup.
+- **`clients/app/src/styles/app/settings.css:153`**, 1 lines, low risk. .settings .swatches:not(.theme-swatch) never matches: the only .swatches element is a ThemeSwatch, which always has .theme-swatch.
+  - Checked: ColorSwatches does not use class 'swatches'; the one user always has theme-swatch, so the :not() never matches.
+- **`clients/app/src/styles/application.css:648`**, 1 lines, low risk. .routine-pill > span > a: the routine pill is a button with plain spans, no link.
+  - Checked: The routine pill in today_timeline.tsx is a button with plain spans.
+- **`clients/app/src/styles/application.css:476`**, 1 lines, low risk. .row.between has no user.
+  - Checked: .row.between has no user. The .empty strong half is left out: 'empty' is a documented extension class (components.md) and frames get this stylesheet.
+- **`clients/app/src/styles/app/settings.css:227`**, 1 lines, low risk. This .settings .steps rule is completely overridden by the later .settings .steps at line 257 (same selector, every property re-set).
+  - Checked: The later .settings .steps sets margin, padding-left, list-style, font-size and color again with equal specificity.
+- **`clients/app/src/styles/app/screens.css:95`**, 1 lines, low risk. max-height: calc(100dvh - 136px) on .focus.run is always undone by .focus.run { max-height: none } in tiles.css:88; drop both (the .page:has(> .focus.run) rule stays).
+  - Also: `clients/app/src/styles/app/tiles.css:88`
+  - Checked: tiles.css is imported after screens.css and overrides with equal specificity; routines.tsx is the only .focus.run.
+- **`clients/app/test/fake_server.js:175`**, 1 lines, low risk. `agents` is declared twice in the state object literal (lines 175 and 220); the second silently overwrites the first.
+  - Also: `clients/app/test/fake_server.js:220`
+  - Checked: Both keys are in the same state object literal, so the later one at 220 silently wins.
+- **`clients/app/test/fake_server.js:1986`**, 1 lines, low risk. memoryStorage's `size` getter is not part of the Storage interface and no test reads it.
+  - Checked: No test or demo reads .size on a memory storage; only length is part of Storage.
+- **`clients/extension/page.js:351`**, 1 lines, low risk. The `where` command is never sent: task.js calls only inspect, act, scroll, wait, signInState, signIn, read, more and find.
+  - Checked: Every inPage/call command name in task.js and git grep of the tests checked: nothing sends `where`, though commands are looked up by name.
+- **`clients/extension/popup.css:13`**, 1 lines, low risk. The --field custom property is set in light, dark and system themes but no rule reads it (inputs use --field-fill).
+  - Also: `clients/extension/popup.css:38`, `clients/extension/popup.css:46`
+  - Checked: git grep: no var(--field) anywhere; only --field-fill and --field-fill-on are read.
+- **`crates/aquamarine-server/src/link_preview.rs:539`**, 1 lines, low risk. mark() returns the drawn width but neither caller uses it (post_svg recomputes the same number as 40+12+mark_text_width).
+  - Checked: Both calls of mark() (link_preview.rs:574 and 644) discard the f32; the second computes the width itself beforehand.
+- **`crates/aquamarine-server/src/routes/published/page.rs:437`**, 1 lines, low risk. The 'panels' look entry only sets data-panels on published HTML: publications' LOOK_KEYS never snapshots it and no stylesheet served to published pages has a data-panels rule.
+  - Also: `crates/aquamarine-server/src/routes/pages/publications.rs:68`
+  - Checked: LOOK_KEYS never snapshots 'panels' and the published stylesheet (application.css + published.css) has no data-panels rule; only the app's shell.css and eink.ts use it.
+- **`crates/aquamarine-server/src/routes/working.rs:58`**, 1 lines, low risk. Sent.limit is never read; index() takes the limit from params.get("limit") instead.
+  - Also: `crates/aquamarine-server/src/routes/working.rs:142`
+  - Checked: git grep shows only sent.after is read; index takes limit from params.get.
+- **`clients/app/src/screens/needs_you.tsx:743`**, 0 lines, low risk. Dismiss() declares a `children?: JSX.Element` prop that it never renders and no caller passes.
+  - Checked: Dismiss renders no children and both callers are self-closing; a dead prop.
+- **`clients/app/src/screens/note_suggestions.tsx:569`**, 0 lines, low risk. Row.to is set by rowItems() (lines 1348, 1353) but never read: measure() and the SuggestRow render use only key, from, label, kind, top.
+  - Checked: Rendering and measure() use key, from, label, kind and top only; `to` is never read from a Row. Edits are within lines.
+- **`clients/app/src/screens/settings/row.tsx:37`**, 0 lines, low risk. AddForm's `disabled` and `title` props are never passed by either caller.
+  - Checked: Only ai.tsx and agents.tsx use AddForm and neither passes disabled or title. The edit shortens two lines and removes none.
+- **`clients/app/src/screens/task_editor.tsx:32`**, 0 lines, low risk. task_editor.tsx imports PRIORITIES from task_choices and never uses it.
+  - Checked: PRIORITIES appears in task_editor.tsx only in the import. The other label lists differ in wording, so only the unused import goes.
+- **`clients/app/src/store.ts:8`**, 0 lines, low risk. The re-exports FOCUS_MINUTES, CRASH_NOTICE_ID, needsAttention, LinkEdges, StoreOptions and NOTE_READ_STALE have no importer through './store'.
+  - Checked: No importer of these six names through './store'; store/ files import from ./shared.
+- **`clients/app/src/styles/app/ai.css:13`**, 0 lines, low risk. `.ai-result` in this selector matches nothing.
+  - Checked: ai-result appears only in this selector.
+- **`clients/app/src/styles/app/chrome.css:220`**, 0 lines, low risk. The margin-right: -1.5px on .app .side-resizer is overridden two lines later by a second rule with the same selector; merge them.
+  - Checked: The second .app .side-resizer rule, same specificity and not in a media query, sets the margin shorthand, overriding margin-right.
+- **`crates/aquamarine-server/migrations/20261115110000_add_loaded_tools_to_ai_runs.sql:3`**, 0 lines, low risk. ai_runs.loaded_tools is read and written by no code. Fix: a new migration that drops the column (never edit this one).
+  - Checked: git grep finds loaded_tools only in its migration and migrate.rs; no SELECT * or struct reads it. A new drop-column migration is safe.
+- **`crates/aquamarine-server/migrations/20261219180000_add_agent_tier_to_users.sql:6`**, 0 lines, low risk. users.agent_tier and users.agent_auto_since are no longer read or written (the workflow levels migration says so). Fix: a new migration dropping both (the users_agent_tier constraint goes with them).
+  - Also: `crates/aquamarine-server/migrations/20261221100000_add_agent_auto_since_to_users.sql:5`, `crates/aquamarine-server/migrations/20261223090000_add_workflow_levels.sql:2`
+  - Checked: git grep finds agent_tier and agent_auto_since only in migrations and migrate.rs, and the workflow levels migration states they are unused.
+- **`script/.keep:1`**, 0 lines, low risk. Empty placeholder in a directory that has many files.
+  - Checked: script/ holds many tracked files and nothing references script/.keep.
+
+## Support for old data and old versions
+
+- **`crates/aquamarine-server/src/routes/workflows.rs:2716`**, 300 lines, medium risk. The whole 'device sends decrypted notes for the server loop' path (POST /workflows/:id/run with `notes`: DeviceNotes, its prompt, NOTES_MARK, forget_device_notes, context device_notes, the limits) serves only old apps; current app, runner and extension send only loop:"device" or {id,retries}. Also in agent.rs checks of device_notes and DeviceContext::parse/prompt.
+  - Also: `crates/aquamarine-server/src/routes/workflows.rs:186`, `crates/aquamarine-server/src/routes/workflows.rs:2786`, `crates/aquamarine-server/src/routes/ai/agent.rs:266`, `crates/aquamarine-contract/tests/cases/ai.rs:7925`
+  - Checked: Current app, runner and api.ts never send notes (privacy-model.md: 'This path is unused by the app'); only contract and unit tests do, so those need rewriting. A released 0.1.11 app could not be checked from this repo.
+- **`community/personal/main.js:678`**, 250 lines, medium risk. Version 1 conversion: the pages/relationships/briefing collections, the 'Move' and old-relationships screens, their actions and CSS exist only to migrate records from Personal 1.x. Removing them needs a version bump and a new sha256 in community/index.json.
+  - Also: `community/personal/main.js:49`, `community/personal/main.js:313`, `community/personal/main.js:371`, `community/personal/main.js:39`, `community/personal/main.js:837`, `community/personal/manifest.json:51`, `clients/app/test/extensions.test.tsx:3702`, `community/personal/main.js:676`, `community/personal/main.js:17`, `community/personal/main.js:311`
+  - Checked: Only Move, the old-relationships screen and their test read these v1 collections, and old data support is not needed. Needs a version bump and new sha256; the cut includes the manifest, CSS and test.
+- **`crates/aquamarine-contract/tests/cases/sealed.rs:911`**, 78 lines, low risk. Two blocks (and the fixtures pages_show_legacy, calendar_events_show_legacy) check how plaintext columns left on a row from before it was sealed are answered. Old data needs no support.
+  - Also: `crates/aquamarine-contract/tests/cases/sealed.rs:1124`, `crates/aquamarine-core/tests/api/pages_show_legacy.json`, `crates/aquamarine-core/tests/api/calendar_events_show_legacy.json`
+  - Checked: Encrypting now clears these columns and a sealed write refuses them, so only older rows have residue; the two blocks and their two fixtures (about 61 lines) can go, with the docs mentions.
+- **`clients/app/src/collection_keys.ts:353`**, 70 lines, low risk. Migration of a device key earlier versions kept in localStorage (LEGACY_DEVICE_KEY/migrate), with two tests only for it (extensions.test.tsx 3142-3163).
+  - Also: `clients/app/test/extensions.test.tsx:3142`, `clients/app/test/extensions.test.tsx:3155`, `clients/app/src/device_key.ts:20`, `clients/app/src-tauri/src/device_key.rs:75`, `clients/app/src-tauri/src/lib.rs:189`, `clients/app/src-tauri/src/device_key.rs:71`, `clients/app/src/collection_keys.ts:361`, `clients/app/src/device_key.ts:102`, `clients/app/src/device_key.ts:156`, `clients/app/src-tauri/build.rs:16`, `clients/app/src-tauri/capabilities/keys.json:10`, `clients/app/src-tauri/permissions/autogenerated/device_key_import.toml`, `clients/app/src/collection_keys.ts:360`, `clients/app/src/collection_keys.ts:63`, `clients/app/src/collection_keys.ts:336`, `clients/app/src/device_key.ts:36`, `clients/app/src/device_key.ts:157`
+  - Checked: collection_device_key in localStorage is only read by the migration and hasDeviceKey; nothing writes it. migrate is also the only caller of DeviceKeys.import, so the import methods in device_key.ts and the device_key_import command (and its test mock) go too; the keychain entry of the same name is unrelated.
+- **`clients/app/src/vault.ts:171`**, 70 lines, medium risk. Support for old folder formats: the legacy `id:` frontmatter key (LEGACY_ID_LINE, NOTE_ID, legacyId, fileId's `known` parameter, stripId's id parameter), IndexEntry.body moved to `base` on read, and tests for those plus the old Tasks/Inbox.md list name.
+  - Also: `clients/app/src/vault.ts:656`, `clients/app/src/vault.ts:1415`, `clients/app/src/vault.ts:1537`, `clients/app/test/vault.test.js:1518`, `clients/app/test/vault.test.js:1632`, `clients/app/test/vault.test.js:1692`, `clients/app/test/vault.test.js:532`, `clients/app/src/vault.ts:168`, `clients/app/src/vault.ts:1431`
+  - Checked: Only the legacy `id:` path uses `known`, legacyId and stripId's id argument, and index entries are now written with `base` only. docs/behaviour/workspace-folder records the old-format handling, so those sentences must be updated too.
+- **`crates/aquamarine-server/src/routes/calendar.rs:92`**, 60 lines, medium risk. calendar_events.task_id is never set by any request or sync: only kept on undo and re-pointed by task merges. Only rows from old versions can have it, yet calendar.rs, merges.rs, google/events.rs and tasks.rs still branch on it, and services.rs kept_marks builds such rows by SQL. Dropping the reads (and the column in a new migration) removes the paths.
+  - Also: `crates/aquamarine-contract/tests/cases/services.rs:759`, `crates/aquamarine-contract/tests/cases/services.rs:817`, `crates/aquamarine-server/src/routes/ai/merges.rs:589`, `crates/aquamarine-server/src/integrations/google/events.rs:1727`, `crates/aquamarine-server/src/routes/tasks.rs:1505`
+  - Checked: No request, sync or import sets calendar_events.task_id; only undo and task merges carry an existing value, so only old rows have one. Removal also changes the public event JSON, clients/app, a migration and the docs (convert.md, the merge's 'time blocks').
+- **`crates/aquamarine-contract/tests/cases/workflow_notices.rs:469`**, 60 lines, medium risk. The `stored` test, the no-`workflow` branch of WorkflowNoticesJob and forget_deleted exist to repair notifications an older server left. The migrations that queue the '{}' job stay, so the job would need to accept it as a no-op.
+  - Also: `crates/aquamarine-server/src/routes/workflow_notices.rs:290`, `crates/aquamarine-server/src/routes/workflow_notices.rs:322`
+  - Checked: Only the two recent migrations queue '{}'; workflow deletion already removes the notifications (workflows.rs:2212), so the no-workflow branch and forget_deleted only repair older rows. The job must still accept '{}' as a no-op because fresh installs run those migrations.
+- **`crates/aquamarine-contract/tests/cases/services.rs:899`**, 57 lines, low risk. services/marks-from-before cuts the UPDATEs out of a one-time migration's SQL and runs them on seeded rows, to test backfilling data written before it. The migration stays; the case can go.
+  - Also: `crates/aquamarine-contract/tests/cases/services.rs:26`
+  - Checked: The case only runs a one-time migration's backfill SQL on hand-seeded rows; no current code path depends on it.
+- **`clients/app/src-tauri/src/keys/mod.rs:62`**, 45 lines, medium risk. Legacy unsigned grants wrapped to a device (from before account keys) are still opened, tracked in `legacy` and refused for sealing, in both the Rust and web backends. The server now refuses new device-held grants unless the session is a key token.
+  - Also: `clients/app/src-tauri/src/keys/mod.rs:484`, `clients/app/src-tauri/src/keys/mod.rs:505`, `clients/app/src-tauri/src/keys/mod.rs:843`, `clients/app/src/account_keys.ts:249`, `clients/app/src/account_keys.ts:319`, `clients/app/src/account_keys.ts:359`, `clients/app/src-tauri/src/keys/tests.rs:220`
+  - Checked: keys.rs holder_for refuses new device-held grants unless the session is a key token, so only old data reaches this branch. Test fixtures use account-key grants; only the legacy tests and docs/research/account-keys.md mention it.
+- **`clients/app/src/extensions/host.ts:411`**, 45 lines, low risk. readInstalled migrates device-wide `ext_installed` / `ext:<id>` keys from before installs were per workspace; its test (extensions.test.tsx 1625-1650) exists only for that.
+  - Also: `clients/app/test/extensions.test.tsx:1625`, `clients/app/src/extensions/host.ts:410`, `clients/app/src/extensions/host.ts:439`, `clients/app/src/extensions/host.ts:568`, `clients/app/test/extensions.test.tsx:1633`
+  - Checked: Only readInstalled touches the unsuffixed ext_installed, ext:<id> and ext_origin:<id> keys; all current writers, including the demo, use per-account keys. The only test of it is the one at 1625.
+- **`clients/app/src/extensions/host.ts:568`**, 45 lines, medium risk. seedApprovals approves extensions enabled before approvals synced; the test 'keeps on, and approves, every extension enabled here before approvals synced' (extensions.test.tsx 1233-1251) covers only that.
+  - Also: `clients/app/test/extensions.test.tsx:1233`
+  - Checked: enable() writes an approval through approve() and the demo backend seeds its own, so only installs from before approvals synced reach seedApprovals. The startedAgain test helper is shared and must stay; only the one test goes.
+- **`clients/app/src/merged_routes.ts:7`**, 35 lines, medium risk. MOVED_SETTINGS and movedSettings redirect old settings addresses kept in saved tabs; layout.test.js 30-40 tests only that. (MERGED is still used by current links and stays.)
+  - Also: `clients/app/test/layout.test.js:18`, `clients/app/test/layout.test.js:30`, `clients/app/src/merged_routes.ts:6`, `clients/app/test/ext_routes.test.ts:37`
+  - Checked: MERGED is live: the app still navigates to project/<id> and inbox, and mailer.rs links to /report, so it stays. Only MOVED_SETTINGS and movedSettings have no current emitter apart from the dev script clients/app/script/demos/m6-sealed-run.loop:18.
+- **`clients/app/src/ai_answers.ts:56`**, 35 lines, low risk. Answers cached under the rules-1 key (no rules number) are still read with new people filtered out; cached answers expire after 30 days anyway. One test (suggest_ai.test.ts:395) exists only for this.
+  - Also: `clients/app/test/suggest_ai.test.ts:395`, `clients/app/src/ai_answers.ts:58`, `clients/app/src/ai_answers.ts:17`, `clients/app/src/ai_answers.ts:81`
+  - Checked: oldKey and pick serve only rules-1 rows, which are never written now. The askLater filter must stay: it also handles any later PERSON_RULES bump.
+- **`community/personal/main.js:16`**, 35 lines, low risk. Shims for older app versions (OLD_APP_ROWS, hand-drawn back/empty, the undo_remove fallback, state||settings, the workflows.pause typeof check, tray?/propose? guards) and filing a memory note left at the top level from before the System folder.
+  - Also: `community/personal/main.js:56`, `community/personal/main.js:70`, `community/personal/main.js:182`, `community/personal/main.js:391`, `community/personal/main.js:851`, `community/personal/main.js:866`, `community/personal/main.js:887`
+  - Checked: The comments state these are for older apps and to drop them once minAppVersion passes 0.1.2; removing them requires raising minAppVersion from 0.1.0. The catch around people.propose also covers the 'No other extensions' scope and must stay.
+- **`crates/aquamarine-server/src/encryption.rs:45`**, 35 lines, medium risk. decrypt_or_plain and sealed_shape only serve plain-text webhook secrets and sign-in codes; every server writer now encrypts. The three callers can use decrypt() and the two fallback tests go; the contract helper known_code (signin.rs:470), which inserts a plain code, has to encrypt it.
+  - Also: `crates/aquamarine-server/src/webhooks.rs:243`, `crates/aquamarine-server/src/mailer.rs:219`, `crates/aquamarine-server/src/routes/sessions.rs:473`
+  - Checked: Both writers (sessions.rs:269, settings_webhooks.rs:231) encrypt, but the contract helper signin.rs known_code inserts a plain-text code and relies on the fallback, so it must encrypt first. docs/audit 2026-12-04 also flags the fallback as hiding a wrong key.
+- **`crates/aquamarine-server/src/routes/ai/endpoint.rs:618`**, 35 lines, low risk. subscribe, unsubscribe and complete (with no_subscriptions) are overridden only to reproduce the removed Ruby mcp gem's error data; rmcp's defaults refuse with the same code. The contract test asserting those strings would be trimmed.
+  - Also: `crates/aquamarine-contract/tests/cases/mcp.rs:405`
+  - Checked: rmcp 3.12.0 defaults for subscribe, unsubscribe and complete already answer -32601, so only the error data differs. The get_prompt and on_custom_request overrides are worth keeping: the defaults give -32601 for an unknown prompt and use the method name as the message.
+- **`crates/aquamarine-contract/tests/cases/sync_retries.rs:582`**, 34 lines, low risk. Test `old_version_pushed` and the branch in integrations::push() that re-queues a PushJob with no `connection_id` exist only for jobs queued by an older server version. Old jobs need no support; delete both.
+  - Also: `crates/aquamarine-server/src/integrations.rs:750`, `crates/aquamarine-contract/tests/cases/sync_retries.rs:34`
+  - Checked: queue_pushes is the only producer of Integrations::PushJob (webhooks.rs:187 and the old-job branch) and always sets connection_id; no migration queues one. Only the old_version_pushed test uses the branch.
+- **`community/people/main.js:98`**, 33 lines, low risk. Fallbacks for apps without ui.undo/ui.back/ui.empty/ui.suggestions (undoToast, undoRuns, runUndo, backLink, emptyState branches, the 0.1.2 date branch) and `tags: null` for tags saved before 2.3.
+  - Also: `community/people/main.js:189`, `community/people/main.js:560`, `community/people/main.js:925`, `community/people/main.js:1070`
+  - Checked: Comments give the removal condition (minAppVersion past 0.1.2), so it must be raised from 0.1.0. draftToPerson already strips tags from data, so `tags: null` only cleans pre-2.3 records.
+- **`community/subscriptions/main.js:214`**, 30 lines, low risk. CUT_WORDS/repairedCurrency and the repair step in reconcileAll only fix currencies cut to three letters by the pre-1.2.1 text box. currentNotes also accepts the first versions' ISO-date sentence. Unknown codes are already shown as unknown.
+  - Also: `community/subscriptions/main.js:417`, `clients/app/test/extensions/subscriptions.test.ts:337`, `community/subscriptions/main.js:364`, `community/subscriptions/main.js:213`, `community/subscriptions/main.js:388`, `clients/app/test/extensions/subscriptions.test.ts:279`
+  - Checked: CUT_WORDS and repairedCurrency only repair values saved before 1.2.1 and only their test covers them; unknown codes are still marked unknown. No docs/behaviour entry for the repair.
+- **`community/recipes/main.js:105`**, 29 lines, low risk. undoToast/runUndo/undoRuns (and the 'undo_run' action), backLink and emptyState hand-draw ui.undo/back/empty for apps older than 0.1.2, but the manifest already says minAppVersion 0.1.10, so the comment's own removal condition is met. Call aquamarine.ui.undo/back/empty directly.
+  - Also: `community/recipes/main.js:760`
+  - Checked: recipes/manifest.json has minAppVersion 0.1.10, past the comment's 0.1.2 removal condition; only the recipes view uses undo_run.
+- **`community/subscriptions/main.js:41`**, 27 lines, low risk. Same hand-written shims for ui.undo/back/empty on apps older than 0.1.2; bump minAppVersion (0.1.0) and call aquamarine.ui directly. The file already calls recordHeader/rowMenu/formPage unguarded.
+  - Also: `community/subscriptions/main.js:732`, `community/subscriptions/manifest.json:5`
+  - Checked: Same shims, with a comment giving the removal condition; minAppVersion must be raised from 0.1.0 and the sha256 updated.
+- **`clients/app/src/store/saved.ts:826`**, 25 lines, medium risk. adoptOldCopy and the `old` branch of restore() move/read the single unscoped 'snapshot'/'cursor'/'refreshed_at' copy that earlier versions kept. A store test builds that old layout only to check the upgrade.
+  - Also: `clients/app/test/store.test.js:473`
+  - Checked: Current writes all go through copyKey(part); only adoptOldCopy and the `old` branch of restore() read unscoped copies. The store.test case also covers the old outbox and held_writes upgrade, so it needs trimming, not deleting.
+- **`community/word-count/main.js:44`**, 24 lines, low risk. The `carried`/`count: COUNT` branch converts a day's counts started under word-count 1.2.0; word_count.test.ts 78-94 tests only that.
+  - Also: `clients/app/test/extensions/word_count.test.ts:78`
+  - Checked: `count: COUNT` and `carried` exist only for a day started under 1.2.0; docs/behaviour/extensions/community-extensions.md:58 and its kept-test list must change with it.
+- **`crates/aquamarine-server/src/routes/sessions.rs:912`**, 23 lines, low risk. The GitHub web hand-over re-cleans the stored device_name for 'a sign-in started before names were checked'. pending_sign_ins rows last 10 minutes and the only INSERT (sessions.rs:852) already goes through device_name(), so the fallback is dead; the contract case's 'old pending sign-in' block (auth.rs:888-906) can go with it.
+  - Also: `crates/aquamarine-contract/tests/cases/auth.rs:888`, `crates/aquamarine-server/src/routes/sessions.rs:914`
+  - Checked: The only INSERT into pending_sign_ins binds device_name(), which applies token_name, and rows last 10 minutes. The 'Device' default stays for a missing name, so only the re-clean, its comment and the test block go.
+- **`clients/app/src/ink/cache.ts:70`**, 22 lines, medium risk. kept() drops queued ink writes saved by an earlier version without `by`; ink.test.ts 699-714 (with keptBefore at 554) tests only that.
+  - Also: `clients/app/test/ink.test.ts:699`, `clients/app/test/ink.test.ts:554`
+  - Checked: Every current queue path sets `by` from store.writer, so only old queued ops lack it; a leftover one would then throw in wrote(), which is acceptable only because old data need not be supported.
+- **`clients/app/src/suggest_setting.ts:291`**, 20 lines, low risk. moveDeviceAutonomy and the old per-device aquamarine.suggest-autonomy key: a one-time migration into the suggest_tiers preference from earlier builds; savedAutonomy can just read the preference.
+  - Checked: Nothing writes the old key and no test uses it. docs/behaviour/ai/note-suggestions.md:224 describes the move and must be updated.
+- **`clients/app/src/extensions/ui.js:1064`**, 17 lines, medium risk. crud's `switcher: false` option and returned `showAs` exist only for extension versions published before `under` that are still installed. No community extension uses either; only the compat test does.
+  - Also: `clients/app/src/extensions/ui.js:952`, `clients/app/test/extension_crud_views.test.ts:68`
+  - Checked: No community extension, spec.json or docs use switcher:false or showAs; only the compat test does. It serves only previously installed extension versions.
+- **`crates/aquamarine-server/src/verifier.rs:167`**, 17 lines, low risk. reads_what_rails_signed and its fixture only prove that tokens signed by the old Rails app still verify; old sessions/tokens need no support.
+  - Also: `crates/aquamarine-server/tests/fixtures/rails_verifier_token.txt`
+  - Checked: The fixture is used only by this test, which proves Rails tokens still verify; refuses_tampered_and_expired_messages covers purposes and tampering.
+- **`clients/app/src/suggest_setting.ts:358`**, 16 lines, low risk. ANYWAY_KEY ('aquamarine.suggest-anyway') is read and cleared only for what older builds stored as 'Suggest anyway'; its test seeds the old key by hand. Old local formats need no support.
+  - Also: `clients/app/test/pages.test.tsx:1116`
+  - Checked: git grep: the old key is only read and deleted by current code, never set; the only setter is the test at pages.test.tsx:1117.
+- **`crates/aquamarine-server/src/integrations/slack.rs:444`**, 15 lines, low risk. ruby_to_i reproduces Ruby's String#to_i (i128, signs, trailing junk) only to read Slack's timestamp header; `timestamp.trim().parse::<i64>()` and reject on error is enough.
+  - Checked: One caller, signed(); Slack sends a plain integer and the HMAC is over the raw header text, so a strict integer parse is enough (compare with abs_diff to avoid overflow).
+- **`crates/aquamarine-server/src/routes/ai/merges.rs:868`**, 15 lines, low risk. The jsonb_populate_record default '{"reminded_for": []}' exists only for undo rows stored before the reminded_for column was added. Remove it and the contract lines that strip the key to exercise it (notes_agents.rs:227-239).
+  - Also: `crates/aquamarine-contract/tests/cases/notes_agents.rs:229`
+  - Checked: Column added by migration 20261224100000 and to_jsonb rows always carry it; only old undo rows need the default. Contract case notes_agents.rs:227-239 strips the key to test it and goes too.
+- **`clients/app/src-tauri/src/keys/key_file.rs:19`**, 14 lines, low risk. decode returns Ok(None) for a plain key file written by an earlier Android build; without that the Option and its test go away (a file without the magic is simply damaged).
+  - Also: `clients/app/src-tauri/src/keys/key_file.rs:52`, `clients/app/src-tauri/src/keys/store.rs:214`
+  - Checked: Android secrets live in keystore/, apart from the keys/ file fallback, so only an old build wrote plain files there. Without the branch such a file reads as damaged.
+- **`community/study/main.js:572`**, 12 lines, low risk. Handling for records from before Study kept task_due (main.js 192-195, 226, 572-576), with tests only for that (study.test.ts 112-148 'as Study 0.1.3 left them', 341-344).
+  - Also: `community/study/main.js:195`, `clients/app/test/extensions/study.test.ts:119`, `clients/app/test/extensions/study.test.ts:343`
+  - Checked: task_due is written on every current task link, so the guards are for old records only; but the test at 112-148 covers following Lists changes in general and must be reseeded, not deleted, which leaves a small cut.
+- **`crates/aquamarine-core/src/api/session.rs:12`**, 12 lines, low risk. serde defaults (and the `open()` / `system_one()` helpers) exist so that answers from older servers, without sign_up, google or the decision fields, still parse. Old servers need no support.
+  - Also: `crates/aquamarine-core/src/api/ai.rs:149`, `crates/aquamarine-core/src/api/ai.rs:260`
+  - Checked: The server builds Server and AiSettings from these structs (sessions.rs, ai/settings.rs:82) and always sends every field, so the defaults and helpers only serve answers from older servers.
+- **`clients/app/src/demo/storage.ts:47`**, 11 lines, low risk. openDemoStorage takes a `legacy` Storage only to delete the keys an earlier demo left in localStorage. With no old data to support, the parameter, the loop and the earlier-demo setup in demo.test can go.
+  - Also: `clients/app/test/demo.test.ts:37`, `clients/app/test/demo.test.ts:82`, `clients/app/test/demo.test.ts:45`, `docs/behaviour/start/demo.md:5`
+  - Checked: main.tsx now uses IndexedDB and sessionStorage, so nothing writes aquamarine_demo: keys to localStorage; the cleanup serves only an earlier demo.
+- **`clients/app/src-tauri/src/keys/store.rs:256`**, 10 lines, medium risk. store::prime (and its call in device_key::init) exists so installs from before the in-keychain marker get it at startup.
+  - Also: `clients/app/src-tauri/src/device_key.rs:101`
+  - Checked: read and write set the marker on every keychain answer, so current installs do not need the startup read; only pre-marker installs do.
+- **`clients/app/src/store/shared.ts:40`**, 10 lines, low risk. legacyStart/LEAD_MAX guess the start of reminders the server sent before it added data.starts_at. Tests carry dedicated rows ('Lunch', 'Dentist', 'Old', 'Older') only for it.
+  - Also: `clients/app/test/notifications.test.tsx:334`, `clients/app/test/notifications.test.tsx:377`, `clients/app/src/store/shared.ts:41`
+  - Checked: Every server path that writes a 'Starts at' reminder (reminders.rs) also sets data.starts_at, so legacyStart serves only older rows. The two tests keep their other rows; only the old-reminder rows go.
+- **`community/word-count/main.js:12`**, 10 lines, low risk. COUNT switches between app notes.words and a text split for apps without it, and dayWords carries totals across the two methods (including 1.2.0 settings with no count). Every current app has notes.words.
+  - Also: `community/word-count/main.js:45`
+  - Checked: notes.words is in the current app and documented; only the fallback and the carry-over between the two counting methods go. minAppVersion 0.1.0 must be raised.
+- **`crates/aquamarine-server/src/routes/mcp_oauth.rs:192`**, 10 lines, low risk. Client::from_id re-cleans the name for client ids signed before names were checked. The signature guarantees newer ids carry an already cleaned name, so this and its test case only serve old registrations.
+  - Also: `crates/aquamarine-server/src/routes/mcp_oauth.rs:773`
+  - Checked: Only register() signs client ids and it cleans the name first, so the second clean serves only ids signed before that check, which need no support; drop the old-id test case with it.
+- **`crates/aquamarine-server/src/routes/ai/executor.rs:2040`**, 9 lines, low risk. put_task_attrs keeps special cases for undo records saved before reminders, assignees, snoozes and blockers existed; task_attrs always writes all of these keys now.
+  - Checked: Every 'task' undo attrs comes from task_attrs (executor.rs and merges.rs), which always writes reminder_minutes, assignee_id, snoozed_until and blocked_by.
+- **`clients/app/src-tauri/src/workspace_folders.rs:17`**, 8 lines, low risk. Kept::Picked and the untagged enum only read workspace_folders.json written by earlier versions that stored the picked path alone; Kept can be a plain struct.
+  - Also: `clients/app/src-tauri/src/workspace_folders.rs:36`, `clients/app/src-tauri/src/workspace_folders.rs:93`, `clients/app/src-tauri/src/workspace_folders.rs:196`
+  - Checked: remember() only builds Kept::Both; the string variant exists for old files. An old file would then fail to parse and folders would be picked again, which is accepted.
+- **`clients/app/src/screens/notifications.tsx:88`**, 8 lines, low risk. workflowName() recovers the workflow name by parsing the English title for 'older notifications' with no data.workflow_name; the server always sends workflow_name. The fallback (and the Words fallback when name is null) is old-data support; the test's limitedNote fixture (test/notifications.test.tsx:578) still omits workflow_name and needs it added.
+  - Checked: workflows.rs:5595 always puts workflow_name in data and reference.json documents it; only old stored rows lack it. The test fixture limitedNote needs the field added.
+- **`clients/app/src/vault.ts:657`**, 8 lines, low risk. load() migrates IndexEntry.body from indexes written before `base` existed (field, comment and the loop).
+  - Also: `clients/app/src/vault.ts:75`, `clients/app/src/vault.ts:83`
+  - Checked: IndexEntry.body is read only by this loop and new entries never set it, so it serves only old indexes; the docs sentence about them goes too.
+- **`crates/aquamarine-server/src/routes/workflows.rs:3446`**, 8 lines, low risk. A declaration without scope_choices accepts any known scopes only for declarations saved before the app sent them; host.ts always sends scope_choices ([] when none). Same leftover in extensions.rs where the key is left out until a write sends it.
+  - Also: `crates/aquamarine-server/src/routes/extensions.rs:295`, `crates/aquamarine-server/src/routes/workflows.rs:3436`
+  - Checked: host.ts:1333 always sends scope_choices; only rows or direct API writes without the key reach the any-scopes branch (a contract test case would go with it).
+- **`crates/aquamarine-server/src/auth.rs:898`**, 6 lines, medium risk. Stored session names are re-run through token_name on every read only for names saved before names were checked. Clean the name where it is written, then drop this.
+  - Also: `crates/aquamarine-server/src/routes/sessions.rs:914`, `crates/aquamarine-server/src/routes/workflows.rs:2149`, `crates/aquamarine-server/src/routes/workflows.rs:5502`, `crates/aquamarine-server/src/routes/settings_devices.rs:105`, `crates/aquamarine-server/src/routes/settings_runners.rs:128`
+  - Checked: Read each place that writes a session name; the read-time cleaning is only for old rows once every writer cleans the name.
+- **`crates/aquamarine-server/src/routes/settings_webhooks.rs:124`**, 6 lines, low risk. Keeps Rails' behaviour of answering 500 for enabled: null (and a custom log for it); with no Rails clients, a 422 or keeping the old value needs no special Option path.
+  - Also: `crates/aquamarine-server/src/routes/settings_webhooks.rs:56`
+  - Checked: Only an explicit enabled: null makes it None, which answers 500 on purpose for Rails parity; no contract test or client relies on it. Keeping the old value removes the special path.
+- **`clients/app/src/screens/gate.tsx:663`**, 5 lines, low risk. NoAccount re-fetches serverInfo only for servers chosen before the hosted_server flag was stored, which needs RequestLead's `hosted` override; the Profile comment about servers older than closed sign-ups is the same kind of leftover.
+  - Also: `clients/app/src/screens/gate.tsx:206`, `clients/app/src/screens/gate.tsx:690`
+  - Checked: setServer is the only writer of 'server' outside the demo and always writes hosted_server, and probe() calls it again; the refetch only serves old stored data and no test depends on it. The catch on access() in Profile is still needed; only its comment is stale.
+- **`crates/aquamarine-server/src/routes/workflows.rs:164`**, 5 lines, medium risk. Leftovers for apps up to 0.1.11: the 'update Aquamarine' wording of NOT_CLAIMED, the claim lookup with no id in workflow_requests::claimed, and the old-client note handling. The repo's version is still 0.1.11, so check the released app first.
+  - Also: `crates/aquamarine-server/src/routes/workflows.rs:2281`, `crates/aquamarine-server/src/routes/workflows.rs:2424`, `crates/aquamarine-server/src/routes/workflow_requests.rs:177`
+  - Checked: Current app and runner send the run id for every request claim, so only the no-id lookup and the old-client note branch are leftovers; NOT_CLAIMED itself stays (current code reaches it) and only its wording changes.
+- **`crates/aquamarine-server/src/routes/pages/vault.rs:658`**, 4 lines, low risk. Counts.updated is always 0; the key can leave the import answer, its contract assertions and the client's result type.
+  - Also: `crates/aquamarine-server/src/routes/export.rs:675`, `clients/app/src/store/imports.ts:61`, `clients/app/src/vault_import.ts:39`
+  - Checked: Nothing increments Counts.updated and no client reads it. It is still a key in the public import answer, asserted by contract tests (settings.rs ~1835), which would change too.
+- **`clients/app/src/screens/settings/workflow_blocks.tsx:209`**, 3 lines, low risk. offeredConditions accepts each condition as a string or an object and types them unknown[]; the server only ever sends WorkflowCondition objects. Only test fixtures use the string form, so those tests exercise a shape that never happens. Type it as {kind:string}[] and map .kind.
+  - Also: `clients/app/src/types.ts:879`, `clients/app/test/settings_sections.test.tsx:522`
+  - Checked: blocks() returns Vec<WorkflowCondition> objects; only test fixtures (settings_sections.test.tsx 522, 563) use strings, and they need updating.
+- **`clients/app/src/screens/sidebar.tsx:66`**, 3 lines, low risk. list() rewrites old saved sidebar preferences (long-form ext/<id>/<id> routes and the former 'agents' entry). With almost no users this migration isn't needed.
+  - Also: `clients/app/src/screens/sidebar.tsx:65`, `clients/app/test/app.test.tsx:1313`
+  - Checked: Current code only builds short ext routes and has no 'agents' sidebar entry, so this is only for old saved values. app.test.tsx 'an order saved with the old long addresses too' covers it and needs trimming.
+- **`clients/app/src/store/daily.ts:162`**, 3 lines, low risk. memoryNote still moves a memory note left at the top level by versions from before the System folder.
+  - Checked: The move is only for a note left at the top level from before the System folder. The community Personal extension does its own move, so it is unaffected.
+- **`clients/app/src/store/saved.ts:105`**, 3 lines, medium risk. readOutbox still takes over an outbox kept under the bare base key (no tab part) from an earlier version.
+  - Also: `clients/app/src/store/shared.ts:117`
+  - Checked: Every current outbox write uses `base|tab-...`; only tests seed the bare key, and they need updating.
+- **`crates/aquamarine-server/src/routes/ai/usage.rs:9`**, 3 lines, low risk. COUNTED_TOKENS falls back to input_tokens+output_tokens only for runs stored before counted_tokens existed; with no old data to keep it can be COALESCE((usage->>'counted_tokens')::bigint,0).
+  - Checked: usage.rs add() is the only writer of token counts and always writes counted_tokens; only contract tests seed usage without it (ai.rs:4500, agents_done.rs:123,142) and need updating.
+- **`crates/aquamarine-server/src/presence.rs:292`**, 2 lines, low risk. Running focus sessions with user_id NULL count as everyone's focus, for rows from before sessions had a member. Every insert now binds user_id, so the only other NULLs are deleted users (ON DELETE SET NULL), whose sessions then put every member in focus.
+  - Checked: focus_sessions is inserted only in routes/focus.rs with a user id (also no other INSERT in migrations); NULL now arises only from old rows or a deleted user, where counting it for every member is not wanted.
+- **`crates/aquamarine-server/src/webhooks.rs:208`**, 2 lines, low risk. delivery_id fallback for jobs queued before deliveries had ids.
+  - Checked: Events::enqueue, the only producer of this job, always sets delivery_id, so the fallback only served jobs queued before the change.
+- **`clients/app/src-tauri/gen/android/app/src/main/java/app/aquamarine/mobile/WidgetDays.kt:130`**, 1 lines, low risk. save() still removes the 'day' preference that an earlier Today widget stored; old data needs no support.
+  - Checked: Nothing writes a `day` preference now (PREFS keys are days and chosen_*); this only cleans old data.
+- **`clients/app/src/store/saved.ts:879`**, 1 lines, low risk. The filter that drops self-referencing adopted ids exists only for snapshots saved by app 0.1.11 and older; a plain Map(data.adopted) would do.
+  - Checked: adopt() now returns early when local === id, so only snapshots from old builds can hold a self-reference.
+- **`crates/aquamarine-server/src/routes/ai/mcp.rs:25`**, 0 lines, medium risk. The MCP client still introduces itself to every third-party server as clientInfo {name: 'mcp-ruby-client', version: '1.9.0'}, mimicking the removed Rails gem. It should name Aquamarine.
+  - Checked: client_info is sent on initialize and in _meta to third-party servers; no test, doc or comment gives a reason beyond matching the removed Rails client. A server that allowlists the old name is possible but unlikely.
+
+## Duplicated logic
+
+- **`crates/aquamarine-contract/tests/cases/ai.rs:1400`**, 400 lines, low risk. Stub-server lifecycle is copied into dozens of cases (86 `stop.store(true` in ai.rs): make stop/requests Arcs, free_port, spawn, wrap the body in `let result = (|| {..})();`, store stop, join (often twice via `let mut model = None`). A `Stub` guard (port, requests, stop+join on Drop) removes about 10 lines per case and the closure nesting.
+  - Also: `crates/aquamarine-contract/tests/cases/ai.rs:5070`, `crates/aquamarine-contract/tests/cases/ai.rs:6684`, `crates/aquamarine-contract/tests/cases/ai.rs:8001`, `crates/aquamarine-contract/tests/cases/about.rs:613`, `crates/aquamarine-contract/tests/cases/agents.rs:747`, `crates/aquamarine-contract/tests/cases/agents_done.rs:182`
+  - Checked: 86 manual stop/join blocks confirmed. The claim that no Drop guard exists is wrong (mail.rs has Model), but ai.rs uses none; net saving is nearer 400 lines since closure removal mostly just reindents.
+- **`crates/aquamarine-contract/tests/cases/ai.rs:5081`**, 150 lines, low risk. Scripted model turns are hand-written: the full choices/finish_reason/tool_calls JSON (about 49 literals) plus `.map(|a| &*Box::leak(..)).collect()` and `Box::leak(answers.into_boxed_slice())` (26 times). browser::turn already builds the message; a listen_turns(port, .., Vec<Value>) that owns the answers would end both.
+  - Also: `crates/aquamarine-contract/tests/cases/ai.rs:1207`, `crates/aquamarine-contract/tests/cases/ai.rs:2043`, `crates/aquamarine-contract/tests/cases/ai.rs:4899`, `crates/aquamarine-contract/tests/cases/ai.rs:5207`, `crates/aquamarine-contract/tests/cases/ai.rs:5337`, `crates/aquamarine-contract/tests/cases/browser.rs:32`
+  - Checked: 64 Box::leak uses in ai.rs confirmed and browser.rs turn() already builds the same message shape; a helper that owns the answers replaces the boilerplate.
+- **`clients/app/test/extensions.test.tsx:71`**, 110 lines, low risk. communityFetch (with COMMUNITY and settle beside it) is copied into 13 test files. One test helper module would replace them.
+  - Also: `clients/app/test/app.test.tsx:22`, `clients/app/test/extensions/citations.test.ts:20`, `clients/app/test/extensions/entities.test.ts:19`, `clients/app/test/extensions/flashcards.test.ts:20`, `clients/app/test/extensions/goals.test.ts:20`, `clients/app/test/extensions/people.test.ts:26`, `clients/app/test/extensions/saved.test.tsx:35`, `clients/app/test/extensions/studio.test.ts:25`, `clients/app/test/extensions/study.test.ts:20`, `clients/app/test/extensions/subscriptions.test.ts:21`, `clients/app/test/extensions/trackers.test.ts:19`, `clients/app/test/extensions/word_count.test.ts:17`
+  - Checked: grep finds a near-identical communityFetch in all 13 files, with small formatting differences only; no shared helper exists.
+- **`crates/aquamarine-contract/tests/cases/ai.rs:3413`**, 100 lines, low risk. The same `ws.create("/ai/providers", {name: Local, kind: openai, base_url: http://127.0.0.1:{port}/v1, model: llama3})` is repeated about 70 times in ai.rs; a `local_provider(ws, port)` helper would be one line at each.
+  - Also: `crates/aquamarine-contract/tests/cases/ai.rs:5097`, `crates/aquamarine-contract/tests/cases/ai.rs:7749`, `crates/aquamarine-contract/tests/cases/ai.rs:8006`
+  - Checked: grep confirms 73 copies of the Local provider body; some differ by api_key or selected, which a helper must allow for.
+- **`crates/aquamarine-core/src/trust.rs:1`**, 100 lines, medium risk. Core's trust, identity-key messages and IdentityKey are maintained a second time in the desktop app's keys module ('Must match ... byte for byte'). The src-tauri crate could depend on aquamarine-core instead of copying.
+  - Also: `clients/app/src-tauri/src/keys/trust.rs`, `clients/app/src-tauri/src/keys/messages.rs`, `clients/app/src-tauri/src/keys/types.rs`, `crates/aquamarine-core/src/messages.rs:7`, `crates/aquamarine-core/src/types.rs:5`
+  - Checked: Diffed core and desktop trust, messages and types: the shared definitions are the same logic with no recorded reason for copying; chain() differs slightly in signature and desktop-only items would stay. Saving is near 100 lines.
+- **`crates/aquamarine-contract/tests/cases/notes_agents.rs:696`**, 95 lines, low risk. 'Start a workflow, poll /workflows/{id}/runs until the newest run is no longer running' is written separately in notes_agents, marks, notifications (ping), audience_agents, people_pages and context (also research/task_agents). One run_workflow(ws, id, expected_runs) -> run in mod.rs replaces them.
+  - Also: `crates/aquamarine-contract/tests/cases/marks.rs:60`, `crates/aquamarine-contract/tests/cases/notifications.rs:116`, `crates/aquamarine-contract/tests/cases/audience_agents.rs:40`, `crates/aquamarine-contract/tests/cases/context.rs:86`, `crates/aquamarine-contract/tests/cases/research.rs:150`, `crates/aquamarine-contract/tests/cases/task_agents.rs:44`, `crates/aquamarine-contract/tests/cases/people_pages.rs:57`, `crates/aquamarine-contract/tests/cases/resurfacing.rs:171`
+  - Checked: Read the loops: the same start-and-poll with small differences (run count, require done), so the helper needs those as arguments. research.rs's copy is counted here.
+- **`crates/aquamarine-server/src/routes/records.rs:140`**, 80 lines, low risk. strip_comments/RAW_HTML_BLOCK/fence_end re-implement comment stripping that aquamarine-core publish::snapshot already does; the only non-test caller is the stale check, which should call pages::stale (also replacing the inline path/live logic at lines 92-95).
+  - Also: `crates/aquamarine-core/src/markdown/publish.rs:35`, `crates/aquamarine-server/src/routes/pages.rs:329`
+  - Checked: strip_comments has no caller but records.rs:88 and its own test; pages::stale can replace it, though it needs its argument shape adapted since it takes a PageRow.
+- **`clients/app/test/extensions/people.test.ts:37`**, 65 lines, low risk. Every community-extension test hand-rolls the same setup: fakeServer, Store, refresh, ExtensionHost with communityFetch/inlineSandbox, load, install(index.find(id)), enable, settle. One startCommunity(id, serverOptions) helper beside communityFetch would replace all of them.
+  - Also: `clients/app/test/extensions/citations.test.ts:67`, `clients/app/test/extensions/entities.test.ts:28`, `clients/app/test/extensions/flashcards.test.ts:29`, `clients/app/test/extensions/goals.test.ts:43`, `clients/app/test/extensions/people.test.ts:540`, `clients/app/test/extensions/saved.test.tsx:79`, `clients/app/test/extensions/studio.test.ts:34`, `clients/app/test/extensions/study.test.ts:41`, `clients/app/test/extensions/subscriptions.test.ts:32`, `clients/app/test/extensions/trackers.test.ts:38`, `clients/app/test/extensions/word_count.test.ts:28`, `clients/app/test/extensions.test.tsx:2394`
+  - Checked: Read the listed setups: the same fakeServer, Store, ExtensionHost, load, install, enable, settle sequence repeats with only seeding and server options differing.
+- **`crates/aquamarine-server/src/routes/pages/vault.rs:274`**, 55 lines, medium risk. vault.rs re-implements Psych's ScalarScanner (STRINGISH/TIME/DATE/SEXAGESIMAL/FLOAT/INTEGER regexes and reads_as_string) that yaml.rs plain() (lines 632-753) already implements; reads_as_string is essentially 'plain() returns Str'.
+  - Also: `crates/aquamarine-server/src/routes/pages/yaml.rs:632`
+  - Checked: yaml.rs plain() covers the same scalar cases; vault's copy could be matches!(plain(s), Some(Yaml::Str(_))). Edge cases (impossible times, ASCII vs Unicode classes) need the vault yaml_scalar tests.
+- **`clients/app/script/divider-check.mjs:22`**, 50 lines, medium risk. The drive-session harness (find session.json, start Vite, put server/token/account in localStorage, abort /api/v1/live, authed GET, setPrefs through podman psql) is rewritten in divider-check, settings-shift, keys-sweep, touch-walk and readme-shots. Both setPrefs copies also ignore AQUAMARINE_DRIVE_PSQL=local, which drive.mjs supports.
+  - Also: `clients/app/script/keys-sweep.mjs:70`, `clients/app/script/settings-shift.mjs:20`, `clients/app/script/touch-walk.mjs:44`, `clients/app/script/readme-shots.mjs:35`
+  - Checked: Session loading, Vite start, localStorage init, authed GET and setPrefs repeat across these scripts, and setPrefs ignores AQUAMARINE_DRIVE_PSQL=local. Init scripts differ a little, so net cut is about 50.
+- **`clients/app/test/today.test.tsx:619`**, 50 lines, low risk. About 14 tests hand-build the same AI-on store and Today screen (ai_enabled, new Store, refresh, todayScreen with a fresh nav stub, append, wait), and about 7 also hand-type into the box and press Enter. mount() already takes a server, so mount({}, signedIn(), {...server, fetch: ai.fetch}) plus a shared type() helper (now scoped to the second describe) covers them.
+  - Also: `clients/app/test/today.test.tsx:935`, `clients/app/test/today.test.tsx:1027`
+  - Checked: Read the tests: about 15 repeat the AI-on store and screen setup that mount() can already do with a server and custom fetch; the net saving is nearer 50 lines than 60.
+- **`crates/aquamarine-contract/tests/cases/settings.rs:243`**, 50 lines, low risk. settings::listen/listen_answering is a second copy of the loopback listener in ai.rs (listen_raw + read_request): same bind, nonblocking accept loop and Content-Length read. listen can be listen_raw with a closure that returns the 200.
+  - Also: `crates/aquamarine-contract/tests/cases/ai.rs:4236`, `crates/aquamarine-contract/tests/cases/ai.rs:4282`
+  - Checked: listen_raw shares Delivery and pushes each request the same way, so listen and listen_answering can be a closure returning the 200.
+- **`crates/aquamarine-server/src/routes/ai/toolbox/device.rs:1039`**, 48 lines, low risk. Two tests spell out every Toolbox field by hand (1039-1068, 1104-1133) although `bare()` at line 412 builds exactly that toolbox; use `Toolbox { reads, read, read_kinds, ..bare(..) }` / `{ device, ..bare(..) }`.
+  - Also: `crates/aquamarine-server/src/routes/ai/toolbox/device.rs:1104`, `crates/aquamarine-server/src/routes/ai/toolbox/device.rs:412`
+  - Checked: Compared both test literals with bare(): every other field is identical, and child test modules can use struct update.
+- **`clients/app/script/mockup-kit/test.mjs:54`**, 45 lines, medium risk. The server start (free port, throwaway database, env, /up wait), the SQL that seeds identity/user/account/session, and the navigation-token route are copied from click-walk.mjs; drive.mjs has a third copy of the seed SQL. A shared helper module would hold them once.
+  - Also: `clients/app/script/click-walk.mjs:58`, `clients/app/script/click-walk.mjs:114`, `clients/app/script/click-walk.mjs:600`, `clients/app/script/drive.mjs:182`
+  - Checked: The copies are real; test.mjs says it starts the app as click-walk does. A shared helper must keep click-walk's local psql option; net cut is smaller than claimed.
+- **`.github/workflows/release.yml:87`**, 45 lines, low risk. The same pnpm setup, Node 22 setup with pnpm cache, and install steps are repeated in seven jobs across ci, image, loops and release. A composite action like .github/actions/rust would hold the versions and SHAs once.
+  - Also: `.github/workflows/ci.yml:284`, `.github/workflows/ci.yml:357`, `.github/workflows/image.yml:47`, `.github/workflows/loops.yml:54`, `.github/workflows/release.yml:178`, `.github/workflows/release.yml:304`
+  - Checked: Seven jobs repeat the pnpm and Node 22 setup with the same SHAs, and .github/actions/rust is precedent. After the composite action itself the net cut is about 45; dependabot.yml needs its directory too.
+- **`clients/app/test/extensions.test.tsx:303`**, 45 lines, medium risk. Mount a Solid component into a fresh div with try/finally dispose+remove is hand-written about 15 times; @solidjs/testing-library (already imported for fireEvent) has render/cleanup.
+  - Also: `clients/app/test/extensions.test.tsx:334`, `clients/app/test/extensions.test.tsx:390`, `clients/app/test/extensions.test.tsx:405`, `clients/app/test/extensions.test.tsx:420`, `clients/app/test/extensions.test.tsx:443`, `clients/app/test/extensions.test.tsx:465`, `clients/app/test/extensions.test.tsx:705`, `clients/app/test/extensions.test.tsx:798`, `clients/app/test/extensions.test.tsx:936`, `clients/app/test/extensions.test.tsx:1045`, `clients/app/test/extensions.test.tsx:1406`, `clients/app/test/extensions.test.tsx:1675`, `clients/app/test/extensions.test.tsx:1844`, `clients/app/test/extensions.test.tsx:1898`, `clients/app/test/extensions.test.tsx:1928`, `clients/app/test/extensions.test.tsx:2039`
+  - Checked: render(() => ...) with a fresh div and dispose is hand-written at the listed tests; testing-library render/unmount would replace it, though vitest has no globals so cleanup must be called or wired in setup.
+- **`crates/aquamarine-contract/tests/cases/ai.rs:16893`**, 45 lines, low risk. run_workflows_job() re-implements mod::run_job(env, "WorkflowsDueJob", {}), which workflows_job() (line 11609) already calls; the waited() closure in workflow_encrypted_workspace hand-rolls the same insert-and-poll, and workflow_due inserts the job by hand too.
+  - Also: `crates/aquamarine-contract/tests/cases/ai.rs:11609`, `crates/aquamarine-contract/tests/cases/ai.rs:16775`, `crates/aquamarine-contract/tests/cases/ai.rs:11477`, `crates/aquamarine-contract/tests/cases/mod.rs:155`
+  - Checked: run_workflows_job is the same insert-and-wait as mod::run_job, already wrapped by workflows_job(); the waited() closure repeats it, and workflow_due only shares the insert.
+- **`crates/aquamarine-contract/tests/cases/ai.rs:14293`**, 45 lines, low risk. Seven cases hand-write the stub 'answer a tool call until the request holds role:tool, then reply' with Box::leak; one listen_tool_then_reply(port, call) helper covers them.
+  - Also: `crates/aquamarine-contract/tests/cases/ai.rs:14570`, `crates/aquamarine-contract/tests/cases/ai.rs:14851`, `crates/aquamarine-contract/tests/cases/ai.rs:16068`, `crates/aquamarine-contract/tests/cases/ai.rs:16142`, `crates/aquamarine-contract/tests/cases/ai.rs:14991`, `crates/aquamarine-contract/tests/cases/ai.rs:16249`
+  - Checked: Read all seven closures: same branch on role:tool, differing only in the tool call and reply, so one helper covers them.
+- **`crates/aquamarine-contract/tests/cases/sealed.rs:345`**, 45 lines, low risk. Seal {title, body} with the pages key and POST /pages with status 201 is written out about eight times. A post_sealed_page(ws, key, title, body) -> id helper covers them.
+  - Also: `crates/aquamarine-contract/tests/cases/sealed.rs:154`, `crates/aquamarine-contract/tests/cases/sealed.rs:260`, `crates/aquamarine-contract/tests/cases/sealed.rs:266`, `crates/aquamarine-contract/tests/cases/sealed.rs:386`, `crates/aquamarine-contract/tests/cases/sealed.rs:930`, `crates/aquamarine-contract/tests/cases/sealed.rs:1425`, `crates/aquamarine-contract/tests/cases/sealed.rs:1610`
+  - Checked: Read the sites: seal then POST /pages repeats, but several are short and differ in kind or extra fields, so the saving is below 60.
+- **`crates/aquamarine-contract/tests/cases/slack.rs:40`**, 45 lines, low risk. Six stand-in servers each repeat the same `stop` + `listener: Option<JoinHandle>` fields and an identical Drop (store stop, join). One guard type returned by ai::listen_raw would replace them all, and the hand-written stop/join at slack.rs:411-412.
+  - Also: `crates/aquamarine-contract/tests/cases/sources.rs:66`, `crates/aquamarine-contract/tests/cases/sync_retries.rs:74`, `crates/aquamarine-contract/tests/cases/mail.rs:56`, `crates/aquamarine-contract/tests/cases/mail.rs:270`, `crates/aquamarine-contract/tests/cases/integrations.rs:496`
+  - Checked: Read all six Drop impls: identical store-stop-then-join over the handle returned by ai::listen_raw; push.rs's Drop differs and is not counted.
+- **`crates/aquamarine-core/src/agent.rs:681`**, 45 lines, medium risk. The server's DeviceNotes::prompt and DeviceContext::prompt write the same <device_notes>/<device_context> text, sentence for sentence, as core's device_run_text. The server could build core's types and call one formatter (the TS copy stays).
+  - Also: `crates/aquamarine-server/src/routes/workflows.rs:2786`, `crates/aquamarine-server/src/routes/ai/toolbox/device.rs:308`
+  - Checked: Compared all three: DeviceNotes::prompt and DeviceContext::prompt match device_run_text's wording; the server never renders records there (text sends refuse them), so core covers it with empty instructions, no memory and no now_line, after converting the server types.
+- **`crates/aquamarine-contract/tests/cases/auth.rs:437`**, 40 lines, low risk. The same 'POST JSON to /api/v1/... from its own client address' call_out (Accept, Content-Type, X-Forwarded-For headers, body.to_string()) is written out six times in auth.rs. One helper post_from(env, path, &body, ip) replaces them all.
+  - Also: `crates/aquamarine-contract/tests/cases/auth.rs:577`, `crates/aquamarine-contract/tests/cases/auth.rs:621`, `crates/aquamarine-contract/tests/cases/auth.rs:652`, `crates/aquamarine-contract/tests/cases/auth.rs:730`, `crates/aquamarine-contract/tests/cases/auth.rs:765`
+  - Checked: Read all six sites: same method, three headers and serialised body, differing only in path, body and address; a helper at about 3 lines a call saves about 40.
+- **`clients/app/test/find.test.ts:19`**, 38 lines, low risk. The jsdom Range.getClientRects/getBoundingClientRect polyfill is pasted about 20 times across the tests (11 in pages.test.tsx alone); test/setup.ts is the place for it.
+  - Also: `clients/app/test/pages.test.tsx:25`, `clients/app/test/pages.test.tsx:323`, `clients/app/test/pages.test.tsx:357`, `clients/app/test/pages.test.tsx:376`, `clients/app/test/palette.test.tsx:90`, `clients/app/test/note_keys.test.tsx:10`, `clients/app/test/note_find.test.tsx:13`, `clients/app/test/suggest_apply.test.tsx:24`, `clients/app/test/suggest_tabs.test.tsx:46`, `clients/app/test/extensions.test.tsx:5380`
+  - Checked: 21 grep hits; all but suggest_after are the identical two-line ??= polyfill. Moving it to setup.ts makes it global for every test file, so run the suite, and guard for files without Range. pages.test.tsx lines 282 and 295 delete the methods after overriding them, so those two tests must restore the previous value instead.
+- **`clients/app/test/ai_anchored.test.tsx:596`**, 35 lines, low risk. The calendar Shift+click picking steps (pick three, unpick, empty-slot drag, Escape, plain click, Shift+Space) are copied line for line in the wide and narrow AI tests, and openCanvas is identical in both files. Move both into shared test helpers, keeping both layouts' assertions.
+  - Also: `clients/app/test/ai_answer.test.tsx:300`, `clients/app/test/ai_anchored.test.tsx:728`, `clients/app/test/ai_answer.test.tsx:684`
+  - Checked: Read both files: the picking steps are line-for-line copies. Share them as a helper rather than dropping a run, so both layouts stay covered.
+- **`crates/aquamarine-contract/tests/cases/ai.rs:12819`**, 33 lines, low risk. The same generate_series INSERT seeding 23/24 earlier workflow runs is written four times; a seed_runs(env, ws, workflow, n, context) helper covers all.
+  - Also: `crates/aquamarine-contract/tests/cases/ai.rs:12893`, `crates/aquamarine-contract/tests/cases/ai.rs:13087`, `crates/aquamarine-contract/tests/cases/ai.rs:15189`
+  - Checked: Read all four inserts: they differ only in prompt, context and count, which a helper can take.
+- **`crates/aquamarine-contract/tests/cases/settings.rs:889`**, 30 lines, low risk. 'GET /me as the invitee, read invitations/0/id, POST accept' is written four times; one accept_invitation(env, token, account) helper.
+  - Also: `crates/aquamarine-contract/tests/cases/settings.rs:517`, `crates/aquamarine-contract/tests/cases/settings.rs:958`, `crates/aquamarine-contract/tests/cases/settings.rs:1063`
+  - Checked: The GET /me then accept sequence repeats; the site near line 1063 does more than accept, so slightly less goes.
+- **`clients/app/test/sync_sealed_devices.test.ts:13`**, 28 lines, low risk. The random-outage harness is copied: random(seed) in three files, the 'run that ended writes and hears nothing' storage view plus fetch in sync_model, sync_sealed and sync_sealed_devices, and the shared-device_key vi.mock in the two sealed files and offline_keys. Put them in one test helper module.
+  - Also: `clients/app/test/sync_sealed.test.ts:15`, `clients/app/test/sync_model.test.js:43`, `clients/app/test/offline_keys.test.ts:14`
+  - Checked: Read the four files: random(seed), the dead-run storage view and the device_key mock are copied; vi.mock must stay in each file, so the saving is smaller.
+- **`crates/aquamarine-contract/tests/cases/agents_done.rs:22`**, 28 lines, low risk. paused() and capped() each hand-copy agents.rs's with_model() (enable AI, add an unreachable provider) and add_agent() (post /settings/agents, find the id). Make those two pub(super) and call them.
+  - Also: `crates/aquamarine-contract/tests/cases/agents_done.rs:82`, `crates/aquamarine-contract/tests/cases/agents.rs:1106`, `crates/aquamarine-contract/tests/cases/agents.rs:1185`
+  - Checked: paused() and capped() repeat with_model() and add_agent() from agents.rs line for line in effect; making those pub(super) covers them.
+- **`crates/aquamarine-server/src/routes/ai/workspace/study_agents.rs:46`**, 28 lines, low risk. Six pass modules spell out the same Tool literal (input_schema empty object, write: true, server/remote_name/extension: None). One Tool::pass(name, description) constructor removes it.
+  - Also: `crates/aquamarine-server/src/routes/ai/workspace/task_agents.rs:82`, `crates/aquamarine-server/src/routes/ai/workspace/studio_agents.rs:54`, `crates/aquamarine-server/src/routes/ai/workspace/dev_agents.rs:35`, `crates/aquamarine-server/src/routes/ai/workspace/people_pages.rs:36`, `crates/aquamarine-server/src/routes/ai/workspace/resurfacing.rs:24`
+  - Checked: The six tools() literals differ only in name and description; net of a constructor the saving is about 28 lines.
+- **`crates/aquamarine-contract/tests/cases/ai.rs:1312`**, 25 lines, low risk. 'Workspace with AI on' is re-written in several case files (three more private fn enabled, and ~34 inline UPDATE users SET ai_enabled = true). Move it to the harness, e.g. Env::ai_workspace().
+  - Also: `crates/aquamarine-contract/tests/cases/workflow_versions.rs:11`, `crates/aquamarine-contract/tests/cases/runs_on_auto.rs:12`, `crates/aquamarine-contract/tests/cases/device_records.rs:9`, `crates/aquamarine-contract/tests/cases/agents_done.rs:22`, `crates/aquamarine-contract/tests/cases/about.rs:618`, `crates/aquamarine-contract/tests/cases/ai.rs:1313`, `crates/aquamarine-contract/tests/cases/browser.rs:92`, `crates/aquamarine-contract/tests/cases/context.rs:67`, `crates/aquamarine-contract/tests/cases/reviewer.rs:13`
+  - Checked: Three case files define their own identical fn enabled although ai::enabled is already pub(super), so it can be reused without a new harness method.
+- **`crates/aquamarine-contract/tests/cases/calendar.rs:500`**, 25 lines, low risk. serve_feed is a second hand-rolled loopback HTTP listener (bind, nonblocking accept loop, read head). super::ai::listen_raw already does this and passes the request head, so only the status/body choice is needed.
+  - Also: `crates/aquamarine-contract/tests/cases/ai.rs:4236`
+  - Checked: listen_raw is pub(super), passes the request head and takes the whole response, so only the status and body choice stays; the closure must lowercase the head itself.
+- **`crates/aquamarine-contract/tests/cases/search_first.rs:27`**, 25 lines, low risk. The 'HTTP/1.1 200 OK, Content-Type: application/json, Content-Length, Connection: close' reply is formatted by hand in many stand-ins although slack::http(&Value) does exactly it.
+  - Also: `crates/aquamarine-contract/tests/cases/slack.rs:57`, `crates/aquamarine-contract/tests/cases/ai_honest_reply.rs:182`, `crates/aquamarine-contract/tests/cases/ai_records.rs:49`, `crates/aquamarine-contract/tests/cases/mcp.rs:1961`, `crates/aquamarine-contract/tests/cases/agents.rs:763`
+  - Checked: Stand-ins format the same 200 JSON response that slack::http already builds.
+- **`crates/aquamarine-contract/tests/cases/agents.rs:893`**, 24 lines, low risk. agent_change() re-writes run_change()'s two INSERTs; it is run_change(ws, workflow, json!({"unattended":true,"saves":saves}), "tasks_create", json!({"title":title})) with a different prompt/summary that no assertion reads.
+  - Also: `crates/aquamarine-contract/tests/cases/agents.rs:46`
+  - Checked: Compared both: run_change does the same two INSERTs and agent_change's prompt and summary are not asserted by workflow_levels.
+- **`crates/aquamarine-server/src/routes/extension_records.rs:724`**, 24 lines, low risk. Local well_formed() re-implements aquamarine_core::crypto::well_formed (used by extension_files, extension_encryptions, keys, workflow_keys). Only difference: the local one also accepts padded base64. sealed.rs imports the local one.
+  - Also: `crates/aquamarine-core/src/crypto.rs:95`, `crates/aquamarine-server/src/routes/sealed.rs:9`
+  - Checked: core crypto::well_formed checks the same format; the local one also accepts padding and trailing bits, which the core encoder never produces. Its tests move or go with it.
+- **`clients/app/test/ink.test.ts:50`**, 22 lines, low risk. Setting up sealed calendar events (keys.ready, person, identityKey, identityIndex, grant calendar_events, encrypted flag, trustApproval) is copied in several tests; account_key_fixture.ts already has encryptPages for notes and could hold this.
+  - Also: `clients/app/test/extensions.test.tsx:2690`, `clients/app/test/extensions.test.tsx:2788`, `clients/app/test/offline_keys.test.ts:210`, `clients/app/test/sealing_guards.test.ts:23`
+  - Checked: The grant and identity setup repeats in the listed tests with small differences (encrypted map, extra steps), so a helper takes parameters and saves less than claimed.
+- **`crates/aquamarine-contract/tests/cases/ai.rs:14347`**, 22 lines, low risk. Tool names are re-extracted inline in four places although tool_names() (line 4867) does exactly that.
+  - Also: `crates/aquamarine-contract/tests/cases/ai.rs:14472`, `crates/aquamarine-contract/tests/cases/ai.rs:14541`, `crates/aquamarine-contract/tests/cases/ai.rs:7940`, `crates/aquamarine-contract/tests/cases/ai.rs:4867`
+  - Checked: The three inline extractions at 14347, 14472 and 14541 and the one at 7940 match the body of the existing tool_names().
+- **`crates/aquamarine-contract/tests/cases/mcp.rs:505`**, 22 lines, low risk. A tools/call made with a narrowed token and expected to be refused is built by hand with post(.., json!({jsonrpc..}).to_string()) seven times, since rpc() insists on 200. A call_as(env, ws, token, name, args) helper covers all.
+  - Also: `crates/aquamarine-contract/tests/cases/mcp.rs:494`, `crates/aquamarine-contract/tests/cases/mcp.rs:663`, `crates/aquamarine-contract/tests/cases/mcp.rs:784`, `crates/aquamarine-contract/tests/cases/mcp.rs:828`, `crates/aquamarine-contract/tests/cases/mcp.rs:2565`, `crates/aquamarine-contract/tests/cases/mcp.rs:513`
+  - Checked: About six refused tools/call requests are built by hand because rpc() asserts 200; line 505 is a resources/read and not one of them.
+- **`crates/aquamarine-contract/tests/cases/signin.rs:481`**, 22 lines, low risk. subject_code(email) is private, so 'mail::to(..).subject.rsplit(' ').next()' is re-written in settings.rs (twice), keys.rs and auth.rs (four times). Make it pub(super).
+  - Also: `crates/aquamarine-contract/tests/cases/settings.rs:816`, `crates/aquamarine-contract/tests/cases/settings.rs:1238`, `crates/aquamarine-contract/tests/cases/keys.rs:1297`, `crates/aquamarine-contract/tests/cases/auth.rs:472`, `crates/aquamarine-contract/tests/cases/auth.rs:533`, `crates/aquamarine-contract/tests/cases/auth.rs:634`
+  - Checked: subject_code is private and its expression is repeated at the listed sites.
+- **`crates/aquamarine-contract/tests/cases/workflow_requests.rs:29`**, 22 lines, low risk. The same `fn uuid(&str) -> Result<Uuid, String>` is defined in eight case files (and written inline in many more). One copy in cases/mod.rs would do.
+  - Also: `crates/aquamarine-contract/tests/cases/task_agents.rs:19`, `crates/aquamarine-contract/tests/cases/resurfacing.rs:15`, `crates/aquamarine-contract/tests/cases/audience_agents.rs:22`, `crates/aquamarine-contract/tests/cases/capture_requests.rs:113`, `crates/aquamarine-contract/tests/cases/people_pages.rs:21`, `crates/aquamarine-contract/tests/cases/agents.rs:1198`, `crates/aquamarine-contract/tests/cases/services.rs:153`
+  - Checked: grep shows eight equivalent `fn uuid` helpers in tests/cases; one shared copy in cases/mod.rs replaces them.
+- **`crates/aquamarine-server/src/check.rs:128`**, 22 lines, low risk. check.rs hand-rolls percent_decode although the server already uses aquamarine_core::markdown::percent_decode (json_schema.rs). The core one returns None for a malformed escape instead of keeping it, which the `if let` at the only call accepts.
+  - Also: `crates/aquamarine-core/src/markdown/note_links.rs:43`
+  - Checked: The one caller only adds the decoded password to the redaction list; the core function does the same for valid escapes. url does leave a malformed % as typed, so only such a password would differ (no decoded variant added).
+- **`clients/app/src-tauri/src/keys/mod.rs:1102`**, 20 lines, low risk. keys_workflow_key is keys_workflow_keys with one request (statement_many of one equals statement, as its test asserts). Both Rust commands and the workflowKey/workflowKeys pairs in the TS backend repeat the same flow; keep the plural one.
+  - Also: `clients/app/src-tauri/src/keys/mod.rs:1129`, `clients/app/src/account_keys.ts:200`, `clients/app/src/collection_keys.ts:661`, `clients/app/src-tauri/src/lib.rs:205`
+  - Checked: statement_many returns statement() for one grant and the rest of the flow is the same. The removal also touches build.rs, lib.rs, capabilities/keys.json and the test stub.
+- **`clients/app/src/extensions/frame.js:408`**, 20 lines, medium risk. tagPicker repeats chipChooser: the same wrap, chips list, remove button, hidden inputs, paint(), picked(), Backspace pop, focusOnTap and replaceWith. chipChooser with a chip-class option and a free-text add hook covers tags.
+  - Also: `clients/app/src/extensions/frame.js:478`
+  - Checked: The two share wrap, chips, paint and keyboard code; tags add colours, free text, submit capture and input cloning, which the merged helper must keep.
+- **`clients/app/src/screens/settings/calendar_feeds.tsx:86`**, 20 lines, low risk. remove() in calendar feeds and Runners hand-rolls holdDelete (settle/settled promise, current() check, undoWindow().then(commit), deleteNote with an undo that throws). Agents, launch list and access requests already use holdDelete for the same thing; hide/show/commit is all these two need. Only difference is the 'already removed' vs 'already deleted' wording.
+  - Also: `clients/app/src/screens/settings/runners.tsx:55`, `clients/app/src/screens/settings/runners.tsx:73`, `clients/app/src/notify.ts:660`
+  - Checked: Read both remove() functions and holdDelete: same settle/undo/commit logic, only the refusal wording differs, and no test asserts it. Each keeps its held map and onCleanup using holdDelete's returned commit.
+- **`clients/app/test/canvas_surface.test.tsx:60`**, 20 lines, low risk. A dozen places build a MouseEvent and define pointerType/pointerId by hand (send, palm, hover, mouse, touch) beside the finger()/pointer() helpers, and the canvas-to-screen `screen(x,y)` lambda is redefined eight times. One pointerEvent() and one screenAt(surface) helper would replace them.
+  - Also: `clients/app/test/canvas_surface.test.tsx:85`, `clients/app/test/canvas_surface.test.tsx:241`, `clients/app/test/canvas_surface.test.tsx:497`, `clients/app/test/canvas_surface.test.tsx:823`, `clients/app/test/canvas_surface.test.tsx:871`, `clients/app/test/canvas_surface.test.tsx:930`, `clients/app/test/canvas_surface.test.tsx:956`, `clients/app/test/canvas_surface.test.tsx:985`, `clients/app/test/canvas_surface.test.tsx:999`, `clients/app/test/canvas_surface.test.tsx:1011`, `clients/app/test/canvas_surface.test.tsx:1031`, `clients/app/test/canvas_surface.test.tsx:239`
+  - Checked: Read the hits: 13 hand-built pointer events and 8 copies of screen(x,y). A helper is worthwhile, but the screen lambdas save almost no lines.
+- **`clients/app/test/palette.test.tsx:17`**, 20 lines, low risk. The jsdom PointerEvent polyfill (and a FakePointer class) is copied into eight test files; move it to test/setup.ts.
+  - Also: `clients/app/test/pen_check.test.tsx:51`, `clients/app/test/blocks.test.ts:589`, `clients/app/test/ai_anchored.test.tsx:29`, `clients/app/test/ai_answer.test.tsx:24`, `clients/app/test/ai_reopen.test.tsx:16`, `clients/app/test/canvas_ink_layer.test.tsx:17`, `clients/app/test/text_sent.test.tsx:16`
+  - Checked: Read the copies: five near-identical PointerEvent polyfills plus palette's one-liner can move to setup.ts; the FakePointer classes in pen_check and canvas_ink_layer are dispatch helpers and are a smaller part.
+- **`crates/aquamarine-contract/tests/cases/ai.rs:2619`**, 20 lines, low risk. proposal(), event_proposal(), proposed() and an inline insert in repeating_event_delete are the same INSERT INTO ai_actions; the first two and the inline one are proposed(ws, run, tool, args) with another summary that no assertion depends on.
+  - Also: `crates/aquamarine-contract/tests/cases/ai.rs:2933`, `crates/aquamarine-contract/tests/cases/ai.rs:2673`
+  - Checked: Read all four inserts: only tool, arguments and summary differ. proposed() takes a Uuid run while one proposal() call passes None, so its signature needs Option.
+- **`crates/aquamarine-contract/tests/cases/extensions.rs:450`**, 20 lines, low risk. records_tokens and files hand-insert an extension's session; super::calendar::extension_session(ws, extension, scopes) does exactly this (the session name is not asserted).
+  - Also: `crates/aquamarine-contract/tests/cases/extensions.rs:844`, `crates/aquamarine-contract/tests/cases/calendar.rs:339`
+  - Checked: Both inserts match extension_session apart from the session name and token length, which neither case asserts.
+- **`crates/aquamarine-contract/tests/cases/notes_agents.rs:728`**, 20 lines, low risk. Reading the changes that wait in GET /needs (items[].actions flattened) is written four times: waiting_in_needs here, audience_agents.rs waiting() and existing_records.rs and people_pages.rs proposed(). One helper, filtered by the caller.
+  - Also: `crates/aquamarine-contract/tests/cases/audience_agents.rs:71`, `crates/aquamarine-contract/tests/cases/existing_records.rs:23`, `crates/aquamarine-contract/tests/cases/people_pages.rs:78`
+  - Checked: The /needs flatten is repeated in four files with different filters and maps; a shared helper returning the actions saves less than claimed.
+- **`crates/aquamarine-runner/src/coding/github.rs:125`**, 20 lines, low risk. GitHub::repo repeats get_json's whole request, status matching, error strings and JSON read. `let body = self.get_json(&format!("/repos/{name}"), name).await?;` gives the same behaviour and messages.
+  - Also: `crates/aquamarine-runner/src/coding/github.rs:177`
+  - Checked: repo() and get_json() have the same request, status arms, error strings and body read with what=name; one get_json call replaces lines 125-146.
+- **`crates/aquamarine-server/src/auth.rs:1219`**, 20 lines, low risk. Hex encoding (and SHA-256-to-hex) is re-written with format!("{b:02x}") in many places although auth::hex and aquamarine_core::crypto::sha256_hex exist; auth::token_digest is itself sha256_hex.
+  - Also: `crates/aquamarine-core/src/crypto.rs:133`, `crates/aquamarine-server/src/auth.rs:927`, `crates/aquamarine-server/src/key_ring.rs:54`, `crates/aquamarine-server/src/webhooks.rs:318`, `crates/aquamarine-server/src/verifier.rs:102`, `crates/aquamarine-server/src/routes/sessions.rs:396`, `crates/aquamarine-server/src/routes/published/page.rs:62`, `crates/aquamarine-server/src/routes/settings_passkeys.rs:130`, `crates/aquamarine-server/src/routes/ai/mail.rs:266`, `crates/aquamarine-server/src/routes/ai/actions/reply.rs:370`, `crates/aquamarine-server/src/key_ring.rs:51`, `crates/aquamarine-server/src/routes/sessions.rs:390`, `crates/aquamarine-server/src/webhooks.rs:315`, `crates/aquamarine-server/src/verifier.rs:99`
+  - Checked: Read every listed site: each repeats hex formatting that auth::hex or core sha256_hex already does, about 3 lines saved apiece; the truncated single-line ones save nothing.
+- **`crates/aquamarine-server/src/routes/ai/rule_passes.rs:467`**, 20 lines, low risk. rule_passes::folder_paths and merges::folder_path both walk parent_id to build a note's folder titles (with the same 32 cap); merges could use folder_paths(..).get(parent).
+  - Also: `crates/aquamarine-server/src/routes/ai/merges.rs:117`
+  - Checked: The two walk the same chain with the same cap; folder_paths also skips archived and non-folder rows, so check that difference when swapping.
+- **`crates/aquamarine-server/src/routes/ai/workspace.rs:2285`**, 20 lines, low risk. The note-body arms repeat the same three steps: lock + refuse canvas, read `body` with the SEALED_CHANGE refusal (2291, 2321, 2384), and save_page with only `body` (2301-2311, 2355-2365, 2395-2405). Two helpers (body_of(&current), save_body(conn,..,page,body)) remove it.
+  - Checked: The arms repeat the lock/canvas check, sealed-body read and body-only save_page; net of two helpers the saving is nearer 20 lines.
+- **`clients/app/script/widget-sweep.mjs:253`**, 18 lines, low risk. The vite server + chromium launch block is written three times, and the localStorage sign-in init script four times (the e-ink init script twice). One open() helper and one signIn() function would do.
+  - Also: `clients/app/script/widget-sweep.mjs:315`, `clients/app/script/widget-sweep.mjs:455`, `clients/app/script/widget-sweep.mjs:236`, `clients/app/script/widget-sweep.mjs:271`, `clients/app/script/widget-sweep.mjs:347`, `clients/app/script/widget-sweep.mjs:479`
+  - Checked: The Vite and Chromium launch appears in insets, screens and sweep, and the sign-in init script four times. Script-only.
+- **`clients/app/test/text_merge.test.ts:96`**, 18 lines, low risk. The same fetch wrapper (the real server records a change for each write, the fake does not, so wrap fetch and call server.change) is written twice in this file and again in other sync tests. It belongs as one option or helper in fake_server.js.
+  - Also: `clients/app/test/text_merge.test.ts:180`, `clients/app/test/sync_sealed_devices.test.ts:50`, `clients/app/test/sync_model.test.js:23`
+  - Checked: Read both wrappers in text_merge and the ones in sync_sealed_devices and sync_model (the last is broader): the same fake-server gap is patched four times, so one helper in fake_server.js replaces them.
+- **`crates/aquamarine-contract/tests/cases/keys.rs:1209`**, 18 lines, low risk. stored_key() and member_key() (keys.rs:203-224) hand-write the same identity_keys INSERT. member_key is identity + member + stored_key(env, identity).
+  - Checked: stored_key and member_key run the identical identity_keys INSERT, and member_key can call stored_key after adding the member.
+- **`crates/aquamarine-contract/tests/cases/notes_agents.rs:677`**, 18 lines, low risk. age_edits() and body() are copies of marks.rs age_edits(env, ws, 10) and body(); make those pub(super).
+  - Also: `crates/aquamarine-contract/tests/cases/marks.rs:47`, `crates/aquamarine-contract/tests/cases/marks.rs:79`, `crates/aquamarine-contract/tests/cases/notes_agents.rs:716`
+  - Checked: body() is identical to marks.rs and age_edits is marks' age_edits with 10 minutes.
+- **`crates/aquamarine-contract/tests/cases/sealed.rs:1360`**, 18 lines, low risk. mcp_text() rebuilds mcp::rpc() (same JSON-RPC body, same four headers, asserts 200). It is rpc(ws, token, method, params)?.at(pointer).
+  - Also: `crates/aquamarine-contract/tests/cases/mcp.rs:132`
+  - Checked: mcp::rpc is pub(super), sends the same body and four headers and asserts 200.
+- **`crates/aquamarine-server/src/routes/ink.rs:288`**, 18 lines, low risk. The lookup of a collection's key version in extension_installs.encrypted_collections (optionally FOR SHARE) is written here, in sealed::version, extension_records::match_current_key and keys::install_version.
+  - Also: `crates/aquamarine-server/src/routes/sealed.rs:28`, `crates/aquamarine-server/src/routes/extension_records.rs:784`, `crates/aquamarine-server/src/routes/keys.rs:1114`
+  - Checked: sealed::version and ink::key_version are the same query and match_current_key repeats it; install_version returns a different shape and stays.
+- **`clients/app/src/canvas/export.ts:121`**, 17 lines, medium risk. wrap() and wrapRuns() both break words to a width and add an ellipsis. The app calls wrap() only with max 1 (plainLine), which wrapRuns with a single plain run can do.
+  - Also: `clients/app/src/canvas/export.ts:180`, `clients/app/src/canvas/export.ts:258`
+  - Checked: wrap() has one app caller with max 1; wrapRuns can do it if newlines are split first, and the two wrap() tests need rewriting.
+- **`clients/app/test/extensions.test.tsx:2441`**, 17 lines, low risk. 'Start the app again': new Store on the same storage, refresh, new ExtensionHost, load, settle twice is repeated in five tests.
+  - Also: `clients/app/test/extensions.test.tsx:2532`, `clients/app/test/extensions.test.tsx:2567`, `clients/app/test/extensions.test.tsx:2597`, `clients/app/test/extensions.test.tsx:2828`
+  - Checked: Read the sites: the same new Store, refresh, new ExtensionHost, load, settle, settle block repeats with only the storage differing.
+- **`crates/aquamarine-contract/tests/cases/ai.rs:310`**, 17 lines, low risk. tasks_proposed_once and workflow_device_loop both copy 'add an interval start, backdate next_run_at, claim, run with loop:device'.
+  - Also: `crates/aquamarine-contract/tests/cases/ai.rs:503`
+  - Checked: Both cases contain the same add-start, backdate, claim and run block.
+- **`crates/aquamarine-core/src/note_write/log.rs:34`**, 17 lines, low risk. log.rs keeps its own weekday list (full and short names) next to typo::WEEKDAYS and phrases::day_name, which maps the short forms. The copy omits 'weds'.
+  - Also: `crates/aquamarine-core/src/dates/phrases.rs:149`, `crates/aquamarine-core/src/typo.rs:1`, `crates/aquamarine-core/src/note_write/log.rs:510`
+  - Checked: phrases::day_name accepts the same full and short forms (plus weds); log.rs also builds with only the agent feature, so the helper has to move to typo.rs, which is ungated.
+- **`crates/aquamarine-server/src/routes/ai/self_tuning.rs:354`**, 17 lines, low risk. sets_count re-runs dismissed()'s query to count the distinct runs that dismissed() already collects; dismissed() can return the count with the tools.
+  - Checked: sets_count is dismissed()'s query as a count (without the redundant filter), and dismissed() already holds the run set.
+- **`crates/aquamarine-contract/tests/cases/research.rs:129`**, 16 lines, low risk. age_edits(), run() and body() are copies of the helpers in notes_agents.rs / marks.rs.
+  - Also: `crates/aquamarine-contract/tests/cases/notes_agents.rs:677`, `crates/aquamarine-contract/tests/cases/notes_agents.rs:716`, `crates/aquamarine-contract/tests/cases/marks.rs:47`
+  - Checked: age_edits and body are exact copies; run() is already counted under the run_workflow finding.
+- **`crates/aquamarine-server/src/routes/ai/workspace/task_agents.rs:268`**, 16 lines, low risk. own_tool is written twice (study_agents::own_tool is already pub to ai and used by dev_agents and studio_agents), and people_pages and resurfacing inline the same own_tools().find().
+  - Also: `crates/aquamarine-server/src/routes/ai/workspace/study_agents.rs:112`, `crates/aquamarine-server/src/routes/ai/workspace/people_pages.rs:184`, `crates/aquamarine-server/src/routes/ai/workspace/resurfacing.rs:95`
+  - Checked: own_tool is identical in task_agents and study_agents, and people_pages and resurfacing inline the same lookup.
+- **`clients/app/test/extension_late_toast.test.ts:23`**, 15 lines, low risk. Three files paste the same fake extension index/manifest/main.js fetch, the host load/install/enable sequence and the platform.js mock. One `startProbe(manifest, code)` helper would serve them.
+  - Also: `clients/app/test/extension_list_more.test.ts:23`, `clients/app/test/extension_crud_views.test.ts:29`, `clients/app/test/extension_late_toast.test.ts:9`, `clients/app/test/extension_list_more.test.ts:11`, `clients/app/test/extension_crud_views.test.ts:12`
+  - Checked: Read all three files: the fetch stub and load/install/enable sequence are the same; vi.mock must stay per file.
+- **`crates/aquamarine-contract/tests/cases/mcp.rs:1006`**, 15 lines, low risk. tasks_blocked_snoozed's `titles` and tasks_assignee's `listed` closures are identical (tasks_list, collect titles, sort); tasks_list_days does the same inline. One titles(ws, args) helper.
+  - Also: `crates/aquamarine-contract/tests/cases/mcp.rs:1069`, `crates/aquamarine-contract/tests/cases/mcp.rs:1149`
+  - Checked: The two closures are identical and tasks_list_days does the same collect and sort inline; one helper saves about 15.
+- **`crates/aquamarine-contract/tests/cases/runner.rs:32`**, 15 lines, low risk. as_token() is keys::call() (keys.rs:64) with env taken from ws; make keys::call pub(super) and use it.
+  - Also: `crates/aquamarine-contract/tests/cases/keys.rs:64`
+  - Checked: as_token and keys::call are the same body; only the env argument differs.
+- **`crates/aquamarine-server/assets/site/home.js:12`**, 15 lines, low risk. Tablist select/roving-tabindex/arrow-key logic is written in both public.js and home.js, and the home page loads both, so its [data-tabs] section gets two click and two keydown handlers. public.js could expose the one tablist (or skip blocks home.js drives).
+  - Also: `crates/aquamarine-server/assets/site/public.js:5`
+  - Checked: The home page loads public.js and home.js, and both bind handlers to the [data-tabs] section; they are idempotent, so it is duplication only. A shared helper needs a few lines, so the net cut is smaller.
+- **`clients/app/src/ink/group.ts:135`**, 14 lines, low risk. The flat [x,y,pressure, NaN-separated] array is decoded into segments by the same loop three times, and box.ts rows() is group.ts rows() with an offset.
+  - Also: `clients/app/src/ink/group.ts:156`, `clients/app/src/ink/box.ts:61`, `clients/app/src/ink/box.ts:21`, `clients/app/src/ink/group.ts:77`
+  - Checked: Three identical NaN-split decode loops and two near-identical rows() functions confirmed.
+- **`clients/app/test/calendar_screen.test.tsx:791`**, 14 lines, low risk. The 'set an input's value and fire input' helper is defined three times in this file (set, type, type) and written out inline again at 779-781 and 830-832.
+  - Also: `clients/app/test/calendar_screen.test.tsx:855`, `clients/app/test/calendar_screen.test.tsx:495`, `clients/app/test/calendar_screen.test.tsx:779`, `clients/app/test/calendar_screen.test.tsx:830`
+  - Checked: Read the file: the same value-and-input helper is defined three times and inlined twice.
+- **`crates/aquamarine-contract/tests/cases/pages.rs:888`**, 14 lines, low risk. links_and_changes repeats canvas_links' page_links closure, and its changes count (909-916) is page_changes(&ws, &source).
+  - Also: `crates/aquamarine-contract/tests/cases/pages.rs:98`, `crates/aquamarine-contract/tests/cases/pages.rs:909`, `crates/aquamarine-contract/tests/cases/pages.rs:1350`
+  - Checked: The two link closures vary different ids, so a shared linked(source, target) is needed; with page_changes it saves about 14.
+- **`crates/aquamarine-contract/tests/cases/runner.rs:496`**, 14 lines, low risk. make_due()'s 'set next_run_at a minute ago' repeats runs_on_auto::made_due and device.rs's inline copy. One pub(super) helper.
+  - Also: `crates/aquamarine-contract/tests/cases/runs_on_auto.rs:37`, `crates/aquamarine-contract/tests/cases/device.rs:54`
+  - Checked: made_due runs the same UPDATE as make_due and the device.rs copy.
+- **`crates/aquamarine-runner/src/waiting.rs:240`**, 14 lines, low risk. new_id() hand-rolls a UUID v4; the runner already depends on uuid with v4 and main.rs uses Uuid::new_v4().to_string().
+  - Checked: new_id has three callers in waiting.rs only, and uuid with v4 is already a runner dependency; Uuid::new_v4().to_string() gives the same form.
+- **`clients/app/src/views/task_views.tsx:486`**, 13 lines, low risk. MoreRows repeats ui/more-list's MoreButton (same button styling, same IntersectionObserver with 100% rootMargin, re-observe on `shown`). Use MoreButton with label `Show N more` and class "vmore h-auto p-0" (also used by views/generic/record_view.tsx); keep the memo on `shown` in the shared one, since kept parts re-set it.
+  - Also: `clients/app/src/ui/more-list.tsx:9`
+  - Checked: Compared both: same button, classes apart from vmore, and observer; record_view is the only other user. The shared button must keep the memo on shown.
+- **`crates/aquamarine-core/src/markdown/html.rs:454`**, 13 lines, low risk. html::reference re-implements the extension-id and record-id rules; after stripping 'aquamarine:' it is record_links::reference(target).
+  - Also: `crates/aquamarine-core/src/record_links.rs:20`, `crates/aquamarine-core/src/record_links.rs:48`
+  - Checked: Compared the checks: after stripping 'aquamarine:', record_links::reference applies identical character and length rules, and both modules are ungated.
+- **`clients/app/src/editor/marks.ts:103`**, 12 lines, medium risk. marks.ts has its own LCS `matches` (O(N*M) table); text_merge.ts exports `matches` (Myers diff, used by kept_position.ts). Calling it as matches(b, a) gives the same b-to-a map.
+  - Also: `clients/app/src/text_merge.ts:20`
+  - Checked: text_merge.matches gives the same kind of LCS; it needs a small Map-to-array adapter, and ties between equal words may resolve differently.
+- **`clients/app/src/editor/suggest_source.ts:73`**, 12 lines, medium risk. The typing-debounce state (typed, firstAt, timer, editor, frameNow, rearm-on-update, clear-on-destroy) is written identically for both editors. A small factory in suggest.ts taking the refresh function would replace both.
+  - Also: `clients/app/src/editor/suggest_rich.ts:136`, `clients/app/src/editor/suggest_rich.ts:171`
+  - Checked: Both editors keep the same typed/firstAt/timer/frameNow state and view lifecycle; a factory must expose `typed` to each update function.
+- **`clients/app/test/intent_readings.test.ts:53`**, 12 lines, low risk. The same fake Store object (timezone, pref, projects, members, today, memberName, clock) is built five times in the file; one fakeStore(overrides) would do.
+  - Also: `clients/app/test/intent_readings.test.ts:75`, `clients/app/test/intent_readings.test.ts:121`, `clients/app/test/intent_readings.test.ts:179`, `clients/app/test/intent_readings.test.ts:208`
+  - Checked: Read the five literals: same keys, differing only in timezone, members, today and clock, so one helper with overrides works.
+- **`crates/aquamarine-contract/tests/cases/ai.rs:1817`**, 12 lines, low risk. Five copies of 'POST /ai/servers/{id}/sign_in, read /url, slice from /integrations/mcp/start?'. One helper returning the start path covers them; sign_in_to() (line 1990) already holds the first copy.
+  - Also: `crates/aquamarine-contract/tests/cases/ai.rs:1877`, `crates/aquamarine-contract/tests/cases/ai.rs:1993`, `crates/aquamarine-contract/tests/cases/ai.rs:2428`, `crates/aquamarine-contract/tests/cases/ai.rs:2570`
+  - Checked: Five copies confirmed, including sign_in_to(); the saving is only about a dozen lines.
+- **`crates/aquamarine-contract/tests/cases/resurfacing.rs:23`**, 12 lines, low risk. Adding an agent through /settings/agents and finding its user_id repeats agents.rs add_agent() (also reviewer.rs agent()). Make add_agent pub(super).
+  - Also: `crates/aquamarine-contract/tests/cases/reviewer.rs:25`, `crates/aquamarine-contract/tests/cases/agents.rs:1186`
+  - Checked: Same add-agent-and-find-user_id code as agents::add_agent.
+- **`crates/aquamarine-server/src/routes/ai/servers.rs:1101`**, 12 lines, low risk. secure_url repeats oauth::loopback_host inline, and origin_and_path is oauth::redact_url plus lowercasing; one copy of each would do.
+  - Also: `crates/aquamarine-server/src/routes/ai/oauth.rs:1823`, `crates/aquamarine-server/src/routes/ai/oauth.rs:1977`
+  - Checked: secure_url's tail equals oauth::loopback_host; origin_and_path differs from oauth::redact_url only by lowercasing scheme and host, so keep that step.
+- **`crates/aquamarine-server/src/routes/integrations.rs:107`**, 12 lines, low risk. 'Last value of a query key' is written four times (here, ai/oauth.rs, mcp_oauth.rs, export.rs).
+  - Also: `crates/aquamarine-server/src/routes/ai/oauth.rs:208`, `crates/aquamarine-server/src/routes/mcp_oauth.rs:505`, `crates/aquamarine-server/src/routes/export.rs:74`
+  - Checked: The four functions are the same last-value lookup (two add a filter or take Parts); one shared helper replaces them.
+- **`crates/aquamarine-contract/tests/cases/focus.rs:464`**, 11 lines, low risk. notifications_per_member builds Lee by hand (identity, member, Workspace literal); super::notifications::second_member(env, &kim) is exactly this.
+  - Also: `crates/aquamarine-contract/tests/cases/notifications.rs:333`
+  - Checked: second_member makes the same 'lee' identity, membership and Workspace and is pub(super).
+- **`crates/aquamarine-contract/tests/cases/published.rs:1058`**, 11 lines, low risk. verified_domain() and pages.rs domain_moves hand-write the same verified publishing_domains INSERT.
+  - Also: `crates/aquamarine-contract/tests/cases/pages.rs:1755`
+  - Checked: Same INSERT; domain_moves can call verified_domain.
+- **`crates/aquamarine-contract/tests/cases/routines.rs:20`**, 11 lines, low risk. page() is the same SQL seed as projects.rs page() (and predates nothing now: ws.create('/pages') would do).
+  - Also: `crates/aquamarine-contract/tests/cases/projects.rs:162`
+  - Checked: Both insert the same bare page row; ws.create('/pages') or one shared helper serves.
+- **`crates/aquamarine-server/src/routes/ai/rule_passes/tidy.rs:398`**, 11 lines, low risk. find_homes runs the same 'proposed before' query twice, for notes_move and notes_append, and chains them; one query with a.tool = ANY, or a loop over the two names, would do.
+  - Checked: The two queries differ only in the bound tool name; a loop over the two names replaces them.
+- **`clients/app/src/ink/surface.tsx:205`**, 10 lines, low risk. The note surface and BoxInk each carry the same code for: Placed -> path data, the pending-strokes path, the eraser hit test (including dropping the pending group), and the GROUP_MS/SIZE/ERASER_RADIUS constants. Put them in one module (path.ts).
+  - Also: `clients/app/src/ink/box_session.ts:178`, `clients/app/src/ink/surface.tsx:128`, `clients/app/src/ink/box_session.ts:46`, `clients/app/src/ink/surface.tsx:177`, `clients/app/src/ink/box_session.ts:128`, `clients/app/src/ink/surface.tsx:32`
+  - Checked: pathOf, the pending path, the eraser hit test and GROUP_MS/SIZE/ERASER_RADIUS are duplicated; the net saving is smaller than claimed.
+- **`clients/app/src/screens/onboarding.tsx:323`**, 10 lines, low risk. OnboardingStep/OnboardingUpdate in types.ts are out-of-date copies of SetupStep/SetupUpdate in onboarding_plan.ts, so onboarding casts between them in saveStep. Give store.onboardingStep the Setup types and delete the old ones and the casts.
+  - Also: `clients/app/src/types.ts:585`, `clients/app/src/store/preferences.ts:46`
+  - Checked: SetupStep/SetupUpdate are supersets used by api.updateOnboarding; the old types remain only for store.onboardingStep, types.ts Onboarding.step and one test import, which all need updating.
+- **`clients/app/test/device_workflows.test.ts:113`**, 10 lines, low risk. Five test files wrap fetch to serve GET /encryption/pages/records from the fake server's pages. The fake server should answer that route itself.
+  - Also: `clients/app/test/drafts.test.ts:39`, `clients/app/test/ai_sealed_notes.test.tsx:27`, `clients/app/test/pages.test.tsx:2246`, `clients/app/test/fake_server.js`
+  - Checked: Four wrappers are identical and fake_server.js lacks the route; extensions.test serves a different shape and keeps its own.
+- **`clients/app/test/pages.test.tsx:314`**, 10 lines, low risk. Four hand-written window.matchMedia stubs (save, assign, restore in onTestFinished) for a coarse pointer/phone, while test/screen_media.ts screen(w,h,pointer) already does this with vi.stubGlobal. Same hand stub again in note_find, record_menu and task_editor tests.
+  - Also: `clients/app/test/pages.test.tsx:352`, `clients/app/test/pages.test.tsx:373`, `clients/app/test/pages.test.tsx:737`, `clients/app/test/note_find.test.tsx:122`, `clients/app/test/record_menu.test.tsx:104`, `clients/app/test/task_editor.test.tsx:720`
+  - Checked: screen() in screen_media.ts can answer these pointer and max-width queries; it uses vi.stubGlobal, so tests must unstub, and record_menu's stub (true for other queries) does not map directly.
+- **`crates/aquamarine-contract/tests/cases/diagnostics.rs:243`**, 10 lines, low risk. The key-token session (random secret, hex digest, INSERT sessions with secret_digest, aqm_<id>.<base64>) is built the same way in diagnostics.rs and auth.rs; one helper would serve both.
+  - Also: `crates/aquamarine-contract/tests/cases/auth.rs:396`
+  - Checked: Same token construction in both; the helper must take optional scopes and the interactive flag, so the net saving is smaller.
+- **`crates/aquamarine-contract/tests/cases/workspace.rs:295`**, 10 lines, low risk. Four tests inline `UPDATE accounts SET onboarded_at = NULL` although the file's own not_onboarded(&ws) (line 637) does exactly that.
+  - Also: `crates/aquamarine-contract/tests/cases/workspace.rs:393`, `crates/aquamarine-contract/tests/cases/workspace.rs:441`, `crates/aquamarine-contract/tests/cases/workspace.rs:541`
+  - Checked: not_onboarded at line 637 runs exactly the query inlined at the four listed places; net saving is about 10 lines.
+- **`crates/aquamarine-server/src/routes/tasks.rs:1085`**, 10 lines, low risk. Ws is built three times with diverging reading of default_task_minutes (Ws::new: as_i64 or 30; create_task: preferences::integer; webhook_record: copy of Ws::new); create_task and webhook_record can call one constructor taking preferences and zone.
+  - Also: `crates/aquamarine-server/src/routes/tasks.rs:137`, `crates/aquamarine-server/src/routes/tasks.rs:1610`
+  - Checked: All three constructions checked; create_task can use Ws::new(account, zone), and webhook_record needs a small constructor taking preferences. preferences::integer and as_i64 agree on cleaned values.
+- **`clients/app/test/settings_sections.test.tsx:412`**, 9 lines, low risk. The local edit() re-implements the harness's pick(name, 'Edit') (open the row's actions menu with Enter, wait, pick the last menuitem, wait 450) that the same file defines at lines 120-130 and uses everywhere else.
+  - Also: `clients/app/test/settings_sections.test.tsx:120`
+  - Checked: pick is returned by the same harness this test uses (line 146), and pick('Log finished work', 'Edit') does exactly what edit() does.
+- **`crates/aquamarine-contract/tests/cases/mcp.rs:2779`**, 9 lines, low risk. oauth_sign_in builds the authorization_code token request three times; let the existing exchange closure take the code.
+  - Also: `crates/aquamarine-contract/tests/cases/mcp.rs:2686`, `crates/aquamarine-contract/tests/cases/mcp.rs:2849`
+  - Checked: The same authorization_code body is formatted three times in oauth_sign_in; a closure taking the code covers all.
+- **`crates/aquamarine-server/src/preferences.rs:564`**, 9 lines, low risk. preferences::boolean repeats params::boolean's cast table; it is params::boolean(v).unwrap_or(false).
+  - Also: `crates/aquamarine-server/src/params.rs:232`
+  - Checked: Compared every arm: preferences::boolean equals params::boolean(v).unwrap_or(false), including null and the empty string.
+- **`crates/aquamarine-server/src/routes/ai/agent.rs:743`**, 9 lines, low risk. run_steps re-implements saves(context) and remote_servers(context) inline; call the two helpers.
+  - Also: `crates/aquamarine-server/src/routes/ai/agent.rs:82`, `crates/aquamarine-server/src/routes/ai/agent.rs:111`
+  - Checked: Read both helpers and run_steps: same logic; `saves` is set by the server as a JSON bool, so params::boolean gives the same answer.
+- **`clients/app/src/editor/rich.ts:208`**, 8 lines, low risk. The walk that finds a mark's extent around $from (child index back and forward, then sum nodeSize) is written twice: markRange and the loop in scopes candidates(). One markExtent($from, mark) helper serves both.
+  - Also: `clients/app/src/editor/scopes.ts:24`
+  - Checked: The two walks are the same apart from variable names; a shared helper saves about 8 lines.
+- **`clients/app/src/extensions/ui.js:678`**, 8 lines, low risk. createTable's row comparator repeats createList's compare(): empty values last, localeCompare with base/numeric, then < >. One compareBy(key, desc) would serve both.
+  - Also: `clients/app/src/extensions/ui.js:760`
+  - Checked: The two comparators are line-for-line the same; hoisting compare() out of createList serves both.
+- **`clients/app/test/today_tray_kept.test.tsx:27`**, 8 lines, low risk. The fetch stub that answers 500 for GET of the daily note until a flag flips is copied in several tests of this file. One helper taking the server and a predicate would replace them.
+  - Also: `clients/app/test/today_tray_kept.test.tsx:124`, `clients/app/test/today_tray_kept.test.tsx:148`, `clients/app/test/today_tray_kept.test.tsx:270`, `clients/app/test/today_tray_kept.test.tsx:64`
+  - Checked: Read the stubs at lines 27, 124, 148 and 270: the same 500-on-daily-note fetch wrapper, so one helper replaces them; net saving is slightly under the claim.
+- **`crates/aquamarine-server/src/init.rs:200`**, 8 lines, low risk. init::random_hex is the same as auth::random_hex (pub, same crate).
+  - Also: `crates/aquamarine-server/src/auth.rs:1209`
+  - Checked: init is a module of the server binary and auth::random_hex is pub, with the same source and lowercase hex; init's Write import stays in use.
+- **`clients/app/src/screens/autoplan.tsx:42`**, 7 lines, low risk. nextDay and the lastOff computation in movedLine hand-roll day arithmetic that addDays from ../calendar does (addDays(date, 1), addDays(planned, -1)).
+  - Also: `clients/app/src/calendar.ts:203`
+  - Checked: addDays in calendar.ts does the same date-only arithmetic and autoplan's two hand-rolled versions can use it.
+- **`crates/aquamarine-core/src/agent.rs:28`**, 7 lines, low risk. `to_s` and `blank` exist both here and in the server's params.rs (to_s there goes through preferences::text).
+  - Also: `crates/aquamarine-server/src/params.rs:195`, `crates/aquamarine-server/src/params.rs:200`
+  - Checked: params::blank is identical to agent::blank, and params::to_s calls preferences::text, whose body is identical to agent::to_s; re-exports replace them.
+- **`crates/aquamarine-core/src/dates/intent.rs:1953`**, 7 lines, low risk. intent::project_index is the same keyword-or-hyphenated-name match as dates::project_named, over intent::Project instead of dates::Project.
+  - Also: `crates/aquamarine-core/src/dates.rs:689`
+  - Checked: project_named (dates.rs:689) is the same match, visible to the child module, and core(s) keeps project order, so the returned index is the same.
+- **`crates/aquamarine-server/src/public_form/form.rs:732`**, 7 lines, low risk. Cleaning a visitor's one-line text (clean + squish) and multi-line text (CRLF to LF, clean, trim) is written inline here and again as booking::cleaned / cleaned_text.
+  - Also: `crates/aquamarine-server/src/public_form/booking.rs:329`, `crates/aquamarine-server/src/public_form/booking.rs:338`
+  - Checked: The inline branches in form.rs are character-for-character the pipelines of booking::cleaned and cleaned_text, which only need to become pub(super).
+- **`crates/aquamarine-server/src/routes/ai.rs:187`**, 7 lines, low risk. stream_http_config repeats http_config's whole builder; only timeout_per_read differs. It can build on the same ConfigBuilder helper.
+  - Also: `crates/aquamarine-server/src/routes/ai.rs:173`
+  - Checked: The two builders are identical apart from timeout_per_read and the timeout names; a shared builder keeps the redirect and proxy settings in one place.
+- **`crates/aquamarine-server/src/routes/attachments.rs:523`**, 7 lines, low risk. create and replace repeat the declared Content-Length check (266-273 / 523-530) and the same PutError match around files.put (349-357 / 591-599). Two small helpers remove the copies.
+  - Also: `crates/aquamarine-server/src/routes/attachments.rs:266`, `crates/aquamarine-server/src/routes/attachments.rs:349`, `crates/aquamarine-server/src/routes/attachments.rs:591`
+  - Checked: The blocks match, but two helpers give back little of what they remove.
+- **`clients/app/script/widget-sweep.mjs:200`**, 6 lines, low risk. The Settings section list is copied from divider-check.mjs, and both are stale against SUBPAGES despite 'Kept in step': they miss keyboard-shortcuts, appearance/eink and integrations fastmail, gmail, github, so those pages are never swept. Share one list.
+  - Also: `clients/app/script/divider-check.mjs:43`
+  - Checked: Both lists are the same and both lack the same five subpages; one shared export fixes both.
+- **`clients/app/src/demo/starter.ts:28`**, 6 lines, low risk. Demo re-implements date helpers from ../format: ymd() is format.isoDate, and the 'YYYY-MM-DD to local Date' split is format.localDay, written out three times.
+  - Also: `clients/app/src/format.ts:215`, `clients/app/src/format.ts:220`, `clients/app/src/demo/plan.ts:25`, `clients/app/src/demo/extension_records.ts:15`, `clients/app/src/demo/backend.ts:252`
+  - Checked: ymd has the same body as isoDate, and the split-to-Date code is localDay.
+- **`clients/app/src/screens/rich_editor.tsx:233`**, 6 lines, low risk. The paste host's caret() is the same coordsAtPos -> DOMRect try/catch as the suggestion editor's anchor() (lines 193-200) applied to the selection head; one local anchorAt(pos) serves both.
+  - Also: `clients/app/src/screens/rich_editor.tsx:193`
+  - Checked: Both bodies are the same coordsAtPos to DOMRect try/catch, applied to pos and to the selection head; one local function serves both.
+- **`clients/app/src/views/generic/sources.ts:44`**, 6 lines, low risk. Three identical key-to-label helpers (replace _- with space, trim, capitalise, fall back to the key). Export viewHumanize from model.js and use it in sources.ts and blueprint_views.ts (model.d.ts declares it).
+  - Also: `clients/app/src/views/generic/model.js:10`, `clients/app/src/importers/blueprint_views.ts:20`, `clients/app/src/screens/note_suggestions.tsx:235`, `clients/app/src/screens/settings/collection_encryption.tsx:15`, `clients/app/src/views/generic/sources.ts:45`
+  - Checked: The three bodies match; model.js already exports to both users and sandbox.ts strips 'export' before loading it, so exporting is safe. ui.js's humanize differs and stays.
+- **`crates/aquamarine-server/src/routes/accounts.rs:317`**, 6 lines, low risk. set_up's invitation loop repeats accept_invited (mark accepted_at, add_member as MEMBER) with its own UPDATE; it can call accept_invited for each pending id.
+  - Also: `crates/aquamarine-server/src/routes/accounts.rs:133`
+  - Checked: accept_invited does the same mark-accepted plus add_member(MEMBER), returns the same ApiError as set_up, and can be called per pending invitation id.
+- **`crates/aquamarine-server/src/routes/ai/settings.rs:278`**, 6 lines, low risk. settings::server re-derives `authorized` by decrypting and parsing oauth_tokens itself, the same rule as servers::Stored::authorized/token; the two can drift. Building the answer from servers::Stored would also drop SERVER_COLUMNS' parallel row decoding.
+  - Also: `crates/aquamarine-server/src/routes/ai/servers.rs:379`
+  - Checked: settings::server applies the same access_token rule as Stored::authorized by hand.
+- **`crates/aquamarine-server/src/routes/calendar.rs:538`**, 6 lines, low risk. The sealed event field list is written twice: calendar::SEALED_FIELDS and ai::workspace::SEALED_EVENT_FIELDS.
+  - Also: `crates/aquamarine-server/src/routes/ai/workspace.rs:1231`
+  - Checked: The two constant lists are identical and used only for the same sealed event fields.
+- **`crates/aquamarine-server/src/routes/workflows.rs:1102`**, 6 lines, low risk. index() and find_in() both build the answered workflow the same way (json, key, Workflow::from again, clients, conditions_gone); one helper would do, and json() could take the parsed Workflow instead of parsing the row twice.
+  - Also: `crates/aquamarine-server/src/routes/workflows.rs:731`
+  - Checked: index() and find_in() repeat json, key, Workflow::from, clients and conditions_gone; index adds device_context, so the net saving is small.
+- **`clients/app/src/capture.ts:494`**, 5 lines, low risk. Opening a device-local sealed JSON blob (keysFor, ready, openAll with a fake pages row, `!row.data` throw) is written out in readToFile, readKept, saved.ts and saved_offline.ts. One helper `openKept(store, id, sealed)` would serve all four.
+  - Also: `clients/app/src/capture.ts:557`, `clients/app/src/saved.ts:380`, `clients/app/src/saved_offline.ts:48`
+  - Checked: Four call sites repeat keysFor/ready/openAll on a fake row; net saving after a shared helper is small.
+- **`clients/app/src/extensions/host.ts:1067`**, 5 lines, low risk. enable() and reconnect() repeat mint-device-token, revoke-if-workspace-moved, store token; the `new Api({server, token, fetch}).delete("/session").catch(() => {})` revoke appears four times. One mintToken() and one revoke() helper would do.
+  - Also: `clients/app/src/extensions/host.ts:1288`, `clients/app/src/extensions/host.ts:1189`, `clients/app/src/extensions/host.ts:1205`
+  - Checked: Both mint sites and all four revoke lines match; a mint helper and a revoke helper save only a few lines.
+- **`clients/app/src/screens/pages.tsx:742`**, 5 lines, low risk. PageEditor.archive() repeats page_actions.archivePage for notes (confirmArchive, archivePage, undoNote with restore/re-archive); it only adds flush() and nav.go. archivePage returning whether it archived would cover both.
+  - Also: `clients/app/src/screens/page_actions.ts:10`
+  - Checked: archive() and page_actions.archivePage repeat confirm, archive and undo; archivePage would need to say whether it archived, and editor still flushes and navigates.
+- **`clients/app/src/screens/pane_widgets.tsx:417`**, 5 lines, low risk. WeekWidget.openEvent re-writes open_reference.openEvent (extension record -> openRecord, else eventEditor then refresh), and without attempt(), so a failed load of the editor chunk is unhandled.
+  - Also: `clients/app/src/screens/open_reference.ts:41`
+  - Checked: open_reference.openEvent does the same and calls store.refresh(), which changes syncedAt and so makes useEvents reload; it also handles a failed chunk load.
+- **`clients/app/src/screens/settings/passkeys.tsx:9`**, 5 lines, low risk. fromB64/toB64 re-implement the base64url decode/encode that collection_crypto.ts already exports.
+  - Also: `clients/app/src/collection_crypto.ts:25`
+  - Checked: collection_crypto encode/decode do the same job; the server sends unpadded base64url (webauthn.rs, URL_SAFE_NO_PAD) and the test server's values pass decode's check. encode takes a Uint8Array, so wrap the ArrayBuffer.
+- **`clients/app/src/screens/settings/workflow_blocks.tsx:291`**, 5 lines, low risk. The 'a, b and c' / 'a, b or c' join is hand-written about ten times (workflow_keys.tsx has it twice: keyLabels and listed). collections.tsx and change_detail.ts already use Intl.ListFormat('en-GB'); one shared listed()/either() would do.
+  - Also: `clients/app/src/screens/settings/workflow_keys.tsx:20`, `clients/app/src/screens/settings/workflow_keys.tsx:60`, `clients/app/src/screens/settings/workflows.tsx:870`, `clients/app/src/workflow_access.ts:8`, `clients/app/src/extensions/auto_enable.ts:20`, `clients/app/src/ai_session.ts:1479`, `clients/app/src/screens/gate.tsx:230`, `clients/app/src/screens/onboarding.tsx:162`
+  - Checked: The hand-written joins exist at the listed places and Intl.ListFormat('en-GB') is already used; net saving is smaller than claimed.
+- **`crates/aquamarine-core/src/dates.rs:99`**, 5 lines, low risk. dates::strip is byte-for-byte the server's params::strip (and dates::blank is another copy of params::blank). The server enables `dates`, so it could re-export core's.
+  - Also: `crates/aquamarine-server/src/params.rs:205`, `crates/aquamarine-core/src/dates.rs:106`, `crates/aquamarine-server/src/params.rs:195`
+  - Checked: params::strip and dates::strip have identical bodies and the server builds core with `dates`, so a re-export works; the blank copy is already counted in the to_s/blank finding.
+- **`crates/aquamarine-server/src/routes/ai/onboarding.rs:156`**, 5 lines, low risk. onboarding::today re-implements crate::time::today(zone) and stringifies it; call time::today(ctx.zone).to_string().
+  - Checked: Same conversion as time::today followed by to_string.
+- **`crates/aquamarine-server/src/routes/ai/toolbox.rs:1167`**, 5 lines, low risk. The tool-name to sealed collection mapping (notes_* -> pages, reads_events -> calendar_events, else the extension's) is written in Toolbox::keyed, Toolbox::note_read (1830-1838) and device::reach (516-526). One fn(tool)->Option<(ext,collection)> covers all three.
+  - Also: `crates/aquamarine-server/src/routes/ai/toolbox.rs:1830`, `crates/aquamarine-server/src/routes/ai/toolbox/device.rs:516`
+  - Checked: The three mappings differ slightly (keyed covers core only, the others add extension collections), so a shared helper saves only a few lines.
+- **`crates/aquamarine-server/src/routes/calendar.rs:917`**, 5 lines, low risk. calendar::uuid_text reimplements extension_records::uuid_text (pub(crate), used by attachments): the same hyphenated-form check.
+  - Also: `crates/aquamarine-server/src/routes/extension_records.rs:260`
+  - Checked: Both functions accept exactly the hyphenated 36-character form, so calendar can call the shared check and parse.
+- **`clients/app/src/canvas/ai.ts:21`**, 4 lines, low risk. onlyRef() parses 'a text card that is one reference link' again with the same regex and label unescape as soleRecord() in cards/resolve.ts; soleRecord could return the parsed ref and serve both.
+  - Also: `clients/app/src/canvas/cards/resolve.ts:34`
+  - Checked: Both regexes and unescapes match; soleRecord's return shape is asserted by a test, so keep it and derive onlyRef from it or return the ref separately.
+- **`clients/app/src/ink/cache.ts:86`**, 4 lines, low risk. writeKept builds its own 'transaction committed' promise; idb.ts already exports committed(tx) (which also handles onerror).
+  - Also: `clients/app/src/idb.ts:12`
+  - Checked: idb.ts committed(tx) does the same and also handles onerror.
+- **`clients/app/src/link_graph.ts:192`**, 4 lines, low risk. dedupe() is byte-for-byte the dedupeEdges() that link_graph_layout.ts already exports (and nothing else imports).
+  - Also: `clients/app/src/link_graph_layout.ts:40`
+  - Checked: dedupe() equals the exported dedupeEdges(); link_graph already imports types from that module, so no cycle.
+- **`clients/app/src/note_links.ts:16`**, 4 lines, low risk. notePathTitle and canvasPathTitle repeat the same scheme check, query strip and decode, differing only in the extension; one helper returning the decoded file name would serve both.
+  - Checked: The two functions differ only in the extension and suffix; a small shared helper works.
+- **`clients/app/src/screens/note_history.tsx:18`**, 4 lines, low risk. when() is the same 'Today 14:05' formatter as when() in attachment_history.tsx:21-28 (which only adds optional seconds); one shared function would do.
+  - Also: `clients/app/src/screens/attachment_history.tsx:21`
+  - Checked: Both format the same way; attachment_history's only adds seconds. The shared one should live in a module like format.ts so note history does not pull in the other screen.
+- **`clients/app/src/screens/today_timeline.tsx:55`**, 4 lines, low risk. Local addDays re-implements calendar.ts addDays(ymd, by), which already exists and is imported across the app.
+  - Checked: calendar.ts addDays gives the same result and imports only format and zone, so the home bundle cost is small.
+- **`clients/app/src/text_diff.ts:59`**, 4 lines, low risk. text_diff.ts has its own lines() splitter with the same result as the exported lines() in text_merge.ts.
+  - Also: `clients/app/src/text_merge.ts:9`
+  - Checked: Both splitters give the same result, including for an empty string and a trailing newline.
+- **`crates/aquamarine-server/src/integrations/google.rs:456`**, 4 lines, low risk. google::text is byte-for-byte integrations::payload_text, which google.rs already imports.
+  - Also: `crates/aquamarine-server/src/integrations.rs:705`, `crates/aquamarine-server/src/integrations/todoist.rs:129`
+  - Checked: google::text is identical to integrations::payload_text, already imported in google.rs. todoist::text returns a String, so it can only wrap payload_text, not be identical.
+- **`clients/app/src/screens/note_suggestions.tsx:1910`**, 3 lines, low risk. batchRows() and the card opener in aiGroups() (lines 2833-2837) build the same draft from an AI item (blank title, event starts_at / task scheduled_at||due_on, ends_at). One draftOf(item) helper would keep the two in step.
+  - Also: `clients/app/src/screens/note_suggestions.tsx:2833`
+  - Checked: The two drafts differ only in the title fallback (f is sug.fields), so a helper with a title override works; net saving is small.
+- **`clients/app/src/screens/shell.tsx:1197`**, 3 lines, low risk. The palette's Note, Project, Routine and Task items are built with the same code in launcher.tsx:110-113 (launcherCommands) and shell.tsx:1197-1200; only the task's run differs. One recordItems(store, nav) helper would serve both.
+  - Also: `clients/app/src/screens/launcher.tsx:110`
+  - Checked: The four item builders match apart from the task's run; launcher already imports from palette, so a helper there works.
+- **`crates/aquamarine-server/src/routes/ai/auto_offer.rs:47`**, 3 lines, low risk. UNDO_HOURS re-declares the undo window that actions::UNDO_KEPT (pub(crate), 24 h) already holds; when_due could use UNDO_KEPT so the two can't drift.
+  - Also: `crates/aquamarine-server/src/routes/ai/actions.rs:1059`
+  - Checked: auto_offer.rs:48 copies the 24 hours of pub(crate) actions::UNDO_KEPT, used only at line 230.
+- **`crates/aquamarine-server/src/routes/extension_encryptions.rs:74`**, 3 lines, low risk. MAX_STAMPS and the record ciphertext limit are redefined here; extension_records has MAX_STAMPS and MAX_CIPHERTEXT_BYTES with the same values.
+  - Also: `crates/aquamarine-server/src/routes/extension_records.rs:65`, `crates/aquamarine-server/src/routes/extension_records.rs:70`
+  - Checked: Same values (20,000 and 256 KB * 4/3 + 64); the extension_records constants would need pub(crate).
+- **`clients/app/src/canvas/cards/resolve.ts:27`**, 2 lines, low risk. isImagePath repeats namesImage() in markdown.ts (same extension set, png jpg jpeg gif webp svg avif), which attachments already uses.
+  - Also: `clients/app/src/markdown.ts:273`
+  - Checked: IMAGE and IMAGE_EXTENSIONS list the same extensions; namesImage only also rejects names with no extension, which the regex rejects too.
+- **`clients/app/src/convert.ts:399`**, 2 lines, low risk. `labelOf` has its own CORE_REF regex, although references.ts exports `parseCoreRef` for exactly this; line 153 also builds `aquamarine/note-<id>` by hand instead of `coreRef("note", id)` from links.ts.
+  - Also: `clients/app/src/references.ts:20`, `clients/app/src/convert.ts:153`, `clients/app/src/links.ts`
+  - Checked: parseCoreRef and coreRef do the same job as the local regex and the hand-built string.
+- **`crates/aquamarine-core/src/agent.rs:22`**, 2 lines, low risk. CALLS_PER_REQUEST (20) is redeclared in the server as DEVICE_CALLS = 20; the server should use the core constant it has to agree with.
+  - Also: `crates/aquamarine-server/src/routes/ai/agent.rs:1768`
+  - Checked: Server enables core's `agent` feature and redeclares DEVICE_CALLS = 20 (agent.rs:1768) while core's CALLS_PER_REQUEST drives the runner's batching; the two must agree.
+- **`clients/app/src/line_values/calc.ts:435`**, 1 lines, low risk. dayText() rebuilds format.ts fmtDate (weekday + day/month) with toLocaleDateString(undefined) for the weekday, so on a non-English device a sum's date mixes a localised weekday with the app's English month names.
+  - Also: `clients/app/src/format.ts:71`
+  - Checked: calc.ts takes the weekday from the device locale while format.ts uses English day and month names; fmtDate gives the same output consistently.
+- **`clients/app/src/styles/app/screens.css:519`**, 1 lines, low risk. .doc .prose mark repeats .prose mark (application.css:963) declaration for declaration.
+  - Also: `clients/app/src/styles/application.css:963`
+  - Checked: Same declarations, and no other mark rule sits between the two specificities, so the .doc one adds nothing.
+- **`clients/app/src/suggestions.ts:361`**, 1 lines, low risk. LINE_MARKERS is the same regex, character for character, as MARKERS in suggest_card.ts:21; export one.
+  - Also: `clients/app/src/suggest_card.ts:21`
+  - Checked: Regexes are identical and suggestions.ts already imports from suggest_card.ts.
+- **`clients/app/src/ui/button.tsx:40`**, 1 lines, low risk. The `secondary` Button variant has the same classes as `outline`; its only user (ui/voice.tsx:108) can use outline.
+  - Also: `clients/app/src/ui/voice.tsx:108`
+  - Checked: The two class strings are identical and voice.tsx is the only user of secondary; the compoundVariants lists change too.
+
+## Over-built code
+
+- **`crates/aquamarine-contract/tests/cases/notes_agents.rs:441`**, 40 lines, low risk. Because ai::listen_in_turn takes &'static [&'static str], callers serialise their answers and Box::leak every one (ai_honest_reply, mcp x2, notes_agents, and more in ai.rs/sealed/published/workspace). Taking Vec<Value> (owned Strings in the closure) removes the leak-and-collect block at every site.
+  - Also: `crates/aquamarine-contract/tests/cases/ai_honest_reply.rs:46`, `crates/aquamarine-contract/tests/cases/mcp.rs:2007`, `crates/aquamarine-contract/tests/cases/mcp.rs:2093`, `crates/aquamarine-contract/tests/cases/ai.rs:4185`
+  - Checked: listen_in_turn requires &'static strs, so dozens of call sites leak each answer. Taking owned Strings works, but listen_with's &'static return type must change too.
+- **`clients/app/src/ui/dropdown-menu.tsx:118`**, 30 lines, low risk. Menu chevrons, the checkbox tick and the radio dot are hand-written inline SVGs (the chevron twice, identical), while the app already uses lucide-solid icons (ChevronRight, Check, Circle).
+  - Also: `clients/app/src/ui/context-menu.tsx:137`, `clients/app/src/ui/dropdown-menu.tsx:176`, `clients/app/src/ui/dropdown-menu.tsx:232`
+  - Checked: Read both menu files: the hand-written paths are the chevron, tick and dot that lucide-solid provides, already used across ui/; icon shapes differ only very slightly.
+- **`crates/aquamarine-server/src/routes/ai/servers.rs:1168`**, 25 lines, medium risk. start_token/start_mac/read_start_token hand-roll an expiring HMAC token; verifier::Verifier (generate/verified, with expiry and purpose) already does this. (connections.rs has a third variant.)
+  - Also: `crates/aquamarine-server/src/routes/connections.rs:428`
+  - Checked: The token is only made by sign_in and read by oauth::start and lives ten minutes, so the format can change; Verifier gives expiry and purpose. Its output has +/= to percent-encode and new() runs PBKDF2, so cache it.
+- **`clients/app/src/device_key.ts:108`**, 20 lines, medium risk. DeviceKeys runs a preference-ordered list of stores (run/first, `all`, `pass`, keychainUnavailable), but deviceKeys() always passes exactly one store (keychain or browser), so there is no fallback. The comment at 155-156 ('goes to the next store') is stale: on desktop a 'conflict' from import is passed over and replaced by the misleading 'nowhere to keep its encryption key' error.
+  - Checked: deviceKeys() always passes one store and no test constructs DeviceKeys; the KeychainError to message mapping (locked, unavailable) must stay.
+- **`clients/app/src/preference_fields.d.ts:1`**, 20 lines, low risk. preference_fields is a .js file with a hand-kept .d.ts; its plain-JS copy in clients/extension is gone, so it can be one .ts file and the .d.ts deleted.
+  - Also: `clients/app/src/preference_fields.js:1`
+  - Checked: Only app source and settings.test.tsx import it, and tsconfig already bundles .js specifiers; one .ts file replaces the hand-kept .d.ts.
+- **`crates/aquamarine-server/src/routes/ai/oauth.rs:2017`**, 20 lines, low risk. ruby_class and ruby_inspect format OAuth error messages with Ruby class names ('NilClass', 'Hash', 'nil'), which a member can see in last_error. Plain JSON wording (or value.to_string()) needs no helpers. mcp.rs:65 `inspect` is a third copy.
+  - Also: `crates/aquamarine-server/src/routes/ai/mcp.rs:65`
+  - Checked: Both helpers only fill error text; no contract test or client matches on NilClass, Hash or nil.
+- **`crates/aquamarine-server/src/routes/ai/oauth.rs:1927`**, 20 lines, low risk. decode_component hand-rolls www-form decoding; form_urlencoded::parse (already used in this file) does the same '+'/percent decoding, so normalize_query can use it.
+  - Checked: normalize_query is the only caller; form_urlencoded::parse on each segment decodes '+', valid and invalid % escapes and lossy UTF-8 the same way, and `contains('=')` keeps `a` apart from `a=`.
+- **`crates/aquamarine-contract/tests/cases/pages.rs:1186`**, 18 lines, low risk. archive_takedown seeds publications and published_slugs by hand so that it 'needs only the page routes', a porting-era reason; publish_ideas() in the same file makes the same publication through the API (read the slug back).
+  - Checked: The case seeds two tables by hand while publish_ideas makes the same publication through the API; read the slug back from the answer.
+- **`crates/aquamarine-server/src/zones.rs:111`**, 14 lines, low risk. etc_label handles negative, zero, bare 'GMT' offsets that cannot occur: its only input is MAPPING's IANA names, where the Etc zones are just Etc/GMT+12 and Etc/UTC.
+  - Checked: etc_label's only caller iterates MAPPING's IANA names, whose Etc entries are Etc/GMT+12 and Etc/UTC; no test feeds it anything else.
+- **`crates/aquamarine-core/src/note_agents/stale.rs:201`**, 12 lines, low risk. full_name() re-spells weekday names from the Debug output of Weekday. In that branch `day` already falls on `wd`, so day.format("%A") gives the same string.
+  - Also: `crates/aquamarine-core/src/note_agents/stale.rs:175`
+  - Checked: In both arms `day` falls on wd, so day.format("%A") gives the same name; full_name has no other caller.
+- **`crates/aquamarine-core/src/dates/past.rs:229`**, 9 lines, low risk. In told(), the VERBS entries that are also in LONG (attended, messaged, received, reviewed, shipped, skipped, started, visited, watched) are redundant: LONG's near() already matches them exactly and all end in 'd'.
+  - Checked: All nine words are in LONG, end in 'd' and match themselves under near(), and VERBS is used only in that `done` expression, so behaviour is unchanged.
+- **`crates/aquamarine-server/src/routes/ai/toolbox.rs:1369`**, 7 lines, low risk. after_read_prompt has two branches returning the same sentence. A device run has reads=None and has_read()=true, so one `if self.reads.is_none() { saves && self.has_read() && !self.after_read.save }` branch covers both.
+  - Checked: after_read.save is false unless keyed() or read_on_device() set it, and keyed() always sets reads, so the two identical-sentence branches merge into one condition on reads.is_none().
+- **`clients/app/src-tauri/src/keys/mod.rs:149`**, 6 lines, low risk. Held collection keys are keyed by a '|'-joined string that is split and re-parsed in three places (with unreachable!/unwrap_or_default fallbacks); a (account, extension, collection, version) tuple key removes the formatting and parsing.
+  - Also: `clients/app/src-tauri/src/keys/mod.rs:511`, `clients/app/src-tauri/src/keys/mod.rs:1020`
+  - Checked: The joined slot string is re-split at keys/mod.rs 516 and 1026 with an unreachable!; a tuple key removes that. Net cut is small.
+- **`crates/aquamarine-contract/tests/cases/ai.rs:10594`**, 6 lines, low risk. Six cases call enabled(env) (turns AI on) and at once run UPDATE users SET ai_enabled = false; env.workspace() already has AI off.
+  - Also: `crates/aquamarine-contract/tests/cases/ai.rs:5128`, `crates/aquamarine-contract/tests/cases/ai.rs:5151`, `crates/aquamarine-contract/tests/cases/ai.rs:10712`, `crates/aquamarine-contract/tests/cases/ai.rs:10786`, `crates/aquamarine-contract/tests/cases/ai.rs:10834`
+  - Checked: Each of the six cases turns AI on and immediately off; env.workspace() already has it off (needs_ai_on relies on that). One line saved per case.
+- **`crates/aquamarine-server/src/routes.rs:320`**, 6 lines, low risk. me_payload queries the current membership's setup_pending again, although the accounts list just loaded already carries it for ctx.account (with the same onboarded condition).
+  - Also: `crates/aquamarine-server/src/routes.rs:265`
+  - Checked: The accounts list (routes.rs:265) already computes setup_pending with the same onboarded condition for every membership, including ctx.account.
+- **`crates/aquamarine-server/src/routes/keys.rs:739`**, 5 lines, low risk. retire()'s two flags keep_signatures and keep_collection_keys are always equal (both false in destroy, both true in rotate): one `keep` flag. add_recovery_grant also rebinds `let raw = ...; let mut raw = raw;`.
+  - Also: `crates/aquamarine-server/src/routes/keys.rs:728`
+  - Checked: The only callers pass (false,false) and (true,true), so one flag is enough.
+- **`crates/aquamarine-core/src/note_write/journal.rs:183`**, 4 lines, low risk. Both branches of `if after.is_empty()` push "", and extending with an empty slice does nothing: it is just out.push(""); out.extend_from_slice(after).
+  - Checked: Both branches push "" and then `after`; extending with an empty slice is a no-op.
+- **`crates/aquamarine-server/src/routes/ai/actions.rs:1511`**, 3 lines, low risk. edit() runs `SELECT ai_run_id FROM ai_actions WHERE id = $1` although the locked Action it already holds has ai_run_id.
+  - Checked: The action was loaded FOR UPDATE with ai_run_id (reject_action already reads action.ai_run_id), so the extra SELECT is redundant.
+- **`crates/aquamarine-server/src/routes/publishing_domains.rs:407`**, 2 lines, low risk. record()'s CASE for updated_at is always true: checked_at is always a fresh time, so it is just updated_at = $4.
+  - Checked: checked_at is always a fresh time.now(), so the CASE always picks $4; the doc comment above record() needs the same fix.
+
+## Wrappers that add nothing
+
+- **`crates/aquamarine-server/src/routes/members.rs:1048`**, 9 lines, low risk. make_memory_note only calls system_note with AGENTS_FOLDER and has one caller.
+  - Checked: make_memory_note has one caller and only forwards to system_note with AGENTS_FOLDER.
+- **`crates/aquamarine-server/src/routes/workflow_keys.rs:174`**, 5 lines, low risk. fn labels only forwards to params::sentence; its one caller (Copies::labels) can call it directly.
+  - Checked: The free fn labels only calls params::sentence and its only caller is Copies::labels.
+- **`clients/app/src/task_agents.ts:69`**, 4 lines, low risk. agentsFor(store) only forwards to fetchAgents(store.api); its comment about loading when the menu opens belongs to the caller.
+  - Checked: One caller (stuck_tasks.tsx), which can call fetchAgents(store.api) itself.
+- **`crates/aquamarine-core/src/note_agents/merge.rs:424`**, 4 lines, low risk. suggest_home only forwards to Homes::new(others).suggest("", ..) and is called only by its own test; the server uses Homes. near_tags and tag_key are also re-exported with no user outside the module.
+  - Also: `crates/aquamarine-core/src/note_agents/mod.rs:23`
+  - Checked: suggest_home has no caller but its own tests; the server uses Homes. Its doc text has to move to Homes::suggest, so the net cut is small.
+- **`clients/app/src/suggest_policy.ts:39`**, 3 lines, low risk. gain(), undoCost() and interruptCost() are one-line lookups of the tables above, exported but used only in this file.
+  - Checked: git grep finds no user of the three functions outside suggest_policy.ts, tests included.
+- **`clients/app/src/canvas/ink_path.ts:1`**, 1 lines, low risk. One-line re-export of ~/ink/path; ink_layer.tsx already imports ~/ink/path directly.
+  - Also: `clients/app/src/canvas/export.ts:12`, `clients/app/test/canvas_ink_layer.test.tsx:12`
+  - Checked: A one-line re-export with two importers, export.ts and one test.
+- **`clients/app/src/canvas/pen_input.ts:1`**, 1 lines, low risk. One-line re-export of ~/ink/pen_input, left from a move. Its three importers can import from ~/ink/pen_input and the file can be deleted.
+  - Also: `clients/app/src/canvas/surface.tsx:31`, `clients/app/src/canvas/touch.ts:20`, `clients/app/test/canvas_ink.test.ts:5`
+  - Checked: A one-line re-export with three importers; nothing else refers to the path.
+
+## Handling of cases that cannot happen
+
+- **`crates/aquamarine-server/src/routes/ai/workspace/dev_agents.rs:47`**, 36 lines, low risk. dev_log, people_pages and resurfacing each have a scan() that matches the single name and returns a 'not this agent's pass' error; fixed_step only calls it after SCANS.contains(name), so the arm cannot happen and the function only forwards.
+  - Also: `crates/aquamarine-server/src/routes/ai/workspace/people_pages.rs:48`, `crates/aquamarine-server/src/routes/ai/workspace/resurfacing.rs:36`
+  - Checked: fixed_step.rs is the only caller and checks SCANS first, so the fallback arm never runs; removing the three forwarding scan() functions saves about 36 lines.
+- **`crates/aquamarine-server/src/routes/ai/actions.rs:1886`**, 20 lines, medium risk. VALID/saved() emulate a Rails presence validation ('Ai run can't be blank') on updates, but every INSERT into ai_actions sets ai_run_id or client, so no such row can exist.
+  - Also: `crates/aquamarine-server/src/routes/ai/actions.rs:1540`, `crates/aquamarine-server/src/routes/ai/actions.rs:1580`, `crates/aquamarine-server/src/routes/ai/actions.rs:1876`
+  - Checked: All four INSERTs set ai_run_id or a non-null client, the FK cascades and no update nulls either, so VALID always holds. The check also errors on a vanished row, so look at executor.rs finish/claim_remote when removing it.
+- **`crates/aquamarine-server/src/routes/keys.rs:1084`**, 15 lines, low risk. grant_message handles versions that don't fit u32 by hand-writing the message, and save() checks version <= 0. Versions come from the install (current+1) or max(key_version), so they are always >= 1 and fit i32.
+  - Also: `crates/aquamarine-server/src/routes/keys.rs:1019`
+  - Checked: Both callers of grant_message get versions that are at least 1 (save() is passed current_version, countersign reads a stored row), so the u32 fallback and the <= 0 check cannot run.
+- **`crates/aquamarine-server/src/tags.rs:67`**, 10 lines, low risk. The 'Name has already been taken' check in find_or_create cannot fire: the exact lookup on the normalized name just returned nothing, and every writer stores normalized (lowercase) names, so lower(name)=lower($2) cannot match either.
+  - Checked: Every writer stores names through the same strip/lowercase/dash rule (merge undo restores a stored row), so after the exact lookup misses the lower() check can only fire in a concurrent-insert race that the unique index catches anyway.
+- **`crates/aquamarine-server/src/routes/members.rs:385`**, 6 lines, low risk. remove() repairs a non-array collections_to_rekey with an expect; the column is jsonb NOT NULL DEFAULT '[]' and only ever written as an array.
+  - Checked: The column is jsonb NOT NULL DEFAULT '[]' and both writers (members.rs, extension_encryptions.rs) store arrays.
+- **`crates/aquamarine-server/src/routes/settings_webhooks.rs:54`**, 6 lines, low risk. events is Vec<Option<String>> with 'None items' for nils, but both sources (row load and assign, which flattens then re-wraps) only ever make Some, so the Option, the flatten calls and the is_some_and check are dead.
+  - Also: `crates/aquamarine-server/src/routes/settings_webhooks.rs:67`, `crates/aquamarine-server/src/routes/settings_webhooks.rs:85`, `crates/aquamarine-server/src/routes/settings_webhooks.rs:113`, `crates/aquamarine-server/src/routes/settings_webhooks.rs:131`, `crates/aquamarine-server/src/routes/settings_webhooks.rs:139`
+  - Checked: Both constructors of Stored.events (from() and assign()) only produce Some, so the Option, flattens and is_some_and are unreachable.
+- **`crates/aquamarine-server/src/routes/ai/blocks.rs:621`**, 5 lines, low risk. filing() falls back to an `anchor` argument that suggest_filing's schema doesn't declare and, as its own doc says, the model is never shown a stamp; the fallback can only store an invented time, which the app (capture.ts `block.anchor ?? own`) then prefers over the message's real entry. `let anchor = entry;` is enough.
+  - Also: `crates/aquamarine-server/src/routes/ai/blocks.rs:560`
+  - Checked: filing_definition declares no anchor and capture.ts prefers block.anchor over the message's own stamp; only the contract test sends one, together with journal_anchor, which wins.
+- **`clients/app/src/screens/settings/ai.tsx:634`**, 4 lines, low risk. Servers.save only runs from the edit form, shown only while editing() is set (adding goes through add()), so `if (current) { ...; return; }` is leftover from a create branch. Providers.save has the matching unreachable `if (!current) return`.
+  - Also: `clients/app/src/screens/settings/ai.tsx:320`
+  - Checked: The edit form is under <Show when={editing()}> and is the only caller of save, so the create branch is unreachable.
+- **`crates/aquamarine-server/src/routes/ai/runs.rs:1570`**, 4 lines, low risk. destroy deletes ai_actions before the run, but ai_actions.ai_run_id (and ai_runs.conversation_id) are ON DELETE CASCADE, so deleting the root run removes every action and reply run. The doc comment at 1540 ('the conversation's first run and its actions') also undersells what is deleted.
+  - Checked: Both foreign keys are ON DELETE CASCADE in the baseline, other references to ai_actions are SET NULL either way, and there is no delete trigger on ai_actions; deleting the run alone does the same.
+- **`crates/aquamarine-server/src/routes/ai/self_tuning.rs:146`**, 3 lines, low risk. The `a.updated_at > COALESCE(max(tuning.created_at), '-infinity')` filter can't exclude anything: the `tuned` check above already returns when a tuning proposal is waiting or was made since `since`, and every row counted has updated_at >= since.
+  - Checked: `tuned` returns early for any tuning that is proposed or created since `since`, so every remaining one is older than every counted updated_at; the filter and its bind change nothing.
+- **`crates/aquamarine-server/src/reports.rs:483`**, 2 lines, low risk. day() reads ended_at as Option and falls back to now, but its query has `ended_at IS NOT NULL`.
+  - Also: `crates/aquamarine-server/src/reports.rs:470`
+  - Checked: The query has ended_at IS NOT NULL, so unwrap_or(now) can never be used: clearly dead fallback.
+- **`crates/aquamarine-core/src/api/crash.rs:243`**, 1 lines, low risk. scrub_word checks `!word.contains(' ')`, but its only caller passes pieces from split_whitespace.
+  - Checked: scrub_word's only caller maps it over split_whitespace pieces, so the word can never contain a space: clearly dead condition.
+
+## Defaults and catches that hide errors
+
+- **`clients/app/src/exports.ts:250`**, 0 lines, low risk. exportRecords stops at RECORDS_LIMIT (20000) and then reports 'Exported 20,000 records as CSV' with no sign the collection was truncated, so the user takes a partial file for a full one.
+  - Checked: The loop ends at 20000 with no flag and the notice reports only the count; no behaviour doc states the limit.
+- **`clients/app/src/importers/apply.ts:35`**, 0 lines, low risk. importFiles' `failed` count is put in done.files and then ignored by reviewChangeSet, so attachments that failed to upload give no message and the notes keep links to files that are not there.
+  - Checked: applyPlan stores failed, decide() in sheet.tsx shows only kindSummary, and attachments.importFiles only collects errors, so failed uploads are silent.
+- **`clients/app/src/ink/cache.ts:480`**, 0 lines, low risk. A write the server refuses is dropped and the scope re-read, with no notice or log: the person's strokes (or an erase) just vanish.
+  - Checked: drain() swallows refused writes and only refreshes, so e.g. the documented 2000-group refusal message is never shown and strokes just vanish.
+- **`clients/app/src/screens/people_proposals.tsx:100`**, 0 lines, low risk. If records.list fails, the existing people become [] and every found name is proposed as new, so pressing Add makes duplicate People records with no hint anything went wrong.
+  - Checked: No comment or doc makes the empty fallback deliberate; a failed records.list really makes every name look new. Rare, since it needs list to fail and create to work.
+- **`clients/app/src/screens/people_proposals.tsx:123`**, 0 lines, low risk. takeBack swallows a failed undo(), then reports the items as undone (peopleEvent undone) and drops the row, so records stay in People while the user believes they were removed.
+  - Checked: undo() in people_proposals.ts throws on API failure; takeBack swallows it, then tells the extension to unlink the names and drops the row.
+- **`clients/app/src/screens/today_timeline.tsx:759`**, 0 lines, low risk. `catch { return []; }` turns any calendar error (unreachable already falls back inside store.calendar) into an empty day, which for a past day reads 'Nothing was planned this day'.
+  - Checked: store.calendar falls back itself only when unreachable and throws other errors, which this turns into an empty day. The fix needs an error state.
+- **`clients/app/src/screens/workflows/agents_tab.tsx:27`**, 0 lines, low risk. members().catch(() => null): when it fails, an opened agent shows facts but no settings form and no message or retry.
+  - Checked: AgentForm is under Show when={settingsOf(id)} with no fallback, so a failed members() leaves no form, message or retry.
+- **`clients/extension/api.js:26`**, 0 lines, low risk. request() turns a 2xx answer that is not JSON into {}. send() then treats a capture as saved and flush() drops it from the outbox, and syncOnce stores {} as today, so a capture can be lost with no error.
+  - Also: `clients/extension/api.js:116`, `clients/extension/api.js:141`
+  - Checked: request() returns {} for a non-JSON 2xx and send/flush treat that as saved. It needs a same-origin proxy or portal page (a cross-origin redirect would fail CORS and be queued), so it is an edge case.
+- **`crates/aquamarine-core/src/api/client.rs:128`**, 0 lines, low risk. A failure to read the response body is turned into empty bytes and, on a 2xx status, returned as Ok(Null). A dropped connection mid-body then looks to `aq`/the runner like an empty successful answer.
+  - Checked: Api::send turns a failed body read into empty bytes, then Null, and returns Ok on a 2xx; no other layer checks it, so aq and the runner see a truncated answer as empty success.
+- **`crates/aquamarine-server/src/integrations/feeds.rs:780`**, 0 lines, low risk. Feed::from_row turns a URL that does not decrypt (wrong or rotated encryption key) into "" with nothing logged; the refresh then tells the member the calendar is unreachable. Return/log the decryption error.
+  - Checked: Feed::from_row discards the decrypt error, encryption::decrypt logs nothing, and refresh then fetches an empty URL and reports the calendar unreachable.
+
+## Tests that prove nothing or repeat others
+
+- **`crates/aquamarine-server/src/routes/ai/workspace.rs:3179`**, 19 lines, low risk. a_section_is_replaced_up_to_the_next_heading_of_its_level tests aquamarine_core::note_write::with_section from the server crate; the core's note_write cases.json already covers heading replacement, subsections, fenced fake headings and a missing heading.
+  - Checked: The core test note_write.rs runs with_section against cases.json (subsections, fenced heading, marks in the heading, missing heading), so the server test repeats it.
+- **`crates/aquamarine-contract/tests/cases/pages.rs:1224`**, 9 lines, low risk. pages/archive-published-needs-confirmation repeats the first half of pages/archive-takes-publication-down (POST archive of a published page, 409). Move the pages_archive_conflict fixture check into archive_takedown and drop the case.
+  - Also: `crates/aquamarine-contract/tests/cases/pages.rs:1207`
+  - Checked: The dropped case repeats the POST and 409 that archive_takedown already makes; only the fixture check needs moving, and the case name is used nowhere else.
+- **`clients/app/test/extensions.test.tsx:597`**, 8 lines, low risk. 'lists each extension at its manifest's version in the index' repeats 'lists each bundled extension with its manifest's name, description and version, and its code's hash' (168-176), which already asserts entry.version === manifest.version for every index entry.
+  - Checked: Read both tests: the one at 168 already asserts entry.version equals the manifest's for every entry of community/index.json. The deleted test's name is also listed in docs/behaviour/extensions/manage-extensions.md:136, which must change with it.
+- **`clients/app/test/record_menu.test.tsx:461`**, 2 lines, low risk. The test redefines navigator.userActivation, which test/setup.ts already provides for every test, then deletes the property at line 494. That removes the shared stub for the tests after it in the file (the afterEach only resets the stale object).
+  - Also: `clients/app/test/record_menu.test.tsx:494`
+  - Checked: setup.ts already defines userActivation for every test; the delete at line 494 removes it for the rest of this 557-line file, so both lines can go.
+- **`clients/app/test/multi_select.test.tsx:129`**, 1 lines, low risk. Repeats the assertion vi.waitFor on the line above has just passed.
+  - Checked: The line after waitFor repeats the same synchronous expectation with nothing in between.
+- **`clients/app/test/device_plan.ts:30`**, 0 lines, medium risk. devicePlan is a test-only rewrite of how note_suggestions.tsx layers offers, without its filters (repeat, filed entry, linked date, table cells, localKind, moment, counts, held/declined auto). note_corpus.test scores this copy, so the screen's own layering can regress with the corpus still green. The shared layering should live in src and be what both call.
+  - Also: `clients/app/test/note_corpus.test.ts:131`, `clients/app/src/screens/note_suggestions.tsx:1470`
+  - Checked: Compared device_plan.ts with note_suggestions.tsx around 1440-1530: the screen filters repeats, filed entries, linked dates, table cells and counts that the test copy lacks, and only note_corpus.test uses the copy.
+- **`clients/app/test/extension_classes.test.ts:28`**, 0 lines, low risk. sheets() only finds ui.style calls whose argument starts with a template literal, so Studio's `aquamarine.ui.style(BASE_CSS + ...)` is never checked: its sheet passes the host check and token tests vacuously.
+  - Also: `community/studio/main.js:170`, `clients/app/test/extension_classes.test.ts:62`, `clients/app/test/extension_classes.test.ts:72`
+  - Checked: The regex needs a backtick right after ui.style( and Studio's only call passes BASE_CSS + ..., so its sheet is never checked.
+- **`crates/aquamarine-contract/tests/cases/ai.rs:15441`**, 0 lines, low risk. The 'expired key copy no longer holds input back' check only asserts the error is not INPUT_REFUSED, so any other failure (500, 403, a different refusal) passes. Assert the expected 201.
+  - Checked: The expired-copy check only rules out INPUT_REFUSED; with wrapped_key nulled the server sees no key copy, so a success status can be asserted (confirm which by running it).
+
+## Comments that are stale or repeat the code
+
+- **`clients/app/test/setup.ts:1`**, 166 lines, low risk. Test files start with '// @vitest-environment jsdom', already the configured default (vite.config.ts test.environment), so the line does nothing.
+  - Checked: vite.config.ts sets environment jsdom for all tests and nothing overrides it; 166 files contain the line.
+- **`clients/app/src-tauri/gen/android/app/proguard-rules.pro:1`**, 22 lines, low risk. Lines 1-21 are the Android Studio template boilerplate (all commented-out examples); only the KeyFiles keep rule matters.
+  - Checked: Lines 1-22 are the commented template and a blank line; the keep rule and its comment start at line 23.
+- **`crates/aquamarine-server/src/routes/ai/oauth.rs:1`**, 10 lines, low risk. Comments cite Ruby gem/Rails names that no longer exist instead of saying what the rule is: lines 3-7, 30-35, 180, 205, 213, 261, 294, 319, 324-325 ('as Rails saves each write'), 462, 508, 626, 643, 663, 672, 855, 890, 915, 931, 954, 979, 1013, 1082, 1146, 1671-1672, 1701, 1832, 1849, 1866, 1927, 1971, 1977, 1990, 1997.
+  - Checked: Read the file: the comments name gem and Rails symbols instead of the rule. Most lines need rewriting, so far fewer than 30 go.
+- **`crates/aquamarine-server/src/routes/ai/executor.rs:45`**, 5 lines, low risk. Comments describe the code in terms of the removed Rails app (Ai::Executor::Refused, apply!, McpWorkspace#call_encrypted, 'which Rails answers by failing the action', link.record.present?, account.extension_records.find(id)).
+  - Also: `crates/aquamarine-server/src/routes/ai/executor.rs:66`, `crates/aquamarine-server/src/routes/ai/executor.rs:186`, `crates/aquamarine-server/src/routes/ai/executor.rs:207`, `crates/aquamarine-server/src/routes/ai/executor.rs:704`, `crates/aquamarine-server/src/routes/ai/executor.rs:1316`, `crates/aquamarine-server/src/routes/ai/executor.rs:2225`, `crates/aquamarine-server/src/routes/ai/extension_tools.rs:1`, `crates/aquamarine-server/src/routes/ai/extension_tools.rs:723`, `crates/aquamarine-server/src/routes/ai/extension_tools.rs:742`
+  - Checked: git ls-files has no Ruby; these comments point at Rails classes and calls that cannot be read.
+- **`crates/aquamarine-server/src/routes/ai/agent.rs:640`**, 4 lines, low risk. Lines 640-642 describe parse failures and the app's Try again button but sit above SERVER_ERROR, which is about neither; lines 560, 591, 651 only name methods of the removed Rails code (Ai::RunJob.perform_later, #perform, run!).
+  - Also: `crates/aquamarine-server/src/routes/ai/agent.rs:560`, `crates/aquamarine-server/src/routes/ai/agent.rs:591`, `crates/aquamarine-server/src/routes/ai/agent.rs:651`
+  - Checked: Lines 640-642 sit on SERVER_ERROR and describe parse failures, not the constant; the other three name Ruby methods that do not exist (line 560's note about the transaction should stay).
+- **`crates/aquamarine-server/src/routes/ai/servers.rs:1`**, 4 lines, low risk. Comments cite removed Rails/gem code instead of stating the rule: lines 1, 78, 101, 132, 283, 355, 379, 400, 431, 694-695, 748, 778, 878, 932, 1045, 1101, 1168, 1205.
+  - Checked: The listed comments name gem and Rails symbols; they need rewording more than deleting, so the net cut is small.
+- **`crates/aquamarine-server/src/routes/ai/web_search.rs:1`**, 4 lines, low risk. Rails-port narration: lines 1, 42, 53, 123, 328, 335, 414, 444 name Ruby classes/behaviour that no longer exist.
+  - Also: `crates/aquamarine-server/src/routes/ai/workspace.rs:1`, `crates/aquamarine-server/src/routes/ai/workspace.rs:122`, `crates/aquamarine-server/src/routes/ai/workspace.rs:202`, `crates/aquamarine-server/src/routes/ai/workspace.rs:1230`, `crates/aquamarine-server/src/routes/ai/workspace.rs:1462`
+  - Checked: No Ruby source is tracked in the repo; the named lines only cite Ruby classes (line 414 explains a behaviour and stays).
+- **`clients/app/src/sealing.ts:52`**, 3 lines, low risk. Garbled doc comment: two successive versions of the '{data}' sentence, and the part describing collectionOf sits above wrapsData.
+  - Checked: The doc comment has two versions of the {data} sentence and the collectionOf text above wrapsData.
+- **`crates/aquamarine-contract/tests/cases/signin.rs:359`**, 3 lines, low risk. page()'s doc is stacked on shows() (359), csrf's on return_to_web_app (848), and the module header (6-7) says CSRF is off and tokens are only sent when present, which csrf() contradicts.
+  - Also: `crates/aquamarine-contract/tests/cases/signin.rs:848`, `crates/aquamarine-contract/tests/cases/signin.rs:6`
+  - Checked: Read the file: the docs are on the wrong functions and the module header says CSRF is off, which the csrf case contradicts.
+- **`crates/aquamarine-server/src/routes/ai/endpoint.rs:1`**, 3 lines, low risk. Doc comments name classes and methods of the removed Rails app (McpController, McpWorkspace#allowed?, McpWorkspace::RESOURCES, set_account/read_message, JsonRpcHandler#process_request, DocsHelper#schema_type) that no longer exist.
+  - Also: `crates/aquamarine-server/src/routes/ai/endpoint.rs:55`, `crates/aquamarine-server/src/routes/ai/endpoint.rs:99`, `crates/aquamarine-server/src/routes/ai/endpoint.rs:310`, `crates/aquamarine-server/src/routes/ai/endpoint.rs:348`, `crates/aquamarine-server/src/routes/ai/endpoint.rs:405`, `crates/aquamarine-server/src/routes/ai/endpoint.rs:928`, `crates/aquamarine-server/src/routes/ai/endpoint.rs:1456`
+  - Checked: No Ruby sources exist, so these class and method names cannot be looked up; only the names need to go, not the sentences' meaning.
+- **`crates/aquamarine-server/src/routes/ai/mcp.rs:1`**, 3 lines, low risk. Comments narrate the port from the Ruby gem/Rails (lines 1-4 'the mcp gem's MCP::Client', 25, 49 'inspect', 65, 74, 90, 172, 204, 212, 225 'MCP::Client::HTTP#send_request'); they point at code that no longer exists.
+  - Checked: The listed comments describe a port of a gem that is not in the tree. Most need rewording rather than deletion, so the net cut is small.
+- **`crates/aquamarine-server/src/routes/ai/providers.rs:698`**, 3 lines, low risk. The doc comment on `anthropic` (698-700) repeats the one on `anthropic_messages` (726-729) word for word; lines 85, 94, 157, 175, 314, 395, 698, 813 also cite removed Rails/gem names.
+  - Checked: The doc comment on anthropic repeats the one on anthropic_messages, which it only calls.
+- **`crates/aquamarine-server/src/routes/ai/toolbox.rs:2346`**, 3 lines, low risk. A doc line left from another function ('`time`: a time the model gave') now heads task_when's doc; lines 327 and 914 are docs that only name a Rails constant.
+  - Also: `crates/aquamarine-server/src/routes/ai/toolbox.rs:327`, `crates/aquamarine-server/src/routes/ai/toolbox.rs:914`
+  - Checked: Line 2346 is a leftover doc for another function sitting on task_when; of the other lines only 327 and 914 are bare names, the rest describe behaviour.
+- **`crates/aquamarine-server/src/routes/calendar.rs:1`**, 3 lines, low risk. Rails-port narration (class and method names of code that no longer exists): lines 1-2, 228, 260, 269, 325, 433, 917, 932, 1156, 1179, 1201, 1231, 1470, 1480.
+  - Also: `crates/aquamarine-server/src/routes/community.rs:1`, `crates/aquamarine-server/src/routes/connections.rs:325`
+  - Checked: The lines cite Ruby classes that are not in the repo, but most also describe behaviour, so only the wording goes.
+- **`crates/aquamarine-server/src/routes/views.rs:1`**, 3 lines, low risk. Comments cite removed Rails classes and methods (1-3 Api::V1 controllers, 85 ApiScope::RECORD_FAMILIES, 109, 213 Change#record, 224 'Rails' constantize raises', 364 CalendarEvent.occurring).
+  - Checked: Api::V1 controllers, ApiScope, Change#record, constantize and CalendarEvent.occurring exist nowhere in the repo.
+- **`crates/aquamarine-core/src/markdown/publish.rs:1`**, 2 lines, low risk. Comments cite the removed Rails server's Publication model ('ported from the former Rails server', Publication#view_body, Publication.check, Publication::FILE); none of it exists to look up. Lines 1-2, 32, 48, 105, 125, 179.
+  - Also: `crates/aquamarine-core/src/markdown/publish.rs:32`, `crates/aquamarine-core/src/markdown/publish.rs:48`, `crates/aquamarine-core/src/markdown/publish.rs:105`, `crates/aquamarine-core/src/markdown/publish.rs:125`, `crates/aquamarine-core/src/markdown/publish.rs:179`
+  - Checked: No Rails sources exist and the server's Rust Publication struct has no strip_comments, view_body, check or FILE, so these names lead nowhere.
+- **`crates/aquamarine-server/src/routes/captures.rs:1`**, 2 lines, low risk. Says webhooks and provider pushes for capture tasks 'are not ported yet'; changes.save() queues both and docs/server-routes.md says each captured task sends task.created.
+  - Checked: Changes::save queues webhooks and provider pushes and captures.rs calls it; docs/server-routes.md says task.created is sent, so the module doc is stale.
+- **`crates/aquamarine-server/src/routes/focus.rs:1`**, 2 lines, low risk. Module doc says task pushes and webhooks for session-driven task changes are not ported; docs/server-routes.md (Unit 10) says they are sent. Stale.
+  - Checked: docs/server-routes.md says these webhooks and pushes are sent, so the module doc is stale.
+- **`crates/aquamarine-server/src/routes/routines.rs:1`**, 2 lines, low risk. Stale: says the routine_run.finished webhook is not ported, but webhooks.rs sends it (changes.finished in finish()).
+  - Checked: webhooks.rs sends routine_run.finished and tests it, so the header is stale.
+- **`crates/aquamarine-server/src/routes/web_app.rs:1`**, 2 lines, low risk. Comments explain behaviour by Rails names that no longer exist ('Rails' public/client links to it' 3-4, 292, 308-312 'as Rails does', 329-330 'rails dev:cache', 355-356, 376-377, 386, 494).
+  - Checked: git grep finds no Rails code or public/client link left; these comments name behaviour by a framework that is not in the repo.
+- **`.github/workflows/ci.yml:11`**, 1 lines, low risk. Lines 11-12 open with change-history narration ('Rails is not installed ... against the Rust server'), which no longer means anything to a reader.
+  - Checked: The comment still opens with Rails, which is gone; only that first sentence needs to go.
+- **`clients/app/src/screens/shell.tsx:171`**, 1 lines, low risk. Line 171-172 is stale (the palette and notifications no longer open from the sidebar header; they are in the app header / mobile bar). Line 279-280 narrates history ('which the owner restored on 2026-12-19').
+  - Also: `clients/app/src/screens/shell.tsx:279`
+  - Checked: The header JSX has search and the bell in the app header and mobile bar, not the sidebar header.
+- **`clients/app/src/screens/today_timeline.tsx:100`**, 1 lines, low risk. Two comments say the same thing about `at` (and `best`); line 100's sentence is covered by line 101.
+  - Checked: Lines 100 and 101 repeat each other.
+- **`clients/app/src/styles/app/ai.css:4`**, 1 lines, low risk. Stale comment (also line 180): application.css has no .launcher rules any more, and line 180's 'AI's answer above the composer (ai_answer.tsx)' heads the .ai-convo rules while those answer styles live in styles/ai_answer.css.
+  - Checked: application.css has no .launcher rule; .ai-convo is used by ai_anchored too and ai_answer styles live elsewhere.
+- **`clients/app/src/types.ts:1`**, 1 lines, low risk. Says unread fields are "left to the index signature", but no interface here has one.
+  - Checked: types.ts has no index signature.
+- **`clients/app/src/views/generic/screen.tsx:318`**, 1 lines, low risk. Two overlapping comments on newSavedView; line 318 describes the dialog (newViewDialog), not this function.
+  - Checked: Read screen.tsx: two overlapping comments, the first describing newViewDialog's behaviour. Tiny but plainly leftover.
+- **`clients/app/test/extensions.test.tsx:252`**, 1 lines, low risk. Comment says test/models/extension_docs_test.rb checks the method list against the server's; no such file (or test/ directory) exists.
+  - Checked: No test/ directory or extension_docs_test.rb exists anywhere (leftover from the Ruby server); the comment points readers at a check that does not exist.
+- **`crates/aquamarine-contract/tests/cases/settings.rs:872`**, 1 lines, low risk. Misplaced or stale doc comments: invitation_mail's sits on invitee_joining (872-873), import_one_at_a_time's on refused_busy (1966-1967), and 2243 'Rails calls permit on a string and answers 500' heads a case that asserts 400.
+  - Also: `crates/aquamarine-contract/tests/cases/settings.rs:1966`, `crates/aquamarine-contract/tests/cases/settings.rs:2243`
+  - Checked: Read the three places: two doc comments sit on the wrong function and the 'answers 500' one heads a case asserting 400; almost all are moves.
+- **`crates/aquamarine-core/src/markdown/scan.rs:1`**, 1 lines, low risk. Comments point at 'the old implementations' and Ruby names (Page::FRONTMATTER, Publication::LINK/REFERENCE/COMMENT) that no longer exist. Lines 1-3, 9, 30, 179, 206.
+  - Also: `crates/aquamarine-core/src/markdown/scan.rs:9`, `crates/aquamarine-core/src/markdown/scan.rs:30`, `crates/aquamarine-core/src/markdown/scan.rs:179`, `crates/aquamarine-core/src/markdown/scan.rs:206`
+  - Checked: 'old implementations', Page::FRONTMATTER and Publication::LINK/REFERENCE/COMMENT do not exist; markdown.ts names are still valid and should stay.
+- **`crates/aquamarine-server/src/routes/integrations/oauth.rs:76`**, 1 lines, low risk. Failure doc says this server does not set the flash alert Rails shows; integrations.rs callback does set it (b.flash("alert", ...)). Wrong.
+  - Checked: integrations.rs callback flashes an alert for each Failure, so the sentence is wrong.
+- **`crates/aquamarine-server/src/routes/pages.rs:474`**, 1 lines, low risk. Stray doc line '/// A page being saved, as `Page#save!` runs its callbacks.' is attached to PagePatch; it describes struct Save (line 503).
+  - Checked: The line describes struct Save but is attached to PagePatch.
+- **`crates/aquamarine-server/src/routes/projects.rs:1`**, 1 lines, low risk. Stale: says the provider push of Synced is not ported, but Changes::save pushes Project changes (integrations/todoist.rs push_project; docs/server-routes.md says the same events carry the pushes).
+  - Checked: changes.rs SYNCED includes Project and todoist.rs push_project runs, so 'not ported yet' is stale.
+- **`crates/aquamarine-server/src/routes/sign_in.rs:6`**, 1 lines, low risk. Stale: says the emailed code is made but not sent because MagicLinkMailer is not ported; send_magic_link enqueues jobs::MAGIC_LINK_MAIL, which the queue runs.
+  - Checked: sessions::send_magic_link enqueues jobs::MAGIC_LINK_MAIL and mailer.rs sends it, so the comment is false.
+- **`crates/aquamarine-server/src/routes/tasks.rs:1`**, 1 lines, low risk. Stale: says task webhooks and provider push are not ported, but Changes::save produces webhook events and pushes Task changes (todoist, Google).
+  - Checked: changes.rs syncs Task and webhooks.rs emits task.* events, so 'not ported yet' is false.
+- **`clients/app/src-tauri/src/keys/tests.rs:8`**, 0 lines, low risk. Comments cite the removed Rails app: ruby vectors 'regenerate with a Rails runner' from app/models/collection_crypto.rb, and 'test/models/collection_crypto_test.rb verifies its signature' (now crates/aquamarine-core/tests/vectors.rs).
+  - Also: `clients/app/src-tauri/src/keys/tests.rs:39`, `clients/app/src/collection_crypto.ts:1`, `clients/app/test/collection_crypto.test.ts:7`, `clients/app/test/make_crypto_vector.ts:1`
+  - Checked: app/models and test/models do not exist. The same stale path is in src/collection_crypto.ts and two client test files.
+- **`clients/app/src-tauri/src/keys/messages.rs:2`**, 0 lines, low risk. Stale: 'Must match app/models/collection_crypto.rb'; the matching code is crates/aquamarine-core/src/messages.rs.
+  - Checked: app/models does not exist; the matching code is crates/aquamarine-core/src/messages.rs.
+- **`clients/app/src-tauri/src/keys/crypto.rs:1`**, 0 lines, low risk. Stale: names app/models/collection_crypto.rb as the shared format's other side.
+  - Checked: app/models does not exist.
+- **`clients/app/src/extensions/frame.js:286`**, 0 lines, low risk. Two doc comments are detached from their functions: l.286-288 describes combo() but sits above suggestionIcon(); l.885-887 describes runFrame() but sits above the Handwriting section, 150 lines before runFrame.
+  - Also: `clients/app/src/extensions/frame.js:885`
+  - Checked: Read the file: both doc comments are separated from their functions by unrelated code.
+- **`clients/app/src/extensions/host.ts:2954`**, 0 lines, low risk. The first three lines (end-to-end encrypted collections reach the server as ciphertext...) sit above "people.closeness", which they do not describe; they belong to the records.* handlers much further down.
+  - Checked: The E2EE comment sits above people.closeness and describes the records.* handlers below; it misleads. Move it rather than delete.
+- **`clients/app/src/ink/text.ts:5`**, 0 lines, low risk. Line 5 points to ./mirror.ts, which does not exist (the textarea copy is syncMirror in surface.tsx).
+  - Checked: ink/mirror.ts does not exist; the copy is made by syncMirror in surface.tsx, so the pointer is wrong.
+- **`clients/app/src/styles/app/shell.css:151`**, 0 lines, low risk. Stale comments: application.css:654 "shared with the desktop app", shell.css:151 "pads and caps the Rails layout", screens.css:1 "comes from the Rails stylesheet", screens.css:189 "as for Today above" (that rule is in today.css); tail.css:41 names styles/note_gallery.css, which does not exist (gallery styles are in notes.css).
+  - Also: `clients/app/src/styles/application.css:654`, `clients/app/src/styles/app/screens.css:1`, `clients/app/src/styles/app/screens.css:189`, `clients/app/src/styles/app/tail.css:41`
+  - Checked: Confirmed: no Rails stylesheet or layout remains and styles/note_gallery.css does not exist.
+- **`clients/app/src/ui/brand-marks.tsx:29`**, 0 lines, low risk. Says --gh-mark is in application.css; it is defined in styles/brand-buttons.css.
+  - Checked: --gh-mark is defined only in styles/brand-buttons.css.
+- **`clients/app/src/vault.ts:1661`**, 0 lines, low risk. The doc comment for renamedFrom (lines 1661-1665) sits above canvasAt, run together with canvasAt's one-line comment, so renamedFrom at 1672 has none. Move it.
+  - Checked: Read the file: the five-line renamedFrom comment sits directly above canvasAt's comment and renamedFrom has none.
+- **`clients/app/test/make_crypto_vector.ts:1`**, 0 lines, low risk. Header says the vector is for test/models/collection_crypto_test.rb, which does not exist since the Rails server was removed (vectors are read by crates/aquamarine-core/tests/vectors.rs).
+  - Also: `clients/app/test/collection_crypto.test.ts:8`, `clients/app/src-tauri/src/keys/tests.rs:39`
+  - Checked: No test/models directory exists; the vectors are now read by vectors.rs and vitest. The same stale file name is in collection_crypto.test.ts:8 and keys/tests.rs:39.
+- **`crates/aquamarine-contract/tests/cases/mcp.rs:980`**, 0 lines, low risk. Three doc comments are stacked on tasks_blocked_snoozed; the first two describe tasks_list_days (line 1119) and tasks_assignee (line 1053), which have none. Move them.
+  - Checked: Read the file: three doc comments are stacked on tasks_blocked_snoozed, and tasks_list_days and tasks_assignee have none. Lines move, none go.
+- **`crates/aquamarine-core/src/ink.rs:266`**, 0 lines, low risk. The doc comment for nearest() ('The character p is nearest...') sits on top of the BELOW constant's doc, so rustdoc attaches both to BELOW and nearest() has none. Move the first two lines down to fn nearest.
+  - Checked: Confirmed: both doc paragraphs attach to the BELOW const and fn nearest has no doc.
+- **`crates/aquamarine-core/src/markdown/date_links.rs:3`**, 0 lines, low risk. Stale file name: there is no link_dates.ts. The client side that reads the same words is editor/date_words.ts, with mergeDateWords in note_links.ts.
+  - Checked: git grep finds no link_dates.ts anywhere but this comment.
+- **`crates/aquamarine-core/src/note_write.rs:3`**, 0 lines, low risk. Module doc is stale: there is no `appended` in the client's store.ts (the client goes through wasm), and renderTemplate now lives in store/shared.ts.
+  - Checked: No appended() exists in clients/app/src and renderTemplate is in store/shared.ts:406; withSection and derivedFields references are correct.
+- **`crates/aquamarine-core/src/plan.rs:54`**, 0 lines, low risk. Doc comment opens with `Planner#free_slot`, a method of the removed Ruby server.
+  - Checked: Planner#free_slot names a method of the removed Ruby server; no such class exists.
+- **`crates/aquamarine-server/src/routes/ai/toolbox/device.rs:131`**, 0 lines, low risk. 'Whether the device sent notes or people in it' is on sends_notes, which checks notes only (sends_people is separate).
+  - Checked: sends_notes checks only self.notes and workflows.rs checks sends_people separately, so the doc is wrong; the fix is a reword.
+- **`crates/aquamarine-server/src/routes/members.rs:956`**, 0 lines, low risk. The doc comment for agent_name_problem sits on agent_slug_ok (joined to its own comment), leaving agent_name_problem undocumented. Move the first three lines down.
+  - Checked: The first three doc lines describe agent_name_problem but sit on agent_slug_ok.
+- **`crates/aquamarine-server/src/routes/task_agents.rs:141`**, 0 lines, low risk. The first line documents follow_ups ('follow-ups waiting to be sent') but sits on best_hours.
+  - Checked: The first doc line describes follow_ups but is attached to best_hours; follow_ups has none. The line moves rather than goes.
+- **`crates/aquamarine-server/src/routes/workflows.rs:3920`**, 0 lines, low risk. ask()'s doc comment sits on HANDOFF_PREFIX (ask has none), and changed_prompt's doc (6183-6187) sits on TOKEN_CAP, so both read as wrong documentation.
+  - Also: `crates/aquamarine-server/src/routes/workflows.rs:6183`, `crates/aquamarine-server/src/routes/workflows.rs:4062`, `crates/aquamarine-server/src/routes/workflows.rs:6460`
+  - Checked: Read the lines: ask's doc is on HANDOFF_PREFIX and changed_prompt's is merged into TOKEN_CAP's; ask and changed_prompt have none.
+
+## Real bugs
+
+Most serious first.
+
+1. **High: `crates/aquamarine-server/src/integrations/todoist.rs:375`** run() (and add() when not pulling) posts commands with resource_types [] and then saves the returned sync_token, so remote changes made since the stored cursor are skipped by the next incremental pull. The code already knows this: add(pulling=true) does not keep the token because changes of the old cursor are still unsaved.
+   - Also: `crates/aquamarine-server/src/integrations/todoist.rs:531`
+   - Trigger: Edit task A in Todoist, and before the sync job for that webhook runs, change any linked task in Aquamarine. The push job saves the new token; the later pull starts after A's edit and never sees it.
+   - Checked: pull() only reads from connections.sync_cursor, and run()/add() overwrite it with the token of a commands-only request (resource_types []); nothing does a later full sync. Rests on Todoist's token covering all earlier changes, as add()'s own doc states (Todoist docs were not reachable).
+2. **High: `crates/aquamarine-server/src/integrations/todoist.rs:298`** item_args sends scheduled_at as Todoist's due date in place of due_on, and apply_item reads that due back into due_on, so the task's separate deadline is overwritten with the scheduled day.
+   - Also: `crates/aquamarine-server/src/integrations/todoist.rs:416`
+   - Trigger: Task due Friday and scheduled Monday 09:00 is pushed; later rename it in Todoist. The pull sets due_on = Monday and the Friday deadline is gone.
+   - Checked: item_args prefers scheduled_at for due.date and apply_item unconditionally writes due_on from that date, so any later pull of the item replaces the deadline; docs/behaviour does not describe this as intended.
+3. **Medium: `clients/app/src-tauri/gen/android/app/src/main/java/app/aquamarine/mobile/MainActivity.kt:32`** ROUTE_MAX = 100 cuts notification paths: a failed workflow run's path /<uuid>/settings/ai?workflow=<uuid>&run=<uuid> is 136 characters, so MainActivity.take keeps only '...&run=' which android_entry.ts NOTICE rejects, and nothing opens. ROUTE_MAX needs to be at least 136.
+   - Also: `clients/app/src-tauri/gen/android/app/src/main/java/app/aquamarine/mobile/DevicePush.kt:144`, `clients/app/src-tauri/gen/android/app/src/main/java/app/aquamarine/mobile/Notice.kt:22`, `clients/app/src/android_entry.ts:19`, `crates/aquamarine-server/src/routes/workflows.rs:7215`
+   - Trigger: On Android, a workflow run fails, the server pushes path with &run=, the person taps the notification: DevicePush.show -> openIntent(path) -> take() truncates to 100 chars -> openRoute matches no shape.
+   - Checked: Traced workflows.rs path() and count_and_notify (136 chars for a failed run), DevicePush.show, openIntent, take(100) and the anchored NOTICE regex: the cut path matches nothing. No other layer restores it.
+4. **Medium: `clients/app/src/screens/today_timeline.tsx:758`** On another day's timeline the events come from a resource keyed only on the date, so an event edited, deleted or added while that day is shown is not redrawn; tasks update but events stay stale.
+   - Trigger: Today tab, step to Tomorrow, click an event, rename or delete it and save: the row keeps the old title until you step away and back.
+   - Checked: OtherDay stays mounted, its events resource depends only on the date, and openEvent only calls store.refresh(), which does not refetch it.
+5. **Medium: `community/people/main.js:1032`** People never pages records.list, which returns at most 500 (default and maximum). The list computes 'last talked' from only the 500 newest-created interactions, people past 500 vanish, and deleting a person only cleans up the first 500 of their interactions. The other extensions have a listAll() loop for this.
+   - Also: `community/people/main.js:1037`, `community/people/main.js:1047`, `community/people/main.js:1124`, `community/people/main.js:958`
+   - Trigger: Log more than 500 interactions in total: a person whose latest log is older than the newest 500 shows 'Never logged' and, with stay_in_touch_days set, sits under 'Get in touch'.
+   - Checked: records.list is capped at 500 (collection_keys.ts and LIST_LIMIT) and People never pages, while other community extensions have listAll().
+6. **Medium: `crates/aquamarine-core/src/dates/phrases.rs:220`** The time-range rule accepts a bare 'a'/'p' as am/pm with no minutes, so the English article after a range is read as am ('2-3 a day' becomes 02:00-03:00). The single-time rule already refuses a bare 'a' without minutes; the range rule does not.
+   - Trigger: A task line or note such as 'Read chapters 2-3 a day' or 'run 2-3 a week': (am|pm|a|p)? matches ' a', so it gets time 02:00 and end 03:00 and those words are taken as the time.
+   - Checked: Traced the range regex: in '2-3 a day' group 6 takes 'a', so the all-None guard passes and hour_of gives 02:00-03:00; only the single-time rule refuses a bare 'a', and title-parsing.md lists no such range form.
+7. **Medium: `crates/aquamarine-runner/src/main.rs:399`** A workflow with steps is offered the runner's `code_change` and `pull_request_status` tools but driven with the plain Runner, not coding::WithCoding, so calls to them go to the server, which does not have them.
+   - Trigger: Turn on `aquamarine-runner coding` and run a device workflow with steps whose AI step calls pull_request_status (or code_change, when offered): the call goes to the server, which has no such tool. Fix: drive the steps with coding::WithCoding (docs/behaviour/ai/coding-on-runners.md gives these tools to every device run).
+   - Checked: main.rs extends tools before the steps/else split and drives steps with the plain Runner, so AI steps are offered tools that only WithCoding answers. The doc says every device run gets pull_request_status, so the fix is WithCoding for steps too.
+8. **Medium: `crates/aquamarine-server/src/integrations/todoist.rs:298`** due_on is taken from the first 10 characters of a UTC due datetime (…Z), giving the UTC date instead of the date in the workspace's time zone.
+   - Trigger: Sydney workspace: a due time of 09:00 on 23 Dec arrives as 2026-12-22T22:00:00Z; due_on becomes 22 Dec.
+   - Checked: apply_item sets due_on with time::parse_date on the first 10 characters, ignoring the Z offset, while scheduled_at on the next line is zone-converted; wrong date whenever UTC and local dates differ.
+9. **Medium: `crates/aquamarine-server/src/routes/ai/executor.rs:1686`** The undo stamp formats updated_at/edited_at in the caller's zone, so it only compares equal when undo runs in the same zone as apply. Otherwise untouched records are reported as edited and Undo is refused. Stamp in UTC (at_text); the Rails-format test goes with it.
+   - Also: `crates/aquamarine-server/src/routes/ai/executor.rs:1651`, `crates/aquamarine-server/src/routes/ai/executor.rs:809`, `crates/aquamarine-server/src/routes/ai/agent.rs:1284`, `crates/aquamarine-server/src/routes/ai/actions.rs:909`, `crates/aquamarine-server/src/routes/ai/executor.rs:2278`
+   - Trigger: Accept any change, then change the workspace time zone (the app's zone notice does this when travelling) and press Undo: 'This was edited after the change'. Also an auto-saved draft from an assistant run started on the calendar in another display zone: apply_now stamps with run.context.timezone, undo compares with the workspace zone.
+   - Checked: Traced: stamp() formats times with ws.zone, undo recomputes with the undoing request's workspace zone, and agent runs build ws from context.timezone; a zone change between apply and undo gives a different digest and a refusal.
+10. **Medium: `crates/aquamarine-server/src/routes/ai/extension_tools.rs:339`** The extension update tool reads the record without a row lock, merges the arguments into that copy and writes the whole payload back, losing fields saved concurrently (the REST PATCH takes SELECT ... FOR UPDATE for exactly this reason). The undo snapshot is read unlocked too.
+   - Also: `crates/aquamarine-server/src/routes/extension_records.rs:1160`, `crates/aquamarine-server/src/routes/extension_records.rs:993`, `crates/aquamarine-server/src/routes/ai/extension_tools.rs:635`
+   - Trigger: The app PATCHes field A of a record while an MCP client (or accepting an AI change) updates field B: execute() reads the old data before the PATCH commits, its UPDATE waits on the row and then overwrites it, so A is lost.
+   - Checked: The 'update' arm does find (plain SELECT) then save (UPDATE by id of the whole payload) with no lock or updated_at guard, while the REST PATCH takes FOR UPDATE first; nothing in the MCP or apply path locks the record. The race window is narrow.
+11. **Medium: `crates/aquamarine-server/src/routes/ai/merges.rs:545`** merge_tasks cannot handle `into` being below `from`. The subtask move excludes `into` itself, so `into.parent_id` is still `from` (or a child of `from`) when destroy_task(from) runs; line 671's in-memory fix comes too late.
+   - Trigger: (1) tasks_merge {id: subtask, from: its parent}: destroy_task(from) deletes `into` as a descendant, then save's fetch_one finds no row, so the merge always fails. (2) from > X > into (grandchild): X is moved under `into` while into.parent stays X, leaving a parent loop; both tasks (and their subtrees) are never listed.
+   - Checked: Traced both cases: destroy_task deletes every descendant of `from` in the database, so a direct child `into` is deleted before save's UPDATE ... RETURNING fetch_one; a grandchild keeps parent X while X moves under it, and the unchanged parent_id skips the cycle check. The tidy pass skips only direct parent/child pairs.
+12. **Medium: `crates/aquamarine-server/src/routes/ai/suggestions.rs:1558`** structured(cheap=true) sends output_config.effort, which only newer Anthropic models accept, yet onboarding, reviewer, self-tuning, values and task split pass true with the member's own model (only ModelClassifier uses the labelling model).
+   - Also: `crates/aquamarine-server/src/routes/ai/onboarding.rs:149`, `crates/aquamarine-server/src/routes/ai/values.rs:199`
+   - Trigger: A member whose provider model is claude-sonnet-4-5 or claude-haiku-4-5 (or an Anthropic-compatible endpoint without effort): onboarding follow-up and value estimates answer 502; the Reviewer silently merges nothing and self-tuning falls back to the rule line.
+   - Checked: onboarding, reviewer, self-tuning, values and task split pass cheap=true with the member's model, nothing strips effort or retries a 400, and the current API reference says effort errors on claude-sonnet-4-5 and claude-haiku-4-5.
+13. **Medium: `crates/aquamarine-server/src/routes/ai/workspace/resurfacing.rs:86`** The pass selects events by the row's starts_at (the first occurrence), so it finds no repeating event after its first occurrence, although the relative event_start trigger fires for every occurrence; a series that missed its first run never gets a Related line.
+   - Trigger: A weekly meeting with a note, started more than a week ago: 30 minutes before the next one the workflow runs, the query returns nothing and the step says 'No event notes to add to.'
+   - Checked: resurface() selects on the stored starts_at with no recurrence expansion, while the relative start fires for repeats (docs/behaviour/workflows.md). A note that already has a Related line gets no second one anyway, so the harm is a series whose line was not added at its first occurrence.
+14. **Medium: `crates/aquamarine-server/src/routes/ai/workspace/study_agents.rs:594`** An all-day event is stored as the UTC instant of LOCAL midnight, but event_day takes starts_at.date() (and people_pages does the same), so east of UTC the day is one early. The exam pass then sees tomorrow's exam as today and skips it, or gets the quiz notes' weekday and due date a day early; People pages logs 'met' on the previous day.
+   - Also: `crates/aquamarine-server/src/routes/ai/workspace/people_pages.rs:219`, `crates/aquamarine-server/src/routes/workflow_conditions.rs:835`
+   - Trigger: Workspace zone Australia/Sydney, all-day event 'Exam' dated tomorrow: starts_at = today 13:00 UTC, event_day = today, day-today = 0, so no practice quiz. The same wrong assumption ('stored at midnight UTC') is in workflow_conditions.rs:835 for EventStartsWithin.
+   - Checked: All-day events are stored as local midnight (time::parse_time, feeds.rs, google.rs:433, docs/behaviour/calendar/calendar-events.md), so starts_at.date() in event_day, people_pages and workflow_conditions is a day early east of UTC; google/events.rs:651 correctly uses date_in.
+15. **Medium: `crates/aquamarine-server/src/routes/integrations/oauth.rs:327`** refresh() marks a Google/Todoist connection 'expired' on ANY non-2xx answer from the token endpoint, including 500/503/429. Sync selects only status IN ('connected','error'), so one transient provider error stops syncing until the user reconnects.
+   - Trigger: The hourly access-token refresh gets a 503 (or 429) from the provider's token URL.
+   - Checked: integrations::request returns 5xx and 429 as ordinary answers (http_status_as_error false), refresh() marks any non-2xx 'expired', sync skips expired rows, and docs/behaviour/settings/connections.md says expired means the service refused the sign-in.
+16. **Medium: `crates/aquamarine-server/src/routes/pages/publications.rs:1129`** parameterize keeps underscores (copying Rails) but the SLUG regex refuses them, so default_slug builds a slug that fails validation and a first publish without a custom slug errors 'Slug is invalid'.
+   - Trigger: Publish a new note titled 'meeting_notes'.
+   - Checked: parameterize keeps '_', claim_slug validates the new default slug against SLUG, and the app sends no slug unless one is typed. The comment only notes Rails parity, and docs promise a dashed title.
+17. **Medium: `crates/aquamarine-server/src/routes/pages/vault.rs:52`** export_zip numbers repeated paths but never records the numbered name, so it can collide with a note really titled 'X (2)'; zip 9 start_file rejects the duplicate filename and the whole vault export returns 500.
+   - Trigger: Three notes in one folder titled 'Plan', 'Plan', 'Plan (2)', then export the vault.
+   - Checked: used is keyed only by the unnumbered path, and zip 9.9.0 (crate source checked) refuses a duplicate name in start_file, which maps to a 500.
+18. **Medium: `crates/aquamarine-server/src/routes/records.rs:81`** records::pages computes publication.stale as strip_comments(body) != snapshot, but the snapshot is canvas::published for canvases and publish::snapshot (which also drops column heads) for notes. Search and /changes report such published pages as stale forever.
+   - Also: `crates/aquamarine-server/src/routes/pages.rs:329`
+   - Trigger: Publish a canvas (or a note with a column layout) and open it from data that came via /changes or search: it shows unpublished changes although nothing changed.
+   - Checked: records.rs:88 compares strip_comments(body) with a snapshot made by canvas::published or publish::snapshot (which drops column heads). Its callers are the change feed (records.rs:412) and search (views.rs:1140).
+19. **Medium: `crates/aquamarine-server/src/routes/settings_tags.rs:286`** retag_logged prefilters pages with body ILIKE '%<normalized tag>%', but normalize turns spaces into '-', so a frontmatter tag written 'Reading List' never matches 'reading-list'. Rename, delete and merge skip that note and its next save brings the old tag back.
+   - Also: `crates/aquamarine-server/src/tags.rs:35`
+   - Trigger: Note with frontmatter `tags: [Reading List]`; delete or rename the tag reading-list; edit the note again: the old tag returns.
+   - Checked: The page prefilter is ILIKE on the normalized name, which cannot match 'Reading List' for 'reading-list', although retag_frontmatter would. The next save re-adds the tag.
+20. **Medium: `crates/aquamarine-server/src/routes/view_feeds.rs:319`** The task feed takes the first 2000 dated tasks oldest-first, done ones included, and applies the view's filter afterwards, so in a workspace with a long history the current and upcoming tasks drop out of the feed.
+   - Trigger: A workspace with more than 2000 tasks that have a date (daily repeats add up): subscribe to an 'open' view feed; new tasks never appear.
+   - Checked: The query takes the oldest 2000 dated tasks with done ones included and filters in Rust, so newer tasks fall off.
+21. **Medium: `crates/aquamarine-server/src/routes/workflows.rs:4380`** A relative start that comes while the workflow is already running is lost: begin() answers AlreadyRunning (nothing kept), and start_reached and run_due's checked(&looked) still mark the start looked through, so that event/task never starts the workflow.
+   - Also: `crates/aquamarine-server/src/routes/workflows.rs:6362`, `crates/aquamarine-server/src/routes/workflows.rs:5137`
+   - Trigger: '15 min before an event starts': events at 10:00 and 10:02; if the first run is still going at 09:47, nothing ever runs for the second event.
+   - Checked: begin returns AlreadyRunning at 4388 before anything is kept, and both start_reached and run_due's checked(&looked) advance checked_through; workflows.md promises each event or task starts it once and documents skipping only for presence.
+22. **Low: `.github/dependabot.yml:15`** The github-actions directories list omits /.github/actions/wasm-bindgen, so its pinned taiki-e/install-action SHA is never updated; it already differs from the SHA the workflows pin.
+   - Trigger: Dependabot's weekly run skips .github/actions/wasm-bindgen/action.yml.
+   - Checked: dependabot.yml lists / and /.github/actions/rust only; the wasm-bindgen action pins fe3acb53 while the workflows pin cb21635f.
+23. **Low: `.github/workflows/ci.yml:52`** No CI step runs aquamarine-runner's unit tests (18 #[test]s). CI tests core, cli, server --lib and contract only, so a runner test can fail unnoticed.
+   - Trigger: Break logic covered by a crates/aquamarine-runner test and push: CI stays green (clippy compiles the tests but does not run them).
+   - Checked: ci.yml runs no `cargo test -p aquamarine-runner`; only clippy compiles its tests. mutants.yml is non-blocking and only covers PR diffs, and this is test tooling, so low.
+24. **Low: `clients/app/script/divider-check.mjs:185`** Extension tabs are never checked: GET /extensions returns {extension_id,name,version,...} with no `id` or `views`, so `ext.views || []` is always empty, although the header says every extension tab is walked.
+   - Trigger: `node script/divider-check.mjs --pages extensions` with extensions installed visits no page and prints "no problems" with exit 0.
+   - Checked: GET /extensions (extensions.rs index and Install::json) returns neither `id` nor `views`, so the extension loop visits nothing.
+25. **Low: `clients/app/script/divider-check.mjs:43`** SECTIONS says it is kept in step with SUBPAGES but lacks general/keyboard-shortcuts, appearance/eink and integrations/fastmail, gmail and github, so those pages are never checked.
+   - Trigger: A bad divider on settings/appearance/eink or settings/integrations/gmail: the check passes.
+   - Checked: Compared with SUBPAGES in settings.tsx: eink, keyboard-shortcuts, fastmail, gmail and github are missing from SECTIONS.
+26. **Low: `clients/app/script/drive.mjs:775`** The `steps` object defines `hover` twice. The later text-walking `hover` silently replaces the accessible-name one, so the documented `hover <name>` step (line 55) does not exist and line 775 is dead.
+   - Trigger: `node script/drive.mjs go today hover "<aria-label of an icon-only button>"`: the name is searched as page text, then getByText fails after 5 s.
+   - Checked: Both `hover` keys are in the same object literal, so the later one wins; nothing in script/demos or docs depends on the first. Either delete line 775 and its header line 55 or rename one.
+27. **Low: `clients/app/src/canvas/surface.tsx:1034`** `space` (pan mode) is cleared only by a keyup on the surface; there is no blur/focusout reset, so it stays stuck when focus leaves while Space is held.
+   - Also: `clients/app/src/canvas/surface.tsx:1108`
+   - Trigger: Focus the canvas, hold Space, Alt+Tab (or click a toolbar/chrome control that takes focus), release Space. Back on the canvas every left drag pans instead of selecting or moving, and click captures are swallowed, until Space is pressed again.
+   - Checked: setSpace(false) appears only in onKeyUp on the surface; there is no blur or focusout reset. Pressing Space again clears it, so low.
+28. **Low: `clients/app/src/demo/backend.ts:296`** DemoBackend.play looks tasks up by title including completed and won't-do ones, unlike demo_bar's lookup, so a scripted answer proposes scheduling a task the person already finished.
+   - Also: `clients/app/src/demo/demo_bar.tsx:56`, `clients/app/src/demo/fixtures.ts:94`
+   - Trigger: In the demo, complete 'Collect photo consent forms' but leave the other plan-week tasks open, then press the plan-week question: the answer proposes 'Schedule “Collect photo consent forms”', and accepting it schedules the done task.
+   - Checked: backend.play's lookup has no status filter and fixtures.resolve only checks that the task exists; both fixtures target that task. Demo only.
+29. **Low: `clients/app/src/editor/rich.ts:303`** The `[ ]` input rule takes the nearest list_item ancestor but sets attrs on the node at depth-1 without checking it is that item. Inside a quote or callout within a list item it deletes the typed `[ ]` and re-marks the quote with attrs it ignores, so the text just vanishes.
+   - Trigger: In the rich editor: type '- a', Enter, on the empty item type '> ' to start a quote, then type '[ ] ': the brackets disappear and no checkbox appears.
+   - Checked: list_item content is block+, so a quote can sit first in an item; the rule then applies setNodeMarkup to the quote at depth-1, which ignores `checked`, after deleting the typed text.
+30. **Low: `clients/app/src/extensions/host.ts:970`** install() awaits the manifest, code and registration fetches, then builds storage keys with this.key(), which reads store.accountId at that moment. Unlike enable() and reconnect(), it never checks that the workspace is still the same one.
+   - Trigger: Press Install or Update (or let autoUpdate run) and switch workspace while the extension's code is downloading: the extension is saved and listed as installed in the workspace switched to, and `current` (read before the download) belongs to the old one.
+   - Checked: install() reads this.key()/accountId only after its fetches and has no account check, unlike enable() and reconnect(); storeChanged switches accounts in place.
+31. **Low: `clients/app/src/extensions/host.ts:2047`** With a size, image() neither remembers the full image nor, when thumbnail() returns the original (image already small, or undrawable), caches anything, so it is fetched from the server and decrypted again on every draw.
+   - Trigger: A view shows ui.image with a thumbnail size for an image whose short side is <= 2*size; each re-render after an action calls openFile() again.
+   - Checked: Confirmed: with a size and thumb===full nothing is cached, so each redraw (enhance.ts) calls openFile again for the extension's own files.
+32. **Low: `clients/app/src/markdown.ts:699`** outline() only treats ``` as a fence, so '#' lines inside a ~~~ fenced block are listed as headings.
+   - Trigger: A note containing '~~~\n# install deps\n~~~' shows 'install deps' in the outline (pages.tsx and the pane widget).
+   - Checked: outline() toggles only on ```, so '#' lines inside ~~~ blocks are listed, while the renderer treats ~~~ as code.
+33. **Low: `clients/app/src/pdf/reader.tsx:235`** PageView's cleanup never removes its `release` from the module-level DRAWN_PAGES set, so closed readers' canvases and text layers stay referenced, and once more than 8 are held every later reader frees pages as soon as they leave view.
+   - Trigger: Open a PDF, scroll so some pages draw, close the file view; repeat. DRAWN_PAGES only grows (entries leave only via release(), which runs for a mounted page scrolled away when size > 8).
+   - Checked: PageView's onCleanup never deletes release from the module-level DRAWN_PAGES, so canvases of closed readers stay referenced.
+34. **Low: `clients/app/src/screens/note_marks.tsx:532`** The popover's Previous/Next tooltips hard-code (K)/(J), but the keys come from the remappable 'previous'/'next' shortcuts (listShortcut at line 319); withKeys() is the helper for this and is used at line 468.
+   - Trigger: Remap or turn off Next item in Settings > Shortcuts, open a change mark: tooltip still says (J) and J does nothing
+   - Checked: listShortcut reads the remappable 'next'/'previous' shortcuts while both tooltips hard-code K and J; withKeys is already imported in the file.
+35. **Low: `clients/app/src/screens/pages.tsx:734`** The palette's 'Duplicate note' uses PageEditor's own duplicate(), which never moves the copy next to the original; the tree and record menus use page_actions.duplicatePage, which does (the server makes copies at the top level). Fix by calling duplicatePage() here, after flush().
+   - Also: `clients/app/src/screens/page_actions.ts:27`
+   - Trigger: Open a note inside a folder, Ctrl+K, run 'Duplicate note': the copy appears at the top level, while Duplicate from the tree's menu puts it in the folder
+   - Checked: docs/behaviour/notes/page-actions.md says the palette's Duplicate note does what the menu does and the copy goes beside the original; pages.tsx duplicate() never moves it.
+36. **Low: `clients/app/src/screens/pane_widgets.tsx:95`** ensureBody sets page.loading = true and never clears it when loadPage fails, so the note is not asked for again. The copy in canvas/cards/index.tsx:127-131 resets it (and skips locked pages); the two should be one helper.
+   - Also: `clients/app/src/canvas/cards/index.tsx:127`
+   - Trigger: With the Table of contents widget, open a note whose body is not on the device while offline, then reconnect: the widget stays on 'Loading' until something else replaces or loads that page
+   - Checked: Nothing else writes page.loading back to false and a failed loadPage keeps the same page object, so the widget never asks again; the canvas copy does reset it.
+37. **Low: `clients/app/src/screens/settings/devices.tsx:312`** MCP clients hint renders as 'Servers your AI calls are underMCP servers.': there is no space between the text and the <a>.
+   - Trigger: Open Settings > Sign-in and devices > MCP clients.
+   - Checked: The JSX has 'are under<a' with no space; the sibling hint in ai.tsx has one.
+38. **Low: `clients/app/src/screens/settings/workflow_try.tsx:69`** poll() swallows a lastTry error and does not reschedule. If one poll fails while the try is running, run() stays 'running' for good: the hint says 'Trying…' and both Try buttons stay disabled until the form is reopened. If the first poll after start() fails, nothing shows and no error is given.
+   - Trigger: Start 'Try on this record' on a try that takes a few seconds and drop the connection (or get one 5xx) during a 1s poll.
+   - Checked: poll() returns without rescheduling, nothing else polls after mount or start, and running() disables both buttons while the last answer says running.
+39. **Low: `clients/app/src/store/outbox.ts:444`** When the server refuses an edit of a subtask, revert() fetches it but only stores it if parent_id is null, so the refused text or status stays in store.subtasks (and the snapshot); it should use keepSubtask.
+   - Trigger: Open a parent task, make a subtask change the server answers 422 to: the 'refused' notice shows but the subtask row keeps the refused value until the task is reopened.
+   - Checked: revert() fetches the task and stores it only when parent_id is null, after patchTask had put the refused value in store.subtasks; a refused write brings no change-feed entry to fix it.
+40. **Low: `clients/app/src/styles/app/workflows.css:8`** Two global .tag-edit rule sets collide: the settings tag editor's padding (0 0 12px 20px) also applies to the tag screen's rename row, and overrides the input rule at screens.css:213.
+   - Also: `clients/app/src/styles/app/screens.css:212`, `clients/app/src/screens/tag.tsx:89`
+   - Trigger: Open a tag's screen (#/tags/<name>): the rename field row is indented 20px from the rest of the page.
+   - Checked: Both rules are global and workflows.css loads later; tag.tsx's 'row tag-edit' gets the 20px left padding and the more specific input[type=text] rule.
+41. **Low: `clients/app/src/task_restore.ts:3`** RESTORED_FIELDS leaves out board_column and actual_minutes, so a task made again by remakeTask (undoing a vault-folder deletion, or redoing added tasks) loses its Kanban column and recorded time taken.
+   - Trigger: Put an open task in the second Kanban column, remove its line from the mirrored vault note so the task is deleted, then press Undo: it comes back in the first column.
+   - Checked: Traced remakeTask: createTask sends only restoredFields, the server create applies board_column and actual_minutes only when sent, and the board view still uses board_column.
+42. **Low: `clients/extension/options.js:166`** Picking another workspace with a GitHub sign-in awaits disconnect() (a network call) before startGithub() calls ext.permissions.request, which needs a live user gesture. Where the gesture is gone the call rejects unhandled: the user is signed out, and the Sign in button then signs in to the default workspace, not the picked one.
+   - Trigger: Firefox (which drops user-input status after an await): sign in with GitHub with two workspaces, choose the other one in the Workspace list on the options page.
+   - Checked: disconnect() awaits network calls before permissions.request, which Firefox only allows synchronously in a user handler; select.onchange has no catch. Not run in a browser.
+43. **Low: `clients/extension/task.js:890`** init() takes `record.sites.length` as meaning the task had started. A task started with 'Any site this time' and no listed site keeps record.sites empty, so after the Task tab is reloaded reopen() is skipped: the setup form returns instead of Resume, the open task tabs are forgotten and tab numbering restarts.
+   - Trigger: A task whose sites list is empty (or all unticked): press 'Any site this time', let it open a page, reload the Task tab. allowSite() returns early for 'any' without adding to record.sites.
+   - Checked: Traced init(): with sites 'any' and an empty record.sites, reopen() is skipped and the setup form returns; no other path restores the tabs or tab numbering.
+44. **Low: `community/people/main.js:1220`** 'forget' looks for the hangout's calendar event only among events with record_id = the current page's person, but the event belongs to whoever logged it. It still deletes the event, then Undo restores the log without it.
+   - Trigger: On person A, log a hangout 'with' B and tick Add to calendar; open B's Timeline, delete that entry, press Undo: the calendar event is gone and event_id is dropped.
+   - Checked: hangoutEvent sets record_id to the logging page's person, so forget on another participant's page finds no event, still deletes it, and Undo drops event_id.
+45. **Low: `crates/aquamarine-core/src/note_agents/merge.rs:223`** merge_body treats nested list items as a code block (lines() marks any 4-space/tab line as Code). A child whose parent the survivor already has is appended on its own, detached from that parent, and the moved count assumes two fence lines.
+   - Also: `crates/aquamarine-core/src/note_agents/mod.rs:72`
+   - Trigger: into = '- a\n\nSome text\n', from = '- a\n - c\n': '- a' is skipped as present and ' - c' is appended after the paragraph, where it renders as an indented code block.
+   - Checked: Traced: ' - c' is LineKind::Code (mod.rs), '- a' is skipped as present, and the child is appended after the paragraph where four spaces make a code block; no caller repairs it. The merge is previewed and no text is lost.
+46. **Low: `crates/aquamarine-core/src/note_agents/merge.rs:332`** relink replaces a Markdown link's whole href with the new note's path, so a #heading or ?query part is lost (wikilinks keep their #heading).
+   - Trigger: relink('[p](Venue%20notes.md#Prices)', 'Venue notes', 'Venue options', []) gives '[p](Venue%20options.md)'.
+   - Checked: note_path_title strips at ?# so the href matches, and the edit replaces the whole href with the new path, dropping the fragment; wikilinks keep theirs. No layer restores it.
+47. **Low: `crates/aquamarine-core/src/note_write/log.rs:34`** An entry that starts with 'Weds' is not read as a day entry, although 'Wed', 'Tues', 'Thurs' are, so upsert/tidy can put a second entry for the same day.
+   - Also: `crates/aquamarine-core/src/note_write/log.rs:511`
+   - Trigger: Section holds '- Weds 9 Dec: dinner'; upsert '- [[2026-12-09]]: ate out' -> added, not Kept.
+   - Checked: Traced part(): 'Weds' is not in WEEKDAYS, is not a digit and is no month, so the entry has no day; phrases and title parsing do accept 'weds'.
+48. **Low: `crates/aquamarine-server/src/integrations/todoist.rs:156`** A project deleted in Todoist is removed by hand: tasks get project_id = NULL with no updated_at bump and no changes.updated("Task"), so clients, webhooks and other integrations never learn. routes::projects::delete does this properly; call it.
+   - Also: `crates/aquamarine-server/src/routes/projects.rs:453`
+   - Trigger: Delete a project with tasks in Todoist and let the pull run: the change log has only the Project deletion and open clients keep the tasks' old project_id.
+   - Checked: apply_project nulls tasks.project_id without updated_at or a Task change, unlike routes::projects::delete, which is pub(crate) and takes the same Changes; the app mostly hides a dangling project id, but other consumers never hear of the task change.
+49. **Low: `crates/aquamarine-server/src/integrations/todoist.rs:249`** A linked task deleted here but whose push job has not run yet still has its link; a pull carrying that item finds no task, inserts a new unlinked copy, and the later item_delete never removes it.
+   - Trigger: Edit an item in Todoist, delete the same task in Aquamarine before the push job runs (or while it is retrying), then pull: the task comes back as a permanent duplicate.
+   - Checked: destroy_task leaves sync_links until push_task has run; apply_item then gets before=None and inserts a task, skips Link::create because a link exists, and the push later removes that link, leaving an unlinked copy. The window is only while the push is pending or retrying.
+50. **Low: `crates/aquamarine-server/src/reports.rs:160`** flow_efficiency takes work_end and work_start with preferences::integer, which reads only the leading hour of "HH:MM", so the minutes of the workday are ignored.
+   - Trigger: Work hours 09:30 to 17:00 count as 8 h instead of 7.5; 09:00 to 09:45 counts as 0 h and efficiency shows 0.
+   - Checked: preferences::integer reads only the leading digits of HH:MM and the server computes flow_efficiency shown by week_card.tsx; week-report.md says it divides by the workday's start-to-end hours.
+51. **Low: `crates/aquamarine-server/src/routes/agent_report.rs:106`** The weekly agents notification says '1 agents' when only one agent did anything (the test at line 316 asserts it).
+   - Trigger: A member with one active agent on Sunday evening gets 'N done by 1 agents'.
+   - Checked: summary() formats '{} agents' with no singular case and a member with one active agent is normal; the unit test only records the current wording.
+52. **Low: `crates/aquamarine-server/src/routes/ai/actions.rs:1745`** The 30-day expiry jobs reject actions with set_status only, unlike skip(), so waiting changes that depend on an expired one (new:<id>) stay proposed although they can never be accepted.
+   - Trigger: In an encrypted-notes workspace a run proposes a note create and a task linking new:<note change>; after 30 days only the note is rejected and the task stays proposed, refusing Accept with 'which was rejected'.
+   - Checked: reject_old_sealed_notes calls set_status only, unlike skip(), and no other sweep handles dependents; proposed-actions.md says dismissing a change dismisses those waiting on it. reject_old_keyed is not affected in practice, since its dependents are from the same keyed run and expire too.
+53. **Low: `crates/aquamarine-server/src/routes/ai/browser/results.rs:315`** A card's source is matched as a plain substring of the page text and figures are then read from the source alone, so a source cut inside a number passes: the price check accepts a figure the page never states.
+   - Also: `crates/aquamarine-server/src/routes/ai/browser/results.rs:394`, `crates/aquamarine-server/src/routes/ai/browser/results.rs:449`
+   - Trigger: Page reads 'Price €49.90'; save_card with amounts [{amount: 9.9, currency: 'EUR', source: '9.90'}] is accepted (contains() true, amounts_in('9.90') = 990, page has €) and the card shows 9.90 EUR. Require the source match not to start or end inside a digit run.
+   - Checked: Traced save/checked/read_with: the source is a plain contains() on the page text and amounts_in runs on the source alone, so '9.90' cut from '€49.90' passes. No boundary check anywhere.
+54. **Low: `crates/aquamarine-server/src/routes/ai/etiquette.rs:232`** save_held propagates one change's error with `?`, and the held list is oldest first across all accounts, so a change whose apply fails with a server error stops every later held write (and the cleanup of locks and views) on each minute's run until it is 24 h old. Log and continue per change.
+   - Also: `crates/aquamarine-server/src/routes/ai/etiquette.rs:310`, `crates/aquamarine-server/src/routes/ai/etiquette.rs:328`
+   - Trigger: A held change whose apply_now returns a non-4xx ApiError every time (e.g. a DB constraint/decode error): the tx rolls back, agent_pending keeps its old time, so next minute it is first again and the loop exits there.
+   - Checked: save_one returns Err on a 5xx apply, the rolled-back change keeps agent_pending and sorts first next minute, and `?` in save_held skips the rest and the cleanup until it passes HELD_AT_MOST. Needs a persistent server error.
+55. **Low: `crates/aquamarine-server/src/routes/ai/merges.rs:868`** Undo of a task merge re-inserts the stored row as is. assignee_id has an FK to users and spawned_from_id to tasks, so if either was deleted since, the INSERT violates the FK and Undo fails with a server error. The comment at 868 only considers parent/project (which have no FK).
+   - Trigger: Merge tasks where `from` is assigned to an agent (or was spawned from another task), then remove that agent (or delete that task), then Undo.
+   - Checked: FKs on assignee_id and spawned_from_id confirmed and ON CONFLICT does not cover them. Removing a human member keeps the users row, so that trigger is wrong; deleting an agent or an account deletes the row.
+56. **Low: `crates/aquamarine-server/src/routes/ai/reviewer.rs:318`** Two agent runs that end at the same moment with the same changes can both be held as duplicates of each other: review() takes no per-member lock, so each sees the other's proposed actions but not its uncommitted hold. Both are then held back until the member restores one.
+   - Trigger: Reviewer on Auto, two agents triggered by one event propose an identical change (e.g. tasks_create with the same title); both runs finish concurrently.
+   - Checked: review runs in each run's own final-state transaction with no shared lock before it, so two concurrent ends can miss each other's hold. The window is tiny and held sets can still be shown and restored from Needs you.
+57. **Low: `crates/aquamarine-server/src/routes/ai/rule_passes.rs:645`** distil only skips notes with a still-'proposed' notes_upsert, so a gathered-lines change the member dismissed or undid comes back on the next run. With saves=true it is saved again, overriding the Undo. The other passes remember proposals of any status.
+   - Trigger: A daily note links to note X; the Distil step saves or proposes the line; the member undoes or dismisses it, then the workflow runs again while that day is within 7 days (e.g. Run now).
+   - Checked: waiting filters status='proposed' only, unlike every other pass, and the doc states no re-offer. A scheduled weekly run overlaps only the previous Sunday, so it recurs mainly on a manual run, that day's lines, or when new lines join the note's proposal.
+58. **Low: `crates/aquamarine-server/src/routes/ai/rule_passes/tidy.rs:134`** Three or more notes (or tasks) with the same title yield every pair: A<-B, A<-C and B<-C. After the first two apply, B and C are gone, so B<-C fails when accepted and can only be dismissed.
+   - Also: `crates/aquamarine-server/src/routes/ai/rule_passes/tidy.rs:321`
+   - Trigger: Create three tasks titled 'Call Sam' (or notes titled 'Venue') and run Find notes to merge.
+   - Checked: seen dedupes per pair only, so three equal titles give A<-B, A<-C and B<-C, and nothing drops a record already chosen as `from`; the last one fails once applied out of the set (it can still be dismissed).
+59. **Low: `crates/aquamarine-server/src/routes/ai/runs.rs:1272`** The one-running-run and 30-run limits of a conversation are read without a lock, and no unique index backs them, so two concurrent replies both start and run the model in one conversation at once.
+   - Trigger: Send a reply to the same conversation from two devices (or a double request) at the same moment.
+   - Checked: create reads running/count with no lock on the conversation root (find_conversation is a plain SELECT) and no unique index backs it, so two concurrent replies can both insert a running run.
+60. **Low: `crates/aquamarine-server/src/routes/ai/workspace/resurfacing.rs:103`** Nothing checks for a Related line already proposed and still waiting (only the note body), so when two events start within 35 minutes of each other each event's run proposes the first one's line again.
+   - Trigger: Agent on the ask tier; events with notes at 10:00 and 10:10: the 09:30 run proposes the 10:00 note's line, the 09:40 run proposes it again.
+   - Checked: addition() looks only at the note body and agent::propose is a plain insert, so a waiting proposal is made again. In the example only the 10:00 event is proposed at 09:30, and again at 09:40.
+61. **Low: `crates/aquamarine-server/src/routes/ai/workspace/studio_agents.rs:305`** records() caps every collection at REFERENCES_READ (50), including palettes and boards, so older saved palettes are never matched (a near-duplicate palette is proposed instead) and older moodboards never get offers.
+   - Also: `crates/aquamarine-server/src/routes/ai/workspace/studio_agents.rs:393`, `crates/aquamarine-server/src/routes/ai/workspace/studio_agents.rs:587`
+   - Trigger: A workspace with 51+ palettes (or boards): add an image matching the oldest palette; the pass proposes a new palette rather than the tag.
+   - Checked: records() binds REFERENCES_READ as LIMIT for palettes and boards too, and docs/behaviour/extensions/studio.md states no such cap.
+62. **Low: `crates/aquamarine-server/src/routes/extensions.rs:276`** update() reads the existing install without a lock, so concurrent PUTs of a new version each see the old one: both send the 'Updated X to Y' notification (the comment says one per version), and two first installs hit the unique key and one gets a 500.
+   - Trigger: Two open devices auto-update the same extension at once.
+   - Checked: find() takes no lock and validate() none either; the notification is gated on the version read earlier, and the unique index turns a concurrent first install into an error.
+63. **Low: `crates/aquamarine-server/src/routes/focus.rs:519`** finish() reads the session without FOR UPDATE (update() and extend_due lock it), then save() writes planned_minutes and auto_extend back from that stale read. It can undo a concurrent extension, and two concurrent finishes both emit focus_session.finished and the second overwrites ended_at/outcome.
+   - Trigger: Two devices finish the same session at once, or finish races the FOCUS_EXTEND_DUE job: the job's +15 minutes are overwritten, or the webhook is delivered twice.
+   - Checked: finish() reads through find() with no lock, unlike update() and extend_one, and save() writes all of planned_minutes, auto_extend, ended_at and outcome from that read.
+64. **Low: `crates/aquamarine-server/src/routes/focus.rs:408`** The one-running-session check in create() takes no lock and there is no unique index, so two simultaneous starts insert two running sessions (the later lookup picks one by random UUID order).
+   - Trigger: Two devices (or a double-sent request) POST /focus_sessions at the same moment.
+   - Checked: No unique index on focus_sessions and create() takes no lock before the INSERT.
+65. **Low: `crates/aquamarine-server/src/routes/integrations/oauth.rs:219`** store() INSERTs a new connection when no row exists, also on the refresh path (team=false), so a token refresh in flight while the user disconnects brings the removed connection back as 'connected'.
+   - Trigger: A sync job is inside post() to the token URL (up to 15 s) when DELETE /settings/connections/:provider commits; the provider answers 200.
+   - Checked: store() locks the row if present and otherwise INSERTs, with no refresh-only guard, and destroy deletes the row without any lock against an in-flight refresh. The window is the provider round trip.
+66. **Low: `crates/aquamarine-server/src/routes/pages.rs:1933`** destroy() checks archived_at with find() and no row lock, so a restore that commits between the check and the DELETE is ignored and the restored page is erased for good.
+   - Trigger: Device A empties an archived note while device B restores it at the same time.
+   - Checked: destroy() reads with plain find() while restore locks the row, so a restore committing between the check and the DELETE is lost.
+67. **Low: `crates/aquamarine-server/src/routes/pages/batch.rs:82`** POST /pages/batch replaces an existing page without locking its row: it reads it with find_opened and Save writes every column back, so a change committed by another device in between is undone. PATCH, favorite, archive and save_page all call lock() first for this reason (pages.rs:1361).
+   - Trigger: An import batch replaces page X while another device stars, moves or archives X: the batch's UPDATE restores the old favorite/parent_id/archived_at.
+   - Checked: find_opened takes no row lock, client_ids::made holds only an advisory lock PATCH never takes, and update_row writes every column; the window is one batch transaction, so it is an edge case.
+68. **Low: `crates/aquamarine-server/src/routes/pages/yaml.rs:757`** time() can panic: the TIME regex's \d matches any Unicode digit, clock_end stops at the first non-ASCII one, and zone.split_at(1) then splits inside a multi-byte char.
+   - Trigger: Save a note with frontmatter `t: 2026-01-01 10:00:0١`; the request parsing it panics.
+   - Checked: Rust \d is Unicode, so TIME matches, clock_end stops at the non-ASCII digit and split_at(1) splits inside it. Only the offending request dies, so it is an edge-case crash.
+69. **Low: `crates/aquamarine-server/src/routes/projects.rs:350`** A new project's position is count(*), not max(position)+1, so after deletions it ties with or sorts before existing projects though it is documented as placed after every other one.
+   - Trigger: Projects at positions 0,1,2,3; delete the first two; create one: it gets position 2 and lists between the remaining two.
+   - Checked: build() uses count(*), delete() does not renumber, and routes document 'placed after every other project'.
+70. **Low: `crates/aquamarine-server/src/routes/published/page.rs:287`** The 'Written with Aquamarine' badge links to "/", which on a workspace's custom domain is that domain's own page list, not Aquamarine (status_page uses site::origin()).
+   - Trigger: Open a published page on a verified custom domain and click the badge.
+   - Checked: badge() hardcodes '/', which the domain router serves as that domain's index. A contract test (published.rs:502) pins href="/" and would change with the fix.
+71. **Low: `crates/aquamarine-server/src/routes/publishing_domains.rs:372`** check_now writes Pending/Failed with no 'status <> verified' guard, so a check that started before another verified the domain (queue job vs POST check) flips it back to unverified.
+   - Trigger: Press Check just as the TXT record propagates while the scheduled job's lookup (which returns nothing) is still in flight.
+   - Checked: check_now tests verified() only on the row loaded before the DNS lookup, and record() updates by id alone. The job reschedules, so it heals itself after a later check.
+72. **Low: `crates/aquamarine-server/src/routes/records.rs:503`** Change-feed serialization of an unsealed extension record hardcodes data: null, and the comment says it waits for the extension records routes, which now exist; API clients of the feed see every record as empty.
+   - Trigger: Write a plain extension record, then read it through the /changes feed with an API token.
+   - Checked: The extension record routes exist, yet the feed still sends data: null. docs/server-routes.md lists it as a known gap waiting for them, so it is deferred work, not a design choice. Any fix must apply the extension data scope check to feed readers.
+73. **Low: `crates/aquamarine-server/src/routes/routines.rs:859`** As for projects, a new routine's position is count(*), so after a deletion it ties with or lands before existing routines instead of last.
+   - Trigger: Four routines, delete the first two, create one: it lists between the remaining two.
+   - Checked: POST /routines uses count(*) and destroy does not renumber, against the 'placed after every other routine' doc comment.
+74. **Low: `crates/aquamarine-server/src/routes/settings_devices.rs:66`** RequestDetails records the raw peer address, not auth::remote_ip, so behind a reverse proxy tokens made in Settings, capture tokens and runners are stored with the proxy's IP.
+   - Also: `crates/aquamarine-server/src/auth.rs:781`
+   - Trigger: Behind a proxy on loopback/private IP, create a device token or runner and look at its IP in Settings > Devices.
+   - Checked: RequestDetails reads ConnectInfo only, while sign-in uses auth::remote_ip with trusted proxies. It is used by device, runner and capture-token creation, so the fix is one line.
+75. **Low: `crates/aquamarine-server/src/routes/tasks.rs:1491`** Deleting a subtask, or moving a task to another parent without a status change, never logs the parent(s) as updated, so synced clients keep stale subtasks_done/subtasks_total (insert and status change do log it).
+   - Also: `crates/aquamarine-server/src/routes/tasks.rs:1166`
+   - Trigger: With a second device syncing, delete one of a task's subtasks: its card there still shows the old n/m.
+   - Checked: destroy_task logs only deleted tasks and blockers, and save() logs the parent only on a status change. task_meta.ts shows the server's subtask counts.
+76. **Low: `crates/aquamarine-server/src/routes/tasks.rs:2643`** Busy::load counts every scheduled task, including won't-do ones, as busy time, so Autoplan will not use the slot of a task the person dropped (wont_do keeps scheduled_at).
+   - Trigger: Schedule a task tomorrow 09:00-11:00, mark it won't do, autoplan tomorrow: nothing is placed there.
+   - Checked: Busy::load has no status filter and closing keeps scheduled_at; the doc says a won't-do task leaves the timeline and Autoplan.
+77. **Low: `crates/aquamarine-server/src/routes/views.rs:438`** GET /today's inbox_count counts snoozed inbox tasks, although day() and the app's own inbox badge (screens/projects.tsx inboxCount) leave snoozed tasks out until they wake.
+   - Trigger: Snooze an inbox task until next week: the extension still shows the dot and 'Aquamarine: 1 waiting'.
+   - Checked: views.rs:438 counts status='inbox' with no snoozed_until filter, while tasks_where and projects.tsx:38 leave snoozed out; the extension's showCount shows the number and no doc says it is meant.
+78. **Low: `crates/aquamarine-server/src/routes/web_read.rs:585`** tags() ends an opening tag at the first '>', even one inside a quoted attribute, so attr() returns a silently truncated value (title, description, image, canonical, saved metadata).
+   - Trigger: A page with <meta property="og:title" content="Home > Products">: title is read as "Home".
+   - Checked: tags() cuts at the first '>' and attr() takes what is left of the quoted value; metadata() reads the raw page body, so nothing earlier escapes it.
+79. **Low: `crates/aquamarine-server/src/routes/web_read/markdown.rs:362`** For ul/ol only direct <li> children are written; any other direct child (a nested <ul> placed beside the items, or a wrapper <div> around them) is dropped with all its text from the clipped note.
+   - Trigger: Clip a page with <ul><li>A</li><ul><li>B</li></ul></ul> or <ul><div><li>A</li></div></ul>: B (or A) is missing from the note.
+   - Checked: The list arm skips every non-li child and tree() keeps a nested ul or wrapper div under the list; the 'a list shows only its items' comment is about nesting depth, not a reason to lose text.
+80. **Low: `crates/aquamarine-server/src/routes/web_watches.rs:129`** every_hours has no upper bound (handler or table CHECK). A very large value makes notes_check_watches' `$3 - make_interval(hours => every_hours)` leave Postgres' timestamp range once the watch has been read, so the whole check errors for that member's other watches too.
+   - Trigger: POST /web/watches {url, every_hours: 2000000000}; after its first read every later notes_check_watches fails with 'timestamp out of range'. Only via the API (the app never sends every_hours) and only hurts the caller.
+   - Checked: Handler and CHECK only set a minimum; the due query computes $3 - make_interval(hours => every_hours) per read row, which leaves timestamp range for values like 2e9. Self-inflicted, API only.
+81. **Low: `crates/aquamarine-server/src/routes/workflow_conditions.rs:1166`** event_has_link is refused for an encrypted calendar with the title-condition message ('Title contains can't be used for a calendar event...'), which names a condition the member did not add.
+   - Also: `crates/aquamarine-server/src/routes/workflow_conditions.rs:1250`
+   - Trigger: Encrypt the calendar, then save a change-started workflow with an event_has_link condition.
+   - Checked: EventHasLink shares the arm that returns sealed_title(); research.md says the save is meant to be refused, but the message names 'Title contains', which was not added.
+82. **Low: `crates/aquamarine-server/src/routes/workflow_sessions.rs:220`** The session plan note's title is formatted from ai_runs.created_at, which is naive UTC, so it shows UTC date and time rather than the workspace's zone.
+   - Trigger: A workspace in Australia/Sydney: a session started 09:00 on the 25th gets a note titled '<name> <24th> 22:00'.
+   - Checked: keep_plan formats ai_runs.created_at (naive UTC) with no zone conversion, unlike other server-written dates (e.g. research.rs); no doc asks for UTC.
+83. **Low: `crates/aquamarine-server/src/routes/workflows.rs:2456`** In run_now's claimed-due path, move_on runs for any Some(started), AlreadyRunning included, so a due time start is consumed although no run was made; the job path (start_due, 7039) instead keeps it due for WAIT_FOR_RUN.
+   - Trigger: Device A claims a due workflow; before it posts /run, the member presses Run now elsewhere (asked); A's start answers 'already running' and the scheduled start is skipped for good.
+   - Checked: begin returns Some(AlreadyRunning) and run_now:2460 moves the due time on anyway, while start_due keeps it due; needs a run already going when the claimed device posts, so a narrow race.
+84. **Low: `crates/aquamarine-server/src/routes/workflows.rs:7146`** The automatic one retry ignores 'Pause all background work': retry() checks only workflows.enabled and a running run, then inserts a running run (the token cap and daily run limit are not re-checked either).
+   - Also: `crates/aquamarine-server/src/routes/workflows.rs:7091`
+   - Trigger: A run fails on an overloaded model, the member turns on Pause all within 5 minutes: the retry still runs.
+   - Checked: retry() checks only enabled and a running run; agent.rs never reads background_paused, so a scheduled run's retry goes out under Pause all, which workflows.md says stops everything but the member. Window is the 5 minutes after a failure.
+85. **Low: `crates/aquamarine-server/src/routes/workflows.rs:1183`** POST /workflows commits the workflow and only then writes send_rules in a second statement on the pool, so the workflow is live (and may start) with the member's default send rules, and a failed update leaves it saved without the requested ones while the request errors.
+   - Trigger: Create a change-started workflow with send_rules blocking after_outside while the scheduler runs, or with the second statement failing.
+   - Checked: create() calls add(), which commits, then updates send_rules on the pool; the window is tiny but the two writes are not atomic.
+86. **Low: `crates/aquamarine-server/src/routes/workflows.rs:3971`** hand_off reports '<agent> is off or paused.' for every None from begin(), including clock conditions holding it back, a busy calendar, or unreadable conditions, so the giving run tells the member the wrong reason.
+   - Trigger: Hand a task to an agent whose workflow has a time_between condition, outside that window.
+   - Checked: hand_off maps every None to 'off or paused', but begin also returns None when clock conditions or a busy calendar hold it (docs list these as separate refusals).
