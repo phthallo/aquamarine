@@ -55,6 +55,8 @@ export interface AttachmentKeys {
   seal(id: string, data: Record<string, unknown>): Promise<{ ciphertext: string; key_version: number }>;
   // Each row's sealed data, or null for one this device cannot open.
   open(rows: StoredAttachment[]): Promise<(Record<string, unknown> | null)[]>;
+  // The server said which keys this device has (CollectionKeys.confirmed).
+  confirmed(): boolean;
   // The sealed data of a file kept on this device, once the keys have loaded.
   // Null when it is damaged; throws while this device doesn't have its key.
   openKept(id: string, ciphertext: string, key_version: number): Promise<Record<string, unknown> | null>;
@@ -698,8 +700,9 @@ export class Attachments {
   // Ids of the damaged copies on this device, which it can never open. No row
   // shows them. Kept over a workspace switch.
   readonly unreadable = new Set<string>();
-  // The open workspace's that couldn't be opened yet, as with a missing key.
-  readonly locked = new Set<string>();
+  // The open workspace's that couldn't be opened yet, by id, and whether the
+  // server confirmed that this device doesn't have the key.
+  readonly locked = new Map<string, boolean>();
 
   // The copies, as `place|id`, of files sent or discarded: these never upload
   // again. Stored before the delete, which can fail. `undeleted` are the ones
@@ -893,7 +896,8 @@ export class Attachments {
           found.push(upload);
         } catch (e) {
           if (left()) return;
-          this.locked.add(id);
+          // An ApiError: a newer key was asked for and the server didn't say.
+          this.locked.set(id, keys.confirmed() && !(e instanceof ApiError));
           console.warn("A file not uploaded yet could not be read", e);
         } finally {
           if (!upload) release();
