@@ -109,6 +109,27 @@ async function commandsFor(words: string) {
   });
 }
 
+describe("the tab of an extension that isn't installed", () => {
+  const named = () => [
+    document.querySelector(".tabs .tab .label")?.textContent,
+    [...document.querySelectorAll(".path-crumbs > :not(.crumb-head) .crumb")].map((c) => c.textContent)
+  ];
+
+  it.each([
+    ["the index has its name", "films", ["films", ["films"]]],
+    ["the index doesn't have it", "nowhere", ["Extension", []]]
+  ])("is named in the tab strip and the header when %s", async (_, id, names) => {
+    const { host } = await collections([]);
+    await host.uninstall("films");
+    // Another index, which this device has not read yet.
+    host.setIndexUrl("https://mirror.test/extensions/index.json");
+    location.hash = `#/ext/${id}`;
+    await vi.waitFor(() => expect(document.querySelector(".main .ext-view-body")?.textContent).toContain("isn't installed"));
+    await wait(20);
+    expect(named()).toEqual(names);
+  });
+});
+
 describe("the Collections screen", () => {
   it("gives a collection its tab, rows, search, filters and New from the extension's manifest alone", async () => {
     const reel = record("films", day(1), { name: "Harbour Lights", director: "Ines", format: "reel" });

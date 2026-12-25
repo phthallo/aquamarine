@@ -199,6 +199,9 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   // A render that failed offline is tried again once the server answers.
   const reachable = createMemo(() => !store().offline);
   createEffect(on(reachable, (up) => { if (up && error()) load(); }, { defer: true }));
+  const missing = createMemo(() => !entry() && !arriving() && !!host() && !host()!.installed.has(props.extensionId));
+  createEffect(() => { if (missing() && reachable()) void host()!.learnNames(); });
+  const missingName = () => (store(), host()?.missingName(props.extensionId));
   createEffect(() => { if (error()) props.onPainted?.(); });
 
   // In the main view, the list of a view that a `listing` names has the tabs
@@ -599,8 +602,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       {/* Code is installed per device; turning it on is synced. */}
       <Show when={entry()} fallback={
         <Show when={!arriving()} fallback={<p class="empty ext-loading">Loading</p>}>
-        <Show when={host() && !host()!.installed.has(props.extensionId)} fallback={<p class="empty">This tab's extension is off. <a href={`#/${extensionSettingsRoute(props.extensionId)}`}>Turn it on</a></p>}>
-          <p class="empty">This tab's extension isn't installed on this device. <Button variant="link" onClick={() => void installHere()}>Install it</Button></p>
+        <Show when={missing()} fallback={<p class="empty">This tab's extension is off. <a href={`#/${extensionSettingsRoute(props.extensionId)}`}>Turn it on</a></p>}>
+          <p class="empty">{missingName() ?? "This tab's extension"} isn't installed on this device. <Button variant="link" onClick={() => void installHere()}>Install it</Button></p>
         </Show>
         </Show>
       }>
