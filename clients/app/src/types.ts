@@ -901,6 +901,9 @@ export interface AiAction {
   // `tried`: made by a workflow's try, shown and never applied.
   status: "proposed" | "applied" | "rejected" | "failed" | "undone" | "replaced" | "tried";
   error: string | null;
+  // When its service was called, while nobody knows whether the change was
+  // made. An accept that sends it back calls the service again.
+  unconfirmed_at?: string;
   // The record the change made or changed, once accepted.
   result?: { id?: string; link?: string | null } | null;
   // Set when the change sends a message to another person.

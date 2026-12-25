@@ -26,14 +26,14 @@ const task = (id: string, args: Record<string, unknown>) => ({ id, tool: "tasks_
 
 // Opens the app on `route`, asks the AI something, and waits for the run
 // that proposes `actions`.
-async function ask(route: string, actions: any[], options: { fail?: Record<string, string>; server?: Record<string, unknown>; blocks?: unknown[]; prompt?: string } = {}) {
+async function ask(route: string, actions: any[], options: { fail?: Record<string, string>; server?: Record<string, unknown>; blocks?: unknown[]; prompt?: string; wrap?: (real: typeof fetch) => typeof fetch } = {}) {
   location.hash = `#/${route}`;
   const server = fakeServer(options.server);
   // Proposed just now unless it says otherwise, so that no event of today
   // ended while it waited, whatever time the suite runs at.
   const created_at = new Date().toISOString();
   const ai = fakeAi(server, actions.map((a) => ({ created_at, ...a })), { fail: options.fail, blocks: options.blocks });
-  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: options.wrap?.(ai.fetch) ?? ai.fetch });
   render(() => <App store={store} />);
   server.me.user.ai_enabled = true;
   await store.refresh();
@@ -488,6 +488,59 @@ describe("AI changes in place", () => {
     const item = document.querySelector<HTMLElement>(".ai-answer .ai-item")!;
     expect(item.textContent).toContain("Fixed in March");
     expect(item.querySelector('[aria-label="Details"]')).toBeNull();
+    store.stop();
+  });
+
+  it("repeats a call that a service didn't confirm only once the change says so", async () => {
+    const comment = { ...task("a1", { body: "Fixed in March" }), tool: "work__comment", summary: "Comment on #42", status: "proposed", remote: true, server: "Work" };
+    const error = "Work didn’t confirm this change. If it’s already there, dismiss it. If not, accept it again.";
+    const sent: unknown[] = [];
+    const { store } = await ask("settings", [comment], {
+      wrap: (fetch) => async (url, init) => {
+        if (!String(url).endsWith("/a1/apply")) return fetch(url, init);
+        sent.push(JSON.parse(String(init?.body ?? "{}")));
+        // The app stops waiting for the first answer.
+        if (sent.length === 1) throw new TypeError("Failed to fetch");
+        const action = { ...comment, error, unconfirmed_at: "2026-11-03T07:00:00+00:00" };
+        return new Response(JSON.stringify({ error, action }), { status: 409, headers: { "Content-Type": "application/json" } });
+      }
+    });
+    const item = () => document.querySelector<HTMLElement>(".ai-answer .ai-item")!;
+    const accept = () => item().querySelector<HTMLButtonElement>(".ai-decide .accept")!;
+    for (const presses of [1, 2, 3]) {
+      await waitFor(() => expect(accept().disabled).toBe(false));
+      fireEvent.click(accept());
+      await waitFor(() => expect(sent).toHaveLength(presses));
+      if (presses === 2) await waitFor(() => expect(item().textContent).toContain(error));
+    }
+    expect(sent).toEqual([{}, {}, { again: "2026-11-03T07:00:00+00:00" }]);
+    store.stop();
+  });
+
+  it("repeats the one call of a set that a service didn't confirm on Try again", async () => {
+    const comment = (id: string, summary: string) => ({ ...task(id, { body: "Fixed" }), tool: "work__comment", summary, status: "proposed", remote: true, server: "Work" });
+    const comments = [comment("a1", "Comment on #42"), comment("a2", "Comment on #43")];
+    const error = "Work didn’t confirm this change. If it’s already there, dismiss it. If not, accept it again.";
+    const sent: unknown[] = [];
+    const { store } = await ask("settings", comments, {
+      wrap: (fetch) => async (url, init) => {
+        if (!String(url).endsWith("/ai/actions/batch")) return fetch(url, init);
+        sent.push(JSON.parse(String(init?.body)));
+        const results = [
+          { id: "a1", status: 200, action: { ...comments[0], status: "applied" } },
+          { id: "a2", status: 409, error, action: { ...comments[1], error, unconfirmed_at: "2026-11-03T07:00:00+00:00" } }
+        ];
+        return new Response(JSON.stringify({ results }), { headers: { "Content-Type": "application/json" } });
+      }
+    });
+    const group = () => document.querySelector<HTMLElement>(".ai-answer .ai-group")!;
+    fireEvent.click(group().querySelector<HTMLButtonElement>(".uc-decide .accept")!);
+    fireEvent.click(await waitFor(() => button(group(), "Try again") ?? Promise.reject(new Error("no Try again"))));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent).toEqual([
+      { ids: ["a1", "a2"], decision: "accept" },
+      { ids: ["a2"], decision: "accept", again: { a2: "2026-11-03T07:00:00+00:00" } }
+    ]);
     store.stop();
   });
 

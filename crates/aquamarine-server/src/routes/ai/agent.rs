@@ -1601,13 +1601,13 @@ impl Calls<'_> {
             let tools = &self.tools;
             calls.sort_by_key(|(_, call)| !tools.find(&call.name).is_some_and(toolbox::is_read));
         }
-        let mut conn = pool.acquire().await?;
         let mut results = Vec::new();
         let mut order = Vec::new();
         for (at, call) in calls {
             order.push(at);
             still_running(pool, run.id).await?;
             if let Some(line) = doing[at].as_ref().filter(|line| written != Some(line)) {
+                let mut conn = pool.acquire().await?;
                 step::store(&mut conn, run.id, line).await;
                 written = Some(line);
             }
@@ -1619,6 +1619,7 @@ impl Calls<'_> {
             } else if unattended && (call.name == ASK || blocks::is_display(&call.name)) {
                 results.push(result(&call.id, NOBODY_HERE, true));
             } else if call.name == SHOW_RECORDS {
+                let mut conn = pool.acquire().await?;
                 let (block, told) = blocks::records(&mut conn, ws, &call.input).await?;
                 // A search-first answer's notes are its sources, one line.
                 match blocks::only_notes(&block).filter(|_| searches_first(&run.context)) {
@@ -1627,6 +1628,7 @@ impl Calls<'_> {
                 }
                 results.push(result(&call.id, told, false));
             } else if call.name == JOURNAL_NOTE && capture {
+                let mut conn = pool.acquire().await?;
                 let (block, told) =
                     blocks::journal(&mut conn, ws, &call.input, &run.prompt).await?;
                 if let Some(block) = block {
@@ -1653,6 +1655,7 @@ impl Calls<'_> {
                 results.push(result(&call.id, told, false));
             } else if call.name == SUGGEST_FILING && self.tools.files() {
                 let entry = run.context.get("journal_anchor").and_then(Value::as_str);
+                let mut conn = pool.acquire().await?;
                 let (block, told) = blocks::filing(&mut conn, ws, &call.input, entry).await?;
                 if let Some(block) = block {
                     blocks::keep(self.shown, block);
@@ -1682,21 +1685,16 @@ impl Calls<'_> {
                 // A copy may have ended, or the provider changed, since the
                 // turn began.
                 if let Some(workflow) = reads {
-                    keyed_reads(&mut conn, run, workflow, ws.zone).await?;
+                    keyed_reads(&mut *pool.acquire().await?, run, workflow, ws.zone).await?;
                 }
-                let at_once =
-                    saves || drafts(&run.context) || notifies_now(&run.context, &call.name);
-                let now = at_once.then_some(pool);
+                let now = saves || drafts(&run.context) || notifies_now(&run.context, &call.name);
                 let _turn = if call.name == about::TOOL {
-                    drop(conn);
-                    let turn = about::turn().await;
-                    conn = pool.acquire().await?;
-                    turn
+                    about::turn().await
                 } else {
                     None
                 };
                 let mut answer =
-                    handle(&mut conn, ws, run, &self.tools, &mut self.seen, call, now).await?;
+                    handle(pool, ws, run, &self.tools, &mut self.seen, call, now).await?;
                 if capture && call.name == toolbox::WEB_FETCH && answer["error"] == json!(false) {
                     let url = call.input.get("url").map(params::to_s).unwrap_or_default();
                     let text = answer["quarantine"]["text"]
@@ -1737,7 +1735,7 @@ impl Calls<'_> {
                 results.push(answer);
                 let outside = self.tools.outside();
                 if outside != self.seen.outside_stored {
-                    store_outside(&mut conn, run.id, &outside).await?;
+                    store_outside(&mut *pool.acquire().await?, run.id, &outside).await?;
                     self.seen.outside_stored = outside;
                 }
                 // Kept on the row once a keyed read opened a copy, so that a
@@ -1751,7 +1749,7 @@ impl Calls<'_> {
                     )
                     .bind(run.id)
                     .bind(json!(kinds))
-                    .execute(&mut *conn)
+                    .execute(pool)
                     .await?;
                     self.seen.read_stored = Some(kinds);
                 }
@@ -3291,14 +3289,17 @@ fn quick_changes(task: &QuickTask, args: &Map<String, Value>, zone: Tz) -> Map<S
 /// `handle`: a read runs now; a write becomes a proposed action. With
 /// `save` (a capture run), a write that can be undone is also applied now.
 async fn handle(
-    conn: &mut PgConnection,
+    pool: &PgPool,
     ws: &Ws,
     run: &Run,
     tools: &Toolbox,
     seen: &mut Seen,
     call: &Call,
-    save: Option<&PgPool>,
+    save: bool,
 ) -> Result<Value, Stop> {
+    let save = save.then_some(pool);
+    let mut acquired = pool.acquire().await?;
+    let conn = &mut *acquired;
     let Some(tool) = tools.find(&call.name) else {
         return Ok(result(
             &call.id,
@@ -3403,7 +3404,9 @@ async fn handle(
             seen.searched_after_read = true;
             workflow_keys::searched_after_read(conn, run.id).await?;
         }
-        if let Some(read) = tools.read_mail(conn, reader, tool, &input).await? {
+        // Nothing is held while another service answers.
+        drop(acquired);
+        if let Some(read) = tools.read_mail(reader, tool, &input).await? {
             let read = match read {
                 Ok(read) => read,
                 Err(message) => return Ok(result(&call.id, message, true)),
@@ -3417,7 +3420,8 @@ async fn handle(
                 json!({ "source": read.source, "text": read.text, "header": read.header });
             return Ok(answer);
         }
-        let (mut text, error) = tools.call(conn, reader, ws, tool, &input).await?;
+        let (mut text, error) = tools.call(reader, ws, tool, &input).await?;
+        let conn = &mut *pool.acquire().await?;
         if !error && tool.server.is_none() && tool.name == "notes_get" {
             seen.notes.read(&input);
             // Only a run that may read or make tasks is shown them.

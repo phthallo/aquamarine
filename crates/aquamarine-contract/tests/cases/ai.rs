@@ -51,6 +51,7 @@ pub const CASES: &[Case] = &[
     ),
     case("ai/proposed-actions-listed", proposed_listed),
     case("ai/action-batch", action_batch),
+    case("ai/unconfirmed-service-change", unconfirmed_change),
     case("ai/reopen-dismissed-change", reopen_dismissed),
     case(
         "ai/change-set-project-and-task",
@@ -3547,6 +3548,234 @@ fn make_note_saves_a_draft(env: &Env) -> Outcome {
             .same("/draft", json!(false))?;
         ws.get(&path)?.same("/draft", json!(false))?;
         Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A change that its service may or may not have made, because its answer was
+/// lost or the server stopped meanwhile, waits and says so. Only an accept
+/// that names that call calls the service again, so a page that was closed
+/// or never showed the sentence can't. Several accepted together each have
+/// their own answer. A workflow's step that saves at once fails its run.
+fn unconfirmed_change(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    const UNKNOWN: &str = "Local tools didn’t confirm this change. If it’s already there, dismiss it. If not, accept it again.";
+    const BUSY: &str = "This change is being saved.";
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let lost = Arc::new(AtomicBool::new(false));
+    let port = free_port()?;
+    let loses = lost.clone();
+    let listener = listen_raw(port, requests.clone(), stop.clone(), move |request, _| {
+        let body: Value = serde_json::from_str(&request.body).unwrap_or_default();
+        let title = body["params"]["arguments"]["title"].as_str();
+        if title == Some("left meanwhile") {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            return String::new();
+        }
+        if title.is_some() && loses.load(Ordering::Relaxed) {
+            return String::new();
+        }
+        super::slack::http(&json!({ "jsonrpc": "2.0", "id": body["id"], "result": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": { "tools": {} },
+            "serverInfo": { "name": "contract", "version": "1" },
+            "tools": [{ "name": "write", "inputSchema": { "type": "object" } }],
+            "content": [{ "type": "text", "text": "answered" }],
+            "isError": title == Some("refused"),
+        } }))
+    })?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let server = ws.create(
+            "/ai/servers",
+            json!({ "name": "Local tools", "url": format!("http://127.0.0.1:{port}/mcp") }),
+        )?;
+        let (run, _) = conversation(&ws)?;
+        let change = |title: &str| -> Result<Uuid, String> {
+            let action = proposal(&ws, Some(run), title)?;
+            env.exec(
+                sqlx::query(
+                    "UPDATE ai_actions SET tool = $2, remote_mcp_server_id = $3::uuid WHERE id = $1",
+                )
+                .bind(action)
+                .bind(format!("{server}__write"))
+                .bind(server.clone()),
+            )?;
+            Ok(action)
+        };
+        // As a server that stopped `minutes` ago during the call left it.
+        let calling = |title: &str, minutes: i32| -> Result<Uuid, String> {
+            let action = change(title)?;
+            env.exec(
+                sqlx::query(
+                    "UPDATE ai_actions SET send_started_at = \
+                     (now() AT TIME ZONE 'utc') - make_interval(mins => $2) WHERE id = $1",
+                )
+                .bind(action)
+                .bind(minutes),
+            )?;
+            Ok(action)
+        };
+        let accept = |id: Uuid| ws.post(&format!("/ai/actions/{id}/apply"), json!({}));
+        let repeat = |id: Uuid, at: &Value| {
+            ws.post(&format!("/ai/actions/{id}/apply"), json!({ "again": at }))
+        };
+        // The call that the waiting change says was not confirmed, if any.
+        let listed = |id: Uuid| -> Result<Value, String> {
+            let waiting = ws.get("/ai/actions?status=proposed")?;
+            let change = waiting
+                .body
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|action| action["id"] == json!(id.to_string()))
+                .ok_or("the change is not listed as waiting")?;
+            let at = change["unconfirmed_at"].clone();
+            match (at.is_null(), change["error"] == json!(UNKNOWN)) {
+                (true, false) | (false, true) => Ok(at),
+                _ => Err(format!("the waiting change: {change}")),
+            }
+        };
+        let called = |titles: &[&str]| -> Outcome {
+            let sent: Vec<Value> = requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|r| serde_json::from_str::<Value>(&r.body).ok())
+                .map(|body| body["params"]["arguments"]["title"].clone())
+                .filter(|title| !title.is_null())
+                .collect();
+            match sent == titles {
+                true => Ok(()),
+                false => Err(format!(
+                    "the service was called for {sent:?}, not {titles:?}"
+                )),
+            }
+        };
+
+        let unanswered = change("unanswered")?;
+        lost.store(true, Ordering::Relaxed);
+        let answer = accept(unanswered)?;
+        answer.refused(409, UNKNOWN)?;
+        answer.same("/action/status", json!("proposed"))?;
+        let first = answer.at("/action/unconfirmed_at").clone();
+        let again = repeat(unanswered, &first)?;
+        again.refused(409, UNKNOWN)?;
+        let second = again.at("/action/unconfirmed_at").clone();
+        lost.store(false, Ordering::Relaxed);
+        // Another tab still shows the first call.
+        repeat(unanswered, &first)?.refused(409, UNKNOWN)?;
+        let mut sent = vec!["unanswered", "unanswered"];
+        called(&sent)?;
+
+        // The app stopped waiting before the service failed to answer.
+        let cut_off = change("left meanwhile")?;
+        let path = format!("/ai/actions/{cut_off}/apply");
+        let left = super::settings::raw_post(&ws, &path, b"Content-Length: 0\r\n\r\n")?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let wait_for = |found: &dyn Fn() -> Result<bool, String>| -> Outcome {
+            while !found()? {
+                if std::time::Instant::now() > deadline {
+                    return Err("the change whose page was closed did not end".into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Ok(())
+        };
+        wait_for(&|| {
+            env.scalar(
+                sqlx::query_scalar(
+                    "SELECT send_started_at IS NOT NULL FROM ai_actions WHERE id = $1",
+                )
+                .bind(cut_off),
+            )
+        })?;
+        drop(left);
+        wait_for(&|| Ok(!listed(cut_off)?.is_null()))?;
+        accept(cut_off)?.refused(409, UNKNOWN)?;
+        sent.push("left meanwhile");
+        called(&sent)?;
+
+        let busy = calling("busy", 0)?;
+        accept(busy)?.refused(409, BUSY)?;
+        ws.post(&format!("/ai/actions/{busy}/reject"), json!({}))?
+            .refused(409, BUSY)?;
+        let stopped = calling("stopped", 6)?;
+        let at = listed(stopped)?;
+        accept(stopped)?.refused(409, UNKNOWN)?;
+        called(&sent)?;
+        repeat(stopped, &at)?.same("/status", json!("applied"))?;
+        sent.push("stopped");
+
+        for (together, task) in [(true, "Weed"), (false, "Mulch")] {
+            let left = calling("left", 6)?;
+            let repeated = calling("repeated", 6)?;
+            let ids = [
+                unanswered,
+                repeated,
+                change("made")?,
+                left,
+                change("refused")?,
+                proposal(&ws, Some(run), task)?,
+            ]
+            .map(|id| id.to_string());
+            let answers = ws.post(
+                "/ai/actions/batch",
+                json!({ "ids": ids, "decision": "accept", "together": together,
+                        "again": { repeated.to_string(): listed(repeated)? } }),
+            )?;
+            for (at, (status, now, error)) in [
+                (409, "proposed", json!(UNKNOWN)),
+                (200, "applied", Value::Null),
+                (200, "applied", Value::Null),
+                (409, "proposed", json!(UNKNOWN)),
+                (200, "failed", json!("answered")),
+                (200, "applied", Value::Null),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                answers.same(&format!("/results/{at}/id"), json!(ids[at]))?;
+                answers.same(&format!("/results/{at}/status"), json!(status))?;
+                answers.same(&format!("/results/{at}/action/status"), json!(now))?;
+                answers.same(&format!("/results/{at}/action/error"), error)?;
+            }
+            sent.extend(["repeated", "made", "refused"]);
+            called(&sent)?;
+        }
+
+        repeat(unanswered, &second)?.same("/status", json!("applied"))?;
+        sent.push("unanswered");
+        called(&sent)?;
+
+        ws.post(&format!("/ai/servers/{server}/refresh"), json!({}))?
+            .same("/status", json!("ready"))?;
+        let workflow = ws.create(
+            "/workflows",
+            json!({
+                "name": "Write", "instructions": null, "level": "auto",
+                "tool": format!("local_tools_{}__write", &server[..4]),
+                "tool_arguments": { "title": "step" }, "remote_server_ids": [server],
+            }),
+        )?;
+        lost.store(true, Ordering::Relaxed);
+        ws.post(&format!("/workflows/{workflow}/run"), json!({}))?
+            .status(201)?;
+        let run = step_run(&ws, &workflow, 1)?;
+        if run["status"] != json!("failed")
+            || run["error"] != json!(UNKNOWN)
+            || run["actions"][0]["status"] != json!("proposed")
+            || run["actions"][0]["unconfirmed_at"].is_null()
+        {
+            return Err(format!("the run whose service did not answer: {run}"));
+        }
+        sent.push("step");
+        called(&sent)
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();

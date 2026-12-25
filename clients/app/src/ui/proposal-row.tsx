@@ -133,7 +133,7 @@ export async function decideWithUndo(store: Store, action: AiAction, verb: Verb,
 // `store.ai.bulk`, with an accepted set as one entry on the Ctrl+Z list.
 // `before` is awaited first, as in `decideWithUndo`.
 export async function bulkWithUndo(store: Store, key: string, actions: AiAction[], verb: BulkVerb, retry = false, before?: () => Promise<unknown>): Promise<void> {
-  if (verb === "undo") await accepting.get(key)?.catch(() => {})
+  if (verb === "undo" || retry) await accepting.get(key)?.catch(() => {})
   if (store.ai.bulks.get(key)?.running || accepting.has(key)) return
   const undo = verb === "undo" && undos.get(idsOf(actions))
   if (undo) return void await undo()
