@@ -5,6 +5,7 @@ import { addDays } from "../calendar";
 import { dayLabel, fmtMinutes as minutes, isoDate, localDay, MONTHS_LONG } from "../format";
 import { openBlockers, taskMeta } from "./task_meta";
 import { columnOf, isClosed, isWontDo } from "../task_status";
+import { moveToDay, SETTLE_MS, tagChipClass, taskDay } from "./task_day";
 import { TaskMetaLine, type MetaItem } from "./task_meta_line";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
@@ -12,7 +13,7 @@ import { Stepper } from "~/ui/stepper";
 import { CheckButton } from "~/ui/check-button";
 import type { ViewOption } from "~/ui/view-picker";
 import { Calendar, CalendarRange, ChartColumnBig, ChevronDown, ChevronRight, Columns3, Gauge, Grid2x2, List, Plus, Table2, Waves } from "lucide-solid";
-import { dayOf, instant, validTimezone, wallClock } from "../zone";
+import { dayOf, validTimezone } from "../zone";
 import { draggable, dropTarget, markAt, rowMoves, type Payload } from "../dnd";
 
 // Task views. Every view turns the same task records (the API's JSON shape)
@@ -68,11 +69,6 @@ export interface ViewOptions {
   ref?: (el: HTMLElement) => void;
 }
 
-// The classes for a tag chip, tinted when the workspace gave the tag a colour.
-export function tagChipClass(color?: string) {
-  return color ? `chip tag tinted c-${color}` : "chip tag";
-}
-
 interface Ctx {
   view: ViewId;
   tz: string | undefined;
@@ -122,8 +118,6 @@ interface RowCache {
   rows: Map<string, { deps: unknown[]; node: JSX.Element; set: (input: CardInput) => void; dispose: () => void; pass: number }>;
   parts: Map<string, { node: JSX.Element; set: (input: unknown) => void; dispose: () => void; pass: number }>;
 }
-
-export const SETTLE_MS = 1500;
 
 const DONE_PAGE = 20;
 const ROW_PAGE = 200;
@@ -769,16 +763,6 @@ function dropZone(zone: () => Zone | null | undefined) {
 
 // Buckets and patches -----------------------------------------------------
 
-// The day a task sits on in every view, as the calendar places it: the day
-// it is scheduled for, else the day it is due.
-export function taskDay(task: Task, tz?: string): string | null {
-  if (task.scheduled_at) {
-    const d = new Date(task.scheduled_at);
-    if (!Number.isNaN(d.getTime())) return dayOf(d, tz);
-  }
-  return task.due_on || null;
-}
-
 export function isUrgent(task: Task, today: string, tz?: string) {
   const day = taskDay(task, tz);
   return day != null && day <= addDays(today, 2);
@@ -806,18 +790,6 @@ export function workloadBucket(task: Task) {
   const m = task.duration_minutes;
   if (!m) return 5;
   return WORKLOAD.findIndex(([, max]) => m <= max);
-}
-
-// Moves a task to a day, keeping its clock time when it is scheduled. A
-// scheduled task keeps its due date: planning it for another day is not a
-// new deadline.
-export function moveToDay(task: Task, day: string, tz?: string): Patch {
-  if (task.scheduled_at) {
-    const at = new Date(task.scheduled_at);
-    const { hour, minute } = wallClock(at, tz);
-    return { scheduled_at: instant(day, hour, minute, tz).toISOString() };
-  }
-  return { due_on: day };
 }
 
 function matrixPatch(task: Task, important: boolean, urgent: boolean, ctx: Ctx): Patch {

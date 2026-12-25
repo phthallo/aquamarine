@@ -7,7 +7,7 @@ import { draggable } from "../dnd";
 import { dayLabel } from "../format";
 import { todayOf } from "../needs";
 import { render } from "../markdown_render";
-import { tagChipClass, taskDay } from "../views/task_views";
+import { tagChipClass, taskDay } from "../views/task_day";
 import { CheckButton } from "~/ui/check-button";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
 import { atLeast } from "~/ui/responsive";

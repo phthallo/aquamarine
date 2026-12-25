@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createResource, createSignal, For, type JSX, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch } from "solid-js";
-import { SETTLE_MS, taskDay } from "../views/task_views";
+import { SETTLE_MS, taskDay } from "../views/task_day";
 import { blockedMeta, isSnoozed, openBlockers, workingMeta } from "../views/task_meta";
 import { isClosed } from "../task_status";
 import { Bell, CalendarPlus, Flag, Sun, ZoomIn, ZoomOut } from "lucide-solid";

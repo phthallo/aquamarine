@@ -3,7 +3,7 @@ import { useStore } from "../solid";
 import type { Store } from "../store";
 import { noteTitle } from "../format";
 import type { Page, Task } from "../types";
-import { tagChipClass } from "../views/task_views";
+import { tagChipClass } from "../views/task_day";
 import { Button } from "~/ui/button";
 import { ChipCombobox } from "~/ui/chip-combobox";
 import { DateButton, DateInput } from "./when_field";

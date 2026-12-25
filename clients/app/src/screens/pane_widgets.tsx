@@ -20,7 +20,7 @@ import { projectTasks } from "../project_tasks";
 import { openRecord } from "./open_reference";
 import { WeekCard } from "./week_card";
 import { tagRoute } from "./routes";
-import { tagChipClass, taskDay } from "../views/task_views";
+import { tagChipClass, taskDay } from "../views/task_day";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";

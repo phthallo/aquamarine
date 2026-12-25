@@ -16,7 +16,7 @@ import { groupDailyNotes } from "../daily_groups";
 import { DAILY_FOLDER } from "../store/shared";
 import { leavingSaved } from "../saved_folder";
 import { dayOf } from "../zone";
-import { tagChipClass } from "../views/task_views";
+import { tagChipClass } from "../views/task_day";
 import { pickIcon } from "./icon_picker";
 import { EmptyState } from "~/ui/empty-state";
 import { archivePage, duplicatePage } from "./page_actions";

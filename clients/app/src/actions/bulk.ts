@@ -9,7 +9,8 @@ import { confirm } from "../screens/confirm";
 import { moveDestinations } from "../screens/page_tree";
 import { leavingSaved } from "../saved_folder";
 import { addDays } from "../calendar";
-import { endOfWeek, moveToDay, type Patch } from "../views/task_views";
+import { moveToDay } from "../views/task_day";
+import { endOfWeek, type Patch } from "../views/task_views";
 import { SEPARATOR, type Action, type ActionGroup, type MenuEntry } from "./action";
 import type { RecordRef } from "./selection";
 
