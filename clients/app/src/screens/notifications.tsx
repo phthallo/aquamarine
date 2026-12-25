@@ -39,6 +39,7 @@ function target(path: string | null | undefined): ((nav: Go) => void) | null {
   // failure's names its run too.
   if ((m = rest.match(/^settings\/ai\?(workflow=[^&]+(?:&run=[^&]+)?)$/))) { const query = m[1]; return (nav) => nav.go(`workflows?${query}`); }
   if (rest === "settings/encryption" || rest === "settings/workspace" || rest === "settings/extensions") return (nav) => nav.go(rest);
+  if (rest === "settings/connections") return (nav) => nav.go("settings/integrations");
   if (rest.startsWith("settings")) return (nav) => nav.go("settings");
   if (["today", "tasks", "inbox", "workflows?tab=agents", "activity"].includes(rest)) return (nav) => nav.go(rest);
   return null;
