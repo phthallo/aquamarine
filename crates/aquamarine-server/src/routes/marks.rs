@@ -125,8 +125,9 @@ async fn index(
          a.depends_on, a.ai_run_id, a.applied_at, COALESCE(a.applied_at, a.created_at) AS at, \
          (a.status = 'applied' AND a.applied_at <= $5) IS TRUE AS seen, {WRITER} \
          FROM ai_actions a {WRITER_JOINS} \
-         WHERE {BY_OTHERS} AND ((a.tool LIKE $3 AND {TARGET_ID} = $4) \
+         WHERE {BY_OTHERS} AND ((left(lower(a.arguments->>'id'), 36) = $4::text AND a.tool LIKE $3 AND {TARGET_ID} = $4) \
            OR ($6 AND a.tool = 'tasks_create' AND a.status = 'proposed' \
+               AND left(a.arguments->>'page_id', 36) = $4::text \
                AND a.arguments->>'page_id' = $4::text AND a.arguments ? 'source_text')) \
          AND ((a.status = 'applied' AND ($5::timestamp IS NULL OR a.applied_at > $5 \
            OR ($7 AND a.applied_at > $8 AND a.undo IS NOT NULL AND a.undo <> 'null'::jsonb))) \
