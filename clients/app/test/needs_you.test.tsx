@@ -8,7 +8,9 @@ import NeedsYou from "../src/screens/needs_you";
 import { watchFocus } from "../src/focus_return";
 import { changeLine, countLabel, dismissQuestion, needsCount, refreshNeeds, setQuestionToShow, setTitle } from "../src/needs";
 import { needsWords } from "../src/needs_words";
-import { askDetail, askLater, askTitle, dismissAskLater, keepAskLater, type AskItem } from "../src/ask_later";
+import { askDetail, askLater, askTitle, dismissAskLater, keepAskLater, openAskLater, type AskItem } from "../src/ask_later";
+import { CORE, keysFor } from "../src/collection_keys";
+import { loadAccepted, saveAccepted, type Accepted } from "../src/screens/suggest_records";
 import { clearNote } from "../src/notify";
 import { fmtTime, setDateFormat } from "../src/format";
 import { timePassed } from "../src/event_times";
@@ -771,7 +773,7 @@ describe("Suggestions to answer", () => {
     ["a link on a date", device("link", "17 January", { names: ["17 January", "2027-01-17"], record: "n9" }), null, ""]
   ];
   const later = (sealed: boolean, ...items: AskItem[]) => {
-    const store = { accountId: sealed ? "sealed" : "plain", changed: () => {} } as unknown as Store;
+    const store = { accountId: sealed ? "sealed" : "plain", read: () => JSON.stringify({ plain: {} }), changed: () => {} } as unknown as Store;
     onTestFinished(() => { keepAskLater(store, "n1", [], sealed); localStorage.clear(); });
     keepAskLater(store, "n1", items, sealed);
     return askLater(store);
@@ -787,6 +789,7 @@ describe("Suggestions to answer", () => {
 
   it("dismisses one of two tasks on the same day, and keeps the other after a restart", async () => {
     const { store, el } = await open([], { needs: [], pages: [{ id: "n1", title: "Week", body: "" }] });
+    await vi.waitFor(() => expect(keysFor(store).loaded).toBe(true));
     onTestFinished(() => localStorage.clear());
     const long = LONG.slice(0, 85);
     keepAskLater(store, "n1", ["Call the landlord", "Email Dana", `${long} hall`, `${long} park`].map((title) => device("task", "on friday", { title, day: "2027-01-15" })), false);
@@ -802,6 +805,205 @@ describe("Suggestions to answer", () => {
     expect(left()).toEqual(["Email Dana", `${long} hall`, `${long} park`]);
   });
 
+  describe("once notes are encrypted", () => {
+    const KEY = "aquamarine.ask-later.a1";
+    const OTHER = "aquamarine.ask-later.a2";
+    const ACCEPTED = "aquamarine.suggest-accepted.a1";
+    const PINNED = "encrypted_collections";
+    const sealedPin = JSON.stringify({ a1: { [`${CORE}|pages`]: 1 } });
+    const row = (pageId: string, title: string) => ({ ...device("task", "on friday", { title }), pageId });
+    const both = JSON.stringify([row("n1", "Call the landlord"), row("n2", "Email Dana")]);
+    const quote = (words: string): Accepted => ({ quote: words, made: { type: "task", id: "t1" }, written: { title: words } });
+    const accepted = JSON.stringify({ n1: [quote("Call the landlord on friday")], n2: [quote("Email Dana on friday")] });
+    const quotes = (store: Store, id: string) => loadAccepted(store, id).map((a) => a.quote);
+    const titles = (store: Store) => askLater(store).map((a) => a.about!.title);
+    // The app's store, on the storage that the windows of a browser share.
+    const start = (pinned: string | null, encrypted = false) => {
+      localStorage.clear();
+      for (const [k, v] of Object.entries({ server: "https://s", token: "tok", account: "a1", [KEY]: both, [OTHER]: both, [ACCEPTED]: accepted })) localStorage.setItem(k, v);
+      if (pinned) localStorage.setItem(PINNED, pinned);
+      const server = fakeServer({ pages: [{ id: "n1", title: "Week", body: "" }, { id: "n2", title: "Plan", body: "" }] });
+      if (encrypted) server.state.encrypted[CORE] = { pages: 1 };
+      const store = new Store(localStorage, { fetch: server.fetch });
+      onTestFinished(() => {
+        store.stop();
+        // A plain save takes the workspace's rows out of memory again.
+        const plain = { accountId: "a1", read: () => JSON.stringify({ a1: {} }), changed: () => {} } as unknown as Store;
+        localStorage.clear();
+        keepAskLater(plain, "end", [device("task", "on friday", { title: "End" })], false);
+        saveAccepted(plain, "end", false, []);
+        localStorage.clear();
+      });
+      return { server, store };
+    };
+    const otherWindow = (key: string, newValue: string | null) => {
+      const oldValue = localStorage.getItem(key);
+      if (newValue == null) localStorage.removeItem(key);
+      else localStorage.setItem(key, newValue);
+      return () => window.dispatchEvent(new StorageEvent("storage", { key, oldValue, newValue }));
+    };
+
+    it("takes the words of every workspace recorded as encrypted out of storage as the app loads, signed out too", async () => {
+      onTestFinished(() => localStorage.clear());
+      localStorage.setItem(PINNED, JSON.stringify({ a1: { [`${CORE}|pages`]: 1 }, a2: { [`${CORE}|pages`]: 2 }, a3: { [`${CORE}|calendar_events`]: 1 } }));
+      for (const account of ["a1", "a2", "a3"]) {
+        localStorage.setItem(`aquamarine.ask-later.${account}`, both);
+        localStorage.setItem(`aquamarine.suggest-accepted.${account}`, accepted);
+      }
+      vi.resetModules();
+      const fresh = await import("../src/ask_later");
+      for (const name of ["ask-later", "suggest-accepted"]) {
+        expect(["a1", "a2", "a3"].map((account) => localStorage.getItem(`aquamarine.${name}.${account}`) != null)).toEqual([false, false, true]);
+      }
+      const later = await import("../src/screens/suggest_records");
+      const store = { accountId: "a2", read: (key: string) => localStorage.getItem(key), changed: () => {} } as unknown as Store;
+      expect(fresh.askLater(store).map((a) => a.about!.title)).toEqual(["Call the landlord", "Email Dana"]);
+      expect(later.loadAccepted(store, "n2").map((a) => a.quote)).toEqual(["Email Dana on friday"]);
+    });
+
+    it("keeps accepted suggestions for this visit once another device turned it on, and stores none again", async () => {
+      const { server, store } = start(null);
+      await store.refresh();
+      await keysFor(store).ready();
+      saveAccepted(store, "n1", false, [...loadAccepted(store, "n1"), quote("Pay rent")]);
+      expect(localStorage.getItem(ACCEPTED)).toContain("Pay rent");
+      server.state.encrypted[CORE] = { pages: 1 };
+      await keysFor(store).ready(true);
+      expect(localStorage.getItem(ACCEPTED)).toBeNull();
+      // A save from before the encryption was known.
+      saveAccepted(store, "n2", false, [...loadAccepted(store, "n2"), quote("Ring Sam")]);
+      expect(quotes(store, "n1")).toEqual(["Call the landlord on friday", "Pay rent"]);
+      expect(quotes(store, "n2")).toEqual(["Email Dana on friday", "Ring Sam"]);
+      expect(localStorage.getItem(ACCEPTED)).toBeNull();
+    });
+
+    it.each([
+      ["the keys fail to load", () => Promise.resolve(new Response("{}", { status: 500 }))],
+      ["the keys have not loaded yet", () => new Promise<Response>(() => {})]
+    ])("keeps a dismissed row off the list after a restart when %s", async (_, extensions) => {
+      const { server } = start(null);
+      const store = new Store(localStorage, { fetch: ((url: string, init?: RequestInit) => (String(url).includes("/extensions") ? extensions() : server.fetch(url, init))) as typeof fetch });
+      onTestFinished(() => store.stop());
+      const loaded = store.refresh().then(() => keysFor(store).ready()).catch(() => {});
+      await Promise.race([loaded, new Promise((done) => setTimeout(done, 50))]);
+      dismissAskLater(store, askLater(store)[0]);
+      await new Promise((done) => setTimeout(done, 20));
+      vi.resetModules();
+      const fresh = await import("../src/ask_later");
+      expect(fresh.askLater(store).map((a) => a.about!.title)).toEqual(["Email Dana"]);
+    });
+
+    it("keeps the other window's rows when this one writes before their storage event arrives", async () => {
+      const { store } = start(null);
+      await store.refresh();
+      await keysFor(store).ready();
+      const found = otherWindow(PINNED, sealedPin);
+      keepAskLater(store, "n3", [device("task", "on friday", { title: "Pay rent" })], false);
+      found();
+      expect(titles(store)).toEqual(["Call the landlord", "Email Dana", "Pay rent"]);
+      expect(localStorage.getItem(KEY)).toBeNull();
+      const removed = otherWindow(KEY, JSON.stringify([row("n4", "Book a van")]));
+      const gone = otherWindow(KEY, null);
+      keepAskLater(store, "n5", [device("task", "on friday", { title: "Buy milk" })], false);
+      removed();
+      gone();
+      expect(titles(store).sort()).toEqual(["Book a van", "Buy milk", "Call the landlord", "Email Dana", "Pay rent"]);
+      expect(localStorage.getItem(KEY)).toBeNull();
+    });
+
+    it("adds to the rows another window stored while this one kept its own in memory", async () => {
+      const { store } = start(null);
+      keepAskLater(store, "n3", [device("task", "on friday", { title: "Pay rent" })], true);
+      otherWindow(KEY, JSON.stringify([...JSON.parse(both), row("n4", "Book a van")]));
+      await store.refresh();
+      await keysFor(store).ready();
+      keepAskLater(store, "n5", [device("task", "on friday", { title: "Buy milk" })], false);
+      expect(JSON.parse(localStorage.getItem(KEY)!).map((a: AskItem) => a.about!.title)).toEqual(["Call the landlord", "Email Dana", "Book a van", "Pay rent", "Buy milk"]);
+    });
+
+    it("keeps them listed when their note is opened, still out of storage", async () => {
+      const { store } = start(sealedPin, true);
+      await store.refresh();
+      await keysFor(store).ready();
+      expect(localStorage.getItem(KEY)).toBeNull();
+      expect(localStorage.getItem(OTHER)).toBe(both);
+      expect(titles(store)).toEqual(["Call the landlord", "Email Dana"]);
+      openAskLater(store, "n1");
+      expect(titles(store)).toEqual(["Email Dana"]);
+      expect(localStorage.getItem(KEY)).toBeNull();
+    });
+
+    it("takes them out when another device turned it on, and a write from before stays in memory", async () => {
+      const { server, store } = start(null);
+      await store.refresh();
+      await keysFor(store).ready();
+      openAskLater(store, "n1");
+      expect(localStorage.getItem(KEY)).toContain("Email Dana");
+      expect(localStorage.getItem(KEY)).not.toContain("Call the landlord");
+      server.state.encrypted[CORE] = { pages: 1 };
+      await keysFor(store).ready(true);
+      expect(localStorage.getItem(KEY)).toBeNull();
+      keepAskLater(store, "n1", [device("task", "on friday", { title: "Pay rent" })], false);
+      expect(titles(store)).toEqual(["Email Dana", "Pay rent"]);
+      expect(localStorage.getItem(KEY)).toBeNull();
+      expect(localStorage.getItem(OTHER)).toBe(both);
+    });
+
+    it("keeps them listed when another window turned it on, and writes none back", async () => {
+      const { store } = start(null);
+      await store.refresh();
+      await keysFor(store).ready();
+      const found = otherWindow(PINNED, sealedPin);
+      const removed = otherWindow(KEY, null);
+      found();
+      removed();
+      expect(titles(store)).toEqual(["Call the landlord", "Email Dana"]);
+      keepAskLater(store, "n3", [device("task", "on friday", { title: "Pay rent" })], false);
+      expect(titles(store)).toEqual(["Call the landlord", "Email Dana", "Pay rent"]);
+      expect(localStorage.getItem(KEY)).toBeNull();
+      otherWindow(KEY, both)();
+      expect(localStorage.getItem(KEY)).toBeNull();
+      expect(localStorage.getItem(OTHER)).toBe(both);
+    });
+
+    it("takes them out when the other window only recorded the encryption", async () => {
+      const { store } = start(null);
+      await store.refresh();
+      await keysFor(store).ready();
+      otherWindow(PINNED, sealedPin)();
+      expect(localStorage.getItem(KEY)).toBeNull();
+      expect(titles(store)).toEqual(["Call the landlord", "Email Dana"]);
+    });
+
+    it.each([["", false], [", also when they turn out encrypted", true]])("adds nothing to storage before the keys answer%s", async (_, encrypted) => {
+      const { store } = start(encrypted ? null : JSON.stringify({ a1: {} }), encrypted);
+      const writes = vi.spyOn(Storage.prototype, "setItem");
+      onTestFinished(() => writes.mockRestore());
+      openAskLater(store, "n1");
+      keepAskLater(store, "n3", [device("task", "on friday", { title: "Pay rent" })], true);
+      expect(titles(store)).toEqual(["Email Dana", "Pay rent"]);
+      expect(JSON.parse(localStorage.getItem(KEY)!).map((a: AskItem) => a.about!.title)).toEqual(["Email Dana"]);
+      await store.refresh();
+      await keysFor(store).ready();
+      expect(titles(store)).toEqual(["Email Dana", "Pay rent"]);
+      expect(localStorage.getItem(KEY)?.includes("Email Dana") ?? false).toBe(!encrypted);
+      expect(writes.mock.calls.some(([key, value]) => key === KEY && value.includes("Pay rent"))).toBe(false);
+    });
+
+    it("starts when the rows' storage is unavailable", async () => {
+      const { server } = start(null, true);
+      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", [PINNED]: sealedPin }), { fetch: server.fetch });
+      onTestFinished(() => store.stop());
+      const broken = vi.spyOn(window, "localStorage", "get").mockImplementation(() => { throw new Error("denied"); });
+      onTestFinished(() => broken.mockRestore());
+      await store.refresh();
+      await keysFor(store).ready();
+      expect(store.error).toBeFalsy();
+      expect(askLater(store)).toEqual([]);
+      broken.mockRestore();
+    });
+  });
+
   it("shows the rest when a stored row is not one", () => {
     const store = { accountId: "plain", changed: () => {} } as unknown as Store;
     onTestFinished(() => localStorage.clear());
@@ -812,6 +1014,7 @@ describe("Suggestions to answer", () => {
 
   it("shows those an older version stored under the new titles, tells two of one sentence apart, and counts only those it shows", async () => {
     const { store, el } = await open([], { needs: [], pages: [{ id: "n1", title: "Week", body: "" }, { id: "n2", title: "", body: "" }] });
+    await vi.waitFor(() => expect(keysFor(store).loaded).toBe(true));
     const old = (pageId: string, kind: string, label: string, text: string, about?: object) => ({ key: `${kind}|${label}|${text}`, pageId, kind, label, text, about });
     onTestFinished(() => localStorage.clear());
     localStorage.setItem("aquamarine.ask-later.a1", JSON.stringify([

@@ -67,12 +67,12 @@ class Outgoing {
   deletes(id: string) { return this.list.some((u) => u.id === id && !u.row); }
 
   // A later decision on the same row takes the place of one still waiting.
-  add(page: string, id: string, row: SuggestionDecision | null, change = false) {
+  add(page: string, id: string, row: SuggestionDecision | null, change = false, account = this.store.accountId ?? "") {
     const waiting = this.list.find((u) => u.id === id);
     this.list = this.list.filter((u) => u !== waiting);
     const never = waiting?.row && !waiting.change && !waiting.tried;
     if (never && !row) return;
-    this.list.push({ account: this.store.accountId ?? "", page, id, row, change: change && !never, tried: false });
+    this.list.push({ account, page, id, row, change: change && !never, tried: false });
     void this.send();
   }
 
@@ -142,8 +142,8 @@ function read(store: Store, e: Entry, rows: () => Promise<SuggestionDecision[]>,
 
 const notes = new Map<string, Entry>();
 
-function entry(store: Store, pageId: string): Entry {
-  const account = store.accountId ?? "";
+// `account`: the note's workspace. Only the open one's lists can be read.
+function entry(store: Store, pageId: string, account = store.accountId ?? ""): Entry {
   const page = store.serverId(pageId);
   const key = `${account}/${page}`;
   let e = notes.get(key);
@@ -155,13 +155,13 @@ function entry(store: Store, pageId: string): Entry {
     e.page = page;
     notes.set(key, e);
   }
-  if (!isLocal(page)) read(store, e, () => store.api.suggestionDecisions(page), capped);
+  if (!isLocal(page) && account === (store.accountId ?? "")) read(store, e, () => store.api.suggestionDecisions(page), capped);
   return e;
 }
 
 // The note's decisions, newest first.
-export function noteDecisions(store: Store, pageId: string): Accessor<SuggestionDecision[]> {
-  return () => entry(store, pageId).list();
+export function noteDecisions(store: Store, pageId: string, account?: string): Accessor<SuggestionDecision[]> {
+  return () => entry(store, pageId, account).list();
 }
 
 // The same once the server's list is in, or can't be read.
@@ -178,16 +178,15 @@ const isNewPerson = (d: SuggestionDecision) => d.kind === "person" && d.decision
 // such a dismissal holds in every note.
 const everywhere = new Map<string, Entry>();
 
-function peopleEntry(store: Store): Entry {
-  const key = store.accountId ?? "";
+function peopleEntry(store: Store, key = store.accountId ?? ""): Entry {
   let e = everywhere.get(key);
   if (!e) everywhere.set(key, (e = newEntry("")));
-  read(store, e, () => store.api.get<SuggestionDecision[]>("/suggestion_decisions/people"), (list) => list.filter(isNewPerson));
+  if (key === (store.accountId ?? "")) read(store, e, () => store.api.get<SuggestionDecision[]>("/suggestion_decisions/people"), (list) => list.filter(isNewPerson));
   return e;
 }
 
-export function dismissedPeople(store: Store): Accessor<SuggestionDecision[]> {
-  return () => peopleEntry(store).list();
+export function dismissedPeople(store: Store, account?: string): Accessor<SuggestionDecision[]> {
+  return () => peopleEntry(store, account).list();
 }
 
 type Data = NonNullable<SuggestionDecision["data"]>;
@@ -196,16 +195,16 @@ type Data = NonNullable<SuggestionDecision["data"]>;
 // Apart from a dismissal by hand, which capturing the words again must leave.
 export const UNDONE_LINE = "undone|task|";
 
-export function recordDecision(store: Store, pageId: string, kind: PolicyKind | "check" | "value", decision: SuggestionVerdict, data: Data): SuggestionDecision {
-  const e = entry(store, pageId);
+export function recordDecision(store: Store, pageId: string, kind: PolicyKind | "check" | "value", decision: SuggestionVerdict, data: Data, account?: string): SuggestionDecision {
+  const e = entry(store, pageId, account);
   // A line keeps one value row, changed in place, so editing a value again
   // and again does not add rows.
   const kept = kind === "value" ? e.list().find((d) => d.kind === "value" && d.data?.key === data.key) : undefined;
   const row: SuggestionDecision = { id: kept?.id ?? crypto.randomUUID(), kind, decision, data, created_at: kept?.created_at ?? new Date().toISOString() };
   // Before the lists change, so that a reading under way leaves the row in.
-  outgoingOf(store).add(pageId, row.id, row, !!kept);
+  outgoingOf(store).add(pageId, row.id, row, !!kept, account);
   e.set((now) => capped([row, ...now.filter((d) => d.id !== row.id)]));
-  if (isNewPerson(row)) peopleEntry(store).set((now) => [{ ...row, page_id: pageId }, ...now]);
+  if (isNewPerson(row)) peopleEntry(store, account).set((now) => [{ ...row, page_id: pageId }, ...now]);
   return row;
 }
 

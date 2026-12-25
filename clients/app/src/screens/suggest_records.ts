@@ -1,5 +1,7 @@
 import type { Store } from "../store";
 import type { AiSuggestion } from "../types";
+import { keysFor } from "../collection_keys";
+import { holdWords, noteWords, storeWords } from "../note_words";
 import { hostFor, type ReferenceEntry } from "../extensions/host";
 import { coreRef } from "../links";
 import { restoredFields } from "../task_restore";
@@ -165,32 +167,25 @@ export async function takeBack(store: Store, made: Made, written: Fields | null)
 export interface Accepted { quote: string; made: Made; written: Fields; day?: string }
 
 const ACCEPTED_KEY = "aquamarine.suggest-accepted";
-// Encrypted notes' words stay out of storage; these last until reload.
-const inMemory = new Map<string, Accepted[]>();
+type ByNote = Record<string, Accepted[]>;
 
-function acceptedKey(store: Store) { return `${ACCEPTED_KEY}.${store.accountId ?? ""}`; }
-
-export function loadAccepted(store: Store, pageId: string, sealed: boolean): Accepted[] {
-  if (sealed) return inMemory.get(`${store.accountId}/${pageId}`) ?? [];
-  try {
-    const all = JSON.parse(localStorage.getItem(acceptedKey(store)) ?? "{}");
-    return Array.isArray(all?.[pageId]) ? all[pageId] : [];
-  } catch {
-    return [];
-  }
+export function loadAccepted(store: Store, pageId: string, account = store.accountId ?? ""): Accepted[] {
+  const { stored, memory } = noteWords(ACCEPTED_KEY, account);
+  const list = ({ ...stored, ...memory } as ByNote)[pageId];
+  return Array.isArray(list) ? list : [];
 }
 
 const ACCEPTED_PER_NOTE = 50;
 
-export function saveAccepted(store: Store, pageId: string, sealed: boolean, list: Accepted[]) {
-  const kept = list.slice(-ACCEPTED_PER_NOTE);
-  if (sealed) { inMemory.set(`${store.accountId}/${pageId}`, kept); return; }
-  try {
-    const all = JSON.parse(localStorage.getItem(acceptedKey(store)) ?? "{}") ?? {};
-    if (kept.length) all[pageId] = kept;
-    else delete all[pageId];
-    localStorage.setItem(acceptedKey(store), JSON.stringify(all));
-  } catch { /* storage unavailable */ }
+export function saveAccepted(store: Store, pageId: string, sealed: boolean, list: Accepted[], account = store.accountId ?? "") {
+  const { stored, memory } = noteWords(ACCEPTED_KEY, account);
+  const kept = { [pageId]: list.slice(-ACCEPTED_PER_NOTE) };
+  // The caller's `sealed` may be from before the encryption.
+  if (sealed || !keysFor(store).notesPlainIn(account)) return holdWords(ACCEPTED_KEY, account, { ...memory, ...kept });
+  const all: ByNote = { ...stored, ...memory, ...kept };
+  if (!list.length) delete all[pageId];
+  holdWords(ACCEPTED_KEY, account, null);
+  storeWords(ACCEPTED_KEY, account, all);
 }
 
 // Whether two quotes are the same sentence edited: at least half the

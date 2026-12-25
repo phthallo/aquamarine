@@ -3,6 +3,8 @@ import type { Store } from "./store";
 import { POLICY_KINDS, type PolicyKind } from "./suggest_policy";
 import type { SuggestionSubject } from "./types";
 import { countSuggestion } from "./suggest_setting";
+import { keysFor } from "./collection_keys";
+import { holdWords, noteWords, storeWords } from "./note_words";
 import { recordDecision } from "./suggest_decisions";
 import { PERSON_RULES } from "./ai_answers";
 import { addsWords, onlyDays } from "./suggest_subject";
@@ -19,10 +21,7 @@ export type AskItem = Omit<AskLater, "pageId" | "label" | "rules">;
 
 const KEY = "aquamarine.ask-later";
 const LIMIT = 50;
-const inMemory = new Map<string, AskLater[]>();
 const [version, setVersion] = createSignal(0);
-
-const storageKey = (store: Store) => `${KEY}.${store.accountId ?? ""}`;
 
 const WORDS_MAX = 80;
 const unblanked = (text: string) => text.replace(/_{3,}/g, " ").replace(/\s+/g, " ").trim();
@@ -63,52 +62,54 @@ export const askTitle = (a: AskLater, note: string) => `${a.label} ${a.label.sta
 // The words as written, when they say more than the label did before its cut.
 export const askDetail = (a: AskLater) => (addsWords(a.text, `${a.label} ${wordsOf(a)}`) ? unblanked(a.text) : "");
 
+const listed = (list: object | null): AskLater[] => (Array.isArray(list) ? list.flatMap(stored) : []);
+
+function parts(account: string) {
+  version();
+  const words = noteWords(KEY, account);
+  return { stored: listed(words.stored), memory: listed(words.memory) };
+}
+
 // Without the people proposed under earlier rules. One already in People
 // comes back from the note's kept answers when the note is opened.
 export function askLater(store: Store): AskLater[] {
-  version();
-  const held = inMemory.get(store.accountId ?? "");
-  if (held) return held;
-  try {
-    const list = JSON.parse(localStorage.getItem(storageKey(store)) ?? "[]");
-    return Array.isArray(list) ? list.flatMap(stored) : [];
-  } catch {
-    return [];
-  }
+  const { stored, memory } = parts(store.accountId ?? "");
+  return [...stored, ...memory];
 }
 
-function save(store: Store, list: AskLater[], sealed: boolean) {
-  const kept = list.slice(-LIMIT);
-  const account = store.accountId ?? "";
-  if (sealed) inMemory.set(account, kept);
-  else {
-    inMemory.delete(account);
-    try { localStorage.setItem(storageKey(store), JSON.stringify(kept)); } catch { /* storage unavailable */ }
-  }
+// Takes rows off the list and adds `added`. Off the list is off storage at
+// once, also before it is known whether the notes are encrypted; rows are
+// added to storage only when `plain`.
+function change(store: Store, account: string, out: (a: AskLater) => boolean, added: AskLater[] = [], plain = false) {
+  const { stored, memory } = parts(account);
+  if (!added.length && ![...stored, ...memory].some(out)) return;
+  const left = stored.filter((a) => !out(a));
+  const rest = [...memory.filter((a) => !out(a)), ...added].slice(-LIMIT);
+  if (plain) storeWords(KEY, account, [...left, ...rest].slice(-LIMIT));
+  else if (left.length < stored.length) storeWords(KEY, account, left);
+  holdWords(KEY, account, plain ? null : rest);
   setVersion((n) => n + 1);
   store.changed();
 }
 
 // The note's entries become `items`, what is unanswered as it closes.
-export function keepAskLater(store: Store, pageId: string, items: AskItem[], sealed: boolean) {
+// `account`: the note's workspace, which may no longer be the open one.
+export function keepAskLater(store: Store, pageId: string, items: AskItem[], sealed: boolean, account = store.accountId ?? "") {
   // The AI and the device can propose one thing over the same words.
   const kept = items.flatMap(labelled).filter((a, i, all) => all.findIndex((b) => b.label === a.label && b.text === a.text && wordsOf(b) === wordsOf(a)) === i);
-  const list = askLater(store);
-  const others = list.filter((a) => a.pageId !== pageId);
-  if (!kept.length && others.length === list.length) return;
-  save(store, [...others, ...kept.map((i) => ({ ...i, pageId, ...(i.kind === "person" ? { rules: PERSON_RULES } : {}) }))], sealed);
+  const added = kept.map((i) => ({ ...i, pageId, ...(i.kind === "person" ? { rules: PERSON_RULES } : {}) }));
+  // The caller's `sealed` may be from before the encryption.
+  change(store, account, (a) => a.pageId === pageId, added, !sealed && keysFor(store).notesPlainIn(account));
 }
 
 // Gone from the list once the note is open again: it shows there.
-export function openAskLater(store: Store, pageId: string) {
-  const list = askLater(store);
-  if (!list.some((a) => a.pageId === pageId)) return;
-  save(store, list.filter((a) => a.pageId !== pageId), inMemory.has(store.accountId ?? ""));
+export function openAskLater(store: Store, pageId: string, account = store.accountId ?? "") {
+  change(store, account, (a) => a.pageId === pageId);
 }
 
 // Dismissed here stays dismissed in the note, on every device.
 export function dismissAskLater(store: Store, item: AskLater) {
-  save(store, askLater(store).filter((a) => askKey(a) !== askKey(item)), inMemory.has(store.accountId ?? ""));
+  change(store, store.accountId ?? "", (a) => askKey(a) === askKey(item));
   countSuggestion(store, item.kind, false);
   recordDecision(store, item.pageId, item.kind, "dismissed", { key: item.key, text: item.text.slice(0, 500), ...(item.about ? { about: item.about } : {}) });
 }

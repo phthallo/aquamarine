@@ -400,6 +400,7 @@ function PageEditor(props: PageViewProps) {
   // The workspace this editor opened in. Its draft was queued there as the
   // workspace was left; written after, it would land in the next one.
   const generation = props.store.generation;
+  const account = props.store.accountId ?? "";
   const moved = () => props.store.generation !== generation;
   const blank = () => !body().trim() && ["", "untitled"].includes(title().trim().toLowerCase());
   const titleText = (t: string | null | undefined) => t?.trim() || "Untitled";
@@ -1174,6 +1175,7 @@ function PageEditor(props: PageViewProps) {
           title={title()}
           pageId={serverId()}
           noteId={pageId()}
+          account={account}
           onUnplaced={(upload) => unplaced.push(upload)}
           source={mode() === "source"}
           body={body()}
@@ -1396,13 +1398,14 @@ const VERDICT: Record<SuggestionVerdict, string> = { accepted: "Added", dismisse
 // Edit and source modes: the frontmatter fields above the editor. Tags,
 // category and date live in the frontmatter, so an edit in either place
 // shows in the other.
-function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string; file?: boolean }) => void; opened: NoteProperty[]; kept: KeptEditors; onTop: () => void; ref: (focus: (start?: boolean) => void) => void; suggestRef: (openAtCaret: () => void) => void; findRef: (finder: Finder | null) => void; onAsked: () => void }) {
+function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; account: string; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string; file?: boolean }) => void; opened: NoteProperty[]; kept: KeptEditors; onTop: () => void; ref: (focus: (start?: boolean) => void) => void; suggestRef: (openAtCaret: () => void) => void; findRef: (finder: Finder | null) => void; onAsked: () => void }) {
   const store = useStore(props.store);
   const linkTarget = createMemo(() => store().linkResolver());
   const host = () => hostFor(props.store);
   // Read several times for every keystroke.
   const fields = createMemo(() => propertyFields(props.body));
   const suggest = suggestSource(props.store, props.nav, {
+    account: props.account,
     pageId: () => props.pageId,
     self: () => [props.title, ...fields().aliases],
     anchor: () => noteDay(props.title, fields().date),
