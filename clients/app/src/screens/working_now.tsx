@@ -7,9 +7,9 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { BrowserTask } from "../types";
 import { sitesDone } from "../browser_task";
-import { fmtMinutes, fmtRelative, fmtTime, noteTitle, quotedDays } from "../format";
+import { fmtMinutes, fmtRelative, fmtTime, noteTitle } from "../format";
 import { plainText } from "../markdown";
-import { summaryText } from "../ai_session";
+import { shownSummary, summaryText } from "../ai_session";
 import { asSentence, changes, runResult, type RunResult } from "../run_result";
 import { setQuestionToShow, setTodayTab } from "../needs";
 import { attempt } from "../notify";
@@ -89,7 +89,7 @@ function Row(props: { store: Store; nav: Nav; item: WorkItem; steps?: number | u
   const steps = () => {
     const browser = item().browser;
     if (browser) return browserSteps(browser);
-    const lines = item().steps.map(quotedDays);
+    const lines = item().steps.map(shownSummary);
     // Always a line for a live run, so its row keeps its height. The widget
     // shows the last change rather than "Working…".
     if (live() && (props.steps == null || item().step || !lines.length)) lines.push(`${item().step || "Working"}…`);

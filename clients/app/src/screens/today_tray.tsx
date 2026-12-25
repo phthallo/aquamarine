@@ -754,9 +754,14 @@ function WorkflowLine(props: { store: Store; nav: Pick<Nav, "go">; id: string; a
   );
 }
 
-// The note keeps the words as typed; the tray leaves out a leading bullet
-// or task box, and shows a link as its words.
-const LIST_MARKER = /^[-*+]\s+(?:\[[ xX]\]\s+)?/;
+// The note keeps the words as typed; the tray leaves out a leading bullet,
+// draws a checkbox line as a note does and shows a link as its words.
+const BULLET = /^[-*+]\s+/;
+// Splits words into text, then by turns a box's mark, its words and more text.
+const BOX_LINE = /\n?^[^\S\n]*(?:[-*+]|\d+[.)])[^\S\n]+\[([ xX])\][^\S\n]+(\S.*)$\n?/m;
+// The box is only drawn, as the note's own is ticked in its editor.
+const said = (words: string) => words.split(BOX_LINE).map((part, i, all) =>
+  i % 3 === 0 ? linkWords(i ? part : part.replace(BULLET, "")) : i % 3 === 2 && <label class="tray-box"><input type="checkbox" disabled checked={all[i - 1] !== " "} />{linkWords(part)}</label>);
 
 // `step` is what a running reply shows in place of `text`. The log is a live
 // region, so a screen reader gets the text, which stays the same.
@@ -822,7 +827,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
   return (
     <div class="tray-entry" classList={{ failed: !!m()?.failed, waiting: m()?.workflow?.state === "ask", earlier: !!dated() }}>
       <time>{dated() ? `${fmtDate(noon(dated()!))}, ` : ""}{fmtTimeOfDay(props.anchor, store().timeFormat)}</time>
-      <Show when={parts().words} fallback={files()}>{(words) => <p class="tray-said">{linkWords(words().replace(LIST_MARKER, ""))}</p>}</Show>
+      <Show when={parts().words} fallback={files()}>{(words) => <p class="tray-said">{said(words())}</p>}</Show>
       <span class="tray-meta">
         <Show when={made()}>
           <Show when={props.tasks?.length === 1 && made() === 1} fallback={<span>{madeLabel()}</span>}>

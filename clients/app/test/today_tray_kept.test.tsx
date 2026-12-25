@@ -915,8 +915,6 @@ describe("today's tray entry that the AI filed", () => {
 
 describe("today's tray entries written as a list item", () => {
   it.each([
-    ["an open task", "- [ ] buy printer ink", "buy printer ink"],
-    ["a done task", "* [x] call Sam", "call Sam"],
     ["a bullet", "+ milk", "milk"],
     ["words with a dash inside", "lunch - by the river", "lunch - by the river"]
   ])("shows %s without its Markdown marker", async (_name, said, shown) => {
@@ -925,6 +923,32 @@ describe("today's tray entries written as a list item", () => {
     await store.refresh();
     render(() => <DayTray store={store} nav={nav} date="2026-11-03" offset={0} />);
     expect((await screen.findByText(shown, { selector: ".tray-said" })).textContent).toBe(shown);
+    store.stop();
+  });
+
+  it.each([
+    ["alone", "- [ ] return the folding table on Tuesday", "☐return the folding table on Tuesday"],
+    ["ticked", "* [x] call Sam", "☑call Sam"],
+    ["under text and before more", "a long day\n- [ ] return the [[Table|folding table]]\n  1. [X] pay rent\nthen home\nand bed", "a long day☐return the folding table☑pay rentthen home\nand bed"],
+    ["in words that only look like one", "[ ] milk or -[ ] eggs", "[ ] milk or -[ ] eggs"]
+  ])("draws a checkbox line %s as a box", async (_name, said, shown) => {
+    const body = `## Journal\n\n**09:00** ${said}\n`;
+    const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body, updated_at: "2026-11-03T10:00:00Z" }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    render(() => <DayTray store={store} nav={nav} date="2026-11-03" offset={0} />);
+    const words = await vi.waitFor(() => document.querySelector(".tray-said") ?? Promise.reject(new Error("no entry")));
+    const boxes = screen.queryAllByRole<HTMLInputElement>("checkbox");
+    // Only drawn, and named by its line for a screen reader.
+    for (const box of boxes) {
+      expect(box.disabled).toBe(true);
+      expect(box.labels![0].textContent).not.toBe("");
+      fireEvent.click(box.labels![0]);
+      box.before(box.checked ? "☑" : "☐");
+    }
+    expect(words.textContent).toBe(shown);
+    await store.flush();
+    expect(server.state.pages[0].body).toBe(body);
     store.stop();
   });
 });

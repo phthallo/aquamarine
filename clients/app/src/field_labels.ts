@@ -8,3 +8,11 @@ export const FIELD_LABELS: Record<string, string> = {
   body: "Text", note_date: "Date", color: "Colour",
   starts_at: "Start", ends_at: "End", meeting_url: "Meeting link", excluded_dates: "Skipped dates"
 };
+// Labels that need more words inside a sentence.
+const IN_WORDS: Record<string, string> = {
+  due_on: "due date", scheduled_on: "scheduled date", scheduled_at: "scheduled time", actual_minutes: "time taken", encrypted_text: "text",
+  source_anchor: "journal entry", series_id: "repeating event", timezone: "time zone"
+};
+
+// A field's name inside a sentence. An extension's own keeps its words.
+export const fieldWord = (key: string): string => IN_WORDS[key] ?? FIELD_LABELS[key]?.toLowerCase() ?? key.replace(/_/g, " ");

@@ -136,6 +136,12 @@ async function openWidget(ready: object, page: { items: object[]; finished: obje
 }
 
 describe("Working now widget", () => {
+  it("names a changed field in words, on a running row and a finished one", async () => {
+    const summary = "Change task “return the folding table”: project id";
+    const { el } = await openWidget({ working: true }, { items: [run("r1", "First", { steps: [summary], step_count: 1 })], finished: [finished("f1", "Earlier", { made: 1, change: { ...change(summary), tool: "tasks_update" } })] });
+    for (const row of [".uc-work-steps", ".uc-work-ended"]) expect(el.querySelector(row)!.textContent).toMatch(/Change task “return the folding table”: project$/);
+  });
+
   it("asks again when the stream tells of a change and at no other time, and on a timer once the stream drops", async () => {
     const { el, page, asked, send, drop } = await openWidget({ working: true }, { items: [run("r1", "First")], finished: [] });
     await vi.advanceTimersByTimeAsync(60_000);

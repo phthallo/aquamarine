@@ -1852,6 +1852,11 @@ describe("the title of one change", () => {
     const store = { timezone: titles.timezone, cachedEvents: () => held, clock: (at: string) => fmtTime(at, time_format ?? "24h", titles.timezone) } as unknown as Store;
     expect(setTitle(store, [{ id: "c1", status: "proposed", remote: !!server, server, ...change } as unknown as AiAction])).toBe(title);
   });
+  it.each(Object.entries(titles.fields))("calls the field %s %s", (key, word) => {
+    const change = { id: "c1", tool: "tasks_update", status: "proposed", summary: `Change task “Plan”: ${key.replace(/_/g, " ")}` };
+    // Also where the server no longer holds the arguments.
+    for (const args of [{ id: "t1", [key]: {} }, {}]) expect(changeLine({ timezone: titles.timezone, cachedEvents: () => [] } as unknown as Store, { ...change, arguments: args } as unknown as AiAction)).toBe(`Change task “Plan”: ${word}`);
+  });
 });
 
 describe("setTitle", () => {
