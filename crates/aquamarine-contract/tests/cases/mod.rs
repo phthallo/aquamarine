@@ -55,6 +55,7 @@ mod site;
 mod slack;
 mod sources;
 mod sync;
+mod sync_retries;
 mod task_agents;
 mod tasks;
 mod thinking;
@@ -143,6 +144,7 @@ pub fn all() -> Vec<Case> {
         mail::CASES,
         sources::CASES,
         services::CASES,
+        sync_retries::CASES,
         thinking::CASES,
     ]
     .into_iter()
