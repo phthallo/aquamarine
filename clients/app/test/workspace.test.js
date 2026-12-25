@@ -272,6 +272,19 @@ describe("workspace", () => {
     expect(store.preferences.layout.tabs).toEqual([{ route: "tasks/kanban", filter: { tag: "trip", status: "done" } }]);
   });
 
+  it("keeps text typed in a local tab through a sync, and saves the layout without it", async () => {
+    const { store, ws } = await setup({ tabs: [{ route: "tasks/list", filter: { tag: "trip" } }], active: 0 });
+    ws.setRoute("tasks/list");
+    ws.setTabFilter({ tag: "trip", text: "pack" });
+    await wait(450);
+    expect(store.preferences.layout.tabs).toEqual([{ route: "tasks/list", filter: { tag: "trip", text: "" } }]);
+    const { layout } = ws;
+    await store.refresh();
+    ws.update();
+    expect(ws.layout).toBe(layout);
+    expect(ws.activeTab.filter.text).toBe("pack");
+  });
+
   it("opens the saved active tab when launched without a route", async () => {
     const server = fakeServer({ tasks, pages, preferences: { layout: { tabs: [{ route: "page/p1" }], active: 0 } } });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
@@ -737,6 +750,51 @@ describe("workspace", () => {
     await wait(450);
     expect(layoutSaves(server)).toBe(saves + 1);
     expect(server.state.requests.filter((r) => r.path === "/me" && r.method === "PATCH").at(-1).body.preferences.layout.tabs).toEqual([{ route: "page/p1" }, trip, { route: "routines" }]);
+  });
+
+  it("keeps text typed in lists that aren't the open screen when another window opens a tab", async () => {
+    const home = { route: "tasks/list", filter: { tag: "home", text: "" } };
+    const pane = (text) => leaf({ kind: "screen", route: "tasks/list", filter: { tag: "trip", text } });
+    const root = (text) => ({ type: "split", dir: "row", children: [{ type: "main" }, pane(text)], sizes: [3, 1] });
+    const { ws, ...a } = await setup({ tabs: [home, home, { route: "page/p1" }], active: 2, root: root("") });
+    ws.setRoute("page/p1");
+    ws.layout.tabs[1].filter = { tag: "home", text: "paint" };
+    leaves(ws.layout)[1].widgets[0].filter = { tag: "trip", text: "pack" };
+    const b = await otherWindow(a.server);
+    await b.store.updatePreferences({ layout: { tabs: [home, home, { route: "page/p1" }, { route: "calendar" }], active: 3, root: root("") } });
+    await b.store.flush();
+    await syncAll({ ws, store: a.store });
+    expect(ws.layout.tabs.map((t) => t.filter?.text)).toEqual(["", "paint", undefined, undefined]);
+    expect(leaves(ws.layout)[1].widgets[0].filter).toEqual({ tag: "trip", text: "pack" });
+  });
+
+  it("keeps the open one of two tabs on the same list when another window opens and closes tabs", async () => {
+    const list = { route: "tasks/list", filter: { tag: "trip", text: "" } };
+    const root = { type: "split", dir: "row", children: [{ type: "main" }, leaf({ kind: "toc" })], sizes: [3, 1] };
+    const { ws, ...a } = await setup({ tabs: [list, list], active: 1, root });
+    ws.setRoute("tasks/list");
+    ws.layout.tabs[0].filter = { tag: "trip", text: "pack" };
+    ws.layout.tabs[1].filter = { tag: "trip", text: "paint" };
+    const b = await otherWindow(a.server);
+    const saveInB = async (tabs, active) => {
+      await b.store.updatePreferences({ layout: { tabs, active, root } });
+      await b.store.flush();
+      await syncAll({ ws, store: a.store });
+    };
+    const texts = () => [ws.layout.active, ...ws.layout.tabs.map((t) => t.filter?.text)];
+
+    await saveInB([list, list, { route: "calendar" }], 2);
+    expect(texts()).toEqual([1, "pack", "paint", undefined]);
+    await saveInB([list, list, { route: "calendar" }], 0);
+    expect(texts()).toEqual([1, "pack", "paint", undefined]);
+
+    // A pane built again loses its focus and scroll position.
+    const pane = ws.el.querySelector('[data-kind="toc"]');
+    await syncAll({ ws, store: a.store });
+    expect(ws.el.querySelector('[data-kind="toc"]')).toBe(pane);
+
+    await saveInB([list, { route: "calendar" }], 1);
+    expect(texts()).toEqual([0, "paint", undefined]);
   });
 
   it("puts a list filtered before the first sync in the saved tab on that list, keeping the other tabs", async () => {

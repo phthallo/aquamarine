@@ -15,7 +15,7 @@ import { createListSelection, SelectionSlot } from "../views/selection";
 import { ProjectBar } from "./projects";
 import { DraftNotice } from "./tasks";
 import { VIEWS, SHOWS_DONE, isViewId, applyMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
-import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, FilterBar, type TaskFilter, type TaskOwner } from "../views/task_filters";
+import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, typedText, keepTypedText, FilterBar, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { isSnoozed } from "../views/task_meta";
 import { isClosed } from "../task_status";
 import { Segmented } from "~/ui/segmented";
@@ -69,13 +69,20 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
   const view = () => (isViewId(props.view) ? props.view : picked());
   const [anchor, setAnchor] = createSignal<string | null>(null);
   const [local, setLocal] = createSignal(normalizeFilter(props.filter));
-  // The filter bar stays collapsed until asked for, even while a filter is
-  // set; the toggle shows when one is.
-  const [filterToggled, setShowFilter] = createSignal(false);
-  const showFilter = () => props.showFilter ?? filterToggled();
   // The global filter as edited here until the preference catches up.
   const [unsaved, setUnsaved] = createSignal<TaskFilter | null>(null);
-  const filter = createMemo(() => normalizeFilter(scope() === "global" ? unsaved() ?? store().preferences.task_filter : local()));
+  const [text, setText] = createSignal(typedText(props.store));
+  const saved = () => ({ ...normalizeFilter(unsaved() ?? store().preferences.task_filter), text: "" });
+  const filter = createMemo(() => (scope() === "global" ? { ...saved(), text: text() } : local()));
+  // The filter bar stays collapsed until asked for, unless text is applied;
+  // the toggle shows when another filter is.
+  const [filterToggled, setShowFilter] = createSignal(!!filter().text);
+  const showFilter = () => props.showFilter ?? filterToggled();
+  // Closing the bar clears its text, which nothing else on the screen names.
+  function toggleFilter() {
+    if (showFilter() && filter().text) setFilter({ ...filter(), text: "" });
+    setShowFilter(!showFilter());
+  }
 
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let waiting: TaskFilter | null = null;
@@ -102,8 +109,12 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
 
   function setFilter(next: TaskFilter) {
     if (scope() === "global") {
-      setUnsaved(next);
-      saveGlobal(next);
+      setText(next.text);
+      keepTypedText(props.store, next.text);
+      const kept = { ...next, text: "" };
+      if (JSON.stringify(kept) === JSON.stringify(saved())) return;
+      setUnsaved(kept);
+      saveGlobal(kept);
     } else {
       setLocal(next);
       props.onFilter?.(next);
@@ -187,7 +198,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
               <Segmented label="Whose tasks" class="task-owner" options={OWNERS} value={owner()} onChange={setOwner} />
             </Show>
             <Show when={!narrow()}><ViewPicker label="View" options={VIEWS} value={view()} onChange={pick} /></Show>
-            <FilterButton count={filterCount(filter())} expanded={showFilter()} onClick={() => setShowFilter(!showFilter())} />
+            <FilterButton count={filterCount(filter())} expanded={showFilter()} onClick={toggleFilter} />
             <OverflowMenu actions={[
               { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: () => plan() },
               { label: "Replan", icon: RotateCcw, collapse: "full", ...(store().offline && { title: "Needs a connection" }), disabled: store().offline || planning(), run: () => plan(() => resetMyDay(props.store)) },
@@ -205,7 +216,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         <ProjectBar store={props.store} filter={filter()} onFilter={setFilter} openPage={props.nav.page} />
       </Show>
       <Show when={props.compact && props.showFilter === undefined}>
-        <button class={filterActive(filter()) ? "vfilter-toggle on" : "vfilter-toggle"} type="button" aria-expanded={showFilter() ? "true" : "false"} onClick={() => setShowFilter(!showFilter())}>
+        <button class={filterActive(filter()) ? "vfilter-toggle on" : "vfilter-toggle"} type="button" aria-expanded={showFilter() ? "true" : "false"} onClick={toggleFilter}>
           <ListFilter size={13} />
           <span>{filterCount(filter()) ? `Filters · ${filterCount(filter())}` : "Filters"}</span>
           <ChevronDown size={13} class="chev" />

@@ -28,6 +28,14 @@ describe("layout", () => {
   });
 
   it.each([
+    ["a Lists tab", { tabs: [{ route: "tasks/list", filter: { tag: "x", text: "milk" } }] }, (l) => l.tabs[0].filter, ""],
+    ["Lists in a pane", { root: { type: "split", dir: "row", children: [{ type: "main" }, { type: "leaf", widgets: [{ kind: "screen", route: "tasks/list", filter: { tag: "x", text: "milk" } }] }] } }, (l) => l.root.children[1].widgets[0].filter, ""],
+    ["a Task list widget", { root: { type: "split", dir: "row", children: [{ type: "main" }, { type: "leaf", widgets: [{ kind: "tasks", filter: { tag: "x", text: "milk" } }] }] } }, (l) => l.root.children[1].widgets[0].filter, "milk"]
+  ])("opens %s with its saved tag, and text only in the widget", (_name, saved, filter, text) => {
+    expect(filter(normalizeLayout(saved))).toEqual({ tag: "x", text });
+  });
+
+  it.each([
     ["settings/members", "settings/workspace"],
     ["settings/members-and-folder", "settings/workspace"],
     ["settings/about/webhooks", "settings/integrations/webhooks"],

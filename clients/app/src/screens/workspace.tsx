@@ -11,7 +11,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenu
 import { appShortcut, keysOf, withKeys } from "../shortcuts";
 import { NARROW } from "~/ui/responsive";
 import { arrowKeys } from "~/ui/arrow_keys";
-import { normalizeLayout, leaves, findWidget, sameWidget, closeLeaf, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
+import { normalizeLayout, withoutText, leaves, findWidget, sameWidget, closeLeaf, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, preloadWidgets, type View, type WidgetDef } from "./widgets";
 import { draggable, dragging, dropTarget, markAt, type Payload } from "../dnd";
 import { hostFor } from "../extensions/hosts";
@@ -222,7 +222,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     saveTimer = setTimeout(() => {
       // The drag's release saves again.
       if (!synced || resizing || store.accountId !== account) return;
-      const snapshot = JSON.parse(JSON.stringify(layout));
+      const snapshot = JSON.parse(JSON.stringify(normalizeLayout(layout)));
       dirty = false;
       attempt(() => store.updatePreferences({ layout: snapshot }));
     }, SAVE_DELAY);
@@ -241,13 +241,33 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     // The filter of the open screen is not in the address.
     const filter = open?.route === current ? open.filter : undefined;
     const shows = (t: Tab) => t.route === current && stable(t.filter) === stable(filter);
+    const alike = (t: Tab) => t.route === current && stable(withoutText(current, t.filter)) === stable(withoutText(current, filter));
     const active = next.tabs[next.active];
     if (shows(active) || (first && !filter && active.route === current)) return false;
     let at = next.tabs.findIndex(shows);
+    if (at < 0 && filter && alike(active)) {
+      active.filter = filter;
+      return false;
+    }
+    if (at < 0) at = next.tabs.findIndex(alike);
     if (at < 0 && active.route !== current) at = next.tabs.findIndex((t) => t.route === current && !(first && t.filter));
     if (at >= 0) next.active = at;
     next.tabs[next.active] = { route: current, ...(filter ? { filter } : {}) };
     return true;
+  }
+
+  // Copies the text typed in this window's lists, which the server's layout
+  // leaves out, to the same lists in `next`.
+  function keepText(next: Layout) {
+    const lists = (l: Layout): (Tab | Widget)[] => [...l.tabs, ...leaves(l).flatMap((n) => (n.type === "leaf" ? n.widgets : []))];
+    const key = (x: Tab | Widget) => stable({ ...x, filter: withoutText(x.route, x.filter) });
+    const open = lists(layout);
+    for (const x of lists(next)) {
+      const at = open.findIndex((o) => key(o) === key(x));
+      if (at < 0) continue;
+      const { filter } = open.splice(at, 1)[0]!;
+      if (filter) x.filter = filter as NonNullable<Tab["filter"]>;
+    }
   }
 
   function selectWidget(leaf: LeafNode, i: number) {
@@ -1185,10 +1205,12 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         setStructure((n) => n + 1);
       } else if (fresh && !dirty && !resizing) {
         // Not saved: two open windows would replace each other's tab without end.
+        // The text goes back first: it tells two tabs on the same list apart.
+        keepText(fromServer);
         keepScreen(fromServer);
         // Both sides normalized: the saved copy has its split sizes rescaled,
         // and that float difference alone must not rebuild every pane.
-        if (stable(fromServer) !== stable(normalizeLayout(layout))) {
+        if (stable(normalizeLayout(fromServer)) !== stable(normalizeLayout(layout))) {
           layout = fromServer;
           setStructure((n) => n + 1);
         }
