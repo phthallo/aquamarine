@@ -86,7 +86,7 @@ export function screenName(store: Store, given: Tab) {
   if (head === "ext") {
     const view = parseExtRoute(tab.route).viewId;
     const host = hostFor(store);
-    return (host ? host.viewEntry(id, view) : keptView(store, id, view))?.name || "Extension";
+    return (host ? host.viewEntry(id, view) : keptView(store, id, view))?.name || host?.missingName(id) || "Extension";
   }
   if (head === "tasks") {
     const { tag, from, project_id, status } = tab.filter || {};

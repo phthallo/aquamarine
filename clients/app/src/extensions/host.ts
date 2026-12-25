@@ -913,8 +913,26 @@ export class ExtensionHost extends EventTarget {
     this.changed();
   }
 
+  private lastIndex: { url: string; entries: IndexEntry[] } | null = null;
+
   async index(): Promise<IndexEntry[]> {
-    return validateIndex(await (await this.fetchOk(this.indexUrl)).json());
+    const url = this.indexUrl;
+    const entries = validateIndex(await (await this.fetchOk(url)).json());
+    this.lastIndex = { url, entries };
+    return entries;
+  }
+
+  // What the index calls an extension that isn't installed, once it was read.
+  missingName(id: string): string | undefined {
+    if (this.installed.has(id) || this.lastIndex?.url !== this.indexUrl) return undefined;
+    return this.lastIndex.entries.find((e) => e.id === id)?.name;
+  }
+
+  // Reads the index for missingName, unless it was read already.
+  async learnNames() {
+    if (this.lastIndex?.url === this.indexUrl) return;
+    try { await this.index(); } catch { return; }
+    this.changed();
   }
 
   // Index entries that are newer than the copy installed from this same index.

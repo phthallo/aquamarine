@@ -46,7 +46,8 @@ const pageId = (route: string) => {
 // its file name. Folders open in the Notes panel; the file name has Copy
 // path and, in the desktop app with a workspace folder, Show in folder.
 // On a view reached from a collection's tile, Collections and its name (`listed`).
-export function PathCrumbs(props: { store: Store; route: () => string; listed?: string | undefined; workspace: JSX.Element; reveal: (folderId: string) => void }) {
+// On the tab of an extension that isn't installed, its name (`missing`).
+export function PathCrumbs(props: { store: Store; route: () => string; listed?: string | undefined; missing?: string | undefined; workspace: JSX.Element; reveal: (folderId: string) => void }) {
   const store = useStore(props.store);
   const path = createMemo(() => {
     store();
@@ -105,8 +106,8 @@ export function PathCrumbs(props: { store: Store; route: () => string; listed?: 
   return (
     <nav class="path-crumbs" aria-label="Path" title={path() ? absolute(path()!.rel) : undefined} ref={(el) => { nav = el; observer?.observe(el); }}>
       <span class="crumb-head">{props.workspace}</span>
-      <Show when={!path() && props.listed}>{(name) => <>
-        <span class="crumb-up">{sep()}<a class="crumb" href="#/collections" title="Collections"><span class="crumb-file-name">Collections</span></a></span>
+      <Show when={!path() && (props.listed || props.missing)}>{(name) => <>
+        <Show when={props.listed}><span class="crumb-up">{sep()}<a class="crumb" href="#/collections" title="Collections"><span class="crumb-file-name">Collections</span></a></span></Show>
         <span class="crumb-file">{sep()}<span class="crumb current" aria-current="page" title={name()}><span class="crumb-file-name">{name()}</span></span></span>
       </>}</Show>
       <Show when={path()}>{(p) => <>
