@@ -411,7 +411,7 @@ export abstract class StoreSync extends StoreSession {
     // A session from before the id was kept at sign-in has none.
     if (me.user?.id && this.sessionCurrent && this.read("signed_in_user") !== me.user.id) {
       try {
-        this.write("signed_in_user", me.user.id);
+        this.signedInAs(me.user.id);
       } catch (e) {
         // A full storage: the next answer tries again.
         console.warn("The signed-in person could not be saved", e);

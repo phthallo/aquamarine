@@ -7,7 +7,7 @@ import type { Screen } from "./shell";
 import { Button } from "~/ui/button";
 import { attempt } from "../notify";
 import { fmtRelative } from "../format";
-import { alsoDeleted, confirm, withUnopenedKeys } from "./confirm";
+import { alsoDeleted, confirm, SignOutButton, withUnopenedKeys } from "./confirm";
 import { deleteWorkspace } from "./takedown";
 import { hostFor } from "../extensions/hosts";
 import { DangerRow, Row, SwitchRow } from "./settings/row";
@@ -612,7 +612,7 @@ function SectionBody(props: { store: Store; extension?: string | undefined; run?
       <Match when={tab() === "Sign-in and devices"}>
         <div class="group">
           <Row label={`Signed in as ${store().userName}`}>
-            <Button size="sm" variant="outline" onClick={() => confirmSignOut(props.store)}>Sign out</Button>
+            <SignOutButton variant="outline" signOut={() => confirmSignOut(props.store)} />
           </Row>
         </div>
         <SignInMethods store={props.store} />
