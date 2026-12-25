@@ -7,7 +7,7 @@ import type { Nav, Screen } from "./shell";
 import type { AiAction, Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Page, Parsed, Project, Task } from "../types";
 import { movedEvent, pendingEvent } from "../ai_session";
 import { eventWhen } from "../change_detail";
-import { TIME_PASSED, timePassed, withInstants } from "../event_times";
+import { TIME_PASSED, changeTime, eventTimes, timePassed } from "../event_times";
 import { TimePassed } from "~/ui/proposal-row";
 import { Decide, ProposalBar, marks } from "./ai_inline";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
@@ -61,6 +61,18 @@ import { parseLine } from "../quick_parse";
 const PageBar = lazy(() => import("./note_gallery").then((m) => ({ default: m.PageBar })));
 const InkBoxes = lazy(() => import("../ink/boxes"));
 const InkSurface = lazy(() => import("../ink/surface"));
+
+// An event's change with its times as instants, for code that reads them
+// without the zone they are in.
+function withInstants(store: Store, action: AiAction): AiAction {
+  const args = { ...action.arguments };
+  for (const key of ["starts_at", "ends_at"]) {
+    const at = changeTime(store, action, args[key]);
+    if (at) args[key] = at.toISOString();
+  }
+  if (action.tool === "events_update" && args.starts_at && !args.ends_at) args.ends_at = eventTimes(store, action).end?.toISOString();
+  return { ...action, arguments: args };
+}
 
 // Handwriting on the calendar (ink/boxes.tsx): on an event's block, and on
 // a day's column. A repeating event's ink is on one occurrence, kept on the

@@ -13,7 +13,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::actions::with_day_labels;
-use super::toolbox::capitalize;
+use super::toolbox::{all_day_when, capitalize};
 use super::workspace;
 use crate::recurrence::{self, Rule};
 use crate::routes::calendar;
@@ -234,6 +234,9 @@ fn change_line(change: &Change, before: Option<&Before>, look: &Look) -> String 
     let text = shown(change.summary, look);
     let none = Map::new();
     let args = change.arguments.as_object().unwrap_or(&none);
+    if change.tool == "events_create" {
+        return with_days(&text, args, look).unwrap_or(text);
+    }
     let mut keys: Vec<&str> = args.keys().map(String::as_str).collect();
     keys.retain(|key| *key != "id");
     keys.sort_unstable();
@@ -315,6 +318,15 @@ fn change_line(change: &Change, before: Option<&Before>, look: &Look) -> String 
     format!("{subject}: {}", said.join(", "))
 }
 
+/// The summary of a new all-day event stored when it still gave a time,
+/// "Create event “Fair” at Sun 27 Dec 00:00", with its days instead.
+fn with_days(text: &str, args: &Map<String, Value>, look: &Look) -> Option<String> {
+    static TIMED: LazyLock<Regex> = LazyLock::new(|| regex(r"(?s)^(.*”) at [^”]*:\d\d([^”]*)$"));
+    let found = TIMED.captures(text)?;
+    let when = all_day_when(args, look.zone)?;
+    Some(format!("{}{when}{}", &found[1], &found[2]))
+}
+
 /// "Mon 21 Dec" in the workspace's date format, with a year that isn't this
 /// one.
 fn day_text(day: NaiveDate, look: &Look) -> String {
@@ -325,6 +337,10 @@ fn day_text(day: NaiveDate, look: &Look) -> String {
     let label = label.strip_suffix(&this_year).unwrap_or(&label);
     format!("{} {label}", day.format("%a"))
 }
+
+/// The most days to look ahead for the next occurrence, so that the day is
+/// before the year 10000. `FAR` in clients/app/src/event_times.ts is the same.
+const FAR: i64 = 2_800_000;
 
 /// The times an event has once its change is accepted.
 struct Moved {
@@ -370,19 +386,19 @@ impl Moved {
                 let days: Vec<String> = days.iter().map(params::to_s).collect();
                 days.join(",")
             }
+            Some(Value::String(days)) => days.clone(),
             _ => before.map(|b| b.excluded_dates.clone()).unwrap_or_default(),
         };
         let next = match (start, end, &parsed) {
             (Some(start), Some(end), Some(parsed)) => {
                 let skips = i64::try_from(recurrence::excluded(&skipped).len()).unwrap_or(0);
-                [1, i64::from(parsed.interval) * (skips + 1)]
-                    .iter()
-                    .find_map(|years| {
-                        let range = (look.now, look.now + TimeDelta::days(366 * years));
-                        recurrence::occurrences(rule, &skipped, (start, end), all_day, range, zone)
-                            .first()
-                            .map(|(start, end)| (Some(*start), Some(*end)))
-                    })
+                let far = 366 * i64::from(parsed.interval) * (skips + 1);
+                [366, far.min(FAR)].iter().find_map(|days| {
+                    let range = (look.now, look.now + TimeDelta::days(*days));
+                    recurrence::occurrences(rule, &skipped, (start, end), all_day, range, zone)
+                        .first()
+                        .map(|(start, end)| (Some(*start), Some(*end)))
+                })
             }
             _ => None,
         };
@@ -470,13 +486,15 @@ mod tests {
             let before = case["event"].as_str().map(|name| {
                 let event = &table["events"][name];
                 let skipped = event["excluded_dates"].as_array().into_iter().flatten();
+                let skipped = skipped.map(params::to_s).collect::<Vec<_>>().join(",");
+                let times = event["times_skipped"].as_u64().unwrap_or(1);
                 Before {
                     starts_at: at(&event["starts_at"]),
                     ends_at: at(&event["ends_at"]),
                     all_day: event["all_day"] == json!(true),
                     timezone: event["timezone"].as_str().map(String::from),
                     recurrence: event["recurrence"].as_str().map(String::from),
-                    excluded_dates: skipped.map(params::to_s).collect::<Vec<_>>().join(","),
+                    excluded_dates: vec![skipped; usize::try_from(times).unwrap()].join(","),
                 }
             });
             let change = Change {

@@ -49,26 +49,12 @@ export const workspaceTime = (store: Store | undefined, value: unknown): Date | 
 export const changeTime = (store: Store, action: AiAction, value: unknown): Date | null =>
   action.tool.startsWith("events_") ? serverTime(value, eventZone(store, action)) : workspaceTime(store, value);
 
-// An event's change with its times as instants, for code that reads them
-// without the zone they are in.
-export function withInstants(store: Store, action: AiAction): AiAction {
-  const args = { ...action.arguments };
-  for (const key of ["starts_at", "ends_at"]) {
-    const at = changeTime(store, action, args[key]);
-    if (at) args[key] = at.toISOString();
-  }
-  if (action.tool === "events_update" && args.starts_at && !args.ends_at) args.ends_at = eventTimes(store, action).end?.toISOString();
-  return { ...action, arguments: args };
-}
-
 // The end of an event moved to `start` that keeps its length. An all-day event
 // keeps its number of days, which a clock change can make longer or shorter.
 function movedEnd(start: Date, before: { start: string; end: string }, allDay: boolean, zone: string): Date {
   if (!allDay) return new Date(start.getTime() + Date.parse(before.end) - Date.parse(before.start));
   const { first, last } = allDayDays(before.start, before.end, zone);
-  const day = new Date(`${dayOf(start, zone)}T00:00Z`);
-  day.setUTCDate(day.getUTCDate() + (Date.parse(last) - Date.parse(first)) / 86_400_000 + 1);
-  return instant(day.toISOString().slice(0, 10), 0, 0, zone);
+  return instant(dayOf(start, zone), (Date.parse(last) - Date.parse(first)) / 3_600_000 + 24, 0, zone);
 }
 
 // The start and end an event has once the change is accepted. A move keeps
@@ -82,13 +68,18 @@ export function eventTimes(store: Store, action: AiAction): { start: Date | null
   const was = before && { start: before.series_starts_at ?? before.starts_at, end: before.series_ends_at ?? before.ends_at };
   let end = was && start && args.starts_at && !args.ends_at ? movedEnd(start, was, allDay, zone) : serverTime(args.ends_at ?? was?.end, zone);
   // An all-day event may name its one day as both start and end.
-  if (allDay && start && (!end || end.getTime() === start.getTime())) end = new Date(start.getTime() + 86_400_000);
+  if (allDay && start && (!end || +end === +start)) end = instant(dayOf(start, zone), 24, 0, zone);
   return { start, end, allDay, zone };
 }
 
-// The server stores a proposal's arguments as the model sent them.
-const skippedDays = (args: AiAction["arguments"], before?: CalendarEvent) =>
-  Array.isArray(args.excluded_dates) ? args.excluded_dates : before?.excluded_dates;
+// The server stores a proposal's arguments as the model sent them: a list, or
+// days joined with commas.
+const skippedDays = ({ excluded_dates: sent }: AiAction["arguments"], before?: CalendarEvent) =>
+  Array.isArray(sent) ? sent : typeof sent === "string" ? sent.split(/[\s,]+/) : before?.excluded_dates;
+
+// The most days to look ahead for the next occurrence, so that the day is
+// before the year 10000. `FAR` in the server's change_titles.rs is the same.
+const FAR = 2_800_000;
 
 // For a title: the times `eventTimes` gives, or for a repeating event those
 // of the occurrence that comes next, with the repeat in words. Null for one
@@ -109,7 +100,7 @@ export function nextTimes(store: Store, action: AiAction): (ReturnType<typeof ev
   const now = Date.now();
   const today = dayOf(new Date(now), times.zone);
   // A month holds the next one of most rules.
-  for (const days of [31, 366, 366 * rule.interval * ((series.excluded_dates?.length ?? 0) + 1)]) {
+  for (const days of [31, 366, Math.min(FAR, 366 * rule.interval * ((series.excluded_dates?.length ?? 0) + 1))]) {
     const next = occurrencesIn(series, today, shiftDay(today, days)).find((one) => Date.parse(one.ends_at) > now);
     if (next) return { ...times, start: new Date(next.starts_at), end: new Date(next.ends_at), repeat: ruleWords(rule) };
   }

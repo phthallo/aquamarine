@@ -73,9 +73,7 @@ export function allDayDays(startsAt: string, endsAt: string | null | undefined, 
 // The stored start and exclusive end of an all-day event on the days
 // first to last, both inclusive.
 export function allDayRange(first: string, last: string, tz?: string) {
-  const end = new Date(`${last < first ? first : last}T00:00Z`);
-  end.setUTCDate(end.getUTCDate() + 1);
-  return { starts_at: instant(first, 0, 0, tz).toISOString(), ends_at: instant(end.toISOString().slice(0, 10), 0, 0, tz).toISOString() };
+  return { starts_at: instant(first, 0, 0, tz).toISOString(), ends_at: instant(last < first ? first : last, 24, 0, tz).toISOString() };
 }
 
 // A datetime-local value on the wall clock in `tz`, or blank.
