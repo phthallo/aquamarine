@@ -129,7 +129,9 @@ jobs:
           CARGO_INCREMENTAL: "0"
           AQUAMARINE_GIT_SHA: ${{ github.sha }}
           AQUAMARINE_RELEASE_TAG: ${{ steps.release.outputs.tag }}
-        run: AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) cargo build --release --locked -p aquamarine-server -p aquamarine-runner --bin aquamarine-server --bin aquamarine-runner
+          # A pull request's image is never pushed, so the slowest crate isn't optimized.
+          PR_BUILD: ${{ github.event_name == 'pull_request' && '--config profile.release.package.aquamarine-server.opt-level=0' || '' }}
+        run: AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) cargo build --release --locked -p aquamarine-server -p aquamarine-runner --bin aquamarine-server --bin aquamarine-runner $PR_BUILD
 
       - name: Upload the server
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
