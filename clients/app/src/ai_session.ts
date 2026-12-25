@@ -1200,6 +1200,7 @@ export function pendingEvent(action: AiAction): CalendarEvent {
     starts_at: str(a.starts_at) || "",
     ends_at: str(a.ends_at) || "",
     all_day: a.all_day === true,
+    timezone: str(a.timezone),
     location: str(a.location),
     tags: Array.isArray(a.tags) ? a.tags.filter((t): t is string => typeof t === "string") : []
   };

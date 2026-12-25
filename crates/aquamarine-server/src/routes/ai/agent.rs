@@ -3329,6 +3329,8 @@ async fn handle(
     if let Err(message) = keep_day(tool, &mut args, ws.zone) {
         return Ok(result(&call.id, message, true));
     }
+    let shown = run.context.contains_key("timezone");
+    keep_zone(conn, ws, shown, tool, &mut args).await?;
     // Every model's tool call, on the server or sent by a device or runner,
     // passes here. A workflow's fixed step does not: its text is the
     // owner's own.
@@ -3992,6 +3994,70 @@ pub(super) fn keep_day(
         }
     }
     Ok(())
+}
+
+/// Stores the times of a workspace change so that accepting it reads them
+/// in the zone the model wrote them in. `shown`: the run is in the zone the
+/// calendar on screen shows, which accepting doesn't know. A new event is
+/// then in that zone, as one made on that calendar is. A moved event keeps
+/// its own zone, which its times would be read in, so they get an offset;
+/// the days of an all-day one are days in its own zone and stay as they are.
+async fn keep_zone(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    shown: bool,
+    tool: &toolbox::Tool,
+    args: &mut Map<String, Value>,
+) -> Result<(), sqlx::Error> {
+    if tool.server.is_some() || tool.extension.is_some() {
+        return Ok(());
+    }
+    match tool.name.as_str() {
+        "events_create" if shown => {
+            args.insert("timezone".into(), json!(ws.zone.name()));
+        }
+        "events_update" if args.contains_key("starts_at") || args.contains_key("ends_at") => {
+            let all_day = match args.get("all_day").and_then(params::boolean) {
+                Some(sent) => Some(sent),
+                None => {
+                    let id = args.get("id").map(params::to_s).unwrap_or_default();
+                    sqlx::query_scalar(
+                        "SELECT all_day FROM calendar_events WHERE id = $1 AND account_id = $2",
+                    )
+                    .bind(Uuid::parse_str(id.trim()).ok())
+                    .bind(ws.account_id)
+                    .fetch_optional(&mut *conn)
+                    .await?
+                }
+            };
+            if all_day != Some(true) {
+                write_offsets(args, &["starts_at", "ends_at"], ws.zone);
+            }
+        }
+        _ if shown => {
+            write_offsets(args, &["scheduled_at", "snoozed_until"], ws.zone);
+            if let Some(at) = args
+                .get("finish_by")
+                .and_then(|at| crate::routes::routines::moment(&params::to_s(at), ws.zone))
+            {
+                args.insert("finish_by".into(), json!(time::json(at, ws.zone)));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Writes the times `keys` name with the offset of `zone`, which they are
+/// in when they have none. What is not a time stays, to be refused later.
+fn write_offsets(args: &mut Map<String, Value>, keys: &[&str], zone: Tz) {
+    for key in keys {
+        if let Some(Value::String(text)) = args.get_mut(*key)
+            && let Some(at) = time::parse_time(text, zone)
+        {
+            *text = time::json(at, zone);
+        }
+    }
 }
 
 /// Which argument holds the Markdown a note tool writes, and whether it

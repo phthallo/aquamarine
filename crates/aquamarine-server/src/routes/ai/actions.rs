@@ -1427,7 +1427,13 @@ async fn edit(
     if let Some(problem) = toolbox::argument_problem(&schema, &arguments) {
         return Err(unprocessable(problem));
     }
-    let args = tool.sent_args(&Value::Object(arguments));
+    let mut args = tool.sent_args(&Value::Object(arguments));
+    // The run's zone, which `keep_zone` stored and no tool's schema names.
+    if tool.extension.is_none()
+        && let Some(zone) = action.arguments.get("timezone")
+    {
+        args.insert("timezone".into(), zone.clone());
+    }
     let run: Option<Uuid> = sqlx::query_scalar("SELECT ai_run_id FROM ai_actions WHERE id = $1")
         .bind(action.id)
         .fetch_one(&mut *tx)

@@ -61,6 +61,7 @@ pub const CASES: &[Case] = &[
     ),
     case("ai/action-edit", action_edit),
     case("ai/run-against-a-local-model", run_against_local_model),
+    case("ai/change-in-the-shown-zone", change_in_the_shown_zone),
     case("ai/streamed-reply", streamed_reply),
     case("ai/publish-is-proposed", publish_is_proposed),
     case("ai/day-links-in-note-writes", day_links_in_note_writes),
@@ -4496,6 +4497,127 @@ fn run_against_local_model(env: &Env) -> Outcome {
             || !proposed_text.contains("Create task “Weed”. Nothing has changed yet")
         {
             return Err(format!("tool results: {listed} {proposed}"));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A question asked on a calendar shown in another zone than the
+/// workspace's: the times the model gives without an offset are saved as
+/// times in the zone shown, a new event is in that zone, also once the
+/// member edits it, and a moved event keeps its own.
+fn change_in_the_shown_zone(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let ws = enabled(env)?;
+    let moved = ws.create(
+        "/calendar_events",
+        json!({ "title": "Standup", "starts_at": "2027-01-10T15:00:00Z",
+                "ends_at": "2027-01-10T16:00:00Z", "timezone": "America/New_York" }),
+    )?;
+    let nine =
+        json!({ "title": "Swim", "starts_at": "2027-01-12T09:00", "ends_at": "2027-01-12T10:00" });
+    let calls = [
+        ("events_create", nine.clone()),
+        (
+            "events_create",
+            json!({ "title": "Fair", "starts_at": "2027-01-14", "ends_at": "2027-01-15", "all_day": true }),
+        ),
+        (
+            "events_update",
+            json!({ "id": moved, "starts_at": "2027-01-12T09:00", "ends_at": "2027-01-12T10:00" }),
+        ),
+        (
+            "tasks_create",
+            json!({ "title": "Pack", "scheduled_at": "2027-01-12T09:00" }),
+        ),
+    ];
+    let calls: Vec<Value> = calls
+        .iter()
+        .enumerate()
+        .map(|(n, (name, args))| {
+            json!({ "id": format!("call_{n}"), "type": "function",
+                    "function": { "name": name, "arguments": args.to_string() } })
+        })
+        .collect();
+    let turn = |message: Value, reason: &str| -> &'static str {
+        let answer =
+            json!({ "choices": [{ "index": 0, "message": message, "finish_reason": reason }] });
+        Box::leak(answer.to_string().into_boxed_str())
+    };
+    let turns: &'static [&'static str] = Box::leak(Box::new([
+        turn(
+            json!({ "role": "assistant", "content": null, "tool_calls": calls }),
+            "tool_calls",
+        ),
+        turn(
+            json!({ "role": "assistant", "content": "Proposed." }),
+            "stop",
+        ),
+    ]));
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = free_port()?;
+    let listener = listen_in_turn(port, Arc::new(Mutex::new(Vec::new())), stop.clone(), turns)?;
+    let result = (|| {
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3", "api_key": "sk-contract-3333" }),
+        )?;
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "Plan Tuesday", "context": { "screen": "calendar", "timezone": "Australia/Sydney" } }),
+        )?;
+        started.status(202)?;
+        let run = finished(&ws, &aquamarine_contract::id_of(&started.body)?)?;
+        run.same("/status", json!("done"))?;
+        let action = |title: &str| -> Result<String, String> {
+            run.body["actions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|a| a["arguments"]["title"] == json!(title) || title == a["arguments"]["id"])
+                .ok_or_else(|| format!("no change for {title}: {}", run.body["actions"]))
+                .and_then(aquamarine_contract::id_of)
+        };
+        let swim = action("Swim")?;
+        ws.patch(&format!("/ai/actions/{swim}"), json!({ "arguments": nine }))?
+            .same("/arguments/timezone", json!("Australia/Sydney"))?;
+        // Sydney is 11 hours ahead of UTC in January.
+        let cases = [
+            (
+                swim,
+                "starts_at",
+                "2027-01-11T22:00:00.000Z",
+                json!("Australia/Sydney"),
+            ),
+            (
+                action("Fair")?,
+                "starts_at",
+                "2027-01-13T13:00:00.000Z",
+                json!("Australia/Sydney"),
+            ),
+            (
+                action(&moved)?,
+                "starts_at",
+                "2027-01-11T22:00:00.000Z",
+                json!("America/New_York"),
+            ),
+            (
+                action("Pack")?,
+                "scheduled_at",
+                "2027-01-11T22:00:00.000Z",
+                Value::Null,
+            ),
+        ];
+        for (id, key, at, zone) in cases {
+            let applied = ws.post(&format!("/ai/actions/{id}/apply"), json!({}))?;
+            applied.same("/status", json!("applied"))?;
+            applied.same(&format!("/result/{key}"), json!(at))?;
+            applied.same("/result/timezone", zone)?;
         }
         Ok(())
     })();

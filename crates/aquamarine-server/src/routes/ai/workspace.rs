@@ -1265,6 +1265,7 @@ fn event_params(ws: &Ws, args: &Map<String, Value>) -> Result<Params, ApiError> 
         "excluded_dates",
         "series_id",
         "original_date",
+        "timezone",
     ] {
         if let Some(value) = args.get(key) {
             attrs.insert(key.into(), value.clone());

@@ -242,6 +242,17 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
+  it("draws a repeating event proposed in another timezone on the days it falls on there", async () => {
+    // 09:00 on Tuesdays in Sydney is 22:00 on Mondays in UTC.
+    const monday = "2026-11-16";
+    const event = { title: "Swim", starts_at: "2026-11-17T09:00", ends_at: "2026-11-17T10:00", recurrence: "FREQ=WEEKLY;BYDAY=TU", timezone: "Australia/Sydney" };
+    const { store } = await ask("calendar", [{ id: "a1", tool: "events_create", summary: "Add event “Swim”", arguments: event }], { server: { today: monday, preferences: { timezone: "UTC" } } });
+    const blocks = () => [...content().querySelectorAll<HTMLElement>(".col .block.ai-pending")];
+    await waitFor(() => expect(blocks().map((b) => b.closest<HTMLElement>(".col")!.dataset.date)).toEqual([monday]));
+    expect(button(blocks()[0], "Proposed: Swim, 22:00")).toBeTruthy();
+    store.stop();
+  });
+
   it("adds only the newest answer's events from the calendar's bar, and names the earlier ones", async () => {
     const day = isoDate(new Date());
     const event = (id: string, title: string, hour: string, run_id: string, created_at: string, recurrence?: string) => ({ id, run_id, created_at, tool: "events_create", summary: `Add event “${title}”`, arguments: { title, starts_at: `${day}T${hour}:00:00`, ends_at: `${day}T${hour}:15:00`, recurrence } });

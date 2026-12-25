@@ -369,6 +369,12 @@ async fn apply_workspace(
     {
         args.insert(super::agent::DRAFT.into(), Value::Bool(true));
     }
+    // Nor is the zone that `keep_zone` stored.
+    if name == "events_create"
+        && let Some(zone) = action.arguments.get("timezone")
+    {
+        args.insert("timezone".into(), zone.clone());
+    }
     let sealed_write = tool
         .extension
         .as_ref()
