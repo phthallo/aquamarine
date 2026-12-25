@@ -148,7 +148,7 @@ Each row has a menu "<name> actions" with "Run now", "Edit", "Resume" (for a wor
 
 ### Ending at once
 
-"Cancel", the pane's close button and Escape close the form and send nothing, after asking "Discard changes?" when it holds an edit; focus returns to "New workflow", or to the workflow's name in the list. Leaving a field untouched changes nothing. Opening another row sends nothing.
+"Cancel", the pane's close button and Escape close the form and send nothing, after asking "Discard changes?" when it holds an edit; what a new form was filled in with, such as a request to the AI, is not an edit; focus returns to "New workflow", or to the workflow's name in the list. Leaving a field untouched changes nothing. Opening another row sends nothing.
 
 ### Becoming extended
 

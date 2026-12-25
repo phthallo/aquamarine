@@ -599,7 +599,7 @@ export function Workflows(props: {
       every_hours: s.kind === "interval" ? s.every_hours ?? 24 : null, on_record: s.kind === "change" ? s.on_record ?? null : null, on_action: s.kind === "change" ? s.on_action ?? null : null
     }] : [];
     untrack(() => {
-      if (!add(`draft:${props.draft}`)) batch(() => {
+      if (!add(`draft:${props.draft}`)) keepClean(() => {
         setName(text.slice(0, 80));
         setInstructions(text);
         setDraft(draftOf({ starts, conditions: null }));
