@@ -210,6 +210,15 @@ async fn changes(
             });
         }
     }
+    // Each entry carries the whole record as it is now, so of a record's
+    // updates only the last of its entries is sent.
+    let last: HashMap<(String, Uuid), i64> = visible
+        .iter()
+        .map(|e| ((e.record_type.clone(), e.record_id), e.id))
+        .collect();
+    visible.retain(|e| {
+        e.action != "updated" || last.get(&(e.record_type.clone(), e.record_id)) == Some(&e.id)
+    });
     // `Change#record`: none for a deletion or the account itself.
     let wanted = |e: &Entry| e.action != "deleted" && e.record_type != "Account";
     let mut ids: HashMap<&str, Vec<Uuid>> = HashMap::new();

@@ -1575,7 +1575,18 @@ fn changes_index(env: &Env) -> Outcome {
     let cursor = resp.at("/cursor").clone();
     ws.get("/me")?.same("/cursor", cursor.clone())?;
     let later = ws.get(&format!("/changes?since={cursor}"))?;
-    later.same("/changes", json!([]))
+    later.same("/changes", json!([]))?;
+    // Two updates of one project come as one, with the cursor past both.
+    for name in ["Yard", "Orchard"] {
+        ws.patch(&format!("/projects/{project}"), json!({ "name": name }))?
+            .ok()?;
+    }
+    let later = ws.get(&format!("/changes?since={cursor}"))?;
+    if later.pluck("/changes", "action") != [json!("updated")] {
+        return Err(format!("the updates: {}", later.at("/changes")));
+    }
+    later.same("/changes/0/record/name", json!("Orchard"))?;
+    ws.get("/me")?.same("/cursor", later.at("/cursor").clone())
 }
 
 /// The daily report job sends each member one summary per workday: two jobs

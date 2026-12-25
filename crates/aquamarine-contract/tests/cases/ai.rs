@@ -12419,13 +12419,14 @@ fn changes_after(ws: &Workspace, since: i64) -> Result<(Vec<Value>, i64), String
     }
 }
 
-/// How many change rows of `record` a device syncing from `mark` reads.
-fn changes_since(ws: &Workspace, record: &str, mark: i64) -> Result<usize, String> {
-    let (rows, _) = changes_after(ws, mark)?;
-    Ok(rows
-        .iter()
-        .filter(|row| row["record_id"] == json!(record))
-        .count())
+/// How many change rows of `record` were logged after `mark`.
+fn changes_since(env: &Env, record: &str, mark: i64) -> Result<usize, String> {
+    let rows: i64 = env.scalar(
+        sqlx::query_scalar("SELECT count(*) FROM changes WHERE record_id = $1 AND id > $2")
+            .bind(Uuid::parse_str(record).map_err(|e| e.to_string())?)
+            .bind(mark),
+    )?;
+    usize::try_from(rows).map_err(|e| e.to_string())
 }
 
 fn newest_change(ws: &Workspace) -> Result<i64, String> {
@@ -12468,7 +12469,7 @@ fn workflow_agent_origin(env: &Env) -> Outcome {
         // At least `rows` rows were logged for `record` after `mark`. That
         // they are the agent's is what `quiet` then shows.
         let logged = |what: &str, record: &str, mark: i64, rows: usize| -> Outcome {
-            match changes_since(&ws, record, mark)? {
+            match changes_since(env, record, mark)? {
                 all if all >= rows => Ok(()),
                 all => Err(format!("{what} logged {all} rows for the note")),
             }
