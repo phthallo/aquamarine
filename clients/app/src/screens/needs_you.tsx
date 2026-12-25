@@ -3,14 +3,15 @@
 // group each, folded to a line until opened; questions it asked,
 // extensions' questions, people an answer named, tasks the journal sweep
 // found and entries waiting to be filed; then what only needs knowing:
-// agents held back, paused or stopped at the AI limit. A D E act on the
+// agents held back, paused or stopped at the AI limit; last, what AI runs
+// left off, folded and in no count. A D E act on the
 // card in focus, Next and Previous move between cards, and the arrow keys move between agent groups.
 import { createContext, createEffect, createMemo, createResource, createSignal, createUniqueId, For, lazy, on, onCleanup, onMount, Show, Suspense, untrack, useContext, type JSX } from "solid-js";
 import { ChevronRight, X } from "lucide-solid";
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { AiAction, AiContext, AiRun } from "../types";
+import type { AiAction, AiContext, AiRun, LeftOffItem } from "../types";
 import { startAsked, type FileFound } from "../capture";
 import type { ExtensionHost, TrayOffer } from "../extensions/host";
 import { hostFor } from "../extensions/hosts";
@@ -26,7 +27,7 @@ import { isTyping } from "../keys";
 import { nextTask } from "../next_task";
 import { listShortcut } from "../shortcuts";
 import { askText, resultCards, stateLine } from "../browser_task";
-import { agentGroups, browserNeeds, cappedWorkflows, changeLine, decides, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, hideUntilSent, laterDismissed, laterKey, openQuestions, pausedWorkflows, proposalSets, putBack, questionToShow, refreshNeeds, remoteQuestions, setQuestionToShow, setTitle, setTrayAnswering, todayOf, tuning, unlessGone, workflowsToStart, type AgentGroup, type AgentRef, type BrowserNeed, type PausedWorkflow, type ToStart } from "../needs";
+import { addLeftOff, agentGroups, browserNeeds, cappedWorkflows, changeLine, decides, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, hideUntilSent, laterDismissed, laterKey, leftOffItems, openQuestions, pausedWorkflows, proposalSets, putBack, questionToShow, refreshNeeds, remoteQuestions, setQuestionToShow, setTitle, setTrayAnswering, todayOf, tuning, undoLeftOff, unlessGone, workflowsToStart, type AgentGroup, type AgentRef, type BrowserNeed, type PausedWorkflow, type ToStart } from "../needs";
 import { needsWords } from "../needs_words";
 import { tip } from "~/ui/tip";
 import { failingWatches, refreshWatches } from "../web_watches";
@@ -232,6 +233,8 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   const [primary, setPrimary] = createSignal<HTMLElement | null>(null);
   const pick = () => setPrimary(current() ?? cards()[0] ?? null);
   const press = (selector: string) => {
+    // What was left off is no card, so its keys must not decide the first one.
+    if (document.activeElement?.closest("[data-left-off]")) return;
     const card = current() ?? cards()[0];
     card?.querySelector<HTMLButtonElement>(selector)?.click();
   };
@@ -394,6 +397,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
             <FailingWatches store={props.store} />
           </section>
         </Show>
+        <LeftOff store={props.store} />
       </div>
     </NeedsContext.Provider>
   );
@@ -908,6 +912,114 @@ function GroupRow(props: { label: string; detail: string; open?: (() => void) | 
       <Dismiss label={props.label} onClick={props.dismiss} />
     </div>
   );
+}
+
+// What AI runs read and chose not to propose. One added here stays in its
+// place, with Undo, until the tab is left.
+function LeftOff(props: { store: Store }) {
+  const store = useStore(props.store);
+  const [open, setOpen] = createSignal(false);
+  // `action` is null while the task is being made. The tab can stay mounted
+  // through a workspace switch, so each has the generation it was added in.
+  const [added, setAdded] = createSignal<ReadonlyMap<string, { item: LeftOffItem; action: AiAction | null; generation: number }>>(new Map());
+  // The workspace an item was pressed in: the row stays there with nothing
+  // left in it, so focus is not sent to where A acts on the first card.
+  const [used, setUsed] = createSignal(-1);
+  const listed = createMemo(() => (store(), leftOffItems(props.store)));
+  // One that is listed again was undone on another device.
+  createEffect(() => {
+    const ids = new Set(listed().map((i) => i.id));
+    const kept = [...added()].filter(([id, a]) => !a.action || !ids.has(id));
+    if (kept.length < added().size) setAdded(new Map(kept));
+  });
+  const rows = createMemo(() => {
+    store();
+    const kept = [...added().values()].filter((a) => !props.store.stale(a.generation)).map((a) => a.item);
+    const all = new Map([...kept, ...listed()].map((i) => [i.id, i]));
+    return [...all.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
+  });
+  const row = (id: string) => {
+    const find = () => rows().find((i) => i.id === id);
+    const item = createMemo((last: LeftOffItem) => find() ?? last, untrack(find)!);
+    const action = () => added().get(id)?.action;
+    const put = (action?: AiAction | null) => {
+      const next = new Map(added());
+      if (action === undefined) next.delete(id);
+      else next.set(id, { item: item(), action, generation: props.store.generation });
+      setAdded(next);
+    };
+    let busy = false;
+    let pressed = false;
+    const run = async (work: () => Promise<void>) => {
+      if (busy) return;
+      busy = pressed = true;
+      setUsed(props.store.generation);
+      try { await attempt(work); } finally { busy = false; }
+    };
+    const add = () => run(async () => {
+      put(null);
+      try { put(await addLeftOff(props.store, item())); } catch (e) { put(); throw e; }
+    });
+    const undo = (made: AiAction) => run(async () => {
+      await undoLeftOff(props.store, item(), made);
+      put();
+    });
+    // Add and Undo take each other's place, and the focus with it.
+    const ref = (el: HTMLElement) => { if (pressed) take(el); };
+    const title = () => item().data!.title;
+    const text = createUniqueId();
+    const key = `left-off:${id}`;
+    return (
+      <Show when={action()} fallback={
+        <div class="needs-card needs-small" data-focus-key={key}>
+          <span class="needs-text" data-untrusted={item().outside ? "true" : undefined}>
+            {title()}
+            <span class="needs-detail">{leftOffReason(props.store, item())}</span>
+          </span>
+          <Button ref={ref} variant="outline" size="sm" aria-label={`Add ${title()}`} onClick={add}>Add</Button>
+        </div>
+      }>{(made) => (
+        <p class="needs-done" data-focus-key={key} aria-live="polite">
+          <span id={text}>{`Added “${title()}”`}</span>
+          <Button ref={ref} variant="link" size="sm" tone="quiet" aria-describedby={text} onClick={() => undo(made())}>Undo</Button>
+        </p>
+      )}</Show>
+    );
+  };
+  // The server adds nothing while AI is off.
+  const shows = () => (store(), props.store.aiEnabled && (rows().length > 0 || !props.store.stale(used())));
+  return (
+    <Show when={shows()}>
+      <section class="needs-group" aria-label="Left off" data-left-off>
+        <div class="needs-agent-head" data-focus-key="left-off">
+          <button type="button" class="needs-agent" data-group aria-expanded={open()} onClick={() => setOpen(!open())}>
+            <ChevronRight class="needs-chevron" size={14} aria-hidden="true" />
+            <span class="needs-agent-name">{rows().filter((i) => !added().get(i.id)?.action).length} left off</span>
+          </button>
+        </div>
+        <Show when={open()}><For each={rows().map((i) => i.id)}>{row}</For></Show>
+      </section>
+    </Show>
+  );
+}
+
+const ALREADY = { Task: "Already in your tasks", CalendarEvent: "Already in your calendar", Page: "Already in your notes" };
+
+function leftOffReason(store: Store, { reason, data, record }: LeftOffItem): string {
+  if (reason === "unsure") return "Might not be for you";
+  if (reason === "other_person") return `${data?.name || "Someone else"} was asked`;
+  if (reason === "done") return "Already done";
+  const title = record && titleOf(store, record);
+  if (title) return `Same as “${title}”`;
+  return record ? ALREADY[record.type] : "Already exists";
+}
+
+// Empty when this device doesn't hold the record or can't open it.
+function titleOf(store: Store, { type, id }: NonNullable<LeftOffItem["record"]>) {
+  if (type === "Task") return store.tasks.get(id)?.title;
+  if (type === "CalendarEvent") return store.cachedEvents().find((e) => e.id === id)?.title;
+  const page = pageOf(store, id);
+  return page?.title && !page.locked ? noteTitle(page) : null;
 }
 
 // Where an entry held unfiled would go.
