@@ -3,6 +3,7 @@ import { Dialog, DialogContent, DialogTitle, DialogDescription, openDialog } fro
 import { Button } from "~/ui/button";
 import { ApiError } from "../api";
 import { notAdded } from "../box_entries";
+import type { Store } from "../store";
 import type { Unsendable } from "../store/saved";
 
 export interface ConfirmOptions {
@@ -77,6 +78,30 @@ export async function confirmLeave(store: { pending: number; heldFiles(signOut: 
   }
   if (n) return confirm(unsynced, { body: syncs, action });
   return !otherwise || confirm(otherwise, { action, danger: true });
+}
+
+const signingOut = new WeakMap<Store, Promise<void>>();
+
+// Signs out once confirmLeave agrees. Asked again before that is done, it
+// answers with the sign-out already under way, without a second question.
+export function askSignOut(store: Store, otherwise?: string): Promise<void> {
+  const running = signingOut.get(store);
+  if (running) return running;
+  const run = (async () => {
+    if (await confirmLeave(store, "Sign out", otherwise)) await store.signOut();
+  })().finally(() => signingOut.delete(store));
+  signingOut.set(store, run);
+  return run;
+}
+
+export function SignOutButton(props: { variant: "ghost" | "outline"; signOut: () => Promise<void> }) {
+  const [busy, setBusy] = createSignal(false);
+  const press = async () => {
+    setBusy(true);
+    try { await props.signOut(); } finally { setBusy(false); }
+  };
+  // Not `disabled`, which would take the focus that the dialog gives back.
+  return <Button size="sm" variant={props.variant} aria-disabled={busy() || undefined} onClick={press}>Sign out</Button>;
 }
 
 // For an editor dialog: `touched` goes on its input and change events, and

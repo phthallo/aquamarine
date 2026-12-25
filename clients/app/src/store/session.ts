@@ -15,6 +15,8 @@ import { StoreSaved, unsentIn, type Unsendable } from "./saved";
 
 const BROWSER_SIGN_IN = "browser_sign_in";
 const NOTHING: Unsendable = { files: [], entries: [], changes: [] };
+// The `server|person` whose files a sign-out has yet to delete, as JSON.
+const FILES_TO_DROP = "files_to_drop";
 
 interface BrowserSignIn {
   provider: WebSignInProvider;
@@ -67,7 +69,13 @@ export abstract class StoreSession extends StoreSaved {
     if (this.signedIn) this.restore();
     // Signed out, possibly in a tab that no longer held storage's session:
     // no token stored. A keychain that could not be read says nothing.
-    if (inTauri() ? this._keychainToken === null : !this.signedIn) forgetKeyAnswers(this);
+    const ended = inTauri() ? this._keychainToken === null : !this.signedIn;
+    if (ended) forgetKeyAnswers(this);
+    // Not while someone unknown is signed in: the files may be theirs.
+    if (ended || this.person) for (const place of this.placesToDrop()) {
+      const [server, person] = place.split("|");
+      void this.dropPersonFiles(server, person);
+    }
     if (this.signedIn && this.hasWorkspace) {
       if (this._snapshot) void this.openSaved();
       this.start();
@@ -464,7 +472,7 @@ export abstract class StoreSession extends StoreSaved {
     if (inTauri() && !this.read("session_ended")) this.write("session_ended", "lost");
     await this.setToken(result.token ?? null);
     this.write("needs_profile", result.user == null);
-    this.write("signed_in_user", result.user?.id ?? null);
+    this.signedInAs(result.user?.id ?? null);
     this.keepBrowserSignIn(null);
     this._api = null;
     const last = this.read("account");
@@ -503,7 +511,7 @@ export abstract class StoreSession extends StoreSaved {
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     const result = await this.api.createProfile(name, timezone, workspace);
     this.write("needs_profile", false);
-    this.write("signed_in_user", result.user?.id ?? null);
+    this.signedInAs(result.user?.id ?? null);
     this.takeAccounts(result);
     // The server puts a workspace the person was invited to first.
     const first = result.accounts?.[0];
@@ -626,8 +634,39 @@ export abstract class StoreSession extends StoreSaved {
     await this.signOut();
   }
 
+  // Kept in FILES_TO_DROP until the files are gone, so that the next start
+  // tries again.
   private dropPersonFiles(server: string, person: string) {
-    return within(dropFiles((s, _, user) => s === server && user === person).catch((e) => console.warn("The files not uploaded yet could not be cleared", e)), HOLD_WAIT);
+    this.filesToDrop(server, person, true);
+    const dropped = dropFiles((s, _, user) => s === server && user === person).then(() => this.filesToDrop(server, person, false));
+    return within(dropped.catch((e) => console.warn("The files not uploaded yet could not be cleared", e)), HOLD_WAIT);
+  }
+
+  private filesToDrop(server: string, person: string, waiting: boolean) {
+    const place = `${server}|${person}`;
+    const others = this.placesToDrop().filter((p) => p !== place);
+    const places = waiting ? [...others, place] : others;
+    try {
+      this.write(FILES_TO_DROP, places.length ? JSON.stringify(places) : null);
+    } catch (e) {
+      console.warn("The files to clear at the next start could not be saved", e);
+    }
+  }
+
+  private placesToDrop(): string[] {
+    try {
+      const places = JSON.parse(this.read(FILES_TO_DROP) || "[]");
+      return Array.isArray(places) ? places : [];
+    } catch {
+      return [];
+    }
+  }
+
+  // The person is signed in here again, so their files are no longer to drop:
+  // they may add new ones.
+  protected signedInAs(id: string | null) {
+    if (id && this.server) this.filesToDrop(this.server, id, false);
+    this.write("signed_in_user", id);
   }
 
   // Moves off a workspace that is gone, to the only one left or to the

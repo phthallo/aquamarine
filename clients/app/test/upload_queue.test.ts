@@ -2,11 +2,12 @@
 // Files not uploaded yet, kept on the device over a restart, a workspace
 // switch and a sign-out. How each one is written is in attachments.test.ts.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, within } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, within } from "@solidjs/testing-library";
 import { File as NodeFile } from "node:buffer";
 import { Store } from "../src/store";
 import { confirmSignOut } from "../src/screens/settings_tabs";
 import { confirmLeave } from "../src/screens/confirm";
+import { GateFoot } from "../src/screens/gate";
 import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 import { memoryIdb } from "./memory_idb";
 import { encryptPages, keepDamaged } from "./account_key_fixture";
@@ -27,7 +28,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   cleanup();
-  Object.assign(device.state, { full: "", unreadable: false });
+  Object.assign(device.state, { full: "", silent: "", unreadable: false });
   device.empty();
 });
 afterAll(() => { vi.unstubAllGlobals(); });
@@ -354,6 +355,85 @@ describe("files not uploaded yet", () => {
     const chooser = new Store(storage, { fetch: server.fetch });
     expect(chooser.hasWorkspace).toBe(false);
     expect(await chooser.filesLostBySignOut()).toBe(1);
+  });
+
+  it("stay, without a question, at a sign-out before the server says who is signed in", async () => {
+    const { server, storage, store } = await open();
+    store.stop();
+    await keepFile("https://s|a1|u1", "up1", { added: 1, page: "p1", size: 4, name: "ridge.png", type: "image/png" }, new Uint8Array([137, 80, 78, 71]));
+    storage.removeItem("account");
+    storage.removeItem("signed_in_user");
+    const chooser = new Store(storage, { fetch: server.fetch });
+    expect(await confirmLeave(chooser, "Sign out")).toBe(true);
+    await chooser.signOut();
+    expect(chooser.signedIn).toBe(false);
+    expect(device.stored(FILES)).toContain("ridge.png");
+  });
+
+  it("are asked about once when Sign out is pressed again while the device doesn't answer", async () => {
+    const { server, store } = await open();
+    server.state.down = true;
+    await store.capture("Call mum");
+    render(() => GateFoot({ store }));
+    device.state.silent = FILES;
+    const button = screen.getByRole("button", { name: "Sign out" });
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog", { name: "Waiting files couldn't be checked" }, { timeout: 4000 });
+    expect(dialog.textContent).toContain("you lose any files that haven't uploaded yet. 1 change hasn't synced yet. It syncs when you sign in again on this device.");
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(button.getAttribute("aria-disabled")).toBeNull());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(store.signedIn).toBe(true);
+    store.stop();
+  });
+
+  // A sign-out while the device doesn't answer, so the file stays on it.
+  async function leftBehind() {
+    const opened = await open();
+    const { server, store } = opened;
+    server.state.uploadsUnreachable = true;
+    void store.captureChat.sendFiles([png("ridge.png")]);
+    await vi.waitFor(() => expect(store.captureChat.messages[0]?.written).toBeTruthy());
+    await keptOnDevice(store, 1);
+    await store.flush();
+    device.state.silent = FILES;
+    await store.signOut();
+    device.state.silent = "";
+    expect(device.stored(FILES)).toContain("ridge.png");
+    server.state.uploadsUnreachable = false;
+    return opened;
+  }
+
+  it("that sign-out couldn't delete are deleted at the next start", async () => {
+    const { server, storage } = await leftBehind();
+    Store.load(storage, { fetch: server.fetch });
+    await vi.waitFor(() => expect(device.stored(FILES)).toBe("[[]]"));
+  });
+
+  it.each(["signs in again", "is signed in at the next start, before the device knows who it is"])("that sign-out couldn't delete upload once the same person %s, and later ones stay over a restart", async (how) => {
+    const { server, storage, uploaded, store: left } = await leftBehind();
+    let store = left;
+    if (how === "signs in again") await store.finishSignIn({ token: "tok-u1", user: { id: "u1", name: "Ada" }, accounts: [{ id: "a1", name: "Personal" }] });
+    else {
+      storage.setItem("token", "tok-u1");
+      storage.setItem("account", "a1");
+      store = Store.load(storage, { fetch: server.fetch });
+      await store.refresh();
+    }
+    await vi.waitFor(() => expect(uploaded()).toEqual(["ridge.png"]));
+    await vi.waitFor(() => expect(device.stored(FILES)).toBe("[[]]"));
+    server.state.uploadsUnreachable = true;
+    void store.captureChat.sendFiles([png("summit.png")]);
+    await keptOnDevice(store, 1);
+    await store.flush();
+    store.stop();
+    const next = Store.load(storage, { fetch: server.fetch });
+    await keptOnDevice(next, 1);
+    expect(device.stored(FILES)).toContain("summit.png");
+    next.stop();
   });
 
   // One file waits when the server ends the session.
