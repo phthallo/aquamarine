@@ -161,7 +161,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--f
 .published-form-unsent dt { font-size: 13px; color: var(--ink-2); }
 .published-form-unsent dd { margin: 0 0 8px; }
 .published-form :is(.published-form-given, .published-form-unsent dd) { white-space: pre-wrap; overflow-wrap: anywhere; }
-.published-form-given { margin: -12px 0 0; }
+.published-form-given { margin: 0; }
 /* The form's one accent button. */
 .published-form button { align-self: flex-start; min-height: 44px; font: inherit; font-weight: 500; padding: 0 16px; color: var(--accent-ink); background: var(--accent); border: 1px solid transparent; border-radius: var(--radius-key); cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .published-form button:hover { filter: brightness(1.08); } }
