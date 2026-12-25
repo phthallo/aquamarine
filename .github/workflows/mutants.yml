@@ -1,7 +1,7 @@
 name: Mutants
 
 # Reports surviving mutants without blocking the pull request. It isn't a CI
-# job because it can run for two hours, and a pull request's CI run would stay
+# job because it can run for 45 minutes, and a pull request's CI run would stay
 # open until it ends.
 on:
   pull_request:
@@ -21,7 +21,7 @@ jobs:
   mutants:
     name: cargo mutants
     continue-on-error: true
-    timeout-minutes: 120
+    timeout-minutes: 45
     runs-on: ubuntu-24.04
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-mutants
@@ -61,7 +61,7 @@ jobs:
       # aquamarine-core's tests are not compiled and its mutants all survive.
       - name: Mutate the changed code
         if: steps.diff.outputs.rust == 'true'
-        run: cargo mutants --workspace --all-features --in-place --in-diff "$RUNNER_TEMP/pr.diff" --timeout 300 --build-timeout 1800
+        run: cargo mutants --workspace --all-features --in-place --in-diff "$RUNNER_TEMP/pr.diff" --timeout-multiplier 5 --minimum-test-timeout 60 --build-timeout 1800
 
       - name: List surviving mutants
         if: ${{ always() && steps.diff.outputs.rust == 'true' }}
