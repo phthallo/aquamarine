@@ -524,6 +524,35 @@ describe("today timeline", () => {
     screen.dispose!();
   });
 
+  // Each slot's height, with the hours whose times show in it. The last row
+  // is sized by its own rule, when it has one.
+  it.each([
+    [9, 48, [0, 1, 2, 3, 4, 5, 6, 7, 8]],
+    [9, 20, [0, 2, 4, 6, 8]],
+    [8, 20, [0, 2, 4, 7]],
+    [9, 6, [0, 4, 8]],
+    [24, 20, [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 23]],
+    [24, 8, [0, 4, 8, 12, 16, 20, 23]],
+    [24, 4, [0, 6, 12, 23]],
+    [25, 4, [0, 6, 12, 18, 24]],
+    [25, 2, [0, 24]]
+  ])("labels the last of %i empty hours in %ipx slots, and none that touch", (count, height, shown) => {
+    const css = declarations(readFileSync(join(repoRoot, "clients/app/src/styles/app/today.css"), "utf8"));
+    const last = css.find(({ selector, declaration }) => selector.endsWith(".tl-hour:last-child") && declaration.startsWith("flex:"));
+    const lastHeight = last ? parseFloat(last.declaration.split(" ").at(-1)!) : height;
+    const hiding = css.flatMap(({ selector, declaration }) => {
+      const rule = selector.match(/^@container tl-hour \((?:(\d+)px <= )?height < (\d+)px\) (.+)$/);
+      return rule && declaration === "visibility: hidden" ? [{ from: +(rule[1] ?? 0), below: +rule[2], hours: rule[3] }] : [];
+    });
+    const list = document.createElement("ol");
+    list.innerHTML = `<li class="sr-only"></li>${'<li class="tl-hour"><time></time></li>'.repeat(count)}`;
+    const labels = [...list.querySelectorAll("time")].flatMap((time, i) => {
+      const slot = i === count - 1 ? lastHeight : height;
+      return hiding.some(({ from, below, hours }) => from <= slot && slot < below && time.matches(hours)) ? [] : [i];
+    });
+    expect(labels).toEqual(shown);
+  });
+
   // Whatever zone the device is in, at least one of these is far from it.
   it.each(["Pacific/Auckland", "America/Los_Angeles"])("shows a waiting change at its time on the workspace's clock, in %s", async (timezone) => {
     const server = fakeServer({ today: "2026-11-03", preferences: { timezone, time_format: "24h" } });
