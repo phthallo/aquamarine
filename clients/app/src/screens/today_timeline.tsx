@@ -132,7 +132,7 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
       <Tabs id="today-tab" label="Today" panel={() => "today-panel"} value={tab()} onChange={(id) => { setTodayTab(id); if (id === "needs") setOffset(0); }}
         items={[{ id: "timeline", label: "Timeline", icon: Sun }, { id: "needs", label: "Needs you", icon: Bell, dot: needs() }]} />
       <Show when={store().today} fallback={<LoadState error={store().error} retry={() => props.store.refresh()} />}>
-        <div class="today-timeline">
+        <div class="today-timeline" data-past={offset() < 0 ? "" : undefined}>
           <section class="tl-main" id="today-panel" role="tabpanel" aria-labelledby={`today-tab-${tab()}`}>
             <Switch>
               <Match when={tab() === "needs"}><Suspense><NeedsYou store={props.store} nav={props.nav} /></Suspense></Match>
