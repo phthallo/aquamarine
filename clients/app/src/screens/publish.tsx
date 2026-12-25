@@ -1,4 +1,4 @@
-import { createSignal, createResource, For, lazy, Show, Suspense } from "solid-js";
+import { createEffect, createMemo, createSignal, createResource, For, lazy, on, Show, Suspense } from "solid-js";
 import { Check, Copy, ExternalLink, Globe } from "lucide-solid";
 import type { Store } from "../store";
 import { useStore } from "../solid";
@@ -9,6 +9,7 @@ import { IconButton } from "~/ui/icon-button";
 import { attempt, notice, undoNote, undoWindow } from "../notify";
 import { fmtFullDate, fmtRelative, noteTitle } from "../format";
 import { ApiError } from "../api";
+import { hostFor } from "../extensions/hosts";
 import { properties } from "../markdown";
 import { confirm } from "./confirm";
 import { LoadState } from "./load_state";
@@ -146,6 +147,14 @@ function PublishPanel(props: { store: Store; page: Page }) {
       return undefined;
     }
   });
+  // An extension's update changes the collections a form can add to, and the
+  // fields a closed form would get.
+  const registered = createMemo(() => hostFor(store())?.registered() ?? "");
+  createEffect(on(registered, async () => {
+    if (!props.page.publication) return;
+    const now = await props.store.api.publication(pageId).catch(() => null);
+    if (now) mutate((p) => p && { ...p, replacement_fields: now.replacement_fields ?? [] });
+  }, { defer: true }));
   const reload = () => { setLoadError(null); refetch(); recheck(); };
   const state = () => stateOf(props.page, full(), full.loading);
   const published = () => ["live", "stale", "closed"].includes(state());
@@ -275,7 +284,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
       </Show>
 
       <Show when={props.page.kind !== "canvas"}>
-        <Suspense><PublishKind api={props.store.api} kind={kind()} options={kindOptions()} replacements={draft().options ? undefined : full()?.replacement_fields} change={change} /></Suspense>
+        <Suspense><PublishKind api={props.store.api} kind={kind()} options={kindOptions()} replacements={draft().options ? undefined : full()?.replacement_fields} registered={registered()} change={change} /></Suspense>
       </Show>
 
       <fieldset class="publish-show">

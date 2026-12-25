@@ -6,6 +6,9 @@ import type { Api } from "../src/api";
 import { Store } from "../src/store";
 import type { PublicationKind, PublicationOptions, PublicationSettings } from "../src/types";
 import { fakeServer, memoryStorage } from "./fake_server.js";
+import { ExtensionHost } from "../src/extensions/host";
+import { registerHost } from "../src/extensions/hosts";
+import { inlineSandbox } from "../src/extensions/sandbox";
 import { PublishButton } from "../src/screens/publish";
 import { PublishKind } from "../src/screens/publish_kind";
 
@@ -132,7 +135,7 @@ describe("publish panel", () => {
     const change = vi.fn((_: PublicationSettings) => Promise.resolve(true));
     const [saved, setSaved] = createSignal<PublicationOptions>({});
     const [kind, setKind] = createSignal<PublicationKind>("page");
-    render(() => <PublishKind api={api} kind={kind()} options={saved()} change={change} />);
+    render(() => <PublishKind api={api} kind={kind()} options={saved()} registered="" change={change} />);
     const type = document.querySelector<HTMLSelectElement>("#publish-kind")!;
     await vi.waitFor(() => expect(type.querySelector<HTMLOptionElement>("[value=form]")!.disabled).toBe(false));
     fireEvent.change(type, { target: { value: "form" } });
@@ -145,5 +148,46 @@ describe("publish panel", () => {
     expect(collection.selectedOptions[0].text).toBe("Choose a collection");
     fireEvent.change(collection, { target: { value: "rsvp/guests" } });
     expect(change).toHaveBeenLastCalledWith({ kind: "form", options: { extension_id: "rsvp", collection: "guests" } });
+  });
+
+  it("follows an extension's update while it is open, and shows the last list until the new one is here", async () => {
+    const publication = { path: "/p/home", live: true, stale: false, closed: true, published_at: "2026-11-03T12:00:00Z" };
+    const server = fakeServer({
+      preferences: { extensions: { rsvp: { scopes: [], source: "official" } } },
+      pages: [{ id: "p1", title: "Home", body: "Hi", icon: null, updated_at: "2026-11-01T10:00:00Z", publication }]
+    });
+    const held = () => { let open = () => {}; const wait = new Promise<void>((resolve) => { open = resolve; }); return { wait, open }; };
+    const update = held();
+    const list = held();
+    let updated = false;
+    const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String((input as Request).url || input), "https://s").pathname;
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      if (/\/publication$/.test(path)) return json({ id: "pub1", kind: "form", options: { extension_id: "rsvp", collection: "guests" }, replacement_fields: updated ? ["Song", "Diet"] : ["Song"], ...publication });
+      if (/\/extensions\/rsvp$/.test(path) && init?.method === "PUT") { await update.wait; updated = true; }
+      if (!/\/extensions$/.test(path)) return server.fetch(input, init);
+      if (updated) await list.wait;
+      return json([{ extension_id: "rsvp", name: "RSVP", form_collections: updated ? ["guests", "songs"] : ["guests"] }]);
+    };
+    const manifest = { id: "rsvp", name: "RSVP", version: "1.1.0", minAppVersion: "0.1.0", description: "Answers", collections: { guests: { schema: { type: "object", properties: {} } }, songs: { schema: { type: "object", properties: {} } } } };
+    const store = new Store(memoryStorage({
+      server: "https://s", token: "tok", account: "a1", "ext_installed:a1": '["rsvp"]', "ext_enabled:a1": '["rsvp"]', "ext_token:a1:rsvp": "t", "ext_registered:a1:rsvp": "1.0.0",
+      "ext:a1:rsvp": JSON.stringify({ manifest, code: "", official: true })
+    }), { fetch });
+    await store.refresh();
+    const host = new ExtensionHost(store, { fetch: async () => new Response("down", { status: 503 }), sandbox: inlineSandbox });
+    registerHost(store, host);
+    await host.load();
+    render(() => <PublishButton store={store} page={store.pages.get("p1")!} />);
+    document.querySelector<HTMLButtonElement>(".publish-trigger")!.click();
+    const listed = () => [...document.querySelector<HTMLSelectElement>("#publish-collection")?.options ?? []].map((o) => o.text);
+    await vi.waitFor(() => expect(listed()).toEqual(["RSVP: guests"]));
+
+    update.open();
+    await vi.waitFor(() => expect(document.querySelector(".publish-kind")?.textContent).toContain("it asks for: Song, Diet"));
+    expect(listed()).toEqual(["RSVP: guests"]);
+    list.open();
+    await vi.waitFor(() => expect(listed()).toEqual(["RSVP: guests", "RSVP: songs"]));
+    store.stop();
   });
 });
