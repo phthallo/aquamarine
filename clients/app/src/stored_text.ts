@@ -50,13 +50,20 @@ async function sealText(account: string, id: string, text: string) {
   return SEALED + JSON.stringify(await sealToDevice(devices, account, "pages", id, text));
 }
 
-// Null once this device no longer has the key. Fails while the key can't be
-// read, as with a locked keychain.
+// Null once this device no longer has the key, or for damaged text. Fails
+// while the key can't be read, as with a locked keychain.
 export async function openText(account: string, id: string, kept: string): Promise<string | null> {
   if (!kept.startsWith(SEALED)) return kept;
-  const form = JSON.parse(kept.slice(SEALED.length)) as HeldForm;
-  if (!(await devices.keys()).some((k) => k.publicKey === form.device)) return null;
-  return openFromDevice(devices, account, "pages", id, form);
+  let form: HeldForm | null;
+  try { form = JSON.parse(kept.slice(SEALED.length)); } catch { return null; }
+  if (!form || !(await devices.keys()).some((k) => k.publicKey === form.device)) return null;
+  try {
+    return await openFromDevice(devices, account, "pages", id, form);
+  } catch {
+    // Damaged only if the key can still be read.
+    await devices.keys();
+    return null;
+  }
 }
 
 // Seals what `keys` hold in plain text of the workspaces in `sealed`. What
@@ -87,7 +94,7 @@ async function replace(key: string, change: (text: string) => Promise<string>) {
 async function sealedDrafts(text: string, sealed: string[]) {
   const drafts = Object.entries(JSON.parse(text) as Record<string, StoredDraft>);
   return JSON.stringify(Object.fromEntries(await Promise.all(drafts.map(async ([id, draft]) => {
-    const { text: plain, ...rest } = draft;
+    const { text: plain, ...rest } = draft ?? {};
     // One with no workspace may be of any.
     if (plain == null || (rest.account != null && !sealed.includes(rest.account))) return [id, draft];
     return [id, { ...rest, sealed: await sealText(rest.account ?? "", id, plain) }];

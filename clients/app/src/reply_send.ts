@@ -63,23 +63,23 @@ export const conversationOf = (id: string) => conversations().get(id);
 // Edits not on the server yet, kept on this device: one made offline, or
 // still being typed. `sealed` (stored_text.ts) in place of `text` unless the
 // notes of its workspace, `account`, are known to be plain: the AI may have
-// quoted them. An earlier build's draft has no `account`.
+// quoted them. An earlier build's draft has no `account`. One with neither
+// text was cleared: another window's older one, stored late, stays out.
 export interface StoredDraft { text?: string; sealed?: string; account?: string; at: number }
 const DRAFTS_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 function loadDrafts(): Record<string, StoredDraft> {
   try {
     const all = JSON.parse(localStorage.getItem(DRAFTS) || "{}") as Record<string, StoredDraft>;
-    return Object.fromEntries(Object.entries(all).filter(([, d]) => d.at > Date.now() - DRAFTS_KEPT_MS));
+    return Object.fromEntries(Object.entries(all).filter(([, d]) => d?.at > Date.now() - DRAFTS_KEPT_MS));
   } catch { return {}; }
 }
-function storeDraft(id: string, draft: StoredDraft | null) {
+function storeDraft(id: string, draft: StoredDraft) {
   // Read again: another tab may have added one.
   const { [id]: stored, ...next } = loadDrafts();
   // One stored late doesn't replace another tab's newer one. A time still to
   // come is from before the clock was set back.
-  if (draft && stored && stored.at > draft.at && stored.at <= Date.now()) return;
-  if (draft) next[id] = draft;
-  try { localStorage.setItem(DRAFTS, JSON.stringify(next)); } catch { /* storage unavailable */ }
+  if (stored && stored.at > draft.at && stored.at <= Date.now()) return;
+  localStorage.setItem(DRAFTS, JSON.stringify({ ...next, [id]: draft }));
 }
 const [drafts, setDrafts] = createSignal<ReadonlyMap<string, string>>(new Map());
 // The sealed drafts this device had at start and could not open yet.
@@ -102,6 +102,14 @@ function openDrafts() {
 }
 openDrafts();
 retries.add(openDrafts);
+// Drafts cleared here with no room in storage yet to say so, and when.
+const cleared = new Map<string, number>();
+function storeCleared() {
+  for (const [id, at] of cleared) {
+    try { storeDraft(id, { at }); cleared.delete(id); } catch { /* storage full or unavailable */ }
+  }
+}
+retries.add(storeCleared);
 export function setDraft(store: Store, action: AiAction, text: string | null) {
   const { id } = action;
   const account = store.accountId ?? "";
@@ -110,9 +118,14 @@ export function setDraft(store: Store, action: AiAction, text: string | null) {
   setDrafts((all) => put(all, id, kept));
   if (kept == null) {
     unstored.delete(id);
-    return storeDraft(id, null);
+    cleared.set(id, at);
+    storeCleared();
+    return;
   }
-  void keepText(store, account, id, kept, (value) => storeDraft(id, { ...(value === kept ? { text: kept } : { sealed: value }), account, at }));
+  cleared.delete(id);
+  void keepText(store, account, id, kept, (value) => storeDraft(id, { ...(value === kept ? { text: kept } : { sealed: value }), account, at }))
+    // No room in storage: it stays in `unstored`.
+    .catch(() => {});
 }
 export const draftOf = (action: AiAction) => drafts().get(action.id) ?? action.reply!.text;
 

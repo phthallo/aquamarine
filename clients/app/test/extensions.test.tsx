@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, onTestFinished } from "vitest";
 import { DeviceKeys, deviceKeys, type DeviceKey } from "../src/device_key";
-import { openText } from "../src/stored_text";
+import { openText, unstored } from "../src/stored_text";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -2165,6 +2165,76 @@ describe("the aquamarine object", () => {
     await store.signOut();
     await settle();
     expect(store.read(key)).toBeNull();
+  });
+
+  // Notes encrypted, with a lasting device key that `lock` makes unreadable.
+  async function sealing() {
+    const lasting = vi.spyOn(DeviceKeys.prototype, "keys");
+    const made = (await deviceKeys().create()) as DeviceKey;
+    const unlock = () => lasting.mockImplementation(async () => [{ ...made, durable: true }]);
+    const lock = () => lasting.mockRejectedValue(new Error("locked"));
+    unlock();
+    onTestFinished(() => lasting.mockRestore());
+    localStorage.clear();
+    const app = await running("", []);
+    app.store.write("encrypted_collections", JSON.stringify({ a1: { "aquamarine|pages": 1 } }));
+    return { ...app, key: "ext_settings:a1:probe", lasting, made, lock, unlock };
+  }
+
+  it("does not replace settings another window saved while the device key could not be read, and removes both on sign-out", async () => {
+    const { call, store, key, lock, unlock } = await sealing();
+    lock();
+    await call("settings.set", { last: "older" });
+    // What this window holds in memory, out of the way while the other one saves.
+    const held = unstored.get(key)!;
+    unstored.delete(key);
+    unlock();
+    await new Promise((done) => setTimeout(done, 5));
+    await call("settings.set", { last: "newer" });
+    unstored.set(key, held);
+    await store.sync();
+    await vi.waitFor(() => expect(unstored.size).toBe(0));
+    expect(await call("settings.get")).toEqual({ last: "newer" });
+
+    await store.signOut();
+    await settle();
+    expect(Object.keys(localStorage).filter((k) => k.startsWith("ext_settings"))).toEqual([]);
+  });
+
+  it("saves settings when storage has no room for their time", async () => {
+    const { call, store, key } = await sealing();
+    const write = store.write.bind(store);
+    vi.spyOn(store, "write").mockImplementation((k, value) => {
+      if (k.startsWith("ext_settings_at:")) throw new DOMException("full", "QuotaExceededError");
+      write(k, value);
+    });
+    expect(await call("settings.set", { last: "kept" })).toEqual({ last: "kept" });
+    expect(store.read(key)).toContain("sealed:");
+    expect(unstored.size).toBe(0);
+    expect(await call("settings.get")).toEqual({ last: "kept" });
+  });
+
+  it("reads damaged settings as none and keeps them until the next set, but fails while the device key can't be read", async () => {
+    const { call, store, key, lasting, made, lock, unlock } = await sealing();
+    await call("settings.set", { last: "good" });
+    const good = store.read(key)!;
+    const form = JSON.parse(good.slice("sealed:".length));
+    for (const damaged of ["sealed:{", "sealed:null", `sealed:${JSON.stringify({ device: form.device })}`, good.replace(form.ciphertext, `${form.ciphertext.slice(0, -8)}AAAAAAAA`)]) {
+      expect(damaged).not.toBe(good);
+      store.write(key, damaged);
+      expect(await call("settings.get"), damaged).toEqual({});
+      expect(store.read(key)).toBe(damaged);
+    }
+    store.write(key, good);
+    lock();
+    await expect(call("settings.get")).rejects.toThrow("locked");
+    // Locked again between finding the key and opening with it.
+    lasting.mockResolvedValueOnce([{ ...made, durable: true }]);
+    await expect(call("settings.get")).rejects.toThrow("locked");
+    expect(store.read(key)).toBe(good);
+    unlock();
+    await call("settings.set", { last: "again" });
+    expect(await call("settings.get")).toEqual({ last: "again" });
   });
 
   it("keeps per-extension settings and opens routes only from a command", async () => {

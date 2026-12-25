@@ -95,7 +95,7 @@ Then the server reads the conversation again and sends the text the card showed,
 
 Disconnecting the service in Settings dismisses the drafts that wait for it, and connecting it again does not bring them back. A card still open on a device says "Slack was disconnected." until the app loads again, also after the service is connected again.
 
-Edit changes the text and nothing else: "Done" saves it and "Restore draft" brings back the saved text. The recipient and the thread can't be edited. Text not saved yet is kept on this device for 30 days, sealed to this device's key where notes are encrypted (in memory only on a device with no lasting key, or until the key can be read). On a phone, Edit opens a sheet with "Cancel" and "Done".
+Edit changes the text and nothing else: "Done" saves it and "Restore draft" brings back the saved text. The recipient and the thread can't be edited. Text not saved yet is kept on this device for 30 days, sealed to this device's key where notes are encrypted (in memory only on a device with no lasting key, until the key can be read, or while this device's storage is full). A draft kept in memory is stored at the next chance, unless another window saved or cleared that draft since. On a phone, Edit opens a sheet with "Cancel" and "Done".
 
 <a id="mail-drafts"></a>**A mail draft** has the same card, and saving it puts a draft in the member's mailbox. Nothing in Aquamarine sends it.
 

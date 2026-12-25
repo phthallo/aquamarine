@@ -8,7 +8,8 @@
 // `ext:<account>:<id>` (that extension's manifest and code),
 // `ext_origin:<account>:<id>` (the custom index it came from), `ext_index_url`.
 // The server binds an extension's token to one workspace, so enabling and
-// settings are per workspace: `ext_settings:<account>:<id>`, `ext_enabled:<account>`, `ext_token:<account>:<id>`,
+// settings are per workspace: `ext_settings:<account>:<id>`,
+// `ext_settings_at:<account>:<id>` (when they were saved), `ext_enabled:<account>`, `ext_token:<account>:<id>`,
 // `ext_device:<account>:<id>`, `ext_scopes:<account>:<id>` (the scopes the
 // person granted), `ext_registered:<account>:<id>` (the manifest version
 // whose collections and tools the server last took),
@@ -220,6 +221,8 @@ const TRAY_NOT_NOW_LIMIT = 2;
 type StatePart = "state" | "sealed" | "tray";
 
 const NO_VIEW: View = { route: "", pageId: null };
+// When the settings under `key` were saved.
+const settingsAt = (key: string) => key.replace("ext_settings:", "ext_settings_at:");
 const TOKEN_KEYS = ["ext_token", "ext_device", "ext_scopes", "ext_choice"];
 
 export interface HostOptions {
@@ -1263,6 +1266,7 @@ export class ExtensionHost extends EventTarget {
   private dropSettings(key: string) {
     unstored.delete(key);
     this.store.write(key, null);
+    this.store.write(settingsAt(key), null);
   }
 
   private storedKeys(prefix: string) {
@@ -3000,7 +3004,15 @@ const HANDLERS: Record<string, Handler> = {
     if (json.length > SETTINGS_LIMIT) throw new Error(`settings are larger than ${SETTINGS_LIMIT / 1024} KB`);
     const key = this.key("ext_settings", ext.manifest.id);
     // An extension that reads notes may copy their text into its settings.
-    await keepText(this.store, this.store.accountId!, key, json, (kept) => this.store.write(key, kept));
+    const at = Date.now();
+    await keepText(this.store, this.store.accountId!, key, json, (kept) => {
+      // Stored late, they don't replace another window's newer ones; as in storeDraft (reply_send.ts).
+      const stored = Number(this.store.read(settingsAt(key)));
+      if (stored > at && stored <= Date.now()) return;
+      this.store.write(key, kept);
+      // The settings are saved even when their time doesn't fit in storage.
+      try { this.store.write(settingsAt(key), at); } catch { /* storage full */ }
+    });
     return JSON.parse(json);
   },
   async "state.get"(ext) {
