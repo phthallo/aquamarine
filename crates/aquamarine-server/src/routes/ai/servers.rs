@@ -785,7 +785,7 @@ pub(super) async fn refresh_tools(
     let now = time::now();
     let listed = match listed {
         Ok(listed) => listed,
-        Err(error) => {
+        Err(NoAnswer { message: error, .. }) => {
             sqlx::query(
                 "UPDATE remote_mcp_servers SET last_error = $2, updated_at = $3 WHERE id = $1",
             )
@@ -836,8 +836,11 @@ pub(super) async fn refresh_tools(
             .map_err(|_| internal("reading the GitHub account panicked"))?,
         _ => json!({}),
     };
+    // A tool the member stopped allowing while the server answered stays so.
     sqlx::query(
-        "UPDATE remote_mcp_servers SET tools = $2, allowed_tools = $3, \
+        "UPDATE remote_mcp_servers SET tools = $2, allowed_tools = \
+         (SELECT COALESCE(jsonb_agg(tool), '[]') FROM jsonb_array_elements($3) AS kept (tool) \
+         WHERE allowed_tools @> jsonb_build_array(tool)), \
          tools_refreshed_at = $4, last_error = NULL, updated_at = $4, \
          account = COALESCE(account, '{}') || $5 WHERE id = $1",
     )
@@ -898,25 +901,53 @@ pub(super) async fn load(
         .transpose()
 }
 
-/// `Ai::RemoteSession#call`: the tool's text content and whether the
-/// server marked it an error, or the session's error message. The OAuth
-/// columns are read again first, as an earlier call may have refreshed the
-/// tokens, and what the session wrote to them is saved. Every remote call
-/// goes through here, so a tool that `catalog` does not list for a service
-/// with its own list is refused here, before anything is sent. A caller
-/// holds no connection meanwhile, as the server may take a minute.
+/// Why a call gave no answer.
+pub(super) struct NoAnswer {
+    /// The session's error message.
+    pub(super) message: String,
+    /// The call went out, so the server may have carried it out.
+    pub(super) unknown: bool,
+}
+
+impl From<String> for NoAnswer {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            unknown: false,
+        }
+    }
+}
+
+/// `call`, for a caller that needs only the message of a failure.
 pub(super) async fn call_tool(
     pool: &PgPool,
     server: &Stored,
     name: &str,
     arguments: Value,
 ) -> Result<Result<(String, bool), String>, ApiError> {
+    let called = call(pool, server, name, arguments).await?;
+    Ok(called.map_err(|failed| failed.message))
+}
+
+/// `Ai::RemoteSession#call`: the tool's text content and whether the
+/// server marked it an error, or why it gave no answer. The OAuth
+/// columns are read again first, as an earlier call may have refreshed the
+/// tokens, and what the session wrote to them is saved. Every remote call
+/// goes through here, so a tool that `catalog` does not list for a service
+/// with its own list is refused here, before anything is sent. A caller
+/// holds no connection meanwhile, as the server may take a minute.
+pub(super) async fn call(
+    pool: &PgPool,
+    server: &Stored,
+    name: &str,
+    arguments: Value,
+) -> Result<Result<(String, bool), NoAnswer>, ApiError> {
     let service = server.reached();
     let structured = service.is_some_and(Service::mail);
     let (name, arguments) = match service {
         Some(service) => match service.call(name, arguments) {
             Ok(call) => call,
-            Err(refused) => return Ok(Err(refused)),
+            Err(refused) => return Ok(Err(refused.into())),
         },
         None => (name.to_string(), arguments),
     };
@@ -927,10 +958,12 @@ pub(super) async fn call_tool(
     .bind(server.id)
     .fetch_optional(pool)
     .await?;
-    if let Some((tokens, information)) = stored {
-        server.oauth_tokens = decrypt(tokens)?;
-        server.oauth_client_information = decrypt(information)?;
-    }
+    let Some((tokens, information)) = stored else {
+        let gone = format!("{} is no longer connected.", server.name());
+        return Ok(Err(gone.into()));
+    };
+    server.oauth_tokens = decrypt(tokens)?;
+    server.oauth_client_information = decrypt(information)?;
     let work = move |client: &mut Client| client.call_tool(&name, &arguments);
     let (called, _) = in_session(pool, server, work).await?;
     Ok(called.map(|response| tool_text(&response, structured)))
@@ -939,12 +972,12 @@ pub(super) async fn call_tool(
 /// Runs `work` in a session and saves what the session wrote, answering
 /// `server` with its present tokens. When the tokens were refused, so that
 /// nothing ran, and another request has saved newer ones, it runs once more
-/// with those.
+/// with those. Work that may have been carried out never runs again.
 async fn in_session<T: Send + 'static>(
     pool: &PgPool,
     mut server: Stored,
     work: impl Fn(&mut Client) -> Result<T, Failure> + Clone + Send + 'static,
-) -> Result<(Result<T, String>, Stored), ApiError> {
+) -> Result<(Result<T, NoAnswer>, Stored), ApiError> {
     let pool = pool.clone();
     // Its own task: GitHub takes a refresh token once, so a client that goes
     // away must not stop the new one from being saved.
@@ -957,7 +990,8 @@ async fn in_session<T: Send + 'static>(
                 .map_err(|_| internal("the MCP session panicked"))?;
             let renewed = writes.renewed();
             let newer = oauth::save(&mut *pool.acquire().await?, server.id, writes).await?;
-            let again = first_try && answered.is_err() && newer.is_some();
+            let not_run = answered.as_ref().is_err_and(|failed| !failed.unknown);
+            let again = first_try && not_run && newer.is_some();
             if let Some(tokens) = newer.or(renewed) {
                 server.oauth_tokens = Some(tokens.to_string());
             }
@@ -1013,7 +1047,7 @@ fn tool_text(response: &Value, structured: bool) -> (String, bool) {
 fn session<T>(
     server: &Stored,
     work: impl FnOnce(&mut Client) -> Result<T, Failure>,
-) -> (Result<T, String>, oauth::Writes) {
+) -> (Result<T, NoAnswer>, oauth::Writes) {
     let mut provider = (server.auth_kind() == "oauth").then(|| server.oauth_provider());
     let answered = connected(server, provider.as_mut(), work);
     (answered, provider.map(|p| p.writes).unwrap_or_default())
@@ -1023,10 +1057,10 @@ fn connected<T>(
     server: &Stored,
     provider: Option<&mut oauth::Provider>,
     work: impl FnOnce(&mut Client) -> Result<T, Failure>,
-) -> Result<T, String> {
+) -> Result<T, NoAnswer> {
     let name = server.name();
     if !server.authorized() {
-        return Err(format!("Sign in to {name} first."));
+        return Err(format!("Sign in to {name} first.").into());
     }
     let agent = outbound::agent(&server.url, http_config(mcp::TIMEOUT, mcp::OPEN_TIMEOUT))?;
     let answered_with =
@@ -1036,7 +1070,8 @@ fn connected<T>(
             "MCP URL {:?} must use https or be a loopback http URL when an oauth provider is set; \
              sending bearer tokens over plain http to a remote host would leak them on the wire.",
             origin_and_path(&server.url)
-        )));
+        ))
+        .into());
     }
     let headers: Vec<(String, String)> = match server.auth_kind() {
         "header" => vec![(
@@ -1045,15 +1080,22 @@ fn connected<T>(
         )],
         _ => Vec::new(),
     };
+    let mut connected = false;
     let answered =
-        Client::connect(agent, &server.url, &headers, provider).and_then(|mut c| work(&mut c));
-    match answered {
-        Ok(answer) => Ok(answer),
-        Err(Failure::SignIn) => Err(format!("{name} needs you to sign in again.")),
-        Err(Failure::Refused(message)) => Err(message),
-        Err(Failure::Denied) => Err(server.denied()),
-        Err(Failure::Message(message)) => Err(answered_with(&message)),
-    }
+        Client::connect(agent, &server.url, &headers, provider).and_then(|mut client| {
+            connected = true;
+            work(&mut client)
+        });
+    answered.map_err(|failure| NoAnswer {
+        // Without a connection the work itself was never sent.
+        unknown: connected && matches!(failure, Failure::NoAnswer(_)),
+        message: match failure {
+            Failure::SignIn => format!("{name} needs you to sign in again."),
+            Failure::Refused(message) => message,
+            Failure::Denied => server.denied(),
+            Failure::Message(message) | Failure::NoAnswer(message) => answered_with(&message),
+        },
+    })
 }
 
 /// `MCP::Client::OAuth::Discovery.secure_url?`: https, or http to a

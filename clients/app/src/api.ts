@@ -84,8 +84,8 @@ function localHost(host: string) {
 // id go to diagnostics (recordRequestFailure). A server's own message is
 // shown as it is, since it names what to fix, except a 500's.
 export const UNREACHABLE = "Can't reach the server. Check your connection and try again.";
-// The server reads the conversation from its service, then sends to it.
-const REPLY_TIMEOUT = 120000;
+// The server answers once another service has, sometimes after two calls.
+const SERVICE_TIMEOUT = 120000;
 export const SERVER_FAULT = "The server had a problem. Try again in a minute.";
 
 // For a failed answer without a message of its own, such as a proxy's page.
@@ -911,6 +911,10 @@ export class Api {
   // note write sealed with the pages key.
   async applyAiAction(action: AiAction, record: SealedRecord | SealedNote | null = null) {
     if (record) return this.post<AiAction>(`/ai/actions/${action.id}/apply`, { sealed: record });
+    if (action.remote) {
+      const body = action.unconfirmed_at ? { again: action.unconfirmed_at } : {};
+      return this.send<AiAction>("POST", `/ai/actions/${action.id}/apply`, { body, timeout: SERVICE_TIMEOUT });
+    }
     if (action.tool !== "events_create" || !(await this.sealing?.encrypts("calendar_events"))) {
       return this.post<AiAction>(`/ai/actions/${action.id}/apply`);
     }
@@ -931,17 +935,23 @@ export class Api {
         sealed[action.id] = { id, ciphertext, key_version };
       }
     }
-    return this.post<{ results: { id: string; status: number; action?: AiAction; error?: string }[] }>("/ai/actions/batch", {
-      ids: actions.map((a) => a.id), decision, ...(Object.keys(sealed).length ? { sealed } : {}), ...(together ? { together: true } : {})
+    // Only a change accepted by itself is sent to its service again.
+    const again = decision === "accept" && actions.length === 1 && actions[0].unconfirmed_at;
+    return this.send<{ results: { id: string; status: number; action?: AiAction; error?: string }[] }>("POST", "/ai/actions/batch", {
+      body: {
+        ids: actions.map((a) => a.id), decision, ...(Object.keys(sealed).length ? { sealed } : {}), ...(together ? { together: true } : {}),
+        ...(again ? { again: { [actions[0].id]: again } } : {})
+      },
+      ...(decision === "accept" && actions.some((a) => a.remote) ? { timeout: SERVICE_TIMEOUT } : {})
     });
   }
   editAiAction(id: string, args: Record<string, unknown>) { return this.patch<AiAction>(`/ai/actions/${id}`, { arguments: args }); }
   // The conversation a held message answers, read from its service now.
-  aiReplyThread(id: string) { return this.send<ReplyThread>("GET", `/ai/actions/${id}/thread`, { timeout: REPLY_TIMEOUT }); }
+  aiReplyThread(id: string) { return this.send<ReplyThread>("GET", `/ai/actions/${id}/thread`, { timeout: SERVICE_TIMEOUT }); }
   // Sends a held message as its card showed it: `seen` is the thread's.
   // `again`: the `started_at` of a send without an answer, to repeat it.
   sendAiReply(id: string, body: { text: string; seen: string; again?: string | undefined }) {
-    return this.send<AiAction>("POST", `/ai/actions/${id}/send`, { body, timeout: REPLY_TIMEOUT });
+    return this.send<AiAction>("POST", `/ai/actions/${id}/send`, { body, timeout: SERVICE_TIMEOUT });
   }
   aiProposals() { return this.get<AiAction[]>("/ai/actions?status=proposed"); }
   // Changes applied in the last day that can still be undone.

@@ -13,10 +13,11 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
+use super::actions::reply::Claim;
 use super::actions::service_text::kept;
 use super::actions::{
-    Action, ActionStatus, SEALED_PAGE_UNDO, VALID, forget_page_undo, forget_sealed_note,
-    forget_sealed_record, forget_sealed_text, saved,
+    Action, ActionStatus, BEING_SAVED, SEALED_PAGE_UNDO, VALID, forget_page_undo,
+    forget_sealed_note, forget_sealed_record, forget_sealed_text, saved,
 };
 use super::browser::results::TOOL as RESULTS;
 use super::catalog::Service;
@@ -62,10 +63,10 @@ fn refused(message: &str) -> Failure {
     Failure::Refused(message.into())
 }
 
-/// `apply!`. `sealed`: the event text of an events_create, encrypted by
-/// the app.
+/// `apply!` of a workspace change. A change of another service goes through
+/// `claim_remote`. `sealed`: the event text of an events_create, encrypted
+/// by the app.
 pub(super) async fn apply(
-    pool: &PgPool,
     conn: &mut PgConnection,
     action: &Action,
     ws: &Ws,
@@ -74,10 +75,6 @@ pub(super) async fn apply(
 ) -> Result<Events, Failure> {
     if let Some(refusal) = action.decided() {
         return Err(Failure::Refused(refusal));
-    }
-    if action.remote() {
-        apply_remote(pool, conn, action).await?;
-        return Ok(Events::new(ws.account_id));
     }
     if matches!(action.tool.as_str(), "notes_publish" | "notes_unpublish") {
         return apply_publication(conn, action, by).await;
@@ -140,22 +137,16 @@ pub(super) async fn apply_now(
     apply_workspace(conn, action, ws, None, None, overwrite).await
 }
 
-/// The change of a workflow's fixed step, saved as its run makes it, under
-/// the action's row lock. The member chose the tool and its arguments, so
-/// another service's tool is called too. Only `fixed_step::run` calls this,
+/// The workspace change of a workflow's fixed step, saved as its run makes
+/// it, under the action's row lock. Only `fixed_step::save_now` calls this,
 /// for a tool its own rule lets through.
 pub(super) async fn apply_fixed(
-    pool: &PgPool,
     conn: &mut PgConnection,
     action: &Action,
     ws: &Ws,
 ) -> Result<Events, Failure> {
     if let Some(refusal) = action.decided() {
         return Err(Failure::Refused(refusal));
-    }
-    if action.remote() {
-        apply_remote(pool, conn, action).await?;
-        return Ok(Events::new(ws.account_id));
     }
     let applied = apply_workspace(conn, action, ws, None, None, Overwrite::Unchecked).await?;
     Ok(applied.0)
@@ -927,13 +918,43 @@ async fn finish(
     Ok(())
 }
 
-/// `apply_remote`: the call goes to the user's server while the action is
-/// locked, as in Rails.
-async fn apply_remote(
-    pool: &PgPool,
+/// What the member sees while nobody knows whether `service` made a change.
+pub(super) fn not_confirmed(service: &str) -> String {
+    format!(
+        "{service} didn’t confirm this change. If it’s already there, dismiss it. If not, accept it again."
+    )
+}
+
+/// A change of another service, marked on its row as being saved.
+pub(super) struct Claimed {
+    action: Uuid,
+    server: servers::Stored,
+    tool: String,
+    arguments: Value,
+    /// Its `send_started_at`, which no other call of the change has.
+    at: NaiveDateTime,
+    /// The run whose change the member accepted.
+    accepted: Option<Uuid>,
+}
+
+/// Marks `action`, locked in `conn`'s transaction, as being saved. Once that
+/// is committed, `call_claimed` calls the service. A mark that a crash or a
+/// restart left ends as one of a message does (`reply::Claim`). `again`: the
+/// member repeats a call after seeing that its result is not known.
+pub(super) async fn claim_remote(
     conn: &mut PgConnection,
     action: &Action,
-) -> Result<(), Failure> {
+    accepted: Option<Uuid>,
+    again: bool,
+) -> Result<Claimed, Failure> {
+    if let Some(refusal) = action.decided() {
+        return Err(Failure::Refused(refusal));
+    }
+    match action.claim() {
+        Claim::Sending => return Err(refused(BEING_SAVED)),
+        Claim::Unconfirmed if !again => return Err(Failure::Refused(action.not_confirmed())),
+        _ => {}
+    }
     let (server_id, remote_name) = action
         .tool
         .split_once("__")
@@ -942,7 +963,7 @@ async fn apply_remote(
         Some(id) => servers::load(conn, id).await?,
         None => None,
     };
-    let Some((server, owner)) = loaded
+    let Some((server, _)) = loaded
         .filter(|(server, owner)| server.id.to_string() == server_id && *owner == action.user_id)
     else {
         return Err(refused("The server for this change was removed."));
@@ -953,44 +974,98 @@ async fn apply_remote(
             server.name()
         )));
     }
-    let _ = owner;
-    let called = servers::call_tool(pool, &server, remote_name, action.arguments.clone()).await?;
-    let called = match server.reached().is_some_and(Service::mail) {
-        true => mail::answer(&server, called)
-            .map(|text| (text, false))
-            .map_err(|failed| failed.message),
-        false => called,
-    };
-    let now = time::now();
-    let applied = format!(
-        "UPDATE ai_actions SET status = $2, applied_at = $3, result = $4, error = $5, \
-         updated_at = $3 WHERE id = $1 AND {VALID}"
-    );
-    let failed = format!(
-        "UPDATE ai_actions SET status = 'failed', error = $2, updated_at = $3 \
+    let at = time::now();
+    let marked = sqlx::query(&format!(
+        "UPDATE ai_actions SET send_started_at = $2, error = NULL, updated_at = $2 \
          WHERE id = $1 AND {VALID}"
-    );
-    let query = match called {
-        Ok((text, error)) => sqlx::query(&applied)
-            .bind(action.id)
-            .bind(
-                if error {
-                    ActionStatus::Failed
-                } else {
-                    ActionStatus::Applied
-                }
-                .as_str(),
+    ))
+    .bind(action.id)
+    .bind(at)
+    .execute(&mut *conn)
+    .await?;
+    saved(&marked)?;
+    Ok(Claimed {
+        action: action.id,
+        tool: remote_name.to_string(),
+        arguments: action.arguments.clone(),
+        server,
+        at,
+        accepted,
+    })
+}
+
+/// Calls the service of a committed claim, holding no connection meanwhile,
+/// and writes how it ended. A result nobody knows leaves the change waiting
+/// with its mark, so that nothing repeats the call unasked.
+pub(super) async fn call_claimed(pool: &PgPool, claimed: Claimed) -> Result<(), ApiError> {
+    let pool = pool.clone();
+    // Its own task: a client that goes away does not stop the outcome from
+    // being written.
+    tokio::spawn(async move {
+        let Claimed { server, tool, .. } = &claimed;
+        let called = servers::call(&pool, server, tool, claimed.arguments.clone()).await?;
+        if let Err(failed) = &called
+            && failed.unknown
+        {
+            tracing::warn!(action = %claimed.action, error = %failed.message, "a service did not confirm a change");
+            sqlx::query(
+                "UPDATE ai_actions SET error = $3, updated_at = $4 \
+                 WHERE id = $1 AND send_started_at = $2 AND status = 'proposed'",
             )
-            .bind(now)
-            .bind(json!({ "text": kept(remote_name, &text).chars().take(RESULT_LIMIT).collect::<String>() }))
-            .bind(error.then(|| text.chars().take(500).collect::<String>())),
-        Err(message) => sqlx::query(&failed)
-            .bind(action.id)
-            .bind(message.chars().take(500).collect::<String>())
-            .bind(now),
-    };
-    let done = query.execute(&mut *conn).await?;
-    Ok(saved(&done)?)
+            .bind(claimed.action)
+            .bind(claimed.at)
+            .bind(not_confirmed(server.name()))
+            .bind(time::now())
+            .execute(&pool)
+            .await?;
+            return Ok(());
+        }
+        let called = called.map_err(|failed| failed.message);
+        let called = match server.reached().is_some_and(Service::mail) {
+            true => mail::answer(server, called)
+                .map(|text| (text, false))
+                .map_err(|failed| failed.message),
+            false => called,
+        };
+        let shortened = |text: &str| servers::first(text, 500);
+        let (error, answer) = match called {
+            Ok((text, false)) => (None, Some(text)),
+            Ok((text, true)) => (Some(shortened(&text)), Some(text)),
+            Err(message) => (Some(shortened(&message)), None),
+        };
+        let status = match error {
+            Some(_) => ActionStatus::Failed,
+            None => ActionStatus::Applied,
+        };
+        let result =
+            answer.map(|text| json!({ "text": servers::first(kept(tool, &text), RESULT_LIMIT) }));
+        let now = time::now();
+        let mut conn = pool.acquire().await?;
+        // Whatever happened to the change meanwhile, one that was made is
+        // recorded as made.
+        sqlx::query(
+            "UPDATE ai_actions SET status = $3, result = COALESCE($4, result), error = $5, \
+             applied_at = CASE WHEN $4 IS NULL THEN applied_at ELSE $6 END, \
+             send_started_at = NULL, updated_at = $6 \
+             WHERE id = $1 AND send_started_at = $2 AND (status = 'proposed' OR $3 = 'applied')",
+        )
+        .bind(claimed.action)
+        .bind(claimed.at)
+        .bind(status.as_str())
+        .bind(result)
+        .bind(error)
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+        // The change is made and recorded, so a failure here is not the
+        // member's to see.
+        if let Err(error) = super::auto_offer::after_accept(&mut conn, claimed.accepted).await {
+            tracing::error!(action = %claimed.action, error = %error.body(), "the offer to run on Auto could not be checked");
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
 }
 
 /// `snapshot`: what a change will replace, read before it runs; `None` for
