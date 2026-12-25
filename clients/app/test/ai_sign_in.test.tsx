@@ -26,7 +26,7 @@ function world(offer: Partial<Extract<AiBlock, { type: "sign_in" }>> = {}) {
   const ai = fakeAi(fakeServer({ aiEnabled: true }), []);
   const runs: AiRun[] = [];
   const asked: Record<string, any>[] = [];
-  const it = { runs, asked, signedIn: false, refuse: null as string | null, session: memoryStorage(), store: null as unknown as Store };
+  const it = { runs, asked, checks: 0, signedIn: false, refuse: null as string | null, session: memoryStorage(), store: null as unknown as Store };
   const persisted = memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" });
   const add = (body: Record<string, any>) => {
     const id = `r${runs.length + 1}`;
@@ -37,6 +37,7 @@ function world(offer: Partial<Extract<AiBlock, { type: "sign_in" }>> = {}) {
   const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     const path = new URL(String(url)).pathname.replace(/^\/api\/v1/, "");
     if (path === "/ai/settings") {
+      it.checks += 1;
       const gmail = { id: "s1", name: "Gmail", enabled: true, status: it.signedIn ? "ready" : "needs_sign_in", last_error: null, tools: it.signedIn ? [{ name: "search" }] : [] };
       return json({ ai_enabled: true, ready: true, providers: [], servers: [gmail], ai_instructions: "" });
     }
@@ -144,6 +145,29 @@ describe("a sign-in offered in an answer", () => {
     back();
     await wait();
     expect(w.asked).toHaveLength(2);
+  });
+
+  it("checks every 5 seconds during the sign-in, and stops once the member is back without it", async () => {
+    const w = start();
+    await ask(w);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await pressSignIn();
+      const before = w.checks;
+      vi.advanceTimersByTime(5000);
+      await vi.waitFor(() => expect(w.checks).toBe(before + 1));
+      await wait();
+
+      back();
+      await says("Sign-in not finished");
+      await wait();
+      const after = w.checks;
+      vi.advanceTimersByTime(5000);
+      await wait();
+      expect(w.checks).toBe(after);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("goes on after the sign-in replaced the page", async () => {
