@@ -115,7 +115,8 @@ pub(crate) async fn notify_member(
 
 /// Adds `title` to the notice that `run` already gave `user` with
 /// `notify_me`, while they have not read it, so that one run gives one
-/// notification with a count. One that was already delivered alerts again.
+/// notification with a count. One that was already delivered alerts again,
+/// once: `more` marks that it did, and tells a device that it has new text.
 /// Answers its id; `None` when there is none.
 pub(crate) async fn add_to_notice(
     conn: &mut PgConnection,
@@ -148,15 +149,17 @@ pub(crate) async fn add_to_notice(
     let first: String = first.chars().take(150).collect();
     let counted = format!("{first} and {} more", others.len());
     let body = joined(body.as_deref().unwrap_or_default(), &others);
-    let held: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM notification_holds \
-         WHERE notification_id = $1 AND user_id = $2 AND released_at IS NULL)",
+    let alerts: bool = sqlx::query_scalar(
+        "SELECT NOT COALESCE(data, '{}'::jsonb) ? 'more' \
+         AND NOT EXISTS (SELECT 1 FROM notification_holds \
+         WHERE notification_id = $1 AND user_id = $2 AND released_at IS NULL) \
+         FROM notifications WHERE id = $1",
     )
     .bind(id)
     .bind(user)
     .fetch_one(&mut *conn)
     .await?;
-    if !held {
+    if alerts {
         sqlx::query(
             "UPDATE notifications SET created_at = $2, \
              data = COALESCE(data, '{}'::jsonb) || jsonb_build_object('more', $3::int) \
@@ -175,7 +178,7 @@ pub(crate) async fn add_to_notice(
         hold(conn, account, *id).await?;
     }
     reword(conn, account, *id, &counted, Some(&body), None).await?;
-    if !held {
+    if alerts {
         push::enqueue(conn, *id, None).await?;
     }
     Ok(Some(*id))
