@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::outbound::{self, Refused};
 use crate::queue::{self, Failure, Job};
 use crate::routes::{calendar, focus, pages, routines, tasks};
-use crate::{ApiError, encryption, jobs, time};
+use crate::{ApiError, encryption, integrations, jobs, time};
 
 pub const EVENTS: &[&str] = &[
     "task.created",
@@ -167,29 +167,24 @@ impl Events {
             }
         }
         if !self.pushes.is_empty() {
-            let connected: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM connections WHERE account_id = $1 AND status IN ('connected', 'error'))",
-            )
-            .bind(self.account_id)
-            .fetch_one(&mut *tx)
-            .await?;
-            if connected {
-                for push in &self.pushes {
+            let changes: Vec<Value> = self
+                .pushes
+                .iter()
+                .map(|push| {
                     let changed: &[&str] = if push.status_changed {
                         &["status"]
                     } else {
                         &[]
                     };
-                    let args = json!({
-                        "account_id": self.account_id,
+                    json!({
                         "record_type": push.record_type,
                         "record_id": push.id,
                         "action": push.action,
                         "changed": changed,
-                    });
-                    queue::enqueue(&mut tx, Job::new(jobs::PUSH, args).attempts(5)).await?;
-                }
-            }
+                    })
+                })
+                .collect();
+            integrations::queue_pushes(&mut tx, self.account_id, &changes).await?;
         }
         tx.commit().await
     }
