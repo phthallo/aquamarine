@@ -97,6 +97,9 @@ jobs:
       AQUAMARINE_GITHUB_APP_CLIENT_ID: contract-github-app-id
       AQUAMARINE_GITHUB_APP_CLIENT_SECRET: contract-github-app-secret
       AQUAMARINE_GITHUB_APP_SLUG: contract-aquamarine
+      # The stand-in for both services in tests/cases/sync_retries.rs.
+      AQUAMARINE_TODOIST_SYNC_URL: http://127.0.0.1:28787/todoist
+      AQUAMARINE_SLACK_API_URL: http://127.0.0.1:28787/slack
       # Not a secret: the example key printed in RFC 8291, for the push cases.
       AQUAMARINE_VAPID_PRIVATE_KEY: yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw
       AQUAMARINE_VAPID_SUBJECT: mailto:contract@example.com

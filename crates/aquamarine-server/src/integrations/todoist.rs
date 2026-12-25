@@ -5,12 +5,14 @@ use axum::http::HeaderMap;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
-use sqlx::PgPool;
+use sha2::{Digest, Sha256};
+use sqlx::{PgConnection, PgPool};
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use super::{
-    Body, BoxFut, Connection, Error, Link, OAuth, Provider, Pushed, Revoke, header_text,
-    hmac_sha256, mark_outside, payload_text, request, truncate, truthy, wrote,
+    Body, BoxFut, Connection, Error, Link, OAuth, Provider, Pushed, Revoke, api, header_text,
+    hmac_sha256, mark_outside, payload_text, record_exists, request, truncate, truthy, wrote,
 };
 use crate::changes::Changes;
 use crate::routes::connections::credentials;
@@ -56,7 +58,7 @@ async fn sync(
     }
     let answer = request(
         "POST",
-        SYNC_URL.into(),
+        api("AQUAMARINE_TODOIST_SYNC_URL", SYNC_URL),
         Some(connection.access()),
         Body::Form(form),
         UNREACHABLE,
@@ -90,11 +92,22 @@ async fn pull(pool: &PgPool, ws: &Ws, connection: Connection) -> Result<(), Erro
     let connection = connection.ensure_fresh(pool).await?;
     let cursor = connection.cursor().unwrap_or("*").to_string();
     let response = sync(&connection, &cursor, &["items", "projects"], &[]).await?;
+    // `response` was read before these were deleted, so it can still hold them.
+    let mut gone = Vec::new();
     for remote in array(response.get("projects")) {
-        apply_project(pool, ws, &connection, remote).await?;
+        let external_id = format!("project:{}", text(remote.get("id")));
+        gone.extend(finish_adds(pool, ws, &connection, &external_id).await?);
+        if !gone.contains(&external_id) {
+            apply_project(pool, ws, &connection, remote).await?;
+        }
     }
+    let inbox = OnceCell::new();
     for remote in array(response.get("items")) {
-        apply_item(pool, ws, &connection, remote).await?;
+        let external_id = format!("item:{}", text(remote.get("id")));
+        gone.extend(finish_adds(pool, ws, &connection, &external_id).await?);
+        if !gone.contains(&external_id) {
+            apply_item(pool, ws, &connection, remote, &inbox).await?;
+        }
     }
     let token = response
         .get("sync_token")
@@ -211,11 +224,23 @@ async fn apply_project(
     Ok(())
 }
 
+/// The id of Todoist's Inbox. A pull from a cursor doesn't have it, since the
+/// Inbox itself seldom changes.
+async fn inbox_id(connection: &Connection) -> Result<String, Error> {
+    let response = sync(connection, "*", &["projects"], &[]).await?;
+    let inbox = array(response.get("projects"))
+        .into_iter()
+        .find(|project| truthy(project.get("inbox_project")));
+    Ok(text(inbox.and_then(|project| project.get("id"))))
+}
+
+/// `inbox` keeps [`inbox_id`] for the other items of a pull.
 pub(super) async fn apply_item(
     pool: &PgPool,
     ws: &Ws,
     connection: &Connection,
     remote: &Value,
+    inbox: &OnceCell<String>,
 ) -> Result<(), Error> {
     let external_id = format!("item:{}", text(remote.get("id")));
     let mut tx = pool.begin().await?;
@@ -257,7 +282,11 @@ pub(super) async fn apply_item(
         .map(params::to_s);
     task.f.title = Some(truncate(&text(remote.get("content")), 300));
     task.f.notes = Some(text(remote.get("description")));
-    if project.is_some() {
+    // Todoist keeps a task without a project in its Inbox.
+    let stays = project.is_some()
+        && before.as_ref().is_some_and(|b| b.f.project_id.is_none())
+        && *inbox.get_or_try_init(|| inbox_id(connection)).await? == text(remote.get("project_id"));
+    if project.is_some() && !stays {
         task.f.project_id = project;
     }
     task.f.priority = Some(priority_from(
@@ -312,20 +341,27 @@ async fn push(
 ) -> Result<(), Error> {
     match pushed.record_type.as_str() {
         "Task" => push_task(pool, ws, connection, pushed).await,
-        "Project" => push_project(pool, connection, pushed).await,
+        "Project" => push_project(pool, ws, connection, pushed).await,
         _ => Ok(()),
     }
 }
 
-/// `Sync#command`.
-fn command(kind: &str, temp_id: Option<&str>, args: Map<String, Value>) -> Value {
+/// `Sync#command`. Todoist does the commands with one `id` once, for 14 days.
+fn command(kind: &str, id: Uuid, args: Map<String, Value>) -> Value {
     let args: Map<String, Value> = args.into_iter().filter(|(_, v)| !v.is_null()).collect();
-    let mut command = json!({ "type": kind, "uuid": Uuid::new_v4().to_string() });
-    if let Some(temp_id) = temp_id {
-        command["temp_id"] = json!(temp_id);
-    }
-    command["args"] = Value::Object(args);
-    command
+    json!({ "type": kind, "uuid": id, "args": args })
+}
+
+/// The id of the command of a `kind` that sends a change, the same in every
+/// retry.
+fn command_id(change_id: Uuid, kind: &str) -> Uuid {
+    let hash = Sha256::new()
+        .chain_update(change_id.as_bytes())
+        .chain_update(kind)
+        .finalize();
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&hash[..16]);
+    uuid::Builder::from_random_bytes(bytes).into_uuid()
 }
 
 fn args(pairs: &[(&str, Value)]) -> Map<String, Value> {
@@ -336,13 +372,30 @@ fn args(pairs: &[(&str, Value)]) -> Map<String, Value> {
 }
 
 /// `Sync#run`: sends the commands and keeps the new sync token.
-async fn run(
-    pool: &PgPool,
-    connection: &Connection,
-    commands: Vec<Value>,
-) -> Result<Map<String, Value>, Error> {
+async fn run(pool: &PgPool, connection: &Connection, commands: Vec<Value>) -> Result<(), Error> {
     let cursor = connection.cursor().unwrap_or("*").to_string();
     let response = sync(connection, &cursor, &[], &commands).await?;
+    accepted(&response)?;
+    keep_cursor(pool, connection, &response).await
+}
+
+async fn keep_cursor(
+    pool: &PgPool,
+    connection: &Connection,
+    response: &Map<String, Value>,
+) -> Result<(), Error> {
+    if let Some(token) = response
+        .get("sync_token")
+        .filter(|v| params::present(v))
+        .map(params::to_s)
+    {
+        connection.save_cursor(pool, &token).await?;
+    }
+    Ok(())
+}
+
+/// Fails when Todoist rejected one of the commands.
+fn accepted(response: &Map<String, Value>) -> Result<(), Error> {
     let failed = response
         .get("sync_status")
         .and_then(Value::as_object)
@@ -356,22 +409,7 @@ async fn run(
             "Todoist rejected a change: {shown}"
         )));
     }
-    if let Some(token) = response
-        .get("sync_token")
-        .filter(|v| params::present(v))
-        .map(params::to_s)
-    {
-        connection.save_cursor(pool, &token).await?;
-    }
-    Ok(response)
-}
-
-fn remote_id(response: &Map<String, Value>, temp_id: &str) -> Option<String> {
-    response
-        .get("temp_id_mapping")
-        .and_then(|m| m.get(temp_id))
-        .filter(|v| !v.is_null() && *v != &Value::Bool(false))
-        .map(params::to_s)
+    Ok(())
 }
 
 /// `Sync#item_args`.
@@ -389,6 +427,221 @@ fn item_args(task: &Stored) -> Map<String, Value> {
     ])
 }
 
+/// What [`add`] did.
+enum Added {
+    /// Added the record as it is now.
+    Now,
+    /// An earlier attempt may have added it, and its text can have changed
+    /// since.
+    Before,
+    /// The record is deleted here by now, so it was deleted in Todoist too,
+    /// where it had this external id.
+    Gone(String),
+}
+
+/// Adds the record in Todoist and links it. `pulling` when a pull calls this:
+/// it has changes of the old cursor left to save, so the new one isn't kept.
+async fn add(
+    pool: &PgPool,
+    ws: &Ws,
+    connection: &Connection,
+    record_type: &str,
+    id: Uuid,
+    pulling: bool,
+) -> Result<Added, Error> {
+    // Saved before the request, so that it outlives a lost answer.
+    let first = sqlx::query(
+        "INSERT INTO sync_adds (connection_id, record_type, record_id, add_id, created_at) \
+         VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+    )
+    .bind(connection.id)
+    .bind(record_type)
+    .bind(id)
+    .bind(Uuid::new_v4())
+    .bind(time::now())
+    .execute(pool)
+    .await?
+    .rows_affected()
+        == 1;
+    // Locked until the link is saved, so that no other job or pull takes the
+    // record for one that isn't linked.
+    let mut tx = pool.begin().await?;
+    let add_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT add_id FROM sync_adds \
+         WHERE connection_id = $1 AND record_type = $2 AND record_id = $3 FOR UPDATE",
+    )
+    .bind(connection.id)
+    .bind(record_type)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(add_id) = add_id else {
+        return Ok(Added::Before);
+    };
+    let linked = Link::for_record(&mut tx, connection.id, record_type, id)
+        .await?
+        .is_some();
+    let mut added = Added::Before;
+    let mut answer = None;
+    let mut outcome = Ok(());
+    if !linked {
+        let (kind, fields) = add_args(&mut tx, ws, connection, record_type, id).await?;
+        let gone = !record_exists(&mut tx, record_type, id).await?;
+        let mut add = command(kind, add_id, fields);
+        add["temp_id"] = json!(add_id);
+        let cursor = connection.cursor().unwrap_or("*");
+        let mut response = sync(connection, cursor, &[], &[add]).await?;
+        outcome = accepted(&response);
+        if outcome.is_ok() {
+            let remote = response
+                .get("temp_id_mapping")
+                .and_then(|m| m.get(add_id.to_string()))
+                .filter(|v| !v.is_null())
+                .map(params::to_s)
+                .ok_or_else(|| Error::Provider("Todoist sent no id for a new record.".into()))?;
+            let prefix = kind.trim_end_matches("_add");
+            let external_id = format!("{prefix}:{remote}");
+            if gone {
+                // Before the row in `sync_adds` goes, so that a delete that
+                // fails is sent again.
+                let kind = format!("{prefix}_delete");
+                let id = command_id(add_id, &kind);
+                let delete = command(&kind, id, args(&[("id", json!(remote))]));
+                response = sync(connection, cursor, &[], &[delete]).await?;
+                outcome = accepted(&response);
+                added = Added::Gone(external_id);
+            } else {
+                Link::create(&mut tx, connection, record_type, id, &external_id, false).await?;
+                if first {
+                    added = Added::Now;
+                }
+            }
+            answer = Some(response);
+        }
+    }
+    sqlx::query(
+        "DELETE FROM sync_adds WHERE connection_id = $1 AND record_type = $2 AND record_id = $3",
+    )
+    .bind(connection.id)
+    .bind(record_type)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    outcome?;
+    if !pulling && let Some(answer) = &answer {
+        keep_cursor(pool, connection, answer).await?;
+    }
+    Ok(added)
+}
+
+/// The command that adds the record and its text.
+async fn add_args(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    connection: &Connection,
+    record_type: &str,
+    id: Uuid,
+) -> Result<(&'static str, Map<String, Value>), Error> {
+    // Todoist needs a name, also for a record that is deleted here by now
+    // and only added to learn the id of the one to delete there.
+    const GONE: &str = "Deleted";
+    if record_type == "Project" {
+        let name: Option<String> = sqlx::query_scalar("SELECT name FROM projects WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&mut *conn)
+            .await?
+            .flatten();
+        let name = name.unwrap_or_else(|| GONE.into());
+        return Ok(("project_add", args(&[("name", json!(name))])));
+    }
+    let Ok(task) = tasks::find(&mut *conn, ws, &id.to_string()).await else {
+        return Ok(("item_add", args(&[("content", json!(GONE))])));
+    };
+    let mut item = item_args(&task);
+    if let Some(project) = task.f.project_id
+        && let Some(link) = Link::for_record(conn, connection.id, "Project", project).await?
+    {
+        item.insert(
+            "project_id".into(),
+            json!(link.external_id.trim_start_matches("project:")),
+        );
+    }
+    Ok(("item_add", item))
+}
+
+/// Before a pull takes something without a link for new: it may be a record
+/// whose add was answered, but the answer was lost. Returns the external ids
+/// of those that are deleted here by now.
+async fn finish_adds(
+    pool: &PgPool,
+    ws: &Ws,
+    connection: &Connection,
+    external_id: &str,
+) -> Result<Vec<String>, Error> {
+    let adding: Vec<(String, Uuid)> = sqlx::query_as(
+        "SELECT record_type, record_id FROM sync_adds WHERE connection_id = $1 AND NOT EXISTS \
+         (SELECT 1 FROM sync_links WHERE connection_id = $1 AND external_id = $2) \
+         ORDER BY created_at",
+    )
+    .bind(connection.id)
+    .bind(external_id)
+    .fetch_all(pool)
+    .await?;
+    let mut gone = Vec::new();
+    for (record_type, id) in adding {
+        if let Added::Gone(id) = add(pool, ws, connection, &record_type, id, true).await? {
+            gone.push(id);
+        }
+    }
+    Ok(gone)
+}
+
+/// The link of a pushed record, which is added first when it has none and
+/// `adds` says so. `None` when nothing is left to send.
+async fn linked(
+    pool: &PgPool,
+    ws: &Ws,
+    connection: &Connection,
+    pushed: &Pushed,
+    adds: bool,
+) -> Result<Option<Link>, Error> {
+    let find = async || {
+        let mut conn = pool.acquire().await?;
+        Link::for_record(
+            &mut conn,
+            connection.id,
+            &pushed.record_type,
+            pushed.record_id,
+        )
+        .await
+    };
+    if let Some(link) = find().await? {
+        return Ok(Some(link));
+    }
+    let adds = if pushed.action == "deleted" {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM sync_adds \
+             WHERE connection_id = $1 AND record_type = $2 AND record_id = $3)",
+        )
+        .bind(connection.id)
+        .bind(&pushed.record_type)
+        .bind(pushed.record_id)
+        .fetch_one(pool)
+        .await?
+    } else {
+        adds
+    };
+    if !adds {
+        return Ok(None);
+    }
+    let (record_type, id) = (&pushed.record_type, pushed.record_id);
+    match add(pool, ws, connection, record_type, id, false).await? {
+        Added::Before => Ok(find().await?),
+        Added::Now | Added::Gone(_) => Ok(None),
+    }
+}
+
 async fn push_task(
     pool: &PgPool,
     ws: &Ws,
@@ -396,95 +649,54 @@ async fn push_task(
     pushed: &Pushed,
 ) -> Result<(), Error> {
     let connection = connection.ensure_fresh(pool).await?;
+    let adds = params::boolean(&connection.setting("push_tasks")).unwrap_or(false);
+    let Some(link) = linked(pool, ws, &connection, pushed, adds).await? else {
+        return Ok(());
+    };
+    let id = json!(link.external_id.trim_start_matches("item:"));
+    let send = |kind: &str, args| command(kind, command_id(pushed.change_id, kind), args);
     let mut conn = pool.acquire().await?;
-    let link = Link::for_record(&mut conn, connection.id, "Task", pushed.record_id).await?;
     if pushed.action == "deleted" {
-        let Some(link) = link else {
-            return Ok(());
-        };
-        let id = link.external_id.trim_start_matches("item:").to_string();
-        run(
-            pool,
-            &connection,
-            vec![command("item_delete", None, args(&[("id", json!(id))]))],
-        )
-        .await?;
+        let delete = send("item_delete", args(&[("id", id)]));
+        run(pool, &connection, vec![delete]).await?;
         Link::destroy(&mut conn, link.id).await?;
         return Ok(());
     }
     let Ok(task) = tasks::find(&mut conn, ws, &pushed.record_id.to_string()).await else {
         return Ok(());
     };
-    match link {
-        Some(link) => {
-            let id = link.external_id.trim_start_matches("item:").to_string();
-            let mut update = item_args(&task);
-            update.insert("id".into(), json!(id));
-            let mut list = vec![command("item_update", None, update)];
-            if pushed.status_changed {
-                let kind = if task.closed() {
-                    "item_complete"
-                } else {
-                    "item_uncomplete"
-                };
-                list.push(command(kind, None, args(&[("id", json!(id))])));
-            }
-            run(pool, &connection, list).await?;
-            Link::touch(&mut conn, link.id, false, None).await?;
-        }
-        None => {
-            if !params::boolean(&connection.setting("push_tasks")).unwrap_or(false) {
-                return Ok(());
-            }
-            let temp_id = Uuid::new_v4().to_string();
-            let mut add = item_args(&task);
-            if let Some(project) = task.f.project_id
-                && let Some(project_link) =
-                    Link::for_record(&mut conn, connection.id, "Project", project).await?
-            {
-                add.insert(
-                    "project_id".into(),
-                    json!(project_link.external_id.trim_start_matches("project:")),
-                );
-            }
-            let response = run(
-                pool,
-                &connection,
-                vec![command("item_add", Some(&temp_id), add)],
-            )
-            .await?;
-            let Some(remote) = remote_id(&response, &temp_id) else {
-                return Ok(());
-            };
-            Link::create(
-                &mut conn,
-                &connection,
-                "Task",
-                task.id,
-                &format!("item:{remote}"),
-                false,
-            )
-            .await?;
-        }
+    let mut update = item_args(&task);
+    update.insert("id".into(), id.clone());
+    let mut list = vec![send("item_update", update)];
+    if pushed.status_changed {
+        let kind = if task.closed() {
+            "item_complete"
+        } else {
+            "item_uncomplete"
+        };
+        list.push(send(kind, args(&[("id", id)])));
     }
+    run(pool, &connection, list).await?;
+    Link::touch(&mut conn, link.id, false, None).await?;
     Ok(())
 }
 
-async fn push_project(pool: &PgPool, connection: Connection, pushed: &Pushed) -> Result<(), Error> {
+async fn push_project(
+    pool: &PgPool,
+    ws: &Ws,
+    connection: Connection,
+    pushed: &Pushed,
+) -> Result<(), Error> {
     let connection = connection.ensure_fresh(pool).await?;
+    let Some(link) = linked(pool, ws, &connection, pushed, true).await? else {
+        return Ok(());
+    };
+    let id = json!(link.external_id.trim_start_matches("project:"));
+    let send = |kind: &str, args| command(kind, command_id(pushed.change_id, kind), args);
     let mut conn = pool.acquire().await?;
-    let link = Link::for_record(&mut conn, connection.id, "Project", pushed.record_id).await?;
     if pushed.action == "deleted" {
-        let Some(link) = link else {
-            return Ok(());
-        };
-        let id = link.external_id.trim_start_matches("project:").to_string();
-        run(
-            pool,
-            &connection,
-            vec![command("project_delete", None, args(&[("id", json!(id))]))],
-        )
-        .await?;
+        let delete = send("project_delete", args(&[("id", id)]));
+        run(pool, &connection, vec![delete]).await?;
         Link::destroy(&mut conn, link.id).await?;
         return Ok(());
     }
@@ -493,47 +705,8 @@ async fn push_project(pool: &PgPool, connection: Connection, pushed: &Pushed) ->
         .fetch_optional(&mut *conn)
         .await?
         .flatten();
-    match link {
-        Some(link) => {
-            let id = link.external_id.trim_start_matches("project:").to_string();
-            run(
-                pool,
-                &connection,
-                vec![command(
-                    "project_update",
-                    None,
-                    args(&[("id", json!(id)), ("name", json!(name))]),
-                )],
-            )
-            .await?;
-        }
-        None => {
-            let temp_id = Uuid::new_v4().to_string();
-            let response = run(
-                pool,
-                &connection,
-                vec![command(
-                    "project_add",
-                    Some(&temp_id),
-                    args(&[("name", json!(name))]),
-                )],
-            )
-            .await?;
-            let Some(remote) = remote_id(&response, &temp_id) else {
-                return Ok(());
-            };
-            Link::create(
-                &mut conn,
-                &connection,
-                "Project",
-                pushed.record_id,
-                &format!("project:{remote}"),
-                false,
-            )
-            .await?;
-        }
-    }
-    Ok(())
+    let update = send("project_update", args(&[("id", id), ("name", json!(name))]));
+    run(pool, &connection, vec![update]).await
 }
 
 /// `TodoistWebhooksController#verify_signature`: the base64 HMAC-SHA256 of
