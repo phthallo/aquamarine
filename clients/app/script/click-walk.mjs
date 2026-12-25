@@ -187,6 +187,38 @@ const installPeople = (context, url, seeded) => installExtension(context, url, s
 // reading measure.
 const SCREENS = ["today", "tasks", "calendar", "pages", "routines", "focus", "settings", "server-stats", "activity", "workflows", "workflows?tab=agents", "search", "view", "tag/errand"];
 
+// Where the open extension view's iframe is and what it drew, or the reason
+// it drew nothing within 30 s. Moving an iframe in the page detaches its
+// Playwright frame, so each try looks the frame up again.
+async function measureView(page) {
+  const deadline = Date.now() + 30000;
+  // Playwright takes a timeout of 0 as no limit.
+  const left = () => Math.max(1, deadline - Date.now());
+  const frames = new Set();
+  while (Date.now() < deadline) {
+    try {
+      // The app hides the iframe until its first render, so an empty one is only attached.
+      const handle = await page.waitForSelector(".main .page.ext-view iframe", { state: "attached", timeout: left() });
+      const frame = await handle.contentFrame();
+      if (frame) {
+        frames.add(frame);
+        // Under the tabs of Collections, a view's own header is hidden.
+        await frame.waitForSelector(".ext-html > :not([hidden])", { timeout: left() });
+        await page.waitForTimeout(500);
+        const at = await handle.boundingBox();
+        const got = await frame.evaluate(() => {
+          const blocks = [...document.querySelectorAll(".ext-html > *")].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
+          return { left: blocks[0].left, right: blocks[0].right, widest: Math.max(...blocks.map((b) => b.right)) };
+        });
+        if (at) return { at, got };
+      }
+    } catch { /* timed out or detached: the loop decides */ }
+    await page.waitForTimeout(100);
+  }
+  const replaced = frames.size - 1;
+  return { reason: replaced < 0 ? "no frame found" : replaced ? `frame replaced ${replaced} times` : "frame present but empty" };
+}
+
 // Every screen in SCREENS and every bundled extension's tab fills a wide
 // pane as Calendar does. In a built-in screen, each block of the page that
 // is not a paragraph (the header, lists, cards, empty states) spans at least
@@ -228,17 +260,12 @@ async function screenWidths(browser, url, seeded) {
     // A fresh load, so the frame measured is this extension's and not the last one's.
     await page.goto(`${url}${appPath}#/ext/${ext.id}`);
     await page.reload();
-    const handle = await page.waitForSelector(".main .page.ext-view iframe", { timeout: 30000 }).catch(() => null);
-    const frame = await handle?.contentFrame();
-    // Under the tabs of Collections, a view's own header is hidden.
-    const drawn = frame && await frame.waitForSelector(".ext-html > :not([hidden])", { timeout: 30000 }).then(() => true, () => false);
-    if (!drawn) { fail(`extension width: ${ext.name} drew nothing at #/ext/${ext.id}`); continue; }
-    await page.waitForTimeout(500);
-    const at = await handle.boundingBox();
-    const got = await frame.evaluate(() => {
-      const blocks = [...document.querySelectorAll(".ext-html > *")].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
-      return { left: blocks[0].left, right: blocks[0].right, widest: Math.max(...blocks.map((b) => b.right)) };
-    });
+    const { at, got, reason } = await measureView(page);
+    if (reason) {
+      fail(`extension width: ${ext.name} drew nothing at #/ext/${ext.id} within 30 s: ${reason}`);
+      await page.screenshot({ path: join(out, `width-${ext.id}.png`) }).catch(() => {});
+      continue;
+    }
     const off = [];
     if (Math.abs(got.left + at.x - want.left) > 1) off.push(`starts at ${Math.round(got.left + at.x)}`);
     if (got.right + at.x < want.right - 1) off.push(`first block ends at ${Math.round(got.right + at.x)}`);
