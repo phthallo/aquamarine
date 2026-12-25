@@ -201,6 +201,14 @@
       "out": "## Journal\n\n**08:45** tea\n\n**08:45:03** walk\n\n**08:46** rain\n"
     },
     {
+      "name": "before one written on a later day",
+      "out": "## Journal\n\n**08:00** coffee\n\n**08:45** walk\n\n**11:15 · 2026-12-20** forgot this\n\n**11:20 · 2026-12-20 · Ana** same\n"
+    },
+    {
+      "name": "after one written on an earlier day",
+      "out": "## Journal\n\n**11:15 · 2026-12-17** pack the tent\n\n**08:45** walk\n\n**14:00** lunch\n"
+    },
+    {
       "name": "at the end when none is later",
       "out": "## Journal\n\n**08:00** coffee\n\n**08:45** walk\n\n## Tasks\n"
     },

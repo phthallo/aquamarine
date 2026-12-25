@@ -52,6 +52,24 @@ pub fn anchor(line: &str) -> Option<&str> {
     (matches!(parts.len(), 2 | 3) && parts.iter().all(|p| digits(p))).then_some(time)
 }
 
+/// When an entry of the note of `day` was written, as its date and time. One
+/// written on another day has that date after its time,
+/// `**HH:MM · YYYY-MM-DD**`.
+fn written_at<'a>(line: &'a str, day: &'a str) -> Option<(&'a str, &'a str)> {
+    let time = anchor(line)?;
+    let date = line[2 + time.len()..].strip_prefix(" · ").and_then(|rest| {
+        let (date, after) = rest.split_at_checked(10)?;
+        (after.starts_with("**") || after.starts_with(" · ")).then_some(date)
+    });
+    let date = date.filter(|d| {
+        d.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            _ => b.is_ascii_digit(),
+        })
+    });
+    Some((date.unwrap_or(day), time))
+}
+
 /// The stamps of the entries in the Journal section that have words, on
 /// their first line or the lines under it up to a blank line.
 fn anchors(body: &str) -> Vec<&str> {
@@ -134,16 +152,16 @@ pub fn line(time: &str, text: &str, author: Option<&str>) -> String {
 /// `body` with `entry` at the end of its Journal section, which is added at
 /// the end of the note when missing.
 pub fn with_entry(body: &str, entry: &str) -> String {
-    insert(body, entry, false)
+    insert(body, entry, None)
 }
 
-/// [`with_entry`], but before the first entry with a later stamp, for an
-/// entry written before it is put in.
-pub fn with_entry_by_stamp(body: &str, entry: &str) -> String {
-    insert(body, entry, true)
+/// [`with_entry`], but before the first entry written later, for an entry
+/// written before it is put in. `day` is the note's date, `YYYY-MM-DD`.
+pub fn with_entry_by_stamp(body: &str, entry: &str, day: &str) -> String {
+    insert(body, entry, Some(day))
 }
 
-fn insert(body: &str, entry: &str, by_stamp: bool) -> String {
+fn insert(body: &str, entry: &str, day: Option<&str>) -> String {
     let lines: Vec<&str> = body.split('\n').collect();
     let Some(start) = lines.iter().position(|l| is_section(l)) else {
         let kept = body.trim_end();
@@ -159,9 +177,9 @@ fn insert(body: &str, entry: &str, by_stamp: bool) -> String {
         .enumerate()
         .position(|(i, l)| i > start && is_heading(l))
         .unwrap_or(lines.len());
-    let stamp = anchor(entry).filter(|_| by_stamp);
-    let later = stamp.and_then(|stamp| {
-        (start + 1..end).find(|&i| anchor(lines[i]).is_some_and(|other| other > stamp))
+    let later = day.and_then(|day| {
+        let at = written_at(entry, day)?;
+        (start + 1..end).find(|&i| written_at(lines[i], day).is_some_and(|other| other > at))
     });
     if let Some(later) = later {
         let mut out = lines[..later].to_vec();

@@ -869,7 +869,7 @@ export abstract class StoreOutbox extends StoreSync {
       const daily = /^\d{4}-\d{2}-\d{2}$/.test(current.title ?? "");
       const merged = entry.copy_uid ? null
         : mergeCanvas ? mergeCanvas(base, mine, theirs)
-          : (daily ? withEntriesOf(base, mine, theirs) : null) ?? withAddedLines(base, theirs, mine) ?? mergeLines(base, mine, theirs)
+          : (daily ? withEntriesOf(base, mine, theirs, current.title!) : null) ?? withAddedLines(base, theirs, mine) ?? mergeLines(base, mine, theirs)
             ?? mergeWords(base, mine, theirs);
       if (this.stale(generation)) throw new Superseded();
       if (merged != null) entry.attrs = { ...entry.attrs, body: merged };

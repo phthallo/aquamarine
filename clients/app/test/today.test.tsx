@@ -477,7 +477,7 @@ describe("today timeline", () => {
     const { server, screen } = await mount({
       preferences: { timezone: "UTC" },
       tasks: [{ id: "t1", title: "Groceries", status: "done", scheduled_at: "2026-11-02T09:00:00Z", completed_at: "2026-11-02T09:30:00Z", tags: [] }],
-      pages: [{ id: "y", title: "2026-11-02", body: "## Journal\n\n**21:00** quiet evening\n", updated_at: "2026-11-02T21:00:00Z" }]
+      pages: [{ id: "y", title: "2026-11-02", body: "## Journal\n\n**00:05 · 2026-11-03** fed the cat\n\n**21:00** quiet evening\n", updated_at: "2026-11-02T21:00:00Z" }]
     });
 
     button(screen.el, "Previous day").click();
@@ -489,7 +489,10 @@ describe("today timeline", () => {
     box.value = "forgot the charger";
     box.dispatchEvent(new InputEvent("input", { bubbles: true }));
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    await vi.waitFor(() => expect(server.state.pages.find((p: { id: string }) => p.id === "y").body).toMatch(/quiet evening\n\n\*\*\d\d:\d\d\*\* forgot the charger/));
+    await vi.waitFor(() => expect(server.state.pages.find((p: { id: string }) => p.id === "y").body).toMatch(/quiet evening\n\n\*\*\d\d:\d\d · \d{4}-\d\d-\d\d\*\* forgot the charger/));
+    // Listed after the day's own entry, whatever its time or place in the note.
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll(".tray-entry")].map((e) => /quiet evening|fed the cat|forgot the charger/.exec(e.textContent!)?.[0])).toEqual(["quiet evening", "fed the cat", "forgot the charger"]));
+    expect(screen.el.querySelectorAll(".tray-entry time")[1]!.textContent).toMatch(/\w+, \d/);
 
     button(screen.el, "Back to today").click();
     await vi.waitFor(() => expect(screen.el.querySelector("header h1")?.textContent).toBe("Today"));
@@ -603,7 +606,7 @@ describe("today timeline", () => {
     box.dispatchEvent(new InputEvent("input", { bubbles: true }));
     await vi.waitFor(() => button(screen.el, "Journal").click());
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    await vi.waitFor(() => expect(server.state.pages.find((p: { title: string }) => p.title === "2026-11-04")?.body).toMatch(/\*\*\d\d:\d\d\*\* dentist at 9/));
+    await vi.waitFor(() => expect(server.state.pages.find((p: { title: string }) => p.title === "2026-11-04")?.body).toMatch(/\*\*\d\d:\d\d · \d{4}-\d\d-\d\d\*\* dentist at 9/));
     await vi.waitFor(() => expect(screen.el.querySelector(".tray-entry")?.textContent).toContain("dentist at 9"));
     screen.dispose!();
   });
@@ -738,6 +741,8 @@ describe("today timeline", () => {
   });
 
   it("opens a reply that waits for a decision, and keeps it folded for the session once folded", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 10, 0));
     const server = fakeServer({ preferences: { timezone: "UTC" } });
     const ai = fakeAi(server, [{ id: "x1", tool: "tasks_create", summary: "Create task “Call the plumber”", arguments: { title: "Call the plumber" }, auto_apply: false }]);
     server.me.user.ai_enabled = true;
@@ -770,6 +775,8 @@ describe("today timeline", () => {
   });
 
   it("folds a reply whose changes saved at once into one line that opens it and undoes them", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 10, 0));
     const server = fakeServer({ preferences: { timezone: "UTC" } });
     const words = "Dinner with Shurui at the noodle place, she's moving to Melbourne in March and wants a hand packing";
     const ai = fakeAi(server, [

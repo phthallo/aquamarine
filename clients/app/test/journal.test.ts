@@ -21,7 +21,7 @@ describe("journal entries in the daily note", () => {
     const text = "plans\r\n## Plan\n**14:00 · Bob** joins\n\n```\n# x\n```";
     const entry = journalEntry(new Date(2026, 10, 21, 9, 5), text);
     expect(entry).toBe("**09:05** plans\n ## Plan\n **14:00 · Bob** joins\n\n```\n # x\n```");
-    const body = withJournalEntry(withJournalEntry("", entry), "**10:00** walk", { byStamp: true });
+    const body = withJournalEntry(withJournalEntry("", entry), "**10:00** walk", "2026-11-21");
     expect(body).toBe(`## Journal\n\n${entry}\n\n**10:00** walk\n`);
     expect(entryAt(body, "09:05", entryText(text).length)).toBe(entry);
   });
@@ -39,6 +39,16 @@ describe("journal entries in the daily note", () => {
   it("names no writer in a workspace of one", () => {
     expect(journalAuthor({ user: { name: "Ben" }, account: {} })).toBeNull();
     expect(journalEntry(new Date(2026, 10, 21, 9, 5), "saw sam at the park", "", undefined, null)).toBe(E);
+  });
+
+  it.each([
+    ["the note's own day", "2026-11-21", null, "**09:05** rain", undefined],
+    ["a later day", "2026-11-20", null, "**09:05 · 2026-11-21** rain", "2026-11-21"],
+    ["a later day, with the writer's name", "2026-11-20", "Ben", "**09:05 · 2026-11-21 · Ben** rain", "2026-11-21"]
+  ])("stamps an entry written on %s", (_, day, author, expected, written) => {
+    const entry = journalEntry(new Date("2026-11-21T09:05:00Z"), "rain", "", "UTC", author, day);
+    expect(entry).toBe(expected);
+    expect(journalEntries(withJournalEntry("", entry))).toEqual([{ anchor: "09:05", written, text: "rain" }]);
   });
 
   // Tasks link to an entry by its stamp, so no two entries share one.
@@ -64,12 +74,14 @@ describe("journal entries in the daily note", () => {
 
   it.each([
     ["between two", "## Journal\n\n**08:00** coffee\n\n**14:00** lunch\n\n## Tasks\n", `## Journal\n\n**08:00** coffee\n\n${E}\n\n**14:00** lunch\n\n## Tasks\n`],
+    ["before one written on a later day", "## Journal\n\n**11:15 · 2026-11-22** forgot this\n", `## Journal\n\n${E}\n\n**11:15 · 2026-11-22** forgot this\n`],
+    ["after one written on an earlier day", "## Journal\n\n**11:15 · 2026-11-19** pack the tent\n\n**14:00** lunch\n", `## Journal\n\n**11:15 · 2026-11-19** pack the tent\n\n${E}\n\n**14:00** lunch\n`],
     ["first, under a line without a stamp", "## Journal\n### Day\n**14:00** lunch\n", `## Journal\n### Day\n\n${E}\n\n**14:00** lunch\n`],
     ["after one of the same minute", `## Journal\n\n**09:05** tea\n\n**09:06** rain\n`, `## Journal\n\n**09:05** tea\n\n${E}\n\n**09:06** rain\n`],
     ["last", "## Journal\n\n**08:00** coffee\n", `## Journal\n\n**08:00** coffee\n\n${E}\n`],
     ["with a later stamp outside the section", "## Plan\n**14:00** lunch\n\n## Journal\n", `## Plan\n**14:00** lunch\n\n## Journal\n\n${E}\n`],
   ])("puts an entry by its stamp %s", (_, body, expected) => {
-    expect(withJournalEntry(body, E, { byStamp: true })).toBe(expected);
+    expect(withJournalEntry(body, E, "2026-11-21")).toBe(expected);
   });
 
   it.each([
@@ -123,7 +135,7 @@ describe("journal entries in the daily note", () => {
     ["the other also wrote outside the section", "Rain\n", "Rain\n", "Rain, then sun\n\n## Journal\n\n**09:05** walk\n", null],
     ["the other added no entry", "Rain\n", "Rain\n\n## Journal\n\n**10:00** desk\n", "Rain, then sun\n", null],
   ])("merges the entries of two devices by their times when %s", (_, base, mine, theirs, merged) => {
-    expect(withEntriesOf(base, mine, theirs)).toBe(merged);
+    expect(withEntriesOf(base, mine, theirs, "2026-11-21")).toBe(merged);
   });
 
   it.each([

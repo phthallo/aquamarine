@@ -121,13 +121,19 @@ export function DayTray(props: {
     }
     return out;
   });
-  // Note entries and unwritten messages in time order, a message kept from
-  // an earlier day first. Stamps are local HH:MM or HH:MM:SS, as
-  // journalEntry writes them.
-  const entries = createMemo(() => [
-    ...journalEntries(page()?.body || "").map((e) => ({ ...e, day: props.date, message: byAnchor().get(e.anchor) })),
-    ...unwritten().map((m) => ({ anchor: `${pad(m.sent.getHours())}:${pad(m.sent.getMinutes())}:${pad(m.sent.getSeconds())}`, day: m.day || props.date, text: m.text, message: m as CaptureMessage | undefined }))
-  ].sort((a, b) => a.day.localeCompare(b.day) || a.anchor.localeCompare(b.anchor)));
+  // In the order they were written, one kept from an earlier day first. The
+  // note's own order can differ, since an entry can be put in late. Stamps are
+  // local HH:MM or HH:MM:SS, as journalEntry writes them.
+  const entries = createMemo(() => {
+    const rows: { anchor: string; written?: string | undefined; day: string; text: string; message: CaptureMessage | undefined }[] =
+      journalEntries(page()?.body || "").map((e) => ({ ...e, day: props.date, message: byAnchor().get(e.anchor) }));
+    for (const m of unwritten()) {
+      const anchor = `${pad(m.sent.getHours())}:${pad(m.sent.getMinutes())}:${pad(m.sent.getSeconds())}`, day = m.day || props.date;
+      rows.push({ anchor, day, text: m.text, message: m });
+    }
+    const order = (e: (typeof rows)[number]) => `${e.day} ${e.written ?? e.day} ${e.anchor}`;
+    return rows.sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0));
+  });
   const last = () => live()[live().length - 1];
   // Workflows asked for by a button press, which has no entry.
   const requested = () => live().filter((m) => m.chip && m.workflow);
@@ -414,7 +420,7 @@ export function DayTray(props: {
       const added = upload(files, current.id);
       uploads = added.uploads;
       const entry = [...added.links, ...addresses.map((a) => a.line), text].filter((line) => line.trim()).join("\n");
-      await props.store.updatePage(current.id, { body: withJournalEntry(body, journalEntry(new Date(), entry, body, props.store.timezone, journalAuthor(props.store.me))) }, { base: body });
+      await props.store.updatePage(current.id, { body: withJournalEntry(body, journalEntry(new Date(), entry, body, props.store.timezone, journalAuthor(props.store.me), date)) }, { base: body });
       if (addresses.length) void import("../saved").then((m) => m.saveWritten(props.store, addresses.map((a) => a.url), current.id)).catch(() => {});
     });
     if (!ok) props.store.attachments.stop(uploads);
@@ -588,7 +594,7 @@ export function DayTray(props: {
         {/* Index keeps an opened entry open while the note changes around it. */}
         <Index each={entries()}>{(e) => (
           <Show when={e().message && replyOf(e().message)}
-            fallback={<Entry store={props.store} nav={props.nav} anchor={e().anchor} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} focusBox={() => input?.focus()} />}>
+            fallback={<Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} focusBox={() => input?.focus()} />}>
             {(run) => {
               // Index can give this row a message with no reply before Show
               // removes it, so what is drawn until then is the last reply.
@@ -598,7 +604,7 @@ export function DayTray(props: {
               }, { message: e().message!, run: run() });
               const f = fold(() => had().message, () => had().run);
               return (
-                <Entry store={props.store} nav={props.nav} anchor={e().anchor} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} focusBox={() => input?.focus()} fold={f}>
+                <Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} focusBox={() => input?.focus()} fold={f}>
                   <Show when={f.open()}>{replyFor(() => had().run, () => e().message === last())}</Show>
                 </Entry>
               );
@@ -768,7 +774,7 @@ interface Fold {
 // One journal entry, its words in full. A message sent this session also
 // shows what became of it, with Undo, and a line under the words that
 // opens its reply.
-function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; anchor: string; text: string; message?: CaptureMessage | undefined; tasks?: Task[] | undefined; focusBox: () => void; fold?: Fold; children?: JSX.Element }) {
+function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; anchor: string; written?: string | undefined; text: string; message?: CaptureMessage | undefined; tasks?: Task[] | undefined; focusBox: () => void; fold?: Fold; children?: JSX.Element }) {
   const store = useStore(props.store);
   const tip = createHoverPopover();
   let check!: HTMLButtonElement;
@@ -787,6 +793,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
   const madeLabel = () => (made() === 1 ? "Task added" : `${made()} tasks added`);
   // A message kept from an earlier day goes to that day's note.
   const earlier = () => { const day = m()?.day; return day && day !== store().today?.date ? day : null; };
+  const dated = () => props.written ?? earlier();
   const notIn = () => `Not in ${earlier() ? `the note for ${fmtDate(noon(earlier()!))}` : "today's note"}`;
   // One sent during a meeting goes to the meeting's note.
   const writtenTo = () => {
@@ -813,8 +820,8 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
   const canBeTask = () => !!m()?.plain && !!parts().words && !m()!.chip && !m()!.tasks && !m()!.failed && (!m()!.links || (m()!.prompt !== "" && sealed.state === "ready" && !sealed()));
   const files = () => <Show when={parts().files.length}><EntryFiles store={props.store} nav={props.nav} names={parts().files} /></Show>;
   return (
-    <div class="tray-entry" classList={{ failed: !!m()?.failed, waiting: m()?.workflow?.state === "ask", earlier: !!earlier() }}>
-      <time>{earlier() ? `${fmtDate(noon(earlier()!))}, ` : ""}{fmtTimeOfDay(props.anchor, store().timeFormat)}</time>
+    <div class="tray-entry" classList={{ failed: !!m()?.failed, waiting: m()?.workflow?.state === "ask", earlier: !!dated() }}>
+      <time>{dated() ? `${fmtDate(noon(dated()!))}, ` : ""}{fmtTimeOfDay(props.anchor, store().timeFormat)}</time>
       <Show when={parts().words} fallback={files()}>{(words) => <p class="tray-said">{linkWords(words().replace(LIST_MARKER, ""))}</p>}</Show>
       <span class="tray-meta">
         <Show when={made()}>

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterAll, afterEach, beforeAll, vi } from "vitest";
+import { describe, it, expect, afterAll, afterEach, beforeAll, beforeEach, vi } from "vitest";
 import { render, cleanup, fireEvent, screen, within } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
@@ -479,6 +479,13 @@ describe("today's tray photos and files", () => {
     delete (URL as { revokeObjectURL?: unknown }).revokeObjectURL;
   });
 
+  // The fake server's today.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 10, 0));
+  });
+  afterEach(() => void vi.useRealTimers());
+
   // `opens`: false when the server can't answer a note's text, or a promise it
   // waits for.
   async function tray({ encrypted = false, date = "2026-11-03", opens = true as boolean | Promise<void> } = {}) {
@@ -578,7 +585,7 @@ describe("today's tray photos and files", () => {
     send(box);
     await vi.waitFor(() => expect(server.state.attachments).toHaveLength(1));
     await store.flush();
-    expect(body("p0")).toMatch(/^## Journal\n+\*\*\d\d:\d\d\*\* !\[\[ridge\.png\]\]\n?$/);
+    expect(body("p0")).toMatch(/^## Journal\n+\*\*\d\d:\d\d · \d{4}-\d\d-\d\d\*\* !\[\[ridge\.png\]\]\n?$/);
     expect(body("p1")).toBe("## Journal\n");
     store.stop();
   });

@@ -257,8 +257,8 @@ export function withFileLine(entry: string, link: string, at: number) {
 
 // The body with the file `link` back as line `at` of `entry`, however its words
 // read now, and that entry. `alone`: the entry held only the file and left the
-// note with it.
-export function withFileBack(body: string, entry: string, link: string, at: number, alone: boolean) {
+// note with it. `day`: the title of the note, its date when it is a daily one.
+export function withFileBack(body: string, entry: string, link: string, at: number, alone: boolean, day: string) {
   const anchor = entryAnchor(entry)!;
   const now = alone ? null : entryAt(body, anchor, -1);
   if (now) {
@@ -270,7 +270,7 @@ export function withFileBack(body: string, entry: string, link: string, at: numb
   let time = anchor;
   for (let s = 0; used.has(time) && s < 60; s++) time = `${anchor.slice(0, 5)}:${pad(s)}`;
   const next = entry.slice(0, stampLength(entry)).replace(anchor, time) + link;
-  return { body: withJournalEntry(body, next, { byStamp: true }), entry: next };
+  return { body: withJournalEntry(body, next, day), entry: next };
 }
 
 // `![[folder/photo.png]]` finds `photo.png`, as Obsidian finds it by name.

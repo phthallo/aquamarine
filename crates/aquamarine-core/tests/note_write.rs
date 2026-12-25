@@ -81,7 +81,7 @@ fn journal_entries_match_the_client() {
         let body = s(&case, "body");
         let entry = journal::entry(clock, s(&case, "text"), body, case["author"].as_str());
         let got = if by_stamp {
-            journal::with_entry_by_stamp(body, &entry)
+            journal::with_entry_by_stamp(body, &entry, s(&case, "day"))
         } else {
             journal::with_entry(body, &entry)
         };
