@@ -4,10 +4,11 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::http::{HeaderValue, Request, header};
+use axum::http::{Extensions, HeaderMap, HeaderValue, Request, StatusCode, Version, header};
 use axum::response::Response;
 use axum::routing::get;
 use sqlx::PgPool;
+use tower_http::compression::CompressionLayer;
 use tower_http::trace::TraceLayer;
 
 #[macro_use]
@@ -168,6 +169,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key, files: Arc<files::Files>) -> Rou
         .merge(routes::access_requests::router())
         .merge(routes::diagnostics::router())
         .merge(routes::live::router())
+        .layer(CompressionLayer::new().compress_when(large_json))
         // Rails routes by method and path together, so a known path with
         // another method is a 404 too.
         .method_not_allowed_fallback(routes::not_found);
@@ -230,6 +232,21 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key, files: Arc<files::Files>) -> Rou
 /// changes it saves record.
 async fn writer_slot(request: Request<axum::body::Body>, next: axum::middleware::Next) -> Response {
     changes::with_writer_slot(next.run(request)).await
+}
+
+/// Whether an answer is worth compressing. A download keeps its length and
+/// the live stream is not held back.
+fn large_json(_: StatusCode, _: Version, headers: &HeaderMap, _: &Extensions) -> bool {
+    let header = |name| {
+        headers
+            .get(name)
+            .and_then(|v: &HeaderValue| v.to_str().ok())
+    };
+    !headers.contains_key(header::CONTENT_DISPOSITION)
+        && header(header::CONTENT_TYPE).is_some_and(|kind| kind.starts_with("application/json"))
+        && header(header::CONTENT_LENGTH)
+            .and_then(|length| length.parse::<usize>().ok())
+            .is_none_or(|length| length > 1024)
 }
 
 /// The path as logged: a sign-in link's code signs its holder in, and a
