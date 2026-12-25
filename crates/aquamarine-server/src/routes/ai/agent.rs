@@ -873,6 +873,10 @@ async fn end(
         },
     };
     let read_service = service_text::strip(&mut transcript, question.as_mut());
+    // Its thinking may repeat the service's text.
+    if read_service {
+        drop_thinking(&mut transcript);
+    }
     let status = match error {
         Some(_) => RunStatus::Failed,
         None => RunStatus::Done,
@@ -1169,6 +1173,8 @@ fn assistant_message(text: &str) -> Option<Value> {
 fn forget_sent_back(transcript: &mut Vec<Value>, told: &str) {
     if let Some(at) = transcript.iter().rposition(|m| m["content"] == json!(told)) {
         transcript.drain(at.saturating_sub(1)..=at);
+        // The provider refuses thinking written after messages now gone.
+        drop_thinking(transcript);
     }
 }
 
@@ -2532,7 +2538,7 @@ async fn write_partial(
 /// continues.
 async fn previous_run(conn: &mut PgConnection, run: &Run) -> Result<Option<PgRow>, sqlx::Error> {
     sqlx::query(
-        "SELECT r.transcript, r.question, r.context, r.created_at, \
+        "SELECT r.transcript, r.question, r.context, r.created_at, r.ai_provider_id, \
          p.kind AS provider_kind FROM ai_runs r \
          LEFT JOIN ai_providers p ON p.id = r.ai_provider_id \
          WHERE r.conversation_id = $1 AND r.user_id = $2 AND r.status = 'done' AND r.created_at < $3 \
@@ -2613,9 +2619,12 @@ async fn opening(
         let text = first_text(conn, ws, run, tools, true, connected).await?;
         return Ok(vec![user_message(text)]);
     }
-    // The settings, notes and tools that the system prompt lists, or the
-    // model, can have changed since, and the provider then refuses it.
-    drop_thinking(&mut transcript);
+    // The earlier thinking stays, or the provider's cache of the transcript
+    // ends at the first answer. One it refuses, as when the settings, notes,
+    // tools or model have changed, is dropped by `turn_showing`.
+    if previous.try_get::<Option<Uuid>, _>("ai_provider_id")? != run.ai_provider_id {
+        drop_thinking(&mut transcript);
+    }
     let before: Value = previous.try_get("context")?;
     let before_at: NaiveDateTime = previous.try_get("created_at")?;
     let page_changed = match open_page_id(&run.context) {

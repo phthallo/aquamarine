@@ -190,14 +190,14 @@ fn find_tools_keeps_the_run_valid(env: &Env) -> Outcome {
         super::ai::finished(&ws, &reply)?.same("/reply", json!("OK"))?;
 
         // A fifth request would be one sent again after a refusal. A reply
-        // sends no earlier thinking.
+        // sends the earlier thinking as it was.
         let requests = requests.lock().unwrap();
         let sent: Vec<Value> = requests.iter().map(bound).collect();
         let signatures: Vec<Vec<usize>> = sent
             .iter()
             .map(|r| thinking(r).into_iter().map(|(s, _)| s).collect())
             .collect();
-        if signatures != [vec![], vec![0], vec![0, 1], vec![]] {
+        if signatures != [vec![], vec![0], vec![0, 1], vec![0, 1, 2]] {
             return Err(format!("the thinking in each request: {signatures:?}"));
         }
         let problems =
