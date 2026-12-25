@@ -4,7 +4,9 @@
 //! Rails server's `publication.rb` (`publication.json`).
 
 use aquamarine_core::markdown::publish::{self, Target};
-use aquamarine_core::markdown::{LinkView, RenderOptions, WikiLink, parse, render_html};
+use aquamarine_core::markdown::{
+    KnownImages, LinkView, RenderOptions, WikiLink, parse, render_html, without_new_images,
+};
 use proptest::prelude::*;
 use serde_json::Value;
 
@@ -690,6 +692,26 @@ proptest! {
         for word in comment_words(&source) {
             prop_assert!(!html.contains(&word), "{} from a comment in {}", word, html);
         }
+    }
+}
+
+/// The client's `new_images.test.ts` opens the expected texts in the editor.
+#[test]
+fn an_ai_adds_no_image_that_loads() {
+    let table: Value = serde_json::from_str(include_str!("fixtures/new_images.json")).unwrap();
+    let allowed = table["allowed"].as_array().unwrap();
+    for case in table["cases"].as_array().unwrap() {
+        let known = KnownImages::of(case["stored"].as_str().unwrap_or(""));
+        let text = without_new_images(case["text"].as_str().unwrap(), &known, |address| {
+            allowed.iter().any(|a| a == address)
+        });
+        assert_eq!(text, case["expected"], "{}", case["name"]);
+        let page = render_html(&publish::snapshot(&text), &RenderOptions::default());
+        let loads = page.split("<img").skip(1).any(|tag| {
+            let tag = tag.split('>').next().unwrap().to_lowercase();
+            tag.contains("evil.example")
+        });
+        assert!(!loads, "{}: {page}", case["name"]);
     }
 }
 

@@ -14,6 +14,7 @@ use aquamarine_core::agent::{
 };
 use aquamarine_core::failure::{self, Failure as RunFailure};
 use aquamarine_core::labels::{self, Kind, Rule, Sink, Verdict};
+use aquamarine_core::markdown::{KnownImages, title_without_new_images, without_new_images};
 use aquamarine_core::note_write::section;
 use aquamarine_core::provider_error::Cause;
 use aquamarine_core::untrusted;
@@ -56,7 +57,7 @@ use crate::queue::{self, Failure, Job, boxed};
 use crate::routes::tasks::Ws;
 use crate::routes::web_read::marked_untrusted;
 use crate::routes::{about, journal_runs, workflow_keys, workflows};
-use crate::{ApiError, jobs, time};
+use crate::{ApiError, encryption, jobs, time};
 
 pub(super) const MAX_TURNS: usize = aquamarine_core::agent::MAX_STEPS;
 pub(super) const SELECTION_LIMIT: usize = 20_000;
@@ -3557,6 +3558,11 @@ async fn handle(
     if let Some(folders) = markdown_link_folders(conn, run.account_id, tool, &args).await? {
         write_markdown_links(tool, &mut args, stored.as_deref(), &folders);
     }
+    if tool.server.is_none() && tools.outside().any() {
+        let by = written_by(conn, run).await?;
+        let sent = record_id(&args).and_then(|id| tools.device_body(id));
+        link_new_images(conn, run.account_id, &run.context, &by, sent, &mut args).await?;
+    }
     let on_device = match tools.check_device(tool, &args) {
         toolbox::device::Check::Refused(message) => return Ok(result(&call.id, message, true)),
         toolbox::device::Check::Sealed => true,
@@ -4536,6 +4542,122 @@ async fn stored_body(
     .await
 }
 
+/// Turns the images in a workspace write into links, for a run that has read
+/// outside text: a note loads its images when it opens, so the address of
+/// one could send that text out. An image the record already had stays, and
+/// so does one whose address the person or the workflow wrote. `sent` is the
+/// record's text as a device sent it.
+async fn link_new_images(
+    conn: &mut PgConnection,
+    account: Uuid,
+    context: &Map<String, Value>,
+    by: &Written,
+    sent: Option<&str>,
+    args: &mut Map<String, Value>,
+) -> Result<(), sqlx::Error> {
+    let mut stored: Vec<String> = sent.map(str::to_string).into_iter().collect();
+    // What the owner wrote in the workflow's tool steps.
+    for step in steps_of(context).into_iter().flatten() {
+        if let WorkflowStep::Tool { mut arguments, .. } = step {
+            each_string(&mut arguments, false, &mut |text, _| {
+                stored.push(std::mem::take(text));
+            });
+        }
+    }
+    if let Some(record) = record_id(args) {
+        let texts: Vec<Option<String>> = sqlx::query_scalar(
+            "SELECT body FROM pages WHERE account_id = $1 AND id = $2 \
+             UNION ALL SELECT notes FROM tasks WHERE account_id = $1 AND id = $2 \
+             UNION ALL SELECT description FROM calendar_events WHERE account_id = $1 AND id = $2",
+        )
+        .bind(account)
+        .bind(record)
+        .fetch_all(&mut *conn)
+        .await?;
+        stored.extend(texts.into_iter().flatten());
+        let data: Option<String> = sqlx::query_scalar(
+            "SELECT data FROM extension_records WHERE account_id = $1 AND id = $2",
+        )
+        .bind(account)
+        .bind(record)
+        .fetch_optional(&mut *conn)
+        .await?
+        .flatten();
+        let fields = data
+            .and_then(|data| encryption::decrypt(&data).ok())
+            .and_then(|clear| serde_json::from_str::<Value>(&clear).ok());
+        if let Some(mut fields) = fields {
+            each_string(&mut fields, false, &mut |text, _| {
+                stored.push(std::mem::take(text));
+            });
+        }
+    }
+    let known = KnownImages::of(&stored.join("\n\n"));
+    let allowed = |address: &str| by.address(address).as_deref() == Some(address);
+    for (key, value) in args.iter_mut() {
+        each_string(value, is_line(key), &mut |text, line| {
+            // With a line break it could bring its own link definition.
+            *text = if line && !text.contains(['\n', '\r']) {
+                title_without_new_images(text, &known, allowed)
+            } else {
+                without_new_images(text, &known, allowed)
+            };
+        });
+    }
+    Ok(())
+}
+
+/// [`link_new_images`] for a workflow's tool step, whose arguments can hold
+/// what the steps before it answered.
+pub(super) async fn link_step_images(
+    conn: &mut PgConnection,
+    run: Uuid,
+    account: Uuid,
+    args: &mut Map<String, Value>,
+) -> Result<(), sqlx::Error> {
+    let row: Option<(Value, Option<Uuid>)> =
+        sqlx::query_as("SELECT context, workflow_id FROM ai_runs WHERE id = $1")
+            .bind(run)
+            .fetch_optional(&mut *conn)
+            .await?;
+    let Some((Value::Object(context), Some(workflow))) = row else {
+        return Ok(());
+    };
+    if steps_of(&context).is_none() || !Outside::of_context(&context).any() {
+        return Ok(());
+    }
+    let by = Written::by_workflow(conn, workflow).await?;
+    link_new_images(conn, account, &context, &by, None, args).await
+}
+
+fn record_id(args: &Map<String, Value>) -> Option<Uuid> {
+    Uuid::parse_str(params::to_s(args.get("id")?).trim()).ok()
+}
+
+/// Whether the argument `key` is a line of plain text, not Markdown.
+fn is_line(key: &str) -> bool {
+    matches!(key, "title" | "name" | "heading" | "section")
+}
+
+/// Calls `change` with each text in `value`, and with whether it is a line
+/// of plain text, which `line` says of `value` itself.
+fn each_string(value: &mut Value, line: bool, change: &mut impl FnMut(&mut String, bool)) {
+    match value {
+        Value::String(text) => change(text, line),
+        Value::Array(items) => {
+            for item in items {
+                each_string(item, line, change);
+            }
+        }
+        Value::Object(fields) => {
+            for (key, field) in fields.iter_mut() {
+                each_string(field, is_line(key), change);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Saves a change as proposed for the run `by` (its id, user and workspace),
 /// or as `tried` for a workflow's try, which nothing applies,
 /// and answers the change's id, with the run's `context.wait_reason`, which
@@ -4703,6 +4825,14 @@ pub(super) async fn store_outside(
     Ok(())
 }
 
+/// What the run's workflow says, or what the person wrote in its chat.
+async fn written_by(conn: &mut PgConnection, run: &Run) -> Result<Written, sqlx::Error> {
+    match run.workflow_id {
+        Some(workflow) => Written::by_workflow(conn, workflow).await,
+        None => Written::by_person(conn, run.user_id, run.conversation_id, run.created_at).await,
+    }
+}
+
 /// The web read `input` asks for as the person or the run's workflow wrote
 /// it, when they wrote the address it opens or the words it searches for.
 async fn written(
@@ -4711,10 +4841,7 @@ async fn written(
     tool: &toolbox::Tool,
     input: &Value,
 ) -> Result<Option<Value>, sqlx::Error> {
-    let by = match run.workflow_id {
-        Some(workflow) => Written::by_workflow(conn, workflow).await?,
-        None => Written::by_person(conn, run.user_id, run.conversation_id, run.created_at).await?,
-    };
+    let by = written_by(conn, run).await?;
     let sent = |key: &str| input.get(key).map(params::to_s).unwrap_or_default();
     Ok(match tool.kind() {
         // Without the `count`, which the search service gets too.
