@@ -1,11 +1,13 @@
 // What a dismissed suggestion was about, and whether another one is about
 // the same thing, so a dismissal outlives edits to its sentence.
 import { typoDistance } from "./fuzzy";
+import { linkWords } from "./journal_links";
 import { RELATIONS, shortFor } from "./people_words";
 import { ERRAND } from "./plan_words";
 import type { Store } from "./store";
-import { sentenceBounds } from "./suggest_card";
-import { dismissedPeople, noteDecisions, removeDecisions } from "./suggest_decisions";
+// Not from ./suggestions: this module is loaded at startup, and that one isn't.
+import { MASK, sentenceBounds } from "./suggest_card";
+import { dismissedPeople, noteDecisions, removeDecisions, UNDONE_LINE } from "./suggest_decisions";
 import type { SuggestionDecision, SuggestionSubject } from "./types";
 
 // A suggestion as the note shows it: its dismissal key, its kind, the words
@@ -72,6 +74,10 @@ const plain = once((text): string[] => {
   const kept = all.filter((w) => !w.filler);
   return [...new Set((kept.length ? kept : all).map((w) => w.word))];
 });
+
+// The words of a sentence as a note's editors give it: a link is Markdown, or
+// hidden behind MASK with a "'s" left after it.
+const ownWords = once((text) => words(linkWords(text).replace(new RegExp(`${MASK}['’]\\p{L}+`, "gu"), " ")).filter((w) => !w.time && !w.filler).map((w) => w.word));
 
 const has = (list: string[], w: string) => list.some((l) => near(w, l));
 
@@ -237,6 +243,17 @@ function standsElsewhere(said: string, now: string, others: string[]): boolean {
   return far > 0 && others.some((text) => sentences(text).some((s) => alike(s, said) && !addsTime(s, said) && apart(said, s) < far));
 }
 
+// Whether `now` has only words of the undone `line`, and is not a line of its
+// own beside it. A link hides words, so a sentence with one can't be told apart.
+function inUndoneLine(line: string, now: string, others: () => string[]): boolean {
+  const own = ownWords(now);
+  const all = words(line).map((w) => w.word);
+  if (!own.length || !own.every((w) => has(all, w))) return false;
+  if (now.includes(MASK) || linkWords(now) !== now) return true;
+  const far = apart(line, now);
+  return !others().some((text) => sentences(text).some((s) => own.every((w) => has(ownWords(s), w)) && apart(line, s) < far));
+}
+
 function covers(row: SuggestionDecision, data: Data, p: Proposed, others: () => string[]): boolean {
   const old = data.about;
   if (NAMES.has(row.kind) && NAMES.has(p.kind)) {
@@ -249,6 +266,8 @@ function covers(row: SuggestionDecision, data: Data, p: Proposed, others: () => 
   }
   if (!PLANS.has(row.kind) || !PLANS.has(p.kind)) return data.key === p.key;
   if (newTime(old, data.text, p)) return false;
+  // Every plan in an undone line: "gym friday, lunch saturday" is two.
+  if (data.key.startsWith(UNDONE_LINE) && inUndoneLine(data.text, p.about.said ?? "", others)) return true;
   // The device's match covers only the day, which two plans can share.
   const bare = (text: string) => words(text).every((w) => w.time || w.filler);
   const dayOnly = bare(p.text);

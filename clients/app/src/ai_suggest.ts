@@ -1,6 +1,7 @@
 import { ApiError } from "./api";
 import type { AnswerStore, Kept } from "./ai_answers";
 import { contextText, MASK, noteStructure, typedText, type Block } from "./suggestions";
+import { withoutBox } from "./suggest_card";
 import type { AiCandidate, AiCheck, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, AiSuggestionTrace } from "./types";
 
 // The AI layer of suggestions while writing: at settle points the
@@ -407,11 +408,11 @@ export class AiSuggester {
   // The answers placed in `blocks`, in document order.
   // The same object on every call, so a shown suggestion keeps its identity.
   private typed(s: AiSuggestion, text: string): AiSuggestion {
-    const title = s.kind === "task" ? s.fields.title : undefined;
+    const title = s.kind === "task" || s.kind === "event" ? s.fields.title : undefined;
     if (!title) return s;
     const kept = this.retitled.get(s);
     if (kept?.text === text) return kept.s;
-    const typed = typedTitle(title, text);
+    const typed = s.kind === "task" ? typedTitle(withoutBox(title), text) : withoutBox(title);
     const out = typed === title ? s : { ...s, fields: { ...s.fields, title: typed } };
     this.retitled.set(s, { text, s: out });
     return out;

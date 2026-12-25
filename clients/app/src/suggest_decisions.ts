@@ -117,7 +117,7 @@ function outgoingOf(store: Store): Outgoing {
   return o;
 }
 
-interface Entry { page: string; list: Accessor<SuggestionDecision[]>; set: Setter<SuggestionDecision[]>; round: number }
+interface Entry { page: string; list: Accessor<SuggestionDecision[]>; set: Setter<SuggestionDecision[]>; round: number; reading?: Promise<void> }
 
 function newEntry(page: string): Entry {
   const [list, set] = createSignal<SuggestionDecision[]>([]);
@@ -131,7 +131,7 @@ function read(store: Store, e: Entry, rows: () => Promise<SuggestionDecision[]>,
   if (e.round === round()) return;
   e.round = untrack(round);
   const had = new Set(untrack(e.list).filter((d) => !out.has(d.id)));
-  void rows().then((found) => {
+  e.reading = rows().then((found) => {
     e.set((now) => {
       const mine = now.filter((d) => !had.has(d) || out.has(d.id));
       const ids = new Set(mine.map((d) => d.id));
@@ -164,6 +164,13 @@ export function noteDecisions(store: Store, pageId: string): Accessor<Suggestion
   return () => entry(store, pageId).list();
 }
 
+// The same once the server's list is in, or can't be read.
+export async function decisionsRead(store: Store, pageId: string): Promise<SuggestionDecision[]> {
+  const e = entry(store, pageId);
+  await e.reading;
+  return e.list();
+}
+
 // A person with no entry in People, whose dismissal holds in every note.
 const isNewPerson = (d: SuggestionDecision) => d.kind === "person" && d.decision === "dismissed" && !!d.data?.about?.names?.length && !d.data.about.record;
 
@@ -185,7 +192,11 @@ export function dismissedPeople(store: Store): Accessor<SuggestionDecision[]> {
 
 type Data = NonNullable<SuggestionDecision["data"]>;
 
-export function recordDecision(store: Store, pageId: string, kind: PolicyKind | "check" | "value", decision: SuggestionVerdict, data: Data) {
+// Starts the key of a line that Capture made a task from and Undo took back.
+// Apart from a dismissal by hand, which capturing the words again must leave.
+export const UNDONE_LINE = "undone|task|";
+
+export function recordDecision(store: Store, pageId: string, kind: PolicyKind | "check" | "value", decision: SuggestionVerdict, data: Data): SuggestionDecision {
   const e = entry(store, pageId);
   // A line keeps one value row, changed in place, so editing a value again
   // and again does not add rows.
@@ -195,6 +206,7 @@ export function recordDecision(store: Store, pageId: string, kind: PolicyKind | 
   outgoingOf(store).add(pageId, row.id, row, !!kept);
   e.set((now) => capped([row, ...now.filter((d) => d.id !== row.id)]));
   if (isNewPerson(row)) peopleEntry(store).set((now) => [{ ...row, page_id: pageId }, ...now]);
+  return row;
 }
 
 // Takes these dismissals back, in the note and in the list of people.

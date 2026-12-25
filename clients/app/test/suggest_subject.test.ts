@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { forgetDecision, isDismissed, namesDiffer, planSubject, type Proposed } from "../src/suggest_subject";
-import { dismissedPeople, noteDecisions, recordDecision } from "../src/suggest_decisions";
+import { dismissedPeople, noteDecisions, recordDecision, UNDONE_LINE } from "../src/suggest_decisions";
 import { isLocal, Store } from "../src/store";
 import type { SuggestionDecision, SuggestionSubject } from "../src/types";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -59,6 +59,34 @@ describe("a dismissed task or event", () => {
     ["a meeting alone, then with whom", plan("event", "[meet friday]", "Meet", FRI), plan("event", "[meet the accountant friday]", "Meet the accountant", FRI), false]
   ])("%s", (_name, dismissed, now, hidden) => {
     expect(isDismissed([row(dismissed)], [], now, () => [now.rest])).toBe(hidden);
+  });
+
+  const inMarkdown = (line: string) => ({ ...plan("event", "[call friday 3pm]", "call", `${FRI}T15:00`), about: planSubject({ title: "call", starts_at: `${FRI}T15:00` }, line, 0, line.length) });
+  it.each<[string, string, Proposed & { rest: string }, boolean]>([
+    ["each plan of the line", "gym friday, lunch saturday 1pm", plan("event", "gym friday, [lunch saturday 1pm]", "lunch", "2026-12-26T13:00"), true],
+    ["its words when one is hidden as a link", "call Tom friday 3pm", plan("event", "[call \uFFFC friday 3pm]", "call", `${FRI}T15:00`), true],
+    ["its words when a hidden link ends in 's", "call Tom's mum friday 3pm", plan("event", "[call \uFFFC's mum friday 3pm]", "call 's mum", `${FRI}T15:00`), true],
+    ["its words when one is a link in Markdown", "call Tom Baker friday 3pm", inMarkdown("call [Tom Baker](aquamarine:people/r1) friday 3pm"), true],
+    ["a link typed in the line", "read [the spec](https://x.y/z) friday 3pm", plan("event", "[read \uFFFC friday 3pm]", "read", `${FRI}T15:00`), true],
+    ["a note linked in the line", "call [[Tom Baker|Tom]] friday 3pm", plan("event", "[call Tom friday 3pm]", "call Tom", `${FRI}T15:00`), true],
+    ["the same line again with a hidden link", "call Tom friday 3pm", { ...plan("event", "[call \uFFFC friday 3pm]", "call", `${FRI}T15:00`), rest: "call Tom friday 3pm" }, true],
+    ["both of two equal lines", "call Tom friday 3pm", { ...plan("event", "[call Tom friday 3pm]", "call Tom", `${FRI}T15:00`), rest: "call Tom friday 3pm" }, true],
+    ["not a line of its own with some of its words", "pack then lunch with Tim and Dana friday 3pm", { ...plan("event", "[lunch with Tim friday 3pm]", "lunch with Tim", `${FRI}T15:00`), rest: "pack then lunch with Tim and Dana friday 3pm" }, false],
+    ["a sentence of it beside its other one", "lunch with Tim friday 3pm. Pack for Dana friday 3pm", { ...plan("event", "[lunch with Tim friday 3pm]", "lunch with Tim", `${FRI}T15:00`), rest: ". Pack for Dana friday 3pm" }, true],
+    ["not a plan written after it", "buy milk friday 3pm", plan("task", "buy milk friday 3pm, [call the landlord about the leak friday 3pm]", "call the landlord about the leak", `${FRI}T15:00`), false],
+    ["not another day", "call Tom friday 3pm", plan("event", "[call \uFFFC monday 3pm]", "call", "2026-12-28T15:00"), false],
+    ["not another time", "call Tom friday 3pm", plan("event", "[call \uFFFC friday 5pm]", "call", `${FRI}T17:00`), false],
+    ["not a day alone", "call Tom friday 3pm", plan("event", "[friday 3pm]", "", `${FRI}T15:00`), false],
+    ["not small words alone", "call to the bank friday 3pm", plan("event", "[to the friday 3pm]", "", `${FRI}T15:00`), false]
+  ])("whose line lost its task to Undo covers %s", (_name, line, now, hidden) => {
+    const about = { title: line, day: FRI, time: line.startsWith("gym") ? null : "15:00", said: line };
+    expect(isDismissed([row({ key: `${UNDONE_LINE}${line}`, kind: "task", text: line, about })], [], now, () => [now.rest])).toBe(hidden);
+  });
+
+  it("covers one plan of a sentence, not each, when dismissed by hand", () => {
+    const line = "gym friday, lunch saturday 1pm";
+    const lunch = plan("event", "gym friday, [lunch saturday 1pm]", "lunch", "2026-12-26T13:00");
+    expect(isDismissed([row({ key: `ai|task|${line}`, kind: "task", text: line, about: { title: line, day: FRI, time: null, said: line } })], [], lunch, () => [])).toBe(false);
   });
 
   it("covers the device's own match on the same words, and the reverse", () => {

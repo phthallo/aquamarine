@@ -7,7 +7,7 @@ import { journalEntries } from "./journal";
 import { LINK_LINE, linkWords } from "./journal_links";
 import { MAX_CHARS, MAX_PARAGRAPHS, paragraphHash } from "./ai_suggest";
 import { aiSuggestionsOn, savedAiSuggestions, savedAutonomy } from "./suggest_setting";
-import { pickCandidates } from "./suggest_card";
+import { pickCandidates, withoutBox } from "./suggest_card";
 import { isDismissed, namesDiffer, planSubject } from "./suggest_subject";
 import { fromStamp, localStamp } from "./screens/suggest_records";
 import { addDays } from "./calendar";
@@ -97,7 +97,7 @@ export async function journalSweep(store: Store, day: string, after: string | nu
       const about = planSubject(s.fields, entry.sent, s.span[0], s.span[1]);
       if (seen.has(key) || isDismissed(decided, [], { key, kind: "task", text: quote, about }, () => entries.filter((e) => e !== entry).map((e) => e.sent))) continue;
       seen.add(key);
-      items.push({ key, pageId: page.id, anchor: entry.anchor, quote, title: s.fields.title!, due_on: s.fields.due_on || null, scheduled_at: s.fields.scheduled_at || null });
+      items.push({ key, pageId: page.id, anchor: entry.anchor, quote, title: withoutBox(s.fields.title!), due_on: s.fields.due_on || null, scheduled_at: s.fields.scheduled_at || null });
     }
   }
   return { items, through };

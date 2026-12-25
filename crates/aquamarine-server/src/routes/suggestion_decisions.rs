@@ -75,6 +75,10 @@ const SKIPPED: &[&str] = &["dismissed", "undone"];
 /// How many of a kind's decisions count, so old ones stop counting. The
 /// client's `RECENT` is the same number.
 const RECENT: i64 = 30;
+/// Starts the key of a captured line whose task was undone. The app adds the
+/// row itself, so it says nothing about a suggestion. The client's
+/// `UNDONE_LINE` starts the same way.
+const UNDONE_LINE: &str = "undone|";
 const MAX_DATA_BYTES: usize = 16 * 1024;
 /// Rows kept per person and page; older ones are dropped on create.
 const LIMIT: i64 = 200;
@@ -427,6 +431,7 @@ async fn counts(ctx: DecisionCtx, State(state): State<AppState>) -> Result<Respo
            row_number() OVER (PARTITION BY kind ORDER BY updated_at DESC, id DESC) AS place \
            FROM suggestion_decisions \
            WHERE account_id = $1 AND user_id = $2 AND kind <> $5 \
+           AND NOT COALESCE(starts_with(data->>'key', $7), false) \
            AND (decision = ANY($3) OR decision = ANY($4))) d \
          GROUP BY kind ORDER BY kind",
     )
@@ -436,6 +441,7 @@ async fn counts(ctx: DecisionCtx, State(state): State<AppState>) -> Result<Respo
     .bind(SKIPPED)
     .bind(VALUE)
     .bind(RECENT)
+    .bind(UNDONE_LINE)
     .fetch_all(&mut *conn)
     .await?;
     let mut out = Map::new();
