@@ -45,7 +45,8 @@ use super::toolbox::{self, ASK, Author, FIND_TOOLS, Outside, Toolbox};
 use super::usage::{self, Tokens};
 use super::workspace::versions::{self, Overwrite};
 use super::{
-    actions, ask, executor, existing_records, extension_tools, fixed_step, servers, step, workspace,
+    actions, ask, executor, existing_records, extension_tools, fixed_step, mail, servers, step,
+    workspace,
 };
 use crate::auth::Account;
 use crate::params;
@@ -674,11 +675,15 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
         }
         Some(Err(message)) => Err(Stop::Provider(message.into())),
         Some(Ok(step)) => {
-            at.tool = failure::name(&step.tool);
+            let tool = step.tool.clone();
+            at.tool = failure::name(&tool);
             let by = (run.id, run.user_id, run.account_id);
             match boxed(|| fixed_step::run(pool, by, step)).await {
                 Ok(Ok(reply)) => Ok((reply, None)),
-                Ok(Err(message)) => Err(Stop::Provider(message)),
+                Ok(Err(message)) => {
+                    boxed(|| blame_sign_in(pool, run.user_id, &tool, &message, &mut at)).await;
+                    Err(Stop::Provider(message))
+                }
                 Err(error) => {
                     let error = error.body();
                     tracing::error!(%id, %error, "a workflow's fixed step could not be run");
@@ -697,6 +702,24 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     let keyed = mode(&run.context).keyed;
     boxed(|| end(pool, id, keyed, outcome, transcript, shown, at)).await?;
     Ok(())
+}
+
+/// Sets the cause in `at` when the `error` of a step that ran `tool` says that
+/// `user` has to sign in to the tool's service, and which service that is.
+/// When the services can't be read, the run still ends with `error`.
+async fn blame_sign_in(pool: &PgPool, user: Uuid, tool: &str, error: &str, at: &mut RunFailure) {
+    let Ok(mut conn) = pool.acquire().await else {
+        return;
+    };
+    let servers = servers::of_user(&mut conn, user).await.unwrap_or_default();
+    let blamed = servers.iter().find(|server| {
+        tool.starts_with(&format!("{}__", server.slug()))
+            && (server.signed_out(error) || error == mail::no_permission(server.name()))
+    });
+    if let Some(server) = blamed {
+        at.cause = Some(Cause::SignIn);
+        at.service = server.service().map(|service| service.key.to_string());
+    }
 }
 
 /// A workflow's steps, one after another in the one run, so their changes
@@ -746,7 +769,10 @@ async fn run_steps(
                 let step = fixed_step::Step::new(tool.clone(), arguments, saves, servers.clone());
                 match boxed(|| fixed_step::run(pool, by, step)).await {
                     Ok(Ok(reply)) => reply,
-                    Ok(Err(message)) => return Err(Stop::Provider(failed(&outputs, &message))),
+                    Ok(Err(message)) => {
+                        boxed(|| blame_sign_in(pool, run.user_id, tool, &message, at)).await;
+                        return Err(Stop::Provider(failed(&outputs, &message)));
+                    }
                     Err(error) => {
                         let error = error.body();
                         tracing::error!(id = %run.id, %error, "a workflow's tool step could not be run");

@@ -41,6 +41,8 @@ pub enum Cause {
     Limit,
     /// The workflow no longer has its access to encrypted data.
     Access,
+    /// The member is signed out of the service whose tool was called.
+    SignIn,
 }
 
 impl Cause {

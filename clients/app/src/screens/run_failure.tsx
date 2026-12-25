@@ -20,6 +20,7 @@ interface Row { label: string; value: string; href?: string | undefined }
 export function RunFailure(props: { run: AiRun; store?: Store | undefined; retry?: (() => void) | undefined; chat?: boolean; workflow?: string | undefined }) {
   const session = props.store && useStore(props.store);
   const failure = () => props.run.failure;
+  const error = () => withoutOutputs(props.run.error ?? "");
   const actions = () => props.run.actions.map((a) => session?.().ai.latest(a) ?? a);
   const retry = () => (mayRetry(props.run, actions(), props.chat) ? props.retry : undefined);
 
@@ -53,13 +54,14 @@ export function RunFailure(props: { run: AiRun; store?: Store | undefined; retry
 
   return (
     <div class="run-failure">
-      <Show when={props.run.error}>{(error) => (
-        <p class="ai-error" role="alert">
-          {withoutOutputs(error())}
-          <Show when={fixOf(props.run)}>{(page) => <> <a class="link ai-link" href={page().href}>{page().label}</a></>}</Show>
-          <Show when={retry()}>{(again) => <> <button type="button" class="link ai-link" onClick={() => again()()}>Try again</button></>}</Show>
+      {/* The error is left out where one of the run's changes shows it. */}
+      <Show when={error() || fixOf(props.run) || retry()}>
+        <p class={error() ? "ai-error" : "ai-fix"} role={error() ? "alert" : undefined}>
+          {error()}
+          <Show when={fixOf(props.run)}>{(page) => <>{error() && " "}<a class="link ai-link" href={page().href}>{page().label}</a></>}</Show>
+          <Show when={retry()}>{(again) => <>{(error() || fixOf(props.run)) && " "}<button type="button" class="link ai-link" onClick={() => again()()}>Try again</button></>}</Show>
         </p>
-      )}</Show>
+      </Show>
       <details class="ai-args" open={failure()?.cause === "refused"} onToggle={(e) => setOpened(e.currentTarget.open)}>
         <summary>Details</summary>
         <dl>

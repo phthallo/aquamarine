@@ -40,6 +40,23 @@ describe("a failed run", () => {
   });
 
   it.each([
+    [{}, "MCP servers", "#/settings/models-and-tools/mcp-servers"], [{ service: "linear" }, "Reconnect", "#/settings/integrations/linear"]
+  ])("that needs a sign-in links to where it is and can be tried again after it (%#)", (more, label, href) => {
+    const { container, retry } = show(failed({ cause: "sign_in", ...more }));
+    const [link, again] = container.querySelectorAll<HTMLElement>(".ai-error .link");
+    expect([link!.textContent, link!.getAttribute("href")]).toEqual([label, href]);
+    expect(again!.textContent).toBe("Try again");
+    again!.click();
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it("keeps its link and Try again, but no alert, where a change shows the error", () => {
+    const { container } = show(failed({ cause: "sign_in", service: "gmail" }, { error: null, actions: [change({ status: "failed" })] }));
+    expect(container.querySelector(".run-failure > p")!.textContent).toBe("Reconnect Try again");
+    expect(container.querySelector("[role=alert], .ai-error")).toBeNull();
+  });
+
+  it.each([
     [{ actions: [change({})] }, null], [{ actions: [change({ status: "proposed", auto_apply: true })] }, null],
     [{ actions: [change({ status: "proposed" })] }, "Try again"], [{ actions: [change({ status: "undone" })] }, "Try again"],
     [{ tried_again: true }, null], [{ retrying: true }, null]

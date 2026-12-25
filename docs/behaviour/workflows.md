@@ -221,13 +221,14 @@ Where notes are encrypted, the device applies the append itself, so a note with 
 
 #### Why a run failed
 
-A failed run shows one red line with the cause: here, on an answer's card, in the AI chat widget and in the AI's [History](ai/ai-history.md). In a run of several steps the line leaves out what the earlier steps gave, and the closed row of a run shows the same cause after "Failed". In a workflow's runs, an error that came from one of the run's changes stands only beside that change. A device's error over 500 characters is stored with the outputs cut and the cause whole. After the line stands one link, or none. In a chat with the assistant, "Try again" stands beside "Models" too, so the message does not have to be typed again:
+A failed run shows one red line with the cause: here, on an answer's card, in the AI chat widget and in the AI's [History](ai/ai-history.md). In a run of several steps the line leaves out what the earlier steps gave, and the closed row of a run shows the same cause after "Failed". In a workflow's runs, an error that came from one of the run's changes stands only beside that change, and the line holds just the links. A device's error over 500 characters is stored with the outputs cut and the cause whole. After the line stands one link, or none. In a chat with the assistant, "Try again" stands beside "Models" too, so the message does not have to be typed again:
 
 | Cause | Link |
 |---|---|
 | The key is refused, no model is set up or the model is unknown, or the provider's balance is empty | "Models" (Settings > Models and tools) |
 | The member's own limit for workflows is used up | "Models and tools" |
 | "Use AI" is off | "Behaviour" (Settings) |
+| In a run on the server, a tool step's service has no sign-in, its sign-in has ended, or Gmail refused permission | "Reconnect", which opens the service's page in Settings, or "MCP servers" (Settings > Models and tools) for a server the member added by its address. "Try again" stands beside it |
 | The request is too long, the provider refused it for another reason, or the workflow lost its access to encrypted data | None: the same run would fail again |
 | Any other | "Try again", which starts the run again. A screen that cannot start it, such as History, has none |
 
