@@ -1045,20 +1045,30 @@ async fn refresh_links(
         .collect();
     let mut targets: Vec<Uuid> = Vec::new();
     if !titles.is_empty() {
-        let found: Vec<Option<Uuid>> = sqlx::query_scalar(&format!(
-            "SELECT (SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL \
-             AND (CASE WHEN t.canvas THEN kind = 'canvas' ELSE kind IN ('page', 'canvas') END) \
-             AND {} ORDER BY {}, kind <> 'page', id LIMIT 1) \
-             FROM unnest($2::text[], $3::bool[]) WITH ORDINALITY t(title, canvas, n) ORDER BY n",
-            link_match("t.title"),
-            link_rank("t.title"),
+        // The same matches and order as [`link_match`] and [`link_rank`],
+        // reading the workspace's notes once for all the links.
+        let found: Vec<Uuid> = sqlx::query_scalar(&format!(
+            "WITH link AS (SELECT name, regexp_replace(name, ' \\(\\d+\\)$', '') AS plain, canvas, n \
+             FROM unnest($2::text[], $3::bool[]) WITH ORDINALITY l(name, canvas, n)), \
+             note AS MATERIALIZED (SELECT id, kind, LOWER(title) AS title, {FILE_NAME} AS file, aliases \
+             FROM pages WHERE account_id = $1 AND archived_at IS NULL AND kind IN ('page', 'canvas')), \
+             named AS MATERIALIZED (SELECT id, kind, title AS name, 0 AS rank, true AS plain FROM note \
+             UNION ALL SELECT id, kind, file, 1, true FROM note WHERE file <> title \
+             UNION ALL SELECT id, kind, LOWER(a), 0, false FROM note, unnest(aliases) a), \
+             found AS (SELECT l.n, l.canvas, m.id, m.kind, m.rank FROM link l \
+             JOIN named m ON m.name = l.name \
+             UNION ALL SELECT l.n, l.canvas, m.id, m.kind, 2 FROM link l \
+             JOIN named m ON m.name = l.plain AND m.plain), \
+             best AS (SELECT DISTINCT ON (n) n, id FROM found WHERE kind = 'canvas' OR NOT canvas \
+             ORDER BY n, rank, kind <> 'page', id) \
+             SELECT id FROM best ORDER BY n"
         ))
         .bind(account)
         .bind(&titles)
         .bind(&wants_canvas)
         .fetch_all(&mut *conn)
         .await?;
-        for target in found.into_iter().flatten() {
+        for target in found {
             if !targets.contains(&target) {
                 targets.push(target);
             }
