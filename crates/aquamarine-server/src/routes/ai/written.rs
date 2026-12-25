@@ -75,6 +75,7 @@ impl Written {
             blocks::links_in(text)
                 .into_iter()
                 .chain(bare)
+                .chain(bracketed(text))
                 .find(|link| address(link).as_ref() == Some(&asked))
         })
     }
@@ -95,6 +96,28 @@ impl Written {
         }
         (!asked.is_empty()).then(|| asked.join(" "))
     }
+}
+
+/// The addresses in brackets or quotes, as in `![Logo](https://…)`. One that
+/// may go on past where it could be cut is left out.
+fn bracketed(text: &str) -> impl Iterator<Item = String> {
+    text.match_indices("http").filter_map(|(at, _)| {
+        let rest = &text[at..];
+        if !rest.starts_with("https://") && !rest.starts_with("http://") {
+            return None;
+        }
+        let open = text[..at].chars().next_back()?;
+        let close = match open {
+            '(' => ')',
+            '<' => '>',
+            '[' => ']',
+            '"' | '\'' => open,
+            _ => return None,
+        };
+        let end = rest.find(|c: char| c.is_whitespace() || [open, close, '\\'].contains(&c))?;
+        let titled = open == '(' && rest[end..].starts_with(char::is_whitespace);
+        (titled || rest[end..].starts_with(close)).then(|| rest[..end].to_string())
+    })
 }
 
 fn address(url: &str) -> Option<url::Url> {
@@ -133,6 +156,9 @@ mod tests {
     fn only_an_address_the_text_holds_is_requested_as_written() {
         let written = Written(vec![
             "Compare https://Example.com/fares?day=2 (and rail.example/times) today.".into(),
+            "![Logo](https://pics.example/logo.png), ![Map](https://pics.example/a,b.png \"Map\")"
+                .into(),
+            "[Fern](https://pics.example/fern_(small).png)".into(),
         ]);
         let (fares, times) = (
             "https://Example.com/fares?day=2",
@@ -145,6 +171,14 @@ mod tests {
             ("https://rail.example/token/../times", times),
             ("https://rail.example/token/%2e%2E/times", times),
             ("https:\\\\rail.example\\token\\..\\ti\nmes", times),
+            (
+                "https://pics.example/logo.png",
+                "https://pics.example/logo.png",
+            ),
+            (
+                "https://pics.example/a,b.png",
+                "https://pics.example/a,b.png",
+            ),
         ] {
             assert_eq!(written.address(url).as_deref(), Some(requested), "{url}");
         }
@@ -155,6 +189,10 @@ mod tests {
             "https://rail.example/times/token",
             "http://rail.example/times",
             "rail.example/times",
+            "https://pics.example/logo.png?d=token",
+            "https://pics.example/logo",
+            "https://pics.example/a",
+            "https://pics.example/fern_",
             "",
         ] {
             assert_eq!(written.address(url), None, "{url}");

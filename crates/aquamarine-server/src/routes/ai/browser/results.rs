@@ -543,11 +543,18 @@ pub(super) async fn propose(
     let Some(tool) = workspace_tool(conn, task.account, TOOL, false, true).await? else {
         return Err(super::super::internal("the results tool is missing"));
     };
+    let mut args = args.as_object().cloned().unwrap_or_default();
+    if agent::link_step_images(conn, task.run, task.account, &tool, &mut args)
+        .await?
+        .is_some()
+    {
+        return Ok(false);
+    }
     agent::propose(
         conn,
         (task.run, task.user, task.account),
         &tool,
-        args,
+        Value::Object(args),
         &summary,
         now,
         None,

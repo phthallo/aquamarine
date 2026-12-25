@@ -28,6 +28,11 @@ pub struct Changes {
     origin: Option<&'static str>,
     /// The MCP client's name, or the provider of a `sync` change.
     client: Option<String>,
+    /// The AI run whose text these changes save: `pages::save_page` checks
+    /// the images of a body it writes.
+    run: Option<Uuid>,
+    /// Texts of other records that go into the one being changed.
+    moved: Vec<String>,
 }
 
 /// The session a request signed in with, as `changes.writer_id`,
@@ -141,7 +146,27 @@ impl Changes {
             skip_sync: false,
             origin: None,
             client: None,
+            run: None,
+            moved: Vec::new(),
         }
+    }
+
+    pub fn made_by_run(&mut self, run: Option<Uuid>) {
+        self.run = run;
+    }
+
+    pub fn run(&self) -> Option<Uuid> {
+        self.run
+    }
+
+    /// Notes that `text`, which another record holds, moves into this one,
+    /// so its images are not new.
+    pub fn moves(&mut self, text: &str) {
+        self.moved.push(text.to_string());
+    }
+
+    pub fn moved(&self) -> &[String] {
+        &self.moved
     }
 
     /// Marks these changes as pulled from `provider`, a connection's

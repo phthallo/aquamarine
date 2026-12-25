@@ -22,6 +22,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::ai::agent;
 use super::{client_ids, sealed};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::{Changes, Maker};
@@ -2128,7 +2129,8 @@ pub(crate) async fn restore_page(
 
 /// A page made (`id` is `None`) or changed with `page_params`, as
 /// `create!` and `update!` save it. Without `keys`, a change to sealed
-/// text is refused as locked.
+/// text is refused as locked. Every body that an AI run writes passes here,
+/// whichever tool made it.
 pub(crate) async fn save_page(
     conn: &mut PgConnection,
     account: Uuid,
@@ -2148,6 +2150,15 @@ pub(crate) async fn save_page(
     };
     // Like the REST routes, only a new page takes a kind.
     save.assign(conn, account, params, id.is_none()).await?;
+    let before = save.before.as_ref().map_or("", |page| page.body.as_str());
+    if let Some(run) = changes.run()
+        && save.page.body != before
+    {
+        let held = [&[before.to_string()], changes.moved()].concat();
+        let body = std::mem::take(&mut save.page.body);
+        let canvas = save.page.kind == canvas::KIND;
+        save.page.body = agent::link_completed_images(conn, run, &held, body, canvas).await?;
+    }
     Ok(save.run(conn, account, changes, keys).await?.id)
 }
 
