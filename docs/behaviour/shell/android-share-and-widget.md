@@ -171,6 +171,8 @@ Each waits for sign-in and the shell, and only the last of its kind to arrive be
 
 ## Edge cases
 
+- On Android 12 and later, when the phone has lost the key that the box's text is encrypted under, the text can't be read again. The app says how many entries are lost ("A note written in the phone's box couldn't be read and is lost"), and they no longer stop the user from leaving the workspace. The box starts empty, and what is written from then on is kept under a new key.
+- Android 7 to 11 gives the same answer for a lost key as for a keystore that can't be reached for a moment. There the box keeps its entries, draft and files, and the app tries to read them again after each sync. Until then the draft counts as one entry, and the question before leaving the workspace or deleting the account says "2 entries from the phone's box couldn't be added to your notes, so they're deleted too." Once something is encrypted under a new key, what the old one encrypted is lost as above.
 - A second share while the box is open is added to it. If a save still waits for a file, the share is added once that save ends or fails. If Android ends the app before, the next box has both, unsaved.
 - A file without a name is called "photo", "video", "sound" or "file". A name without a known ending gets the one of the file's type, and a name over 200 characters is cut before its ending.
 - When the workspace's draft and what was shared while signed out are together over 10 files, the box keeps the first 10 and says "10 files at most". Text over 20,000 characters is cut there.

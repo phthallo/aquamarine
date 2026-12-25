@@ -45,7 +45,7 @@ describe("text from the phone's capture box", () => {
   // page told it. CaptureStore.kt `answer` is what it plays. `taken`: what the
   // server did with an entry the phone may have sent; null loses the answer.
   // `phone.drafts`: the workspaces whose box has unsaved files; null when the
-  // phone can't say.
+  // phone can't say. `phone.unread`: the ids of what it has no key to open.
   async function open(waiting: Waiting[], { blocks = [] as unknown[], events = [] as unknown[], timezone = "UTC", token = true, taken = (): object | null => null, providers = [] as unknown[], ai: aiOn = true } = {}) {
     const server = fakeServer({ today: "2026-11-03", pages: [TODAY, YESTERDAY, MEETING].map((p) => ({ ...p })), events, preferences: { timezone } });
     server.me.user.ai_enabled = aiOn;
@@ -53,7 +53,7 @@ describe("text from the phone's capture box", () => {
     const ai = fakeAi(server, [], { blocks, aiProviders: providers });
     // Each note's text when a run started.
     const atRuns: string[] = [];
-    const phone = { waiting: [...waiting], drafts: [] as string[] | null, sent: [] as any[], nudge: () => window.aquamarineCapture!.onmessage!({ data: JSON.stringify({ look: true }) }) };
+    const phone = { waiting: [...waiting], drafts: [] as string[] | null, unread: [] as string[], sent: [] as any[], nudge: () => window.aquamarineCapture!.onmessage!({ data: JSON.stringify({ look: true }) }) };
     window.aquamarineCapture = {
       onmessage: null,
       postMessage(json) {
@@ -62,12 +62,12 @@ describe("text from the phone's capture box", () => {
         if (message.do === "taken") phone.waiting = phone.waiting.filter((e) => e.id !== message.id);
         if (message.do === "forget") phone.waiting = phone.waiting.filter((e) => (e.account ?? "a1") !== message.account);
         if (message.ask == null) return;
-        const entries = phone.waiting.filter((e) => (e.account ?? "a1") === message.account)
+        const entries = phone.waiting.filter((e) => (e.account ?? "a1") === message.account && !phone.unread.includes(e.id))
           .map(({ id, at, text, again = false, sent, shared, files }) => ({
             id, text, again, written_at: Date.parse(at), ...(sent && { sent }), ...(shared && { shared }),
             ...(files && { files: files.map(({ words = "", ...file }) => ({ ...file, size: words.length })) })
           }));
-        const answer: Record<string, unknown> = message.do === "take" ? { entries, lost: 0, token } : {};
+        const answer: Record<string, unknown> = message.do === "take" ? { entries, lost: 0, unread: phone.unread, token } : {};
         if (message.do === "file") {
           const words = phone.waiting.find((e) => e.id === message.id)?.files?.find((f) => f.id === message.file)?.words;
           const end = (message.at + 1) * 8;
@@ -588,6 +588,57 @@ describe("text from the phone's capture box", () => {
     await expect(store.leaveMembership()).rejects.toThrow("1 entry from the phone's box couldn't be added to your notes. Try again to delete it too.");
     await store.leaveMembership(false, await store.unsendable(false));
     expect(phone.waiting).toEqual([]);
+  });
+
+  it("that the phone may open again later is deleted only once the person was told, and goes in when it can", async () => {
+    const { server, phone, body } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "went for a run" }, { id: OTHER, at: "2026-11-03T09:00:00Z", text: "" }]);
+    server.state.members.find((m: any) => m.you).role = "member";
+    phone.unread = [UUID, OTHER];
+    watchCapture(store);
+    await store.refresh();
+    await vi.waitFor(() => expect(store.phone!.refused.size).toBe(2));
+    await expect(store.leaveMembership()).rejects.toThrow("2 entries from the phone's box couldn't be added to your notes. Try again to delete them too.");
+    expect(phone.sent.filter((m) => m.do === "forget")).toEqual([]);
+
+    phone.unread = [OTHER];
+    vi.setSystemTime(new Date("2026-11-03T10:16:00Z"));
+    await store.refresh();
+    await vi.waitFor(() => expect(phone.waiting.map((e) => e.id)).toEqual([OTHER]));
+    expect(body("today")).toContain("went for a run");
+    const unsendable = await store.unsendable(false);
+    expect(alsoDeleted(unsendable)).toBe("1 entry from the phone's box couldn't be added to your notes, so it's deleted too.");
+    await store.leaveMembership(false, unsendable);
+    expect(phone.waiting).toEqual([]);
+  });
+
+  it.each(["leaving", "deleting the account"])("stops %s when it is written while the changes are sent", async (what) => {
+    const { server, phone, body } = await open([]);
+    server.state.members.find((m: any) => m.you).role = "member";
+    const { fetch } = server;
+    let written = false;
+    server.fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (init.method === "PATCH" && !written) {
+        written = true;
+        phone.waiting.push({ id: UUID, at: "2026-11-03T08:00:00Z", text: "went for a run" });
+      }
+      return fetch(url, init);
+    };
+    watchCapture(store);
+    await store.refresh();
+    const { pending } = await store.requestCode("ada@example.com");
+    const go = () => (what === "leaving" ? store.leaveMembership() : store.deleteAccount(SIGN_IN_CODE, pending));
+    // Asked just before the change goes out.
+    void store.updateTask("t1", { title: "Buy oat milk" });
+    await expect(go()).rejects.toThrow("1 entry from the phone's box isn't in your notes yet. Try again once it is.");
+    expect(phone.waiting).toHaveLength(1);
+    expect(server.state.accountDeleted).toBe(false);
+
+    phone.nudge();
+    vi.setSystemTime(new Date("2026-11-03T10:16:00Z"));
+    await store.refresh();
+    await settled(phone);
+    await go();
+    expect(body("today")).toContain("went for a run");
   });
 
   it("stops an account deletion from any workspace, as does a phone that can't say what waits", async () => {

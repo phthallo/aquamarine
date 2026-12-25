@@ -12,7 +12,7 @@ import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 import { memoryIdb } from "./memory_idb";
 import { encryptPages, keepDamaged } from "./account_key_fixture";
 import { keysFor } from "../src/collection_keys";
-import { keepFile } from "../src/upload_queue";
+import { dropFiles, keepFile } from "../src/upload_queue";
 import { newPiece } from "../src/capture_kinds";
 import { newTrayDraft } from "../src/tray_draft";
 
@@ -36,7 +36,7 @@ afterAll(() => { vi.unstubAllGlobals(); });
 const png = (name: string) => new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" });
 
 // The person was told that this damaged file is deleted.
-const toldOf = (file: string) => ({ files: [file], entries: [], changes: [], unchecked: [] });
+const toldOf = (file: string) => ({ files: [file], entries: [], changes: [], unchecked: [], windows: [] });
 
 async function open(options: Record<string, unknown> = {}) {
   const server = fakeServer({ ...options, today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: "2026-11-03T09:00:00Z" }] });
@@ -155,7 +155,7 @@ describe("files not uploaded yet", () => {
     device.state.unreadable = true;
     const asked = confirmSignOut(store);
     const dialog = await screen.findByRole("dialog", { name: "Waiting files couldn't be checked" });
-    expect(dialog.textContent).toContain("If you sign out now, you lose any files that haven't uploaded yet.");
+    expect(dialog.textContent).toContain("If you sign out now, you lose any files that haven't uploaded yet, and any changes that this device couldn't keep.");
     device.state.unreadable = false;
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await asked;
@@ -247,7 +247,7 @@ describe("files not uploaded yet", () => {
     const { pending } = await store.requestCode("ada@example.com");
     await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, await store.unsendable(true))).rejects.toThrow("This device can't open 1 file that hasn't uploaded yet. Check that the device is approved and try again, or sign out to delete the file.");
     expect(server.state.accountDeleted).toBe(false);
-    expect(await store.filesLostBySignOut()).toHaveLength(1);
+    expect((await store.lostBySignOut())!.files).toHaveLength(1);
 
     server.state.identity = approved;
     await keysFor(store).ready(true);
@@ -300,7 +300,7 @@ describe("files not uploaded yet", () => {
     vi.setSystemTime(new Date("2026-11-03T10:05:00Z"));
     await store.sync();
     await vi.waitFor(() => expect(store.attachments.locked.size).toBe(1));
-    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, await store.unsendable(true))).rejects.toThrow("Try again once you're online.");
+    await expect(store.deleteAccount(SIGN_IN_CODE, pending, {}, await store.unsendable(true))).rejects.toThrow("This device can't open 1 file that hasn't uploaded yet. The server had a problem. Try again in a minute.");
     store.stop();
   });
 
@@ -327,6 +327,34 @@ describe("files not uploaded yet", () => {
     expect(server.state.requests.filter((r: { method: string }) => r.method === "DELETE")).toEqual([]);
     expect(store.accountId).toBe("a1");
     expect(device.stored(FILES)).toContain("ridge.png");
+    store.stop();
+  });
+
+  it("that a frozen window was uploading stop leaving until the person was told, and another window's still do", async () => {
+    const { server, store } = await open();
+    server.state.members.find((m: { you: boolean }) => m.you).role = "member";
+    const held = [
+      { name: "aquamarine:tab:frozen", clientId: "c2" }, { name: "aquamarine:window:frozen|a1", clientId: "c2" }, { name: "aquamarine:upload:up1", clientId: "c2" },
+      { name: "aquamarine:upload:up2", clientId: "c3" }
+    ];
+    const locks = { request: async (_name: string, _options: object, run: (lock: object) => Promise<unknown>) => run({}), query: async () => ({ held }) };
+    Object.defineProperty(navigator, "locks", { value: locks, configurable: true });
+    try {
+      const keep = (id: string) => keepFile("https://s|a1|u1", id, { added: 1, page: "p1", size: 4, name: `${id}.png`, type: "image/png" }, new Uint8Array(4));
+      await keep("up1");
+      await keep("up2");
+      await expect(store.leaveMembership(false, await store.unsendable(false))).rejects.toThrow("Another window with Personal open didn't answer. Close it, then try again,");
+      const told = await store.unsendable(false);
+      expect(alsoDeleted(told)).toBe("Anything another window with Personal open hasn't synced or uploaded yet is deleted too, as it didn't answer.");
+      await expect(store.leaveMembership(false, told)).rejects.toThrow("1 file hasn't uploaded yet. Try again once it has, or discard it.");
+      expect(device.stored(FILES)).toContain("up1.png");
+      await dropFiles((_server, _account, _user, id) => id === "up2");
+      await store.leaveMembership(false, told);
+      expect(store.accountId).not.toBe("a1");
+      await vi.waitFor(() => expect(device.stored(FILES)).toBe("[[]]"));
+    } finally {
+      delete (navigator as { locks?: unknown }).locks;
+    }
     store.stop();
   });
 
@@ -514,7 +542,7 @@ describe("files not uploaded yet", () => {
     storage.removeItem("account");
     const chooser = new Store(storage, { fetch: server.fetch });
     expect(chooser.hasWorkspace).toBe(false);
-    expect(await chooser.filesLostBySignOut()).toHaveLength(1);
+    expect((await chooser.lostBySignOut())!.files).toHaveLength(1);
   });
 
   it("stay, without a question, at a sign-out before the server says who is signed in", async () => {
@@ -541,7 +569,7 @@ describe("files not uploaded yet", () => {
     expect(button.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(button);
     const dialog = await screen.findByRole("dialog", { name: "Waiting files couldn't be checked" }, { timeout: 4000 });
-    expect(dialog.textContent).toContain("you lose any files that haven't uploaded yet. 1 change hasn't synced yet. It syncs when you sign in again on this device.");
+    expect(dialog.textContent).toContain("you lose any files that haven't uploaded yet, and any changes that this device couldn't keep. 1 change hasn't synced yet. It syncs when you sign in again on this device.");
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await vi.waitFor(() => expect(button.getAttribute("aria-disabled")).toBeNull());

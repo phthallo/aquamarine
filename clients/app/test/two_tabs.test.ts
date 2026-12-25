@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { screen, fireEvent, within } from "@solidjs/testing-library";
 import { Store } from "../src/store";
-import { askSignOut } from "../src/screens/confirm";
+import { alsoDeleted, askSignOut } from "../src/screens/confirm";
 import { confirmSignOut } from "../src/screens/settings_tabs";
 import { newPiece } from "../src/capture_kinds";
 import { newTrayDraft } from "../src/tray_draft";
@@ -48,6 +48,7 @@ function webLocks() {
 
 const stores: Store[] = [];
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const s of stores.splice(0)) s.stop();
   delete (navigator as { locks?: unknown }).locks;
 });
@@ -56,8 +57,10 @@ async function twoTabs() {
   const server = fakeServer();
   server.me.accounts.push({ id: "a2", name: "Work" });
   const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
-  const a = await open(storage, server.fetch);
-  const b = await open(storage, server.fetch);
+  // Looked up at each request, so that a test can replace it.
+  const fetch = ((url: string, init?: RequestInit) => server.fetch(url, init)) as typeof globalThis.fetch;
+  const a = await open(storage, fetch);
+  const b = await open(storage, fetch);
   stores.push(a, b);
   await vi.waitFor(() => expect([a.syncedAt, b.syncedAt]).not.toContain(null));
   return { server, storage, a, b };
@@ -285,6 +288,7 @@ describe("a file that only another window holds", () => {
   // A window that never answers.
   const silent = "aquamarine:tab:silent";
   const openSilent = () => void (navigator as unknown as { locks: { request(name: string, options: object, run: () => Promise<never>): Promise<unknown> } }).locks.request(silent, {}, () => new Promise(() => {}));
+  const tabOf = (store: Store) => (store as unknown as { _tab: string })._tab;
   async function answer(asked: Promise<void>, title: string, body: string, button: string) {
     const dialog = await screen.findByRole("dialog", { name: title }, { timeout: 4000 });
     expect(dialog.textContent).toContain(body);
@@ -374,7 +378,7 @@ describe("a file that only another window holds", () => {
     webLocks();
     const { a } = await heldByB();
     openSilent();
-    await answer(askSignOut(a), "Waiting files couldn't be checked", "If you sign out now, you lose any files that haven't uploaded yet.", "Sign out");
+    await answer(askSignOut(a), "Waiting files couldn't be checked", "If you sign out now, you lose any files that haven't uploaded yet, and any changes that this device couldn't keep.", "Sign out");
     expect(a.signedIn).toBe(false);
   });
 
@@ -395,12 +399,249 @@ describe("a file that only another window holds", () => {
     const { server, a } = await twoTabs();
     openSilent();
     const { pending } = await a.requestCode("ada@example.com");
-    await expect(a.deleteAccount(SIGN_IN_CODE, pending)).rejects.toThrow("Another window didn't answer. Close it, then try again.");
+    await expect(a.deleteAccount(SIGN_IN_CODE, pending)).rejects.toThrow("Another window didn't answer. Close it, then try again, or try again with it open to delete anything it hasn't synced or uploaded yet.");
     expect(server.state.accountDeleted).toBe(false);
     locks.close(silent);
     await vi.waitFor(() => expect(locks.tabs()).not.toContain(silent));
+    expect((await a.unsendable(true)).windows).toEqual([]);
     await a.deleteAccount(SIGN_IN_CODE, pending);
     expect(server.state.accountDeleted).toBe(true);
+  });
+
+  it("may be in a frozen window, which is named and doesn't stop leaving once the person was told", async () => {
+    const locks = webLocks();
+    const { server, a, b } = await twoTabs();
+    server.state.members.find((m: { you: boolean }) => m.you).role = "member";
+    const tab = locks.tabs()[1].slice("aquamarine:tab:".length);
+    const labels = async () => (await (navigator as unknown as { locks: { query(): Promise<{ held: { name: string }[] }> } }).locks.query()).held.map(({ name }) => name).filter((name) => name.startsWith(`aquamarine:window:${tab}|`));
+    expect(await labels()).toEqual([`aquamarine:window:${tab}|a1`]);
+    await b.switchWorkspace("a2");
+    await vi.waitFor(async () => expect(await labels()).toEqual([`aquamarine:window:${tab}|a2`]));
+    // Frozen: it holds its locks and never answers. It has a change for Personal.
+    const post = BroadcastChannel.prototype.postMessage;
+    vi.spyOn(BroadcastChannel.prototype, "postMessage").mockImplementation(function (this: BroadcastChannel, message) { if (message.tab !== tab) post.call(this, message); });
+    const change = `https://s|a1|u1|tab-${tab}`;
+    await a.writeKept(change, JSON.stringify({ outbox: [{ kind: "task.create", local: "local-1", attrs: { title: "Pack bags" } }] }));
+
+    await expect(a.leaveMembership(false, await a.unsendable(false))).rejects.toThrow("Another window with Work open didn't answer. Close it, then try again,");
+    expect(a.accountId).toBe("a1");
+    expect(await a.readKept(change)).not.toBeNull();
+    const told = await a.unsendable(false);
+    expect(alsoDeleted(told)).toBe("Anything another window with Work open hasn't synced or uploaded yet in Personal is deleted too, as it didn't answer.");
+    const started = performance.now();
+    await a.leaveMembership(false, told);
+    // The window is waited for once, though the files are checked twice.
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect(a.accountId).not.toBe("a1");
+    await vi.waitFor(async () => expect(await a.readKept(change)).toBeNull());
+  });
+
+  it("may be in two frozen windows with the same workspace open, which are counted, and one that moves away and back is asked about again", async () => {
+    webLocks();
+    const { server, a, b } = await twoTabs();
+    const c = await open(b.storage as never, server.fetch);
+    stores.push(c);
+    server.state.members.find((m: { you: boolean }) => m.you).role = "member";
+    const post = BroadcastChannel.prototype.postMessage;
+    const frozen = vi.spyOn(BroadcastChannel.prototype, "postMessage").mockImplementation(function (this: BroadcastChannel, message) { if (message.answer == null) post.call(this, message); });
+    await a.writeKept(`https://s|a1|u1|tab-${tabOf(b)}`, "{\"outbox\": [");
+    await expect(a.leaveMembership()).rejects.toThrow("2 other windows with Personal open didn't answer. Close them, then try again, or try again with them open to delete anything they haven't synced or uploaded yet.");
+    const told = await a.unsendable(false);
+    // Also for the damaged list of one of them.
+    expect(alsoDeleted(told)).toBe("Anything 2 other windows with Personal open haven't synced or uploaded yet is deleted too, as they didn't answer.");
+
+    await c.switchWorkspace("a2");
+    // Nothing of Personal is in the one that moved.
+    const moved = await a.unsendable(false);
+    expect(alsoDeleted(moved)).toContain("Anything another window with Personal open hasn't");
+    // It opens Personal again and gets a change there.
+    await c.switchWorkspace("a1");
+    const change = `https://s|a1|u1|tab-${tabOf(c)}`;
+    await vi.waitFor(() => expect((c as unknown as { _outboxKey: string })._outboxKey).toBe(change));
+    await a.writeKept(change, JSON.stringify({ outbox: [{ kind: "task.create", local: "local-1", attrs: { title: "Pack bags" } }] }));
+    await expect(a.leaveMembership(false, moved)).rejects.toThrow("2 other windows with Personal open didn't answer.");
+    expect(a.accountId).toBe("a1");
+    expect(await a.readKept(change)).not.toBeNull();
+    await a.leaveMembership(false, await a.unsendable(false));
+    expect(a.accountId).not.toBe("a1");
+    frozen.mockRestore();
+  }, 30_000);
+
+  it("is in a window that no longer says it has a workspace open once it has none", async () => {
+    webLocks();
+    const { server, a, b } = await twoTabs();
+    server.state.members.find((m: { you: boolean }) => m.you).role = "member";
+    server.me.accounts.push({ id: "a3", name: "Club" });
+    a.accounts = [...a.accounts, { id: "a3", name: "Club" }] as typeof a.accounts;
+    const labels = async () => (await (navigator as unknown as { locks: { query(): Promise<{ held: { name: string }[] }> } }).locks.query()).held.map(({ name }) => name).filter((name) => name.startsWith("aquamarine:window:"));
+    // To the workspace chooser, as two are left.
+    await a.leaveMembership();
+    expect(a.accountId).toBeNull();
+    await vi.waitFor(async () => expect(await labels()).toContain(`aquamarine:window:${tabOf(a)}|`));
+    await b.signOut();
+    await vi.waitFor(async () => expect((await labels()).sort()).toEqual([a, b].map((s) => `aquamarine:window:${tabOf(s)}|`).sort()));
+  });
+
+  it("may be in a window that answers again, whose changes then still stop leaving", async () => {
+    const locks = webLocks();
+    const { server, a, b } = await twoTabs();
+    server.state.members.find((m: { you: boolean }) => m.you).role = "member";
+    const tab = locks.tabs()[1].slice("aquamarine:tab:".length);
+    await a.writeKept(`https://s|a1|u1|tab-${tab}`, JSON.stringify({ outbox: [{ kind: "task.create", local: "local-1", attrs: { title: "Pack bags" } }] }));
+    const told = { ...(await a.unsendable(false)), windows: [{ tab, workspace: "a1", name: "Personal", left: "", locks: [] }] };
+    await expect(a.leaveMembership(false, told)).rejects.toThrow("1 change hasn't synced yet.");
+    b.stop();
+  });
+
+  // Every captured task is refused for now, as by a server that is starting.
+  function refuseTasks(server: ReturnType<typeof fakeServer>) {
+    const { fetch } = server;
+    server.fetch = (async (url: string, init: RequestInit = {}) => (init.method === "POST" && new URL(url).pathname.endsWith("/captures")
+      ? Response.json({ error: "Starting." }, { status: 503 }) : fetch(url, init))) as typeof server.fetch;
+    return () => { server.fetch = fetch; };
+  }
+  const freeze = (store: Store) => {
+    const post = BroadcastChannel.prototype.postMessage;
+    return vi.spyOn(BroadcastChannel.prototype, "postMessage").mockImplementation(function (this: BroadcastChannel, message) { if (message.tab !== tabOf(store)) post.call(this, message); });
+  };
+  const asMember = (server: ReturnType<typeof fakeServer>) => { server.state.members.find((m: { you: boolean }) => m.you).role = "member"; };
+  const WAITS = "1 change hasn't synced yet. Try again once it has.";
+
+  it.each(["leaving", "deleting the account"])("may be in a silent window, and a change made here while that one is waited for stops %s", async (what) => {
+    webLocks();
+    const { server, a } = await twoTabs();
+    asMember(server);
+    openSilent();
+    const { pending } = await a.requestCode("ada@example.com");
+    const all = what !== "leaving";
+    const go = async () => { const told = await a.unsendable(all); return all ? a.deleteAccount(SIGN_IN_CODE, pending, {}, told) : a.leaveMembership(false, told); };
+    await expect(go()).rejects.toThrow("Another window didn't answer.");
+    const restore = refuseTasks(server);
+    const going = expect(go()).rejects.toThrow(WAITS);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await a.capture("Call mum");
+    await going;
+    expect(a.pending).toBe(1);
+    expect(server.state.accountDeleted).toBe(false);
+
+    restore();
+    await a.flush();
+    // Typed in an open note, whose timer hasn't run out.
+    let typed = true;
+    a.addEventListener("save-drafts", () => {
+      if (typed) void a.updateTask("t1", { title: "Buy oat milk" });
+      typed = false;
+    });
+    await go();
+    expect(made(server, "Call mum")).toHaveLength(1);
+    expect(server.state.requests.some((r) => r.method === "PATCH" && r.body?.title === "Buy oat milk")).toBe(true);
+    expect(a.accountId).not.toBe("a1");
+  }, 20_000);
+
+  describe("or a change that the device has no room for", () => {
+    async function onlyInB() {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      webLocks();
+      const { server, a, b } = await twoTabs();
+      asMember(server);
+      const { pending } = await a.requestCode("ada@example.com");
+      const storage = b.storage as unknown as Shared;
+      const { setItem } = storage;
+      storage.setItem = (key: string, value: string) => {
+        if (key.startsWith("outbox:") && key.includes(tabOf(b))) throw new DOMException("The device is full.", "QuotaExceededError");
+        return setItem.call(storage, key, value);
+      };
+      const restore = refuseTasks(server);
+      await b.capture("Pack bags");
+      await vi.waitFor(() => expect(b.outboxAtRisk).toBe(true));
+      return { server, a, b, restore, remove: () => a.deleteAccount(SIGN_IN_CODE, pending) };
+    }
+
+    it("stops leaving and an account deletion until it has synced", async () => {
+      const { server, a, b, restore, remove } = await onlyInB();
+      for (let i = 0; i < 2; i++) await expect(a.leaveMembership(false, await a.unsendable(false))).rejects.toThrow(WAITS);
+      await expect(remove()).rejects.toThrow(WAITS);
+      await a.switchWorkspace("a2");
+      await expect(remove()).rejects.toThrow("1 change in Personal hasn't synced yet. Open that workspace to sync it.");
+      expect(server.state.accountDeleted).toBe(false);
+      restore();
+      await b.flush();
+      expect(made(server, "Pack bags")).toHaveLength(1);
+      await remove();
+      expect(server.state.accountDeleted).toBe(true);
+    });
+
+    it("is asked about at sign-out, also when that window is this one", async () => {
+      const { server, a, b } = await onlyInB();
+      server.state.uploadsUnreachable = true;
+      await answer(askSignOut(a), "1 change hasn't synced yet", "If you sign out now, you lose it.", "Cancel");
+      await answer(askSignOut(b), "1 change hasn't synced yet", "If you sign out now, you lose it.", "Cancel");
+      await addTo(b);
+      await answer(askSignOut(a), "1 file hasn't uploaded yet", "If you sign out now, you lose it and 1 change that hasn't synced yet.", "Sign out");
+      expect(a.signedIn).toBe(false);
+    });
+
+    it("may be in a window of an earlier version, which only answers for files, until the person was told", async () => {
+      const { a } = await onlyInB();
+      const post = BroadcastChannel.prototype.postMessage;
+      vi.spyOn(BroadcastChannel.prototype, "postMessage").mockImplementation(function (this: BroadcastChannel, { unsent: _, ...message }) { post.call(this, message); });
+      await expect(a.leaveMembership()).rejects.toThrow("Another window with Personal open didn't answer.");
+      await a.leaveMembership(false, await a.unsendable(false));
+      expect(a.accountId).not.toBe("a1");
+    }, 10_000);
+  });
+
+  it("isn't looked for in a frozen window that has only another workspace's, whose changes stay", async () => {
+    webLocks();
+    const { server, a, b } = await twoTabs();
+    asMember(server);
+    await b.switchWorkspace("a2");
+    const change = `https://s|a2|u1|tab-${tabOf(b)}`;
+    await vi.waitFor(() => expect((b as unknown as { _outboxKey: string })._outboxKey).toBe(change));
+    freeze(b);
+    b.stop();
+    const kept = JSON.stringify({ outbox: [{ kind: "task.create", local: "local-1", attrs: { title: "Pack bags" } }] });
+    await a.writeKept(change, kept);
+    await a.leaveMembership();
+    expect(alsoDeleted(await a.unsendable(false))).toBe("");
+    expect(await a.readKept(change)).toBe(kept);
+  });
+
+  it("may wait in the write box of a workspace that a frozen window no longer has open, which is named", async () => {
+    webLocks();
+    const { server, a, b } = await twoTabs();
+    asMember(server);
+    const draft = newTrayDraft();
+    draft.pieces[1]([newPiece(new File(["summit"], "summit.png", { type: "image/png" }))]);
+    b.trayDrafts.set("https://s|a1|u1|draft", draft);
+    await b.switchWorkspace("a2");
+    freeze(b);
+    await expect(a.leaveMembership()).rejects.toThrow("Another window with Work open didn't answer. Close it, then try again, or try again with it open to delete anything it hasn't synced or uploaded yet in Personal.");
+    const told = await a.unsendable(false);
+    expect(alsoDeleted(told)).toBe("Anything another window with Work open hasn't synced or uploaded yet in Personal is deleted too, as it didn't answer.");
+    await a.leaveMembership(false, told);
+    expect(a.accountId).not.toBe("a1");
+  }, 10_000);
+
+  it("may be in a window that closes while it is waited for, which then isn't named", async () => {
+    const locks = webLocks();
+    const { server, a } = await twoTabs();
+    asMember(server);
+    openSilent();
+    const leaving = a.leaveMembership();
+    setTimeout(() => locks.close(silent), 500);
+    await leaving;
+    expect(a.accountId).not.toBe("a1");
+  });
+
+  it("may be in the desktop app's launcher, which the person can't close", async () => {
+    webLocks();
+    const { server, a } = await twoTabs();
+    openSilent();
+    const { pending } = await a.requestCode("ada@example.com");
+    mockIPC(() => null);
+    await expect(a.deleteAccount(SIGN_IN_CODE, pending)).rejects.toThrow("The launcher didn't answer. Restart Aquamarine to check again, or try again to delete anything it hasn't synced or uploaded yet.");
+    expect(server.state.accountDeleted).toBe(false);
   });
 });
 

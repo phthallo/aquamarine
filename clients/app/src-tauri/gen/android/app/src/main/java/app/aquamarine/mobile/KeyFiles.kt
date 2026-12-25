@@ -11,6 +11,11 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+private const val NO_KEY = "the Android Keystore has no key for the key files"
+
+// The Keystore has no key: unlike its other failures, this one never passes.
+class KeyLost : UnrecoverableKeyException(NO_KEY)
+
 // Encrypts the files that src/keys/store.rs keeps the device key, the
 // session token and the pins in, with an AES key that never leaves the
 // Android Keystore. Called from Rust over JNI (src/keys/android_keystore.rs).
@@ -67,9 +72,13 @@ object KeyFiles {
     }
   }
 
+  // Before Android 12, getKey also returns null while the Keystore can't be
+  // reached, and nothing else tells the two apart.
+  fun noKey(sdk: Int) = if (sdk >= Build.VERSION_CODES.S) KeyLost() else UnrecoverableKeyException(NO_KEY)
+
   @JvmStatic
   fun open(iv: ByteArray, sealed: ByteArray): ByteArray {
-    val key = stored() ?: throw UnrecoverableKeyException("the Android Keystore has no key for the key files")
+    val key = stored() ?: throw noKey(Build.VERSION.SDK_INT)
     return Cipher.getInstance(TRANSFORMATION).run {
       init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
       doFinal(sealed)

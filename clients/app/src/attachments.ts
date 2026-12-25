@@ -701,8 +701,9 @@ export class Attachments {
   // shows them. Kept over a workspace switch.
   readonly unreadable = new Set<string>();
   // The open workspace's that couldn't be opened yet, by id, and whether the
-  // server confirmed that this device doesn't have the key.
-  readonly locked = new Map<string, boolean>();
+  // server confirmed that this device doesn't have the key. The message of the
+  // error it answered with instead, if it did.
+  readonly locked = new Map<string, boolean | string>();
 
   // The copies, as `place|id`, of files sent or discarded: these never upload
   // again. Stored before the delete, which can fail. `undeleted` are the ones
@@ -897,7 +898,7 @@ export class Attachments {
         } catch (e) {
           if (left()) return;
           // An ApiError: a newer key was asked for and the server didn't say.
-          this.locked.set(id, keys.confirmed() && !(e instanceof ApiError));
+          this.locked.set(id, e instanceof ApiError ? e.status !== 0 && e.message : keys.confirmed());
           console.warn("A file not uploaded yet could not be read", e);
         } finally {
           if (!upload) release();

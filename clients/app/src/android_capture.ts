@@ -22,7 +22,8 @@ export interface PhoneCaptures {
   // What this person has in the box for `account`, or for every workspace.
   // Empty when the phone didn't answer.
   waiting(server: string, user: string, account?: string): Promise<Partial<BoxWaiting>>;
-  // The entries that the server refused at their last try, in any workspace.
+  // The entries that the server refused, or that the phone had no key to open,
+  // at their last try, in any workspace.
   readonly refused: ReadonlySet<string>;
   // Text and files are being taken in. The AI starts when they are.
   readonly taking: boolean;
@@ -30,7 +31,8 @@ export interface PhoneCaptures {
   reads(settings: AiSettings): void;
 }
 
-// `entries`: the ids of those that aren't in the notes yet, by workspace.
+// `entries`: the ids of those that aren't in the notes yet, by workspace. A box
+// that the phone has no key to open counts as one.
 // `drafts`: the workspaces whose box has files that weren't saved.
 export interface BoxWaiting { entries: Record<string, string[]>; drafts: string[] }
 
@@ -53,7 +55,8 @@ interface Reads { host: string; terms: number }
 interface PhoneFile { id: string; name: string; type: string; size: number }
 type Waiting = PhoneEntry & { files?: PhoneFile[] };
 // `token`: whether the phone can send entries for this workspace itself.
-type Taken = { entries?: Waiting[]; lost?: number; token?: boolean };
+// `unread`: the ids of what the phone has no key to open, which may pass.
+type Taken = { entries?: Waiting[]; lost?: number; unread?: string[]; token?: boolean };
 // One piece of a file, base64. `gone`: the phone can never read it.
 type Piece = { data?: string; last?: boolean; gone?: boolean };
 
@@ -215,7 +218,7 @@ export function watchCapture(store: Store) {
     store.captureChat.phoneReading = false;
     try {
       const owner = { server, account: me.account.id, user: me.user.id };
-      const { entries, lost, token } = await ask<Taken>({ do: "take", ...owner });
+      const { entries, lost, unread = [], token } = await ask<Taken>({ do: "take", ...owner });
       if (!entries) {
         wanted = true;
         return;
@@ -228,6 +231,8 @@ export function watchCapture(store: Store) {
         giveToken(owner, started);
       }
       if (lost) notice({ kind: "failed", text: lost === 1 ? "A note written in the phone's box couldn't be read and is lost" : `${lost} notes written in the phone's box couldn't be read and are lost` });
+      for (const id of unread) refusedIds.add(id);
+      if (unread.length) wanted = true;
       if (!entries.length || store.stale(started)) return;
       // Offline, files can't go up, and only the server knows whether it has
       // the entries the phone may have sent.
