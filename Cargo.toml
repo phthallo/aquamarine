@@ -36,8 +36,8 @@ verbose_file_reads = "warn"
 wildcard_imports = "warn"
 
 [profile.dev]
-# Fewer codegen units per crate keeps the build within the machine's memory.
-codegen-units = 4
+# Backtraces keep their line numbers; a debugger doesn't see local variables.
+debug = "line-tables-only"
 
 # crates/aquamarine-wasm for the client (clients/app/script/build-wasm.mjs):
 # small rather than fast.
