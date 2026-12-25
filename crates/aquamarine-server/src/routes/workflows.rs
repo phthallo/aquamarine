@@ -4990,7 +4990,7 @@ async fn begin(
 /// then starts each enabled workflow one of whose time starts has come, and
 /// each one with a change start that has new changes to read. A workflow that
 /// missed several starts while no server ran starts once.
-pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
+pub(crate) async fn run_due(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     let mut tx = pool.begin().await?;
     runs::fail_stale(&mut tx, runs::Stale::Workflows).await?;
     savepoint(&mut tx).await?;
@@ -5002,35 +5002,12 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     )
     .await?;
     savepoint(&mut tx).await?;
-    let done = actions::reject_old_sealed_notes(&mut tx).await;
-    let done = done.map_err(|e| e.body().to_string());
-    settle(&mut tx, "reject_old_sealed_notes", done).await?;
-    savepoint(&mut tx).await?;
-    let done = actions::reject_old_keyed(&mut tx).await;
-    let done = done.map_err(|e| e.body().to_string());
-    settle(&mut tx, "reject_old_keyed", done).await?;
-    savepoint(&mut tx).await?;
-    let done = actions::service_text::forget_old(&mut tx).await;
-    let done = done.map_err(|e| e.to_string());
-    settle(&mut tx, "forget_service_text", done).await?;
-    savepoint(&mut tx).await?;
     let done = workflow_keys::expire(&mut tx).await;
     let done = done.map_err(|e| e.body().to_string());
     settle(&mut tx, "expire_workflow_keys", done).await?;
-    savepoint(&mut tx).await?;
-    let done = workflow_tries::forget_old(&mut tx).await;
-    settle(&mut tx, "forget_old_tries", done.map_err(|e| e.to_string())).await?;
-    savepoint(&mut tx).await?;
-    let done = notify_waiting(&mut tx).await;
-    settle(&mut tx, "notify_waiting", done.map_err(|e| e.to_string())).await?;
-    savepoint(&mut tx).await?;
-    let done = forget_old_proposals(&mut tx).await;
-    settle(
-        &mut tx,
-        "forget_old_proposals",
-        done.map_err(|e| e.to_string()),
-    )
-    .await?;
+    if upkeep_due(args) {
+        upkeep(&mut tx).await?;
+    }
     tx.commit().await?;
     let now = time::now();
     // Only those the server would run: one waiting on a device would be
@@ -5148,6 +5125,45 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     }
     let mut conn = pool.acquire().await?;
     workflow_starts::presence_seen(&mut conn, &seen).await?;
+    Ok(())
+}
+
+fn upkeep_due(args: &Value) -> bool {
+    args.get("slot")
+        .and_then(Value::as_str)
+        .and_then(|at| NaiveDateTime::parse_from_str(at, crate::queue::SLOT_FORMAT).ok())
+        .is_none_or(|slot| slot.minute().is_multiple_of(10))
+}
+
+/// Only the clean-up whose limits are a day or longer, since it runs every
+/// ten minutes.
+async fn upkeep(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    savepoint(conn).await?;
+    let done = actions::reject_old_sealed_notes(conn).await;
+    let done = done.map_err(|e| e.body().to_string());
+    settle(conn, "reject_old_sealed_notes", done).await?;
+    savepoint(conn).await?;
+    let done = actions::reject_old_keyed(conn).await;
+    let done = done.map_err(|e| e.body().to_string());
+    settle(conn, "reject_old_keyed", done).await?;
+    savepoint(conn).await?;
+    let done = actions::service_text::forget_old(conn).await;
+    let done = done.map_err(|e| e.to_string());
+    settle(conn, "forget_service_text", done).await?;
+    savepoint(conn).await?;
+    let done = workflow_tries::forget_old(conn).await;
+    settle(conn, "forget_old_tries", done.map_err(|e| e.to_string())).await?;
+    savepoint(conn).await?;
+    let done = notify_waiting(conn).await;
+    settle(conn, "notify_waiting", done.map_err(|e| e.to_string())).await?;
+    savepoint(conn).await?;
+    let done = forget_old_proposals(conn).await;
+    settle(
+        conn,
+        "forget_old_proposals",
+        done.map_err(|e| e.to_string()),
+    )
+    .await?;
     Ok(())
 }
 
@@ -7318,6 +7334,15 @@ mod tests {
                 .unwrap();
         assert_eq!(minute(started), utc("2026-12-07 21:00"));
         assert_eq!(minute(utc("2026-12-07 21:00")), utc("2026-12-07 21:00"));
+    }
+
+    #[test]
+    fn the_upkeep_runs_every_tenth_minute() {
+        let at = |slot: &str| upkeep_due(&json!({ "slot": slot }));
+        assert!(at("2026-12-07T21:00:00Z"));
+        assert!(at("2026-12-07T21:10:00Z"));
+        assert!(!at("2026-12-07T21:09:00Z"));
+        assert!(upkeep_due(&json!({})));
     }
 
     fn record(n: u128) -> Uuid {

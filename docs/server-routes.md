@@ -2466,9 +2466,10 @@ place; the daily clean-up then deletes the ciphertext.
 The job that runs each minute does three things for these changes before it
 starts workflows, each in a savepoint, so that one that fails is logged and
 the workflows still start. It deletes the kept ciphertexts that are 24 hours
-old. It rejects every `notes_create` and `notes_append` that has waited 30
+old. Every ten minutes it does the other two: it rejects every
+`notes_create` and `notes_append` that has waited 30
 days undecided in a workspace whose notes are encrypted, from a workflow run
-or the AI bar, and deletes its text. It saves a `workflow_waiting`
+or the AI bar, and deletes its text, and it saves a `workflow_waiting`
 notification for the owner when a change has waited a day for a device: one
 for a workflow, and another only for a change that began waiting after it,
 once the owner has read it.
