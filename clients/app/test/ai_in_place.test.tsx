@@ -51,6 +51,7 @@ async function ask(route: string, actions: any[], options: { fail?: Record<strin
 const askBox = () => [...document.querySelectorAll<HTMLTextAreaElement>(".today-tray textarea")].find((t) => t.placeholder.startsWith("Ask"));
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   document.getElementById("note")?.remove();
   location.hash = "";
 });
@@ -206,6 +207,8 @@ describe("AI changes in place", () => {
   // Whatever zone the device is in, at least one of these is far from it.
   it.each(["Pacific/Auckland", "America/Los_Angeles"])("draws a proposed event and a move at their times on the workspace's clock, in %s", async (timezone) => {
     const day = "2026-11-17";
+    // 17 November in both zones.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${day}T09:30:00Z`) });
     const { store } = await ask("calendar", [
       { id: "a1", tool: "events_create", summary: "Add event “Drinks”", arguments: { title: "Drinks", starts_at: `${day}T23:15`, ends_at: `${day}T23:45` } },
       { id: "a2", tool: "events_update", summary: "Change event “Dentist”", arguments: { id: "e1", starts_at: `${day}T00:30`, ends_at: `${day}T01:00` } }

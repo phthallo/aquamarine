@@ -298,7 +298,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     const from = rolling() ? anchor() : weekStart(anchor(), startsOnSunday());
     return { from, to: addDays(from, 6) };
   });
-  const today = () => data()?.today || dayIn(new Date(), zone());
+  const today = () => dayIn(now(), zone());
 
   // Daily notes on this device by title, for the mark on each day's head.
   const notes = createMemo(() => {
