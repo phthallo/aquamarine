@@ -2684,6 +2684,25 @@ describe("end-to-end encrypted collections", () => {
     screen.el.remove();
   });
 
+  it("reads the index once for two missing tabs opened at once, and again after that request failed", async () => {
+    const { store, host } = await workspace();
+    const answers: ((r: Response) => void)[] = [];
+    host.fetchFn = (() => new Promise<Response>((done) => { answers.push(done); })) as typeof fetch;
+    const open = (id: string) => { const screen = extensionViewScreen(store, { go: vi.fn() } as unknown as Nav, viewRoute(id, id)); document.body.append(screen.el); return screen; };
+    const pair = [open("recipes"), open("people")];
+    await settle();
+    expect(answers).toHaveLength(1);
+    answers[0]!(new Response("down", { status: 503 }));
+    await settle();
+    pair.push(open("recipes"));
+    await settle();
+    expect(answers).toHaveLength(2);
+    answers[1]!(await communityFetch("https://s/extensions/index.json"));
+    await vi.waitFor(() => expect(pair.map((s) => s.el.textContent!.split(" isn't")[0])).toEqual(["Recipes", "People", "Recipes"]));
+    expect(answers).toHaveLength(2);
+    for (const screen of pair) { screen.dispose?.(); screen.el.remove(); }
+  });
+
   it("installs a tab's missing extension from the tab with Settings' prompt, and shows the tab in place", async () => {
     const { store, host } = await workspace();
     const nav = { go: vi.fn() } as unknown as Nav;

@@ -9,14 +9,16 @@ import { draggable } from "../dnd";
 import { fmtMonth, fmtWeekday } from "../format";
 import { todayOf } from "../needs";
 import { byDue, DraftNotice } from "./tasks";
-import { FilterBar, filterActive, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, type TaskFilter, type TaskOwner } from "../views/task_filters";
+import { FilterBar, filterActive, filterCount, filterTasks, normalizeFilter, ownedTasks, tagNames, taskOwner, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { isViewId, taskDay } from "../views/task_views";
 import { WidgetBody, WidgetEmpty, WidgetHeading } from "~/ui/widget";
+import { Chip } from "~/ui/chip";
 import { CheckButton } from "~/ui/check-button";
 import { isClosed } from "../task_status";
 import { atLeast, useBox, type TileSize } from "~/ui/responsive";
 import { fitsMonthOfCards } from "./month_fit";
 import { OpenButton, WidgetMenu, type WidgetProps } from "./widgets";
+import "../styles/task_list_widget.css";
 
 const TaskViews = lazy(() => import("./views").then((m) => ({ default: m.TaskViews })));
 const TaskViewsMenuItems = lazy(() => import("./views").then((m) => ({ default: m.TaskViewsMenuItems })));
@@ -54,6 +56,7 @@ export function TasksWidget(props: WidgetProps) {
     props.tools.save();
   };
   const changeFilter = (next: TaskFilter) => { setFilter(next); config.filter = next; props.tools.save(); };
+  const text = () => normalizeFilter(filter()).text.trim();
   const pickOwner = (next: TaskOwner) => { setOwner(next); config.owner = next; props.tools.save(); };
   return (
     <WidgetBody ref={setRoot} class="tasks">
@@ -63,6 +66,11 @@ export function TasksWidget(props: WidgetProps) {
           shared={store().shared} owner={owner() ?? taskOwner(store())} onOwner={pickOwner} />
       </WidgetMenu>
       <OpenButton head={props.head} label="Open list" onOpen={() => props.nav.open("tasks/list", filter() ? { filter: filter() } : {})} />
+      <Show when={text()}>
+        <div class="filter-text">
+          <Chip size="md" pressed title={text()} aria-label={`Filters, ${text()}`} aria-expanded={filterOpen() ? "true" : "false"} onClick={() => setFilterOpen(!filterOpen())}><span class="name">{text()}</span></Chip>
+        </div>
+      </Show>
       <Show when={format() !== "simple"} fallback={
         <>
           <Show when={filterOpen()}>

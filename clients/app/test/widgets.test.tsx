@@ -435,6 +435,24 @@ describe("task list widget", () => {
     done();
   });
 
+  it.each(["simple", "list"])("shows its filter's typed text, which opens and closes the filters, in the %s format", async (format) => {
+    const { container, saved, done } = await mountWidget("tasks", { tasks: [{ id: "t1", title: "Buy milk", tags: [] }, { id: "t2", title: "Dig", tags: [] }] },
+      { filter: { text: " milk " }, ...(format === "list" && { detailed: true, view: "list" }) }, "medium");
+    const chip = () => container.querySelector<HTMLButtonElement>("button.chip[aria-pressed=true]");
+    const field = () => container.querySelector<HTMLInputElement>('[aria-label="Search tasks"]');
+    expect([chip()?.textContent, chip()?.title, chip()?.getAttribute("aria-label"), chip()?.getAttribute("aria-expanded")]).toEqual(["milk", "milk", "Filters, milk", "false"]);
+    chip()!.click();
+    await vi.waitFor(() => expect(field()?.value).toBe(" milk "));
+    expect(chip()!.getAttribute("aria-expanded")).toBe("true");
+    chip()!.click();
+    expect([field(), chip()?.textContent, saved.filter]).toEqual([null, "milk", { text: " milk " }]);
+    chip()!.click();
+    await vi.waitFor(() => expect(field()).not.toBeNull());
+    fireEvent.input(field()!, { target: { value: " " } });
+    expect(chip()).toBeNull();
+    done();
+  });
+
   it("offers every view the Lists screen's picker offers, plus Simple, and the filters", async () => {
     const server = fakeServer({ tasks: [] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });

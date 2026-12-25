@@ -68,7 +68,7 @@ The saved layout is written after 400 ms with no further change.
 | Lists filtered to a project | The project's name, "Project" if unknown |
 | Lists filtered to a date | The date |
 | Lists, no filter | "Lists" |
-| An extension view | The view's name. When the extension isn't installed on this device, its name in the extension index, "Extension" if unknown |
+| An extension view | The view's name. When the extension isn't installed on this device, its name in the extension index, "Extension" if unknown or blank |
 | Other screens | The screen's name |
 
 ## Modifiers
