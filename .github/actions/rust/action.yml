@@ -15,14 +15,20 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Install mold
+      uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
+      with:
+        tool: mold
+
     - name: Install packages
+      if: inputs.packages != ''
       shell: bash
       env:
         PACKAGES: ${{ inputs.packages }}
       run: |
         sudo apt-get update
         # shellcheck disable=SC2086
-        sudo apt-get install --no-install-recommends -y pkg-config mold $PACKAGES
+        sudo apt-get install --no-install-recommends -y $PACKAGES
 
     # With no argument, rustup installs the toolchain rust-toolchain.toml names,
     # with its components.
