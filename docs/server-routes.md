@@ -955,10 +955,12 @@ run commits. `toolbox.rs` lists the tools and writes each change's summary,
 applies and undoes changes. `ai/run-against-a-local-model` points an OpenAI
 kind provider at a listener on 127.0.0.1:3990.
 
+`ai/long-chat-goes-on-with-another-provider` does the same for an Anthropic
+kind provider.
+
 Not covered by a case, since each needs a real model or service:
 
-- Anthropic-kind runs, questions (`ask_user`) and replies that continue a
-  conversation, a retold conversation after the provider kind changed, the
+- Questions (`ask_user`) and replies that continue a conversation, the
   10-turn limit, and the remote MCP and web search tools inside a run.
 - Applying a remote MCP server's change.
 - `POST /ask` answering: it reads `ANTHROPIC_BASE_URL` like the Anthropic
