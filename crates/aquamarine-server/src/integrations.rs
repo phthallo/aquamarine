@@ -255,9 +255,11 @@ pub(crate) struct Link {
     pub record_id: Uuid,
     pub external_id: String,
     pub external_version: Option<String>,
+    pub external_fields: Option<Value>,
 }
 
-const LINK_COLUMNS: &str = "id, record_type, record_id, external_id, external_version";
+const LINK_COLUMNS: &str =
+    "id, record_type, record_id, external_id, external_version, external_fields";
 
 impl Link {
     fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
@@ -267,6 +269,7 @@ impl Link {
             record_id: row.try_get("record_id")?,
             external_id: row.try_get("external_id")?,
             external_version: row.try_get("external_version")?,
+            external_fields: row.try_get("external_fields")?,
         })
     }
 
@@ -817,6 +820,16 @@ pub(crate) async fn push(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     if pushed.action == "deleted" {
         sqlx::query(
             "DELETE FROM sync_links WHERE connection_id = $1 AND record_type = $2 AND record_id = $3",
+        )
+        .bind(connection.id)
+        .bind(&pushed.record_type)
+        .bind(record_id)
+        .execute(pool)
+        .await?;
+        // One that may still be matched stays, to be deleted there.
+        sqlx::query(
+            "DELETE FROM sync_adds WHERE connection_id = $1 AND record_type = $2 \
+             AND record_id = $3 AND unmatched",
         )
         .bind(connection.id)
         .bind(&pushed.record_type)

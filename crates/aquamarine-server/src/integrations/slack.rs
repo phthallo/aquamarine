@@ -14,7 +14,7 @@ use crate::changes::Changes;
 use crate::routes::captures;
 use crate::routes::connections::credentials;
 use crate::routes::tasks::{self, Stored, Ws};
-use crate::{auth, params};
+use crate::{auth, params, time};
 
 const TITLE_LENGTH: usize = 140;
 const UNREACHABLE: &str = "Slack could not be reached.";
@@ -244,10 +244,21 @@ async fn push(
     // reply goes: when the answer is lost, a retry doesn't send it twice, also
     // when the task was done again in between.
     let change = pushed.change_id.to_string();
-    if link.external_version.as_ref() >= Some(&change) {
+    let before: Option<Option<String>> = sqlx::query_scalar(
+        "UPDATE sync_links l SET external_version = $2, pushed_at = $3, updated_at = $3 \
+         FROM (SELECT id, external_version FROM sync_links WHERE id = $1 FOR UPDATE) before \
+         WHERE l.id = before.id \
+         AND (before.external_version IS NULL OR before.external_version < $2) \
+         RETURNING before.external_version",
+    )
+    .bind(link.id)
+    .bind(&change)
+    .bind(time::now())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(before) = before else {
         return Ok(());
-    }
-    Link::touch(&mut conn, link.id, false, Some(&change)).await?;
+    };
     let title = task.f.title.clone().unwrap_or_default();
     let sent = post(
         connection,
@@ -259,11 +270,15 @@ async fn push(
     if let Err(Error::Provider(message)) = &sent
         && refused(message)
     {
-        sqlx::query("UPDATE sync_links SET external_version = $2 WHERE id = $1")
-            .bind(link.id)
-            .bind(&link.external_version)
-            .execute(&mut *conn)
-            .await?;
+        // Unless a later change was kept meanwhile.
+        sqlx::query(
+            "UPDATE sync_links SET external_version = $2 WHERE id = $1 AND external_version = $3",
+        )
+        .bind(link.id)
+        .bind(&before)
+        .bind(&change)
+        .execute(&mut *conn)
+        .await?;
     }
     sent
 }
