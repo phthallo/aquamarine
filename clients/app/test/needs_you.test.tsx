@@ -1332,6 +1332,36 @@ describe("The ten-minute run", () => {
     expect(place()).toBe("2 of 6");
   });
 
+  it("presses no button that took the focus while Enter was held down, and does once it is pressed again", async () => {
+    const { el, bar, line, start, press, settle } = await begin({ needs: [], changes: [task("a1", "Call the bank"), task("a2", "Pay rent")] });
+    // As a browser does: each repeat of Enter clicks the button in focus.
+    const enter = async (repeat: boolean) => {
+      await settle();
+      const at = document.activeElement as HTMLElement;
+      if (fireEvent.keyDown(at, { key: "Enter", repeat })) fireEvent.click(at, { detail: 0 });
+      await vi.advanceTimersByTimeAsync(20);
+    };
+    await start();
+    await press("Skip");
+    buttonIn(el, "Skip").focus();
+    await enter(false);
+    expect(document.activeElement?.textContent).toBe("10 minutes");
+    await enter(true);
+    expect(bar()).toBe("2 waiting 10 minutes");
+    await enter(false);
+    expect(bar()).toBe("1 of 2 10 min left");
+    // In the list, Undo takes the focus.
+    await press("Skip");
+    await press("Skip");
+    buttonIn(el, "Dismiss").focus();
+    await enter(false);
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Undo"));
+    await enter(true);
+    expect(line()).toBe("Dismissed “Add task ‘Call the bank’” Undo");
+    await enter(false);
+    await vi.waitFor(() => expect(bar()).toBe("2 waiting 10 minutes"));
+  });
+
   it("decides nothing in the list with a press meant for the run's last card", async () => {
     const { el, bar, line, start, press, key, settle } = await begin({ needs: [], changes: [task("a1", "Call the bank"), task("a2", "Pay rent")] });
     await start();
@@ -1372,6 +1402,15 @@ describe("The ten-minute run", () => {
     await vi.waitFor(() => expect(store.ai.actions.get("p1")?.status).toBe("undone"));
     await key("t");
     expect(line()).toBe("Back tomorrow: 2 talks Undo");
+  });
+
+  it("names every change of a card that holds talks and a task", async () => {
+    const { line, start, press } = await begin({ needs: [], changes: [
+      talk("p1", "Maya Chen", "budget"), talk("p2", "Sam Ito", "venue"), task("t1", "Call the bank", "rp"), by(other, "l1", "Four")
+    ] });
+    await start();
+    await press("Skip");
+    expect(line()).toBe("Skipped 3 changes Undo");
   });
 
   it("says that a talk pressed twice was accepted only once it was", async () => {
@@ -1833,6 +1872,88 @@ describe("What AI runs left off", () => {
       const values = Array.from({ length: kept.length }, (_, i) => kept.getItem(kept.key(i)!));
       expect(values.join()).not.toMatch(/venue|Mina/);
     }
+  });
+});
+
+describe("Needs you after a switch of workspace", () => {
+  const accounts = [{ id: "a1", name: "Home" }, { id: "a2", name: "Work" }];
+  // The second workspace has two changes of its own. `hold`: the first one's
+  // decisions wait for `release`, which answers what it is given.
+  async function begin(options: Record<string, unknown> & { changes?: object[] } = {}, hold = true) {
+    const sent: string[] = [];
+    let release: (answer?: Response) => void = () => {};
+    const at = await open([], { needs: [], changes: [task("a1", "Call the bank"), task("a2", "Pay rent")], ...options }, (fetch) => async (url, init) => {
+      const { pathname, searchParams } = new URL(String(url));
+      const account = new Headers(init?.headers).get("X-Aquamarine-Account");
+      if (account === "a2" && pathname.endsWith("/ai/actions")) {
+        const own = [task("b1", "Order paper"), task("b2", "Book a room")].map((a) => ({ ...a, status: "proposed" }));
+        return Response.json(searchParams.get("status") === "proposed" ? own : []);
+      }
+      if (account === "a2" && pathname.endsWith("/needs")) return Response.json({ items: [] });
+      if (!/\/actions\/batch$|\/dismiss_question$|\/run$/.test(pathname)) return fetch(url, init);
+      sent.push(`${account} ${init?.body ? JSON.parse(String(init.body)).ids ?? "" : pathname.split("/").at(-2)}`);
+      const answer = hold ? await new Promise<Response | undefined>((done) => { release = done; }) : undefined;
+      return answer ?? fetch(url, init);
+    });
+    at.server.me.accounts = accounts;
+    await at.store.refresh();
+    const bar = () => text(at.el.querySelector(".needs-bar"));
+    const switched = async () => {
+      await at.store.switchWorkspace("a2");
+      await vi.waitFor(() => expect(bar()).toBe("2 waiting 10 minutes"));
+    };
+    const answered = async (answer?: Response) => {
+      release(answer);
+      await new Promise((done) => setTimeout(done, 30));
+    };
+    const shown = () => text(at.el);
+    onTestFinished(clearNote);
+    return { ...at, sent, bar, switched, answered, shown };
+  }
+  const OWN = "2 waiting 10 minutes AI Add task “Book a room” Add Dismiss AI Add task “Order paper” Add Dismiss";
+
+  it.each(["run", "list"])("shows nothing of a card whose dismiss was still on its way, in the %s", async (where) => {
+    const { el, sent, shown, switched, answered } = await begin();
+    if (where === "run") {
+      buttonIn(el, "10 minutes").click();
+      await new Promise((done) => setTimeout(done, 550));
+    }
+    buttonIn(el, "Dismiss").click();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await switched();
+    await answered();
+    expect(shown()).toBe(OWN);
+  });
+
+  it("shows no card whose change the server refused to make after the switch", async () => {
+    const { el, sent, shown, switched, answered } = await begin();
+    buttonIn(el, "Add").click();
+    await vi.waitFor(() => expect(sent).toEqual(["a1 a1"]));
+    await switched();
+    await answered(Response.json({ results: [{ id: "a1", status: 409, error: "The task list is locked", action: { ...task("a1", "Call the bank"), status: "proposed" } }] }));
+    expect(shown()).toBe(OWN);
+    expect(document.getElementById("note")?.textContent ?? "").toBe("");
+  });
+
+  it("shows no line of what was decided there, nor its run", async () => {
+    const { el, bar, shown, switched } = await begin({ changes: ["Call the bank", "Pay rent", "Water the plants"].map((title, i) => task(`a${i}`, title)) }, false);
+    buttonIn(el, "Dismiss").click();
+    await vi.waitFor(() => expect(shown()).toContain("Dismissed “"));
+    buttonIn(el, "10 minutes").click();
+    expect(bar()).toBe("1 of 2 10 min left");
+    await switched();
+    expect(shown()).toBe(OWN);
+  });
+
+  it("sends a dismiss that waited behind its Undo to the workspace it was made in", async () => {
+    const { el, sent, shown, switched } = await begin({ needs: [question], changes: [{ ...task("x1", "Follow up"), read_updated_at: "2026-11-02T06:00:00Z" }] }, false);
+    await vi.waitFor(() => expect(shown()).toContain("Which project?"));
+    for (const _ of [1, 2]) [...el.querySelectorAll("button")].filter((b) => b.textContent === "Dismiss").at(-1)!.click();
+    await vi.waitFor(() => expect(el.querySelectorAll(".needs-done")).toHaveLength(2));
+    expect(sent).toEqual([]);
+    await switched();
+    expect(sent.sort()).toEqual(["a1 r9", "a1 x1"]);
+    expect(shown()).toBe(OWN);
   });
 });
 

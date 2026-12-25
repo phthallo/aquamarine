@@ -13,7 +13,7 @@ import { replaceLink, splitFiles, type NoteEdit, type Upload } from "../attachme
 import { kindOf, newPiece, overLimit } from "../capture_kinds";
 import { notesSealed } from "../suggest_setting";
 import { EntryFiles } from "./entry_files";
-import { fmtDate, fmtDay, fmtTimeOfDay, noteTitle } from "../format";
+import { fmtDate, fmtDay, fmtTimeOfDay, localDay, noteTitle } from "../format";
 import { movePage, moveDestinations } from "./page_tree";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { addedEvent, addedTasks, attempt, notice, silentUndo, taskEditedSince } from "../notify";
@@ -50,10 +50,6 @@ const TrayLength = lazy(() => import("./tray_length"));
 const LandedSheet = lazy(() => import("./landed").then((m) => ({ default: m.LandedSheet })));
 // Imported with the first question the box asks.
 const AnswerCard = lazy(() => import("./ai_answer").then((m) => ({ default: m.AnswerCard })));
-
-const noon = (date: string) => new Date(`${date}T12:00:00`);
-
-const pad = (n: number) => String(n).padStart(2, "0");
 
 const readingId = (r: ExtensionReading) => `ext:${r.extensionId}:${r.keyword}` as const;
 
@@ -128,7 +124,7 @@ export function DayTray(props: {
     const rows: { anchor: string; written?: string | undefined; day: string; text: string; message: CaptureMessage | undefined }[] =
       journalEntries(page()?.body || "").map((e) => ({ ...e, day: props.date, message: byAnchor().get(e.anchor) }));
     for (const m of unwritten()) {
-      const anchor = `${pad(m.sent.getHours())}:${pad(m.sent.getMinutes())}:${pad(m.sent.getSeconds())}`, day = m.day || props.date;
+      const anchor = m.sent.toTimeString().slice(0, 8), day = m.day || props.date;
       rows.push({ anchor, day, text: m.text, message: m });
     }
     const order = (e: (typeof rows)[number]) => `${e.day} ${e.written ?? e.day} ${e.anchor}`;
@@ -202,7 +198,7 @@ export function DayTray(props: {
     if (run.question) return { text: "Question" };
     return { text: latest.length && !actions.length ? sentText(latest.length) : "Reply" };
   };
-  const heading = () => props.offset === 0 ? "Today's note" : props.offset === -1 ? "Yesterday's note" : props.offset === 1 ? "Tomorrow's note" : `${fmtDate(noon(props.date))} note`;
+  const heading = () => props.offset === 0 ? "Today's note" : props.offset === -1 ? "Yesterday's note" : props.offset === 1 ? "Tomorrow's note" : `${fmtDate(localDay(props.date))} note`;
   const placeholder = () => props.offset === 0 ? "Add to today's note"
     : props.offset < 0 ? `Add to ${props.offset === -1 ? "yesterday's" : "this day's"} note`
     : `Add to ${props.offset === 1 ? "tomorrow's" : "this day's"} note`;
@@ -756,12 +752,26 @@ function WorkflowLine(props: { store: Store; nav: Pick<Nav, "go">; id: string; a
 
 // The note keeps the words as typed; the tray leaves out a leading bullet,
 // draws a checkbox line as a note does and shows a link as its words.
-const BULLET = /^[-*+]\s+/;
-// Splits words into text, then by turns a box's mark, its words and more text.
-const BOX_LINE = /\n?^[^\S\n]*(?:[-*+]|\d+[.)])[^\S\n]+\[([ xX])\][^\S\n]+(\S.*)$\n?/m;
+const BULLET = /^[-*+]\s+(?!\[[ xX]\](?:\s|$))/;
+// Not code that ends on its own line, such as ```ls```.
+const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/;
+const BOX_LINE = /^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\](?:\s+(.*))?$/;
 // The box is only drawn, as the note's own is ticked in its editor.
-const said = (words: string) => words.split(BOX_LINE).map((part, i, all) =>
-  i % 3 === 0 ? linkWords(i ? part : part.replace(BULLET, "")) : i % 3 === 2 && <label class="tray-box"><input type="checkbox" disabled checked={all[i - 1] !== " "} />{linkWords(part)}</label>);
+function said(words: string) {
+  // Runs of text lines, and between them each box's mark and words.
+  const parts: (string[] | RegExpExecArray)[] = [[]];
+  let fence = "";
+  for (const line of words.replace(BULLET, "").split("\n")) {
+    const [, mark] = FENCE.exec(line) ?? [];
+    if (mark && (!fence || (mark.startsWith(fence) && line.trim() === mark))) fence = fence ? "" : mark;
+    const box = fence ? null : BOX_LINE.exec(line);
+    if (box) parts.push(box, []);
+    else (parts[parts.length - 1] as string[]).push(line);
+  }
+  return parts.map((part, i) => (i % 2
+    ? <label class="tray-box"><input type="checkbox" disabled checked={part[1] !== " "} />{linkWords(part[2] ?? "")}</label>
+    : linkWords(part.join("\n"))));
+}
 
 // `step` is what a running reply shows in place of `text`. The log is a live
 // region, so a screen reader gets the text, which stays the same.
@@ -799,7 +809,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
   // A message kept from an earlier day goes to that day's note.
   const earlier = () => { const day = m()?.day; return day && day !== store().today?.date ? day : null; };
   const dated = () => props.written ?? earlier();
-  const notIn = () => `Not in ${earlier() ? `the note for ${fmtDate(noon(earlier()!))}` : "today's note"}`;
+  const notIn = () => `Not in ${earlier() ? `the note for ${fmtDate(localDay(earlier()!))}` : "today's note"}`;
   // One sent during a meeting goes to the meeting's note.
   const writtenTo = () => {
     const page = m()?.pageId;
@@ -826,7 +836,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
   const files = () => <Show when={parts().files.length}><EntryFiles store={props.store} nav={props.nav} names={parts().files} /></Show>;
   return (
     <div class="tray-entry" classList={{ failed: !!m()?.failed, waiting: m()?.workflow?.state === "ask", earlier: !!dated() }}>
-      <time>{dated() ? `${fmtDate(noon(dated()!))}, ` : ""}{fmtTimeOfDay(props.anchor, store().timeFormat)}</time>
+      <time>{dated() ? `${fmtDate(localDay(dated()!))}, ` : ""}{fmtTimeOfDay(props.anchor, store().timeFormat)}</time>
       <Show when={parts().words} fallback={files()}>{(words) => <p class="tray-said">{said(words())}</p>}</Show>
       <span class="tray-meta">
         <Show when={made()}>

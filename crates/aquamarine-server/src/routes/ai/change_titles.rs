@@ -137,7 +137,7 @@ fn field_word(key: &str) -> String {
 
 /// An update's summary, which lists its fields by their codes ("project id"),
 /// in the app's words.
-fn with_field_words(summary: &str) -> Cow<'_, str> {
+pub(crate) fn with_field_words(summary: &str) -> Cow<'_, str> {
     static UPDATE: LazyLock<Regex> = LazyLock::new(|| {
         regex(r"(?s)^(Change (?:task|event|project) “.*?”: )([^“”:]+?)(, title to “.*)?$")
     });
@@ -265,7 +265,9 @@ fn change_line(change: &Change, before: Option<&Before>, look: &Look) -> String 
     }
     let day = match &event {
         Some(event) if keys == ["ends_at", "starts_at"] => event.day(before, look),
-        None if change.tool == "tasks_update" && keys == ["due_on"] => ymd(&value("due_on")),
+        None if change.tool == "tasks_update" && keys == ["due_on"] => {
+            time::parse_date(&value("due_on"))
+        }
         _ => None,
     };
     if let Some(day) = day {
@@ -290,7 +292,7 @@ fn change_line(change: &Change, before: Option<&Before>, look: &Look) -> String 
                 "title" => format!("title to “{}”", value(key)),
                 "due_on" | "scheduled_on" => {
                     let name = if *key == "due_on" { "due" } else { "scheduled" };
-                    match ymd(&value(key)) {
+                    match time::parse_date(&value(key)) {
                         Some(day) => format!("{name} {}", day_text(day, look)),
                         None if args[*key].is_null() => format!("no {name} date"),
                         None => field_word(key),
@@ -311,12 +313,6 @@ fn change_line(change: &Change, before: Option<&Before>, look: &Look) -> String 
     said.sort_by_key(|(place, _)| *place);
     let said: Vec<String> = said.into_iter().map(|(_, words)| words).collect();
     format!("{subject}: {}", said.join(", "))
-}
-
-fn ymd(text: &str) -> Option<NaiveDate> {
-    (text.len() == 10)
-        .then(|| NaiveDate::parse_from_str(text, "%Y-%m-%d").ok())
-        .flatten()
 }
 
 /// "Mon 21 Dec" in the workspace's date format, with a year that isn't this

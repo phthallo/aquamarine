@@ -1,5 +1,7 @@
-// What the app calls the fields of tasks, notes, events and projects.
+// What the app calls the fields of tasks, notes, events and projects. A key can
+// be any word a model wrote, such as "constructor", so no table inherits one.
 export const FIELD_LABELS: Record<string, string> = {
+  __proto__: null as never,
   title: "Title", priority: "Priority", due_on: "Due", scheduled_at: "Scheduled", duration_minutes: "Duration",
   project_id: "Project", page_id: "Linked note", parent_id: "Parent task", tags: "Tags", notes: "Notes", record_refs: "Links",
   recurrence: "Repeat", reminder_minutes: "Reminder", assignee_id: "Assignee", snoozed_until: "Snooze", blocked_by: "Blocked by",
@@ -10,6 +12,7 @@ export const FIELD_LABELS: Record<string, string> = {
 };
 // Labels that need more words inside a sentence.
 const IN_WORDS: Record<string, string> = {
+  __proto__: null as never,
   due_on: "due date", scheduled_on: "scheduled date", scheduled_at: "scheduled time", actual_minutes: "time taken", encrypted_text: "text",
   source_anchor: "journal entry", series_id: "repeating event", timezone: "time zone"
 };

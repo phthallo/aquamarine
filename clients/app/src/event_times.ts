@@ -19,13 +19,27 @@ function eventZone(store: Store, action: AiAction, before = eventOf(store, actio
   return validTimezone(typeof own === "string" ? own : null) ?? store.timezone ?? "UTC";
 }
 
-const WITHOUT_OFFSET = /^\s*(\d{4}-\d{2}-\d{2})(?:[Tt ](\d{2}):(\d{2})(?::[\d.]+)?)?\s*$/;
+const DAY = /^\s*(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)/;
+
+// The day a value starts with as the server's `parse_date` reads it, in
+// YYYY-MM-DD: a month or day may have one digit. Null for a day that isn't on
+// the calendar, such as 2026-13-45.
+export function serverDay(value: unknown): string | null {
+  const found = typeof value === "string" && DAY.exec(value);
+  const day = found ? found.slice(1).map((n) => n.padStart(2, "0")).join("-") : null;
+  return day && shiftDay(day, 0) === day ? day : null;
+}
+
+const WITHOUT_OFFSET = /^(?:[Tt ](\d{2}):(\d{2})(?::[\d.]+)?)?\s*$/;
 
 // A time as the server's `parse_time` reads it: without an offset it is on
 // the clock of `zone`, and a day alone is that day's midnight there.
 function serverTime(value: unknown, zone: string): Date | null {
-  const local = typeof value === "string" ? WITHOUT_OFFSET.exec(value) : null;
-  return local ? instant(local[1], Number(local[2] ?? 0), Number(local[3] ?? 0), zone) : parseTime(value);
+  const day = serverDay(value);
+  if (!day) return null;
+  const time = (value as string).replace(DAY, "");
+  const local = WITHOUT_OFFSET.exec(time);
+  return local ? instant(day, Number(local[1] ?? 0), Number(local[2] ?? 0), zone) : parseTime(day + time);
 }
 
 // The time that a task's or record's change sets.

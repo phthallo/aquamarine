@@ -7,12 +7,12 @@ import type { Store } from "./store";
 import type { AiAction, AiRun, BrowserTask, FollowUp, LeftOffItem, RunFailure, StuckTask } from "./types";
 import { followUps, refreshAgentCards, stuckTasks } from "./task_agents";
 import { hostFor } from "./extensions/hosts";
-import { eventTimes, nextTimes } from "./event_times";
+import { eventTimes, nextTimes, serverDay } from "./event_times";
 import { shiftDay } from "./recurrence";
 import { allDayDays, dayOf } from "./zone";
 import { askKey, askLater, type AskLater } from "./ask_later";
 import { extensionTitle, hideUntilSent, kindsOf, kindSummary, laterDismissed, summaryText } from "./ai_session";
-import { fmtDate, fmtFullDate, noteTitle } from "./format";
+import { fmtDate, fmtFullDate, localDay, noteTitle } from "./format";
 import { fieldWord } from "./field_labels";
 
 // Proposed changes, one set per run; an MCP client's change is a set alone.
@@ -186,8 +186,8 @@ export function tuning(action: AiAction): { name: string; reason: string } | nul
 // the same (routes/ai/change_titles.rs). Any other summary, or one whose field
 // list isn't the server's (such as a sealed change's), stays as it is.
 const UPDATES = new Set(["tasks_update", "events_update", "projects_update"]);
-const DAYS: Record<string, string> = { due_on: "due", scheduled_on: "scheduled" };
-const TIMES: Record<string, string> = { starts_at: "starts", ends_at: "ends" };
+const DAYS: Record<string, string> = { __proto__: null as never, due_on: "due", scheduled_on: "scheduled" };
+const TIMES: Record<string, string> = { __proto__: null as never, starts_at: "starts", ends_at: "ends" };
 const REPEAT = "repeat";
 export function changeLine(store: Store, action: AiAction): string {
   const text = summaryText(action);
@@ -213,7 +213,7 @@ export function changeLine(store: Store, action: AiAction): string {
 // length must be the ones this device has for it. `next`: when it starts next.
 function movedTo(store: Store, action: AiAction, keys: string[], next?: Date | null): string | null {
   const { due_on } = action.arguments;
-  if (action.tool === "tasks_update") return keys.length === 1 && isDay(due_on) ? due_on : null;
+  if (action.tool === "tasks_update") return keys.length === 1 ? serverDay(due_on) : null;
   if (action.tool !== "events_update" || keys.join() !== "ends_at,starts_at") return null;
   const to = eventTimes(store, action);
   const from = eventTimes(store, { ...action, arguments: { id: action.arguments.id } });
@@ -237,7 +237,8 @@ function fieldValue(store: Store, action: AiAction, key: string, times?: ReturnT
   if (key === "title") return titleTo(value);
   const day = DAYS[key];
   if (day && value === null) return `no ${day} date`;
-  if (day && isDay(value)) return `${day} ${dayText(value)}`;
+  const date = day && serverDay(value);
+  if (date) return `${day} ${dayText(date)}`;
   if (TIMES[key] && times && typeof value === "string") {
     const { start, end, allDay, zone } = times;
     const at = key === "starts_at" ? start : end;
@@ -252,12 +253,9 @@ function fieldValue(store: Store, action: AiAction, key: string, times?: ReturnT
 // The model can send any JSON for a title; the server writes an object as JSON.
 const titleTo = (value: unknown) => `title to “${typeof value === "object" ? JSON.stringify(value) : value}”`;
 
-// Whether it is a YYYY-MM-DD on the calendar, which 2026-13-45 isn't.
-const isDay = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && shiftDay(value, 0) === value;
 function dayText(ymd: string): string {
-  const [year, month, day] = ymd.split("-").map(Number);
-  const date = new Date(year, month - 1, day);
-  return year === new Date().getFullYear() ? fmtDate(date) : fmtFullDate(date);
+  const date = localDay(ymd);
+  return date.getFullYear() === new Date().getFullYear() ? fmtDate(date) : fmtFullDate(date);
 }
 
 // The note a change writes to. A new task's page_id is only its link.

@@ -6,6 +6,8 @@ import { createSignal } from "solid-js";
 import type { CalendarEvent, Task } from "./types";
 import { plan_free_gaps } from "./wasm/aquamarine_wasm.js";
 import { wasmLoaded, wasmReady } from "./wasm";
+import { addDays } from "./calendar";
+import { localDay } from "./format";
 import { isClosed, isWontDo } from "./task_status";
 
 const MINUTE = 60_000;
@@ -266,9 +268,6 @@ export function nextQuestion(overdue: Task[], unscheduled: Task[], now: number, 
 
 // The last day of this work week (Friday), or today from Friday on.
 export function endOfWeek(today: string) {
-  const d = new Date(`${today}T00:00:00`);
-  const toFriday = (5 - d.getDay() + 7) % 7;
-  if (d.getDay() === 6 || d.getDay() === 0) return today;
-  d.setDate(d.getDate() + toFriday);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const day = localDay(today).getDay();
+  return day === 0 || day === 6 ? today : addDays(today, 5 - day);
 }
