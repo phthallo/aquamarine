@@ -50,12 +50,14 @@ export async function withUnopenedKeys(title: string, anyway: string, act: (conf
 }
 
 // What leaving does with what can't be sent (Store.unsendable). "" for nothing.
-export function alsoDeleted({ files, entries, changes }: Unsendable): string {
+export function alsoDeleted({ files, entries, changes, unchecked }: Unsendable): string {
   const count = ({ length: n }: string[], one: string, many: string) => (n ? [n === 1 ? one : `${n} ${many}`] : []);
   return [
     ...count(files, "1 file that hasn't uploaded yet is damaged, so it's deleted too.", "files that haven't uploaded yet are damaged, so they're deleted too."),
     ...notAdded(entries).map(({ n, text }) => `${text}, so ${n === 1 ? "it's" : "they're"} deleted too.`),
-    ...(changes.length ? ["This device can't open some changes that haven't synced yet, so they're deleted too."] : [])
+    ...(changes.length ? ["This device can't open some changes that haven't synced yet, so they're deleted too."] : []),
+    ...(unchecked.includes("files") ? ["Any files that haven't uploaded yet are deleted too, as this device couldn't check for them."] : []),
+    ...(unchecked.includes("changes") ? ["Any changes that haven't synced yet are deleted too, as this device couldn't check for them."] : [])
   ].join(" ");
 }
 
