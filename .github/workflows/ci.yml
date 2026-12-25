@@ -162,7 +162,8 @@ jobs:
           AQUAMARINE_WEB_DIST: ${{ github.workspace }}/clients/app/dist
         run: |
           mkdir -p "$CONTRACT_MAIL_DIR"
-          target/debug/aquamarine-server >"$RUNNER_TEMP/rust.log" 2>&1 &
+          # 1792 KB: worker threads have 2048 KB in prod, so this fails before they overflow.
+          RUST_MIN_STACK=1835008 target/debug/aquamarine-server >"$RUNNER_TEMP/rust.log" 2>&1 &
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
           for _ in $(seq 90); do
