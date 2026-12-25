@@ -29,6 +29,20 @@ vi.mock("../src/store", async (original) => {
   return { ...store, Store };
 });
 
+// The same goes for every other timer, such as those of a screen left mounted.
+const { setTimeout: startTimeout, setInterval: startInterval } = globalThis;
+const timers = new Set<ReturnType<typeof setTimeout>>();
+globalThis.setTimeout = Object.assign((run: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+  const timer = startTimeout(() => { timers.delete(timer); run(...args); }, ms);
+  timers.add(timer);
+  return timer;
+}, startTimeout) as typeof setTimeout;
+globalThis.setInterval = ((run: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+  const timer = startInterval(run, ms, ...args);
+  timers.add(timer);
+  return timer;
+}) as typeof setInterval;
+
 // Vitest gives up after 1 s, which a busy machine can take to load a screen.
 // Vitest has no setting for it. testTimeout (vite.config.ts) stays above it,
 // so a wait that fails reports its own assertion.
@@ -40,6 +54,8 @@ vi.waitFor = (callback, options) => waitFor(callback, typeof options === "number
 afterAll(async () => {
   await vi.dynamicImportSettled();
   for (const store of stores) store.stop();
+  for (const timer of timers) clearTimeout(timer);
+  Object.assign(globalThis, { setTimeout: startTimeout, setInterval: startInterval });
 });
 
 // jsdom has no user activation; tests run as if the person just pressed
