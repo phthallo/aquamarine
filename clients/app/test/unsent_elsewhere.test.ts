@@ -15,7 +15,7 @@ const OUTBOXES = "aquamarine_outbox";
 beforeAll(() => { vi.stubGlobal("indexedDB", device.indexedDB); });
 afterEach(() => {
   vi.restoreAllMocks();
-  device.state.silent = "";
+  Object.assign(device.state, { silent: "", unreadable: false });
   device.empty();
 });
 afterAll(() => { vi.unstubAllGlobals(); });
@@ -109,6 +109,42 @@ describe("leaving a workspace", () => {
     store.stop();
   });
 
+  it.each(["fails from the start", "fails later"])("goes ahead where IndexedDB %s, once the person was told", async (when) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    device.state.unreadable = when === "fails from the start";
+    const { storage, store } = await member();
+    await vi.waitFor(() => expect(store.outboxAtRisk).toBe(device.state.unreadable));
+    device.state.unreadable = true;
+    // Another window's, which had to keep it outside IndexedDB.
+    storage.setItem("outbox:https://s|a1|u1|tab-other", task("Call mum"));
+    await expect(store.leaveMembership(false, await store.unsendable(false))).rejects.toThrow("1 change hasn't synced yet. Try again once it has.");
+    storage.removeItem("outbox:https://s|a1|u1|tab-other");
+
+    await expect(store.leaveMembership()).rejects.toThrow("This device couldn't check for files that haven't uploaded yet. Restart Aquamarine to check again, or try again to delete any there are.");
+    const unsendable = await store.unsendable(false);
+    await expect(store.leaveMembership(false, { ...unsendable, unchecked: ["files"] })).rejects.toThrow("This device couldn't check for changes that haven't synced yet. Restart Aquamarine to check again, or try again to delete any there are.");
+    expect(store.accountId).toBe("a1");
+    expect(alsoDeleted(unsendable)).toBe("Any files that haven't uploaded yet are deleted too, as this device couldn't check for them. Any changes that haven't synced yet are deleted too, as this device couldn't check for them.");
+    await store.leaveMembership(false, unsendable);
+    expect(store.accountId).not.toBe("a1");
+    store.stop();
+  });
+
+  it("deletes the changes it couldn't check for where IndexedDB has recovered", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { store: before } = await member();
+    await before.writeKept("https://s|a1|u1|tab-other", task("Call mum"));
+    before.stop();
+    device.state.unreadable = true;
+    const { store } = await member();
+    await vi.waitFor(() => expect(store.outboxAtRisk).toBe(true));
+    const unsendable = await store.unsendable(false);
+    device.state.unreadable = false;
+    await store.leaveMembership(false, unsendable);
+    await vi.waitFor(() => expect(device.stored(OUTBOXES)).not.toContain("Call mum"));
+    store.stop();
+  });
+
   it("is refused when the device doesn't answer", async () => {
     const { store } = await member();
     device.state.silent = OUTBOXES;
@@ -124,7 +160,8 @@ describe("deleting the account", () => {
   async function waitingElsewhere(made?: string) {
     const server = fakeServer();
     server.me.accounts.push({ id: "a2", name: "Work" });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const store = new Store(storage, { fetch: server.fetch });
     await store.refresh();
     server.state.down = true;
     if (made) await store.capture(made);
@@ -132,7 +169,7 @@ describe("deleting the account", () => {
     server.state.down = false;
     await store.refresh();
     const { pending } = await store.requestCode("ada@example.com");
-    return { server, store, remove: (told?: Unsendable) => store.deleteAccount(SIGN_IN_CODE, pending, {}, told) };
+    return { server, storage, store, remove: (told?: Unsendable) => store.deleteAccount(SIGN_IN_CODE, pending, {}, told) };
   }
 
   it("waits for a change in another workspace, which it names, until that workspace has sent it", async () => {
@@ -157,6 +194,52 @@ describe("deleting the account", () => {
     expect(server.state.accountDeleted).toBe(true);
     expect(await store.readKept("https://s|a1|u1")).toBeNull();
     store.stop();
+  });
+
+  it("deletes the changes it couldn't check for at the first start where IndexedDB has recovered, and no one else's", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, storage, store: before } = await waitingElsewhere();
+    const gone = ["https://s|a1|u1|tab-other", "https://s|a2|u1|capture_unwritten", "https://s|a1|?|tab-other"];
+    // The last ones wait from before the app knew who u2 or u3 was.
+    const stay = ["https://s|a1|u2|tab-other", "https://s|a1|u10", "https://other|a1|u1", "https://s|a3|?|tab-other", "https://s|a4|?|tab-other"];
+    for (const key of [...gone, ...stay]) await before.writeKept(key, task("Call mum"));
+    storage.setItem("last_person:https://s|a1", "u1");
+    storage.setItem("last_person:https://s|a3", "u2");
+    before.stop();
+
+    device.state.unreadable = true;
+    const store = new Store(storage, { fetch: server.fetch });
+    await store.refresh();
+    await vi.waitFor(() => expect(store.outboxAtRisk).toBe(true));
+    const { pending } = await store.requestCode("ada@example.com");
+    const unsendable = await store.unsendable(true);
+    expect(alsoDeleted(unsendable)).toContain("Any changes that haven't synced yet are deleted too, as this device couldn't check for them.");
+    await store.deleteAccount(SIGN_IN_CODE, pending, {}, unsendable);
+    expect(server.state.accountDeleted).toBe(true);
+
+    Store.load(storage, { fetch: server.fetch });
+    await vi.waitFor(() => expect(console.warn).toHaveBeenLastCalledWith("The changes kept for a deleted account could not be cleared", expect.anything()));
+    device.state.unreadable = false;
+    // Someone else uses the device by now, in a session of their own.
+    storage.setItem("session_mark", "mark");
+    storage.setItem("last_person:https://s|a4", "?:mark");
+    const next = Store.load(storage, { fetch: server.fetch });
+    for (const key of gone) await vi.waitFor(async () => expect(await next.readKept(key)).toBeNull());
+    for (const key of stay) expect(await next.readKept(key)).toBe(task("Call mum"));
+    await vi.waitFor(() => expect(storage.getItem("changes_to_drop")).toBeNull());
+  });
+
+  it("keeps the changes at a sign-out where IndexedDB can't be read, also over a restart", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, storage, store } = await waitingElsewhere();
+    const key = "https://s|a1|u1|tab-other";
+    await store.writeKept(key, task("Call mum"));
+    device.state.unreadable = true;
+    await store.signOut();
+    device.state.unreadable = false;
+    const next = Store.load(storage, { fetch: server.fetch });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await next.readKept(key)).toBe(task("Call mum"));
   });
 
   it("doesn't wait for a workspace the person is no longer in, nor for someone else's changes", async () => {
