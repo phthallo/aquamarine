@@ -1168,7 +1168,8 @@ export interface AiRun {
   // The first failed run of the request that this one tries again.
   retry_of?: string | null;
   // On a failed run: another try of the same request runs, ended well or made
-  // changes, so the server refuses one more.
+  // changes, or a service was called for one of its changes and didn't
+  // confirm it, so the server refuses one more.
   tried_again?: boolean;
   // Only in the runs of every workflow (`allWorkflowRuns`).
   workflow?: { id: string; name: string };

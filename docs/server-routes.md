@@ -869,7 +869,8 @@ as in Rails after web unit W8; any other returns to `/:account_id/app`.
 When a server refuses the stored token, `oauth::Provider` does what the
 gem's `HTTP#send_request` does, once per request: a 401 trades the refresh
 token for a new one and retries, and a refused grant (`invalid_grant`)
-drops the tokens; with no new token, or a 403 `insufficient_scope`, it
+drops the tokens and leaves the digest of the refused refresh token in
+`oauth_tokens`, where a reset of the sign-in leaves NULL; with no new token, or a 403 `insufficient_scope`, it
 starts a new authorization, saves its pending state and any registered
 client, and answers "{name} needs you to sign in again.". What the flow
 wrote is saved after the session, in the action's transaction when the
@@ -923,9 +924,9 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] POST /api/v1/browser/tasks/:id/messages
 - [x] GET /api/v1/ai/actions (`status=proposed` lists waiting proposals;
   `auto_apply=1` lists the waiting changes of workflow runs that save at once)
-- [x] POST /api/v1/ai/actions/batch (Rust only; `decision` is accept, skip, undo or reopen)
+- [x] POST /api/v1/ai/actions/batch (Rust only; `decision` is accept, skip, undo or reopen; `again` maps the id of a change that its service didn't confirm to its `unconfirmed_at`, to call the service again)
 - [x] PATCH /api/v1/ai/actions/:id (Rust only)
-- [x] POST /api/v1/ai/actions/:id/apply
+- [x] POST /api/v1/ai/actions/:id/apply (Rust only: `again`, a change's `unconfirmed_at`, calls again a service that didn't confirm the change; without it that is refused with 409; case `ai/unconfirmed-service-change`)
 - [x] POST /api/v1/ai/actions/:id/reject
 - [x] POST /api/v1/ai/actions/:id/undo
 - [x] POST /api/v1/ai/actions/:id/reopen (Rust only: puts a dismissed change back to waiting within 24 hours; refused with 409 for a keyed or device run's change and a write to an end-to-end encrypted collection, whose dismiss stripped it; case `ai/reopen-dismissed-change`)
@@ -968,7 +969,6 @@ Not covered by a case, since each needs a real model or service:
 
 - Questions (`ask_user`) and replies that continue a conversation, the
   10-turn limit, and the remote MCP and web search tools inside a run.
-- Applying a remote MCP server's change.
 - `POST /ask` answering: it reads `ANTHROPIC_BASE_URL` like the Anthropic
   SDK, so it can be pointed at a listener, but the suite does not set it.
 

@@ -79,7 +79,43 @@ pub(in crate::routes::ai) enum Claim {
     Unconfirmed,
 }
 
+/// The mark and the error of a change before a call marked it again.
+pub(in crate::routes::ai) struct Before {
+    pub(in crate::routes::ai) mark: Option<NaiveDateTime>,
+    error: Option<String>,
+}
+
+impl Before {
+    /// Takes back the mark `claimed` of a call that never went out.
+    pub(in crate::routes::ai) async fn put_back(
+        &self,
+        pool: &PgPool,
+        id: Uuid,
+        claimed: NaiveDateTime,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE ai_actions SET send_started_at = $3, error = $4, updated_at = $5 \
+             WHERE id = $1 AND send_started_at = $2",
+        )
+        .bind(id)
+        .bind(claimed)
+        .bind(self.mark)
+        .bind(&self.error)
+        .bind(time::now())
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+}
+
 impl Action {
+    pub(in crate::routes::ai) fn before(&self) -> Before {
+        Before {
+            mark: self.send_started_at,
+            error: self.error.clone(),
+        }
+    }
+
     /// The service and its send tool, when this is a call of it.
     pub(super) fn sends(&self) -> Option<(&'static Service, &'static Sends)> {
         let service = catalog::reached(self.server_preset.as_deref(), self.server_url.as_deref()?)?;
@@ -659,13 +695,20 @@ async fn send(
     drop(conn);
     // Its own task: a client that goes away does not stop the outcome from
     // being written.
-    let (pool, action_id) = (state.pool.clone(), action.id);
-    let done = tokio::spawn(async move {
-        let called = servers::call_tool(&pool, &server, sends.tool, now.arguments).await?;
-        let outcome = match called {
+    let (pool, action_id, before) = (state.pool.clone(), action.id, action.before());
+    let (done, unsent) = tokio::spawn(async move {
+        let called = match servers::call(&pool, &server, sends.tool, now.arguments).await {
+            Ok(called) => called,
+            Err(error) => {
+                before.put_back(&pool, action_id, claimed).await?;
+                return Err(error);
+            }
+        };
+        let unknown = called.as_ref().is_err_and(|failed| failed.unknown);
+        let outcome = match called.map_err(|failed| failed.message) {
+            Err(_) if unknown => Outcome::Unknown,
             called if sends.chat.is_none() => match mail::answer(&server, called) {
                 Ok(text) => Outcome::Sent(mail::draft_link(&text)),
-                Err(failed) if failed.problem == Problem::Unreachable => Outcome::Unknown,
                 Err(failed) => Outcome::NotSent(failed.message),
             },
             Ok((text, false)) => Outcome::Sent(link(&text, &target.to)),
@@ -674,12 +717,14 @@ async fn send(
                 server.name(),
                 servers::first(&text, 200)
             )),
-            Err(error) if server.signed_out(&error) => Outcome::NotSent(error),
-            Err(_) => Outcome::Unknown,
+            Err(error) => Outcome::NotSent(error),
         };
+        let unsent = matches!(outcome, Outcome::NotSent(_));
         let mut conn = pool.acquire().await?;
-        settle(&mut conn, action_id, claimed, (service, sends), outcome).await?;
-        super::reload(&mut conn, action_id).await
+        let claim = (claimed, before.mark);
+        settle(&mut conn, action_id, claim, (service, sends), outcome).await?;
+        let done = super::reload(&mut conn, action_id).await?;
+        Ok::<_, ApiError>((done, unsent))
     })
     .await
     .map_err(|_| ApiError::internal())??;
@@ -687,6 +732,14 @@ async fn send(
         return Ok(Json(done.json(ctx.zone)).into_response());
     }
     let error = done.error.as_deref().unwrap_or(NOT_CONFIRMED.of(sends));
+    if unsent {
+        // It may have been disconnected just before the call.
+        let server = server_of(&mut *state.pool.acquire().await?, &done, service).await?;
+        let why = server.err().unwrap_or_else(|| unread("refused", error));
+        return Ok(conflict(json!({
+            "error": why.message, "code": why.code, "action": done.json(ctx.zone),
+        })));
+    }
     Ok(conflict(
         json!({ "error": error, "action": done.json(ctx.zone) }),
     ))
@@ -700,11 +753,12 @@ enum Outcome {
 }
 
 /// Writes how the send claimed at `claimed` ended. Whatever happened to the
-/// change meanwhile, a message that was sent is recorded as sent.
+/// change meanwhile, a message that was sent is recorded as sent. One that
+/// was not leaves the mark `earlier` of a send that may have been.
 async fn settle(
     conn: &mut PgConnection,
     id: Uuid,
-    claimed: NaiveDateTime,
+    (claimed, earlier): (NaiveDateTime, Option<NaiveDateTime>),
     (service, sends): (&Service, &Sends),
     outcome: Outcome,
 ) -> Result<(), sqlx::Error> {
@@ -721,13 +775,14 @@ async fn settle(
         .bind(json!({ "link": link }))
         .bind(summary(service, sends)),
         Outcome::NotSent(error) => sqlx::query(
-            "UPDATE ai_actions SET send_started_at = NULL, error = $4, updated_at = $3 \
+            "UPDATE ai_actions SET send_started_at = $5, error = $4, updated_at = $3 \
              WHERE id = $1 AND send_started_at = $2",
         )
         .bind(id)
         .bind(claimed)
         .bind(now)
-        .bind(error),
+        .bind(error)
+        .bind(earlier),
         Outcome::Unknown => sqlx::query(
             "UPDATE ai_actions SET error = $4, updated_at = $3 \
              WHERE id = $1 AND send_started_at = $2",

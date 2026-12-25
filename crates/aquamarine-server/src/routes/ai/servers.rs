@@ -443,9 +443,18 @@ fn encrypted(clear: Option<&str>) -> Result<Option<String>, ApiError> {
 }
 
 async fn find(conn: &mut PgConnection, user: Uuid, id: &str) -> Result<Stored, ApiError> {
+    find_with(conn, user, id, "").await
+}
+
+async fn find_with(
+    conn: &mut PgConnection,
+    user: Uuid,
+    id: &str,
+    lock: &str,
+) -> Result<Stored, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
     let row = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM remote_mcp_servers WHERE user_id = $1 AND id = $2"
+        "SELECT {COLUMNS} FROM remote_mcp_servers WHERE user_id = $1 AND id = $2 {lock}"
     ))
     .bind(user)
     .bind(id)
@@ -602,7 +611,9 @@ async fn update(
     params: Params,
 ) -> Result<Json<McpServer>, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let before = find(&mut tx, ctx.user.id, &id).await?;
+    // Locked, since all of `allowed_tools` is written back below: a refresh
+    // may be changing it.
+    let before = find_with(&mut tx, ctx.user.id, &id, "FOR UPDATE").await?;
     let mut server = before.clone();
     server.assign(&params)?;
     let secrets: SecretsPatch = params.parse()?;
@@ -786,14 +797,29 @@ pub(super) async fn refresh_tools(
     let listed = match listed {
         Ok(listed) => listed,
         Err(NoAnswer { message: error, .. }) => {
-            sqlx::query(
-                "UPDATE remote_mcp_servers SET last_error = $2, updated_at = $3 WHERE id = $1",
+            let mut tx = pool.begin().await?;
+            let mut current = server.clone();
+            let tokens: Option<Option<String>> = sqlx::query_scalar(
+                "SELECT oauth_tokens FROM remote_mcp_servers WHERE id = $1 FOR UPDATE",
             )
             .bind(server.id)
-            .bind(first(&error, 250))
-            .bind(now)
-            .execute(pool)
+            .fetch_optional(&mut *tx)
             .await?;
+            current.oauth_tokens = decrypt(tokens.flatten())?;
+            // Another server process may have saved renewed tokens since.
+            let signed_in =
+                current.access_token().is_some() && current.access_token() != server.access_token();
+            if !(signed_in && server.signed_out(&error)) {
+                sqlx::query(
+                    "UPDATE remote_mcp_servers SET last_error = $2, updated_at = $3 WHERE id = $1",
+                )
+                .bind(server.id)
+                .bind(first(&error, 250))
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+            }
+            tx.commit().await?;
             return Ok(Err(error));
         }
     };
@@ -804,27 +830,11 @@ pub(super) async fn refresh_tools(
         }
         None => listed.iter().take(TOOL_LIMIT).map(cached).collect(),
     };
-    let mut before = std::collections::HashMap::new();
-    for tool in server.tools.as_array().into_iter().flatten() {
-        before.insert(
-            tool.get("name").unwrap_or(&Value::Null).to_string(),
-            tool.get("input_schema").unwrap_or(&Value::Null),
-        );
-    }
-    let allowed: Vec<Value> = server
-        .allowed_tools
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|name| {
-            server.may_allow(name)
-                && tools.iter().any(|tool| {
-                    &tool["name"] == *name
-                        && before.get(&name.to_string()) == Some(&&tool["input_schema"])
-                })
-        })
-        .cloned()
+    let may_stay: Vec<&Value> = tools
+        .iter()
+        .filter(|tool| server.may_allow(&tool["name"]))
         .collect();
+    let may_stay = json!(may_stay);
     // Only at the listed address: a server standing in for GitHub in a test
     // has no token that GitHub knows.
     let on_github = server
@@ -836,17 +846,21 @@ pub(super) async fn refresh_tools(
             .map_err(|_| internal("reading the GitHub account panicked"))?,
         _ => json!({}),
     };
-    // A tool the member stopped allowing while the server answered stays so.
+    // From the row as it is now: while the server answered, the member may
+    // have allowed a tool, with the inputs the row lists, or stopped allowing
+    // one.
     sqlx::query(
         "UPDATE remote_mcp_servers SET tools = $2, allowed_tools = \
-         (SELECT COALESCE(jsonb_agg(tool), '[]') FROM jsonb_array_elements($3) AS kept (tool) \
-         WHERE allowed_tools @> jsonb_build_array(tool)), \
+         (SELECT COALESCE(jsonb_agg(tool), '[]') FROM jsonb_array_elements(allowed_tools) \
+         AS kept (tool) WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(tools) AS a (was), \
+         jsonb_array_elements($3) AS b (stays) WHERE was -> 'name' = tool \
+         AND stays -> 'name' = tool AND was -> 'input_schema' = stays -> 'input_schema')), \
          tools_refreshed_at = $4, last_error = NULL, updated_at = $4, \
          account = COALESCE(account, '{}') || $5 WHERE id = $1",
     )
     .bind(server.id)
     .bind(Value::Array(tools))
-    .bind(Value::Array(allowed))
+    .bind(may_stay)
     .bind(now)
     .bind(account)
     .execute(pool)
@@ -935,7 +949,8 @@ pub(super) async fn call_tool(
 /// tokens, and what the session wrote to them is saved. Every remote call
 /// goes through here, so a tool that `catalog` does not list for a service
 /// with its own list is refused here, before anything is sent. A caller
-/// holds no connection meanwhile, as the server may take a minute.
+/// holds no connection meanwhile, as the server may take a minute. Its own
+/// errors come before the call is sent.
 pub(super) async fn call(
     pool: &PgPool,
     server: &Stored,
@@ -979,6 +994,7 @@ async fn in_session<T: Send + 'static>(
     work: impl Fn(&mut Client) -> Result<T, Failure> + Clone + Send + 'static,
 ) -> Result<(Result<T, NoAnswer>, Stored), ApiError> {
     let pool = pool.clone();
+    let asked = server.clone();
     // Its own task: GitHub takes a refresh token once, so a client that goes
     // away must not stop the new one from being saved.
     tokio::spawn(async move {
@@ -989,7 +1005,7 @@ async fn in_session<T: Send + 'static>(
                 .await
                 .map_err(|_| internal("the MCP session panicked"))?;
             let renewed = writes.renewed();
-            let newer = oauth::save(&mut *pool.acquire().await?, server.id, writes).await?;
+            let newer = oauth::save_or_keep(&pool, server.id, writes).await;
             let not_run = answered.as_ref().is_err_and(|failed| !failed.unknown);
             let again = first_try && not_run && newer.is_some();
             if let Some(tokens) = newer.or(renewed) {
@@ -1002,7 +1018,17 @@ async fn in_session<T: Send + 'static>(
         }
     })
     .await
-    .map_err(|_| internal("the MCP session panicked"))?
+    .unwrap_or_else(|_| {
+        // The call may have gone out before the panic.
+        let message = "the MCP session panicked".into();
+        Ok((
+            Err(NoAnswer {
+                message,
+                unknown: true,
+            }),
+            asked,
+        ))
+    })
 }
 
 /// The text and error flag of a `tools/call` answer, with the text of
@@ -1084,7 +1110,7 @@ fn connected<T>(
     let answered =
         Client::connect(agent, &server.url, &headers, provider).and_then(|mut client| {
             connected = true;
-            work(&mut client)
+            client.run(work)
         });
     answered.map_err(|failure| NoAnswer {
         // Without a connection the work itself was never sent.
