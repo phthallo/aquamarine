@@ -1342,7 +1342,7 @@ export class CaptureChat {
       if (store.stale(generation)) return;
       if (page && body == null) throw new Error("The note couldn't be opened.");
       const back = attachments.restart(upload);
-      const put = was && body != null ? withFileBack(body, was, back, at, alone && !message?.written) : null;
+      const put = was && page && body != null ? withFileBack(body, was, back, at, alone && !message?.written, store.pages.get(page)?.title ?? "") : null;
       if (message) {
         message.text = withFileLine(message.text, back, at);
         message.links = (message.links ?? 0) + 1;
@@ -1874,12 +1874,14 @@ export class CaptureChat {
       // Its only file was removed meanwhile.
       if (!message.text) return;
       if (body == null) throw store.pages.get(page.id)?.locked ? new ApiError(403, NO_PAGE_KEY, { locked: true }) : new Error("The daily note couldn't be opened.");
-      const entry = journalEntry(message.sent, message.text, body, this.store.timezone, journalAuthor(this.store.me));
-      // A repeating meeting has one note, and stamps have no date, so its
-      // entries are only ever appended.
+      // A repeating meeting has one note, so its entries have no date and are
+      // only ever appended. A daily note's go in by their time, since one can
+      // be written late.
+      const day = page === meeting ? undefined : page.title;
+      const entry = journalEntry(message.sent, message.text, body, this.store.timezone, journalAuthor(this.store.me), day);
       // The write is queued before updatePage first waits; marked written
       // at once, so abandonWrites never keeps a message already in the note.
-      const queued = store.updatePage(page.id, { body: withJournalEntry(body, entry, { byStamp: message.phone && page !== meeting }) });
+      const queued = store.updatePage(page.id, { body: withJournalEntry(body, entry, day) });
       message.pageId = page.id;
       message.written = entry;
       message.failed = null;

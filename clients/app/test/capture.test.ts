@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, onTestFinished } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
 import { Store } from "../src/store";
 import { keysFor } from "../src/collection_keys";
 import { saveAutonomy } from "../src/suggest_setting";
@@ -8,6 +8,13 @@ import { clearUndo, undoLast } from "../src/notify";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
 import { File as NodeFile } from "node:buffer";
+
+// The fake server's today.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 10, 3, 10, 0));
+});
+afterEach(() => void vi.useRealTimers());
 
 describe("capture chat in a workspace whose notes are encrypted", () => {
   it("sends nothing to the AI until the person allows the host it names", async () => {
@@ -83,16 +90,27 @@ async function chat(blocks: unknown[], actions: unknown[] = [], more: { pages?: 
 
 const task = (id: string, title: string) => ({ id, tool: "tasks_create", summary: `Create task “${title}”`, arguments: { title } });
 
-describe("capture chat messages that make tasks", () => {
+describe("capture chat messages in the daily note", () => {
   it.each([
     ["a one-line message that made one task", "call mum tomorrow", [task("a1", "Call mum")]],
     ["a message with a second line", "rough day at work\ncall mum tomorrow", [task("a1", "Call mum")]],
     ["a message that made two tasks", "call mum and book the dentist", [task("a1", "Call mum"), task("a2", "Book the dentist")]]
-  ])("keeps %s in today's note", async (_, text, actions) => {
+  ])("keeps %s there", async (_, text, actions) => {
     const { store, body } = await chat([], actions);
     await store.captureChat.send(text);
     await store.flush();
     expect(body()).toContain(text.split("\n").at(-1));
+    store.stop();
+  });
+
+  it("goes last in the day before's note when sent after midnight, before the app has the new day", async () => {
+    vi.setSystemTime(new Date(2026, 10, 3, 22, 0));
+    const { store, body } = await chat([]);
+    await store.captureChat.send("dinner");
+    vi.setSystemTime(new Date(2026, 10, 4, 0, 2));
+    await store.captureChat.send("off to bed");
+    await store.flush();
+    expect(body()).toContain("**22:00** dinner\n\n**00:02 · 2026-11-04** off to bed");
     store.stop();
   });
 });
@@ -347,8 +365,6 @@ describe("capture chat messages that ask for a workflow", () => {
     ["the run read text from outside", { ...asks, confirm: true }, undefined],
     ["the message was written on an earlier day", asks, new Date(2026, 10, 4, 0, 1)]
   ])("waits for Run when %s", async (_, block, clock) => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    onTestFinished(() => void vi.useRealTimers());
     vi.setSystemTime(new Date(2026, 10, 3, 23, 59));
     const { store, starts, written, message } = await asking([block], [made], clock);
     await store.captureChat.send("run my weekly review");

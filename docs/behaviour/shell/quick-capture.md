@@ -130,6 +130,7 @@ The first message starts the work. It is added to today's daily note on this dev
 
 - Two messages sent in the same minute get different stamps: the second adds seconds.
 - The stamp is the time on the workspace's clock, the zone that picks the daily note, not this device's. A device in another zone still writes the workspace's hour and minute.
+- An entry added to another day's note from the tray has the date it was written after its time (`**11:15 · 2026-12-20**`). In the note and in the tray it goes after the day's own entries, or before them when it was written ahead of that day. An entry sent after midnight, before the app has the new day, goes into the day before's note the same way.
 - In the tray, a task or event row under a group head that already says "added" doesn't repeat "Added", and its title wraps to a second line before it is cut.
 - A message that repeats an earlier one is removed by Undo from its own entry, the newest copy.
 - A refused "Make it a task" removes the local task and an error note says why.

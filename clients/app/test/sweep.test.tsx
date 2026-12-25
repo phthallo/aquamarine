@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, afterEach, onTestFinished, vi } from "vitest";
 import { render, cleanup, fireEvent, screen, within } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
@@ -293,6 +293,9 @@ describe("entries held unfiled while filing is set to Suggest", () => {
 
 describe("tasks typed in the capture chat without the AI", () => {
   it("links a task typed offline to the daily note made on this device", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    vi.setSystemTime(new Date(2026, 10, 3, 10, 0));
     const server = fakeServer({ today: "2026-11-03" });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();

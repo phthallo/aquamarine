@@ -2,7 +2,7 @@
 // note. They are written on this device, so they work with encrypted notes
 // and offline.
 
-import { wallClock } from "./zone";
+import { dayOf, wallClock } from "./zone";
 
 const SECTION = /^##\s+journal\s*$/i;
 const HEADING = /^#{1,2}\s/;
@@ -14,17 +14,20 @@ const pad = (n: number) => String(n).padStart(2, "0");
 // device's). Tasks link to an entry by its stamp, so one in a minute `body`
 // already has gets the seconds too, moved on until the stamp is free.
 // `author`: the writer's name, given in a workspace with other members.
-export function journalEntry(at: Date, text: string, body = "", tz?: string, author?: string | null): string {
+// `day`: the note's day. An entry written on another day has that date after
+// its time, where versions that don't know the date read a name.
+export function journalEntry(at: Date, text: string, body = "", tz?: string, author?: string | null, day?: string): string {
   const clock = wallClock(at, tz);
   const minute = `${pad(clock.hour)}:${pad(clock.minute)}`;
   const used = new Set(journalEntries(body).map((e) => e.anchor));
   let time = minute;
   for (let s = at.getSeconds(); used.has(time) && s < 60; s++) time = `${minute}:${pad(s)}`;
   const name = author?.replace(/[*\n]/g, "").trim();
-  return `**${time}${name ? ` · ${name}` : ""}** ${entryText(text)}`;
+  const written = dayOf(at, tz);
+  return `**${time}${day && written !== day ? ` · ${written}` : ""}${name ? ` · ${name}` : ""}** ${entryText(text)}`;
 }
 
-const STAMP = /^\*\*(\d{2}:\d{2}(?::\d{2})?)(?: · [^*\n]+)?\*\*\s/;
+const STAMP = /^\*\*(\d{2}:\d{2}(?::\d{2})?)(?: · (\d{4}-\d{2}-\d{2}))?(?: · [^*\n]+)?\*\*\s/;
 
 // `text` as an entry holds it. A line after the first that would read as a
 // heading or another entry's stamp gets a space in front, which Markdown
@@ -46,31 +49,34 @@ export function entryAnchor(entry: string): string | null {
   return entry.match(STAMP)?.[1] ?? null;
 }
 
+// The date in the stamp of an entry written on another day than its note's.
+const entryWritten = (entry: string) => entry.match(STAMP)?.[2];
+
 export function stampLength(entry: string) {
   return entry.match(STAMP)?.[0].length ?? 0;
 }
 
 // The entries in the Journal section: each one's stamp and words, up to a
-// blank line. What the AI added under an entry is left out.
-export function journalEntries(body: string): { anchor: string; text: string }[] {
+// blank line. What the AI added under an entry is left out. `written`: the
+// day it was written, when that isn't the note's.
+export function journalEntries(body: string): { anchor: string; written?: string | undefined; text: string }[] {
   const lines = body.split("\n");
   const start = lines.findIndex((line) => SECTION.test(line));
   if (start < 0) return [];
-  const out: { anchor: string; lines: string[] }[] = [];
-  let current: { anchor: string; lines: string[] } | null = null;
+  const out: { anchor: string; written: string | undefined; lines: string[] }[] = [];
+  let current: (typeof out)[number] | null = null;
   for (const line of lines.slice(start + 1)) {
     if (HEADING.test(line)) break;
     const anchor = entryAnchor(line);
     if (anchor) {
-      current = { anchor, lines: [line.replace(STAMP, "")] };
-      out.push(current);
+      out.push(current = { anchor, written: entryWritten(line), lines: [line.replace(STAMP, "")] });
     } else if (!line.trim() || line.startsWith(">")) {
       current = null;
     } else {
       current?.lines.push(line);
     }
   }
-  return out.map((e) => ({ anchor: e.anchor, text: e.lines.join("\n").trim() })).filter((e) => e.text);
+  return out.map((e) => ({ anchor: e.anchor, written: e.written, text: e.lines.join("\n").trim() })).filter((e) => e.text);
 }
 
 // The entry stamped `anchor`, with its stamp: `length` characters of words, or
@@ -104,9 +110,10 @@ export function linesOutsideJournal(body: string): number {
 }
 
 // The body with the entry at the end of its Journal section, which is added
-// at the end of the note when it has none. `byStamp`: before the first entry
-// with a later stamp, for one written before it is put in.
-export function withJournalEntry(body: string, entry: string, { byStamp = false } = {}): string {
+// at the end of the note when it has none. `day`: the note's date, to put the
+// entry before the first one written later instead. A stamp without a date is
+// a time on that day.
+export function withJournalEntry(body: string, entry: string, day?: string): string {
   const lines = body.split("\n");
   const start = lines.findIndex((line) => SECTION.test(line));
   if (start < 0) {
@@ -115,8 +122,9 @@ export function withJournalEntry(body: string, entry: string, { byStamp = false 
   }
   let end = lines.findIndex((line, i) => i > start && HEADING.test(line));
   if (end < 0) end = lines.length;
-  const anchor = entryAnchor(entry);
-  const later = byStamp && anchor ? lines.findIndex((line, i) => i > start && i < end && (entryAnchor(line) ?? "") > anchor) : -1;
+  const writtenAt = (line: string) => { const time = entryAnchor(line); return time ? `${entryWritten(line) ?? day} ${time}` : ""; };
+  const at = writtenAt(entry);
+  const later = day && at ? lines.findIndex((line, i) => i > start && i < end && writtenAt(line) > at) : -1;
   if (later >= 0) return [...lines.slice(0, later), ...(lines[later - 1].trim() ? [""] : []), entry, "", ...lines.slice(later)].join("\n");
   let last = end;
   while (last > start + 1 && !lines[last - 1].trim()) last--;
@@ -155,10 +163,11 @@ function journalBlocks(body: string): string[] {
   return out.map((lines) => lines.join("\n").trimEnd());
 }
 
-// `mine` with the entries `theirs` has and `base` hasn't, each at its time, or
-// null when `theirs` differs from `base` in anything else. Without it, two
-// devices that each start a day's Journal section would make two of them.
-export function withEntriesOf(base: string, mine: string, theirs: string): string | null {
+// `mine` with the entries `theirs` has and `base` hasn't, each at its time in
+// the note of `day`, or null when `theirs` differs from `base` in anything
+// else. Without it, two devices that each start a day's Journal section would
+// make two of them.
+export function withEntriesOf(base: string, mine: string, theirs: string, day: string): string | null {
   const had = new Set(journalBlocks(base));
   const added = journalBlocks(theirs).filter((block) => !had.has(block));
   if (!added.length) return null;
@@ -166,7 +175,7 @@ export function withEntriesOf(base: string, mine: string, theirs: string): strin
   for (const block of added) rest = rest && withoutJournalEntry(rest, block);
   const plain = (body: string) => body.replace(/\n\s*\n/g, "\n").trim().replace(/(^|\n)##\s+journal$/i, "").trim();
   if (rest == null || plain(rest) !== plain(base)) return null;
-  return added.reduce((body, block) => (blockAt(body, block) >= 0 ? body : withJournalEntry(body, block, { byStamp: true })), mine);
+  return added.reduce((body, block) => (blockAt(body, block) >= 0 ? body : withJournalEntry(body, block, day)), mine);
 }
 
 // The body without the link to a file: with its line when the link is alone

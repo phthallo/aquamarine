@@ -49,8 +49,12 @@ const stores: Store[] = [];
 // One for the file: the app opens its database of texts once. A test that needs
 // IndexedDB puts it in place.
 const idb = memoryIdb();
-beforeEach(() => { localStorage.clear(); idb.empty(); });
-afterEach(() => { cleanup(); for (const store of stores.splice(0)) store.stop(); vi.unstubAllGlobals(); });
+beforeEach(() => {
+  localStorage.clear();
+  idb.empty();
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${DAY}T10:00:00Z`) });
+});
+afterEach(() => { cleanup(); for (const store of stores.splice(0)) store.stop(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 type Read = Record<string, unknown> | string;
 // `pages`: what the server answers for each address, or its reason not to.

@@ -303,7 +303,7 @@ async fn add(
         if meeting.is_some() {
             journal::with_entry(body, &line)
         } else {
-            journal::with_entry_by_stamp(body, &line)
+            journal::with_entry_by_stamp(body, &line, &at.date().to_string())
         }
     })
     .await?;
