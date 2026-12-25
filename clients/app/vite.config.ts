@@ -191,6 +191,37 @@ function extensionModules(): Plugin {
   };
 }
 
+// lucide-solid's index loads every icon, about 2,300 modules, in each test
+// file and dev server page. Imports of named icons go to each icon's own
+// module instead. A build drops the unused icons itself.
+function iconModules(): Plugin {
+  const files = new Map<string, string>();
+  return {
+    name: "icon-modules",
+    apply: "serve",
+    enforce: "pre",
+    buildStart() {
+      const index = readFileSync(new URL("./node_modules/lucide-solid/dist/esm/lucide-solid.mjs", import.meta.url), "utf8");
+      for (const [, names, file] of index.matchAll(/^export \{(.*)\} from '\.\/icons\/(.+)\.mjs';$/gm)) {
+        for (const [, name] of names!.matchAll(/default as (\w+)/g)) files.set(name!, file!);
+      }
+    },
+    transform(code, id) {
+      if (id.includes("/node_modules/") || !code.includes('"lucide-solid"')) return null;
+      return {
+        code: code.replace(/^import \{([^}/]*)\} from "lucide-solid"/gm, (whole, list: string) => {
+          const names = list.split(",").map((n) => n.trim()).filter((n) => n && !n.startsWith("type "));
+          const icons = names.map((n) => n.split(/\s+as\s+/) as [string, string?]);
+          if (!icons.every(([name]) => files.has(name))) return whole;
+          const lines = "\n".repeat(whole.split("\n").length - 1);
+          return icons.map(([name, local = name]) => `import ${local} from "lucide-solid/icons/${files.get(name)}"`).join("; ") + lines;
+        }),
+        map: null
+      };
+    }
+  };
+}
+
 const demo = !!process.env[DEMO_BUILD];
 const demoBuildOptions = {
   target: ["es2022", "safari16"],
@@ -204,7 +235,7 @@ const demoBuildOptions = {
 export default defineConfig({
   plugins: demo
     ? [extensionModules(), solid(), tailwindcss(), removeStaleAssets("demo-assets")]
-    : [extensionModules(), solid(), tailwindcss(), removeStaleAssets(), versionFile(), baseStylesFirst(), preloadWasm(), serviceWorker(), demoBuild()],
+    : [extensionModules(), iconModules(), solid(), tailwindcss(), removeStaleAssets(), versionFile(), baseStylesFirst(), preloadWasm(), serviceWorker(), demoBuild()],
   css: { postcss: { plugins: [hoverOnlyWithPointer(), colorMixFallbacks()] } },
   clearScreen: false,
   // Extensions compare their minAppVersion against __APP_VERSION__.
