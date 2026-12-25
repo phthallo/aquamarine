@@ -343,6 +343,62 @@ describe("files not uploaded yet", () => {
     store.stop();
   });
 
+  // One file from an earlier start, still waiting.
+  async function waitingFile() {
+    const opened = await open();
+    opened.server.state.uploadsUnreachable = true;
+    void opened.store.captureChat.sendFiles([png("ridge.png")]);
+    await vi.waitFor(() => expect(opened.store.captureChat.messages[0]?.written).toBeTruthy());
+    await keptOnDevice(opened.store, 1);
+    await opened.store.flush();
+    opened.store.stop();
+    const { server } = opened;
+    const { fetch } = server;
+    let closed = false;
+    server.fetch = (url: RequestInfo | URL, init: RequestInit = {}) => (closed ? Promise.reject(new TypeError("closed")) : fetch(url, init));
+    const store = await opened.start();
+    await vi.waitFor(() => expect(store.attachments.uploads.map((u) => [u.kept, u.unsentAt != null])).toEqual([[true, true]]));
+    // A stopped store would still send its files.
+    const close = () => {
+      store.stop();
+      closed = true;
+      Object.assign(server, { fetch });
+      server.state.uploadsUnreachable = false;
+      Object.assign(device.state, { silent: "", unreadable: false });
+    };
+    return { ...opened, store, close, upload: store.attachments.uploads[0] };
+  }
+
+  it("never upload once discarded, also when the device couldn't delete the copy before a restart", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { start, storage, uploaded, store, close, upload } = await waitingFile();
+    storage.setItem("files_dropped", "null"); // a damaged list
+    device.state.unreadable = true;
+    store.attachments.stop([upload]);
+    await upload.saving;
+    close();
+    const next = await start();
+    await vi.waitFor(() => expect(device.stored(FILES)).toBe("[[]]"));
+    expect(next.attachments.uploads).toEqual([]);
+    expect(uploaded()).toEqual([]);
+    next.stop();
+  });
+
+  it.each(["failed", "hasn't finished"])("go up after a restart when their discard was undone and its delete %s", async (how) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { start, uploaded, store, close, upload } = await waitingFile();
+    Object.assign(device.state, how === "failed" ? { unreadable: true } : { silent: FILES });
+    store.attachments.stop([upload]);
+    if (how === "failed") await upload.saving;
+    store.attachments.restart(upload);
+    // The delete reaches the silent device.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    close();
+    const next = await start();
+    await vi.waitFor(() => expect(uploaded()).toEqual(["ridge.png"]));
+    next.stop();
+  });
+
   it("are asked about in the workspace chooser by a session whose sign-in didn't keep the person's id", async () => {
     const { server, storage, store } = await open();
     server.state.uploadsUnreachable = true;
