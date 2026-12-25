@@ -10,7 +10,7 @@ import { hostFor } from "./extensions/hosts";
 import { eventTimes } from "./event_times";
 import { dayOf } from "./zone";
 import { askLater } from "./ask_later";
-import { hideUntilSent, kindSummary, laterDismissed, summaryText } from "./ai_session";
+import { extensionTitle, hideUntilSent, kindsOf, kindSummary, laterDismissed, summaryText } from "./ai_session";
 import { fmtDate, fmtFullDate, noteTitle } from "./format";
 
 // Proposed changes, one set per run; an MCP client's change is a set alone.
@@ -100,21 +100,50 @@ export const laterKey = {
   start: (w: { id: string }) => `start:${w.id}`
 };
 
-// A set's title in Needs you: the change itself for one; "<note>: N
-// changes" when every change is to one note; else the changes by kind.
+// A set's title in Needs you: the change itself for one; "Check N changes
+// to <note>" when every change is to one note, or "… in <service>" to one
+// service; "Add 2 tasks and 1 event" when every change adds; else the
+// changes by kind.
 export function setTitle(store: Store, actions: AiAction[]): string {
-  if (actions.length === 1) return changeLine(store, actions[0]);
-  const notes = new Set(actions.map(noteOf));
-  const [only] = notes;
-  const page = notes.size === 1 && only ? store.pages.get(only) ?? [...store.pages.values()].find((p) => store.serverId(p.id) === only) : undefined;
-  return page ? `${noteTitle(page)}: ${actions.length} changes` : kindSummary(actions, false, ", ");
+  const [first] = actions;
+  if (actions.length === 1) return oneTitle(store, first);
+  const check = `Check ${actions.length} changes`;
+  if (first.remote && first.server && actions.every((a) => a.remote && a.server === first.server)) return `${check} in ${first.server}`;
+  const note = noteOf(first);
+  if (note && actions.every((a) => noteOf(a) === note)) {
+    const page = store.pages.get(note) ?? [...store.pages.values()].find((p) => store.serverId(p.id) === note);
+    return `${check} to ${page ? noteTitle(page) : "a note"}`;
+  }
+  const kinds = kindsOf(actions);
+  if (kinds.some((k) => k.verb !== "Add")) return kindSummary(actions, false, ", ");
+  const parts = kinds.map((k) => `${k.n} ${k.n === 1 ? k.noun : k.many}`);
+  const last = parts.pop();
+  return `Add ${parts.length ? `${parts.join(", ")} and ` : ""}${last}`;
+}
+
+// The summaries of these start with a name: "Linear: create issue “Bug”",
+// "Sprint planner · dismissed 5 times in 14 days", "Reading list: add “Dune”".
+function oneTitle(store: Store, action: AiAction): string {
+  if (action.remote && action.server && action.summary.startsWith(`${action.server}: `)) {
+    const text = action.summary.slice(action.server.length + 2);
+    return `${text.charAt(0).toUpperCase()}${text.slice(1)} in ${action.server}`;
+  }
+  const tuned = tuning(action);
+  return tuned ? `Change the instructions of “${tuned.name}”` : extensionTitle(action) ?? changeLine(store, action);
+}
+
+// The workflow a tuning proposal is for, and why it was made.
+export function tuning(action: AiAction): { name: string; reason: string } | null {
+  const [, name, reason] = (action.tool === "workflows_tune" && action.summary.match(/^(.+) · dismissed (\d+ times in \d+ days)$/)) || [];
+  return name ? { name, reason: `Dismissed ${reason}` } : null;
 }
 
 // A change's line in Needs you. The server's summary of an update names
 // the fields only ("Change task “Venue walkthrough”: due on"), so two
 // merged changes read alike; this adds the new values from the arguments:
-// "…: due Mon 21 Dec". Any other summary, or one whose field list isn't
-// the server's (such as a sealed change's), stays as it is.
+// "…: due Mon 21 Dec, priority". A change of the date alone reads "Move
+// “Venue walkthrough” to Mon 21 Dec". Any other summary, or one whose field
+// list isn't the server's (such as a sealed change's), stays as it is.
 const UPDATES = new Set(["tasks_update", "events_update", "projects_update"]);
 const DAYS: Record<string, string> = { due_on: "due", scheduled_on: "scheduled" };
 const TIMES: Record<string, string> = { starts_at: "starts", ends_at: "ends" };
@@ -126,10 +155,29 @@ export function changeLine(store: Store, action: AiAction): string {
   if (!UPDATES.has(action.tool) || !keys.length) return text;
   const named = keys.map((k) => (k === "title" ? `title to “${args.title}”` : k.replace(/_/g, " "))).join(", ");
   if (!text.endsWith(`: ${named}`)) return text;
+  const day = movedTo(store, action, keys);
+  if (day) return `Move ${text.slice(0, -named.length - 2).replace(/^Change (task |event )?/, "")} to ${dayText(day)}`;
   // An event's start reads before its end.
   const place = (k: string) => (k === "starts_at" ? "ends_at" : k === "ends_at" ? "ends_at_" : k);
   const shown = keys.sort((a, b) => (place(a) < place(b) ? -1 : 1));
   return text.slice(0, text.length - named.length) + shown.map((k) => fieldValue(store, action, k)).join(", ");
+}
+
+// The day a change moves a task's due date or an event to, when it changes
+// nothing else. An event's move names both its times, so its clock times and
+// length must be the ones this device has for it.
+function movedTo(store: Store, action: AiAction, keys: string[]): string | null {
+  const { due_on } = action.arguments;
+  if (action.tool === "tasks_update") return keys.length === 1 && typeof due_on === "string" && YMD.test(due_on) ? due_on : null;
+  if (action.tool !== "events_update" || keys.join() !== "ends_at,starts_at") return null;
+  const to = eventTimes(store, action);
+  const from = eventTimes(store, { ...action, arguments: { id: action.arguments.id } });
+  if (!to.start || !to.end || !from.start || !from.end) return null;
+  if (to.end.getTime() - to.start.getTime() !== from.end.getTime() - from.start.getTime()) return null;
+  const zone = to.allDay ? to.zone : store.timezone;
+  const day = dayOf(to.start, zone);
+  const sameClock = to.allDay || store.clock(to.start.toISOString()) === store.clock(from.start.toISOString());
+  return sameClock && day !== dayOf(from.start, zone) ? day : null;
 }
 
 function fieldValue(store: Store, action: AiAction, key: string): string {
@@ -156,9 +204,9 @@ function dayText(ymd: string): string {
   return year === new Date().getFullYear() ? fmtDate(date) : fmtFullDate(date);
 }
 
-// The note a change writes to or hangs off, by the id it names.
+// The note a change writes to. A new task's page_id is only its link.
 function noteOf(action: AiAction): string | null {
-  const id = action.tool.startsWith("notes_") ? action.arguments?.id : action.arguments?.page_id;
+  const id = !action.remote && action.tool.startsWith("notes_") ? action.arguments?.id : null;
   return typeof id === "string" ? id : null;
 }
 

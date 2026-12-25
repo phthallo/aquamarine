@@ -527,7 +527,9 @@ pub(super) async fn summary(
             .filter(truthy)
             .or_else(|| args.get("title").filter(truthy))
             .or_else(|| {
-                args.values()
+                args.iter()
+                    .filter(|(key, _)| *key != "id")
+                    .map(|(_, v)| v)
                     .find(|v| v.as_str().is_some_and(|s| !params::blank(s)))
             })
             .cloned()

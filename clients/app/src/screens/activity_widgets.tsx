@@ -43,7 +43,7 @@ export function NeedsWidget(props: WidgetProps) {
     store();
     return [
       // As the tab names them: by agent, then the set's title, which may
-      // have a colon of its own ("Spring hackathon: 2 changes").
+      // have a colon of its own ("Change task “Pay rent”: priority").
       ...proposalSets(props.store).map((set) => ({ text: `${set[0].agent?.name ?? set[0].booking ?? set[0].workflow_name ?? set[0].client ?? "AI"} · ${setTitle(props.store, set)}` })),
       ...waitingQuestions(props.store)
     ];
