@@ -16,7 +16,7 @@ The old Notifications screen no longer exists. The route `notifications` opens T
 
 ## The simple case
 
-An integration sync fails. The server makes a notification and the bell shows a dot. The user clicks the bell. The popover opens on "Waiting", which lists the notification with the time it was made. They click it. It turns read for them, moves to "Changes", and the dot goes away; other members still see it as unread. The link points at "settings/connections", and the app opens Settings (the root, not the Connections tab). A notification with no link the app knows only turns read.
+An integration sync fails. The server makes a notification and the bell shows a dot. The user clicks the bell. The popover opens on "Waiting", which lists the notification with the time it was made. They click it. It turns read for them, moves to "Changes", and the dot goes away; other members still see it as unread. The link points at "settings/connections", and the app opens Settings > Integrations. A notification with no link the app knows only turns read.
 
 ## The interaction, event by event
 
@@ -91,6 +91,7 @@ A right click on a row offers what the row does: "Open", its own buttons, "Undo"
   - `tasks/<id>` opens that task.
   - `settings/ai?workflow=<id>` (a workflow notification) opens the "Workflows and agents" screen (route `workflows?workflow=<id>`), with that workflow's runs open. The notice before a workflow's key copy ends and the notice that a copy was removed because a collection moved to a new key use it too.
   - `settings/encryption`, `settings/workspace` and `settings/extensions` open that section of Settings. The notification a member gets when another member gives a workflow a key copy uses the first ([workflows](../workflows.md#key-copies)).
+  - `settings/connections` (a failed sync) opens Settings > Integrations.
   - any other address beginning with `settings` opens Settings (the root, whatever follows).
   - `today`, `tasks`, `agents` or `activity` (a workflow's "Notify me") open that screen. `inbox` opens the Tasks list view filtered to the status "Unscheduled".
   - any other address opens nothing: the row is plain text, and "Mark read" marks it.
@@ -272,7 +273,6 @@ Design: options compared were (A) a switch for each that shows its times only wh
 
 ## Open questions and verification
 
-- **Looks like a bug (low):** a sync error's link `settings/connections` opens the Settings root, not the Connections tab (`clients/app/src/screens/notifications.tsx`).
 - **Not confirmed:** a click on a real system notification in the Linux desktop app. On Wayland the compositor may mark the window as urgent instead of focusing it.
 - **Not confirmed:** a real push, in any browser: with the tab closed, with every window closed, and from the Home Screen app on an iPhone.
 - **Not confirmed:** which browsers report an ended subscription to the app (`pushsubscriptionchange`). When one doesn't, the server has deleted the address and the browser still counts as subscribed, so neither push nor a sync shows a system notification until the app next starts or switches workspace.
