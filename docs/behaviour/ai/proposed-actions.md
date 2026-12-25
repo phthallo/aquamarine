@@ -123,6 +123,14 @@ An address or a search can carry what a service answered to another company. So 
 
 Any other is refused with "Not done: this run read a connected service, so it opens only an address, and searches only for words, that the person or the workflow's instructions gave.", and nothing waits in Needs you. In a chat the AI is told to ask for the words, and the member's next message can give them. The run of a workflow or of a daily note entry is told to go on without them. A run with services and the web is told to use the web first. The member's own "Allow" doesn't lift this. Only a workflow's own `after_outside: "allow"` does, and the form has no field for it. "Block" refuses these too.
 
+A note loads its images from their addresses when it opens. So once a run has read any outside text, an image it adds to a note, a task, an event or another record is saved as a link to the same address, and a proposal shows it that way too. An image stays an image when:
+
+- the record already had it
+- the member wrote its address in the chat, or the workflow has it in its instructions or tool steps
+- it is a file of the workspace, such as `![[photo.png]]`
+
+In doubt the text loses the image: an example of an image in a code block becomes a link too, and `[name]: https://…` lines, which an image elsewhere in the note could use, become plain text. No setting turns this off.
+
 Two settings under "Sending out" in Settings › Behaviour decide a call that sends something out:
 
 | Setting | Default | Ask | Block |

@@ -19,6 +19,7 @@ mod columns;
 mod date_links;
 pub mod highlight;
 mod html;
+mod images;
 mod note_links;
 pub mod publish;
 pub(crate) mod scan;
@@ -30,6 +31,7 @@ use comrak::{Arena, Options, parse_document};
 
 pub use date_links::{merge_date_words, merge_date_words_except};
 pub use html::{LinkView, RenderOptions, render_html};
+pub use images::{KnownImages, title_without_new_images, without_new_images};
 pub use note_links::{
     day_label, encode_segment, file_name, note_link, note_path_title, percent_decode,
     wikilinks_to_markdown, without_copy_number,
