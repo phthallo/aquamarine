@@ -61,6 +61,7 @@ function type(input: HTMLTextAreaElement, text: string) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   localStorage.removeItem("aquamarine.capture-ai.u1.a1");
   document.body.replaceChildren();
@@ -534,7 +535,7 @@ describe("the AI beside what it is about, on a wide window", () => {
   });
 
   it("Ctrl+J asks about the calendar block under the pointer, else the focused one, and over empty space focuses the pill", async () => {
-    // The fake server's today, which the calendar opens on.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T10:00:00Z") });
     const start = new Date(2026, 10, 3, 10);
     const events = [{ id: "e1", title: "Launch review", starts_at: start.toISOString(), ends_at: new Date(start.getTime() + 3600000).toISOString(), all_day: false, source: "aquamarine" }];
     const { store, runs } = await open("calendar", { events });
@@ -593,6 +594,7 @@ describe("the AI beside what it is about, on a wide window", () => {
   });
 
   it("Shift+click picks calendar blocks without opening them, Ctrl+J asks about all of them in one card, and Escape, a plain click or Shift+Space change the set", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T10:00:00Z") });
     const day = new Date(2026, 10, 3);
     const at = (h: number) => { const d = new Date(day); d.setHours(h, 0, 0, 0); return d.toISOString(); };
     const events = ["Standup", "Launch review", "Retro"].map((title, i) => ({ id: `e${i + 1}`, title, starts_at: at(9 + i * 2), ends_at: at(10 + i * 2), all_day: false, source: "aquamarine" }));
