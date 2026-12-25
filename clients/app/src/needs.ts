@@ -4,7 +4,7 @@
 import { createSignal } from "solid-js";
 import { ApiError } from "./api";
 import type { Store } from "./store";
-import type { AiAction, AiRun, BrowserTask, FollowUp, StuckTask } from "./types";
+import type { AiAction, AiRun, BrowserTask, FollowUp, RunFailure, StuckTask } from "./types";
 import { followUps, stuckTasks } from "./task_agents";
 import { hostFor } from "./extensions/hosts";
 import { eventTimes } from "./event_times";
@@ -186,7 +186,7 @@ export interface RemoteQuestion { id: string; at: string; workflow_name: string 
 
 // A workflow the server paused after 3 failed runs in a row, with its last
 // run's error; `id` is the workflow's, `agent` the agent's that owns it.
-export interface PausedWorkflow { id: string; at: string; workflow_name: string; error: string | null; agent?: AgentRef }
+export interface PausedWorkflow { id: string; at: string; workflow_name: string; error: string | null; failure?: RunFailure | null; agent?: AgentRef }
 
 // A task in the member's own browser that waits for them; `id` is its run's.
 export interface BrowserNeed { id: string; at: string; browser: BrowserTask }

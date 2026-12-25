@@ -228,7 +228,7 @@ A failed run shows one red line with the cause: here, on an answer's card, in th
 | The key is refused, no model is set up or the model is unknown, or the provider's balance is empty | "Models" (Settings > Models and tools) |
 | The member's own limit for workflows is used up | "Models and tools" |
 | "Use AI" is off | "Behaviour" (Settings) |
-| In a run on the server, a tool step's service has no sign-in, its sign-in has ended, or Gmail refused permission | "Reconnect", which opens the service's page in Settings, or "MCP servers" (Settings > Models and tools) for a server the member added by its address. "Try again" stands beside it |
+| A tool step's service has no sign-in, its sign-in has ended, or it refused its key or permission | "Reconnect", which opens the service's page in Settings, or "MCP servers" (Settings > Models and tools) for a server the member added by its address. "Try again" stands beside it |
 | The request is too long, the provider refused it for another reason, or the workflow lost its access to encrypted data | None: the same run would fail again |
 | Any other | "Try again", which starts the run again. A screen that cannot start it, such as History, has none |
 

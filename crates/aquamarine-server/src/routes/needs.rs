@@ -188,8 +188,8 @@ async fn index(
            FROM ai_runs r LEFT JOIN workflows w ON w.id = r.workflow_id WHERE {question} \
            UNION ALL \
            SELECT 'paused', w.id, COALESCE(last.created_at, w.updated_at), 1, NULL, w.name, \
-             jsonb_build_object('error', last.error), NULL, {AGENT} \
-           FROM workflows w LEFT JOIN LATERAL (SELECT created_at, error FROM ai_runs \
+             jsonb_build_object('error', last.error, 'failure', last.failure), NULL, {AGENT} \
+           FROM workflows w LEFT JOIN LATERAL (SELECT created_at, error, failure FROM ai_runs \
              WHERE workflow_id = w.id AND status = 'failed' AND NOT context ? 'replay' \
              ORDER BY created_at DESC, id DESC LIMIT 1) last ON true WHERE {paused} \
            UNION ALL \
@@ -255,7 +255,10 @@ async fn index(
             let last: Value = row
                 .try_get::<Option<Value>, _>("question")?
                 .unwrap_or_default();
-            item["error"] = last.get("error").cloned().unwrap_or(Value::Null);
+            item["error"] = last["error"].clone();
+            if kind == "paused" {
+                item["failure"] = last["failure"].clone();
+            }
             if let Some(agent) = row.try_get::<Option<Value>, _>("agent")? {
                 item["agent"] = agent;
             }

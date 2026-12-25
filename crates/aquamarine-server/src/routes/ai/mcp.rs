@@ -36,6 +36,8 @@ pub(super) enum Failure {
     /// `OutboundUrl::Refused` while signing in, whose message is shown as
     /// it is.
     Refused(String),
+    /// A 401 or 403 that no new token was asked for or helped with.
+    Denied,
     /// The gem's error message.
     Message(String),
 }
@@ -98,7 +100,7 @@ impl<'a> Client<'a> {
         };
         match client.discover() {
             Ok(true) => return Ok(client),
-            Ok(false) | Err(Failure::Message(_)) => {
+            Ok(false) | Err(Failure::Message(_) | Failure::Denied) => {
                 client.modern = false;
                 client.protocol_version = None;
             }
@@ -374,8 +376,7 @@ impl<'a> Client<'a> {
 fn refused(status: u16, method: &str) -> Failure {
     message(match status {
         400 => format!("The {method} request is invalid"),
-        401 => format!("You are unauthorized to make {method} requests"),
-        403 => format!("You are forbidden to make {method} requests"),
+        401 | 403 => return Failure::Denied,
         404 => format!("The {method} request is not found"),
         422 => format!("The {method} request is unprocessable"),
         _ => format!("Internal error handling {method} request"),
