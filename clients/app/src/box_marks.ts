@@ -1,7 +1,7 @@
 import { stampLength } from "./journal";
 import { matches } from "./text_merge";
 
-const BOX = /^(\s*(?:[-*+]|\d+[.)])\s+\[)[ xX](?=\])/;
+const BOX = /^(\s*(?:(?:[-*+]|\d+[.)])\s+)+\[)[ xX](?=\])/;
 
 // A checkbox line of a note, or of a journal entry after its stamp, ticked or
 // cleared. Any other line is answered as it is.
