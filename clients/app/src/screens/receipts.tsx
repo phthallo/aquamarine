@@ -66,7 +66,9 @@ export async function undoReceipt(store: Store, r: Receipt): Promise<Receipt | n
   if (plan.kind === "delete") {
     // One note, whose Undo brings every record back.
     const tasks = plan.items.filter((i) => i.record_type === "Task").map((i) => i.record_id);
-    // A subtask goes or stays with its task.
+    // A subtask goes or stays with its task, also when this device doesn't
+    // have it yet.
+    if (tasks.some((id) => !store.knownTask(id))) await Promise.all(tasks.map((id) => store.loadSubtasks(id).catch(() => null)));
     const own = plan.items.filter((i) => !tasks.includes(store.knownTask(i.record_id)?.parent_id ?? ""));
     const held = own.map((item) => store.holdDelete(HELD[item.record_type], item.record_id, undefined, tasks));
     const one = plan.items.length === 1 ? itemTitle(store, plan.items[0]) : null;

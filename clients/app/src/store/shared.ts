@@ -283,7 +283,9 @@ export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?
   // `keep_version`: the server keeps the replaced text in the history.
   | { kind: "page.update"; id: string; attrs: Partial<Page>; base_body?: string; base_updated_at?: string | undefined; copy_uid?: string; keep_version?: true }
   | { kind: "page.archive"; id: string; confirm_takedown?: boolean }
-  | { kind: "page.restore" | "page.favorite"; id: string }
+  // `offline`: its public page stays offline. `unless` as for task.delete.
+  | { kind: "page.restore"; id: string; offline?: true; unless?: string[] }
+  | { kind: "page.favorite"; id: string }
   | { kind: "project.create"; id: string; uid: string; attrs: Partial<Project> }
   | { kind: "project.update"; id: string; attrs: Partial<Project> }
   | { kind: "project.archive" | "project.restore"; id: string }
@@ -301,7 +303,9 @@ export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?
   | { kind: "notification.read_all" }
   | { kind: "event.create"; id: string; uid: string; attrs: Partial<CalendarEvent>; made_from?: string[] }
   // `external`: from a connected calendar, so its text is never encrypted.
-  | { kind: "event.update"; id: string; attrs: Partial<CalendarEvent>; external?: boolean }
+  // `skip`: only this day is skipped or, without `on`, no longer skipped,
+  // whatever other days the event skips by the time it is sent.
+  | { kind: "event.update"; id: string; attrs: Partial<CalendarEvent>; external?: boolean; skip?: { day: string; on: boolean } }
   | { kind: "event.delete"; id: string }
   | { kind: "prefs"; prefs: Record<string, unknown> }
   // Changes to the `extensions` preference by id: an approval, or null to remove it.
@@ -352,6 +356,7 @@ export interface ExtensionRecordSender {
 // go on.
 export class ExtensionNotReady extends Error {}
 
+export const withSkip = (days: string[] | undefined, { day, on }: { day: string; on: boolean }) => [...(days ?? []).filter((d) => d !== day), ...(on ? [day] : [])].sort();
 export const isLocal = (id: unknown): id is string => typeof id === "string" && id.startsWith("local-");
 export const isCreate = (e: Entry): e is Extract<Entry, { uid: string }> => "uid" in e;
 export const localId = () => `local-${crypto.randomUUID()}`;

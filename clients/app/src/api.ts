@@ -589,7 +589,8 @@ export class Api {
   archivePage(id: string, confirmTakedown = false) {
     return this.post<Page>(`/pages/${id}/archive`, confirmTakedown ? { confirm_takedown: true } : undefined);
   }
-  restorePage(id: string) { return this.post<Page>(`/pages/${id}/restore`); }
+  // `offline`: what archiving took offline stays so until a restore without it.
+  restorePage(id: string, offline = false) { return this.post<Page>(`/pages/${id}/restore`, offline ? { publish: false } : undefined); }
   publication(pageId: string) { return this.get<Publication>(`/pages/${pageId}/publication`); }
   // `text`: an end-to-end encrypted page's text, which the server cannot read.
   publicationCheck(pageId: string, text?: PublishedText) {

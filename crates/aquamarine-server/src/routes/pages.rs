@@ -2053,18 +2053,24 @@ pub(crate) async fn archive_page(
     Ok((page.id, true))
 }
 
-/// `POST /pages/:id/restore`.
+/// `POST /pages/:id/restore`. With `publish: false` a publication that the
+/// archive took down stays offline until a restore without it.
 async fn restore(
     ctx: PageCtx,
     State(state): State<AppState>,
     Path(id): Path<String>,
+    params: Params,
 ) -> Result<Response, ApiError> {
     let account = ctx.account.id;
+    let publish = params
+        .get("publish")
+        .and_then(params::boolean)
+        .unwrap_or(true);
     let mut tx = state.pool.begin().await?;
     let keys = ring(&mut tx, &ctx).await?;
     let keys = keys.as_ref();
     let mut changes = Changes::new(account);
-    let (page, revived) = restore_page(&mut tx, account, &mut changes, keys, &id).await?;
+    let (page, revived) = restore_page(&mut tx, account, &mut changes, keys, &id, publish).await?;
     let mut events = changes.save(&mut tx).await?;
     if revived {
         events.extend(announce(&mut tx, account, page, &Maker::default()).await?);
@@ -2078,20 +2084,24 @@ async fn restore(
 }
 
 /// `Page#restore!`, bringing back the publication the archive took down
-/// if no one has claimed its slug since. Answers the page and whether the
-/// publication came back, which the caller announces after saving
-/// `changes`.
+/// if `publish` and no one has claimed its slug since. Answers the page and
+/// whether the publication came back, which the caller announces after
+/// saving `changes`.
 pub(crate) async fn restore_page(
     conn: &mut PgConnection,
     account: Uuid,
     changes: &mut Changes,
     keys: Option<&Keys>,
     id: &str,
+    publish: bool,
 ) -> Result<(Uuid, bool), ApiError> {
     lock(conn, account, id).await?;
     let mut page = find(conn, account, id).await?;
     page.open(keys);
     let page = set(conn, account, changes, page, keys, |p| p.archived_at = None).await?;
+    if !publish {
+        return Ok((page.id, false));
+    }
     let Some(publication) = publications::of_page(conn, page.id)
         .await?
         .filter(|p| p.row().takedown_reason.as_deref() == Some("archived"))

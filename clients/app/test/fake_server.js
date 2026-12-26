@@ -776,7 +776,7 @@ export function fakeServer(options = {}) {
       if (!page) return json({ error: "not found" }, 404);
       if (pageAction[2] === "archive" && page.publication?.live) {
         if (!body?.confirm_takedown) return json({ error: "This takes a published page offline.", publications: [{ path: page.publication.path }], linked_from: [] }, 409);
-        page.publication = { ...page.publication, live: false };
+        page.publication = { ...page.publication, live: false, archived: true };
       }
       if (pageAction[2] === "archive") {
         // Like the server: a folder's or section's pages move up a level.
@@ -785,7 +785,11 @@ export function fakeServer(options = {}) {
         }
         page.archived_at = "2026-11-03T12:00:00Z";
       }
-      if (pageAction[2] === "restore") page.archived_at = null;
+      if (pageAction[2] === "restore") {
+        page.archived_at = null;
+        // The publication the archive took down comes back.
+        if (page.publication?.archived && body?.publish !== false) page.publication = { ...page.publication, live: true, archived: false };
+      }
       if (pageAction[2] === "favorite") page.favorite = !page.favorite;
       if (pageAction[2] === "duplicate") {
         const copy = { ...page, id: `p${state.pages.length + 1}`, template: false };

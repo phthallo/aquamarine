@@ -197,18 +197,20 @@ describe("Activity", () => {
     ["one added task", added, false, []],
     ["one added task that another device gave a subtask", added, true, ["t1", "s1", "mine", "t2"]],
     ["tasks added with a subtask", three, false, []],
-    ["tasks added with a subtask, one of which another device gave another", three, true, ["t1", "s1", "mine"]]
-  ])("deletes on Undo no subtask that the receipt didn't make: %s", async (_, receipt, given, left) => {
+    ["tasks added with a subtask, one of which another device gave another", three, true, ["t1", "s1", "mine"]],
+    ["the same with the subtasks not on this device", three, true, ["t1", "s1", "mine"], false]
+  ])("deletes on Undo no subtask that the receipt didn't make: %s", async (_, receipt, given, left, loaded = true) => {
     const { rows, store, server } = await open([receipt]);
     const refused = vi.fn();
     store.addEventListener("refused", (e) => refused((e as CustomEvent<string>).detail));
     if (receipt === three || given) server.state.tasks.push({ id: "s1", title: "Find the card", status: "inbox", parent_id: "t1" });
-    await store.loadSubtasks("t1");
+    if (loaded) await store.loadSubtasks("t1");
     if (given) server.state.tasks.push({ id: "mine", title: "Mine", status: "inbox", parent_id: "t1" });
     if (receipt === three || given) server.state.tasks.push({ id: "t2", title: "Pay rent", status: "inbox" });
     await vi.waitFor(() => expect(buttons(rows()[0])).toEqual(["Undo"]));
     rows()[0].querySelector<HTMLButtonElement>(".uc-act button")!.click();
     await vi.waitFor(() => expect(buttons(rows()[0])).toEqual([]));
+    expect(document.getElementById("note")!.textContent).toContain(receipt === three ? "Deleted 3 records" : "Deleted Call the bank");
     await store.saveNow(true);
     await store.flush();
     expect(server.state.tasks.map((t: { id: string }) => t.id)).toEqual(left);

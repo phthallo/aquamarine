@@ -635,19 +635,19 @@ describe("event sheet all-day dates", () => {
   });
 });
 
+async function pickMenu(path: string[]) {
+  const trigger = document.querySelector<HTMLElement>(".event-editor [aria-label='More actions']")!;
+  trigger.focus();
+  trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  for (const [i, label] of path.entries()) {
+    const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.trim() === label) ?? Promise.reject(new Error(`no ${label}`)));
+    item.focus();
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: i < path.length - 1 ? "ArrowRight" : "Enter", bubbles: true }));
+  }
+}
+
 describe("event sheet convert", () => {
   const menuItems = () => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].map((m) => m.textContent?.trim());
-  async function pickMenu(path: string[]) {
-    const trigger = document.querySelector<HTMLElement>(".event-editor [aria-label='More actions']")!;
-    trigger.focus();
-    trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    for (const [i, label] of path.entries()) {
-      const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.trim() === label) ?? Promise.reject(new Error(`no ${label}`)));
-      item.focus();
-      item.dispatchEvent(new KeyboardEvent("keydown", { key: i < path.length - 1 ? "ArrowRight" : "Enter", bubbles: true }));
-    }
-  }
-
   it("converts an event to a note dated on its day, and Undo makes the event again and drops the note", async () => {
     const event = { id: "e1", title: "Standup", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine", description: "Agenda", tags: ["work"] };
     const server = fakeServer({ events: [event] });
@@ -832,6 +832,35 @@ describe("repeating events", () => {
     document.querySelector<HTMLButtonElement>("#note button")!.click();
     await store.flush();
     expect(requests(server, "PATCH").at(-1)).toEqual(["/calendar_events/e1", { excluded_dates: ["2026-11-05"] }]);
+    store.stop();
+  });
+
+  it.each([
+    ["before it", false, ["2026-11-05", "2026-11-17", "2026-11-19"]],
+    ["before one that the server refuses", true, ["2026-11-05", "2026-11-10", "2026-11-17", "2026-11-19"]],
+    ["before one made offline that the server refuses later", "later", ["2026-11-05", "2026-11-17", "2026-11-19"]]
+  ])("keeps a day skipped on another device when Undo brings back one converted class: skipped %s", async (_, refused, left) => {
+    clearUndo();
+    const { server, store, closed } = await open(tenth);
+    const skipped = () => server.state.events[0].excluded_dates;
+    // This device last read the class before either of the other's changes.
+    server.state.events[0].excluded_dates = ["2026-11-05", "2026-11-17"];
+    await pickMenu(["Convert to", "Task"]);
+    await pick("This event");
+    expect(await closed).toBe(true);
+    await vi.waitFor(() => expect(document.getElementById("note")!.textContent).toContain("Converted to task"));
+    await store.flush();
+    expect(skipped()).toEqual(["2026-11-05", "2026-11-10", "2026-11-17"]);
+    server.state.events[0].excluded_dates = [...skipped(), "2026-11-19"];
+    if (refused) server.state.tasks.push({ id: "s1", title: "Mine", status: "inbox", parent_id: server.state.tasks.at(-1).id });
+    server.state.down = refused === "later";
+    document.querySelector<HTMLButtonElement>("#note button")!.click();
+    await vi.waitFor(() => expect(document.getElementById("note")!.textContent).toContain(refused === true ? "This was edited after the change" : "Undone"));
+    server.state.down = false;
+    await store.flush();
+    await vi.waitFor(() => expect(skipped()).toEqual(left));
+    expect(server.state.tasks.some((t: { title: string }) => t.title === "CS101")).toBe(!!refused);
+    [...document.querySelectorAll<HTMLButtonElement>(".task-editor button")].find((b) => b.getAttribute("aria-label") === "Close")?.click();
     store.stop();
   });
 

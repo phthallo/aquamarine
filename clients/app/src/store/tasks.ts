@@ -113,8 +113,9 @@ export abstract class StoreTasks extends StoreCalendar {
   // the first of the others was refused; a refusal, here or by the server, is
   // also told as "refused". `whenRefused` runs for one that the server
   // refuses only after this has answered. `unless`: records just written, and
-  // the tasks stay if the server refuses one of those writes.
-  async deleteMadeTasks<T extends { id: string; subtasks?: string[] }>(tasks: T[], whenRefused?: (task: T) => void, unless: string[] = []): Promise<{ deleted: T[]; refused: Refused | null }> {
+  // the tasks stay if the server refuses one of those writes. `queued` runs
+  // once the deletes wait to be sent, for a write that goes after them.
+  async deleteMadeTasks<T extends { id: string; subtasks?: string[] }>(tasks: T[], whenRefused?: (task: T) => void, unless: string[] = [], queued?: () => unknown): Promise<{ deleted: T[]; refused: Refused | null }> {
     if (!tasks.length) return { deleted: [], refused: null };
     const generation = this._generation;
     // A create still being sent would otherwise be saved on the server anyway.
@@ -154,6 +155,7 @@ export abstract class StoreTasks extends StoreCalendar {
         if (answered) whenRefused?.(task);
       });
     }
+    if (refused.size < tasks.length) queued?.();
     await this.flush();
     if (this.stale(generation)) throw new Superseded();
     answered = true;

@@ -586,7 +586,7 @@
           "scope": [
             "write:notes"
           ],
-          "description": "Brings a page back from the trash."
+          "description": "Brings a page back from the trash, and online if archiving it took it offline. With `publish: false` it stays offline."
         },
         {
           "verbs": [

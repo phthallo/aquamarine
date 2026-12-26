@@ -1,6 +1,6 @@
 import type { Store } from "./store";
 import type { CalendarEvent, Page, Task } from "./types";
-import { parseRule, seriesDelete, seriesEnd, seriesStart, shiftDay, withRule } from "./recurrence";
+import { occurrenceDate, parseRule, seriesEnd, seriesStart, shiftDay, withRule } from "./recurrence";
 import { ruleToTaskRepeat, taskRepeatToRule } from "./repeat";
 import { wasmLoaded, wasmReady } from "./wasm";
 import { dayOf, instant, validTimezone, wallClock } from "./zone";
@@ -325,21 +325,25 @@ export async function convertRecord(store: Store, from: Original, to: RecordKind
     const { generation } = store;
     const back = await removed.undo();
     try {
-      if (made.kind === "task") await unmake(back);
+      if (made.kind === "task") await unmake(back, removed.after);
     } catch (e) {
       if ((e instanceof Refused || e instanceof ApiError) && !store.stale(generation)) await removed.redo();
       throw e;
     }
     opened.abort();
     if (made.kind === "note" && [`#/page/${id}`, `#/page/${store.serverId(id)}`].includes(window.location.hash)) window.location.hash = "#/pages";
-    if (made.kind !== "task") await unmake();
+    if (made.kind !== "task") {
+      await unmake();
+      await removed.after?.(id);
+    }
   }, undefined, removed.until, "The original was already deleted, so it can't be brought back.");
   await open(store, made, id, opened.signal);
   return true;
 }
 
-// `undo` answers the ids of the records it wrote.
-interface Removed { undo: () => string[] | Promise<string[]>; redo: () => unknown; until?: Promise<unknown> }
+// `undo` answers the ids of the records it wrote. `after` runs once the
+// delete of the new record waits to be sent, and hears its id.
+interface Removed { undo: () => string[] | Promise<string[]>; redo: () => unknown; after?: (made: string) => unknown; until?: Promise<unknown> }
 
 // The tasks and events whose text the new record takes over.
 function idsOf(from: Original): string[] {
@@ -347,11 +351,11 @@ function idsOf(from: Original): string[] {
   return from.kind === "event" ? [from.event.id] : [from.task.id, ...from.subtasks.map((s) => s.id)];
 }
 
-async function create(store: Store, made: Made, madeFrom: string[]): Promise<{ id: string; edited: () => boolean; undo: (unless?: string[]) => unknown }> {
+async function create(store: Store, made: Made, madeFrom: string[]): Promise<{ id: string; edited: () => boolean; undo: (unless?: string[], after?: (made: string) => unknown) => unknown }> {
   if (made.kind === "task") {
     const { id } = await store.createTask(made.attrs, madeFrom);
     const task = madeTask(store, id);
-    return { id, edited: task.edited, undo: (unless) => deleteMade(store, [task], undefined, unless) };
+    return { id, edited: task.edited, undo: (unless, after) => deleteMade(store, [task], undefined, unless, () => after?.(store.serverId(id))) };
   }
   if (made.kind === "event") {
     const id = store.createEvent(made.attrs, undefined, madeFrom);
@@ -372,15 +376,21 @@ async function remove(store: Store, from: Exclude<Original, { kind: "task" }>, t
     const id = () => store.serverId(from.page.id);
     const redo = () => store.archivePage(id(), { confirmTakedown: takedown });
     await redo();
-    return { undo: async () => { await store.restorePage(id()); return [id()]; }, redo };
+    // Its public page waits until the server has deleted the new record: it
+    // must not go online for an Undo that is then refused.
+    return {
+      undo: async () => { await store.restorePage(id(), takedown ? { offline: true } : {}); return [id()]; },
+      redo,
+      ...(takedown && { after: (made: string) => store.restorePage(id(), { unless: [made, id()] }) })
+    };
   }
   const event = from.event;
   if (from.occurrence) {
-    const before = event.excluded_dates || [];
+    const day = occurrenceDate(event, store.timezone);
     const id = () => store.serverId(event.id);
-    const redo = () => store.updateEvent(id(), seriesDelete(event, "one", store.timezone).update!);
+    const redo = () => store.skipDay(id(), day, true);
     redo();
-    return { undo: () => { store.updateEvent(id(), { excluded_dates: before }); return [id()]; }, redo };
+    return { undo: () => { store.skipDay(id(), day, false); return [id()]; }, redo };
   }
   // Undo makes it again under a new id, as the event sheet's Delete does.
   store.deleteEvent(event.id);

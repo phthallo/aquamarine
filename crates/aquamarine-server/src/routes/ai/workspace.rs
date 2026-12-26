@@ -2487,7 +2487,7 @@ async fn result(
         }
         "notes_restore" => {
             let (page, back_online) =
-                restore_page(conn, account, &mut writes.changes, keys, &id).await?;
+                restore_page(conn, account, &mut writes.changes, keys, &id, true).await?;
             if back_online {
                 writes.announce.push(page);
             }
