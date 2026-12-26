@@ -3,6 +3,7 @@
 //! they are never compared.
 use std::collections::HashSet;
 
+use aquamarine_core::identity::{self, Kind, Record};
 use chrono::NaiveDateTime;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
@@ -200,8 +201,47 @@ pub(super) async fn find(
     let collection = declared.collection();
     let of = (declared.install.extension_id.as_str(), collection.as_str());
     let saved = readable(conn, account, of, None).await?;
-    let wanted = [Likeness::Same, Likeness::Similar];
-    Ok(best(declared, saved, args, &wanted))
+    if let Some(same) = best(declared, &saved, args, Likeness::Same) {
+        return Ok(Some(same));
+    }
+    let kind = match of {
+        ("people", "people") => Some(Kind::Person),
+        ("entities", "entities") => Some(Kind::Entity),
+        _ => None,
+    };
+    if let Some(kind) = kind {
+        let entities = match kind {
+            Kind::Person => readable(conn, account, ("entities", "entities"), None).await?,
+            Kind::Entity => Vec::new(),
+        };
+        if let Some((id, data)) = suggested(kind, &saved, &entities, args) {
+            return Ok(Some(existing(declared, *id, data)));
+        }
+    }
+    Ok(best(declared, &saved, args, Likeness::Similar))
+}
+
+/// The saved record that shares a detail with the one of `args` that few
+/// others have.
+fn suggested<'a>(
+    kind: Kind,
+    saved: &'a [(Uuid, Value)],
+    entities: &[(Uuid, Value)],
+    args: &Map<String, Value>,
+) -> Option<&'a (Uuid, Value)> {
+    let new = Value::Object(args.clone());
+    let ignored = match kind {
+        Kind::Person => {
+            let people = saved.iter().map(|(_, data)| data).chain([&new]);
+            identity::shared_addresses(people, entities.iter().map(|(_, data)| data))
+        }
+        Kind::Entity => HashSet::new(),
+    };
+    let new = Record { id: "", data: &new };
+    saved.iter().find(|(id, data)| {
+        let id = id.to_string();
+        identity::may_be_same(kind, Record { id: &id, data }, new, &ignored)
+    })
 }
 
 /// The record added since the waiting change `action` was proposed that is
@@ -239,35 +279,35 @@ pub(super) async fn added_since(
         .collect();
         saved.retain(|(id, _)| since.contains(id));
     }
-    Ok(best(declared, saved, args, &[Likeness::Same]))
+    Ok(best(declared, &saved, args, Likeness::Same))
 }
 
 fn best(
     declared: &Declared,
-    saved: Vec<(Uuid, Value)>,
+    saved: &[(Uuid, Value)],
     args: &Map<String, Value>,
-    wanted: &[Likeness],
+    wanted: Likeness,
 ) -> Option<Existing> {
     let new = Value::Object(args.clone());
-    let alike: Vec<_> = saved
+    let (id, data) = saved
         .iter()
-        .filter_map(|(id, data)| Some((likeness(declared, data, &new)?, id, data)))
-        .collect();
-    let &(_, id, data) = wanted
-        .iter()
-        .find_map(|want| alike.iter().find(|(found, ..)| found == want))?;
+        .find(|(_, data)| likeness(declared, data, &new) == Some(wanted))?;
+    Some(existing(declared, *id, data))
+}
+
+fn existing(declared: &Declared, id: Uuid, data: &Value) -> Existing {
     let label = ["name", "title", "summary", "kind", "front", "reason"]
         .iter()
         .chain(PERIODS)
         .find_map(|key| text(data, key))
         .map_or("a record like this".into(), quoted);
-    Some(Existing {
-        id: *id,
+    Existing {
+        id,
         label,
         update: declared.updated_by(),
         extension: declared.install.name.clone(),
         talk: talk(declared),
-    })
+    }
 }
 
 /// How alike the records `declared` would make of two calls are.
@@ -336,6 +376,7 @@ fn alike(saved: &Value, new: &Value) -> Option<Likeness> {
         ALIASES
             .iter()
             .filter_map(|field| text(data, field))
+            .chain(identity::other_names(data))
             .map(squashed)
             .collect()
     };
@@ -519,6 +560,26 @@ mod tests {
                 json!({ "name": "Samantha Ito", "nickname": "Sam" }),
                 json!({ "name": "Samuel Lee", "nickname": "Sam" }),
                 Some(Similar),
+            ),
+            (
+                json!({ "name": "Ana Bell", "other_names": ["Ana Ruiz", "\u{623}\u{646}\u{627}"] }),
+                name("ana ruiz"),
+                Some(Same),
+            ),
+            (
+                name("\u{623}\u{646}\u{627}"),
+                json!({ "name": "Ana Bell", "other_names": ["Ana Ruiz", "\u{623}\u{646}\u{627}"] }),
+                Some(Same),
+            ),
+            (
+                json!({ "name": "Ana Bell", "other_names": ["Ana Ruiz"] }),
+                json!({ "name": "Ana Cole", "other_names": ["Ana Ruiz"] }),
+                Some(Similar),
+            ),
+            (
+                json!({ "name": "Ana Bell", "other_names": ["", "Ana Ruiz"] }),
+                name("Ana Reiz"),
+                None,
             ),
             (
                 json!({ "name": "Programming Fundamentals", "code": "COMP1511" }),

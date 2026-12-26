@@ -7,6 +7,7 @@ use super::{Case, case};
 
 pub const CASES: &[Case] = &[
     case("existing/told-instead", told_instead),
+    case("existing/other-name-and-address", other_name_and_address),
     case("existing/accepted-once", accepted_once),
 ];
 
@@ -124,6 +125,89 @@ fn told_instead(env: &Env) -> Outcome {
             )?;
             ws.get(&format!("{path}/{id}"))?
                 .same("/data/amount", json!(7))?;
+        }
+    }
+    Ok(())
+}
+
+/// A run that adds a record under another name of one that is there, or with
+/// its email address or GitHub name, is told of that one. An address that
+/// several have names none of them.
+fn other_name_and_address(env: &Env) -> Outcome {
+    let ws = with_model(env)?;
+    super::extensions::install(&ws, "entities")?;
+    let entities = "/extensions/entities/records/entities";
+    let run = device_run(&ws, &workflow(&ws, "auto")?)?;
+    let person = |name: &str, email: &str| json!({ "name": name, "contacts": [{ "type": "email", "value": email }] });
+    let github = |name: &str, handle: &str| json!({ "name": name, "socials": [{ "network": "github", "handle": handle }] });
+    let place = |name: &str, others: &[&str]| json!({ "name": name, "kind": "place", "other_names": others });
+    ws.create(
+        entities,
+        json!({ "data": { "name": "Bell Ltd", "kind": "organisation", "email": "desk@bell.example" } }),
+    )?;
+    for (path, tool, saved, again, told) in [
+        (
+            PEOPLE,
+            "people_add",
+            json!({ "name": "Ana Bell", "other_names": ["Ana Ruiz", "Ана Белл"] }),
+            json!({ "name": "ана белл" }),
+            true,
+        ),
+        (
+            entities,
+            "entities_add",
+            place("Café Rosa", &["The Corner"]),
+            place("Rosa's", &["the corner"]),
+            true,
+        ),
+        (
+            PEOPLE,
+            "people_add",
+            person("Bo Lind", "bo@example.com"),
+            person("Robert L", "Bo@Example.com"),
+            true,
+        ),
+        (
+            PEOPLE,
+            "people_add",
+            github("Kit Moss", "kitmoss"),
+            github("K", "https://github.com/KitMoss"),
+            true,
+        ),
+        (
+            PEOPLE,
+            "people_add",
+            person("Dee Park", "desk@bell.example"),
+            person("Lou Hart", "desk@bell.example"),
+            false,
+        ),
+        (
+            PEOPLE,
+            "people_add",
+            person("Una Reed", "info@example.com"),
+            person("Max Frost", "info@example.com"),
+            false,
+        ),
+    ] {
+        let id = ws.create(path, json!({ "data": saved }))?;
+        let answer = call(&ws, &run, tool, again.clone())?;
+        if answer.contains(&id) != told {
+            return Err(format!("{tool} {again} answered {answer:?}"));
+        }
+    }
+    let count = 21;
+    for others in [
+        json!((0..count).map(|n| format!("Name {n}")).collect::<Vec<_>>()),
+        json!(["x".repeat(121)]),
+        json!(["Ana", "Ana"]),
+        json!([" "]),
+    ] {
+        for (path, kind) in [(PEOPLE, None), (entities, Some("place"))] {
+            let mut data = json!({ "name": "Ana", "other_names": others });
+            if let Some(kind) = kind {
+                data["kind"] = json!(kind);
+            }
+            ws.post(path, json!({ "data": data }))?.status(422)?;
         }
     }
     Ok(())

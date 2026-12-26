@@ -83,6 +83,30 @@ describe("organisations and places extension", () => {
     expect([...div.querySelectorAll(".field-error, [role=alert]")].map((e) => e.textContent)).toEqual(["Give it a name.", "Write an email address such as name@example.com."]);
   });
 
+  it("keeps other names once, 20 at most, shows them, and finds the record by one in the list and after &", async () => {
+    const s = await entities();
+    const view = async (path: string) => { const el = document.createElement("div"); el.innerHTML = await s.host.renderView("entities", "entities", path); return el; };
+    const inputs = async () => [...(await view("new")).querySelectorAll<HTMLInputElement>('[name="f.other_names[]"]')].map((i) => i.value);
+    await s.act("save", { op: "name_add", "f.kind": "place", "f.name": "Café Rosa" }, "new");
+    expect(await inputs()).toEqual([""]);
+    await s.act("save", { op: "name_remove:0", "f.kind": "place", "f.name": "Café Rosa", "f.other_names": ["Rosa's", "Rosa, Inc."] }, "new");
+    expect(await inputs()).toEqual(["Rosa, Inc."]);
+    await s.act("save", { op: "name_add", "f.name": "Café Rosa", "f.other_names": Array.from({ length: 20 }, (_, i) => `N${i}`) }, "new");
+    expect([(await inputs()).length, (await view("new")).querySelector('button[value="name_add"]')]).toEqual([20, null]);
+
+    const id = (await s.act("save", { "f.kind": "place", "f.name": "Café Rosa", "f.other_names": [" ", "CAFÉ rosa", "Rosa,  Inc.", "rosa, inc.", "ローザ"] }, "new")).path as string;
+    expect(s.data(id)).toEqual({ name: "Café Rosa", kind: "place", other_names: ["Rosa, Inc.", "ローザ"] });
+    const facts = [...(await view(id)).querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]);
+    expect(facts).toEqual([["Other names", "Rosa, Inc., ローザ"]]);
+    const claim = s.host.references().find((r) => r.prefix === "&")!;
+    expect((await s.host.findReferences(claim, "ローザ")).map((r) => r.title)).toEqual(["Café Rosa"]);
+    await s.act("save", { "f.kind": "place", "f.name": "Gym hall" }, "new");
+    await s.act("list:entities:search", { query: "rosa, inc" });
+    expect([...(await view("")).querySelectorAll(".ext-item strong")].map((n) => n.textContent)).toEqual(["Café Rosa"]);
+    await s.act("save", { "f.kind": "place", "f.name": "Café Rosa" }, `${id}/edit`);
+    expect(s.data(id)).toEqual({ name: "Café Rosa", kind: "place" });
+  });
+
   it("shows how to reach it and deletes with Undo", async () => {
     const s = await entities();
     const id = crypto.randomUUID();

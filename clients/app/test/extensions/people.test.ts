@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { render } from "solid-js/web";
 import { Store } from "../../src/store";
+import { encryptRecords } from "../account_key_fixture";
 import { fakeAi, fakeServer, memoryStorage } from "../fake_server.js";
 import { ExtensionHost } from "../../src/extensions/host";
 import { inlineSandbox } from "../../src/extensions/sandbox";
@@ -292,6 +293,36 @@ describe("A person's overview", () => {
     await host.viewAction("people", "people", "save", { full_name: "  " }, `${ana}/edit`);
     const invalid = await page(host, `${ana}/edit`);
     expect(invalid.querySelector('input[name="full_name"]')!.closest(".ext-field")!.querySelector(".ext-field-error")!.textContent).toBe("Give them a name.");
+  });
+
+  it("keeps other names once, 20 at most, and shows them", async () => {
+    const { host, server, ids: [ana] } = await running([{ name: "Ana Bell" }]);
+    const names = async () => [...(await page(host, `${ana}/edit`)).querySelectorAll<HTMLInputElement>('input[name="other_name[]"]')];
+    const save = (data: Record<string, unknown>) => host.viewAction("people", "people", "save", { full_name: "Ana Bell", ...data }, `${ana}/edit`);
+    expect(await names()).toEqual([]);
+    await save({ op: "name_add" });
+    expect((await names()).map((i) => [i.value, i.maxLength])).toEqual([["", 120]]);
+    await save({ op: "name_remove:0", other_name: ["Ana Ruiz", "Bell, Ana"] });
+    expect((await names()).map((i) => i.value)).toEqual(["Bell, Ana"]);
+    await save({ op: "name_add", other_name: Array.from({ length: 20 }, (_, i) => `N${i}`) });
+    expect([(await names()).length, (await page(host, `${ana}/edit`)).querySelector('button[value="name_add"]')]).toEqual([20, null]);
+
+    await save({ other_name: ["", "ANA bell", "Ana  Ruiz", "ana ruiz", "Bell, Ana", "Ана Белл"] });
+    expect(server.state.records[0].data.other_names).toEqual(["Ana Ruiz", "Bell, Ana", "Ана Белл"]);
+    const label = [...(await page(host, ana)).querySelectorAll("dt")].find((dt) => dt.textContent === "Other names")!;
+    expect(label.nextElementSibling!.textContent).toBe("Ana Ruiz, Bell, Ana, Ана Белл");
+  });
+
+  it("finds a person by another name in the list and after @, and seals it with the rest of the record", async () => {
+    const { host, server, store } = await running([]);
+    const [ana] = await encryptRecords(server, store, [{ name: "Ana Bell", other_names: ["Ana Ruiz"] }, { name: "Bo Lind" }], "people", "people");
+    const claim = host.references().find((r) => r.prefix === "@")!;
+    expect((await host.findReferences(claim, "ruiz")).map((r) => r.id)).toEqual([ana]);
+    await host.viewAction("people", "people", "save", { full_name: "Ana Bell", other_name: ["Ana Quill"] }, `${ana}/edit`);
+    expect((await host.findReferences(claim, "quill")).map((r) => r.id)).toEqual([ana]);
+    await host.viewAction("people", "people", "list:people:search", { query: "quill" }, "");
+    expect([...(await page(host, "")).querySelectorAll(".people-row strong")].map((n) => n.textContent)).toEqual(["Ana Bell"]);
+    expect(JSON.stringify(server.state.records)).not.toMatch(/ruiz|quill/i);
   });
 
   it("archives from the More menu and offers Unarchive on the archived page", async () => {

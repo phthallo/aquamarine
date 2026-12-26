@@ -12,6 +12,34 @@ use crate::typo;
 pub struct Person {
     pub id: String,
     pub names: Vec<String>,
+    /// Names that count only whole: "The Boss" is not "the".
+    #[serde(default)]
+    pub other_names: Vec<String>,
+}
+
+impl Person {
+    /// The words of each name, in lower case.
+    fn whole(&self) -> impl Iterator<Item = Vec<String>> {
+        self.names.iter().chain(&self.other_names).map(|n| parts(n))
+    }
+
+    /// The words that name them alone: first names, and other names of one
+    /// word.
+    fn alone(&self) -> impl Iterator<Item = String> {
+        let first = self
+            .names
+            .iter()
+            .filter_map(|n| parts(n).into_iter().next());
+        let other = self.other_names.iter().filter_map(|n| match &parts(n)[..] {
+            [one] => Some(one.clone()),
+            _ => None,
+        });
+        first.chain(other)
+    }
+}
+
+fn parts(name: &str) -> Vec<String> {
+    name.split_whitespace().map(str::to_lowercase).collect()
 }
 
 /// The lines of a Markdown body worth reading: not in code, not headings,
@@ -142,19 +170,11 @@ pub(crate) fn person_at(words: &[Word], i: usize, people: &[Person]) -> Option<(
             .iter()
             .enumerate()
             .filter(|(_, person)| {
-                person.names.iter().any(|name| {
-                    let parts: Vec<String> =
-                        name.split_whitespace().map(str::to_lowercase).collect();
-                    if len == 1 {
-                        parts.first().is_some_and(|p| same_name(&window[0].text, p))
-                    } else {
-                        parts.len() == len
-                            && window
-                                .iter()
-                                .zip(&parts)
-                                .all(|(w, p)| same_name(&w.text, p))
-                    }
-                })
+                if len == 1 {
+                    person.alone().any(|p| same_name(&window[0].text, &p))
+                } else {
+                    full_name(person, window)
+                }
             })
             .map(|(index, _)| index)
             .collect();
@@ -173,18 +193,18 @@ pub(crate) fn person_at(words: &[Word], i: usize, people: &[Person]) -> Option<(
 pub(crate) fn named(words: &[Word], people: &[Person]) -> Vec<usize> {
     let mut found = Vec::new();
     for (index, person) in people.iter().enumerate() {
-        let hit = person.names.iter().any(|name| {
-            let parts: Vec<String> = name.split_whitespace().map(str::to_lowercase).collect();
-            if parts.is_empty() {
-                return false;
-            }
-            let full = words.windows(parts.len()).any(|w| {
-                w.iter()
-                    .zip(&parts)
-                    .all(|(word, part)| same_name(&word.text, part))
-            });
-            full || words.iter().any(|w| same_name(&w.text, &parts[0]))
+        let full = person.whole().any(|parts| {
+            !parts.is_empty()
+                && words.windows(parts.len()).any(|w| {
+                    w.iter()
+                        .zip(&parts)
+                        .all(|(word, part)| same_name(&word.text, part))
+                })
         });
+        let hit = full
+            || person
+                .alone()
+                .any(|name| words.iter().any(|w| same_name(&w.text, &name)));
         if hit {
             found.push(index);
         }
@@ -372,14 +392,8 @@ pub fn mentions(line: &str, people: &[Person]) -> Vec<String> {
         let fits: Vec<&Person> = people
             .iter()
             .filter(|p| {
-                p.names.iter().any(|name| {
-                    name.split_whitespace()
-                        .next()
-                        .map(str::to_lowercase)
-                        .is_some_and(|first| {
-                            same_name(&words[i].text, &first)
-                                && alone_names(&text, &words, i, &first)
-                        })
+                p.alone().any(|name| {
+                    same_name(&words[i].text, &name) && alone_names(&text, &words, i, &name)
                 })
             })
             .collect();
@@ -392,8 +406,7 @@ pub fn mentions(line: &str, people: &[Person]) -> Vec<String> {
 
 /// Whether `window` is one of `person`'s names of as many words.
 fn full_name(person: &Person, window: &[Word]) -> bool {
-    person.names.iter().any(|name| {
-        let parts: Vec<String> = name.split_whitespace().map(str::to_lowercase).collect();
+    person.whole().any(|parts| {
         parts.len() == window.len()
             && window
                 .iter()
@@ -410,8 +423,9 @@ mod tests {
         let person = |id: &str, names: &[&str]| Person {
             id: id.into(),
             names: names.iter().map(|n| n.to_string()).collect(),
+            other_names: vec![],
         };
-        vec![
+        let mut people = vec![
             person("maya", &["Maya Chen"]),
             person("sam", &["Sam Ito", "Sammy"]),
             person("sam2", &["Sam Ng"]),
@@ -424,7 +438,9 @@ mod tests {
             person("marco", &["Marco Rossi"]),
             person("patty", &["Patty Lane"]),
             person("an", &["An Tran"]),
-        ]
+        ];
+        people[3].other_names = ["The Boss", "JB", "Анна Белл"].map(String::from).into();
+        people
     }
 
     fn read(body: &str) -> Vec<String> {
@@ -471,6 +487,9 @@ mod tests {
             ("will turner called", &["will"]),
             ("Coffee with @will", &["will"]),
             ("Lunch with An and Patty", &["an", "patty"]),
+            ("Asked the boss for the keys", &["jordan"]),
+            ("lunch with jb", &["jordan"]),
+            ("Обед: Анна Белл", &["jordan"]),
         ];
         for (line, want) in cases {
             assert_eq!(read(line), *want, "{line:?}");
@@ -481,6 +500,8 @@ mod tests {
     fn words_that_only_look_like_names_name_no_one() {
         let cases = [
             "Sam called about the venue",
+            "Asked the team about boss fights",
+            "Обед: Анна",
             "sam called about the venue",
             "Will call the bank tomorrow",
             "I will call the bank tomorrow",

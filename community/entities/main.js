@@ -3,6 +3,7 @@
 // Paths: "" (the list), "new", "<id>" and "<id>/edit".
 const ENTITIES = "entities";
 const PAGE = 500;
+const MAX_OTHER_NAMES = 20;
 const KINDS = { organisation: "Organisation", place: "Place" };
 
 const { html } = aquamarine.ui;
@@ -16,7 +17,7 @@ const drafts = new Map();
 const list = aquamarine.ui.list({
   id: "entities",
   placeholder: "Search organisations and places",
-  text: ({ data: d }) => [d.name, KINDS[d.kind], d.category, d.address, d.phone, siteOf(d), d.email, d.notes],
+  text: ({ data: d }) => [d.name, ...(d.other_names || []), KINDS[d.kind], d.category, d.address, d.phone, siteOf(d), d.email, d.notes],
   pageSize: 50,
   sorts: [
     { id: "name", label: "Name", key: (r) => r.data.name.toLowerCase() },
@@ -75,7 +76,8 @@ function detailPage(r) {
   const fact = (label, value) => (value ? html`<dt>${label}</dt><dd>${value}</dd>` : "");
   const link = (text, address) => html`<button type="button" class="ext-link" data-url="${address}">${text}</button>`;
   const people = (d.people || []).map((ref) => aquamarine.ui.recordLink(ref)).join(", ");
-  const facts = fact("Website", d.website ? link(siteOf(d), d.website) : "") +
+  const facts = fact("Other names", (d.other_names || []).join(", ")) +
+    fact("Website", d.website ? link(siteOf(d), d.website) : "") +
     fact("Email", d.email ? link(d.email, `mailto:${d.email}`) : "") +
     fact("Phone", d.phone ? link(d.phone, `tel:${d.phone.replace(/[^\d+]/g, "")}`) : "") +
     fact("Address", d.address) +
@@ -103,6 +105,9 @@ function form(r, path) {
   const problem = problems.get(path) || {};
   problems.delete(path);
   const input = (name, label, attrs = "") => aquamarine.ui.field(label, html`<input name="f.${name}" value="${d[name] || ""}"${aquamarine.ui.raw(attrs)}>`, { error: problem[name] });
+  const names = d.other_names || [];
+  const nameRows = names.map((name, i) => aquamarine.ui.repeatRow(html`<input type="text" name="f.other_names[]" value="${name}" maxlength="120" aria-label="Other name"><button class="btn-quiet small" name="op" value="name_remove:${i}" aria-label="Remove this name" title="Remove this name"><span class="ext-icon" data-icon="x"></span></button>`));
+  const addName = names.length < MAX_OTHER_NAMES && html`<div><button class="btn small" name="op" value="name_add"><span class="ext-icon" data-icon="plus"></span>Add a name</button></div>`;
   const kinds = Object.entries(KINDS).reverse().map(([value, label]) => html`<option value="${value}"${aquamarine.ui.raw(value === d.kind ? " selected" : "")}>${label}</option>`);
   return aquamarine.ui.formPage({
     back: r ? { label: r.data.name, go: r.id } : { label: "Organisations and places", go: "" },
@@ -111,6 +116,7 @@ function form(r, path) {
     ready: !!draft,
     fields: [
       { html: input("name", "Name", ' required maxlength="120" autofocus') },
+      { html: html`<div class="ext-field" role="group" aria-labelledby="other-names-label"><span id="other-names-label">Other names</span>${nameRows}${addName}</div>` },
       { html: aquamarine.ui.fieldRow(aquamarine.ui.field("Kind", html`<select name="f.kind" data-refresh="kind">${kinds}</select>`), input("category", "Category", ' maxlength="60" placeholder="café"')) },
       { html: input("address", "Address", ' maxlength="500"') },
       { html: input("website", "Website", ' inputmode="url" maxlength="2000" placeholder="example.com"') },
@@ -142,10 +148,20 @@ const kindOf = (form) => (form["f.kind"] === "place" ? "place" : "organisation")
 const partOf = (form) => refs(form["f.part_of"], /^entities\/[\w-]{1,64}$/)[0] ?? null;
 const peopleOf = (form) => refs(form["f.people"], /^people\/[\w-]{1,64}$/).slice(0, 50);
 
+const namesOf = (form) => [form["f.other_names"] ?? []].flat().map(String);
+
+// Without empty names, repeats and the record's own name.
+function otherNames(names, own) {
+  const key = (name) => name.normalize("NFKC").toLowerCase();
+  const seen = new Set(["", key(own)]);
+  return names.map((name) => name.trim().replace(/\s+/g, " ")).filter((name) => !seen.has(key(name)) && seen.add(key(name)));
+}
+
 // The form as typed, for its next draw.
 const typed = (form) => ({
   ...Object.fromEntries(["name", "category", "address", "website", "email", "phone", "notes"].map((k) => [k, String(form[`f.${k}`] ?? "")])),
   kind: kindOf(form),
+  other_names: namesOf(form),
   part_of: partOf(form),
   people: peopleOf(form)
 });
@@ -166,6 +182,8 @@ function read(form) {
     people: peopleOf(form),
     notes: String(form["f.notes"] ?? "").trim().slice(0, 5000) || null
   };
+  const names = otherNames(namesOf(form), data.name);
+  data.other_names = names.length ? names : null;
   if (!data.people.length) data.people = null;
   const errors = {};
   if (!data.name) errors.name = "Give it a name.";
@@ -176,8 +194,12 @@ function read(form) {
 async function action(name, form, { path }) {
   const [first] = (path || "").split("/");
   if (name === "save") {
-    drafts.set(path, typed(form));
-    if (form.op === "kind") return null;
+    const draft = typed(form);
+    drafts.set(path, draft);
+    const [op, at] = String(form.op ?? "").split(":");
+    if (op === "name_add" && draft.other_names.length < MAX_OTHER_NAMES) draft.other_names.push("");
+    if (op === "name_remove") draft.other_names.splice(Number(at), 1);
+    if (["kind", "name_add", "name_remove"].includes(op)) return null;
     const { data, errors } = read(form);
     if (first !== "new" && data.part_of === `${ENTITIES}/${first}`) data.part_of = null;
     if (Object.keys(errors).length) {

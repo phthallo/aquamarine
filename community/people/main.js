@@ -74,6 +74,7 @@ const INVERSE = {
 };
 const TABS = [["", "Overview", "user"], ["timeline", "Timeline", "calendar"], ["gifts", "Gifts", "gift"], ["money", "Money", "credit-card"]];
 const UPCOMING_DAYS = 30;
+const MAX_OTHER_NAMES = 20;
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 // "1990-04-12", or "--04-12" when the year is unknown.
@@ -329,6 +330,13 @@ function lastContact(interactions) {
   return last;
 }
 
+// Without empty names, repeats and the person's own name.
+function otherNames(names, own) {
+  const key = (name) => name.normalize("NFKC").toLowerCase();
+  const seen = new Set(["", key(own)]);
+  return names.map((name) => name.trim().replace(/\s+/g, " ")).filter((name) => !seen.has(key(name)) && seen.add(key(name)));
+}
+
 function work(p) {
   return p.job && p.company ? `${p.job} at ${p.company}` : p.job || p.company || "";
 }
@@ -367,7 +375,7 @@ const list = aquamarine.ui.list({
   placeholder: "Search people",
   text: (p) => {
     const d = p.data;
-    return [d.name, d.nickname, d.company, d.job, d.how_met, d.close?.kind, d.close?.summary, d.notes, d.food, ...(p.tags || []),
+    return [d.name, d.nickname, ...(d.other_names || []), d.company, d.job, d.how_met, d.close?.kind, d.close?.summary, d.notes, d.food, ...(p.tags || []),
       ...(d.pets || []).map((x) => x.name), ...contactsOf(d).map((x) => x.value), ...socialsOf(d).map((x) => x.handle)];
   },
   pageSize: 50,
@@ -510,6 +518,7 @@ function overviewTab(record, everyone, interactions) {
   ];
   const details = [
     ["Goes by", p.nickname ? escape(p.nickname) : ""],
+    ["Other names", (p.other_names || []).map(escape).join(", ")],
     ["Get in touch", p.stay_in_touch_days ? `Every ${p.stay_in_touch_days} days` : ""],
     ["Food", p.food ? escape(p.food) : ""],
     ["Pets", (p.pets || []).map((pet) => `${escape(pet.name)}${pet.kind ? ` <span class="muted">${escape(pet.kind)}</span>` : ""}`).join(", ")]
@@ -756,6 +765,7 @@ function editPage(record, everyone, draft) {
   const rels = p.relationships || [];
   const dates = p.dates || [];
   const pets = p.pets || [];
+  const names = p.other_names || [];
   const { ui } = aquamarine;
   const errors = fieldErrors;
   const remove = (op, i, what) => `<button class="btn-quiet small" name="op" value="${op}:${i}" aria-label="Remove ${what}" title="Remove ${what}"><span class="ext-icon" data-icon="x"></span></button>`;
@@ -809,6 +819,10 @@ function editPage(record, everyone, draft) {
     `<select name="rel_kind[]" aria-label="Who they are to ${escape(p.name || "this person")}">${relationOptions(r.kind)}</select>` +
     remove("rel_remove", i, "this person"))).join("") +
     `<div><button class="btn small" name="op" value="rel_add"><span class="ext-icon" data-icon="plus"></span>Add someone</button></div>`;
+  const nameRows = names.map((name, i) => row(
+    `<input type="text" name="other_name[]" value="${escape(name)}" maxlength="120" aria-label="Other name">` +
+    remove("name_remove", i, "this name"))).join("") +
+    (names.length < MAX_OTHER_NAMES ? `<div><button class="btn small" name="op" value="name_add"><span class="ext-icon" data-icon="plus"></span>Add a name</button></div>` : "");
   const petRows = pets.map((pet, i) => row(
     `<input type="text" name="pet_name[]" value="${escape(pet.name)}" maxlength="60" placeholder="Name" aria-label="Pet's name">` +
     `<input type="text" name="pet_kind[]" value="${escape(pet.kind || "")}" maxlength="40" placeholder="Kind" aria-label="What kind of animal">` +
@@ -823,6 +837,7 @@ function editPage(record, everyone, draft) {
   // Shown parts carry over a round trip, even while still empty.
   const keep = [...shownParts].map((part) => `<input type="hidden" name="show[]" value="${escape(part)}">`).join("");
   const folded = [
+    ...(!names.length ? [["name_add", "Other names"]] : []),
     ...(others.length && !has("introduced_by", p.introduced_by) ? [["show:introduced_by", "Introduced by"]] : []),
     ...(!has("touch", p.stay_in_touch_days) ? [["show:touch", "Get in touch every"]] : []),
     ...(!has("food", p.food) ? [["show:food", "Food"]] : []),
@@ -832,6 +847,7 @@ function editPage(record, everyone, draft) {
   ];
   const groups = [
     { title: "Basics", html: ui.raw(basics) },
+    ...(names.length ? [{ title: "Other names", html: ui.raw(nameRows) }] : []),
     { title: "Reach", html: ui.raw(reach) },
     { title: "Relationship to you", html: ui.raw(toYou) },
     ...(others.length ? [{ title: "People they know", html: ui.raw(knows) }] : []),
@@ -895,7 +911,7 @@ function formToDraft(f) {
   return {
     // The app strips a field called "name", since it would shadow form.name.
     name: text(f.full_name) || "",
-    nickname: text(f.nickname), pronouns: text(f.pronouns),
+    nickname: text(f.nickname), other_names: list(f.other_name).map((name) => String(name ?? "")), pronouns: text(f.pronouns),
     birthday: dateFrom(list(f.birthday)[0], !!list(f.birthday_no_year).length) || null,
     job: text(f.job), company: text(f.company),
     how_met: text(f.how_met), notes: text(f.notes), food: text(f.food), introduced_by: text(f.introduced_by),
@@ -924,6 +940,7 @@ function draftToPerson(d) {
     ...person,
     // Tags live on the record, not in data; null removes tags saved in data before 2.3.
     tags: null,
+    other_names: otherNames(person.other_names, person.name),
     close: d.close.kind ? withoutNulls(d.close) : null,
     contacts: d.contacts.filter((c) => c.value).map((c) => ({ type: c.type, value: c.value, ...label(c.label) })),
     socials: d.socials.filter((s) => s.handle).map((s) => ({ network: s.network, handle: s.handle, ...label(s.label) })),
@@ -1083,6 +1100,8 @@ aquamarine.views.register({
       if (op === "rel_remove") draft.relationships.splice(at, 1);
       if (op === "date_add") draft.dates.push({ label: "", date: "" });
       if (op === "date_remove") draft.dates.splice(at, 1);
+      if (op === "name_add" && draft.other_names.length < MAX_OTHER_NAMES) draft.other_names.push("");
+      if (op === "name_remove") draft.other_names.splice(at, 1);
       if (op === "pet_add") draft.pets.push({ name: "", kind: "" });
       if (op === "pet_remove") draft.pets.splice(at, 1);
       if (op === "show" && arg) draft.show = [...new Set([...draft.show, arg])];

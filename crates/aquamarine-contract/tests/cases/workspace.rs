@@ -1445,6 +1445,19 @@ fn search_events_and_records(env: &Env) -> Outcome {
     {
         return Err(format!("records: {records}"));
     }
+    let kim = ws.create(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": "Kim", "other_names": ["Garden", "Кім"] } }),
+    )?;
+    for (query, ids) in [
+        ("garden", json!([kim, lee])),
+        ("%D0%BA%D1%96%D0%BC", json!([kim])),
+    ] {
+        let found = ws.get(&format!("/search?q={query}"))?;
+        if json!(found.pluck("/records", "id")) != ids {
+            return Err(format!("{query} found {}", found.at("/records")));
+        }
+    }
     for filter in ["kind=pages", "status=open", "tag=home", "archived=1"] {
         let resp = ws.get(&format!("/search?q=garden&{filter}"))?;
         resp.same("/events", json!([]))?;

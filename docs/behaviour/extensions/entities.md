@@ -2,7 +2,7 @@
 
 ## Summary
 
-Organisations and places is a community extension (`community/entities`, id `entities`) with a tab for the employers, schools, clubs, cafés and venues in the person's life. Each record has a name, a kind (organisation or place), a category, ways to reach it, the organisation it is part of, the people there and notes. The record's page also lists every record that links to it. A `&` or `entity:` in a note links a record.
+Organisations and places is a community extension (`community/entities`, id `entities`) with a tab for the employers, schools, clubs, cafés and venues in the person's life. Each record has a name, other names, a kind (organisation or place), a category, ways to reach it, the organisation it is part of, the people there and notes. The record's page also lists every record that links to it. A `&` or `entity:` in a note links a record.
 
 | | |
 |---|---|
@@ -35,12 +35,13 @@ A path that names a deleted record shows "This was deleted" and a back link.
 
 Each row shows an icon for the kind (a map pin for a place, a briefcase for an organisation), the name, the category or else the kind under it, and one way to reach it on the right: the address, else the phone number, the website or the email. A long address is cut with "…" at half the row; e-ink wraps it. In a view 640px wide or less, such as on a phone, that line goes under the name, in place of the category. The row's "⋯" menu has "Edit" and "Delete place" or "Delete organisation".
 
-The search box, "Search organisations and places", shows from the first record, and the list follows as you type. It matches the name, the kind, the category, the ways to reach it and the notes, with or without accents. Sort and filter show from ten records, or while one of them is in use. Sort is "Name" or "Recently added" (newest first). The filter "Kind" offers "Organisations" and "Places". The list shows 50 rows at a time. With no records the page reads "No organisations or places yet". When the search or filter matches nothing it reads "Nothing matches", with "Clear". "New organisation or place" (key `n`) is in the header.
+The search box, "Search organisations and places", shows from the first record, and the list follows as you type. It matches the name, the other names, the kind, the category, the ways to reach it and the notes, with or without accents. Sort and filter show from ten records, or while one of them is in use. Sort is "Name" or "Recently added" (newest first). The filter "Kind" offers "Organisations" and "Places". The list shows 50 rows at a time. With no records the page reads "No organisations or places yet". When the search or filter matches nothing it reads "Nothing matches", with "Clear". "New organisation or place" (key `n`) is in the header.
 
 ### The page
 
 The header shows the name, and the category or else the kind. It has "Edit" (key `e`) and "Delete organisation" or "Delete place". "Notes" and "Linked from" are on the left and the facts on the right. When the view is 760px wide or less there is one column with the facts first. Only the facts that are set show:
 
+- **Other names:** in the order they were added.
 - **Website:** a link that shows the address without `https://`, `www.` and a trailing slash, and opens the full address.
 - **Email:** a `mailto:` link.
 - **Phone:** a `tel:` link made from the digits and any `+`.
@@ -50,11 +51,12 @@ The header shows the name, and the category or else the kind. It has "Edit" (key
 
 ### The form
 
-The form has Name (required, up to 120 characters), Kind ("Place" or "Organisation", with "Place" chosen for a new record; the title follows it, "New place" or "New organisation"), Category (up to 60; the hint is "café"), Address, Website, Email, Phone, "Part of", People and Notes (up to 5,000).
+The form has Name (required, up to 120 characters), "Other names" (up to 20 of up to 120 characters, each on its own row with a remove button; "Add a name" adds a row and is gone at 20), Kind ("Place" or "Organisation", with "Place" chosen for a new record; the title follows it, "New place" or "New organisation"), Category (up to 60; the hint is "café"), Address, Website, Email, Phone, "Part of", People and Notes (up to 5,000).
 
 On save:
 
 - Text is trimmed. The Website field is a text field with a URL keyboard hint and the placeholder "example.com". An address without `http://` or `https://` gets `https://` in front of it.
+- Other names that are empty, equal to the name or a repeat are dropped. Case and spacing don't count.
 - "Part of" takes one `entities/` reference, and People takes up to 50 `people/` references. Anything else the pickers send is dropped.
 - An emptied field is removed from the record.
 - A record's own reference in "Part of" is dropped, so it can't be part of itself.
@@ -68,7 +70,7 @@ A new record opens its page with "Added <name>". An edit shows "Saved".
 
 ## Interactions with other systems
 
-- **Mentions and links:** `&` or `entity:` in a note, a task or an event links a record. Fields `people` and `part_of` are declared links, so the People tab and other records can show them.
+- **Mentions and links:** `&` or `entity:` in a note, a task or an event links a record, found by its name or another of its names. Fields `people` and `part_of` are declared links, so the People tab and other records can show them.
 - **AI and MCP:**
   - An MCP client with `write:extensions` or `write:extensions:entities` adds and changes records with `entities_add` and `entities_update`. `entities_list` takes a `query` that matches a name, category, address or note.
   - Capture sends a company, school, club, café or venue with details worth keeping to `entities_add`.
@@ -76,11 +78,11 @@ A new record opens its page with "Added <name>". An edit shows "Saved".
 
 ## Edge cases
 
-- A record added over MCP is not changed by the form's rules. A `part_of` that names its own record is not removed until it is saved from the form.
+- A record added over MCP is not changed by the form's rules. The server refuses more than 20 other names, one over 120 characters, an empty one and one that is there twice. A `part_of` that names its own record is not removed until it is saved from the form.
 - "Part of" accepts any record of this extension, a place as well as an organisation, and the form does not check for a loop of two records that are part of each other.
 - A person or organisation deleted elsewhere leaves a dead reference in `people` or `part_of`.
 
 ## Open questions and verification
 
-- Kept tests: `clients/app/test/extensions/entities.test.ts`. It covers the `&` and `entity:` reference, saving with people and "part of", the kind the form opens on, dropping a self reference, the error messages, what a row shows on the right, the page's facts and links, and deleting with Undo. The contract case `extensions/trackers-entities-goals` checks that the manifests register, what the schemas refuse, and the MCP tools.
+- Kept tests: `clients/app/test/extensions/entities.test.ts`. It covers the `&` and `entity:` reference, other names, saving with people and "part of", the kind the form opens on, dropping a self reference, the error messages, what a row shows on the right, the page's facts and links, and deleting with Undo. The contract case `extensions/trackers-entities-goals` checks that the manifests register, what the schemas refuse, and the MCP tools.
 - Not verified: the "Linked from" list. No kept test renders it, so what it shows for tasks and events comes from the manifest's description only.

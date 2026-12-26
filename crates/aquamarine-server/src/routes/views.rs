@@ -987,17 +987,20 @@ async fn matching_records(
 ) -> Result<Vec<Value>, ApiError> {
     let mut found = titled_records(conn, ws, at_rest, preferences, query, days, may_read).await?;
     // Stable: each collection's records are newest first already.
-    found.sort_by_key(|(title, _)| rank_of(title, query));
+    found.sort_by_key(|(title, others, _)| {
+        let others = others.lines().map(|name| rank_of(name, query));
+        others.fold(rank_of(title, query), u8::min)
+    });
     Ok(found
         .into_iter()
         .take(SEARCH_LIMIT as usize)
-        .map(|(_, json)| json)
+        .map(|(.., json)| json)
         .collect())
 }
 
 /// Extension records whose title field, as the manifest's `references`
-/// names it, holds every word of `query` or another form of it, each with
-/// that title, newest first within a collection. Only the enabled extensions
+/// names it, and other names hold every word of `query` or another form of
+/// it, each with that title and those names, one a line, newest first within a collection. Only the enabled extensions
 /// the token may read are searched, and not their end-to-end encrypted
 /// collections, which the device searches. Each result carries the title and
 /// not the record's data.
@@ -1010,7 +1013,7 @@ pub(crate) async fn titled_records(
     query: &str,
     days: Option<u32>,
     may_read: impl Fn(&str) -> bool,
-) -> Result<Vec<(String, Value)>, ApiError> {
+) -> Result<Vec<(String, String, Value)>, ApiError> {
     let words = Sought::words(query);
     let mut found = Vec::new();
     for install in super::extensions::all(conn, ws.account_id).await? {
@@ -1053,7 +1056,7 @@ pub(crate) async fn titled_records(
                 at_rest: at_rest.clone(),
             };
             let view = reference.get("view").and_then(Value::as_str);
-            for (record, title) in super::extension_records::titled(
+            for (record, title, others) in super::extension_records::titled(
                 conn,
                 &records,
                 field,
@@ -1069,7 +1072,7 @@ pub(crate) async fn titled_records(
                 let mut json = record;
                 json["title"] = json!(title);
                 json["view"] = json!(view);
-                found.push((title, json));
+                found.push((title, others, json));
             }
         }
     }

@@ -7,9 +7,9 @@ import {
 // The fixture People list of the plan's test table, the signed-in person,
 // and the memory note's "Where I live" answer.
 const PEOPLE: PersonRecord[] = [
-  { id: "samantha", name: "Samantha Lee", nickname: "", kind: "", relationships: [] },
-  { id: "ana", name: "Ana Ruiz", nickname: "", kind: "coworker", relationships: [] },
-  { id: "priya", name: "Priya Natarajan", nickname: "", kind: "", relationships: [] }
+  { id: "samantha", name: "Samantha Lee", nickname: "", other_names: [], kind: "", relationships: [] },
+  { id: "ana", name: "Ana Ruiz", nickname: "", other_names: [], kind: "coworker", relationships: [] },
+  { id: "priya", name: "Priya Natarajan", nickname: "", other_names: [], kind: "", relationships: [] }
 ];
 const OPTIONS = { self: "Robin Hale", places: ["Leeds, in a flat near the canal"] };
 
@@ -111,11 +111,14 @@ describe("people named in an answer", () => {
   });
 
   it("offers one of several people with the same first name without picking one", () => {
-    const two = [...PEOPLE, { id: "sam2", name: "Sam Okoro", nickname: "", kind: "", relationships: [] }, { id: "sam3", name: "Sam Park", nickname: "", kind: "", relationships: [] }];
+    const two = [...PEOPLE, { id: "sam2", name: "Sam Okoro", nickname: "", other_names: [], kind: "", relationships: [] }, { id: "sam3", name: "Sam Park", nickname: "", other_names: [], kind: "", relationships: [] }];
     const [row] = propose(parseAnswer("Sam"), "Sam", two).rows;
     expect([row.linked, row.candidate?.name]).toEqual([false, "Sam Okoro"]);
-    const [byNickname] = propose(parseAnswer("Bean"), "Bean", [{ id: "b", name: "Beatrice Ng", nickname: "Bean", kind: "", relationships: [] }]).rows;
+    const [byNickname] = propose(parseAnswer("Bean"), "Bean", [{ id: "b", name: "Beatrice Ng", nickname: "Bean", other_names: [], kind: "", relationships: [] }]).rows;
     expect([byNickname.linked, byNickname.candidate?.id]).toEqual([true, "b"]);
+    const ng = (id: string) => ({ id, name: `${id} Ng`, nickname: "", other_names: ["Bean"], kind: "", relationships: [] });
+    const other = (records: PersonRecord[]) => propose(parseAnswer("Bean"), "Bean", records).rows.map((r) => [r.linked, r.candidate?.id]);
+    expect([other([ng("Bea")]), other([ng("Bea"), ng("Tom")])]).toEqual([[[true, "Bea"]], [[false, "Bea"]]]);
   });
 });
 
@@ -155,7 +158,7 @@ describe("writing to People", () => {
   });
 
   it("fills in what a matched person is only while it is still empty, and skips a pair already linked", async () => {
-    const seed = [...PEOPLE, { id: "ben", name: "Ben Ito", nickname: "", kind: "", relationships: [{ person_id: "priya", kind: "partner" }] }];
+    const seed = [...PEOPLE, { id: "ben", name: "Ben Ito", nickname: "", other_names: [], kind: "", relationships: [{ person_id: "priya", kind: "partner" }] }];
     const text = "Priya (friend), Ben Ito is Priya's partner";
     const people = fakePeople(seed);
     const p = propose(parseAnswer(text), text, seed);

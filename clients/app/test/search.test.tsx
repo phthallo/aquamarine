@@ -286,7 +286,7 @@ describe("search", () => {
 
 describe("questions Ask can't answer", () => {
   const PEOPLE: [string, Record<string, unknown>][] = [
-    ["maya", { name: "Maya Chen" }], ["omar", { name: "Omar Haddad", nickname: "Oz" }], ["lena", { name: "Lena Fischer" }], ["ravi", { name: "Ravi Nair" }], ["old", { name: "Edith Old", archived: true }]
+    ["maya", { name: "Maya Chen" }], ["omar", { name: "Omar Haddad", nickname: "Oz", other_names: ["The Fixer"] }], ["lena", { name: "Lena Fischer" }], ["ravi", { name: "Ravi Nair" }], ["old", { name: "Edith Old", archived: true }]
   ];
   // More people than the server lists at once, the ones above last.
   const LISTED = [...Array.from({ length: 500 }, (_, i): [string, Record<string, unknown>] => [`p${i}`, { name: `Person ${i}` }]), ...PEOPLE];
@@ -335,6 +335,8 @@ describe("questions Ask can't answer", () => {
 
   it.each<[string, string, string[] | ApiError, string[] | null, string[] | null]>([
     ["those the question names, then those the notes link, 3 at most", "What did oz say?", [`${link("lena")} and ${link("omar")}`, `${link("ravi")} ${link("maya")}`], ["Note 0", "Note 1"], ["Omar Haddad", "Lena Fischer", "Ravi Nair"]],
+    ["those the question names by a whole other name", "What did the fixer say to the others?", noMatch, null, ["Omar Haddad"]],
+    ["nobody by part of another name", "What did the others say?", noMatch, null, null],
     ["none who is archived, deleted or only named in a note", "When is it?", [`Maya Chen ${link("old")} ${link("gone")}`], ["Note 0"], null],
     ["those the question names when no note matched", "Where does Maya live?", noMatch, null, ["Maya Chen"]],
     ["no heading when there is nobody", "When is it?", noMatch, null, null]

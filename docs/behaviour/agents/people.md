@@ -19,6 +19,7 @@ Within a note it reads the lines of prose. Headings, quotes, code blocks, indent
 A line mentions a person when it has:
 
 - their full name, or their first name or nickname, in any case, with or without a possessive `'s` or `’s`;
+- one of their other names, whole: "The Boss" is not "the";
 - their first name with one typo, for names of 5 or more letters: the same first letter, written with a capital and not at the start of a sentence;
 - `@` and their first name, or a link to their record (`people/<id>`, as `[@Maya](aquamarine:people/<id>)` writes it).
 
