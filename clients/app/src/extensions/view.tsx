@@ -104,6 +104,7 @@ export function extensionViewScreen(store: Store, nav: Nav, route: string, main 
   // Another path of the same view renders into the same frame, so the old
   // content stays until the new one replaces it.
   const show = (next: string) => {
+    if (!next.startsWith("ext/")) return false;
     const { extensionId, viewId } = parseExtRoute(next);
     if (extensionId !== at.extensionId || viewId !== at.viewId) return false;
     setShown(next);
@@ -219,8 +220,11 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   const tabbed = () => ((error() ? props.path : drawn()) ? null : listed());
   // Off since before this screen opened. Its views aren't known then, so a view
   // not named after the extension reads as the first part of the path.
-  const listedOff = () => props.main && !entry() && !arriving()
-    && Object.values(host()?.installed.get(props.extensionId)?.manifest.collections ?? {}).some((c) => c.listing && [props.viewId, props.path.split("/")[0]].includes(c.listing.view));
+  const listedOff = createMemo(() => {
+    if (!props.main || entry() || arriving()) return undefined;
+    return Object.entries(host()?.installed.get(props.extensionId)?.manifest.collections ?? {})
+      .flatMap(([key, c]) => (c.listing && [props.viewId, props.path.split("/")[0]].includes(c.listing.view) ? [[key, c.listing] as const] : []))[0];
+  }, undefined, { equals: (a, b) => a?.[1] === b?.[1] });
   // Turned off or uninstalled, here or on another device, while on screen.
   const opened = props.store.generation;
   let wasListed = false;
@@ -595,12 +599,14 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   return (
     <>
     <Show when={tabbed()}>{(view) => (
-      <CollectionTabs store={props.store} nav={props.nav} current={viewRoute(view().extensionId, view().id)} main>
+      <CollectionTabs store={props.store} nav={props.nav} extensionId={view().extensionId} collection={view().listing.collection} label={view().listing.name} route={viewRoute(view().extensionId, view().id)}>
         <CollectionActions store={props.store} nav={props.nav} view={view()} onNew={goTo} />
       </CollectionTabs>
     )}</Show>
-    <Show when={listedOff()}><CollectionTabs store={props.store} nav={props.nav} current={viewRoute(props.extensionId, props.viewId)} main /></Show>
-    <div ref={body} class="ext-view-body" {...(tabbed() ? collectionPanel(viewRoute(props.extensionId, props.viewId)) : {})} aria-busy={busy() ? "true" : undefined}>
+    <Show when={listedOff()}>{(off) => (
+      <CollectionTabs store={props.store} nav={props.nav} extensionId={props.extensionId} collection={off()[0]} label={off()[1].name} route={viewRoute(props.extensionId, props.viewId)} />
+    )}</Show>
+    <div ref={body} class="ext-view-body" {...(tabbed() || listedOff() ? collectionPanel() : {})} aria-busy={busy() ? "true" : undefined}>
       <Show when={error()}><div class="ext-error" role="alert">{error()}</div></Show>
       {/* Code is installed per device; turning it on is synced. */}
       <Show when={entry()} fallback={

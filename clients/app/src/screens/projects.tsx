@@ -1,129 +1,116 @@
-import { createMemo, createSignal, onCleanup, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
+import { spread } from "solid-js/web";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Project } from "../types";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { IconButton } from "~/ui/icon-button";
-import { Chip } from "~/ui/chip";
+import type { TabDrop } from "~/ui/tabs";
+import type { MenuEntry } from "../actions/action";
+import type { OwnTab } from "../views/generic/view_tabs";
+import type { Nav } from "./shell";
 import { Field, PageLinkField, knownTags, linkedPage } from "./shared_fields";
 import { ColorSwatches } from "~/ui/color-swatches";
 import { ChipCombobox } from "~/ui/chip-combobox";
 import { attempt, deleteNote, undoNote } from "../notify";
 import { unsavedGuard } from "./confirm";
-import { draggable, dropInto, dropTarget, markAt, type Payload } from "../dnd";
+import { draggable, dropTarget, markAt, type Payload } from "../dnd";
 import { moveTask, type TaskDestination } from "../task_drop";
 import { normalizeFilter, ownedTasks, type TaskFilter } from "../views/task_filters";
 import { isSnoozed } from "../views/task_meta";
 import { isClosed } from "../task_status";
-import { FileText, Pencil, Plus } from "lucide-solid";
+import { FileText, Inbox, ListChecks, PanelTop, Pencil } from "lucide-solid";
 
 // The server's Project::COLORS; the shared stylesheet has a `c-<name>` class for each.
 export const PROJECT_COLORS = ["gray", "blue", "teal", "green", "amber", "rose", "violet"];
 
-// The row above the task views: all open tasks, the inbox, then each active
-// project. A chip sets the view's filter; a task dropped on one moves into
-// it; project chips drag to reorder. The active project's page and editor
-// sit at the end.
-export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: (filter: TaskFilter) => void; openPage: (id: string) => void }) {
+// Lists' own tabs, before the saved views: every open task, the unscheduled
+// ones, then each active project. A tab sets the view's filter; a task dropped
+// on one moves into it; project tabs drag to reorder.
+export function projectTabs(props: { store: Store; nav: Nav; filter: () => TaskFilter; onFilter: (filter: TaskFilter) => void }) {
   const store = useStore(props.store);
-  const f = () => normalizeFilter(props.filter);
+  const f = () => normalizeFilter(props.filter());
   const openCounts = createMemo(() => {
     const counts = new Map<string, number>();
     for (const t of ownedTasks(store(), [...store().tasks.values()])) if (t.project_id && !isClosed(t) && !isSnoozed(t)) counts.set(t.project_id, (counts.get(t.project_id) ?? 0) + 1);
     return counts;
   });
-  const openCount = (p: Project) => openCounts().get(p.id) ?? 0;
   // Snoozed tasks are left out, as the rows leave them out.
   const inboxCount = () => ownedTasks(store(), store().inbox).filter((t) => !isSnoozed(t)).length;
-  const isAll = () => !f().project_id && f().status === "open";
-  const isInbox = () => !f().project_id && f().status === "inbox";
-  const active = () => (f().project_id ? store().projects.get(f().project_id) : undefined);
-  const pick = (patch: Partial<TaskFilter>) => props.onFilter({ ...f(), status: "open", project_id: "", ...patch });
-  // A project keeps the status shown ("Done", "All"), except the inbox,
-  // which belongs to the Unscheduled chip.
-  const pickProject = (id: string) => pick({ project_id: id, status: f().status === "inbox" ? "open" : f().status });
-
-  function taskTarget(el: HTMLElement, to: TaskDestination) {
-    onCleanup(dropInto(el, {
-      accepts: (p: Payload) => p.type === "task",
-      drop: (p) => {
-        if (p.type === "task" && p.task_id) attempt(() => moveTask(props.store, p.task_id!, to));
-      }
-    }));
-  }
-
-  function reorderTarget(list: HTMLElement) {
-    const chips = () => [...list.querySelectorAll<HTMLElement>(".chip.project")];
-    const indexAt = (e: MouseEvent) => {
-      const i = chips().findIndex((c) => { const b = c.getBoundingClientRect(); return e.clientX < b.left + b.width / 2; });
-      return i < 0 ? chips().length : i;
-    };
-    const clear = () => markAt(chips(), null);
-    onCleanup(dropTarget(list, {
-      accepts: (p: Payload) => p.type === "project",
-      over: (_p, e) => markAt(chips(), indexAt(e)),
-      leave: clear,
-      drop: (p, e) => {
-        clear();
-        if (p.type !== "project") return;
-        const ids = props.store.projectList.map((x) => x.id);
-        const from = ids.indexOf(p.project_id);
-        if (from < 0) return;
-        let to = indexAt(e);
-        ids.splice(from, 1);
-        if (to > from) to -= 1;
-        ids.splice(to, 0, p.project_id);
-        attempt(() => props.store.reorderProjects(ids));
-      }
-    }));
-  }
+  const isProject = (id: string) => id !== ALL && id !== UNSCHEDULED;
+  const patchOf = (id: string): Partial<TaskFilter> => (id === ALL ? { project_id: "", status: "open" } : id === UNSCHEDULED ? { project_id: "", status: "inbox" }
+    // A project keeps the status shown ("Done", "All"), except the inbox,
+    // which belongs to the Unscheduled tab.
+    : { project_id: id, status: f().status === "inbox" ? "open" : f().status });
+  const filterOf = (id: string): TaskFilter => ({ ...f(), ...patchOf(id) });
+  const pick = (id: string) => props.onFilter(filterOf(id));
 
   async function add() {
     const made = await projectEditor(props.store);
-    if (made) pick({ project_id: made });
+    if (made) pick(made);
   }
-
   async function edit(id: string) {
     await projectEditor(props.store, id);
     if (f().project_id === id && !props.store.projects.has(id)) props.onFilter({ ...f(), project_id: "" });
   }
 
-  return (
-    <div class="project-bar" role="toolbar" aria-label="Projects" ref={reorderTarget}>
-      <Chip size="md" pressed={isAll()} onClick={() => pick({})}>All</Chip>
-      <Chip size="md" pressed={isInbox()} ref={(el: HTMLButtonElement) => taskTarget(el, { kind: "inbox" })} onClick={() => pick({ status: "inbox" })}>
-        Unscheduled<Show when={inboxCount()}><span class="count">{inboxCount()}</span></Show>
-      </Chip>
-      <For each={store().projectList}>{(p) => (
-        <Chip
-          size="md"
-          class={`project c-${p.color || "gray"}`}
-          pressed={f().project_id === p.id}
-          ref={(el: HTMLButtonElement) => taskTarget(el, { kind: "project", project_id: p.id })}
-          onClick={() => pickProject(p.id)}
-          onDblClick={() => edit(p.id)}
-          title={p.name}
-          {...draggable({ type: "project", project_id: p.id }, p.name)}
-        >
-          <span class="dot" /><span class="name">{p.name}</span><Show when={openCount(p)}><span class="count">{openCount(p)}</span></Show>
-        </Chip>
-      )}</For>
-      <Show when={store().archivedProjects.length}>
-        <Chip size="md" class="quiet" onClick={() => archivedProjects(props.store)}>Archived<span class="count">{store().archivedProjects.length}</span></Chip>
-      </Show>
-      <Chip size="md" class="add" aria-label="New project" title="New project" onClick={add}><Plus size={13} /></Chip>
-      <Show when={active()}>{(p) => (
-        <span class="project-tools">
-          <Show when={p().page_id}>{(pageId) => (
-            <IconButton label="Open project note" onClick={() => props.openPage(pageId())}><FileText size={14} /></IconButton>
-          )}</Show>
-          <IconButton label="Edit project" onClick={() => edit(p().id)}><Pencil size={14} /></IconButton>
-        </span>
-      )}</Show>
-    </div>
-  );
+  const newTab = (id: string) => props.nav.openTab("tasks/list", { filter: id === ALL ? { status: "open" } : id === UNSCHEDULED ? { status: "inbox" } : { project_id: id } });
+  const projectMenu = (p: Project) => (): MenuEntry[] => [
+    { label: "Open in new tab", glyph: PanelTop, run: () => newTab(p.id) },
+    ...(p.page_id ? [{ label: "Project note", glyph: FileText, run: () => props.nav.page(p.page_id!) }] : []),
+    { label: "Edit project", glyph: Pencil, run: () => void edit(p.id) }
+  ];
+  const own = (): OwnTab[] => [
+    { id: ALL, label: "All", icon: ListChecks },
+    { id: UNSCHEDULED, label: "Unscheduled", icon: Inbox, count: inboxCount() },
+    ...store().projectList.map((p) => ({ id: p.id, label: p.name, color: p.color || "gray", count: openCounts().get(p.id), menu: projectMenu(p) }))
+  ];
+  const value = () => f().project_id || (f().status === "inbox" ? UNSCHEDULED : ALL);
+
+  const drop = (id: string): TabDrop | undefined => {
+    if (id === ALL || (isProject(id) && !props.store.projects.has(id))) return undefined;
+    const to: TaskDestination = id === UNSCHEDULED ? { kind: "inbox" } : { kind: "project", project_id: id };
+    return {
+      accepts: (p) => p.type === "task",
+      drop: (p) => { if (p.type === "task" && p.task_id) attempt(() => moveTask(props.store, p.task_id!, to)); }
+    };
+  };
+  const attach = (id: string, el: HTMLButtonElement) => {
+    if (!isProject(id) || !props.store.projects.has(id)) return;
+    spread(el, draggable({ type: "project", project_id: id }, () => props.store.projects.get(id)?.name ?? ""), false, true);
+    el.addEventListener("dblclick", () => void edit(id));
+  };
+  // Project tabs in More aren't measured: a drop after the last one shown
+  // lands before them.
+  const reorderIn = (row: HTMLElement) => {
+    const tabs = () => [...row.querySelectorAll<HTMLElement>('[role="tab"][data-drag="project"]:not([hidden])')];
+    const indexAt = (e: MouseEvent) => {
+      const i = tabs().findIndex((c) => { const b = c.getBoundingClientRect(); return e.clientX < b.left + b.width / 2; });
+      return i < 0 ? tabs().length : i;
+    };
+    const clear = () => markAt(tabs(), null);
+    return dropTarget(row, {
+      accepts: (p: Payload) => p.type === "project",
+      over: (_p, e) => markAt(tabs(), indexAt(e)),
+      leave: clear,
+      drop: (p, e) => {
+        clear();
+        if (p.type !== "project") return;
+        const shown = tabs().map((t) => t.dataset.tab!);
+        const at = indexAt(e);
+        const ids = props.store.projectList.map((x) => x.id).filter((id) => id !== p.project_id);
+        const beside = at < shown.length ? shown.slice(at).find((id) => id !== p.project_id) : undefined;
+        const before = shown.filter((id) => id !== p.project_id).at(-1);
+        ids.splice(beside ? ids.indexOf(beside) : before ? ids.indexOf(before) + 1 : 0, 0, p.project_id);
+        attempt(() => props.store.reorderProjects(ids));
+      }
+    });
+  };
+  return { own, value, filterOf, pick, newTab, add, drop, attach, reorderIn };
 }
+
+const ALL = "all";
+const UNSCHEDULED = "unscheduled";
 
 // Edits one project's name, colour, capture keyword and page, and archives
 // or deletes it; without an id, makes a new one. Resolves with the project's
@@ -237,7 +224,7 @@ function ArchivedRow(props: { store: Store; project: Project }) {
   );
 }
 
-function archivedProjects(store: Store) {
+export function archivedProjects(store: Store) {
   void openDialog((close) => {
     const live = useStore(store);
     return (

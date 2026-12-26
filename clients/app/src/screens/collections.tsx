@@ -1,8 +1,8 @@
-// Collections' All tab: one search and one set of filters over every record
+// Collections' All page: one search and one set of filters over every record
 // collection the extensions here list. What a collection is called, what its
 // rows show and what it filters by all come from the `listing` in its
 // extension's manifest.
-import { batch, createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, Show, type JSX } from "solid-js";
+import { batch, createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
 import { ChevronDown, LoaderCircle, Plus, Search, X } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
@@ -23,7 +23,7 @@ import { EmptyState } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
 import { MoreButton } from "~/ui/more-list";
 import { RecordRow } from "~/ui/record-row";
-import { collectionPanel, CollectionTabs, listedViews } from "./collection_tabs";
+import { CollectionHead, listedViews } from "./collection_tabs";
 import { LOADING_DELAY, LoadState } from "./load_state";
 import { COLLECTIONS, viewIcon } from "./nav";
 
@@ -98,7 +98,7 @@ function Pick(props: { label: string; words?: string | undefined; value: string;
   );
 }
 
-function Collections(props: { store: Store; nav: Nav; main: boolean; field: (el: HTMLInputElement) => void }) {
+function Collections(props: { store: Store; nav: Nav; field: (el: HTMLInputElement) => void }) {
   const store = useStore(props.store);
   const host = () => (store(), hostFor(props.store));
   const visit = visitOf(props.store);
@@ -109,7 +109,6 @@ function Collections(props: { store: Store; nav: Nav; main: boolean; field: (el:
   let field!: HTMLInputElement;
   let filters!: HTMLDivElement;
   let panel!: HTMLDivElement;
-  const tabsId = props.main ? "collections" : `collections-${createUniqueId()}`;
   const scroller = () => panel.closest(".main");
   // Where Back returns to, until the member asks for something else.
   let top = visit.top;
@@ -268,7 +267,7 @@ function Collections(props: { store: Store; nav: Nav; main: boolean; field: (el:
 
   return (
     <>
-      <CollectionTabs store={props.store} nav={props.nav} current={COLLECTIONS.route} main={props.main} id={tabsId}>
+      <CollectionHead store={props.store} nav={props.nav} current={COLLECTIONS.route}>
         <Show when={single()} fallback={
           <Show when={!starting() && making().length} fallback={
             // On a phone, as wide as the button that takes its place.
@@ -291,8 +290,8 @@ function Collections(props: { store: Store; nav: Nav; main: boolean; field: (el:
         }>
           {(c) => <AdaptiveButton label={`New ${c().listing.singular}`} icon={Plus} variant="default" onClick={() => make(c())} />}
         </Show>
-      </CollectionTabs>
-      <div ref={panel} {...(views().length ? collectionPanel(COLLECTIONS.route, tabsId) : {})}>
+      </CollectionHead>
+      <div ref={panel}>
       <Show when={views().length || starting()} fallback={
         <EmptyState size="line" title="No collections yet" action={<Show when={store().manager && !inDemo(props.store)}><a class="link" href="#/settings/extensions">Add extensions</a></Show>} />
       }>
@@ -337,13 +336,13 @@ function Collections(props: { store: Store; nav: Nav; main: boolean; field: (el:
   );
 }
 
-export function collectionsScreen(store: Store, nav: Nav, main: boolean): Screen {
+export function collectionsScreen(store: Store, nav: Nav): Screen {
   let field: HTMLInputElement | undefined;
   const screen = mountScreen(() => {
     const live = useStore(store);
     // A workspace switch starts the screen again.
     const workspace = createMemo(() => `${live().generation}`);
-    return <Show when={workspace()} keyed>{(_) => <Collections store={store} nav={nav} main={main} field={(el) => { field = el; }} />}</Show>;
+    return <Show when={workspace()} keyed>{(_) => <Collections store={store} nav={nav} field={(el) => { field = el; }} />}</Show>;
   }, "page collections-screen");
   return { ...screen, shortcut: (e) => searchKey(e, () => field) };
 }

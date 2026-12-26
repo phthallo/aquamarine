@@ -25,7 +25,6 @@
 .page > header .title-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .calendar-page > header .actions > .stepper { display: flex; align-items: center; gap: 2px; }
 .calendar-page > header .today-btn { margin-inline: 2px; }
-.view-picker .chev { color: var(--ink-3); margin-left: -2px; }
 /* On the corner, so setting the first filter does not widen the button and move the header actions. */
 .filter-btn { position: relative; }
 .filter-btn .presence-dot { position: absolute; top: -3px; right: -3px; }

@@ -19,7 +19,7 @@ function ScreenWidget(props: WidgetProps) {
     props.config.calendar ??= { mode: "week" };
     return <Dynamic component={widgetByKind("calendar")!.component} {...props} />;
   }
-  if (head === "tasks" && !currentRoute(route).filter) return <ListsScreen {...props} picked={id} />;
+  if (head === "tasks" && !currentRoute(route).filter) return <ListsScreen {...props} picked={id === "view" ? undefined : id} />;
   if (head === "pages") return <NotesScreen {...props} folder={id} />;
   return <RouteScreen {...props} route={route} />;
 }
@@ -32,6 +32,8 @@ function ListsScreen(props: WidgetProps & { picked: string | undefined }) {
     scope: "local",
     filter: config.filter,
     onFilter: (filter) => { config.filter = filter; save(); },
+    saved: config.view_id,
+    onSaved: (id) => { if (id) config.view_id = id; else delete config.view_id; save(); },
     onView: (view) => { config.view = view; save(); },
     get owner() { return owner(); },
     onOwner: (next) => { setOwner(next); config.owner = next; save(); }

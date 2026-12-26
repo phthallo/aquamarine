@@ -51,22 +51,46 @@ function stored(view: SavedView) {
   return rest;
 }
 
+// The tag a view is narrowed to, "" for none.
+export const viewTag = (view: Pick<SavedView, "source" | "tag" | "filter">) => (view.source.kind === "events" ? view.tag : view.filter?.tag) || "";
+export const tagPatch = (source: ViewSource, tag: string): ViewPatch => (source.kind === "events" ? { tag } : { filter: { ...(source.kind === "tasks" && { status: "open" }), tag } });
+
+// Views follow a tag that was renamed.
+export async function retagViews(store: Store, from: string, to: string) {
+  const views = savedViews(store).filter((v) => viewTag(v) === from);
+  if (!views.length) return;
+  await write(store, (map) => {
+    for (const v of views) map[v.id] = stored(v.source.kind === "events" ? { ...v, tag: to } : { ...v, filter: { ...v.filter, tag: to } });
+  });
+}
+
 function newId() {
   return `v${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
 
+// Whether another view fits, and a notice when none does.
+export function roomForView(store: Store) {
+  if (savedViews(store).length < MAX_VIEWS) return true;
+  notice({ kind: "failed", text: `You have ${MAX_VIEWS} saved views. Delete one to add another.` });
+  return false;
+}
+
 // Saves a new view and answers it, with Undo.
 export function createView(store: Store, given: ViewPatch & Pick<SavedView, "name" | "source" | "kind">): SavedView | null {
-  if (savedViews(store).length >= MAX_VIEWS) {
-    notice({ kind: "failed", text: `You have ${MAX_VIEWS} saved views. Delete one to add another.` });
-    return null;
-  }
+  if (!roomForView(store)) return null;
   const view = defined({ ...given, id: newId(), created_at: new Date().toISOString() });
   const put = () => write(store, (map) => { map[view.id] = stored(view); });
   const take = () => write(store, (map) => { delete map[view.id]; });
   void attempt(put);
   undoNote(`Saved view ${view.name}`, take, put);
   return view;
+}
+
+export const NAME_MAX = 80;
+
+export function duplicateView(store: Store, view: SavedView) {
+  const { id: _id, created_at: _at, ...settings } = view;
+  return createView(store, { ...settings, name: `${[...view.name].slice(0, NAME_MAX - 5).join("")} copy` });
 }
 
 // Saves several views in one write with no notice, for a change set whose

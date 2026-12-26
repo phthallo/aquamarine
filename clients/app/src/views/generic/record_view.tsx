@@ -1,5 +1,5 @@
 import { For, Index, Show, createMemo, createResource, createSignal, onCleanup, type JSX } from "solid-js";
-import { ArrowDown, ArrowUp, Calendar, ChartBar, Columns3, GanttChart, LayoutGrid, Table2 } from "lucide-solid";
+import { ArrowDown, ArrowUp } from "lucide-solid";
 import type { ViewOption } from "~/ui/view-picker";
 import { Button } from "~/ui/button";
 import { Stepper } from "~/ui/stepper";
@@ -10,8 +10,10 @@ import { addDays } from "../../calendar";
 import { dayLabel, fmtDayLabel, fmtSpan, isoDate, localDay } from "../../format";
 import { tagChipClass } from "../task_day";
 import { MoreRows } from "../task_views";
+import { LoadState } from "../../screens/load_state";
 import { groupItems, valueText } from "./model.js";
 import { chartRows, dayOfValue, itemsByDay, sortItems } from "./view_items";
+import { KIND_ICONS } from "./kinds";
 import type { Source } from "./sources";
 import type { SavedView, ViewField, ViewItem, ViewKind } from "./types";
 
@@ -20,9 +22,9 @@ import type { SavedView, ViewField, ViewItem, ViewKind } from "./types";
 // `.vcal`), so a board of records looks like Lists' board of tasks.
 
 export const KIND_OPTIONS: ViewOption<ViewKind>[] = [
-  { id: "table", name: "Table", icon: Table2 }, { id: "board", name: "Board", icon: Columns3 },
-  { id: "gallery", name: "Gallery", icon: LayoutGrid }, { id: "timeline", name: "Timeline", icon: GanttChart },
-  { id: "calendar", name: "Calendar", icon: Calendar }, { id: "chart", name: "Chart", icon: ChartBar }
+  { id: "table", name: "Table", icon: KIND_ICONS.table }, { id: "board", name: "Board", icon: KIND_ICONS.board },
+  { id: "gallery", name: "Gallery", icon: KIND_ICONS.gallery }, { id: "timeline", name: "Timeline", icon: KIND_ICONS.timeline },
+  { id: "calendar", name: "Calendar", icon: KIND_ICONS.calendar }, { id: "chart", name: "Chart", icon: KIND_ICONS.chart }
 ];
 
 const PAGE = 50;
@@ -35,6 +37,8 @@ export interface RecordViewProps {
   view: SavedView;
   source: Source;
   size: TileSize;
+  // The view's filter leaves items out.
+  filtered?: boolean | undefined;
   // Drawn in a widget, where Today is a quiet button.
   widget?: boolean | undefined;
   // The first day the calendar's month or the timeline's weeks start from.
@@ -71,8 +75,9 @@ export function RecordView(props: RecordViewProps) {
     }
   };
   return (
-    <Show when={!props.source.missing()} fallback={<EmptyState title={`Turn on the extension that keeps ${props.source.missing()} to see this view.`} />}>
-      <Show when={items().length || props.source.loading() || ["calendar", "timeline"].includes(props.view.kind)} fallback={<EmptyState title={`No ${props.source.name.toLowerCase()}`} />}>
+    <Show when={!props.source.missing()} fallback={<EmptyState size="line" title={`Turn on the extension that keeps ${props.source.missing()} to see this view.`} />}>
+      <Show when={props.source.failed?.error()}>{(error) => <LoadState error={error()} retry={props.source.failed!.retry} />}</Show>
+      <Show when={items().length || props.source.loading() || props.source.failed?.error() || ["calendar", "timeline"].includes(props.view.kind)} fallback={<EmptyState size="line" title={props.filtered ? "Nothing matches these filters" : `No ${props.source.name.toLowerCase()}`} />}>
         <div class="view gview" data-kind={props.view.kind} data-size={props.size}>{body()}</div>
       </Show>
     </Show>

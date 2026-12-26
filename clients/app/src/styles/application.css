@@ -1145,7 +1145,6 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   :root .color-pick { gap: 12px; }
   :root .color-pick button { position: relative; width: 32px; height: 32px; }
   :root .color-pick button::after { content: ""; position: absolute; inset: -6px; }
-  :root .project-bar .chip { min-height: 44px; min-width: 44px; justify-content: center; }
   :root .search-filters .chip { min-height: 44px; }
   :root .vfilter :is(input, select) { min-height: 44px; }
   :root .search-filters .chip button { align-self: stretch; }

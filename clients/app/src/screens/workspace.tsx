@@ -20,6 +20,7 @@ import { ExtensionMenu, extensionOf } from "../extensions/menu";
 import { MissingWidget } from "../extensions/missing_widget";
 import { SCREEN_WIDGET } from "./screen_widget";
 import { ROUTE_NAMES } from "./routes";
+import { collectionName, openViewIn } from "../view_routes";
 import { currentRoute } from "../merged_routes";
 import { parseExtRoute } from "../ext_routes";
 import { observeTile, type TileSize } from "~/ui/responsive";
@@ -73,6 +74,8 @@ export function zoneAt(rect: DOMRect, x: number, y: number): Side {
   return edges.reduce((a, b) => (b[1] < a[1] ? b : a))[0];
 }
 
+const viewName = (store: Store, id: string) => (store.preferences.saved_views as Record<string, { name?: string }> | undefined)?.[id]?.name || "Saved view";
+
 // What the screen in a tab is called.
 export function screenName(store: Store, given: Tab) {
   const merged = currentRoute(given.route);
@@ -82,12 +85,14 @@ export function screenName(store: Store, given: Tab) {
   if (head === "routines" && id) return store.routines.get(id)?.name || "Routine";
   if (head === "tag" && id) return `#${decodeURIComponent(id)}`;
   if (head === "project" && id) return store.projects.get(id)?.name || "Project";
-  if (head === "view") return id ? (store.preferences.saved_views as Record<string, { name?: string }> | undefined)?.[id]?.name || "Saved view" : "Saved views";
+  if (head === "view") return id ? viewName(store, id) : "Saved views";
+  if (head === "collections" && id) return collectionName(store, tab.route) ?? ROUTE_NAMES.collections!;
   if (head === "ext") {
     const view = parseExtRoute(tab.route).viewId;
     const host = hostFor(store);
     return (host ? host.viewEntry(id, view) : keptView(store, id, view))?.name || host?.missingName(id) || "Extension";
   }
+  if (head === "tasks" && id === "view") return viewName(store, tab.route.split("/")[2]!);
   if (head === "tasks") {
     const { tag, from, project_id, status } = tab.filter || {};
     if (tag) return `#${tag}`;
@@ -387,6 +392,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const [head, id] = tab.route.split("/");
     if (head === "page" && id && id !== "new") return { kind: "note", page_id: id };
     if (head === "page") return null;
+    const view = openViewIn(tab.route);
+    if (view) return { kind: "saved-view", view_id: view };
     if (head === "tasks") return { kind: "tasks", view: id || "list", ...(tab.filter ? { filter: tab.filter } : {}) };
     return { kind: SCREEN_WIDGET.kind, route: tab.route };
   }

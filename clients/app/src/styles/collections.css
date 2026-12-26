@@ -1,7 +1,16 @@
 /* The Collections screen (screens/collections.tsx), and the heading that each
-   collection's view shares with it (screens/collection_tabs.tsx). */
+   collection shares with it (screens/collection_tabs.tsx). */
 .collections-screen { container-type: inline-size; }
+.collections-head { align-items: center; }
+.collections-head h1 { min-width: 0; }
 .collections-head .actions { margin-left: auto; }
+.collection-switch { display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% + 16px); min-height: 32px; margin: 0 -8px; padding: 0 8px; border: 0; border-radius: var(--radius); background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; }
+.collection-switch > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.collection-switch > svg { flex: none; color: var(--ink-3); }
+.collection-switch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) { .collection-switch:hover { background: var(--state-hover); } }
+@media (pointer: coarse) { .collection-switch { min-height: 44px; } }
+.collection-name { flex: 1; min-width: 0; }
 .collections-singular::first-letter { text-transform: uppercase; }
 
 .collections-find { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; }

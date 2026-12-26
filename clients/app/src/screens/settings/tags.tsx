@@ -1,3 +1,4 @@
+import { retagViews } from "../../views/generic/saved";
 import { createMemo, createSignal, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { TagUse } from "../../types";
@@ -30,6 +31,7 @@ export function Tags(props: { store: Store }) {
       replace(next);
       props.store.setTagColor(tag.name, null);
       props.store.setTagColor(next.name, next.color);
+      await retagViews(props.store, tag.name, next.name);
       // The server rewrote `#old` in notes and tasks; a stale copy saved
       // from here would bring the old tag back.
       void props.store.sync();

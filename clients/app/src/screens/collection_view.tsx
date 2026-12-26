@@ -1,0 +1,41 @@
+// A saved view of one collection, under the collection's own heading and tabs
+// (`collections/<extension>/<collection>/<view>`).
+import { createSignal, Show } from "solid-js";
+import { mountScreen, useStore } from "../solid";
+import type { Store } from "../store";
+import type { Nav, Screen } from "./shell";
+import { viewRoute } from "../ext_routes";
+import { humanize } from "../views/generic/sources";
+import { OpenView } from "../views/generic/view_tabs";
+import { CollectionActions, collectionPanel, CollectionTabs, listedView } from "./collection_tabs";
+
+export function collectionViewScreen(store: Store, nav: Nav, path: string): Screen {
+  const [, extensionId = "", collection = "", first = ""] = path.split("/");
+  const [id, setId] = createSignal(first);
+  const screen = mountScreen(() => {
+    const live = useStore(store);
+    const listed = () => (live(), listedView(store, extensionId, collection));
+    const [slot, setSlot] = createSignal<HTMLElement>();
+    // The list of an extension that is off is at its main view, which says so.
+    const own = () => viewRoute(extensionId, listed()?.id ?? extensionId);
+    return (
+      <>
+        <CollectionTabs store={store} nav={nav} extensionId={extensionId} collection={collection} label={listed()?.listing.name ?? humanize(collection)} route={own()} saved={id()} controls={setSlot}>
+          <Show when={listed()}>{(view) => (
+            <CollectionActions store={store} nav={nav} view={view()} onNew={(to) => nav.go(viewRoute(extensionId, view().id, to))} />
+          )}</Show>
+        </CollectionTabs>
+        <div {...collectionPanel(id())}><OpenView store={store} nav={nav} id={id()} slot={slot()} /></div>
+      </>
+    );
+  }, "page wide");
+  return {
+    ...screen,
+    show(route) {
+      const [head, ext, coll, next] = route.split("/");
+      if (head !== "collections" || ext !== extensionId || coll !== collection || !next) return false;
+      setId(next);
+      return true;
+    }
+  };
+}

@@ -1,4 +1,4 @@
-import { createMemo, createSignal, lazy, onCleanup, onMount, For, Show } from "solid-js";
+import { createMemo, createSignal, createUniqueId, lazy, onCleanup, onMount, For, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { einkOn, onDisplayChange } from "../eink";
 import { Button } from "~/ui/button";
@@ -12,14 +12,16 @@ import { openJournalEntry } from "../journal_link";
 import { PendingTasks, TaskChanges } from "./ai_inline";
 import { autoplanSheet, resetMyDay } from "./autoplan";
 import { createListSelection, SelectionSlot } from "../views/selection";
-import { ProjectBar } from "./projects";
+import { archivedProjects, projectTabs } from "./projects";
+import { savedView, savedViews } from "../views/generic/saved";
+import { OpenView, openFromTab, stayHere, viewPanel, ViewTabs, type Pick } from "../views/generic/view_tabs";
 import { DraftNotice } from "./tasks";
 import { VIEWS, SHOWS_DONE, isViewId, applyMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
 import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, typedText, keepTypedText, FilterBar, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { isSnoozed } from "../views/task_meta";
 import { isClosed } from "../task_status";
 import { Segmented } from "~/ui/segmented";
-import { CalendarClock, ChevronDown, Download, LayoutGrid, List, ListFilter, Plus, Repeat, RotateCcw, UserRound, Users } from "lucide-solid";
+import { Archive, CalendarClock, ChevronDown, Download, FolderPlus, LayoutGrid, List, ListFilter, Plus, Repeat, RotateCcw, UserRound, Users } from "lucide-solid";
 import { DropdownMenuCheckboxItem, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "~/ui/dropdown-menu";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { ViewPicker } from "~/ui/view-picker";
@@ -46,6 +48,10 @@ export interface TaskViewsOptions {
   // A pane's own Mine / Everyone, in place of the member preference.
   owner?: TaskOwner | undefined;
   onOwner?: (owner: TaskOwner) => void;
+  // The saved view that is open, by id. A pane keeps its own and hears of
+  // each change through `onSaved`; elsewhere the address holds it.
+  saved?: string | undefined;
+  onSaved?: (id: string | null) => void;
   // Given by a pane whose settings menu opens the filters: the bar shows
   // while true, and the compact Filters toggle is left out.
   showFilter?: boolean;
@@ -54,6 +60,8 @@ export interface TaskViewsOptions {
 export interface TaskViewsApi {
   readonly filter: TaskFilter;
   readonly view: ViewId;
+  // Whether this screen can go to `route` as it stands.
+  show(route: string): boolean;
   // The search field, with the filter bar opened to show it.
   search(): HTMLInputElement | undefined;
 }
@@ -136,11 +144,52 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
   const move = (task: Task, patch: Patch) =>
     saveWithUndo(props.store, task, patch, (fields) => applyMove(props.store, props.store.tasks.get(props.store.serverId(task.id)) ?? task, fields), `Moved ${task.title}`);
 
+  // `tasks/view/<id>` is Lists with that saved view open.
+  const [savedId, setSavedId] = createSignal<string | null>(props.saved ?? null);
+  const openSaved = createMemo(() => (savedId() ? (store(), savedView(props.store, savedId()!)) : null));
+  const listViews = createMemo(() => (store(), savedViews(props.store).filter((v) => v.source.kind === "tasks")));
+  const [slot, setSlot] = createSignal<HTMLElement>();
+  const tabsId = scope() === "global" ? "lists" : `lists-${createUniqueId()}`;
+  const toSaved = (id: string | null, how: Pick) => {
+    if (props.onSaved) {
+      setSavedId(id);
+      props.onSaved(id);
+      return;
+    }
+    // Leaving the tab's address drops its filter, so the history entry keeps
+    // it for Back (shell.tsx navigate). Typed words are never stored.
+    if (scope() === "local" && !savedId()) history.replaceState({ ...history.state, tabFilter: { ...filter(), text: "" } }, "");
+    openFromTab(props.nav, id ? `tasks/view/${id}` : `tasks/${view()}`, how);
+  };
+  const projectRow = projectTabs({
+    store: props.store, nav: props.nav, filter,
+    onFilter: (next) => { setFilter(next); if (savedId()) toSaved(null, { replace: false }); }
+  });
+  function pickTab(id: string, how: Pick) {
+    if (listViews().some((v) => v.id === id)) return toSaved(id, how);
+    stayHere();
+    if (!savedId()) return projectRow.pick(id);
+    // The filter shown last is the one this tab stood for.
+    if (id !== projectRow.value()) setFilter(projectRow.filterOf(id));
+    toSaved(null, how);
+  }
+
   let searchField: HTMLInputElement | undefined;
   props.ref?.({
+    show(route) {
+      const [head, id, savedTo] = route.split("/");
+      if (scope() !== "global" || head !== "tasks") return false;
+      if (id === "view" && savedTo) setSavedId(savedTo);
+      else {
+        if (isViewId(id)) setView(id);
+        setSavedId(null);
+      }
+      return true;
+    },
     get filter() { return filter(); },
     get view() { return view(); },
     search() {
+      if (savedId()) return undefined;
       setShowFilter(true);
       return searchField;
     }
@@ -152,7 +201,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
   const setOwner = (next: TaskOwner) => (props.onOwner ? props.onOwner(next) : attempt(() => props.store.updatePreferences({ task_owner: next })));
   // The preview takes a moment to arrive; a second click would ask twice.
   const [planning, setPlanning] = createSignal(false);
-  async function plan(run = () => autoplanSheet(props.store, undefined, undefined, filterActive(filter()) ? shown().map((t) => t.id) : undefined)) {
+  async function plan(run = () => autoplanSheet(props.store, undefined, undefined, filterActive(inForce()) ? shown().map((t) => t.id) : undefined)) {
     setPlanning(true);
     try { await run(); } finally { setPlanning(false); }
   }
@@ -161,8 +210,9 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
   const [now, setNow] = createSignal(Date.now());
   const ticker = setInterval(() => setNow(Date.now()), 60_000);
   onCleanup(() => clearInterval(ticker));
-  const awake = createMemo(() => (filter().status === "all" ? tasks() : tasks().filter((t) => isClosed(t) || !isSnoozed(t, now()))));
-  const shown = createMemo(() => filterTasks(awake(), filter(), store().pref("timezone")));
+  const inForce = () => (savedId() ? normalizeFilter(openSaved()?.filter) : filter());
+  const awake = createMemo(() => (inForce().status === "all" ? tasks() : tasks().filter((t) => isClosed(t) || !isSnoozed(t, now()))));
+  const shown = createMemo(() => filterTasks(awake(), inForce(), store().pref("timezone")));
   // The Open filter hides finished tasks, but a view with a Done group or
   // column still gets the latest ones, so a task finished there stays in sight.
   const drawn = createMemo(() => {
@@ -192,19 +242,17 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
       <Show when={!props.compact}>
         <header ref={head}>
           {/* A project's list is titled as its tab is (workspace.tsx tabName). */}
-          <h1 class="repeats-bar">{props.title || (filter().project_id ? store().projects.get(String(filter().project_id))?.name : "") || "Lists"}</h1>
+          <h1 class="repeats-bar">{props.title || (savedId() ? openSaved()?.name : "") || (!savedId() && filter().project_id ? store().projects.get(String(filter().project_id))?.name : "") || "Lists"}</h1>
           <div class="actions">
             <Show when={store().shared && !ownerInMenu()}>
               <Segmented label="Whose tasks" class="task-owner" options={OWNERS} value={owner()} onChange={setOwner} />
             </Show>
-            <Show when={!narrow()}><ViewPicker label="View" options={VIEWS} value={view()} onChange={pick} /></Show>
-            <FilterButton count={filterCount(filter())} expanded={showFilter()} onClick={toggleFilter} />
             <OverflowMenu actions={[
               { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: () => plan() },
               { label: "Replan", icon: RotateCcw, collapse: "full", ...(store().offline && { title: "Needs a connection" }), disabled: store().offline || planning(), run: () => plan(() => resetMyDay(props.store)) },
               { label: "Routines", icon: Repeat, collapse: "full", run: () => props.nav.open("routines") },
-              { label: "Save as view", icon: LayoutGrid, collapse: "full", run: () => void import("../views/generic/screen").then((m) => m.newSavedView(props.store, props.nav, { source: { kind: "tasks" }, kind: view() === "kanban" ? "board" : view() === "calendar" ? "calendar" : "table", filter: { ...filter() } })) },
               { label: "Saved views", icon: LayoutGrid, collapse: "full", run: () => props.nav.open("view") },
+              ...(store().archivedProjects.length ? [{ label: "Archived projects", icon: Archive, collapse: "full" as const, run: () => archivedProjects(props.store) }] : []),
               { label: "Export", icon: Download, collapse: "full", disabled: !shown().length, run: () => void attempt(async () => (await import("../export_dialog")).exportTaskList(props.store, shown(), props.title || "Tasks")) },
               ...(ownerInMenu() ? [owner() === "mine"
                 ? { label: "Show everyone's tasks", icon: Users, collapse: "full" as const, run: () => setOwner("everyone") }
@@ -213,8 +261,18 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
             ]} />
           </div>
         </header>
-        <ProjectBar store={props.store} filter={filter()} onFilter={setFilter} openPage={props.nav.page} />
+        <div ref={(el) => onMount(() => onCleanup(projectRow.reorderIn(el)))}>
+          <ViewTabs store={props.store} nav={props.nav} id={tabsId} label="Lists" own={projectRow.own()} views={listViews()} value={savedId() ?? projectRow.value()} onPick={pickTab}
+            onNewTab={(id) => (listViews().some((v) => v.id === id) ? props.nav.openTab(`tasks/view/${id}`) : projectRow.newTab(id))}
+            sources={[{ kind: "tasks" }]} preset={() => ({ source: { kind: "tasks" }, ...(!savedId() && { kind: view() === "kanban" ? "board" : view() === "calendar" ? "calendar" : "table", filter: { ...filter() } }) })}
+            add={[{ label: "New project", glyph: FolderPlus, run: () => void projectRow.add() }]} drop={projectRow.drop} attach={projectRow.attach} controls={setSlot}>
+            <FilterButton count={filterCount(filter())} expanded={showFilter()} onClick={toggleFilter} />
+            <Show when={!narrow()}><ViewPicker label="Display" options={VIEWS} value={view()} onChange={pick} /></Show>
+          </ViewTabs>
+        </div>
       </Show>
+      <div {...(props.compact ? {} : viewPanel(tabsId, savedId() ?? projectRow.value()))}>
+      <Show when={!savedId()} fallback={<OpenView store={props.store} nav={props.nav} id={savedId()!} slot={slot()} />}>
       <Show when={props.compact && props.showFilter === undefined}>
         <button class={filterActive(filter()) ? "vfilter-toggle on" : "vfilter-toggle"} type="button" aria-expanded={showFilter() ? "true" : "false"} onClick={toggleFilter}>
           <ListFilter size={13} />
@@ -263,6 +321,8 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
       />
       <SelectionSlot list={selection} store={props.store} />
       </Show>
+      </Show>
+      </div>
     </>
   );
 }
@@ -334,12 +394,12 @@ function ListPageBar() {
 
 // For the shell and the panes still built from the old screen contract.
 export function viewsScreen(store: Store, nav: Nav, initial?: string, options: TaskViewsOptions = {}) {
-  let api: TaskViewsApi = { filter: normalizeFilter(options.filter), view: "list", search: () => undefined };
+  let api: TaskViewsApi = { filter: normalizeFilter(options.filter), view: "list", show: () => false, search: () => undefined };
   const screen = mountScreen(() => (
     <>
       <TaskViews store={store} nav={nav} initial={initial} ref={(a) => { api = a; }} {...options} />
       <Show when={!options.compact}><ListPageBar /></Show>
     </>
   ), options.compact ? "compact-views" : "page wide lists-page");
-  return { ...screen, shortcut: (e: KeyboardEvent) => searchKey(e, () => api.search()), get filter() { return api.filter; }, get view() { return api.view; } };
+  return { ...screen, show: (route: string) => api.show(route), shortcut: (e: KeyboardEvent) => searchKey(e, () => api.search()), get filter() { return api.filter; }, get view() { return api.view; } };
 }

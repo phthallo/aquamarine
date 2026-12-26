@@ -11,7 +11,7 @@
 // by group, the accessible names of the app's controls with the copy's
 // data-label attributes, in order: the header row (without the search
 // field), the sidebar, the tab strip, the Calendar, Lists and Notes headers,
-// and the status bar (without sync, update, AI and focus, which come and
+// the end of Lists' row of tabs, and the status bar (without sync, update, AI and focus, which come and
 // go). Extension tabs are left out, since the seeded workspace has none. It then compares the sidebar and tab strip of
 // the sign-in page's preview (src/ui/app_preview.tsx) with the app's the same
 // way. It exits 1 on any difference.
@@ -101,7 +101,7 @@ async function checkControls() {
       return {
         width: Math.round(document.querySelector("[data-app] .home-main").getBoundingClientRect().width),
         sidebarWidth: Math.round(document.querySelector('[data-sync="sidebar"]').getBoundingClientRect().width),
-        groups: Object.fromEntries(["head", "sidebar", "tabs", "calendar", "lists", "notes", "status"].map((g) => [g, labels(g)]))
+        groups: Object.fromEntries(["head", "sidebar", "tabs", "calendar", "lists", "lists-tabs", "notes", "status"].map((g) => [g, labels(g)]))
       };
     }, [COPY.toString()]);
     await home.close();
@@ -126,6 +126,7 @@ async function checkControls() {
       tabs: await read("today", ".workspace .tabs", ".tab-list"),
       calendar: await read("calendar", SCREEN_HEADER, ".title-group"),
       lists: await read("tasks", SCREEN_HEADER),
+      "lists-tabs": await read("tasks", ".workspace .view-tabs", '[role="tablist"], .tab-more'),
       notes: await read("pages", SCREEN_HEADER),
       status: await read("today", "footer.status", ".sync, .update, .ai-working")
     };

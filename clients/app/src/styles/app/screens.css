@@ -169,28 +169,16 @@
 .routine-editor .step { display: grid; grid-template-columns: 52px 1fr 76px auto auto auto auto; gap: 6px; align-items: center; width: 100%; }
 .routine-editor .step .check { white-space: nowrap; }
 
-/* Project bar above the task views */
-.project-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 12px; }
-.project-bar .chip .count { font-size: var(--text-2xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.project-bar .chip:is(.add, .quiet) { background: none; color: var(--ink-3); }
-@media (hover: hover) and (pointer: fine) { .project-bar .chip:is(.add, .quiet):hover { color: var(--ink); } }
-.project-bar .project-tools { display: inline-flex; gap: 2px; margin-left: auto; }
-:is(.project-bar, .linked-chips) .chip.project .dot { background: var(--c); }
-/* A long project name is cut to the bar's width; the chip's title has it whole. */
-.project-bar .chip.project { min-width: 0; }
+.linked-chips .chip.project .dot { background: var(--c); }
 /* A one-line empty state inside a list is a tint where its rows would be,
    with a row's inset and height and the group block's radius. */
 .lists-page .empty-line { min-height: 36px; padding: 8px 12px; line-height: 1.35; border-radius: var(--radius-lg); background: var(--surface); }
 .vcard .vmeta > .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Lists in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
-   Today and Lists): projects are picked in the Filter bar, and each task is
-   its checkbox, title and day. viewsScreen (screens/views.tsx) sets
-   .lists-page; a :has() test for the project bar here would restyle the
-   whole document on every insert (see .gate.with-band). Not in the phone
-   layout, as for Today above. */
+   Today and Lists): each task is its checkbox, title and day. Not in the
+   phone layout, as for Today above. */
 @media (min-width: 768px) and (min-height: 500.02px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) {
 @container pane (width < 341px) {
-  .page > .project-bar { display: none; }
   .page.lists-page .vcard .vbody { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
   /* The day stays beside the title while the title keeps 60% of the row, and wraps under it after. */
   .page.lists-page .vcard .vtitle { flex: 1 0 60%; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -201,7 +189,7 @@
   .page.lists-page .vcard .vbody > .draft-error { flex-basis: 100%; }
   .page.lists-page .vfilter > :is(input, select) { flex: 1 1 100%; min-width: 0; max-width: none; width: 100%; }
   /* One line: the header's New task is the action. */
-  .page.lists-page > .empty-state :is(.empty-state-art, .empty-state-text > :not(.empty-state-title)) { display: none; }
+  .page.lists-page .empty-state :is(.empty-state-art, .empty-state-text > :not(.empty-state-title)) { display: none; }
   @media (pointer: coarse) {
     .page.lists-page > header .actions button { min-width: 44px; }
   }

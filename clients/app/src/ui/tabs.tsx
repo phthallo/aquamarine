@@ -1,10 +1,11 @@
-import { createSignal, For, onCleanup, onMount, Show, type Component } from "solid-js"
+import { createSignal, For, onCleanup, onMount, Show, type Component, type JSX } from "solid-js"
 import type { LucideProps } from "lucide-solid"
 
 import type { MenuEntry } from "~/actions/action"
-import { menuAt, offerMenu, ownMenu } from "~/menu_target"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/ui/dropdown-menu"
-import { useMenuDefer } from "~/ui/menu-defer"
+import { dropInto, type Payload } from "~/dnd"
+import { ownMenu } from "~/menu_target"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/ui/dropdown-menu"
+import { TabMenuItem } from "~/ui/tab_menu_item"
 import { cutLabel, tabForKey, watchTabs } from "~/ui/tab_row"
 import { tip } from "~/ui/tip"
 import { cn } from "~/lib/utils"
@@ -21,7 +22,13 @@ export interface TabItem<T extends string = string> {
   // place, and the words then stand for both in the name.
   dot?: number | string | undefined
   disabled?: boolean | undefined
+  // A project's colour (its `c-` class), as a dot before the label.
+  color?: string | undefined
 }
+
+// What a tab takes from a drag. A drag that rests on More opens it, so that
+// the tabs in it can be reached.
+export interface TabDrop { accepts: (p: Payload) => boolean; drop: (p: Payload) => void }
 
 // The tabs of a page. The `tabs` preference picks their look, Text or Tiles
 // (styles/app/tabs.css). The panel is the caller's: it has role="tabpanel", the
@@ -38,9 +45,14 @@ export function Tabs<T extends string>(props: {
   // The panel's id, `<id>-panel` unless each tab has its own.
   panel?: (id: T) => string
   // Ctrl+click, ⌘+click and middle-click, where a tab leads to a route.
-  onNewTab?: (id: T) => void
+  onNewTab?: ((id: T) => void) | undefined
   // A tab's right-click menu.
   menu?: (id: T) => MenuEntry[]
+  drop?: ((id: T) => TabDrop | undefined) | undefined
+  // Runs on a tab's element as it is made, inside its owner.
+  attach?: ((id: T, el: HTMLButtonElement) => void) | undefined
+  // After the last tab and More, such as "Add a view".
+  end?: JSX.Element
   // "text" keeps the Text look whatever the preference.
   look?: "text"
   class?: string
@@ -66,6 +78,7 @@ export function Tabs<T extends string>(props: {
   const Icon = (own: { item: TabItem; size: number }) => (
     <Show when={own.item.icon} keyed>{(Glyph) => <Glyph size={own.size} class="tab-icon" aria-hidden="true" />}</Show>
   )
+  const Dot = (own: { item: TabItem }) => <Show when={own.item.color}>{(c) => <span class={`dot c-${c()}`} aria-hidden="true" />}</Show>
   const Marks = (own: { item: TabItem }) => (
     <>
       <Show when={own.item.count}>{" "}<span class="count">{own.item.count}</span></Show>
@@ -90,6 +103,12 @@ export function Tabs<T extends string>(props: {
     const attach = (el: HTMLButtonElement) => {
       tip(el, () => [cutLabel(el), t().dot].filter(Boolean).join(", "), "top")
       if (props.menu) ownMenu(el, () => props.menu!(own.id))
+      props.attach?.(own.id, el)
+      const drop = props.drop?.(own.id)
+      if (drop) onCleanup(dropInto(el, { ...drop, accepts: (p) => !el.hidden && drop.accepts(p) }))
+      // Its tab is gone, deleted here or on another device: the chosen one
+      // takes the focus it had.
+      onCleanup(() => { if (document.activeElement === el) queueMicrotask(() => list.querySelector<HTMLElement>('[tabindex="0"]')?.focus()) })
     }
     // Only the chosen tab's panel is sure to be on the page.
     return (
@@ -101,50 +120,30 @@ export function Tabs<T extends string>(props: {
         onMouseDown={(e) => { if (e.button === 1 && props.onNewTab) e.preventDefault() }}
         onAuxClick={(e) => { if (e.button === 1) props.onNewTab?.(own.id) }}>
         <Icon item={t()} size={16} />
+        <Dot item={t()} />
         <span class="tab-label">{t().label}</span>
         <Marks item={t()} />
       </button>
     )
   }
 
-  // A tab in the More menu, with the clicks and the right-click menu it has in
-  // the row. The menu closes before anything opens.
-  const MoreItem = (own: { id: T; tab: TabItem<T> }) => {
-    const defer = useMenuDefer()
-    let newTab = false
-    const [closed, setClosed] = createSignal(false)
-    const close = (run: () => void) => { setClosed(true); setMoreOpen(false); defer(run) }
-    const select = () => (newTab && props.onNewTab ? props.onNewTab : choose)(own.id)
-    const context = (e: MouseEvent, el: HTMLElement) => {
-      const entries = () => props.menu!(own.id)
-      e.preventDefault()
-      e.stopPropagation()
-      const { x: clientX, y: clientY } = menuAt(e, { kind: "own", entries, el })
-      close(() => {
-        const again = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX, clientY })
-        offerMenu(again, { kind: "own", entries, el })
-        row.dispatchEvent(again)
-      })
-    }
-    const attach = (el: HTMLElement) => {
-      // The menu item's onSelect gets no event, so the keys are read before it.
-      el.addEventListener("pointerup", (e) => { newTab = e.ctrlKey || e.metaKey }, true)
-      if (!props.menu) return
-      ownMenu(el, () => props.menu!(own.id))
-      el.addEventListener("contextmenu", (e) => context(e, el))
-    }
-    return (
-      // A held item is also selected as the finger lifts, and a second `defer`
-      // would run the first one before the menu has closed.
-      <DropdownMenuItem ref={attach} aria-label={nameOf(own.tab)} disabled={!!own.tab.disabled} {...(closed() ? {} : { onSelect: select })}
-        onMouseDown={(e: MouseEvent) => { if (e.button === 1 && props.onNewTab) e.preventDefault() }}
-        onAuxClick={(e: MouseEvent) => { if (e.button === 1 && props.onNewTab) close(() => props.onNewTab!(own.id)) }}>
-        <Icon item={own.tab} size={14} />
-        {own.tab.label}
-        <Marks item={own.tab} />
-      </DropdownMenuItem>
-    )
-  }
+  const MoreItem = (own: { id: T; tab: TabItem<T> }) => (
+    <TabMenuItem row={() => row} close={() => setMoreOpen(false)} onPick={() => choose(own.id)}
+      onNewTab={props.onNewTab && (() => props.onNewTab!(own.id))} menu={props.menu && (() => props.menu!(own.id))} drop={props.drop?.(own.id)}
+      label={nameOf(own.tab)} disabled={own.tab.disabled}>
+      <Icon item={own.tab} size={14} />
+      <Dot item={own.tab} />
+      {own.tab.label}
+      <Marks item={own.tab} />
+    </TabMenuItem>
+  )
+
+  // A keyboard drag has no button down, and can't rest here.
+  const attachMore = (el: HTMLElement) => onCleanup(dropInto(el, {
+    accepts: (p, e) => e.buttons > 0 && hidden().some((id) => props.drop?.(id as T)?.accepts(p)),
+    rest: () => setMoreOpen(true),
+    drop: () => {}
+  }))
 
   return (
     <div ref={row} class={cn("tab-row", props.class)} data-look={props.look}>
@@ -154,7 +153,7 @@ export function Tabs<T extends string>(props: {
       {/* tab_row.js shows it when a tab doesn't fit. */}
       <div class="tab-more" hidden>
         <DropdownMenu open={moreOpen()} onOpenChange={setMoreOpen}>
-          <DropdownMenuTrigger aria-label={hiddenDots().length ? `More, ${hiddenDots().join(", ")}` : undefined}>
+          <DropdownMenuTrigger ref={attachMore} aria-label={hiddenDots().length ? `More, ${hiddenDots().join(", ")}` : undefined}>
             More
             <Show when={hiddenDots().length}><span class="presence-dot" aria-hidden="true" /></Show>
           </DropdownMenuTrigger>
@@ -165,6 +164,7 @@ export function Tabs<T extends string>(props: {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      {props.end}
     </div>
   )
 }
