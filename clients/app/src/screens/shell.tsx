@@ -600,7 +600,8 @@ export function Shell(props: { store: Store }) {
       </Show>
     );
   };
-  const ws = workspace(s, nav, { onTabChange, restoreTab: !location.hash, lead: () => <>{sidebarToggle()}{historyControls()}</> });
+  const ws = workspace(s, nav, { onTabChange, restoreTab: !location.hash, lead: () => <>{sidebarToggle()}{historyControls()}</>,
+    closeOver: () => !document.activeElement?.matches(".ai-chat textarea") && !!pill?.[3]() });
 
   // The answer a phone showed before a reload; on Today, Today's own tray shows it.
   createEffect(() => {
@@ -852,8 +853,6 @@ export function Shell(props: { store: Store }) {
       }
     }
     if (screen?.shortcut?.(e)) return;
-    // An open AI card closes before the pane under it leaves full screen.
-    if (e.key === "Escape" && ws.full() && pill?.[3]()) return;
     if (ws.shortcut(e)) return;
     if (listKey(e, activePane(ws.main), { focusTask })) return;
     if (key) runKey(key, e);
@@ -1404,7 +1403,7 @@ export function Shell(props: { store: Store }) {
         <DayTray store={s} nav={nav} date={date} offset={0} draft={draft()} route={route} docked sheet={narrow()} onClose={() => setChatOpen(false)} />
       )}</Show>
       <Show when={anchored()}>
-        <AnchoredAi store={s} nav={nav} route={route} register={registerAnchored} onExpand={expand} />
+        <AnchoredAi store={s} nav={nav} route={route} full={ws.full()} register={registerAnchored} onExpand={expand} />
       </Show>
       <Show when={!narrow()}>
         <footer class="status">

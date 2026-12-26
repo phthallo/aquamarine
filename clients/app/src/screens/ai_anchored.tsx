@@ -37,8 +37,8 @@ type Navigate = Pick<Nav, "go" | "task" | "page">;
 // `ask` sends a question typed in the header's search field, its card hung
 // under the field.
 // `focus` can also put a prepared question in the pill's field, unsent.
-// `escapes` tells whether the Escape being pressed closes or focuses a card.
-export type Register = (focus: (prepared?: string) => void, point: (targets: Pointed[], again?: boolean) => void, ask: (text: string, field: Element, said: boolean) => void, escapes: () => boolean) => void;
+// `closeOpen` closes or focuses the open card, and answers whether there was one.
+export type Register = (focus: (prepared?: string) => void, point: (targets: Pointed[], again?: boolean) => void, ask: (text: string, field: Element, said: boolean) => void, closeOpen: () => boolean) => void;
 
 // Every AI surface carries `data-ai-ui`: the shell keeps its shortcuts out
 // of them, and dropping a new thread never lands on one.
@@ -161,7 +161,7 @@ function pageBoxes(vh: number, pane: Element | null) {
 
 type View = "folded" | "hidden" | undefined;
 
-export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => string; register: Register; onExpand: (thread: string) => void }) {
+export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => string; full: boolean; register: Register; onExpand: (thread: string) => void }) {
   const store = useStore(props.store);
   const ai = () => store().ai;
   const context = () => screenContext(props.route());
@@ -226,6 +226,8 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   };
   addEventListener("resize", lift);
   onCleanup(() => removeEventListener("resize", lift));
+  // Other bars are under the field once a pane goes full screen or back.
+  createEffect(on(() => props.full, lift, { defer: true }));
 
   // The knob's job is said once per device, the first time the pill gets focus.
   const [knobHint, setKnobHint] = createSignal(false);
@@ -494,15 +496,11 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     return at;
   }
 
-  // The card Escape closes: the one in use, else the newest open here.
-  const openCard = () => {
-    const open = shown().filter((t) => !views()[t.id] && cards.has(t.id));
-    return open.find((o) => o.id === ai().thread.id) ?? open.at(-1);
-  };
-  // Closes the open card. One with unsent text gets the
+  // Closes the open card, the one in use first. One with unsent text gets the
   // focus instead. Answers false when no card is open on this screen.
   const closeOpen = () => {
-    const t = openCard();
+    const open = shown().filter((t) => !views()[t.id] && cards.has(t.id));
+    const t = open.find((o) => o.id === ai().thread.id) ?? open.at(-1);
     if (!t) return false;
     const card = cards.get(t.id)!;
     if (card.querySelector<HTMLTextAreaElement>(":scope > .ai-ask textarea")?.value.trim()) card.focus();
@@ -693,7 +691,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   props.register((prepared) => {
     if (pill && prepared) addText(pill, prepared);
     else pill?.focus();
-  }, point, askFrom, () => wasLoose && !!openCard());
+  }, point, askFrom, closeOpen);
 
   return (
     <>
