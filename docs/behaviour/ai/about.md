@@ -33,11 +33,12 @@ Connections come from:
 
 - the links in notes, and the references that notes, tasks and events store;
 - a project's note and tasks, a task's note, and the notes of a routine's steps;
+- a task's [Blocked by](../tasks/task-editor.md#blocked-by), its parent and its [subtasks](../tasks/subtasks.md), from either task;
 - the fields of extension records whose collection says in its schema that they link a record.
 
 Each has its kind, id, title, date and `how` it is connected. A task has its `status`. A task or event that repeats has `repeats`, and its next day as `date`. A note that links the record also has the passage around the link.
 
-Of each kind, what is coming up is first, nearest first. Then come open tasks without a day, and then the rest, newest first: done and overdue tasks, past events and records without a day ahead. There are at most 20 of each kind (200 in the app's lists), and `more` counts the others by kind.
+Of each kind, what is coming up is first, nearest first. Then come open tasks without a day, and then the rest, newest first: done and overdue tasks, past events and records without a day ahead. There are at most 20 of each kind (200 in the app's lists), and `more` counts the others by kind. When a task has more connected tasks than that, those that are only its subtasks take at most half the places, or as many as the other tasks leave.
 
 ### A run's first message
 
@@ -68,6 +69,8 @@ A run that starts from one record is told that record's connections under `conne
 ## Edge cases
 
 - A record that links itself is not listed among its own connections.
+- A task connected in two ways is one row, with both reasons in `how`: "is a subtask of it; is blocked by it".
+- The app's lists leave out a task's blockers, the tasks it blocks, its parent and its subtasks.
 - An extension record that has no page of its own, such as a gift, has `of`: the record it belongs to.
 - An answer too long for a model loses the last rows of its largest kinds, and `more` counts them.
 

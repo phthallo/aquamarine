@@ -46,7 +46,7 @@ pub fn router() -> Router<AppState> {
 }
 
 pub(crate) const TOOL: &str = "about";
-pub(crate) const DESCRIPTION: &str = "What is connected to one record, one step away in both directions: the notes, tasks, events, projects, routines and extension records that link it, and those it links. Use it for questions about a person, project or other record, such as what is planned with someone or which notes mention a course; `search` finds words. `record` is `note:<id>`, `task:<id>`, `event:<id>`, `project:<id>`, `routine:<id>`, `<extension id>/<record id>`, or a name. A name that fits several records, or only part of a word in one, answers `candidates` and no connections: ask again with the `kind` and `id` of one. Each connection has `how` it is connected; a note may have the `passage` with the link. A task has its `status`, and a task or event that repeats has its rule as `repeats` and its next day as `date`. Of each kind, what is coming up is first, nearest first, then open tasks without a day, then the rest, newest first; `more` counts those left out by kind. `encrypted` names the kinds that are end-to-end encrypted, whose links are missing here. Only the kinds the token can read are included.";
+pub(crate) const DESCRIPTION: &str = "What is connected to one record, one step away in both directions: the notes, tasks, events, projects, routines and extension records that link it, and those it links; for a task also the tasks that block it, those it blocks, its parent task and its subtasks. Use it for questions about a person, project or other record, such as what is planned with someone or which notes mention a course; `search` finds words. `record` is `note:<id>`, `task:<id>`, `event:<id>`, `project:<id>`, `routine:<id>`, `<extension id>/<record id>`, or a name. A name that fits several records, or only part of a word in one, answers `candidates` and no connections: ask again with the `kind` and `id` of one. Each connection has `how` it is connected; a note may have the `passage` with the link. A task has its `status`, and a task or event that repeats has its rule as `repeats` and its next day as `date`. Of each kind, what is coming up is first, nearest first, then open tasks without a day, then the rest, newest first; `more` counts those left out by kind. `encrypted` names the kinds that are end-to-end encrypted, whose links are missing here. Only the kinds the token can read are included.";
 
 pub(crate) fn properties() -> Value {
     json!({ "record": { "type": "string", "description": "A record's reference, or its name" } })
@@ -400,6 +400,10 @@ impl Named {
         }
     }
 
+    fn only_subtask(&self) -> bool {
+        matches!(&self.how[..], [how] if how == SUBTASK)
+    }
+
     fn json(&self) -> Value {
         let mut json = json!({
             "kind": self.kind,
@@ -450,9 +454,17 @@ struct Group {
 }
 
 impl Group {
-    /// The first `each` of `rows`, out of `whole`.
+    /// The first `each` of `rows`, out of `whole`. Rows that are only
+    /// subtasks get half the places, and those that the others leave.
     fn new(kind: String, mut rows: Vec<Named>, whole: usize, each: usize) -> Self {
         rows.sort_by_key(Named::order);
+        let others = rows.iter().filter(|row| !row.only_subtask()).count();
+        let places = each.saturating_sub(others).max(each / 2);
+        let mut subtasks = 0;
+        rows.retain(|row| {
+            subtasks += usize::from(row.only_subtask());
+            !row.only_subtask() || subtasks <= places
+        });
         rows.truncate(each);
         Self { kind, rows, whole }
     }
@@ -1028,7 +1040,8 @@ impl<'a> Lookup<'a> {
         for kind in Kind::ALL {
             if self.reader.reads(kind) {
                 for (id, how) in inward(self.conn, self.ws.account_id, kind, key).await? {
-                    // The screens list a note's and a project's own tasks apart.
+                    // The screens list a note's and a project's own tasks apart,
+                    // and get neither a task's subtasks nor those it blocks.
                     if kind != Kind::Task || how == LINKS || !limits.inward {
                         links.add(kind, id, how);
                     }
@@ -1347,6 +1360,7 @@ async fn core_row(
 }
 
 const LINKS: &str = "links to it";
+const SUBTASK: &str = "is a subtask of it";
 
 /// The `kind` rows of a workspace that link `to`, by id. Sealed and
 /// archived ones may be among them.
@@ -1399,9 +1413,17 @@ async fn inward(
             "SELECT id FROM tasks WHERE account_id = $1 AND project_id = $2",
             "is in it",
         )),
+        (Kind::Task, Key::Core(Kind::Task, _)) => Some((
+            "SELECT id FROM tasks WHERE account_id = $1 AND parent_id = $2",
+            SUBTASK,
+        )),
         _ => None,
     };
-    if let Some((sql, how)) = by_id {
+    let blocked = matches!((kind, to), (Kind::Task, Key::Core(Kind::Task, _))).then_some((
+        "SELECT id FROM tasks WHERE account_id = $1 AND $2 = ANY(blocked_by)",
+        "is blocked by it",
+    ));
+    for (sql, how) in by_id.into_iter().chain(blocked) {
         let ids: Vec<Uuid> = sqlx::query_scalar(sql)
             .bind(account)
             .bind(to.id())
@@ -1432,6 +1454,8 @@ pub(crate) enum Field {
     Note,
     Project,
     Step,
+    Parent,
+    Blocker,
 }
 
 impl Field {
@@ -1441,6 +1465,8 @@ impl Field {
             Self::Note => "its note",
             Self::Project => "its project",
             Self::Step => "the note of one of its steps",
+            Self::Parent => "its parent task",
+            Self::Blocker => "blocks it",
         }
     }
 }
@@ -1473,7 +1499,7 @@ pub(crate) async fn held(
         }
         Kind::Task => {
             "SELECT title, record_refs AS refs, array_remove(ARRAY[page_id], NULL) AS notes, \
-             project_id AS project FROM tasks WHERE account_id = $1 AND id = $2"
+             project_id AS project, parent_id, blocked_by FROM tasks WHERE account_id = $1 AND id = $2"
         }
         Kind::Event => {
             "SELECT CASE WHEN ciphertext IS NULL THEN title ELSE '' END AS title, \
@@ -1520,6 +1546,16 @@ pub(crate) async fn held(
         .collect();
     held.extend(notes.into_iter().map(|id| core(of_note, Kind::Note, id)));
     held.extend(project.map(|id| core(Field::Project, Kind::Project, id)));
+    if kind == Kind::Task {
+        let parent: Option<Uuid> = row.try_get("parent_id")?;
+        let blockers: Vec<Uuid> = row.try_get("blocked_by")?;
+        held.extend(parent.map(|id| core(Field::Parent, Kind::Task, id)));
+        held.extend(
+            blockers
+                .into_iter()
+                .map(|id| core(Field::Blocker, Kind::Task, id)),
+        );
+    }
     Ok(Some(Holder {
         title: row.try_get("title")?,
         held,
