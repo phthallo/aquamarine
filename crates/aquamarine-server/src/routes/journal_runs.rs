@@ -357,7 +357,8 @@ async fn leave_note(
     // Tasks made from the entry would otherwise link to one that is gone.
     let tasks: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE tasks SET page_id = NULL, source_anchor = NULL, updated_at = $4 \
-         WHERE account_id = $1 AND page_id = $2 AND source_anchor = $3 RETURNING id",
+         WHERE id IN (SELECT id FROM tasks WHERE account_id = $1 AND page_id = $2 \
+         AND source_anchor = $3 ORDER BY id FOR UPDATE) RETURNING id",
     )
     .bind(entry.account_id)
     .bind(page)

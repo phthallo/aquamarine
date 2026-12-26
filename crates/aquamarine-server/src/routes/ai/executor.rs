@@ -734,8 +734,10 @@ async fn run_workspace(
         "id"
     };
     let id = args.get(id_key).map(params::to_s).unwrap_or_default();
-    if name == "tasks_update" {
-        tasks::lock_for_move(conn, ws, &id, args.get("parent_id")).await?;
+    let closes =
+        name == "tasks_complete" || (name == "tasks_update" && tasks::closes(args.get("status")));
+    if closes || name == "tasks_update" {
+        tasks::lock_for_move(conn, ws, &id, args.get("parent_id"), closes).await?;
     }
     let before = match &tool.extension {
         Some(declared) => {
@@ -811,9 +813,6 @@ async fn run_workspace(
     let mut undo = before
         .or_else(|| writes.undo.take())
         .or_else(|| created(made, reply.structured.as_ref()));
-    let closes = name == "tasks_complete"
-        || (name == "tasks_update"
-            && args.get("status").and_then(Value::as_str) == Some(Status::WontDo.as_str()));
     if closes && let Some(Value::Object(fields)) = undo.as_mut() {
         let spawned = spawned_ids(conn, ws, &id, started).await?;
         fields.insert("spawned".into(), json!(texts(&spawned)));
@@ -1839,8 +1838,13 @@ pub(super) async fn undo(
     let (mut changed, mut parents) = (Vec::new(), Vec::new());
     tasks_changed(&undo, &mut changed, &mut parents);
     if !changed.is_empty() {
-        changed.extend(tasks::below(conn, ws.account_id, &removed(&undo)).await?);
-        tasks::lock_with_parents(conn, ws.account_id, &changed, &parents).await?;
+        let locks = tasks::Locks {
+            changed: &changed,
+            parents: &parents,
+            removed: &removed(&undo),
+            ..Default::default()
+        };
+        tasks::lock_with_parents(conn, ws.account_id, locks).await?;
     }
     if let Some(expected) = undo.get("stamp").filter(|s| !s.is_null()) {
         let Some(current) = stamp(conn, ws, &undo).await? else {

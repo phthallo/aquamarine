@@ -1954,11 +1954,13 @@ async fn destroy(
     for child in children {
         changes.updated("Page", child);
     }
-    let tasks: Vec<Uuid> =
-        sqlx::query_scalar("UPDATE tasks SET page_id = NULL WHERE page_id = $1 RETURNING id")
-            .bind(page.id)
-            .fetch_all(&mut *tx)
-            .await?;
+    let tasks: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE tasks SET page_id = NULL WHERE id IN \
+         (SELECT id FROM tasks WHERE page_id = $1 ORDER BY id FOR UPDATE) RETURNING id",
+    )
+    .bind(page.id)
+    .fetch_all(&mut *tx)
+    .await?;
     for task in tasks {
         changes.updated("Task", task);
     }

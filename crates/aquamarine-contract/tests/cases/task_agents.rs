@@ -9,6 +9,7 @@ use super::{Case, case};
 
 pub const CASES: &[Case] = &[
     case("task-agents/stuck", stuck),
+    case("task-agents/stuck-while-reordered", stuck_while_reordered),
     case("task-agents/close-out", close_out),
     case("task-agents/commitments", commitments),
     case("task-agents/follow-ups", follow_ups),
@@ -689,6 +690,38 @@ fn week_defender(env: &Env) -> Outcome {
         return Err(format!(
             "the run after the undo, block on {block_day}: {again}"
         ));
+    }
+    Ok(())
+}
+
+/// Flagging a task locks it, and the tasks are not in id order in the table.
+fn stuck_while_reordered(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let [low, middle, high] = super::tasks::low_ids();
+    for id in [&high, &middle, &low] {
+        let idle = json!({ "id": id, "title": id, "due_on": day(-20).to_string() });
+        ws.create("/tasks", idle)?;
+    }
+    env.exec(
+        sqlx::query(
+            "UPDATE tasks SET updated_at = now() - interval '15 days' WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Stuck", "instructions": null, "level": "ask", "tool": "tasks_find_stuck",
+            "tool_arguments": {} }),
+    )?;
+    let (ran, reordered) = super::crossed(
+        env,
+        &middle,
+        || run(&ws, &workflow),
+        || ws.post("/tasks/reorder", json!({ "ids": [high, low] })),
+    )?;
+    reordered.ok()?;
+    if ran["status"] != json!("done") || flagged(&ws)?.len() != 3 {
+        return Err(format!("the pass ended as {ran}"));
     }
     Ok(())
 }

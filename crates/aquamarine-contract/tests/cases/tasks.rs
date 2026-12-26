@@ -2,7 +2,7 @@
 use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace};
 use serde_json::{Value, json};
 
-use super::{Case, case, meanwhile, today};
+use super::{Case, case, crossed, meanwhile, today};
 
 pub const CASES: &[Case] = &[
     case("tasks/create", create),
@@ -54,6 +54,24 @@ pub const CASES: &[Case] = &[
     case("tasks/ticked-meanwhile", ticked_meanwhile),
     case("tasks/reordered-meanwhile", reordered_meanwhile),
     case("tasks/autoplanned-meanwhile", autoplanned_meanwhile),
+    case(
+        "tasks/undo-while-the-next-occurrence-is-deleted",
+        undo_against_delete,
+    ),
+    case("tasks/deleted-with-its-next-occurrence", delete_both),
+    case(
+        "tasks/subtask-added-to-a-task-that-goes",
+        added_while_it_goes,
+    ),
+    case("tasks/bulk-edits-lock-in-one-order", bulk_edits),
+    case(
+        "tasks/closed-while-its-subtasks-are-reordered",
+        closed_with_subtasks,
+    ),
+    case(
+        "tasks/ai-undo-while-a-waiting-task-is-reordered",
+        ai_undo_waiting,
+    ),
     case("tasks/captures-create", capture),
     case("tasks/captures-bullets", capture_bullets),
     case("tasks/parse", parse),
@@ -2003,4 +2021,240 @@ fn parse(env: &Env) -> Outcome {
     )?;
     // Parsing makes no task.
     ws.get("/tasks")?.same("", json!([]))
+}
+
+/// Ids in order, below any that the server makes.
+pub(super) fn low_ids<const N: usize>() -> [String; N] {
+    std::array::from_fn(|i| format!("{i:08x}{}", &uuid::Uuid::new_v4().to_string()[8..]))
+}
+
+/// The task that completing `id` made.
+fn next_of(env: &Env, id: &str) -> Result<String, String> {
+    env.scalar(
+        sqlx::query_scalar("SELECT id::text FROM tasks WHERE spawned_from_id = $1::text::uuid")
+            .bind(id.to_string()),
+    )
+}
+
+fn renamed(env: &Env, from: &str, to: &str) -> Outcome {
+    env.exec(
+        sqlx::query("UPDATE tasks SET id = $2::text::uuid WHERE id = $1::text::uuid")
+            .bind(from.to_string())
+            .bind(to.to_string()),
+    )?;
+    Ok(())
+}
+
+fn both(answers: (Resp, Resp)) -> Outcome {
+    answers.0.ok()?;
+    answers.1.ok()
+}
+
+/// A repeating task with `subtasks`, in that order.
+fn repeating(ws: &Workspace, subtasks: &[&String]) -> Result<String, String> {
+    let task = ws.create(
+        "/tasks",
+        json!({ "title": "Water", "recurrence": "daily", "due_on": today().to_string() }),
+    )?;
+    for (position, id) in subtasks.iter().enumerate() {
+        ws.create(
+            "/tasks",
+            json!({ "id": id, "title": "Fill the can", "parent_id": task, "position": position }),
+        )?;
+    }
+    Ok(task)
+}
+
+/// Both delete the next occurrence, which a task with a lower id waits for.
+fn undo_against_delete(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let [waiting, next, subtask, first] = low_ids();
+    let done = repeating(&ws, &[&first])?;
+    ws.post(&format!("/tasks/{done}/complete"), json!({}))?
+        .ok()?;
+    let made = next_of(env, &done)?;
+    renamed(env, &next_of(env, &first)?, &subtask)?;
+    renamed(env, &made, &next)?;
+    env.exec(
+        sqlx::query("UPDATE tasks SET parent_id = $1::text::uuid WHERE id = $2::text::uuid")
+            .bind(next.clone())
+            .bind(subtask.clone()),
+    )?;
+    ws.create(
+        "/tasks",
+        json!({ "id": waiting, "title": "Repot", "blocked_by": [next] }),
+    )?;
+    let (undone, deleted) = crossed(
+        env,
+        &subtask,
+        || ws.post(&format!("/tasks/{done}/reopen"), json!({})),
+        || ws.delete(&format!("/tasks/{next}")),
+    )?;
+    undone.ok()?;
+    // The undo was first, and took the occurrence.
+    if ![204, 404].contains(&deleted.status) {
+        return Err(format!("the delete answered {}", deleted.status));
+    }
+    ws.get(&format!("/tasks/{next}"))?.status(404)?;
+    ws.get(&format!("/tasks/{waiting}"))?
+        .same("/blocked_by", json!([]))
+}
+
+/// Deleting a task also writes to the copies that completing it made.
+fn delete_both(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let [low, high, one, two] = low_ids();
+    let done = repeating(&ws, &[&one, &two])?;
+    ws.post(&format!("/tasks/{done}/complete"), json!({}))?
+        .ok()?;
+    let next = next_of(env, &done)?;
+    renamed(env, &next_of(env, &one)?, &high)?;
+    renamed(env, &next_of(env, &two)?, &low)?;
+    both(crossed(
+        env,
+        &high,
+        || ws.delete(&format!("/tasks/{done}")),
+        || ws.delete(&format!("/tasks/{next}")),
+    )?)
+}
+
+/// A subtask is added while its parent waits to be merged or deleted, and a
+/// reorder locks it before that does.
+fn added_while_it_goes(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    let (_, run) = super::ai::conversation(&ws)?;
+    for merges in [true, false] {
+        let [added, other, parent] = low_ids();
+        ws.create("/tasks", json!({ "id": parent, "title": "Book venue" }))?;
+        let waits_for = if merges { vec![] } else { vec![&parent] };
+        ws.create(
+            "/tasks",
+            json!({ "id": other, "title": "Book the venue", "blocked_by": waits_for }),
+        )?;
+        let merge = json!({ "id": other, "from": parent });
+        let merge = super::ai::proposed(&ws, run, "tasks_merge", merge)?;
+        let (gone, reordered) = crossed(
+            env,
+            &other,
+            || {
+                if merges {
+                    ws.post(&format!("/ai/actions/{merge}/apply"), json!({}))
+                } else {
+                    ws.delete(&format!("/tasks/{parent}"))
+                }
+            },
+            || {
+                let subtask = json!({ "id": added, "title": "Call", "parent_id": parent });
+                ws.create("/tasks", subtask)?;
+                ws.post("/tasks/reorder", json!({ "ids": [other, added] }))
+            },
+        )?;
+        both((gone, reordered)).map_err(|e| format!("merges {merges}: {e}"))?;
+        let left = ws.get(&format!("/tasks/{added}"))?;
+        if merges {
+            left.same("/parent_id", json!(other))?;
+        } else {
+            left.status(404)?;
+        }
+    }
+    Ok(())
+}
+
+/// A project, member or note goes, and its tasks are not in id order in the
+/// table.
+fn bulk_edits(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    for field in ["project_id", "assignee_id", "page_id"] {
+        let (id, path) = match field {
+            "project_id" => {
+                let id = ws.create("/projects", json!({ "name": "Garden" }))?;
+                (id.clone(), format!("/projects/{id}"))
+            }
+            "assignee_id" => {
+                let (_, lee, ..) = env.identity("lee", Some("Lee"))?;
+                let lee = lee.ok_or("no user")?;
+                let member = env.member(ws.account_id, lee, 0)?;
+                (lee.to_string(), format!("/settings/members/{member}"))
+            }
+            _ => {
+                let id = ws.create("/pages", json!({ "title": "Garden" }))?;
+                (id.clone(), format!("/pages/{id}"))
+            }
+        };
+        let [low, middle, high] = low_ids();
+        for task in [&high, &middle, &low] {
+            ws.create("/tasks", json!({ "id": task, "title": "Dig", field: id }))?;
+        }
+        if field == "page_id" {
+            ws.post(&format!("/pages/{id}/archive"), json!({}))?.ok()?;
+        }
+        both(crossed(
+            env,
+            &middle,
+            || ws.delete(&path),
+            || ws.post("/tasks/reorder", json!({ "ids": [high, low] })),
+        )?)
+        .map_err(|e| format!("{field}: {e}"))?;
+        for task in [&low, &middle, &high] {
+            ws.get(&format!("/tasks/{task}"))?
+                .same(&format!("/{field}"), Value::Null)?;
+        }
+    }
+    Ok(())
+}
+
+/// Closing a repeating task copies its subtasks, which locks them.
+fn closed_with_subtasks(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    let (_, run) = super::ai::conversation(&ws)?;
+    for way in ["complete", "wont_do", "update", "column", "focus", "ai"] {
+        let [low, high] = low_ids();
+        let task = repeating(&ws, &[&low, &high])?;
+        let close = || match way {
+            "update" => ws.patch(&format!("/tasks/{task}"), json!({ "status": "wont_do" })),
+            "column" => ws.post(
+                "/tasks/reorder",
+                json!({ "ids": [task], "board_column": 3 }),
+            ),
+            "focus" => {
+                let focus = ws.create("/focus_sessions", json!({ "task_id": task }))?;
+                ws.post(
+                    &format!("/focus_sessions/{focus}/finish"),
+                    json!({ "then": "done" }),
+                )
+            }
+            "ai" => {
+                let done = super::ai::proposed(&ws, run, "tasks_complete", json!({ "id": task }))?;
+                ws.post(&format!("/ai/actions/{done}/apply"), json!({}))
+            }
+            _ => ws.post(&format!("/tasks/{task}/{way}"), json!({})),
+        };
+        both(crossed(env, &low, close, || {
+            ws.post("/tasks/reorder", json!({ "ids": [task, high] }))
+        })?)
+        .map_err(|e| format!("{way}: {e}"))?;
+        ws.get(&format!("/tasks/{}", next_of(env, &task)?))?
+            .same("/subtasks_total", json!(2))?;
+    }
+    Ok(())
+}
+
+/// Undoing a create deletes the task, which writes to those that wait for it.
+fn ai_undo_waiting(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    let (_, run) = super::ai::conversation(&ws)?;
+    let made = super::ai::proposed(&ws, run, "tasks_create", json!({ "title": "Dig" }))?;
+    let applied = ws.post(&format!("/ai/actions/{made}/apply"), json!({}))?;
+    let task = aquamarine_contract::id_of(applied.at("/result"))?;
+    let [low, high] = low_ids();
+    for id in [&low, &high] {
+        let waiting = json!({ "id": id, "title": "Plant", "blocked_by": [task] });
+        ws.create("/tasks", waiting)?;
+    }
+    both(crossed(
+        env,
+        &low,
+        || ws.post(&format!("/ai/actions/{made}/undo"), json!({})),
+        || ws.post("/tasks/reorder", json!({ "ids": [task, high] })),
+    )?)
 }

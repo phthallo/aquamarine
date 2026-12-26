@@ -23,6 +23,10 @@ pub const CASES: &[Case] = &[
     ),
     case("capture_requests/an-entry-the-ai-reads", entry_read),
     case(
+        "capture_requests/an-entry-leaves-while-its-tasks-are-reordered",
+        entry_leaves_while_reordered,
+    ),
+    case(
         "capture_requests/an-unsaved-request-stays-in-its-note",
         unsaved_request_stays,
     ),
@@ -1006,4 +1010,67 @@ fn start_sent_twice(env: &Env) -> Outcome {
     )?
     .ok()?;
     start(&tidy, mine)?.same("", repeated)
+}
+
+/// An entry that leaves its note unlinks its tasks, which are not in id order
+/// in the table, while a reorder locks them.
+fn entry_leaves_while_reordered(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let tidy = workflow(&ws, "Tidy")?;
+    let turns: Vec<Turn> = vec![
+        vec![
+            ("start_workflow", json!({ "id": tidy })),
+            ("not_journal", json!({})),
+        ],
+        vec![],
+    ];
+    let port = free_port()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let asked = AtomicUsize::new(0);
+    // The first answer waits until the entry has its tasks.
+    let linked = Arc::new(AtomicBool::new(false));
+    let (ended, goes_on) = (stop.clone(), linked.clone());
+    let listener = listen_raw(port, Arc::default(), stop.clone(), move |request, _| {
+        while !goes_on.load(Ordering::Relaxed) && !ended.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        answer(&turns, &asked, false, &request.body)
+    })?;
+    let result = (|| {
+        provider(&ws, port)?;
+        let entry = to_read("run tidy");
+        ws.post("/journal", entry.clone())?.status(201)?;
+        let [low, middle, high] = super::tasks::low_ids();
+        for task in [&high, &middle, &low] {
+            env.exec(
+                sqlx::query(
+                    "INSERT INTO tasks (id, account_id, title, page_id, source_anchor, \
+                     created_at, updated_at) SELECT $1, account_id, 'Dig', page_id, anchor, \
+                     now(), now() FROM journal_entries WHERE id = $2",
+                )
+                .bind(uuid(task)?)
+                .bind(uuid(entry["id"].as_str().unwrap_or_default())?),
+            )?;
+        }
+        let ((), reordered) = super::crossed(
+            env,
+            &middle,
+            || {
+                linked.store(true, Ordering::Relaxed);
+                Ok(())
+            },
+            || ws.post("/tasks/reorder", json!({ "ids": [high, low] })),
+        )?;
+        reordered.ok()?;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while taken(&ws, &entry)?.at("/workflow") == "queued" && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        taken(&ws, &entry)?.same("/left_note", json!(true))?;
+        ws.get(&format!("/tasks/{low}"))?
+            .same("/page_id", Value::Null)
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
 }

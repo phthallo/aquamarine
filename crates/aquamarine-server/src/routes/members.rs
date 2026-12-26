@@ -432,7 +432,8 @@ async fn unassign(
 ) -> Result<(), ApiError> {
     let unassigned: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE tasks SET assignee_id = NULL, updated_at = $3 \
-         WHERE account_id = $1 AND assignee_id = $2 RETURNING id",
+         WHERE id IN (SELECT id FROM tasks WHERE account_id = $1 AND assignee_id = $2 \
+         ORDER BY id FOR UPDATE) RETURNING id",
     )
     .bind(account)
     .bind(user)
