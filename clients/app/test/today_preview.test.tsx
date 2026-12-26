@@ -1,8 +1,12 @@
-import { afterAll, afterEach, expect, test } from "vitest";
+import { afterAll, afterEach, expect, test, vi } from "vitest";
 import { render } from "solid-js/web";
 import type { Store } from "../src/store";
 import { TimelineScreen } from "../src/screens/today_timeline";
+import { setTodayTab } from "../src/needs";
 import { NOOP_NAV, PreviewStore, SAMPLE_DAY, timelineActions } from "../src/ui/today_preview";
+
+const loaded = vi.hoisted(() => ({ needsYou: false }));
+vi.mock("../src/screens/needs_you", () => { loaded.needsYou = true; return { default: () => null }; });
 
 // Reading a member PreviewStore lacks throws, so the test fails when the
 // timeline starts to read more of the store than the home page gives it.
@@ -42,4 +46,23 @@ test.each(["UTC", "Australia/Sydney", "America/Los_Angeles"])("the Today timelin
   // Today's note beside the timeline has the sample entries, not only its write box.
   expect([...el.querySelectorAll(".tray-said")].map((e) => e.textContent)).toEqual(SAMPLE_DAY.journal!.map((e) => e.text));
   expect(el.querySelector(".zone-notice")).toBeNull();
+});
+
+test("the home page's Today has only the note beside the timeline, and loads no Needs you even when the app was left on it", async () => {
+  const style = document.head.appendChild(document.createElement("style"));
+  style.textContent = ".today-timeline { display: grid; } [hidden] { display: none; }";
+  setTodayTab("needs");
+  const store = new PreviewStore();
+  const now = store.fill(SAMPLE_DAY, "2026-12-15");
+  const el = document.body.appendChild(document.createElement("div"));
+  dispose = render(() => <TimelineScreen store={strict(store, "store") as unknown as Store} nav={NOOP_NAV} at={now} actions={timelineActions} />, el);
+  document.dispatchEvent(new Event("tilechange"));
+  await new Promise((r) => setTimeout(r, 50));
+  setTodayTab("timeline");
+  style.remove();
+  expect(el.querySelector("[role=tablist]")).toBeNull();
+  expect(el.querySelector<HTMLElement>(".tl-needs")!.hidden).toBe(true);
+  expect(el.querySelector<HTMLElement>(".tl-main")!.hidden).toBe(false);
+  expect([...el.querySelectorAll(".tray-said")]).toHaveLength(SAMPLE_DAY.journal!.length);
+  expect(loaded.needsYou).toBe(false);
 });

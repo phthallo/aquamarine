@@ -1,4 +1,4 @@
-/* Today's Needs you tab (screens/needs_you.tsx). Decisions first, by agent;
+/* Today's Needs you (screens/needs_you.tsx). Decisions first, by agent;
    status last, in the periphery. Cards are quiet: a tint, no accent
    fill. The page's one filled button is the focused
    card's accept. */
@@ -105,3 +105,16 @@
 @media (pointer: coarse) { .stuck-title { min-height: 44px; } }
 /* A drafted follow-up: the words to send, kept as written. */
 .follow-up-text { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm); }
+/* Two cards beside Today's timeline: no headings, no bar and no status, and
+   long words end after two lines. A reply's draft stays whole, as it is what
+   goes out. */
+.needs[data-compact] { gap: 8px; }
+.needs[data-compact] :is(.needs-bar, .needs-agent-head, .needs-group-head, .needs-more, .needs-status, .needs-held, [data-left-off]), .needs[data-compact] .needs-group:not(:has([data-need])) { display: none; }
+.needs[data-compact] :is(.uc-label, .needs-question, .stuck-title, .reply-title, .reply-text, .follow-up-text, .needs-why, .needs-detail, .needs-change-text:not(:has(> *))) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* Two columns where the full list has the room: a card, or a group with its
+   heading, in each cell. */
+@container (min-width: 760px) {
+  .today-timeline[data-needs]:not([data-tile-short] *):has(> .today-tray[hidden]) .needs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; column-gap: 24px; }
+  .today-timeline[data-needs]:not([data-tile-short] *):has(> .today-tray[hidden]) .needs > :is(:not(.needs-card, .needs-group, .needs-done), .needs-bar + .needs-done, [data-left-off]) { grid-column: 1 / -1; }
+  .today-timeline:not([data-tile-short] *) .needs-run { max-width: 640px; }
+}

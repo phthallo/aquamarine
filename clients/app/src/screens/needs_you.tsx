@@ -1,4 +1,4 @@
-// Today's Needs you tab: what waits for the person. Changes the AI or a
+// Today's Needs you, a tab, a page or two cards beside the timeline: what waits for the person. Changes the AI or a
 // workflow proposed (one set per run) under the agent that made them, one
 // group each, folded to a line until opened; questions it asked,
 // extensions' questions, people an answer named, tasks the journal sweep
@@ -28,7 +28,7 @@ import { nextTask } from "../next_task";
 import { openTwin } from "../task_twin";
 import { listShortcut } from "../shortcuts";
 import { askText, resultCards, stateLine } from "../browser_task";
-import { addLeftOff, agentGroups, asksToAnswer, browserNeeds, cappedWorkflows, cardKey, changeLine, decides, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, inOrder, isTalk, laterDismissed, laterKey, leftOffItems, openQuestions, ownerOf, pausedWorkflows, proposalSets, putBack, putOff, putOffCount, questionToShow, refreshNeeds, remoteQuestions, setQuestionToShow, setTitle, setTrayAnswering, takeBack, TITLE_OPEN, todayOf, tuning, undoLeftOff, unlessGone, waitingCards, workflowsToStart, type AgentGroup, type AgentRef, type BrowserNeed, type PausedWorkflow, type ToStart } from "../needs";
+import { addLeftOff, agentGroups, asksToAnswer, browserNeeds, cappedWorkflows, cardKey, changeLine, decides, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, inOrder, isTalk, laterDismissed, laterKey, leftOffItems, openQuestions, ownerOf, pausedWorkflows, proposalSets, putBack, putOff, putOffCount, questionToShow, refreshNeeds, PEOPLE, remoteQuestions, setQuestionToShow, setTitle, setTrayAnswering, takeBack, TITLE_OPEN, todayOf, tuning, undoLeftOff, unlessGone, waitingCards, workflowsToStart, type AgentGroup, type AgentRef, type BrowserNeed, type PausedWorkflow, type ToStart } from "../needs";
 import { tip } from "~/ui/tip";
 import { failingWatches, refreshWatches } from "../web_watches";
 import { FailingWatches } from "./failing_watch";
@@ -71,6 +71,10 @@ interface Dismissed { key: string; agent: AgentRef | null; text: string; link?: 
 // pressed, and called once it is done, when another card may show.
 type Decided = (text: string, undo?: () => Promise<unknown>) => void;
 interface Needs {
+  compact: () => boolean;
+  // Whether the card is one that shows: every card but in compact.
+  shows: (key: string) => boolean;
+  hidden: () => boolean;
   primary: () => HTMLElement | null;
   // The run's card.
   card: () => string | null;
@@ -81,6 +85,8 @@ interface Needs {
   lines: () => Dismissed[];
   addLine: (line: Dismissed, of: string | null) => void;
   undo: (line: Dismissed) => Promise<void>;
+  // A row's own Undo took back what the last decision's line tells of.
+  unplace: () => void;
 }
 const NeedsContext = createContext<Needs>();
 const useNeeds = () => useContext(NeedsContext)!;
@@ -100,12 +106,26 @@ function usePrimary() {
 
 // Built anew for each workspace: the tab can stay open through a switch, and
 // nothing of the last one may show, also once an answer it waited for comes.
-export default function NeedsYou(props: { store: Store; nav: Nav }) {
+export default function NeedsYou(props: NeedsProps) {
   const store = useStore(props.store);
-  return <Show when={`${store().generation}`} keyed><Waiting store={props.store} nav={props.nav} /></Show>;
+  return <Show when={`${store().generation}`} keyed><Waiting {...props} /></Show>;
 }
 
-function Waiting(props: { store: Store; nav: Nav }) {
+interface NeedsProps {
+  store: Store;
+  nav: Nav;
+  // Shows this many cards and no more, beside the timeline. The list stays
+  // drawn as it turns to this and back, so a card keeps what is typed in it.
+  compact?: number | undefined;
+  // Drawn, but out of sight.
+  hidden?: boolean;
+  // Escape, on a page of its own.
+  back?: (() => void) | undefined;
+  // Told whether an Undo line shows beside the timeline.
+  undoing?: (on: boolean) => void;
+}
+
+function Waiting(props: NeedsProps) {
   const store = useStore(props.store);
   const { generation } = props.store;
   // The run's last decision, on the card `of`. `placed`: the list shows it at
@@ -137,6 +157,12 @@ function Waiting(props: { store: Store; nav: Nav }) {
   const deciding = createMemo(() => inOrder(waiting(), order()));
   const cardKeys = createMemo(() => (store(), waitingCards(props.store, order())));
   const run = createRun(cardKeys);
+  const compact = () => !!props.compact;
+  const top = createMemo(() => (props.compact ? cardKeys().slice(0, props.compact) : []), [], { equals: (a, b) => a.join("\n") === b.join("\n") });
+  const shows = (key: string) => !compact() || top().includes(key);
+  createEffect(on(top, () => run.settle(), { defer: true }));
+  // Beside the timeline, a decision has its line as in a run.
+  const decidedOn = () => run.card() ?? (compact() ? "compact" : null);
   const statusOnly = createMemo(() => groups().filter((g) => g.agent && !decides(g) && !lined(g)));
   const asked = () => (store(), openQuestions(props.store));
   const remote = () => (store(), remoteQuestions(props.store));
@@ -191,7 +217,7 @@ function Waiting(props: { store: Store; nav: Nav }) {
     if (failed.length) notice({ kind: "failed", text: failed[0].error });
     return failed.length === 0;
   };
-  const addLine = (line: Dismissed, of = run.card()) => batch(() => {
+  const addLine = (line: Dismissed, of = decidedOn()) => batch(() => {
     setLines([...allLines().filter((l) => l.key !== line.key), line]);
     // The run can dismiss a card of a folded group, whose heading would hide
     // the Undo. One that the member folded stays so.
@@ -200,7 +226,7 @@ function Waiting(props: { store: Store; nav: Nav }) {
     setLast(of ? { of, line } : null);
   });
   const decided = (placed = false): Decided => {
-    const of = run.card();
+    const of = decidedOn();
     return (text, undo) => {
       if (!of) return;
       if (of === run.card()) run.settle();
@@ -222,7 +248,7 @@ function Waiting(props: { store: Store; nav: Nav }) {
   const dismissSet = async (actions: AiAction[], agent: AgentRef | null, title: string) => {
     // By the changes, not the run: People pages' rows of one run are
     // dismissed one by one, each with its own line.
-    const of = run.card();
+    const of = decidedOn();
     const ids = actions.map((a) => a.id);
     const key = `needs:${ids.join(",")}`;
     // A dismissed offer of Auto says where the member can still turn it on.
@@ -308,10 +334,11 @@ function Waiting(props: { store: Store; nav: Nav }) {
   // what starts the next run. Not from a field elsewhere on the page.
   let runBox: HTMLElement | undefined;
   const focusRun = () => {
+    if (props.hidden) return;
     const at = document.activeElement;
     if (at && !list.contains(at) && isTyping(at)) return;
     const card = run.card() ? runBox : null;
-    const to = card ? titleIn(card) ?? card : list.querySelector<HTMLElement>("[data-start-run]") ?? cards()[0] ?? list.querySelector<HTMLElement>(".empty-state-title");
+    const to = card ? titleIn(card) ?? card : compact() ? cards()[0] : list.querySelector<HTMLElement>("[data-start-run]") ?? cards()[0] ?? list.querySelector<HTMLElement>(".empty-state-title");
     if (!to) return;
     if (!to.hasAttribute("tabindex") && !to.matches("button")) to.tabIndex = -1;
     list.firstElementChild?.scrollIntoView?.({ block: "nearest" });
@@ -347,13 +374,13 @@ function Waiting(props: { store: Store; nav: Nav }) {
   const press = (selector: string) => {
     // What was left off is no card, so its keys must not decide the first one.
     if (document.activeElement?.closest("[data-left-off]")) return;
-    const card = current() ?? cards()[0];
+    const card = current() ?? (compact() ? null : cards()[0]);
     card?.querySelector<HTMLButtonElement>(selector)?.click();
   };
   // Keys work from anywhere on Today's page, such as the tab just clicked,
   // but not from another pane or a dialog.
   const onKey = (e: KeyboardEvent) => {
-    if (e.defaultPrevented || isTyping(e.target)) return;
+    if (props.hidden || e.defaultPrevented || isTyping(e.target)) return;
     // The focus can move to another button while Enter is down, and each
     // repeat would click it.
     if (e.repeat && e.key === "Enter" && e.target instanceof Node && list.contains(e.target)) return e.preventDefault();
@@ -361,6 +388,8 @@ function Waiting(props: { store: Store; nav: Nav }) {
     if (!asked && (e.ctrlKey || e.metaKey || e.altKey)) return;
     const scope = list.closest(".page") ?? list;
     if (!(e.target === document.body || (e.target instanceof Node && scope.contains(e.target)))) return;
+    // The timeline beside the cards has the page's other keys.
+    if (compact() && (asked || !current())) return;
     // Up and down move between the agents' headings while one has focus.
     if ((e.key === "ArrowDown" || e.key === "ArrowUp") && e.target instanceof HTMLElement && e.target.matches("[data-group]")) {
       const heads = [...list.querySelectorAll<HTMLElement>("[data-group]")];
@@ -381,6 +410,12 @@ function Waiting(props: { store: Store; nav: Nav }) {
         return;
       }
     }
+    if (key === "escape" && props.back) {
+      if (e.shiftKey || overlayOpen()) return;
+      props.back();
+      e.preventDefault();
+      return;
+    }
     if (asked === "next" || asked === "previous") {
       const all = cards();
       const at = current();
@@ -394,11 +429,15 @@ function Waiting(props: { store: Store; nav: Nav }) {
     e.preventDefault();
   };
 
-  onMount(() => {
+  const listed = createMemo(() => !compact() && !props.hidden);
+  createEffect(on(listed, (now) => {
+    if (!now) return run.stop();
     void refreshNeeds(props.store);
     void refreshWatches(props.store);
     void refreshStuck(props.store);
     void refreshFollowUps(props.store);
+  }));
+  onMount(() => {
     document.addEventListener("keydown", onKey);
     const later = () => queueMicrotask(() => {
       pick();
@@ -437,7 +476,7 @@ function Waiting(props: { store: Store; nav: Nav }) {
     const at = [...list.querySelectorAll<HTMLElement>("[data-question], [data-line]")]
       .find((el) => el.dataset.question === id || el.dataset.line === laterKey.question(id));
     const target = at?.dataset.line ? at.querySelector("button") : at;
-    if (!target?.isConnected) return false;
+    if (!target?.isConnected || props.hidden) return false;
     setQuestionToShow(null);
     target.focus({ preventScroll: true });
     target.scrollIntoView?.({ block: "center" });
@@ -454,10 +493,17 @@ function Waiting(props: { store: Store; nav: Nav }) {
     if (questionToShow() === id && !showQuestion(id)) setQuestionToShow(null);
   }));
 
-  const needs: Needs = { primary, card: run.card, decided, accept, dismissSet, dismissLater, lines, addLine, undo };
+  // Beside the timeline only the last line shows, one left by the full list too.
+  const shownLine = createMemo(() => last()?.line ?? (compact() ? allLines().at(-1) : undefined));
+  createEffect(() => props.undoing?.(compact() && !!shownLine()));
+  const needs: Needs = {
+    compact, shows, hidden: () => !!props.hidden, primary: () => (compact() ? null : primary()), card: run.card,
+    decided, accept, dismissSet, dismissLater, lines: () => (compact() ? [] : lines()), addLine, undo,
+    unplace: () => { if (last()?.placed) setLast(null); }
+  };
   const hidden = (key: string) => laterDismissed().has(key);
   const threadOf = (run: AiRun) => props.store.ai.threads.find((t) => t.runs.includes(run));
-  const lineOf = (key: string) => lines().find((l) => l.key === key);
+  const lineOf = (key: string) => needs.lines().find((l) => l.key === key);
 
   const askedCard = (id: string) => {
     const run = untrack(asked).find((r) => r.id === id)!;
@@ -543,39 +589,39 @@ function Waiting(props: { store: Store; nav: Nav }) {
       default: return peopleCard();
     }
   });
-  const lastLine = () => <Show when={last()} keyed>{(l) => <DismissedLine line={l.line} />}</Show>;
+  const lastLine = () => <Show when={shownLine()} keyed>{(line) => <DismissedLine line={line} />}</Show>;
 
   return (
     <NeedsContext.Provider value={needs}>
-      <div class="needs" ref={list}>
+      <div class="needs" data-compact={compact() ? "" : undefined} ref={list}>
         <Show when={run.card() || cardKeys().length}><RunBar run={run} count={cardKeys().length} /></Show>
         <Show when={!run.card()} fallback={<>
           <RunCard run={run} card={cardOf} tomorrow={(store(), canPutOff(props.store, run.card() ?? ""))} skip={skip} putOff={tomorrow} ref={(el) => { runBox = el; }} />
           {lastLine()}
         </>}>
-        <Show when={!nothing() && !last()?.placed}>{lastLine()}</Show>
-        <Show when={!nothing()} fallback={<><EmptyState title="Nothing needs you">{putOffCount(store()) ? `${putOffCount(store())} back tomorrow` : undefined}</EmptyState>{lastLine()}</>}>
+        <Show when={compact() || (!nothing() && !last()?.placed)}>{lastLine()}</Show>
+        <Show when={!nothing()} fallback={<Show when={!compact()}><EmptyState title="Nothing needs you">{putOffCount(store()) ? `${putOffCount(store())} back tomorrow` : undefined}</EmptyState>{lastLine()}</Show>}>
           <For each={deciding().map(idOf)}>{(id) => {
             // By id, so that a sync, which makes new groups, keeps the cards
             // with what is being typed in them.
             const group = createMemo((last: AgentGroup) => deciding().find((g) => idOf(g) === id) ?? last, deciding().find((g) => idOf(g) === id)!);
-            return <AgentSets store={props.store} nav={props.nav} group={group()} open={isOpen(group())} toggle={() => toggle(group())} />;
+            return <AgentSets store={props.store} nav={props.nav} group={group()} open={compact() || isOpen(group())} toggle={() => toggle(group())} />;
           }}</For>
-          <For each={asked().map((r) => r.id)}>{(id) => (
+          <For each={asked().map((r) => r.id).filter((id) => shows(laterKey.question(id)))}>{(id) => (
             <Show when={!hidden(laterKey.question(id))} fallback={<DismissedLine line={lineOf(laterKey.question(id))} />}>{askedCard(id)}</Show>
           )}</For>
           {/* By id, so that the refresh as the tab opens keeps the focus. */}
-          <For each={remote().map((q) => q.id)}>{(id) => (
+          <For each={remote().map((q) => q.id).filter((id) => shows(laterKey.question(id)))}>{(id) => (
             <Show when={!hidden(laterKey.question(id))} fallback={<DismissedLine line={lineOf(laterKey.question(id))} />}>{remoteCard(id)}</Show>
           )}</For>
           {startGroup()}
-          <For each={browsing().map((b) => b.id)}>{browserCard}</For>
-          <For each={offers()}>{(offer) => (
+          <For each={browsing().filter((b) => shows(cardKey.browser(b))).map((b) => b.id)}>{browserCard}</For>
+          <For each={offers().filter((o) => shows(laterKey.offer(o)))}>{(offer) => (
             <Show when={!hidden(laterKey.offer(offer))} fallback={<DismissedLine line={lineOf(laterKey.offer(offer))} />}>
               <Offer store={props.store} offer={offer} today={today()} />
             </Show>
           )}</For>
-          <Show when={proposing()}>{peopleCard()}</Show>
+          <Show when={proposing() && shows(PEOPLE)}>{peopleCard((text, undo) => decided()(text, undo))}</Show>
           {foundGroup()}
           {fileGroup()}
           {askGroup()}
@@ -612,11 +658,11 @@ function AgentSets(props: { store: Store; nav: Nav; group: AgentGroup; open: boo
   const [showHeld, setShowHeld] = createSignal(false);
   // Only an agent's or workflow's group folds past three; ungrouped sets,
   // such as a booking request, all show.
-  const more = () => (all() || !props.group.agent ? 0 : Math.max(0, props.group.sets.length - SHOWN));
-  const shown = () => (more() ? props.group.sets.slice(0, SHOWN) : props.group.sets);
+  const more = () => (all() || needs.compact() || !props.group.agent ? 0 : Math.max(0, props.group.sets.length - SHOWN));
+  const shown = () => (more() ? props.group.sets.slice(0, SHOWN) : props.group.sets.filter((set) => needs.shows(cardKey.changes(set))));
   const agent = () => props.group.agent;
   const about = createUniqueId();
-  const card = (key: string) => <SetCard store={props.store} nav={props.nav} find={() => props.group.sets.find((set) => cardKey.changes(set) === key)} agent={agent()} />;
+  const card = (key: string) => <SetCard store={props.store} nav={props.nav} find={() => props.group.sets.find((set) => cardKey.changes(set) === key)} agent={agent()} alone={needs.compact()} />;
   const lines = () => needs.lines().filter((l) => !l.inline && (l.agent?.id ?? null) === (agent()?.id ?? null));
   const count = () => props.group.sets.length + props.group.stuck.length + props.group.followUps.length;
   const summary = () => {
@@ -625,8 +671,8 @@ function AgentSets(props: { store: Store; nav: Nav; group: AgentGroup; open: boo
     return first || "Untitled";
   };
   const body = () => <>
-    <For each={props.group.stuck}>{(item) => <Stuck store={props.store} nav={props.nav} item={item} />}</For>
-    <For each={props.group.followUps}>{(item) => <FollowUp store={props.store} nav={props.nav} item={item} />}</For>
+    <For each={props.group.stuck.filter((s) => needs.shows(cardKey.stuck(s)))}>{(item) => <Stuck store={props.store} nav={props.nav} item={item} />}</For>
+    <For each={props.group.followUps.filter((f) => needs.shows(cardKey.followUp(f)))}>{(item) => <FollowUp store={props.store} nav={props.nav} item={item} />}</For>
     <For each={shown().flatMap((set) => (set[0]?.reply ? [set[0].id] : []))}>{(id) => <Reply store={props.store} nav={props.nav} id={id} agent={agent()} />}</For>
     <For each={shown().filter((set) => !set[0]?.reply).map(cardKey.changes)}>{card}</For>
     <Show when={more()}>
@@ -756,7 +802,7 @@ function Reply(props: { store: Store; nav: Nav; id: string; agent: AgentRef | nu
   const of = needs.card();
   return (
     <Suspense>
-      <ReplyCard store={props.store} action={action} primary={primary()} ref={ref} go={(route) => props.nav.go(route)}
+      <ReplyCard store={props.store} action={action} away={needs.hidden()} primary={primary()} ref={ref} go={(route) => props.nav.go(route)}
         dismiss={(title) => void needs.dismissSet([action], agent, title)}
         sent={(text, url) => needs.addLine({ key: `sent:${props.id}`, agent, text, ...(url && { out: { label: `${draft ? "Open" : "Edit or delete"} in ${service}`, url } }) }, of)} />
     </Suspense>
@@ -985,7 +1031,7 @@ function Asked(props: { store: Store; id: string; title: string; from: string; o
       <p class="needs-question" id={questionId}>{props.title}</p>
       <div class="needs-actions">
         <For each={props.options}>{(option, i) => (
-          <Button variant={i() === 0 && primary() ? "default" : "outline"} size="sm" disabled={busy()} data-key={i() === 0 ? "a" : undefined} onClick={() => send(option)}>{option}</Button>
+          <Button variant={i() > 0 && needs.compact() ? "ghost" : i() === 0 && primary() ? "default" : "outline"} size="sm" disabled={busy()} data-key={i() === 0 ? "a" : undefined} onClick={() => send(option)}>{option}</Button>
         )}</For>
         <Show when={props.open}><Button variant="ghost" size="sm" data-key="e" onClick={() => props.open?.()}>Reply</Button></Show>
         <Button variant="ghost" size="sm" disabled={busy()} data-key="d" aria-describedby={questionId} onClick={dismiss}>Dismiss</Button>
@@ -1050,7 +1096,8 @@ function Group<T>(props: {
 }) {
   const needs = useNeeds();
   const [all, setAll] = createSignal(false);
-  const shown = () => (all() ? props.items : props.items.slice(0, SHOWN));
+  const listed = () => (needs.compact() ? props.items.filter((i) => needs.shows(props.keyOf(i))) : props.items);
+  const shown = () => (all() || needs.compact() ? listed() : listed().slice(0, SHOWN));
   const waiting = (item: T) => !props.done(item) && !laterDismissed().has(props.keyOf(item));
   const pending = () => props.items.filter(waiting);
   const dismiss = (item: T) => needs.dismissLater(props.keyOf(item), `Dismissed ${quoteTitle(props.label(item))}`, () => props.dismiss(item));
@@ -1068,7 +1115,7 @@ function Group<T>(props: {
     return <section aria-label={props.title}>{row(item)}</section>;
   }
   return (
-    <Show when={props.items.length}>
+    <Show when={listed().length}>
       <section class="needs-group" aria-label={props.title}>
         <div class="needs-group-head">
           <h2>{props.title}</h2>
@@ -1083,7 +1130,7 @@ function Group<T>(props: {
               <Show when={props.next} fallback={
                 <p class="needs-done" aria-live="polite">
                   <span>{text()}</span>
-                  <Button variant="link" size="sm" tone="quiet" onClick={() => attempt(async () => props.undo?.(item))}>Undo</Button>
+                  <Button variant="link" size="sm" tone="quiet" onClick={() => attempt(async () => { await props.undo?.(item); needs.unplace(); })}>Undo</Button>
                 </p>
               }>{(next) => <NextLine text={text()} label={next().label} go={() => next().go(item)} />}</Show>
             )}</Show>

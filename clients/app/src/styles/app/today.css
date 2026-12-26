@@ -48,6 +48,17 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .q-replan:not(:last-child) { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .today-timeline { display: flex; flex-direction: column; gap: 16px; }
 .tl-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+/* The heading and the arrow of Needs you, as the note's. */
+.tl-needs { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.tl-needs-head { display: flex; flex: none; align-items: center; justify-content: space-between; min-height: 20px; color: var(--ink-3); }
+.tl-needs-head > h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; }
+.tl-needs-head .count { margin-left: 4px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.tl-needs-head > .icon-btn { margin: -4px -6px -4px 0; }
+.today-timeline[data-needs] .tl-needs-head { justify-content: flex-start; gap: 6px; color: var(--ink); }
+.today-timeline[data-needs] .tl-needs-head > h2 { font-size: var(--text-lg); }
+.today-timeline[data-needs] .tl-needs-head > .icon-btn { margin: 0 0 0 -6px; }
+/* Its rows keep their height on touch; the arrow's 44px runs past them. */
+@media (pointer: coarse) { .tl-needs-head > .icon-btn { margin: -12px -14px -12px 0; } }
 /* A pane 760px wide or more (TODAY_COLUMNS_WIDTH in responsive.ts) puts the
    day's note beside the timeline: 48 padding + a 360 timeline, under which
    the Now card's buttons wrap, + a 32 gap + a 300 note, under which a
@@ -57,7 +68,18 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   /* The page is the pane's height and each column scrolls on its own, so
      the note's write box stays on the pane's bottom edge on a long day. */
   :is(.main, .widget-body.screen) > .page:has(> .today-timeline:not([data-tile-short] *)) { display: flex; flex-direction: column; height: 100%; padding-bottom: 16px; }
-  .page > .today-timeline:not([data-tile-short] *) { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 38cqi, 440px); grid-template-rows: minmax(0, 1fr); gap: 32px; }
+  .page > .today-timeline:not([data-tile-short] *) { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 38cqi, 440px); grid-template-rows: minmax(0, auto) minmax(max(30%, 180px), 1fr); gap: 0 32px; }
+  /* Beside the timeline, two cards of Needs you above the note: the cards
+     scroll, and the note keeps the room for an entry and its box. */
+  .today-timeline:not([data-tile-short] *) > .tl-main { grid-area: 1 / 1 / span 2; }
+  .today-timeline:not([data-tile-short] *) > .tl-needs { grid-area: 1 / 2; min-height: 0; padding: 0 0 16px 24px; border-left: 1px solid var(--line); }
+  .today-timeline:not([data-tile-short] *) > .today-tray { grid-area: 2 / 2; }
+  .today-timeline:not([data-tile-short] *) > .tl-needs > .tl-needs-list { min-height: 0; overflow-x: hidden; overflow-y: auto; margin-inline: -4px; padding: 4px; }
+  /* The full list takes the pane, or the timeline's place while the box
+     answers a question. */
+  .today-timeline[data-needs]:not([data-tile-short] *) > .tl-needs { grid-area: 1 / 1 / span 2 / span 2; padding: 0; border: 0; }
+  .today-timeline[data-needs]:not([data-tile-short] *):has(> .today-tray:not([hidden])) > .tl-needs { grid-column: 1; }
+  .today-timeline[data-needs]:not([data-tile-short] *) > .today-tray { grid-row: 1 / span 2; }
   /* The inline padding keeps the rows' hover backgrounds and focus rings
      inside the scroll box. */
   .today-timeline:not([data-tile-short] *) > .tl-main { min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; margin-inline: -8px; padding-inline: 8px; }
@@ -300,6 +322,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-head { display: flex; align-items: center; justify-content: space-between; min-height: 20px; margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-3); }
 /* Only the Now card uses the accent on Today. */
 .tray-head-actions > button { color: var(--ink-2); }
+.tray-head-actions > .icon-btn { margin-block: -4px; }
+.tray-head-actions > .icon-btn:last-child { margin-right: -6px; }
+@media (pointer: coarse) { .tray-head-actions > .icon-btn { margin-block: -12px; } .tray-head-actions > .icon-btn:last-child { margin-right: -14px; } }
 @media (hover: hover) and (pointer: fine) { .tray-head-actions > button:hover { color: var(--ink); } }
 /* The block padding holds the check, which sticks out of its row, so entries
    that fit don't scroll. */

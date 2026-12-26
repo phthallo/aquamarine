@@ -640,7 +640,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   function close(t: Thread) {
     props.store.ai.close(t.id);
     // Where a page has a write box, that is its ask field.
-    (document.querySelector<HTMLElement>(".today-tray[data-today] .composer textarea") ?? pill)?.focus();
+    (document.querySelector<HTMLElement>(".today-tray[data-today]:not([hidden]) .composer textarea") ?? pill)?.focus();
   }
   // Opens a folded card where it is.
   function unfold(t: Thread) {
