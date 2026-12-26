@@ -3064,9 +3064,38 @@ fn task_edit_meanwhile(env: &Env) -> Outcome {
         )
     };
     put_under(&ribbon, &corner)?;
-    let refused = apply(add)?;
-    refused.same("/status", json!("failed"))?;
-    refused.same("/error", json!(super::tasks::UNDER_SUBTASK))?;
+    // The task is made under the top task, and the card says so.
+    let under_top = |added: &Resp, top: &String| {
+        added.same("/status", json!("applied"))?;
+        added.same("/arguments/parent_id", json!(top))?;
+        let made = added.at("/created_id").as_str().unwrap_or_default();
+        ws.get(&format!("/tasks/{made}"))?
+            .same("/parent_id", json!(top))
+    };
+    under_top(&apply(add)?, &corner)?;
+    // One answer puts a task under another and a new one under that.
+    let (lid, tub) = (make("Fix the lid", None)?, make("Mend the tub", None)?);
+    let answer = proposed_by(
+        &ws,
+        &[
+            ("tasks_update", json!({ "id": lid, "parent_id": tub })),
+            (
+                "tasks_create",
+                json!({ "title": "Buy hinges", "parent_id": lid }),
+            ),
+        ],
+        json!({ "prompt": "Plan the tub" }),
+    )?;
+    let accept = |at: &str| {
+        let id = answer.at(at).as_str().unwrap_or_default();
+        ws.post(&format!("/ai/actions/{id}/apply"), json!({}))
+    };
+    accept("/actions/0/id")?.same("/status", json!("applied"))?;
+    let hinges = accept("/actions/1/id")?;
+    under_top(&hinges, &tub)?;
+    let id = hinges.at("/id").as_str().unwrap_or_default();
+    ws.post(&format!("/ai/actions/{id}/undo"), json!({}))?
+        .same("/status", json!("undone"))?;
 
     // A merge hides none either, and one that moves no subtasks still works.
     let (box_, lid) = (make("Box", None)?, make("Lid", None)?);

@@ -1335,6 +1335,21 @@ async fn top_of(
     .await
 }
 
+/// The task that a new subtask of `parent` goes under: `parent`, or the top
+/// task when `parent` is itself a subtask. Locks what [`Locks::parents`] names.
+pub(crate) async fn top_parent(
+    conn: &mut PgConnection,
+    account: Uuid,
+    parent: Uuid,
+) -> Result<Uuid, sqlx::Error> {
+    let locks = Locks {
+        parents: &[parent],
+        ..Locks::default()
+    };
+    lock_with_parents(conn, account, locks).await?;
+    Ok(top_of(conn, account, parent).await?.unwrap_or(parent))
+}
+
 /// Every task under `ids`, at any depth, as [`destroy_task`] deletes them.
 pub(crate) async fn below(
     conn: &mut PgConnection,
@@ -2034,13 +2049,7 @@ async fn create(
         && let Some(parent) = params.get("parent_id").filter(|p| params::present(p))
     {
         let parent = find(&mut tx, &ws, &params::to_s(parent)).await?.id;
-        let locks = Locks {
-            parents: &[parent],
-            ..Locks::default()
-        };
-        lock_with_parents(&mut tx, ws.account_id, locks).await?;
-        let top = top_of(&mut tx, ws.account_id, parent).await?;
-        let top = top.unwrap_or(parent);
+        let top = top_parent(&mut tx, ws.account_id, parent).await?;
         params.0.insert("parent_id".into(), json!(top));
     }
     let tag_names = task.assign(&params, &mut tx, &ws).await?;

@@ -1046,7 +1046,7 @@ pub(crate) async fn split(
 ) -> Result<Result<(Uuid, usize), String>, ApiError> {
     let mut conn = pool.acquire().await?;
     let row = sqlx::query(
-        "SELECT t.title, t.notes, s.agent_id FROM stuck_tasks s JOIN tasks t ON t.id = s.task_id \
+        "SELECT t.title, t.notes, t.parent_id IS NOT NULL AS nested, s.agent_id FROM stuck_tasks s JOIN tasks t ON t.id = s.task_id \
          WHERE s.account_id = $1 AND s.user_id = $2 AND s.task_id = $3 AND s.kept_at IS NULL \
          AND t.completed_at IS NULL AND t.status <> 'wont_do'",
     )
@@ -1056,8 +1056,8 @@ pub(crate) async fn split(
     .fetch_optional(&mut *conn)
     .await?
     .ok_or_else(ApiError::not_found)?;
-    if let Some(problem) = tasks::depth_problem(&mut conn, account, None, task).await? {
-        return Ok(Err(problem.to_string()));
+    if row.try_get("nested")? {
+        return Ok(Err("Subtasks can't be split.".to_string()));
     }
     let Some(provider_id) = super::super::providers::chosen(&mut conn, user).await? else {
         return Ok(Err("Add an AI model in Settings first.".to_string()));

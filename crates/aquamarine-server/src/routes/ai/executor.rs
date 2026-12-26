@@ -87,9 +87,39 @@ pub(super) async fn apply(
             "Change a workflow's level from the app, signed in.".into(),
         ));
     }
+    let under_top = put_under_top(conn, action, ws).await?;
+    let action = under_top.as_ref().unwrap_or(action);
     refuse_twin(conn, action, ws).await?;
     let applied = apply_workspace(conn, action, ws, sealed, None, Overwrite::Unchecked).await?;
     Ok(applied.0)
+}
+
+/// The change with the top task as the new task's parent, saved so that its
+/// card says so, when the parent became a subtask after it was proposed.
+async fn put_under_top(
+    conn: &mut PgConnection,
+    action: &Action,
+    ws: &Ws,
+) -> Result<Option<Action>, Failure> {
+    let parent = action.arguments.get("parent_id").and_then(Value::as_str);
+    let Some(parent) = parent
+        .filter(|_| action.tool == "tasks_create")
+        .and_then(|id| Uuid::parse_str(id.trim()).ok())
+    else {
+        return Ok(None);
+    };
+    let top = tasks::top_parent(conn, ws.account_id, parent).await?;
+    if top == parent {
+        return Ok(None);
+    }
+    sqlx::query(
+        "UPDATE ai_actions SET arguments = jsonb_set(arguments, '{parent_id}', $2) WHERE id = $1",
+    )
+    .bind(action.id)
+    .bind(json!(top))
+    .execute(&mut *conn)
+    .await?;
+    Ok(Some(super::actions::reload(conn, action.id).await?))
 }
 
 /// A task made after this change was proposed, by hand, by a note

@@ -7,6 +7,7 @@ import { taskEditor, type TaskEditorOptions } from "../src/screens/task_editor";
 import { clearUndo, redoLast, undoLast } from "../src/notify";
 import { eventEditor } from "../src/screens/calendar";
 import { wasmReady } from "../src/wasm";
+import type { Task } from "../src/types";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -447,6 +448,34 @@ describe("task editor", () => {
     expect(marks()).toEqual([]);
     submit(dialog);
     await closed;
+  });
+
+  // An extension that reads or changes a subtask puts it among the tasks.
+  it("offers no subtasks in a subtask's editor, and still shows those it has", async () => {
+    const tasks = [
+      { id: "t1", title: "Pack", status: "inbox", position: 1, tags: [] },
+      { id: "t2", title: "Socks", status: "inbox", position: 2, tags: [], parent_id: "t1" },
+      { id: "t3", title: "Hat", status: "inbox", position: 3, tags: [], parent_id: "t1" },
+      { id: "t4", title: "Bobble", status: "inbox", position: 4, tags: [], parent_id: "t3" }
+    ];
+    const { server, store, dialog, closed } = await open({ id: "t1" }, { tasks });
+    submit(dialog);
+    await closed;
+    for (const t of tasks.slice(1, 3)) store.tasks.set(t.id, { ...t } as Task);
+    const editor = async (id: string) => {
+      const done = taskEditor(store, { id });
+      await wait(10);
+      const el = document.querySelector<HTMLElement>(".task-editor")!;
+      const seen = [!!button(el, "Subtasks"), !!el.querySelector("#task-subtask"), el.querySelector(".subtask-note")?.textContent, [...el.querySelectorAll<HTMLInputElement>(".subtask-title")].map((n) => n.value)];
+      submit(el);
+      await done;
+      return seen;
+    };
+    expect(await editor("t2")).toEqual([false, false, undefined, []]);
+    expect(await editor("t3")).toEqual([false, false, undefined, ["Bobble"]]);
+    store.subtasks.clear();
+    server.state.down = true;
+    expect(await editor("t2")).toEqual([false, false, undefined, []]);
   });
 
   it("shows the subtasks last loaded while the server is unreachable, and says so when there are none on this device", async () => {

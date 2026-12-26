@@ -908,8 +908,8 @@ describe("Needs you with agents and the Reviewer", () => {
   });
 
   it("puts the tasks Stuck detector flagged first in its group, where Split asks the model, Keep clears one, and Split goes with AI off", async () => {
-    const flagged = (task_id: string, title: string) => ({ task_id, title, reason: "moved", moves: 4, due_on: "2026-12-12", flagged_at: "2026-12-19T06:00:00Z", agent: { id: stuck.id, name: stuck.name } });
-    const { el, store, server } = await open([agentTask("x1", "Follow up", "s1", stuck)], { needs: [], stuck: [flagged("t1", "Venue walkthrough"), flagged("t2", "Renew passport"), flagged("t3", "Plan offsite")] });
+    const flagged = (task_id: string, title: string) => ({ task_id, title, parent_id: null, reason: "moved", moves: 4, due_on: "2026-12-12", flagged_at: "2026-12-19T06:00:00Z", agent: { id: stuck.id, name: stuck.name } });
+    const { el, store, server } = await open([agentTask("x1", "Follow up", "s1", stuck)], { needs: [], stuck: [flagged("t1", "Venue walkthrough"), flagged("t2", "Renew passport"), flagged("t3", "Plan offsite"), { ...flagged("s1", "Book the bus"), parent_id: "t3" }] });
     const group = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='Stuck detector']")!;
     const card = (id: string) => group().querySelector<HTMLElement>(`[data-stuck='${id}']`);
     const buttons = (id: string) => [...card(id)!.querySelectorAll("button")].map((b) => b.textContent);
@@ -917,8 +917,8 @@ describe("Needs you with agents and the Reviewer", () => {
     expect(group().querySelector("[data-need]")).toBe(card("t1"));
     expect(card("t1")!.querySelector(".needs-why")!.textContent).toMatch(/^Moved 4 times · due /);
     expect(buttons("t1")).toEqual(["Venue walkthrough", "Split", "Give to agent", "Drop", "Keep"]);
-    // Two runs' sets, the MCP change, and the three stuck tasks.
-    expect(needsCount(store)).toBe(6);
+    // Two runs' sets, the MCP change, and the four stuck tasks.
+    expect(needsCount(store)).toBe(7);
 
     [...card("t1")!.querySelectorAll("button")].find((b) => b.textContent === "Keep")!.click();
     await vi.waitFor(() => expect(card("t1")).toBeNull());
@@ -927,6 +927,9 @@ describe("Needs you with agents and the Reviewer", () => {
     [...card("t2")!.querySelectorAll("button")].find((b) => b.textContent === "Split")!.click();
     await vi.waitFor(() => expect(card("t2")).toBeNull());
     expect(server.state.stuckSplit).toEqual(["t2"]);
+
+    // A subtask can't have subtasks.
+    expect(buttons("s1")).toEqual(["Book the bus", "Give to agent", "Drop", "Keep"]);
 
     server.me.user.ai_enabled = false;
     await store.refresh();
