@@ -418,6 +418,37 @@ pub(crate) fn unescape(s: &str) -> String {
     out
 }
 
+/// Plain `words` with what Markdown would read as formatting escaped. A `_`
+/// between letters, as in `snake_case`, is none. The client's `FORMATTING` in
+/// `references.ts` has the same rules.
+pub fn escaped(words: &str) -> String {
+    let mut out = String::with_capacity(words.len());
+    let mut before = None;
+    for (at, c) in words.char_indices() {
+        let rest = &words[at + c.len_utf8()..];
+        let formats = match c {
+            '[' | ']' | '\\' | '*' | '`' | '~' | '<' => true,
+            '_' => {
+                !before.is_some_and(char::is_alphanumeric)
+                    || !rest.starts_with(char::is_alphanumeric)
+            }
+            // Between the two, as highlights are found by "==" alone.
+            '=' => before == Some('='),
+            '&' => rest.split_once(';').is_some_and(|(name, _)| {
+                let name = name.strip_prefix('#').unwrap_or(name);
+                !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric())
+            }),
+            _ => false,
+        };
+        if formats {
+            out.push('\\');
+        }
+        out.push(c);
+        before = Some(c);
+    }
+    out
+}
+
 pub(crate) fn comments_outside(text: &str, code: &[Range<usize>]) -> Vec<Range<usize>> {
     scan::scan(text, code, |s, _| scan::comment_at(s).map(|len| (len, ())))
         .into_iter()

@@ -16,7 +16,7 @@ use regex::Regex;
 use serde::Serialize;
 
 use super::{appended, code_lines, headings, table};
-use crate::markdown::note_path_title;
+use crate::markdown::{escaped, note_path_title};
 use crate::typo;
 
 const MONTHS: [&str; 12] = [
@@ -1024,15 +1024,13 @@ pub fn insert(body: &str, section: &str, entries: &[String], cx: &Context) -> Up
     write(body, section, &entries, cx, |_, _, _| None)
 }
 
-/// `text` as a list item, after "- " or "* " when it has either, with a
-/// start that Markdown would read as a mark escaped, as the editor's `escape`
-/// (`clients/app/src/editor/markdown_doc.ts`) writes it.
+/// `text` as a list item, after "- " or "* " when it has either, with its
+/// formatting escaped, and a start that Markdown would read as a mark, as the
+/// editor's `escape` (`clients/app/src/editor/markdown_doc.ts`) writes it.
 fn plain_item(text: &str) -> String {
     static MARK: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r"^(?:(\d+)([.)](?:\s|$))|(>|```|~~~|\[[ xX]\](?:\s|$)|(?:#{1,6}|[-+*])(?:\s|$)))",
-        )
-        .expect("a valid pattern")
+        Regex::new(r"^(?:(\d+)([.)](?:\s|$))|(>|(?:#{1,6}|[-+])(?:\s|$)))")
+            .expect("a valid pattern")
     });
     let text = text.trim();
     let text = ["- ", "* "]
@@ -1040,7 +1038,7 @@ fn plain_item(text: &str) -> String {
         .find_map(|mark| text.strip_prefix(mark))
         .unwrap_or(text)
         .trim_start();
-    format!("- {}", MARK.replace(text, r"$1\$2$3"))
+    format!("- {}", MARK.replace(&escaped(text), r"$1\$2$3"))
 }
 
 fn write(
@@ -1484,10 +1482,28 @@ mod tests {
             ("# 3 wins", r"- \# 3 wins", "# 3 wins"),
             ("> 5 people", r"- \> 5 people", "&gt; 5 people"),
             (">5 people", r"- \>5 people", "&gt;5 people"),
-            ("```rust", r"- \```rust", "```rust"),
-            ("~~~ later", r"- \~~~ later", "~~~ later"),
-            ("[ ] Hall B", r"- \[ ] Hall B", "[ ] Hall B"),
-            ("- [x] Hall B", r"- \[x] Hall B", "[x] Hall B"),
+            ("```rust", r"- \`\`\`rust", "```rust"),
+            ("~~~ later", r"- \~\~\~ later", "~~~ later"),
+            ("[ ] Hall B", r"- \[ \] Hall B", "[ ] Hall B"),
+            ("- [x] Hall B", r"- \[x\] Hall B", "[x] Hall B"),
+            (
+                "**Hall B** it is",
+                r"- \*\*Hall B\*\* it is",
+                "**Hall B** it is",
+            ),
+            (
+                "_Hall B_ or `x`",
+                r"- \_Hall B\_ or \`x\`",
+                "_Hall B_ or `x`",
+            ),
+            ("[[Hall B]]", r"- \[\[Hall B\]\]", "[[Hall B]]"),
+            (
+                "==Hall B== 2*3*4",
+                r"- =\=Hall B=\= 2\*3\*4",
+                "==Hall B== 2*3*4",
+            ),
+            (r"C:\plans <b>", r"- C:\\plans \<b>", r"C:\plans &lt;b&gt;"),
+            ("hall_b is free", "- hall_b is free", "hall_b is free"),
             ("* Hall B", "- Hall B", "Hall B"),
             ("10.5 euros each", "- 10.5 euros each", "10.5 euros each"),
             ("#hall is free", "- #hall is free", "#hall is free"),

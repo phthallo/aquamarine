@@ -332,6 +332,18 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
+  it.each(["inbox", "calendar", "today"])("still shows %s with proposed changes whose arguments are gone", async (route) => {
+    const { store } = await ask(route, [
+      { id: "a1", tool: "tasks_create", summary: "Add task “Call the dentist”", arguments: null },
+      { id: "a2", tool: "events_create", summary: "Create event “Fair”", arguments: null },
+      { id: "a3", tool: "events_update", summary: "Change event “Fair”", arguments: null }
+    ]);
+    if (route === "inbox") expect(content().querySelector(".task.ai-pending")!.textContent).toContain("Untitled");
+    expect(content().querySelector(route === "calendar" ? ".week" : route === "today" ? ".today-timeline" : ".task")).not.toBeNull();
+    expect(store.ai.proposals.map((a) => a.arguments)).toEqual([{}, {}, {}]);
+    store.stop();
+  });
+
   it("draws a proposed repeating event on each day it falls on, and decides it as one change", async () => {
     // Monday to Sunday of one week, whatever day the suite runs on.
     const week = ["2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22"];

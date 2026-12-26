@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use aquamarine_core::api::tasks::Status;
+use aquamarine_core::markdown::escaped;
 use aquamarine_core::note_agents::link_task;
 use axum::http::StatusCode;
 use chrono::{NaiveDate, NaiveDateTime, TimeZone};
@@ -1421,39 +1422,8 @@ fn task_link(title: &str, task_id: &str) -> String {
         .join(" ");
     format!(
         "[{}](aquamarine:aquamarine/task-{task_id})",
-        escaped_label(label.trim())
+        escaped(label.trim())
     )
-}
-
-/// Plain `words` with what Markdown would read as formatting escaped. A `_`
-/// between letters, as in `snake_case`, is none. The client's `FORMATTING` in
-/// `references.ts` has the same rules.
-fn escaped_label(words: &str) -> String {
-    let mut out = String::with_capacity(words.len());
-    let mut before = None;
-    for (at, c) in words.char_indices() {
-        let rest = &words[at + c.len_utf8()..];
-        let formats = match c {
-            '[' | ']' | '\\' | '*' | '`' | '~' | '<' => true,
-            '_' => {
-                !before.is_some_and(char::is_alphanumeric)
-                    || !rest.starts_with(char::is_alphanumeric)
-            }
-            // Between the two, as highlights are found by "==" alone.
-            '=' => before == Some('='),
-            '&' => rest.split_once(';').is_some_and(|(name, _)| {
-                let name = name.strip_prefix('#').unwrap_or(name);
-                !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric())
-            }),
-            _ => false,
-        };
-        if formats {
-            out.push('\\');
-        }
-        out.push(c);
-        before = Some(c);
-    }
-    out
 }
 
 /// Where `words` start in `body`, when they occur exactly once.
