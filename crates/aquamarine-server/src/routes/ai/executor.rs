@@ -1325,18 +1325,12 @@ async fn spawned_ids(
     started: NaiveDateTime,
 ) -> Result<Vec<Uuid>, ApiError> {
     let task = tasks::find(conn, ws, id).await?;
-    let Some(recurrence) = task.f.recurrence.filter(|r| !params::blank(r)) else {
-        return Ok(Vec::new());
-    };
     Ok(sqlx::query_scalar(
-        "SELECT id FROM tasks WHERE account_id = $1 AND recurrence = $2 \
-         AND title IS NOT DISTINCT FROM $3 AND created_at >= $4 AND id <> $5",
+        "SELECT id FROM tasks WHERE account_id = $1 AND spawned_from_id = $2 AND created_at >= $3",
     )
     .bind(ws.account_id)
-    .bind(recurrence)
-    .bind(&task.f.title)
-    .bind(started)
     .bind(task.id)
+    .bind(started)
     .fetch_all(&mut *conn)
     .await?)
 }
@@ -1585,6 +1579,16 @@ fn uuids(value: Option<&Value>) -> Vec<Uuid> {
         .collect()
 }
 
+/// The tasks that undoing `undo` deletes; every task under them goes too.
+fn removed(undo: &Value) -> Vec<Uuid> {
+    match undo.get("kind").and_then(Value::as_str) {
+        Some("task") => uuids(undo.get("spawned")),
+        Some("destroy_task") => Uuid::parse_str(&field(undo, "id")).into_iter().collect(),
+        Some("destroy_tasks") => uuids(undo.get("ids")),
+        _ => Vec::new(),
+    }
+}
+
 /// `stamp`: a digest of every record undo would write, taken right after the
 /// change, so undo can tell whether anyone edited them since. Tags are
 /// included on their own because a tag edit leaves `updated_at` alone.
@@ -1678,6 +1682,8 @@ async fn stamp_records(
     if !spawned.is_empty() {
         records.extend(stamped(conn, ws, "tasks", "Task", &spawned).await?);
     }
+    let below = tasks::below(conn, ws.account_id, &removed(undo)).await?;
+    records.extend(stamped(conn, ws, "tasks", "Task", &below).await?);
     Ok(Some(records))
 }
 
@@ -1786,9 +1792,10 @@ fn notes_changed(undo: &Value, notes: &mut BTreeSet<Uuid>) {
 }
 
 /// Adds to `changed` each task that undoing `undo` changes, and to `parents`
-/// each one it puts a task under.
+/// each one it puts a task under or links a task to.
 fn tasks_changed(undo: &Value, changed: &mut Vec<Uuid>, parents: &mut Vec<Uuid>) {
     let id = |value: &Value, key: &str| Uuid::parse_str(&field(value, key)).ok();
+    changed.extend(removed(undo));
     match undo.get("kind").and_then(Value::as_str) {
         Some(merges::MANY) => {
             for step in undo["steps"].as_array().into_iter().flatten() {
@@ -1797,12 +1804,11 @@ fn tasks_changed(undo: &Value, changed: &mut Vec<Uuid>, parents: &mut Vec<Uuid>)
         }
         Some("task") => {
             changed.extend(id(undo, "id"));
-            changed.extend(uuids(undo.get("spawned")));
             parents.extend(id(&undo["attrs"], "parent_id"));
         }
         _ => {
-            if let Some((parent, waiting)) = merges::recreates(undo) {
-                parents.extend(parent);
+            if let Some((links, waiting)) = merges::recreates(undo) {
+                parents.extend(links);
                 changed.extend(waiting);
             }
         }
@@ -1833,6 +1839,7 @@ pub(super) async fn undo(
     let (mut changed, mut parents) = (Vec::new(), Vec::new());
     tasks_changed(&undo, &mut changed, &mut parents);
     if !changed.is_empty() {
+        changed.extend(tasks::below(conn, ws.account_id, &removed(&undo)).await?);
         tasks::lock_with_parents(conn, ws.account_id, &changed, &parents).await?;
     }
     if let Some(expected) = undo.get("stamp").filter(|s| !s.is_null()) {
@@ -2026,10 +2033,16 @@ async fn revert(
             }
         }
         Some("destroy_tasks") => {
+            // This kind has no stamp.
+            let made = removed(undo);
+            let below = tasks::below(conn, account, &made).await?;
+            if below.iter().any(|id| !made.contains(id)) {
+                return Err(refused(EDITED_SINCE));
+            }
             let kept: Vec<Uuid> =
                 sqlx::query_scalar("SELECT id FROM tasks WHERE account_id = $1 AND id = ANY($2)")
                     .bind(account)
-                    .bind(uuids(undo.get("ids")))
+                    .bind(made)
                     .fetch_all(&mut *conn)
                     .await?;
             for task in kept {

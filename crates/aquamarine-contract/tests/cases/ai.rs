@@ -39,6 +39,15 @@ pub const CASES: &[Case] = &[
     case("ai/action-refusals", action_refusals),
     case("ai/extension-record-undo", extension_record_undo),
     case("ai/task-edit-meanwhile", task_edit_meanwhile),
+    case("ai/undo-keeps-subtasks-added-since", undo_keeps_subtasks),
+    case(
+        "ai/undo-completion-keeps-subtasks-added-since",
+        undo_completion_keeps_subtasks,
+    ),
+    case(
+        "ai/undo-merge-after-linked-tasks-are-gone",
+        undo_merge_linked_gone,
+    ),
     case("ai/project-undo", project_undo),
     case("ai/task-from-a-note-line", task_from_note_line),
     case("ai/orphan-action-refused", orphan_action_refused),
@@ -3140,6 +3149,230 @@ fn task_edit_meanwhile(env: &Env) -> Outcome {
     meanwhile(env, "tasks", &old, &nest, || undo(change))?.same("/status", json!("undone"))?;
     ws.get(&format!("/tasks/{task}"))?
         .same("/parent_id", json!(corner))
+}
+
+const EDITED_SINCE: &str = "This was edited after the change, so undo would lose that edit.";
+
+/// For `meanwhile`: puts a new subtask under the task it holds.
+pub(super) fn add_subtask(ws: &Workspace) -> String {
+    format!(
+        "INSERT INTO tasks (account_id, title, parent_id, created_at, updated_at) \
+         VALUES ('{}', 'Mine', $1, now(), now())",
+        ws.account_id
+    )
+}
+
+/// Undoing a task the assistant made is refused while a task that the change
+/// didn't make is under it, and deletes neither.
+fn undo_keeps_subtasks(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let lee = super::notifications::second_member(env, &ws)?;
+    let (_, run) = conversation(&ws)?;
+    let made = |title: &str, parent: Option<&String>| -> Result<(Uuid, String), String> {
+        let args = json!({ "title": title, "parent_id": parent });
+        let change = proposed(&ws, run, "tasks_create", args)?;
+        let applied = ws.post(&format!("/ai/actions/{change}/apply"), json!({}))?;
+        applied.same("/status", json!("applied"))?;
+        Ok((change, aquamarine_contract::id_of(applied.at("/result"))?))
+    };
+    let undo = |change: Uuid| ws.post(&format!("/ai/actions/{change}/undo"), json!({}));
+    let under = |task: &String, parent: &String| {
+        ws.get(&format!("/tasks/{task}"))?
+            .same("/parent_id", json!(parent))
+    };
+    let gone = |task: &String| ws.get(&format!("/tasks/{task}"))?.status(404);
+
+    for how in ["added", "moved", "done", "by another member"] {
+        let (change, task) = made(&format!("Trip, {how}"), None)?;
+        let sub = json!({ "title": "Mine", "parent_id": task });
+        let mine = match how {
+            "moved" => {
+                let mine = ws.create("/tasks", json!({ "title": "Mine" }))?;
+                ws.patch(&format!("/tasks/{mine}"), json!({ "parent_id": task }))?
+                    .ok()?;
+                mine
+            }
+            "by another member" => lee.create("/tasks", sub)?,
+            _ => ws.create("/tasks", sub)?,
+        };
+        if how == "done" {
+            ws.post(&format!("/tasks/{mine}/complete"), json!({}))?
+                .ok()?;
+        }
+        undo(change)?
+            .refused(409, EDITED_SINCE)
+            .and_then(|()| under(&mine, &task))
+            .map_err(|e| format!("{how}: {e}"))?;
+        lee.post(&format!("/ai/actions/{change}/undo"), json!({}))?
+            .status(404)?;
+        // Without it, the task is as the assistant made it.
+        ws.delete(&format!("/tasks/{mine}"))?.status(204)?;
+        undo(change)?.same("/status", json!("undone"))?;
+        gone(&task)?;
+    }
+
+    let (change, task) = made("Added meanwhile", None)?;
+    meanwhile(env, "tasks", &task, &add_subtask(&ws), || undo(change))?
+        .refused(409, EDITED_SINCE)?;
+    ws.get(&format!("/tasks/{task}"))?
+        .same("/subtasks/0/title", json!("Mine"))?;
+
+    // A set that made the task and a subtask of it.
+    for mine in [false, true] {
+        let (first, task) = made(&format!("Party, {mine}"), None)?;
+        let (second, sub) = made(&format!("Cake, {mine}"), Some(&task))?;
+        undo(first)?.refused(409, EDITED_SINCE)?;
+        if mine {
+            ws.create("/tasks", json!({ "title": "Mine", "parent_id": task }))?;
+        }
+        let undone = ws.post(
+            "/ai/actions/batch",
+            json!({ "ids": [first, second], "decision": "undo", "together": true }),
+        )?;
+        let want = vec![json!(if mine { 409 } else { 200 }), json!(200)];
+        if undone.pluck("/results", "status") != want {
+            return Err(format!("set undone, {mine}: {}", undone.at("/results")));
+        }
+        gone(&sub)?;
+        if mine {
+            ws.get(&format!("/tasks/{task}"))?
+                .same("/subtasks_total", json!(1))?;
+        } else {
+            gone(&task)?;
+        }
+    }
+    Ok(())
+}
+
+/// Undoing a completion takes back the next occurrence with the subtasks
+/// copied to it, unless one of them was changed or another was added.
+fn undo_completion_keeps_subtasks(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let (_, run) = conversation(&ws)?;
+    for (tool, how) in [
+        ("tasks_complete", "untouched"),
+        ("tasks_update", "untouched"),
+        ("tasks_complete", "first one's subtask deleted"),
+        ("tasks_complete", "added"),
+        ("tasks_update", "added"),
+        ("tasks_complete", "copy ticked"),
+        ("tasks_complete", "added meanwhile"),
+        ("tasks_complete", "copy renamed meanwhile"),
+    ] {
+        let title = format!("Mow, {tool}, {how}");
+        let task = ws.create(
+            "/tasks",
+            json!({ "title": title, "recurrence": "weekly", "due_on": "2026-12-28" }),
+        )?;
+        let edges = ws.create("/tasks", json!({ "title": "Edges", "parent_id": task }))?;
+        let args = match tool {
+            "tasks_update" => json!({ "id": task, "status": "wont_do" }),
+            _ => json!({ "id": task }),
+        };
+        let change = proposed(&ws, run, tool, args)?;
+        ws.post(&format!("/ai/actions/{change}/apply"), json!({}))?
+            .same("/status", json!("applied"))?;
+        let next = env
+            .insert(
+                sqlx::query("SELECT id FROM tasks WHERE spawned_from_id = $1::text::uuid")
+                    .bind(task.clone()),
+            )?
+            .to_string();
+        let copy =
+            aquamarine_contract::id_of(ws.get(&format!("/tasks/{next}"))?.at("/subtasks/0"))?;
+        let undo = || ws.post(&format!("/ai/actions/{change}/undo"), json!({}));
+        let undone = match how {
+            "first one's subtask deleted" => {
+                ws.delete(&format!("/tasks/{edges}"))?.status(204)?;
+                undo()?
+            }
+            "added" => {
+                ws.create("/tasks", json!({ "title": "Mine", "parent_id": next }))?;
+                undo()?
+            }
+            "copy ticked" => {
+                ws.post(&format!("/tasks/{copy}/complete"), json!({}))?
+                    .ok()?;
+                undo()?
+            }
+            "added meanwhile" => meanwhile(env, "tasks", &next, &add_subtask(&ws), undo)?,
+            "copy renamed meanwhile" => meanwhile(
+                env,
+                "tasks",
+                &copy,
+                "UPDATE tasks SET title = 'Mine', updated_at = now() WHERE id = $1",
+                undo,
+            )?,
+            _ => undo()?,
+        };
+        let kept = ws.get(&format!("/tasks/{next}"))?;
+        let first = ws.get(&format!("/tasks/{task}"))?;
+        if how == "untouched" || how == "first one's subtask deleted" {
+            undone
+                .same("/status", json!("undone"))
+                .and_then(|()| kept.status(404))
+                .and_then(|()| ws.get(&format!("/tasks/{copy}"))?.status(404))
+                .and_then(|()| first.same("/status", json!("inbox")))
+        } else {
+            let subtasks = if how.starts_with("added") { 2 } else { 1 };
+            undone
+                .refused(409, EDITED_SINCE)
+                .and_then(|()| kept.same("/subtasks_total", json!(subtasks)))
+        }
+        .map_err(|e| format!("{tool}, {how}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Undoing a merge brings the merged task back without the task it repeats
+/// and those it waited on that were deleted since, and with those still there.
+fn undo_merge_linked_gone(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let (_, run) = conversation(&ws)?;
+    for deleted in [false, true] {
+        let first = ws.create(
+            "/tasks",
+            json!({ "title": "Pay rent", "recurrence": "monthly", "due_on": "2026-12-28" }),
+        )?;
+        ws.post(&format!("/tasks/{first}/complete"), json!({}))?
+            .ok()?;
+        let next = env
+            .insert(
+                sqlx::query("SELECT id FROM tasks WHERE spawned_from_id = $1::text::uuid")
+                    .bind(first.clone()),
+            )?
+            .to_string();
+        let paid = ws.create("/tasks", json!({ "title": "Get paid" }))?;
+        ws.patch(&format!("/tasks/{next}"), json!({ "blocked_by": [paid] }))?
+            .ok()?;
+        let kept = ws.create("/tasks", json!({ "title": "Rent" }))?;
+        let merge = proposed(&ws, run, "tasks_merge", json!({ "id": kept, "from": next }))?;
+        ws.post(&format!("/ai/actions/{merge}/apply"), json!({}))?
+            .same("/status", json!("applied"))?;
+        if deleted {
+            for task in [&first, &paid] {
+                ws.delete(&format!("/tasks/{task}"))?.status(204)?;
+            }
+        }
+        ws.post(&format!("/ai/actions/{merge}/undo"), json!({}))?
+            .same("/status", json!("undone"))
+            .map_err(|e| format!("deleted {deleted}: {e}"))?;
+        let back = ws.get(&format!("/tasks/{next}"))?;
+        back.same("/title", json!("Pay rent"))?;
+        let from: Option<String> = env.scalar(
+            sqlx::query_scalar("SELECT spawned_from_id::text FROM tasks WHERE id = $1::text::uuid")
+                .bind(next.clone()),
+        )?;
+        if deleted {
+            back.same("/blocked_by", json!([]))?;
+        } else {
+            back.same("/blocked_by", json!([paid]))?;
+        }
+        if from != (!deleted).then_some(first) {
+            return Err(format!("deleted {deleted}: repeats {from:?}"));
+        }
+    }
+    Ok(())
 }
 
 /// Undoing a project the assistant made deletes it, unless tasks were put

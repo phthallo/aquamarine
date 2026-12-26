@@ -92,7 +92,7 @@ The new task reaches the device with the next sync ([records and sync](../founda
 
 **Other devices and members.** All see the new task within 30 seconds of the completion being accepted.
 
-**History and undo.** No undo from the check button: the "Task done" note has no "Undo" for a repeating task. Reopening it does take back the occurrence completing made, unless that one was edited (see Edge cases). The AI's undo of a completion removes the occurrence it made ([proposed actions](../ai/proposed-actions.md)).
+**History and undo.** No undo from the check button: the "Task done" note has no "Undo" for a repeating task. Reopening it does take back the occurrence completing made, unless that one was edited (see Edge cases). The AI's undo of a completion removes the occurrence it made, with the subtasks copied to it. It is refused when the occurrence or one of those subtasks was changed since, or a subtask was added ([proposed actions](../ai/proposed-actions.md)).
 
 **Containers.** The new task stays in the same project.
 
