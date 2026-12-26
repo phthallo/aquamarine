@@ -1014,7 +1014,10 @@ The row looks like the app's own tabs. Under Settings > Appearance > Tabs
 the person chooses the look: in Text, tabs that don't fit go into a More
 menu; in Tiles, every tab shows in a grid with its icon. On a phone, tiles
 that would take more than two lines take one line that scrolls sideways,
-except on e-ink. Left, Right, Home and End move between the tabs, and Up and
+except on e-ink. On the page that a collection's
+[listing](api.md) names, the app shows a row that has a tab for the path `""`
+as the first tabs of its own row, before the person's saved views, and not in
+your page. Left, Right, Home and End move between the tabs, and Up and
 Down do as well in the grid. Choosing a tab by click adds a step to the
 history; these keys replace the current one.
 

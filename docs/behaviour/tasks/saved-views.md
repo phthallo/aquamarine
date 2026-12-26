@@ -4,39 +4,52 @@
 
 A saved view shows one source as a table, board, gallery, timeline, calendar or chart. The source is the member's tasks, notes, calendar events or one extension collection. Each view keeps its own settings: the kind, the field a board or chart groups by, the date fields, the table's columns, the card's second line, the gallery picture, the sort, and for tasks a [task filter](task-filters.md) or for events a tag. Views belong to the member who made them and follow that member to other devices. Other members of the workspace do not see them.
 
-A view opens as a tab (`view/<id>`), in a pane through the Saved view widget, or from the palette. A tasks or events view can also be a calendar feed: a secret link that any calendar app can subscribe to.
+Saved views are tabs in the row under the heading of the screen they belong to, after that screen's own tabs:
+
+| Screen | Its own tabs | The saved views after them | Address of an open view |
+|---|---|---|---|
+| Lists ([task views](task-views.md)) | "All", "Unscheduled", each active project | Every view of tasks | `tasks/view/<id>` |
+| A collection ([collections](../extensions/collections.md)) | "All", or the tabs the extension gives its list | Every view of that collection | `collections/<extension>/<collection>/<id>` |
+| A tag ([tags](../settings/tags.md#the-tags-own-page)) | "All" | Every view narrowed to that tag, whatever its source | `tag/<name>/view/<id>` |
+
+A view also opens on its own page (`view/<id>`), in a pane through the Saved view widget, or from the palette. A tasks or events view can also be a calendar feed: a secret link that any calendar app can subscribe to.
 
 ## The simple case
 
-The member is on Lists with the tag `work` filtered and opens ⋯ › "Save as view". The dialog has the tasks source and the board kind already chosen. They type "Work board" and press "Save". A tab "Work board" opens with the open `work` tasks in columns by board column, and the notice "Saved view Work board" offers Undo. They open "Display", choose "Table", and the same tasks show as rows. Ctrl+Z puts the board back.
+The member is on Lists in the Kanban view with the tag `work` filtered and presses "+" ("Add a view") at the end of the row of tabs, then "New view". The dialog has the board kind already chosen. They type "Work board" and press "Save". A tab "Work board" is added to the row and opens with the open `work` tasks in columns by board column, and the notice "Saved view Work board" offers Undo. They open "Display", choose "Table", and the same tasks show as rows. Ctrl+Z puts the board back.
 
 ## The interaction, event by event
 
 ### Starting
 
 - **Palette:** "New view" opens the new view dialog; "Saved views" opens the list of views; each view is a row by its name.
-- **Lists:** ⋯ › "Save as view" opens the dialog with the tasks source, the kind closest to the current one (board for Board, calendar for Calendar, table otherwise) and the current filter. ⋯ › "Saved views" opens the list.
+- **"+" ("Add a view")** at the end of the row of tabs opens the new view dialog. On Lists it first opens a menu with "New view" and "New project"; the dialog then starts from the kind closest to the current one (board for Kanban, calendar for Calendar, table otherwise) and the current filter. On a collection the view is of that collection, and on a tag's page it is narrowed to the tag. With 100 views the app says so and opens no dialog.
+- **A tab** opens its view under the same heading and row, with a step in the history. Ctrl+click (⌘+click on a Mac) and middle-click open it in a new tab of the app. The arrow keys, Home and End choose a tab, which opens once the keys have rested for 150 ms and takes the place of the last step.
+- **Lists:** ⋯ › "Saved views" opens the list.
 - **Saved view widget:** with no view picked, the widget lists the member's views to pick from, or "No saved views" with "New view". The pick is kept in the widget's layout (`view_id`).
-
 - **Extension blueprints:** an extension's blueprint can add saved views through its change set, undone with the rest of it ([templates from extensions](../notes/templates.md#templates-from-extensions)).
 
-The new view dialog asks for the source ("Shows"), the kind ("As") and a name. The name defaults to the source's name.
+The new view dialog asks for the source ("Shows"), the kind ("As") and a name. On Lists and a collection there is one source, so it isn't asked for. The name defaults to the source's name, or with one source to the kind's.
 
 ### Ending at once
 
 Closing the dialog saves nothing. A view whose extension is off or uninstalled shows "Turn on the extension that keeps <collection> to see this view." and keeps its settings, so it works again when the extension is back.
 
+A view that isn't on this device says "This view was deleted" once the server has answered, and "This view can't be loaded" offline.
+
 ### Becoming extended
 
-- **Display** (header): the six kinds in a grid, then only the settings the chosen kind reads: columns for a table; "Group by" for a board; "Bars by" and "Value" (count or the sum of a number field) for a chart; "Card shows" for a board or gallery; "Picture" for a gallery whose collection has an image field; "Date" for a calendar; "Starts" and "Ends" for a timeline; and "Sort". Each change applies at once with no notice, and Ctrl+Z undoes it.
+- **Display** (at the end of the row of tabs, or in the header of the view's own page): the six kinds in a grid, then only the settings the chosen kind reads: columns for a table; "Group by" for a board; "Bars by" and "Value" (count or the sum of a number field) for a chart; "Card shows" for a board or gallery; "Picture" for a gallery whose collection has an image field; "Date" for a calendar; "Starts" and "Ends" for a timeline; and "Sort". Each change applies at once with no notice, and Ctrl+Z undoes it.
 - **Timeline titles:** a title sits inside its bar when it fits there on one line. Otherwise it shows after the bar, or before the bar when there is no room after it. A title too long for any of the three wraps in the widest one. Titles are measured again when the tile is resized. A finished item's bar is an outline with no fill, and its title is struck through. The bar of an item that starts before the first day shown or ends after the last one has no border and square corners at that end. A screen reader hears the title, the item's dates, and "done" when it is finished. In a widget the dates shown come first and the arrows are at the right. The heading names the first and last day shown with their months, such as "21 to 27 Dec" or "21 Dec to 3 Jan 2027", in the member's date format. Pressing the bar or its title opens the item.
-- **Filter** (tasks only): the [task filter](task-filters.md) bar, kept with the view.
+- **Filter** (beside Display): for tasks, the [task filter](task-filters.md) bar. For notes, events and records, one tag, and for notes and records one choice of each field that has choices or is a checkbox. It is kept with the view. On a tag's page the tag is fixed and isn't shown.
 - **Board drag:** a card dragged, or moved with M and the arrow keys, to another column changes the grouped field. For tasks that is status, priority, board column or project, with the same rules as Lists' board. For an extension collection it is a field with choices or a checkbox. Notes and events cannot be moved. Undo puts the value back.
-- **⋯ menu:** Rename, Calendar feed (tasks and events), Delete view, and New task or New note for those sources.
+- **⋯ menu** ("<name> actions", and a right-click on the tab): Rename, Duplicate, Calendar feed (tasks and events) and Delete. A view on its own page also has New task or New note for those sources.
 
 ### Finishing
 
-Delete view removes the view and stops its feed, and the notice offers Undo, which restores both. A feed restored this way keeps its old link.
+Delete removes the view and stops its feed, and the notice offers Undo, which restores both. A feed restored this way keeps its old link. When the deleted view is open in a row of tabs, the row's first tab opens in its place. When another device deleted it, the app also says "<name> was deleted".
+
+When a tag is renamed, the views narrowed to it follow. A view open on the tag's page stays open on the page of the new name, also when another device renamed the tag.
 
 ## Calendar feed
 
@@ -56,14 +69,15 @@ Delete view removes the view and stops its feed, and the notice offers Undo, whi
 
 ## Design choice
 
-The settings live in one "Display" menu in the header (option C). Two other options were drawn: a settings panel beside the view (A), and a second toolbar row with a control for each setting (B). C was picked because:
+The settings live in one "Display" menu (option C). Two other options were drawn: a settings panel beside the view (A), and a second toolbar row with a control for each setting (B). C was picked because:
 
-- the header stays one row at every size, so a one-third tile keeps its height for the items;
+- the controls stay one row at every size, so a one-third tile keeps its height for the items;
 - the menu shows only the settings the current kind reads, where B shows controls that do nothing for some kinds;
 - the six kinds show as a grid of icons with their names, which needs no explanation beside it.
 
 ## Limits
 
+- The row of tabs is one line in both looks. What doesn't fit goes under "More", and the chosen tab always shows. A name is cut at 220 px, or sooner in a narrow pane; its tooltip has it whole.
 - 100 saved views per member, and 60,000 characters for all of them together.
 - A board or chart shows 30 groups; the rest join one "Other" group, which takes no drops.
 - Rows show 50 at a time, with "Show more".
@@ -71,7 +85,7 @@ The settings live in one "Display" menu in the header (option C). Two other opti
 
 ## Where it lives
 
-- `clients/app/src/views/generic/` (screen, widget and palette commands, record view, sources, saved, model, view items)
+- `clients/app/src/views/generic/` (the row of tabs in `view_tabs.tsx`, screen, widget and palette commands, record view, sources, saved, model, view items)
 - `crates/aquamarine-core/src/views.rs` (the task filter the feed applies), `ics.rs`
 - `crates/aquamarine-server/src/routes/view_feeds.rs`, migration `20261219041000`
-- Proof: `saved_views.test.tsx`, `view_model.test.ts`, `extension_crud_views.test.ts`, `task_filters.test.tsx` (cases shared with `views_cases.json`); `cargo test -p aquamarine-core views ics`; `cargo test -p aquamarine-server view_feed`; contract cases `view_feeds/*`.
+- Proof: `saved_views.test.tsx`, `collections.test.tsx`, `view_model.test.ts`, `extension_crud_views.test.ts`, `task_filters.test.tsx` (cases shared with `views_cases.json`); `cargo test -p aquamarine-core views ics`; `cargo test -p aquamarine-server view_feed`; contract cases `view_feeds/*`.

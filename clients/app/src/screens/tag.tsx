@@ -20,6 +20,7 @@ import { iconElement } from "../extensions/icons";
 import { openRecord } from "./open_reference";
 import { tagRoute } from "./routes";
 import { isClosed } from "../task_status";
+import type { SavedView } from "../views/generic/types";
 import { retagViews, savedViews, viewTag } from "../views/generic/saved";
 import { OpenView, openFromTab, viewPanel, ViewTabs, type Pick } from "../views/generic/view_tabs";
 
@@ -138,7 +139,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
 
 // The tag's page as the first tab, then the saved views narrowed to the tag.
 // In a pane (`main` false) a view opens in the pane.
-function TagPage(props: { store: Store; nav: Nav; name: string; main: boolean; saved: Accessor<string | null>; setSaved: (id: string | null) => void }) {
+function TagPage(props: { store: Store; nav: Nav; name: string; main: boolean; saved: Accessor<string | null>; setSaved: (id: string | null) => void; onRename: (name: string) => void }) {
   const store = useStore(props.store);
   const views = createMemo(() => (store(), savedViews(props.store).filter((v) => viewTag(v) === props.name)));
   const [slot, setSlot] = createSignal<HTMLElement>();
@@ -149,12 +150,20 @@ function TagPage(props: { store: Store; nav: Nav; name: string; main: boolean; s
     if (props.main) openFromTab(props.nav, routeOf(id), how);
     else props.setSaved(id === ALL ? null : id);
   };
+  // Renamed on another device: the open view has the new name.
+  const follow = (view: SavedView) => {
+    const name = viewTag(view);
+    if (!name) return false;
+    if (props.main) openFromTab(props.nav, `${tagRoute(name)}/view/${view.id}`, { replace: true, now: true });
+    else props.onRename(name);
+    return true;
+  };
   return (
     <>
       <header>
         <h1 class="repeats-bar"><span data-tag-menu={props.name}>#{props.name}</span></h1>
       </header>
-      <ViewTabs store={props.store} nav={props.nav} id={tabsId} label={`#${props.name}`} own={[{ id: ALL, label: "All", icon: Tag }]} views={views()} value={value()} onPick={pick}
+      <ViewTabs store={props.store} nav={props.nav} id={tabsId} label={`#${props.name}`} own={[{ id: ALL, label: "All", icon: Tag }]} views={views()} value={value()} onPick={pick} onLeft={follow}
         onNewTab={(id) => props.nav.openTab(routeOf(id))} preset={() => ({})} tag={props.name} controls={setSlot} />
       <div {...viewPanel(tabsId, value())}>
         <Show when={props.saved()} fallback={<TagSummary store={props.store} nav={props.nav} name={props.name} />}>
@@ -167,14 +176,16 @@ function TagPage(props: { store: Store; nav: Nav; name: string; main: boolean; s
 
 const ALL = "all";
 
-export function tagScreen(store: Store, nav: Nav, name: string, { main = false, saved }: { main?: boolean; saved?: string | undefined } = {}): Screen {
+// `onRename` tells a pane, which has no address, the tag's new name.
+export function tagScreen(store: Store, nav: Nav, tag: string, { main = false, saved, onRename }: { main?: boolean; saved?: string | undefined; onRename?: ((name: string) => void) | undefined } = {}): Screen {
+  const [name, setName] = createSignal(tag);
   const [open, setOpen] = createSignal(saved ?? null);
-  const screen = mountScreen(() => <TagPage store={store} nav={nav} name={name} main={main} saved={open} setSaved={setOpen} />);
+  const screen = mountScreen(() => <TagPage store={store} nav={nav} name={name()} main={main} saved={open} setSaved={setOpen} onRename={(next) => { setName(next); onRename?.(next); }} />);
   return {
     ...screen,
     show(route) {
       const [head, tag, view, id] = route.split("/");
-      if (head !== "tag" || decodeURIComponent(tag ?? "") !== name) return false;
+      if (head !== "tag" || decodeURIComponent(tag ?? "") !== name()) return false;
       setOpen(view === "view" && id ? id : null);
       return true;
     }

@@ -8,8 +8,9 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { ViewEntry } from "../extensions/host";
 import { hostFor } from "../extensions/hosts";
+import { EXTENSION_ICONS } from "../extensions/icons";
 import { keptViews } from "../extensions/kept_views";
-import { viewRoute } from "../ext_routes";
+import { parseExtRoute, viewRoute } from "../ext_routes";
 import type { MenuEntry } from "../actions/action";
 import { extensionSettings } from "../actions/extension";
 import { ActionMenuItems } from "../actions/menu";
@@ -20,7 +21,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/ui/dro
 import { IconButton } from "~/ui/icon-button";
 import { TabMenuItem } from "~/ui/tab_menu_item";
 import { savedViews } from "../views/generic/saved";
-import { openFromTab, viewPanel, ViewTabs } from "../views/generic/view_tabs";
+import { openFromTab, viewPanel, ViewTabs, type OwnTab, type Pick } from "../views/generic/view_tabs";
 import { sameSource, type ViewSource } from "../views/generic/types";
 
 import "../styles/collections.css";
@@ -49,6 +50,27 @@ const openInNewTab = (nav: Nav, route: string) => ({ label: "Open in new tab", g
 const ALL = "all";
 const TABS = "collection";
 export const collectionPanel = (value = ALL) => viewPanel(TABS, value);
+
+// A tab an extension's list has of its own, such as Unread in Saved.
+export interface ListTab { path: string; label: string; icon: string; count: string; disabled: boolean }
+const PATH = "path/";
+export const listTabId = (path: string) => (path ? PATH + path : ALL);
+
+// The row with the tabs of the list itself, which one of them opens. A row in
+// a record's page has no tab for the list.
+const listRow = (root: ParentNode, path: string) => [...root.querySelectorAll<HTMLElement>(".tab-row")].find((row) => {
+  const paths = [...row.querySelectorAll<HTMLElement>('[role="tab"]')].map((t) => t.dataset.go);
+  return paths.includes("") && paths.includes(path);
+});
+
+export function listTabs(html: string, path: string): ListTab[] {
+  const root = document.createElement("template");
+  root.innerHTML = html;
+  return [...listRow(root.content, path)?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []].map((t) => ({
+    path: t.dataset.go!, label: t.querySelector(".tab-label")?.textContent ?? "", icon: t.querySelector<HTMLElement>(".tab-icon")?.dataset.icon ?? "",
+    count: t.querySelector(".count")?.textContent ?? "", disabled: t.disabled
+  }));
+}
 
 // The route of one collection's own list, or of a saved view over it.
 export const collectionViewRoute = (extensionId: string, collection: string, id: string) => `collections/${extensionId}/${collection}/${id}`;
@@ -92,17 +114,30 @@ export function CollectionHead(props: { store: Store; nav: Nav; current: string;
   );
 }
 
-// One collection's heading, and the row of its list and its saved views.
-export function CollectionTabs(props: { store: Store; nav: Nav; extensionId: string; collection: string; label: string; route: string; saved?: string | undefined; controls?: (el: HTMLElement) => void; children?: JSX.Element }) {
+// One collection's heading, and the row of its list, the `tabs` its extension
+// gives that list, and its saved views. `value` is the id of the chosen tab.
+export function CollectionTabs(props: { store: Store; nav: Nav; extensionId: string; collection: string; label: string; route: string; tabs?: ListTab[] | undefined; value?: string | undefined; onPick?: ((path: string, how: Pick) => void) | undefined; controls?: (el: HTMLElement) => void; children?: JSX.Element }) {
   const store = useStore(props.store);
   const source = (): ViewSource => ({ kind: "records", extension: props.extensionId, collection: props.collection });
   const views = createMemo(() => (store(), savedViews(props.store).filter((v) => sameSource(v.source, source()))));
-  const routeOf = (id: string) => (id === ALL ? props.route : collectionViewRoute(props.extensionId, props.collection, id));
+  const own = (): OwnTab[] => (props.tabs?.length ? props.tabs.map((t) => ({ id: listTabId(t.path), label: t.label, icon: Object.hasOwn(EXTENSION_ICONS, t.icon) ? EXTENSION_ICONS[t.icon] : undefined, count: t.count, disabled: t.disabled })) : [{ id: ALL, label: "All", icon: COLLECTIONS.icon }]);
+  const pathOf = (id: string) => (id === ALL ? "" : id.startsWith(PATH) ? id.slice(PATH.length) : null);
+  const routeOf = (id: string) => {
+    const path = pathOf(id);
+    if (path === null) return collectionViewRoute(props.extensionId, props.collection, id);
+    const at = parseExtRoute(props.route);
+    return viewRoute(at.extensionId, at.viewId, path);
+  };
+  const pick = (id: string, how: Pick) => {
+    const path = pathOf(id);
+    if (path !== null && props.onPick) props.onPick(path, how);
+    else openFromTab(props.nav, routeOf(id), how);
+  };
   return (
     <>
       <CollectionHead store={props.store} nav={props.nav} current={props.route} label={props.label}>{props.children}</CollectionHead>
-      <ViewTabs store={props.store} nav={props.nav} id={TABS} label={props.label} own={[{ id: ALL, label: "All", icon: COLLECTIONS.icon }]} views={views()} value={props.saved ?? ALL}
-        onPick={(id, how) => openFromTab(props.nav, routeOf(id), how)} onNewTab={(id) => props.nav.openTab(routeOf(id))}
+      <ViewTabs store={props.store} nav={props.nav} id={TABS} label={props.label} own={own()} views={views()} value={props.value ?? ALL}
+        onPick={pick} onNewTab={(id) => props.nav.openTab(routeOf(id))}
         sources={[source()]} preset={() => ({ source: source() })} controls={(el) => props.controls?.(el)} />
     </>
   );
@@ -125,15 +160,21 @@ export function CollectionActions(props: { store: Store; nav: Nav; view: ListedV
   );
 }
 
-// The view's HTML without what the heading above it already shows: its own
-// title, and its button for the form that New opens. Hidden, not removed, so
-// the button's key still works. Its other buttons join the row with the search.
-export function underTabs(html: string, form: string | undefined) {
+// The view's HTML without what the heading and the tabs above it already show:
+// the list's tabs, its title, and its button for the form that New opens. That
+// one is hidden, not removed, so its key still works. Its other buttons join
+// the row with the search.
+export function underTabs(html: string, path: string, form: string | undefined) {
   const root = document.createElement("template");
   root.innerHTML = html;
+  const row = listRow(root.content, path);
+  // The styles for the top level of a view also apply in the tabs' panel.
+  const panel = row?.querySelector('[role="tab"]')?.getAttribute("aria-controls");
+  if (panel) root.content.getElementById(panel)?.classList.add("ext-html");
+  row?.remove();
   const top = [...root.content.children];
   const header = top.find((el): el is HTMLElement => el.matches("header:not(.ext-profile, .ext-record-head)"));
-  if (!header) return html;
+  if (!header) return root.innerHTML;
   for (const el of header.querySelectorAll<HTMLElement>("h1, [data-go]")) el.hidden ||= el.matches("h1") || el.dataset.go === form;
   const shows = (el: Element | null | undefined) => !!el?.querySelector(":is(button, summary, input, select, p):not([hidden])");
   const actions = header.querySelector(":scope > .actions");

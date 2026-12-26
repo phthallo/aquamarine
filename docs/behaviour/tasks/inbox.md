@@ -4,11 +4,11 @@
 
 Unscheduled is not a place the user puts tasks. It is a status (stored as `inbox`): every open task with no scheduled time is unscheduled, and every task that gets a scheduled time leaves it. The server sets the status each time a task is saved. A task's due date, project and tags do not matter.
 
-There is no Unscheduled screen. Unscheduled tasks are the status filter "Unscheduled" of the Lists screen. They are shown as a count on the project row's "Unscheduled" chip, as "Unscheduled" in the cards layout of Today and in the Counts pane widget. Each opens the Lists screen in the list view filtered to the status `inbox`, with the same task cards as any other filter ([task views](task-views.md)). Writing in the tray's write box puts tasks in fastest: a line written as "- [ ] task", or a message turned into a task with "Make it a task", is split into tasks and each line is read with the title rules ([title parsing](title-parsing.md)). Ctrl+N (Alt+N in the web app) docks that tray. It writes to the day's note and can also make tasks ([quick capture](../shell/quick-capture.md)).
+There is no Unscheduled screen. Unscheduled tasks are the status filter "Unscheduled" of the Lists screen. They are shown as a count on Lists' "Unscheduled" tab, as "Unscheduled" in the cards layout of Today and in the Counts pane widget. Each opens the Lists screen in the list view filtered to the status `inbox`, with the same task cards as any other filter ([task views](task-views.md)). Writing in the tray's write box puts tasks in fastest: a line written as "- [ ] task", or a message turned into a task with "Make it a task", is split into tasks and each line is read with the title rules ([title parsing](title-parsing.md)). Ctrl+N (Alt+N in the web app) docks that tray. It writes to the day's note and can also make tasks ([quick capture](../shell/quick-capture.md)).
 
 ## The simple case
 
-The user presses Ctrl+N and, in the tray's write box, types "Call the dentist tomorrow 15m #home" and presses Enter. With the AI off, the message shows "Make it a task"; they click it. The "Unscheduled" chip's count goes up by one at once. A moment later the local task is replaced by the parsed task, "Call the dentist", due tomorrow, 15 minutes, tag "home". It is still unscheduled, because it has a due date but no scheduled time.
+The user presses Ctrl+N and, in the tray's write box, types "Call the dentist tomorrow 15m #home" and presses Enter. With the AI off, the message shows "Make it a task"; they click it. The "Unscheduled" tab's count goes up by one at once. A moment later the local task is replaced by the parsed task, "Call the dentist", due tomorrow, 15 minutes, tag "home". It is still unscheduled, because it has a due date but no scheduled time.
 
 ## The interaction, event by event
 
@@ -30,10 +30,10 @@ A task becomes unscheduled when the user:
 
 - **Captures.** The tray's write box (Ctrl+N, Alt+N in the web app, the "Capture" button or the palette entry "Capture"), the browser extension, Slack, the Android app or the API ([quick capture](../shell/quick-capture.md)).
 - **Saves a task without a scheduled time** in the task editor ([task editor](task-editor.md)), or with "New task" on the Lists screen.
-- **Unschedules a task:** "Unschedule" in the task editor, clearing the "Scheduled" field, or dropping a scheduled task on the project row's "Unscheduled" chip or on a sidebar link to unscheduled tasks ([drag tasks](drag-tasks.md)).
+- **Unschedules a task:** "Unschedule" in the task editor, clearing the "Scheduled" field, or dropping a scheduled task on Lists' "Unscheduled" tab or on a sidebar link to unscheduled tasks ([drag tasks](drag-tasks.md)).
 - **Reopens a done task** that has no scheduled time ([complete, pause and reopen](complete-pause-and-reopen.md)).
 
-Unscheduled tasks are opened from the "Unscheduled" chip in the project row, the "Unscheduled" count in the cards layout of Today and in the Counts widget, the "Unscheduled" entry in the palette (also found by typing "inbox"), and an "Unscheduled" link in the sidebar (hidden until shown from a link's context menu, [sidebar](../shell/sidebar.md)). Each opens the Lists screen in the list view with the filter "Unscheduled" ([task filters](task-filters.md)). If a tab with the same route and filter keys exists, it is retargeted to the new filter and shown instead of a new tab. The old route `inbox` (in a saved tab, a pane widget or a notification link) opens the same list.
+Unscheduled tasks are opened from the "Unscheduled" tab in Lists, the "Unscheduled" count in the cards layout of Today and in the Counts widget, the "Unscheduled" entry in the palette (also found by typing "inbox"), and an "Unscheduled" link in the sidebar (hidden until shown from a link's context menu, [sidebar](../shell/sidebar.md)). Each opens the Lists screen in the list view with the filter "Unscheduled" ([task filters](task-filters.md)). If a tab with the same route and filter keys exists, it is retargeted to the new filter and shown instead of a new tab. The old route `inbox` (in a saved tab, a pane widget or a notification link) opens the same list.
 
 The list has no "Done today" section. When the workspace has no task at all, Lists shows "No tasks yet" with a "New task" button. When it has tasks but none is unscheduled, the list shows "No tasks match the filters." with "Clear filters". An unscheduled task shows any change the AI proposed for it on its card, with Accept and Skip, and Undo once accepted ([proposed actions](../ai/proposed-actions.md)).
 
@@ -124,7 +124,7 @@ The count updates as tasks arrive. Nothing marks which tasks are new.
 
 - **Due but not scheduled.** A task due today with no time is unscheduled. In the timeline layout of Today it shows in each row of free time it fits, or in "Without a time".
 - **Counts include only top-level tasks.** Subtasks never count ([subtasks](subtasks.md)).
-- **The "Unscheduled" chip count** is all unscheduled tasks, whatever the other filter parts are.
+- **The "Unscheduled" tab's count** is all unscheduled tasks, whatever the other filter parts are.
 - **A task dropped on Today** keeps its status. It gets a due date and stays unscheduled unless it was scheduled ([drag tasks](drag-tasks.md)).
 - **A scheduled task whose time is cleared** becomes unscheduled again, with its due date.
 - **Done tasks** are never unscheduled.

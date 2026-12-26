@@ -12,7 +12,7 @@ The user opens Notes. Folders at the top level come first, as one row of outline
 
 - **Switching view.** Pressing "Gallery view" or "List view" redraws the screen at once and saves the choice. In List view the Archived section shows under the tree as before; in Gallery it does not.
 - **Opening a folder.** The route changes to `pages/<id>` and the same screen shows that folder; Back returns to the level before. List view ignores the folder in the route and shows the whole tree.
-- **New items.** "New note" and "New canvas" in Gallery put the new item in the folder that is open. "New folder" and "New section" switch the screen to List view for that visit only, so the new item can be named in the tree; the saved view does not change.
+- **New items.** "New note" and "New canvas" in Gallery put the new item in the folder that is open. "New folder" and "New section" switch the screen to List view for that visit only, so the new item can be named in the tree; the saved choice of Gallery or List does not change. It has nothing to do with [saved views](../tasks/saved-views.md), whose views of notes have no tab on this screen.
 - **Card text.** The list of notes leaves bodies out, so each card asks for its note's body when it comes within 200 px of view. Until it arrives the card shows only its title and date.
 
 ## Paging on e-ink
