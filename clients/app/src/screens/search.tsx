@@ -5,7 +5,7 @@ import type { Nav, Screen } from "./shell";
 import type { Answer, SearchRecord, SearchResults } from "../types";
 import { ApiError } from "../api";
 import { errorText, undoNote } from "../notify";
-import { BookOpen, CalendarDays, FilePlus, FileText, History, MessageCircleQuestion, Plus, Repeat, Shapes, User, X } from "lucide-solid";
+import { BookOpen, CalendarDays, Circle, FilePlus, FileText, History, MessageCircleQuestion, Plus, Repeat, Shapes, User, X } from "lucide-solid";
 import { taskGlyph } from "./palette";
 import { Button, buttonVariants } from "~/ui/button";
 import { Chip } from "~/ui/chip";
@@ -25,7 +25,7 @@ import { recentRecords } from "../recent";
 import { dropUnanswered, noteSearched, noteUnanswered, searchedRecently, unansweredQuestions } from "../searches";
 import { linkedPeople, type LinkedPerson } from "../linked_people";
 import { viewRoute } from "./routes";
-import { openEvent, openFoundRecord } from "./open_reference";
+import { openEvent, openFoundRecord, openRecord } from "./open_reference";
 import { oneForSaved } from "../saved_search";
 
 const DEBOUNCE = 250;
@@ -160,7 +160,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
     let reply: Answer;
     try {
       reply = await props.store.api.ask(q).catch((e) => {
-        // No note matched.
+        // Nothing matched.
         if (e instanceof ApiError && (e.data as Partial<Answer> | null)?.unanswered) return { answer: e.message, sources: [], unanswered: true };
         throw e;
       });
@@ -183,7 +183,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
       if (mine === asked) setAsking(false);
     }
     if (!reply.unanswered) return;
-    const found = await linkedPeople(props.store, q, reply.sources.map((p) => p.id)).catch(() => []);
+    const found = await linkedPeople(props.store, q, reply.sources.filter((p) => p.type === "note").map((p) => p.id)).catch(() => []);
     if (!moved() && answer() === reply) setPeople(found);
   }
 
@@ -336,9 +336,10 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
           <article class="prose ask-answer" dir="auto" innerHTML={render(a().answer, { remoteImages: "drop", dates: true, cited: a().sources })} />
           <Show when={a().sources.length}>
             <section class="section">
-              <h2>{a().unanswered ? "Closest notes" : "Sources"}</h2>
-              <For each={a().sources}>{(p) => (
-                <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} title={noteTitle(p)} {...draggable({ type: "page", page_id: p.id }, noteTitle(p))} />
+              <h2>{a().unanswered ? "Closest matches" : "Sources"}</h2>
+              <For each={a().sources}>{(p) => (p.type === "note"
+                ? <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} title={noteTitle(p)} {...draggable({ type: "page", page_id: p.id }, noteTitle(p))} />
+                : <RecordRow onClick={() => openRecord(props.store, props.nav, "aquamarine", `${p.type}-${p.id}`)} icon={p.type === "event" ? CalendarDays : Circle} title={p.title} />
               )}</For>
             </section>
           </Show>

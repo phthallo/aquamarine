@@ -4,7 +4,9 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { searchScreen } from "../src/screens/search";
 import type { Nav } from "../src/screens/shell";
-import type { Answer, AskSettings, Page, SearchResults } from "../src/types";
+import * as calendar from "../src/screens/calendar";
+import * as taskEditor from "../src/screens/task_editor";
+import type { Answer, AskSettings, CalendarEvent, Page, SearchResults } from "../src/types";
 import type { ExtensionHost } from "../src/extensions/host";
 import { ApiError } from "../src/api";
 import { registerHost } from "../src/extensions/hosts";
@@ -177,6 +179,26 @@ describe("search", () => {
     screen.dispose!();
   });
 
+  it("lists the events and tasks an answer used, and opens each on a press", async () => {
+    const { screen, store, ask, type } = await open({});
+    const event = { id: "e1", title: "Lantern fair", starts_at: "2027-01-03T01:30:00Z", ends_at: "2027-01-03T03:00:00Z", all_day: false, tags: [], record_refs: [] } as unknown as CalendarEvent;
+    vi.spyOn(store.api, "event").mockResolvedValue(event);
+    const editEvent = vi.spyOn(calendar, "eventEditor").mockResolvedValue(false as never);
+    const editTask = vi.spyOn(taskEditor, "taskEditor").mockResolvedValue(undefined as never);
+    onTestFinished(() => { editEvent.mockRestore(); editTask.mockRestore(); screen.dispose!(); });
+    ask.mockResolvedValue({ answer: "On Sunday [Lantern fair], once [Hang the lanterns] is done.", unanswered: false, sources: [
+      { id: "e1", type: "event", title: "Lantern fair", icon: null }, { id: "t1", type: "task", title: "Hang the lanterns", icon: null }
+    ] });
+    type("When is the fair?");
+    await vi.waitFor(() => expect(screen.el.querySelector("button[type=submit]")).not.toBeNull());
+    screen.el.querySelector<HTMLButtonElement>("button[type=submit]")!.click();
+    await vi.waitFor(() => expect(section(screen.el, "Sources")).toEqual(["Lantern fair", "Hang the lanterns"]));
+    expect(screen.el.querySelector(".ask-answer")?.textContent?.trim()).toBe("On Sunday Lantern fair, once Hang the lanterns is done.");
+    for (const row of screen.el.querySelectorAll<HTMLElement>(".section button.page-row")) row.click();
+    await vi.waitFor(() => expect(editEvent).toHaveBeenCalledWith(store, { event }));
+    await vi.waitFor(() => expect(editTask).toHaveBeenCalledWith(store, { id: "t1" }));
+  });
+
   it("says nothing matches when there is no answer, and not under one", async () => {
     const { screen, ask, type } = await open({});
     const says = () => screen.el.querySelector(".search-results")!.textContent;
@@ -200,7 +222,7 @@ describe("questions Ask can't answer", () => {
   // More people than the server lists at once, the ones above last.
   const LISTED = [...Array.from({ length: 500 }, (_, i): [string, Record<string, unknown>] => [`p${i}`, { name: `Person ${i}` }]), ...PEOPLE];
   const link = (id: string) => `[@Someone](aquamarine:people/${id})`;
-  const unanswered = (bodies: string[] = []): Answer => ({ answer: "The notes do not say.", sources: bodies.map((_, i) => ({ id: `n${i}`, title: `Note ${i}`, icon: null })), unanswered: true });
+  const unanswered = (bodies: string[] = []): Answer => ({ answer: "The notes do not say.", sources: bodies.map((_, i) => ({ id: `n${i}`, type: "note", title: `Note ${i}`, icon: null })), unanswered: true });
   const noMatch = new ApiError(422, "Nothing in your notes matched.", { error: "Nothing in your notes matched.", sources: [], unanswered: true });
 
   async function begin(kept: string[] = []) {
@@ -260,7 +282,7 @@ describe("questions Ask can't answer", () => {
     await vi.waitFor(() => expect(section(screen.el, "Linked people")).toEqual(people));
     await new Promise((r) => setTimeout(r, 20));
     expect(section(screen.el, "Linked people")).toEqual(people);
-    expect(section(screen.el, "Closest notes")).toEqual(closest);
+    expect(section(screen.el, "Closest matches")).toEqual(closest);
     expect(section(screen.el, "Sources")).toBeNull();
   });
 
@@ -404,7 +426,7 @@ describe("questions Ask can't answer", () => {
 
   it("shows the names of the notes read without brackets, in an answer and where there is none", async () => {
     const { screen, ask, type, submit } = await begin();
-    const sources = ["Craft fair notes", "Craft", 'The "big" [2026] plan (v1.0)', "2025-11-21", "The *big* `x` plan", "0", null].map((title, i) => ({ id: `n${i}`, title, icon: null })) as Answer["sources"];
+    const sources = ["Craft fair notes", "Craft", 'The "big" [2026] plan (v1.0)', "2025-11-21", "The *big* `x` plan", "0", null].map((title, i) => ({ id: `n${i}`, type: "note", title, icon: null })) as Answer["sources"];
     const text = "No: **[Craft fair notes]**, [Craft], [The 'big' [2026] plan (v1.0)], [2025-11-21] and [Untitled]. [Craft][Craft fair notes] [Craft]. [Craft\nfair notes], [The *big* `x` plan]. Kept: arr[0], [sic], [craft], [Craft, sic], `[Craft]`, [Craft](https://a.example).";
     for (const unanswered of [true, false]) {
       ask.mockResolvedValue({ answer: text, sources, unanswered });

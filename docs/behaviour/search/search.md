@@ -2,7 +2,7 @@
 
 ## Summary
 
-Search finds notes, tasks, projects, routines, calendar events and extension records by text. It is the Search screen, opened from the palette: the "Search" command, or the "Search everything for “<text>”" row that the palette shows under what the user has typed. The user types, results group by kind, and a click opens one. Pressing Enter in the box opens the first result. A "Filter" menu narrows the results by type, tag, change date, task status and archived state. The Ask button, shown only when the workspace has answers turned on and a key saved, asks the notes a question, which is described in [ask](ask.md).
+Search finds notes, tasks, projects, routines, calendar events and extension records by text. It is the Search screen, opened from the palette: the "Search" command, or the "Search everything for “<text>”" row that the palette shows under what the user has typed. The user types, results group by kind, and a click opens one. Pressing Enter in the box opens the first result. A "Filter" menu narrows the results by type, tag, change date, task status and archived state. The Ask button, shown only when the workspace has answers turned on and a key saved, asks the notes, events and tasks a question, which is described in [ask](ask.md).
 
 ## The simple case
 

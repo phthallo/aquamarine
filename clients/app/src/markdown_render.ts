@@ -28,7 +28,7 @@ const FORBID_ATTR = ["style", "srcset", "sizes", "poster", "background", "ping"]
 // is a page in this workspace, so missing ones can be styled.
 // `dates`: show bare ISO days in the text in the workspace's date format,
 // for prose the AI wrote. `breaks`: a single line break shows as one, as
-// Obsidian draws a canvas text card. `cited`: the notes that Ask's model names
+// Obsidian draws a canvas text card. `cited`: the sources that Ask's model names
 // as [Title]; those names show without the brackets.
 export function render(source: string, { exists = () => true, remoteImages = "link", attachment, dates = false, breaks = false, cited = [] }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages; attachment?: AttachmentLookup | undefined; dates?: boolean; breaks?: boolean; cited?: { title: string | null }[] } = {}) {
   const lines = withoutFrontmatter(source).replaceAll(MARK, String.fromCharCode(0xfffd)).split("\n");
