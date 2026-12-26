@@ -15,6 +15,8 @@ use super::{Case, case, keys};
 pub const CASES: &[Case] = &[
     case("about/links-in-both-directions", both_directions),
     case("about/the-app-gets-only-what-links-here", linking),
+    case("about/a-tasks-blockers-parent-and-subtasks", around_a_task),
+    case("about/blockers-in-a-loop-gone-or-elsewhere", odd_blockers),
     case("about/a-name-that-fits-several-asks-which", names),
     case("about/scopes-hide-names-ids-and-counts", scopes),
     case("about/a-members-own-extensions", two_members),
@@ -261,6 +263,113 @@ fn linking(env: &Env) -> Outcome {
             "task|Ring them|links to it",
         ],
     )
+}
+
+/// What a task waits on, what waits on it, its parent and its subtasks,
+/// asked from either side.
+fn around_a_task(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let project = ws.create("/projects", json!({ "name": "Fair" }))?;
+    let task = |title: &str, more: Value| {
+        let mut sent = json!({ "title": title });
+        for (key, value) in more.as_object().into_iter().flatten() {
+            sent[key] = value.clone();
+        }
+        ws.create("/tasks", sent)
+    };
+    let permit = task("Get a permit", json!({}))?;
+    let hall = task(
+        "Book the hall",
+        json!({ "blocked_by": [permit], "project_id": project }),
+    )?;
+    let deposit = task("Pay the deposit", json!({ "parent_id": hall }))?;
+    let sizes = task("Ask for sizes", json!({ "parent_id": hall }))?;
+    let to_hall = format!("aquamarine/task-{hall}");
+    task(
+        "Send invites",
+        json!({ "blocked_by": [hall], "record_refs": [to_hall] }),
+    )?;
+    ws.patch(
+        &format!("/tasks/{hall}"),
+        json!({ "blocked_by": [permit, sizes] }),
+    )?
+    .ok()?;
+    ws.post(&format!("/tasks/{permit}/complete"), json!({}))?
+        .ok()?;
+
+    let of = |id: &str| about(&ws, &ws.token, &format!("task:{id}"));
+    let tasks = [
+        "task|Ask for sizes|is a subtask of it; blocks it",
+        "task|Get a permit|blocks it",
+        "task|Pay the deposit|is a subtask of it",
+        "task|Send invites|links to it; is blocked by it",
+    ];
+    let hall_is = of(&hall)?;
+    let mut all = vec!["project|Fair|its project"];
+    all.extend(tasks);
+    expect("a task", &hall_is, &all)?;
+    // A done one is listed last, with its status.
+    hall_is.same("/connections/3/status", json!("done"))?;
+    expect(
+        "a blocker",
+        &of(&permit)?,
+        &["task|Book the hall|is blocked by it"],
+    )?;
+    expect(
+        "a subtask",
+        &of(&deposit)?,
+        &["task|Book the hall|its parent task"],
+    )?;
+    expect(
+        "a subtask that blocks its parent",
+        &of(&sizes)?,
+        &["task|Book the hall|is blocked by it; its parent task"],
+    )?;
+
+    // Each kind still needs its own scope.
+    let reference = format!("task:{hall}");
+    let token = ws.scoped(&["read:tasks"])?;
+    expect("a task", &about(&ws, &token, &reference)?, &tasks)?;
+    let token = ws.scoped(&["read:projects"])?;
+    about(&ws, &token, &reference)?.status(404)?;
+    // The screens get only what links it.
+    expect(
+        "a task's page",
+        &ws.get(&format!("/about?ref={reference}&linking=1"))?,
+        &["task|Send invites|links to it"],
+    )
+}
+
+/// Ids that the API refuses or takes out, as older rows may hold them.
+fn odd_blockers(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let other = env.workspace()?;
+    let task = |ws: &Workspace, title: &str| ws.create("/tasks", json!({ "title": title }));
+    let (first, second) = (task(&ws, "First")?, task(&ws, "Second")?);
+    let theirs = task(&other, "Theirs")?;
+    let set = |id: &str, blockers: &[&str], parent: Option<&str>| {
+        let uuid = |id: &str| Uuid::parse_str(id).map_err(|e| e.to_string());
+        let blockers = blockers.iter().map(|id| uuid(id));
+        env.exec(
+            sqlx::query("UPDATE tasks SET blocked_by = $2, parent_id = $3 WHERE id = $1")
+                .bind(uuid(id)?)
+                .bind(blockers.collect::<Result<Vec<_>, _>>()?)
+                .bind(parent.map(uuid).transpose()?),
+        )
+    };
+    let gone = Uuid::new_v4().to_string();
+    set(&first, &[&second, &first, &theirs, &gone], Some(&theirs))?;
+    set(&second, &[&first], None)?;
+    set(&theirs, &[&first], Some(&first))?;
+    let of = |id: &str| about(&ws, &ws.token, &format!("task:{id}"));
+    let both = "is blocked by it; blocks it";
+    let answer = of(&first)?;
+    expect("a loop", &answer, &[&format!("task|Second|{both}")])?;
+    answer.same("/more", Value::Null)?;
+    expect("a loop", &of(&second)?, &[&format!("task|First|{both}")])?;
+
+    ws.delete(&format!("/tasks/{second}"))?.ok()?;
+    expect("a task whose blocker is deleted", &of(&first)?, &[])
 }
 
 fn names(env: &Env) -> Outcome {
@@ -523,7 +632,43 @@ fn cut(env: &Env) -> Outcome {
     answer.same("/connections/0/title", json!("Task 1"))?;
     answer.same("/connections/19/title", json!("Task 20"))?;
     answer.same("/connections/20", Value::Null)?;
-    answer.same("/more", json!({ "task": 3 }))
+    answer.same("/more", json!({ "task": 3 }))?;
+
+    // Subtasks that come first leave half the places to a task's others.
+    let blockers = (1..=12)
+        .map(|n| ws.create("/tasks", json!({ "title": format!("Blocker {n}") })))
+        .collect::<Result<Vec<_>, _>>()?;
+    let hall = ws.create("/tasks", json!({ "title": "Hall", "blocked_by": blockers }))?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO tasks (account_id, title, parent_id, due_on, created_at, updated_at) \
+             SELECT $1, 'Step ' || n, $2, $3 + n, now(), now() \
+             FROM generate_series(1, 23) n",
+        )
+        .bind(ws.account_id)
+        .bind(Uuid::parse_str(&hall).map_err(|e| e.to_string())?)
+        .bind(Utc::now().date_naive()),
+    )?;
+    let answer = about(&ws, &ws.token, &format!("task:{hall}"))?;
+    answer.ok()?;
+    answer.same("/connections/0/title", json!("Step 1"))?;
+    answer.same("/connections/9/title", json!("Step 10"))?;
+    answer.same("/connections/10/how", json!("blocks it"))?;
+    answer.same("/connections/19/how", json!("blocks it"))?;
+    answer.same("/connections/20", Value::Null)?;
+    answer.same("/more", json!({ "task": 15 }))?;
+    // They fill the places that the others leave.
+    ws.patch(
+        &format!("/tasks/{hall}"),
+        json!({ "blocked_by": blockers[..2] }),
+    )?
+    .ok()?;
+    let answer = about(&ws, &ws.token, &format!("task:{hall}"))?;
+    answer.ok()?;
+    answer.same("/connections/17/title", json!("Step 18"))?;
+    answer.same("/connections/18/how", json!("blocks it"))?;
+    answer.same("/connections/19/how", json!("blocks it"))?;
+    answer.same("/more", json!({ "task": 5 }))
 }
 
 /// What is planned with someone: the nearest first, and what is done or
