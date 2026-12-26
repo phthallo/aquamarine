@@ -74,7 +74,7 @@ function oppositeWords(f: SearchFilters, key: FilterKey) {
 
 // The server's search over pages, tasks, projects, routines, events and
 // extension records; local records only cover what the store has synced.
-// Enter opens the first result. Ask shows only when the workspace has answers on and a key saved.
+// Enter opens the first result, or asks when there is none. Ask shows only when the workspace has answers on and a key saved.
 export function Search(props: { store: Store; nav: Nav; initial?: string | undefined }) {
   const [query, setQuery] = createSignal(props.initial || "");
   const [results, setResults] = createSignal<SearchResults | null>(null);
@@ -103,13 +103,15 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
   const active = () => (["kind", "tag", "updated", "status", "archived"] as FilterKey[]).filter((k) => filters()[k] != null);
 
   // Enter pressed while the results for the typed text are still on their
-  // way: it is acted on when they arrive.
-  let entered = false;
+  // way: it is acted on when they arrive. "held" when only a held key's repeats came.
+  let entered: "" | "held" | "pressed" = "";
   // A second or held Enter on a question lands in the box, and must not open
   // a note over its answer.
   let askedAgain = false;
   // The question that failed last, which Enter asks again.
   let failed = "";
+  // The results shown came from this device because the server didn't answer.
+  let onDevice = false;
   let generation = 0;
   // Runs again whichever of search and ask failed last.
   let retry = () => {};
@@ -117,8 +119,10 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
   createEffect(on([query, filters], ([q, f]) => {
     clearTimeout(timer);
     const mine = ++generation;
-    entered = askedAgain = false;
+    entered = "";
+    askedAgain = false;
     failed = "";
+    onDevice = false;
     setAnswer(null);
     if (!q.trim() && !anyFilter(f)) { setResults(null); setError(""); setSearching(false); return; }
     setSearching(true);
@@ -132,12 +136,12 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
         if (e instanceof ApiError && e.unreachable) {
           await import("../saved_offline").then((m) => m.openTexts(props.store)).catch(() => {});
           const next = await oneForSaved(props.store, props.store.localSearch(q, f));
-          if (mine === generation) { setResults(next); setError(""); }
-        } else { setResults(null); retry = () => setFilters((x) => ({ ...x })); setError(errorText(e)); entered = false; }
+          if (mine === generation) { onDevice = true; setResults(next); setError(""); }
+        } else { setResults(null); retry = () => setFilters((x) => ({ ...x })); setError(errorText(e)); entered = ""; }
       } finally {
         if (mine === generation) {
           setSearching(false);
-          if (entered) { entered = false; enter(); }
+          if (entered) { const held = entered === "held"; entered = ""; enter(held); }
         }
       }
     }, DEBOUNCE);
@@ -241,9 +245,14 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
       return;
     }
     if (askedAgain) return;
-    if (searching()) { entered = true; return; }
+    if (searching()) { entered = held ? entered || "held" : "pressed"; return; }
     const r = results();
-    if (!r || total() === 0) return;
+    if (!r) return;
+    if (total() === 0) {
+      // Also the repeats of an Enter pressed elsewhere, such as in the palette.
+      if (!held && !onDevice && canAsk() && !store().offline && !asking() && !answer()) ask(typed);
+      return;
+    }
     noteSearched(props.store, query());
     if (r.pages[0]) props.nav.page(r.pages[0].id);
     else if (r.tasks[0]) props.nav.task(r.tasks[0].id);
