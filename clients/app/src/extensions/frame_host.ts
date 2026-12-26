@@ -384,7 +384,8 @@ function scrollParent(el: HTMLElement) {
   }
   return null;
 }
-function reveal(el: HTMLElement, top: number, bottom: number) {
+// `still`: what is in view already doesn't move, however near the edge it is.
+function reveal(el: HTMLElement, top: number, bottom: number, still: boolean) {
   const view = window.visualViewport;
   const box = el.getBoundingClientRect();
   const parent = scrollParent(el);
@@ -393,9 +394,16 @@ function reveal(el: HTMLElement, top: number, bottom: number) {
   const visibleBottom = Math.min(view ? view.offsetTop + view.height : window.innerHeight, area ? area.bottom : Infinity);
   const fieldTop = box.top + top;
   const fieldBottom = box.top + bottom;
+  const spare = visibleBottom - visibleTop - (fieldBottom - fieldTop);
+  const above = fieldTop < visibleTop - 1;
+  // All in view, or it fills the view.
+  if (still && above === fieldBottom > visibleBottom + 1) return;
+  const margin = Math.max(0, Math.min(REVEAL_MARGIN, spare / 2));
   let by = 0;
-  if (fieldBottom > visibleBottom - REVEAL_MARGIN) by = fieldBottom - visibleBottom + REVEAL_MARGIN;
-  if (fieldTop - by < visibleTop + REVEAL_MARGIN) by = fieldTop - visibleTop - REVEAL_MARGIN;
+  if (fieldBottom > visibleBottom - margin) by = fieldBottom - visibleBottom + margin;
+  if (fieldTop - by < visibleTop + margin) by = fieldTop - visibleTop - margin;
+  // One too tall for the view keeps its end, where the person may be typing.
+  if (still && above && spare < 0) by = fieldBottom - visibleBottom;
   if (Math.abs(by) < 1) return;
   if (parent) parent.scrollTop += by;
   else window.scrollBy(0, by);
@@ -487,10 +495,10 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
       case "keys": keys = strings(m.keys, 200, 20); break;
       case "drawn": handlers.drawn?.(); break;
       case "undrawn": handlers.undrawn?.(); break;
-      // A field being typed in, or a message the frame wants seen.
+      // A field being typed in, or a field or message the frame wants seen.
       case "typing":
       case "show":
-        if (Number.isFinite(m.top) && Number.isFinite(m.bottom)) reveal(frame.el, m.top, m.bottom);
+        if (Number.isFinite(m.top) && Number.isFinite(m.bottom)) reveal(frame.el, m.top, m.bottom, m.t === "show");
         break;
       // Read by Android's Back (android.ts): an open menu closes first, and
       // a changed form asks before it is left.

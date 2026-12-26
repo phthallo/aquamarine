@@ -53,6 +53,8 @@ In a tab, a form submit, button click or field change runs the view's `action` i
 - `data-url`: asks "Open <host>?" with the whole address and the button "Open", then opens it in the system browser. Only `https:`, `http:`, `mailto:` and `tel:` addresses are accepted.
 - `data-key="n"`: clicks the element when the person presses that key while the app has the keyboard, no text field or dialog is active and the tab is on screen.
 
+In a form, a field that takes the focus from Tab, Shift+Tab, an added row or an error is scrolled into view whole, below the form's title row with Cancel and Save, however many lines the title takes. A field that is already in view stays where it is, and so does one the person clicks. One too tall for the view shows as much as fits.
+
 ### While extended
 
 A render is limited to 5 seconds for a widget and 20 seconds for a tab, and the HTML to 200 KB. An action or command is limited to 2 minutes. A call from the extension to the app is limited to 5 seconds. A widget error shows as its text in the pane. A tab error shows in a banner above the content. The message reads "<extension name> did not answer in time" when a limit is hit.
