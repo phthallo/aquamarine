@@ -187,14 +187,15 @@ export abstract class StoreOutbox extends StoreSync {
   // Writes -----------------------------------------------------------------
 
   // What a screen still open does when the server refuses its write.
-  protected _whenRefused = new WeakMap<Entry, () => void>();
+  protected _whenRefused = new WeakMap<Entry, (refusal?: ApiError) => void>();
 
   // Queues an entry and starts a flush. The local change is already made.
-  protected enqueue(entry: Entry, whenRefused?: () => void) {
+  protected enqueue(entry: Entry, whenRefused?: (refusal?: ApiError) => void) {
     if (whenRefused) this._whenRefused.set(entry, whenRefused);
     entry.at ??= Date.now();
     // A screen may still hold the local id of a record whose create was answered.
     for (const [local, id] of this.adopted) relink([entry], local, id);
+    if ("id" in entry) this._refusals.delete(entry.id);
     this.outbox.push(entry);
     this.snapshot();
     this.changedFor(entry);
@@ -341,11 +342,16 @@ export abstract class StoreOutbox extends StoreSync {
           continue;
         }
         this.passNotesOn(entry);
-        if (isCreate(entry)) {
-          this.dropCreate(entry);
-          this._refusals.set(entry.id, refusal.message);
-        } else this.dequeue(entry);
-        this._whenRefused.get(entry)?.();
+        if ("id" in entry) this._refusals.set(entry.id, refusal.message);
+        if (isCreate(entry)) this.dropCreate(entry);
+        else this.dequeue(entry);
+        this._whenRefused.get(entry)?.(refusal);
+        for (const other of this.outbox.filter((e) => "id" in entry && (e.kind === "task.delete" || (e.kind === "project.delete" && entry.kind === "task.delete")) && e.unless?.includes(entry.id))) {
+          this.dequeue(other);
+          this._whenRefused.get(other)?.(refusal);
+          await this.revert(other, generation);
+          if (this.stale(generation)) return;
+        }
         // The typed text outlives the revert as a new note. A copy refused in
         // turn (one too large for the server, say) stays as a draft.
         if (entry.kind === "page.update" && entry.attrs.body != null && !refusal.data?.locked) {
@@ -457,6 +463,13 @@ export abstract class StoreOutbox extends StoreSync {
         this.replaceRecords(this.projects, await api.projects());
       } else if (entry.kind.startsWith("project.") && "id" in entry) {
         this.projects.set(entry.id, await api.project(entry.id));
+        // Its delete took it off its tasks on this device.
+        if (entry.kind === "project.delete") {
+          for (const { id, project_id } of await api.tasks()) {
+            const task = this.tasks.get(id);
+            if (task && task.project_id == null && project_id === entry.id) this.tasks.set(id, { ...task, project_id });
+          }
+        }
       } else if (entry.kind.startsWith("routine.") && "id" in entry) {
         this.routines.set(entry.id, await api.routine(entry.id));
       } else if (entry.kind.startsWith("focus.") && "id" in entry) {
@@ -611,7 +624,7 @@ export abstract class StoreOutbox extends StoreSync {
         break;
       }
       case "task.delete":
-        await api.deleteTask(entry.id, entry.alone);
+        await api.deleteTask(entry.id, entry.only);
         break;
       case "task.reorder":
         await api.reorderTasks(entry.ids);

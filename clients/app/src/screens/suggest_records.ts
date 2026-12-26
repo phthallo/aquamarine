@@ -132,10 +132,11 @@ export async function makeRecord(store: Store, kind: AiSuggestion["kind"], f: Fi
   return null;
 }
 
-// Takes back a record made by Auto.
+// Takes back a record made by Auto. A task that has subtasks stays, which the
+// store says.
 export async function removeMade(store: Store, made: Made) {
   const id = store.serverId(made.id);
-  if (made.type === "task") await store.deleteTask(id);
+  if (made.type === "task") await store.deleteTaskAlone(id);
   else if (made.type === "event") store.deleteEvent(id);
   else if (made.type === "note") await store.archivePage(id);
   else {
@@ -156,8 +157,9 @@ export async function takeBack(store: Store, made: Made, written: Fields | null)
     &&!task.subtasks_total && !store.subtasks.get(task.id)?.length
     && Object.keys(now).every((k) => now[k] === (written[k] ?? ""));
   if (!untouched) return null;
-  await removeMade(store, made);
-  return async () => ({ type: "task", id: (await store.createTask({ ...restoredFields(task!), status: task!.status }, [task!.id])).id });
+  let kept = false;
+  if (!(await store.deleteTaskAlone(task.id, () => { kept = true; }))) return null;
+  return async () => (kept ? made : { type: "task", id: (await store.createTask({ ...restoredFields(task!), status: task!.status }, [task!.id])).id });
 }
 
 // A task or event made from a suggestion, kept so a later edit of its

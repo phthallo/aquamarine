@@ -7,7 +7,8 @@ import { dayOf, instant, validTimezone, wallClock } from "./zone";
 import { derivedFields, setProperties, withoutFrontmatter } from "./markdown";
 import { referenceMarkdown, referencesIn } from "./references";
 import { noteLinkMarkdown } from "./note_links";
-import { EditedSince, eventEditedSince, notice, sameValue, taskEditedSince, undoNote } from "./notify";
+import { ApiError } from "./api";
+import { attempt, deleteMade, EditedSince, eventEditedSince, madeTask, notice, Refused, sameValue, undoNote } from "./notify";
 import { checkboxLine } from "./quick_parse";
 import { isClosed } from "./task_status";
 
@@ -297,7 +298,7 @@ export async function convertRecord(store: Store, from: Original, to: RecordKind
   }
 
   const { id, edited, undo: unmake } = await create(store, made, idsOf(from));
-  let removed: Removed = { undo: () => {} };
+  let removed: Removed = { undo: () => [], redo: () => {} };
   if (mode === "convert") {
     try {
       // A held task delete starts its Undo window, which the toast must
@@ -305,30 +306,40 @@ export async function convertRecord(store: Store, from: Original, to: RecordKind
       if (original.kind !== "task") removed = await remove(store, original, takedown);
       else {
         const held = store.holdDelete("task", original.task.id);
-        removed = { undo: held.undo, until: held.settled };
+        removed = { ...removed, undo: () => { held.undo(); return []; }, until: held.settled };
       }
     } catch (e) {
-      await unmake();
+      await attempt(unmake);
       notice({ kind: "failed", text: (e as Error)?.message || "That didn't work. Try again." });
       return false;
     }
   }
   const text = [`${mode === "convert" ? "Converted to" : "Copied as"} ${to}`, ...dropped].join(" · ");
-  // The original first: when it can't come back, the new record stays.
-  // The new record's sheet or page goes with it.
+  // The original first: a reload in between then leaves both records, never
+  // neither. When the server refuses to delete the new task, the original
+  // goes again. After any other failure the delete may still be queued, so
+  // both stay. The new record's sheet or page goes with it.
   const opened = new AbortController();
   undoNote(text, async () => {
     if (edited()) throw new EditedSince("undo");
-    await removed.undo();
+    const { generation } = store;
+    const back = await removed.undo();
+    try {
+      if (made.kind === "task") await unmake(back);
+    } catch (e) {
+      if ((e instanceof Refused || e instanceof ApiError) && !store.stale(generation)) await removed.redo();
+      throw e;
+    }
     opened.abort();
     if (made.kind === "note" && [`#/page/${id}`, `#/page/${store.serverId(id)}`].includes(window.location.hash)) window.location.hash = "#/pages";
-    await unmake();
+    if (made.kind !== "task") await unmake();
   }, undefined, removed.until, "The original was already deleted, so it can't be brought back.");
   await open(store, made, id, opened.signal);
   return true;
 }
 
-interface Removed { undo: () => unknown; until?: Promise<unknown> }
+// `undo` answers the ids of the records it wrote.
+interface Removed { undo: () => string[] | Promise<string[]>; redo: () => unknown; until?: Promise<unknown> }
 
 // The tasks and events whose text the new record takes over.
 function idsOf(from: Original): string[] {
@@ -336,10 +347,11 @@ function idsOf(from: Original): string[] {
   return from.kind === "event" ? [from.event.id] : [from.task.id, ...from.subtasks.map((s) => s.id)];
 }
 
-async function create(store: Store, made: Made, madeFrom: string[]): Promise<{ id: string; edited: () => boolean; undo: () => unknown }> {
+async function create(store: Store, made: Made, madeFrom: string[]): Promise<{ id: string; edited: () => boolean; undo: (unless?: string[]) => unknown }> {
   if (made.kind === "task") {
     const { id } = await store.createTask(made.attrs, madeFrom);
-    return { id, edited: taskEditedSince(store, id), undo: () => store.deleteTask(store.serverId(id)) };
+    const task = madeTask(store, id);
+    return { id, edited: task.edited, undo: (unless) => deleteMade(store, [task], undefined, unless) };
   }
   if (made.kind === "event") {
     const id = store.createEvent(made.attrs, undefined, madeFrom);
@@ -357,31 +369,34 @@ async function create(store: Store, made: Made, madeFrom: string[]): Promise<{ i
 // Removes an event or note the way its own Delete or Archive does.
 async function remove(store: Store, from: Exclude<Original, { kind: "task" }>, takedown: boolean): Promise<Removed> {
   if (from.kind === "note") {
-    const id = from.page.id;
-    await store.archivePage(id, { confirmTakedown: takedown });
-    return { undo: () => store.restorePage(id) };
+    const id = () => store.serverId(from.page.id);
+    const redo = () => store.archivePage(id(), { confirmTakedown: takedown });
+    await redo();
+    return { undo: async () => { await store.restorePage(id()); return [id()]; }, redo };
   }
   const event = from.event;
   if (from.occurrence) {
     const before = event.excluded_dates || [];
-    store.updateEvent(event.id, seriesDelete(event, "one", store.timezone).update!);
-    return { undo: () => store.updateEvent(event.id, { excluded_dates: before }) };
+    const id = () => store.serverId(event.id);
+    const redo = () => store.updateEvent(id(), seriesDelete(event, "one", store.timezone).update!);
+    redo();
+    return { undo: () => { store.updateEvent(id(), { excluded_dates: before }); return [id()]; }, redo };
   }
   // Undo makes it again under a new id, as the event sheet's Delete does.
   store.deleteEvent(event.id);
   const changed = (from.changed ?? []).filter((e) => !e.locked && !!e.title);
+  let made: string[] = [];
   return {
-    undo: () => {
-      remakeSeries(store, event, changed);
-    }
+    undo: () => (made = remakeSeries(store, event, changed)),
+    redo: () => { for (const id of [...made].reverse()) store.deleteEvent(store.serverId(id)); }
   };
 }
 
 // Makes a deleted event again, and with a repeating one the events that
-// replaced single occurrences of it.
+// replaced single occurrences of it. Answers their ids.
 export function remakeSeries(store: Store, event: CalendarEvent, changed: CalendarEvent[]) {
   const id = store.createEvent(eventCopy(event), undefined, [event.id]);
-  for (const one of changed) store.createEvent({ ...eventCopy(one), series_id: id }, undefined, [one.id]);
+  return [id, ...changed.map((one) => store.createEvent({ ...eventCopy(one), series_id: id }, undefined, [one.id]))];
 }
 
 async function open(store: Store, made: Made, id: string, signal: AbortSignal) {

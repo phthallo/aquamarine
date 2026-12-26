@@ -1714,17 +1714,52 @@ describe("page", () => {
     ["ticked", (store: Store, id: string) => store.completeTask(id)],
     ["renamed", (store: Store, id: string) => store.updateTask(id, { title: "pay the rent" })],
     ["given notes", (store: Store, id: string) => store.updateTask(id, { notes: "landlord wants cash" })],
-    ["not on this device", async (store: Store, id: string) => { store.tasks.delete(id); }]
+    ["not on this device", async (store: Store, id: string) => { store.tasks.delete(id); }],
+    ["given a subtask on another device", async (_store: Store, id: string, tasks: unknown[]) => { tasks.push({ id: "s1", title: "Mine", status: "inbox", parent_id: id }); }]
   ] as const)("keeps an Auto task that was %s when an editor undo takes its link out", async (_name, change) => {
     const { server, store, undoAll } = await autoTwoTasks();
     const rent = server.state.tasks.find((t: { title: string }) => t.title === "pay rent").id as string;
-    await change(store, rent);
+    await change(store, rent, server.state.tasks);
     await store.flush();
+    const kept = server.state.tasks.map((t: { id: string; title: string }) => t).filter((t: { title: string }) => t.title !== "book flights").map((t: { id: string }) => t.id);
 
     await undoAll();
     await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toMatch(/^Removed 1 task(?!s)/));
     await store.flush();
-    expect(server.state.tasks.map((t: { id: string }) => t.id)).toEqual([rent]);
+    expect(server.state.tasks.map((t: { id: string }) => t.id)).toEqual(kept);
+    expect(kept).toContain(rent);
+  }, 60000);
+
+  it("makes no second task when the server refuses to delete Auto's offline and its notice's Undo is pressed", async () => {
+    const { server, store, linked, undoAll } = await autoTwoTasks();
+    const titles = () => server.state.tasks.map((t: { title: string }) => t.title).sort();
+    const rent = server.state.tasks.find((t: { title: string }) => t.title === "pay rent").id as string;
+    server.state.down = true;
+    await undoAll();
+    await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toMatch(/^Removed 2 tasks/));
+    const again = q<HTMLButtonElement>(document.getElementById("note")!, "button");
+    server.state.tasks.push({ id: "s1", title: "Mine", status: "inbox", parent_id: rent });
+    await store.flush();
+    server.state.down = false;
+    await store.flush();
+    expect(titles()).toEqual(["Mine", "pay rent"]);
+    again.click();
+    await vi.waitFor(() => expect(linked()).toBe(2), { timeout: 6000 });
+    await store.flush();
+    expect(titles()).toEqual(["Mine", "book flights", "pay rent"]);
+  }, 60000);
+
+  it("keeps an Auto task that another device gave a subtask when Undo on the line takes the others back", async () => {
+    const { server, store, screen } = await autoTwoTasks();
+    const refused = vi.fn();
+    store.addEventListener("refused", (e) => refused((e as CustomEvent<string>).detail));
+    const rent = server.state.tasks.find((t: { title: string }) => t.title === "pay rent").id as string;
+    server.state.tasks.push({ id: "s1", title: "Mine", status: "inbox", parent_id: rent });
+    q<HTMLButtonElement>(screen.el, ".suggest-line-action").click();
+    await vi.waitFor(() => expect(refused).toHaveBeenCalledWith("This was edited after the change, so undo would lose that edit."));
+    await store.flush();
+    expect(server.state.tasks.map((t: { title: string }) => t.title).sort()).toEqual(["Mine", "pay rent"]);
+    expect(document.getElementById("note")?.textContent ?? "").not.toContain("Retry");
   }, 60000);
 
   it("offers the tasks under one lead-in as one card, and adds only the rows left checked", async () => {
@@ -2344,13 +2379,20 @@ describe("duplicate", () => {
 });
 
 describe("convert", () => {
-  it("converts a note to a task after saying which notes lose their link, and Undo brings the note back without the task", async () => {
+  it.each([
+    ["brings the note back without the task", false],
+    ["changes nothing when another device gave the task a subtask", true],
+    ["brings the note back when the page reloads before the task's delete is answered", "reload"]
+  ])("converts a note to a task after saying which notes lose their link, and Undo %s", async (_, given) => {
     const pages = [
       { id: "p1", title: "Trip", body: "---\ndate: 2026-11-05\n---\nPack bags\n", updated_at: "2026-11-01T10:00:00Z" },
       { id: "p2", title: "Kit", body: "See [[Trip]]\n", links: ["Trip"], updated_at: "2026-11-01T10:00:00Z" }
     ];
     const server = fakeServer({ pages });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    const fetch: typeof server.fetch = (url: string, init: { method?: string } = {}) =>
+      given === "reload" && init.method === "DELETE" ? new Promise(() => {}) : server.fetch(url, init);
+    const session = memoryStorage();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch, session });
     await store.refresh();
     const go = vi.fn();
     const screen = pageScreen(store, { ...nav, go } as unknown as Nav, "p1");
@@ -2371,9 +2413,27 @@ describe("convert", () => {
     expect(store.pages.get("p1")?.archived_at).toBeTruthy();
     expect(go).toHaveBeenCalledWith("pages");
 
+    await store.flush();
+    const trip = server.state.tasks.find((t: { title: string }) => t.title === "Trip");
+    if (given === true) server.state.tasks.push({ id: "s1", title: "Mine", status: "inbox", parent_id: trip.id });
     document.querySelector<HTMLButtonElement>("#note button")!.click();
-    await vi.waitFor(() => expect(store.pages.get("p1")?.archived_at).toBeFalsy());
-    expect([...store.tasks.values()].map((t) => t.title)).not.toContain("Trip");
+    if (given === "reload") {
+      await vi.waitFor(() => expect(store.tasks.has(trip.id)).toBe(false));
+      await store.saveNow();
+      const reloaded = new Store(store.storage, { fetch: server.fetch, session });
+      await reloaded.refresh();
+      expect(server.state.pages.find((p: { id: string }) => p.id === "p1").archived_at).toBeFalsy();
+      expect(server.state.tasks.map((t: { title: string }) => t.title)).not.toContain("Trip");
+      reloaded.stop();
+    } else if (given) {
+      await vi.waitFor(() => expect(document.querySelector("#note")?.textContent).toContain("This was edited after the change, so undo would lose that edit."));
+      await store.flush();
+      expect(store.pages.get("p1")?.archived_at).toBeTruthy();
+      expect(server.state.tasks.filter((t: { id: string; parent_id?: string }) => [t.id, t.parent_id].includes(trip.id)).map((t: { title: string }) => t.title)).toEqual(["Trip", "Mine"]);
+    } else {
+      await vi.waitFor(() => expect([...store.tasks.values()].map((t) => t.title)).not.toContain("Trip"));
+      expect(store.pages.get("p1")?.archived_at).toBeFalsy();
+    }
     [...document.querySelectorAll<HTMLButtonElement>(".task-editor button")].find((b) => b.getAttribute("aria-label") === "Close")?.click();
     screen.dispose!();
     store.stop();
