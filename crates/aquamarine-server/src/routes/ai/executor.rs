@@ -1200,6 +1200,7 @@ async fn snapshot(
                     "name": project.name,
                     "color": project.color,
                     "keyword": project.keyword,
+                    "other_names": project.other_names,
                     "page_id": project.page_id.map(|p| p.to_string()),
                     "archived_at": project.archived_at.map(at_text),
                 },
@@ -2125,6 +2126,9 @@ async fn revert(
             project.name = text("name");
             project.color = text("color");
             project.keyword = text("keyword");
+            project.other_names = aquamarine_core::identity::other_names(&undo["attrs"])
+                .map(str::to_string)
+                .collect();
             project.page_id = text("page_id").and_then(|p| Uuid::parse_str(&p).ok());
             project.archived_at = attrs.get("archived_at").and_then(read_at);
             projects::save(conn, changes, &before, project).await?;

@@ -211,7 +211,7 @@ fn names_a_workflow(env: &Env) -> Outcome {
             .same("/blocks", json!([{ "type": "not_journal" }, named]))?;
         let prompt = last()?.to_string();
         let listed = format!(
-            "<workflows>\\n- Stand-up agenda (id: {agenda})\\n- Weekly review (id: {review})\\n</workflows>"
+            "<workflows>\\n- \\\"Stand-up agenda\\\" (id: {agenda})\\n- \\\"Weekly review\\\" (id: {review})\\n</workflows>"
         );
         if !offered()? || !prompt.contains(&listed) {
             return Err(format!("the prompt lacks {listed}: {prompt}"));
@@ -282,8 +282,8 @@ fn names_a_workflow(env: &Env) -> Outcome {
         send("ran 5k", ahead)?;
         let prompt = last()?.to_string();
         for told_apart in [
-            format!("Weekly review (only when started) (id: {review})"),
-            format!("Weekly review (daily at 18:00) (id: {evening})"),
+            format!("Weekly review (only when started)\\\" (id: {review})"),
+            format!("Weekly review (daily at 18:00)\\\" (id: {evening})"),
         ] {
             if !prompt.contains(&told_apart) {
                 return Err(format!("the prompt lacks {told_apart}: {prompt}"));

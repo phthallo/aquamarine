@@ -62,6 +62,45 @@ describe("extension form submit", () => {
     expect(document.activeElement).toBe(find("[name=title]"));
   });
 
+  it("puts focus on the field of a row just added, and after a remove on the next row's button or the one that adds", async () => {
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    onTestFinished(() => { frame.destroy(); frame.el.remove(); });
+    let lists = { person: ["ana"], name: ["A", "B", "C"] };
+    const op = (value: string) => `name="op" value="${value}"`;
+    const row = (kind: string, value: string, i: number) => `<div class="ext-repeat"><select aria-label="Kind"><option>${value}</option></select>${kind === "name" ? `<input type="hidden" name="n"><input type="text" name="name[]" value="${value}">` : ""}<button ${op(`${kind}_remove:${i}`)}>x</button></div>`;
+    const group = (kind: "person" | "name") => `<fieldset>${lists[kind].map((v, i) => row(kind, v, i)).join("")}<div><button ${op(`${kind}_add`)}>Add</button></div></fieldset>`;
+    const draw = async () => {
+      // The names' own part of the form goes with the last one.
+      const names = lists.name.length ? group("name") : `<details class="ext-more"><summary>Add details</summary><button ${op("name_add")}>Names</button></details>`;
+      frame.post({ t: "render", html: `<form data-action="save" data-guard="ready"><button data-save>Save</button>${group("person")}${names}</form>` });
+      await settle();
+    };
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], act: (_action, data) => {
+      const [, kind, does, at] = /^(person|name)_(add|remove):?(\d*)$/.exec(String((data as { op: string }).op))!;
+      if (does === "add") lists[kind as "name"].push(""); else lists[kind as "name"].splice(Number(at), 1);
+    } });
+    const find = (value: string) => frame.el.querySelector<HTMLButtonElement>(`button[value="${value}"]`)!;
+    const press = async (value: string) => { find(value).focus(); find(value).click(); await settle(); await draw(); };
+    await draw();
+
+    await press("name_add");
+    expect(document.activeElement).toBe([...frame.el.querySelectorAll('[name="name[]"]')].at(-1));
+    await press("person_add");
+    expect(document.activeElement).toBe([...frame.el.querySelectorAll("fieldset")][0].querySelectorAll(".ext-select-button")[1]);
+    await press("name_remove:1");
+    expect(document.activeElement).toBe(find("name_remove:1"));
+    await press("name_remove:2");
+    expect(document.activeElement).toBe(find("name_add"));
+    await press("name_remove:0");
+    await press("name_remove:0");
+    expect(document.activeElement).toBe(frame.el.querySelector("summary"));
+    // A render after that leaves the focus alone.
+    find("person_add").focus();
+    await draw();
+    expect(document.activeElement).not.toBe(frame.el.querySelector("summary"));
+  });
+
   it("draws a select as the app's menu button that sends the chosen value and runs its action", async () => {
     const frame = inlineFrame("view");
     document.body.append(frame.el);

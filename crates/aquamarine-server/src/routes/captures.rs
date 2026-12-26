@@ -64,7 +64,8 @@ async fn active_projects(
     account_id: Uuid,
 ) -> Result<Vec<Project>, sqlx::Error> {
     let rows = sqlx::query(
-        "SELECT id, name, keyword, other_names FROM projects WHERE account_id = $1 AND archived_at IS NULL",
+        "SELECT id, name, keyword, other_names FROM projects WHERE account_id = $1 AND archived_at IS NULL \
+         ORDER BY position, created_at",
     )
     .bind(account_id)
     .fetch_all(&mut *conn)

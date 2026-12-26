@@ -9,7 +9,6 @@
       { "title": "Friday: the dentist", "text": "" },
       { "title": "Dentist", "text": "Moved to friday" }
     ],
-    "projects": ["Dentist friday", "Dentist friday 3pm", "Ring dentist friday", "Friday: the dentist"],
     "missing": [
       { "title": "Dentist bill", "text": "Pay it on monday" },
       { "title": "Friday drinks", "text": "" }
@@ -24,7 +23,6 @@
       { "title": "Printer's sticker proof", "text": "" },
       { "title": "Wednesday", "text": "The sticker proof came back from the printer" }
     ],
-    "projects": ["Stickers printer", "Printer for stickers", "Printer's sticker proof"],
     "missing": [
       { "title": "Printer jam", "text": "Tore the stickerbook" },
       { "title": "Sticker shop", "text": "" }

@@ -3,7 +3,7 @@
 //! they are never compared.
 use std::collections::HashSet;
 
-use aquamarine_core::identity::{self, Kind, Record};
+use aquamarine_core::identity::{self, Kind, Record, Shared};
 use chrono::NaiveDateTime;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
@@ -45,6 +45,8 @@ enum Likeness {
 pub(super) struct Existing {
     id: Uuid,
     label: String,
+    /// What it has in common with the new one when their names differ.
+    shared: Option<String>,
     /// The tool that changes it, when the extension has one.
     update: Option<String>,
     extension: String,
@@ -83,9 +85,22 @@ impl Existing {
         let Self {
             id,
             label,
+            shared,
             extension,
             ..
         } = self;
+        if let Some(shared) = shared {
+            let same = match &self.update {
+                Some(tool) => format!("only if they are, call {tool} with that id instead"),
+                None => "if they are, leave it as it is".into(),
+            };
+            return format!(
+                "{extension} has {label}, id {id}, under a different name but with the same \
+                 {shared}. Two can share that, so the new one was not added yet: are they the \
+                 same? If not, call again with `{SEPARATE}` true. Don't change {label} unless you \
+                 know that they are the same: {same}."
+            );
+        }
         let correct = match &self.update {
             Some(tool) => format!("To correct it or add to it, call {tool} with that id."),
             None => "Leave it as it is.".into(),
@@ -214,21 +229,28 @@ pub(super) async fn find(
             Kind::Person => readable(conn, account, ("entities", "entities"), None).await?,
             Kind::Entity => Vec::new(),
         };
-        if let Some((id, data)) = suggested(kind, &saved, &entities, args) {
-            return Ok(Some(existing(declared, *id, data)));
+        if let Some((shared, (id, data))) = suggested(kind, &saved, &entities, args) {
+            return Ok(Some(Existing {
+                shared: match shared {
+                    Shared::FullName => None,
+                    Shared::Email(email) => Some(format!("email address {}", quoted(&email))),
+                    Shared::GithubName(name) => Some(format!("GitHub name {}", quoted(&name))),
+                },
+                ..existing(declared, *id, data)
+            }));
         }
     }
     Ok(best(declared, &saved, args, Likeness::Similar))
 }
 
 /// The saved record that shares a detail with the one of `args` that few
-/// others have.
+/// others have: a full name before the rest.
 fn suggested<'a>(
     kind: Kind,
     saved: &'a [(Uuid, Value)],
     entities: &[(Uuid, Value)],
     args: &Map<String, Value>,
-) -> Option<&'a (Uuid, Value)> {
+) -> Option<(Shared, &'a (Uuid, Value))> {
     let new = Value::Object(args.clone());
     let ignored = match kind {
         Kind::Person => {
@@ -238,10 +260,21 @@ fn suggested<'a>(
         Kind::Entity => HashSet::new(),
     };
     let new = Record { id: "", data: &new };
-    saved.iter().find(|(id, data)| {
-        let id = id.to_string();
-        identity::may_be_same(kind, Record { id: &id, data }, new, &ignored)
-    })
+    let mut found = saved.iter().filter_map(|record| {
+        let id = record.0.to_string();
+        let data = &record.1;
+        let shared = identity::may_be_same(kind, Record { id: &id, data }, new, &ignored)?;
+        Some((shared, record))
+    });
+    let first = found.next()?;
+    if first.0 == Shared::FullName {
+        return Some(first);
+    }
+    Some(
+        found
+            .find(|(shared, _)| *shared == Shared::FullName)
+            .unwrap_or(first),
+    )
 }
 
 /// The record added since the waiting change `action` was proposed that is
@@ -289,9 +322,13 @@ fn best(
     wanted: Likeness,
 ) -> Option<Existing> {
     let new = Value::Object(args.clone());
-    let (id, data) = saved
+    let mut alike = saved
         .iter()
-        .find(|(_, data)| likeness(declared, data, &new) == Some(wanted))?;
+        .filter(|(_, data)| likeness(declared, data, &new) == Some(wanted));
+    let own = |data: &Value| title(data).map(squashed);
+    // One of that very name before one that only goes by it.
+    let named = alike.clone().find(|(_, data)| own(data) == own(&new));
+    let (id, data) = named.or_else(|| alike.next())?;
     Some(existing(declared, *id, data))
 }
 
@@ -304,6 +341,7 @@ fn existing(declared: &Declared, id: Uuid, data: &Value) -> Existing {
     Existing {
         id,
         label,
+        shared: None,
         update: declared.updated_by(),
         extension: declared.install.name.clone(),
         talk: talk(declared),
@@ -355,6 +393,10 @@ fn text<'a>(data: &'a Value, field: &str) -> Option<&'a str> {
         .filter(|t| !t.is_empty())
 }
 
+fn title(data: &Value) -> Option<&str> {
+    TITLES.iter().find_map(|field| text(data, field))
+}
+
 fn alike(saved: &Value, new: &Value) -> Option<Likeness> {
     let agree = |field: &&str| match (&saved[*field], &new[*field]) {
         (Value::Array(a), Value::Array(b)) => {
@@ -368,7 +410,6 @@ fn alike(saved: &Value, new: &Value) -> Option<Likeness> {
     if identified(saved, new) {
         return Some(Likeness::Same);
     }
-    let title = |data| TITLES.iter().find_map(|field| text(data, field));
     let (Some(ours), Some(theirs)) = (title(saved), title(new)) else {
         return untitled(saved, new).then_some(Likeness::Same);
     };

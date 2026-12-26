@@ -17,29 +17,84 @@ pub struct Person {
     pub other_names: Vec<String>,
 }
 
-impl Person {
-    /// The words of each name, in lower case.
-    fn whole(&self) -> impl Iterator<Item = Vec<String>> {
-        self.names.iter().chain(&self.other_names).map(|n| parts(n))
-    }
-
-    /// The words that name them alone: first names, and other names of one
-    /// word.
-    fn alone(&self) -> impl Iterator<Item = String> {
-        let first = self
-            .names
-            .iter()
-            .filter_map(|n| parts(n).into_iter().next());
-        let other = self.other_names.iter().filter_map(|n| match &parts(n)[..] {
-            [one] => Some(one.clone()),
-            _ => None,
-        });
-        first.chain(other)
-    }
+/// People with the words of their names in lower case, split once for all
+/// the words of a line.
+pub(crate) struct Names {
+    people: Vec<Split>,
+    /// The words of the longest name.
+    longest: usize,
 }
 
-fn parts(name: &str) -> Vec<String> {
-    name.split_whitespace().map(str::to_lowercase).collect()
+struct Split {
+    names: Vec<Vec<String>>,
+    other_names: Vec<Vec<String>>,
+}
+
+impl Names {
+    pub(crate) fn new(people: &[Person]) -> Self {
+        let split = |names: &[String]| -> Vec<Vec<String>> {
+            let words = |name: &String| name.split_whitespace().map(str::to_lowercase).collect();
+            names.iter().map(words).collect()
+        };
+        let people: Vec<Split> = people
+            .iter()
+            .map(|p| Split {
+                names: split(&p.names),
+                other_names: split(&p.other_names),
+            })
+            .collect();
+        let all = people
+            .iter()
+            .flat_map(|p| p.names.iter().chain(&p.other_names));
+        let longest = all.map(Vec::len).max().unwrap_or(0);
+        Self { people, longest }
+    }
+
+    /// The people `window` names whole, by index.
+    fn whole(&self, window: &[Word]) -> Vec<usize> {
+        let one_of = |names: &[Vec<String>], same: fn(&str, &str) -> bool| {
+            names.iter().any(|name| {
+                name.len() == window.len()
+                    && window.iter().zip(name).all(|(w, part)| same(&w.text, part))
+            })
+        };
+        self.named_by(
+            |p| one_of(&p.names, same_name),
+            |names, same| one_of(names, same),
+        )
+    }
+
+    /// The people that `word` names alone, by index: by a first name, or by
+    /// another name of one word. `may` says whether it can stand for one.
+    fn alone(&self, word: &Word, may: impl Fn(&str) -> bool) -> Vec<usize> {
+        self.named_by(
+            |p| {
+                let mut first = p.names.iter().filter_map(|name| name.first());
+                first.any(|name| same_name(&word.text, name) && may(name))
+            },
+            |names, same| {
+                names.iter().any(|name| match &name[..] {
+                    [one] => same(&word.text, one) && may(one),
+                    _ => false,
+                })
+            },
+        )
+    }
+
+    /// The people `own` accepts and those with an other name that `one_of`
+    /// finds. Other names don't count when the words are somebody's whole
+    /// own name to the letter.
+    fn named_by(
+        &self,
+        own: impl Fn(&Split) -> bool,
+        one_of: impl Fn(&[Vec<String>], fn(&str, &str) -> bool) -> bool,
+    ) -> Vec<usize> {
+        let taken = self.people.iter().any(|p| one_of(&p.names, exactly));
+        let named = |p: &Split| own(p) || (!taken && one_of(&p.other_names, same_name));
+        (0..self.people.len())
+            .filter(|&index| named(&self.people[index]))
+            .collect()
+    }
 }
 
 /// The lines of a Markdown body worth reading: not in code, not headings,
@@ -158,65 +213,47 @@ pub(crate) fn words(line: &str) -> Vec<Word> {
 
 /// The one person whose name starts at `i`, and the index after the name.
 /// The longest name wins; a name that fits two people names no one.
-pub(crate) fn person_at(words: &[Word], i: usize, people: &[Person]) -> Option<(usize, usize)> {
-    for len in (1..=3).rev() {
-        let Some(window) = words.get(i..i + len) else {
-            continue;
-        };
-        if window[..len - 1].iter().any(|w| w.ends_clause) {
-            continue;
-        }
-        let fits: Vec<usize> = people
-            .iter()
-            .enumerate()
-            .filter(|(_, person)| {
-                if len == 1 {
-                    person.alone().any(|p| same_name(&window[0].text, &p))
-                } else {
-                    full_name(person, window)
-                }
-            })
-            .map(|(index, _)| index)
-            .collect();
-        match fits.len() {
-            0 => continue,
-            1 => return Some((fits[0], i + len)),
-            _ => return None,
-        }
+pub(crate) fn person_at(words: &[Word], i: usize, people: &Names) -> Option<(usize, usize)> {
+    let (fits, len) = (2..=people.longest)
+        .rev()
+        .filter_map(|len| Some((people.whole(window(words, i, len)?), len)))
+        .find(|(fits, _)| !fits.is_empty())
+        .or_else(|| Some((people.alone(words.get(i)?, |_| true), 1)))?;
+    match fits[..] {
+        [person] => Some((person, i + len)),
+        _ => None,
     }
-    None
+}
+
+/// The `len` words from `i` on, if no clause ends between them.
+fn window(words: &[Word], i: usize, len: usize) -> Option<&[Word]> {
+    let window = words.get(i..i + len)?;
+    (!window[..len - 1].iter().any(|w| w.ends_clause)).then_some(window)
 }
 
 /// The people a word span names, by index into `people`: a whole name, or
 /// one of its words (a first name), matched in any case, possessive "'s"
 /// taken off. A name of 5 or more letters also matches with one typo.
-pub(crate) fn named(words: &[Word], people: &[Person]) -> Vec<usize> {
-    let mut found = Vec::new();
-    for (index, person) in people.iter().enumerate() {
-        let full = person.whole().any(|parts| {
-            !parts.is_empty()
-                && words.windows(parts.len()).any(|w| {
-                    w.iter()
-                        .zip(&parts)
-                        .all(|(word, part)| same_name(&word.text, part))
-                })
-        });
-        let hit = full
-            || person
-                .alone()
-                .any(|name| words.iter().any(|w| same_name(&w.text, &name)));
-        if hit {
-            found.push(index);
-        }
-    }
+pub(crate) fn named(words: &[Word], people: &Names) -> Vec<usize> {
+    let mut found: Vec<usize> = (2..=people.longest)
+        .flat_map(|len| words.windows(len))
+        .flat_map(|window| people.whole(window))
+        .chain(words.iter().flat_map(|word| people.alone(word, |_| true)))
+        .collect();
+    found.sort_unstable();
+    found.dedup();
     found
 }
 
+fn exactly(word: &str, name: &str) -> bool {
+    word.strip_suffix("'s").unwrap_or(word) == name
+}
+
 pub(crate) fn same_name(word: &str, name: &str) -> bool {
-    let word = word.strip_suffix("'s").unwrap_or(word);
-    if word == name {
+    if exactly(word, name) {
         return true;
     }
+    let word = word.strip_suffix("'s").unwrap_or(word);
     name.chars().count() >= 5
         && typo::distance(word, name, 1) <= 1
         && word.chars().next() == name.chars().next()
@@ -355,64 +392,37 @@ fn prose(line: &str) -> String {
 }
 
 /// The ids of the people `line` mentions, in the order it names them: by a
-/// `people/<id>` link, a full name, or a first name or nickname only one
-/// of `people` has. A first name two people share names neither.
+/// `people/<id>` link, a whole name, or a first name or nickname only one
+/// of `people` has. A first name two people share names neither, and a whole
+/// name of one is not another's other name.
 pub fn mentions(line: &str, people: &[Person]) -> Vec<String> {
     let mut found = linked(line, people);
     let text = prose(line);
     let words = words(&text);
+    let names = Names::new(people);
     let mut used = vec![false; words.len()];
-    let add = |id: &str, found: &mut Vec<String>| {
-        if !found.iter().any(|f| f == id) {
-            found.push(id.to_string());
+    let mut add = |fits: &[usize]| {
+        if let [person] = *fits
+            && !found.contains(&people[person].id)
+        {
+            found.push(people[person].id.clone());
         }
     };
-    // Whole names of two or three words first: they settle a shared first
-    // name.
+    // Names of several words first: they settle a shared first name.
     for i in 0..words.len() {
-        let Some(len) = (2..=3).rev().find(|&len| {
-            words.get(i..i + len).is_some_and(|window| {
-                !window[..len - 1].iter().any(|w| w.ends_clause)
-                    && people.iter().any(|p| full_name(p, window))
-            })
-        }) else {
-            continue;
-        };
-        let window = &words[i..i + len];
-        let fits: Vec<&Person> = people.iter().filter(|p| full_name(p, window)).collect();
-        if let [person] = fits[..] {
-            add(&person.id, &mut found);
+        let longest = (2..=names.longest).rev().find_map(|len| {
+            let fits = names.whole(window(&words, i, len)?);
+            (!fits.is_empty()).then_some((fits, len))
+        });
+        if let Some((fits, len)) = longest {
+            add(&fits);
+            used[i..i + len].iter_mut().for_each(|u| *u = true);
         }
-        used[i..i + len].iter_mut().for_each(|u| *u = true);
     }
-    for i in 0..words.len() {
-        if used[i] {
-            continue;
-        }
-        let fits: Vec<&Person> = people
-            .iter()
-            .filter(|p| {
-                p.alone().any(|name| {
-                    same_name(&words[i].text, &name) && alone_names(&text, &words, i, &name)
-                })
-            })
-            .collect();
-        if let [person] = fits[..] {
-            add(&person.id, &mut found);
-        }
+    for i in (0..words.len()).filter(|&i| !used[i]) {
+        add(&names.alone(&words[i], |name| alone_names(&text, &words, i, name)));
     }
     found
-}
-
-/// Whether `window` is one of `person`'s names of as many words.
-fn full_name(person: &Person, window: &[Word]) -> bool {
-    person.whole().any(|parts| {
-        parts.len() == window.len()
-            && window
-                .iter()
-                .zip(&parts)
-                .all(|(w, p)| same_name(&w.text, p))
-    })
 }
 
 #[cfg(test)]
@@ -438,8 +448,15 @@ mod tests {
             person("marco", &["Marco Rossi"]),
             person("patty", &["Patty Lane"]),
             person("an", &["An Tran"]),
+            person("noor", &["Noor Aziz"]),
         ];
-        people[3].other_names = ["The Boss", "JB", "Анна Белл"].map(String::from).into();
+        people[3].other_names = ["The Boss", "JB", "Анна Белл", "The Old Boss Lady"]
+            .map(String::from)
+            .into();
+        // The own names of others here, and Patty's with a typo.
+        people[4].other_names = ["Maya Chen", "Sammy", "Patti Lane", "Noor"]
+            .map(String::from)
+            .into();
         people
     }
 
@@ -489,6 +506,9 @@ mod tests {
             ("Lunch with An and Patty", &["an", "patty"]),
             ("Asked the boss for the keys", &["jordan"]),
             ("lunch with jb", &["jordan"]),
+            ("Met the old boss lady today", &["jordan"]),
+            ("Lunch with Maya Chen", &["maya"]),
+            ("Lunch with sammy", &["sam"]),
             ("Обед: Анна Белл", &["jordan"]),
         ];
         for (line, want) in cases {
@@ -501,6 +521,11 @@ mod tests {
         let cases = [
             "Sam called about the venue",
             "Asked the team about boss fights",
+            "Asked the old boss about it",
+            // Part of one's own name and another's whole other name, and one
+            // that is one's own only with a typo.
+            "Lunch with Noor",
+            "Lunch with Patti Lane",
             "Обед: Анна",
             "sam called about the venue",
             "Will call the bank tomorrow",

@@ -298,7 +298,8 @@ describe("A person's overview", () => {
   it("keeps other names once, 20 at most, and shows them", async () => {
     const { host, server, ids: [ana] } = await running([{ name: "Ana Bell" }]);
     const names = async () => [...(await page(host, `${ana}/edit`)).querySelectorAll<HTMLInputElement>('input[name="other_name[]"]')];
-    const save = (data: Record<string, unknown>) => host.viewAction("people", "people", "save", { full_name: "Ana Bell", ...data }, `${ana}/edit`);
+    const had = async () => (await page(host, `${ana}/edit`)).querySelector<HTMLInputElement>('input[name="had_names"]')?.value;
+    const save = async (data: Record<string, unknown>) => host.viewAction("people", "people", "save", { full_name: "Ana Bell", had_names: await had(), ...data }, `${ana}/edit`);
     expect(await names()).toEqual([]);
     await save({ op: "name_add" });
     expect((await names()).map((i) => [i.value, i.maxLength])).toEqual([["", 120]]);
@@ -311,6 +312,18 @@ describe("A person's overview", () => {
     expect(server.state.records[0].data.other_names).toEqual(["Ana Ruiz", "Bell, Ana", "Ана Белл"]);
     const label = [...(await page(host, ana)).querySelectorAll("dt")].find((dt) => dt.textContent === "Other names")!;
     expect(label.nextElementSibling!.textContent).toBe("Ana Ruiz, Bell, Ana, Ана Белл");
+
+    await save({});
+    expect(server.state.records[0].data.other_names).toEqual([]);
+  });
+
+  it("leaves the other names alone that another device saved, unless they were changed here", async () => {
+    const { host, server, ids: [ana] } = await running([{ name: "Ana Bell", other_names: ["Ana Ruiz"] }]);
+    const form = await page(host, `${ana}/edit`);
+    const had_names = form.querySelector<HTMLInputElement>('input[name="had_names"]')?.value;
+    server.state.records[0].data.other_names = ["Ana Ruiz", "Added elsewhere"];
+    await host.viewAction("people", "people", "save", { full_name: "Ana Bell", job: "Nurse", other_name: ["Ana Ruiz"], had_names }, `${ana}/edit`);
+    expect(server.state.records[0].data).toMatchObject({ job: "Nurse", other_names: ["Ana Ruiz", "Added elsewhere"] });
   });
 
   it("finds a person by another name in the list and after @, and seals it with the rest of the record", async () => {

@@ -286,11 +286,14 @@ export type Proposal = { rows: Row[]; links: Link[]; skipped: string[] };
 const lowerOf = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
 const firstOf = (s: string) => lowerOf(s).split(" ")[0];
 
-// The People record a name is, by full name, nickname or other name, then by a first
-// name only one person has; otherwise a likely record to offer.
+// The People record a name is: by full name or nickname, then by another
+// name, then by a first name only one person has; otherwise a likely record
+// to offer.
 function matchOne(name: string, records: PersonRecord[]): { candidate: PersonRecord | null; linked: boolean } {
   const n = lowerOf(name);
-  const exact = records.filter((r) => [r.name, r.nickname, ...r.other_names].some((own) => own && lowerOf(own) === n));
+  const called = (names: string[]) => names.some((own) => own && lowerOf(own) === n);
+  const own = records.filter((r) => called([r.name, r.nickname]));
+  const exact = own.length ? own : records.filter((r) => called(r.other_names));
   if (exact.length) return { candidate: exact[0], linked: exact.length === 1 };
   if (n.includes(" ")) return { candidate: null, linked: false };
   const sameFirst = records.filter((r) => firstOf(r.name) === n);

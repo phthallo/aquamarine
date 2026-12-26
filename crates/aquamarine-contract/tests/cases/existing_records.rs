@@ -8,6 +8,7 @@ use super::{Case, case};
 pub const CASES: &[Case] = &[
     case("existing/told-instead", told_instead),
     case("existing/other-name-and-address", other_name_and_address),
+    case("existing/shared-address-asks", shared_address_asks),
     case("existing/accepted-once", accepted_once),
 ];
 
@@ -195,6 +196,17 @@ fn other_name_and_address(env: &Env) -> Outcome {
             return Err(format!("{tool} {again} answered {answer:?}"));
         }
     }
+    // Of two, the one whose own name it is.
+    ws.create(
+        PEOPLE,
+        json!({ "data": { "name": "Cy Dahl", "other_names": ["Bea Yew"] } }),
+    )?;
+    let bea = ws.create(PEOPLE, json!({ "data": { "name": "Bea Yew" } }))?;
+    let answer = call(&ws, &run, "people_add", json!({ "name": "bea yew" }))?;
+    if !answer.contains(&bea) || !answer.contains("Nothing changed") {
+        return Err(format!("another Bea Yew answered {answer:?}"));
+    }
+
     let count = 21;
     for others in [
         json!((0..count).map(|n| format!("Name {n}")).collect::<Vec<_>>()),
@@ -208,6 +220,73 @@ fn other_name_and_address(env: &Env) -> Outcome {
                 data["kind"] = json!(kind);
             }
             ws.post(path, json!({ "data": data }))?.status(422)?;
+        }
+    }
+    Ok(())
+}
+
+/// An address or GitHub name that two people can share only asks whether they
+/// are the same, and the new one can still be added.
+fn shared_address_asks(env: &Env) -> Outcome {
+    let ws = with_model(env)?;
+    super::extensions::install(&ws, "entities")?;
+    let entities = "/extensions/entities/records/entities";
+    let run = device_run(&ws, &workflow(&ws, "auto")?)?;
+    let person = |name: &str, email: &str| json!({ "name": name, "contacts": [{ "type": "email", "value": email }] });
+    let github = |name: &str, handle: &str| json!({ "name": name, "socials": [{ "network": "github", "handle": handle }] });
+    for (tool, saved, new, shared) in [
+        (
+            "people_add",
+            person("Ana Moor", "moors@example.com"),
+            person("Ben Moor", "moors@example.com"),
+            "email address “moors@example.com”",
+        ),
+        (
+            "people_add",
+            github("Rae Moss", "mossworks"),
+            github("Tim Cole", "@mossworks"),
+            "GitHub name “mossworks”",
+        ),
+        (
+            "entities_add",
+            json!({ "name": "Hall", "kind": "place", "email": "hall@example.com" }),
+            json!({ "name": "Rink", "kind": "place", "email": "hall@example.com" }),
+            "email address “hall@example.com”",
+        ),
+    ] {
+        let path = if tool == "people_add" {
+            PEOPLE
+        } else {
+            entities
+        };
+        let id = ws.create(path, json!({ "data": saved }))?;
+        let answer = call(&ws, &run, tool, new.clone())?;
+        if !answer.contains(&id)
+            || !answer.contains(shared)
+            || !answer.contains("different name")
+            || answer.contains("Nothing changed")
+        {
+            return Err(format!("{tool} {new} answered {answer:?}"));
+        }
+        let mut separate = new.clone();
+        separate["separate"] = json!(true);
+        call(&ws, &run, tool, separate)?;
+        let all = ws.get(path)?.pluck("", "data");
+        if !all.contains(&new) || !all.contains(&saved) {
+            return Err(format!("a separate {tool} left {all:?}"));
+        }
+    }
+    let run = device_run(&ws, &workflow(&ws, "auto")?)?;
+    for shared in ["family", "hr", "kontakt", "reservations"] {
+        let email = format!("{shared}@bell.example");
+        ws.create(
+            PEOPLE,
+            json!({ "data": person(&format!("Ida {shared}"), &email) }),
+        )?;
+        let new = person(&format!("Joe {shared}"), &email);
+        call(&ws, &run, "people_add", new.clone())?;
+        if !ws.get(PEOPLE)?.pluck("", "data").contains(&new) {
+            return Err(format!("{email} kept the second person out"));
         }
     }
     Ok(())

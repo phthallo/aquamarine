@@ -153,7 +153,7 @@ pub(super) fn denied(ws: &Workspace, token: &str, name: &str, why: &str) -> Outc
     post(ws.env, Some(token), Some(&ws.account()), &body.to_string())?.refused(403, why)
 }
 
-fn call_tool(ws: &Workspace, name: &str, arguments: Value) -> Result<Resp, String> {
+pub(super) fn call_tool(ws: &Workspace, name: &str, arguments: Value) -> Result<Resp, String> {
     rpc(
         ws,
         &ws.token,

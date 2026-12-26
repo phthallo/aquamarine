@@ -495,7 +495,7 @@ aquamarine.ui.formPage({
 ```
 
 Cancel and Save sit beside the title, Save at the right end, as in every
-extension form. Save is always enabled; never disable it. Ctrl+Enter saves,
+extension form. The row stays in view while the page scrolls. Save is always enabled; never disable it. Ctrl+Enter saves,
 and leaving a changed form, by the back link, Cancel, Escape or Android's
 Back, asks
 "Discard changes?" first. `ready: true` marks a form the extension filled
@@ -519,7 +519,11 @@ form shows its message in the same place. New records are titled
 `ui.field(label, input, { error, required, hint })` is one labelled
 field, `ui.fieldRow(...fields)` sets fields side by side, and
 `ui.repeatRow(html, { remove: { label, action, value } })` is one of
-several rows of the same kind with a remove button at its end.
+several rows of the same kind with a remove button at its end. When the
+buttons that add and remove rows send the form, give each a `name` and a
+`value`, and end the remove button's value in `:` and the row's number, as
+in `name_remove:0`. Focus then goes to the field of a row just added, and
+after a remove to the next row's remove button, or to the add button.
 
 ### Selects and dates
 

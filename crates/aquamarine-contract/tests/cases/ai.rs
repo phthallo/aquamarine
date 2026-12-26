@@ -3423,7 +3423,7 @@ fn undo_merge_linked_gone(env: &Env) -> Outcome {
 }
 
 /// Undoing a project the assistant made deletes it, unless tasks were put
-/// in it since; undoing a rename puts the old name back.
+/// in it since; undoing a rename puts the old name and other names back.
 fn project_undo(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     let (_, run) = conversation(&ws)?;
@@ -3470,7 +3470,24 @@ fn project_undo(env: &Env) -> Outcome {
     ws.post(&format!("/ai/actions/{rename}/undo"), json!({}))?
         .same("/status", json!("undone"))?;
     ws.get(&format!("/projects/{id}"))?
-        .same("/name", json!("Shed"))
+        .same("/name", json!("Shed"))?;
+
+    let others = json!(["The Loft", "Den"]);
+    ws.patch(&format!("/projects/{id}"), json!({ "other_names": others }))?;
+    let rename = proposed(
+        &ws,
+        run,
+        "projects_update",
+        json!({ "id": id, "name": "The Loft" }),
+    )?;
+    ws.post(&format!("/ai/actions/{rename}/apply"), json!({}))?;
+    ws.get(&format!("/projects/{id}"))?
+        .same("/other_names", json!(["Den"]))?;
+    ws.post(&format!("/ai/actions/{rename}/undo"), json!({}))?
+        .same("/status", json!("undone"))?;
+    let back = ws.get(&format!("/projects/{id}"))?;
+    back.same("/name", json!("Shed"))?;
+    back.same("/other_names", others)
 }
 
 /// A task made from a note's words puts a link to it in place of the words
@@ -8410,7 +8427,7 @@ fn capture_destinations(env: &Env) -> Outcome {
         finished(&ws, &run)?.same("/status", json!("done"))?;
         let sent = requests.lock().map_err(|e| e.to_string())?;
         let body = &sent.first().ok_or("the run reached no model")?.body;
-        let line = format!("- Quillmoor novel / Quillmoor chapter ideas (id: {note})");
+        let line = format!("- \\\"Quillmoor novel / Quillmoor chapter ideas\\\" (id: {note})");
         if !body.contains(&line) {
             return Err(format!("the prompt lacks {line:?}: {body}"));
         }
@@ -8459,7 +8476,7 @@ fn capture_projects(env: &Env) -> Outcome {
         let sent = requests.lock().map_err(|e| e.to_string())?;
         let body = &sent.first().ok_or("the run reached no model")?.body;
         for (id, name) in &active {
-            let line = format!("- {name} (id: {id})");
+            let line = format!("- \\\"{name}\\\" (id: {id})");
             if !body.contains(&line) {
                 return Err(format!("the prompt lacks {line:?}: {body}"));
             }

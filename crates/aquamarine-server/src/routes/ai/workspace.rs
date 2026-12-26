@@ -577,7 +577,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "search",
             ANY_READ,
-            "Search notes, tasks, projects, routines, calendar events (by title and location) and extension records (by their title field); only the families the token can read are searched. Any shared word matches, so use the few words that matter most, with spaces between them in any language. The whole query comes first, then what has the most and rarest of its words; the last results may share only one. The best notes carry `passage`, the part that matched, and `heading`, the section it is in: when the passage isn't enough, read that section with `notes_get`. `cut` says what a long answer left out.",
+            "Search notes, tasks, projects (by name and other names), routines, calendar events (by title and location) and extension records (by their title field and other names); only the families the token can read are searched. Any shared word matches, so use the few words that matter most, with spaces between them in any language. The whole query comes first, then what has the most and rarest of its words; the last results may share only one. The best notes carry `passage`, the part that matched, and `heading`, the section it is in: when the passage isn't enough, read that section with `notes_get`. `cut` says what a long answer left out.",
             json!({ "query": text }),
             &["query"],
         ),
@@ -676,7 +676,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "projects_list",
             "read:projects",
-            "List projects in order. `archived: true` includes archived ones. A task's `project_id` is one of these ids.",
+            "List projects in order. `archived: true` includes archived ones. A task's `project_id` is one of these ids, and `other_names` is what else the project is called.",
             json!({ "archived": { "type": "boolean" } }),
             &[],
         ),

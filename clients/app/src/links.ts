@@ -146,7 +146,7 @@ function coreOfKind(store: Store, kind: CoreKind, text: string): { id: string; l
   const hit = (title: string | null | undefined): title is string => !!title && (!needle || title.toLowerCase().includes(needle));
   if (kind === "note") return store.pageList.filter((p) => (p.kind ?? "page") === "page" && !p.archived_at && (hit(p.title) || hit(noteTitle(p)))).map((p) => ({ id: p.id, label: noteTitle(p) }));
   if (kind === "task") return [...store.tasks.values()].filter((t) => !isClosed(t) && hit(t.title)).map((t) => ({ id: t.id, label: t.title }));
-  if (kind === "project") return store.projectList.filter((p) => hit(p.name)).map((p) => ({ id: p.id, label: p.name }));
+  if (kind === "project") return store.projectList.filter((p) => hit(p.name) || p.other_names?.some(hit)).map((p) => ({ id: p.id, label: p.name }));
   if (kind === "routine") return store.routineList.filter((r) => hit(r.name)).map((r) => ({ id: r.id, label: r.name }));
   return store.cachedEvents().filter((e) => hit(e.title)).map((e) => ({ id: e.id, label: e.title }));
 }

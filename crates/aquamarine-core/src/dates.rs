@@ -705,8 +705,8 @@ fn project_named(word: &str, projects: &[Project]) -> Option<usize> {
 /// How words fit a project.
 #[derive(Clone, Copy, PartialEq)]
 enum Fit {
-    Keyword,
-    Name,
+    /// Its keyword or its name.
+    Own,
     OtherName,
     No,
 }
@@ -714,10 +714,8 @@ enum Fit {
 impl Fit {
     /// `is` takes a name in lower case.
     fn of(keyword: bool, name: &str, other_names: &[String], is: impl Fn(&str) -> bool) -> Self {
-        if keyword {
-            Self::Keyword
-        } else if is(&name.to_lowercase()) {
-            Self::Name
+        if keyword || is(&name.to_lowercase()) {
+            Self::Own
         } else if other_names.iter().any(|n| is(&n.to_lowercase())) {
             Self::OtherName
         } else {
@@ -726,17 +724,15 @@ impl Fit {
     }
 }
 
-/// The project that words name. Another name that is also a name of a second
-/// project names neither; a keyword is one project's own.
+/// The project that words name: the first whose own they are, or else the
+/// only one that has them as another name. The device has the same rule
+/// (clients/app/src/store/shared.ts `headingContext`).
 fn one_named(fits: impl Iterator<Item = Fit>) -> Option<usize> {
     let fits: Vec<Fit> = fits.collect();
-    let first = |fit| fits.iter().position(|f| *f == fit);
-    let Some(other) = first(Fit::OtherName) else {
-        return fits.iter().position(|f| *f != Fit::No);
-    };
-    first(Fit::Keyword).or_else(|| {
-        let alone = fits.iter().filter(|f| **f != Fit::No).count() == 1;
-        alone.then_some(other)
+    let own = fits.iter().position(|fit| *fit == Fit::Own);
+    own.or_else(|| {
+        let mut others = (0..fits.len()).filter(|&index| fits[index] == Fit::OtherName);
+        others.next().filter(|_| others.next().is_none())
     })
 }
 
@@ -1677,7 +1673,7 @@ mod tests {
     }
 
     #[test]
-    fn another_name_names_a_project_only_when_no_second_one_has_it() {
+    fn another_name_names_a_project_only_when_it_is_no_other_projects() {
         let project = |name: &str, keyword: Option<&str>, others: &[&str]| Project {
             name: name.into(),
             keyword: keyword.map(String::from),
@@ -1697,7 +1693,8 @@ mod tests {
             ("Buy tiles #loft", None),
             ("Buy tiles #shed", None),
             ("Buy tiles @ Shed", None),
-            ("Buy tiles #garden", None),
+            ("Buy tiles #garden", Some(1)),
+            ("Buy tiles @ garden", Some(1)),
             ("Buy tiles #plot", Some(2)),
         ] {
             let parsed = parse_line(line, TUESDAY, None, &projects);
@@ -1708,12 +1705,25 @@ mod tests {
             ("Кухня", Context::Project(0)),
             ("Shed", Context::Tag("shed".into())),
             ("Plot", Context::Project(2)),
+            ("Garden", Context::Project(1)),
         ] {
             assert_eq!(
                 heading_context(heading, &projects),
                 Some(wanted),
                 "{heading}"
             );
+        }
+        // store.test.js has the same rows.
+        let garden = project("Garden", None, &[]);
+        let allotment = project("Allotment", Some("garden"), &["Garden"]);
+        let plain = project("Allotment", None, &["Garden"]);
+        for (projects, wanted) in [
+            ([garden.clone(), allotment.clone()], 0),
+            ([allotment, garden.clone()], 0),
+            ([plain, garden], 1),
+        ] {
+            let named = heading_context("Garden", &projects);
+            assert_eq!(named, Some(Context::Project(wanted)), "{projects:?}");
         }
     }
 

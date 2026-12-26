@@ -25,15 +25,15 @@ describe("search on this device", () => {
       // Shown today, which the device keeps the events of.
       today: "2026-11-03",
       events: rows.map((r, i) => ({ id: `e${i}`, title: r.title, location: r.text, starts_at: `2026-11-03T10:0${i}:00`, ends_at: "2026-11-03T11:00:00" })),
-      projects: rows.map((r, i) => ({ id: `p${i}`, name: r.title, position: rows.length - i }))
+      projects: rows.map((r, i) => ({ id: `p${i}`, name: r.title, other_names: r.text ? [r.text] : [], position: i }))
     });
     const found = store.localSearch(query);
     const want = table.found.map((r) => r.title);
     expect(found.pages.map((p) => p.title)).toEqual(want);
     expect(found.tasks.map((t) => t.title)).toEqual(want);
     expect(found.events.map((e) => e.title)).toEqual(want);
-    // A project has only its name.
-    expect(found.projects.map((p) => p.name)).toEqual(table.projects);
+    // A project's other names are its text.
+    expect(found.projects.map((p) => p.name)).toEqual(want);
     store.stop();
   });
 

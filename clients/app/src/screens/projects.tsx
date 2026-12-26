@@ -12,6 +12,7 @@ import type { Nav } from "./shell";
 import { Field, PageLinkField, knownTags, linkedPage } from "./shared_fields";
 import { ColorSwatches } from "~/ui/color-swatches";
 import { ChipCombobox } from "~/ui/chip-combobox";
+import { TextRows } from "~/ui/text-rows";
 import { attempt, deleteNote, undoNote } from "../notify";
 import { unsavedGuard } from "./confirm";
 import { draggable, dropTarget, markAt, type Payload } from "../dnd";
@@ -137,7 +138,8 @@ function ProjectEditor(props: { store: Store; project?: Project | undefined; onC
   const [name, setName] = createSignal(props.project?.name || "");
   const [color, setColor] = createSignal(props.project?.color || "blue");
   const [keyword, setKeyword] = createSignal(props.project?.keyword || "");
-  const [otherNames, setOtherNames] = createSignal(props.project?.other_names ?? []);
+  const hadNames = props.project?.other_names ?? [];
+  const [otherNames, setOtherNames] = createSignal(hadNames);
   const [pageId, setPageId] = createSignal(props.project?.page_id || "");
   const [error, setError] = createSignal("");
 
@@ -152,19 +154,12 @@ function ProjectEditor(props: { store: Store; project?: Project | undefined; onC
       setError(taken);
       return null;
     }
-    // A name still in the box counts too.
-    const typed = document.querySelector<HTMLInputElement>("#project-other-names")?.value.split(",") ?? [];
-    const names = [...otherNames(), ...typed].map((n) => n.trim()).filter((n, i, all) => n && ![title, ...all.slice(0, i)].some((m) => m.toLowerCase() === n.toLowerCase()));
-    if (names.length > MAX_OTHER_NAMES) {
-      setError(`A project can have at most ${MAX_OTHER_NAMES} other names.`);
-      return null;
-    }
-    if (names.some((n) => n.length > NAME_LENGTH)) {
-      setError(`Other names can have at most ${NAME_LENGTH} characters.`);
-      return null;
-    }
+    const names = otherNames().map((n) => n.trim().replace(/\s+/g, " ")).filter((n, i, all) => n && ![title, ...all.slice(0, i)].some((m) => m.toLowerCase() === n.toLowerCase()));
     setPageId(linkedPage(props.store, pageId(), title) || "");
-    const attrs = { name: title, color: color(), keyword: keyword().trim() || null, other_names: names, page_id: pageId() || null };
+    // The list replaces the saved one whole, so a list not changed here
+    // would undo what another device saved since.
+    const changed = JSON.stringify(otherNames()) !== JSON.stringify(hadNames);
+    const attrs = { name: title, color: color(), keyword: keyword().trim() || null, ...(changed && { other_names: names }), page_id: pageId() || null };
     let saved: Project | undefined;
     const ok = await attempt(async () => {
       saved = props.project ? await props.store.updateProject(props.project.id, attrs) : await props.store.createProject(attrs);
@@ -206,9 +201,7 @@ function ProjectEditor(props: { store: Store; project?: Project | undefined; onC
         <Field id="project-name" label="Name">
           <input type="text" id="project-name" maxlength={NAME_LENGTH} value={name()} onInput={(e) => setName(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.select())} />
         </Field>
-        <Field id="project-other-names" label="Other names">
-          <ChipCombobox id="project-other-names" multiple options={[]} value={otherNames()} onChange={setOtherNames} />
-        </Field>
+        <TextRows id="project-other-names" label="Other names" itemLabel="Other name" removeLabel="Remove this name" addLabel="Add a name" values={otherNames()} max={MAX_OTHER_NAMES} maxLength={NAME_LENGTH} onChange={setOtherNames} />
         <div class="field">
           <span class="label" id="project-color">Colour</span>
           <ColorSwatches colors={PROJECT_COLORS} value={color()} labelledBy="project-color" onChange={setColor} />

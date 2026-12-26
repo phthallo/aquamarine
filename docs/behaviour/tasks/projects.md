@@ -49,7 +49,7 @@ The dialog has these fields:
 |---|---|---|
 | Name | Text | Up to 80 characters. Required. |
 | Colour | Swatches | gray, blue, teal, green, amber, rose, violet. New projects start blue. |
-| Other names | Chips | At most 20, each of at most 80 characters. Enter or a comma adds one, and Save adds what is still typed. The project's own name and repeats are dropped on save, whatever their case. |
+| Other names | A row each, with a remove button | At most 20, each of at most 80 characters. "Add a name" adds a row and is gone at 20. Empty ones, repeats and the project's own name are dropped on save, whatever their case. The keyboard goes to a new row's field, and after a remove to the next row's button or to "Add a name". |
 | Keyword | Tag picker with "#" | One keyword. The hint reads "Captured text with #keyword goes to this project." Saved in lower case. |
 | Note | Note picker | Links a note; "New" makes a note named after the project when saved. |
 
@@ -95,7 +95,7 @@ If the server refuses a write, the project returns to the server's version and a
 | Server unreachable | All actions work offline. | Same. |
 | Signed out | The app returns to sign-in. | Queued changes are kept on this device and sent after the same person signs in again. |
 | Key unavailable | Cannot happen. Projects are not encrypted. | Cannot happen. |
-| Changed elsewhere | The row follows within 30 seconds. | The dialog keeps its values; Save overwrites name, other names, colour, keyword and page together. |
+| Changed elsewhere | The row follows within 30 seconds. | The dialog keeps its values; Save overwrites name, colour, keyword and page together, and the other names only when they were changed in the dialog. |
 | Deleted elsewhere | The tab disappears. | The open dialog stays; Save is refused and an error note shows. Not confirmed. |
 | Input changes | No effect. | No effect. |
 
@@ -131,8 +131,8 @@ If the server refuses a write, the project returns to the server's version and a
 
 - **Count.** A tab counts open top-level tasks in the project, not subtasks, not done tasks.
 - **Same keyword twice.** The server refuses a keyword another project of the workspace already has, archived projects included, with "Keyword has already been taken". The check ignores case and surrounding spaces, since keywords are saved trimmed and in lower case. The dialog checks the projects on this device first and stays open with the message under the keyword field. For a new project it also waits for the server's answer when the server can be reached: a refusal keeps the dialog open with the typed values and the server's reason, and nothing is made. Offline, the dialog closes and a later refusal removes the project with an error note.
-- **Keyword and name.** "#garden" matches a project by keyword or by its name or one of its other names, with spaces turned into hyphens. An other name that a second project has too, as its name or another name, matches neither; a keyword still matches its own project.
-- **Too many or too long other names.** The dialog stays open with "A project can have at most 20 other names." or "Other names can have at most 80 characters." The server refuses them too, with "Other names are too many (maximum is 20)" or "Other names are too long (maximum is 80 characters)".
+- **Keyword and name.** "#garden" matches a project by keyword or by its name or one of its other names, with spaces turned into hyphens. A project's own name or keyword comes before another project's other name, and the first in the order of the row counts when two have it. An other name that a second project has too matches neither. A capture reads the same on this device and on the server.
+- **Too many or too long other names.** The dialog can't hold them. The server refuses them from an API client with "Other names are too many (maximum is 20)" or "Other names are too long (maximum is 80 characters)".
 - **A click on a project's tab keeps the status** filter ("Done", "All"); only "Unscheduled" becomes "Open" ([task filters](task-filters.md)).
 - **Clicking a project name on a task** opens a task list for that project instead of the task.
 - **A saved tab or link to a deleted project** (`project/<id>`) opens Lists filtered to that id and shows nothing; there is no "This project was deleted." page.
@@ -143,6 +143,6 @@ If the server refuses a write, the project returns to the server's version and a
 ## Open questions and verification
 
 - **Product question:** should archiving a project ask first, or move its open tasks?
-- Kept tests: `clients/app/test/store.test.js` "reorders and archives projects locally and sends the writes, with the new project's server id, once back online". `clients/app/test/task_screens.test.tsx` "open the Tasks list filtered to the inbox or to that project", "shows every open task after the project it was filtered to is deleted", "restores an archived project from the menu", "saves other names once without the project's own name, and stays open over the limits" and "stays open with the typed values and the reason when the server refuses a new project". Contract cases `projects/create`, `projects/update`, `projects/keyword-is-unique`, `projects/other-names`, `projects/archive-and-restore`, `projects/reorder` and `projects/show-and-destroy`. No kept test covers drops on a tab or the keyword field.
+- Kept tests: `clients/app/test/store.test.js` "reorders and archives projects locally and sends the writes, with the new project's server id, once back online". `clients/app/test/task_screens.test.tsx` "open the Tasks list filtered to the inbox or to that project", "shows every open task after the project it was filtered to is deleted", "restores an archived project from the menu", "saves other names once without the project's own name, 20 at most", "leaves the other names alone that another device saved, unless they were changed here", "asks before it drops an added or removed name" and "stays open with the typed values and the reason when the server refuses a new project". Contract cases `projects/create`, `projects/update`, `projects/keyword-is-unique`, `projects/other-names`, `projects/archive-and-restore`, `projects/reorder` and `projects/show-and-destroy`. No kept test covers drops on a tab or the keyword field.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

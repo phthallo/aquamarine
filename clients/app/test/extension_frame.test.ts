@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, onTestFinished } from "vitest";
 import { sandboxedFrame } from "../src/extensions/frame_host";
 import { runFrame } from "../src/extensions/frame.js";
 import { html, tabs } from "../src/extensions/ui.js";
@@ -26,6 +26,24 @@ describe("an extension's frame document", () => {
     document.documentElement.lang = '"><script>';
     expect(frameDoc("view").documentElement.lang).toBe("en");
     document.documentElement.lang = "en";
+  });
+});
+
+describe("a frame in a scrolled page", () => {
+  it("is told how much of it is out of sight, so that a form page keeps its Save in view", () => {
+    const frame = sandboxedFrame("view");
+    const pane = document.body.appendChild(document.createElement("div"));
+    pane.append(frame.el);
+    onTestFinished(() => { frame.destroy(); pane.remove(); });
+    const sent: unknown[] = [];
+    frame.post = (m) => { sent.push(m); };
+    const box = (top: number) => () => ({ top } as DOMRect);
+    pane.getBoundingClientRect = box(50);
+    for (const top of [-150, 80]) {
+      frame.el.getBoundingClientRect = box(top);
+      pane.dispatchEvent(new Event("scroll"));
+    }
+    expect(sent).toEqual([{ t: "scrolled", top: 200 }, { t: "scrolled", top: 0 }]);
   });
 });
 

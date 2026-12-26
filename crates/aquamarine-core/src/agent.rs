@@ -681,6 +681,18 @@ pub struct DeviceContext {
     pub records: Vec<ContextRecord>,
 }
 
+/// A title in a tag's attribute, on one line. Like `json_text`, it can't
+/// close the block that the tag is in.
+pub fn attribute(title: &str) -> String {
+    let line = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    line.replace('"', "'").replace('<', "&lt;")
+}
+
+/// A record's JSON inside a block. In JSON a `<` is only ever inside a string.
+pub fn json_text(json: &str) -> String {
+    json.replace('<', "\\u003c")
+}
+
 /// What follows the instructions in a device-driven run's first user
 /// message, as `deviceRunText` in `device_workflows.ts` and the server's
 /// `DeviceNotes::prompt` write it. `since` is the start of the notes read;
@@ -694,7 +706,6 @@ pub fn device_run_text(
     memory: Option<&str>,
     now_line: &str,
 ) -> String {
-    let attribute = |text: &str| text.replace('"', "'");
     let since = match since {
         Some(at) => format!("changed since {at}"),
         None => "changed recently".to_string(),
@@ -746,12 +757,19 @@ pub fn device_run_text(
             ));
         }
         for p in context.people.iter().flatten() {
-            parts.push(format!("<person id=\"{}\">{}</person>", p.id, p.person));
+            parts.push(format!(
+                "<person id=\"{}\">{}</person>",
+                p.id,
+                json_text(&p.person)
+            ));
         }
         for r in &context.records {
             parts.push(format!(
                 "<record extension=\"{}\" collection=\"{}\" id=\"{}\">{}</record>",
-                r.extension, r.collection, r.id, r.record
+                r.extension,
+                r.collection,
+                r.id,
+                json_text(&r.record)
             ));
         }
         parts.push("</device_context>".to_string());

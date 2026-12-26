@@ -2190,6 +2190,7 @@ mod tests {
         let projects = [
             project("a", "Home Renovation", &["The Loft", "Shed"]),
             project("b", "Garden", &["Shed"]),
+            project("c", "Allotment", &["Garden"]),
         ];
         let s = Settings {
             today: NaiveDate::from_ymd_opt(2026, 11, 3).expect("a date"),
@@ -2201,6 +2202,8 @@ mod tests {
             ("show tasks #the-loft", Some("a")),
             ("show tasks in shed", None),
             ("show tasks #shed", None),
+            ("show tasks in garden", Some("b")),
+            ("show tasks #garden", Some("b")),
         ] {
             let read = serde_json::to_value(readings(text, &s)).expect("JSON");
             let filter = (read.as_array().into_iter().flatten()).find(|r| r["kind"] == "filter");
