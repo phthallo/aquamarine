@@ -256,7 +256,6 @@ details.ext-more > summary.ext-more-button { width: var(--btn-h-sm); padding: 0;
 /* The frame is as tall as its content and never scrolls, so frame.js sets how
    much of it is scrolled out of sight. */
 .ext-form > header.ext-form-head { top: var(--scrolled, 0px); align-items: center; flex-wrap: nowrap; padding: 0; margin-bottom: 4px; border: 0; }
-.ext-form-page :is(input, textarea, select, button) { scroll-margin-top: 64px; }
 .ext-form > header.ext-form-head h1 { flex: 1; min-width: 0; font-size: var(--text-page-title); overflow-wrap: anywhere; }
 .ext-form-group { display: flex; flex-direction: column; gap: 12px; min-width: 0; margin: 8px 0 0; padding: 0; border: 0; }
 .ext-form-group > legend { padding: 0; margin-bottom: 4px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }

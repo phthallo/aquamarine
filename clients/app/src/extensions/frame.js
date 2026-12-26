@@ -1320,11 +1320,14 @@ export function runFrame(root, port, keys, own) {
   // between gets none. On touch the click can come some time after pointerup.
   var CLICK_MS = 300;
   var pointerDown = false;
+  // What the pointer went down on, until its click.
+  var downOn = null;
   var releasing = null;
   // The app draws the page again once no form or action keeps it waiting.
   var dropHeld = () => { held = null; port.post({ t: "undrawn" }); };
   var release = () => {
     pointerDown = false;
+    downOn = null;
     releasing = null;
     // The app has to know of a changed form before "undrawn".
     report();
@@ -1344,6 +1347,7 @@ export function runFrame(root, port, keys, own) {
     clearTimeout(releasing);
     releasing = null;
     pointerDown = true;
+    downOn = e.target;
   }, true);
   // A drag can end without a pointerup, so a move with no button down counts.
   // Later moves don't restart the wait.
@@ -1410,6 +1414,30 @@ export function runFrame(root, port, keys, own) {
     el.scrollIntoView?.({ block: "nearest" });
     port.post({ t: "show", top: head.getBoundingClientRect().top, bottom: el.getBoundingClientRect().bottom });
   }
+
+  // Where a form's field is, with the height of the title row that covers the
+  // top of the page added above it.
+  function fieldBox(el) {
+    // A file input is hidden in its label.
+    var box = (el.type === "file" && el.labels?.[0] || el).getBoundingClientRect();
+    var head = el.closest("form")?.querySelector(":scope > .ext-form-head");
+    return { top: box.top - (head ? head.getBoundingClientRect().height : 0), bottom: box.bottom };
+  }
+  // A field that keeps the focus while the window loses it, which takes no new
+  // focus when the window gets it back.
+  var kept = null;
+  root.addEventListener("focusout", (e) => { kept = doc.activeElement === e.target ? e.target : null; });
+  // A field that takes the focus comes into view below the title row. The
+  // browser doesn't know what the row covers, and a scroll-margin is lost where
+  // the frame runs in its own process.
+  root.addEventListener("focusin", (e) => {
+    var el = e.target;
+    if (el === kept || !el.closest("form") || el.closest(".ext-form-head")) return;
+    // One that was pressed is in view, and must not move under the pointer.
+    if (downOn && [el, ...(el.labels || [])].some((part) => part.contains(downOn))) return;
+    // After the browser's own scroll, and after a render has sent its height.
+    setTimeout(() => { if (doc.activeElement === el) port.post({ t: "show", ...fieldBox(el) }); });
+  });
 
   // A form-level message where the toolkit puts one: under a form page's
   // title row, which holds Save, or just above a short form's buttons.
@@ -1600,8 +1628,7 @@ export function runFrame(root, port, keys, own) {
       // Where the field being typed in is, so the app can keep it above the keyboard.
       var field = doc.activeElement;
       if (field && root.contains(field) && typing(field)) {
-        var box = field.getBoundingClientRect();
-        port.post({ t: "typing", top: box.top, bottom: box.bottom });
+        port.post({ t: "typing", ...fieldBox(field) });
       }
     }
   });

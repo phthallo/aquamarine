@@ -495,7 +495,9 @@ aquamarine.ui.formPage({
 ```
 
 Cancel and Save sit beside the title, Save at the right end, as in every
-extension form. The row stays in view while the page scrolls. Save is always enabled; never disable it. Ctrl+Enter saves,
+extension form. The row stays in view while the page scrolls. A field that
+takes the focus, from Tab, an added row or an error, comes into view below
+the row by itself, so a form needs no `scroll-margin`. Save is always enabled; never disable it. Ctrl+Enter saves,
 and leaving a changed form, by the back link, Cancel, Escape or Android's
 Back, asks
 "Discard changes?" first. `ready: true` marks a form the extension filled
