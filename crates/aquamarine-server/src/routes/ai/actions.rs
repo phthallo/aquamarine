@@ -1381,7 +1381,9 @@ async fn together(
     .bind(ctx.account.id)
     .fetch_all(&mut *tx)
     .await?;
-    let mut order = found.clone();
+    let ids_found: Vec<Uuid> = found.iter().map(|(id, _)| *id).collect();
+    super::meeting_notes::lock_notes(&mut tx, ctx.account.id, &ids_found).await?;
+    let mut order = found;
     order.sort_by_key(|(id, at)| (*at, *id));
     if newest_first {
         order.reverse();

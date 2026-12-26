@@ -48,7 +48,7 @@ use super::workspace::versions::{self, Overwrite};
 use super::written::Written;
 use super::{
     actions, ask, executor, existing_records, extension_tools, fixed_step, left_off, mail,
-    same_section, servers, sign_in_offer, step, workspace,
+    meeting_notes, same_section, servers, sign_in_offer, step, workspace,
 };
 use crate::auth::Account;
 use crate::params;
@@ -1504,6 +1504,10 @@ async fn prepare(
     {
         tools.handing_off();
     }
+    let from_meeting = run.context.contains_key(meeting_notes::CONTEXT);
+    if from_meeting {
+        tools.suggesting_from_notes();
+    }
     // Last, so that nothing above adds a tool that sends data out, and
     // before `opening`, which reads the run's row.
     let reads = match (keyed, run.workflow_id) {
@@ -1554,7 +1558,8 @@ async fn prepare(
     if !numbered_lines(run).is_empty() {
         tools.numbering_lines();
     }
-    if tools.find("tasks_create").is_some()
+    if !from_meeting
+        && tools.find("tasks_create").is_some()
         && left_off::offered(conn, run.account_id, &run.context).await?
     {
         tools.leaving_off();
@@ -3748,6 +3753,11 @@ async fn handle(
             _ => Map::new(),
         };
     }
+    let around = match meeting_notes::check(conn, ws, reader, &run.context, tool, &mut args).await?
+    {
+        Ok(around) => around,
+        Err(refused) => return Ok(result(&call.id, refused, true)),
+    };
     let mut tool = tool;
     if tool.action_tool() == "tasks_create" && tool.server.is_none() {
         if let Some(problem) = executor::source_problem(conn, ws.account_id, &args).await? {
@@ -4149,6 +4159,9 @@ async fn handle(
             .bind(&depends_on)
             .execute(&mut *tx)
             .await?;
+    }
+    if let Some(around) = &around {
+        meeting_notes::keep_around(&mut tx, action, around).await?;
     }
     let mut carried: Vec<(Uuid, Vec<Uuid>)> = Vec::new();
     for old in replaced_ids {

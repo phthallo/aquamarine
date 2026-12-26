@@ -25,7 +25,8 @@ use super::ai::usage::{ANY_UNREPORTED, COUNTED_TOKENS};
 use super::ai::workspace::handoff::{self, HandOff};
 use super::ai::workspace::in_place::InPlace;
 use super::ai::{
-    DeviceContext, actions, agent, device_reach, fixed_step, providers, require_ai_enabled, runs,
+    DeviceContext, actions, agent, device_reach, fixed_step, meeting_notes, providers,
+    require_ai_enabled, runs,
 };
 use super::client_ids;
 use super::extensions;
@@ -1201,6 +1202,7 @@ const MAX_PROPOSALS: i64 = 10;
 const MAX_PROPOSALS_A_DAY: i64 = 10;
 /// A proposal not reviewed in this long is deleted.
 const PROPOSAL_LIFETIME: TimeDelta = TimeDelta::days(30);
+const NO_MEETING_NOTE: &str = "No meeting that ended in the last day has a note with text.";
 const NOT_REVIEWED: &str = "This workflow was proposed by an outside client. It runs only after \
     you review and save it.";
 const REVIEW_EVERY_SETTING: &str = "A proposed workflow is turned on only by a save that sends \
@@ -4367,6 +4369,37 @@ async fn begin(
         }
         _ => None,
     };
+    // Meeting prep suggests from the notes of the meetings that ended. With
+    // nothing written in one, the run ends here, before any model is asked.
+    let may_suggest = reached.is_some()
+        || matches!(
+            trigger,
+            Trigger::Tried(_) | Trigger::Asked(_) | Trigger::Requested(_)
+        );
+    let meetings = if may_suggest && meeting_notes::suggests(conn, workflow_id).await? {
+        let events: Vec<Uuid> = match (trigger, &reached) {
+            (Trigger::Tried(records), _) => records
+                .iter()
+                .filter(|(kind, ..)| kind == "CalendarEvent")
+                .map(|(.., id)| *id)
+                .collect(),
+            (_, Some(records)) => records.iter().map(|(.., id)| *id).collect(),
+            _ => {
+                let last_day = (now - TimeDelta::days(1), now);
+                super::calendar::ending(conn, account, last_day, zone).await?
+            }
+        };
+        let found = meeting_notes::of_events(conn, account, &events).await?;
+        if found.is_empty() {
+            return match trigger {
+                Trigger::Reached(_) => Ok(None),
+                _ => Err(ApiError::new(StatusCode::CONFLICT, NO_MEETING_NOTE)),
+            };
+        }
+        Some(found)
+    } else {
+        None
+    };
     let watched = if trigger == Trigger::Changed {
         let starts = workflow_starts::of_one(conn, workflow_id).await?;
         let watched = workflow_starts::watched(&starts);
@@ -4397,6 +4430,7 @@ async fn begin(
         return Ok(Some(Started::AlreadyRunning));
     }
     let mut extra_prompt = match (trigger, &reached) {
+        _ if meetings.is_some() => meetings.as_deref().map(meetings_prompt),
         (Trigger::Tried(records), _) if !records.is_empty() => Some(changed_prompt(records)),
         (_, Some(records)) => Some(changed_prompt(records)),
         (Trigger::Presence(changes), _) => Some(presence_prompt(changes)),
@@ -4611,6 +4645,13 @@ async fn begin(
     }
     if reached.is_some() {
         context["reached"] = json!(true);
+    }
+    if let Some(meetings) = &meetings {
+        let notes: BTreeSet<String> = meetings
+            .iter()
+            .flat_map(|(_, notes)| notes.iter().map(Uuid::to_string))
+            .collect();
+        context[meeting_notes::CONTEXT] = json!(notes);
     }
     // The member's own "Run now", which the daily run limit leaves out.
     if matches!(trigger, Trigger::Asked(_) | Trigger::Requested(_)) {
@@ -6495,6 +6536,18 @@ fn changed_prompt<K: AsRef<str>, A: AsRef<str>>(records: &[(K, A, Uuid)]) -> Str
          <changed_records>\n{}\n</changed_records>",
         lines.join("\n")
     )
+}
+
+/// [`changed_prompt`] for the events that ended, each followed by its notes.
+fn meetings_prompt(meetings: &[(Uuid, Vec<Uuid>)]) -> String {
+    let records: Vec<(&str, &str, Uuid)> = meetings
+        .iter()
+        .flat_map(|(event, notes)| {
+            std::iter::once(("CalendarEvent", "ended", *event))
+                .chain(notes.iter().map(|note| ("Page", "linked", *note)))
+        })
+        .collect();
+    changed_prompt(&records)
 }
 
 /// The reference of the only record a [`changed_prompt`] at the end of

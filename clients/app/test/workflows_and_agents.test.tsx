@@ -96,7 +96,7 @@ describe("Workflows and agents", () => {
     el.querySelector<HTMLButtonElement>("[aria-label='Add Meeting prep']")!.click();
     await vi.waitFor(() => expect(row("Meeting prep").textContent).toContain("Added"));
     const made = server.state.workflows.filter((w: { agent_id?: string }) => w.agent_id === "agent-2");
-    expect(made.map((w: { name: string; level: string }) => [w.name, w.level])).toEqual([["Prep before meetings", "ask"], ["Recap after meetings", "ask"]]);
+    expect(made.map((w: { name: string; level: string }) => [w.name, w.level])).toEqual([["Prep before meetings", "ask"], ["Decisions and tasks after meetings", "ask"]]);
   });
 
   it("at the workspace's agent limit disables Add and says why, naming what to remove only when some agents are the member's", async () => {
