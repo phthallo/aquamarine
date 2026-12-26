@@ -8,7 +8,7 @@ use crate::typo;
 
 /// A person a line may name: their id and the names they go by (full
 /// name, nickname).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Deserialize)]
 pub struct Person {
     pub id: String,
     pub names: Vec<String>,

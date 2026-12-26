@@ -665,6 +665,9 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .ask-form { display: flex; gap: 8px; align-items: center; }
 .ask-form .search-box { flex: 1; }
 .search-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 4px; }
+.question-row { display: flex; align-items: center; margin-right: -8px; }
+.question-row > .page-row { flex: 1; min-width: 0; margin-right: 0; }
+.question-row > .icon-btn { flex: none; color: var(--ink-3); }
 .search-chip-words { padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .search-chip-words:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; } }
 .ask-answer { margin-top: 24px; font-size: var(--text-lg); line-height: 1.65; }

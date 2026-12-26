@@ -8,7 +8,7 @@ import * as cc from "../src/collection_crypto";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages, grant } from "./account_key_fixture";
 import { deviceKeys } from "../src/device_key";
-import { noteSearched, searchedRecently } from "../src/searches";
+import { dropUnanswered, noteSearched, noteUnanswered, searchedRecently, unansweredQuestions } from "../src/searches";
 import type { AiAction } from "../src/types";
 
 // jsdom has no IndexedDB, where a browser keeps its device key across a
@@ -440,6 +440,7 @@ describe("words from notes in this device's plain storage", () => {
   // Workspaces a1 and a2 were encrypted since; a3 is plain.
   const KEPT: [string, (account: string, words: string) => [string, string]][] = [
     ["searches", (a, words) => [`aquamarine.searches:https://old|${a}`, JSON.stringify([words])]],
+    ["unanswered questions", (a, words) => [`aquamarine.unanswered:https://old|${a}`, JSON.stringify([words])]],
     ["answers about people", (a, words) => [`people-proposals.${a}`, JSON.stringify([{ extensionId: "personal", id: "people", text: words, day: "2026-12-25" }])]],
     ["extension settings", (a, words) => [`ext_settings:${a}:probe`, JSON.stringify({ last: words })]],
     ["snapshots", (a, words) => [`snapshot:https://s|${a}`, snapshot(words)]]
@@ -519,22 +520,46 @@ describe("words from notes in this device's plain storage", () => {
     expect(searchedRecently(store)).toEqual(["secret"]);
   });
 
-  it("keeps searches for the session, newest first, through a switch and back, and stores none", async () => {
+  it.each([
+    ["searches", noteSearched, searchedRecently],
+    ["unanswered", noteUnanswered, unansweredQuestions]
+  ] as const)("keeps %s for the session, newest first, through a switch and back, and stores none", async (list, add, listed) => {
     await begin();
     const store = await signedInHere(fakeServer());
-    noteSearched(store, "first secret");
-    noteSearched(store, "second secret");
+    add(store, "first secret");
+    add(store, "second secret");
     expect(all()).toContain("second secret");
     pinnedElsewhere({ a1: pages, a2: {} });
-    noteSearched(store, "third secret");
-    expect(searchedRecently(store)).toEqual(["third secret", "second secret", "first secret"]);
+    add(store, "third secret");
+    expect(listed(store)).toEqual(["third secret", "second secret", "first secret"]);
     await store.switchWorkspace("a2");
-    expect(searchedRecently(store)).toEqual([]);
-    noteSearched(store, "plain");
+    expect(listed(store)).toEqual([]);
+    add(store, "plain");
     await store.switchWorkspace("a1");
-    expect(searchedRecently(store)).toEqual(["third secret", "second secret", "first secret"]);
+    expect(listed(store)).toEqual(["third secret", "second secret", "first secret"]);
     expect(all()).not.toContain("secret");
-    expect(localStorage.getItem("aquamarine.searches:https://s|a2")).toBe('["plain"]');
+    expect(localStorage.getItem(`aquamarine.${list}:https://s|a2`)).toBe('["plain"]');
+  });
+
+  it("keeps the 20 newest unanswered questions, one for each wording in any case", async () => {
+    await begin();
+    const store = await signedInHere(fakeServer());
+    for (let i = 1; i <= 22; i++) noteUnanswered(store, `Question ${i}?`);
+    noteUnanswered(store, "QUESTION 5?");
+    const kept = unansweredQuestions(store);
+    expect(kept).toHaveLength(20);
+    expect(kept.slice(0, 2)).toEqual(["QUESTION 5?", "Question 22?"]);
+    expect(kept).not.toContain("Question 5?");
+  });
+
+  it("takes a removed question off storage before it is known whether the notes are encrypted", async () => {
+    await begin();
+    const store = new Store(memoryStorage(signedIn), { fetch: fakeServer().fetch });
+    localStorage.setItem("aquamarine.unanswered:https://s|a1", '["secret one","two"]');
+    expect(keysFor(store).notesPlainIn("a1")).toBe(false);
+    dropUnanswered(store, "SECRET one");
+    expect(all()).not.toContain("secret");
+    expect(unansweredQuestions(store)).toEqual(["two"]);
   });
 
   it("seals a reply draft as it is typed, and drops it once it is the saved text again", async () => {

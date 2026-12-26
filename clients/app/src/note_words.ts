@@ -6,10 +6,12 @@ import { createSignal, untrack } from "solid-js";
 // listed here because this file loads on start, signed out too, and the
 // code that uses them may load later.
 const NAMES = ["aquamarine.ask-later", "aquamarine.suggest-accepted", "people-proposals"] as const;
-// The last searches, under `aquamarine.searches:<server>|<workspace>`.
-const SEARCHES = "aquamarine.searches:";
-type Name = (typeof NAMES)[number] | `${typeof SEARCHES}${string}|`;
-const keyOf = (name: Name, account: string) => (name.startsWith(SEARCHES) ? `${name}${account}` : `${name}.${account}`);
+// The last searches and the questions Ask could not answer (searches.ts),
+// newest first, under `<start><server>|<workspace>`.
+const TYPED = ["aquamarine.searches:", "aquamarine.unanswered:"] as const;
+const isTyped = (key: string) => TYPED.some((start) => key.startsWith(start));
+type Name = (typeof NAMES)[number] | `${(typeof TYPED)[number]}${string}|`;
+const keyOf = (name: Name, account: string) => (isTyped(name) ? `${name}${account}` : `${name}.${account}`);
 
 // The values remembered for lines (line_values/ai_values.ts), of every
 // workspace in one object. Its keys are JSON: [workspace, preset, prompt,
@@ -62,8 +64,7 @@ function withHeld(key: string, taken: object | null) {
   if (Array.isArray(taken) && Array.isArray(now)) {
     const known = new Set(now.map((v) => JSON.stringify(v)));
     const older = taken.filter((v) => !known.has(JSON.stringify(v)));
-    // Searches are kept newest first.
-    return key.startsWith(SEARCHES) ? [...now, ...older] : [...older, ...now];
+    return isTyped(key) ? [...now, ...older] : [...older, ...now];
   }
   return taken && now ? { ...taken, ...now } : taken ?? now!;
 }
@@ -104,7 +105,7 @@ export function forgetRemembered(...sealed: string[]) {
 export const retries = new Set<() => void>();
 export const retryStored = () => retries.forEach((retry) => retry());
 
-// Stores a workspace's searches and answers about people that waited in
+// Stores a workspace's searches, questions and answers about people that waited in
 // memory: its notes are plain. Suggestions held for a note stay there.
 export function storeHeld(account: string) {
   for (const key of held.keys()) {
@@ -132,7 +133,7 @@ function unstore(key: string) {
 }
 function unstoreNames(account: string) {
   for (const name of NAMES) unstore(keyOf(name, account));
-  for (const key of storedKeys()) if (key.startsWith(SEARCHES) && key.endsWith(`|${account}`)) unstore(key);
+  for (const key of storedKeys()) if (isTyped(key) && key.endsWith(`|${account}`)) unstore(key);
 }
 function unstoreRecorded() {
   recordedSealed().forEach(unstoreNames);
@@ -156,7 +157,7 @@ unstoreRecorded();
 globalThis.window?.addEventListener("storage", ({ key, oldValue, newValue }) => {
   if (key === PINNED) return unstoreRecorded();
   if (key === REMEMBERED) return forgetRemembered();
-  if (!key || ![SEARCHES, ...NAMES.map((name) => `${name}.`)].some((start) => key.startsWith(start))) return;
+  if (!key || ![...TYPED, ...NAMES.map((name) => `${name}.`)].some((start) => key.startsWith(start))) return;
   if (newValue == null) hold(key, parsed(oldValue));
   else unstoreRecorded();
   setReturned((n) => n + 1);

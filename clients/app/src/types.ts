@@ -483,6 +483,8 @@ export interface Report {
 export interface Answer {
   answer: string;
   sources: Pick<Page, "id" | "title" | "icon">[];
+  // The notes don't cover the question.
+  unanswered: boolean;
 }
 
 export interface Account {

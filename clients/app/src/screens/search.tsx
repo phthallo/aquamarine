@@ -4,13 +4,14 @@ import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Answer, SearchRecord, SearchResults } from "../types";
 import { ApiError } from "../api";
-import { errorText } from "../notify";
-import { BookOpen, CalendarDays, FileText, History, Plus, Repeat, Shapes } from "lucide-solid";
+import { errorText, undoNote } from "../notify";
+import { BookOpen, CalendarDays, FilePlus, FileText, History, MessageCircleQuestion, Plus, Repeat, Shapes, User, X } from "lucide-solid";
 import { taskGlyph } from "./palette";
 import { Button, buttonVariants } from "~/ui/button";
 import { Chip } from "~/ui/chip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { FAMILIES, UPDATED, anyFilter, familyWords, filterWords, flipped, updatedWords, type FilterKey, type SearchFilters } from "../search_filters";
+import { IconButton } from "~/ui/icon-button";
 import { RecordRow } from "~/ui/record-row";
 import { EmptyState } from "~/ui/empty-state";
 import { Snippet, snippetOf } from "~/ui/snippet";
@@ -21,11 +22,15 @@ import { draggable } from "../dnd";
 import { editedAt, fmtDate, fmtRelative, noteTitle } from "../format";
 import { render } from "../markdown_render";
 import { recentRecords } from "../recent";
-import { noteSearched, searchedRecently } from "../searches";
+import { dropUnanswered, noteSearched, noteUnanswered, searchedRecently, unansweredQuestions } from "../searches";
+import { linkedPeople, type LinkedPerson } from "../linked_people";
+import { viewRoute } from "./routes";
 import { openEvent, openFoundRecord } from "./open_reference";
 import { oneForSaved } from "../saved_search";
 
 const DEBOUNCE = 250;
+// The longest title the server takes.
+const TITLE_MAX = 200;
 
 // The Filter choices offered as one tap each while nothing is searched.
 const PRESETS: [SearchFilters, FilterKey][] = [
@@ -34,6 +39,11 @@ const PRESETS: [SearchFilters, FilterKey][] = [
   [{ updated: "week" }, "updated"],
   [{ archived: true }, "archived"]
 ];
+
+// When the newest counted reply to each question was asked. Kept past the
+// screen: a reply can come after it closed and the question was asked again.
+const counted = new Map<string, number>();
+let asks = 0;
 
 const collectionWords = (collection: string) => {
   const words = collection.replace(/_/g, " ");
@@ -55,6 +65,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
   const [error, setError] = createSignal("");
   const [searching, setSearching] = createSignal(false);
   const [answer, setAnswer] = createSignal<Answer | null>(null);
+  const [people, setPeople] = createSignal<LinkedPerson[]>([]);
   const [asking, setAsking] = createSignal(false);
   const [filters, setFilters] = createSignal<SearchFilters>({});
   const store = useStore(props.store);
@@ -111,21 +122,65 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
   }));
   onCleanup(() => { clearTimeout(timer); generation++; });
 
-  async function ask() {
-    const q = query().trim();
-    if (!q || asking()) return;
+  // The newest question's answer is the one shown. An older one still counts
+  // for the unanswered questions.
+  let asked = 0;
+  let box!: HTMLInputElement;
+  async function ask(q: string) {
+    if (!q) return;
+    const mine = (asked = ++asks);
+    const key = q.toLowerCase();
+    const generation = props.store.generation;
+    const moved = () => props.store.stale(generation);
     setAsking(true);
     setError("");
+    let reply: Answer;
     try {
-      setAnswer(await props.store.api.ask(q));
+      reply = await props.store.api.ask(q).catch((e) => {
+        // No note matched.
+        if (e instanceof ApiError && (e.data as Partial<Answer> | null)?.unanswered) return { answer: e.message, sources: [], unanswered: true };
+        throw e;
+      });
+      if (moved()) return;
+      if (mine < (counted.get(key) ?? 0)) return;
+      counted.set(key, mine);
+      if (reply.unanswered) noteUnanswered(props.store, q);
+      else dropUnanswered(props.store, q);
+      if (mine !== asked) return;
+      setPeople([]);
+      setAnswer(reply);
     } catch (e) {
+      if (moved() || mine !== asked) return;
       setAnswer(null);
       // Use AI was turned off, or the model removed, since the page opened.
       if (e instanceof ApiError && e.status === 403) refetchAsk();
-      else { retry = ask; setError(errorText(e)); }
+      else { retry = () => ask(q); setError(errorText(e)); }
+      return;
     } finally {
-      setAsking(false);
+      if (mine === asked) setAsking(false);
     }
+    if (!reply.unanswered) return;
+    const found = await linkedPeople(props.store, q, reply.sources.map((p) => p.id)).catch(() => []);
+    if (!moved() && answer() === reply) setPeople(found);
+  }
+
+  // A press with the keyboard has no click count. Only then: on touch, focus
+  // in the box would open the keyboard.
+  const focusBox = (e: MouseEvent) => { if (e.detail === 0) box.focus(); };
+  function askAgain(q: string, e: MouseEvent) {
+    setQuery(q);
+    focusBox(e);
+    ask(q);
+  }
+  function removeQuestion(q: string, e: MouseEvent) {
+    let putBack = dropUnanswered(props.store, q);
+    if (!questions().length) focusBox(e);
+    undoNote("Removed the question", () => putBack(), () => { putBack = dropUnanswered(props.store, q); });
+  }
+  // A question too long for a title is kept whole in the note.
+  function noteFrom(q: string) {
+    const title = [...q].slice(0, TITLE_MAX).join("");
+    props.nav.page(props.store.createPage(title, title === q ? "" : `${q}\n`).id);
   }
 
   const total = () => {
@@ -146,6 +201,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
   const idle = () => !query().trim() && !anyFilter(filters());
   const recent = () => { store(); return idle() ? recentRecords(props.store) : []; };
   const searches = () => (idle() ? searchedRecently(props.store) : []);
+  const questions = () => (idle() ? unansweredQuestions(props.store) : []);
 
   function enter() {
     if (!query().trim()) return;
@@ -166,7 +222,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
       <header class="repeats-bar">
         <h1>Search</h1>
       </header>
-      <form class="ask-form" onSubmit={(e) => { e.preventDefault(); if (canAsk()) ask(); }}>
+      <form class="ask-form" onSubmit={(e) => { e.preventDefault(); if (canAsk() && !asking()) ask(query().trim()); }}>
         <input
           type="search"
           class="search-box"
@@ -175,10 +231,11 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
           aria-label="Search"
           autocomplete="off"
           maxlength="1000"
+          dir="auto"
           value={query()}
           onInput={(e) => setQuery(e.currentTarget.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); enter(); } }}
-          ref={(el) => queueMicrotask(() => el.focus())}
+          ref={(el) => { box = el; queueMicrotask(() => el.focus()); }}
         />
         <Show when={canAsk()}>
           <Button type="submit" variant="outline" disabled={asking() || !query().trim() || store().offline} title={store().offline ? "Needs a connection" : undefined}>{asking() ? "Asking" : "Ask"}</Button>
@@ -240,13 +297,19 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
       <Show when={error()}><LoadState error={error()} retry={() => retry()} /></Show>
       <Show when={answer()}>{(a) => (
         <>
-          <article class="prose ask-answer" innerHTML={render(a().answer, { remoteImages: "drop", dates: true })} />
+          <article class="prose ask-answer" dir="auto" innerHTML={render(a().answer, { remoteImages: "drop", dates: true })} />
           <Show when={a().sources.length}>
             <section class="section">
-              <h2>Sources</h2>
+              <h2>{a().unanswered ? "Closest notes" : "Sources"}</h2>
               <For each={a().sources}>{(p) => (
                 <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} title={noteTitle(p)} {...draggable({ type: "page", page_id: p.id }, noteTitle(p))} />
               )}</For>
+            </section>
+          </Show>
+          <Show when={people().length}>
+            <section class="section">
+              <h2>Linked people</h2>
+              <For each={people()}>{(p) => <RecordRow href={`#/${viewRoute("people", "people", p.id)}`} icon={User} title={<span class="name" dir="auto">{p.name}</span>} />}</For>
             </section>
           </Show>
         </>
@@ -266,12 +329,30 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
           <For each={searches()}>{(q) => <RecordRow onClick={() => setQuery(q)} icon={History} title={q} />}</For>
         </section>
       </Show>
+      <Show when={questions().length}>
+        <section class="section">
+          <h2>Unanswered</h2>
+          <For each={questions()}>{(q, i) => {
+            const title = () => <span class="name" dir="auto">{q}</span>;
+            return (
+              // By its place, so that focus goes to the next row once this one is removed (focus_return.ts).
+              <div class="question-row" data-focus-key={`unanswered:${i()}`}>
+                <Show when={canAsk() && !store().offline} fallback={<RecordRow icon={MessageCircleQuestion} title={title()} />}>
+                  <RecordRow onClick={(e) => askAgain(q, e)} icon={MessageCircleQuestion} title={title()} />
+                </Show>
+                <IconButton label={`Start a note: ${q}`} title="Start a note" onClick={() => noteFrom(q)}><FilePlus size={16} /></IconButton>
+                <IconButton class="question-remove" label={`Remove: ${q}`} title="Remove" onClick={(e) => removeQuestion(q, e)}><X size={16} /></IconButton>
+              </div>
+            );
+          }}</For>
+        </section>
+      </Show>
       <Show when={results()}>{(_) => {
         const r = () => results()!;
         return (
           // A result opened from here makes its query one of the recent searches.
           <div class="search-results" ref={selection.attach} onClick={() => noteSearched(props.store, r().query)}>
-            <Show when={total() === 0 && !searching()}><EmptyState title={r().query ? `Nothing matches “${r().query}”` : "Nothing matches these filters"} /></Show>
+            <Show when={total() === 0 && !searching() && !answer()}><EmptyState title={r().query ? `Nothing matches “${r().query}”` : "Nothing matches these filters"} /></Show>
             <Show when={r().pages.length}>
               <section class="section">
                 <h2>Notes <span class="count">{r().pages.length}</span></h2>

@@ -10,8 +10,8 @@ import { nextTask } from "./next_task";
 const ROW = "[data-focus-key], [data-task-id], [data-ref]";
 const CONTROLS = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 // Controls that keep their meaning when the row is drawn differently, such
-// as a Now row that became a done row.
-const NAMED = ["check-btn", "open-task", "tl-title", "tl-now-title", "tl-pick", "tl-add", "tl-do-now"];
+// as a Now row that became a done row, or in the row beside it.
+const NAMED = ["check-btn", "open-task", "tl-title", "tl-now-title", "tl-pick", "tl-add", "tl-do-now", "question-remove"];
 // Focus in these comes back to where it was before them. A menu opened at
 // the pointer hands focus back to a hidden stand-in for its trigger.
 const OVERLAY = "[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-popper-positioner], #note, [aria-hidden=true]";
