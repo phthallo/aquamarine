@@ -62,7 +62,7 @@ export function hideCovered(tray: () => HTMLElement) {
   return (el: HTMLElement) => observer.observe(el);
 }
 
-// While a docked log shows its end, hides the line that its top edge cuts.
+// While a log shows its end, hides the line that its top edge cuts.
 export function wholeLines(log: HTMLElement) {
   const fit = () => {
     log.style.clipPath = "";
@@ -72,7 +72,8 @@ export function wholeLines(log: HTMLElement) {
     for (const said of log.querySelectorAll(".tray-said")) {
       range.selectNodeContents(said);
       const line = [...range.getClientRects()].find((r) => r.top < top && r.bottom > top);
-      if (line) return void (log.style.clipPath = `inset(${line.bottom - top}px 0 0)`);
+      // 2px: descenders can reach past the box of their text.
+      if (line) return void (log.style.clipPath = `inset(${line.bottom - top + 2}px 0 0)`);
     }
   };
   const observer = new ResizeObserver(fit);

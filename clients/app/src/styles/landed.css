@@ -19,5 +19,5 @@
 }
 /* A short tile has room for one of these over the box: the chips, the line or
    the last entry. */
-[data-tile-short] .today-timeline > .today-tray:has(> .landed) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
-[data-tile-short] .today-timeline > .today-tray:has(.tray-reading) > .landed { display: none; }
+.today-timeline[data-low] > .today-tray:has(> .landed) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
+.today-timeline[data-low] > .today-tray:has(.tray-reading) > .landed { display: none; }

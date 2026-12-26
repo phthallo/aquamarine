@@ -33,7 +33,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 }
 /* A long day has a scrollbar and a short one has none. */
 @container pane (width < 760px) { .main:has(> .page > .tl-head) { scrollbar-gutter: stable; } }
-[data-tile-short] .main:has(> .page > .tl-head) { scrollbar-gutter: stable; }
+.main:has(> .page > .today-timeline[data-low]) { scrollbar-gutter: stable; }
 .tl-head .day-nav { display: flex; gap: 2px; align-self: center; }
 :is(.tl-head .day-nav, .calendar-page > header .actions > .stepper) .icon-btn { width: 28px; height: 28px; }
 .tl-head .tl-head-menu { flex: none; margin-left: auto; }
@@ -62,42 +62,48 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 /* A pane 760px wide or more (TODAY_COLUMNS_WIDTH in responsive.ts) puts the
    day's note beside the timeline: 48 padding + a 360 timeline, under which
    the Now card's buttons wrap, + a 32 gap + a 300 note, under which a
-   reply's "2 tasks added · Undo 2" wraps, rounded up. A short tile keeps
-   one column at any width, with the note as one line (below). */
+   reply's "2 tasks added · Undo 2" wraps, rounded up. Not on a phone on
+   its side (`data-low`, today_timeline.tsx). */
 @container (min-width: 760px) {
   /* The page is the pane's height and each column scrolls on its own, so
      the note's write box stays on the pane's bottom edge on a long day. */
-  :is(.main, .widget-body.screen) > .page:has(> .today-timeline:not([data-tile-short] *)) { display: flex; flex-direction: column; height: 100%; padding-bottom: 16px; }
-  .page > .today-timeline:not([data-tile-short] *) { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 38cqi, 440px); grid-template-rows: minmax(0, auto) minmax(max(30%, 180px), 1fr); gap: 0 32px; }
-  /* Beside the timeline, two cards of Needs you above the note: the cards
-     scroll, and the note keeps the room for an entry and its box. */
-  .today-timeline:not([data-tile-short] *) > .tl-main { grid-area: 1 / 1 / span 2; }
-  .today-timeline:not([data-tile-short] *) > .tl-needs { grid-area: 1 / 2; min-height: 0; padding: 0 0 16px 24px; border-left: 1px solid var(--line); }
-  .today-timeline:not([data-tile-short] *) > .today-tray { grid-area: 2 / 2; }
-  .today-timeline:not([data-tile-short] *) > .tl-needs > .tl-needs-list { min-height: 0; overflow-x: hidden; overflow-y: auto; margin-inline: -4px; padding: 4px; }
+  :is(.main, .widget-body.screen) > .page:has(> .today-timeline:not([data-low])) { display: flex; flex-direction: column; height: 100%; padding-bottom: 16px; }
+  .page > .today-timeline:not([data-low]) { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 38cqi, 440px); grid-template-rows: minmax(0, auto) minmax(max(30%, 180px), 1fr); gap: 0 32px; }
+  [data-tile-short] :is(.main, .widget-body.screen) > .page:has(> .today-timeline:not([data-low])) { padding-block: 12px; }
+  [data-tile-short] .today-timeline:not([data-low], [data-needs]) > .tl-needs { padding-bottom: 8px; }
+  /* Beside the timeline, two cards of Needs you above the note, which keeps
+     the room for an entry and its box. fit in needs_you.tsx has this row's
+     height too, and folds the note where one card needs its room. */
+  .today-timeline:not([data-low]) > .tl-main { grid-area: 1 / 1 / span 2; }
+  .today-timeline:not([data-low]) > .tl-needs { grid-area: 1 / 2; min-height: 0; padding: 0 0 16px 24px; border-left: 1px solid var(--line); }
+  .today-timeline:not([data-low]) > .today-tray { grid-area: 2 / 2; }
+  .today-timeline:not([data-low]) > .tl-needs > .tl-needs-list { min-height: 0; overflow-x: hidden; overflow-y: auto; margin-inline: -4px; padding: 4px; }
+  .today-timeline:not([data-low], [data-needs]) > .tl-needs > .tl-needs-list { display: flex; flex-direction: column; overflow: hidden; }
+  .page > .today-timeline[data-note]:not([data-low]) { grid-template-rows: minmax(0, 1fr) auto; }
+  .today-timeline[data-note] > .today-tray > .tray-more, .today-timeline[data-note] .tray-log:not(:has(> .failed, > .waiting)), .today-timeline[data-note] .tray-log > .tray-entry:not(.failed, .waiting), .today-timeline[data-note="box"] > .today-tray > .tray-head { display: none; }
   /* The full list takes the pane, or the timeline's place while the box
      answers a question. */
-  .today-timeline[data-needs]:not([data-tile-short] *) > .tl-needs { grid-area: 1 / 1 / span 2 / span 2; padding: 0; border: 0; }
-  .today-timeline[data-needs]:not([data-tile-short] *):has(> .today-tray:not([hidden])) > .tl-needs { grid-column: 1; }
-  .today-timeline[data-needs]:not([data-tile-short] *) > .today-tray { grid-row: 1 / span 2; }
+  .today-timeline[data-needs]:not([data-low]) > .tl-needs { grid-area: 1 / 1 / span 2 / span 2; padding: 0; border: 0; }
+  .today-timeline[data-needs]:not([data-low]):has(> .today-tray:not([hidden])) > .tl-needs { grid-column: 1; }
+  .today-timeline[data-needs]:not([data-low]) > .today-tray { grid-row: 1 / span 2; }
   /* The inline padding keeps the rows' hover backgrounds and focus rings
      inside the scroll box. */
-  .today-timeline:not([data-tile-short] *) > .tl-main { min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; margin-inline: -8px; padding-inline: 8px; }
-  .today-timeline:not([data-tile-short] *) > .today-tray { position: static; min-height: 0; padding: 0 0 var(--tray-foot, 0px) 24px; border-top: 0; border-left: 1px solid var(--line); background: none; }
-  .today-timeline:not([data-tile-short] *) > .today-tray .tray-log { flex: 1; overflow-x: hidden; overflow-y: auto; padding-inline: 4px; }
+  .today-timeline:not([data-low]) > .tl-main { min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; margin-inline: -8px; padding-inline: 8px; }
+  .today-timeline:not([data-low]) > .today-tray { position: static; min-height: 0; padding: 0 0 var(--tray-foot, 0px) 24px; border-top: 0; border-left: 1px solid var(--line); background: none; }
+  .today-timeline:not([data-low]) > .today-tray .tray-log { flex: 1; overflow-x: hidden; overflow-y: auto; padding-inline: 4px; }
 }
 /* Under 760px the note sits under the timeline, on the pane's bottom edge
    however short the day. The rest of today's hours spread over the spare
    height; each hour's time shows once its slot is tall enough for it. */
 @container not (min-width: 760px) {
-  :is(.main, .widget-body.screen) > .page:has(> .today-timeline:not([data-tile-short] *)) { display: flex; flex-direction: column; min-height: 100%; padding-bottom: 12px; }
-  .page > .today-timeline:not([data-tile-short] *) { flex: 1 0 auto; }
-  .page > .today-timeline:not([data-tile-short] *) > .tl-main { flex: 1 0 auto; }
+  :is(.main, .widget-body.screen) > .page:has(> .today-timeline:not([data-low])) { display: flex; flex-direction: column; min-height: 100%; padding-bottom: 12px; }
+  .page > .today-timeline:not([data-low]) { flex: 1 0 auto; }
+  .page > .today-timeline:not([data-low]) > .tl-main { flex: 1 0 auto; }
   /* The note reaches over the page's bottom padding, so its box is at the
      same height at the page's end as before it. */
-  .page > .today-timeline:not([data-tile-short] *) > .today-tray { margin: auto 0 -12px; padding-bottom: calc(12px + var(--tray-foot, 4px) + var(--kb-inset)); }
-  .today-timeline:not([data-tile-short] *) > .tl-main > .tl:has(> .tl-tick) { flex: 1 0 auto; display: flex; flex-direction: column; }
-  .today-timeline:not([data-tile-short] *) > .tl-main > .tl > .tl-tick { display: grid; flex: 1 1 0; min-height: 0; padding: 0; align-items: start; container: tl-tick / size; }
+  .page > .today-timeline:not([data-low]) > .today-tray { margin: auto 0 -12px; padding-bottom: calc(12px + var(--tray-foot, 4px) + var(--kb-inset)); }
+  .today-timeline:not([data-low]) > .tl-main > .tl:has(> .tl-tick) { flex: 1 0 auto; display: flex; flex-direction: column; }
+  .today-timeline:not([data-low]) > .tl-main > .tl > .tl-tick { display: grid; flex: 1 1 0; min-height: 0; padding: 0; align-items: start; container: tl-tick / size; }
 }
 .tl-row.tl-tick { display: none; }
 .tl-row.tl-tick > i { width: 7px; height: 1px; border: 0; border-radius: 0; background: var(--line-strong); top: 10px; }
@@ -128,18 +134,17 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-slot-at { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding: 8px 8px 2px; border-top: 1px solid var(--line); color: var(--ink-2); }
 .tl-slot-at input { margin-left: 6px; font: inherit; }
 .tl-routines .routine-pills { display: flex; flex-wrap: wrap; gap: 8px; }
-/* Today in a short tile, with the day's note under the timeline at any
-   width: the note is one line, its write box, so the timeline keeps the
+/* Today in one column in a short tile (`data-low`): the note is one line, its write box, so the timeline keeps the
    room. While the box has focus the latest lines and replies show above it.
    They stay while the focus is on the Undo of an entry's check, which is
    drawn on the body. */
-[data-tile-short] :is(.main, .widget-body.screen) > .page:has(> .today-timeline) { display: flex; flex-direction: column; min-height: 100%; padding-bottom: 12px; }
-[data-tile-short] .page > .today-timeline { flex: 1 0 auto; }
+:is(.main, .widget-body.screen) > .page:has(> .today-timeline[data-low]) { display: flex; flex-direction: column; min-height: 100%; padding-bottom: 12px; }
+.page > .today-timeline[data-low] { flex: 1 0 auto; }
 /* The tray's own line and padding part it from a past day's rows. */
-[data-tile-short] .today-timeline[data-past] { gap: 0; }
-[data-tile-short] .today-timeline > .today-tray { gap: 4px; margin: auto 0 -12px; padding: 8px 0 calc(12px + var(--tray-foot, 4px) + var(--kb-inset)); }
-[data-tile-short] .today-timeline > .today-tray:not(:focus-within, :has(.tray-check[aria-expanded="true"])) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
-[data-tile-short] .today-timeline > .today-tray > .tray-log { max-height: calc((100cqh - var(--kb-inset)) * 0.3); margin-inline: -12px; padding-inline: 12px; overflow-x: hidden; overflow-y: auto; }
+.today-timeline[data-low][data-past] { gap: 0; }
+.today-timeline[data-low] > .today-tray { gap: 4px; margin: auto 0 -12px; padding: 8px 0 calc(12px + var(--tray-foot, 4px) + var(--kb-inset)); }
+.today-timeline[data-low] > .today-tray:not(:focus-within, :has(.tray-check[aria-expanded="true"])) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
+.today-timeline[data-low] > .today-tray > .tray-log { max-height: calc((100cqh - var(--kb-inset)) * 0.3); margin-inline: -12px; padding-inline: 12px; overflow-x: hidden; overflow-y: auto; }
 /* Today in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
    Today and Lists): the day with its arrows, the Now task with its main
    action (with none, the first task that fits a gap, with Do now), the next
@@ -370,18 +375,18 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
    (lib/keep_end.ts) hides what no longer fits. */
 @container not (min-width: 760px) {
   .today-timeline > .today-tray { max-height: calc(100cqh - var(--today-head, 128px)); justify-content: flex-end; }
-  .today-timeline:not([data-tile-short] *) > .today-tray > .tray-log:not(:empty) { min-height: clamp(0px, 100cqh - var(--kb-inset) - 358px, 27px + 2 * var(--log-pad)); }
+  .today-timeline:not([data-low]) > .today-tray > .tray-log:not(:empty) { min-height: clamp(0px, 100cqh - var(--kb-inset) - 358px, 27px + 2 * var(--log-pad)); }
 }
 /* The smallest tiles have a smaller header; 200px holds the entry, the chips
    and the box. */
-[data-tile-short] .today-timeline > .today-tray { max-height: max(100cqh - var(--today-head, 128px), 200px); justify-content: flex-end; }
-[data-tile-short] .tray-log > .tray-entry:not(:last-child, .failed, .waiting) { display: none; }
+.today-timeline[data-low] > .today-tray { max-height: max(100cqh - var(--today-head, 128px), 200px); justify-content: flex-end; }
+.today-timeline[data-low] .tray-log > .tray-entry:not(:last-child, .failed, .waiting) { display: none; }
 .tray-said { margin: 0; color: var(--ink); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
 .tray-box { display: block; padding-inline-start: 22px; }
 .tray-box > input { width: 14px; height: 14px; margin: 0 8px 0 -22px; vertical-align: -2px; }
 .tray-box:has(> :enabled) { cursor: pointer; }
 @media (pointer: coarse) { .tray-box { padding-block: calc((44px - 1.5em) / 2); } }
-[data-tile-short] .tray-said { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.today-timeline[data-low] .tray-said { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .tray-meta { display: flex; align-items: center; gap: 10px; min-height: 21px; color: var(--ink-3); font-size: var(--text-sm); }
 /* A failed entry keeps its words on their own line, with the reason and actions below. */
 .tray-entry.failed .tray-meta { grid-column: 2 / -1; flex-wrap: wrap; column-gap: 12px; row-gap: 0; }
@@ -445,8 +450,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 @media (pointer: coarse) { .tray-reading > .composer-chips > .chip { min-height: 44px; padding-inline: 12px; } }
 /* A short tile shows the strip only while in use, and has room for the
    chips' preview or the last entry, not both. */
-[data-tile-short] .today-timeline > .today-tray:not(:focus-within) .tray-reading { display: none; }
-[data-tile-short] .today-timeline > .today-tray:has(.tray-preview) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
+.today-timeline[data-low] > .today-tray:not(:focus-within) .tray-reading { display: none; }
+.today-timeline[data-low] > .today-tray:has(.tray-preview) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
 .tray-preview { display: flex; flex-direction: column; gap: 2px; margin: 4px; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .tray-preview > strong { color: var(--ink); font-weight: 600; }
 /* ui/composer.tsx */

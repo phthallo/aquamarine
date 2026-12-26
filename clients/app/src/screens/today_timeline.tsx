@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createResource, createSignal, For, type JSX, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { SETTLE_MS, taskDay } from "../views/task_day";
 import { blockedMeta, isSnoozed, openBlockers, workingMeta } from "../views/task_meta";
 import { isClosed } from "../task_status";
@@ -46,8 +47,10 @@ const HOUR = 3_600_000;
 const EMPTY_STEPS = [2, 1, 0.5];
 
 // Loaded once something waits beside the timeline or the full list opens. A
-// file that can't be loaded (chunks.ts tells) leaves the rest of Today.
-const NeedsYou = lazy(() => import("./needs_you").catch(() => ({ default: () => null })));
+// file that can't be loaded (chunks.ts tells) leaves the rest of Today, and is
+// asked for again, which `lazy` can't do.
+const [needsYou, setNeedsYou] = createSignal<typeof import("./needs_you").default>();
+const loadNeedsYou = () => import("./needs_you").then((m) => { setNeedsYou(() => m.default); }, () => {});
 
 // Desktop app only; shows nothing while the activity log is off.
 const TodayActivity = lazy(() => import("../activity_log_view").then((m) => ({ default: m.TodayActivity })));
@@ -94,13 +97,21 @@ function laterToday(store: Store, today: () => string | undefined) {
 type PendingRow = { kind: "ai"; at: number; title: string; action: AiAction };
 
 // The height of Today's two columns, or 0 while CSS (styles/app/today.css) has
-// one: the breakpoint is read from it, so that the two can't disagree.
+// one: the breakpoint is read from it, so that the two can't disagree. One
+// column in a short tile is marked `data-low`. A phone on its side is short
+// and wide, and keeps one.
 function useColumns(el: () => HTMLElement | undefined) {
   const [height, setHeight] = createSignal(0);
   createEffect(() => {
     const node = el();
     if (!node) return;
-    const read = () => setHeight(getComputedStyle(node).display === "grid" ? node.clientHeight || Infinity : 0);
+    const read = () => {
+      const short = !!node.closest("[data-tile-short]");
+      node.toggleAttribute("data-low", short && document.documentElement.dataset.phone === "on");
+      const grid = getComputedStyle(node).display === "grid";
+      if (short && !grid) node.toggleAttribute("data-low", true);
+      setHeight(grid ? node.clientHeight || Infinity : 0);
+    };
     read();
     // The tile's height decides too (observeTile).
     document.addEventListener("tilechange", read);
@@ -144,6 +155,10 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
   const [undoing, setUndoing] = createSignal(false);
   const beside = () => wide() && !full();
   const loaded = createMemo((was: boolean) => was || full() || (beside() && isToday() && count() > 0), false);
+  const load = () => { if (loaded() && !needsYou()) void loadNeedsYou(); };
+  createEffect(on([loaded, full], load));
+  window.addEventListener("online", load);
+  onCleanup(() => window.removeEventListener("online", load));
   const answering = createMemo(() => !!questionAnswered(store()));
   const openList = () => { setTodayTab("needs"); setOffset(0); };
   let title1!: HTMLHeadingElement;
@@ -190,11 +205,11 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
                 <Show when={!full()}><IconButton label="Open Needs you" size="sm" ref={(el) => { arrow = el; }} onClick={() => { openList(); backArrow?.focus(); }}><ArrowRight size={16} aria-hidden="true" /></IconButton></Show>
               </div>
             </Show>
-            <Show when={loaded()}>
+            <Show when={loaded() && needsYou()}>{(NeedsYou) => (
               <div class="tl-needs-list" hidden={!full() && !(wide() && isToday())}>
-                <Suspense><NeedsYou store={props.store} nav={props.nav} compact={beside() ? room() : undefined} hidden={!full() && !(wide() && isToday())} back={wide() ? back : undefined} undoing={setUndoing} /></Suspense>
+                <Suspense><Dynamic component={NeedsYou()} store={props.store} nav={props.nav} compact={beside() ? room() : undefined} hidden={!full() && !(wide() && isToday())} back={wide() ? back : undefined} undoing={setUndoing} /></Suspense>
               </div>
-            </Show>
+            )}</Show>
           </section>
           <Show when={date()} keyed>{(d) => (
             <Show when={isToday()} fallback={<DayTray store={props.store} nav={props.nav} date={d} offset={offset()} draft={draft()} />}>

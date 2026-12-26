@@ -8,7 +8,7 @@
 .reply-text:not([data-open]) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .reply-cut { font-size: var(--text-sm); color: var(--ink-3); }
 .reply-more { align-self: flex-start; font-size: var(--text-sm); }
-/* The draft, always in full: it is what goes out. */
+/* The draft, in full in the list: it is what goes out. */
 .reply-draft { padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Its fill is white there, so the padding would read as a stray indent. */
 :root[data-eink="on"] .reply-draft { padding: 0; }

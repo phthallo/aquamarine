@@ -603,7 +603,7 @@ export function DayTray(props: {
           <Show when={props.docked}><IconButton label="Close" size="sm" onClick={() => props.onClose?.()}><X size={16} /></IconButton></Show>
         </span>
       </h2>
-      <div class="tray-log" ref={(el) => { log = el; keepEnd(el); watchHeight(el); if (props.docked) wholeLines(el); }} aria-live="polite">
+      <div class="tray-log" ref={(el) => { log = el; keepEnd(el); watchHeight(el); wholeLines(el); }} aria-live="polite">
         {/* Index keeps an opened entry open while the note changes around it. */}
         <Index each={entries()}>{(e) => (
           <Show when={e().message && replyOf(e().message)}

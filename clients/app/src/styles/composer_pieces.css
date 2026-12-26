@@ -20,6 +20,6 @@
 /* In a low pane or a short tile the row takes the room of the entries and of
    the preview; the picked chip still says what the text becomes. */
 @container not (min-height: 420px) { .today-tray:has(> .composer > .composer-box[data-pieces]) :is(.tray-log, .tray-preview) { display: none; } }
-[data-tile-short] .today-tray:has(> .composer > .composer-box[data-pieces]) :is(.tray-log, .tray-preview) { display: none; }
+.today-timeline[data-low] > .today-tray:has(> .composer > .composer-box[data-pieces]) :is(.tray-log, .tray-preview) { display: none; }
 /* As in today.css, less the row. */
 @supports not (field-sizing: content) { .today-tray .composer-box[data-pieces] textarea { max-height: max(var(--send), min(40vh, 100cqh - var(--kb-inset) - 452px)); } }

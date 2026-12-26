@@ -2633,7 +2633,7 @@ describe("Needs you beside the timeline", () => {
     const lines = () => [...el.querySelectorAll(".needs-done")].filter(seen).map(text);
     const section = () => el.querySelector<HTMLElement>(".tl-needs")!;
     const note = () => el.querySelector<HTMLElement>(".today-tray")!;
-    return { server, store, el, nav, cards, titles, button, lines, section, note };
+    return { server, store, ai, el, nav, cards, titles, button, lines, section, note };
   }
   // A press this soon after the cards changed does nothing.
   const settle = () => new Promise((r) => setTimeout(r, 520));
@@ -2772,6 +2772,95 @@ describe("Needs you beside the timeline", () => {
     button("Back to the timeline")!.click();
     expect(cards()).toHaveLength(2);
     expect(document.activeElement).toBe(button("Open Needs you"));
+  });
+
+  it("keeps a reply being edited, and the focus in it, in its place as new cards come before it", async () => {
+    const reply = { id: "m1", run_id: "r8", tool: "u1__slack_send_message", summary: "Send a message in Slack", server: "Slack", remote: true, workflow_name: "Garden", arguments: { message: "Friday works." }, reply: { service: "Slack", draft: false, field: "message", limit: 5000, direct: false, text: "Friday works.", state: "waiting", started_at: null } };
+    const { store, ai, el, cards } = await today([reply, waiting[3]]);
+    await vi.waitFor(() => expect(cards()).toHaveLength(2));
+    await settle();
+    buttonIn(cards()[0], "Edit").click();
+    const field = await vi.waitFor(() => { const at = el.querySelector<HTMLElement>(".reply-field"); expect(at).toBeTruthy(); return at!; });
+    field.focus();
+    ai.propose(task("n1", "New one", "r11"));
+    ai.propose(task("n2", "New two", "r12"));
+    await store.ai.loadProposals(true);
+    await vi.waitFor(() => expect(needsCount(store)).toBe(4));
+    expect([field.isConnected, document.activeElement === field, cards()[0].contains(field), cards().length]).toEqual([true, true, true, 2]);
+  });
+
+  it("moves the focus from a decided card to the next one, and from the last to Undo", async () => {
+    onTestFinished(watchFocus());
+    const { el, titles, cards, lines } = await today([waiting[0], waiting[3]]);
+    await vi.waitFor(() => expect(cards()).toHaveLength(2));
+    await settle();
+    cards()[0].focus();
+    fireEvent.keyDown(cards()[0], { key: "a" });
+    await vi.waitFor(() => expect(lines()).toEqual(["Added task “Renew the card” Undo"]));
+    await vi.waitFor(() => expect(document.activeElement).toBe(cards()[0]));
+    expect(titles()).toEqual(["Add task “Water the plants”"]);
+    await settle();
+    fireEvent.keyDown(document.activeElement!, { key: "d" });
+    await vi.waitFor(() => expect(lines()).toEqual(["Dismissed “Add task ‘Water the plants’” Undo"]));
+    await vi.waitFor(() => expect(document.activeElement).toBe(buttonIn(el.querySelector(".needs-done")!, "Undo")));
+  });
+
+  it("keeps the ticks of a card that doesn't show beside the timeline", async () => {
+    const { el, cards, button } = await today([waiting[0], task("b2", "Book the van", "r4"), waiting[1], waiting[2]]);
+    await vi.waitFor(() => expect(cards()).toHaveLength(2));
+    const tick = () => el.querySelector<HTMLInputElement>(".uc-tick");
+    expect(tick()).toBeNull();
+    button("Open Needs you")!.click();
+    await settle();
+    tick()!.click();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(tick()).toBeNull();
+    button("Open Needs you")!.click();
+    expect(tick()!.checked).toBe(false);
+    expect(el.querySelector(".needs-set:has(.uc-tick) .accept")!.textContent).toBe("Accept 1");
+  });
+
+  // jsdom has no layout: a column `height` high, and cards 200 high.
+  function sized(height: number) {
+    const size = (name: "clientHeight" | "scrollHeight" | "offsetHeight", value: (el: Element) => number) => vi.spyOn((name === "offsetHeight" ? HTMLElement.prototype : Element.prototype) as HTMLElement, name, "get").mockImplementation(function (this: Element) { return value(this); });
+    const card = (el: Element) => (el.matches("[data-need]") ? 200 : 0);
+    const spies = [size("clientHeight", (el) => (el.matches(".today-timeline") ? height : card(el))), size("scrollHeight", card), size("offsetHeight", card),
+      vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList)];
+    onTestFinished(() => spies.forEach((s) => s.mockRestore()));
+  }
+
+  it.each([[490, 1, undefined], [570, 1, undefined], [700, 2, undefined], [260, 1, "head"], [220, 1, "box"]])("in a column %i high shows %i whole cards, with the note as %s", async (height, n, note) => {
+    sized(height);
+    const { el, cards } = await today();
+    const shown = () => cards().filter((c) => !c.hasAttribute("inert")).length;
+    await vi.waitFor(() => expect(shown()).toBe(n));
+    expect(el.querySelector<HTMLElement>(".today-timeline")!.dataset.note).toBe(note);
+  });
+
+  it("has the two columns in a short tile, but not on a phone on its side", async () => {
+    css.textContent = ".today-timeline:not([data-low]) { display: grid; } [hidden] { display: none !important; }";
+    const { el } = await today();
+    const tabs = () => !!el.querySelector("[role=tablist]");
+    el.dataset.tileShort = "";
+    document.dispatchEvent(new Event("tilechange"));
+    expect(tabs()).toBe(false);
+    document.documentElement.dataset.phone = "on";
+    onTestFinished(() => { delete document.documentElement.dataset.phone; });
+    document.dispatchEvent(new Event("tilechange"));
+    expect(tabs()).toBe(true);
+  });
+
+  it("does nothing for A and D from outside the cards, or while another day hides them", async () => {
+    const { server, store, cards, button, note } = await today();
+    await vi.waitFor(() => expect(cards()).toHaveLength(2));
+    await settle();
+    const press = (at: Element) => { for (const key of ["a", "d"]) fireEvent.keyDown(at, { key }); };
+    press(document.body);
+    press(note());
+    button("Previous day")!.click();
+    press(document.body);
+    await new Promise((r) => setTimeout(r, 50));
+    expect([needsCount(store), server.state.tasks.length]).toEqual([3, 0]);
   });
 
   it("opens the day's note from the arrow at its heading, on another day too", async () => {

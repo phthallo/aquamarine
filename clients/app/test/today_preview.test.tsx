@@ -5,8 +5,12 @@ import { TimelineScreen } from "../src/screens/today_timeline";
 import { setTodayTab } from "../src/needs";
 import { NOOP_NAV, PreviewStore, SAMPLE_DAY, timelineActions } from "../src/ui/today_preview";
 
-const loaded = vi.hoisted(() => ({ needsYou: false }));
-vi.mock("../src/screens/needs_you", () => { loaded.needsYou = true; return { default: () => null }; });
+const loaded = vi.hoisted(() => ({ needsYou: false, fail: false }));
+vi.mock("../src/screens/needs_you", () => {
+  if (loaded.fail) throw new Error("Failed to fetch dynamically imported module");
+  loaded.needsYou = true;
+  return { default: () => "The cards" };
+});
 
 // Reading a member PreviewStore lacks throws, so the test fails when the
 // timeline starts to read more of the store than the home page gives it.
@@ -65,4 +69,21 @@ test("the home page's Today has only the note beside the timeline, and loads no 
   expect(el.querySelector<HTMLElement>(".tl-main")!.hidden).toBe(false);
   expect([...el.querySelectorAll(".tray-said")]).toHaveLength(SAMPLE_DAY.journal!.length);
   expect(loaded.needsYou).toBe(false);
+});
+
+test("Needs you whose file didn't load is asked for again once back online, with the timeline still there", async () => {
+  loaded.fail = true;
+  const store = new PreviewStore();
+  store.fill(SAMPLE_DAY, "2026-12-15");
+  const el = document.body.appendChild(document.createElement("div"));
+  dispose = render(() => <TimelineScreen store={store as unknown as Store} nav={NOOP_NAV} actions={timelineActions} />, el);
+  setTodayTab("needs");
+  await new Promise((r) => setTimeout(r, 50));
+  const cards = () => el.querySelector(".tl-needs")!.textContent;
+  expect(cards()).toBe("");
+  expect(el.querySelector(".tl-main .tl")).not.toBeNull();
+  loaded.fail = false;
+  window.dispatchEvent(new Event("online"));
+  await vi.waitFor(() => expect(cards()).toBe("The cards"));
+  setTodayTab("timeline");
 });

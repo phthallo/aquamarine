@@ -36,7 +36,7 @@ import { followUps, refreshFollowUps, refreshStuck, stuckTasks } from "../task_a
 import { acceptedText, canPutOff, createRun, quoteTitle, RunBar, RunCard, titleIn, titleText } from "./needs_run";
 import { FollowUpCard, StuckCard } from "./stuck_tasks";
 import { Button } from "~/ui/button";
-import { ChangeSet } from "~/ui/change-set";
+import { ChangeSet, createTicks, type Ticks } from "~/ui/change-set";
 import { EmptyState } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
 import { InstructionsDiff } from "~/ui/instructions-diff";
@@ -48,6 +48,11 @@ import "../styles/needs_you.css";
 
 // A group of small suggestions shows this many until asked for the rest.
 const SHOWN = 3;
+
+// Beside the timeline: the gap between cards and the padding of their box
+// (needs_you.css, today.css), the note's heading with its gap, and the height
+// from which a card that scrolls is still easy to read.
+const GAP = 8, PAD = 4, NOTE_HEAD = 28, LEAST = 240;
 
 // Which agent groups this device keeps open or folded, by agent id.
 const OPEN_KEY = "aquamarine.needs-open";
@@ -87,6 +92,8 @@ interface Needs {
   undo: (line: Dismissed) => Promise<void>;
   // A row's own Undo took back what the last decision's line tells of.
   unplace: () => void;
+  // A set's ticks, kept while its card is off the page.
+  ticks: (key: string) => Ticks;
 }
 const NeedsContext = createContext<Needs>();
 const useNeeds = () => useContext(NeedsContext)!;
@@ -97,11 +104,27 @@ const idOf = (g: AgentGroup) => g.agent?.id ?? "";
 // A browser task's results, which are added or discarded as under its answer.
 const isResults = (actions: AiAction[]) => actions.length === 1 && actions[0]!.tool === "notes_add_results";
 
-// A card's element and whether its accept is the filled one.
-function usePrimary() {
+// A card's element, marked with its key, and whether its accept is the filled one.
+function usePrimary(key: string) {
   const needs = useNeeds();
   const [el, setEl] = createSignal<HTMLElement>();
-  return [setEl, () => !!el() && needs.primary() === el()] as const;
+  return [(card: HTMLElement) => { card.dataset.card = key; setEl(card); }, () => !!el() && needs.primary() === el()] as const;
+}
+
+// The `n` cards to show beside the timeline. While one of those shown (`was`)
+// is in use, they all stay, and a new one shows only where it doesn't move that one.
+function firstCards(keys: string[], was: string[], n: number, inUse: (key: string) => boolean) {
+  const kept = was.filter((key) => keys.includes(key));
+  const used = kept.filter(inUse);
+  if (!used.length) return keys.slice(0, n);
+  const shown = new Set(kept.length > n ? used : kept);
+  const [first] = used;
+  const before = () => [...shown].filter((key) => keys.indexOf(key) < keys.indexOf(first)).length;
+  for (const key of keys) {
+    if (shown.size >= n) break;
+    if (keys.indexOf(key) > keys.indexOf(first) || before() < was.indexOf(first)) shown.add(key);
+  }
+  return keys.filter((key) => shown.has(key));
 }
 
 // Built anew for each workspace: the tab can stay open through a switch, and
@@ -158,9 +181,10 @@ function Waiting(props: NeedsProps) {
   const cardKeys = createMemo(() => (store(), waitingCards(props.store, order())));
   const run = createRun(cardKeys);
   const compact = () => !!props.compact;
-  const top = createMemo(() => (props.compact ? cardKeys().slice(0, props.compact) : []), [], { equals: (a, b) => a.join("\n") === b.join("\n") });
+  const top = createMemo((was: string[]) => (props.compact ? firstCards(cardKeys(), was, props.compact, (key) => holds(key)) : []), [], { equals: (a, b) => a.join("\n") === b.join("\n") });
   const shows = (key: string) => !compact() || top().includes(key);
   createEffect(on(top, () => run.settle(), { defer: true }));
+  const ticks = new Map<string, Ticks>();
   // Beside the timeline, a decision has its line as in a run.
   const decidedOn = () => run.card() ?? (compact() ? "compact" : null);
   const statusOnly = createMemo(() => groups().filter((g) => g.agent && !decides(g) && !lined(g)));
@@ -292,7 +316,9 @@ function Waiting(props: NeedsProps) {
       focusRun();
     }
     let undone: unknown = true;
+    undoing++;
     if (line.undo) await attempt(async () => { undone = await line.undo!(); });
+    undoing--;
     if (undone === false && from?.line === line && !last()) setLast(from);
   };
   const sendAll = () => {
@@ -325,7 +351,12 @@ function Waiting(props: NeedsProps) {
   };
 
   let list!: HTMLDivElement;
-  const cards = () => [...list.querySelectorAll<HTMLElement>("[data-need]")];
+  const cards = () => [...list.querySelectorAll<HTMLElement>("[data-need]:not([inert])")];
+  // A card in use: it has the focus, its draft is open or its request runs.
+  // The focus doesn't keep it from making way for one that Undo brings back.
+  let undoing = 0;
+  const inUse = (card: HTMLElement) => (!undoing && card.contains(document.activeElement)) || !!card.querySelector(".reply-field, .reply-sending") || card.getAttribute("aria-busy") === "true";
+  const holds = (key: string) => cards().some((c) => c.dataset.card === key && inUse(c));
   const current = () => cards().find((c) => c.contains(document.activeElement)) ?? null;
   // The card in focus, else the first: its accept is the filled button.
   const [primary, setPrimary] = createSignal<HTMLElement | null>(null);
@@ -370,6 +401,62 @@ function Waiting(props: NeedsProps) {
     run.press();
     setLast({ of, line: { key: of, agent: null, text: `Back tomorrow: ${named()}`, undo: async () => takeBack(props.store, of) } });
     putOff(props.store, of);
+  };
+  // Beside the timeline, the card that has the focus and its place. When it
+  // goes, the card that takes its place has the focus, or else the line with
+  // Undo, also after the app's focus watcher chose the page's heading.
+  let focused: { card: HTMLElement; at: number } | null = null;
+  const follow = () => {
+    if (!focused) return;
+    const at = document.activeElement;
+    const left = at && at !== document.body && !at.matches("h1") && !at.closest(".needs-done");
+    if (!compact() || props.hidden || (focused.card.isConnected ? !focused.card.contains(at) : left)) focused = null;
+    else if (!focused.card.isConnected) {
+      const all = cards();
+      const to = all[Math.min(focused.at, all.length - 1)] ?? list.querySelector<HTMLElement>(".needs-done :is(button, a)");
+      to?.focus({ preventScroll: true });
+    }
+  };
+  // Beside the timeline, shows the cards that fit whole, and the first one
+  // always. The day's note gives way to that one: to its heading and box
+  // (`data-note="head"`), then to its box. Reads only sizes that the outcome
+  // leaves as they are, so that it can't go back and forth.
+  const sizes = typeof ResizeObserver === "function" ? new ResizeObserver(() => fit()) : null;
+  const watched = new WeakSet<Element>();
+  const watchSize = (el: Element) => { if (!watched.has(el)) { watched.add(el); sizes?.observe(el); } };
+  const fit = () => {
+    const columns = list.closest<HTMLElement>(".today-timeline");
+    const all = [...list.querySelectorAll<HTMLElement>("[data-need]")];
+    const height = compact() && !props.hidden && list.getClientRects().length ? columns!.clientHeight : 0;
+    const composer = columns?.querySelector<HTMLElement>(":scope > .today-tray > .composer");
+    if (columns) [columns, ...all, ...(composer ? [composer] : [])].forEach(watchSize);
+    if (!height) {
+      for (const c of all) { c.removeAttribute("inert"); c.removeAttribute("data-last"); }
+      return columns?.removeAttribute("data-note");
+    }
+    const line = list.querySelector<HTMLElement>(":scope > .needs-done");
+    const section = list.closest(".tl-needs")!;
+    const above = list.getBoundingClientRect().top - section.getBoundingClientRect().top;
+    const room = height - above - PAD - (parseFloat(getComputedStyle(section).paddingBottom) || 0) - (line ? line.offsetHeight + GAP : 0);
+    const whole = (c: HTMLElement) => c.scrollHeight + c.offsetHeight - c.clientHeight;
+    const note = Math.max(height * 0.3, 180);
+    let used = 0, shown = 0, full = false;
+    const later = all.findIndex((c, i) => i > 0 && inUse(c));
+    all.forEach((c, i) => {
+      const at = used ? used + GAP : 0;
+      // The one in use shrinks under those before it, while that leaves it room.
+      const first = later > 0 && i < later ? at + whole(c) + GAP + LEAST <= room - note : !i;
+      const show = first || i === later || (!full && shown < props.compact! && at + whole(c) <= room - note);
+      c.toggleAttribute("inert", !show);
+      if (!show) return void (full = true);
+      used = at + whole(c);
+      shown++;
+    });
+    const last = all.filter((c) => !c.hasAttribute("inert")).at(-1);
+    for (const c of all) c.toggleAttribute("data-last", c === last);
+    const wanted = Math.min(used, LEAST);
+    if (wanted <= room - note) columns!.removeAttribute("data-note");
+    else columns!.dataset.note = wanted <= room - (composer?.offsetHeight ?? 0) - NOTE_HEAD ? "head" : "box";
   };
   const press = (selector: string) => {
     // What was left off is no card, so its keys must not decide the first one.
@@ -440,6 +527,7 @@ function Waiting(props: NeedsProps) {
   onMount(() => {
     document.addEventListener("keydown", onKey);
     const later = () => queueMicrotask(() => {
+      follow();
       pick();
       // The card has loaded.
       if (runBox && document.activeElement === runBox && titleIn(runBox)) focusRun();
@@ -448,14 +536,24 @@ function Waiting(props: NeedsProps) {
     list.addEventListener("click", (e) => {
       // Undo takes the focus as it shows, so a second Enter (`detail` 0) or
       // the end of a double click (2) can reach it.
-      if (!run.settling() || (e.detail === 1 && e.target instanceof Element && e.target.closest(".needs-done"))) return;
+      const target = e.target as Element;
+      if (!run.settling() || (e.detail === 1 && target.closest(".needs-done"))) {
+        // The button can go before its card does, and take the focus with it.
+        if (compact() && target.closest("button:not([aria-expanded], [aria-haspopup], [data-key=e])")) current()?.focus({ preventScroll: true });
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
     }, true);
-    list.addEventListener("focusin", pick);
+    list.addEventListener("focusin", () => {
+      const card = current();
+      if (card) focused = { card, at: cards().indexOf(card) };
+      pick();
+    });
     list.addEventListener("focusout", later);
-    const watch = new MutationObserver(later);
-    watch.observe(list, { childList: true, subtree: true });
+    const watch = new MutationObserver(() => { fit(); later(); });
+    // The attributes: an open message, and the rows of a draft being edited.
+    watch.observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-open", "rows"] });
     pick();
     // A dismiss still waiting is sent as the tab or the window goes.
     window.addEventListener("pagehide", sendAll);
@@ -465,6 +563,8 @@ function Waiting(props: NeedsProps) {
       window.removeEventListener("pagehide", sendAll);
       props.store.removeEventListener("save-drafts", sendBeforeLeaving);
       watch.disconnect();
+      sizes?.disconnect();
+      list.closest(".today-timeline")?.removeAttribute("data-note");
       if (!props.store.stale(generation)) sendAll();
     });
   });
@@ -496,10 +596,12 @@ function Waiting(props: NeedsProps) {
   // Beside the timeline only the last line shows, one left by the full list too.
   const shownLine = createMemo(() => last()?.line ?? (compact() ? allLines().at(-1) : undefined));
   createEffect(() => props.undoing?.(compact() && !!shownLine()));
+  createEffect(on([() => props.compact, () => props.hidden], () => fit()));
   const needs: Needs = {
     compact, shows, hidden: () => !!props.hidden, primary: () => (compact() ? null : primary()), card: run.card,
     decided, accept, dismissSet, dismissLater, lines: () => (compact() ? [] : lines()), addLine, undo,
-    unplace: () => { if (last()?.placed) setLast(null); }
+    unplace: () => { if (last()?.placed) setLast(null); },
+    ticks: (key) => ticks.get(key) ?? ticks.set(key, createTicks()).get(key)!
   };
   const hidden = (key: string) => laterDismissed().has(key);
   const threadOf = (run: AiRun) => props.store.ai.threads.find((t) => t.runs.includes(run));
@@ -533,7 +635,7 @@ function Waiting(props: NeedsProps) {
   );
   const peopleCard = (done = decided()) => (
     <Show when={host()}>{(h) => (
-      <section class="needs-card" data-need tabindex="-1" aria-label="People to add">
+      <section class="needs-card" data-need data-card={PEOPLE} tabindex="-1" aria-label="People to add">
         <Suspense><PeopleProposals store={props.store} host={h()} proposals={people()} go={(route) => props.nav.go(route)} done={done} /></Suspense>
       </section>
     )}</Show>
@@ -644,7 +746,7 @@ function Waiting(props: NeedsProps) {
 function SetCard(props: { store: Store; nav: Nav; find: () => AiAction[] | undefined; agent: AgentRef | null; alone?: boolean }) {
   const set = createMemo((last: AiAction[]) => props.find() ?? last, untrack(() => props.find()!));
   return untrack(set).every(isTalk)
-    ? <TalkRows store={props.store} actions={set()} agent={props.agent} />
+    ? <TalkRows store={props.store} actions={set()} agent={props.agent} card={cardKey.changes(untrack(set))} />
     : <ProposalCard store={props.store} nav={props.nav} actions={set()} agent={props.agent} alone={props.alone} />;
 }
 
@@ -782,21 +884,21 @@ function WorkflowStatus(props: { store: Store; nav: Nav; workflow: PausedWorkflo
 
 function Stuck(props: { store: Store; nav: Nav; item: Parameters<typeof StuckCard>[0]["item"] }) {
   const needs = useNeeds();
-  const [ref, primary] = usePrimary();
+  const [ref, primary] = usePrimary(cardKey.stuck(props.item));
   return <StuckCard store={props.store} item={props.item} today={todayOf(props.store)} open={(id) => props.nav.task(id)} ref={ref} primary={primary()} done={needs.decided()} />;
 }
 
 function FollowUp(props: { store: Store; nav: Nav; item: Parameters<typeof FollowUpCard>[0]["item"] }) {
   const needs = useNeeds();
-  const [ref, primary] = usePrimary();
+  const [ref, primary] = usePrimary(cardKey.followUp(props.item));
   return <FollowUpCard store={props.store} item={props.item} today={todayOf(props.store)} open={(id) => props.nav.task(id)} ref={ref} primary={primary()} done={needs.decided()} />;
 }
 
 // A message to another person, sent from this card only.
 function Reply(props: { store: Store; nav: Nav; id: string; agent: AgentRef | null }) {
   const needs = useNeeds();
-  const [ref, primary] = usePrimary();
   const action = props.store.ai.actions.get(props.id)!;
+  const [ref, primary] = usePrimary(cardKey.changes([action]));
   const { service, draft } = action.reply!;
   const agent = props.agent;
   const of = needs.card();
@@ -859,7 +961,8 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
   const store = useStore(props.store);
   const now = useNow();
   const needs = useNeeds();
-  const [ref, primary] = usePrimary();
+  const key = untrack(() => cardKey.changes(props.actions));
+  const [ref, primary] = usePrimary(key);
   const [why, setWhy] = createSignal(false);
   const review = () => reviewLine(props.actions);
   const [returning, setReturning] = createSignal(false);
@@ -906,9 +1009,9 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
     </Show>
   );
   return (
-    <section class="needs-card needs-set" data-need tabindex="-1" ref={ref}>
+    <section class="needs-card needs-set" data-need tabindex="-1" aria-busy={busy()} ref={ref}>
       <Show when={props.alone || !props.agent}><p class="needs-from">{from()}</p></Show>
-      <ChangeSet label={title()} actions={actions()} busy={busy()} decide={decide} layout="foot" ticks="quiet" primary={primary()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
+      <ChangeSet label={title()} actions={actions()} busy={busy()} decide={decide} layout="foot" ticks="quiet" kept={needs.ticks(key)} primary={primary()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
         verbs={isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : props.actions.length === 1 && title().startsWith("Move ") ? { accept: "Move", dismiss: "Dismiss" } : undefined} buttonsFirst={isResults(props.actions)}
         status={<Show when={why()}>
           <p class="needs-why" classList={{ clamp: wrote() }}>{reason()}</p>
@@ -957,15 +1060,15 @@ function HeldSet(props: { store: Store; actions: AiAction[] }) {
   );
 }
 
-function TalkRows(props: { store: Store; actions: AiAction[]; agent: AgentRef | null }) {
+function TalkRows(props: { store: Store; actions: AiAction[]; agent: AgentRef | null; card: string }) {
   const store = useStore(props.store);
   const shown = () => (store(), props.actions.map((a) => props.store.ai.latest(a)).filter((a) => a.status === "proposed"));
-  return <For each={shown()}>{(a) => <TalkRow store={props.store} action={a} agent={props.agent} />}</For>;
+  return <For each={shown()}>{(a) => <TalkRow store={props.store} action={a} agent={props.agent} card={props.card} />}</For>;
 }
 
-function TalkRow(props: { store: Store; action: AiAction; agent: AgentRef | null }) {
+function TalkRow(props: { store: Store; action: AiAction; agent: AgentRef | null; card: string }) {
   const needs = useNeeds();
-  const [ref, primary] = usePrimary();
+  const [ref, primary] = usePrimary(props.card);
   return (
     <div class="needs-card needs-small" data-need tabindex="-1" ref={ref}>
       <span class="needs-text">{summaryText(props.action)}</span>
@@ -1012,7 +1115,7 @@ function VisitorMessage(props: { text: string }) {
 // run's that asked it.
 function Asked(props: { store: Store; id: string; title: string; from: string; options: string[]; answer: (text: string) => Promise<boolean>; open?: () => void }) {
   const needs = useNeeds();
-  const [ref, primary] = usePrimary();
+  const [ref, primary] = usePrimary(laterKey.question(props.id));
   const [busy, setBusy] = createSignal(false);
   const questionId = createUniqueId();
   const send = async (text: string) => {
@@ -1026,7 +1129,7 @@ function Asked(props: { store: Store; id: string; title: string; from: string; o
     needs.dismissLater(laterKey.question(id), `Dismissed ${quoteTitle(title)}`, () => dismissQuestion(store, id));
   };
   return (
-    <section class="needs-card" data-need data-question={props.id} tabindex="-1" aria-labelledby={questionId} ref={ref}>
+    <section class="needs-card" data-need data-question={props.id} tabindex="-1" aria-busy={busy()} aria-labelledby={questionId} ref={ref}>
       <p class="needs-from">{props.from} asks</p>
       <p class="needs-question" id={questionId}>{props.title}</p>
       <div class="needs-actions">
@@ -1043,7 +1146,7 @@ function Asked(props: { store: Store; id: string; title: string; from: string; o
 // A browser task that waits. It is answered in the browser's own Task tab,
 // so the card only opens the task.
 function BrowserAsk(props: { store: Store; nav: Nav; item: BrowserNeed }) {
-  const [ref, primary] = usePrimary();
+  const [ref, primary] = usePrimary(cardKey.browser(props.item));
   const title = () => props.item.browser.title || "Browser task";
   return (
     <section class="needs-card" data-need tabindex="-1" ref={ref}>
@@ -1060,7 +1163,7 @@ function BrowserAsk(props: { store: Store; nav: Nav; item: BrowserNeed }) {
 // An extension's question: Answer turns Today's box to it.
 function Offer(props: { store: Store; offer: TrayOffer; today: string }) {
   const needs = useNeeds();
-  const [ref, primary] = usePrimary();
+  const [ref, primary] = usePrimary(laterKey.offer(props.offer));
   const host = () => hostFor(props.store) as ExtensionHost;
   const notNow = () => needs.dismissLater(laterKey.offer(props.offer), `Dismissed ${quoteTitle(props.offer.text)}`, async () => host().trayNotNow(props.offer.extensionId, props.offer.id, props.today));
   return (
@@ -1109,7 +1212,7 @@ function Group<T>(props: {
     const text = now && props.done(now);
     if (text) said(text, props.undo && (() => props.undo!(now)));
   };
-  const row = (item: T) => <GroupRow label={props.label(item)} detail={props.detail(item)} open={props.open?.(item)} action={props.action ?? "Add"} add={() => void add(item)} dismiss={() => dismiss(item)} />;
+  const row = (item: T) => <GroupRow card={props.keyOf(item)} label={props.label(item)} detail={props.detail(item)} open={props.open?.(item)} action={props.action ?? "Add"} add={() => void add(item)} dismiss={() => dismiss(item)} />;
   if (props.only) {
     const item = props.items.find((i) => props.keyOf(i) === props.only)!;
     return <section aria-label={props.title}>{row(item)}</section>;
@@ -1144,8 +1247,8 @@ function Group<T>(props: {
   );
 }
 
-function GroupRow(props: { label: string; detail: string; open?: (() => void) | undefined; action: string; add: () => void; dismiss: () => void }) {
-  const [ref, primary] = usePrimary();
+function GroupRow(props: { card: string; label: string; detail: string; open?: (() => void) | undefined; action: string; add: () => void; dismiss: () => void }) {
+  const [ref, primary] = usePrimary(props.card);
   return (
     <div class="needs-card needs-small" data-need tabindex="-1" ref={ref}>
       <span class="needs-text">
