@@ -127,6 +127,7 @@ None of these are sealed. The server reads them.
 | Session | `token` | SHA-256 (hex) of the token | Device and browser bearer token. The server looks a session up by the digest of the presented token (`src/auth.rs`, `token_digest` and `resume`; migration `20261117150000_digest_session_tokens.sql`, which also digested the existing rows). |
 | Session | `user_agent`, `ip_address`, `last_used_ip`, `last_used_at` | plaintext | `sessions` in baseline; `src/auth.rs`, `mark_used` writes the last two at most every ten minutes. |
 | Session | `share_context` | plaintext | Whether an MCP client with this token may call `context_now`. Off by default; only the signed-in app can change it, never a token, even one with every scope (`PATCH /settings/devices/:id`, migration `20261219120000`). |
+| Session | `idle_days` | plaintext | After how many days without use an outside agent's token is signed out and its row deleted, 0 for never; null for every other session. Only the signed-in app can change it (migration `20261226130000`; `src/auth.rs`, `idle`; `src/jobs.rs`, `session_cleanup`). |
 | Session | `capabilities` (jsonb) | plaintext | What a signed-in device reports it can do: `runs_workflows`, `background`, `platform` (`desktop`, `browser` or `runner`), sent by the app on start and after sign-in, again when the answer changes, and again at the next check when a report failed. Only the app's own sessions and runners may report; a token from Settings > Devices, a scoped token and an extension token are refused. `runs_workflows` is true only while the member's AI is on and, where notes are end-to-end encrypted, this device holds the notes key, and false on a phone while a Needs you widget is placed (`PUT /session/capabilities`; `clients/app/src/device_workflows.ts`, `watchDeviceWorkflows`). A runner cannot read the AI setting and reports from its keys alone, so the workflows job counts no session while the owner's AI is off. The job reads it with `last_used_at` to decide whether to wait for a device before it runs a workflow with a key copy (`src/routes/workflows.rs`, `fallback`). It holds no content. |
 | Session | `interactive` (boolean) | plaintext | Whether the session is the app's own: a browser sign-in, the web app's session made from it, or a desktop's device token from the sign-in flow that asked for no scopes or workspace. A token made in Settings > Devices is not. Only an interactive full session or a runner may take a provider's API key or report capabilities (`src/auth.rs`, `Session::app`). Migration `20261209160000` marks browser sessions and the device sessions made from them; a desktop signed in before it is marked at its next sign-in. |
 | Session (key token) | `secret_digest` | SHA-256 of the token secret | `src/auth.rs`, `resume_key_token`. |
@@ -664,7 +665,8 @@ bound to the chosen workspace, with the scopes of the level the person picks
 by area (`src/access.rs`). Publishing and workflows are left out unless given as
 exceptions. The person can change the level later in Settings; only the app's
 own sessions can (`src/routes/settings_devices.rs`, `change_access`). The token
-does not expire, carries no collection keys and is listed in Settings,
+has no end date but is signed out when left unused (`idle_days`), carries no
+collection keys and is listed in Settings,
 Devices.
 
 Outbound OAuth is separate: it signs the person in to one of their own remote

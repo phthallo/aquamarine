@@ -725,6 +725,7 @@ export class Api {
   createDevice(name: string, access: AgentAccess) { return this.post<Device>("/settings/devices", { name, ...(access.level !== "full" && { access }) }); }
   changeAccess(id: string, access: AgentAccess) { return this.patch<Device>(`/settings/devices/${id}`, { access }); }
   deleteDevice(id: string) { return this.delete(`/settings/devices/${id}`); }
+  setIdleDays(id: string, days: number) { return this.patch<void>(`/settings/devices/${id}`, { idle_days: days }); }
   shareContext(id: string, share: boolean) { return this.patch<void>(`/settings/devices/${id}`, { share_context: share }); }
   runners() { return this.get<Runner[]>("/settings/runners"); }
   // The token is in this answer only. Refused unless this desktop holds the whole account key.

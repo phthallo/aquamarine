@@ -264,6 +264,16 @@ fn look_alike(c: char) -> char {
 }
 const MARK_USED_EVERY: TimeDelta = TimeDelta::minutes(10);
 
+/// The days without use after which a new agent's token is signed out.
+pub(crate) const IDLE_DAYS: i32 = 90;
+/// What the member may pick instead; 0 is never.
+pub(crate) const IDLE_CHOICES: &[i32] = &[30, 90, 365, 0];
+/// Whether the `sessions` row was unused for its `idle_days` at `$1`, as
+/// [`Session::idle`] decides it. One never used counts from when it was made.
+pub(crate) const IDLE_SQL: &str = "(kind = 'device' AND NOT interactive AND extension_id IS NULL \
+     AND scopes IS NOT NULL AND COALESCE(idle_days, 0) > 0 \
+     AND COALESCE(last_used_at, created_at) <= $1::timestamp - make_interval(days => idle_days))";
+
 /// Whether `email` runs this server: listed, comma-separated, in
 /// `AQUAMARINE_OPERATOR_EMAILS`. Every stored identity email was proven
 /// by a sign-in code, GitHub's verified primary address, or a Google
@@ -424,6 +434,8 @@ pub struct Session {
     last_used_ip: Option<String>,
     /// `sessions.interactive`: made by the person signing in.
     interactive: bool,
+    /// `sessions.idle_days`: null where it never ends for lack of use.
+    idle_days: Option<i32>,
     /// An aqm_ token's secret, which opens the keys it carries.
     secret: Option<TokenSecret>,
     /// The plain token this request signed in with.
@@ -529,6 +541,19 @@ impl Session {
     fn expired(&self, now: NaiveDateTime) -> bool {
         self.expires_at.is_some_and(|at| at <= now)
             || (self.kind == "browser" && self.created_at < now - BROWSER_LIFETIME)
+            || self.idle(now)
+    }
+
+    /// An outside agent's token that nobody used for its `idle_days`.
+    fn idle(&self, now: NaiveDateTime) -> bool {
+        let agent = self.kind == "device"
+            && !self.interactive
+            && self.extension_id.is_none()
+            && self.scopes.is_some();
+        let days = self.idle_days.filter(|days| agent && *days > 0);
+        days.is_some_and(|days| {
+            self.last_used_at.unwrap_or(self.created_at) <= now - TimeDelta::days(days.into())
+        })
     }
 
     /// When this session stops working, if it ever does.
@@ -957,7 +982,7 @@ fn session_query(condition: &str) -> String {
     format!(
         "SELECT s.id, s.identity_id, s.kind, s.name, s.scopes, s.account_id, s.extension_id, \
          s.secret_digest, s.expires_at, s.created_at, s.last_used_at, s.last_used_ip, \
-         s.interactive, {IDENTITY_COLUMNS} FROM sessions s JOIN identities i ON i.id = s.identity_id \
+         s.interactive, s.idle_days, {IDENTITY_COLUMNS} FROM sessions s JOIN identities i ON i.id = s.identity_id \
          LEFT JOIN users u ON u.identity_id = i.id WHERE {condition}"
     )
 }
@@ -995,6 +1020,7 @@ fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
         last_used_at: row.try_get("last_used_at")?,
         last_used_ip: row.try_get("last_used_ip")?,
         interactive: row.try_get("interactive")?,
+        idle_days: row.try_get("idle_days")?,
         secret: None,
         presented: None,
         email_address: row.try_get("email_address")?,
@@ -1536,6 +1562,7 @@ mod tests {
             last_used_at: None,
             last_used_ip: None,
             interactive: false,
+            idle_days: None,
             secret: None,
             presented: None,
             email_address: String::new(),
@@ -1594,6 +1621,96 @@ mod tests {
         ] {
             assert_eq!(known_scope(scope), known, "{scope}");
         }
+    }
+
+    #[test]
+    fn only_an_agent_left_unused_is_signed_out() {
+        let now = Utc::now().naive_utc();
+        let days = |n| TimeDelta::days(n);
+        let agent = || Session {
+            idle_days: Some(90),
+            created_at: now - days(200),
+            last_used_at: Some(now - days(91)),
+            ..session(Some(&["read:notes"]), None, None)
+        };
+        assert!(agent().expired(now));
+        let kept = [
+            (
+                "used",
+                Session {
+                    last_used_at: Some(now - days(89)),
+                    ..agent()
+                },
+            ),
+            (
+                "never",
+                Session {
+                    idle_days: Some(0),
+                    ..agent()
+                },
+            ),
+            (
+                "a year",
+                Session {
+                    idle_days: Some(365),
+                    ..agent()
+                },
+            ),
+            (
+                "not an agent",
+                Session {
+                    idle_days: None,
+                    ..agent()
+                },
+            ),
+            (
+                "full access",
+                Session {
+                    scopes: None,
+                    ..agent()
+                },
+            ),
+            (
+                "an app",
+                Session {
+                    interactive: true,
+                    ..agent()
+                },
+            ),
+            (
+                "a runner",
+                Session {
+                    kind: RUNNER.into(),
+                    ..agent()
+                },
+            ),
+            (
+                "an extension",
+                Session {
+                    kind: "extension".into(),
+                    ..agent()
+                },
+            ),
+            (
+                "new",
+                Session {
+                    created_at: now - days(89),
+                    last_used_at: None,
+                    ..agent()
+                },
+            ),
+        ];
+        for (name, session) in kept {
+            assert!(!session.expired(now), "{name}");
+        }
+        // Never used counts from when it was added.
+        assert!(
+            Session {
+                last_used_at: None,
+                ..agent()
+            }
+            .expired(now)
+        );
     }
 
     #[test]

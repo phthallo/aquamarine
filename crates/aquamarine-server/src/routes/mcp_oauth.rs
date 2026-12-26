@@ -4,8 +4,8 @@
 //! a consent page and the code exchange with S256 PKCE.
 //!
 //! The access token is a plain device token bound to one workspace, so it
-//! is listed and signed out in Settings, Account. It does not expire, so
-//! there is no refresh grant.
+//! is listed and signed out in Settings, Account. It has no end date, only
+//! `sessions.idle_days`, so there is no refresh grant.
 //!
 //! A client id is the signed registration itself, so nothing is stored per
 //! client and registrations survive a deploy. Codes stay in memory for ten
@@ -807,8 +807,8 @@ async fn create_token(state: &AppState, grant: &Grant) -> Result<Option<String>,
     let now = time::now();
     let made = sqlx::query(
         "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, scopes, \
-         account_id, created_at, updated_at, share_context) \
-         SELECT $1, $2, 'device', $3, $4, $5, $6, $7, $8, $8, $9 WHERE EXISTS ( \
+         account_id, created_at, updated_at, share_context, idle_days) \
+         SELECT $1, $2, 'device', $3, $4, $5, $6, $7, $8, $8, $9, $10 WHERE EXISTS ( \
          SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id \
          WHERE u.identity_id = $1 AND m.account_id = $7)",
     )
@@ -821,6 +821,7 @@ async fn create_token(state: &AppState, grant: &Grant) -> Result<Option<String>,
     .bind(grant.account_id)
     .bind(now)
     .bind(grant.scopes.iter().any(|s| s == CONTEXT_SCOPE))
+    .bind(auth::IDLE_DAYS)
     .execute(&state.pool)
     .await?;
     Ok((made.rows_affected() > 0).then_some(token))

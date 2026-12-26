@@ -24,6 +24,7 @@ pub const CASES: &[Case] = &[
     case("agent-access/only-the-member-decides", only_the_member),
     case("agent-access/levels-change-in-the-app-only", levels),
     case("agent-access/tokens-made-before-keep-theirs", made_before),
+    case("agent-access/unused-agents-are-signed-out", unused),
 ];
 
 const SUGGESTS: &[&str] = &[
@@ -581,6 +582,114 @@ fn made_before(env: &Env) -> Outcome {
     .ok()?;
     if (reaches(&account)?, reaches(&second)?) != (200, 404) {
         return Err("a lowered token is not held to its workspace".into());
+    }
+    Ok(())
+}
+
+/// An agent nobody used for its days is signed out; an app, a browser, an
+/// extension and a runner left as long are not.
+fn unused(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let account = ws.account();
+    let add = |body: Value| -> Result<(String, String), String> {
+        let made = ws.made("POST", "/settings/devices", body)?;
+        let token = made["token"].as_str().ok_or("a token")?.to_string();
+        Ok((aquamarine_contract::id_of(&made)?, token))
+    };
+    let agent = |name: &str| add(json!({ "name": name, "access": { "level": "read" } }));
+    let status = |token: &str| -> Result<u16, String> {
+        let resp = env.call("GET", "/tasks", Some(token), Some(&account), Body::None)?;
+        Ok(resp.status)
+    };
+    let uuid = |id: &str| Uuid::parse_str(id).map_err(|e| e.to_string());
+    let left = |id: &str, days: i32, used: bool| -> Outcome {
+        env.exec(
+            sqlx::query(
+                "UPDATE sessions SET created_at = now() - make_interval(days => $2), \
+                 last_used_at = CASE WHEN $3 THEN now() - make_interval(days => $2) END WHERE id = $1",
+            )
+            .bind(uuid(id)?)
+            .bind(days)
+            .bind(used),
+        )
+        .map(|_| ())
+    };
+    let pick = |id: &str, days: Value| {
+        ws.patch(
+            &format!("/settings/devices/{id}"),
+            json!({ "idle_days": days }),
+        )
+    };
+
+    let (used, used_token) = agent("Used")?;
+    let (never_used, never_used_token) = agent("Never used")?;
+    let (kept, kept_token) = agent("Kept")?;
+    let (short, short_token) = agent("Short")?;
+    let (recent, recent_token) = agent("Recent")?;
+    pick(&kept, json!(0))?.status(204)?;
+    pick(&short, json!(30))?.status(204)?;
+    for wrong in [json!(7), json!("30"), Value::Null] {
+        pick(&kept, wrong)?.status(422)?;
+    }
+    left(&used, 91, true)?;
+    left(&never_used, 91, false)?;
+    left(&kept, 1000, true)?;
+    left(&short, 31, true)?;
+    left(&recent, 89, true)?;
+
+    // The app, a token that a phone may have signed in with, and an extension.
+    let (phone, phone_token) = add(json!({ "name": "Phone" }))?;
+    let (extension, extension_token) = add(
+        json!({ "name": "People", "kind": "extension", "extension_id": "people", "scopes": ["read:tasks"] }),
+    )?;
+    for id in [&phone, &extension] {
+        pick(id, json!(30))?.status(404)?;
+        left(id, 1000, true)?;
+    }
+    env.exec(
+        sqlx::query("UPDATE sessions SET last_used_at = now() - interval '1000 days' WHERE identity_id = $1 AND interactive")
+            .bind(ws.identity_id),
+    )?;
+    let other = env.workspace()?;
+    other
+        .patch(
+            &format!("/settings/devices/{recent}"),
+            json!({ "idle_days": 0 }),
+        )?
+        .status(404)?;
+    let raise = json!({ "idle_days": 0 });
+    env.call(
+        "PATCH",
+        &format!("/settings/devices/{recent}"),
+        Some(&phone_token),
+        Some(&account),
+        Body::Json(&raise),
+    )?
+    .status(403)?;
+    left(&phone, 1000, true)?;
+
+    let got = [
+        ("used", status(&used_token)?, 401),
+        ("never used", status(&never_used_token)?, 401),
+        ("short", status(&short_token)?, 401),
+        ("kept", status(&kept_token)?, 200),
+        ("recent", status(&recent_token)?, 200),
+        ("phone", status(&phone_token)?, 200),
+        ("extension", status(&extension_token)?, 200),
+        ("app", status(&ws.token)?, 200),
+    ];
+    if let Some(wrong) = got.iter().find(|(_, got, want)| got != want) {
+        return Err(format!("{wrong:?}"));
+    }
+    let names = ws.get("/settings/devices")?.pluck("", "name");
+    if ["Used", "Never used", "Short"]
+        .iter()
+        .any(|gone| names.contains(&json!(gone)))
+        || !["Kept", "Recent", "Phone"]
+            .iter()
+            .all(|kept| names.contains(&json!(kept)))
+    {
+        return Err(format!("Settings lists {names:?}"));
     }
     Ok(())
 }

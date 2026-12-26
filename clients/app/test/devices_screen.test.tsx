@@ -120,6 +120,39 @@ describe("sign-in and devices", () => {
     store.stop();
   });
 
+  it("picks after how long an unused agent is signed out, and shows the old choice when that fails", async () => {
+    const access = { level: "suggest", areas: {} };
+    const server = fakeServer({ devices: [device("d1", "device", { name: "Claude", access, idle_days: 90 }), device("d2", "device", { name: "Phone", access: { level: "full", areas: {} } })] });
+    const sent: unknown[] = [];
+    let refuse = false;
+    const fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PATCH" && String(url).includes("/settings/devices/")) sent.push(JSON.parse(String(init.body)));
+      if (init?.method === "PATCH" && refuse) return new Response(JSON.stringify({ error: "no" }), { status: 403 });
+      return server.fetch(String(url), init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const { container, findByLabelText, getAllByLabelText } = render(() => <Devices store={store} />);
+    const select = await findByLabelText("Sign out when unused for") as HTMLSelectElement;
+    expect(getAllByLabelText("Sign out when unused for")).toHaveLength(1);
+    expect(select.value).toBe("90");
+    expect([...select.options].map((o) => o.textContent)).toEqual(["30 days", "90 days", "1 year", "Never"]);
+    const pick = (value: string) => { select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); };
+    pick("0");
+    await vi.waitFor(() => expect(sent).toEqual([{ idle_days: 0 }]));
+    refuse = true;
+    pick("30");
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await vi.waitFor(() => expect(select.value).toBe("0"));
+
+    // Full access has no such choice until a level takes its place.
+    refuse = false;
+    const phone = container.querySelectorAll<HTMLDetailsElement>("details.agent")[1];
+    [...phone.querySelectorAll("button")].find((b) => b.textContent === "Read")!.click();
+    await vi.waitFor(() => expect(phone.querySelector("select")?.value).toBe("90"));
+    store.stop();
+  });
+
   it("turns Share context on for a token, and back off when the server refuses, with its list of areas left open", async () => {
     const server = fakeServer({ devices: [device("d1", "device", { name: "Laptop", scopes: ["read:notes", "read:tasks", "read:calendar"] })] });
     const sent: unknown[] = [];

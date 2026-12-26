@@ -23,8 +23,8 @@ use aquamarine_core::{crypto, messages};
 use super::keys;
 use crate::access::Access;
 use crate::auth::{
-    CAPTURE, Controller, Ctx, Rule, WEB_APP_NAME, covers, extension_scope, known_scope,
-    scopes_message,
+    CAPTURE, Controller, Ctx, IDLE_CHOICES, IDLE_DAYS, IDLE_SQL, Rule, WEB_APP_NAME, covers,
+    extension_scope, known_scope, scopes_message,
 };
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time, token};
@@ -47,7 +47,8 @@ pub fn router() -> Router<AppState> {
 
 const COLUMNS: &str = "id, kind, name, user_agent, ip_address, last_used_at, last_used_ip, \
                        created_at, expires_at, scopes, extension_id, public_key, \
-                       token_certificate, token_signer_id, secret_digest, share_context, interactive";
+                       token_certificate, token_signer_id, secret_digest, share_context, interactive, \
+                       idle_days";
 const TOKEN_LENGTH: usize = 36;
 
 /// `Current.user_agent` and `Current.ip_address`, which a new session keeps.
@@ -94,6 +95,7 @@ struct Device {
     secret_digest: Option<String>,
     share_context: bool,
     interactive: bool,
+    idle_days: Option<i32>,
 }
 
 impl Device {
@@ -148,6 +150,7 @@ impl Device {
             collection_keys: keys.remove(&self.id).unwrap_or_default(),
             share_context: self.share_context,
             access,
+            idle_days: self.idle_days,
         }
     }
 }
@@ -194,9 +197,10 @@ async fn index(
     let mut conn = state.pool.acquire().await?;
     // A capture box's token goes with the app's session that made it.
     let devices: Vec<Device> = sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM sessions WHERE identity_id = $1 AND kind <> '{CAPTURE}' \
-         ORDER BY created_at DESC"
+        "SELECT {COLUMNS} FROM sessions WHERE identity_id = $2 AND kind <> '{CAPTURE}' \
+         AND NOT {IDLE_SQL} ORDER BY created_at DESC"
     ))
+    .bind(time::now())
     .bind(ctx.session.identity_id)
     .fetch_all(&mut *conn)
     .await?;
@@ -392,8 +396,8 @@ async fn create(
     let now = time::now();
     let device: Device = sqlx::query_as(&format!(
         "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, scopes, \
-         extension_id, account_id, expires_at, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11) RETURNING {COLUMNS}"
+         extension_id, account_id, expires_at, created_at, updated_at, idle_days) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12) RETURNING {COLUMNS}"
     ))
     .bind(session.identity_id)
     .bind(crate::auth::token_digest(&token))
@@ -406,6 +410,7 @@ async fn create(
     .bind(account)
     .bind(expires_at)
     .bind(now)
+    .bind((kind == "device" && extension_id.is_none() && scopes.is_some()).then_some(IDLE_DAYS))
     .fetch_one(&state.pool)
     .await?;
     Ok((
@@ -555,8 +560,8 @@ async fn create_key_token(
     let device: Device = sqlx::query_as(&format!(
         "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, scopes, \
          account_id, secret_digest, public_key, encrypted_private_key, expires_at, \
-         token_certificate, token_signer_id, created_at, updated_at) \
-         VALUES ($1, $2, 'device', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14) \
+         token_certificate, token_signer_id, created_at, updated_at, idle_days) \
+         VALUES ($1, $2, 'device', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $15) \
          RETURNING {COLUMNS}"
     ))
     .bind(identity)
@@ -573,6 +578,7 @@ async fn create_key_token(
     .bind(&certificate)
     .bind(signer_id)
     .bind(now)
+    .bind(IDLE_DAYS)
     .fetch_one(&mut *tx)
     .await?;
     let raws: Vec<Value> = grants
@@ -690,11 +696,13 @@ async fn change_access(
         let scopes = sent_access(params)?.scopes(current, keys);
         Some(scopes.map_err(|e| params::invalid(&[e]))?)
     };
-    // A token without a scope list works in every workspace; one with a list
-    // only in its own.
+    // A token without a scope list works in every workspace and stays signed
+    // in; one with a list only in its own, and until it is left unused.
     let device: Device = sqlx::query_as(&format!(
         "UPDATE sessions SET scopes = $3, updated_at = $5, \
-         account_id = CASE WHEN $3::varchar[] IS NULL THEN NULL ELSE COALESCE(account_id, $4) END \
+         account_id = CASE WHEN $3::varchar[] IS NULL THEN NULL ELSE COALESCE(account_id, $4) END, \
+         idle_days = CASE WHEN $3::varchar[] IS NULL THEN NULL \
+           WHEN scopes IS NULL THEN $6 ELSE idle_days END \
          WHERE identity_id = $1 AND id = $2 RETURNING {COLUMNS}"
     ))
     .bind(ctx.session.identity_id)
@@ -702,6 +710,7 @@ async fn change_access(
     .bind(&scopes)
     .bind(ctx.account.id)
     .bind(time::now())
+    .bind(IDLE_DAYS)
     .fetch_one(&mut *tx)
     .await?;
     let mut keys = held(&mut tx, &[id], ctx.account.id).await?;
@@ -710,8 +719,9 @@ async fn change_access(
 }
 
 /// `PATCH /settings/devices/:id` with `share_context`: whether the token
-/// may call `context_now`, or with `access`: what an outside agent may do.
-/// Only the signed-in app changes either.
+/// may call `context_now`, with `access`: what an outside agent may do, or
+/// with `idle_days`: after how many days without use its token is signed
+/// out. Only the signed-in app changes them.
 async fn update(
     ctx: Ctx<DevicesController>,
     State(state): State<AppState>,
@@ -722,6 +732,8 @@ async fn update(
     if !ctx.session.app() {
         return Err(ApiError::forbidden(if params.has("access") {
             "An agent's access is changed in the app, not with a token"
+        } else if params.has("idle_days") {
+            "When an agent is signed out is changed in the app, not with a token"
         } else {
             "Share context is changed in the app, not with a token"
         }));
@@ -730,6 +742,28 @@ async fn update(
     if params.has("access") {
         let changed = change_access(&ctx, &state, id, &params).await?;
         return Ok(changed.into_response());
+    }
+    if let Some(days) = params.get("idle_days") {
+        let days = days.as_i64().and_then(|days| i32::try_from(days).ok());
+        let Some(days) = days.filter(|days| IDLE_CHOICES.contains(days)) else {
+            return Err(params::invalid(&[
+                "Idle days must be 30, 90, 365 or 0 for never".into(),
+            ]));
+        };
+        let changed = sqlx::query(
+            "UPDATE sessions SET idle_days = $3, updated_at = $4 \
+             WHERE identity_id = $1 AND id = $2 AND idle_days IS NOT NULL",
+        )
+        .bind(ctx.session.identity_id)
+        .bind(id)
+        .bind(days)
+        .bind(time::now())
+        .execute(&state.pool)
+        .await?;
+        if changed.rows_affected() == 0 {
+            return Err(ApiError::not_found());
+        }
+        return Ok(StatusCode::NO_CONTENT.into_response());
     }
     let Some(Value::Bool(share)) = params.get("share_context") else {
         return Err(ApiError::new(
