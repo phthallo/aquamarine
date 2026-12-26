@@ -101,7 +101,7 @@ export function tagNames(tasks: Task[]) {
 
 // The bar of controls. `onChange` gets the whole filter after every edit,
 // `field` the search field.
-export function FilterBar(props: { filter: unknown; projects?: Project[]; tags?: string[]; onChange: (filter: TaskFilter) => void; field?: (el: HTMLInputElement) => void }) {
+export function FilterBar(props: { filter: unknown; projects?: Project[]; tags?: string[]; onChange: (filter: TaskFilter) => void; lockedTag?: string | undefined; field?: (el: HTMLInputElement) => void }) {
   const f = () => normalizeFilter(props.filter);
   const change = (key: keyof TaskFilter) => (e: Event) => props.onChange({ ...f(), [key]: (e.currentTarget as HTMLInputElement | HTMLSelectElement).value });
   const select = (key: keyof TaskFilter, options: () => [string, string][], label: string) => (
@@ -109,18 +109,21 @@ export function FilterBar(props: { filter: unknown; projects?: Project[]; tags?:
       <For each={options()}>{([value, name]) => <option value={value} selected={f()[key] === value}>{name}</option>}</For>
     </select>
   );
+  // On a tag's page the tag is the page's, not a choice.
+  const bare = () => ({ ...EMPTY_FILTER, tag: props.lockedTag ?? "" });
+  const active = () => filterCount({ ...f(), ...(props.lockedTag != null && { tag: "" }) }) > 0;
   return (
-    <div class={filterActive(f()) ? "vfilter active" : "vfilter"}>
+    <div class={active() ? "vfilter active" : "vfilter"}>
       <input ref={(el) => props.field?.(el)} type="search" enterkeyhint="search" placeholder="Search" aria-label="Search tasks" value={f().text} onInput={change("text")} />
       {select("status", () => STATUSES, "Status")}
-      {select("tag", () => [["", "Any tag"], ...(props.tags || []).map((t): [string, string] => [t, `#${t}`])], "Tag")}
+      {props.lockedTag == null && select("tag", () => [["", "Any tag"], ...(props.tags || []).map((t): [string, string] => [t, `#${t}`])], "Tag")}
       {select("project_id", () => [["", "Any project"], ...(props.projects || []).map((p): [string, string] => [p.id, p.name])], "Project")}
       {select("priority", () => PRIORITIES, "Priority")}
       {select("made_by", () => MADE_BY, "Made by")}
       <input type="date" aria-label="From" value={f().from} onChange={change("from")} />
       <input type="date" aria-label="To" value={f().to} onChange={change("to")} />
-      <Show when={filterActive(f())}>
-        <Button size="sm" variant="ghost" onClick={() => props.onChange({ ...EMPTY_FILTER })}>Clear</Button>
+      <Show when={active()}>
+        <Button size="sm" variant="ghost" onClick={() => props.onChange(bare())}>Clear</Button>
       </Show>
     </div>
   );

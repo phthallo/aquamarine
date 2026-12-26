@@ -2,7 +2,7 @@ import { For, Index, Show, createMemo, createResource, createSignal, onCleanup }
 import { Dynamic } from "solid-js/web";
 import "../../styles/saved_views.css";
 import { Portal } from "solid-js/web";
-import { ArrowUpRight, CalendarPlus, Ellipsis, LayoutGrid, Pencil, Plus, SlidersHorizontal, Trash2 } from "lucide-solid";
+import { ArrowUpRight, CalendarPlus, Copy, Ellipsis, LayoutGrid, Pencil, Plus, SlidersHorizontal, Trash2 } from "lucide-solid";
 import type { PaletteItem } from "../../screens/palette";
 import { IconButton } from "~/ui/icon-button";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
@@ -23,14 +23,15 @@ import { attempt, notice } from "../../notify";
 import { fmtRelative } from "../../format";
 import { todayOf } from "../../needs";
 import { hostFor } from "../../extensions/hosts";
-import { FilterBar, filterCount, normalizeFilter, tagNames } from "../task_filters";
+import { FilterBar, filterCount, normalizeFilter } from "../task_filters";
 import { FilterButton } from "~/ui/filter-button";
 import { fieldsOf } from "./model.js";
 import { dated, groupable } from "./view_items";
 import { KIND_OPTIONS, RecordView, fieldOf } from "./record_view";
-import { sameSource, sourceChoices, sourceName, useSource, type Source } from "./sources";
-import { createView, deleteView, feedable, type ViewPatch, resumeFeed, savedView, savedViews, startFeed, stopFeed, updateView, viewFeeds, type ViewFeed } from "./saved";
-import type { SavedView, ViewKind, ViewSource } from "./types";
+import { sourceChoices, sourceName, useSource, type Source } from "./sources";
+import { NAME_MAX, createView, deleteView, duplicateView, feedable, type ViewPatch, resumeFeed, roomForView, savedView, savedViews, startFeed, stopFeed, tagPatch, updateView, viewFeeds, viewTag, type ViewFeed } from "./saved";
+import { defaultPick } from "../../collections";
+import { sameSource, type SavedView, type ViewKind, type ViewSource } from "./types";
 
 // A saved view's tab (`view/<id>`) and the list of them (`view`). The
 // heading holds one Display menu with the kind and its settings (option C
@@ -61,12 +62,16 @@ function SavedViewPage(props: { store: Store; nav: Nav; id: string }) {
 
 // The view with its heading, also drawn by the Saved view widget with
 // `compact`: the pane's heading names it and `headSlot` takes its buttons.
+// `controls`: over a row of view tabs, the slot there takes Filter and
+// Display, the row has the rest, and `tag` is the tag its page narrows to.
 // `local`: a pane's own display, sort and filter laid over the saved view,
 // so the widget leaves the saved view as it is.
 export interface ViewOverlay { patch: () => ViewPatch; set: (patch: ViewPatch) => void }
-export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compact?: boolean; headSlot?: () => HTMLElement | undefined; size?: () => TileSize; local?: ViewOverlay }) {
+export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compact?: boolean; headSlot?: () => HTMLElement | undefined; size?: () => TileSize; local?: ViewOverlay; controls?: () => HTMLElement | undefined; tag?: string | undefined }) {
   const s = useStore(props.store);
-  const change = (patch: ViewPatch) => (props.local ? props.local.set(patch) : updateView(props.store, props.view.id, patch));
+  // A filter still waiting as the view closes is this view's, not the next one's.
+  const id = props.view.id;
+  const change = (patch: ViewPatch) => (props.local ? props.local.set(patch) : updateView(props.store, id, patch));
   // A filter being typed applies at once and is saved, as one change to
   // undo, FILTER_SAVE_MS after the last keystroke, as on Lists.
   const [draft, setDraft] = createSignal<SavedView["filter"] | null>(null);
@@ -93,7 +98,7 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
   const from = () => (view().source.kind !== "events" ? null : view().kind === "calendar" ? `${day().slice(0, 7)}-01` : view().kind === "timeline" ? day() : null);
   const source = useSource(props.store, props.nav, view, from);
   let head: HTMLElement | undefined;
-  const measured = useTileSize(() => head);
+  const measured = useTileSize(() => props.controls?.() ?? head);
   const size = () => props.size?.() ?? measured();
   const [filterOpen, setFilterOpen] = createSignal(false);
   const sort = (field: string) => {
@@ -109,20 +114,28 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
   };
   const isTasks = () => view().source.kind === "tasks";
   const filter = () => normalizeFilter(view().filter);
+  const picks = (): Record<string, string> => (view().source.kind === "events" ? { tag: viewTag(view()) } : view().filter ?? {});
+  const count = () => {
+    const locked = props.tag != null ? { tag: "" } : {};
+    return isTasks() ? filterCount({ ...filter(), ...locked }) : Object.values({ ...picks(), ...locked }).filter(Boolean).length;
+  };
+  const pickFilter = (next: Record<string, string>) => change(view().source.kind === "events" ? { tag: next.tag || undefined } : { filter: next });
   const actions = () => (
     <div class="actions gview-actions">
-          <Show when={isTasks() && !props.headSlot}>
-            <FilterButton count={filterCount(filter())} expanded={filterOpen()} label={!atMost(size(), "compact")} onClick={() => setFilterOpen(!filterOpen())} />
+          <Show when={!props.headSlot}>
+            <FilterButton count={count()} expanded={filterOpen()} label={!atMost(size(), "compact")} onClick={() => setFilterOpen(!filterOpen())} />
           </Show>
           <Display view={view()} source={source()} compact={atMost(size(), "compact")} set={change} pane={!!props.headSlot}
-            filters={props.headSlot && isTasks() ? { open: filterOpen(), count: filterCount(filter()), toggle: () => setFilterOpen(!filterOpen()) } : undefined} />
-          <Show when={!props.compact} fallback={
+            filters={props.headSlot ? { open: filterOpen(), count: count(), toggle: () => setFilterOpen(!filterOpen()) } : undefined} />
+          <Show when={props.compact}>
             <IconButton label="Open view" onClick={() => props.nav.open(`view/${view().id}`)}><ArrowUpRight size={14} /></IconButton>
-          }>
+          </Show>
+          <Show when={!props.compact && !props.controls}>
             <OverflowMenu actions={[
               { label: "Rename", icon: Pencil, collapse: "full", run: () => renameView(props.store, view()) },
+              { label: "Duplicate", icon: Copy, collapse: "full", run: () => { const made = duplicateView(props.store, view()); if (made) props.nav.go(`view/${made.id}`); } },
               ...(feedable(view()) ? [{ label: "Calendar feed", icon: CalendarPlus, collapse: "full" as const, run: () => feedDialog(props.store, view()) }] : []),
-              { label: "Delete view", icon: Trash2, collapse: "full", run: () => removeView(props.store, props.nav, view()) },
+              { label: "Delete", icon: Trash2, collapse: "full", run: () => void removeView(props.store, view()).then((gone) => { if (gone) props.nav.replace("view"); }) },
               ...(view().source.kind === "tasks" ? [{ label: "New task", icon: Plus, primary: true, run: () => props.nav.newTask({}) }]
                 : view().source.kind === "notes" ? [{ label: "New note", icon: Plus, primary: true, run: () => props.nav.newPage() }] : [])
             ]} />
@@ -131,20 +144,45 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
   );
   return (
     <>
-      <Show when={props.headSlot?.()} fallback={
-        <header ref={head} class={props.compact ? "gview-head compact" : "gview-head"}>
+      <Show when={props.controls ? props.controls() : props.headSlot?.()} fallback={
+        <Show when={!props.controls}><header ref={head} class={props.compact ? "gview-head compact" : "gview-head"}>
           <Show when={!props.compact}><h1 class="repeats-bar">{view().name}</h1></Show>
           {actions()}
-        </header>
+        </header></Show>
       }>
         {(slot) => <Portal mount={slot()}>{actions()}</Portal>}
       </Show>
-      <Show when={isTasks() && filterOpen()}>
-        <FilterBar filter={filter()} projects={s().projectList} tags={tagNames([...s().tasks.values()])} onChange={(next) => editFilter({ ...next })} />
+      <Show when={filterOpen()}>
+        <Show when={isTasks()} fallback={<PickBar picks={picks()} source={source()} lockedTag={props.tag} onChange={pickFilter} />}>
+          <FilterBar filter={filter()} projects={s().projectList} tags={source().tags()} lockedTag={props.tag} onChange={(next) => editFilter({ ...next })} />
+        </Show>
       </Show>
-      <RecordView view={view()} source={source()} size={size()} widget={props.compact} anchor={day()} today={today()} weekStart={s().pref("week_start") === "sunday" ? "sunday" : "monday"}
+      <RecordView filtered={count() > 0} view={view()} source={source()} size={size()} widget={props.compact} anchor={day()} today={today()} weekStart={s().pref("week_start") === "sunday" ? "sunday" : "monday"}
         tagColors={s().tagColors} onAnchor={setAnchor} onSort={sort} image={image} />
     </>
+  );
+}
+
+// The filters of notes, events and records: the tag, and for each field with
+// choices of its own one of them.
+function PickBar(props: { picks: Record<string, string>; source: Source; lockedTag?: string | undefined; onChange: (picks: Record<string, string>) => void }) {
+  const fields = () => props.source.fields.filter((f) => f.type === "boolean" || ((f.type === "choice" || f.type === "choices") && f.options?.length));
+  const active = () => Object.entries(props.picks).some(([id, value]) => value && !(id === "tag" && props.lockedTag != null));
+  const select = (id: string, label: string, options: { value: string; label: string }[]) => (
+    <select aria-label={label} value={props.picks[id] ?? ""} onChange={(e) => props.onChange({ ...props.picks, [id]: e.currentTarget.value })}>
+      <option value="">{`Any ${label.toLowerCase()}`}</option>
+      <For each={options}>{(o) => <option value={o.value} selected={props.picks[id] === o.value}>{o.label}</option>}</For>
+    </select>
+  );
+  const tags = () => [...new Set([...props.source.tags(), ...(props.picks.tag ? [props.picks.tag] : [])])];
+  return (
+    <div class={active() ? "vfilter active" : "vfilter"}>
+      <Show when={props.lockedTag == null}>{select("tag", "Tag", tags().map((t) => ({ value: t, label: `#${t}` })))}</Show>
+      <For each={fields()}>{(f) => select(f.id, f.label, f.type === "boolean" ? [{ value: "true", label: `${f.label}: yes` }, { value: "false", label: `${f.label}: no` }] : f.options!)}</For>
+      <Show when={active()}>
+        <Button size="sm" variant="ghost" onClick={() => props.onChange(props.lockedTag != null ? { tag: props.lockedTag } : {})}>Clear</Button>
+      </Show>
+    </div>
   );
 }
 
@@ -178,9 +216,8 @@ function Display(props: { view: SavedView; source: Source; compact: boolean; set
     <Popover>
       <Show when={props.pane} fallback={
         <PopoverTrigger as={Button} size="sm" variant="outline" class="view-picker" aria-label={`Display: ${current().name}`} title="Display">
-          <Dynamic component={current().icon} size={14} aria-hidden="true" />
-          <Show when={!props.compact}><span>{current().name}</span></Show>
-          <SlidersHorizontal size={13} aria-hidden="true" class="chev" />
+          <SlidersHorizontal size={14} aria-hidden="true" />
+          <Show when={!props.compact}><span>Display</span></Show>
         </PopoverTrigger>
       }>
         <PopoverTrigger as={IconButton} class="widget-settings" label="View settings"><Ellipsis size={14} aria-hidden="true" /></PopoverTrigger>
@@ -231,7 +268,7 @@ function Display(props: { view: SavedView; source: Source; compact: boolean; set
   );
 }
 
-function renameView(store: Store, view: SavedView) {
+export function renameView(store: Store, view: SavedView) {
   return openDialog<void>((close) => {
     const [name, setName] = createSignal(view.name);
     const save = (e: SubmitEvent) => {
@@ -246,7 +283,7 @@ function renameView(store: Store, view: SavedView) {
           <DialogTitle>Rename view</DialogTitle>
           <form class="stack tight" onSubmit={save}>
             <Field id="gview-rename" label="Name">
-              <input type="text" id="gview-rename" maxlength={80} value={name()} onInput={(e) => setName(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.select())} />
+              <input type="text" id="gview-rename" maxlength={NAME_MAX} value={name()} onInput={(e) => setName(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.select())} />
             </Field>
             <div class="form-actions"><Button type="submit" class="end" disabled={!name().trim()}>Save</Button></div>
           </form>
@@ -256,16 +293,17 @@ function renameView(store: Store, view: SavedView) {
   });
 }
 
-async function removeView(store: Store, nav: Nav, view: SavedView) {
+// Answers whether it was deleted.
+export async function removeView(store: Store, view: SavedView) {
   const feeds = feedable(view) ? await viewFeeds(store).catch(() => [] as ViewFeed[]) : [];
   const hasFeed = feeds.some((f) => f.view_id === view.id);
-  if (hasFeed && !(await confirm(`Delete ${view.name}?`, { body: "Its calendar feed stops too.", action: "Delete", danger: true }))) return;
+  if (hasFeed && !(await confirm(`Delete ${view.name}?`, { body: "Its calendar feed stops too.", action: "Delete", danger: true }))) return false;
   await deleteView(store, view.id, hasFeed);
-  nav.replace("view");
+  return true;
 }
 
 // The view's calendar feed: make a link, copy it, or stop it.
-function feedDialog(store: Store, view: SavedView) {
+export function feedDialog(store: Store, view: SavedView) {
   return openDialog<void>((close) => {
     const [feeds, { refetch }] = createResource(() => viewFeeds(store));
     const [made, setMade] = createSignal<ViewFeed | null>(null);
@@ -315,26 +353,25 @@ function feedDialog(store: Store, view: SavedView) {
   });
 }
 
-// Asks for a new view's source, kind and name, saves it and answers it.
-// Asks for a new view, starting from `preset`, and opens it once saved.
-export async function newSavedView(store: Store, nav: Nav, preset?: ViewPatch) {
-  const view = await newViewDialog(store, preset);
-  if (view) nav.go(`view/${view.id}`);
-}
-
 // The palette's commands: each view, the index and New view. The shell
 // loads them when the palette opens.
 export function savedViewCommands(store: Store, nav: Nav): PaletteItem[] {
   return [
     ...savedViews(store).map((v) => ({ label: v.name, kind: "View", glyph: LayoutGrid, run: () => nav.open(`view/${v.id}`) })),
     { label: "Saved views", kind: "Go", glyph: LayoutGrid, aliases: ["views", "board", "gallery", "table"], run: () => nav.open("view") },
-    { label: "New view", kind: "Do", glyph: Plus, aliases: ["new saved view", "new board", "new table", "new gallery"], run: () => void newSavedView(store, nav) }
+    { label: "New view", kind: "Do", glyph: Plus, aliases: ["new saved view", "new board", "new table", "new gallery"], run: () => void newViewDialog(store).then((v) => { if (v) nav.go(`view/${v.id}`); }) }
   ];
 }
 
-export function newViewDialog(store: Store, preset?: ViewPatch): Promise<SavedView | null> {
+// Asks for a new view's source, kind and name, starting from `preset`, saves
+// it and answers it. `sources`: the ones to choose from; a single one is not
+// asked for. `tag` narrows the view, whichever source is picked.
+export async function newViewDialog(store: Store, preset?: ViewPatch, { sources, tag }: { sources?: ViewSource[] | undefined; tag?: string | undefined } = {}): Promise<SavedView | null> {
+  if (!roomForView(store)) return null;
   return openDialog<SavedView | null>((close) => {
-    const choices = sourceChoices(store);
+    const choices = sources ? sources.map((source) => ({ source, name: sourceName(store, source) })) : sourceChoices(store);
+    const single = choices.length === 1;
+    const fallbackName = () => (single ? KIND_OPTIONS.find((k) => k.id === kind())!.name : choices[at()].name);
     const [at, setAt] = createSignal(Math.max(0, preset?.source ? choices.findIndex((c) => sameSource(c.source, preset.source!)) : 0));
     const [kind, setKind] = createSignal<ViewKind>(preset?.kind ?? "table");
     const [name, setName] = createSignal(preset?.name ?? "");
@@ -342,7 +379,7 @@ export function newViewDialog(store: Store, preset?: ViewPatch): Promise<SavedVi
     const save = (e: SubmitEvent) => {
       e.preventDefault();
       const defaults = defaultsFor(store, source());
-      const view = createView(store, { ...defaults, ...preset, source: source(), kind: kind(), name: name().trim() || choices[at()].name });
+      const view = createView(store, { ...defaults, ...preset, ...(tag && tagPatch(source(), tag)), source: source(), kind: kind(), name: name().trim() || fallbackName() });
       close(view);
     };
     return (
@@ -350,18 +387,18 @@ export function newViewDialog(store: Store, preset?: ViewPatch): Promise<SavedVi
         <DialogContent class="gview-dialog">
           <DialogTitle>New view</DialogTitle>
           <form class="stack tight" onSubmit={save}>
-            <Field id="gview-new-source" label="Shows">
+            <Show when={!single}><Field id="gview-new-source" label="Shows">
               <select id="gview-new-source" value={String(at())} onChange={(e) => setAt(Number(e.currentTarget.value))}>
                 <For each={choices}>{(c, i) => <option value={String(i())}>{c.name}</option>}</For>
               </select>
-            </Field>
+            </Field></Show>
             <Field id="gview-new-kind" label="As">
               <select id="gview-new-kind" value={kind()} onChange={(e) => setKind(e.currentTarget.value as ViewKind)}>
                 <For each={KIND_OPTIONS}>{(k) => <option value={k.id}>{k.name}</option>}</For>
               </select>
             </Field>
             <Field id="gview-new-name" label="Name">
-              <input type="text" id="gview-new-name" maxlength={80} placeholder={choices[at()].name} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
+              <input type="text" id="gview-new-name" maxlength={NAME_MAX} placeholder={fallbackName()} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
             </Field>
             <div class="form-actions"><Button type="submit" class="end">Save</Button></div>
           </form>
@@ -380,7 +417,9 @@ function defaultsFor(store: Store, source: ViewSource): ViewPatch {
   const entry = hostFor(store)?.collections().find((c) => c.extensionId === source.extension && c.collection === source.collection);
   const fields = entry ? fieldsOf(entry.schema) : [];
   const first = (type: string) => fields.find((f) => f.type === type)?.id;
+  const hidden = fields.filter((f) => f.type === "boolean" && defaultPick(f.id));
   return {
+    ...(hidden.length && { filter: Object.fromEntries(hidden.map((f) => [f.id, defaultPick(f.id)])) }),
     group: first("choice") ?? first("boolean") ?? "tags",
     date: first("date") ?? first("datetime"),
     image: first("image"),

@@ -177,14 +177,15 @@ describe("views screen filters", () => {
     ["done", "done"],
     ["all", "all"],
     ["inbox", "open"]
-  ])("keeps the %s status when a project chip is picked, except the inbox's", async (status, kept) => {
+  ])("keeps the %s status when a project tab is picked, except the inbox's", async (status, kept) => {
     const server = fakeServer({ tasks, projects: [{ id: "pr1", name: "Work", color: "blue", position: 0, archived_at: null }] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
     const pane = viewsScreen(store, nav, "list", { scope: "local", filter: { status } });
     document.body.append(pane.el);
-    [...pane.el.querySelectorAll<HTMLButtonElement>(".project-bar .chip")].find((c) => c.textContent?.includes("Work"))!.click();
+    [...pane.el.querySelectorAll<HTMLButtonElement>(".view-tabs [role=tab]")].find((c) => c.textContent?.includes("Work"))!.click();
     expect([pane.filter.status, pane.filter.project_id]).toEqual([kept, "pr1"]);
+    expect(pane.el.querySelector("[role=tab][aria-selected=true]")!.getAttribute("data-drag")).toBe("project");
     pane.el.remove();
   });
 });

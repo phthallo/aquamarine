@@ -58,6 +58,7 @@ import { taskSheet } from "./tasks";
 import { deleteWorkspace } from "./takedown";
 import { workspace } from "./workspace";
 import { COLLECTIONS, NAV, viewIcon } from "./nav";
+import { collectionPlace } from "../view_routes";
 import { todayDraft } from "../tray_draft";
 import { draggable } from "../dnd";
 import { activePane, inAi, inFrameField, isTyping, listKey, screenKey } from "../keys";
@@ -711,6 +712,12 @@ export function Shell(props: { store: Store }) {
       return;
     }
     if (next === route() && screen && !force) return;
+    const tabFilter = (history.state as { tabFilter?: Record<string, unknown> } | null)?.tabFilter;
+    if (tabFilter && !force) {
+      // Used once: the tab holds the filter from here on.
+      history.replaceState({ ...history.state, tabFilter: undefined }, "");
+      return ws.showInTab(next, { filter: tabFilter });
+    }
     finishSwap?.();
     const hadFocus = ws.main.contains(document.activeElement);
     const arriving = fromPalette || (untitledOpening && next === "page/new");
@@ -727,7 +734,8 @@ export function Shell(props: { store: Store }) {
     // Other screens go first, so one that saves as it closes (a note) has
     // saved before the next one reads.
     let old = screen;
-    if (!next.startsWith("ext/") || !(route().startsWith("ext/") || route() === COLLECTIONS.route)) { old?.dispose?.(); old = null; }
+    const extension = (path: string) => /^(ext|collections)(\/|$)/.test(path);
+    if (!extension(next) || next === COLLECTIONS.route || !extension(route())) { old?.dispose?.(); old = null; }
     setRoute(next);
     ws.setRoute(next);
     screen = build(next, ws.activeTab);
@@ -1092,7 +1100,9 @@ export function Shell(props: { store: Store }) {
   const moreItems = [...MORE.map(([route]) => route), "routines", "inbox"]
     .filter((route) => route !== "focus" && !BOTTOM_ROUTES.includes(route))
     .map((route) => builtinItems.find((item) => item.route === route)!);
-  const listedView = createMemo(() => navItems().find((item) => item.under && route().startsWith("ext/") && sameExtView(route(), item.route)));
+  // The collection's own place, for a saved view of it.
+  const place = createMemo(() => (store(), collectionPlace(s, route())));
+  const listedView = createMemo(() => navItems().find((item) => item.under && place().startsWith("ext/") && sameExtView(place(), item.route)));
   const missingName = () => (store(), route().startsWith("ext/") ? hostFor(s)?.missingName(parseExtRoute(route()).extensionId) : undefined);
   const bellLabel = () => (store().attentionCount ? `Notifications, ${store().attentionCount} new` : "Notifications");
   // Both bells: the glyph's own dot says something is new; the number is in
@@ -1250,7 +1260,7 @@ export function Shell(props: { store: Store }) {
       <ChevronDown size={12} class="caret" aria-hidden="true" />
     </button>
   );
-  const sideNav = () => <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} editing={editing()} collapsed={!narrow()} alsoShown={eink() && !narrow() ? ["pages"] : undefined} />;
+  const sideNav = () => <SidebarNav store={s} items={navItems()} route={place()} go={nav.go} openTab={openLink} editing={editing()} collapsed={!narrow()} alsoShown={eink() && !narrow() ? ["pages"] : undefined} />;
   const moreRow = (item: NavItem) => (
     <a class="more-row" href={`#/${item.route}`} aria-current={sideLinks.isCurrent(item, route()) ? "page" : undefined}>
       <Dynamic component={item.icon as Icon} size={18} aria-hidden="true" /><span class="label">{item.label}</span>

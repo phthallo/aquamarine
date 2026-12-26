@@ -465,7 +465,7 @@ describe("task list widget", () => {
       <Dynamic component={SCREEN_WIDGET.component} store={store} nav={nav} config={{ kind: "screen", route: "tasks" }}
         view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => "full" as const} head={() => undefined} />
     ));
-    const picker = await vi.waitFor(() => { const el = screen.container.querySelector<HTMLElement>('[aria-label^="View"]'); expect(el).not.toBeNull(); return el!; });
+    const picker = await vi.waitFor(() => { const el = screen.container.querySelector<HTMLElement>('[aria-label^="Display"]'); expect(el).not.toBeNull(); return el!; });
     picker.focus();
     fireEvent.keyDown(picker, { key: "Enter" });
     await wait();
@@ -569,7 +569,7 @@ describe("Lists screen in a pane", () => {
     await vi.waitFor(() => expect(container.querySelector(".lists-page")).not.toBeNull());
     await wait();
     expect(container.querySelector(".view")!.classList.contains(`view-${view}`)).toBe(true);
-    expect(!!container.querySelector('[aria-label^="View"]')).toBe(picker);
+    expect(!!container.querySelector('[aria-label^="Display"]')).toBe(picker);
     expect(container.textContent).toContain("Dig");
     unmount();
     store.stop();
@@ -604,7 +604,7 @@ describe("screens in a pane", () => {
 
   it("keeps the Lists screen's view in the pane's config, leaving the workspace's Lists view as it was", async () => {
     const { container, saved, store, writes, nav, done } = await mountWidget("screen", { tasks: [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }], preferences: { task_view: "list" } }, { route: "tasks" });
-    const picker = await vi.waitFor(() => { const el = container.querySelector<HTMLElement>('[aria-label^="View"]'); expect(el).not.toBeNull(); return el!; });
+    const picker = await vi.waitFor(() => { const el = container.querySelector<HTMLElement>('[aria-label^="Display"]'); expect(el).not.toBeNull(); return el!; });
     picker.focus();
     fireEvent.keyDown(picker, { key: "Enter" });
     await wait();

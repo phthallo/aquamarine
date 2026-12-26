@@ -29,6 +29,7 @@ const LOAD = {
   pages: () => import("./pages"),
   search: () => import("./search"),
   collections: () => import("./collections"),
+  collectionView: () => import("./collection_view"),
   views: () => import("./views"),
   tag: () => import("./tag"),
   savedView: () => import("../views/generic/screen"),
@@ -87,9 +88,9 @@ export function lazyScreen(load: () => Promise<Screen>): Screen {
   };
 }
 
-type Build = (store: Store, nav: Nav, main: boolean) => Screen;
+type Build = (store: Store, nav: Nav) => Screen;
 const SCREENS: Record<string, Build> = {
-  collections: (store, nav, main) => lazyScreen(async () => (await LOAD.collections()).collectionsScreen(store, nav, main)),
+  collections: (store, nav) => lazyScreen(async () => (await LOAD.collections()).collectionsScreen(store, nav)),
   today: (store, nav) => lazyScreen(async () => (await LOAD.today()).todayScreen(store, nav)),
   calendar: (store, nav) => lazyScreen(async () => (await LOAD.calendar()).calendarScreen(store, nav)),
   pages: (store, nav) => lazyScreen(async () => (await LOAD.pages()).pagesScreen(store, nav)),
@@ -112,7 +113,7 @@ export const pageScreen = (...args: Parameters<typeof import("./pages").pageScre
 // The screen for a plain route: one the shell shows in the main view, or a
 // pane embeds as a widget. Routes that need the tab's own state (a filtered
 // task list, a new page) are built by the shell. Only in the main view
-// (`main`) do Collections and its collections have their tabs.
+// (`main`) does a tab of a tag or a collection change the address.
 export function screenFor(store: Store, nav: Nav, path: string, main = false): Screen {
   const merged = currentRoute(path);
   if (merged.filter) return viewsScreen(store, nav, merged.route.split("/")[1], { scope: "local", filter: merged.filter });
@@ -120,7 +121,7 @@ export function screenFor(store: Store, nav: Nav, path: string, main = false): S
   const [head, id] = path.split("/");
   if (head === "routines" && id) return lazyScreen(async () => (await LOAD.routines()).routineRunScreen(store, nav, id, path.split("/")[2] === "start"));
   if (head === "focus") return lazyScreen(async () => (await LOAD.focus()).focusScreen(store, nav, id || undefined));
-  if (head === "tasks") return viewsScreen(store, nav, id);
+  if (head === "tasks") return id === "view" ? viewsScreen(store, nav, undefined, { saved: path.split("/")[2] }) : viewsScreen(store, nav, id);
   if (head === "settings") return lazyScreen(async () => (await LOAD.settings()).settingsScreen(store, path.slice("settings/".length)));
   // `activity/<record type>/<id>` is one record's History.
   if (head === "activity") return lazyScreen(async () => (await LOAD.activity()).activityScreen(store, nav, path.split("/").slice(1)));
@@ -128,9 +129,10 @@ export function screenFor(store: Store, nav: Nav, path: string, main = false): S
   if (head === "server-stats") return lazyScreen(async () => (await LOAD.serverStats()).serverStatsScreen(store));
   if (head === "page" && id && id !== "new") return pageScreen(store, nav, id);
   if (head === "pages" && id) return lazyScreen(async () => (await LOAD.pages()).pagesScreen(store, nav, id));
-  if (head === "tag" && id) return lazyScreen(async () => (await LOAD.tag()).tagScreen(store, nav, decodeURIComponent(id)));
+  if (head === "tag" && id) return lazyScreen(async () => (await LOAD.tag()).tagScreen(store, nav, decodeURIComponent(id), { main, saved: path.split("/")[2] === "view" ? path.split("/")[3] : undefined }));
   if (head === "view") return lazyScreen(async () => (id ? (await LOAD.savedView()).savedViewScreen(store, nav, id) : (await LOAD.savedView()).savedViewsScreen(store, nav)));
+  if (head === "collections" && id) return lazyScreen(async () => (await LOAD.collectionView()).collectionViewScreen(store, nav, path));
   if (head === "search" && id) return lazyScreen(async () => (await LOAD.search()).searchScreen(store, nav, decodeURIComponent(id)));
   if (head === "ext") return lazyScreen(async () => (await LOAD.extensionView()).extensionViewScreen(store, nav, path, main));
-  return (SCREENS[head] || SCREENS.today)(store, nav, main);
+  return (SCREENS[head] || SCREENS.today)(store, nav);
 }

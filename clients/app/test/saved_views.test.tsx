@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
 // A saved view of the member's tasks, switched between table, board and
 // gallery from its settings, and deleted and put back with Undo.
-import { describe, it, expect } from "vitest";
+import { afterEach, beforeAll, describe, it, expect, vi } from "vitest";
+import { render } from "solid-js/web";
+import { fireEvent } from "@solidjs/testing-library";
+import { Shell } from "../src/screens/shell";
+import { tagScreen } from "../src/screens/tag";
+import { preload } from "./preload";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import type { Nav } from "../src/screens/shell";
 import { savedViewScreen } from "../src/views/generic/screen";
-import { createView, deleteView, savedViews, updateView } from "../src/views/generic/saved";
+import { createView, deleteView, retagViews, savedView, savedViews, updateView } from "../src/views/generic/saved";
 import { undoLast } from "../src/notify";
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -80,5 +85,128 @@ describe("a saved view of tasks", () => {
     await undoLast();
     await settle();
     expect(savedViews(store)).toEqual([expect.objectContaining({ id: view.id, name: "Later", kind: "board", group: "priority" })]);
+  });
+});
+
+describe("the views of Lists as tabs", () => {
+  beforeAll(() => preload("screens/today", "screens/views", "screens/tag", "views/generic/screen"));
+  let close = () => {};
+  afterEach(() => { close(); close = () => {}; });
+
+  async function lists(hash = "#/tasks/list", seed?: (store: Store) => void) {
+    const server = fakeServer({ tasks, projects: [{ id: "pr1", name: "Work", color: "blue", position: 0, archived_at: null }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    seed?.(store);
+    location.hash = hash;
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    close = () => { dispose(); root.remove(); };
+    const tab = (name: string) => [...root.querySelectorAll<HTMLElement>(".view-tabs [role=tab]")].find((t) => t.textContent!.startsWith(name))!;
+    const tabs = () => [...root.querySelectorAll(".view-tabs [role=tab]")].map((t) => `${t.querySelector(".tab-label")!.textContent}${t.getAttribute("aria-selected") === "true" ? " (chosen)" : ""}`);
+    const choose = async (el: HTMLElement, entry: string) => {
+      el.focus();
+      fireEvent.keyDown(el, { key: "Enter" });
+      const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === entry) ?? Promise.reject(new Error(`no ${entry}`)));
+      item.focus();
+      fireEvent.keyDown(item, { key: "Enter" });
+    };
+    const named = (name: string) => root.querySelector<HTMLElement>(`.view-tabs [aria-label="${name}"]`)!;
+    await vi.waitFor(() => expect(tabs().length).toBeGreaterThan(2));
+    return { server, store, root, tab, tabs, choose, named };
+  }
+  const table = (store: Store, name: string, filter = { status: "open" } as Record<string, string>) => createView(store, { name, source: { kind: "tasks" }, kind: "table", filter })!;
+  const rows = () => texts(document.body, ".gview-table .gview-open");
+
+  it("puts them after the projects, opens one in Lists, and goes back to the project", async () => {
+    const { store, root, tab, tabs } = await lists("#/tasks/list", (s) => { table(s, "Mine", { status: "open", tag: "work" }); createView(s, { name: "Pages", source: { kind: "notes" }, kind: "table" }); });
+    expect(tabs()).toEqual(["All (chosen)", "Unscheduled", "Work", "Mine"]);
+    tab("Work").click();
+    tab("Mine").click();
+    await vi.waitFor(() => expect(rows()).toEqual(["Write report"]));
+    expect([location.hash, root.querySelector("h1")!.textContent, tabs()]).toEqual([`#/tasks/view/${savedViews(store)[0]!.id}`, "Mine", ["All", "Unscheduled", "Work", "Mine (chosen)"]]);
+    expect(root.querySelector("[role=tabpanel]")!.getAttribute("aria-labelledby")).toBe(tab("Mine").id);
+    history.back();
+    await vi.waitFor(() => expect(tabs()).toEqual(["All", "Unscheduled", "Work (chosen)", "Mine"]));
+  });
+
+  it("goes back to the filter of a tab that has its own", async () => {
+    const { tab, tabs } = await lists("#/project/pr1", (s) => { table(s, "Mine"); });
+    await vi.waitFor(() => expect(tabs()).toEqual(["All", "Unscheduled", "Work (chosen)", "Mine"]));
+    tab("Mine").click();
+    await vi.waitFor(() => expect(tabs().at(-1)).toBe("Mine (chosen)"));
+    history.back();
+    await vi.waitFor(() => expect(tabs()).toEqual(["All", "Unscheduled", "Work (chosen)", "Mine"]));
+  });
+
+  it("offers a view and a project under +, and opens the view it makes", async () => {
+    const { store, tabs, choose, named, tab } = await lists();
+    await choose(named("Add a view"), "New view");
+    const name = await vi.waitFor(() => { const el = document.querySelector<HTMLInputElement>("#gview-new-name"); expect(el).not.toBeNull(); return el!; });
+    expect(document.querySelector("#gview-new-source")).toBeNull();
+    fireEvent.input(name, { target: { value: "Board" } });
+    fireEvent.submit(name.form!);
+    await vi.waitFor(() => expect(tabs()).toEqual(["All", "Unscheduled", "Work", "Board (chosen)"]));
+    await vi.waitFor(() => expect(document.activeElement).toBe(tab("Board")));
+    expect(savedViews(store)[0]).toMatchObject({ name: "Board", source: { kind: "tasks" } });
+    await choose(named("Add a view"), "New project");
+    await vi.waitFor(() => expect(document.querySelector(".project-editor")).not.toBeNull());
+  });
+
+  it("drops a typed name on Escape, duplicates, and deletes with Undo and the focus on a tab", async () => {
+    const { store, tabs, choose, named, tab } = await lists("#/tasks/list", (s) => { table(s, "Mine", { status: "done" }); });
+    tab("Mine").click();
+    await vi.waitFor(() => expect(named("Mine actions")).not.toBeNull());
+    await choose(named("Mine actions"), "Rename");
+    const field = await vi.waitFor(() => { const el = document.querySelector<HTMLInputElement>("#gview-rename"); expect(el).not.toBeNull(); return el!; });
+    fireEvent.input(field, { target: { value: "Else" } });
+    fireEvent.keyDown(field, { key: "Escape" });
+    await vi.waitFor(() => expect(document.querySelector("#gview-rename")).toBeNull());
+    expect(tabs().at(-1)).toBe("Mine (chosen)");
+
+    await choose(named("Mine actions"), "Duplicate");
+    await vi.waitFor(() => expect(tabs().slice(-2)).toEqual(["Mine", "Mine copy (chosen)"]));
+    expect(savedViews(store)[1]!.filter).toEqual({ status: "done" });
+    await vi.waitFor(() => expect(named("Mine copy actions")).not.toBeNull());
+    await choose(named("Mine copy actions"), "Delete");
+    await vi.waitFor(() => expect(tabs()).toEqual(["All (chosen)", "Unscheduled", "Work", "Mine"]));
+    await vi.waitFor(() => expect(document.activeElement).toBe(tab("All")));
+    expect(document.getElementById("note")!.textContent).toContain("Deleted view Mine copy");
+    await undoLast();
+    await vi.waitFor(() => expect(tabs().at(-1)).toBe("Mine copy"));
+  });
+
+  it("goes to All and says so when another device deletes the open view", async () => {
+    const { store, tabs, tab } = await lists("#/tasks/list", (s) => { table(s, "Mine"); });
+    tab("Mine").click();
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    await store.updatePreferences({ saved_views: {} });
+    await vi.waitFor(() => expect([location.hash, tabs()]).toEqual(["#/tasks/list", ["All (chosen)", "Unscheduled", "Work"]]));
+    expect(document.getElementById("note")!.textContent).toContain("Mine was deleted");
+  });
+
+  it("asks for no name once there are 100", async () => {
+    const { choose, named } = await lists("#/tasks/list", (s) => { void s.updatePreferences({ saved_views: Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`v${i}`, { name: `View ${i}`, kind: "table", source: { kind: "tasks" }, created_at: String(i) }])) }); });
+    await choose(named("Add a view"), "New view");
+    await vi.waitFor(() => expect(document.getElementById("note")!.textContent).toContain("You have 100 saved views."));
+    expect(document.querySelector("#gview-new-name")).toBeNull();
+  });
+
+  it("shows a tag's views on its page, and keeps them when the tag is renamed", async () => {
+    const store = await setUp();
+    const mine = table(store, "Home tasks", { status: "open", tag: "home" });
+    table(store, "Other");
+    const event = createView(store, { name: "Home days", source: { kind: "events" }, kind: "calendar", tag: "home" })!;
+    const screen = tagScreen(store, nav, "home", { saved: mine.id });
+    document.body.append(screen.el);
+    await vi.waitFor(() => expect(texts(screen.el, ".gview-open")).toEqual(["Buy milk"]));
+    expect(texts(screen.el, "[role=tab]")).toEqual(["All", "Home tasks", "Home days"]);
+    expect(screen.show?.("tag/home")).toBe(true);
+    expect(screen.el.querySelector("[role=tab][aria-selected=true]")!.textContent).toBe("All");
+    screen.dispose?.();
+    screen.el.remove();
+    await retagViews(store, "home", "house");
+    expect([savedView(store, mine.id)!.filter, savedView(store, event.id)!.tag]).toEqual([{ status: "open", tag: "house" }, "house"]);
   });
 });

@@ -32,7 +32,7 @@ describe("an old address in the shell", () => {
     await store.refresh();
     await wait(30);
     expect(root.querySelector('.tab[aria-selected="true"]')!.textContent).toContain("Unscheduled");
-    expect(root.querySelector('.project-bar .chip[aria-pressed="true"]')?.textContent).toContain("Unscheduled");
+    expect(root.querySelector('.view-tabs [role=tab][aria-selected="true"]')?.textContent).toContain("Unscheduled");
     dispose();
   });
 });

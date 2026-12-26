@@ -29,10 +29,14 @@ export type ViewSource =
   | { kind: "events" }
   | { kind: "records"; extension: string; collection: string };
 
+export const sameSource = (a: ViewSource, b: ViewSource) =>
+  a.kind === b.kind && (a.kind !== "records" || (b.kind === "records" && a.extension === b.extension && a.collection === b.collection));
+
 // A saved view, as the member's `saved_views` preference keeps it, by id.
-// Field ids name the source's fields (sources.ts). Only a task view keeps
-// a filter: tasks are never end-to-end encrypted, so its words may sit on
-// the server in plain.
+// Field ids name the source's fields (sources.ts). The map sits on the
+// server in plain, so only a task view's filter holds typed words: tasks are
+// never end-to-end encrypted. A filter of notes or records holds the `tag`
+// and, by field id, a choice the source itself offers.
 export interface SavedView {
   id: string;
   name: string;

@@ -1,10 +1,10 @@
-import { createMemo, createResource, For, Show } from "solid-js";
+import { createMemo, createResource, createSignal, createUniqueId, For, Show, type Accessor } from "solid-js";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { CalendarEvent, TagUse } from "../types";
 import { attempt, deleteNote } from "../notify";
-import { CalendarDays, FileText } from "lucide-solid";
+import { CalendarDays, FileText, Tag } from "lucide-solid";
 import { ApiError } from "../api";
 import { Button } from "~/ui/button";
 import { RecordRow } from "~/ui/record-row";
@@ -20,6 +20,8 @@ import { iconElement } from "../extensions/icons";
 import { openRecord } from "./open_reference";
 import { tagRoute } from "./routes";
 import { isClosed } from "../task_status";
+import { retagViews, savedViews, viewTag } from "../views/generic/saved";
+import { OpenView, openFromTab, viewPanel, ViewTabs, type Pick } from "../views/generic/view_tabs";
 
 // Everything carrying one tag. Tasks and pages come from the store; events
 // are not synced, so they come from the server.
@@ -56,6 +58,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
       const next = await props.store.renameTag(t, name);
       props.store.setTagColor(t.name, null);
       props.store.setTagColor(next.name, next.color);
+      await retagViews(props.store, t.name, next.name);
       await props.store.refresh();
       props.nav.replace(tagRoute(next.name));
     });
@@ -72,9 +75,6 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
 
   return (
     <>
-      <header>
-        <h1 class="repeats-bar"><span data-tag-menu={props.name}>#{props.name}</span></h1>
-      </header>
       <Show when={found()} fallback={
         <Show when={!tag.loading}>
           <Show when={unreachable()} fallback={
@@ -136,6 +136,47 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
   );
 }
 
-export function tagScreen(store: Store, nav: Nav, name: string): Screen {
-  return mountScreen(() => <TagSummary store={store} nav={nav} name={name} />);
+// The tag's page as the first tab, then the saved views narrowed to the tag.
+// In a pane (`main` false) a view opens in the pane.
+function TagPage(props: { store: Store; nav: Nav; name: string; main: boolean; saved: Accessor<string | null>; setSaved: (id: string | null) => void }) {
+  const store = useStore(props.store);
+  const views = createMemo(() => (store(), savedViews(props.store).filter((v) => viewTag(v) === props.name)));
+  const [slot, setSlot] = createSignal<HTMLElement>();
+  const tabsId = props.main ? "tag" : `tag-${createUniqueId()}`;
+  const value = () => props.saved() ?? ALL;
+  const routeOf = (id: string) => (id === ALL ? tagRoute(props.name) : `${tagRoute(props.name)}/view/${id}`);
+  const pick = (id: string, how: Pick) => {
+    if (props.main) openFromTab(props.nav, routeOf(id), how);
+    else props.setSaved(id === ALL ? null : id);
+  };
+  return (
+    <>
+      <header>
+        <h1 class="repeats-bar"><span data-tag-menu={props.name}>#{props.name}</span></h1>
+      </header>
+      <ViewTabs store={props.store} nav={props.nav} id={tabsId} label={`#${props.name}`} own={[{ id: ALL, label: "All", icon: Tag }]} views={views()} value={value()} onPick={pick}
+        onNewTab={(id) => props.nav.openTab(routeOf(id))} preset={() => ({})} tag={props.name} controls={setSlot} />
+      <div {...viewPanel(tabsId, value())}>
+        <Show when={props.saved()} fallback={<TagSummary store={props.store} nav={props.nav} name={props.name} />}>
+          {(id) => <OpenView store={props.store} nav={props.nav} id={id()} slot={slot()} tag={props.name} />}
+        </Show>
+      </div>
+    </>
+  );
+}
+
+const ALL = "all";
+
+export function tagScreen(store: Store, nav: Nav, name: string, { main = false, saved }: { main?: boolean; saved?: string | undefined } = {}): Screen {
+  const [open, setOpen] = createSignal(saved ?? null);
+  const screen = mountScreen(() => <TagPage store={store} nav={nav} name={name} main={main} saved={open} setSaved={setOpen} />);
+  return {
+    ...screen,
+    show(route) {
+      const [head, tag, view, id] = route.split("/");
+      if (head !== "tag" || decodeURIComponent(tag ?? "") !== name) return false;
+      setOpen(view === "view" && id ? id : null);
+      return true;
+    }
+  };
 }

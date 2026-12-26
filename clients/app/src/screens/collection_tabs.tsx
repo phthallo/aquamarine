@@ -1,7 +1,8 @@
-// The heading and the tabs that Collections shares with each collection's view:
-// All, then every view an extension's `listing` names.
-import { createSignal, onMount, Show, type JSX } from "solid-js";
-import { Ellipsis, Eye, EyeOff, PanelTop, Plus } from "lucide-solid";
+// The heading that Collections shares with each collection an extension's
+// `listing` names, and the tabs of one collection.
+import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { Dynamic } from "solid-js/web";
+import { Check, ChevronDown, Ellipsis, Eye, EyeOff, PanelTop, Plus } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -9,7 +10,6 @@ import type { ViewEntry } from "../extensions/host";
 import { hostFor } from "../extensions/hosts";
 import { keptViews } from "../extensions/kept_views";
 import { viewRoute } from "../ext_routes";
-import { replaceHash } from "../history_nav";
 import type { MenuEntry } from "../actions/action";
 import { extensionSettings } from "../actions/extension";
 import { ActionMenuItems } from "../actions/menu";
@@ -18,7 +18,10 @@ import { isShown, setShown } from "./sidebar";
 import { AdaptiveButton } from "~/ui/adaptive-button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { IconButton } from "~/ui/icon-button";
-import { Tabs } from "~/ui/tabs";
+import { TabMenuItem } from "~/ui/tab_menu_item";
+import { savedViews } from "../views/generic/saved";
+import { openFromTab, viewPanel, ViewTabs } from "../views/generic/view_tabs";
+import { sameSource, type ViewSource } from "../views/generic/types";
 
 import "../styles/collections.css";
 
@@ -27,30 +30,8 @@ export type ListedView = ViewEntry & { listing: NonNullable<ViewEntry["listing"]
 export const listedViews = (store: Store) =>
   (hostFor(store)?.views() ?? keptViews(store)).filter((v): v is ListedView => !!v.listing);
 
-// What the tab panel of `route` carries, under the tabs with this `id`.
-export const collectionPanel = (route: string, id = "collections") => ({ role: "tabpanel", id: `${id}-panel`, "aria-labelledby": `${id}-${route}` }) as const;
-
-// Each collection starts a frame, so an arrow key held down opens only the
-// one it stops on.
-const ARROW_MS = 150;
-let opening: ReturnType<typeof setTimeout> | undefined;
-// The route a tab is opening. Its screen has tabs of its own, and focus goes to
-// the chosen one, unless something else is opened first.
-let fromTab: string | null = null;
-addEventListener("hashchange", () => { if (location.hash !== `#/${fromTab}`) fromTab = null; });
-
-function open(nav: Nav, route: string, replace: boolean) {
-  clearTimeout(opening);
-  const from = location.hash;
-  const go = () => {
-    if (location.hash !== from || from === `#/${route}`) return;
-    fromTab = route;
-    if (replace) replaceHash(route);
-    else nav.go(route);
-  };
-  if (replace) opening = setTimeout(go, ARROW_MS);
-  else go();
-}
+export const listedView = (store: Store, extensionId: string, collection: string) =>
+  listedViews(store).find((v) => v.extensionId === extensionId && v.listing.collection === collection);
 
 // The right-click and ⋯ menu of a collection.
 function menuOf(store: Store, nav: Nav, view: ListedView): MenuEntry[] {
@@ -65,46 +46,64 @@ function menuOf(store: Store, nav: Nav, view: ListedView): MenuEntry[] {
 }
 const openInNewTab = (nav: Nav, route: string) => ({ label: "Open in new tab", glyph: PanelTop, run: () => nav.openTab(route) });
 
-// In a widget or a split pane a tab opens its collection in the main view, as
-// a link there does, so the chosen tab stays `current` and arrow keys only
-// move focus. Each needs an `id` of its own there.
-export function CollectionTabs(props: { store: Store; nav: Nav; current: string; main: boolean; id?: string; children?: JSX.Element }) {
+const ALL = "all";
+const TABS = "collection";
+export const collectionPanel = (value = ALL) => viewPanel(TABS, value);
+
+// The route of one collection's own list, or of a saved view over it.
+export const collectionViewRoute = (extensionId: string, collection: string, id: string) => `collections/${extensionId}/${collection}/${id}`;
+
+// The heading, a menu of the collections with the one open here in it. In a
+// widget or a split pane it opens a collection in the main view, as a link
+// there does. `current` is the route of the collection, `label` its name.
+export function CollectionHead(props: { store: Store; nav: Nav; current: string; label?: string | undefined; children?: JSX.Element }) {
   const store = useStore(props.store);
+  const [open, setOpen] = createSignal(false);
+  let head!: HTMLElement;
   const views = () => (store(), listedViews(props.store));
-  const viewOf = (route: string) => listedViews(props.store).find((v) => viewRoute(v.extensionId, v.id) === route);
-  // Pressed at once, while the screen it opens is still on its way.
-  const [chosen, setChosen] = createSignal(props.current);
-  function pick(route: string, { replace, second }: { replace: boolean; second?: boolean }) {
-    if (props.main) {
-      const again = route === chosen();
-      if (again && (route === props.current || location.hash === `#/${route}`)) return;
-      // The second click of a double click opens a new tab, so this one stays
-      // where it was.
-      setChosen(again && second ? props.current : route);
-    } else if (replace || route === props.current) return;
-    open(props.nav, route, replace);
-  }
-  let heading!: HTMLElement;
-  onMount(() => {
-    if (!props.main || fromTab !== props.current) return;
-    fromTab = null;
-    // focusScreen looks for this before the heading.
-    const tab = heading.nextElementSibling?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-    tab?.setAttribute("autofocus", "");
-    tab?.addEventListener("focus", () => tab.removeAttribute("autofocus"), { once: true });
-  });
+  const places = (): { route: string; label: string; icon: ReturnType<typeof viewIcon>; menu: () => MenuEntry[] }[] => [
+    { route: COLLECTIONS.route, label: "All", icon: COLLECTIONS.icon, menu: () => [openInNewTab(props.nav, COLLECTIONS.route)] },
+    ...views().map((v) => ({ route: viewRoute(v.extensionId, v.id), label: v.listing.name, icon: viewIcon(v.listing.icon), menu: () => menuOf(props.store, props.nav, v) }))
+  ];
+  const name = () => props.label ?? COLLECTIONS.label;
+  return (
+    <header ref={head} class="collections-head">
+      <h1>
+        <Show when={views().length} fallback={name()}>
+          <DropdownMenu open={open()} onOpenChange={setOpen}>
+            <DropdownMenuTrigger class="collection-switch"><span>{name()}</span><ChevronDown size={18} aria-hidden="true" /></DropdownMenuTrigger>
+            <DropdownMenuContent sheet={COLLECTIONS.label}>
+              <For each={places().map((p) => p.route)}>{(route) => (
+                <Show when={places().find((p) => p.route === route)}>{(p) => (
+                  <TabMenuItem row={() => head} close={() => setOpen(false)} current={route === props.current} menu={() => p().menu()}
+                    onPick={() => { if (route !== props.current) props.nav.go(route); }} onNewTab={() => props.nav.openTab(route)}>
+                    <Dynamic component={p().icon} size={14} aria-hidden="true" />
+                    <span class="collection-name">{p().label}</span>
+                    <Show when={route === props.current}><Check size={14} aria-hidden="true" /></Show>
+                  </TabMenuItem>
+                )}</Show>
+              )}</For>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </Show>
+      </h1>
+      <div class="actions">{props.children}</div>
+    </header>
+  );
+}
+
+// One collection's heading, and the row of its list and its saved views.
+export function CollectionTabs(props: { store: Store; nav: Nav; extensionId: string; collection: string; label: string; route: string; saved?: string | undefined; controls?: (el: HTMLElement) => void; children?: JSX.Element }) {
+  const store = useStore(props.store);
+  const source = (): ViewSource => ({ kind: "records", extension: props.extensionId, collection: props.collection });
+  const views = createMemo(() => (store(), savedViews(props.store).filter((v) => sameSource(v.source, source()))));
+  const routeOf = (id: string) => (id === ALL ? props.route : collectionViewRoute(props.extensionId, props.collection, id));
   return (
     <>
-      <header ref={heading} class="collections-head">
-        <h1 class="repeats-bar">{COLLECTIONS.label}</h1>
-        <div class="actions">{props.children}</div>
-      </header>
-      <Show when={views().length}>
-        <Tabs id={props.id ?? "collections"} label={COLLECTIONS.label} value={chosen()} onChange={pick}
-          onNewTab={(route) => props.nav.openTab(route)}
-          menu={(route) => { const view = viewOf(route); return view ? menuOf(props.store, props.nav, view) : [openInNewTab(props.nav, route)]; }}
-          items={[{ id: COLLECTIONS.route, label: "All", icon: COLLECTIONS.icon }, ...views().map((v) => ({ id: viewRoute(v.extensionId, v.id), label: v.listing.name, icon: viewIcon(v.listing.icon) }))]} />
-      </Show>
+      <CollectionHead store={props.store} nav={props.nav} current={props.route} label={props.label}>{props.children}</CollectionHead>
+      <ViewTabs store={props.store} nav={props.nav} id={TABS} label={props.label} own={[{ id: ALL, label: "All", icon: COLLECTIONS.icon }]} views={views()} value={props.saved ?? ALL}
+        onPick={(id, how) => openFromTab(props.nav, routeOf(id), how)} onNewTab={(id) => props.nav.openTab(routeOf(id))}
+        sources={[source()]} preset={() => ({ source: source() })} controls={(el) => props.controls?.(el)} />
     </>
   );
 }

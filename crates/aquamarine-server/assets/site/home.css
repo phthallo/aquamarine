@@ -269,7 +269,9 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-seg .is-on { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .home-gbtn { color: var(--ink); }
 .home-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--ink-2); }
-.home-chips span { padding: 3px 10px; border-radius: var(--radius-sm); background: var(--key); }
+.home-chips span { padding: 5px 10px; border-radius: var(--radius); }
+.home-chips .home-abtn { height: var(--btn-h-sm); font-weight: 500; }
+.home-chips i + .home-abtn { margin-left: auto; }
 .home-chips span.is-on { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .home-chips .is-dot::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: var(--hue-event); }
 .home-chips small { color: var(--ink-3); font-variant-numeric: tabular-nums; }
@@ -287,6 +289,7 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-pane-h { display: flex; align-items: center; gap: 10px; }
 .home-pane-h b { font-size: var(--text-page-title); font-weight: 600; letter-spacing: -0.01em; }
 .home-pane-h span { color: var(--ink-3); font-size: var(--text-sm); }
+.home-pane-h[data-sync="lists"] b { margin-right: auto; }
 .home-pane-h .home-abtn { margin-left: auto; }
 .home-pane-h .home-abtn.is-tight { margin-left: 0; }
 .home-pane-h .is-push { margin-left: auto; }
@@ -406,7 +409,7 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 @media (max-width: 900px) {
   .home-app { grid-template-columns: minmax(0, 1fr); }
   .home-cal { grid-template-columns: 40px repeat(3, minmax(0, 1fr)); }
-  .home-cal .is-wide, .home-pane-h .is-wide, .home-bar-row .home-gbtn, .home-bar-row .home-vsep { display: none; }
+  .home-cal .is-wide, .home-pane-h .is-wide, .home-chips .is-wide, .home-bar-row .home-gbtn, .home-bar-row .home-vsep { display: none; }
   .home-pane-h .home-split { margin-left: auto; }
   .home-kb { grid-template-columns: minmax(0, 1fr); }
   .home-kb .is-wide { grid-column: auto; }

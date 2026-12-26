@@ -27,6 +27,19 @@ export function dayOfValue(value: unknown): string | null {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+// The items a view of notes or records keeps: those with its tag, and with
+// the value picked for each field. A checkbox never set counts as off.
+export function filterItems<T extends { values: Record<string, unknown> }>(items: T[], filter: Record<string, string> | undefined): T[] {
+  const picked = Object.entries(filter ?? {}).filter(([, value]) => value);
+  if (!picked.length) return items;
+  return items.filter(({ values }) => picked.every(([id, value]) => {
+    if (id === "tag") return Array.isArray(values.tags) && values.tags.includes(value);
+    const has = values[id];
+    if (value === "false" && has == null) return true;
+    return Array.isArray(has) ? has.map(String).includes(value) : String(has ?? "") === value;
+  }));
+}
+
 // Items by the day `field` puts them on, in day order; items without one
 // are left out.
 export function itemsByDay<T>(items: T[], field: ViewField, get: Get<T>): Map<string, T[]> {

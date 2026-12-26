@@ -1,0 +1,14 @@
+/* The row of saved views (views/generic/view_tabs.tsx). */
+.view-tabs { --drop-gap: 4px; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin: 0 0 12px; }
+.view-tabs > .tab-row { flex: 1 1 0; min-width: 0; margin: 0; }
+.view-tabs .tab-row .tab-label { -webkit-line-clamp: 1; overflow-wrap: normal; word-break: break-all; }
+/* A long name leaves room for the tabs beside it; its tooltip has it whole. */
+:root:not([data-tab-look="tiles"]) .view-tabs [role="tab"] { max-width: min(100%, 220px); }
+.view-tabs :is([role="tab"], [role="menuitem"]) > .dot { flex: none; }
+.view-add { flex: none; color: var(--ink-3); }
+.view-controls, .view-slot, .view-slot > div { display: flex; flex: none; align-items: center; gap: 6px; }
+.view-slot:empty { display: none; }
+/* Tiles take the whole width, and the controls go under them. */
+:root[data-tab-look="tiles"] .view-tabs { flex-wrap: wrap; justify-content: flex-end; }
+@media (pointer: coarse) { .view-tabs [role="tab"] { min-width: 44px; justify-content: center; } .view-tabs :is(.view-add, .view-controls button) { min-width: 44px; min-height: 44px; } }
+[role="tabpanel"] > .vfilter { margin-top: 0; }

@@ -77,7 +77,15 @@ async function collections(records: ReturnType<typeof record>[], { answer, befor
   const button = (name: string) => [...root.querySelectorAll<HTMLButtonElement>(".main .page > :not(.ext-view-body) button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === name)!;
   return {
     server, store, host, page, rows, urls, field, button,
-    // Collections' tabs, the chosen one marked.
+    // The name in the heading, and the collection of that name in its menu.
+    heading: () => root.querySelector(".main .collections-head h1")?.textContent,
+    async place(name: string) {
+      const trigger = await vi.waitFor(() => { const el = root.querySelector<HTMLElement>(".main .collection-switch"); expect(el).toBeTruthy(); return el!; });
+      trigger.focus();
+      fireEvent.keyDown(trigger, { key: "Enter" });
+      return vi.waitFor(() => { const el = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent!.trim() === name); expect(el).toBeTruthy(); return el!; });
+    },
+    // The tabs of one collection, the chosen one marked.
     tabs: () => [...root.querySelectorAll<HTMLElement>(".main .page [role=tab]")].map((t) => `${t.textContent!.trim()}${t.getAttribute("aria-selected") === "true" ? " (chosen)" : ""}`),
     tab: (name: string) => [...root.querySelectorAll<HTMLElement>(".main .page [role=tab]")].find((t) => t.textContent!.trim() === name)!,
     view: () => root.querySelector<HTMLElement>(".main .ext-view-body")!,
@@ -184,10 +192,20 @@ describe("the tab of an extension that isn't installed", () => {
   });
 });
 
+const press = (el: HTMLElement, how: MouseEventInit = {}) => {
+  el.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, ...how }));
+  el.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, cancelable: true, ...how }));
+  el.dispatchEvent(new MouseEvent(how.button ? "auxclick" : "click", { bubbles: true, cancelable: true, ...how }));
+};
+const REELS = { name: "Reels", kind: "table", source: { kind: "records", extension: "films", collection: "films" }, columns: ["director"], filter: { format: "reel" }, created_at: "2026-01-01" };
+const withViews = (views: Record<string, unknown>) => (_server: unknown, store: Store) => store.updatePreferences({ saved_views: views });
+const REELS_AT = "#/collections/films/films/v1";
+const mainMenu = (name: string) => vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent!.trim() === name) ?? Promise.reject(new Error(`no ${name}`)));
+
 describe("the Collections screen", () => {
-  it("gives a collection its tab, rows, search, filters and New from the extension's manifest alone", async () => {
+  it("gives a collection its place in the menu, rows, search, filters and New from the extension's manifest alone", async () => {
     const reel = record("films", day(1), { name: "Harbour Lights", director: "Ines", format: "reel" });
-    const { page, rows, type, pick, button, tabs, tab } = await collections([
+    const { page, rows, type, pick, button, heading, tabs, place } = await collections([
       reel,
       record("films", day(3), { name: "Night Bus", director: "Omar", format: "disc" }),
       record("films", day(4), { name: "Old Cut", archived: true }),
@@ -195,13 +213,11 @@ describe("the Collections screen", () => {
       record("plants", day(2), {})
     ]);
     await vi.waitFor(() => expect(rows()).toEqual(["Fern", "Harbour Lights", "Untitled", "Night Bus"]));
-    expect(tabs()).toEqual(["All (chosen)", "Films", "Plants"]);
-    expect(tab("Plants").querySelector(".lucide-puzzle")).not.toBeNull();
+    expect([heading(), tabs()]).toEqual(["Collections", []]);
     expect(page().querySelectorAll(".page-row")[1]!.getAttribute("href")).toBe(`#/ext/films/library/${reel.id}`);
 
     type("harbour");
     await vi.waitFor(() => expect(rows()).toEqual(["Harbour Lights"]));
-    expect(tabs()).toHaveLength(3);
     type("");
     await pick("Collection", "Films");
     await vi.waitFor(() => expect(rows()).toEqual(["Harbour Lights", "Night Bus"]));
@@ -211,22 +227,25 @@ describe("the Collections screen", () => {
     expect(document.activeElement).toBe(button("Collection"));
     await vi.waitFor(() => expect(rows()).toHaveLength(4));
 
+    expect((await place("Plants")).querySelector(".lucide-puzzle")).not.toBeNull();
+    expect((await mainMenu("All")).getAttribute("aria-current")).toBe("page");
+    expect([...document.querySelectorAll("[role=menuitem]")].map((i) => i.textContent!.trim())).toEqual(["All", "Films", "Plants"]);
+
     // Only Films has a form for a new record.
     button("New film").click();
     expect(location.hash).toBe("#/ext/films/library/new");
   });
 
-  it("opens a collection under the same tabs, hides them over its form, and falls back to All when its extension is turned off", async () => {
-    const { host, page, button, tabs, tab, view, open } = await collections([]);
-    tab("Films").focus();
-    tab("Films").click();
+  it("opens a collection from the heading, hides its tabs over a form, and falls back to All when its extension is turned off", async () => {
+    const { host, page, button, heading, tabs, place, view, open } = await collections([]);
+    press(await place("Films"));
     await vi.waitFor(() => expect(page()).toBeNull());
-    expect([location.hash, tabs()]).toEqual(["#/ext/films/library", ["All", "Films (chosen)", "Plants"]]);
-    await vi.waitFor(() => expect(document.activeElement).toBe(tab("Films")));
+    expect([location.hash, heading(), tabs()]).toEqual(["#/ext/films/library", "Films", ["All (chosen)"]]);
     // The heading above has the title and New, so the view's own are hidden.
     // What is left of its header is in the row with the search.
     const shown = () => [...view().querySelectorAll<HTMLElement>("h1, button")].filter((el) => !el.closest("[hidden]")).map((el) => el.textContent);
     await vi.waitFor(() => expect(shown()).toEqual(["Map"]));
+    expect(view().getAttribute("aria-labelledby")).toBe(document.querySelector(".view-tabs [role=tab]")!.id);
     expect(view().querySelector("input")!.parentElement!.textContent).toContain("Map");
     expect(view().querySelector("header")!.hidden).toBe(true);
     fireEvent.keyDown(document.body, { key: "/" });
@@ -238,82 +257,97 @@ describe("the Collections screen", () => {
     await vi.waitFor(() => expect(shown()).toEqual(["new"]));
     expect([location.hash, tabs()]).toEqual(["#/ext/films/library/new", []]);
     history.back();
-    await vi.waitFor(() => expect(tabs()).toEqual(["All", "Films (chosen)", "Plants"]));
+    await vi.waitFor(() => expect(tabs()).toEqual(["All (chosen)"]));
     button("New film").click();
     await vi.waitFor(() => expect(tabs()).toEqual([]));
     history.back();
-    await vi.waitFor(() => expect(tabs()).toHaveLength(3));
+    await vi.waitFor(() => expect(tabs()).toHaveLength(1));
 
     // Plants has no form.
-    tab("Plants").click();
+    press(await place("Plants"));
     await vi.waitFor(() => expect(button("Plants actions")).toBeTruthy());
     await vi.waitFor(() => expect(button("Films actions")).toBeUndefined());
-    expect([tabs(), button("New plant")]).toEqual([["All", "Films", "Plants (chosen)"], undefined]);
+    expect([heading(), button("New plant")]).toEqual(["Plants", undefined]);
     await open(() => void host.disable("plants"));
-    expect([location.hash, tabs()]).toEqual(["#/collections", ["All (chosen)", "Films"]]);
-    expect(page().querySelector("[role=tabpanel]")!.getAttribute("aria-labelledby")).toBe(tab("All").id);
+    expect([location.hash, heading()]).toEqual(["#/collections", "Collections"]);
 
     // Its own address, as after a reload, still has a way to the others.
     location.hash = "#/ext/plants/garden";
     await vi.waitFor(() => expect(document.querySelector(".main .page")!.textContent).toContain("This tab's extension is off."));
-    expect(tabs()).toEqual(["All", "Films"]);
+    expect(heading()).toBe("Plants");
+    await place("Films");
   });
 
   it("opens a collection in a new tab with Ctrl+click, middle-click or the right-click menu", async () => {
-    const { tab, leave, open } = await collections([]);
+    const { place, leave, open } = await collections([]);
     const appTabs = () => document.querySelectorAll(".tabs .tab").length;
     const ways: ((el: HTMLElement) => unknown)[] = [
-      (el) => fireEvent.click(el, { ctrlKey: true }),
-      (el) => fireEvent(el, new MouseEvent("auxclick", { button: 1, bubbles: true })),
+      (el) => press(el, { ctrlKey: true }),
+      (el) => press(el, { button: 1 }),
       async (el) => {
         fireEvent.contextMenu(el);
-        const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === "Open in new tab") ?? Promise.reject(new Error("no menu")));
+        const item = await mainMenu("Open in new tab");
         item.focus();
         fireEvent.keyDown(item, { key: "Enter" });
       }
     ];
     for (const [i, way] of ways.entries()) {
-      await leave(() => void way(tab("Films")));
+      const item = await place("Films");
+      await leave(() => void way(item));
       expect([location.hash, appTabs()]).toEqual(["#/ext/films/library", i + 2]);
       await open(() => { location.hash = "#/collections"; });
     }
   });
 
-  it("opens a collection in More the same ways", async () => {
+  it("shows a collection's saved views as its tabs, filtered, and brings them back with Back", async () => {
+    const { heading, tabs, tab, leave, button } = await collections([
+      record("films", day(1), { name: "Harbour Lights", director: "Ines", format: "reel" }),
+      record("films", day(3), { name: "Night Bus", director: "Omar", format: "disc" })
+    ], { before: withViews({ v1: REELS, v2: { name: "Tasks", kind: "table", source: { kind: "tasks" }, created_at: "2026-01-02" } }) });
+    await leave(() => { location.hash = "#/ext/films/library"; });
+    await vi.waitFor(() => expect(tabs()).toEqual(["All (chosen)", "Reels"]));
+    tab("Reels").focus();
+    tab("Reels").click();
+    await vi.waitFor(() => expect([...document.querySelectorAll(".gview-open")].map((e) => e.textContent)).toEqual(["Harbour Lights"]));
+    // The list it opened from stays until the view is in its place.
+    await vi.waitFor(() => expect([location.hash, heading(), tabs()]).toEqual([REELS_AT, "Films", ["All", "Reels (chosen)"]]));
+    await vi.waitFor(() => expect(document.activeElement).toBe(tab("Reels")));
+    expect(["New film", "Filters, 1 filter on", "Display: Table", "Reels actions"].map((name) => !!button(name))).toEqual([true, true, true, true]);
+    history.back();
+    await vi.waitFor(() => expect([location.hash, tabs()]).toEqual(["#/ext/films/library", ["All (chosen)", "Reels"]]));
+  });
+
+  it("keeps a saved view's settings while its extension is off", async () => {
+    const { host, heading, tabs, leave } = await collections([], { before: withViews({ v1: REELS }) });
+    await leave(() => { location.hash = REELS_AT; });
+    await vi.waitFor(() => expect(tabs()).toEqual(["All", "Reels (chosen)"]));
+    void host.disable("films");
+    await vi.waitFor(() => expect(document.querySelector(".main .page")!.textContent).toContain("Turn on the extension that keeps Films"));
+    expect([heading(), tabs()]).toEqual(["Films", ["All", "Reels (chosen)"]]);
+  });
+
+  it("opens a view in More as its tab does: Ctrl+click, middle-click or the right-click menu", async () => {
     // Room for one tab of three.
     const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(100);
     const box = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 60, 20));
     try {
-      const { page, leave, open } = await collections([]);
-      const appTabs = () => document.querySelectorAll(".tabs .tab").length;
-      const entry = (name: string) => vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent!.trim() === name) ?? Promise.reject(new Error(`no ${name}`)));
-      const films = async () => {
-        const more = await vi.waitFor(() => page().querySelector<HTMLElement>(".tab-more:not([hidden]) button") ?? Promise.reject(new Error("no More")));
+      const { leave, store } = await collections([], { before: withViews({ v1: REELS }) });
+      await leave(() => { location.hash = "#/ext/films/library"; });
+      const reels = async () => {
+        const more = await vi.waitFor(() => document.querySelector<HTMLElement>(".view-tabs .tab-more:not([hidden]) button") ?? Promise.reject(new Error("no More")));
         more.focus();
         fireEvent.keyDown(more, { key: "Enter" });
-        return entry("Films");
+        return mainMenu("Reels");
       };
-      const press = (el: HTMLElement, how: MouseEventInit) => {
-        el.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, ...how }));
-        el.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, cancelable: true, ...how }));
-        el.dispatchEvent(new MouseEvent(how.button ? "auxclick" : "click", { bubbles: true, cancelable: true, ...how }));
-      };
-      const ways: ((el: HTMLElement) => unknown)[] = [
-        (el) => press(el, { ctrlKey: true }),
-        (el) => press(el, { button: 1 }),
-        async (el) => {
-          fireEvent.contextMenu(el);
-          const item = await entry("Open in new tab");
-          item.focus();
-          fireEvent.keyDown(item, { key: "Enter" });
-        }
-      ];
-      for (const [i, way] of ways.entries()) {
-        const item = await films();
-        await leave(() => void way(item));
-        expect([location.hash, appTabs()]).toEqual(["#/ext/films/library", i + 2]);
-        await open(() => { location.hash = "#/collections"; });
-      }
+      press(await reels(), { ctrlKey: true });
+      await vi.waitFor(() => expect([location.hash, document.querySelectorAll(".tabs .tab").length]).toEqual([REELS_AT, 2]));
+      location.hash = "#/ext/films/library";
+      await vi.waitFor(() => expect(document.querySelector(".view-tabs [role=tab][aria-selected=true]")!.textContent).toBe("All"));
+      fireEvent.contextMenu(await reels());
+      const item = await mainMenu("Delete");
+      item.focus();
+      fireEvent.keyDown(item, { key: "Enter" });
+      await vi.waitFor(() => expect(store.preferences.saved_views).toEqual({}));
     } finally {
       width.mockRestore();
       box.mockRestore();
@@ -321,52 +355,52 @@ describe("the Collections screen", () => {
   });
 
   it("waits for a second click where a double click opens a new tab", async () => {
-    const { tab, tabs, leave, open } = await collections([], { before: (_server, store) => store.updatePreferences({ double_click_new_tab: true }) });
-    const appTabs = () => document.querySelectorAll(".tabs .tab").length;
-    fireEvent.click(tab("Films"), { detail: 1 });
-    expect([location.hash, tabs()]).toEqual(["#/collections", ["All", "Films (chosen)", "Plants"]]);
-    await leave(() => fireEvent.click(tab("Films"), { detail: 2 }));
-    expect([location.hash, appTabs()]).toEqual(["#/ext/films/library", 2]);
+    const { tab, tabs, leave } = await collections([], { before: async (server, store) => { await store.updatePreferences({ double_click_new_tab: true }); await withViews({ v1: REELS })(server, store); } });
+    await leave(() => { location.hash = "#/ext/films/library"; });
+    await vi.waitFor(() => expect(tabs()).toHaveLength(2));
+    fireEvent.click(tab("Reels"), { detail: 1 });
+    expect([location.hash, tabs()]).toEqual(["#/ext/films/library", ["All", "Reels (chosen)"]]);
+    fireEvent.click(tab("Reels"), { detail: 2 });
+    await vi.waitFor(() => expect([location.hash, document.querySelectorAll(".tabs .tab").length]).toEqual([REELS_AT, 2]));
     // The first app tab still shows All.
-    await open(() => document.querySelector<HTMLElement>(".tabs .tab")!.click());
-    expect([location.hash, tabs()]).toEqual(["#/collections", ["All (chosen)", "Films", "Plants"]]);
+    document.querySelector<HTMLElement>(".tabs .tab")!.click();
+    await vi.waitFor(() => expect([location.hash, tabs()]).toEqual(["#/ext/films/library", ["All (chosen)", "Reels"]]));
   });
 
-  it("keeps the tab an arrow key chose while Enter opens it", async () => {
-    const { tab, tabs, leave } = await collections([]);
+  it("opens the tab the arrow keys stop on, in place of the last step", async () => {
+    const { tab, tabs, leave } = await collections([], { before: withViews({ v1: REELS }) });
+    await leave(() => { location.hash = "#/ext/films/library"; });
+    await vi.waitFor(() => expect(tabs()).toHaveLength(2));
+    const steps = history.length;
     fireEvent.keyDown(tab("All"), { key: "ArrowRight" });
-    await leave(() => {
-      // What a browser sends for Enter.
-      fireEvent.click(tab("Films"), { detail: 0 });
-      expect(tabs()).toEqual(["All", "Films (chosen)", "Plants"]);
-    });
-    expect(location.hash).toBe("#/ext/films/library");
+    expect([location.hash, tabs()]).toEqual(["#/ext/films/library", ["All", "Reels (chosen)"]]);
+    await vi.waitFor(() => expect(location.hash).toBe(REELS_AT));
+    expect(history.length).toBe(steps);
   });
 
-  it("opens a collection in the main view from the tabs of a split pane", async () => {
+  it("opens a collection in the main view from the heading of a split pane", async () => {
     const { store } = await collections([]);
     const went: string[] = [];
     const pane = screenFor(store, { go: (route: string) => went.push(route) } as unknown as Nav, "collections");
     document.body.append(pane.el);
-    const tab = (name: string) => [...pane.el.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent!.trim() === name)!;
-    await vi.waitFor(() => expect(tab("Films")).toBeTruthy());
-    fireEvent.keyDown(tab("All"), { key: "ArrowRight" });
-    tab("All").click();
-    expect(went).toEqual([]);
-    tab("Films").click();
-    expect(went).toEqual(["ext/films/library"]);
-    expect(tab("All").getAttribute("aria-selected")).toBe("true");
+    const trigger = await vi.waitFor(() => { const el = pane.el.querySelector<HTMLElement>(".collection-switch"); expect(el).toBeTruthy(); return el!; });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    press(await mainMenu("Films"));
+    await vi.waitFor(() => expect(went).toEqual(["ext/films/library"]));
+    expect(pane.el.querySelector(".collections-head h1")!.textContent).toBe("Collections");
     pane.dispose?.();
     pane.el.remove();
   });
 
   it("stands in the sidebar for every listed view, until its menu gives one a link of its own", async () => {
-    const { server, store, pick, leave, open, tab } = await collections([]);
+    const { server, store, pick, leave, open, place } = await collections([]);
     const links = () => [...document.querySelectorAll('nav[aria-labelledby="side-extensions"] a:not(.nav-add)')].map((a) => `${a.textContent!.trim()}${a.hasAttribute("aria-current") ? " (current)" : ""}`);
     const path = () => [...document.querySelectorAll(".path-crumbs .crumb")].map((c) => c.textContent);
     // A view that no listing names keeps its own link.
     await vi.waitFor(() => expect(links()).toEqual(["Collections (current)", "Stats", "Stats"]));
-    await leave(() => tab("Films").click());
+    const films = await place("Films");
+    await leave(() => press(films));
     expect(links()).toEqual(["Collections (current)", "Stats", "Stats"]);
     expect(path()).toEqual(["Collections", "Films"]);
 

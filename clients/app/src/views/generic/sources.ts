@@ -1,17 +1,18 @@
-import { createMemo, createResource, type Accessor } from "solid-js";
+import { createMemo, createResource, createSignal, onCleanup, type Accessor } from "solid-js";
 import type { Store } from "../../store";
 import type { Nav } from "../../screens/shell";
 import type { CalendarEvent, Page, Task } from "../../types";
 import { useStore } from "../../solid";
-import { attempt, finishTask, saveWithUndo, skipTask, undoNote } from "../../notify";
+import { attempt, errorText, finishTask, saveWithUndo, skipTask, undoNote } from "../../notify";
 import { isClosed } from "../../task_status";
-import { hostFor } from "../../extensions/hosts";
+import { ARRIVING_MS, hostFor } from "../../extensions/hosts";
 import { openEvent, openRecord } from "../../screens/open_reference";
-import { filterTasks, ownedTasks } from "../task_filters";
+import { filterTasks, ownedTasks, tagNames } from "../task_filters";
 import { taskDay } from "../task_day";
 import { applyMove, type Patch } from "../task_views";
 import { isoDate, noteTitle } from "../../format";
 import { fieldsOf } from "./model.js";
+import { filterItems } from "./view_items";
 import { OWN_FIELDS } from "./fields";
 import type { SavedView, ViewField, ViewItem, ViewSource } from "./types";
 
@@ -22,7 +23,10 @@ export interface Source {
   name: string;
   fields: ViewField[];
   items: Accessor<ViewItem[]>;
+  // The tags its items carry, whatever the view's filter.
+  tags: Accessor<string[]>;
   loading: Accessor<boolean>;
+  failed?: { error: Accessor<string>; retry: () => void };
   // Null when the extension that owns the collection isn't running.
   missing: Accessor<string | null>;
   open(item: ViewItem): void;
@@ -42,7 +46,7 @@ export function sourceName(store: Store, source: ViewSource) {
   return found ? `${found.extensionName}: ${humanize(found.collection)}` : humanize(source.collection);
 }
 
-function humanize(key: string) {
+export function humanize(key: string) {
   const text = key.replace(/[_-]+/g, " ").trim();
   return text ? text[0].toUpperCase() + text.slice(1) : key;
 }
@@ -55,24 +59,22 @@ export function sourceChoices(store: Store): { source: ViewSource; name: string 
   return [...own, ...records].map((source) => ({ source, name: sourceName(store, source) }));
 }
 
-export const sameSource = (a: ViewSource, b: ViewSource) =>
-  a.kind === b.kind && (a.kind !== "records" || (b.kind === "records" && a.extension === b.extension && a.collection === b.collection));
-
 // `from` is the first day an events view reads, the month or week its
 // calendar or timeline shows; other views read from today.
 export function useSource(store: Store, nav: Nav, view: Accessor<SavedView>, from: Accessor<string | null>): Accessor<Source> {
   const s = useStore(store);
   const kind = () => view().source.kind;
   const tasks = createMemo(() => (kind() === "tasks" ? taskSource(store, nav, s, view) : null));
-  const notes = createMemo(() => (kind() === "notes" ? noteSource(nav, s) : null));
+  const notes = createMemo(() => (kind() === "notes" ? noteSource(nav, s, view) : null));
   const events = createMemo(() => (kind() === "events" ? eventSource(store, nav, view, from) : null));
   const records = createMemo(() => {
     const v = view().source;
-    return v.kind === "records" ? recordSource(store, nav, s, v.extension, v.collection) : null;
+    return v.kind === "records" ? recordSource(store, nav, s, view, v.extension, v.collection) : null;
   });
   return () => (tasks() || notes() || events() || records())!;
 }
 
+const tagsOf = (items: ViewItem[]) => [...new Set(items.flatMap((i) => (i.values.tags as string[] | undefined) ?? []))].sort();
 const always = () => false;
 const none = () => null;
 
@@ -106,6 +108,7 @@ function taskSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<S
     name: "Tasks",
     fields,
     items,
+    tags: () => tagNames([...s().tasks.values()] as Task[]).filter((name) => !s().heldTags.has(name)),
     loading: always,
     missing: none,
     open: (item) => nav.task(item.id),
@@ -128,10 +131,10 @@ function taskSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<S
   };
 }
 
-function noteSource(nav: Nav, s: Accessor<Store>): Source {
+function noteSource(nav: Nav, s: Accessor<Store>, view: Accessor<SavedView>): Source {
   const folders = () => (s().pageList as Page[]).filter((p) => (s().pageList as Page[]).some((c) => c.parent_id === p.id)).map((p) => ({ value: p.id, label: noteTitle(p) }));
   const fields = OWN_FIELDS.notes.map((f): ViewField => (f.id === "folder" ? { ...f, get options() { return folders(); } } : f));
-  const items = createMemo(() => (s().pageList as Page[])
+  const all = createMemo(() => (s().pageList as Page[])
     .filter((p) => !p.archived_at && !p.template && !/^\d{4}-\d{2}-\d{2}$/.test(p.title))
     .map((p): ViewItem => ({
       id: p.id,
@@ -139,7 +142,7 @@ function noteSource(nav: Nav, s: Accessor<Store>): Source {
       values: { title: noteTitle(p), folder: p.parent_id ?? "", tags: p.tags || [], edited: p.edited_at || p.updated_at || null }
     })));
   return {
-    name: "Notes", fields, items, loading: always, missing: none,
+    name: "Notes", fields, items: createMemo(() => filterItems(all(), view().filter)), tags: () => tagsOf(all()), loading: always, missing: none,
     open: (item) => nav.page(item.id),
     movable: new Set(),
     move() {}
@@ -156,15 +159,14 @@ function eventSource(store: Store, nav: Nav, view: Accessor<SavedView>, from: Ac
   };
   const [calendar] = createResource(range, ([a, b]) => store.calendar(a, b).catch(() => null));
   const seen = new Map<string, CalendarEvent>();
-  const items = createMemo(() => {
+  const all = createMemo(() => {
     const cal = calendar.latest;
     if (!cal) return [];
-    const tag = view().tag || "";
     const out: ViewItem[] = [];
     const ids = new Set<string>();
     for (const day of cal.days) for (const e of day.events) {
       const key = `${e.id} ${e.starts_at}`;
-      if (ids.has(key) || e.locked || (tag && !(e.tags || []).includes(tag))) continue;
+      if (ids.has(key) || e.locked) continue;
       ids.add(key);
       seen.set(key, e);
       out.push({ id: key, title: e.title, values: { title: e.title, starts_at: e.starts_at, ends_at: e.ends_at, all_day: !!e.all_day, location: e.location ?? "", tags: e.tags || [] } });
@@ -172,7 +174,7 @@ function eventSource(store: Store, nav: Nav, view: Accessor<SavedView>, from: Ac
     return out;
   });
   return {
-    name: "Events", fields, items, loading: () => calendar.loading, missing: none,
+    name: "Events", fields, items: createMemo(() => filterItems(all(), view().tag ? { tag: view().tag! } : undefined)), tags: () => tagsOf(all()), loading: () => calendar.loading, missing: none,
     open: (item) => { const e = seen.get(item.id); if (e) void openEvent(store, nav, e); },
     movable: new Set(),
     move() {}
@@ -196,26 +198,44 @@ export async function allRecords(store: Store, extensionId: string, collection: 
   return out;
 }
 
-function recordSource(store: Store, nav: Nav, s: Accessor<Store>, extensionId: string, collection: string): Source {
-  const entry = () => hostFor(store)?.collections().find((c) => c.extensionId === extensionId && c.collection === collection) ?? null;
+function recordSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<SavedView>, extensionId: string, collection: string): Source {
+  const entry = () => (s(), hostFor(store))?.collections().find((c) => c.extensionId === extensionId && c.collection === collection) ?? null;
+  const [waited, setWaited] = createSignal(false);
+  const waiting = setTimeout(() => setWaited(true), ARRIVING_MS);
+  onCleanup(() => clearTimeout(waiting));
+  const starting = () => { const h = (s(), hostFor(store)); return !waited() && !entry() && (!h || h.arriving(extensionId)); };
   const fields = createMemo(() => {
     const e = entry();
     const own = e ? fieldsOf(e.schema) : [];
     return [...own.filter((f) => f.id !== "tags"), { id: "tags", label: "Tags", type: "tags" } as ViewField];
   });
-  const [rows] = createResource(() => [s().extensionRecordsVersion, entry() != null] as const, () => allRecords(store, extensionId, collection));
+  // An encrypted collection this device has no key for, or one never read
+  // here while offline. What was read before stays.
+  const [error, setError] = createSignal("");
+  const [rows, { refetch }] = createResource(() => [s().extensionRecordsVersion, entry() != null, !s().offline] as const, async (_, { value }: { value: Awaited<ReturnType<typeof allRecords>> | undefined }) => {
+    try {
+      const read = await allRecords(store, extensionId, collection);
+      setError("");
+      return read;
+    } catch (e) {
+      setError(errorText(e));
+      return value ?? [];
+    }
+  });
   const titleOf = (data: Record<string, unknown>) => {
     const key = entry()?.title;
     const v = (key && data[key]) ?? data.name ?? data.title;
     return typeof v === "string" && v.trim() ? v : "Untitled";
   };
-  const items = createMemo(() => (rows.latest ?? []).map((r): ViewItem => ({ id: r.id, title: titleOf(r.data || {}), values: { ...(r.data || {}), tags: r.tags || [] } })));
+  const all = createMemo(() => (rows.latest ?? []).map((r): ViewItem => ({ id: r.id, title: titleOf(r.data || {}), values: { ...(r.data || {}), tags: r.tags || [] } })));
   return {
     name: sourceName(store, { kind: "records", extension: extensionId, collection }),
     get fields() { return fields(); },
-    items,
-    loading: () => rows.loading,
-    missing: () => (entry() ? null : sourceName(store, { kind: "records", extension: extensionId, collection })),
+    items: createMemo(() => filterItems(all(), view().filter)),
+    tags: () => tagsOf(all()),
+    loading: () => rows.loading || starting(),
+    failed: { error, retry: () => void refetch() },
+    missing: () => (entry() || starting() ? null : sourceName(store, { kind: "records", extension: extensionId, collection })),
     open: (item) => openRecord(store, nav, extensionId, item.id),
     get movable() { return new Set(fields().filter((f) => f.type === "choice" || f.type === "boolean").map((f) => f.id)); },
     move(item, field, key) {

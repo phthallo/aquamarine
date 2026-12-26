@@ -52,11 +52,11 @@ describe("the unscheduled and project addresses", () => {
     });
     const el = show(screenFor(store, nav, "project/pr1"));
     await wait();
-    el.querySelector<HTMLButtonElement>('[aria-label="Edit project"]')!.click();
+    el.querySelector('.view-tabs [role=tab][aria-selected="true"]')!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     await wait();
     button(document.querySelector(".project-editor")!, "Delete").click();
     await wait(30);
-    expect(el.querySelector('.project-bar .chip[aria-pressed="true"]')!.textContent).toBe("All");
+    expect(el.querySelector('.view-tabs [role=tab][aria-selected="true"]')!.textContent).toBe("All");
     expect(cards(el)).toEqual(["Undated", "Write report"]);
   });
 
@@ -90,7 +90,7 @@ describe("the unscheduled and project addresses", () => {
     expect(store.tasks.get("a")!.status).toBe("inbox");
   });
 
-  it("restores an archived project from the project bar", async () => {
+  it("restores an archived project from the menu", async () => {
     const { store } = await storeWith({
       projects: [
         { id: "pr1", name: "Work", color: "blue", position: 0, archived_at: null },
@@ -99,11 +99,18 @@ describe("the unscheduled and project addresses", () => {
     });
     const el = show(screenFor(store, nav, "projects"));
     await wait();
-    [...el.querySelectorAll<HTMLButtonElement>(".project-bar .chip.quiet")].find((b) => b.textContent!.startsWith("Archived"))!.click();
+    const more = el.querySelector<HTMLElement>('[aria-label="More actions"]')!;
+    more.focus();
+    more.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await wait();
+    const item = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === "Archived projects")!;
+    item.focus();
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(document.querySelector(".project-editor")).not.toBeNull());
     await wait();
     button(document.querySelector(".project-editor")!, "Restore").click();
     await wait();
-    expect([...el.querySelectorAll(".project-bar .chip.project")].map((c) => c.textContent)).toEqual(["Work", "Garden"]);
+    expect([...el.querySelectorAll('.view-tabs [role=tab]')].map((c) => c.querySelector(".tab-label")!.textContent)).toEqual(["All", "Unscheduled", "Work", "Garden"]);
   });
 });
 
