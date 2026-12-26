@@ -1,0 +1,368 @@
+//! What a run of Meeting prep may suggest after a meeting, from the notes
+//! that the meeting's event links: decisions for a note's "Decisions"
+//! section, and tasks. The workflow's instructions say what to look for. Here
+//! is what they can't promise: which notes a run is for, that it only adds,
+//! and that nothing is suggested twice.
+use std::collections::HashMap;
+
+use aquamarine_core::meetings;
+use aquamarine_core::note_write::log::{self, Outcome};
+use serde_json::{Map, Value, json};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use super::actions::Action;
+use super::toolbox::Tool;
+use super::{executor, sources, workspace};
+use crate::routes::tasks::Ws;
+use crate::routes::{related, sealed};
+use crate::{ApiError, params, time};
+
+/// The run's context key for the ids of the notes it is for.
+pub(crate) const CONTEXT: &str = "meeting_notes";
+/// The standing agent whose workflow starts when an event ends.
+const SLUG: &str = "meeting-prep";
+const SECTION: &str = "Decisions";
+/// The changes such a run may propose, each with the argument that names
+/// its note.
+const WRITES: [(&str, &str); 2] = [(DECISION, "id"), (TASK, "page_id")];
+const DECISION: &str = "notes_upsert";
+const TASK: &str = "tasks_create";
+/// The argument with the note's words that a change is made from.
+pub(super) const SOURCE: &str = "source_text";
+
+pub(super) fn may_propose(tool: &str) -> bool {
+    WRITES.iter().any(|(name, _)| *name == tool)
+}
+
+/// Whether `workflow` is Meeting prep's, and starts when an event ends.
+pub(crate) async fn suggests(conn: &mut PgConnection, workflow: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM workflows w JOIN users u ON u.id = w.agent_id \
+         JOIN workflow_starts s ON s.workflow_id = w.id \
+         WHERE w.id = $1 AND w.instructions IS NOT NULL AND u.agent_slug = $2 \
+         AND s.anchor = 'event_end')",
+    )
+    .bind(workflow)
+    .bind(SLUG)
+    .fetch_one(conn)
+    .await
+}
+
+/// Each of `events` that links a note with something written in it, with
+/// those notes. A note the server can't read, archived or a template has
+/// nothing to suggest from.
+pub(crate) async fn of_events(
+    conn: &mut PgConnection,
+    account: Uuid,
+    events: &[Uuid],
+) -> Result<Vec<(Uuid, Vec<Uuid>)>, ApiError> {
+    let links: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, record_refs::text FROM calendar_events WHERE account_id = $1 AND id = ANY($2)",
+    )
+    .bind(account)
+    .bind(events)
+    .fetch_all(&mut *conn)
+    .await?;
+    let linked: Vec<(Uuid, Vec<Uuid>)> = links
+        .iter()
+        .map(|(event, refs)| (*event, related::note_refs(refs.split(','))))
+        .collect();
+    let ids: Vec<Uuid> = linked.iter().flat_map(|(_, notes)| notes.clone()).collect();
+    if ids.is_empty()
+        || sealed::current_version(conn, account, "pages")
+            .await?
+            .is_some()
+    {
+        return Ok(Vec::new());
+    }
+    let bodies: HashMap<Uuid, (Option<String>, Option<String>)> =
+        sqlx::query_as::<_, (Uuid, Option<String>, Option<String>)>(
+            "SELECT id, title::text, body FROM pages WHERE account_id = $1 AND id = ANY($2) \
+             AND kind = 'page' AND NOT template AND archived_at IS NULL AND ciphertext IS NULL",
+        )
+        .bind(account)
+        .bind(&ids)
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .map(|(id, title, body)| (id, (title, body)))
+        .collect();
+    let written = |note: &Uuid| {
+        bodies.get(note).is_some_and(|(title, body)| {
+            let cx = log::Context {
+                today: time::now().date(),
+                month_first: None,
+                title: title.as_deref().unwrap_or_default(),
+            };
+            meetings::written(body.as_deref().unwrap_or_default(), &cx)
+        })
+    };
+    Ok(linked
+        .into_iter()
+        .filter_map(|(event, mut notes)| {
+            notes.retain(written);
+            (!notes.is_empty()).then_some((event, notes))
+        })
+        .collect())
+}
+
+fn text(args: &Map<String, Value>, key: &str) -> String {
+    args.get(key).map(params::to_s).unwrap_or_default()
+}
+
+/// The argument of `tool` that names its note.
+fn names_note(tool: &str) -> Option<&'static str> {
+    WRITES
+        .iter()
+        .find(|(name, _)| *name == tool)
+        .map(|(_, key)| *key)
+}
+
+/// A plain note as the checks read it.
+struct Note {
+    title: String,
+    body: String,
+    tagged: bool,
+}
+
+impl Note {
+    async fn load(
+        conn: &mut PgConnection,
+        account: Uuid,
+        id: Uuid,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        let row: Option<(Option<String>, Option<String>, bool)> = sqlx::query_as(
+            "SELECT p.title::text, p.body, EXISTS (SELECT 1 FROM taggings g JOIN tags t \
+               ON t.id = g.tag_id WHERE g.taggable_type = 'Page' AND g.taggable_id = p.id \
+               AND t.name = 'meeting') \
+             FROM pages p WHERE p.account_id = $1 AND p.id = $2 AND p.ciphertext IS NULL",
+        )
+        .bind(account)
+        .bind(id)
+        .fetch_optional(conn)
+        .await?;
+        Ok(row.map(|(title, body, tagged)| Self {
+            title: title.unwrap_or_default(),
+            body: body.unwrap_or_default(),
+            tagged,
+        }))
+    }
+}
+
+/// Why a run for a meeting's notes may not propose this change, for the
+/// model; `None` for a change it may, and for any other run.
+pub(super) async fn refusal(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    by: sources::By,
+    context: &Map<String, Value>,
+    tool: &Tool,
+    args: &Map<String, Value>,
+) -> Result<Option<String>, ApiError> {
+    let Some(notes) = context.get(CONTEXT).and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    let Some(key) = names_note(&tool.name) else {
+        return Ok(None);
+    };
+    let said = |why: &str| Ok(Some(why.to_string()));
+    let named = Uuid::parse_str(text(args, key).trim()).ok();
+    let Some(id) = named.filter(|id| notes.contains(&json!(id.to_string()))) else {
+        return Ok(Some(format!(
+            "Not done: {key} must be the id of a note this run is for."
+        )));
+    };
+    let quote = text(args, SOURCE);
+    if quote.trim().is_empty() {
+        return said(
+            "Not done: copy the sentence of the note this comes from into source_text, word for word.",
+        );
+    }
+    let quoted = Map::from_iter([
+        ("page_id".to_string(), json!(id.to_string())),
+        (SOURCE.to_string(), json!(quote)),
+    ]);
+    if let Some(problem) = executor::source_problem(conn, ws.account_id, &quoted).await? {
+        return said(problem);
+    }
+    let Some(note) = Note::load(conn, ws.account_id, id).await? else {
+        return said("Not done: this note can't be read.");
+    };
+    let cx = workspace::log_context(ws, &note.title);
+    let Some(place) = meetings::place(&note.body, &quote, SECTION, &cx) else {
+        return said("Not done: source_text isn't in the note word for word.");
+    };
+    if place.in_prep {
+        return said("Leave this: Prep was written before the meeting.");
+    }
+    if tool.name == DECISION {
+        if log::section_key(&text(args, "section"), &cx) != log::section_key(SECTION, &cx) {
+            return said("Not done: add decisions to the section Decisions.");
+        }
+        let entries = workspace::entries(args);
+        let [entry] = &entries[..] else {
+            return said("Not done: send one decision at a time, with its own source_text.");
+        };
+        if entry.trim().is_empty() || entry.trim().contains('\n') {
+            return said("Not done: a decision is one line.");
+        }
+        if place.in_section {
+            return said("Leave this: it is in the section Decisions already.");
+        }
+        if let Some(Outcome::Kept { existing }) = log::upsert(&note.body, SECTION, &entries, &cx)
+            .results
+            .into_iter()
+            .map(|result| result.outcome)
+            .next()
+        {
+            return Ok(Some(format!(
+                "Leave this: the section Decisions has it already, as {existing:?}."
+            )));
+        }
+    } else {
+        if place.linked {
+            return said("Leave this: that line links a task already.");
+        }
+        if place.action_item
+            && (note.tagged || meetings::headed_meeting(&note.body, &cx))
+            && takes_action_items(conn, ws.account_id).await?
+        {
+            return said(
+                "Leave this: the workflow Tasks from meeting notes makes the tasks of the note's checklist lines.",
+            );
+        }
+        if has_task(conn, ws.account_id, id, &text(args, "title")).await? {
+            return said("Leave this: the note has a task with this title already.");
+        }
+    }
+    // A try acts as if there were no earlier runs.
+    if context.contains_key("replay") {
+        return Ok(None);
+    }
+    // One this member dismissed or undid isn't suggested again; what another
+    // member did with theirs only counts once it is in the note.
+    let earlier: Vec<String> = sqlx::query_scalar(&format!(
+        "SELECT a.arguments ->> '{SOURCE}' FROM ai_actions a WHERE a.account_id = $1 \
+         AND a.tool = $2 AND lower(a.arguments ->> '{key}') = $3 AND a.arguments ? '{SOURCE}' \
+         AND a.ai_run_id <> $4 AND (a.status = 'applied' \
+           OR (a.user_id = $5 AND a.status IN ('proposed', 'rejected', 'undone')))"
+    ))
+    .bind(ws.account_id)
+    .bind(&tool.name)
+    .bind(id.to_string())
+    .bind(by.run)
+    .bind(by.user)
+    .fetch_all(&mut *conn)
+    .await?;
+    if earlier.iter().any(|old| meetings::same_words(old, &quote)) {
+        return said("Leave this: it was suggested from the same words before.");
+    }
+    Ok(None)
+}
+
+/// Whether someone's "Tasks from meeting notes" (`community/meetings`) is on.
+async fn takes_action_items(conn: &mut PgConnection, account: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM workflows WHERE account_id = $1 \
+         AND extension_id = 'meetings' AND extension_key = 'action_items' AND enabled)",
+    )
+    .bind(account)
+    .fetch_one(conn)
+    .await
+}
+
+/// Whether a task, open or done, with `title` links the note.
+async fn has_task(
+    conn: &mut PgConnection,
+    account: Uuid,
+    note: Uuid,
+    title: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM tasks WHERE account_id = $1 AND page_id = $2 \
+         AND lower(btrim(title)) = lower(btrim($3)))",
+    )
+    .bind(account)
+    .bind(note)
+    .bind(title)
+    .fetch_one(conn)
+    .await
+}
+
+/// Whether run `run` is for a meeting's notes.
+pub(super) async fn is_for(
+    conn: &mut PgConnection,
+    run: Option<Uuid>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM ai_runs WHERE id = $1 AND context ? $2)")
+        .bind(run)
+        .bind(CONTEXT)
+        .fetch_one(conn)
+        .await
+}
+
+/// Why a waiting suggestion can't be accepted any more: another member who
+/// was at the meeting accepted theirs from the same words, or the note got
+/// that task since. A decision the note has by now needs no refusal, as
+/// `notes_upsert` leaves it out.
+pub(super) async fn taken(
+    conn: &mut PgConnection,
+    account: Uuid,
+    action: &Action,
+) -> Result<Option<&'static str>, ApiError> {
+    let (Some(key), Some(args)) = (names_note(&action.tool), action.arguments.as_object()) else {
+        return Ok(None);
+    };
+    let Ok(id) = Uuid::parse_str(text(args, key).trim()) else {
+        return Ok(None);
+    };
+    if !is_for(conn, action.ai_run_id).await? {
+        return Ok(None);
+    }
+    // Two members can accept at one moment.
+    crate::routes::pages::lock(conn, account, &id.to_string()).await?;
+    let quote = text(args, SOURCE);
+    let accepted: Vec<(Value, Option<String>)> = sqlx::query_as(&format!(
+        "SELECT a.arguments, a.result ->> 'id' FROM ai_actions a WHERE a.account_id = $1 \
+         AND a.tool = $2 AND lower(a.arguments ->> '{key}') = $3 AND a.arguments ? '{SOURCE}' \
+         AND a.ai_run_id IS DISTINCT FROM $4 AND a.status = 'applied'"
+    ))
+    .bind(account)
+    .bind(&action.tool)
+    .bind(id.to_string())
+    .bind(action.ai_run_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let same: Vec<&(Value, Option<String>)> = accepted
+        .iter()
+        .filter(|(old, _)| {
+            old.get(SOURCE)
+                .is_some_and(|old| meetings::same_words(&params::to_s(old), &quote))
+        })
+        .collect();
+    if action.tool == TASK {
+        let made: Vec<String> = same.iter().filter_map(|(_, task)| task.clone()).collect();
+        let still: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM tasks WHERE account_id = $1 AND id::text = ANY($2))",
+        )
+        .bind(account)
+        .bind(&made)
+        .fetch_one(&mut *conn)
+        .await?;
+        return Ok(
+            (still || has_task(conn, account, id, &text(args, "title")).await?)
+                .then_some("The note already has this task."),
+        );
+    }
+    let body = Note::load(conn, account, id)
+        .await?
+        .map(|note| note.body)
+        .unwrap_or_default();
+    Ok(same
+        .iter()
+        .filter_map(|(old, _)| old.as_object())
+        .flat_map(workspace::entries)
+        .any(|entry| body.contains(log::bullet(&entry).unwrap_or(&entry).trim()))
+        .then_some("The note already has this decision."))
+}

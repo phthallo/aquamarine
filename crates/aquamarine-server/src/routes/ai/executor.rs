@@ -25,7 +25,7 @@ use super::extension_tools;
 use super::toolbox::{RESULT_LIMIT, Tool, adds_to_note, seals_note, workspace_tool};
 use super::workspace::versions::Overwrite;
 use super::workspace::{self, SealedEvent, Writes};
-use super::{existing_records, internal, mail, merges, servers, sources};
+use super::{existing_records, internal, mail, meeting_notes, merges, servers, sources};
 use crate::auth::Session;
 use crate::changes::Changes;
 use crate::key_ring::KeySource;
@@ -106,6 +106,9 @@ async fn refuse_twin(conn: &mut PgConnection, action: &Action, ws: &Ws) -> Resul
             existing_records::added_since(conn, ws.account_id, &declared, args, action.id).await?
     {
         return Err(Failure::Refused(existing.refusal()));
+    }
+    if let Some(why) = meeting_notes::taken(conn, ws.account_id, action).await? {
+        return Err(Failure::Refused(why.into()));
     }
     let Some(args) = action
         .arguments
@@ -829,7 +832,10 @@ async fn run_workspace(
     if name == "meetings_tasks" {
         undo = meeting_links(conn, ws.account_id, writes, args, reply.structured.as_ref()).await?;
     }
-    if let (Some(words), Some(Value::Object(fields))) = (source.as_deref(), undo.as_mut()) {
+    // What a run suggests from a meeting's note changes no line of the note.
+    if let (Some(words), Some(Value::Object(fields))) = (source.as_deref(), undo.as_mut())
+        && !meeting_notes::is_for(conn, writes.run).await?
+    {
         let page_id = args.get("page_id").map(params::to_s).unwrap_or_default();
         let title = args.get("title").map(params::to_s).unwrap_or_default();
         let task_id = field(&Value::Object(fields.clone()), "id");

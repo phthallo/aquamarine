@@ -392,7 +392,7 @@ A change from anyone else starts a limited run. That covers a limited API token,
 
 ### Relative starts
 
-A start `{ kind: "relative", anchor, offset_minutes }` counts from `event_start` (an event of the workspace's calendar starts, repeats included, all-day events left out), `event_end` (an event ends, repeats included, all-day events and tasks' blocks left out; "An event ends" in the editor), `task_due` (a task that is not done is due: at its scheduled time, or on its due date at the start of the workday) or `task_overdue` (midnight after its due date). `offset_minutes` runs from -10,080 to 10,080, negative for before. The minute job checks each relative start from where it last checked (`checked_through`) to now, looking back at most an hour, so "15 min before" starts within a minute and each event or task starts the workflow once. A start saved or edited counts from then, not from the past. The run is told which events or tasks reached their time, as a change start is told its records, and record conditions apply to them. Errors: "Anchor must be event_start, event_end, task_due or task_overdue" and "Offset minutes must be a whole number from -10080 to 10080".
+A start `{ kind: "relative", anchor, offset_minutes }` counts from `event_start` (an event of the workspace's calendar starts, repeats included, all-day events left out), `event_end` (an event ends, repeats included, all-day events and tasks' blocks left out; "An event ends" in the editor), `task_due` (a task that is not done is due: at its scheduled time, or on its due date at the start of the workday) or `task_overdue` (midnight after its due date). `offset_minutes` runs from -10,080 to 10,080, negative for before. The minute job checks each relative start from where it last checked (`checked_through`) to now, looking back at most an hour, so "15 min before" starts within a minute and each event or task starts the workflow once. A start saved or edited counts from then, not from the past. The run is told which events or tasks reached their time, as a change start is told its records, and record conditions apply to them. The ready-made workflow after a meeting starts only when the event links a note with text ([Meeting prep](agents/standing.md#after-a-meeting)). Errors: "Anchor must be event_start, event_end, task_due or task_overdue" and "Offset minutes must be a whole number from -10080 to 10080".
 
 ### Presence starts
 
@@ -457,7 +457,7 @@ An outside client with the permission "Propose" ("Propose workflows for you to r
 
 ### What a run leaves off
 
-A run that can make tasks also reports what it read and chose not to propose, each with a reason. The member can add one later, for 14 days. A try reports nothing, and neither does a run on the server where notes are encrypted. See [left-off items](ai/proposed-actions.md#left-off-items).
+A run that can make tasks also reports what it read and chose not to propose, each with a reason. The member can add one later, for 14 days. A try reports nothing, and neither does [Meeting prep after a meeting](agents/standing.md#after-a-meeting) or a run on the server where notes are encrypted. See [left-off items](ai/proposed-actions.md#left-off-items).
 
 ### Tasks assigned to an agent
 

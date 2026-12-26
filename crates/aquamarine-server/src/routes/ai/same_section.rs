@@ -20,8 +20,7 @@ pub(super) const PARTLY_ACCEPTED: &str = "(r.context -> 'saves' IS DISTINCT FROM
        AND b.status IN ('applied', 'undone') AND b.tool <> 'notify_me'))";
 
 /// Whether the schedule or "Run now" started run `r`.
-const PLAIN_START: &str =
-    "(r.started_by IS NULL AND NOT r.context ?| array['reached', 'presence', 'in_place'])";
+const PLAIN_START: &str = "(r.started_by IS NULL AND NOT r.context ?| array['reached', 'presence', 'in_place', 'meeting_notes'])";
 
 /// The changes that wait from earlier runs of the run's workflow and that
 /// `args` says again: the same note, every section of theirs, and every day

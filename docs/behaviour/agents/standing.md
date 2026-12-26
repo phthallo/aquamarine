@@ -2,13 +2,13 @@
 
 ## Summary
 
-Five standing agents in `community/agents/standing/` do routine work for the member: sort the inbox, sum up the time away, prepare and recap meetings, summarise clipped pages, and find time for tasks due soon. Each is an agent user with one or two workflows. The member adds one from the "Ready-made" tab of [Workflows and agents](../workflows.md#the-ready-made-tab), and its workflows start on Ask: every change they make waits in Needs you until the member moves them to Auto.
+Five standing agents in `community/agents/standing/` do routine work for the member: sort the inbox, sum up the time away, prepare meetings and suggest decisions and tasks after them, summarise clipped pages, and find time for tasks due soon. Each is an agent user with one or two workflows. The member adds one from the "Ready-made" tab of [Workflows and agents](../workflows.md#the-ready-made-tab), and its workflows start on Ask: every change they make waits in Needs you until the member moves them to Auto.
 
 | Agent | Kind | Starts | Changes |
 |---|---|---|---|
 | Inbox sorter | tasks | Daily at 07:00, and when the member goes away | Moves inbox tasks to a project and sets a due day it reads from the task |
 | Daily brief | notes | When the member comes back | None: its reply shows in Activity while "While you were away" is on |
-| Meeting prep | people | 15 minutes before an event starts; 5 minutes after it ends | A "Prep" section in the event's note; a "Recap" section and proposed follow-up tasks |
+| Meeting prep | people | 15 minutes before an event starts; 5 minutes after it ends | A "Prep" section in the event's note; lines for the note's "Decisions" section, and tasks ([below](#after-a-meeting)) |
 | Clip summariser | research | A note is made | A "Summary" section at the top of a note in Saved |
 | Deadline watcher | tasks | Daily at 08:00 | A scheduled time for each task due in the next 3 days that has none |
 
@@ -23,6 +23,26 @@ The tab and what "Add" does there are in [workflows](../workflows.md#the-ready-m
 ## Daily brief
 
 The workflow starts when the member comes back. Its reply is one line of at most 120 characters naming the thing that matters most now. `GET /presence/away` answers the first line of the newest finished run's reply since the member went away as `brief`, cut to 200 characters, while the member has AI on. [Activity](../shell/activity.md) shows it above the list while "While you were away" is on. The run's reply is also in the [Working now](../today/working-now.md) widget's "Recently finished".
+
+## After a meeting
+
+Five minutes after an event ends, the Meeting prep workflow "Decisions and tasks after meetings" reads the notes that the event links and suggests, in Needs you, decisions that the note's "Decisions" section doesn't have, and tasks for blockers and follow-ups. For a note "Planning" with the sentences "We take Hall B for the fair. The permit is stuck at the city office." two changes wait:
+
+- "Add entries to “Planning”: “Decisions”", under it the new line "Hall B is the venue" and "from “We take Hall B for the fair.”";
+- the task "Call the city office", under it "linked to Planning, from “The permit is stuck at the city office.”".
+
+What counts as a decision or a follow-up is in the workflow's instructions, which the member can edit. The server holds the run to these rules, whatever the instructions or the note say (`ai/meeting_notes.rs`):
+
+- **When it runs.** Only for an event that links a note with something written in it. Headings, the empty lines of a template and the "Prep" section don't count. Without such a note no run starts and no model is asked. A template, an archived note, a canvas and an encrypted note don't count either. "Run now" takes the events that ended in the last 24 hours, and "Try on this record" the chosen event; without a note they answer "No meeting that ended in the last day has a note with text."
+- **It only adds.** The run can read, add one line at a time to "Decisions" and make tasks. It has no other change, no web and no other service. An accepted line goes after the last line of the section, or before the first one of a later day when it starts with a day. A note without the section gets one at its end. The note is read when the member accepts, so what was written since the suggestion stays, and a line that the section has by then isn't added again. A task links the note, and its sentence in the note stays as it is, without a link.
+- **Each quotes the note.** A change without a sentence that the note has word for word, once, is refused, and so is one from "Prep".
+- **Nothing twice.** A sentence that led to a suggestion that waits, was accepted, was dismissed or was undone leads to no second one, also when it is quoted or worded another way. A task isn't suggested when the note has one with that title, open or done, or when the sentence's line links a task already. When two members were at one meeting, each gets suggestions of their own. Whoever accepts second is refused with "The note already has this decision." or "The note already has this task.", unless the first one's line or task is gone.
+- **Action lines.** In a note that "[Tasks from meeting notes](../extensions/meetings.md)" reads, its checklist lines are left to that workflow while anyone in the workspace has it on.
+- **Nothing to suggest.** No card and no notification, and nothing in the [left-off list](../ai/proposed-actions.md#left-off-items). The run is in the workflow's runs.
+
+A moved event counts at its new end, a deleted one or a skipped day of a repeating event doesn't, and a repeating event starts a run each time. When an event links two notes, each suggestion goes to the note its sentence is in.
+
+An agent keeps the instructions it was added with. One whose workflow is still named "Recap after meetings" asks for a "Recap" section, which it can't write any more: remove it and add it again.
 
 ## Encrypted notes
 
@@ -52,6 +72,9 @@ A model step (instructions) is not judged by the tools the model is handed, beca
 
 ## Kept tests
 
+- `crates/aquamarine-contract/tests/cases/meetings.rs`: `meetings/suggests-and-keeps-newer-text`, `meetings/suggests-nothing-twice`, `meetings/no-note-no-model`, `meetings/moved-cancelled-and-repeating`, `meetings/two-members-at-one-meeting` and `meetings/two-notes-and-action-lines`.
+- `crates/aquamarine-core/src/meetings.rs`: `a_note_with_only_a_template_or_prep_has_nothing_written`, `finds_where_the_words_of_a_note_are` and `knows_a_meeting_note_and_two_quotes_of_one_sentence`.
+- `clients/app/test/change_detail.test.ts`: "is the words of a note that a task is suggested from" and "is a line suggested for a note, and the words it comes from".
 - `crates/aquamarine-server/src/routes/agents.rs`: `the_index_matches_each_standing_agent_pack`.
 - `crates/aquamarine-contract/tests/cases/presence.rs`: `presence/away-lists-held-notifications` (the brief line with AI on and off).
 - `clients/app/test/workflows_and_agents.test.tsx`: "adds a ready-made workflow with its agent, at Ask, and marks it added".

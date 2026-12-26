@@ -147,7 +147,7 @@ function eventChanges(store: Store, action: AiAction): string[] {
 
 // A task's fields for the first line, in the order they are read.
 const TASK_TIMES = ["scheduled_at", "due_on", "duration_minutes", "priority"];
-const REST = ["location", "reminder_minutes", "snoozed_until", "assignee", "blocked_by", "parent_id", "project_id", "page_id", "record_refs", "tags", "original_date", "excluded_dates", "timezone", "meeting_url", "notes", "description"];
+const REST = ["location", "reminder_minutes", "snoozed_until", "assignee", "blocked_by", "parent_id", "project_id", "page_id", "record_refs", "source_text", "tags", "original_date", "excluded_dates", "timezone", "meeting_url", "notes", "description"];
 
 // One field of a new task or event, as a row in a list would show it.
 function newField(store: Store | undefined, key: string, value: unknown): string {
@@ -168,6 +168,7 @@ function newField(store: Store | undefined, key: string, value: unknown): string
     case "timezone": return value === store?.timezone ? "" : `${shown} time`;
     case "meeting_url": return "with a meeting link";
     case "notes": return "with notes";
+    case "source_text": return `from “${shown}”`;
     case "description": return "with a description";
     // A field that this app has no words for still shows.
     default: return `${labelOf(key)} ${shown}`;
@@ -213,6 +214,8 @@ export function changeDetail(store: Store, action: AiAction, leaveOut: string[] 
       return event ? linesOf([eventWhen({ ...eventTimes(store, action), recurrence: event.recurrence }, clockOf(store))]) : [];
     }
     default: {
+      // A line suggested from words of the note, and those words.
+      if (action.tool === "notes_upsert" && args.source_text) return linesOf([args.entries].flat().map(String), [newField(store, "source_text", args.source_text)]);
       // A daily note's name is its day.
       if (action.tool.startsWith("notes_")) return [];
       // An extension's record: its days and times.

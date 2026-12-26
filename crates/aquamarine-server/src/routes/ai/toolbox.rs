@@ -27,7 +27,10 @@ use super::history;
 use super::left_off;
 use super::sign_in_offer::{self, OFFER_SIGN_IN, Offer};
 use super::workspace::{self, Writes};
-use super::{existing_records, github, internal, mail, servers, sources, web_fetch, web_search};
+use super::{
+    existing_records, github, internal, mail, meeting_notes, servers, sources, web_fetch,
+    web_search,
+};
 use crate::auth::{self, Session};
 use crate::changes::Maker;
 use crate::json_schema::TOO_MANY_STEPS;
@@ -1468,6 +1471,26 @@ impl Toolbox {
                 "type": "integer", "minimum": 1,
                 "description": "The number in <checkbox_lines> of the line this task comes from. Leave it out for a task from other text and for a subtask with no line of its own",
             });
+        }
+    }
+
+    /// For a run that suggests from a meeting's notes (`meeting_notes`): it
+    /// reads, and proposes only additions, each with the words of the note it
+    /// comes from. Nothing it reads leaves the workspace.
+    pub(super) fn suggesting_from_notes(&mut self) {
+        self.no_outbound();
+        self.tools.retain(|t| {
+            t.name != crate::routes::workflow_sessions::TOOL
+                && (!t.write || (t.extension.is_none() && meeting_notes::may_propose(&t.name)))
+        });
+        for tool in self.tools.iter_mut().filter(|t| t.write) {
+            tool.input_schema["properties"][meeting_notes::SOURCE] = json!({
+                "type": "string",
+                "description": "The sentence of the note this comes from, copied exactly, as it occurs once in the note",
+            });
+            if let Some(required) = tool.input_schema["required"].as_array_mut() {
+                required.push(json!(meeting_notes::SOURCE));
+            }
         }
     }
 

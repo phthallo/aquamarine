@@ -63,9 +63,10 @@ function taskLine(action: AiAction, store: Store | undefined) {
 }
 
 // Arguments no one reads: ids, where a change came from, and the versions of
-// the note and cards it was made from.
+// the note and cards it was made from. The words a line is suggested from are
+// under the change's name.
 const hidden = (key: string, tool: string) => key === "id" || key.endsWith("_id") || key === "source_anchor"
-  || ((key === "version" || key === "card_versions") && tool.startsWith("notes_"));
+  || key === "source_text" || ((key === "version" || key === "card_versions") && tool.startsWith("notes_"));
 
 export const isTask = (action: AiAction) => !action.remote && (action.tool === "tasks_create" || action.tool === "tasks_update");
 

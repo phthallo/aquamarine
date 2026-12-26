@@ -48,7 +48,7 @@ use super::workspace::versions::{self, Overwrite};
 use super::written::Written;
 use super::{
     actions, ask, executor, existing_records, extension_tools, fixed_step, left_off, mail,
-    same_section, servers, sign_in_offer, step, workspace,
+    meeting_notes, same_section, servers, sign_in_offer, step, workspace,
 };
 use crate::auth::Account;
 use crate::params;
@@ -1504,6 +1504,10 @@ async fn prepare(
     {
         tools.handing_off();
     }
+    let from_meeting = run.context.contains_key(meeting_notes::CONTEXT);
+    if from_meeting {
+        tools.suggesting_from_notes();
+    }
     // Last, so that nothing above adds a tool that sends data out, and
     // before `opening`, which reads the run's row.
     let reads = match (keyed, run.workflow_id) {
@@ -1554,7 +1558,8 @@ async fn prepare(
     if !numbered_lines(run).is_empty() {
         tools.numbering_lines();
     }
-    if tools.find("tasks_create").is_some()
+    if !from_meeting
+        && tools.find("tasks_create").is_some()
         && left_off::offered(conn, run.account_id, &run.context).await?
     {
         tools.leaving_off();
@@ -3735,6 +3740,11 @@ async fn handle(
             Value::Object(args) => args,
             _ => Map::new(),
         };
+    }
+    if let Some(refused) =
+        meeting_notes::refusal(conn, ws, reader, &run.context, tool, &args).await?
+    {
+        return Ok(result(&call.id, refused, true));
     }
     let mut tool = tool;
     if tool.action_tool() == "tasks_create" && tool.server.is_none() {
