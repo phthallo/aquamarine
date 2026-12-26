@@ -130,10 +130,14 @@ export function projectEditor(store: Store, id?: string): Promise<string | null>
   });
 }
 
+const MAX_OTHER_NAMES = 20;
+const NAME_LENGTH = 80;
+
 function ProjectEditor(props: { store: Store; project?: Project | undefined; onClose: (saved: string | null) => void }) {
   const [name, setName] = createSignal(props.project?.name || "");
   const [color, setColor] = createSignal(props.project?.color || "blue");
   const [keyword, setKeyword] = createSignal(props.project?.keyword || "");
+  const [otherNames, setOtherNames] = createSignal(props.project?.other_names ?? []);
   const [pageId, setPageId] = createSignal(props.project?.page_id || "");
   const [error, setError] = createSignal("");
 
@@ -148,8 +152,19 @@ function ProjectEditor(props: { store: Store; project?: Project | undefined; onC
       setError(taken);
       return null;
     }
+    // A name still in the box counts too.
+    const typed = document.querySelector<HTMLInputElement>("#project-other-names")?.value.split(",") ?? [];
+    const names = [...otherNames(), ...typed].map((n) => n.trim()).filter((n, i, all) => n && ![title, ...all.slice(0, i)].some((m) => m.toLowerCase() === n.toLowerCase()));
+    if (names.length > MAX_OTHER_NAMES) {
+      setError(`A project can have at most ${MAX_OTHER_NAMES} other names.`);
+      return null;
+    }
+    if (names.some((n) => n.length > NAME_LENGTH)) {
+      setError(`Other names can have at most ${NAME_LENGTH} characters.`);
+      return null;
+    }
     setPageId(linkedPage(props.store, pageId(), title) || "");
-    const attrs = { name: title, color: color(), keyword: keyword().trim() || null, page_id: pageId() || null };
+    const attrs = { name: title, color: color(), keyword: keyword().trim() || null, other_names: names, page_id: pageId() || null };
     let saved: Project | undefined;
     const ok = await attempt(async () => {
       saved = props.project ? await props.store.updateProject(props.project.id, attrs) : await props.store.createProject(attrs);
@@ -189,7 +204,10 @@ function ProjectEditor(props: { store: Store; project?: Project | undefined; onC
       <DialogTitle>{props.project ? "Project" : "New project"}</DialogTitle>
       <form class="stack tight" onSubmit={save}>
         <Field id="project-name" label="Name">
-          <input type="text" id="project-name" maxlength={80} value={name()} onInput={(e) => setName(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.select())} />
+          <input type="text" id="project-name" maxlength={NAME_LENGTH} value={name()} onInput={(e) => setName(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.select())} />
+        </Field>
+        <Field id="project-other-names" label="Other names">
+          <ChipCombobox id="project-other-names" multiple options={[]} value={otherNames()} onChange={setOtherNames} />
         </Field>
         <div class="field">
           <span class="label" id="project-color">Colour</span>

@@ -195,7 +195,10 @@ impl Kind {
                 "(title ILIKE $3 OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE lower(a) = lower($2)))"
             }
             Self::Task | Self::Event => "title ILIKE $3",
-            Self::Project | Self::Routine => "name ILIKE $3",
+            Self::Project => {
+                "(name ILIKE $3 OR EXISTS (SELECT 1 FROM unnest(other_names) n WHERE lower(n) = lower($2)))"
+            }
+            Self::Routine => "name ILIKE $3",
         }
     }
 
@@ -205,7 +208,10 @@ impl Kind {
                 "(lower(title) = lower($2) OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE lower(a) = lower($2)))"
             }
             Self::Task | Self::Event => "lower(title) = lower($2)",
-            Self::Project | Self::Routine => "lower(name) = lower($2)",
+            Self::Project => {
+                "(lower(name) = lower($2) OR EXISTS (SELECT 1 FROM unnest(other_names) n WHERE lower(n) = lower($2)))"
+            }
+            Self::Routine => "lower(name) = lower($2)",
         }
     }
 }

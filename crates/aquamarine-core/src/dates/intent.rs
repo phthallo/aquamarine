@@ -32,6 +32,8 @@ pub struct Project {
     pub name: String,
     #[serde(default)]
     pub keyword: Option<String>,
+    #[serde(default)]
+    pub other_names: Vec<String>,
 }
 
 /// Where a line is read: today on the member's calendar, how they write
@@ -595,6 +597,7 @@ fn core(s: &Settings) -> Vec<super::Project> {
         .map(|p| super::Project {
             name: p.name.clone(),
             keyword: p.keyword.clone(),
+            other_names: p.other_names.clone(),
         })
         .collect()
 }
@@ -1959,36 +1962,33 @@ fn place(sel: &mut Selector, at: usize, lower: &[&str], day: NaiveDate) {
 
 fn project_index(word: &str, s: &Settings) -> Option<usize> {
     let lower = word.to_lowercase();
-    s.projects.iter().position(|p| {
-        p.keyword.as_deref() == Some(lower.as_str())
-            || p.name.to_lowercase().replace(' ', "-") == lower
-    })
+    super::one_named(s.projects.iter().map(|p| {
+        let keyword = p.keyword.as_deref() == Some(lower.as_str());
+        super::Fit::of(keyword, &p.name, &p.other_names, |n| {
+            n.replace(' ', "-") == lower
+        })
+    }))
 }
 
 /// A project named by its words from `lower[at]` on, longest name first:
 /// its index and how many words it takes.
 fn project_at(lower: &[&str], at: usize, s: &Settings) -> Option<(usize, usize)> {
-    let mut best: Option<(usize, usize)> = None;
-    for (index, p) in s.projects.iter().enumerate() {
-        let name: Vec<String> = p
-            .name
-            .to_lowercase()
-            .split_whitespace()
-            .map(str::to_string)
-            .collect();
-        let n = name.len();
-        if n == 0 || at + n > lower.len() {
-            continue;
-        }
-        let same = name
+    let longest = (s.projects.iter())
+        .flat_map(|p| p.other_names.iter().chain([&p.name]))
+        .map(|name| name.split_whitespace().count())
+        .max()?;
+    (1..=longest.min(lower.len() - at)).rev().find_map(|n| {
+        let words: Vec<&str> = lower[at..at + n]
             .iter()
-            .zip(&lower[at..at + n])
-            .all(|(a, b)| a == b.trim_start_matches('@'));
-        if same && best.is_none_or(|(_, m)| n > m) {
-            best = Some((index, n));
-        }
-    }
-    best
+            .map(|w| w.trim_start_matches('@'))
+            .collect();
+        let named = super::one_named(s.projects.iter().map(|p| {
+            super::Fit::of(false, &p.name, &p.other_names, |name| {
+                name.split_whitespace().eq(words.iter().copied())
+            })
+        }));
+        named.map(|index| (index, n))
+    })
 }
 
 /// Words that start a request to see records.
@@ -2177,6 +2177,36 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn a_request_names_a_project_by_another_name() {
+        let project = |id: &str, name: &str, others: &[&str]| Project {
+            id: id.into(),
+            name: name.into(),
+            keyword: None,
+            other_names: others.iter().map(|n| n.to_string()).collect(),
+        };
+        let projects = [
+            project("a", "Home Renovation", &["The Loft", "Shed"]),
+            project("b", "Garden", &["Shed"]),
+        ];
+        let s = Settings {
+            today: NaiveDate::from_ymd_opt(2026, 11, 3).expect("a date"),
+            order: None,
+            projects: &projects,
+        };
+        for (text, wanted) in [
+            ("show tasks in the loft", Some("a")),
+            ("show tasks #the-loft", Some("a")),
+            ("show tasks in shed", None),
+            ("show tasks #shed", None),
+        ] {
+            let read = serde_json::to_value(readings(text, &s)).expect("JSON");
+            let filter = (read.as_array().into_iter().flatten()).find(|r| r["kind"] == "filter");
+            let project = filter.and_then(|r| r["project_id"].as_str());
+            assert_eq!(project, wanted, "{text}: {read}");
+        }
     }
 
     /// Words typed on another day's page. Today is Tuesday 3 November.

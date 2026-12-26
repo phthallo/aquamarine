@@ -240,13 +240,14 @@ describe("parseLine", () => {
     const store = {
       timezone: prefs.timezone,
       pref: (key: string) => prefs[key],
-      projects: new Map([["p-1", { id: "p-1", name: "Work", keyword: "work" }], ["p-2", { id: "p-2", name: "Old", keyword: "old", archived_at: "2026-01-01" }]]),
+      projects: new Map([["p-1", { id: "p-1", name: "Work", keyword: "work", other_names: ["Day Job"] }], ["p-2", { id: "p-2", name: "Old", keyword: "old", archived_at: "2026-01-01" }]]),
       assignable: [{ user_id: "u-1", name: "Ann Lee" }, { user_id: "u-2", name: "Sam Ng" }]
     } as unknown as Store;
     const task = await parseLine(store, "Call Bob 4/12 at 5pm @work @ann");
     // 5pm in Sydney in December is 6am UTC.
     expect(task).toMatchObject({ title: "Call Bob", due_on: "2026-12-04", scheduled_at: "2026-12-04T06:00:00.000Z", project_id: "p-1", assignee_id: "u-1" });
     expect((await parseLine(store, "Fix it #old")).project_id).toBeNull();
+    expect((await parseLine(store, "Fix it #day-job")).project_id).toBe("p-1");
     const event = await parseLine(store, "CS101 every mon and wed 10-11:30am", "event");
     expect(event).toMatchObject({ title: "CS101", duration_minutes: 90, repeat: "FREQ=WEEKLY;BYDAY=MO,WE", recurrence: null });
     expect(event).not.toHaveProperty("assignee_id");

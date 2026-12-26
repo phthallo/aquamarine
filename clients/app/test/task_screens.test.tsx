@@ -242,6 +242,41 @@ describe("project form", () => {
     expect(server.state.projects[0].archived_at).toBeNull();
   });
 
+  it("saves other names once without the project's own name, and stays open over the limits", async () => {
+    const { store, server } = await storeWith({ projects: [{ id: "pr1", name: "Home", color: "blue", position: 0, archived_at: null, other_names: ["The Loft"] }] });
+    const closed = projectEditor(store, "pr1");
+    await wait(0);
+    const dialog = document.querySelector<HTMLElement>(".project-editor")!;
+    const chips = () => [...dialog.querySelectorAll("#project-other-names-field .chip")].map((c) => c.textContent);
+    const type = (text: string) => {
+      const input = dialog.querySelector<HTMLInputElement>("#project-other-names")!;
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    };
+    const submit = () => dialog.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    const problem = () => dialog.querySelector(".form-error")?.textContent;
+    expect(chips()).toEqual(["The Loft"]);
+
+    type("x".repeat(81));
+    submit();
+    await vi.waitFor(() => expect(problem()).toBe("Other names can have at most 80 characters."));
+    const remove = [...dialog.querySelectorAll<HTMLButtonElement>("#project-other-names-field .chip-remove")];
+    remove[remove.length - 1].click();
+    type(`${Array.from({ length: 20 }, (_, i) => `N${i}`).join(",")},`);
+    submit();
+    await vi.waitFor(() => expect(problem()).toBe("A project can have at most 20 other names."));
+    for (let i = 0; i < 20; i++) dialog.querySelector<HTMLInputElement>("#project-other-names")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true }));
+    expect(chips()).toEqual(["The Loft"]);
+
+    for (const name of ["the loft", "HOME", "Кухня"]) type(name);
+    dialog.querySelector<HTMLInputElement>("#project-other-names")!.value = " Den";
+    submit();
+    expect(await closed).toBe("pr1");
+    await store.flush();
+    expect(server.state.projects[0].other_names).toEqual(["The Loft", "Кухня", "Den"]);
+  });
+
   it("stays open with the typed values and the reason when the server refuses a new project", async () => {
     let refuse = true;
     const { store, server } = await storeWith({}, (server) => (async (url: string, init?: RequestInit) => {

@@ -69,7 +69,7 @@ The rules run in this order on the whole text. Each match is removed from the ti
 | "1.5h", "2 hr", "2 hrs", "2 hours" | Length in hours, turned into minutes |
 | "!low", "!med", "!medium", "!high" | Priority 1, 2, 2, 3 |
 | "!", "!!", "!!!" as a word by itself | Priority 1, 2, 3 |
-| "#word" | The active project whose keyword or name (spaces as hyphens) is "word"; if none, the tag "word" |
+| "#word" | The active project whose keyword, name or other name (spaces as hyphens) is "word"; if none, the tag "word" |
 | "5pm", "at 5pm", "5:30 pm", "3p", "9:30a", "12am" | Clock time. 12am is midnight; "13pm" is not a time. |
 | "at 9:30", "15:00", "@ 9:30" | Clock time; a one-digit hour from 1 to 6 is afternoon ("at 2:30" is 14:30), "02:30" is as written |
 | "@ 5", "3ish", "at 3" at the end of a clause or before a day | Clock time; 1 to 7 is afternoon or evening |
@@ -87,7 +87,7 @@ The rules run in this order on the whole text. Each match is removed from the ti
 | "next week", "nxt wk" | Due on the Monday of next week |
 | "in 3 days", "in a week", "in two wks" | Due that many days or weeks from today |
 | "by 15", "due 15th" | Due on that day of this month, or of next month if it has passed. Days after 28 count as 28. |
-| "@word" | The active project whose keyword or name (spaces as hyphens) is "word"; the words after it stay in the title |
+| "@word" | The active project whose keyword, name or other name (spaces as hyphens) is "word"; the words after it stay in the title |
 | "@ the office", "@home" | Location, to the end of the line or the next comma, or the project whose full name that is. Needs a space or the start of the line before the "@", so an email address is left alone. |
 
 A clock time without a date schedules the task today and sets no due date, unless the time goes with a day already gone. A day with a clock time sets the due date and schedules the task on that day at that time, however the two are written ("tomorrow 7pm", "7pm tomorrow", "at 7pm, tomorrow"). If a project has the keyword or name, its hashtag sets the project; a second project hashtag replaces the first. A word that only leads to the date is taken out of the title with it: "by", "due", "on", "this" before a weekday, "for" when the date ends the title, and "to" after a word such as "moved". "library books back by monday" gives "library books back", and "moved the plumber to friday" gives "moved the plumber". After "until", "till", "before", "after", "from", "no later than" and a "to" or "for" that stays, the date stays in the title too, and is still set: "don't pay the invoice until friday", "essay before friday", "start diet from monday", "move the plumber to friday". Brackets around the date go too, and so does the comma or dash before a word that was taken out at the end of the title. The word stays when it belongs to the rest of the title, as in "stand by friday", "log on tomorrow", "turn the heating on tomorrow", "lights on 5pm", "what to look for tomorrow" and "rent is due friday". If everything in the title is read, the original text stays as the title: typing only "tomorrow" gives the title "tomorrow" and a due date.
@@ -175,7 +175,7 @@ The same parser also says what else a typed line could be for, as a list of read
 
 **History and undo.** No undo. A field the parse filled is changed by hand.
 
-**Containers.** A hashtag chooses a project by its keyword or name ([projects](projects.md)).
+**Containers.** A hashtag chooses a project by its keyword, name or other names ([projects](projects.md)).
 
 **Archived and locked state.** Archived projects are not matched.
 
