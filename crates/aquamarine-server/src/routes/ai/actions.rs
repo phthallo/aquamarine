@@ -24,7 +24,7 @@ use crate::changes::Maker;
 use crate::params::{self, Params};
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
-use crate::routes::tasks::Ws;
+use crate::routes::tasks::{self, Ws};
 use crate::{ApiError, AppState, time};
 
 pub(super) mod reply;
@@ -67,7 +67,7 @@ fn columns() -> String {
     format!(
         "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
          a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
-         a.page_updated_at, a.read_on_device, a.wait_reason, a.depends_on, \
+         a.page_updated_at, a.suggested, a.read_on_device, a.wait_reason, a.depends_on, \
          a.send_started_at, a.moved_with, {} AS moves, s.name AS server_name, s.preset AS server_preset, \
          s.url AS server_url, (SELECT w.name FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
@@ -123,6 +123,8 @@ pub(super) struct Action {
     client: Option<String>,
     created_at: NaiveDateTime,
     page_updated_at: Option<NaiveDateTime>,
+    /// An outside agent on the level Suggest asked for it.
+    suggested: bool,
     /// A device run made it from what the device sent: `page_updated_at`
     /// is then its note's or record's as the device read it.
     read_on_device: bool,
@@ -190,6 +192,11 @@ impl Action {
         }
         id_in(self.result.as_ref())
             .or_else(|| id_in(Some(&self.arguments)).filter(|_| self.tool == "notes_create"))
+    }
+
+    /// The outside agent whose suggestion this is.
+    pub(super) fn suggested_by(&self) -> Option<&str> {
+        self.client.as_deref().filter(|_| self.suggested)
     }
 
     pub(super) fn remote(&self) -> bool {
@@ -638,11 +645,11 @@ async fn index(
             "a.created_at, a.id",
         ),
         Some("proposed") => (
-            "a.ai_run_id IS NOT NULL AND a.status = 'proposed'".into(),
+            "(a.ai_run_id IS NOT NULL OR a.suggested) AND a.status = 'proposed'".into(),
             "a.created_at DESC, a.id DESC",
         ),
         Some("undoable") => (
-            "a.ai_run_id IS NOT NULL AND a.status = 'applied' AND a.undo IS NOT NULL \
+            "(a.ai_run_id IS NOT NULL OR a.suggested) AND a.status = 'applied' AND a.undo IS NOT NULL \
              AND a.undo <> 'null'::jsonb AND a.applied_at > $3"
                 .into(),
             "a.created_at DESC, a.id DESC",
@@ -767,11 +774,12 @@ async fn require_ai<C: Controller>(
             Err(_) => return require_ai_enabled(&ctx.user),
         }
     }
-    // A booking request from a published page came from no model either.
+    // A booking request from a published page came from no model either, and
+    // an outside agent runs without the app's AI.
     let fixed: i64 = sqlx::query_scalar(&format!(
-        "SELECT COUNT(*) FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
+        "SELECT COUNT(*) FROM ai_actions a LEFT JOIN ai_runs r ON r.id = a.ai_run_id \
          WHERE a.id = ANY($1) AND a.user_id = $2 AND a.account_id = $3 \
-         AND ((r.workflow_id IS NOT NULL AND {}) OR r.context ? $4)",
+         AND (a.suggested OR (r.workflow_id IS NOT NULL AND {}) OR r.context ? $4)",
         fixed_step::RUN_IS_FIXED
     ))
     .bind(&named)
@@ -1018,6 +1026,18 @@ async fn decide_half<C: Controller>(
     {
         return Ok(Outcome::Refused(reply::FROM_ITS_CARD.of(sends).into()));
     }
+    if matches!(step, Step::Apply { .. })
+        && proposed
+        && let Some(now) = suggestion_stale(conn, action, &ws).await?
+    {
+        sqlx::query("UPDATE ai_actions SET page_updated_at = $2 WHERE id = $1")
+            .bind(action.id)
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
+        let body = reload(conn, action.id).await?.json(ctx.zone);
+        return Ok(Outcome::Kept(SUGGESTION_STALE.into(), body));
+    }
     // Unlike the check below, the base stays: the run never read the record
     // as it is now, so the change cannot be accepted after it changed.
     if matches!(step, Step::Apply { .. })
@@ -1029,6 +1049,7 @@ async fn decide_half<C: Controller>(
     if matches!(step, Step::Apply { .. })
         && proposed
         && !action.read_on_device
+        && !action.suggested
         && let Some(now) = changed_since(conn, action, ctx.account.id).await?
     {
         sqlx::query("UPDATE ai_actions SET page_updated_at = $2 WHERE id = $1")
@@ -1063,8 +1084,10 @@ async fn decide_half<C: Controller>(
                 user_name: &ctx.user.name,
                 zone: ctx.zone,
                 full_session: ctx.session.full(),
-                // The member accepts it, but the app's own AI proposed it.
-                maker: Maker::agent(),
+                // The member accepts it, but someone else proposed it.
+                maker: action
+                    .suggested_by()
+                    .map_or_else(Maker::agent, Maker::mcp_client),
             };
             let before = match page_of(action) {
                 Some(page) => record_updated_at(conn, ctx.account.id, page).await?,
@@ -1073,6 +1096,7 @@ async fn decide_half<C: Controller>(
             let applied = executor::apply(conn, action, &ws, (*sealed)?, &by).await;
             if applied.is_ok() {
                 carry_siblings(conn, action, ctx.account.id, before).await?;
+                carry_suggestions(conn, action, ctx.account.id).await?;
                 super::auto_offer::after_accept(conn, action.ai_run_id).await?;
             }
             applied
@@ -1163,6 +1187,99 @@ async fn applied_dependent(
 pub(crate) const UNDO_KEPT: chrono::TimeDelta = chrono::TimeDelta::hours(24);
 
 const STALE: &str = "The note changed since this edit was proposed. Check the changes again.";
+
+const SUGGESTION_STALE: &str =
+    "This record changed since the change was suggested. Check the change again.";
+
+/// The table of the record that a suggested change names by `id`.
+fn suggested_table(tool: &str) -> &'static str {
+    match tool.split('_').next() {
+        Some("notes") => "pages",
+        Some("tasks") => "tasks",
+        Some("projects") => "projects",
+        Some("routines") => "routines",
+        Some("events") => "calendar_events",
+        _ => "extension_records",
+    }
+}
+
+/// The `updated_at` of the record that `tool` with `args` changes, locked
+/// until the transaction ends. `None` for a create, and for text that is
+/// only added to a note, which replaces nothing.
+pub(super) async fn suggestion_base(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    tool: &str,
+    args: &Value,
+) -> Result<Option<NaiveDateTime>, ApiError> {
+    if toolbox::adds_to_note(tool) {
+        return Ok(None);
+    }
+    let text = args.get("id").map(params::to_s).unwrap_or_default();
+    let Ok(id) = Uuid::parse_str(text.trim()) else {
+        return Ok(None);
+    };
+    let table = suggested_table(tool);
+    if table == "tasks" {
+        // The order every write to tasks locks them in.
+        let closes = tool == "tasks_complete" || tasks::closes(args.get("status"));
+        tasks::lock_for_move(conn, ws, &text, args.get("parent_id"), closes).await?;
+    }
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT updated_at FROM {table} WHERE account_id = $1 AND id = $2 FOR UPDATE"
+    ))
+    .bind(ws.account_id)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?)
+}
+
+/// The `updated_at` of a suggested change's record when it isn't the one
+/// the change was suggested for.
+async fn suggestion_stale(
+    conn: &mut PgConnection,
+    action: &Action,
+    ws: &Ws,
+) -> Result<Option<NaiveDateTime>, ApiError> {
+    if !action.suggested {
+        return Ok(None);
+    }
+    let now = suggestion_base(conn, ws, &action.tool, &action.arguments).await?;
+    Ok(now.filter(|now| action.page_updated_at.is_some_and(|base| base != *now)))
+}
+
+/// After the suggestion `applied` changed its record, the same agent's other
+/// waiting changes to the record, made for it as it was before, are checked
+/// against it as it is now. One that replaces a note's text is not: it would
+/// undo what was just saved.
+async fn carry_suggestions(
+    conn: &mut PgConnection,
+    applied: &Action,
+    account: Uuid,
+) -> Result<(), ApiError> {
+    let (true, Some(record), Some(base)) =
+        (applied.suggested, page_of(applied), applied.page_updated_at)
+    else {
+        return Ok(());
+    };
+    let table = suggested_table(&applied.tool);
+    sqlx::query(&format!(
+        "UPDATE ai_actions a SET page_updated_at = x.updated_at FROM {table} x \
+         WHERE x.account_id = $2 AND x.id = $3 AND a.account_id = $2 AND a.id <> $1 \
+         AND a.suggested AND a.status = 'proposed' AND a.page_updated_at = $4 \
+         AND a.session_id = (SELECT session_id FROM ai_actions WHERE id = $1) \
+         AND lower(trim(a.arguments->>'id')) = $3::text \
+         AND NOT (a.tool = 'notes_update' AND a.arguments ? 'body') \
+         AND a.tool NOT IN ('notes_replace_section', 'notes_edit_canvas')"
+    ))
+    .bind(applied.id)
+    .bind(account)
+    .bind(record)
+    .bind(base)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
 
 /// Whether accepting `tool` with `args` replaces text of a note that the
 /// user may have changed since. An append only adds.

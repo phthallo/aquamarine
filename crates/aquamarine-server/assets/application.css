@@ -243,6 +243,14 @@ button.link:hover { text-decoration: underline; }
 .field label, label.label { font-size: 13px; font-weight: 500; color: var(--ink-2); }
 .field .error { color: var(--danger); font-size: 13px; }
 .field .hint { font-size: 13px; }
+/* The access choices on the OAuth connect page (mcp_oauth.rs). */
+.pick { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.picks { margin: 0; padding: 0; border: 0; }
+.picks legend { padding: 0; font-size: 13px; font-weight: 500; color: var(--ink-2); }
+.picks > summary { min-height: 44px; line-height: 44px; }
+.pick-area { flex-direction: row; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.pick-area select { width: auto; min-width: 160px; min-height: 44px; }
+.picks ~ :is(.btn, .btn-primary) { min-height: 44px; }
 input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea {
   width: 100%;
   min-height: var(--btn-h);

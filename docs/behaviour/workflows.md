@@ -432,10 +432,12 @@ The run is told the change: "This run started because your presence changed as l
 
 An outside client is a limited API token or an MCP client. A workflow with the start "An outside client asks" can be started by one that has the permission to run workflows. The member sets the permission when the client connects:
 
-- Settings, "Sign-in and devices", "Apps and tokens", "Add device token", "Limited access": under "Workflows", the checkboxes "Start" and "Propose".
-- The page an MCP client shows when it connects, before "Allow": "Start workflows that allow it" and "Propose workflows for you to review".
+- Settings, "Sign-in and devices", "Apps and tokens", in the client's row or when adding a token: "Add exception", "Workflows".
+- The page an MCP client shows when it connects, before "Allow": "Exceptions by area", "Workflows".
 
-Both are unticked at first, so a client has neither unless the member ticks it. A client's permissions cannot be changed after it connects. To change them, sign the client out under "Apps and tokens" and connect it again. A token that carries keys to encrypted collections and an extension's token cannot ask or propose, whatever permissions they hold.
+Suggest lets it propose workflows for the member to review. Change also lets it start those that allow it.
+
+It is None at first, whatever the client's main level. The member can change it later in the client's row, and the change holds from the client's next request. A token that carries keys to encrypted collections and an extension's token cannot ask or propose, whatever permissions they hold.
 
 **What the client can do.** It names a workflow by its name or id, and may send text of up to 2,000 characters. The run reads that text as information from the client, not as instructions. The client reads the workflows it may ask with `workflows_list` (each has `can_run`) and starts one with `workflows_run`. The member sees the run in the workflow's runs list, headed "Today at 07:00. Asked by Claude". Its changes are made by the app's AI, so they start no other workflow, and the loop flag does not count the run.
 

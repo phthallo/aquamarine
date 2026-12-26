@@ -488,9 +488,8 @@ pub(crate) async fn restored_encryption(
 pub(crate) fn known_scopes(scopes: &Value) -> bool {
     scopes.as_array().is_some_and(|scopes| {
         scopes.iter().all(|s| {
-            s.as_str().is_some_and(|s| {
-                crate::auth::known_scope(s) && !crate::auth::OUTSIDE_SCOPES.contains(&s)
-            })
+            s.as_str()
+                .is_some_and(|s| crate::auth::known_scope(s) && !crate::auth::outside_scope(s))
         })
     })
 }

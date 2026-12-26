@@ -1529,15 +1529,13 @@ resource_metadata=...`.
   `Workflow:`, also in look-alike letters, answers 400
   `invalid_client_metadata`, and a client id signed before that check has
   its name cleaned again when it is used)
-- [x] GET /oauth/authorize (consent page, after sign-in; three unticked
-  boxes: `publish` "Also let it publish and unpublish notes",
-  `run_workflows` "Start workflows that allow it" and `propose_workflows`
-  "Propose workflows for you to review")
+- [x] GET /oauth/authorize (consent page, after sign-in: `level` with Read,
+  Suggest, selected, and Change; `area_<key>` for each exception; and
+  `share_context`)
 - [x] POST /oauth/authorize (allow or cancel; codes live in memory for 10
-  minutes; the token gets `MCP_SCOPES` plus `publish:notes`,
-  `run:workflows` and `propose:workflows` only for the boxes sent as `1`.
-  A token's scopes are not changed later: sign the client out and connect
-  it again. Case `mcp/oauth-sign-in`)
+  minutes; the token gets the scopes of the level and its exceptions
+  (`src/access.rs`), and a form without a level gets Suggest. Case
+  `mcp/oauth-sign-in`)
 - [x] POST /oauth/token (authorization_code with S256 PKCE; answers a
   device token bound to the workspace, no refresh token)
 

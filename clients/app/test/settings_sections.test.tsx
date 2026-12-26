@@ -55,47 +55,35 @@ describe("settings sections", () => {
     el.querySelector<HTMLButtonElement>(".secret button")!.click();
     expect(writeText).toHaveBeenCalledWith("tok-d2");
     vi.unstubAllGlobals();
-    expect(rowOf(el, "Phone").querySelector("button")!.textContent).toBe("Sign out");
+    const agent = [...el.querySelectorAll<HTMLElement>(".agent")].find((a) => a.querySelector(".agent-label")!.textContent === "Phone")!;
+    expect(button(agent, "Sign out")).toBeTruthy();
   });
 
-  it("makes a device token with full access by default, or with only the chosen scopes", async () => {
+  it("adds a token on Suggest, or with the level and the exceptions picked", async () => {
     const { el, server, show } = await open();
     await show("Sign-in and devices");
     const field = () => el.querySelector<HTMLInputElement>('[aria-label="Add a device token"]')!;
     const form = () => field().form!;
     const posted = () => server.state.requests.filter((r) => r.path === "/settings/devices" && r.method === "POST").map((r) => r.body);
-    const check = (group: string, box: string) => {
-      const input = [...el.querySelectorAll(`[aria-label="${group}"] label`)].find((l) => l.textContent!.trim() === box)!.querySelector("input")!;
-      input.checked = !input.checked;
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-    };
+    const pick = (group: string, level: string) => button(form().querySelector<HTMLElement>(`[role="group"][aria-label="${group}"]`)!, level).click();
+    type(field(), "Claude");
+    expect(form().querySelector('[aria-label="Access"] [aria-pressed="true"]')!.textContent).toBe("Suggest");
+    submit(form());
+    await tick();
+    expect(posted()[0]).toEqual({ name: "Claude", access: { level: "suggest", areas: {} } });
 
     type(field(), "Phone");
+    pick("Access", "Full access");
     submit(form());
     await tick();
-    expect(posted()[0].scopes).toBeUndefined();
+    expect(posted()[1]).toEqual({ name: "Phone" });
 
-    type(field(), "Widget");
-    check("Access", "Limited access");
+    type(field(), "Nothing");
+    pick("Access", "None");
     submit(form());
     await tick();
-    expect(posted()).toHaveLength(1);
+    expect(posted()).toHaveLength(2);
     expect(form().querySelector("[role=alert]")!.textContent).toBe("Choose at least one kind of access.");
-    check("Notes", "Read");
-    check("Calendar", "Change");
-    // Workflows is laid out as the families are: its name, then its boxes.
-    const groups = [...form().querySelectorAll<HTMLElement>("[role=group]")];
-    expect(groups.map((g) => [g.getAttribute("aria-label"), g.firstElementChild!.textContent, g.className])).toEqual(
-      ["Notes", "Calendar", "Extensions", "Workflows"].map((name) => [name, name, "row"])
-    );
-    check("Workflows", "Start");
-    check("Workflows", "Propose");
-    submit(form());
-    await tick();
-    expect(posted()[1].scopes).toEqual(["read:notes", "read:calendar", "write:calendar", "run:workflows", "propose:workflows"]);
-    const row = rowOf(el, "Widget");
-    expect(row.querySelector("summary")!.textContent).toBe("Limited to 3 areas");
-    expect([...row.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["notes (read)", "calendar (read and change)", "workflows (run and propose)"]);
   });
 
   // The Workflows group of Models and tools, under fake timers.

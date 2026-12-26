@@ -205,7 +205,7 @@ If that text was changed after the assistant proposed the edit, accepting is ref
 | Accept 2 (some unticked) | Applies only the ticked ones. | Same. |
 | Remote action | Accept only, no undo. | No effect. |
 | Encrypted workspace | Only new notes and appends to notes are offered, sealed on accept; events are sealed on accept. | No effect. |
-| MCP client | Its writes are recorded as applied actions the user can undo in the app. | No effect. |
+| MCP client | Its writes are recorded as applied actions the user can undo in the app. Where its level is Suggest they [wait](#suggestions-of-outside-agents). | No effect. |
 | Narrow window, web | Same. | No effect. |
 
 ## Cancel and interrupt
@@ -267,6 +267,16 @@ The reason shows as the step's result: "It is saved once nobody has the record o
 A job tries the waiting writes every minute. When the record is free, it takes the record's lock for the write's run and saves the write. The saved write then gets a [change mark](change-marks.md) like any other change. If the record changed while the write waited (any change not made by an agent), or the write has waited over 24 hours, it is not saved. It becomes a proposal instead: a suggestion with a hollow diamond mark that also shows under Needs you.
 
 The app counts a note as open and reported while the member uses it, so a write never lands above the viewport. Not covered: changes the app applies itself to encrypted notes (they happen on the device), and `notes_append` by date. Tests: contract cases `marks/an-open-note-holds-an-agents-write`, `marks/a-note-changed-while-held-gets-a-proposal` and `marks/a-locked-note-waits-for-the-other-run`, and the unit tests in `crates/aquamarine-server/src/routes/ai/etiquette.rs`.
+
+## Suggestions of outside agents
+
+An MCP client whose level in an area is Suggest ([API tokens](../external/api-tokens.md)) leaves a waiting change instead of a write. It is a card of its own in Needs you, headed by the client's name, and shows where it applies as the assistant's proposals do. Its text is shown as text.
+
+- **Accept** applies it, marked as the client's. When its record was saved after the change was suggested, accepting is refused once with "This record changed since the change was suggested. Check the change again." and the change stays; accepting it again applies it to the record as it is now. Text that is only added to a note (`notes_append`, `notes_upsert`) isn't checked. Accepting one of a client's changes to a record leaves its other changes to that record good, except one that replaces a note's text.
+- **Dismiss** and **Undo** work as for the assistant's proposals. An accepted suggestion also shows under "Changes they made".
+- Deciding one needs no "Use AI": no model of the app had a part in it.
+- Only the member whose token it was sees or decides it, and only in its workspace. No token can.
+- Nothing waits for an end-to-end encrypted collection: the suggestion is refused.
 
 ## Left-off items
 

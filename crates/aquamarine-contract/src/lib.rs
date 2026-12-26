@@ -631,6 +631,13 @@ impl Workspace<'_> {
     pub fn scoped(&self, scopes: &[&str]) -> Result<String, String> {
         self.env.session(self.identity_id, Some(scopes), None)
     }
+
+    /// The token that `POST /settings/devices` makes from `body`.
+    pub fn create_token(&self, body: Value) -> Result<String, String> {
+        let made = self.made("POST", "/settings/devices", body)?;
+        let token = made["token"].as_str().map(str::to_string);
+        token.ok_or_else(|| "no token".into())
+    }
 }
 
 /// A server-sent event stream left open while a case makes other calls.

@@ -1,5 +1,5 @@
 import type {
-  Answer, AskSettings, Autoplan, Calendar, CalendarEvent, CalendarFeed, Change, Device, EarlierEvents, FocusSession, FocusThen, GoogleCalendars, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
+  AgentAccess, Answer, AskSettings, Autoplan, Calendar, CalendarEvent, CalendarFeed, Change, Device, EarlierEvents, FocusSession, FocusThen, GoogleCalendars, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
   SearchResults, SignInMethodList, StoredAttachment, StoredAttachmentVersion, TagUse, Task, Today, Webhook
 } from "./types";
 import type { PageVersion, PageVersionText, RunAgain } from "./types";
@@ -722,7 +722,8 @@ export class Api {
   // Every session of the signed-in identity; the one making the request has `current`.
   devices() { return this.get<Device[]>("/settings/devices"); }
   // The token is in this answer only. Without scopes it has full access.
-  createDevice(name: string, scopes?: string[]) { return this.post<Device>("/settings/devices", { name, scopes }); }
+  createDevice(name: string, access: AgentAccess) { return this.post<Device>("/settings/devices", { name, ...(access.level !== "full" && { access }) }); }
+  changeAccess(id: string, access: AgentAccess) { return this.patch<Device>(`/settings/devices/${id}`, { access }); }
   deleteDevice(id: string) { return this.delete(`/settings/devices/${id}`); }
   shareContext(id: string, share: boolean) { return this.patch<void>(`/settings/devices/${id}`, { share_context: share }); }
   runners() { return this.get<Runner[]>("/settings/runners"); }

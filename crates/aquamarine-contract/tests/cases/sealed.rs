@@ -1321,7 +1321,7 @@ fn key_token_create(env: &Env) -> Outcome {
              read:calendar, write:calendar, with at least one read scope, for a token that carries keys",
         )?;
     let made = token.send(&ws)?;
-    env.expect(&made, "settings_devices_create_key_token")?;
+    env.expect_free(&made, "settings_devices_create_key_token", &["access"])?;
     made.same("/carries_keys", json!(true))?;
     made.same(
         "/collection_keys",

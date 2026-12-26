@@ -11,6 +11,8 @@ const device = (id: string, kind: string, extra: Record<string, unknown> = {}) =
   id, kind, name: null, user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-12-01T10:00:00Z", current: false, ...extra
 });
 
+const key = (el: HTMLElement, name: string) => { el.focus(); el.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true })); };
+
 describe("sign-in and devices", () => {
   it("names browsers by browser and system, puts this one first, and folds extension tokens apart", async () => {
     const server = fakeServer({
@@ -60,6 +62,61 @@ describe("sign-in and devices", () => {
     count.click();
     expect(list.open).toBe(true);
     expect(getAllByRole("listitem").map((li) => li.textContent)).toEqual(["notes (read and change)", "calendar (read)", "recipes extension (read)", "workflows (run)", "browser tasks (run)", "saved themes (add)"]);
+    store.stop();
+  });
+
+  it("shows an agent's use and level in its row, and opens to its access without closing on a change", async () => {
+    const server = fakeServer({
+      devices: [
+        device("d1", "device", { name: "Claude <b>", last_used_at: new Date().toISOString(), access: { level: "suggest", areas: { calendar: "read" } } }),
+        device("d2", "device", { name: "Script", access: { level: "none", areas: { tasks: "change" } } }),
+        device("d3", "device", { name: "Laptop" })
+      ]
+    });
+    const sent: unknown[] = [];
+    let refuse = false;
+    const fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PATCH" && String(url).includes("/settings/devices/")) {
+        sent.push(JSON.parse(String(init.body)).access);
+        if (refuse) return new Response(JSON.stringify({ error: "no" }), { status: 403 });
+      }
+      return server.fetch(String(url), init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const { container, findByText } = render(() => <Devices store={store} />);
+    await findByText("Claude <b>");
+    const agents = [...container.querySelectorAll<HTMLDetailsElement>("details.agent")];
+    expect(agents.map((a) => [...a.querySelectorAll("summary span:not(.agent-name)")].map((s) => s.textContent))).toEqual([
+      ["Claude <b>", "used just now", "Suggest, 1 exception"],
+      ["Script", "never used", "Limited to 1 area"]
+    ]);
+    const [claude] = agents;
+    claude.open = true;
+    const press = (group: string, level: string) => [...claude.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${group}"] button`)].find((b) => b.textContent === level)!.click();
+    const chosen = (group: string) => claude.querySelector(`[role="group"][aria-label="${group}"] [aria-pressed="true"]`)?.textContent;
+
+    press("Access", "Read");
+    await vi.waitFor(() => expect(sent).toEqual([{ level: "read", areas: { calendar: "read" } }]));
+    claude.querySelector<HTMLButtonElement>('[aria-label="Remove the exception for Calendar"]')!.click();
+    await vi.waitFor(() => expect(sent[1]).toEqual({ level: "read", areas: {} }));
+    expect(claude.isConnected && claude.open).toBe(true);
+    expect(claude.querySelector("summary > .hint")!.textContent).toBe("Read");
+
+    // An added exception sends nothing until its level is picked.
+    const trigger = [...claude.querySelectorAll("button")].find((b) => b.textContent === "Add exception")!;
+    key(trigger, "Enter");
+    const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === "Publishing") ?? Promise.reject(new Error("no Publishing")));
+    key(item, "Enter");
+    await vi.waitFor(() => expect(chosen("Publishing")).toBe("None"));
+    expect(sent).toHaveLength(2);
+    press("Publishing", "Suggest");
+    await vi.waitFor(() => expect(sent[2]).toEqual({ level: "read", areas: { publishing: "suggest" } }));
+
+    refuse = true;
+    press("Access", "Change");
+    expect(chosen("Access")).toBe("Change");
+    await vi.waitFor(() => expect(chosen("Access")).toBe("Read"));
     store.stop();
   });
 

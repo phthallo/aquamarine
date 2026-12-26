@@ -26,31 +26,19 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::access::{AREAS, Access, Area, Level};
 use crate::browser::{Browser, esc, html, redirect};
 use crate::params::Params;
 use crate::verifier::Verifier;
 use crate::{ApiError, AppState, auth, site, time, token};
 
-/// What a token made here may do: every scope an MCP tool checks.
-/// `publish:notes`, `run:workflows`, `propose:workflows` and
-/// `read:workspace` are added only when the user ticks them.
-const MCP_SCOPES: &[&str] = &[
-    "read:notes",
-    "write:notes",
-    "read:tasks",
-    "write:tasks",
-    "read:projects",
-    "read:routines",
-    "write:routines",
-    "read:calendar",
-    "write:calendar",
-    "read:extensions",
-    "write:extensions",
+/// The main levels the consent page offers. A token made here has the scopes
+/// of the level and its exceptions (`access.rs`).
+const LEVELS: &[(Level, &str)] = &[
+    (Level::Read, "Read"),
+    (Level::Suggest, "Suggest"),
+    (Level::Change, "Change"),
 ];
-const PUBLISH_SCOPE: &str = "publish:notes";
-/// Like `publish:notes`, each added only when the user ticks it.
-const RUN_SCOPE: &str = "run:workflows";
-const PROPOSE_SCOPE: &str = "propose:workflows";
 /// Also turns on Share context for the token, so `context_now` answers.
 const CONTEXT_SCOPE: &str = "read:workspace";
 const CLIENT_PURPOSE: &str = "mcp_oauth_client";
@@ -105,10 +93,47 @@ pub(crate) fn challenge(headers: &HeaderMap, error: ApiError) -> Response {
     response
 }
 
-fn scopes_supported() -> Vec<&'static str> {
-    let mut scopes = MCP_SCOPES.to_vec();
-    scopes.extend([PUBLISH_SCOPE, RUN_SCOPE, PROPOSE_SCOPE, CONTEXT_SCOPE]);
+/// The areas a client may be given here.
+fn offered() -> impl Iterator<Item = &'static Area> {
+    AREAS
+        .iter()
+        .filter(|area| !matches!(area.key, "browser" | "workspace" | "settings"))
+}
+
+fn scopes_supported() -> Vec<String> {
+    let mut scopes: Vec<String> = Vec::new();
+    for level in [Level::Read, Level::Suggest, Level::Change] {
+        let areas = offered()
+            .filter(|area| area.levels().contains(&level))
+            .map(|area| (area.key.to_string(), level))
+            .collect();
+        let all = Access {
+            level: Level::None,
+            areas,
+        };
+        for scope in all.scopes(&[], false).unwrap_or_default() {
+            if !scopes.contains(&scope) {
+                scopes.push(scope);
+            }
+        }
+    }
+    scopes.push(CONTEXT_SCOPE.into());
     scopes
+}
+
+/// The access chosen on the consent page. A form without a level gets the
+/// one the page selects first.
+fn chosen(params: &Params) -> Access {
+    let level = Level::parse(&params.text("level"))
+        .filter(|level| LEVELS.iter().any(|(offered, _)| offered == level))
+        .unwrap_or(Level::Suggest);
+    let areas = offered()
+        .filter_map(|area| {
+            let sent = Level::parse(&params.text(&format!("area_{}", area.key)))?;
+            Some((area.key.to_string(), sent))
+        })
+        .collect();
+    Access { level, areas }
 }
 
 /// RFC 9728 protected-resource metadata for `/mcp`.
@@ -563,18 +588,17 @@ fn consent_page(b: &mut Browser, request: &Request, workspaces: &[(Uuid, String)
         .unwrap_or_default();
     let body = format!(
         r#"<h1>Connect {name}?</h1>
-<p class="muted" style="margin-top:4px"><strong>{name}</strong> will be able to read and change your notes, tasks, routines, calendar events and extension records. Afterwards you go back to <strong>{host}</strong>.</p>
+<p class="muted" style="margin-top:4px">You go back to <strong>{host}</strong> afterwards.</p>
 <form class="stack tight" style="margin-top:16px" action="/oauth/authorize" accept-charset="UTF-8" method="post">{csrf}
   {client_id}{redirect_uri}{state}{challenge}{method}{response_type}
   {workspace}
-  <label><input type="checkbox" name="publish" value="1" /> Also let it publish and unpublish notes</label>
-  <label><input type="checkbox" name="run_workflows" value="1" /> Start workflows that allow it</label>
-  <label><input type="checkbox" name="propose_workflows" value="1" /> Propose workflows for you to review</label>
-  <label><input type="checkbox" name="share_context" value="1" /> Share what I'm working on</label>
+  {access}
+  <label class="pick"><input type="checkbox" name="share_context" value="1" /> Share what I'm working on</label>
   <button name="decision" value="allow" type="submit" class="btn-primary">Allow</button>
   <button name="decision" value="deny" type="submit" class="btn">Cancel</button>
 </form>
-<p class="muted" style="margin-top:16px">You can sign it out at any time in Settings, Sign-in and devices, under "Apps and tokens".</p>"#,
+<p class="muted" style="margin-top:16px">Change this or sign it out in Settings, Sign-in and devices.</p>"#,
+        access = access_fields(),
         name = esc(&request.client.name),
         host = esc(&host),
         csrf = b.csrf_field(),
@@ -590,6 +614,56 @@ fn consent_page(b: &mut Browser, request: &Request, workspaces: &[(Uuid, String)
         response_type = hidden("response_type", "code"),
     );
     b.page("Connect", None, &body)
+}
+
+/// The level, Suggest selected, and a level for each area that differs.
+fn access_fields() -> String {
+    let levels: String = LEVELS
+        .iter()
+        .map(|(level, name)| {
+            let checked = if *level == Level::Suggest { " checked" } else { "" };
+            format!(
+                r#"<label class="pick"><input type="radio" name="level" value="{}"{checked} /> {name}</label>"#,
+                level.as_str()
+            )
+        })
+        .collect();
+    let areas: String = offered()
+        .map(|area| {
+            let options: String = area
+                .levels()
+                .into_iter()
+                .map(|level| {
+                    let name = match level {
+                        Level::None => "None",
+                        Level::Read => "Read",
+                        Level::Suggest => "Suggest",
+                        Level::Change => "Change",
+                    };
+                    // None is what such an area has without an exception.
+                    let value = match level {
+                        Level::None if area.asked() => "",
+                        level => level.as_str(),
+                    };
+                    format!(r#"<option value="{value}">{name}</option>"#)
+                })
+                .collect();
+            let same = if area.asked() {
+                ""
+            } else {
+                r#"<option value="">Same as above</option>"#
+            };
+            format!(
+                r#"<div class="field pick-area"><label for="area_{key}">{name}</label><select name="area_{key}" id="area_{key}">{same}{options}</select></div>"#,
+                key = area.key,
+                name = area.name,
+            )
+        })
+        .collect();
+    format!(
+        r#"<fieldset class="picks"><legend>Access</legend>{levels}</fieldset>
+  <details class="picks"><summary>Exceptions by area</summary>{areas}</details>"#
+    )
 }
 
 /// `POST /oauth/authorize`: the user's answer. Allow sends a code to the
@@ -634,16 +708,14 @@ async fn decide(
                 Refusal::Page("That workspace is not one of yours. Start again from the app."),
             ));
         };
-        let mut scopes: Vec<String> = MCP_SCOPES.iter().map(|s| s.to_string()).collect();
-        for (field, scope) in [
-            ("publish", PUBLISH_SCOPE),
-            ("run_workflows", RUN_SCOPE),
-            ("propose_workflows", PROPOSE_SCOPE),
-            ("share_context", CONTEXT_SCOPE),
-        ] {
-            if params.text(field) == "1" {
-                scopes.push(scope.into());
-            }
+        let Ok(mut scopes) = chosen(&params).scopes(&[], false) else {
+            return Ok(refuse(
+                &mut b,
+                Refusal::Page("That access can't be given. Start again from the app."),
+            ));
+        };
+        if params.text("share_context") == "1" {
+            scopes.push(CONTEXT_SCOPE.into());
         }
         let identity = b
             .signed_in

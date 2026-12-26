@@ -40,7 +40,7 @@ use super::executor::{self, Failure};
 use super::extension_tools::{self, Declared};
 use super::workspace::{self, AI_TOOLS, ANY_READ, ANY_WRITE, Reply, Writes};
 use super::{context, existing_records, runs, toolbox};
-use crate::auth::{self, ALL_SCOPES, Account, READ_SCOPES, Session, User};
+use crate::auth::{self, ALL_SCOPES, Account, Grant, READ_SCOPES, Session, User};
 use crate::changes::Maker;
 use crate::key_ring::KeySource;
 use crate::routes::pages::publications::Publisher;
@@ -101,8 +101,17 @@ impl Caller {
         match scope {
             ANY_READ => READ_SCOPES.iter().any(|s| self.session.allows(s)),
             ANY_WRITE => any_write_or_workflows(&self.session),
-            _ => workspace::each_scope(scope).all(|s| self.session.allows(s)),
+            _ => self.grant(scope) != Grant::Denied,
         }
+    }
+
+    /// What the token may do with a tool of `scope`: the least that any of
+    /// the scopes it needs allows.
+    fn grant(&self, scope: &str) -> Grant {
+        workspace::each_scope(scope)
+            .map(|s| self.session.grant(s))
+            .min()
+            .unwrap_or(Grant::Denied)
     }
 
     fn ws(&self) -> Ws {
@@ -148,6 +157,12 @@ impl Caller {
             text.push_str(
                 " Writes here may start the owner's workflows. Call workflows_list before \
                  writing in response to a change you observed.",
+            );
+        }
+        if suggests(&self.session) {
+            text.push_str(
+                " Some changes you make here wait for the person to accept them; the answer then \
+                 has the status \"waiting\", and nothing has changed yet.",
             );
         }
         let listing = self.extension_listing().await?;
@@ -218,6 +233,12 @@ fn any_write(session: &Session) -> bool {
     ALL_SCOPES
         .iter()
         .any(|scope| scope.starts_with("write:") && session.allows(scope))
+}
+
+/// Whether the token can suggest a change somewhere it can't make it.
+fn suggests(session: &Session) -> bool {
+    let held = session.scopes().unwrap_or_default();
+    held.iter().any(|scope| scope.starts_with("suggest:"))
 }
 
 /// [`ANY_WRITE`]: a write scope, or `run:workflows`. `propose:workflows`
@@ -441,7 +462,7 @@ async fn denial(message: &Map<String, Value>, caller: &Caller) -> Result<Option<
                         return Ok(None);
                     };
                     let scope = tool.scope();
-                    return Ok((!session.allows(&tool.extension_scope())).then(
+                    return Ok((session.grant(&tool.extension_scope()) == Grant::Denied).then(
                         || json!({ "error": format!("scope {scope} required"), "scopes": [scope] }),
                     ));
                 }
@@ -464,7 +485,7 @@ async fn denial(message: &Map<String, Value>, caller: &Caller) -> Result<Option<
         _ => return Ok(None),
     };
     let missing: Vec<&str> = workspace::each_scope(scope)
-        .filter(|s| !session.allows(s))
+        .filter(|s| session.grant(s) == Grant::Denied)
         .collect();
     Ok((!missing.is_empty()).then(|| {
         let names = missing.join(", ");
@@ -976,6 +997,27 @@ async fn call_extension(
     let key_ring = caller.session.token_secret().is_some();
     let tool =
         toolbox::workspace_tool(&mut tx, ws.account_id, &declared.name, key_ring, false).await?;
+    if caller.grant(&declared.extension_scope()) == Grant::Suggest {
+        if declared.encrypted() {
+            return Ok((
+                workspace::failure(SEALED_SUGGESTION, Map::new()),
+                Vec::new(),
+            ));
+        }
+        let tool = tool.ok_or_else(ApiError::not_found)?;
+        let input = Value::Object(args);
+        let args = tool.sent_args(&input);
+        if !existing_records::separate(declared, &input)
+            && let Some(existing) =
+                existing_records::find(&mut tx, ws.account_id, declared, &args).await?
+        {
+            return Ok((
+                workspace::failure(&existing.answer(), Map::new()),
+                Vec::new(),
+            ));
+        }
+        return Ok((suggest(caller, tx, &tool, args).await?, Vec::new()));
+    }
     let (events, reply) = match tool {
         Some(tool) if !declared.encrypted() => {
             let input = Value::Object(args);
@@ -1090,6 +1132,20 @@ async fn call(
     let name = tool.name;
     let alone = |reply: Reply| (reply, Vec::new());
     match name {
+        "notes_publish" | "notes_unpublish" if caller.grant(tool.scope) == Grant::Suggest => {
+            let mut tx = pool.begin().await?;
+            if sealed_collection(&mut tx, ws.account_id, name).await? {
+                return Ok(alone(workspace::failure(SEALED_SUGGESTION, Map::new())));
+            }
+            if args.get("password").is_some_and(params::present) {
+                return Ok(alone(workspace::failure(SUGGESTED_PASSWORD, Map::new())));
+            }
+            let tool = toolbox::workspace_tool(&mut tx, ws.account_id, name, false, false)
+                .await?
+                .ok_or_else(ApiError::not_found)?;
+            let args = tool.sent_args(&Value::Object(args));
+            return suggest(caller, tx, &tool, args).await.map(alone);
+        }
         "notes_publication_get" | "notes_publish" | "notes_unpublish" => {
             return publication(caller, name, &args).await.map(alone);
         }
@@ -1243,20 +1299,20 @@ async fn call(
         _ => {}
     }
     let mut tx = pool.begin().await?;
-    let collection = if name.starts_with("notes_") {
-        "pages"
-    } else {
-        "calendar_events"
-    };
-    let sealed = (name.starts_with("notes_") || name.starts_with("events_"))
-        && sealed::current_version(&mut tx, ws.account_id, collection)
-            .await?
-            .is_some();
+    let sealed = sealed_collection(&mut tx, ws.account_id, name).await?;
+    let suggests = caller.grant(tool.scope) == Grant::Suggest;
+    if sealed && suggests {
+        return Ok(alone(workspace::failure(SEALED_SUGGESTION, Map::new())));
+    }
     let key_ring = caller.session.token_secret().is_some();
     let tool = toolbox::workspace_tool(&mut tx, ws.account_id, name, key_ring, false)
         .await?
         .ok_or_else(ApiError::not_found)?;
     toolbox::whole_days(&tool, &mut args, ws.zone);
+    if suggests {
+        let args = tool.sent_args(&Value::Object(args));
+        return suggest(caller, tx, &tool, args).await.map(alone);
+    }
     if sealed && unconfirmed_loss(name, &args) {
         return Ok(alone(workspace::failure(SEALED_LOSS, Map::new())));
     }
@@ -1332,6 +1388,119 @@ async fn call(
     Ok((reply, starts))
 }
 
+/// Whether the notes or events that the workspace tool `name` works on are
+/// end-to-end encrypted.
+async fn sealed_collection(
+    conn: &mut PgConnection,
+    account: Uuid,
+    name: &str,
+) -> Result<bool, ApiError> {
+    let collection = match name.split('_').next() {
+        Some("notes") => "pages",
+        Some("events") => "calendar_events",
+        _ => return Ok(false),
+    };
+    Ok(sealed::current_version(conn, account, collection)
+        .await?
+        .is_some())
+}
+
+const SEALED_SUGGESTION: &str = "Nothing was changed. This data is end-to-end encrypted, and a \
+    change that waits for the person would be kept here as readable text. Ask the person to make \
+    the change, or to let you change this data.";
+const SUGGESTED_PASSWORD: &str = "Nothing was changed. A suggestion can't hold a password. \
+    Suggest publishing without it, and ask the person to set the password.";
+const WAITING: &str = "Nothing has changed yet. This change waits for the person to accept it in \
+    Aquamarine. Don't send it again.";
+/// The suggestions of outside agents that may wait for one member.
+const MAX_WAITING: i64 = 100;
+
+/// Keeps a write of a client on the level Suggest as a waiting change. The
+/// write runs first and is rolled back, so what it would refuse is refused
+/// now, and only what can be saved waits.
+async fn suggest(
+    caller: &Caller,
+    mut tx: sqlx::Transaction<'static, sqlx::Postgres>,
+    tool: &toolbox::Tool,
+    args: Map<String, Value>,
+) -> Result<Reply, ApiError> {
+    let ws = caller.ws();
+    let refused = |text: &str| Ok(workspace::failure(text, Map::new()));
+    // Its text would be readable here, though its caller can read notes that
+    // the server can't.
+    if auth::reads_decrypted_notes(&mut tx, &caller.session, ws.account_id).await? {
+        return refused(SEALED_SUGGESTION);
+    }
+    crate::routes::client_ids::xact_lock(&mut tx, &format!("suggestions:{}", caller.user.id))
+        .await?;
+    let waiting: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM ai_actions WHERE account_id = $1 AND user_id = $2 AND suggested \
+         AND status = 'proposed'",
+    )
+    .bind(ws.account_id)
+    .bind(caller.user.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if waiting >= MAX_WAITING {
+        return refused(&format!(
+            "Nothing was changed. {MAX_WAITING} suggested changes already wait for the person. \
+             Try again once they have decided some of them."
+        ));
+    }
+    let session = Some(&caller.session);
+    let summary = toolbox::summary(&mut tx, tool, &args, ws.account_id, ws.zone, session).await?;
+    let args = Value::Object(args);
+    let base = actions::suggestion_base(&mut tx, &ws, &tool.name, &args).await?;
+    let proposed = ActionStatus::Proposed;
+    let id = record(
+        &mut tx,
+        caller,
+        &tool.name,
+        args.clone(),
+        &summary,
+        proposed,
+    )
+    .await?;
+    sqlx::query("SAVEPOINT suggestion")
+        .execute(&mut *tx)
+        .await?;
+    let tried = if workspace::PUBLICATION_TOOLS.contains(&tool.name.as_str()) {
+        let args = args.as_object().cloned().unwrap_or_default();
+        let by = publisher(caller);
+        match workspace::change_publication(&mut tx, &by, &tool.name, &args).await {
+            Ok(_) => None,
+            Err(error) => Some(workspace::reply(Err(error))?),
+        }
+    } else {
+        let action = actions::reload(&mut tx, id).await?;
+        match executor::apply_for_client(&mut tx, &action, &ws, &caller.session).await {
+            Ok((_, Some(reply))) => reply.error.then_some(reply),
+            Ok((_, None)) => return refused("not found"),
+            Err(Failure::Refused(message)) => return refused(&message),
+            Err(Failure::Api(error)) => return Err(error),
+        }
+    };
+    // Dropping the transaction drops the waiting change too.
+    if let Some(refusal) = tried {
+        return Ok(refusal);
+    }
+    sqlx::query("ROLLBACK TO SAVEPOINT suggestion")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE ai_actions SET suggested = true, page_updated_at = $2 WHERE id = $1")
+        .bind(id)
+        .bind(base)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    workspace::reply(Ok(json!({
+        "status": "waiting",
+        "applied": false,
+        "suggestion_id": id.to_string(),
+        "message": WAITING,
+    })))
+}
+
 /// A write's answer with the id of its receipt in Activity, which is its
 /// change's own: an MCP client's change belongs to no run.
 fn with_receipt(mut reply: Reply, action: Uuid) -> Reply {
@@ -1383,12 +1552,8 @@ async fn record(
     .await?)
 }
 
-async fn publication(
-    caller: &Caller,
-    name: &str,
-    args: &Map<String, Value>,
-) -> Result<Reply, ApiError> {
-    let by = Publisher {
+fn publisher(caller: &Caller) -> Publisher<'_> {
+    Publisher {
         account_id: caller.account.id,
         preferences: &caller.account.preferences,
         user_id: caller.user.id,
@@ -1396,8 +1561,15 @@ async fn publication(
         zone: caller.zone,
         full_session: caller.session.full(),
         maker: Maker::mcp_client(caller.session.client_name()),
-    };
-    workspace::publication(&caller.state.pool, &by, name, args).await
+    }
+}
+
+async fn publication(
+    caller: &Caller,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<Reply, ApiError> {
+    workspace::publication(&caller.state.pool, &publisher(caller), name, args).await
 }
 
 /// The MCP tools and resources as /docs/mcp lists them, built from the

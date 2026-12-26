@@ -239,8 +239,11 @@ pub(crate) fn require_extension_data_scope<C>(
     } else {
         "write:extensions"
     };
-    if session.allows(&crate::auth::extension_scope(scope, extension_id)) {
-        return Ok(());
+    let narrow = crate::auth::extension_scope(scope, extension_id);
+    match session.grant(&narrow) {
+        crate::auth::Grant::Allowed => return Ok(()),
+        crate::auth::Grant::Suggest => return Err(session.refusal(&[&narrow])),
+        crate::auth::Grant::Denied => {}
     }
     Err(ApiError::with(
         StatusCode::FORBIDDEN,

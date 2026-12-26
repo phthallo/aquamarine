@@ -70,15 +70,50 @@ pub const ALL_SCOPES: &[&str] = &[
     "run:workflows",
     "propose:workflows",
     "browser:tasks",
+    "suggest:notes",
+    "suggest:tasks",
+    "suggest:projects",
+    "suggest:routines",
+    "suggest:calendar",
+    "suggest:extensions",
+    "suggest:publishing",
 ];
 
 /// Scopes for an outside client of the member's: an extension never
 /// declares them, so neither its token nor its workflows hold them.
 pub const OUTSIDE_SCOPES: &[&str] = &["run:workflows", "propose:workflows", "browser:tasks"];
 
+/// Whether an extension may not declare `scope`: one of [`OUTSIDE_SCOPES`],
+/// or a suggestion, which only an MCP client makes.
+pub fn outside_scope(scope: &str) -> bool {
+    OUTSIDE_SCOPES.contains(&scope) || scope.starts_with("suggest:")
+}
+
+/// The scope that lets a token suggest what `change` lets one do; `None`
+/// where nothing can wait as a suggestion. It never covers `change`, so a
+/// check that knows nothing of suggestions refuses the write.
+pub fn suggest_scope(change: &str) -> Option<String> {
+    match change {
+        "publish:notes" => return Some("suggest:publishing".into()),
+        "run:workflows" => return Some("propose:workflows".into()),
+        _ => {}
+    }
+    let scope = format!("suggest:{}", change.strip_prefix("write:")?);
+    known_scope(&scope).then_some(scope)
+}
+
+/// What a token may do where a tool needs a scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Grant {
+    Denied,
+    /// The write waits for the member.
+    Suggest,
+    Allowed,
+}
+
 /// The broad extension scopes, each of which may be narrowed to one
 /// extension as `<scope>:<extension id>`.
-const EXTENSION_SCOPES: &[&str] = &["read:extensions", "write:extensions"];
+const EXTENSION_SCOPES: &[&str] = &["read:extensions", "write:extensions", "suggest:extensions"];
 
 /// An extension's `theme.save`, which the app runs itself: no route takes
 /// it, so a token holding it can change nothing on the server.
@@ -107,14 +142,21 @@ pub fn extension_scope(broad: &str, extension_id: &str) -> String {
 
 /// Whether `granted` covers `wanted`: the same scope, or a broad extension
 /// scope covering a narrow one. A narrow scope never covers the broad one.
+/// A scope that changes also covers suggesting the same change.
 pub fn covers(granted: &str, wanted: &str) -> bool {
-    granted == wanted || narrowed(wanted) == Some(granted)
+    let direct = |wanted: &str| granted == wanted || narrowed(wanted) == Some(granted);
+    direct(wanted)
+        || match wanted.strip_prefix("suggest:") {
+            Some("publishing") => direct("publish:notes"),
+            Some(area) => direct(&format!("write:{area}")),
+            None => false,
+        }
 }
 
 /// "Scopes must be from …", naming the narrow extension scopes too.
 pub fn scopes_message() -> String {
     format!(
-        "Scopes must be from {}, read:extensions:<id> or write:extensions:<id>",
+        "Scopes must be from {}, read:extensions:<id>, suggest:extensions:<id> or write:extensions:<id>",
         ALL_SCOPES.join(", ")
     )
 }
@@ -548,6 +590,43 @@ impl Session {
         self.scopes
             .as_ref()
             .is_none_or(|scopes| scopes.iter().any(|s| covers(s, scope)))
+    }
+
+    /// What this token may do with a tool that needs `scope`. Of the scopes
+    /// with a suggest form, `run:workflows` is left out: a workflow's
+    /// proposal has a tool of its own.
+    pub fn grant(&self, scope: &str) -> Grant {
+        if self.allows(scope) {
+            Grant::Allowed
+        } else if scope != "run:workflows"
+            && suggest_scope(scope).is_some_and(|suggest| self.allows(&suggest))
+        {
+            Grant::Suggest
+        } else {
+            Grant::Denied
+        }
+    }
+
+    /// The refusal of a REST request without the scopes `missing`. A write
+    /// that this token may only suggest names the way that can wait.
+    pub fn refusal(&self, missing: &[&str]) -> ApiError {
+        let suggests = missing.iter().any(|s| self.grant(s) == Grant::Suggest);
+        let (error, code) = if suggests {
+            (
+                "Nothing was changed. This token can only suggest changes here, and this request can't wait as a suggestion. Suggest it with an MCP tool."
+                    .to_string(),
+                "suggest_only",
+            )
+        } else {
+            (
+                format!("scope {} required", missing.join(" ")),
+                "scope_required",
+            )
+        };
+        ApiError::with(
+            StatusCode::FORBIDDEN,
+            json!({ "error": error, "code": code, "scopes": missing }),
+        )
     }
 
     /// For routes that act on whole workspaces (making or deleting one): a
@@ -1187,14 +1266,7 @@ fn require_scope<C: Controller>(session: &Session, method: &Method) -> Result<()
             if missing.is_empty() {
                 Ok(())
             } else {
-                Err(ApiError::with(
-                    StatusCode::FORBIDDEN,
-                    json!({
-                        "error": format!("scope {} required", missing.join(" ")),
-                        "code": "scope_required",
-                        "scopes": missing,
-                    }),
-                ))
+                Err(session.refusal(&missing))
             }
         }
     }

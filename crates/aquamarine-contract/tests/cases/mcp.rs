@@ -141,6 +141,13 @@ pub(super) fn rpc(
     Ok(resp)
 }
 
+/// A call that `token` lacks the scope for.
+pub(super) fn denied(ws: &Workspace, token: &str, name: &str, why: &str) -> Outcome {
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": name, "arguments": {} } });
+    post(ws.env, Some(token), Some(&ws.account()), &body.to_string())?.refused(403, why)
+}
+
 fn call_tool(ws: &Workspace, name: &str, arguments: Value) -> Result<Resp, String> {
     rpc(
         ws,
@@ -2683,8 +2690,11 @@ fn oauth_sign_in(env: &Env) -> Outcome {
     let consent = String::from_utf8_lossy(&consent.bytes);
     for text in [
         "Connect Contract client?",
-        r#"<input type="checkbox" name="run_workflows" value="1" /> Start workflows that allow it"#,
-        r#"<input type="checkbox" name="propose_workflows" value="1" /> Propose workflows for you to review"#,
+        r#"<input type="radio" name="level" value="read" /> Read"#,
+        r#"<input type="radio" name="level" value="suggest" checked /> Suggest"#,
+        r#"<input type="radio" name="level" value="change" /> Change"#,
+        r#"<select name="area_calendar" id="area_calendar"><option value="">Same as above</option>"#,
+        r#"<select name="area_workflows" id="area_workflows"><option value="">None</option><option value="suggest">Suggest</option>"#,
         r#"<input type="checkbox" name="share_context" value="1" /> Share what I'm working on"#,
     ] {
         if !consent.contains(text) {
@@ -2739,8 +2749,10 @@ fn oauth_sign_in(env: &Env) -> Outcome {
     // context.
     let unticked: bool = env.scalar(
         sqlx::query_scalar(
-            "SELECT scopes::text[] && ARRAY['publish:notes', 'run:workflows', 'propose:workflows', \
-             'read:workspace'] OR share_context FROM sessions WHERE token = $1",
+            "SELECT scopes::text[] && ARRAY['publish:notes', 'suggest:publishing', 'run:workflows', \
+             'propose:workflows', 'read:workspace', 'write:tasks', 'write:notes'] \
+             OR NOT scopes::text[] @> ARRAY['read:tasks', 'suggest:tasks', 'suggest:notes'] \
+             OR share_context FROM sessions WHERE token = $1",
         )
         .bind(digest),
     )?;
@@ -2802,7 +2814,7 @@ fn oauth_sign_in(env: &Env) -> Outcome {
 
     let back = location(&allow(
         &mut browser,
-        "&run_workflows=1&propose_workflows=1&share_context=1",
+        "&level=change&area_calendar=read&area_workflows=change&share_context=1",
     )?)?
     .to_string();
     let code = query_param(&back, "code").ok_or("a code")?;
@@ -2818,6 +2830,9 @@ fn oauth_sign_in(env: &Env) -> Outcome {
         .ok_or("an access_token")?
         .to_string();
     let names = tool_names(&ticked)?;
+    if names.contains(&json!("events_create")) || !names.contains(&json!("tasks_create")) {
+        return Err(format!("the exception for the calendar left {names:?}"));
+    }
     if ["workflows_run", "workflows_propose", "context_now"]
         .iter()
         .any(|n| !names.contains(&json!(n)))

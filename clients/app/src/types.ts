@@ -609,6 +609,11 @@ export interface WebSignInStart {
 }
 
 // A session of the signed-in identity. `token` comes with a new device only.
+// What an outside agent may do: its level, and the areas that differ from
+// it. "full": every scope in every workspace.
+export type AgentLevel = "none" | "read" | "suggest" | "change" | "full";
+export interface AgentAccess { level: AgentLevel; areas: Record<string, Exclude<AgentLevel, "full">> }
+
 export interface Device {
   id: string;
   kind: "device" | "browser" | "extension" | "runner";
@@ -626,6 +631,8 @@ export interface Device {
   collection_keys?: { extension_id: string; collection: string; key_version: number }[];
   // An MCP client with this token may call context_now.
   share_context?: boolean;
+  // Only for an outside agent: a token made here or over OAuth.
+  access?: AgentAccess;
   current: boolean;
   token?: string;
 }

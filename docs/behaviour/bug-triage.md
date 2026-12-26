@@ -416,7 +416,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 40. Devices creates only full-access tokens
 
-- **Status:** partly fixed on main 0bae97d3. A plain device token still posts only a name (`clients/app/src/screens/settings/devices.tsx` `add` calls `createDevice(name)`). The MCP access form makes key tokens with read or write scopes per collection family (`devices.tsx`, `createKeyToken`).
+- **Status:** fixed. The form gives a token a level, Suggest at first, with exceptions by area (`clients/app/src/screens/settings/agent_access.tsx`).
 - **What happens:** Settings, Devices posts only a name; the API and MCP docs tell the user to give a token only the scopes it needs.
 - **Cause:** `clients/app/src/screens/settings/devices.tsx`; `createDevice` in `clients/app/src/api.ts:316`; `app/views/docs/mcp.html.erb`.
 - **Drafting status:** not confirmed.
