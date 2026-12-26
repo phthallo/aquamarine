@@ -1873,6 +1873,35 @@ fn tasks_changed(undo: &Value, changed: &mut Vec<Uuid>, parents: &mut Vec<Uuid>)
     }
 }
 
+/// Locks the notes and tasks that undoing `undos` changes, each in id order, so
+/// that two members' undos don't each wait for the other's.
+pub(super) async fn lock_undone(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    undos: &[Value],
+) -> Result<(), ApiError> {
+    let mut notes = BTreeSet::new();
+    let (mut changed, mut parents, mut gone) = (Vec::new(), Vec::new(), Vec::new());
+    for undo in undos {
+        notes_changed(undo, &mut notes);
+        tasks_changed(undo, &mut changed, &mut parents);
+        gone.extend(removed(undo));
+    }
+    for note in notes {
+        lock(conn, ws.account_id, &note.to_string()).await?;
+    }
+    if !changed.is_empty() {
+        let locks = tasks::Locks {
+            changed: &changed,
+            parents: &parents,
+            removed: &gone,
+            ..Default::default()
+        };
+        tasks::lock_with_parents(conn, ws.account_id, locks).await?;
+    }
+    Ok(())
+}
+
 /// `undo!`. A refusal or failure leaves the whole transaction to roll back.
 pub(super) async fn undo(
     conn: &mut PgConnection,
@@ -1888,23 +1917,7 @@ pub(super) async fn undo(
     if kept_ciphertext && action.undo_expired() {
         return Err(refused("This change cannot be undone."));
     }
-    // In id order, so that two changes don't each wait for the other's note.
-    let mut notes = BTreeSet::new();
-    notes_changed(&undo, &mut notes);
-    for note in notes {
-        lock(conn, ws.account_id, &note.to_string()).await?;
-    }
-    let (mut changed, mut parents) = (Vec::new(), Vec::new());
-    tasks_changed(&undo, &mut changed, &mut parents);
-    if !changed.is_empty() {
-        let locks = tasks::Locks {
-            changed: &changed,
-            parents: &parents,
-            removed: &removed(&undo),
-            ..Default::default()
-        };
-        tasks::lock_with_parents(conn, ws.account_id, locks).await?;
-    }
+    lock_undone(conn, ws, std::slice::from_ref(&undo)).await?;
     if let Some(expected) = undo.get("stamp").filter(|s| !s.is_null()) {
         let Some(current) = stamp(conn, ws, &undo).await? else {
             return Err(gone());

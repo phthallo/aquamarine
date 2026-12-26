@@ -31,6 +31,8 @@ pub const CASES: &[Case] = &[
         signed_out,
     ),
     case("agent-access/accepts-at-the-same-moment", same_moment),
+    case("agent-access/sets-at-the-same-moment", sets_at_once),
+    case("agent-access/a-set-answers-each-change", set_answers),
     case("agent-access/every-exception-is-enforced", exceptions),
     case(
         "agent-access/an-edit-changes-only-what-it-names",
@@ -960,6 +962,315 @@ fn same_moment(env: &Env) -> Outcome {
         return Ok(());
     }
     Err(format!("{} of {tried} pairs: {}", wrong.len(), wrong[0]))
+}
+
+type Answers = Vec<(i64, Value)>;
+
+/// Both at the same moment, each answered as `(status, body)`s.
+fn at_once(
+    first: impl Fn() -> Result<Answers, String> + Sync,
+    second: impl Fn() -> Result<Answers, String> + Sync,
+) -> Result<[Answers; 2], String> {
+    let gate = std::sync::Barrier::new(2);
+    let run = |request: &(dyn Fn() -> Result<Answers, String> + Sync)| {
+        gate.wait();
+        request()
+    };
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| run(&first));
+        let second = scope.spawn(|| run(&second));
+        let panicked = |_| Err("panicked".to_string());
+        Ok([
+            first.join().unwrap_or_else(panicked)?,
+            second.join().unwrap_or_else(panicked)?,
+        ])
+    })
+}
+
+fn decide_set(
+    ws: &Workspace,
+    ids: &[String],
+    decision: &str,
+    together: bool,
+) -> Result<Answers, String> {
+    let answer = ws.post(
+        "/ai/actions/batch",
+        json!({ "decision": decision, "together": together, "ids": ids }),
+    )?;
+    let Some(results) = answer.at("/results").as_array() else {
+        return Ok(vec![(answer.status.into(), answer.body)]);
+    };
+    if results.iter().map(|r| &r["id"]).ne(ids.iter()) {
+        return Err(format!("results for {ids:?}: {}", excerpt(&answer.body)));
+    }
+    Ok(results
+        .iter()
+        .map(|r| (r["status"].as_i64().unwrap_or(0), r.clone()))
+        .collect())
+}
+
+/// Many pairs of requests at the same moment, where each comes to lock what
+/// the other locked first: sets of changes, direct edits and dismissals.
+fn sets_at_once(env: &Env) -> Outcome {
+    const ROUNDS: usize = 30;
+    let ws = super::ai::enabled(env)?;
+    let agent = ws.scoped(SUGGESTS)?;
+    let mut wrong: Vec<String> = Vec::new();
+    for kind in [
+        "sets",
+        "one by one",
+        "suggested",
+        "notes",
+        "edit of a task",
+        "edit of a task during an undo",
+        "edit of an event during an undo",
+        "edit of a note",
+        "edit of an event",
+        "dismiss",
+    ] {
+        let mut failed = Vec::new();
+        for round in 0..ROUNDS {
+            let (_, run) = super::ai::conversation(&ws)?;
+            let (_, other_run) = super::ai::conversation(&ws)?;
+            let task = |name: &str| {
+                let title = format!("{name} {kind} {round}");
+                ws.create("/tasks", json!({ "title": title }))
+            };
+            let [a, b] = [task("Paint")?, task("Dig")?];
+            let page = |name: &str| {
+                let title = format!("{name} {kind} {round}");
+                ws.create("/pages", json!({ "title": title, "body": "One." }))
+            };
+            let change = |run: Uuid, tool: &str, args: Value| {
+                super::ai::proposed(&ws, run, tool, args).map(|id| id.to_string())
+            };
+            let subtask = |under: &str, name: &str| json!({ "title": format!("{name} {kind} {round}"), "parent_id": under });
+            let renamed =
+                |id: &str| json!({ "id": id, "title": format!("New {kind} {round} {id}") });
+            let add = |under: &str| change(run, "tasks_create", subtask(under, "Buy"));
+            let first = vec![add(&a)?, change(run, "tasks_update", renamed(&b))?];
+            let (refusable, answers) = match kind {
+                "sets" | "one by one" => {
+                    let second = vec![
+                        change(other_run, "tasks_create", subtask(&b, "Sell"))?,
+                        change(other_run, "tasks_update", renamed(&a))?,
+                    ];
+                    let together = kind == "sets";
+                    let accept = |ids: &[String]| decide_set(&ws, ids, "accept", together);
+                    (false, at_once(|| accept(&first), || accept(&second))?)
+                }
+                "suggested" => {
+                    let second = vec![
+                        suggest(&ws, &agent, "tasks_create", subtask(&b, "Sell"))?,
+                        suggest(&ws, &agent, "tasks_update", renamed(&a))?,
+                    ];
+                    let accept = |ids: &[String]| decide_set(&ws, ids, "accept", true);
+                    (false, at_once(|| accept(&first), || accept(&second))?)
+                }
+                "notes" => {
+                    let note = page("Plan")?;
+                    let append = |text: &str| json!({ "id": note, "text": text });
+                    let first = vec![
+                        change(run, "notes_append", append("Two."))?,
+                        change(run, "tasks_update", renamed(&a))?,
+                    ];
+                    let second = vec![
+                        change(other_run, "tasks_complete", json!({ "id": a }))?,
+                        change(other_run, "notes_append", append("Three."))?,
+                    ];
+                    let accept = |ids: &[String]| decide_set(&ws, ids, "accept", true);
+                    (false, at_once(|| accept(&first), || accept(&second))?)
+                }
+                "dismiss" => {
+                    // Dismissing a change also dismisses those that use it.
+                    let project = json!({ "name": format!("House {round}") });
+                    let made = change(run, "projects_create", project)?;
+                    let mut second = vec![made.clone()];
+                    for n in 0..4 {
+                        let id = change(
+                            run,
+                            "tasks_create",
+                            json!({ "title": format!("Use {n} {round}"), "project_id": format!("new:{made}") }),
+                        )?;
+                        env.exec(
+                            sqlx::query(
+                                "UPDATE ai_actions SET depends_on = ARRAY[$2::text::uuid] \
+                                 WHERE id = $1::text::uuid",
+                            )
+                            .bind(id.clone())
+                            .bind(made.clone()),
+                        )?;
+                        second.push(id);
+                    }
+                    let accept = || decide_set(&ws, &second, "accept", true);
+                    let dismiss = || {
+                        let path = format!("/ai/actions/{made}/reject");
+                        let answer = ws.post(&path, json!({}))?;
+                        Ok(vec![(answer.status.into(), answer.body)])
+                    };
+                    (true, at_once(accept, dismiss)?)
+                }
+                _ => {
+                    let (tool, path, edit) = match kind {
+                        "edit of a task" | "edit of a task during an undo" => (
+                            "tasks_update",
+                            format!("/tasks/{b}"),
+                            json!({ "priority": 1 }),
+                        ),
+                        "edit of a note" => (
+                            "notes_update",
+                            format!("/pages/{}", page("Plan")?),
+                            json!({ "body": "Two." }),
+                        ),
+                        _ => {
+                            let event = ws.create(
+                                "/calendar_events",
+                                json!({ "title": "Dentist", "starts_at": "2026-12-28T14:00:00Z", "ends_at": "2026-12-28T15:00:00Z" }),
+                            )?;
+                            (
+                                "events_update",
+                                format!("/calendar_events/{event}"),
+                                json!({ "location": "Oslo" }),
+                            )
+                        }
+                    };
+                    let id = path.rsplit('/').next().unwrap_or_default();
+                    // The first change that is saved holds the change log.
+                    let mut set = Vec::new();
+                    for n in 0..5 {
+                        set.push(change(
+                            run,
+                            "tasks_create",
+                            subtask(&a, &format!("Buy {n}")),
+                        )?);
+                    }
+                    let undoes = kind.ends_with("during an undo");
+                    let last = change(run, tool, renamed(id))?;
+                    if undoes {
+                        // Undone newest first, so this comes last again.
+                        decide_set(&ws, std::slice::from_ref(&last), "accept", true)?;
+                        decide_set(&ws, &set, "accept", true)?;
+                        env.exec(
+                            sqlx::query(
+                                "UPDATE ai_actions SET created_at = created_at - interval '1 hour' \
+                                 WHERE id = $1::text::uuid",
+                            )
+                            .bind(last.clone()),
+                        )?;
+                    }
+                    set.push(last);
+                    let decision = if undoes { "undo" } else { "accept" };
+                    let accept = || decide_set(&ws, &set, decision, true);
+                    let edit = || {
+                        std::thread::sleep(std::time::Duration::from_millis(round as u64 * 2));
+                        let answer = ws.patch(&path, edit.clone())?;
+                        Ok(vec![(answer.status.into(), answer.body)])
+                    };
+                    (undoes, at_once(accept, edit)?)
+                }
+            };
+            let refused: Vec<String> = answers
+                .iter()
+                .flatten()
+                .filter(|(status, body)| {
+                    let decided = *status == 409
+                        && body["error"]
+                            .as_str()
+                            .is_some_and(|e| e.contains("already") || e.contains("edited after"));
+                    *status != 200 && !(refusable && decided)
+                })
+                .map(|(status, body)| format!("{status} {}", excerpt(body)))
+                .collect();
+            if !refused.is_empty() {
+                failed.push(refused.join(", "));
+            }
+        }
+        if let Some(example) = failed.first() {
+            wrong.push(format!(
+                "{kind}: {} of {ROUNDS} rounds, such as {example}",
+                failed.len()
+            ));
+        }
+    }
+    if wrong.is_empty() {
+        return Ok(());
+    }
+    Err(wrong.join("; "))
+}
+
+/// A change named twice, one whose record is gone, one that was dismissed
+/// and one of nobody's: each has its own answer, in the order sent. A set
+/// can have 100 changes.
+fn set_answers(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    let (_, run) = super::ai::conversation(&ws)?;
+    let task = ws.create("/tasks", json!({ "title": "Call" }))?;
+    let gone = ws.create("/tasks", json!({ "title": "Gone" }))?;
+    let change = |tool: &str, args: Value| {
+        super::ai::proposed(&ws, run, tool, args).map(|id| id.to_string())
+    };
+    let update = change("tasks_update", json!({ "id": task, "priority": 1 }))?;
+    let fails = change("tasks_update", json!({ "id": gone, "priority": 1 }))?;
+    let again = change("tasks_update", json!({ "id": task, "title": "Call Ana" }))?;
+    let dismissed = change("tasks_create", json!({ "title": "No" }))?;
+    let under = change(
+        "tasks_create",
+        json!({ "title": "Dial", "parent_id": task }),
+    )?;
+    ws.delete(&format!("/tasks/{gone}"))?.ok()?;
+    ws.post(&format!("/ai/actions/{dismissed}/reject"), json!({}))?
+        .ok()?;
+    let nobodys = Uuid::new_v4().to_string();
+    let ids = [
+        again,
+        update.clone(),
+        nobodys,
+        fails,
+        dismissed,
+        update,
+        under,
+    ];
+    let answers = decide_set(&ws, &ids, "accept", true)?;
+    let got: Vec<(i64, &str)> = answers
+        .iter()
+        .map(|(status, r)| (*status, r["action"]["status"].as_str().unwrap_or("none")))
+        .collect();
+    let want = [
+        (200, "applied"),
+        (200, "applied"),
+        (404, "none"),
+        (200, "failed"),
+        (409, "rejected"),
+        (200, "applied"),
+        (200, "applied"),
+    ];
+    if got != want {
+        return Err(format!("answered {got:?}"));
+    }
+    let shown = ws.get(&format!("/tasks/{task}"))?;
+    shown.same("/title", json!("Call Ana"))?;
+    shown.same("/priority", json!(1))?;
+    shown.same("/subtasks_total", json!(1))?;
+
+    let mut full = Vec::new();
+    for n in 0..50 {
+        let title = format!("Step {n}");
+        let under = json!({ "title": title, "parent_id": task });
+        full.push(change("tasks_create", under)?);
+        let id = ws.create("/tasks", json!({ "title": format!("Old {n}") }))?;
+        full.push(change(
+            "tasks_update",
+            json!({ "id": id, "title": format!("New {n}") }),
+        )?);
+    }
+    for decision in ["accept", "undo"] {
+        let answers = decide_set(&ws, &full, decision, true)?;
+        if let Some(bad) = answers.iter().find(|(status, _)| *status != 200) {
+            return Err(format!("{decision} of 100: {bad:?}"));
+        }
+    }
+    ws.get(&format!("/tasks/{task}"))?
+        .same("/subtasks_total", json!(1))
 }
 
 /// What a token may do somewhere, as a request answers it.
