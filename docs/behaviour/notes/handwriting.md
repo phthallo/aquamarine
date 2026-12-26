@@ -112,7 +112,8 @@ On the calendar and in extension views, ink is tied to a box rather than to word
 
 - A note, task, event, record or day keeps at most 2,000 groups; the server refuses more with "A page keeps at most 2000 groups of ink; erase some first". A group is at most 64 KB.
 - Strokes are kept at 1/64 em and simplified to 0.3 px, keeping every point where the nearest character changes.
-- A group written on another device shows here when the change arrives. When the app fetches everything again, it reads the ink of open notes again too.
+- A group written on another device shows here when the change arrives. When the app fetches everything again, it reads the ink of the open notes, tasks and views again too, and that of a closed one when it next opens. Until that answer it shows the ink it had, so a group erased elsewhere can show for a moment. A read that fails is tried again at the next sync.
+- A group drawn, erased or deleted elsewhere while the app reads ink stays as it now is when the answer is older, and the ink is read once more.
 - Ink is tied to the text as rendered, so a change of font or size moves it with the words.
 
 ## Open questions and verification

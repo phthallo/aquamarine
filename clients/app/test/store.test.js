@@ -714,10 +714,58 @@ describe("sync", () => {
     await store.sync();
     await store.idle();
     expect(store.tasks.get("t1").tags).toEqual(["home"]);
+    const version = store.extensionRecordsVersion;
     failing = false;
     await store.sync();
     await store.idle();
     expect(store.tasks.get("t1").tags).toEqual(tags);
+    // The feed doesn't name an extension record that had the tag.
+    expect(store.extensionRecordsVersion).toBeGreaterThan(version);
+  });
+
+  it("brings the other changes in while a list that a tag's change asks for fails, and what carries the tag after a restart", async () => {
+    const server = fakeServer({ tasks: [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: ["home"] }, { id: "t2", title: "Call mum", status: "inbox", position: 2, tags: [] }] });
+    let failing = false;
+    let writing = true;
+    const fetch = (url, init) => {
+      if (failing && String(url).includes("/routines")) return Promise.resolve(new Response(JSON.stringify({ error: "Internal server error" }), { status: 500 }));
+      if (!writing && init?.method === "PATCH") return Promise.reject(new TypeError("fetch failed"));
+      return server.fetch(url, init);
+    };
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    // Kept across the restart, as a reload does.
+    const session = memoryStorage();
+    const store = new Store(storage, { fetch, session });
+    await store.refresh();
+    const before = store.cursor;
+    await server.fetch("https://s/api/v1/settings/tags/home", { method: "PATCH", body: JSON.stringify({ name: "house" }) });
+    server.change("Tag", { id: "home" });
+    const added = { id: "t9", title: "New", status: "inbox", position: 3, tags: [] };
+    server.state.tasks.push(added);
+    server.change("Task", added, "created");
+    failing = true;
+    writing = false;
+    await store.updateTask("t2", { title: "Call dad" });
+    await store.sync();
+    await store.idle();
+    expect(store.tasks.get("t9")?.title).toBe("New");
+    const later = { ...added, title: "Newer" };
+    server.state.tasks.splice(-1, 1, later);
+    server.change("Task", later);
+    await store.sync();
+    await store.idle();
+    expect([store.tasks.get("t9").title, store.tasks.get("t2").title, store.tagsBehind]).toEqual(["Newer", "Call dad", true]);
+    await store.saveNow();
+    expect(Number(storage.getItem("cursor:https://s|a1"))).toBe(before);
+    store.stop();
+
+    failing = false;
+    writing = true;
+    const again = Store.load(storage, { fetch, session });
+    await vi.waitFor(() => expect(again.tasks.get("t1").tags).toEqual(["house"]));
+    await vi.waitFor(() => expect(server.state.tasks.find((t) => t.id === "t2").title).toBe("Call dad"));
+    expect([again.tasks.get("t2").title, again.tagsBehind]).toEqual(["Call dad", false]);
+    again.stop();
   });
 
   it("drops a kept page body on refresh when the page changed elsewhere", async () => {

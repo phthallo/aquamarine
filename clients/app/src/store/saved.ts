@@ -322,7 +322,7 @@ export abstract class StoreSaved extends StoreViews {
     const encrypts = (s: Sealer | null) => ({ pages: (s ?? keys).encrypted(CORE, "pages"), calendar_events: (s ?? keys).encrypted(CORE, "calendar_events") });
     // The feed's place is kept with the records it brought, never ahead of
     // them; a copy that could not be saved makes the next start refresh.
-    const cursor = this._cursor;
+    const cursor = this._tagCursor ?? this._cursor;
     const store = (text: string | null) => {
       if (!account) return;
       if (text != null && (text === this._snapshot || this.saveCopy(account, text))) this.writeCopy("cursor", cursor, account);

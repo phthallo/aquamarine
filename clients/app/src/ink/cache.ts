@@ -9,7 +9,7 @@
 // copy, sealed as it would have been sent, and is sent again on the next
 // load or sync. A write that could not be sealed (keys not loaded) waits in
 // memory only, and is sealed on a later sync.
-import { createSignal, type Accessor, type Setter } from "solid-js";
+import { createSignal, getOwner, onCleanup, untrack, type Accessor, type Setter } from "solid-js";
 import { ApiError, staysQueued } from "../api";
 import { keysFor } from "../collection_keys";
 import { request } from "../idb";
@@ -149,6 +149,17 @@ interface Entry {
   // `rows` are the server's, newer than the device copy's.
   refreshed: boolean;
   sending: Promise<boolean> | null;
+  // The surfaces that show it now. The server is asked only while there is one.
+  open: number;
+  // `rows` may lack a change: the server has to be asked.
+  unread: boolean;
+  asking: Promise<void> | null;
+  // `Store.cursorsRead` when the server was last asked.
+  asked: number;
+  // The changes since the last answer was asked for, by group, which an answer
+  // can be too old to have. `n` orders them, `row` is null for a deletion, and
+  // `group` is one the feed brought opened, which can't go in `rows`.
+  since: Map<string, { n: number; row?: Raw | null; group?: InkGroup }>;
 }
 
 // Whether a group belongs to what a scope shows.
@@ -173,6 +184,7 @@ function targetOf(body: Raw): Target {
 
 export class InkCache {
   private entries = new Map<string, Entry>();
+  private changes = 0;
   private stop: () => void;
 
   constructor(private store: Store) {
@@ -260,17 +272,31 @@ export class InkCache {
   // A single target keeps the key it had before scopes, so its device copy stays.
   private key(s: Scope) { return `${this.workspace()}${s.kind}:${s.id ?? "*"}${s.extension ? `:${s.extension}` : ""}`; }
 
-  // The scope's groups, loaded on first use.
+  // The scope's groups, loaded on first use, and kept in step with the server
+  // until the owner that asked is disposed.
   groups(scope: Scope): Accessor<InkGroup[]> {
-    return this.entry(scope).list;
+    const e = this.entry(scope);
+    if (!e.open++) untrack(() => this.opened(e));
+    // Later, because a memo that runs again cleans up before it asks again.
+    if (getOwner()) onCleanup(() => queueMicrotask(() => { e.open--; }));
+    return e.list;
   }
+
+  // Reads what changed while no surface showed the scope. What it had stays
+  // on screen until the answer.
+  private opened(e: Entry) {
+    if (e.unread) void e.loading!.then(() => this.read(e));
+  }
+
+  // Whether a write of this person's to the group is still to be sent.
+  private waits(e: Entry, id: string) { return [...e.pending, ...e.held].some((op) => op.id === id && this.mine(op)); }
 
   private entry(scope: Scope): Entry {
     const key = this.key(scope);
     let e = this.entries.get(key);
     if (e) return e;
     const [list, set] = createSignal<InkGroup[]>([]);
-    e = { scope: { kind: scope.kind, ...(scope.id && { id: scope.id }), ...(scope.extension && { extension: scope.extension }) }, key, workspace: this.workspace(), list, set, rows: [], pending: [], current: null, saved: new Set(), done: new Set(), held: [], loading: null, read: false, reading: null, touched: new Set(), refreshed: false, sending: null };
+    e = { scope: { kind: scope.kind, ...(scope.id && { id: scope.id }), ...(scope.extension && { extension: scope.extension }) }, key, workspace: this.workspace(), list, set, rows: [], pending: [], current: null, saved: new Set(), done: new Set(), held: [], loading: null, read: false, reading: null, touched: new Set(), refreshed: false, sending: null, open: 0, unread: true, asking: null, asked: -1, since: new Map() };
     this.entries.set(key, e);
     e.loading = this.load(e);
     return e;
@@ -280,7 +306,7 @@ export class InkCache {
   private async load(e: Entry) {
     await answered(this.recall(e));
     await this.send(e);
-    await this.refresh(e);
+    await this.read(e);
   }
 
   // Reads the device copy once and joins it with what this session has. False
@@ -313,29 +339,68 @@ export class InkCache {
     if (dropped || added || (late && e.pending.some((op) => this.mine(op)))) void this.send(e).then(() => this.refresh(e));
   }
 
-  // Reads the scope's groups from the server again.
-  private async refresh(e: Entry) {
-    if (!this.here(e)) return;
+  // Reads the scope's groups from the server again, now or when it next opens.
+  private refresh(e: Entry): Promise<void> {
+    e.unread = true;
+    return this.read(e);
+  }
+
+  private read(e: Entry): Promise<void> {
+    if (!e.unread || !e.open || !this.here(e)) return e.asking ?? Promise.resolve();
+    return (e.asking ??= this.ask(e));
+  }
+
+  private async ask(e: Entry) {
+    try {
+      // Once more where something changed meanwhile. What changes during that
+      // one is read after the next sync: a person who keeps drawing would
+      // otherwise have it asked without end.
+      for (let i = 0; i < 2 && e.unread && e.open; i++) {
+        // Asked before a refresh has its cursor, it would be asked again.
+        await answered(Promise.resolve(this.store.cursorRead));
+        if (!this.here(e)) return;
+        const before = this.changes;
+        e.unread = false;
+        e.asked = this.store.cursorsRead;
+        const rows = await this.fetched(e.scope).catch(() => null);
+        if (!rows || !this.here(e)) {
+          e.unread = true;
+          return; /* the device copy stays */
+        }
+        for (const [id, change] of e.since) if (change.n <= before) e.since.delete(id);
+        const newer = [...e.since].filter(([, change]) => change.row !== undefined);
+        const ids = new Set(newer.map(([id]) => id));
+        e.rows = [...rows.filter((r) => !ids.has(String(r.id))), ...newer.flatMap(([, { row }]) => (row ? [row] : []))];
+        e.refreshed = true;
+        await this.show(e);
+        void this.keep(e);
+      }
+    } finally {
+      e.asking = null;
+    }
+  }
+
+  private async fetched(scope: Scope): Promise<Raw[]> {
     const { api } = this.store;
     const rows: Raw[] = [];
-    try {
-      for (let after = ""; ;) {
-        const query: Record<string, string> = { target_kind: e.scope.kind, limit: String(PAGE) };
-        if (e.scope.id) query.target_id = e.scope.id;
-        if (e.scope.extension) query.extension_id = e.scope.extension;
-        if (after) query.after = after;
-        const response = await api.request("GET", "/ink", { query });
-        const page = (await response.json()) as Raw[];
-        rows.push(...page);
-        if (page.length < PAGE) break;
-        after = String(page[page.length - 1].id);
-      }
-    } catch { return; /* the device copy stays */ }
-    if (!this.here(e)) return;
-    e.rows = rows;
-    e.refreshed = true;
-    await this.show(e);
-    void this.keep(e);
+    for (let after = ""; ;) {
+      const query: Record<string, string> = { target_kind: scope.kind, limit: String(PAGE) };
+      if (scope.id) query.target_id = scope.id;
+      if (scope.extension) query.extension_id = scope.extension;
+      if (after) query.after = after;
+      const response = await api.request("GET", "/ink", { query });
+      const page = (await response.json()) as Raw[];
+      rows.push(...page);
+      if (page.length < PAGE) return rows;
+      after = String(page[page.length - 1].id);
+    }
+  }
+
+  // The server has the group as `row`, or no longer has it.
+  private took(e: Entry, id: string, row: Raw | null) {
+    e.rows = [...e.rows.filter((r) => r.id !== id), ...(row ? [row] : [])];
+    e.since.set(id, { n: ++this.changes, row });
+    if (e.asking) e.unread = true;
   }
 
   // Opens rows: notes', tasks' and the calendar's through the workspace's
@@ -366,10 +431,13 @@ export class InkCache {
   private async show(e: Entry): Promise<void> {
     if (!this.here(e)) return;
     const generation = this.store.generation;
-    const opened = await this.open(e.rows).catch(() => e.list());
-    // Opened with the keys of a session or workspace that was left meanwhile.
-    if (this.store.stale(generation)) return this.show(e);
+    const { rows } = e;
+    const opened = await this.open(rows).catch(() => e.list());
+    // Opened with the keys of a session or workspace that was left meanwhile,
+    // or without a write that was accepted meanwhile.
+    if (this.store.stale(generation) || rows !== e.rows) return this.show(e);
     const byId = new Map(opened.map((g) => [g.id, g]));
+    for (const [id, { group }] of e.since) if (group) byId.set(id, group);
     for (const op of [...e.pending, ...e.held]) {
       if (!this.mine(op)) continue;
       if (op.method === "DELETE") byId.delete(op.id);
@@ -472,10 +540,10 @@ export class InkCache {
       try {
         if (op.method === "POST") {
           const saved = await this.store.api.request("POST", "/ink", { body: op.body });
-          e.rows = [...e.rows.filter((r) => r.id !== op.id), (await saved.json()) as Raw];
+          this.took(e, op.id, (await saved.json()) as Raw);
         } else {
           await this.store.api.request("DELETE", `/ink/${op.id}`).catch((err) => { if (!(err instanceof ApiError && err.status === 404)) throw err; });
-          e.rows = e.rows.filter((r) => r.id !== op.id);
+          this.took(e, op.id, null);
         }
       } catch (err) {
         if (!(err instanceof ApiError) || staysQueued(err)) break;
@@ -491,13 +559,14 @@ export class InkCache {
     return refused;
   }
 
-  // Sends what waits for every loaded scope of the open workspace: after
-  // each sync, and when the network returns.
+  // Sends what waits for every loaded scope of the open workspace, and reads
+  // what an earlier read missed: after each sync, and when the network returns.
   retry() {
     for (const e of this.entries.values()) {
       if (!this.here(e)) continue;
       for (const op of e.held) void this.release(e, op);
       if (e.pending.some((op) => this.mine(op)) || !e.read) void this.send(e);
+      void this.read(e);
     }
   }
 
@@ -545,16 +614,23 @@ export class InkCache {
     const record = change?.record as unknown as InkGroup | null;
     for (const e of this.entries.values()) {
       if (!this.here(e)) continue;
-      if (!change) void this.refresh(e);
-      else if (change.action === "deleted") {
-        if (!e.read) e.touched.add(change.record_id);
-        if (!e.rows.some((r) => r.id === change.record_id)) continue;
-        e.rows = e.rows.filter((r) => r.id !== change.record_id);
-        e.set((now) => now.filter((g) => g.id !== change.record_id));
+      if (!change) {
+        // Not where it was asked for after the refresh had its cursor.
+        if (e.asked < this.store.cursorsRead) void this.refresh(e);
+      } else if (change.action === "deleted") {
+        const id = change.record_id;
+        if (!e.read) e.touched.add(id);
+        if (!e.asking && !e.since.has(id) && !e.rows.some((r) => r.id === id)) continue;
+        this.took(e, id, null);
+        if (!this.waits(e, id)) e.set((now) => now.filter((g) => g.id !== id));
         void this.keep(e);
       } else if (record && within(e.scope, record)) {
-        // The opened record cannot go in the device copy, so the scope is read again.
-        if (record.data) e.set((now) => [...now.filter((g) => g.id !== record.id), record]);
+        // The opened record cannot go in the device copy, so the scope is read
+        // again. One deleted meanwhile may be older than the deletion.
+        if (record.data && !this.waits(e, record.id) && e.since.get(record.id)?.row !== null) {
+          e.since.set(record.id, { n: ++this.changes, group: record });
+          e.set((now) => [...now.filter((g) => g.id !== record.id), record]);
+        }
         void this.refresh(e);
       }
     }

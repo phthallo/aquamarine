@@ -939,6 +939,7 @@ export abstract class StoreSession extends StoreSaved {
     // The records are cleared next: until a sync loads them again nothing,
     // such as a workspace folder run, may take them for the workspace's.
     this.syncedAt = null;
+    this._tagCursor = null;
     // Whatever waited for the last workspace's notes waits on, unanswered:
     // it would find this one's missing.
     this._notesMissing = false;
