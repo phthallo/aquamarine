@@ -17,6 +17,7 @@ pub const CASES: &[Case] = &[
     case("meetings/suggests-nothing-twice", nothing_twice),
     case("meetings/dismissed-stays-dismissed", stays_dismissed),
     case("meetings/remembers-when-added-again", added_again),
+    case("meetings/removed-while-accepting", removed_while_accepting),
     case("meetings/keeps-line-endings", keeps_line_endings),
     case("meetings/no-note-no-model", no_note_no_model),
     case(
@@ -833,8 +834,9 @@ fn added_again(env: &Env) -> Outcome {
     let model = Model::start()?;
     let kim = Member::new(env.workspace()?, &model, "Meeting prep")?;
     let note = kim.note("Planning", "## Prep\n")?;
-    kim.prepare(&model, &note, "- Open: the budget")?;
-    let body = kim.body(&note)?
+    kim.prepare(&model, &note, "- [ ] Open: the budget")?;
+    // Ticked, a prepared line is still one.
+    let body = kim.body(&note)?.replace("[ ]", "[x]")
         + "\n## Notes\n\nWe take Hall B. The permit is stuck. Sam books the bus. Ana sends the slides.\n";
     ws_body(&kim, &note, &body)?;
     kim.event(8, &[&note])?;
@@ -896,6 +898,132 @@ fn added_again(env: &Env) -> Outcome {
         .bind(kim.ws.account_id),
     )?;
     expect("with the notes encrypted, kept", kept, kept == 0)
+}
+
+/// Removing Meeting prep with its workflow, its agent, its member or their
+/// workspace while a suggestion is accepted: one waits for the other,
+/// whichever is first, and none fails.
+fn removed_while_accepting(env: &Env) -> Outcome {
+    let model = Model::start()?;
+    let mut wrong = Vec::new();
+    for how in [
+        "workflow",
+        "agent",
+        "member",
+        "leaving",
+        "profile",
+        "workspace",
+    ] {
+        for removal_first in [true, false] {
+            let owner = env.workspace()?;
+            let lee = super::notifications::second_member(env, &owner)?;
+            let account = owner.account_id;
+            let (ws, other) = if how == "workspace" {
+                (owner, lee)
+            } else {
+                (lee, owner)
+            };
+            let prep = Member::new(ws, &model, "Meeting prep")?;
+            let mut notes = [prep.note("Planning", NOTES)?, prep.note("Budget", NOTES)?];
+            notes.sort();
+            let [low, high] = &notes;
+            prep.event(8, &[low, high])?;
+            let quote = "The permit is stuck at the city office.";
+            model.will_call(vec![
+                task(low, "Call the city office", quote),
+                task(high, "Ask about the permit", quote),
+                decision(low, "Hall B is the venue", "We take Hall B for the fair."),
+            ]);
+            prep.tick(1)?;
+            let waiting = prep.waiting()?;
+            let [first, second, venue] = &waiting[..] else {
+                return Err(format!("these wait: {waiting:?}"));
+            };
+            for action in [first, second] {
+                let id = action["id"].as_str().unwrap_or_default();
+                prep.ws
+                    .post(&format!("/ai/actions/{id}/reject"), json!({}))?
+                    .ok()?;
+            }
+            let ws = &prep.ws;
+            let membership: Uuid = env.scalar(
+                sqlx::query_scalar(
+                    "SELECT id FROM memberships WHERE account_id = $1 AND user_id = $2",
+                )
+                .bind(account)
+                .bind(ws.user_id),
+            )?;
+            let code = if how == "profile" {
+                let ip = format!("203.0.113.{}", 220 + u8::from(removal_first));
+                super::keys::profile_code(env, &ws.email, &ip)?
+            } else {
+                Value::Null
+            };
+            let remove = || match how {
+                "workflow" => ws.delete(&format!("/workflows/{}", prep.workflow)),
+                "agent" => ws.delete(&format!(
+                    "/settings/agents/{}",
+                    prep.agent.as_str().unwrap_or_default()
+                )),
+                "member" => other.delete(&format!("/settings/members/{membership}")),
+                "leaving" => ws.delete("/settings/membership"),
+                "profile" => ws.call("DELETE", "/profile", aquamarine_contract::Body::Json(&code)),
+                _ => ws.delete(&format!("/accounts/{account}")),
+            };
+            // Holding one note makes the first request wait halfway.
+            let (removed, accepted) = if removal_first {
+                super::crossed_on(env, "pages", high, remove, || prep.accept(venue))?
+            } else {
+                let accept = || prep.accept(venue);
+                let (accepted, removed) = super::crossed_on(env, "pages", low, accept, remove)?;
+                (removed, accepted)
+            };
+            let wanted = if removal_first { 404 } else { 200 };
+            if removed.status >= 300 || accepted.status != wanted {
+                wrong.push((how, removal_first, removed.status, accepted.status));
+            }
+        }
+    }
+    expect(
+        "removed how, before the accept, the answers",
+        &wrong,
+        wrong.is_empty(),
+    )?;
+
+    // A run that goes on can add a change and then write to its note.
+    let kim = Member::new(env.workspace()?, &model, "Meeting prep")?;
+    let note = kim.note("Planning", NOTES)?;
+    kim.event(8, &[&note])?;
+    model.will_call(vec![decision(
+        &note,
+        "Hall B is the venue",
+        "We take Hall B for the fair.",
+    )]);
+    kim.tick(1)?;
+    kim.accept_all()?;
+    let mut tx = env.begin()?;
+    env.exec_in(
+        &mut tx,
+        sqlx::query(
+            "INSERT INTO ai_actions SELECT (jsonb_populate_record(a, \
+             jsonb_build_object('id', gen_random_uuid()))).* FROM ai_actions a WHERE account_id = $1",
+        )
+        .bind(kim.ws.account_id),
+    )?;
+    std::thread::scope(|scope| {
+        let removed = scope.spawn(|| kim.ws.delete(&format!("/workflows/{}", kim.workflow)));
+        let wrote = (move || {
+            env.wait_for_lock_of(&mut tx)?;
+            let id = Uuid::parse_str(&note).map_err(|e| e.to_string())?;
+            let lock = "SELECT 1 FROM pages WHERE id = $1 FOR UPDATE NOWAIT";
+            let free = env.exec_in(&mut tx, sqlx::query(lock).bind(id));
+            env.commit(tx)?;
+            free
+        })();
+        let removed = removed.join().map_err(|_| "the removal panicked")?;
+        wrote?;
+        removed?.status(204)
+    })
 }
 
 /// Accepting a decision leaves the line endings of a note from Windows.

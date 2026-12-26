@@ -283,8 +283,9 @@ export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?
   // `keep_version`: the server keeps the replaced text in the history.
   | { kind: "page.update"; id: string; attrs: Partial<Page>; base_body?: string; base_updated_at?: string | undefined; copy_uid?: string; keep_version?: true }
   | { kind: "page.archive"; id: string; confirm_takedown?: boolean }
-  // `offline`: its public page stays offline. `unless` as for task.delete.
-  | { kind: "page.restore"; id: string; offline?: true; unless?: string[] }
+  // `publish`: whether its public page comes back online; without it, it does
+  // unless a restore with `false` left it offline. `unless` as for task.delete.
+  | { kind: "page.restore"; id: string; publish?: boolean; unless?: string[] }
   | { kind: "page.favorite"; id: string }
   | { kind: "project.create"; id: string; uid: string; attrs: Partial<Project> }
   | { kind: "project.update"; id: string; attrs: Partial<Project> }
@@ -356,6 +357,8 @@ export interface ExtensionRecordSender {
 // go on.
 export class ExtensionNotReady extends Error {}
 
+// What Undo of a convert says when what it was made from is gone.
+export const ORIGINAL_GONE = "The original was already deleted, so it can't be brought back.";
 export const withSkip = (days: string[] | undefined, { day, on }: { day: string; on: boolean }) => [...(days ?? []).filter((d) => d !== day), ...(on ? [day] : [])].sort();
 export const isLocal = (id: unknown): id is string => typeof id === "string" && id.startsWith("local-");
 export const isCreate = (e: Entry): e is Extract<Entry, { uid: string }> => "uid" in e;

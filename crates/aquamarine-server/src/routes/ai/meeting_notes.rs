@@ -3,7 +3,7 @@
 //! section, and tasks. The workflow's instructions say what to look for. Here
 //! is what they can't promise: which notes a run is for, that it only adds,
 //! and that nothing is suggested twice.
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use aquamarine_core::meetings;
 use aquamarine_core::note_write::log;
@@ -177,18 +177,29 @@ struct Change {
     made: Option<String>,
 }
 
-/// Before `workflows` go with their runs and changes: keeps on each note
-/// what Meeting prep's knew of it, for when the member adds it again. That is
-/// the quotes of the suggestions decided on, and its lines that are still
-/// there. Locks the changes before the notes, as accepting one does.
-pub(crate) async fn keep(conn: &mut PgConnection, workflows: &[Uuid]) -> Result<(), sqlx::Error> {
+/// What Meeting prep knew of one note.
+pub(crate) struct Known {
+    account: Uuid,
+    note: Uuid,
+    /// The suggestions decided on.
+    decided: Vec<Value>,
+    /// The texts that workflows wrote in it.
+    prepared: Vec<String>,
+}
+
+/// What Meeting prep's among `workflows` know of each note, read before they
+/// go with their runs and changes, for [`keep`].
+pub(crate) async fn known(
+    conn: &mut PgConnection,
+    workflows: &[Uuid],
+) -> Result<Vec<Known>, sqlx::Error> {
     let rows: Vec<Change> = sqlx::query_as(
         "SELECT a.account_id, a.user_id, r.context ? $3 AS suggested, a.tool, a.status, a.arguments, \
              a.source_around, a.result ->> 'id' AS made FROM ai_actions a \
              JOIN ai_runs r ON r.id = a.ai_run_id JOIN workflows w ON w.id = r.workflow_id \
              JOIN users u ON u.id = w.agent_id WHERE w.id = ANY($1) AND u.agent_slug = $2 \
              AND a.status IN ('applied', 'rejected', 'undone') AND NOT r.context ? 'replay' \
-             ORDER BY a.created_at, a.id FOR UPDATE OF a",
+             ORDER BY a.created_at, a.id",
     )
     .bind(workflows)
     .bind(SLUG)
@@ -222,8 +233,31 @@ pub(crate) async fn keep(conn: &mut PgConnection, workflows: &[Uuid]) -> Result<
             }));
         }
     }
+    let mut known = Vec::new();
     for ((account, note), decided) in notes {
-        let texts = prepared(conn, account, &[note]).await?.remove(&note);
+        let prepared = prepared(conn, account, &[note]).await?.remove(&note);
+        known.push(Known {
+            account,
+            note,
+            decided,
+            prepared: prepared.unwrap_or_default(),
+        });
+    }
+    Ok(known)
+}
+
+/// Keeps on each note what was [`known`] of it, for when the member adds
+/// Meeting prep again: the quotes of the suggestions decided on, and the
+/// prepared lines that are still there. Only once the changes are deleted, as
+/// a run that still goes on can hold one and wait for its note.
+pub(crate) async fn keep(conn: &mut PgConnection, known: Vec<Known>) -> Result<(), sqlx::Error> {
+    for Known {
+        account,
+        note,
+        decided,
+        prepared,
+    } in known
+    {
         // An encrypted note keeps nothing in plain text.
         let body: Option<Option<String>> = sqlx::query_scalar(&format!(
             "SELECT body FROM pages WHERE account_id = $1 AND id = $2 AND NOT {} FOR UPDATE",
@@ -236,13 +270,7 @@ pub(crate) async fn keep(conn: &mut PgConnection, workflows: &[Uuid]) -> Result<
         let Some(body) = body.map(Option::unwrap_or_default) else {
             continue;
         };
-        let texts = texts.unwrap_or_default();
-        let lines: BTreeSet<&str> = texts
-            .iter()
-            .flat_map(|text| text.lines())
-            .map(str::trim)
-            .filter(|line| line.contains(char::is_alphanumeric) && body.contains(line))
-            .collect();
+        let lines = meetings::prepared_lines(&body, &prepared);
         sqlx::query(
             "UPDATE pages SET meeting_record = jsonb_build_object('prepared', $2::jsonb, \
              'decided', COALESCE(meeting_record -> 'decided', '[]') || $3::jsonb) WHERE id = $1",

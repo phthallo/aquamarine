@@ -55,7 +55,7 @@ pages and conflict copies cannot be published.
 | `published_at` | the time of the latest publish |
 | `password_digest`, `password_version` | `has_secure_password` (adds `bcrypt`); the version bumps on every change |
 | `expires_at` | optional |
-| `taken_down_at`, `takedown_reason` | `unpublished`, `archived`, `workspace_deleted` |
+| `taken_down_at`, `takedown_reason` | `unpublished`, `archived`, `kept_offline` (archived, then restored with `publish: false`), `workspace_deleted` |
 
 `published_slugs`: one row per slug a publication has held (`host`,
 `slug`, `publication_id`, `released_at`). Serves redirects after a slug

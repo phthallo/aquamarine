@@ -413,6 +413,27 @@ pub(super) async fn locked(
     .ok_or_else(ApiError::not_found)
 }
 
+/// Locks every change that goes with the workflows, agents, members or
+/// workspaces `of`, waiting ones too. Removing one of them does this before it
+/// locks anything else: an accept holds its change while it waits for the
+/// note, the task or the workspace that it writes to.
+pub(crate) async fn lock_all_of(conn: &mut PgConnection, of: &[Uuid]) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "SELECT 1 FROM ai_actions WHERE id = ANY(ARRAY( \
+           SELECT id FROM ai_actions WHERE account_id = ANY($1) OR user_id = ANY($1) \
+           UNION SELECT a.id FROM workflows w JOIN ai_runs r ON r.workflow_id = w.id \
+             JOIN ai_runs c ON c.id = r.id OR c.conversation_id = r.id \
+             JOIN ai_actions a ON a.ai_run_id = c.id \
+             WHERE w.id = ANY($1) OR w.agent_id = ANY($1) \
+               OR w.agent_id IN (SELECT id FROM users WHERE owner_id = ANY($1)))) \
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(of)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 pub(super) async fn reload(conn: &mut PgConnection, id: Uuid) -> Result<Action, ApiError> {
     Ok(
         sqlx::query_as(&format!("SELECT {} FROM {FROM} WHERE a.id = $1", columns()))
@@ -1619,7 +1640,7 @@ async fn batch(
         _ => Step::Undo,
     };
     if sent.together {
-        let results = together(&ctx, &state, &ids, decision == "undo", step).await?;
+        let results = together(&ctx, &state, &ids, decision == "undo", step, &[]).await?;
         return Ok(Json(json!({ "results": results })).into_response());
     }
     let mut results = Vec::with_capacity(ids.len());
@@ -1651,12 +1672,15 @@ async fn result_of(ctx: &Ctx<ActionsController>, state: &AppState, id: &str, ste
 /// savepoint, so one refusal leaves the others decided. Accepted changes of
 /// other services follow one by one after the transaction, as nothing uses
 /// what they make. Answers each id's result in the order the ids were sent.
+/// A subtask stays with a task of the set whose undo is refused: the set is
+/// then decided anew with the subtask's undo refused as well, as `kept`.
 async fn together(
     ctx: &Ctx<ActionsController>,
     state: &AppState,
     ids: &[String],
     newest_first: bool,
     step: impl Fn(&str) -> Step,
+    kept: &[Uuid],
 ) -> Result<Vec<Value>, ApiError> {
     let mut named: Vec<Uuid> = Vec::new();
     for id in ids {
@@ -1680,6 +1704,17 @@ async fn together(
     found.retain(|(id, _)| named.contains(id));
     let ids_found: Vec<Uuid> = found.iter().map(|(id, _)| *id).collect();
     super::meeting_notes::lock_notes(&mut tx, ctx.account.id, &ids_found).await?;
+    // The subtasks the set made, each with the change that made its task.
+    let under: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT s.id, p.id FROM ai_actions s JOIN tasks t ON t.id::text = s.undo ->> 'id' \
+         JOIN ai_actions p ON p.undo ->> 'id' = t.parent_id::text \
+         WHERE $2 AND s.id = ANY($1) AND s.undo ->> 'kind' = 'destroy_task' \
+         AND p.id = ANY($1) AND p.undo ->> 'kind' = 'destroy_task'",
+    )
+    .bind(&ids_found)
+    .bind(newest_first)
+    .fetch_all(&mut *tx)
+    .await?;
     let mut order = found;
     order.sort_by_key(|(id, at)| (*at, *id));
     if newest_first {
@@ -1697,6 +1732,15 @@ async fn together(
             answers.push((
                 id,
                 json!({ "id": id.to_string(), "status": 200, "action": body }),
+            ));
+            continue;
+        }
+        if kept.contains(&id) {
+            let error = crate::routes::tasks::EDITED_SINCE;
+            let body = action.json(ctx.zone);
+            answers.push((
+                id,
+                json!({ "id": id.to_string(), "status": 409, "error": error, "action": body }),
             ));
             continue;
         }
@@ -1742,6 +1786,21 @@ async fn together(
             }
         };
         answers.push((id, answer));
+    }
+    let undone = |id: &Uuid| {
+        answers
+            .iter()
+            .any(|(found, answer)| found == id && answer["status"] == 200)
+    };
+    let mut stay: Vec<Uuid> = under
+        .iter()
+        .filter(|(sub, task)| undone(sub) && !undone(task))
+        .map(|(sub, _)| *sub)
+        .collect();
+    if !stay.is_empty() {
+        tx.rollback().await?;
+        stay.extend(kept);
+        return Box::pin(together(ctx, state, ids, newest_first, step, &stay)).await;
     }
     tx.commit().await?;
     for sent in events {

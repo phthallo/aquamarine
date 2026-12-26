@@ -237,12 +237,21 @@ pub fn crossed<A: Send, B: Send>(
     first: impl FnOnce() -> Result<A, String> + Send,
     second: impl FnOnce() -> Result<B, String> + Send,
 ) -> Result<(A, B), String> {
+    crossed_on(env, "tasks", id, first, second)
+}
+
+/// [`crossed`] on row `id` of `table`.
+pub fn crossed_on<A: Send, B: Send>(
+    env: &Env,
+    table: &str,
+    id: &str,
+    first: impl FnOnce() -> Result<A, String> + Send,
+    second: impl FnOnce() -> Result<B, String> + Send,
+) -> Result<(A, B), String> {
     let id = uuid::Uuid::parse_str(id).map_err(|e| e.to_string())?;
     let mut tx = env.begin()?;
-    env.exec_in(
-        &mut tx,
-        sqlx::query("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE").bind(id),
-    )?;
+    let lock = format!("SELECT 1 FROM {table} WHERE id = $1 FOR UPDATE");
+    env.exec_in(&mut tx, sqlx::query(&lock).bind(id))?;
     std::thread::scope(|scope| {
         let first = scope.spawn(first);
         let waits = env.wait_for_lock_of(&mut tx);

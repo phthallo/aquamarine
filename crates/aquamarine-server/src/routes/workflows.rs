@@ -2227,20 +2227,22 @@ async fn destroy(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Deletes workflows, their runs first. A run that finishes locks its own
-/// row and then its workflow's, so deleting the workflow first, which
-/// cascades to the run, would take those locks in the other order. That
-/// order is still taken for a run started between the two statements: the
-/// second one cascades to it, and can deadlock with that run finishing.
-/// Postgres then stops one of the two transactions. `destroy` tries once
-/// more when it was this one; when it was the run's, the run's job fails and
-/// the run goes with its workflow. The notifications about something the
-/// member could do there go too, logged as deleted.
+/// Deletes workflows. Their changes are locked first (`actions::lock_all_of`)
+/// and notes last. The runs go before the workflows: a run that finishes locks
+/// its own row and then its workflow's, so deleting the workflow first, which
+/// cascades to the run, would take those locks in the other order. That order
+/// is still taken for a run started between the two statements: the second one
+/// cascades to it, and can deadlock with that run finishing. Postgres then
+/// stops one of the two transactions. `destroy` tries once more when it was
+/// this one; when it was the run's, the run's job fails and the run goes with
+/// its workflow. The notifications about something the member could do there go
+/// too, logged as deleted.
 async fn delete(conn: &mut PgConnection, workflows: &[Uuid]) -> Result<(), sqlx::Error> {
     if workflows.is_empty() {
         return Ok(());
     }
-    meeting_notes::keep(conn, workflows).await?;
+    actions::lock_all_of(conn, workflows).await?;
+    let known = meeting_notes::known(conn, workflows).await?;
     sqlx::query("DELETE FROM ai_runs WHERE workflow_id = ANY($1)")
         .bind(workflows)
         .execute(&mut *conn)
@@ -2260,7 +2262,7 @@ async fn delete(conn: &mut PgConnection, workflows: &[Uuid]) -> Result<(), sqlx:
         .bind(workflows)
         .execute(&mut *conn)
         .await?;
-    Ok(())
+    meeting_notes::keep(conn, known).await
 }
 
 /// Deletes the proposals not reviewed within `PROPOSAL_LIFETIME`, and the

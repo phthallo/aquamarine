@@ -10,6 +10,7 @@ import { moveTask } from "../src/task_drop";
 import { clearUndo, notice, undoLast } from "../src/notify";
 import { mountScreen } from "../src/solid";
 import { addDays } from "../src/calendar";
+import { convertRecord } from "../src/convert";
 import { instant } from "../src/zone";
 import type { CalendarEvent } from "../src/types";
 
@@ -860,6 +861,69 @@ describe("repeating events", () => {
     await store.flush();
     await vi.waitFor(() => expect(skipped()).toEqual(left));
     expect(server.state.tasks.some((t: { title: string }) => t.title === "CS101")).toBe(!!refused);
+    [...document.querySelectorAll<HTMLButtonElement>(".task-editor button")].find((b) => b.getAttribute("aria-label") === "Close")?.click();
+    store.stop();
+  });
+
+  it("keeps the event's converted days out of the calendar while offline, after a reload too, and Undo brings back only its own", async () => {
+    clearUndo();
+    const server = fakeServer({ events: [{ ...lecture }] });
+    const on = (date: number) => ({ starts_at: at(date, 10), ends_at: at(date, 11), series_starts_at: lecture.starts_at, series_ends_at: lecture.ends_at });
+    // The server answers each day of the series that isn't skipped.
+    const fetch: typeof server.fetch = async (url: string, init: { method?: string } = {}) => {
+      const answer = await server.fetch(url, init);
+      if (new URL(url).pathname !== "/api/v1/calendar") return answer;
+      const calendar = await answer.json();
+      const event = server.state.events[0];
+      for (const day of calendar.days) if ([10, 12, 17, 19].some((d) => day.date === `2026-11-${d}`) && !event.excluded_dates.includes(day.date)) day.events = [{ ...event, ...on(Number(day.date.slice(-2))) }];
+      return Response.json(calendar);
+    };
+    const session = memoryStorage();
+    let store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch, session });
+    await store.refresh();
+    const days = async () => (await store.calendar("2026-11-09", "2026-11-20")).days.filter((d) => d.events.length).map((d) => d.date);
+    expect(await days()).toEqual(["2026-11-10", "2026-11-12", "2026-11-17", "2026-11-19"]);
+    server.state.down = true;
+    const convert = async (date: number) => {
+      const event = { ...lecture, ...on(date) };
+      const converted = convertRecord(store, { kind: "event", event: event as never }, "task", "convert");
+      await pick("This event");
+      expect(await converted).toBe(true);
+      await vi.waitFor(() => expect(document.querySelector(".confirm")).toBeNull());
+    };
+    await convert(10);
+    await convert(12);
+    expect(await days()).toEqual(["2026-11-17", "2026-11-19"]);
+    await store.saveNow();
+    store.stop();
+    store = new Store(store.storage, { fetch, session });
+    store.restore();
+    await store.refresh().catch(() => {});
+    expect(await days()).toEqual(["2026-11-17", "2026-11-19"]);
+    await convert(17);
+    expect(await days()).toEqual(["2026-11-19"]);
+    store.skipDay("e1", "2026-11-10", false);
+    expect(await days()).toEqual(["2026-11-10", "2026-11-19"]);
+    server.state.down = false;
+    await store.flush();
+    expect(server.state.events[0].excluded_dates).toEqual(["2026-11-05", "2026-11-12", "2026-11-17"]);
+    expect(await days()).toEqual(["2026-11-10", "2026-11-19"]);
+    for (const b of document.querySelectorAll<HTMLButtonElement>(".task-editor button")) if (b.getAttribute("aria-label") === "Close") b.click();
+    store.stop();
+  });
+
+  it("keeps the new task and says why when Undo finds the event deleted on another device", async () => {
+    clearUndo();
+    const { server, store, closed } = await open(tenth);
+    await pickMenu(["Convert to", "Task"]);
+    await pick("This event");
+    expect(await closed).toBe(true);
+    await vi.waitFor(() => expect(document.getElementById("note")!.textContent).toContain("Converted to task"));
+    await store.flush();
+    server.state.events = [];
+    document.querySelector<HTMLButtonElement>("#note button")!.click();
+    await vi.waitFor(() => expect(document.getElementById("note")!.textContent).toContain("The original was already deleted, so it can't be brought back."));
+    expect(server.state.tasks.some((t: { title: string }) => t.title === "CS101")).toBe(true);
     [...document.querySelectorAll<HTMLButtonElement>(".task-editor button")].find((b) => b.getAttribute("aria-label") === "Close")?.click();
     store.stop();
   });

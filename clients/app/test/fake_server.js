@@ -787,8 +787,11 @@ export function fakeServer(options = {}) {
       }
       if (pageAction[2] === "restore") {
         page.archived_at = null;
-        // The publication the archive took down comes back.
-        if (page.publication?.archived && body?.publish !== false) page.publication = { ...page.publication, live: true, archived: false };
+        // The publication the archive took down comes back, unless a restore
+        // with `publish: false` left it offline.
+        const { archived } = page.publication ?? {};
+        if (archived && body?.publish === false) page.publication.archived = "kept_offline";
+        else if (archived === true || (archived && body?.publish)) page.publication = { ...page.publication, live: true, archived: false };
       }
       if (pageAction[2] === "favorite") page.favorite = !page.favorite;
       if (pageAction[2] === "duplicate") {
@@ -1673,7 +1676,7 @@ export function fakeServer(options = {}) {
       }
       if (method === "DELETE") {
         if (tokenExtension && task.extension_id !== tokenExtension) return json({ error: "not found" }, 404);
-        if (body.only_subtasks && state.tasks.some((t) => t.parent_id === task.id && !body.only_subtasks.includes(t.id))) return json({ error: "This was edited after the change, so undo would lose that edit." }, 409);
+        if (body.only_subtasks && (body.only_subtasks.includes(task.parent_id) || state.tasks.some((t) => t.parent_id === task.id && !body.only_subtasks.includes(t.id)))) return json({ error: "This was edited after the change, so undo would lose that edit." }, 409);
         state.tasks = state.tasks.filter((t) => t.id !== task.id && t.parent_id !== task.id);
         return json(null, 204);
       }

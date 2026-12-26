@@ -1,7 +1,7 @@
 //! Action items in meeting notes: unchecked checklist lines such as
 //! `- [ ] Ana: send the slides, by Friday`. And where in a note the words
 //! are that a decision or a task is suggested from.
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -118,6 +118,18 @@ fn in_prep(lines: &[&str], sections: &[Section], prepared: &[String], at: usize)
                 .iter()
                 .flat_map(|text| text.lines())
                 .any(|line| unmarked(line) == unmarked(lines[at])))
+}
+
+/// The lines of the texts `prepared` that `body` still has, as [`in_prep`]
+/// compares them: with other marks, such as a ticked box, one is the same.
+pub fn prepared_lines<'a>(body: &str, prepared: &'a [String]) -> BTreeSet<&'a str> {
+    let left: HashSet<&str> = body.lines().map(unmarked).collect();
+    prepared
+        .iter()
+        .flat_map(|text| text.lines())
+        .map(str::trim)
+        .filter(|line| line.contains(char::is_alphanumeric) && left.contains(unmarked(line)))
+        .collect()
 }
 
 /// Whether a meeting left words in `body`: any outside its frontmatter, its
@@ -589,6 +601,19 @@ mod tests {
             let found = place(body, words, "Decisions", &prepared, &cx());
             assert_eq!(found, wanted, "{words}");
         }
+    }
+
+    #[test]
+    fn a_prepared_line_is_the_same_with_other_marks() {
+        let prepared = [
+            "## Prep\n\n- [ ] Bring the slides\n1. Ask Ana\n- Open: the budget\n- [ ] Call Sam\n"
+                .to_string(),
+        ];
+        let body = "## Prep\n\n- [x] Bring the slides\n* Ask Ana\n- Open: the budget for May\n";
+        assert_eq!(
+            Vec::from_iter(prepared_lines(body, &prepared)),
+            ["## Prep", "- [ ] Bring the slides", "1. Ask Ana"]
+        );
     }
 
     #[test]

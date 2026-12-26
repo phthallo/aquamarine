@@ -465,7 +465,7 @@
           "scope": [
             "write:tasks"
           ],
-          "description": "Deletes a task with its subtasks. With `only_subtasks`, a list of ids that can be empty, a task that has any other subtask is refused with 409 and stays, with all its subtasks. An extension's own token deletes only the tasks it made, which answer its `extension_id`; any other answers 404."
+          "description": "Deletes a task with its subtasks. With `only_subtasks`, a list of ids that can be empty, a task that has any other subtask is refused with 409 and stays, with all its subtasks, and so is a subtask of a task in the list. An extension's own token deletes only the tasks it made, which answer its `extension_id`; any other answers 404."
         }
       ]
     },
@@ -586,7 +586,7 @@
           "scope": [
             "write:notes"
           ],
-          "description": "Brings a page back from the trash, and online if archiving it took it offline. With `publish: false` it stays offline."
+          "description": "Brings a page back from the trash, and online if archiving it took it offline. With `publish: false` it stays offline, also after it is archived and restored again, until a restore with `publish: true` or a new publish."
         },
         {
           "verbs": [

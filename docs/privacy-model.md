@@ -46,7 +46,7 @@ A sealed row keeps its sealed columns blank and stores the fields as JSON in
 | Page | `link_titles`, `aliases` | cleared when sealed | Set to empty on sealing (`src/routes/pages.rs`, `assign_sealed` and the `sealing` branch of the save). `refresh_links` builds no links for a sealed page, so devices resolve links themselves. |
 | Page | `record_refs` | cleared when sealed | `src/routes/pages.rs`, save (`record_refs` is empty when `sealed()` or `sealing`). |
 | Page | `category`, `note_date`, tags | plaintext | The device parses them from the body and sends them next to the ciphertext (`clients/app/src/sealing.ts`, `page`; `src/routes/pages.rs`, `assign_sealed`). Tag names are plaintext rows in `tags` and `taggings` (baseline). |
-| Page | `meeting_record` | cleared when sealed | What the Meeting prep agent knew of the note when the agent was removed, for when it is added again: the lines it wrote in "Prep" that are still in the note, and for each suggestion that was accepted, dismissed or undone the member, the quote with the sentences around it, a task's title and the id of what it made. No route answers it. Emptied when notes become sealed, and not written while they are; a member's entries go when they leave (migration `20261226150000`; `src/routes/ai/meeting_notes.rs`, `keep`, `forget_member`). |
+| Page | `meeting_record` | cleared when sealed | What the Meeting prep agent knew of the note when the agent was removed, for when it is added again: the lines that any of the workspace's workflows wrote anywhere in the note and that it still has (`prepared`), and for each suggestion that was accepted, dismissed or undone the member, the quote with the sentences around it, a task's title and the id of what it made. No route answers it. Emptied when notes become sealed, and not written while they are; a member's entries go when they leave (migration `20261226150000`; `src/routes/ai/meeting_notes.rs`, `known`, `keep`, `forget_member`). |
 | Page | `kind`, `parent_id`, `position`, `icon`, `template`, `favorite`, `archived_at`, `created_at`, `updated_at` | plaintext | `pages` in baseline. Folder structure and activity times are visible. |
 | Page | `ciphertext` length | visible | Ciphertext size tracks plaintext size (`docs/research/key-wrapped-tokens.md`, not traced in code). |
 | PageLink | `source_page_id`, `target_page_id` | plaintext | Rows exist for plain pages only: `refresh_links` in `src/routes/pages.rs` deletes a sealed page's rows on its next save. Not checked against a database. |
@@ -231,7 +231,8 @@ address after those 30 days (`claim_slug`) or its publishing domain is
 removed, and the `publications` row keeps the slug until the workspace is
 deleted. The slug can therefore repeat words of a deleted note's title for
 as long. Archiving the note keeps the snapshot,
-so restoring the note puts the page back. Copies in backups and the
+so restoring the note puts the page back, also while the page stays offline
+after a restore with `publish: false` (Undo of Convert). Copies in backups and the
 write-ahead log are not covered (see 5).
 
 ## 2. Keys

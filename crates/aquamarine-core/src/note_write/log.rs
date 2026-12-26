@@ -364,7 +364,7 @@ fn blocks(
         let all = words(&text.join(" "));
         if item {
             let first = bullet(lines[start]).unwrap_or_default();
-            let key = match days(first, year_of(key), cx) {
+            let key = match item_days(first, year_of(key), cx) {
                 Some(days) => EntryKey::Days(days),
                 None => EntryKey::Words(all.clone()),
             };
@@ -650,6 +650,14 @@ fn nearest_year(month: u32, day: u32, today: NaiveDate) -> Option<i32> {
 /// `year`: the section's, for a day written without one.
 pub fn days(text: &str, year: Option<i32>, cx: &Context) -> Option<BTreeSet<NaiveDate>> {
     days_at(&mut Cursor { s: text, at: 0 }, year, cx)
+}
+
+/// [`days`] of a list item's text, which can write the day as "10. May", also
+/// with the backslash that [`plain_item`] gives it.
+fn item_days(text: &str, year: Option<i32>, cx: &Context) -> Option<BTreeSet<NaiveDate>> {
+    static DOT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(\d{1,2})\\?\.\s+").expect("a valid pattern"));
+    days(&DOT.replace(text, "$1 "), year, cx)
 }
 
 /// `days` from the cursor, which moves to the end of the last day read.
@@ -995,7 +1003,7 @@ fn covered<'a>(sec: &'a Section, key: &EntryKey, text: &str) -> Option<&'a Entry
 
 fn entry_key(item: &[String], sec: &Section, cx: &Context) -> EntryKey {
     let first = bullet(&item[0]).unwrap_or_default();
-    match days(first, year_of(&sec.key), cx) {
+    match item_days(first, year_of(&sec.key), cx) {
         Some(days) => EntryKey::Days(days),
         None => EntryKey::Words(words(&item.join(" "))),
     }
@@ -1021,8 +1029,10 @@ pub fn insert(body: &str, section: &str, entries: &[String], cx: &Context) -> Up
 /// (`clients/app/src/editor/markdown_doc.ts`) writes it.
 fn plain_item(text: &str) -> String {
     static MARK: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:(\d+)([.)](?:\s|$))|(>|(?:#{1,6}|[-+*])(?:\s|$)))")
-            .expect("a valid pattern")
+        Regex::new(
+            r"^(?:(\d+)([.)](?:\s|$))|(>|```|~~~|\[[ xX]\](?:\s|$)|(?:#{1,6}|[-+*])(?:\s|$)))",
+        )
+        .expect("a valid pattern")
     });
     let text = text.trim();
     let text = ["- ", "* "]
@@ -1474,6 +1484,10 @@ mod tests {
             ("# 3 wins", r"- \# 3 wins", "# 3 wins"),
             ("> 5 people", r"- \> 5 people", "&gt; 5 people"),
             (">5 people", r"- \>5 people", "&gt;5 people"),
+            ("```rust", r"- \```rust", "```rust"),
+            ("~~~ later", r"- \~~~ later", "~~~ later"),
+            ("[ ] Hall B", r"- \[ ] Hall B", "[ ] Hall B"),
+            ("- [x] Hall B", r"- \[x] Hall B", "[x] Hall B"),
             ("* Hall B", "- Hall B", "Hall B"),
             ("10.5 euros each", "- 10.5 euros each", "10.5 euros each"),
             ("#hall is free", "- #hall is free", "#hall is free"),
@@ -1495,6 +1509,23 @@ mod tests {
                 html.contains(&format!("<li>{shown}</li>")),
                 "{entry}: {html}"
             );
+        }
+    }
+
+    #[test]
+    fn a_line_with_a_dot_after_its_day_goes_before_a_later_day() {
+        for (entry, line) in [
+            ("10 May: Fair", "- 10 May: Fair"),
+            ("10. May: Fair", r"- 10\. May: Fair"),
+        ] {
+            let done = insert(
+                "## Decisions\n- 12\\. May: Party\n- Hi\n",
+                "Decisions",
+                &[entry.into()],
+                &cx("2026"),
+            );
+            let wanted = format!("## Decisions\n{line}\n- 12\\. May: Party\n- Hi\n");
+            assert_eq!(done.body, wanted, "{entry}");
         }
     }
 

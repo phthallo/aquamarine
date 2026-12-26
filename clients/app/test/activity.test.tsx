@@ -26,7 +26,8 @@ const aiRun: Receipt = {
 
 async function open(activity: Receipt[], path: string[] = []) {
   const server = fakeServer({ activity, tasks: [{ id: "t1", title: "Call the bank", status: "inbox" }] });
-  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  const session = memoryStorage();
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch, session });
   await store.refresh();
   const nav = { go: vi.fn(), task: vi.fn(), page: vi.fn() } as unknown as Nav;
   const screen = activityScreen(store, nav, path);
@@ -34,7 +35,7 @@ async function open(activity: Receipt[], path: string[] = []) {
   onTestFinished(() => { screen.dispose?.(); screen.el.remove(); store.stop(); });
   const rows = () => [...screen.el.querySelectorAll<HTMLElement>(".uc-receipt-item")];
   const asked = () => server.state.requests.filter((r: { path: string }) => r.path === "/activity").map((r: { query: string }) => r.query);
-  return { server, store, nav, el: screen.el, rows, asked };
+  return { server, store, session, nav, el: screen.el, rows, asked };
 }
 
 const words = (row: HTMLElement) => row.querySelector(".name")!.textContent!.replace(/\s+/g, " ").trim();
@@ -216,6 +217,43 @@ describe("Activity", () => {
     expect(server.state.tasks.map((t: { id: string }) => t.id)).toEqual(left);
     expect(refused.mock.calls).toEqual(given ? [["This was edited after the change, so undo would lose that edit."]] : []);
     expect(store.tasks.has("t1")).toBe(given);
+  });
+
+  it.each([
+    ["offline", ["t1", "s1", "t2"]],
+    ["after a reload", ["t1", "s1", "t2"]],
+    ["while a task can't be read", ["t1", "s1", "t2"]],
+    ["offline, with the subtask first", ["s1", "t1", "t2"]]
+  ])("keeps on Undo a subtask this device doesn't have with its task that stays: %s", async (how, ids) => {
+    const tasks = () => server.state.tasks.map((t: { id: string }) => t.id);
+    const opened = await open([{ ...three, items: ids.map((record_id) => ({ ...added.items[0], record_id })) }]);
+    const { rows, server } = opened;
+    let { store } = opened;
+    server.state.tasks.push({ id: "s1", title: "Find the card", status: "inbox", parent_id: "t1" }, { id: "mine", title: "Mine", status: "inbox", parent_id: "t1" }, { id: "t2", title: "Pay rent", status: "inbox" });
+    const fetch: typeof server.fetch = async (url: string, init: { method?: string } = {}) => (
+      how === "while a task can't be read" && (init.method ?? "GET") === "GET" && /\/tasks\/[^/]+$/.test(new URL(url).pathname) ? Response.json({ error: "internal error" }, { status: 500 }) : server.fetch(url, init));
+    store.api.fetch = fetch;
+    const told: string[] = [];
+    const listen = () => store.addEventListener("refused", (e) => told.push((e as CustomEvent<string>).detail));
+    listen();
+    await vi.waitFor(() => expect(buttons(rows()[0])).toEqual(["Undo"]));
+    server.state.down = how !== "while a task can't be read";
+    rows()[0].querySelector<HTMLButtonElement>(".uc-act button")!.click();
+    await vi.waitFor(() => expect(buttons(rows()[0])).toEqual([]));
+    await store.saveNow(true);
+    if (how === "after a reload") {
+      store.stop();
+      store = new Store(store.storage, { fetch, session: opened.session });
+      store.restore();
+      onTestFinished(() => store.stop());
+      listen();
+      await store.refresh().catch(() => {});
+    }
+    server.state.down = false;
+    await store.flush();
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(tasks()).toEqual(["t1", "s1", "mine"]);
+    expect([...new Set(told)]).toEqual(["This was edited after the change, so undo would lose that edit."]);
   });
 
   it("keeps its routes when a tab or link opens them, which unknown routes are not", () => {

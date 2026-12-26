@@ -1219,10 +1219,23 @@ fn archive_takedown(env: &Env) -> Outcome {
     offline.status(200)?;
     offline.same("/archived_at", Value::Null)?;
     offline.same("/publication/live", json!(false))?;
-    let restored = ws.post(&format!("/pages/{id}/restore"), json!({}))?;
+    // Left offline so, a plain restore doesn't publish it, now or later.
+    let restore = |sent: Value| ws.post(&format!("/pages/{id}/restore"), sent);
+    restore(json!({}))?.same("/publication/live", json!(false))?;
+    let archive = || {
+        ws.post(
+            &format!("/pages/{id}/archive"),
+            json!({ "confirm_takedown": true }),
+        )
+    };
+    archive()?.status(200)?;
+    restore(json!({}))?.same("/publication/live", json!(false))?;
+    let restored = restore(json!({ "publish": true }))?;
     restored.status(200)?;
     restored.same("/publication/live", json!(true))?;
-    restored.same("/publication/stale", json!(false))
+    restored.same("/publication/stale", json!(false))?;
+    archive()?.same("/publication/live", json!(false))?;
+    restore(json!({}))?.same("/publication/live", json!(true))
 }
 
 fn archive_conflict(env: &Env) -> Outcome {

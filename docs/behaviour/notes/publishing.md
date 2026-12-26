@@ -131,7 +131,7 @@ After any of these the note is in the state it was in before, or in the new stat
 
 **Containers.** Moving a published note does not change its address. Trashing a folder does not take its notes offline. A published note that is archived goes offline; see below.
 
-**Archived and locked state.** Archiving a published note asks "Archive “<title>” and unpublish it?" with "<address> stops working." and, if linked, "Links to it from <names> turn grey." and "Restoring it from Archived puts it back online."; the button is "Archive and unpublish". Restoring brings it back online at the same address if no one has taken it meanwhile; if the address went to another note, the restored note stays offline and must be published again ([delete and restore a page](delete-and-restore-a-page.md)). A page taken down by archive shows "This page was removed." to visitors. Locked: see Encryption.
+**Archived and locked state.** Archiving a published note asks "Archive “<title>” and unpublish it?" with "<address> stops working." and, if linked, "Links to it from <names> turn grey." and "Restoring it from Archived puts it back online."; the button is "Archive and unpublish". Restoring brings it back online at the same address if no one has taken it meanwhile; if the address went to another note, the restored note stays offline and must be published again ([delete and restore a page](delete-and-restore-a-page.md)). So does a note that an Undo of Convert left offline ([convert](../records/convert.md)). A page taken down by archive shows "This page was removed." to visitors. Locked: see Encryption.
 
 **Workspace folder.** Publishing does not appear in files. A note edited in the folder shows "Changes not published".
 
