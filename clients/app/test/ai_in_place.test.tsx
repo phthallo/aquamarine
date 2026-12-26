@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect, afterEach, beforeAll, beforeEach, vi } from "vitest";
 import { render, cleanup, fireEvent, waitFor } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
 import { isoDate } from "../src/format";
+import { TaskMetaLine } from "../src/views/task_meta_line";
+import { cssFiles, declarations, repoRoot } from "./css_rules";
 import { clearUndo, undoNote } from "../src/notify";
 import { preload } from "./preload";
 import { narrowWindow } from "./screen_media";
@@ -58,6 +62,21 @@ afterEach(() => {
 });
 
 describe("AI changes in place", () => {
+  // jsdom lays nothing out, so this reads the rules that let the browser break the line.
+  it("breaks a long detail line of a suggested task inside its card, and a long tag inside a task's row", async () => {
+    const rules = cssFiles(join(repoRoot, "clients/app/src/styles")).flatMap((file) => declarations(readFileSync(file, "utf8")));
+    const set = (el: Element, name: string) => rules.filter(({ selector, declaration }) => declaration.startsWith(`${name}:`) && !selector.includes("@") && el.matches(selector)).at(-1)?.declaration.slice(name.length + 1).trim();
+    const long = "collect-the-costumes-from-the-community-hall";
+    const { store } = await ask("inbox", [task("a1", { title: "Call the dentist", location: `${long} ${long}`, tags: [long] })]);
+    const { container } = render(() => <TaskMetaLine parts={[{ kind: "tag", tag: long }]} />);
+    const details = [...content().querySelectorAll(".task.ai-pending .meta")];
+    expect(details.map((el) => el.textContent).join()).toContain(long);
+    for (const el of [...details, container.querySelector(".tag-link")!]) {
+      expect([el.className, set(el, "white-space") ?? "normal", set(el, "overflow-wrap")]).toEqual([el.className, "normal", "anywhere"]);
+    }
+    store.stop();
+  });
+
   it("shows a proposed task in the inbox after the answer is closed, adds it on Add task and takes it back on Undo", async () => {
     const { server, store } = await ask("inbox", [task("a1", { title: "Call the dentist" })]);
 
