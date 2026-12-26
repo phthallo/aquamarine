@@ -307,6 +307,11 @@ describe("Needs you", () => {
     expect(words("Move house")).toEqual(["Change task “Move house”: priority", "Change", "Dismiss"]);
   });
 
+  it("shows the card of a new event whose arguments are gone", async () => {
+    const { cards } = await open([{ id: "n1", run_id: "rn", tool: "events_create", summary: "Create event “Fair” at Mon 21 Dec 10:00", arguments: null }], { needs: [], changes: [] });
+    await vi.waitFor(() => expect(cards().map((c) => c.querySelector(".uc-label")!.textContent)).toEqual(["Create event “Fair” at Mon 21 Dec 10:00"]));
+  });
+
   it("shows a plain workflow paused after 3 failed runs as a status line, whose Resume turns it back on and Runs opens", async () => {
     const paused = { kind: "paused", id: "w1", at: "2026-11-03T07:00:00Z", workflow_name: "Morning summary", error: "Gmail needs you to sign in again.", failure: { cause: "sign_in", service: "gmail" } };
     const workflow = { id: "w1", name: "Morning summary", instructions: "Sum up my day.", enabled: false, failures: 3, starts: [], conditions: null, last_run: null, next_run_at: null };

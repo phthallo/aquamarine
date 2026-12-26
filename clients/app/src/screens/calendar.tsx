@@ -67,8 +67,7 @@ const InkSurface = lazy(() => import("../ink/surface"));
 function withInstants(store: Store, action: AiAction): AiAction {
   const args = { ...action.arguments };
   for (const key of ["starts_at", "ends_at"]) {
-    const at = changeTime(store, action, args[key]);
-    if (at) args[key] = at.toISOString();
+    if (args[key]) args[key] = changeTime(store, action, args[key])?.toISOString();
   }
   if (action.tool === "events_update" && args.starts_at && !args.ends_at) args.ends_at = eventTimes(store, action).end?.toISOString();
   return { ...action, arguments: args };

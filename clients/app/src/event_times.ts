@@ -1,7 +1,6 @@
 // The times a proposed event has once accepted, read as the server reads them.
 import type { Store } from "./store";
 import type { AiAction, CalendarEvent } from "./types";
-import { parseTime } from "./format";
 import { occurrencesIn, occursAfter, parseRule, ruleWords, shiftDay } from "./recurrence";
 import { wasmLoaded } from "./wasm";
 import { allDayDays, dayOf, instant, validTimezone } from "./zone";
@@ -9,12 +8,12 @@ import { allDayDays, dayOf, instant, validTimezone } from "./zone";
 export const TIME_PASSED = "This time has passed.";
 
 // The event a change is for, if this device has it.
-const eventOf = (store: Store, action: AiAction): CalendarEvent | undefined => store.cachedEvents().find((e) => e.id === action.arguments.id);
+const eventOf = (store: Store, action: AiAction): CalendarEvent | undefined => store.cachedEvents().find((e) => e.id === action.arguments?.id);
 
 // The zone the server reads the change's times in when they name no offset:
 // the event's own, else the workspace's, which is UTC until one is set.
 function eventZone(store: Store, action: AiAction, before = eventOf(store, action)): string {
-  const { timezone } = action.arguments;
+  const timezone = action.arguments?.timezone;
   const own = timezone === undefined ? before?.timezone : timezone;
   return validTimezone(typeof own === "string" ? own : null) ?? store.timezone ?? "UTC";
 }
@@ -30,16 +29,22 @@ export function serverDay(value: unknown): string | null {
   return day && shiftDay(day, 0) === day ? day : null;
 }
 
-const WITHOUT_OFFSET = /^(?:[Tt ](\d{2}):(\d{2})(?::[\d.]+)?)?\s*$/;
+// The hour, minute, second and its fraction, then the offset: Z, or its sign, hours and minutes.
+const TIME = /^(?:[T ](\d{1,2}):(\d{1,2})(?::(\d{1,2})(\.\d+)?)?\s*(?:(z|utc)|([+-])(\d{2}):?(\d{2})?)?)?\s*$/i;
 
 // A time as the server's `parse_time` reads it: without an offset it is on
 // the clock of `zone`, and a day alone is that day's midnight there.
 function serverTime(value: unknown, zone: string): Date | null {
   const day = serverDay(value);
   if (!day) return null;
-  const time = (value as string).replace(DAY, "");
-  const local = WITHOUT_OFFSET.exec(time);
-  return local ? instant(day, Number(local[1] ?? 0), Number(local[2] ?? 0), zone) : parseTime(day + time);
+  const time = TIME.exec((value as string).replace(DAY, ""));
+  if (!time) return null;
+  const [hour, minute, second, fraction] = time.slice(1, 5).map((n) => Number(n ?? 0));
+  if (hour > 23 || minute > 59 || second > 60) return null;
+  const [, , , , , utc, sign, hours, minutes] = time;
+  if (!utc && !sign) return instant(day, hour, minute, zone);
+  const offset = (Number(hours ?? 0) * 60 + Number(minutes ?? 0)) * (sign === "-" ? -1 : 1);
+  return new Date(Date.parse(day) + ((hour * 60 + minute - offset) * 60 + second) * 1000 + Math.round(fraction * 1000));
 }
 
 // The time that a task's or record's change sets.
@@ -64,7 +69,7 @@ const isTrue = (sent: unknown) => sent != null && (typeof sent === "object" || !
 // The start and end an event has once the change is accepted. A move keeps
 // what it doesn't name, and one of the start alone the event's length.
 export function eventTimes(store: Store, action: AiAction): { start: Date | null; end: Date | null; allDay: boolean; zone: string } {
-  const args = action.arguments;
+  const args = action.arguments ?? {};
   const before = eventOf(store, action);
   const zone = eventZone(store, action, before);
   const start = serverTime(args.starts_at ?? before?.series_starts_at ?? before?.starts_at, zone);

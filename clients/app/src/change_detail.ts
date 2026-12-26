@@ -3,7 +3,7 @@
 import type { Store } from "./store";
 import type { AiAction, CalendarEvent, Task } from "./types";
 import { itemLabel } from "./ai_session";
-import { eventTimes, workspaceTime } from "./event_times";
+import { eventTimes, serverDay, workspaceTime } from "./event_times";
 import { FIELD_LABELS } from "./field_labels";
 import { fmtBefore, fmtDay, fmtMinutes, fmtTime, noteTitle, parseTime } from "./format";
 import { parseRule } from "./recurrence";
@@ -69,7 +69,11 @@ function fieldValue(store: Store | undefined, key: string, value: unknown): stri
     case "reminder_minutes": return fmtBefore(Number(value));
     case "assignee": return String(value).toLowerCase() === "me" ? store?.memberName(store.me?.user.id) || "you" : store?.memberName(String(value)) || String(value);
     case "blocked_by": return listed.format((value as string[]).map((id) => taskTitle(store, id)));
-    case "excluded_dates": return listed.format((value as string[]).map((day) => fmtDay(day, clock.today)));
+    // The model can send any JSON, such as days joined with commas.
+    case "excluded_dates": return listed.format([value].flat().filter((sent) => typeof sent !== "object").join().split(",").map((sent) => {
+      const day = serverDay(sent);
+      return day ? fmtDay(day, clock.today) : sent.trim();
+    })) || "none";
     case "tags": return (value as string[]).map((t) => `#${t}`).join(" ");
     case "status": return value === "wont_do" ? "won't do" : String(value);
     case "timezone": return zoneCity(String(value));
@@ -224,8 +228,7 @@ export function changeDetail(store: Store, action: AiAction, leaveOut: string[] 
         if (typeof value !== "string" || !DAY_OR_TIME.test(value)) return [];
         // A record without a name is named by its day.
         if (action.summary.includes(`“${value}”`)) return [];
-        const at = value.length > 10 ? workspaceTime(store, value) : null;
-        return [`${labelOf(key)} ${at ? moment(at, clock) : fmtDay(value, clock.today)}`];
+        return [`${labelOf(key)} ${value.length > 10 ? fieldValue(store, "scheduled_at", value) : fmtDay(value, clock.today)}`];
       }));
     }
   }
