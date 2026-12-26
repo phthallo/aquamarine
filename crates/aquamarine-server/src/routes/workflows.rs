@@ -27,7 +27,7 @@ use super::ai::workspace::handoff::{self, HandOff};
 use super::ai::workspace::in_place::InPlace;
 use super::ai::{
     DeviceContext, actions, agent, device_reach, fixed_step, meeting_notes, providers,
-    require_ai_enabled, runs,
+    require_ai_enabled, runs, whats_new,
 };
 use super::client_ids;
 use super::extensions;
@@ -461,6 +461,13 @@ impl Workflow {
 /// [`workflow_steps::parse`], so a value that does not read is none.
 fn steps_of(stored: Option<Value>) -> Option<Vec<Step>> {
     stored.and_then(|value| serde_json::from_value(value).ok())
+}
+
+/// Whether one of the steps is "Get what's new".
+fn reads_services(steps: &[Step]) -> bool {
+    steps
+        .iter()
+        .any(|step| matches!(step, Step::Tool { tool, .. } if tool == whats_new::TOOL))
 }
 
 /// `warning` of a workflow's JSON: the time starts its clock conditions never
@@ -1060,6 +1067,18 @@ impl Workflow {
             }
             (None, Some(_)) => {}
         }
+        let tools: Vec<Option<&str>> = match &self.steps {
+            Some(steps) => steps
+                .iter()
+                .map(|step| match step {
+                    Step::Tool { tool, .. } => Some(tool.as_str()),
+                    Step::Ai { .. } => None,
+                })
+                .collect(),
+            None => vec![self.tool.as_deref()],
+        };
+        let on_device = self.runs_on == Some(RunsOn::Device);
+        errors.extend(whats_new::misplaced(&tools, self.fetches, on_device));
         let untimed = self.starts.iter().any(|start| !start.kind.timed());
         match self.runs_on {
             Some(RunsOn::Server) => {}
@@ -1237,15 +1256,25 @@ fn send_rules(sent: &Value) -> Result<Value, ApiError> {
     Ok(Value::Object(kept))
 }
 
-/// What a proposal may not ask for, as full messages: remote servers, a key
-/// copy, or running on a device. The member adds what they want when they
-/// review it.
+/// What a proposal may not ask for, as full messages: remote servers or a
+/// read of the member's services, a key copy, or running on a device. The
+/// member adds what they want when they review it.
 fn proposal_refusals(sent: &Sent) -> Vec<String> {
     let mut errors = Vec::new();
     if raw(&sent.remote_server_ids)
         .is_some_and(|ids| ids.as_array().is_none_or(|ids| !ids.is_empty()))
     {
         errors.push("A proposed workflow can't use remote servers".to_string());
+    }
+    if raw(&sent.steps)
+        .and_then(|steps| steps.as_array())
+        .is_some_and(|steps| {
+            steps
+                .iter()
+                .any(|step| step["tool"].as_str().map(params::strip) == Some(whats_new::TOOL))
+        })
+    {
+        errors.push("A proposed workflow can't read your connected services".to_string());
     }
     if sent.key.is_some() {
         errors.push("A proposed workflow can't hold a key copy".to_string());
@@ -3886,6 +3915,8 @@ fn not_callable() -> ApiError {
 }
 const INPUT_REFUSED: &str = "This workflow takes no input: it holds a key copy or runs one \
     tool.";
+const SERVICES_TAKE_NO_INPUT: &str =
+    "This workflow takes no input: it reads its owner's connected services.";
 const STEP_REFUSED: &str = "This workflow's step uses another service or publishes, which only \
     a client its owner allowed for this workflow can start.";
 const CALL_FAILED: &str = "The run could not start. Its owner can see why in the app.";
@@ -4320,6 +4351,13 @@ async fn begin(
         if call.input.is_some() && (fixed || row.try_get::<bool, _>("key_copy")?) {
             return Err(params::invalid(&[INPUT_REFUSED.to_string()]));
         }
+        // What the model reads in the member's services must not meet text
+        // that says what to do with it.
+        if call.input.is_some()
+            && steps_of(row.try_get("steps")?).is_some_and(|steps| reads_services(&steps))
+        {
+            return Err(params::invalid(&[SERVICES_TAKE_NO_INPUT.to_string()]));
+        }
         // A tool step runs with the workflow's own reach, so input must not
         // reach its arguments through an AI step's output.
         if call.input.is_some()
@@ -4457,11 +4495,14 @@ async fn begin(
     let mut budget = Budget::Full;
     // The runs a call or a change started in the last day, each with whether
     // it counts against the limited budget, which `limit_of` counts; a time
-    // start and "Run now" have no limit.
+    // start and "Run now" have no limit. A run that found nothing new counts
+    // too, also once it is deleted.
     let starts: Vec<(NaiveDateTime, bool)> = if call.is_some() || watched.is_some() {
         sqlx::query_as(
             "SELECT created_at, context->>'budget' IS NOT DISTINCT FROM 'limited' FROM ai_runs \
-             WHERE workflow_id = $1 AND started_by IS NOT NULL AND created_at > $2",
+             WHERE workflow_id = $1 AND started_by IS NOT NULL AND created_at > $2 \
+             UNION ALL SELECT started_at, limited FROM workflow_empty_starts \
+             WHERE workflow_id = $1 AND started_at > $2",
         )
         .bind(workflow_id)
         .bind(now - TimeDelta::days(1))
@@ -6293,9 +6334,10 @@ fn start_of_day(now: NaiveDateTime, zone: Tz) -> NaiveDateTime {
 }
 
 /// The runs the daily run limit counts, of `ai_runs`: workflow runs that
-/// reached a model and that the member did not start ("Run now", a try).
+/// reached a model and that the member did not start ("Run now", a try). One
+/// that "Get what's new" ended reached none.
 const COUNTED_RUN: &str = "workflow_id IS NOT NULL AND ai_provider_id IS NOT NULL \
-     AND NOT context ?| array['asked', 'replay']";
+     AND NOT context ?| array['asked', 'replay'] AND NOT context @? '$.whats_new.ended'";
 
 /// Whether the member's workflows have started their daily limit of runs
 /// that use AI (`workflow_daily_runs`, off at 0) today on the workspace's
@@ -7272,12 +7314,15 @@ fn told_cause(error: &str, failure: Option<&Value>) -> String {
 
 async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
     // An ask in place is answered in the note the member has open: it notifies
-    // nobody, and its failures pause nothing.
+    // nobody, and its failures pause nothing. Neither does a run that ended
+    // at "Get what's new", which says nothing of whether the steps after it
+    // work, so it ends no row of failures either.
     let row = sqlx::query(&format!(
         "SELECT ended.status, ended.error, ended.failure, w.id, w.account_id, w.user_id, w.name, \
          EXISTS (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = ended.id AND {}) AS waiting \
          FROM ai_runs ended JOIN workflows w ON w.id = ended.workflow_id WHERE ended.id = $1 \
-         AND NOT ended.context ?| array['replay', 'retrying', 'in_place']",
+         AND NOT ended.context ?| array['replay', 'retrying', 'in_place'] \
+         AND NOT ended.context @? '$.whats_new.ended'",
         workflow_notices::waits_sql()
     ))
     .bind(run)

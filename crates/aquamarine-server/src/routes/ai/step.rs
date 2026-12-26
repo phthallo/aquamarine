@@ -109,7 +109,7 @@ fn line(tool: &Tool, count: usize) -> String {
 
 /// The line for a connected service's tool. `name` is what the member called
 /// the server, `service` the listed one it reaches.
-fn service_line(name: &str, service: Option<&Service>, tool: &str) -> String {
+pub(super) fn service_line(name: &str, service: Option<&Service>, tool: &str) -> String {
     let Some(service) = service else {
         return if name.is_empty() {
             "Using a connected service".into()

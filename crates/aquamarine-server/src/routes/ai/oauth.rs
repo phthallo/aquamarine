@@ -680,15 +680,23 @@ async fn finish(
     if !issuer.is_null() {
         tokens.insert("issuer".into(), issuer);
     }
+    let mut tx = pool.begin().await?;
     sqlx::query(
-        "UPDATE remote_mcp_servers SET oauth_tokens = $2, account = NULL, updated_at = $3 \
-         WHERE id = $1",
+        "UPDATE remote_mcp_servers SET oauth_tokens = $2, \
+         account = jsonb_build_object('signed_in_at', $3), updated_at = $3 WHERE id = $1",
     )
     .bind(server.id)
     .bind(encrypt_json(&Value::Object(tokens))?)
     .bind(time::now())
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    // It can be another account, and Gmail doesn't say which. What was given
+    // stays known by its ids, so the same account is given nothing twice.
+    sqlx::query("DELETE FROM workflow_positions WHERE server_id = $1")
+        .bind(server.id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     Ok(Ok(()))
 }
 

@@ -306,7 +306,7 @@ impl Conversation {
 }
 
 /// The address of a thread or draft in Gmail.
-fn link(answer: &Value) -> Option<String> {
+pub(super) fn link(answer: &Value) -> Option<String> {
     let link = answer.get("viewUrl")?.as_str()?;
     link.starts_with("https://mail.google.com/")
         .then(|| link.to_string())
@@ -356,6 +356,41 @@ pub(super) fn newest(thread: &Value) -> Option<Newest> {
         body: text(sent, "plaintextBody"),
         at: message.at,
     })
+}
+
+/// One message as "Get what's new" tells of it: without what it quotes.
+pub(super) struct Sent {
+    pub(super) id: String,
+    pub(super) address: String,
+    pub(super) name: String,
+    pub(super) subject: String,
+    pub(super) text: String,
+    /// The date its sender wrote, which can be any.
+    pub(super) dated: Option<NaiveDateTime>,
+    /// The second in which Gmail got it, if the answer says.
+    pub(super) arrived: Option<NaiveDateTime>,
+}
+
+/// `None` for a message without an id.
+pub(super) fn sent(message: &Value) -> Option<Sent> {
+    let read = Message::of(message);
+    let arrived = &message["internalDate"];
+    let arrived = arrived.as_i64().or_else(|| arrived.as_str()?.parse().ok());
+    let arrived = arrived.and_then(|millis| DateTime::from_timestamp(millis.div_euclid(1_000), 0));
+    Some(Sent {
+        id: read.id?,
+        address: read.address.unwrap_or("unknown".into()),
+        name: read.name.unwrap_or_default(),
+        subject: read.subject,
+        text: read.text,
+        dated: read.at.filter(|_| arrived.is_none()),
+        arrived: arrived.map(|at| at.naive_utc()),
+    })
+}
+
+/// Whether the member wrote or is writing the message.
+pub(super) fn own(message: &Value) -> bool {
+    list(message, "labelIds").any(|label| label == "SENT" || label == "DRAFT")
 }
 
 /// The messages of a thread, oldest first, without the member's drafts.
@@ -479,13 +514,14 @@ fn address(text: &str) -> Option<String> {
         .unwrap()
     });
     let text = text.trim();
-    ADDRESS.is_match(text).then(|| text.to_string())
+    // No mail server takes a longer one.
+    (text.len() <= 254 && ADDRESS.is_match(text)).then(|| text.to_string())
 }
 
 /// `untrusted::clean` until no comment is left. Taking characters out can
 /// leave a new `<!--`, which a later clean of the whole text would read as
 /// the start of a comment that covers the messages after it.
-fn cleaned(text: &str) -> String {
+pub(super) fn cleaned(text: &str) -> String {
     let mut text = untrusted::clean(text);
     while text.contains("<!--") {
         text = untrusted::clean(&text);
@@ -493,7 +529,7 @@ fn cleaned(text: &str) -> String {
     text
 }
 
-fn line(text: &str) -> String {
+pub(super) fn line(text: &str) -> String {
     let words = cleaned(text);
     let words: Vec<&str> = words.split_whitespace().collect();
     first(&words.join(" "), LINE_LIMIT)
