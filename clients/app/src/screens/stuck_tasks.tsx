@@ -16,9 +16,9 @@ export function stuckWhy(item: StuckTask, today: string): string {
   return `Overdue since ${due ?? "a while"}`;
 }
 
-// G22 in Needs you, in its agent's group: Split (it needs AI), Give to
-// agent, Drop with Undo, and Keep. Split is filled when the card is
-// `primary`, the one Needs you gives its filled button.
+// G22 in Needs you, in its agent's group: Split (it needs AI, and a
+// subtask has none), Give to agent, Drop with Undo, and Keep. Split is filled
+// when the card is `primary`, the one Needs you gives its filled button.
 export function StuckCard(props: { store: Store; item: StuckTask; today: string; open: (id: string) => void; primary?: boolean; ref?: (el: HTMLElement) => void; done?: (text: string) => void }) {
   const store = useStore(props.store);
   const [busy, setBusy] = createSignal(false);
@@ -37,7 +37,7 @@ export function StuckCard(props: { store: Store; item: StuckTask; today: string;
       <button type="button" class="stuck-title" onClick={() => props.open(props.item.task_id)}>{props.item.title || "Untitled"}</button>
       <p class="needs-why">{stuckWhy(props.item, props.today)}</p>
       <div class="needs-actions">
-        <Show when={(store(), props.store.aiEnabled)}>
+        <Show when={(store(), props.store.aiEnabled && !props.item.parent_id)}>
           <Button size="sm" variant={props.primary ? "default" : "outline"} data-key="a" disabled={busy()} onClick={() => void split()}>{busy() ? "Splitting…" : "Split"}</Button>
         </Show>
         <DropdownMenu open={menu()} onOpenChange={setMenu}>

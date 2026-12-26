@@ -39,6 +39,27 @@ describe("focus screen", () => {
     screen.dispose!();
   });
 
+  it("adds subtasks to a task, and none to a subtask", async () => {
+    const tasks = [{ id: "t1", title: "Pack", status: "inbox", position: 1, tags: [] }, { id: "s1", title: "Socks", status: "inbox", position: 2, tags: [], parent_id: "t1" }];
+    for (const [task_id, offers] of [["t1", true], ["s1", false]] as const) {
+      const server = fakeServer({ tasks });
+      server.state.focusSessions.push({ id: "f1", task_id, task_title: "Pack", started_at: new Date().toISOString(), ended_at: null, planned_minutes: 25, outcome: null });
+      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+      await store.refresh();
+      const screen = focusScreen(store, { go: vi.fn() } as unknown as Nav);
+      document.body.append(screen.el);
+      await wait(10);
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true }));
+      await wait(0);
+      expect(!!screen.el.querySelector("[aria-label='New subtask']")).toBe(offers);
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true }));
+      await vi.waitFor(() => expect(document.querySelector(".focus-actions")?.textContent).toContain("Edit task"));
+      expect(document.querySelector(".focus-actions")!.textContent!.includes("Add subtask")).toBe(offers);
+      screen.dispose!();
+      screen.el.remove();
+    }
+  });
+
   it("starts for the length picked on the offer card, and Auto-extend starts with auto-extend on", async () => {
     const server = fakeServer({ tasks: [{ id: "t1", title: "Write", status: "inbox", position: 1, tags: [], duration_minutes: 30 }] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });

@@ -98,6 +98,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   const store = useStore(props.store);
   const id = props.id;
   const existing = id ? props.store.tasks.get(id) : undefined;
+  const isSubtask = !!existing?.parent_id;
   const task: Partial<Task> = existing || { title: "", tags: [], priority: 0, ...props.patch };
   const touched = new Set<string>(Object.keys(props.patch));
 
@@ -535,7 +536,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   // are picked there. Once shown, a field stays for the life of the sheet,
   // so clearing it does not pull it out from under the cursor.
   const has: Record<Extra, () => boolean> = {
-    subtasks: () => shownSubtasks().length + pending().length > 0 || !!subtaskNote(),
+    subtasks: () => shownSubtasks().length + pending().length > 0 || (!isSubtask && !!subtaskNote()),
     tags: () => splitTags(tags()).length > 0,
     recurrence: () => !!recurrence(),
     reminder: () => !!reminder(),
@@ -550,6 +551,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     const set = EXTRAS.filter((x) => has[x.key]() && !opened().includes(x.key)).map((x) => x.key);
     if (set.length) setOpened((list) => [...list, ...set]);
   });
+  const extras = EXTRAS.filter((x) => x.key !== "subtasks" || !isSubtask);
   const shows = (key: Extra) => opened().includes(key) || has[key]();
   // A rule that isn't one of the words shows as Custom, with its form.
   const repeatChoice = () => (REPEATS.some(([value]) => value === recurrence()) ? recurrence() : "custom");
@@ -638,7 +640,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
           <Show when={shows("subtasks")}>
             <div class="field subtasks-field">
               <label for="task-subtask">Subtasks</label>
-              <Show when={subtaskNote()}><p class="muted subtask-note">{subtaskNote()}</p></Show>
+              <Show when={!isSubtask && subtaskNote()}><p class="muted subtask-note">{subtaskNote()}</p></Show>
               <ul class="subtasks">
                 <For each={shownSubtasks()}>{(s) => (
                   <li class={isClosed(s) ? "done" : ""}>
@@ -665,19 +667,21 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
                   </li>
                 )}</For>
               </ul>
-              <div class="subtask-add">
-                <Plus aria-hidden="true" />
-                <input
-                  id="task-subtask"
-                  type="text"
-                  placeholder="Subtask"
-                  autocomplete="off"
-                  enterkeyhint="done"
-                  value={subtaskText()}
-                  onInput={(e) => setSubtaskText(e.currentTarget.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addSubtask(); } }}
-                />
-              </div>
+              <Show when={!isSubtask}>
+                <div class="subtask-add">
+                  <Plus aria-hidden="true" />
+                  <input
+                    id="task-subtask"
+                    type="text"
+                    placeholder="Subtask"
+                    autocomplete="off"
+                    enterkeyhint="done"
+                    value={subtaskText()}
+                    onInput={(e) => setSubtaskText(e.currentTarget.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addSubtask(); } }}
+                  />
+                </div>
+              </Show>
             </div>
           </Show>
         </div>
@@ -811,9 +815,9 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               <SnoozeField id="task-snooze" value={snooze()} onChange={typed("snoozed_until", setSnooze)} />
             </EditorRow>
           </Show>
-          <Show when={EXTRAS.some((x) => !shows(x.key))}>
+          <Show when={extras.some((x) => !shows(x.key))}>
             <div class="te-add" role="group" aria-label="Add">
-              <For each={EXTRAS}>{(x) => (
+              <For each={extras}>{(x) => (
                 <Show when={!shows(x.key)}>
                   <button type="button" onClick={() => reveal(x)}><Dynamic component={x.icon} aria-hidden="true" />{x.label}</button>
                 </Show>

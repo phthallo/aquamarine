@@ -67,7 +67,7 @@ These fields show only once they hold a value or are picked from the "Add" row u
 
 | Field | Control | Notes |
 |---|---|---|
-| Subtasks | List and "Subtask" field | [Subtasks](subtasks.md). |
+| Subtasks | List and "Subtask" field | Not offered for a subtask. [Subtasks](subtasks.md). |
 | Tags | Text with suggestions | Placeholder "Tags"; comma separated. |
 | Repeat | Drop-down | "Does not repeat", "Every day", "Every weekday", "Every week", "Every month", "Every year", "Custom…" (which shows the repeat form); with a rule, a "Count from completion" check box ([recurrence](recurrence.md)). |
 | Links | Note picker, label "Linked note", then a record picker, label "Linked" | One "Links" item in the Add row shows both. The note picker links a note, and its "New" choice makes a note with the task's title. The record picker links other records; "Linked from" lists records that link here. |

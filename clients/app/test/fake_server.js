@@ -1634,6 +1634,7 @@ export function fakeServer(options = {}) {
     if (path === "/tasks" && method === "POST") {
       const known = repeat(state.tasks, body);
       if (known) return json(known);
+      if (body.parent_id && !state.tasks.some((t) => t.id === body.parent_id)) return json({ error: "Not found" }, 404);
       // A task made with the person's own token names no maker.
       // An extension's task gets a UUID, as the host refuses any other id.
       const task = { id: tokenExtension ? crypto.randomUUID() : nextTaskId(), status: "inbox", position: 99, tags: [], priority: 0, created_by: null, created_by_kind: null, ...body, ...(tokenExtension ? { extension_id: tokenExtension } : {}) };

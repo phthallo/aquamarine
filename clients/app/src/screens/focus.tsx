@@ -93,11 +93,17 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
 
   // Subtasks are not in the store's map; they load with the task.
   const [subtasks, setSubtasks] = createSignal<Task[]>([]);
+  const [isSubtask, setIsSubtask] = createSignal(false);
   const [adding, setAdding] = createSignal(false);
   const [subtaskText, setSubtaskText] = createSignal("");
   createEffect(on(() => session()?.task_id, (id) => {
     setSubtasks([]);
-    if (id) props.store.api.task(id).then((full) => { if (session()?.task_id === id) setSubtasks(full.subtasks || []); }).catch(() => {});
+    setIsSubtask(!!id && !!props.store.knownTask(id)?.parent_id);
+    if (id) props.store.api.task(id).then((full) => {
+      if (session()?.task_id !== id) return;
+      setSubtasks(full.subtasks || []);
+      setIsSubtask(!!full.parent_id);
+    }).catch(() => {});
   }));
 
   function toggleSubtask(sub: Task) {
@@ -123,6 +129,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
   }
 
   function openSubtaskInput() {
+    if (isSubtask()) return;
     setAdding(true);
     queueMicrotask(() => subtaskInput?.focus());
   }
@@ -406,7 +413,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
                       <DropdownMenuItem onSelect={toggleAuto}>{s().auto_extend ? "Turn off auto-extend" : "Auto-extend"}<DropdownMenuShortcut>A</DropdownMenuShortcut></DropdownMenuItem>
                       <Show when={s().task_id}>
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem onSelect={openSubtaskInput}>Add subtask<DropdownMenuShortcut>{MOD}S</DropdownMenuShortcut></DropdownMenuItem>
+                        <Show when={!isSubtask()}><DropdownMenuItem onSelect={openSubtaskInput}>Add subtask<DropdownMenuShortcut>{MOD}S</DropdownMenuShortcut></DropdownMenuItem></Show>
                         <DropdownMenuItem onSelect={editTask}>Edit task<DropdownMenuShortcut>Enter</DropdownMenuShortcut></DropdownMenuItem>
                         <DropdownMenuItem onSelect={moveToInbox}>Remove time</DropdownMenuItem>
                       </Show>

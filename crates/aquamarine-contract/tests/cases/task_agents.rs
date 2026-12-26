@@ -145,8 +145,17 @@ fn stuck(env: &Env) -> Outcome {
 
     ws.post(&format!("/stuck_tasks/{}/keep", Uuid::new_v4()), json!({}))?
         .status(404)?;
-    ws.post(&format!("/stuck_tasks/{idle}/split"), json!({}))?
-        .status(403)?;
+    let split = || ws.post(&format!("/stuck_tasks/{idle}/split"), json!({}));
+    split()?.status(403)?;
+    ws.patch(&format!("/tasks/{idle}"), json!({ "parent_id": moved }))?
+        .ok()?;
+    let mut parents = ws.get("/stuck_tasks")?.pluck("/stuck", "parent_id");
+    parents.sort_by_key(Value::is_null);
+    if parents != [json!(moved), Value::Null] {
+        return Err(format!("the flagged tasks are under {parents:?}"));
+    }
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+    split()?.refused(422, "Subtasks can't be split.")?;
     Ok(())
 }
 

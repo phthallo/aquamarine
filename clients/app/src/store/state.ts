@@ -522,6 +522,7 @@ export abstract class StoreState extends EventTarget {
   abstract serverId(id: string): string;
   protected abstract keepSubtask(task: Task): void;
   protected abstract dropSubtask(id: string): void;
+  protected abstract dropGoneTask(id: string): void;
   protected abstract heldBack(id: string): boolean;
   protected abstract commitHolds(closing?: boolean, dead?: boolean): Promise<unknown[]>;
   protected abstract withHeld(): { tasks: Task[]; subtasks: [string, Task[]][]; projects: Project[]; routines: Routine[] };

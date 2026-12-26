@@ -1227,6 +1227,62 @@ describe("outbox", () => {
     expect(told).toEqual([]);
   });
 
+  it.each([
+    ["with its list on this device", true, false],
+    ["whose list was never loaded here", false, false],
+    ["after a restart", true, true]
+  ])("keeps a subtask written offline as a draft of a task of its own when its task was deleted meanwhile, %s", async (_, loaded, restart) => {
+    const made = make({ tasks: [{ id: "p", title: "Pack", status: "inbox", position: 1, tags: [] }] }, { server: "https://s", token: "tok", account: "a1" });
+    const { server, session } = made;
+    let { store } = made;
+    const relaunch = async () => {
+      await store.saveNow(true);
+      store.stop();
+      store = new Store(store.storage, { fetch: server.fetch, session });
+      store.restore();
+    };
+    await store.refresh();
+    if (loaded) await store.loadSubtasks("p");
+    server.state.down = true;
+    const sub = await store.createTask({ title: "Glue", parent_id: "p" });
+    await store.updateTask(sub.id, { title: "Glue sticks" });
+    await store.flush();
+    if (restart) await relaunch();
+    server.state.tasks = [];
+    server.state.down = false;
+    const shown = () => [[...store.tasks.values()].map((t) => [t.title, t.parent_id]), store.notSaved, store.draftError(sub.id)];
+    const draft = [[["Glue sticks", null]], [{ id: sub.id, kind: "task" }], "The task it was under was deleted"];
+    await store.refresh();
+    expect(shown()).toEqual(draft);
+    await relaunch();
+    await store.refresh();
+    expect(shown()).toEqual(draft);
+
+    await store.retryDraft(sub.id);
+    expect(server.state.tasks.map((t) => [t.title, t.parent_id ?? null])).toEqual([["Glue sticks", null]]);
+    expect([store.pending, store.notSaved]).toEqual([0, []]);
+    store.stop();
+  });
+
+  it("keeps a refused subtask when its task is deleted on another device, and drops it when the task is deleted here", async () => {
+    const task = (id) => ({ id, title: "Pack", status: "inbox", position: 1, tags: [] });
+    const { store, server } = make({ tasks: [task("p"), task("q")] }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    for (const id of ["p", "q"]) {
+      await store.loadSubtasks(id);
+      server.state.refuse = true;
+      await store.createTask({ title: `Glue ${id}`, parent_id: id });
+      await store.flush();
+      server.state.refuse = false;
+    }
+    store.apply({ type: "Task", record_id: "p", action: "deleted", record: null });
+    await store.deleteTask("q");
+    await store.flush();
+    expect([...store.tasks.values()].map((t) => t.title)).toEqual(["Glue p"]);
+    expect([store.notSaved.length, store.pending]).toEqual([1, 1]);
+    store.stop();
+  });
+
   it("keeps a refused task as a draft until a fixed title is sent, and sends nothing for a discarded one", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();

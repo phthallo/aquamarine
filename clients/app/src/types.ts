@@ -1544,6 +1544,7 @@ export interface WebWatch {
 export interface StuckTask {
   task_id: string;
   title: string;
+  parent_id: string | null;
   reason: "moved" | "idle";
   moves: number;
   due_on: string | null;

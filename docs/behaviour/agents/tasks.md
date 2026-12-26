@@ -22,14 +22,14 @@ Standing agents in `community/agents/tasks/` that watch the member's tasks and t
 
 A flag whose task is no longer stuck goes. Needs you shows each flagged task in the Stuck detector's group, above its change sets: the title, which opens the task, then "Moved 4 times · due 12 Dec" or "Overdue since 2 Dec", then:
 
-- **Split** (the filled button): asks the member's model for 2 to 5 subtasks, the first a step of about 15 minutes. They wait as one change set of the Stuck detector, which takes the card's place. Hidden while AI is off.
+- **Split** (the filled button): asks the member's model for 2 to 5 subtasks, the first a step of about 15 minutes. They wait as one change set of the Stuck detector, which takes the card's place. Hidden while AI is off, and for a subtask, which can't have subtasks.
 - **Give to agent**: assigns the task to one of the member's agents.
 - **Drop**: deletes the task, with Undo.
 - **Keep**: the task is not stuck. It comes back after 3 more moves, or 14 days after Keep if it is still overdue and untouched.
 
 Routes, for the member's own full session only:
 
-- `GET /stuck_tasks`: `{stuck: [{task_id, title, reason, moves, due_on, flagged_at, agent}]}`, oldest flag first, at most 50. `reason` is `moved` or `idle`; `agent` is `{id, name}` or null.
+- `GET /stuck_tasks`: `{stuck: [{task_id, title, parent_id, reason, moves, due_on, flagged_at, agent}]}`, oldest flag first, at most 50. `reason` is `moved` or `idle`; `agent` is `{id, name}` or null, and `parent_id` is null for a task that is no subtask.
 - `POST /stuck_tasks/:task_id/keep`: 204, or 404 for a task not flagged.
 - `POST /stuck_tasks/:task_id/split`: `{run_id, count}`. 403 with AI off; 422 with the reason when the model gave no subtasks, there is no model or the task is itself a subtask.
 

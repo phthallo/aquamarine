@@ -70,7 +70,7 @@ const STUCK_LIMIT: i64 = 50;
 async fn stuck(ctx: StuckCtx, State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let mut conn = state.pool.acquire().await?;
     let rows = sqlx::query(&format!(
-        "SELECT s.task_id, s.reason, s.moves, s.flagged_at, t.title, t.due_on, \
+        "SELECT s.task_id, s.reason, s.moves, s.flagged_at, t.title, t.due_on, t.parent_id, \
          s.agent_id, u.name AS agent_name \
          FROM stuck_tasks s JOIN tasks t ON t.id = s.task_id \
          LEFT JOIN users u ON u.id = s.agent_id \
@@ -92,6 +92,7 @@ async fn stuck(ctx: StuckCtx, State(state): State<AppState>) -> Result<Json<Valu
             Ok(json!({
                 "task_id": row.try_get::<Uuid, _>("task_id")?,
                 "title": row.try_get::<String, _>("title")?,
+                "parent_id": row.try_get::<Option<Uuid>, _>("parent_id")?,
                 "reason": row.try_get::<String, _>("reason")?,
                 "moves": row.try_get::<i32, _>("moves")?,
                 "due_on": row.try_get::<Option<chrono::NaiveDate>, _>("due_on")?.map(|d| d.to_string()),
