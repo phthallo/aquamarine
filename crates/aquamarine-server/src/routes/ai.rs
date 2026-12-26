@@ -33,6 +33,7 @@ mod history;
 pub(crate) mod left_off;
 mod mail;
 mod mcp;
+pub(crate) mod meeting_notes;
 pub(crate) mod merges;
 pub(crate) mod oauth;
 pub mod onboarding;

@@ -1166,6 +1166,13 @@ async fn redact_ai_history(
         .bind(account)
         .execute(&mut *tx)
         .await?;
+        sqlx::query(
+            "UPDATE ai_actions SET source_around = NULL \
+             WHERE account_id = $1 AND source_around IS NOT NULL",
+        )
+        .bind(account)
+        .execute(&mut *tx)
+        .await?;
     }
     let names: Vec<String> = match core(collection).filter(|_| install.core()) {
         Some(core) => ai::SEALED_TEXT_TOOLS

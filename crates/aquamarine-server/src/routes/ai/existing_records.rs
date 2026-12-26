@@ -344,11 +344,14 @@ fn alike(saved: &Value, new: &Value) -> Option<Likeness> {
     if our_title == their_title || known.contains(&their_title) || given.contains(&our_title) {
         return Some(Likeness::Same);
     }
-    let (ours, theirs) = (words(ours), words(theirs));
-    (known.iter().any(|name| given.contains(name))
-        || within(&ours, &theirs)
-        || within(&theirs, &ours))
-    .then_some(Likeness::Similar)
+    (known.iter().any(|name| given.contains(name)) || similar_titles(ours, theirs))
+        .then_some(Likeness::Similar)
+}
+
+/// Whether one title holds every word of the other, but for small words.
+pub(super) fn similar_titles(a: &str, b: &str) -> bool {
+    let (a, b) = (words(a), words(b));
+    within(&a, &b) || within(&b, &a)
 }
 
 /// Whether both have the same DOI, ISBN or address.
@@ -461,6 +464,19 @@ fn isbn(text: &str) -> String {
 mod tests {
     use super::Likeness::{Same, Similar};
     use super::*;
+
+    #[test]
+    fn titles_are_similar_when_one_has_the_words_of_the_other() {
+        for (a, b, wanted) in [
+            ("Send the slides", "Send slides to Ana", true),
+            ("Call the city office", "call the city office.", true),
+            ("Call the city office", "Send the slides", false),
+            ("Call Ana", "Call Lee", false),
+            ("Order chairs", "Order 5 chairs", false),
+        ] {
+            assert_eq!(similar_titles(a, b), wanted, "{a:?} {b:?}");
+        }
+    }
 
     #[test]
     fn records_are_alike_by_name_address_and_owner() {

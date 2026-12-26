@@ -2363,7 +2363,12 @@ async fn result(
                     if section.trim().is_empty() || entries.iter().all(|e| e.trim().is_empty()) {
                         return Err(refused("Name a section and give at least one entry."));
                     }
-                    let done = log::upsert(old, &section, &entries, &cx);
+                    // `meeting_notes::taken` refused a line the note has.
+                    let done = if super::meeting_notes::is_for(conn, writes.run).await? {
+                        log::insert(old, &section, &entries, &cx)
+                    } else {
+                        log::upsert(old, &section, &entries, &cx)
+                    };
                     (done.body.clone(), Some(done))
                 }
                 _ => (

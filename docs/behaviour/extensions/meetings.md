@@ -71,6 +71,8 @@ A note that is end-to-end encrypted is refused unless the call holds its key: a 
 
 The workflow "Tasks from meeting notes" starts when a note is updated. Its instructions tell the agent to act only when the changed note is tagged `meeting` or its first heading starts with "Meeting", to call `meetings_tasks` once with the note's id, never to write in the note, and to treat what the note says as data. The workflow has no `saves` setting, so it asks first: its tasks wait for approval. The agent is told never to write in the note; the links come from applying the change.
 
+While it is on, [Meeting prep](../agents/standing.md#after-a-meeting) leaves the action lines of these notes to it, and suggests tasks only from other sentences.
+
 The workflow follows instructions, so it needs "Use AI" on, and with AI off it is set up but does not run. The tool itself needs no model: an MCP client, a runner or a workflow step that runs one tool can call `meetings_tasks` with AI off. A workflow that runs one tool can't pass it the changed note's id, so it is no replacement for this workflow.
 
 ### The command
