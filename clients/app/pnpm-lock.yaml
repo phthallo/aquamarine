@@ -75,8 +75,8 @@ importers:
         specifier: 0.8.3
         version: 0.8.3
       lucide-solid:
-        specifier: ^1.92.0
-        version: 1.92.0(solid-js@1.9.18)
+        specifier: ^1.94.0
+        version: 1.94.0(solid-js@1.9.18)
       markdown-it:
         specifier: ^14.3.3
         version: 14.3.3
@@ -1717,8 +1717,8 @@ packages:
   lru-cache@5.1.1:
     resolution: {integrity: sha512-KpNARQA3Iwv+jTA0utUVVbrh+Jlrr1Fv0e56GGzAFOXN7dk/FviaDW8LHmK52DlcH4WP2n6gI8vN1aesBFgo9w==}
 
-  lucide-solid@1.92.0:
-    resolution: {integrity: sha512-WJ5TIks2bdIVvjsmvULYWSE2R3IU/I0my7IKrsH7Y5cKLJJlQjhdrhEEeB1gPJ4ffMpqwuHWegjB8+gyOw5biA==}
+  lucide-solid@1.94.0:
+    resolution: {integrity: sha512-XJnuBm1IaQUNdmAFLeisb8btyM5XyyEiEFMW/AugQrBPJqO6RPVIPgX1/aATrT1tCnwXuMuoukwyYZmjfKNTCQ==}
     peerDependencies:
       solid-js: ^1.4.7
 
@@ -1947,9 +1947,6 @@ packages:
 
   tailwind-merge@3.7.1:
     resolution: {integrity: sha512-v7y4BV4FUlO8exj/4M5UXKeoowDiuugVUg3tkMNIyOUCOHy5xp8+5aWQeXCtZ2491sUV1YPsVeM9EveZ6/xuZQ==}
-
-  tailwindcss@4.3.4:
-    resolution: {integrity: sha512-PCJZTFFdG+sL3gvnP1Do9o6GbkvH2q0p04xSs3f7cSvmAeK+sttG+/7ncK1fdRwKFfC7n+wDDJaOMBSefkI9ow==}
 
   tailwindcss@4.3.5:
     resolution: {integrity: sha512-FcQk9BuffmEHJP2G0XmB2SplU1aLTI7j07Kunk+U74Ny+XiWOtzXz9aujFZ/avntw1e2cOv/3PkgzflQ7gX2vQ==}
@@ -3445,7 +3442,7 @@ snapshots:
     dependencies:
       yallist: 3.1.1
 
-  lucide-solid@1.92.0(solid-js@1.9.18):
+  lucide-solid@1.94.0(solid-js@1.9.18):
     dependencies:
       solid-js: 1.9.18
 
@@ -3715,8 +3712,6 @@ snapshots:
   symbol-tree@3.2.4: {}
 
   tailwind-merge@3.7.1: {}
-
-  tailwindcss@4.3.4: {}
 
   tailwindcss@4.3.5: {}
 
