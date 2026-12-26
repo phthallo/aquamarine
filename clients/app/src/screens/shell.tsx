@@ -817,7 +817,8 @@ export function Shell(props: { store: Store }) {
         if (targets.length) {
           askAbout(targets, true);
           markAsked(targets.length === 1 ? targets[0]!.words : undefined);
-        } else openAi();
+        } else if (askMode() && !drafting && active?.matches(".today-tray .composer textarea")) setAskMode(false);
+        else openAi();
       };
       // Dropped once the person pressed the key again or left the screen.
       const press = ++askPress, from = route();

@@ -482,24 +482,29 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     return at;
   }
 
-  // Escape with nothing focused closes the open card, as it does from inside
-  // one, unless a handler of the page took the key.
-  let wasLoose = false;
-  const escapeCard = (e: KeyboardEvent) => {
-    if (e.key !== "Escape" || e.defaultPrevented || !wasLoose) return;
+  // Closes the open card, the one in use first. One with unsent text gets the
+  // focus instead. Answers false when no card is open on this screen.
+  const closeOpen = () => {
     const open = shown().filter((t) => !views()[t.id] && cards.has(t.id));
     const t = open.find((o) => o.id === ai().thread.id) ?? open.at(-1);
-    if (!t) return;
+    if (!t) return false;
     const card = cards.get(t.id)!;
     if (card.querySelector("textarea")?.value.trim()) card.focus();
     else props.store.ai.close(t.id);
+    return true;
+  };
+  // Escape with nothing focused, or in a page's write box, closes the open
+  // card, as it does from inside one, unless a handler of the page took the key.
+  let wasLoose = false;
+  const escapeCard = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && !e.defaultPrevented && wasLoose) closeOpen();
   };
   // Added again on each press, so that it runs after the window listeners
   // that a screen added since.
   const armEscape = (e: KeyboardEvent) => {
     if (e.key !== "Escape") return;
     const at = document.activeElement;
-    wasLoose = (!at || at === document.body) && !document.querySelector("dialog[open], [role=dialog]:not([data-nonmodal])");
+    wasLoose = (!at || at === document.body || at.matches(".today-tray:not(.docked) .composer textarea")) && !document.querySelector("dialog[open], [role=dialog]:not([data-nonmodal])");
     removeEventListener("keydown", escapeCard);
     addEventListener("keydown", escapeCard);
   };
@@ -688,7 +693,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
       <div class="ai-pill-ask ai-convo" data-ai-ui role="region" aria-label="Ask AI" ref={box} onClick={(e) => { if (!(e.target as Element).closest(".ai-knob")) pill?.focus(); }}
         onFocusIn={() => { setPillUsed(true); knobHintOnce(); lift(); }} onFocusOut={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) { setPillUsed(false); setKnobHint(false); requestAnimationFrame(lift); } }}>
         <TextSent id={pillSentId} shown={!!pillSealed()} class="ai-knob-hint" hint={knobHint() ? "Drag ⌖ onto anything to ask about it" : ""} />
-        <AskField placeholder="Ask, or describe a change" busy={false} text={pillText} describedby={pillSentId} line={!!pillSealed()} send={ask} onEscape={() => pill?.blur()} ref={(el) => (pill = el)}
+        <AskField placeholder="Ask, or describe a change" busy={false} text={pillText} describedby={pillSentId} line={!!pillSealed()} send={ask} onEscape={() => { if (!closeOpen()) pill?.blur(); }} ref={(el) => (pill = el)}
           tools={<MessageSquare size={16} class="ai-mark" aria-hidden="true" />}
           end={<>
             <Show when={describe(context())}>{(what) => <span class="ai-with" title={`Sent with ${what()}`}>{what()}</span>}</Show>
