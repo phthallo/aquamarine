@@ -720,6 +720,83 @@ describe("Needs you with agents and the Reviewer", () => {
       expect(saved()).toBeNull();
     });
 
+    // The first group's one card is decided, and two folded groups are left.
+    async function finished() {
+      const rest = [from("f1", "Call Maya", "Follow up"), from("f2", "Book the caterer", "Follow up"), from("s1", "Agenda for Monday", "Stand-up")];
+      const at = await begin([two[0], ...rest]);
+      at.press("Weekly review", "Dismiss");
+      await vi.waitFor(() => expect(at.line("Weekly review")).toContain("Undo"));
+      expect(at.groups()).toEqual(["Weekly review open", "Follow up", "Stand-up"]);
+      await vi.waitFor(() => expect(document.activeElement).toBe(buttonIn(at.group("Weekly review"), "Undo")));
+      const key = (name: string, more: object = {}) => fireEvent.keyDown(document.activeElement!, { key: name, ...more });
+      const settled = () => new Promise((done) => setTimeout(done, 550));
+      const focused = () => document.activeElement?.closest("[data-need]")?.querySelector(".uc-label")?.textContent;
+      return { ...at, rest, key, settled, focused };
+    }
+
+    it.each(["a", "d"])("until %s opens the next folded one, which decides nothing until it is pressed again", async (name) => {
+      const { store, el, groups, group, arrive, line, saved, rest, key, settled, focused } = await finished();
+      key(name);
+      expect(groups()).toEqual(["Weekly review open", "Follow up open", "Stand-up"]);
+      expect(focused()).toBe("Add task “Call Maya”");
+      expect(JSON.parse(saved()!)).toEqual({ "workflow:Follow up": true });
+      // One that comes first on the page takes neither the focus nor the press.
+      await arrive(task("n1", "Order paper"), ...rest);
+      await vi.waitFor(() => expect(el.textContent).toContain("Order paper"));
+      key(name);
+      await settled();
+      key(name, { repeat: true });
+      await new Promise((done) => setTimeout(done, 50));
+      expect([needsCount(store), focused()]).toEqual([4, "Add task “Call Maya”"]);
+
+      key(name);
+      await vi.waitFor(() => expect(needsCount(store)).toBe(3));
+      expect(line("Follow up")).toBe(name === "a" ? undefined : "Dismissed “Add task ‘Call Maya’” Undo");
+      expect(groups()).toEqual(["Weekly review open", "Follow up open", "Stand-up"]);
+    });
+
+    it("until A opens one whose first card is a message, which gets the focus once it has loaded", async () => {
+      const message = from("m1", "", "Follow up", { tool: "u1__slack_send_message", summary: "Send a message in Slack", server: "Slack", remote: true, arguments: { message: "Friday works." }, reply: { service: "Slack", draft: false, field: "message", limit: 5000, direct: false, text: "Friday works.", state: "waiting", started_at: null } });
+      const { store, group, groups, arrive, rest, key, settled } = await finished();
+      await arrive(...rest, message);
+      await vi.waitFor(() => expect(needsCount(store)).toBe(4));
+      key("a");
+      expect(groups()).toEqual(["Weekly review open", "Follow up open", "Stand-up"]);
+      key("a");
+      await vi.waitFor(() => expect(document.activeElement).toBe(group("Follow up").querySelector("[data-reply]")));
+      key("a");
+      await settled();
+      expect([needsCount(store), group("Follow up").textContent!.includes("Sending…")]).toEqual([4, false]);
+    });
+
+    it("also on A and D while typing, in a dialog, in another pane and in the ten-minute run, and on E", async () => {
+      const { el, store, groups, key, settled } = await finished();
+      const outside = document.body.appendChild(document.createElement("div"));
+      onTestFinished(() => outside.remove());
+      const field = el.appendChild(document.createElement("input"));
+      const dialog = outside.appendChild(document.createElement("div"));
+      dialog.setAttribute("role", "dialog");
+      const pane = outside.appendChild(document.createElement("div"));
+      pane.className = "page";
+      for (const at of [field, dialog, pane]) for (const name of ["a", "d"]) fireEvent.keyDown(at, { key: name });
+      key("e");
+      expect(groups()).toEqual(["Weekly review open", "Follow up", "Stand-up"]);
+      outside.remove();
+
+      buttonIn(el, "10 minutes").click();
+      key("a");
+      key("d");
+      await settled();
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      // Too soon after the run to be meant for the list.
+      key("a");
+      expect(groups()).toEqual(["Weekly review open", "Follow up", "Stand-up"]);
+      expect(needsCount(store)).toBe(3);
+      await settled();
+      key("a");
+      expect(groups()).toEqual(["Weekly review open", "Follow up open", "Stand-up"]);
+    });
+
     it("and starts anew in the workspace switched to", async () => {
       const { server, store, later, groups, press, line } = await begin();
       server.me.accounts = [{ id: "a1", name: "Home" }, { id: "a2", name: "Work" }];

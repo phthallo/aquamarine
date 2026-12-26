@@ -223,11 +223,31 @@ function Waiting(props: NeedsProps) {
   // folded it; a group stays as this device left it.
   const [open, setOpen] = createSignal(loadOpen());
   const isOpen = (g: AgentGroup) => !g.agent || (open()[g.agent.id] ?? g.agent.id === order()[0]);
+  // The first card of the group that A or D opened, until it shows: the code
+  // of a message's card can still be loading.
+  let opened: string | null = null;
   const toggle = (g: AgentGroup) => {
     if (!g.agent) return;
     const next = !isOpen(g);
+    opened = null;
     setOpen({ ...open(), [g.agent.id]: next });
     saveOpen(g.agent.id, next);
+  };
+  const openNext = () => {
+    const groups = deciding().filter(decides);
+    if (run.card() || run.settling() || !groups.length || groups.some(isOpen)) return;
+    toggle(groups[0]);
+    opened = cardKeys()[0];
+    focusOpened();
+  };
+  const focusOpened = () => {
+    const card = cards().find((c) => c.dataset.card === opened);
+    if (!card) return;
+    opened = null;
+    const at = document.activeElement;
+    if (!listed() || run.card() || current() || isTyping(at) || !onPage(at)) return;
+    run.settle();
+    card.focus();
   };
 
   // Dismiss leaves a line with Undo. Where the server strips a dismissed
@@ -472,10 +492,13 @@ function Waiting(props: NeedsProps) {
     if (wanted <= room - note) columns!.removeAttribute("data-note");
     else columns!.dataset.note = wanted <= room - (composer?.offsetHeight ?? 0) - NOTE_HEAD ? "head" : "box";
   };
-  const press = (selector: string) => {
+  const onPage = (at: EventTarget | null) => at === document.body || (at instanceof Node && (list.closest(".page") ?? list).contains(at));
+  const press = (selector: string, decide = true) => {
     // What was left off is no card, so its keys must not decide the first one.
     if (document.activeElement?.closest("[data-left-off]")) return;
+    if (!current() && opened && cardKeys().includes(opened)) return;
     const card = current() ?? (compact() ? null : cards()[0]);
+    if (!card && decide) return openNext();
     card?.querySelector<HTMLButtonElement>(selector)?.click();
   };
   // Keys work from anywhere on Today's page, such as the tab just clicked,
@@ -487,8 +510,7 @@ function Waiting(props: NeedsProps) {
     if (e.repeat && e.key === "Enter" && e.target instanceof Node && list.contains(e.target)) return e.preventDefault();
     const asked = listShortcut(e);
     if (!asked && (e.ctrlKey || e.metaKey || e.altKey)) return;
-    const scope = list.closest(".page") ?? list;
-    if (!(e.target === document.body || (e.target instanceof Node && scope.contains(e.target)))) return;
+    if (!onPage(e.target)) return;
     // The timeline beside the cards has the page's other keys.
     if (compact() && (asked || !current())) return;
     // Up and down move between the agents' headings while one has focus.
@@ -525,7 +547,7 @@ function Waiting(props: NeedsProps) {
     } else if (asked) return;
     else if (key === "a") press("[data-key=a], .uc-decide .accept");
     else if (key === "d") press("[data-key=d], .uc-decide button:last-child");
-    else if (key === "e") press("[data-key=e]");
+    else if (key === "e") press("[data-key=e]", false);
     else return;
     e.preventDefault();
   };
@@ -565,7 +587,7 @@ function Waiting(props: NeedsProps) {
       pick();
     });
     list.addEventListener("focusout", later);
-    const watch = new MutationObserver(() => { fit(); later(); });
+    const watch = new MutationObserver(() => { fit(); focusOpened(); later(); });
     // The attributes: an open message, and the rows of a draft being edited.
     watch.observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-open", "rows"] });
     pick();
