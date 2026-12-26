@@ -1,13 +1,27 @@
 // What an entry's checkbox lines became, loaded only when it is needed: capture.ts is loaded at startup.
 import { taskLines, type CaptureMessage } from "./capture";
+import { taskAttrs } from "./composer_readings";
 import { isoDate } from "./format";
+import { parseLine, type taskLinesOf } from "./quick_parse";
+import { captureLines } from "./store/shared";
 import { decisionsRead, recordDecision, removeDecisions, UNDONE_LINE } from "./suggest_decisions";
 import type { Store } from "./store";
-import type { Task } from "./types";
+import type { Parsed, Task } from "./types";
 
 // The server refuses text that ends in half an emoji.
 const cut = (text: string) => text.slice(0, 500).replace(/[\uD800-\uDBFF]$/, "");
 const undoneKey = (line: string) => UNDONE_LINE + cut(line.toLowerCase());
+
+// The fields of each indented line's task, and null for a top line, which the
+// server reads. A capture can't name a parent, so this device reads the others
+// as the server would.
+export function readUnder(store: Store, lines: ReturnType<typeof taskLinesOf>) {
+  return Promise.all(lines.map(async ({ text, under }) => {
+    if (under == null) return null;
+    const [{ text: title }] = captureLines(text);
+    return taskAttrs(await parseLine(store, title).catch(() => ({ title, tags: [], priority: 0 } as unknown as Parsed)));
+  }));
+}
 
 // The ids of the tasks made from the lines of `text`, after a restart too.
 // That can lose the id that the server or Redo gave a task, so a task in
@@ -18,10 +32,12 @@ export function foundAgain(store: Store, quick: string[], text: string, made: Ta
   const ids = quick.map((id) => store.serverId(id));
   // One whose create still waits can be in the outbox only.
   for (const e of store.outbox) {
-    if (e.kind !== "capture" || !ids.includes(e.id) || store.tasks.has(e.id) || store.outbox.some((d) => d.kind === "task.delete" && d.id === e.id)) continue;
-    store.tasks.set(e.id, { id: e.id, title: e.text, status: "inbox", position: 1e9, tags: [], page_id: e.from?.pageId ?? null, source_anchor: e.from?.anchor ?? null } as unknown as Task);
+    if ((e.kind !== "capture" && e.kind !== "task.create") || !ids.includes(e.id) || store.knownTask(e.id) || store.outbox.some((d) => d.kind === "task.delete" && d.id === e.id)) continue;
+    const parent = e.kind === "task.create" && e.attrs.parent_id;
+    if (parent) store.subtasks.set(parent, [...(store.subtasks.get(parent) ?? []), { status: "inbox", position: 1e9, tags: [], ...e.attrs, id: e.id } as Task]);
+    if (e.kind === "capture") store.tasks.set(e.id, { id: e.id, title: e.text, status: "inbox", position: 1e9, tags: [], page_id: e.from?.pageId ?? null, source_anchor: e.from?.anchor ?? null } as unknown as Task);
   }
-  const lost = ids.map((id, i) => (!store.tasks.has(id) && lines[i]?.toLowerCase()) || "");
+  const lost = ids.map((id, i) => (!store.knownTask(id) && lines[i]?.toLowerCase()) || "");
   for (const { id, title } of made) {
     if (ids.includes(id)) continue;
     const words = title.toLowerCase().split(/\s+/);
@@ -34,17 +50,15 @@ export function foundAgain(store: Store, quick: string[], text: string, made: Ta
 }
 
 // Loads the subtasks of the tasks that the message's run put its lines' tasks
-// under. A subtask is not in `store.tasks`, and Redo makes a task again only
-// with the subtasks that this device has.
+// under, and of those it took them from. A subtask is not in `store.tasks`, and
+// Redo makes a task again only with the subtasks that this device has.
 export async function loadNested(store: Store, { run, quick }: CaptureMessage) {
   for (const { tool, status, arguments: { id, parent_id } } of run?.actions ?? []) {
-    if (tool === "tasks_update" && status === "applied" && quick.includes(String(id)) && typeof parent_id === "string") await store.loadSubtasks(parent_id);
+    if (tool !== "tasks_update" || status !== "applied" || !quick.includes(String(id)) || parent_id === undefined) continue;
+    const parents = new Set([...store.subtasks].flatMap(([parent, list]) => (list.some((t) => t.id === id) ? [parent] : [])));
+    if (typeof parent_id === "string" && parent_id) parents.add(parent_id);
+    for (const parent of parents) await store.loadSubtasks(parent);
   }
-}
-
-export function isGone(store: Store, id: string) {
-  const now = store.serverId(id);
-  return !store.tasks.has(now) && ![...store.subtasks.values()].flat().some((t) => t.id === now);
 }
 
 // The line whose task was undone stays in the note, which would offer it again.

@@ -275,7 +275,7 @@ describe("finishing a blocked task", () => {
       ["b", { id: "b", title: "Send invitations", status: "inbox", tags: [], blocked_by: ["a", "gone"] }]
     ]);
     const completed: string[] = [];
-    const store = { tasks, serverId: (id: string) => id, completeTask: async (id: string) => { completed.push(id); }, reopenTask: async () => {} } as unknown as Store;
+    const store = { tasks, knownTask: (id: string) => tasks.get(id), serverId: (id: string) => id, completeTask: async (id: string) => { completed.push(id); }, reopenTask: async () => {} } as unknown as Store;
     expect(await finishTask(store, "b")).toBe(false);
     expect(completed).toEqual([]);
     expect(shown()).toBe("Blocked by Book the venue");

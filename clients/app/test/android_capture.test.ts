@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Text from the phone's capture box (src/android_capture.ts, takeIn in src/capture.ts).
 import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { watchCapture } from "../src/android_capture";
 import { ApiError } from "../src/api";
 import { keysFor } from "../src/collection_keys";
@@ -418,6 +418,63 @@ describe("text from the phone's capture box", () => {
     const made = server.state.tasks.filter((t: any) => t.source_anchor);
     expect(made).toMatchObject([{ title: "buy milk" }, { title: "pay rent" }]);
     expect(asked.mock.calls[0][1]).toMatchObject({ quick_task_ids: made.map((t: any) => t.id) });
+  });
+
+  it("names a phone entry's task and subtasks in their lines' order when the app restarts before the server had them all", async () => {
+    const text = "slept in\n- [ ] pack the craft box\n  - [ ] glue sticks\n- [ ] buy milk";
+    const { server, phone, prompts, start } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text }]);
+    const lost = vi.spyOn(store.api, "createTask").mockRejectedValue(new ApiError(0, "Couldn't reach the server"));
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await vi.waitFor(() => expect(lost).toHaveBeenCalled());
+    await store.captureChat.retryWaiting();
+    expect(prompts).toEqual([]);
+    expect(await store.writesKept()).toBe(true);
+
+    start();
+    const asked = vi.spyOn(store.api, "aiRun");
+    watchCapture(store);
+    await store.refresh();
+    await store.captureChat.retryWaiting();
+    await vi.waitFor(() => expect(prompts).toHaveLength(1));
+    const id = (title: string) => server.state.tasks.find((t: any) => t.title === title)?.id;
+    expect(server.state.tasks.filter((t: any) => t.source_anchor)).toHaveLength(3);
+    expect(server.state.tasks.find((t: any) => t.title === "glue sticks").parent_id).toBe(id("pack the craft box"));
+    expect(asked.mock.calls[0][1]).toMatchObject({ quick_task_ids: [id("pack the craft box"), id("glue sticks"), id("buy milk")] });
+  });
+
+  it.each([["on", true], ["off", false]])("becomes a task and its subtask once its workspace is open again when the person switched while its lines were read, with the AI %s", async (_, ai) => {
+    const { server, phone } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "slept in\n- [ ] pack the craft box\n  - [ ] glue sticks" }], { ai });
+    let load!: () => void;
+    const loaded = new Promise<void>((done) => { load = done; });
+    const asked = vi.fn(() => loaded);
+    // Its own import runs at the same time, and vitest mocks only one of two.
+    vi.spyOn(store.captureChat as unknown as { takeBackUndone: () => void }, "takeBackUndone").mockImplementation(() => {});
+    vi.doMock("../src/quick_tasks", async (actual) => {
+      await asked();
+      return actual();
+    });
+    onTestFinished(() => { vi.doUnmock("../src/quick_tasks"); });
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+    await store.switchWorkspace("a2");
+    load();
+    await store.captureChat.retryWaiting();
+    await store.flush();
+    const made = () => server.state.tasks.filter((t: any) => t.source_anchor);
+    expect(made()).toEqual([]);
+
+    await store.switchWorkspace("a1");
+    await store.captureChat.retryWaiting();
+    await vi.waitFor(() => expect(made()).toHaveLength(2));
+    await store.captureChat.retryWaiting();
+    await store.flush();
+    const [box, glue] = made();
+    expect([box, glue]).toMatchObject([{ title: "pack the craft box" }, { title: "glue sticks", parent_id: box.id }]);
+    expect(made()).toHaveLength(2);
   });
 
   it.each([["", false], [" after a restart", true]])("names the task that Redo made when a phone entry's run is tried again%s", async (_, restarted) => {

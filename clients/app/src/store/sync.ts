@@ -495,6 +495,7 @@ export abstract class StoreSync extends StoreSession {
       return true;
     } else {
       map.set(id, type === "Page" ? { ...this.knownPage(id), ...record } : record);
+      if (type === "Task") this.keepSubtask(record as unknown as Task);
     }
     return touchesToday;
   }

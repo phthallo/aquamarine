@@ -499,6 +499,45 @@ describe("capture chat checkbox lines with the AI on", () => {
     store.stop();
   });
 
+  const BOX = "long day\n- [ ] pack the craft box saturday\n  - [ ] glue sticks\n  - [ ] glue sticks #craft";
+  const nested = (server: { state: { tasks: { id: string; title: string; parent_id?: string }[] } }) =>
+    server.state.tasks.map((t) => [t.title, server.state.tasks.find((p) => p.id === t.parent_id)?.title ?? null]);
+
+  it("puts an entry's indented lines under their task, names each to the AI, and Undo and Redo take all of them", async () => {
+    const { store, server, runBodies } = await quickChat();
+    clearUndo();
+    await store.captureChat.send(BOX);
+    await store.flush();
+    const all = [["pack the craft box saturday", null], ["glue sticks", "pack the craft box saturday"], ["glue sticks", "pack the craft box saturday"]];
+    expect(nested(server)).toEqual(all);
+    expect(server.state.tasks[2]).toMatchObject({ tags: ["craft"], page_id: "p1", source_anchor: "10:00" });
+    expect(runBodies()[0].context.quick_task_ids).toEqual(server.state.tasks.map((t: { id: string }) => t.id));
+    expect(document.querySelector("#note")?.textContent).toContain("Added 3 tasks");
+    await undoLast();
+    await store.flush();
+    expect(server.state.tasks).toEqual([]);
+    expect(store.captureChat.messages[0].tasks).toBe(0);
+    await redoLast();
+    await store.flush();
+    expect(nested(server)).toEqual(all);
+    expect(store.captureChat.messages[0].tasks).toBe(3);
+    store.stop();
+  });
+
+  it("keeps the task and its subtasks on Undo when a subtask was renamed since", async () => {
+    const { store, server } = await quickChat();
+    clearUndo();
+    await store.captureChat.send(`${BOX}\n- [ ] buy milk`);
+    await store.flush();
+    await store.updateTask(server.state.tasks[1].id, { title: "glue gun" });
+    await store.flush();
+    await undoLast();
+    await store.flush();
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["pack the craft box saturday", "glue gun", "glue sticks"]);
+    expect(store.captureChat.messages[0].tasks).toBe(3);
+    store.stop();
+  });
+
   it("takes a one-line message out of the note when the AI put its task under another one", async () => {
     const nesting = { id: "a1", tool: "tasks_update", summary: "Change task", arguments: { parent_id: "old" } };
     const { store, server } = await quickChat([nesting], "applies");
@@ -511,6 +550,245 @@ describe("capture chat checkbox lines with the AI on", () => {
     await store.flush();
     expect(server.state.tasks[0]).toMatchObject({ title: "invite friends", parent_id: "old" });
     expect(server.state.pages.find((p: { id: string }) => p.id === "p1")!.body).not.toContain("invite friends");
+    store.stop();
+  });
+
+  it("drops the number of a top line and of an indented one", async () => {
+    const { store, server } = await quickChat();
+    await store.captureChat.send("- [ ] 1. pack the craft box\n  - [ ] 2. glue sticks");
+    await store.flush();
+    expect(nested(server)).toEqual([["pack the craft box", null], ["glue sticks", "pack the craft box"]]);
+    store.stop();
+  });
+
+  // The import of the code that reads indented lines waits for `chunk`.
+  const loadingChunk = (store: Store, chunk: () => Promise<void>) => {
+    // Its own import runs at the same time, and vitest mocks only one of two.
+    vi.spyOn(store.captureChat as unknown as { takeBackUndone: () => void }, "takeBackUndone").mockImplementation(() => {});
+    vi.doMock("../src/quick_tasks", async (actual) => {
+      await chunk();
+      return actual();
+    });
+    onTestFinished(() => { vi.doUnmock("../src/quick_tasks"); });
+  };
+  const lostChunk = () => Promise.reject(new TypeError("Failed to fetch dynamically imported module"));
+
+  it.each([
+    ["flat lines, with the AI on", "- [ ] buy milk\n- [ ] pay rent", true, ["buy milk", "pay rent"]],
+    ["flat lines, with the AI off", "- [ ] buy milk\n- [ ] pay rent", false, ["buy milk", "pay rent"]],
+    ["indented lines, with the AI on", BOX, true, ["pack the craft box saturday", "glue sticks", "glue sticks #craft"]],
+    ["indented lines, with the AI off", BOX, false, ["pack the craft box saturday", "glue sticks", "glue sticks #craft"]]
+  ])("makes a top task of each line when the code for indented ones can't load: %s", async (_, text, ai, lines) => {
+    const { store, server, captures } = await quickChat();
+    server.me.user.ai_enabled = ai;
+    await store.refresh();
+    loadingChunk(store, lostChunk);
+    await store.captureChat.send(text);
+    await store.flush();
+    expect(captures()).toEqual(lines);
+    expect(nested(server)).toEqual(lines.map((line) => [line, null]));
+    expect(store.captureChat.messages[0].tasks).toBe(lines.length);
+    store.stop();
+  });
+
+  it.each([
+    ["the AI on", true, true],
+    ["the AI off", false, true],
+    ["the AI on and the code loaded in time", true, false],
+    ["the AI off and the code loaded in time", false, false]
+  ])("makes an entry's tasks in its own workspace when the person switches while its lines are read, with %s", async (_, ai, late) => {
+    const { store, server, runBodies } = await quickChat();
+    server.me.user.ai_enabled = ai;
+    server.me.accounts.push({ id: "a2", name: "Club" });
+    await store.refresh();
+    let load!: () => void;
+    const loaded = new Promise<void>((done) => { load = done; });
+    const asked = vi.fn(() => loaded);
+    loadingChunk(store, asked);
+    const sent = store.captureChat.send(BOX);
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+    await store.flush();
+    const switched = store.switchWorkspace("a2");
+    if (!late) load();
+    await switched;
+    load();
+    await sent;
+    await store.flush();
+    expect(server.state.tasks).toEqual([]);
+    expect(runBodies()).toEqual([]);
+
+    await store.switchWorkspace("a1");
+    await store.flush();
+    const [box, ...glue] = server.state.tasks;
+    expect(server.state.tasks.map((t: { page_id: string; source_anchor: string }) => [t.page_id, t.source_anchor])).toEqual(Array(3).fill(["p1", "10:00"]));
+    expect(box.title).toBe("pack the craft box saturday");
+    expect(glue.map((t: { title: string; parent_id?: string }) => [t.title, t.parent_id])).toEqual(late ? [["glue sticks", undefined], ["glue sticks #craft", undefined]] : [["glue sticks", box.id], ["glue sticks", box.id]]);
+    store.stop();
+  });
+
+  it.each([
+    ["the server says which AI it is in time", false, false, true],
+    ["the server never says which AI it is", false, true, false],
+    ["the titles for the agreed AI never load", true, true, false]
+  ])("makes an encrypted entry's tasks once in its own workspace when the person switches and %s", async (_, agreed, late, under) => {
+    localStorage.clear();
+    const { store, server, runBodies } = await quickChat();
+    server.me.accounts.push({ id: "a2", name: "Club" });
+    await store.refresh();
+    await encryptPages(server, store, "Lunch with Anna");
+    if (agreed) {
+      saveAutonomy(store, "file", "ask");
+      await store.captureChat.send("first");
+      store.captureChat.allowAi();
+    }
+    let answer!: () => void;
+    const answered = new Promise<void>((done) => { answer = done; });
+    const settings = store.api.aiSettings.bind(store.api);
+    const inNote = () => [...store.pages.values()].some((p) => p.body?.includes("glue sticks"));
+    const asked = vi.fn();
+    const all = store.allNotes.bind(store);
+    // Writing the entry into the note waits for the titles too.
+    if (agreed) vi.spyOn(store, "allNotes").mockImplementation(() => (inNote() ? (asked(), answered) : all()));
+    else vi.spyOn(store.api, "aiSettings").mockImplementation(() => (asked(), answered.then(settings)));
+    const sent = store.captureChat.send(BOX);
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+    expect(inNote()).toBe(true);
+    expect(store.captureChat.unkept).toBe(true);
+    await store.flush();
+    const switched = store.switchWorkspace("a2");
+    if (!late) answer();
+    await switched;
+    answer();
+    await sent;
+    await store.flush();
+    expect(server.state.tasks).toEqual([]);
+
+    await store.switchWorkspace("a1");
+    await store.flush();
+    const box = "pack the craft box saturday";
+    expect(nested(server)).toEqual(under ? [[box, null], ["glue sticks", box], ["glue sticks", box]] : [[box, null], ["glue sticks", null], ["glue sticks #craft", null]]);
+    expect(runBodies()).toHaveLength(0);
+    store.stop();
+  });
+
+  it.each([
+    ["the AI on", true],
+    ["the AI off", false]
+  ])("counts the tasks made when one of an entry's can't be, with %s", async (_, ai) => {
+    const { store, server, runBodies } = await quickChat();
+    clearUndo();
+    server.me.user.ai_enabled = ai;
+    await store.refresh();
+    const create = store.createTask.bind(store);
+    vi.spyOn(store, "createTask").mockImplementationOnce(() => Promise.reject(new Error("No room"))).mockImplementation(create);
+    await expect(store.captureChat.send(`${BOX}\n- [ ] buy milk`)).rejects.toThrow("No room");
+    await store.flush();
+    const box = "pack the craft box saturday";
+    expect(nested(server)).toEqual([[box, null], ["glue sticks", box], ["buy milk", null]]);
+    expect(store.captureChat.messages[0].tasks).toBe(3);
+    expect(runBodies()).toEqual([]);
+    if (ai) {
+      expect(document.querySelector("#note")?.textContent).toContain("Added 3 tasks");
+      await store.updateTask(server.state.tasks[2].id, { notes: "Oat" });
+      await undoLast();
+      await store.flush();
+      expect(nested(server)).toEqual([["buy milk", null]]);
+      expect(store.captureChat.messages[0].tasks).toBe(1);
+    }
+    store.stop();
+  });
+
+  it.each([
+    ["a task whose subtasks aren't on this device", "old", false],
+    ["a task whose subtasks are on this device", "old", true],
+    ["no task", null, false]
+  ])("keeps a subtask on Undo that another client moved under %s and edited", async (_, parent, loaded) => {
+    const { store, server } = await quickChat();
+    clearUndo();
+    server.state.tasks.push({ id: "old", title: "plan party", status: "inbox", tags: [] });
+    if (loaded) await store.loadSubtasks("old");
+    await store.captureChat.send("- [ ] pack the craft box\n  - [ ] glue sticks\n- [ ] buy milk");
+    await store.flush();
+    await store.sync();
+    const glue = server.state.tasks.find((t: { title: string }) => t.title === "glue sticks")!;
+    Object.assign(glue, { title: "glue gun", parent_id: parent });
+    server.change("Task", { ...glue });
+    await store.sync();
+    await undoLast();
+    await store.flush();
+    const kept = [["plan party", null], ["pack the craft box", null], ["glue gun", parent && "plan party"]];
+    expect(nested(server)).toEqual(kept);
+    await redoLast();
+    await store.flush();
+    expect(nested(server)).toEqual([...kept, ["buy milk", null]]);
+    store.stop();
+  });
+
+  it("keeps a subtask on Undo that another client moved away before its old parent's subtasks were read again", async () => {
+    const { store, server } = await quickChat();
+    clearUndo();
+    await store.captureChat.send("- [ ] pack the craft box\n  - [ ] glue sticks\n- [ ] buy milk");
+    await store.flush();
+    const [box, glue] = server.state.tasks;
+    server.state.tasks.push({ id: "old", title: "plan party", status: "inbox", tags: [] });
+    Object.assign(glue, { title: "glue gun", parent_id: "old" });
+    vi.spyOn(store.api, "task").mockResolvedValueOnce({ ...box, subtasks: [] } as never);
+    await store.loadSubtasks(box.id);
+    await undoLast();
+    await store.flush();
+    expect(nested(server)).toEqual([["pack the craft box", null], ["glue gun", "plan party"], ["plan party", null]]);
+    store.stop();
+  });
+
+  it.each([
+    ["an indented line's task", 1, ["pack the craft box saturday", null], ["glue sticks", "plan party"]],
+    ["a task with its subtask", 0, ["pack the craft box saturday", "plan party"], ["glue sticks", "pack the craft box saturday"]]
+  ])("takes back and makes again both tasks when the AI put %s under an older one", async (_, moved, box, glue) => {
+    const nesting = { id: "a1", tool: "tasks_update", summary: "Change task", arguments: { parent_id: "old" } };
+    const { store, server } = await quickChat([nesting], "applies");
+    clearUndo();
+    const run = store.api.aiRun.bind(store.api);
+    vi.spyOn(store.api, "aiRun").mockImplementationOnce((...sent) => {
+      // `quickChat` has the first task changed.
+      const [first] = server.state.tasks.splice(moved, 1);
+      server.state.tasks.unshift(first);
+      server.state.tasks.push({ id: "old", title: "plan party", status: "inbox", tags: [] });
+      return run(...sent);
+    });
+    const note = () => document.querySelector("#note")?.textContent;
+    const made = () => nested(server).filter(([title]) => title !== "plan party").sort().reverse();
+    await store.captureChat.send("- [ ] pack the craft box saturday\n  - [ ] glue sticks");
+    await store.flush();
+    expect(made()).toEqual([box, glue]);
+    await undoLast();
+    await store.flush();
+    expect(nested(server)).toEqual([["plan party", null]]);
+    expect(note()).toContain("Undone: Added 2 tasks");
+    await redoLast();
+    await store.flush();
+    expect(made()).toEqual([box, glue]);
+    expect(note()).toContain("Redone: Added 2 tasks");
+    expect(store.captureChat.messages[0].tasks).toBe(2);
+    store.stop();
+  });
+
+  it("makes no second task of a task that the AI's accepted change put under one this device has no list of", async () => {
+    const nesting = { id: "a1", tool: "tasks_update", summary: "Change task", arguments: { id: "", parent_id: "old" } };
+    const { store, server } = await quickChat([nesting]);
+    clearUndo();
+    server.state.tasks.push({ id: "old", title: "plan party", status: "inbox", tags: [] });
+    await store.captureChat.send("- [ ] buy milk\n- [ ] pay rent");
+    await store.flush();
+    nesting.arguments.id = server.state.tasks[1].id;
+    expect(await store.ai.decide(store.captureChat.messages[0].run!.actions[0], "apply")).toBe(true);
+    await undoLast();
+    await store.flush();
+    expect(nested(server)).toEqual([["plan party", null]]);
+    await redoLast();
+    await store.flush();
+    expect(nested(server)).toEqual([["plan party", null], ["pay rent", null]]);
+    expect(document.querySelector("#note")?.textContent).toContain("Redone: Added 1 task");
+    expect(store.captureChat.messages[0].tasks).toBe(1);
     store.stop();
   });
 
@@ -719,17 +997,20 @@ describe("capture chat filing", () => {
     store.stop();
   });
 
-  it("makes a task from each checkbox line that the server counts", async () => {
+  it("makes a task from each checkbox line that the server counts, an indented one a subtask of the top task above it", async () => {
     const { cases } = JSON.parse(readFileSync(resolve(__dirname, "../../../crates/aquamarine-core/tests/fixtures/checkbox_lines.json"), "utf8"));
     localStorage.clear();
     const { store, server } = await chat([]);
     server.me.user.ai_enabled = false;
     await store.refresh();
-    const made = vi.spyOn(store, "capture");
-    for (const { name, text, lines } of cases) {
-      made.mockClear();
+    for (const { name, text, lines, under = lines.map(() => null) } of cases) {
+      server.state.tasks = [];
       await store.captureChat.send(text);
-      expect(made.mock.calls.map(([line]) => line), name).toEqual(lines);
+      await store.flush();
+      const made = server.state.tasks as { id: string; title: string; parent_id?: string }[];
+      expect(made.map((t) => t.title), name).toEqual(lines);
+      expect(made.map((t) => (t.parent_id ? made.findIndex((p) => p.id === t.parent_id) : null)), name).toEqual(under);
+      expect(store.captureChat.messages.at(-1)!.tasks, name).toBe(lines.length);
     }
     store.stop();
   });

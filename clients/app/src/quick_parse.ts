@@ -126,6 +126,41 @@ function toInstant(wall: string | null, zone?: string) {
 
 // A task line typed without the AI: "- [ ] call mum", "[ ] call mum".
 export const TASK_LINE = /^\s*(?:-\s*)?\[\s?\]\s+(.+)$/;
+const BOX_LINE = /^\s*(?:-\s*)?\[[\sxX]?\](?:\s|$)/;
+
+// The server counts it too (agent.rs checkbox_lines).
+const indentOf = (line: string) => [...line.match(/^\s*/)![0]].reduce((n, c) => n + (c === "\t" ? 4 : 1), 0);
+
+// The task lines of `text`. `under` is the place in the answer of the task
+// that a line is a subtask of: the topmost it is indented under. A ticked or
+// empty box makes no task, and the lines under it are not the task's above it.
+export function taskLinesOf(text: string) {
+  const made: { text: string; under: number | null }[] = [];
+  const open: { indent: number; top: number | null }[] = [];
+  for (const line of text.split("\n")) {
+    if (!BOX_LINE.test(line)) continue;
+    const words = line.trim().match(TASK_LINE)?.[1];
+    const indent = indentOf(line);
+    while (open.length && open[open.length - 1].indent >= indent) open.pop();
+    const under = open[open.length - 1]?.top ?? null;
+    open.push({ indent, top: under ?? (words ? made.length : null) });
+    if (words) made.push({ text: words, under });
+  }
+  return made;
+}
+
+// `text` trimmed. That takes the first line's indent, so the boxes beside it
+// lose theirs too, or they would be under it.
+export function trimEntry(text: string) {
+  if (!BOX_LINE.test(text.trimStart())) return text.trim();
+  let least = Infinity;
+  return text.split("\n").map((line) => {
+    if (!BOX_LINE.test(line)) return line;
+    const indent = indentOf(line);
+    least = Math.min(least, indent);
+    return least ? " ".repeat(indent - least) + line.trimStart() : line;
+  }).join("\n").trim();
+}
 
 // A checkbox line for a task. A title saved with a box of its own, as
 // captures once kept "[ ] milk", gets no second one.

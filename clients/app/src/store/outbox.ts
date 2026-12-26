@@ -398,10 +398,16 @@ export abstract class StoreOutbox extends StoreSync {
     if (at >= 0) this.outbox.splice(at, 1);
   }
 
+  // The subtasks of `ids` that the server doesn't have yet.
+  protected unsentUnder(ids: string[]) {
+    return this.outbox.flatMap((e) => (e.kind === "task.create" && ids.includes(e.attrs.parent_id ?? "") ? [e.id] : []));
+  }
+
   // A create the server will not take: the writes queued for the record
   // would name a local id it never had, so they go with it.
   protected dropCreate(create: Extract<Entry, { uid: string }>) {
     const ids = madeIds(create);
+    ids.push(...this.unsentUnder(ids));
     this.outbox = this.outbox.filter((e) => e !== create && !("id" in e && ids.includes(e.id)));
     for (const entry of this.outbox) if ("ids" in entry) entry.ids = entry.ids.filter((i) => !ids.includes(i));
   }
@@ -535,11 +541,15 @@ export abstract class StoreOutbox extends StoreSync {
     else if (!this.outbox.some((e) => e !== this._sending && "id" in e && e.id === task.id)) this.keepSubtask(task);
   }
 
-  // Puts a subtask in its parent's list when that list is on this device.
+  // Puts a subtask in its parent's list when that list is on this device. One
+  // moved out of a list here stays in it, up to date, until the list is read
+  // again: its new parent's may not be here, and Undo has to see an edit.
   protected keepSubtask(task: Task) {
-    const list = this.subtasks.get(task.parent_id!);
-    if (!list || this.heldBack(task.id)) return;
-    this.subtasks.set(task.parent_id!, list.some((t) => t.id === task.id) ? list.map((t) => (t.id === task.id ? task : t)) : [...list, task]);
+    if (this.heldBack(task.id)) return;
+    for (const [parent, list] of this.subtasks) {
+      if (list.some((t) => t.id === task.id)) this.subtasks.set(parent, list.map((t) => (t.id === task.id ? task : t)));
+      else if (parent === task.parent_id) this.subtasks.set(parent, [...list, task]);
+    }
   }
 
   // Forgets a deleted task as a subtask, and as a parent.
