@@ -43,7 +43,7 @@ enum Likeness {
 }
 
 pub(super) struct Existing {
-    id: Uuid,
+    pub(super) id: Uuid,
     label: String,
     /// What it has in common with the new one when their names differ.
     shared: Option<String>,

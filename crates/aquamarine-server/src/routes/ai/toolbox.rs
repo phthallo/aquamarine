@@ -25,6 +25,7 @@ use super::catalog::Service;
 use super::extension_tools::{self, Declared};
 use super::history;
 use super::left_off;
+use super::relied::{self, Relied};
 use super::sign_in_offer::{self, OFFER_SIGN_IN, Offer};
 use super::workspace::{self, Writes};
 use super::{
@@ -627,6 +628,8 @@ pub(super) struct Toolbox {
     /// Where the outside text the run has read came from, by its own calls
     /// or the run's row; only ever added to.
     outside: std::sync::Mutex<Outside>,
+    /// The records the run has read; only ever added to.
+    relied: std::sync::Mutex<Relied>,
     /// The member's send settings, or the workflow's override of them.
     rules: SendRules,
     /// The workflow's own send settings, which a receipt names in place of
@@ -1014,6 +1017,7 @@ impl Toolbox {
             caller: None,
             links: None,
             outside: Default::default(),
+            relied: Default::default(),
             rules,
             workflow_rules: Value::Null,
         })
@@ -1103,6 +1107,18 @@ impl Toolbox {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// The records the run has read. The caller must not hold it over an
+    /// `await`.
+    pub(super) fn relied(&self) -> std::sync::MutexGuard<'_, Relied> {
+        self.relied.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether the answer may list the record `id` of `kind`: one the run
+    /// has read, and may read.
+    pub(super) fn may_list(&self, kind: &str, id: &Uuid) -> bool {
+        self.relied().holds(id) && self.allows(&relied::scope(kind))
     }
 
     /// The system prompt's list of the extensions the member turned on that

@@ -38,6 +38,7 @@ pub const CASES: &[Case] = &[
     case("sources/new-images", new_images),
     case("sources/disconnected", disconnected),
     case("sources/section-again", section_again),
+    case("sources/told-records-listed", told_listed),
 ];
 
 const PULL: &str = "https://github.com/mona/notes/pull/12";
@@ -1245,6 +1246,105 @@ fn synced(env: &Env) -> Outcome {
     services.run(&ws, &morning, vec![servers.mail("t-moved"), moved])?;
     let told = ["Lunch moved", "Lee asks about lunch"];
     expect(&ws, "Google's own mail", &told, &[])
+}
+
+/// The record that the member has already of an item is named to a chat that
+/// would make it again, and the answer can list it, also in a reply.
+fn told_listed(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    services.change(|w| {
+        w.pulls = [12, 13].map(|n| pull(n, "2026-12-22T09:10:00Z")).to_vec();
+        let body = "Due today: https://app.todoist.com/app/task/buy-paint-6X7rM8997g3RQmvh";
+        let sent = mail(
+            "Todoist <no-reply@todoist.com>",
+            "Buy paint",
+            "2026-12-22T09:00:00Z",
+            body,
+        );
+        w.receive("t-paint", sent);
+    });
+    let ws = enabled(env)?;
+    let servers = services.connect(&ws)?;
+    let morning = workflow(&ws, &servers, "Morning", "auto")?;
+    let made = vec![
+        adds("Review the login change", &[PULL]),
+        adds("Look at the other change", &[OTHER_PULL]),
+    ];
+    services.run(&ws, &morning, vec![servers.pulls(), made])?;
+    let task = |title: &str| {
+        env.scalar::<Uuid>(
+            sqlx::query_scalar("SELECT id FROM tasks WHERE account_id = $1 AND title = $2")
+                .bind(ws.account_id)
+                .bind(title.to_string()),
+        )
+    };
+    // More happened on a pull request whose task is still open after a month.
+    env.exec(
+        sqlx::query(
+            "UPDATE tasks SET created_at = created_at - interval '31 days' \
+             WHERE account_id = $1 AND title = 'Look at the other change'",
+        )
+        .bind(ws.account_id),
+    )?;
+    services.change(|w| w.pulls[1] = pull(13, "2026-12-23T09:10:00Z"));
+    let paint = ws.create("/tasks", json!({ "title": "Buy paint" }))?;
+    let paint = Uuid::parse_str(&paint).map_err(|e| e.to_string())?;
+    let connection = env.insert(
+        sqlx::query("INSERT INTO connections (account_id, provider, settings, created_at, updated_at) VALUES ($1, 'todoist', '{}', now(), now()) RETURNING id")
+            .bind(ws.account_id),
+    )?;
+    env.exec(
+        sqlx::query("INSERT INTO sync_links (account_id, connection_id, record_type, record_id, external_id, created_at, updated_at) VALUES ($1, $2, 'Task', $3, 'item:6X7rM8997g3RQmvh', now(), now())")
+            .bind(ws.account_id)
+            .bind(connection)
+            .bind(paint),
+    )?;
+    let mut lost = Vec::new();
+    for (read, about, record, sentence) in [
+        (
+            servers.pulls(),
+            PULL,
+            task("Review the login change")?,
+            "The person already has this item as record",
+        ),
+        (
+            servers.pulls(),
+            OTHER_PULL,
+            task("Look at the other change")?,
+            "The person already has this item as task",
+        ),
+        (
+            servers.mail("t-paint"),
+            "t-paint",
+            paint,
+            "This item is already in the workspace as record",
+        ),
+    ] {
+        let records = json!([{ "kind": "task", "id": record }]);
+        let show = json!({ "title": "Found", "records": records });
+        let show = || vec![("show_records".to_string(), show.clone())];
+        let again = vec![adds("Do it once more", &[about])];
+        let question = json!({ "prompt": "Add a task for it" });
+        let run = services.ask(&ws, question, vec![read, again, show()])?;
+        let asked = services.last_asked().to_string();
+        if !asked.contains(&format!("{sentence} {record}")) {
+            return Err(format!("the model was not told {sentence:?}: {asked}"));
+        }
+        let question = json!({ "prompt": "Show it again", "conversation_id": run });
+        let reply = services.ask(&ws, question, vec![show()])?;
+        for (run, at) in [(run, "the answer"), (reply, "the reply")] {
+            let ended = ws.get(&format!("/ai/runs/{run}"))?;
+            let blocks = ended.at("/blocks").as_array().into_iter().flatten();
+            let mut lists = blocks.filter(|b| b["type"] == "records");
+            if !lists.any(|b| b["items"][0]["id"] == json!(record)) {
+                lost.push(format!("{at} after {sentence:?}"));
+            }
+        }
+    }
+    match lost.is_empty() {
+        true => Ok(()),
+        false => Err(format!("no list in {lost:#?}")),
+    }
 }
 
 /// What one run has to tell comes as one notification, which says how many

@@ -160,16 +160,20 @@ pub(super) fn actions(input: &Value) -> (Option<Value>, String) {
 }
 
 /// A `show_records` call as a block, with each record read from this
-/// workspace; ids that are not found there are left out.
+/// workspace, and what the model is told. Ids that it may not list and ids
+/// that are not found are left out, and when that leaves none of those asked
+/// for, there is no block.
 pub(super) async fn records(
     conn: &mut PgConnection,
     ws: &Ws,
     input: &Value,
-) -> Result<(Value, String), ApiError> {
+    may_list: impl Fn(&str, &Uuid) -> bool,
+) -> Result<(Option<Value>, String), ApiError> {
     let title = squished(input.get("title"), TITLE_LIMIT);
     let empty = squished(input.get("empty"), 60);
     let mut wanted: Vec<(&'static str, Uuid)> = Vec::new();
     let mut reasons: Vec<String> = Vec::new();
+    let mut unread: HashSet<String> = HashSet::new();
     for item in array(input.get("records")) {
         let kind = match item.get("kind").and_then(Value::as_str) {
             Some("task") => "task",
@@ -178,11 +182,12 @@ pub(super) async fn records(
             Some("person") => "person",
             _ => continue,
         };
-        let Some(id) = item
-            .get("id")
-            .map(params::to_s)
-            .and_then(|id| Uuid::parse_str(id.trim()).ok())
+        let sent = item.get("id").map(params::to_s).unwrap_or_default();
+        let Some(id) = Uuid::parse_str(sent.trim())
+            .ok()
+            .filter(|id| may_list(kind, id))
         else {
+            unread.insert(sent);
             continue;
         };
         if !wanted.contains(&(kind, id)) {
@@ -235,14 +240,25 @@ pub(super) async fn records(
         })
         .collect();
     let missing = wanted.len() - shown.len();
-    let mut told = format!(
-        "Shown under your reply as \"{title}\" with {} record{}. Do not list them again in your reply.",
-        shown.len(),
-        if shown.len() == 1 { "" } else { "s" }
-    );
+    let nothing = shown.is_empty() && !array(input.get("records")).is_empty();
+    let mut told = if nothing {
+        "Nothing is shown.".to_string()
+    } else {
+        format!(
+            "Shown under your reply as \"{title}\" with {} record{}. Do not list them again in your reply.",
+            shown.len(),
+            if shown.len() == 1 { "" } else { "s" }
+        )
+    };
     if missing > 0 {
         told.push_str(&format!(
             " {missing} id(s) were not found and are left out."
+        ));
+    }
+    if !unread.is_empty() {
+        told.push_str(&format!(
+            " {} id(s) are left out because no tool gave you them as a record's id. Look those records up, then call show_records again.",
+            unread.len()
         ));
     }
     let today = time::today(ws.zone).to_string();
@@ -253,7 +269,7 @@ pub(super) async fn records(
         "empty": if empty.is_empty() { Value::Null } else { json!(empty) },
         "items": shown,
     });
-    Ok((block, told))
+    Ok(((!nothing).then_some(block), told))
 }
 
 /// One record of a list: the same keys for every kind, before its `reason`.
