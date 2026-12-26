@@ -9,8 +9,7 @@ use serde_json::{Value, json};
 pub struct ApiError {
     status: StatusCode,
     body: Value,
-    /// Postgres stopped the transaction to end a deadlock (40P01), so the
-    /// request may be tried again in a new one.
+    /// See [`deadlock`]: the request may be tried again in a new transaction.
     deadlock: bool,
 }
 
@@ -67,13 +66,16 @@ impl IntoResponse for ApiError {
     }
 }
 
-/// Postgres stopped the transaction to end a deadlock (40P01).
+/// Postgres stopped the transaction to end a deadlock (40P01), or because it
+/// waited for a lock longer than its own `lock_timeout` (55P03).
 pub fn deadlock(error: &sqlx::Error) -> bool {
-    error
-        .as_database_error()
-        .and_then(|error| error.code())
-        .as_deref()
-        == Some("40P01")
+    matches!(
+        error
+            .as_database_error()
+            .and_then(|error| error.code())
+            .as_deref(),
+        Some("40P01" | "55P03")
+    )
 }
 
 impl From<sqlx::Error> for ApiError {
