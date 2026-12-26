@@ -611,10 +611,10 @@ export class DemoBackend extends EventTarget {
       }
       return refuse(404, NOT_IN_DEMO);
     }
-    return this.change(method, path, body);
+    return this.change(method, path, q, body);
   }
 
-  private change(method: string, path: string, body: any): Response {
+  private change(method: string, path: string, q: URLSearchParams, body: any): Response {
     const s = this.state;
     const known = <T extends Row>(rows: T[]) => (body?.id ? rows.find((r) => r.id === body.id) : undefined);
     if (path === "/me" && method === "PATCH") {
@@ -669,7 +669,9 @@ export class DemoBackend extends EventTarget {
       const found = s.tasks.find((t) => t.id === task[1]);
       if (!found) return refuse(404, "Not found");
       if (method === "DELETE") {
-        for (const sub of s.tasks.filter((t) => t.parent_id === found.id)) this.write("Task", sub, "deleted");
+        const subtasks = s.tasks.filter((t) => t.parent_id === found.id);
+        if (q.get("if_no_subtasks") && subtasks.length) return refuse(409, "This was edited after the change, so undo would lose that edit.");
+        for (const sub of subtasks) this.write("Task", sub, "deleted");
         this.write("Task", found, "deleted");
         return json(null, 204);
       }

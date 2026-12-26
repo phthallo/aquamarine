@@ -1223,6 +1223,9 @@ pub(crate) async fn inside(
 
 pub(crate) const UNDER_SUBTASK: &str = "Parent is itself a subtask, and a subtask can't have \
     subtasks. Use its own parent, or leave parent_id out";
+/// Shown to the person by the app's Undo.
+pub(crate) const EDITED_SINCE: &str =
+    "This was edited after the change, so undo would lose that edit.";
 const HAS_SUBTASKS: &str = "A task that has subtasks can't be put under another task";
 
 /// Why `task` can't go under `parent`: the app shows subtasks one level deep,
@@ -1686,6 +1689,19 @@ fn next_occurrence_date(recurrence: Option<&str>, from: NaiveDate, day: u32) -> 
     }
 }
 
+/// Locks every task that destroying `id` changes, in the order
+/// `lock_with_parents` takes.
+async fn lock_to_destroy(conn: &mut PgConnection, id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "SELECT 1 FROM tasks WHERE id = $1 OR parent_id = $1 OR $1 = ANY(blocked_by) \
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// Destroys a task the way `dependent:` options do: its taggings and
 /// subtasks (recursively) and calendar events go, focus sessions keep
 /// their times without it.
@@ -1694,14 +1710,7 @@ pub(crate) async fn destroy_task(
     changes: &mut Changes,
     id: Uuid,
 ) -> Result<(), sqlx::Error> {
-    // Every task this changes, in the order `lock_with_parents` takes.
-    sqlx::query(
-        "SELECT 1 FROM tasks WHERE id = $1 OR parent_id = $1 OR $1 = ANY(blocked_by) \
-         ORDER BY id FOR UPDATE",
-    )
-    .bind(id)
-    .execute(&mut *conn)
-    .await?;
+    lock_to_destroy(conn, id).await?;
     let below: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "WITH RECURSIVE down(id, parent_id, position, created_at) AS ( \
            SELECT id, parent_id, position, created_at FROM tasks WHERE parent_id = $1 \
@@ -2028,10 +2037,13 @@ async fn update(
     Ok(Json(body))
 }
 
+/// `DELETE /tasks/:id`. With `if_no_subtasks`, a task that has any is refused
+/// with 409.
 async fn destroy(
     ctx: Ctx<TasksController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
+    params: Params,
 ) -> Result<StatusCode, ApiError> {
     let ws = Ws::of(&ctx);
     let mut tx = state.pool.begin().await?;
@@ -2042,6 +2054,13 @@ async fn destroy(
         && task.f.extension_id.as_deref() != Some(extension)
     {
         return Err(ApiError::not_found());
+    }
+    if params.get("if_no_subtasks").and_then(params::boolean) == Some(true) {
+        // A subtask being added holds its parent, so the check below sees it.
+        lock_to_destroy(&mut tx, task.id).await?;
+        if !below(&mut tx, ws.account_id, &[task.id]).await?.is_empty() {
+            return Err(ApiError::new(StatusCode::CONFLICT, EDITED_SINCE));
+        }
     }
     let mut changes = Changes::new(ws.account_id);
     destroy_task(&mut tx, &mut changes, task.id).await?;

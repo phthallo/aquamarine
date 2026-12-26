@@ -1652,6 +1652,7 @@ export function fakeServer(options = {}) {
       }
       if (method === "DELETE") {
         if (tokenExtension && task.extension_id !== tokenExtension) return json({ error: "not found" }, 404);
+        if (u.searchParams.get("if_no_subtasks") && state.tasks.some((t) => t.parent_id === task.id)) return json({ error: "This was edited after the change, so undo would lose that edit." }, 409);
         state.tasks = state.tasks.filter((t) => t.id !== task.id && t.parent_id !== task.id);
         return json(null, 204);
       }

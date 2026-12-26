@@ -16,7 +16,7 @@ import { RUN_POLL_MS } from "./ai_session";
 import type { SweepItem } from "./sweep";
 import { openTwin } from "./task_twin";
 import { recordDecision, removeDecisions } from "./suggest_decisions";
-import { agreedSave, captureAiAgreed, countSuggestion, dropAutonomy, notesSealed, providerEndpoint, saveCaptureAiHost, savedAutonomy, type AiEndpoint } from "./suggest_setting";
+import { agreedSave, captureAiAgreed, countSuggestion, dropAutonomy, notesSealed, providerEndpoint, saveCaptureAiHost, savedAutonomy, uncountSkip, type AiEndpoint } from "./suggest_setting";
 import { destinations, fileAsNote, fileEntry, unfile, type Filed, type FiledEntry, type FilingBlock } from "./filing";
 import type { Filing } from "./saved";
 
@@ -545,7 +545,8 @@ export class CaptureChat {
   // Keeps the held entries on this device, sealed while notes are encrypted,
   // merged under a lock with another tab's. A list that can't be read is
   // left as it is.
-  private keepToFile() {
+  // `back`: the key of one dismissed before that is held again.
+  private keepToFile(back?: string) {
     const store = this.store;
     const generation = store.generation;
     const key = store.keptKey(TO_FILE);
@@ -554,7 +555,7 @@ export class CaptureChat {
       const stored = await this.readToFile(key);
       const sealed = await notesSealed(store).catch(() => true);
       if (store.stale(generation)) return;
-      const removed = new Set([...stored.removed, ...this.toFileGone]);
+      const removed = new Set([...stored.removed.filter((k) => k !== back), ...this.toFileGone]);
       const mine = new Set(this.toFile.map((f) => f.key));
       const items = this.ofToday([...stored.items.filter((f) => !removed.has(f.key) && !mine.has(f.key)), ...this.toFile]).slice(-TO_FILE_MAX);
       const list: ToFileList = { items, removed: [...removed].slice(-REMOVED_MAX) };
@@ -806,20 +807,30 @@ export class CaptureChat {
   private sweptTo: string | null = null;
 
   // Undo deletes the task; either way the suggestion is dismissed, so the
-  // sweep and the note's own suggestions stop offering it.
-  async dismissFound(key: string) {
+  // sweep and the note's own suggestions stop offering it. Answers false when
+  // the undo is refused.
+  async dismissFound(key: string): Promise<boolean> {
     const item = this.found.find((f) => f.key === key);
-    if (!item) return;
+    if (!item) return true;
+    let decided: SuggestionDecision;
     if (item.added) {
-      // A create still being sent would otherwise be dropped from the queue
-      // here and saved on the server anyway.
-      if (isLocal(this.store.serverId(item.added))) await this.store.flush();
-      await this.store.deleteTask(this.store.serverId(item.added));
+      if (this.takingBack.has(item)) return false;
+      this.takingBack.add(item);
+      try {
+        if (!(await this.store.deleteTaskAlone(item.added, () => {
+          removeDecisions(this.store, item.pageId, [decided]);
+          this.found = [...this.found, item];
+          this.store.changed();
+        }))) return false;
+      } finally {
+        this.takingBack.delete(item);
+      }
     }
-    recordDecision(this.store, item.pageId, "task", "dismissed", { key: item.key, text: item.quote.slice(0, 500) });
+    decided = recordDecision(this.store, item.pageId, "task", "dismissed", { key: item.key, text: item.quote.slice(0, 500) });
     this.found = this.found.filter((f) => f.key !== key);
     this.store.changed();
     await this.settleFound();
+    return true;
   }
 
   // Files an entry held while filing is set to Suggest.
@@ -843,20 +854,27 @@ export class CaptureChat {
     }
   }
 
-  // Undo takes the filing back; either way the entry leaves the list.
-  async dismissFiling(key: string, openNote?: (pageId: string) => void) {
+  // Undo takes the filing back; either way the entry leaves the list. Answers
+  // false when the undo is refused.
+  async dismissFiling(key: string, openNote?: (pageId: string) => void): Promise<boolean> {
     const item = this.toFile.find((f) => f.key === key);
-    if (!item) return;
-    if (item.filed && !(await unfile(this.store, item.filed))) {
-      notUnfiled(this.store, item.filed, "remove", openNote);
-      return;
-    }
+    if (!item) return true;
+    let decided: SuggestionDecision;
+    if (item.filed && !(await this.takeBack(item.filed, "remove", openNote, () => {
+      this.toFileGone.delete(key);
+      this.toFile = [...this.toFile, item];
+      uncountSkip(this.store, "file");
+      removeDecisions(this.store, item.entry.dailyId, [decided]);
+      this.store.changed();
+      this.keepToFile(key);
+    }))) return false;
     countSuggestion(this.store, "file", false);
-    recordDecision(this.store, item.entry.dailyId, "file", item.filed ? "undone" : "dismissed", { key, text: item.entry.text.slice(0, 500) });
+    decided = recordDecision(this.store, item.entry.dailyId, "file", item.filed ? "undone" : "dismissed", { key, text: item.entry.text.slice(0, 500) });
     this.toFile = this.toFile.filter((f) => f.key !== key);
     this.toFileGone.add(key);
     this.store.changed();
     this.keepToFile();
+    return true;
   }
 
   private putFound(key: string, patch: Partial<SweepFound>) {
@@ -2242,6 +2260,21 @@ export class CaptureChat {
     }
   }
 
+  // `unfile`, which says why when it takes nothing back; for a task the store
+  // says it. A second press while the first waits for the server does nothing.
+  private async takeBack(filed: Filed, verb: "remove" | "move", openNote?: (pageId: string) => void, whenRefused?: () => void) {
+    if (this.takingBack.has(filed)) return false;
+    this.takingBack.add(filed);
+    try {
+      const done = await unfile(this.store, filed, whenRefused);
+      if (!done && !filed.task) notUnfiled(this.store, filed, verb, openNote);
+      return done;
+    } finally {
+      this.takingBack.delete(filed);
+    }
+  }
+  private takingBack = new Set<Filed | SweepFound>();
+
   // Takes the message's filing back. A new note is archived, with Undo; a
   // block added to a note and edited since stays, and `openNote` adds an
   // Open note button.
@@ -2249,13 +2282,15 @@ export class CaptureChat {
     const message = this.live.get(id);
     const filed = message?.filed;
     if (!message || !filed) return;
-    if (!(await unfile(this.store, filed))) {
-      notUnfiled(this.store, filed, "remove", openNote);
-      return;
-    }
+    let uncount = () => {};
+    if (!(await this.takeBack(filed, "remove", openNote, () => {
+      uncount();
+      message.filed = filed;
+      this.update(message);
+    }))) return;
     message.filed = null;
     this.update(message);
-    this.countUndone(message, filed);
+    uncount = this.countUndone(message, filed);
     // Filed without asking and taken back: filing asks from now on.
     dropAutonomy(this.store, "file");
     if (filed.pageId && filed.appended == null) {
@@ -2280,10 +2315,7 @@ export class CaptureChat {
       move(store.serverId(filed.pageId), parentId);
       message.filed = { ...filed, guess: false };
     } else {
-      if (!(await unfile(store, filed))) {
-        notUnfiled(store, filed, "move", openNote);
-        return;
-      }
+      if (!(await this.takeBack(filed, "move", openNote))) return;
       message.filed = fileAsNote(store, filed.entry, filed.title, parentId);
     }
     this.countUndone(message, filed);
@@ -2291,12 +2323,20 @@ export class CaptureChat {
   }
 
   // Undone or moved after it was counted as kept, it counts as skipped instead.
+  // Answers what takes the count back.
   private countUndone(message: CaptureMessage, filed: Filed) {
     const counted = this.filingCounted.get(message.id);
-    if (counted === "undone") return;
+    if (counted === "undone") return () => {};
     this.filingCounted.set(message.id, "undone");
-    countSuggestion(this.store, "file", false, { instead: counted === "kept" });
-    recordDecision(this.store, filed.entry.dailyId, "file", "undone", { key: `file|${filed.entry.anchor}`, text: filed.entry.text.slice(0, 500) });
+    const instead = counted === "kept";
+    countSuggestion(this.store, "file", false, { instead });
+    const decided = recordDecision(this.store, filed.entry.dailyId, "file", "undone", { key: `file|${filed.entry.anchor}`, text: filed.entry.text.slice(0, 500) });
+    return () => {
+      if (counted) this.filingCounted.set(message.id, counted);
+      else this.filingCounted.delete(message.id);
+      uncountSkip(this.store, "file", { instead });
+      removeDecisions(this.store, filed.entry.dailyId, [decided]);
+    };
   }
 
   // A filing not undone by the time the next message is sent counts as kept.

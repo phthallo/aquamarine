@@ -418,3 +418,15 @@ export function countSuggestion(store: Store, kind: PolicyKind, accepted: boolea
   // A new run of accepts may be offered again.
   if (!accepted) markTrustOffered(store, kind, false);
 }
+
+// Takes back the last skip counted. `instead`: as it was counted with.
+export function uncountSkip(store: Store, kind: PolicyKind, { instead = false } = {}) {
+  const all = suggestionCounts(store);
+  const last = [...all[kind]?.last ?? []];
+  const at = last.lastIndexOf(false);
+  if (at < 0) return;
+  last.splice(at, 1, ...(instead ? [true] : []));
+  const taken = last.filter(Boolean).length;
+  all[kind] = { accepted: taken, skipped: last.length - taken, streak: last.length - 1 - last.lastIndexOf(false), last };
+  writeJson(COUNTS_KEY, store, all);
+}
