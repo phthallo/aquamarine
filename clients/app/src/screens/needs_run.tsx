@@ -9,14 +9,13 @@ import { eventTimes } from "../event_times";
 import { onlyHere } from "../ask_later";
 import { cardKey, laterKey, openQuestions, proposalSets, remoteQuestions, todayOf, workflowsToStart } from "../needs";
 import { PAST } from "../ai_session";
+import { MOVED_MS } from "../views/task_day";
 import { flowOf } from "../reply_send";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 
 const MINUTE = 60_000;
 const LENGTH = 10 * MINUTE;
-// A press this soon after the card changed was meant for what was there before.
-const SETTLE = 500;
 // `QUESTION_DAYS` in routes/needs.rs.
 const KEPT_DAYS = 7;
 
@@ -38,7 +37,7 @@ export function createRun(waiting: Accessor<string[]>) {
   const card = createMemo((): string | null => left()[0] ?? null);
   const before = () => run()?.order.filter(handled).length ?? 0;
   // `abs`, as a clock set back would otherwise block presses until it catches up.
-  const settling = () => Math.abs(Date.now() - changed) < SETTLE;
+  const settling = () => Math.abs(Date.now() - changed) < MOVED_MS;
   const end = (byTime: boolean) => { changed = Date.now(); setTimeUp(byTime); setRun(null); };
 
   createEffect(on(card, (now, was) => {

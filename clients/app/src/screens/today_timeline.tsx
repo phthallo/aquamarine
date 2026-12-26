@@ -1,18 +1,18 @@
-import { createEffect, createMemo, createResource, createSignal, For, type JSX, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch } from "solid-js";
+import { batch, createEffect, createMemo, createResource, createSignal, For, type JSX, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { SETTLE_MS, taskDay } from "../views/task_day";
+import { MOVED_MS, SETTLE_MS, taskDay } from "../views/task_day";
 import { blockedMeta, isSnoozed, openBlockers, workingMeta } from "../views/task_meta";
 import { isClosed } from "../task_status";
-import { ArrowLeft, ArrowRight, Bell, CalendarPlus, Flag, Sun, ZoomIn, ZoomOut } from "lucide-solid";
+import { ArrowLeft, ArrowRight, Bell, CalendarPlus, ChevronRight, Flag, Sun, ZoomIn, ZoomOut } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { AiAction, CalendarEvent, Task } from "../types";
+import type { AiAction, CalendarEvent, Routine, Task } from "../types";
 import { movedEvent, pendingEvent, pendingTask } from "../ai_session";
 import { eventTimes, workspaceTime } from "../event_times";
 import { marks } from "./ai_marks";
 import { Decide, TimePassed } from "../ui/proposal-row";
-import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, isoDate, localDay } from "../format";
+import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, fmtTimeOfDay, isoDate, localDay } from "../format";
 import { addDays } from "../calendar";
 import { dayOf, instant, validTimezone, wallClock } from "../zone";
 import { draggable } from "../dnd";
@@ -37,7 +37,7 @@ import { Progress } from "../ui/progress";
 import { Stepper } from "../ui/stepper";
 import { Tabs } from "../ui/tabs";
 import { RelatedStrip } from "./related_strip";
-import { buildTimeline, endOfWeek, minutesOf as lengthOf, pastDay, questions, tookTasks, tooLateForLater, type Question, type Row } from "../today_timeline";
+import { buildTimeline, endOfWeek, minutesOf as lengthOf, pastDay, questions, roomIn, startIn, tookTasks, tooLateForLater, type Gap, type PastRow, type Question, type Row } from "../today_timeline";
 import { nearestDuration } from "../task_choices";
 import { isTyping, overlayOpen } from "../keys";
 import { fetchBestHours, type BestHours } from "../best_hours";
@@ -57,8 +57,8 @@ const loadNeedsYou = () => import("./needs_you").then((m) => { setNeedsYou(() =>
 const TodayActivity = lazy(() => import("../activity_log_view").then((m) => ({ default: m.TodayActivity })));
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-// "Without a time" shows this many before "Show more".
-const SHOWN_LEFT = 5;
+// An open row shows this many before "Show more".
+const SHOWN = 5;
 
 // A day's work window as instants, or nulls when it isn't a work day.
 function workWindow(store: Store, date: string, tz: string | undefined) {
@@ -93,6 +93,52 @@ function laterToday(store: Store, today: () => string | undefined) {
     skip: (id: string) => { const c = current(); save({ ...c, ids: [...c.ids.filter((x) => x !== id), id], last: id }); },
     undo: (id: string) => { const c = current(); save({ ...c, ids: c.ids.filter((x) => x !== id), last: null }); }
   };
+}
+
+// The key of the "Without a time" row; a stretch of free time has its end.
+const LEFT = 0;
+
+// Which of those rows is open, one at a time. `shape` lists what the timeline
+// shows while `open` is, so a press that comes right after it changed, meant
+// for what was under the pointer before, is ignored. Keys have no pointer.
+type OpenRow = ReturnType<typeof createOpenRow>;
+function createOpenRow(day: () => string, shape: (open: number | null) => (string | number)[]) {
+  const [open, setOpen] = createSignal<number | null>(null);
+  const [all, setAll] = createSignal(false);
+  const show = (key: number | null) => batch(() => { setAll(false); setOpen(key); });
+  createEffect(on(createMemo(day), () => show(null), { defer: true }));
+  let changed = 0;
+  createEffect(on(createMemo(() => [open(), all(), ...shape(open())].join()), () => { changed = Date.now(); }, { defer: true }));
+  return {
+    open, all,
+    showAll: () => setAll(true),
+    toggle: (key: number) => show(open() === key ? null : key),
+    settle: (ol: HTMLElement) => ol.addEventListener("click", (e) => {
+      if (!e.detail || Math.abs(Date.now() - changed) >= MOVED_MS) return;
+      e.preventDefault();
+      e.stopPropagation();
+    }, true)
+  };
+}
+
+// The rows with the same object for each one that did not change, and for a
+// stretch while its end stays. <For> then leaves their elements in place: a
+// moved one loses the focus and a menu open in it.
+interface FreeRow { kind: "free"; at: number; until: number }
+function keepRows<T extends { kind: string; at: number }>(rows: () => (T | Gap)[]) {
+  let kept = new Map<string, Exclude<T, Gap> | FreeRow>();
+  return createMemo(() => {
+    const next: typeof kept = new Map();
+    for (const row of rows()) {
+      const gap = row.kind === "gap" ? row as Gap : null;
+      const key = gap ? `gap ${gap.until}` : JSON.stringify(row);
+      const same = kept.get(key) ?? (gap ? { kind: "free" as const, at: gap.at, until: gap.until } : row as Exclude<T, Gap>);
+      same.at = row.at;
+      next.set(key, same);
+    }
+    kept = next;
+    return [...next.values()];
+  });
 }
 
 type PendingRow = { kind: "ai"; at: number; title: string; action: AiAction };
@@ -433,8 +479,6 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   // Session only: a task picked from the free time, and whether the rows
   // before Now are open.
   const [picked, setPicked] = createSignal<string | null>(null);
-  // The free-time row whose menu is open: a right click, or a finger held on it.
-  const [gapMenu, setGapMenu] = createSignal<GapMenuAt | null>(null);
   const [earlierOpen, setEarlierOpen] = createSignal(false);
   // After Done the next task takes the Now card under the pointer; its Done
   // waits until the pointer leaves the timeline or SETTLE_MS pass.
@@ -451,7 +495,6 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
     }
     void finishTask(props.store, id);
   };
-  const [allLeft, setAllLeft] = createSignal(false);
 
   const day = () => store().today!;
   const tz = () => store().pref("timezone") || undefined;
@@ -500,7 +543,20 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
     const rows = timeline().rows;
     return { earlier: rows.filter(over), rest: rows.filter((r) => !over(r)) };
   });
-  const gaps = () => timeline().rows.filter((r): r is Extract<Row, { kind: "gap" }> => r.kind === "gap" && r.minutes > 0);
+  const gaps = createMemo(() => timeline().rows.filter((r) => r.kind === "gap"));
+  const tick = () => props.at ?? setNow(Date.now());
+  // A routine with a finish-by time has a row where it must start to make it.
+  // It takes no free time.
+  const routineRows = createMemo(() => (day().routines || []).flatMap((routine) => {
+    if (!routine.finish_by) return [];
+    const [h = 0, m = 0] = routine.finish_by.split(":").map(Number);
+    const until = instant(today(), h, m, tz()).getTime();
+    return [{ kind: "routine" as const, at: Math.max(instant(today(), 0, 0, tz()).getTime(), until - (routine.predicted_seconds || 0) * 1000), until, routine }];
+  }));
+  const routinesIn = (gap?: Gap) => {
+    const fits = (r: Routine, g: Gap) => (r.predicted_seconds || 0) / 60 <= roomIn(g, now());
+    return (day().routines || []).filter((r) => !r.finish_by && (gap ? fits(r, gap) : !gaps().some((g) => fits(r, g))));
+  };
   // Events and timed tasks the AI proposes for today, dashed among the
   // rows until accepted or skipped. They take no free time yet.
   const pending = createMemo(() => store().ai.proposals.flatMap((action): PendingRow[] => {
@@ -533,13 +589,13 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
     return end > now() && start < end ? { start, end } : null;
   });
   const bandHead = createMemo(() => { const b = band(); return b ? [{ kind: "band" as const, at: b.start }] : []; });
-  const rest = () => [...bandHead(), ...fold(), ...split().rest, ...pending()].sort((a, b) => a.at - b.at);
+  const rest = keepRows(() => [...bandHead(), ...fold(), ...split().rest, ...routineRows(), ...pending()].sort((a, b) => a.at - b.at));
   // The hours left after the last row, which spread over the spare height
   // when the note sits under the timeline.
   const restHours = createMemo(() => {
     const rows = rest();
     if (!rows.length) return [];
-    const last = Math.max(now(), ...rows.map((r) => r.kind === "event" ? rowEnd(r) : "minutes" in r ? r.at + r.minutes * 60_000 : r.at));
+    const last = Math.max(now(), ...rows.map((r) => r.kind === "event" ? rowEnd(r) : "until" in r ? r.until : "minutes" in r ? r.at + r.minutes * 60_000 : r.at));
     const step = 2 * HOUR, start = instant(today(), 0, 0, tz()).getTime();
     const hours: number[] = [];
     for (let at = start + (Math.floor((last - start) / step) + 1) * step; at < dayEnd(); at += step) hours.push(at);
@@ -561,6 +617,11 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   }
   const tf = () => store().timeFormat;
   const left = () => timeline().left;
+  const free = createOpenRow(() => `${store().accountId} ${today()}`, (open) => {
+    const gap = gaps().find((g) => g.until === open);
+    const items = open === LEFT ? [...left(), ...routinesIn()] : gap ? [...gap.tasks, ...routinesIn(gap)] : [];
+    return [String(earlierOpen()), ...rest().map((r) => "task" in r ? r.kind + r.task.id : r.kind === "event" ? r.event.id : r.kind === "routine" ? r.routine.id : r.kind === "free" ? r.until : r.kind), ...items.map((i) => i.id)];
+  });
 
   return (
     <>
@@ -570,13 +631,13 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
           <span>{progress().done} of {progress().total}<span class="tl-done-word"> done</span></span>
         </div>
       </Show>
-      <ol class="tl" data-clock={tf()} onPointerLeave={() => { clearTimeout(settleTimer); setSettling(false); }}>
+      <ol class="tl" data-clock={tf()} ref={free.settle} onPointerLeave={() => { clearTimeout(settleTimer); setSettling(false); }}>
         <Show when={desktopKeys()}>
           <Suspense><TodayActivity store={props.store} from={instant(today(), 0, 0, tz()).getTime()} to={now()} clock={(ms) => clock(ms, tf(), tz())} /></Suspense>
         </Show>
-        <For each={rest()} fallback={<li class="tl-empty">
+        <For each={rest()} fallback={<Show when={!left().length && !routinesIn().length}><li class="tl-empty">
           <EmptyState title="Nothing planned" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: store().today?.date ?? null })}>Add a task</Button>} />
-        </li>}>{(row) => row.kind === "earlier" ? (
+        </li></Show>}>{(row) => row.kind === "earlier" ? (
           <>
             <li class="tl-row tl-earlier"><time>{clock(row.at, tf(), tz())}</time><i />
               <button type="button" class="tl-fold" aria-expanded={earlierOpen()} onClick={() => setEarlierOpen(!earlierOpen())}>{earlierLabel(split().earlier, progress())}</button></li>
@@ -585,6 +646,13 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
         ) : row.kind === "band" ? (
           <li class="tl-row tl-band" data-band={bandOf().get(row)}><time>{clock(row.at, tf(), tz())}</time><i />
             <span class="tl-meta">Best hours, until {clock(band()?.end ?? row.at, tf(), tz())}</span></li>
+        ) : row.kind === "free" ? (
+          <Show when={gaps().find((g) => g.until === row.until)}>{(g) => (
+            <QuietRow store={props.store} nav={props.nav} date={today()} at={g().at} band={bandOf().get(row)} label={`${fmtMinutes(g().minutes)} free`}
+              id={row.until} free={free} tasks={g().tasks} routines={routinesIn(g())} gaps={gaps()} now={now()} tick={tick} doNow={setPicked} />
+          )}</Show>
+        ) : row.kind === "routine" ? (
+          <QuietRow store={props.store} nav={props.nav} date={today()} at={row.at} band={bandOf().get(row)} routines={[row.routine]} />
         ) : row.kind === "ai" ? (
           <li class="tl-row ai-pending" data-band={bandOf().get(row)} {...marks(row.action)}><time>{clock(row.at, tf(), tz())}</time><i />
             <span class="tl-title">{row.title}</span>
@@ -592,7 +660,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
             <Decide store={props.store} action={row.action} icons />
           </li>
         ) : (
-          <Switch fallback={<PlainRow store={props.store} nav={props.nav} row={row} band={bandOf().get(row)} />}>
+          <Switch fallback={<PlainRow store={props.store} nav={props.nav} row={row as Row} band={bandOf().get(row)} />}>
             <Match when={row.kind === "now" && row}>{(r) => {
               const end = () => r().at + r().minutes * 60_000;
               // The earliest missed task takes the Now row when nothing runs.
@@ -620,7 +688,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
                     <Show when={missed()} fallback={
                       <Show when={!tooLateForLater(now(), dayEnd())}><Button variant="ghost" size="sm" onClick={() => skip(r().task.id)}>Later today</Button></Show>
                     }>
-                      <ScheduleMenu store={props.store} task={r().task} date={today()} gaps={gaps()} open={moving()} setOpen={setMoving} done="Rescheduled"
+                      <ScheduleMenu store={props.store} task={r().task} date={today()} gaps={gaps()} now={now()} tick={tick} open={moving()} setOpen={setMoving} done="Rescheduled"
                         first={tooLateForLater(now(), dayEnd()) ? undefined : { label: "Later today", run: () => skip(r().task.id) }}
                         trigger={<PopoverTrigger as={Button} variant="ghost" size="sm">Reschedule</PopoverTrigger>} />
                     </Show>
@@ -628,55 +696,14 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
                 </div></li>
               );
             }}</Match>
-            <Match when={row.kind === "gap" && row}>{(r) => (
-              <li class="tl-row gap" data-band={bandOf().get(row)}><time>{clock(r().at, tf(), tz())}</time><i />
-                <div class="tl-gap">
-                  <div class="tl-meta">{!r().minutes ? "Outside work hours" : r().last ? `Free for the rest of the day, ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
-                  <For each={r().tasks}>{(t) => (
-                    <div class="tl-gap-task" data-task-id={t.id} onContextMenu={(e) => { e.preventDefault(); setGapMenu({ id: t.id, row: e.currentTarget }); }}>
-                      <button type="button" class="tl-pick" onClick={() => props.nav.task(t.id)} {...draggable(() => ({ type: "task", task_id: t.id }), () => t.title)}>
-                        <span>{t.title}</span><small>{lengthAndBlockers(store(), t, minutesOf(t, store()))}</small>
-                      </button>
-                      <Button variant="ghost" size="sm" class="tl-do-now" aria-label={`Do now: ${t.title}`} onClick={() => setPicked(t.id)}>Do now</Button>
-                      <DraftNotice store={props.store} id={t.id} />
-                    </div>
-                  )}</For>
-                </div></li>
-            )}</Match>
           </Switch>
         )}</For>
         <For each={restHours()}>{(at) => <li class="tl-row tl-tick" aria-hidden="true"><time>{clock(at, tf(), tz())}</time><i /></li>}</For>
+        <Show when={left().length || routinesIn().length}>
+          <QuietRow store={props.store} nav={props.nav} date={today()} label="Without a time" count
+            id={LEFT} free={free} tasks={left()} routines={routinesIn()} gaps={gaps()} now={now()} tick={tick} doNow={setPicked} />
+        </Show>
       </ol>
-      <GapMenu at={gapMenu()} close={() => setGapMenu(null)} doNow={setPicked} />
-      <Show when={left().length || day().routines?.length}>
-        <div class="tl-extras">
-          <Show when={left().length}>
-            <div class="tl-left">
-              <h3>Without a time</h3>
-              <For each={allLeft() ? left() : left().slice(0, SHOWN_LEFT)}>{(t) => (
-                <LeftTask store={props.store} nav={props.nav} task={t} date={today()} gaps={gaps()} />
-              )}</For>
-              <Show when={!allLeft() && left().length > SHOWN_LEFT}>
-                <Button variant="link" size="sm" class="h-auto p-0" onClick={() => setAllLeft(true)}>Show {left().length - SHOWN_LEFT} more</Button>
-              </Show>
-            </div>
-          </Show>
-          <Show when={day().routines?.length}>
-            <div class="tl-routines">
-              <h3>Routines</h3>
-              <div class="routine-pills">
-                <For each={day().routines}>{(r) => (
-                  <button class="routine-pill" onClick={() => props.nav.routine(r.id)} {...draggable({ type: "routine", routine_id: r.id }, r.name)}>
-                    <span class="icon"><RoutineIcon icon={r.icon} /></span>
-                    <span>{r.name}</span>
-                    <span class="when">{r.predicted_seconds ? fmtSecondsShort(r.predicted_seconds) : ""}</span>
-                  </button>
-                )}</For>
-              </div>
-            </div>
-          </Show>
-        </div>
-      </Show>
     </>
   );
 }
@@ -758,38 +785,82 @@ function eventLength(e: CalendarEvent) {
   return minutes > 0 ? fmtMinutes(minutes) : null;
 }
 
-// A free-time row's Do now shows only under the pointer or focus
-// (app.css), so a finger held on the row, or a right click, opens a menu
-// with it, under the row.
-interface GapMenuAt { id: string; row: HTMLElement }
-
-function GapMenu(props: { at: GapMenuAt | null; close: () => void; doNow: (id: string) => void }) {
-  // The timeline redraws its rows when the day changes, so the row is found
-  // again by its task id; the one pressed may have left the page.
-  const row = (at: GapMenuAt) => (at.row.isConnected ? at.row : at.row.ownerDocument.querySelector<HTMLElement>(`.tl-gap-task[data-task-id="${CSS.escape(at.id)}"]`) ?? at.row);
+// A stretch of free time or "Without a time", closed until it is pressed; or,
+// without a label, a routine that has its own time.
+function QuietRow(props: {
+  store: Store; nav: Nav; date: string; at?: number; band?: string | undefined; label?: string; count?: boolean; id?: number; free?: OpenRow;
+  tasks?: Task[]; routines?: Routine[]; gaps?: Gap[]; now?: number; tick?: () => number; doNow?: (id: string) => void;
+}) {
+  const store = useStore(props.store);
+  let row!: HTMLLIElement;
+  let button: HTMLButtonElement | undefined;
+  const tasks = () => props.tasks ?? [];
+  const routines = () => props.routines ?? [];
+  const count = () => tasks().length + routines().length;
+  const open = () => !props.label || props.free?.open() === props.id;
+  const shown = () => (!props.label || props.free?.all() ? Infinity : SHOWN);
+  // The row's own stretch leads the menu, so placing a task here is its first choice.
+  const gaps = () => [...(props.gaps ?? [])].sort((a, b) => Number(b.until === props.id) - Number(a.until === props.id));
+  const toggle = () => {
+    props.free?.toggle(props.id!);
+    if (!open()) return;
+    // The note's tray sticks over the bottom of a narrow pane.
+    const tray = row.closest(".today-timeline")?.querySelector<HTMLElement>(".today-tray");
+    row.style.scrollMarginBottom = tray && getComputedStyle(tray).position === "sticky" ? `${tray.offsetHeight}px` : "";
+    row.scrollIntoView?.({ block: "nearest" });
+  };
   return (
-    <Show when={props.at}>{(at) => (
-      <Popover open onOpenChange={(open) => { if (!open) props.close(); }} anchorRef={() => row(at())} placement="bottom-start">
-        <PopoverContent class="tl-slots w-60 p-1.5" arrowKeys>
-          <button type="button" class="tl-slot" onClick={() => { const id = at().id; props.close(); props.doNow(id); }}>Do now</button>
-        </PopoverContent>
-      </Popover>
-    )}</Show>
+    <li ref={row} class="tl-row tl-quiet" classList={{ "tl-free": !!props.label }} data-band={props.band} on:keydown={(e) => {
+      if (e.key !== "Escape" || e.defaultPrevented || !props.label || !open()) return;
+      e.preventDefault();
+      toggle();
+      button?.focus();
+    }}>
+      <time>{props.at == null ? "" : clock(props.at, store().timeFormat, store().pref("timezone") || undefined)}</time><i />
+      <Show when={props.label}>
+        <Show when={count()} fallback={<span class="tl-fold">{props.label}</span>}>
+          <button type="button" class="tl-fold" ref={button} aria-expanded={open()} data-focus-key={`free:${props.id}`} onClick={toggle}>
+            {props.label}<Show when={props.count}>{" "}<span class="count">{count()}</span></Show><ChevronRight size={14} aria-hidden="true" />
+          </button>
+        </Show>
+      </Show>
+      <Show when={open() && count()}>
+        <div class="tl-gap">
+          <For each={tasks().slice(0, shown())}>{(t) => (
+            <FreeTask store={props.store} nav={props.nav} task={t} date={props.date} gaps={gaps()} now={props.now!} tick={props.tick!} doNow={props.doNow} />
+          )}</For>
+          <For each={routines().slice(0, Math.max(shown() - tasks().length, 0))}>{(r) => (
+            <div class="tl-item" data-focus-key={`routine:${r.id}`}>
+              <button type="button" class="tl-pick" onClick={() => props.nav.routine(r.id)} {...draggable({ type: "routine", routine_id: r.id }, r.name)}>
+                <span><RoutineIcon icon={r.icon} /> {r.name}</span>
+                <small>{[r.predicted_seconds && fmtSecondsShort(r.predicted_seconds), r.finish_by && `by ${fmtTimeOfDay(r.finish_by, store().timeFormat)}`].filter(Boolean).join(", ")}</small>
+              </button>
+            </div>
+          )}</For>
+          <Show when={count() > shown()}>
+            <Button variant="link" size="sm" tone="quiet" class="h-auto p-0" onClick={() => props.free?.showAll()}>Show {count() - shown()} more</Button>
+          </Show>
+        </div>
+      </Show>
+    </li>
   );
 }
 
-// A task with no time, with a menu that puts it on the timeline: a free
-// slot it fits, or a time typed in. Right-clicking the row opens it too.
-function LeftTask(props: { store: Store; nav: Nav; task: Task; date: string; gaps: { at: number; minutes: number }[] }) {
+// A task with no time, with a menu that starts it now or puts it on the
+// timeline: a free slot it fits, or a time typed in. A right click or a finger
+// held on the row opens the menu too.
+function FreeTask(props: { store: Store; nav: Nav; task: Task; date: string; gaps: Gap[]; now: number; tick: () => number; doNow?: ((id: string) => void) | undefined }) {
   const store = useStore(props.store);
   const [open, setOpen] = createSignal(false);
-  const minutes = () => minutesOf(props.task, store());
+  const doNow = () => props.doNow?.(props.task.id);
   return (
-    <div class="tl-left-row" data-task-id={props.task.id} onContextMenu={(e) => { e.preventDefault(); setOpen(true); }}>
+    <div class="tl-item" data-task-id={props.task.id} onContextMenu={(e) => { e.preventDefault(); setOpen(true); }}>
       <button type="button" class="tl-pick" onClick={() => props.nav.task(props.task.id)} {...draggable(() => ({ type: "task", task_id: props.task.id }), () => props.task.title)}>
-        <span>{props.task.title}</span><small>{lengthAndBlockers(store(), props.task, minutes())}</small>
+        <span>{props.task.title}</span><small>{lengthAndBlockers(store(), props.task, minutesOf(props.task, store()))}</small>
       </button>
-      <ScheduleMenu store={props.store} task={props.task} date={props.date} gaps={props.gaps} open={open()} setOpen={setOpen} done="Added to the timeline"
+      <Show when={props.doNow}><Button variant="ghost" size="sm" class="tl-do-now" aria-label={`Do now: ${props.task.title}`} onClick={doNow}>Do now</Button></Show>
+      <ScheduleMenu store={props.store} task={props.task} date={props.date} gaps={props.gaps} now={props.now} tick={props.tick} open={open()} setOpen={setOpen} done="Added to the timeline"
+        first={props.doNow && { label: "Do now", run: doNow }}
         trigger={<PopoverTrigger as={IconButton} class="tl-add" label={`Add ${props.task.title} to the timeline`} title="Add to timeline"><CalendarPlus size={15} /></PopoverTrigger>} />
       <DraftNotice store={props.store} id={props.task.id} />
     </div>
@@ -798,11 +869,17 @@ function LeftTask(props: { store: Store; nav: Nav; task: Task; date: string; gap
 
 // The free slots `task` fits and an "At" field; choosing one sets its time,
 // with Undo back to the time it had.
-function ScheduleMenu(props: { store: Store; task: Task; date: string; gaps: { at: number; minutes: number }[]; open: boolean; setOpen: (open: boolean) => void; done: string; trigger: JSX.Element; first?: { label: string; run: () => void } | undefined }) {
+function ScheduleMenu(props: { store: Store; task: Task; date: string; gaps: Gap[]; now: number; tick: () => number; open: boolean; setOpen: (open: boolean) => void; done: string; trigger: JSX.Element; first?: { label: string; run: () => void } | undefined }) {
   const store = useStore(props.store);
   const [time, setTime] = createSignal("");
   const tz = () => store().pref("timezone") || undefined;
-  const fits = () => props.gaps.filter((g) => g.minutes >= minutesOf(props.task, store()));
+  const fits = () => props.gaps.filter((g) => minutesOf(props.task, store()) <= roomIn(g, props.now));
+  // `now` is up to a minute old. A slot the task has outgrown since leaves the menu.
+  function placeIn({ until }: Gap) {
+    const now = props.tick();
+    const g = fits().find((f) => f.until === until);
+    if (g) void schedule(new Date(startIn(g, now)));
+  }
   async function schedule(at: Date) {
     props.setOpen(false);
     await updateWithUndo(props.store, props.task, { scheduled_at: at.toISOString() }, props.done);
@@ -819,8 +896,8 @@ function ScheduleMenu(props: { store: Store; task: Task; date: string; gaps: { a
           <button type="button" class="tl-slot tl-slot-first" onClick={() => { props.setOpen(false); item().run(); }}>{item().label}</button>
         )}</Show>
         <For each={fits()} fallback={<Show when={props.gaps.length}><span class="tl-meta">No free time is long enough</span></Show>}>{(g) => (
-          <button type="button" class="tl-slot" onClick={() => void schedule(new Date(g.at))}>
-            <span>{clock(g.at, store().timeFormat, tz())}</span><small>{fmtMinutes(g.minutes)} free</small>
+          <button type="button" class="tl-slot" onClick={() => placeIn(g)}>
+            <span>{clock(startIn(g, props.now), store().timeFormat, tz())}</span><small>{fmtMinutes(Math.floor(roomIn(g, props.now)))} free</small>
           </button>
         )}</For>
         <form class="tl-slot-at" onSubmit={(e) => { e.preventDefault(); scheduleAt(); }}>
@@ -853,20 +930,22 @@ function OtherDay(props: { store: Store; nav: Nav; date: string; past: boolean }
     if (props.past) return { rows: pastDay({ events: events() || [], scheduled, doneThatDay }), left: [] as Task[] };
     const window = workWindow(store(), props.date, tz());
     // A task at midnight counts as running at the start of the day; it is
-    // only planned here. A task due that day with no time is only suggested.
+    // only planned here. A task with no time never leads the day.
     const built = buildTimeline({
       now: instant(props.date, 0, 0, tz()).getTime(), workStart: window.start, workEnd: window.end,
-      events: events() || [], scheduled, doneToday: [], unscheduled: due, skipped: new Set(), defaultMinutes: defaultMinutes(store())
+      events: events() || [], scheduled, doneToday: [], unscheduled: due, skipped: new Set(due.map((t) => t.id)), defaultMinutes: defaultMinutes(store())
     });
     return {
-      rows: built.rows.map((r): Row => r.kind !== "now" ? r
-        : r.task.scheduled_at ? { kind: "task", at: r.at, task: r.task, minutes: r.minutes }
-        : { kind: "gap", at: r.at, minutes: 0, tasks: [r.task], last: true }),
+      rows: built.rows.map((r): Row => r.kind === "now" ? { ...r, kind: "task" } : r),
       left: built.left
     };
   });
-  const rows = () => plan().rows;
-  const gaps = () => rows().filter((r): r is Extract<Row, { kind: "gap" }> => r.kind === "gap" && r.minutes > 0);
+  const rows = keepRows((): (Row | PastRow)[] => plan().rows);
+  const gaps = () => plan().rows.filter((r) => r.kind === "gap");
+  const free = createOpenRow(() => `${store().accountId} ${props.date}`, (open) => [
+    ...rows().map((r) => "task" in r ? r.task.id : r.kind === "event" ? r.event.id : r.until),
+    ...(open === LEFT ? plan().left : gaps().find((g) => g.until === open)?.tasks ?? []).map((t) => t.id)
+  ]);
   const done = () => rows().filter((r) => r.kind === "done").length;
   const total = () => rows().filter((r) => r.kind === "done" || r.kind === "missed").length;
   // A past day with nothing on it draws its work hours, empty; a day off
@@ -907,40 +986,31 @@ function OtherDay(props: { store: Store; nav: Nav; date: string; past: boolean }
           <IconButton size="sm" label="Zoom in" aria-disabled={zoom() === EMPTY_STEPS.length - 1} onClick={() => zoomBy(1)}><ZoomIn size={16} /></IconButton>
         </div>
       </Show>
-      <ol class="tl" data-clock={store().timeFormat} data-zoom={empty() && zoom() ? zoom() : undefined} ref={(el) => el.addEventListener("wheel", (e) => { if (empty()) onWheel(e); }, { passive: false })}>
+      <ol class="tl" data-clock={store().timeFormat} data-zoom={empty() && zoom() ? zoom() : undefined} ref={(el) => { free.settle(el); el.addEventListener("wheel", (e) => { if (empty()) onWheel(e); }, { passive: false }); }}>
         <For each={rows()} fallback={events.loading ? <li class="tl-empty" /> : props.past ? (<>
           <li class="sr-only">Nothing was planned this day.</li>
           <For each={emptyHours()}>{(mark) => <li class="tl-row tl-hour" style={{ "--hours": mark.hours }} aria-hidden="true"><time>{clock(mark.at, store().timeFormat, tz())}</time></li>}</For>
         </>) : (
-          <li class="tl-empty">
+          <Show when={!plan().left.length}><li class="tl-empty">
             <EmptyState title="Nothing planned" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: props.date })}>Add a task</Button>} />
-          </li>
+          </li></Show>
         )}>{(row) => (
-          <Show when={row.kind === "gap" && row} fallback={<PlainRow store={props.store} nav={props.nav} row={row as Row} />}>{(r) => (
-            <li class="tl-row gap"><time>{clock(r().at, store().timeFormat, tz())}</time><i />
-              <div class="tl-gap">
-                <div class="tl-meta">{!r().minutes ? "Outside work hours" : r().last ? `Free from ${clock(r().at, store().timeFormat, tz())}, ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
-                <For each={r().tasks}>{(t) => (
-                  <button type="button" class="tl-pick" onClick={() => props.nav.task(t.id)} {...draggable(() => ({ type: "task", task_id: t.id }), () => t.title)}>
-                    <span>{t.title}</span><small>{lengthAndBlockers(store(), t, minutesOf(t, store()))}</small>
-                  </button>
-                )}</For>
-              </div></li>
-          )}</Show>
+          row.kind !== "free" ? <PlainRow store={props.store} nav={props.nav} row={row} /> : (
+            <Show when={gaps().find((g) => g.until === row.until)}>{(g) => (
+              <QuietRow store={props.store} nav={props.nav} date={props.date} at={g().at} label={`${fmtMinutes(g().minutes)} free`}
+                id={row.until} free={free} tasks={g().tasks} gaps={gaps()} now={Date.now()} tick={Date.now} />
+            )}</Show>
+          )
         )}</For>
+        <Show when={plan().left.length}>
+          <QuietRow store={props.store} nav={props.nav} date={props.date} label="Without a time" count
+            id={LEFT} free={free} tasks={plan().left} gaps={gaps()} now={Date.now()} tick={Date.now} />
+        </Show>
       </ol>
       <Show when={props.past && total()}>
         <div class="tl-progress">
           <Progress label="Tasks done that day" value={done()} max={total()} tone="ok" />
           {done()} of {total()} done
-        </div>
-      </Show>
-      <Show when={plan().left.length}>
-        <div class="tl-extras">
-          <div class="tl-left">
-            <h3>Without a time</h3>
-            <For each={plan().left}>{(t) => <LeftTask store={props.store} nav={props.nav} task={t} date={props.date} gaps={gaps()} />}</For>
-          </div>
         </div>
       </Show>
     </>

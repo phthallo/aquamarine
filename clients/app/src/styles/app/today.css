@@ -1,8 +1,4 @@
 /* Today */
-.routine-pill { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; margin: 0 -8px; border-radius: var(--radius); cursor: pointer; border: 0; background: none; width: calc(100% + 16px); text-align: left; color: var(--ink); font-size: var(--text-base); }
-@media (hover: hover) and (pointer: fine) { .routine-pill:hover { background: var(--state-hover); } }
-.routine-pill .icon { width: 24px; text-align: center; }
-.routine-pill .when { margin-left: auto; color: var(--ink-3); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 .event { display: flex; gap: 10px; padding: 4px 8px; margin: 0 -8px; min-height: 32px; align-items: center; font-size: var(--text-base); }
 button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none; border-radius: var(--radius); color: inherit; font-family: inherit; text-align: left; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { button.event:not(.block):hover { background: var(--state-hover); } }
@@ -113,18 +109,21 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-row.tl-earlier > i { background: var(--ink-3); }
 .tl-fold { justify-self: start; margin-left: 8px; padding: 2px 0; border: 0; border-radius: var(--radius); background: none; color: var(--ink-2); font: inherit; font-size: var(--text-sm); cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .tl-fold:hover { color: var(--ink); } }
+/* The whole row opens it. Free time is quieter than a task's title. */
+.tl-free > .tl-fold { justify-self: stretch; display: flex; align-items: center; gap: 4px; text-align: left; }
+.tl-free > span.tl-fold { color: var(--ink-3); cursor: default; }
+.tl-free > .tl-fold svg { flex: none; color: var(--ink-3); transition: rotate var(--t-state) var(--ease-out); }
+.tl-free > [aria-expanded="true"] svg { rotate: 90deg; }
+.tl-fold .count { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) {
+  :root .tl-free { align-items: center; padding: 0; }
+  :root .tl-free > .tl-fold { min-height: 44px; margin-block: 0; }
+  /* "Show N more" sits right under the last row, so its own box takes the tap. */
+  :root .tl-gap > button.link { min-height: 44px; }
+}
 .tl-row.missed > i { border-color: var(--warn); }
 .tl-row.missed .tl-title { color: var(--ink-2); }
 .tl-row.missed > small { color: var(--warn); }
-.tl-extras { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px 40px; padding-top: 12px; }
-.tl-extras h3 { margin: 0 0 8px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-3); }
-.tl-left-row { display: flex; align-items: center; gap: 4px; }
-/* "Show N more" sits right under the last row, so its own box takes the tap. */
-@media (pointer: coarse) { :root .tl-left > button.link { min-height: 44px; } }
-.tl-left-row .tl-pick { flex: 1; min-width: 0; margin-left: 0; }
-.tl-left-row .tl-add { flex: none; width: 28px; height: 28px; color: var(--ink-3); opacity: 0; }
-.tl-left-row:hover .tl-add, .tl-add:focus-visible, .tl-add[aria-expanded="true"] { opacity: 1; }
-@media (hover: none) { .tl-left-row .tl-add { opacity: 1; } }
 .tl-slots { display: flex; flex-direction: column; font-size: var(--text-sm); }
 .tl-slot { display: flex; justify-content: space-between; gap: 12px; padding: 6px 8px; border: 0; border-radius: var(--radius); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; font-variant-numeric: tabular-nums; }
 @media (hover: hover) and (pointer: fine) { .tl-slot:hover { background: var(--state-hover); } }
@@ -133,7 +132,6 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-slots > .tl-meta { padding: 6px 8px; }
 .tl-slot-at { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding: 8px 8px 2px; border-top: 1px solid var(--line); color: var(--ink-2); }
 .tl-slot-at input { margin-left: 6px; font: inherit; }
-.tl-routines .routine-pills { display: flex; flex-wrap: wrap; gap: 8px; }
 /* Today in one column in a short tile (`data-low`): the note is one line, its write box, so the timeline keeps the
    room. While the box has focus the latest lines and replies show above it.
    They stay while the focus is on the Undo of an entry's check, which is
@@ -147,7 +145,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .today-timeline[data-low] > .today-tray > .tray-log { max-height: calc((100cqh - var(--kb-inset)) * 0.3); margin-inline: -12px; padding-inline: 12px; overflow-x: hidden; overflow-y: auto; }
 /* Today in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
    Today and Lists): the day with its arrows, the Now task with its main
-   action (with none, the first task that fits a gap, with Do now), the next
+   action (with none, the first free time or "Without a time"), the next
    two rows on one line each, and the count done. The tray goes. Scoped to
    .tl-main: the Routine widget reuses .tl rows. `< 341px` matches the
    code's whole-pixel checks for a fractional width such as 340.4px.
@@ -176,20 +174,20 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 }
 @media (min-width: 768px) and (min-height: 500.02px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) {
 @container pane (width < 341px) {
-  .today-timeline > .today-tray, .tl-main > .tl-extras, .page > header.tl-head :is(.sub, .q-link) { display: none; }
+  .today-timeline > .today-tray, .page > header.tl-head :is(.sub, .q-link) { display: none; }
   .page > .today-timeline > .tl-main > .tl > .tl-row.tl-tick, .tl-main > .tl-zoom { display: none; }
   .tl-main > .tl-progress { display: flex; order: 1; white-space: nowrap; }
   .tl-main > .tl-progress .meter { flex: 1 1 auto; min-width: 24px; }
   .tl-done-word { display: none; }
   .tl-main > .tl::before, .tl-main > .tl > .tl-row::after, .tl-main > .tl > .tl-band, .tl-main > .tl > .tl-hour { display: none; }
   .tl-main > .tl > :is(.ai-pending, .tl-earlier, .done, .missed) { display: none; }
-  .tl-main > .tl:has(> .now) > .gap, .tl-main > .tl > .gap:not(:has(.tl-gap-task)), .tl-main > .tl > .gap:has(.tl-gap-task) ~ .gap { display: none; }
-  .tl-main > .tl > .gap :is(.tl-meta, .tl-gap-task ~ .tl-gap-task) { display: none; }
-  .tl-main > .tl > .tl-row.gap { grid-template-columns: minmax(0, 1fr); }
-  .tl-main > .tl > .tl-row.gap > time { display: none; }
-  .tl-main > .tl > .gap > .tl-gap { grid-column: 1 / -1; padding-left: 0; }
-  .tl-main > .tl > :nth-child(n + 3 of .tl-row:not(.gap, .ai-pending, .tl-earlier, .done, .missed, .now)) { display: none; }
+  .tl-main > .tl:has(> .now) > .tl-free, .tl-main > .tl > .tl-free:not(:has(> button)), .tl-main > .tl > .tl-free:has(> button) ~ .tl-free { display: none; }
+  .tl-main > .tl > .tl-free > .tl-gap { grid-column: 1 / -1; padding-left: 0; }
+  .tl-main > .tl > .tl-free > time:empty { display: none; }
+  .tl-main > .tl > .tl-free > time:empty ~ .tl-fold { grid-column: 1 / -1; margin-left: 0; }
+  .tl-main > .tl > :nth-child(n + 3 of .tl-row:not(.tl-free, .ai-pending, .tl-earlier, .done, .missed, .now)) { display: none; }
   .tl-main > .tl > .tl-row { grid-template-columns: var(--tl-time) minmax(0, 1fr); }
+  .tl-main > .tl > .tl-quiet:not(.tl-free) > .tl-gap { grid-column: 2; }
   .tl-main > .tl > .tl-row > :is(i, small) { display: none; }
   .tl-main > .tl > .tl-row > .draft-error { grid-column: 2 / -1; }
   .tl-main .tl-now { padding: 10px 12px; }
@@ -198,11 +196,10 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tl-main .tl-empty :is(.empty-state-art, .empty-state-text > p:not(.empty-state-title)) { display: none; }
   @media (pointer: coarse) {
     .tl-main > .tl > .tl-row:not(.now) { align-items: center; padding: 0; }
-    .tl-main > .tl > .tl-row .tl-title, .tl-main .tl-now-title, .tl-main > .tl > .gap .tl-pick { min-height: 44px; }
+    .tl-main > .tl > .tl-row .tl-title, .tl-main .tl-now-title { min-height: 44px; }
   }
 }
 }
-.tl-routines .routine-pill { width: auto; margin: 0; padding: 6px 12px; border-radius: var(--radius); background: var(--surface); font-size: var(--text-sm); }
 .tl-progress { display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: var(--text-sm); }
 .tl-progress .meter { flex: 0 0 120px; }
 /* Today's count is in the Earlier line; compact tiles hide that line and show the bar. */
@@ -270,8 +267,10 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 }
 .tl-due { display: inline-flex; align-items: center; gap: 4px; }
 .tl-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.tl-row.gap { align-items: start; }
-.tl-row.gap > i { visibility: hidden; }
+.tl-free > i { visibility: hidden; }
+/* A routine's own row is as high as a task's. */
+.tl-quiet:not(.tl-free) .tl-pick { justify-content: space-between; margin: -4px -6px; }
+@media (pointer: coarse) { .tl-quiet:not(.tl-free) { padding: 4px 0; } }
 /* Best hours (G26): a green tint behind the rows from the band's line to its
    last row, see-through so the track shows. A tint, not a bar beside them. */
 .tl-band > i { visibility: hidden; }
@@ -284,24 +283,24 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 /* The full-width phone Now card covers the timeline, so the band stops at its edges too. */
 @container (width < 560px) { .tl-row.now::after { display: none; } }
 .tl-gap { grid-column: 3 / -1; padding-left: 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
-.tl-pick { display: flex; align-items: baseline; gap: 8px; width: 100%; background: none; border: 0; border-radius: var(--radius); padding: 4px 6px; margin-left: -6px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
-.tl-pick span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tl-pick small { color: var(--ink-3); font-size: var(--text-xs); }
+.tl-pick { display: flex; align-items: baseline; gap: 8px; flex: 1; min-width: 0; background: none; border: 0; border-radius: var(--radius); padding: 4px 6px; margin-left: -6px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.tl-pick span { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.tl-pick small { flex: none; max-width: 50%; color: var(--ink-3); font-size: var(--text-xs); }
 @media (hover: hover) and (pointer: fine) { .tl-pick:hover { background: var(--state-hover); } }
-.tl-gap-task { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; width: 100%; min-width: 0; }
-.tl-gap-task .tl-pick { flex: 1 1 10rem; min-width: 0; flex-direction: column; align-items: stretch; gap: 0; }
-.tl-gap-task .tl-pick span { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
-.tl-gap-task > :last-child { flex: none; }
-/* Quiet text actions, so the task titles stay the thing to read. :root outranks the kit's utilities. */
-:root .tl-do-now, :root .tl-left > button { color: var(--ink-2); }
-/* Do now shows on the free-time row under the pointer or keyboard focus,
-   kept in the tab order while hidden. Without hover it stays hidden, and a
-   finger held on the row opens a menu with it (today_timeline.tsx GapMenu). */
+.tl-item { display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; }
+.tl-pick svg { display: inline; vertical-align: -0.125em; }
+.tl-item > .tl-add { flex: none; width: 28px; height: 28px; color: var(--ink-3); }
+/* Quiet text, so the task titles stay the thing to read. :root outranks the kit's utilities. */
+:root .tl-do-now { flex: none; color: var(--ink-2); }
+/* A row's actions show under the pointer or keyboard focus, kept in the tab
+   order while hidden. Without hover, or in a narrow column, only the menu's
+   button shows; the menu has Do now too, and a finger held on the row opens it. */
 @media (hover: hover) {
-  .tl-gap-task .tl-do-now { opacity: 0; transition: opacity var(--t-state) var(--ease-out); }
-  .tl-gap-task:is(:hover, :focus-within) .tl-do-now { opacity: 1; }
+  .tl-item > :is(.tl-do-now, .tl-add:not([aria-expanded="true"])) { opacity: 0; transition: opacity var(--t-state) var(--ease-out); }
+  .tl-item:is(:hover, :focus-within) > :is(.tl-do-now, .tl-add) { opacity: 1; }
 }
-@media (hover: none) { .tl-gap-task .tl-do-now { display: none; } }
+@media (hover: none) { .tl-item > .tl-do-now { display: none; } }
+@container (width < 420px) { .tl-item > .tl-do-now { display: none; } }
 .tl-empty { color: var(--ink-2); padding: 12px 0; }
 /* The box spans its column; only its text keeps a line length. */
 .empty-state { display: flex; align-items: center; gap: 16px; padding: 20px 0; }

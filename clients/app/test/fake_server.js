@@ -608,7 +608,7 @@ export function fakeServer(options = {}) {
       return new Response(null, { status: 303, headers: { location: "/a1/app/settings/sign-in-and-devices" } });
     }
     if (path === "/report" && options.report) return json(options.report);
-    if (path === "/today") return json({ date: state.today, scheduled: [], due: [], overdue: [], events: state.events.filter((e) => onDay(e.starts_at, new Date(`${state.today}T00:00:00`))), routines: [], inbox_count: state.tasks.filter((t) => t.status === "inbox").length, next_task: null });
+    if (path === "/today") return json({ date: state.today, scheduled: [], due: [], overdue: [], events: state.events.filter((e) => onDay(e.starts_at, new Date(`${state.today}T00:00:00`))), routines: options.dueRoutines || [], inbox_count: state.tasks.filter((t) => t.status === "inbox").length, next_task: null });
     if (path === "/calendar") {
       const from = u.searchParams.get("from");
       const to = u.searchParams.get("to");

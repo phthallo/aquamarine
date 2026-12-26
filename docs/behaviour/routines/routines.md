@@ -4,7 +4,7 @@
 
 A routine is a named list of steps the user repeats on chosen days, such as a morning routine. The Routines screen lists them, and the user makes, edits, archives, restores and deletes them there. Each routine has an icon, a colour, the days it is due and its steps. Each step has an icon, a name, a length in minutes, an "Optional" mark and, if wanted, a linked note.
 
-Doing a routine, one step at a time with a clock, is a routine run and belongs to [routine runs](routine-runs.md). Today lists the routines due today ([today dashboard](../today/today-dashboard.md)), and a routine can be a pane widget ([panes and widgets](../shell/panes-and-widgets.md)). Routine writes are queued like other writes ([records and sync](../foundations/records-and-sync.md)).
+Doing a routine, one step at a time with a clock, is a routine run and belongs to [routine runs](routine-runs.md). Today lists the routines due today, one with a finish-by time in its own row ([today dashboard](../today/today-dashboard.md)), and a routine can be a pane widget ([panes and widgets](../shell/panes-and-widgets.md)). Routine writes are queued like other writes ([records and sync](../foundations/records-and-sync.md)).
 
 ## The simple case
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildTimeline, endOfWeek, focusMinutes, nextQuestion, pastDay, questions, tookTasks, tooLateForLater, type TimelineInput } from "../src/today_timeline";
+import { buildTimeline, endOfWeek, focusMinutes, nextQuestion, pastDay, questions, startIn, tookTasks, tooLateForLater, type TimelineInput } from "../src/today_timeline";
 import { blockMinutes } from "../src/store";
 import type { CalendarEvent, Task } from "../src/types";
 
@@ -29,10 +29,11 @@ describe("today timeline", () => {
     ]);
   });
 
-  it("leaves out free time shorter than 15 minutes and past the work end, but still lists unscheduled tasks", () => {
+  it("leaves out free time shorter than 15 minutes and past the work end, and keeps every task then without a time", () => {
     expect(shape(timeline({ now: at(16, 50), events: [event("late", 18, 19)] }))).toEqual(["event late"]);
     const t = timeline({ now: at(18), unscheduled: [task("a"), task("b")] });
-    expect(shape(t)).toEqual(["gap 18:00 0 [a,b]"]);
+    expect(shape(t)).toEqual([]);
+    expect(t.left.map((x) => x.id)).toEqual(["a", "b"]);
   });
 
   it("makes the running scheduled task Now, else the earliest missed one", () => {
@@ -52,7 +53,7 @@ describe("today timeline", () => {
     expect(focusMinutes(late, at(23, 54), new Date(2026, 10, 4).getTime(), 30)).toBe(36);
   });
 
-  it("fills free time with unscheduled tasks that fit, each suggested once, most urgent first", () => {
+  it("lists in each stretch every unscheduled task that fits it, most urgent first", () => {
     const t = timeline({
       events: [event("call", 10, 11)],
       unscheduled: [
@@ -63,16 +64,24 @@ describe("today timeline", () => {
         task("spare", { duration_minutes: 20 })
       ]
     });
-    // "due" takes the Now row and its 20 minutes; the rest go where they fit.
-    expect(shape(t)).toEqual(["now due", "gap 9:20 40 [high,old]", "event call", "gap 11:00 360 [long,spare]"]);
+    // "due" takes the Now row and its 20 minutes.
+    expect(shape(t)).toEqual(["now due", "gap 9:20 40 [high,old,spare]", "event call", "gap 11:00 360 [high,old,long,spare]"]);
     expect(t.left).toEqual([]);
   });
 
-  it("returns the tasks that fit no free time and lists three at most per gap", () => {
-    const many = Array.from({ length: 6 }, (_, i) => task(`t${i}`, { duration_minutes: 10 }));
-    const t = timeline({ workEnd: at(10), unscheduled: [...many, task("huge", { duration_minutes: 600 })] });
-    expect(shape(t)).toEqual(["now t0", "gap 9:10 50 [t1,t2,t3]"]);
-    expect(t.left.map((x) => x.id)).toEqual(["t4", "t5", "huge"]);
+  it("returns the tasks that fit no free time", () => {
+    const t = timeline({ workEnd: at(10), unscheduled: [task("a", { duration_minutes: 10 }), task("b", { duration_minutes: 10 }), task("huge", { duration_minutes: 600 })] });
+    expect(shape(t)).toEqual(["now a", "gap 9:10 50 [b]"]);
+    expect(t.left.map((x) => x.id)).toEqual(["huge"]);
+  });
+
+  it("starts at the next five-minute mark in a stretch that has begun, for what still fits then, and at the start of a later one", () => {
+    const t = timeline({
+      now: at(9, 12) + 20_000, events: [event("call", 10, 11)], skipped: new Set(["exact", "short"]),
+      unscheduled: [task("exact", { duration_minutes: 47 }), task("short", { duration_minutes: 45 })]
+    });
+    expect(shape(t)).toEqual(["gap 9:12 48 [short]", "event call", "gap 11:00 360 [exact,short]"]);
+    expect(t.rows.map((r) => r.kind === "gap" && startIn(r, at(9, 12) + 20_000))).toEqual([at(9, 15), false, at(11)]);
   });
 
   it("puts a picked unscheduled task in the Now row, even over a running scheduled one", () => {

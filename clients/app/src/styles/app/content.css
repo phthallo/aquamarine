@@ -34,10 +34,10 @@
 /* Task rows. The hover tint reaches 8px past the column on each side; the
    divider stays within the column, so it lines up with the text above. */
 .task { --row-rule: linear-gradient(var(--line), var(--line)) no-repeat 8px 100% / calc(100% - 16px) 1px; display: flex; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; min-height: var(--row); padding: 4px 8px; margin: 0 -8px; border-radius: var(--radius); background: var(--row-rule); cursor: default; }
-.task, .routine-pill, .page-row { transition: background-color var(--t-state) var(--ease-out); }
+.task, .page-row { transition: background-color var(--t-state) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .task:hover { background-color: var(--state-hover); } }
 /* Rows the arrow keys move between; see ROW in keys.ts. */
-:is(.task, .project-row, .routine-row, .page-row, .routine-pill, [data-row]):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+:is(.task, .project-row, .routine-row, .page-row, [data-row]):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .task .time { width: 58px; font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .task .check-btn { flex-shrink: 0; }
 .task .body { flex: 1; min-width: 0; }
@@ -51,8 +51,8 @@
 .draft-error { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; font-size: var(--text-xs); color: var(--danger); cursor: default; }
 .draft-error > span { flex-basis: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .tl-row > .draft-error { grid-column: 3 / -1; }
-:is(.tl-gap-task, .tl-left-row) > .draft-error:last-child { flex: 1 1 100%; min-width: 0; }
-.tl-left-row:has(> .draft-error) { flex-wrap: wrap; }
+.tl-item > .draft-error { flex: 1 1 100%; min-width: 0; }
+.tl-item:has(> .draft-error) { flex-wrap: wrap; }
 /* Try again and Discard get 44px tap areas that reach 12px past their text;
    the gap keeps those clear of the Now card's buttons below. */
 @media (pointer: coarse) { .tl-now > .draft-error { margin-bottom: 8px; } }

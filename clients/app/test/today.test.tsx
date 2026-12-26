@@ -14,6 +14,9 @@ import { declarations, repoRoot } from "./css_rules";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const button = (root: ParentNode, text: string) => [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text || b.getAttribute("aria-label") === text)!;
+// A stretch of free time ("48 min free") or "Without a time", which start closed.
+const freeRow = (root: ParentNode, label: string) => [...root.querySelectorAll<HTMLButtonElement>(".tl-free > button")].find((b) => b.textContent!.startsWith(label))!;
+const inFree = (root: ParentNode) => [...root.querySelectorAll(".tl-free .tl-pick span")].map((s) => s.textContent!.trim());
 // Replies start folded unless they wait for an answer or a decision.
 const openReply = async (root: ParentNode) => {
   await vi.waitFor(() => expect(root.querySelector(".tray-ai-toggle")).not.toBeNull());
@@ -111,7 +114,8 @@ describe("today timeline", () => {
     });
 
     expect(screen.el.querySelector(".tl-now-title")?.textContent).toBe("Send invoice");
-    expect([...screen.el.querySelectorAll(".tl-pick span")].map((s) => s.textContent)).toEqual(["Tidy desk"]);
+    freeRow(screen.el, "6 h 30 min free").click();
+    expect(inFree(screen.el)).toEqual(["Tidy desk"]);
     button(screen.el, "To decide, 1 task").click();
     await vi.waitFor(() => expect(document.querySelector(".q-pop")?.textContent).toContain("Learn Spanish"));
 
@@ -294,6 +298,7 @@ describe("today timeline", () => {
         { id: "t3", title: "Tidy desk", status: "inbox", due_on: "2026-11-03", tags: [], assignee_id: null }
       ]
     });
+    freeRow(screen.el, "6 h 30 min free").click();
     expect(screen.el.textContent).toContain("Send invoice");
     expect(screen.el.textContent).toContain("Tidy desk");
     expect(screen.el.textContent).not.toContain("Fix the gate");
@@ -316,11 +321,12 @@ describe("today timeline", () => {
     const undoLine = (el: Element) => el.querySelector(".tray-undo");
 
     let { screen, nav, store } = await mount(options, storage, server);
+    freeRow(screen.el, "6 h 30 min free").click();
     screen.el.querySelector<HTMLButtonElement>(".tl-gap .tl-pick")!.click();
     expect(nav.task).toHaveBeenCalledWith("t2");
     expect(nowTitle(screen.el)).toBe("Send invoice");
 
-    button(screen.el, "Do now").click();
+    button(screen.el, "Do now: Tidy desk").click();
     await vi.waitFor(() => expect(nowTitle(screen.el)).toBe("Tidy desk"));
     button(screen.el, "Later today").click();
     await vi.waitFor(() => expect(nowTitle(screen.el)).toBe("Send invoice"));
@@ -337,7 +343,8 @@ describe("today timeline", () => {
 
     ({ screen, store } = await mount(options, storage, server));
     expect(undoLine(screen.el)).toBeNull();
-    expect([...screen.el.querySelectorAll(".tl-gap .tl-pick span")].map((s) => s.textContent)).toEqual(["Tidy desk"]);
+    freeRow(screen.el, "6 h 30 min free").click();
+    expect(inFree(screen.el)).toEqual(["Tidy desk"]);
     screen.dispose!();
     store.stop();
   });
@@ -347,7 +354,8 @@ describe("today timeline", () => {
     vi.setSystemTime(new Date(2026, 10, 3, 23, 54));
     const { server, screen, nav } = await mount({ tasks: [{ id: "t1", title: "Merge the widgets branch", status: "planned", tags: [] }] });
 
-    button(screen.el, "Do now").click();
+    freeRow(screen.el, "Without a time 1").click();
+    button(screen.el, "Do now: Merge the widgets branch").click();
     await vi.waitFor(() => expect(screen.el.querySelector(".tl-now-title")?.textContent).toBe("Merge the widgets branch"));
     expect(screen.el.querySelector(".tl-until")?.textContent).toMatch(/^Until (00:00|12:00\s?AM)$/i);
     expect(button(screen.el, "Later today")).toBeUndefined();
@@ -407,21 +415,108 @@ describe("today timeline", () => {
     screen.dispose!();
   });
 
-  it("lists tasks that fit no free time and puts one on the timeline from its menu", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(2026, 10, 3, 10, 0));
-    const { server, screen } = await mount({
-      preferences: { work_start: "09:00", work_end: "11:00" },
-      tasks: ["a", "b", "c", "d"].map((id) => ({ id, title: `Task ${id}`, status: "planned", duration_minutes: 30, tags: [] }))
-    });
+  // A morning with 48 minutes free after the Now task, then 2 and 4 hours.
+  const morning = {
+    preferences: { work_start: "09:00", work_end: "18:00" },
+    tasks: [
+      { id: "now", title: "Send invoice", status: "planned", due_on: "2026-11-03", duration_minutes: 30, tags: [] },
+      ...["a", "b", "c", "d", "e", "f", "g"].map((id) => ({ id, title: `Task ${id}`, status: "planned", duration_minutes: 45, tags: [] })),
+      { id: "long", title: "Prepare the move", status: "planned", duration_minutes: 600, tags: [] }
+    ],
+    events: [
+      { id: "e1", title: "Standup", starts_at: new Date(2026, 10, 3, 11, 20).toISOString(), ends_at: new Date(2026, 10, 3, 12).toISOString(), all_day: false, tags: [] },
+      { id: "e2", title: "Review", starts_at: new Date(2026, 10, 3, 14).toISOString(), ends_at: new Date(2026, 10, 3, 14, 30).toISOString(), all_day: false, tags: [] }
+    ],
+    dueRoutines: [
+      { id: "r1", name: "Stretch", icon: "🤸", predicted_seconds: 600 },
+      { id: "r2", name: "Tidy up", icon: "🧹", finish_by: "17:30", predicted_seconds: 1200 },
+      { id: "r3", name: "Deep clean", icon: "🧽", predicted_seconds: 36_000 }
+    ]
+  };
+  const openRows = (root: ParentNode) => [...root.querySelectorAll('.tl-free [aria-expanded="true"]')].map((b) => b.textContent!.trim());
 
-    // "a" is Now until 10:30, "b" fits the half hour after it; the rest have no room.
-    expect([...screen.el.querySelectorAll(".tl-left .tl-pick span")].map((s) => s.textContent)).toEqual(["Task c", "Task d"]);
-    screen.el.querySelector<HTMLElement>(".tl-left-row")!.querySelector<HTMLButtonElement>(".tl-add")!.click();
-    await vi.waitFor(() => expect(document.querySelector(".tl-slot")).not.toBeNull());
-    document.querySelector<HTMLButtonElement>(".tl-slot")!.click();
-    await vi.waitFor(() => expect(server.state.tasks.find((t: { id: string }) => t.id === "c").scheduled_at).toBe(new Date(2026, 10, 3, 10, 30).toISOString()));
-    screen.dispose!();
+  it("keeps each stretch of free time closed, opens one at a time with the tasks and routines that fit, and keeps the rest in Without a time", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 10, 2));
+    const { server, store, screen, nav } = await mount(morning);
+    (nav as unknown as { routine: unknown }).routine = vi.fn();
+    expect([...screen.el.querySelectorAll(".tl-free")].map((r) => r.querySelector("button")!.textContent!.trim())).toEqual(["48 min free", "2 h free", "3 h 30 min free", "Without a time 2"]);
+    expect([openRows(screen.el), inFree(screen.el)]).toEqual([[], []]);
+
+    freeRow(screen.el, "2 h free").click();
+    expect(inFree(screen.el)).toEqual(["Task a", "Task b", "Task c", "Task d", "Task e"]);
+    button(screen.el, "Show 3 more").click();
+    expect(inFree(screen.el).slice(5)).toEqual(["Task f", "Task g", "🤸 Stretch"]);
+    [...screen.el.querySelectorAll<HTMLButtonElement>(".tl-free .tl-pick")].at(-1)!.click();
+    expect((nav as unknown as { routine: unknown }).routine).toHaveBeenCalledWith("r1");
+
+    freeRow(screen.el, "Without a time").click();
+    expect(openRows(screen.el)).toEqual(["Without a time 2"]);
+    expect(inFree(screen.el)).toEqual(["Prepare the move", "🧽 Deep clean"]);
+    // Its row is where it must start to be done at 17:30.
+    const routine = [...screen.el.querySelectorAll(".tl-row")].find((r) => r.textContent!.includes("Tidy up"))!;
+    expect([routine.querySelector("time")!.textContent, routine.querySelector("small")!.textContent]).toEqual(["17:10", "20 min, by 17:30"]);
+
+    const pick = screen.el.querySelector<HTMLButtonElement>(".tl-free .tl-pick")!;
+    pick.focus();
+    pick.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect([openRows(screen.el), document.activeElement]).toEqual([[], freeRow(screen.el, "Without a time")]);
+
+    freeRow(screen.el, "Without a time").click();
+    server.state.today = "2026-11-04";
+    await store.refresh();
+    await vi.waitFor(() => expect(openRows(screen.el)).toEqual([]));
+  });
+
+  it("ignores a second click right after a row opened, but not a key", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 10, 2));
+    const { screen } = await mount(morning);
+    vi.setSystemTime(new Date(2026, 10, 3, 10, 2, 5));
+    const press = (el: Element, detail: number) => el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
+    press(freeRow(screen.el, "2 h free"), 1);
+    press(freeRow(screen.el, "2 h free"), 2);
+    press(freeRow(screen.el, "48 min free"), 1);
+    expect(openRows(screen.el)).toEqual(["2 h free"]);
+    press(freeRow(screen.el, "48 min free"), 0);
+    expect(openRows(screen.el)).toEqual(["48 min free"]);
+    vi.setSystemTime(new Date(2026, 10, 3, 10, 2, 6));
+    press(freeRow(screen.el, "48 min free"), 1);
+    expect(openRows(screen.el)).toEqual([]);
+  });
+
+  it("places a task by keyboard in a stretch that has begun at the next five minutes, keeps the focus in the open row, and gives the task back with Undo", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 10, 2));
+    onTestFinished(watchFocus());
+    const { server, screen } = await mount(morning);
+    const placed = () => server.state.tasks.find((t: { id: string }) => t.id === "a").scheduled_at;
+    freeRow(screen.el, "48 min free").click();
+    const add = button(screen.el, "Add Task a to the timeline");
+    add.focus();
+    add.click();
+    const slots = () => [...document.querySelectorAll<HTMLButtonElement>(".tl-slot")];
+    await vi.waitFor(() => expect(slots().map((b) => b.querySelector("span")?.textContent ?? b.textContent)).toEqual(["Do now", "10:35", "12:00", "14:30"]));
+    slots()[1].focus();
+    slots()[1].click();
+    await vi.waitFor(() => expect(placed()).toBe(new Date(2026, 10, 3, 10, 35).toISOString()));
+    // No room is left there, so the row went; the focus is on the task's own row.
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Task a"));
+
+    const undo = button(document.body, "Undo");
+    undo.focus();
+    undo.click();
+    await vi.waitFor(() => expect(placed()).toBeNull());
+    await vi.waitFor(() => expect(openRows(screen.el)).toEqual(["48 min free"]));
+    await vi.waitFor(() => expect(screen.el.contains(document.activeElement)).toBe(true));
+
+    // Ten minutes later 45 minutes no longer fit: the slot goes, and nothing is placed.
+    button(screen.el, "Add Task a to the timeline").click();
+    await vi.waitFor(() => expect(slots()).toHaveLength(4));
+    vi.setSystemTime(new Date(2026, 10, 3, 10, 12));
+    slots()[1].click();
+    await wait();
+    expect([placed(), slots().some((b) => b.textContent!.startsWith("10:35"))]).toEqual([null, false]);
   });
 
   // jsdom has no layout, so app.css's compact rules (which rows show) are
@@ -430,7 +525,7 @@ describe("today timeline", () => {
   // held on the row sends the contextmenu that opens its menu (ui/press.ts).
   it("in a pane 340px wide or narrower, keeps an unscheduled task whose held row offers Do now", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    // After work hours, so the task waits in the free time rather than as Now.
+    // After work hours, so the task waits without a time rather than as Now.
     vi.setSystemTime(new Date(2026, 10, 3, 18, 0));
     // Called with no entries, as the menu's positioning reads them.
     vi.stubGlobal("ResizeObserver", class {
@@ -451,9 +546,10 @@ describe("today timeline", () => {
       pane.append(screen.el);
       await wait();
 
-      expect(screen.el.querySelector(".tl-gap-task")?.textContent).toContain("Buy milk");
+      freeRow(screen.el, "Without a time 1").click();
+      expect(screen.el.querySelector(".tl-item")?.textContent).toContain("Buy milk");
       expect(screen.el.querySelector(".today-tray")).not.toBeNull();
-      screen.el.querySelector(".tl-gap-task .tl-pick")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      screen.el.querySelector(".tl-item .tl-pick")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
       const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLButtonElement>(".tl-slots .tl-slot")].find((b) => b.textContent === "Do now") ?? Promise.reject(new Error("no menu")));
       item.click();
       await vi.waitFor(() => expect(screen.el.querySelector(".tl-now-title")?.textContent).toBe("Buy milk"));
@@ -625,14 +721,16 @@ describe("today timeline", () => {
       events: [{ id: "e1", title: "Standup", starts_at: new Date(2026, 10, 3, 13).toISOString(), ends_at: new Date(2026, 10, 3, 14).toISOString(), all_day: false, tags: [] }]
     });
     const timeline = () => screen.el.querySelector(".tl-main")!.textContent;
-    const suggested = [screen.el.querySelector(".tl-now-title")?.textContent, ...[...screen.el.querySelectorAll(".tl-pick span")].map((s) => s.textContent)];
-    expect(suggested.slice(0, 3)).toEqual(["Pots and pans", "Book the venue", "Water plants"]);
+    freeRow(screen.el, "2 h 30 min free").click();
+    expect([screen.el.querySelector(".tl-now-title")?.textContent, ...inFree(screen.el)]).toEqual(["Pots and pans", "Book the venue", "Water plants"]);
     expect(timeline()).not.toContain("Renew passport");
     // An event row ends in its length, as a task row does.
     expect(screen.el.querySelector(".tl-event small")?.textContent).toBe("1 h");
 
     button(screen.el, "Next day").click();
-    await vi.waitFor(() => expect(timeline()).toContain("Pots and pans"));
+    await vi.waitFor(() => expect(freeRow(screen.el, "8 h free")).toBeDefined());
+    freeRow(screen.el, "8 h free").click();
+    expect(inFree(screen.el)).toEqual(["Pots and pans"]);
     expect(timeline()).not.toContain("Water plants");
     screen.dispose!();
   });
@@ -928,6 +1026,7 @@ describe("today timeline", () => {
       ]
     });
     expect(screen.el.querySelector(".tl-now")!.getAttribute("aria-label")).toBe("Now, until 10:30");
+    freeRow(screen.el, "6 h 30 min free").click();
     expect(button(screen.el, "Do now: Tidy desk")).toBeDefined();
 
     const done = button(screen.el, "Done");
