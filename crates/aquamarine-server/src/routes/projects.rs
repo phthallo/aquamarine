@@ -47,6 +47,9 @@ pub(crate) const COLORS: &[&str] = &["gray", "blue", "teal", "green", "amber", "
 pub(crate) const COLUMNS: &str =
     "id, name, color, keyword, other_names, page_id, position, archived_at, updated_at";
 
+/// SQL for the text that search reads besides a project's name.
+pub(crate) const SEARCHED_NAMES: &str = "array_to_string(other_names, E'\\n')";
+
 /// A project as stored, or as a request left it before validation.
 #[derive(Clone, FromRow)]
 pub(crate) struct Stored {
@@ -54,7 +57,7 @@ pub(crate) struct Stored {
     pub(crate) name: Option<String>,
     pub(crate) color: Option<String>,
     pub(crate) keyword: Option<String>,
-    other_names: Vec<String>,
+    pub(crate) other_names: Vec<String>,
     pub(crate) page_id: Option<Uuid>,
     position: i32,
     pub(crate) archived_at: Option<NaiveDateTime>,

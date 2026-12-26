@@ -1312,11 +1312,9 @@ fn search_table(env: &Env, table: &Value) -> Outcome {
             json!({ "title": title, "location": text,
                 "starts_at": format!("{day}T09:00:00Z"), "ends_at": format!("{day}T10:00:00Z") }),
         )?;
-        ws.create("/projects", json!({ "name": title }))?;
+        ws.create("/projects", json!({ "name": title, "other_names": [text] }))?;
     }
     let all: Vec<Value> = rows("found").iter().map(|r| r["title"].clone()).collect();
-    // A project has no text to match, only its name.
-    let named = rows("projects");
     for query in rows("queries") {
         let query = query.as_str().unwrap_or_default().replace(' ', "%20");
         let resp = ws.get(&format!("/search?q={query}"))?;
@@ -1324,7 +1322,7 @@ fn search_table(env: &Env, table: &Value) -> Outcome {
             ("/pages", "title", &all),
             ("/tasks", "title", &all),
             ("/events", "title", &all),
-            ("/projects", "name", &named),
+            ("/projects", "name", &all),
         ] {
             let got = resp.pluck(section, key);
             if got != *want {
@@ -1450,7 +1448,7 @@ fn search_events_and_records(env: &Env) -> Outcome {
         json!({ "data": { "name": "Kim", "other_names": ["Garden", "Кім"] } }),
     )?;
     for (query, ids) in [
-        ("garden", json!([kim, lee])),
+        ("garden", json!([lee, kim])),
         ("%D0%BA%D1%96%D0%BC", json!([kim])),
     ] {
         let found = ws.get(&format!("/search?q={query}"))?;

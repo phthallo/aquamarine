@@ -213,7 +213,7 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-form-section { display: flex; flex-direction: column; gap: 12px; padding-top: 8px; }
 .ext-form-section > h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
 .ext-repeat { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.ext-repeat > select, .ext-repeat > input[type="text"] { flex: 1 1 160px; width: auto; }
+.ext-repeat > select, .ext-repeat > input[type="text"] { flex: 1 1 160px; width: auto; min-width: 0; }
 /* A select the app has drawn shares the row as the native one would. */
 .ext-repeat > .ext-select { flex: 1 1 160px; min-width: 0; }
 .ext-repeat > .ext-link { font-size: var(--text-sm); }
@@ -253,7 +253,10 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .btn-quiet.ext-toggle-icon[aria-pressed="true"] { background: transparent; box-shadow: none; color: var(--accent-text); }
 .ext-toggle-icon[aria-pressed="true"] svg { fill: currentColor; }
 details.ext-more > summary.ext-more-button { width: var(--btn-h-sm); padding: 0; justify-content: center; border-radius: 50%; }
-.ext-form > header.ext-form-head { position: static; align-items: center; flex-wrap: nowrap; padding: 0; margin-bottom: 4px; border: 0; background: none; }
+/* The frame is as tall as its content and never scrolls, so frame.js sets how
+   much of it is scrolled out of sight. */
+.ext-form > header.ext-form-head { top: var(--scrolled, 0px); align-items: center; flex-wrap: nowrap; padding: 0; margin-bottom: 4px; border: 0; }
+.ext-form-page :is(input, textarea, select, button) { scroll-margin-top: 64px; }
 .ext-form > header.ext-form-head h1 { flex: 1; min-width: 0; font-size: var(--text-page-title); overflow-wrap: anywhere; }
 .ext-form-group { display: flex; flex-direction: column; gap: 12px; min-width: 0; margin: 8px 0 0; padding: 0; border: 0; }
 .ext-form-group > legend { padding: 0; margin-bottom: 4px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }

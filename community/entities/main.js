@@ -106,6 +106,7 @@ function form(r, path) {
   problems.delete(path);
   const input = (name, label, attrs = "") => aquamarine.ui.field(label, html`<input name="f.${name}" value="${d[name] || ""}"${aquamarine.ui.raw(attrs)}>`, { error: problem[name] });
   const names = d.other_names || [];
+  const hadNames = html`<input type="hidden" name="had_names" value="${draft ? draft.had_names : JSON.stringify(names)}">`;
   const nameRows = names.map((name, i) => aquamarine.ui.repeatRow(html`<input type="text" name="f.other_names[]" value="${name}" maxlength="120" aria-label="Other name"><button class="btn-quiet small" name="op" value="name_remove:${i}" aria-label="Remove this name" title="Remove this name"><span class="ext-icon" data-icon="x"></span></button>`));
   const addName = names.length < MAX_OTHER_NAMES && html`<div><button class="btn small" name="op" value="name_add"><span class="ext-icon" data-icon="plus"></span>Add a name</button></div>`;
   const kinds = Object.entries(KINDS).reverse().map(([value, label]) => html`<option value="${value}"${aquamarine.ui.raw(value === d.kind ? " selected" : "")}>${label}</option>`);
@@ -116,7 +117,7 @@ function form(r, path) {
     ready: !!draft,
     fields: [
       { html: input("name", "Name", ' required maxlength="120" autofocus') },
-      { html: html`<div class="ext-field" role="group" aria-labelledby="other-names-label"><span id="other-names-label">Other names</span>${nameRows}${addName}</div>` },
+      { html: html`<div class="ext-field" role="group" aria-labelledby="other-names-label"><span id="other-names-label">Other names</span>${hadNames}${nameRows}${addName}</div>` },
       { html: aquamarine.ui.fieldRow(aquamarine.ui.field("Kind", html`<select name="f.kind" data-refresh="kind">${kinds}</select>`), input("category", "Category", ' maxlength="60" placeholder="café"')) },
       { html: input("address", "Address", ' maxlength="500"') },
       { html: input("website", "Website", ' inputmode="url" maxlength="2000" placeholder="example.com"') },
@@ -162,6 +163,7 @@ const typed = (form) => ({
   ...Object.fromEntries(["name", "category", "address", "website", "email", "phone", "notes"].map((k) => [k, String(form[`f.${k}`] ?? "")])),
   kind: kindOf(form),
   other_names: namesOf(form),
+  had_names: String(form.had_names ?? ""),
   part_of: partOf(form),
   people: peopleOf(form)
 });
@@ -182,8 +184,12 @@ function read(form) {
     people: peopleOf(form),
     notes: String(form["f.notes"] ?? "").trim().slice(0, 5000) || null
   };
-  const names = otherNames(namesOf(form), data.name);
-  data.other_names = names.length ? names : null;
+  // Saved whole, so names not changed here would undo what another device
+  // saved since.
+  if (JSON.stringify(namesOf(form)) !== form.had_names) {
+    const names = otherNames(namesOf(form), data.name);
+    data.other_names = names.length ? names : null;
+  }
   if (!data.people.length) data.people = null;
   const errors = {};
   if (!data.name) errors.name = "Give it a name.";

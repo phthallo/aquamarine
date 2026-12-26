@@ -25,7 +25,7 @@ The member asks the assistant "What is planned with Lee Park?". The model calls 
 
 `record` is a reference as notes store it (`people/<id>`, `aquamarine/note-<id>`), a short form (`note:<id>`, `task:<id>`, `event:<id>`, `project:<id>`, `routine:<id>`), or a name.
 
-A name is compared with titles, with notes' aliases, with projects' other names and with the title field of extension records. An exact match comes before a name that only contains the words. When several records fit, or the name is only part of a word in the title ("Ann" in "Planning"), the answer has `candidates`, at most 10, and no connections; `more` counts the others.
+A name is compared with titles, with notes' aliases, with projects' other names and with the title field of extension records. An exact match comes before a name that only contains the words, and a project's own name before the same words as another project's other name. When several records fit, or the name is only part of a word in the title ("Ann" in "Planning"), the answer has `candidates`, at most 10, and no connections; `more` counts the others.
 
 ### Finishing
 

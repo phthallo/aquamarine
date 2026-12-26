@@ -14,7 +14,7 @@ export abstract class StoreTasks extends StoreCalendar {
   async capture(text: string, from?: JournalSource, id = localId()) {
     const lines = captureLines(text);
     const made: Task[] = (lines.length ? lines : [{ text, heading: null }]).map(({ text: title, heading }, i) => {
-      const context = headingContext(heading, this.projects.values());
+      const context = headingContext(heading, this.projectList);
       return {
         id: i ? localId() : id, title, status: "inbox", position: 1e9, created_at: new Date().toISOString(), page_id: from?.pageId ?? null, source_anchor: from?.anchor ?? null,
         tags: context && "tag" in context ? [context.tag] : [],

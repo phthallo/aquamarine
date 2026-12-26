@@ -209,7 +209,9 @@ impl Kind {
             }
             Self::Task | Self::Event => "lower(title) = lower($2)",
             Self::Project => {
-                "(lower(name) = lower($2) OR EXISTS (SELECT 1 FROM unnest(other_names) n WHERE lower(n) = lower($2)))"
+                "(lower(name) = lower($2) OR (EXISTS (SELECT 1 FROM unnest(other_names) n WHERE lower(n) = lower($2)) \
+                 AND NOT EXISTS (SELECT 1 FROM projects own WHERE own.account_id = $1 \
+                 AND own.archived_at IS NULL AND lower(own.name) = lower($2))))"
             }
             Self::Routine => "lower(name) = lower($2)",
         }

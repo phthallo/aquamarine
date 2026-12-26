@@ -103,7 +103,12 @@ describe("organisations and places extension", () => {
     await s.act("save", { "f.kind": "place", "f.name": "Gym hall" }, "new");
     await s.act("list:entities:search", { query: "rosa, inc" });
     expect([...(await view("")).querySelectorAll(".ext-item strong")].map((n) => n.textContent)).toEqual(["Café Rosa"]);
-    await s.act("save", { "f.kind": "place", "f.name": "Café Rosa" }, `${id}/edit`);
+
+    const had_names = (await view(`${id}/edit`)).querySelector<HTMLInputElement>('input[name="had_names"]')?.value;
+    s.data(id).other_names.push("Added elsewhere");
+    await s.act("save", { "f.kind": "place", "f.name": "Café Rosa", "f.phone": "555", "f.other_names": ["Rosa, Inc.", "ローザ"], had_names }, `${id}/edit`);
+    expect(s.data(id)).toEqual({ name: "Café Rosa", kind: "place", phone: "555", other_names: ["Rosa, Inc.", "ローザ", "Added elsewhere"] });
+    await s.act("save", { "f.kind": "place", "f.name": "Café Rosa", had_names }, `${id}/edit`);
     expect(s.data(id)).toEqual({ name: "Café Rosa", kind: "place" });
   });
 

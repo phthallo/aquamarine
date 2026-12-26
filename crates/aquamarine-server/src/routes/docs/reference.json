@@ -520,7 +520,7 @@
           "scope": [
             "write:projects"
           ],
-          "description": "Creates a project from `name`, `color` and `keyword`. Takes an optional client `id` as `POST /tasks` does."
+          "description": "Creates a project from `name`, `color`, `keyword` and `other_names`, a list of at most 20 names of up to 80 characters each. Empty names, repeats and the project's own name are left out of it. Takes an optional client `id` as `POST /tasks` does."
         },
         {
           "verbs": [
@@ -541,7 +541,7 @@
           "scope": [
             "write:projects"
           ],
-          "description": "Changes a project's `name`, `color` or `keyword`."
+          "description": "Changes a project's `name`, `color`, `keyword` or `other_names`. The list sent replaces the saved one whole, and null empties it. A name that becomes the project's own leaves the list."
         },
         {
           "verbs": [
@@ -1388,7 +1388,7 @@
           ],
           "path": "/search",
           "scope": "any_read",
-          "description": "Searches pages, tasks, projects, routines, `events` (by title and location) and `records` (each enabled extension's records, by the title field its manifest's `references` names, with `extension_id`, `collection`, `title` and `view`) for `q`. Pages, tasks and events come best title match first: the title equal to `q`, then starting with it, then holding it, then a body match only; newest first within each. Filters: `kind` (pages, tasks, projects or routines, which leaves events and records out), `tag` or `not_tag`, `updated` (day, week, month), `status` (open, done) and `archived=1`. A family the token cannot read comes back empty, and so do an extension's records without its read scope. End-to-end encrypted events and records are left out; the device searches them."
+          "description": "Searches pages, tasks, projects (by name and other names), routines, `events` (by title and location) and `records` (each enabled extension's records, by the title field its manifest's `references` names and by their `other_names`, with `extension_id`, `collection`, `title` and `view`) for `q`. Pages, tasks and events come best title match first: the title equal to `q`, then starting with it, then holding it, then a body match only; newest first within each. Filters: `kind` (pages, tasks, projects or routines, which leaves events and records out), `tag` or `not_tag`, `updated` (day, week, month), `status` (open, done) and `archived=1`. A family the token cannot read comes back empty, and so do an extension's records without its read scope. End-to-end encrypted events and records are left out; the device searches them."
         },
         {
           "verbs": [

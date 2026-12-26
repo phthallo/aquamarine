@@ -10,6 +10,7 @@ import frameSource from "./frame.js?raw";
 import fieldProblemSource from "./field_problem.js?raw";
 import chartScaleSource from "./chart_scale.js?raw";
 import tabRowSource from "../ui/tab_row.js?raw";
+import repeatRowsSource from "../ui/repeat_rows.js?raw";
 import suggestSource from "./frame_suggest.js?raw";
 import suggestCss from "./frame_suggest.css?raw";
 import { runFrame } from "./frame.js";
@@ -67,6 +68,7 @@ const SCRIPT = [
   fieldProblemSource.replace(/^export /gm, ""),
   chartScaleSource.replace(/^export /gm, ""),
   tabRowSource.replace(/^export /gm, ""),
+  repeatRowsSource.replace(/^export /gm, ""),
   suggestSource.replace(/^export /gm, ""),
   frameSource.replace(/^import .*$/gm, "").replace(/^export /gm, ""),
   "(function () {",
@@ -399,6 +401,15 @@ function reveal(el: HTMLElement, top: number, bottom: number) {
   else window.scrollBy(0, by);
 }
 if (typeof window !== "undefined") {
+  // A form page keeps its Save in view (extensions.css .ext-form-head).
+  window.addEventListener("scroll", (e) => {
+    const scroller = e.target instanceof HTMLElement ? e.target : null;
+    for (const frame of live) {
+      if (!e.target || !(e.target as Node).contains(frame.el)) continue;
+      const top = Math.max(0, (scroller?.getBoundingClientRect().top ?? 0) - frame.el.getBoundingClientRect().top);
+      frame.post({ t: "scrolled", top });
+    }
+  }, { capture: true, passive: true });
   window.visualViewport?.addEventListener("resize", () => {
     for (const frame of live) if (frame.el === document.activeElement) frame.post({ t: "reveal" });
   });

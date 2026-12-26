@@ -56,7 +56,7 @@ The form has Name (required, up to 120 characters), "Other names" (up to 20 of u
 On save:
 
 - Text is trimmed. The Website field is a text field with a URL keyboard hint and the placeholder "example.com". An address without `http://` or `https://` gets `https://` in front of it.
-- Other names that are empty, equal to the name or a repeat are dropped. Case and spacing don't count.
+- Other names that are empty, equal to the name or a repeat are dropped. Case and spacing don't count. Names that were not changed in the form are not sent, so those another device added stay.
 - "Part of" takes one `entities/` reference, and People takes up to 50 `people/` references. Anything else the pickers send is dropped.
 - An emptied field is removed from the record.
 - A record's own reference in "Part of" is dropped, so it can't be part of itself.

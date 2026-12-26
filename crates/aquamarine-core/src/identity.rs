@@ -17,13 +17,16 @@ const ROLES: &[&str] = &[
     "do-not-reply",
     "donotreply",
     "enquiries",
+    "family",
     "feedback",
     "hello",
     "help",
     "hi",
+    "hr",
     "info",
     "inquiries",
     "jobs",
+    "kontakt",
     "mail",
     "marketing",
     "no-reply",
@@ -35,6 +38,7 @@ const ROLES: &[&str] = &[
     "press",
     "privacy",
     "reception",
+    "reservations",
     "sales",
     "security",
     "service",
@@ -89,22 +93,35 @@ pub struct Record<'a> {
     pub data: &'a Value,
 }
 
-/// Whether to ask if `a` and `b` are the same: they share a full name, an
-/// email address or a GitHub name. A phone number, a nickname and a website
-/// alone never do. `ignored` holds the addresses of `shared_addresses`.
-pub fn may_be_same(kind: Kind, a: Record, b: Record, ignored: &HashSet<String>) -> bool {
+/// What two records share that few others have.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shared {
+    FullName,
+    Email(String),
+    GithubName(String),
+}
+
+/// Why to ask if `a` and `b` are the same: the full name, email address or
+/// GitHub name they share. Two people can share the last two. A phone
+/// number, a nickname and a website alone are no reason. `ignored` holds the
+/// addresses of `shared_addresses`.
+pub fn may_be_same(kind: Kind, a: Record, b: Record, ignored: &HashSet<String>) -> Option<Shared> {
     if a.data["kind"] != b.data["kind"]
         || birthdays_differ(a.data, b.data)
         || links(a, b)
         || links(b, a)
     {
-        return false;
+        return None;
     }
+    if !full_names(kind, a.data).is_disjoint(&full_names(kind, b.data)) {
+        return Some(Shared::FullName);
+    }
+    let both = |a: HashSet<String>, b| a.intersection(&b).min().cloned();
     let mut emails = emails(a.data);
     emails.retain(|email| !ignored.contains(email));
-    !full_names(kind, a.data).is_disjoint(&full_names(kind, b.data))
-        || !emails.is_disjoint(&self::emails(b.data))
-        || !github_names(a.data).is_disjoint(&github_names(b.data))
+    both(emails, self::emails(b.data))
+        .map(Shared::Email)
+        .or_else(|| both(github_names(a.data), github_names(b.data)).map(Shared::GithubName))
 }
 
 /// The email addresses that tell no two people apart: those an organisation
@@ -240,6 +257,8 @@ mod tests {
 
     #[test]
     fn some_shared_details_suggest_a_match_and_others_never_do() {
+        let full_name = Some(Shared::FullName);
+        let address = |email: &str| Some(Shared::Email(email.into()));
         let person = |name: &str, more: Value| {
             let mut data = json!({ "name": name });
             for (key, value) in more.as_object().unwrap() {
@@ -266,89 +285,94 @@ mod tests {
             (
                 person("Ana Bell", json!({})),
                 person("ana  bell", json!({})),
-                true,
+                full_name.clone(),
             ),
-            (person("Ana", json!({})), person("Ana", json!({})), false),
+            (person("Ana", json!({})), person("Ana", json!({})), None),
             (
                 person("Jordan Blake", json!({})),
                 person("Jordon Blake", json!({})),
-                false,
+                None,
             ),
             (
                 person("Ana Bell", json!({ "other_names": ["Ana Ruiz"] })),
                 person("Ana Ruiz", json!({})),
-                true,
+                full_name.clone(),
             ),
             (
                 person("Ana Bell", json!({ "other_names": ["Annie"] })),
                 person("Annie", json!({})),
-                false,
+                None,
             ),
             (
                 person("Ana", json!({ "nickname": "The Bell" })),
                 person("B", json!({ "nickname": "The Bell" })),
-                false,
+                None,
             ),
             (
                 person("A", email("ana@example.com")),
                 person("B", email(" ANA@Example.com")),
-                true,
+                address("ana@example.com"),
             ),
             (
                 person("A", email("two@example.com")),
                 person("B", email("two@example.com")),
-                true,
+                address("two@example.com"),
             ),
             (
                 person("A", email("home@example.com")),
                 person("B", email("home@example.com")),
-                false,
+                None,
             ),
             (
                 person("A", email("desk@bell.example")),
                 person("B", email("desk@bell.example")),
-                false,
+                None,
             ),
             (
                 person("A", email("info@example.com")),
                 person("B", email("info@example.com")),
-                false,
+                None,
+            ),
+            (
+                person("A", email("family@bell.example")),
+                person("B", email("family@bell.example")),
+                None,
             ),
             (
                 person("A", email("noreply@example.com")),
                 person("B", email("noreply@example.com")),
-                false,
+                None,
             ),
-            (person("A", email("ana")), person("B", email("ana")), false),
+            (person("A", email("ana")), person("B", email("ana")), None),
             (
                 person("A", contact("phone", "555 0100")),
                 person("B", contact("phone", "555 0100")),
-                false,
+                None,
             ),
             (
                 person("A", social("github", "@AnaBell")),
                 person("B", social("github", "https://github.com/anabell/")),
-                true,
+                Some(Shared::GithubName("anabell".into())),
             ),
             (
                 person("A", social("website", "ana.example")),
                 person("B", social("website", "ana.example")),
-                false,
+                None,
             ),
             (
                 person("Ana Bell", json!({ "birthday": "1990-04-12" })),
                 person("Ana Bell", json!({ "birthday": "1991-04-12" })),
-                false,
+                None,
             ),
             (
                 person("Ana Bell", json!({ "birthday": "1990-04-12" })),
                 person("Ana Bell", json!({ "birthday": "--04-13" })),
-                false,
+                None,
             ),
             (
                 person("Ana Bell", json!({ "birthday": "1990-04-12" })),
                 person("Ana Bell", json!({ "birthday": "--04-12" })),
-                true,
+                full_name.clone(),
             ),
             (
                 person(
@@ -356,7 +380,7 @@ mod tests {
                     json!({ "relationships": [{ "person_id": "b", "kind": "parent" }] }),
                 ),
                 person("Ana Bell", json!({})),
-                false,
+                None,
             ),
         ] {
             let (a, b) = (Record { id: "a", data: &a }, Record { id: "b", data: &b });
@@ -366,15 +390,15 @@ mod tests {
             }
         }
         for (b, expected) in [
-            (place("rosa"), true),
-            (json!({ "name": "Rosa", "kind": "organisation" }), false),
+            (place("rosa"), full_name.clone()),
+            (json!({ "name": "Rosa", "kind": "organisation" }), None),
             (
                 json!({ "name": "Rosa", "kind": "place", "part_of": "entities/a" }),
-                false,
+                None,
             ),
             (
                 json!({ "name": "Café", "kind": "place", "other_names": ["Rosa"] }),
-                true,
+                full_name.clone(),
             ),
         ] {
             let (a, b) = (

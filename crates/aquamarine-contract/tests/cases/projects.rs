@@ -160,8 +160,9 @@ fn keyword_unique(env: &Env) -> Outcome {
         .same("/keyword", json!("garden"))
 }
 
-/// A project's other names are kept once, name it in a capture and in
-/// `about`, and name nothing when a second project has the same one.
+/// A project's other names are kept once, name it in a capture, in `about`
+/// and in search, name nothing when a second project has the same one, and
+/// give way to a project's own name.
 fn other_names(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let kept = json!(["The Loft", "Кухня"]);
@@ -187,9 +188,9 @@ fn other_names(env: &Env) -> Outcome {
     renamed.same("/other_names", json!(["Кухня"]))?;
     ws.patch(
         &path,
-        json!({ "name": "Home Renovation", "other_names": ["The Loft", "Shed"] }),
+        json!({ "name": "Home Renovation", "other_names": ["The Loft", "Shed", "Garden"] }),
     )?
-    .same("/other_names", json!(["The Loft", "Shed"]))?;
+    .same("/other_names", json!(["The Loft", "Shed", "Garden"]))?;
 
     let garden = ws.create(
         "/projects",
@@ -203,6 +204,8 @@ fn other_names(env: &Env) -> Outcome {
         ("Buy tiles #the-loft", json!(home)),
         ("The loft:\n- buy paint", json!(home)),
         ("Buy nails #shed", Value::Null),
+        ("Buy seeds #garden", json!(garden)),
+        ("Garden:\n- buy pots", json!(garden)),
     ] {
         let found = captured(text)?;
         if found != project {
@@ -211,6 +214,8 @@ fn other_names(env: &Env) -> Outcome {
     }
     ws.get("/about?ref=the%20loft")?
         .same("/record/id", json!(home))?;
+    ws.get("/about?ref=garden")?
+        .same("/record/id", json!(garden))?;
     let several = ws.get("/about?ref=SHED")?;
     let mut ids = several.pluck("/candidates", "id");
     ids.sort_by_key(|id| id.to_string());
@@ -218,6 +223,37 @@ fn other_names(env: &Env) -> Outcome {
     wanted.sort_by_key(|id| id.to_string());
     if ids != wanted {
         return Err(format!("candidates: {}", several.at("")));
+    }
+    for (query, wanted) in [
+        ("loft", json!([home])),
+        ("garden", json!([garden, home])),
+        ("nothing", json!([])),
+    ] {
+        let found = ws.get(&format!("/search?q={query}"))?;
+        let asked = super::mcp::call_tool(&ws, "search", json!({ "query": query }))?;
+        let answer = asked.at("/result/structuredContent/projects");
+        let ids = |rows: &Value| -> Value {
+            let rows = rows.as_array().into_iter().flatten();
+            rows.map(|row| row["id"].clone()).collect()
+        };
+        if ids(found.at("/projects")) != wanted || ids(answer) != wanted {
+            return Err(format!(
+                "{query} found {} and {answer}",
+                found.at("/projects")
+            ));
+        }
+    }
+    // Two that have the words as their own: the first in the list.
+    let allotment = ws.create(
+        "/projects",
+        json!({ "name": "Allotment", "keyword": "garden", "other_names": ["Garden"] }),
+    )?;
+    for order in [[&garden, &allotment], [&allotment, &garden]] {
+        ws.post("/projects/reorder", json!({ "ids": order }))?;
+        let project = captured("Garden:\n- rake")?;
+        if project != json!(order[0]) {
+            return Err(format!("the heading went to {project}, not {}", order[0]));
+        }
     }
     ws.patch(&path, json!({ "other_names": twenty }))?
         .same("/other_names", json!(twenty))?;

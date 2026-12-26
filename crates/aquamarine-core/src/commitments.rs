@@ -9,8 +9,8 @@ use chrono::NaiveDate;
 use crate::dates::{DateOrder, phrases};
 use crate::meetings::TASK_LINK;
 use crate::note_agents::inline::{plain, whole_marks};
+use crate::people::{Names, Word, named, person_at, words};
 pub use crate::people::{Person, lines};
-use crate::people::{Word, named, person_at, words};
 use crate::typo;
 
 /// A promise found in a line.
@@ -138,7 +138,7 @@ fn promise_verb(word: &str) -> bool {
 fn promise_to_person(
     words: &[Word],
     first: usize,
-    people: &[Person],
+    people: &Names,
 ) -> Option<(usize, usize, usize)> {
     for i in first..words.len() {
         if !clause_start(words, i) {
@@ -189,11 +189,12 @@ pub fn find(
     order: Option<DateOrder>,
 ) -> Option<Commitment> {
     let words = words(line);
+    let names = Names::new(people);
     let unread = line.rfind(TASK_LINK).map_or(0, |at| {
         let link = at + line[at..].find(')').unwrap_or(line.len() - at);
         words.iter().take_while(|w| w.from <= link).count()
     });
-    let (first, start, told) = match promise_to_person(&words, unread, people) {
+    let (first, start, told) = match promise_to_person(&words, unread, &names) {
         Some((first, start, person)) => (first, start, Some(person)),
         None => {
             let (first, start) = promise_at(&words, unread)?;
@@ -206,9 +207,9 @@ pub fn find(
         .position(|w| w.ends_clause && !w.text.is_empty())
         .map_or(words.len(), |k| start + k + 1);
     let span = &words[start..end];
-    let mut who = named(span, people);
+    let mut who = named(span, &names);
     // "Will Maya send it" asks about someone else's promise.
-    if !named(&span[..1], people).is_empty() {
+    if !named(&span[..1], &names).is_empty() {
         return None;
     }
     if let Some(person) = told {
@@ -288,7 +289,7 @@ mod tests {
             Person {
                 id: "ana".into(),
                 names: vec!["Ana Silva".into()],
-                other_names: vec![],
+                other_names: vec!["Jo".into(), "The Old Boss Lady".into()],
             },
         ]
     }
@@ -391,6 +392,12 @@ mod tests {
                 "i promised jordan to review his draft",
                 "jordan",
                 "Review his draft",
+                None,
+            ),
+            (
+                "promised the old boss lady to look over the lease",
+                "ana",
+                "Look over the lease",
                 None,
             ),
             (

@@ -119,6 +119,7 @@ describe("people named in an answer", () => {
     const ng = (id: string) => ({ id, name: `${id} Ng`, nickname: "", other_names: ["Bean"], kind: "", relationships: [] });
     const other = (records: PersonRecord[]) => propose(parseAnswer("Bean"), "Bean", records).rows.map((r) => [r.linked, r.candidate?.id]);
     expect([other([ng("Bea")]), other([ng("Bea"), ng("Tom")])]).toEqual([[[true, "Bea"]], [[false, "Bea"]]]);
+    expect(other([ng("Tom"), { ...ng("Bea"), nickname: "bean", other_names: [] }])).toEqual([[true, "Bea"]]);
   });
 });
 

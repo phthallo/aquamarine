@@ -242,39 +242,57 @@ describe("project form", () => {
     expect(server.state.projects[0].archived_at).toBeNull();
   });
 
-  it("saves other names once without the project's own name, and stays open over the limits", async () => {
-    const { store, server } = await storeWith({ projects: [{ id: "pr1", name: "Home", color: "blue", position: 0, archived_at: null, other_names: ["The Loft"] }] });
-    const closed = projectEditor(store, "pr1");
+  const withNames = async (other_names: string[]) => {
+    const made = await storeWith({ projects: [{ id: "pr1", name: "Home", color: "blue", position: 0, archived_at: null, other_names }] });
+    const closed = projectEditor(made.store, "pr1");
     await wait(0);
     const dialog = document.querySelector<HTMLElement>(".project-editor")!;
-    const chips = () => [...dialog.querySelectorAll("#project-other-names-field .chip")].map((c) => c.textContent);
-    const type = (text: string) => {
-      const input = dialog.querySelector<HTMLInputElement>("#project-other-names")!;
-      input.value = text;
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    const fields = () => [...dialog.querySelectorAll<HTMLInputElement>('[aria-label="Other name"]')];
+    const type = (field: HTMLInputElement, text: string) => { field.value = text; field.dispatchEvent(new Event("input", { bubbles: true })); };
+    const save = async () => {
+      dialog.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+      expect(await closed).toBe("pr1");
+      await made.store.flush();
+      return made.server.state.projects[0];
     };
-    const submit = () => dialog.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
-    const problem = () => dialog.querySelector(".form-error")?.textContent;
-    expect(chips()).toEqual(["The Loft"]);
+    return { ...made, closed, dialog, fields, type, save };
+  };
 
-    type("x".repeat(81));
-    submit();
-    await vi.waitFor(() => expect(problem()).toBe("Other names can have at most 80 characters."));
-    const remove = [...dialog.querySelectorAll<HTMLButtonElement>("#project-other-names-field .chip-remove")];
-    remove[remove.length - 1].click();
-    type(`${Array.from({ length: 20 }, (_, i) => `N${i}`).join(",")},`);
-    submit();
-    await vi.waitFor(() => expect(problem()).toBe("A project can have at most 20 other names."));
-    for (let i = 0; i < 20; i++) dialog.querySelector<HTMLInputElement>("#project-other-names")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true }));
-    expect(chips()).toEqual(["The Loft"]);
+  it("saves other names once without the project's own name, 20 at most", async () => {
+    const { dialog, fields, type, save } = await withNames(["The Loft", "Shed", ...Array.from({ length: 17 }, (_, i) => `N${i}`)]);
+    const add = () => [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Add a name");
+    const removes = () => [...dialog.querySelectorAll<HTMLButtonElement>('[aria-label="Remove this name"]')];
+    expect(fields().map((f) => [f.value, f.maxLength]).slice(0, 2)).toEqual([["The Loft", 80], ["Shed", 80]]);
 
-    for (const name of ["the loft", "HOME", "Кухня"]) type(name);
-    dialog.querySelector<HTMLInputElement>("#project-other-names")!.value = " Den";
-    submit();
-    expect(await closed).toBe("pr1");
-    await store.flush();
-    expect(server.state.projects[0].other_names).toEqual(["The Loft", "Кухня", "Den"]);
+    add()!.click();
+    expect([fields().length, document.activeElement, add()]).toEqual([20, fields()[19], undefined]);
+    removes()[1].click();
+    expect([fields().length, fields()[1].value, document.activeElement]).toEqual([19, "N0", removes()[1]]);
+    removes()[18].click();
+    expect(document.activeElement).toBe(add());
+    while (fields().length > 1) removes()[1].click();
+
+    for (const name of ["the loft", "HOME", " ", " Rosa,  Inc. ", "Кухня"]) {
+      add()!.click();
+      type(fields().at(-1)!, name);
+    }
+    expect((await save()).other_names).toEqual(["The Loft", "Rosa, Inc.", "Кухня"]);
+  });
+
+  it("leaves the other names alone that another device saved, unless they were changed here", async () => {
+    const { server, dialog, save } = await withNames(["The Loft"]);
+    server.state.projects[0].other_names = ["The Loft", "Added elsewhere"];
+    dialog.querySelector<HTMLButtonElement>('[role=radio][aria-label="Rose"]')!.click();
+    expect(await save()).toMatchObject({ color: "rose", other_names: ["The Loft", "Added elsewhere"] });
+  });
+
+  it("asks before it drops an added or removed name", async () => {
+    const { dialog, closed } = await withNames(["The Loft"]);
+    dialog.querySelector<HTMLButtonElement>('[aria-label="Remove this name"]')!.click();
+    dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();
+    const discard = await vi.waitFor(() => button(document.querySelector(".confirm")!, "Discard"));
+    discard.click();
+    expect(await closed).toBeNull();
   });
 
   it("stays open with the typed values and the reason when the server refuses a new project", async () => {

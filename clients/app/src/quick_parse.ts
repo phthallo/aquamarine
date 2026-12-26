@@ -8,6 +8,7 @@ import { intent_line, intent_readings, workflows_named } from "./wasm/aquamarine
 import { wasmLoaded, wasmReady } from "./wasm";
 import { dateOrder, type DateOrder } from "./date_phrases";
 import { dayOf, instant } from "./zone";
+import { byPosition } from "./store/shared";
 
 // What a line typed into the composer could be for, read by the server's
 // parser (crates/aquamarine-core/src/dates/intent.rs) built as WebAssembly,
@@ -66,7 +67,7 @@ export interface ReadContext {
 
 export function readContext(store: Store): ReadContext {
   const zone = store.timezone;
-  const projects = [...store.projects.values()].filter((p) => !p.archived_at).map((p) => ({ id: p.id, name: p.name, keyword: p.keyword ?? null, other_names: p.other_names ?? [] }));
+  const projects = [...store.projects.values()].filter((p) => !p.archived_at).sort(byPosition).map((p) => ({ id: p.id, name: p.name, keyword: p.keyword ?? null, other_names: p.other_names ?? [] }));
   return { today: dayOf(new Date(), zone), order: dateOrder(store.pref("date_format")), projects, zone };
 }
 

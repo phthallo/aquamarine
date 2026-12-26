@@ -917,20 +917,26 @@ fn page_rank(days: &str) -> String {
     )
 }
 
-/// The same order as `match_rank` for a title read in Rust that holds every
-/// word of the query or another form of it.
-fn rank_of(title: &str, query: &str) -> u8 {
+/// The same order as `match_rank` for a title and other names read in Rust
+/// that hold every word of the query or another form of it.
+fn rank_of(title: &str, others: &str, query: &str) -> u8 {
     let (title, query) = (title.to_lowercase(), query.to_lowercase());
+    let both = format!("{title}\n{}", others.to_lowercase());
+    let each = |text: &str| words(&query).iter().all(|word| text.contains(word));
     if title == query {
         0
     } else if title.starts_with(&query) {
         1
     } else if title.contains(&query) {
         2
-    } else if words(&query).iter().all(|word| title.contains(word)) {
+    } else if both.contains(&query) {
         3
-    } else {
+    } else if each(&title) {
         4
+    } else if each(&both) {
+        5
+    } else {
+        6
     }
 }
 
@@ -987,10 +993,7 @@ async fn matching_records(
 ) -> Result<Vec<Value>, ApiError> {
     let mut found = titled_records(conn, ws, at_rest, preferences, query, days, may_read).await?;
     // Stable: each collection's records are newest first already.
-    found.sort_by_key(|(title, others, _)| {
-        let others = others.lines().map(|name| rank_of(name, query));
-        others.fold(rank_of(title, query), u8::min)
-    });
+    found.sort_by_key(|(title, others, _)| rank_of(title, others, query));
     Ok(found
         .into_iter()
         .take(SEARCH_LIMIT as usize)
@@ -1000,9 +1003,10 @@ async fn matching_records(
 
 /// Extension records whose title field, as the manifest's `references`
 /// names it, and other names hold every word of `query` or another form of
-/// it, each with that title and those names, one a line, newest first within a collection. Only the enabled extensions
-/// the token may read are searched, and not their end-to-end encrypted
-/// collections, which the device searches. Each result carries the title and
+/// it, each with that title and those names, one a line, newest first within
+/// a collection. Only the enabled extensions the token may read are
+/// searched, and not their end-to-end encrypted collections, which the
+/// device searches. Each result carries the title and
 /// not the record's data.
 /// `may_read` says whether the caller may read an extension's records.
 pub(crate) async fn titled_records(
@@ -1227,9 +1231,9 @@ async fn search(
              ORDER BY {}, position, created_at LIMIT $3",
             projects::COLUMNS,
             filter.archive_clause(),
-            matches("name", "NULL"),
+            matches("name", projects::SEARCHED_NAMES),
             filter.clauses("projects", "Project"),
-            match_rank("name", "NULL")
+            match_rank("name", projects::SEARCHED_NAMES)
         ))
         .bind(ws.account_id)
         .bind(&pattern)

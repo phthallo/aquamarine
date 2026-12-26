@@ -2843,7 +2843,7 @@ impl DeviceNotes {
                 format!(
                     "<note id=\"{}\" title=\"{}\" updated_at=\"{}\">\n{}\n</note>",
                     note.id,
-                    note.title.replace('"', "'"),
+                    aquamarine_core::agent::attribute(&note.title),
                     note.updated_at.as_deref().unwrap_or(""),
                     note.body
                 )

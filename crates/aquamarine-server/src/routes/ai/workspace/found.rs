@@ -352,7 +352,8 @@ pub(in crate::routes::ai) async fn search(
             "projects",
             "read:projects",
             "Project",
-            "SELECT id, name AS title, NULL AS text, false AS daily FROM projects \
+            "SELECT id, name AS title, array_to_string(other_names, E'\\n') AS text, \
+             false AS daily FROM projects \
              WHERE account_id = $1 AND archived_at IS NULL ORDER BY position, created_at",
         ),
         (

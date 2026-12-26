@@ -1138,6 +1138,22 @@ describe("outbox", () => {
     expect(made.map((t) => [t.title, t.project_id ?? null, t.tags])).toEqual(want);
   });
 
+  // dates.rs `heading_context` has the same rows.
+  it.each([
+    [["garden", "allotment"], "garden"],
+    [["allotment", "garden"], "allotment"],
+    [["plain", "garden"], "garden"]
+  ])("files a heading under the first project whose own it is: %j", async (order, want) => {
+    const rows = { garden: { name: "Garden", keyword: null }, allotment: { name: "Allotment", keyword: "garden", other_names: ["Garden"] }, plain: { name: "Allotment", keyword: null, other_names: ["Garden"] } };
+    // Listed last first, as only the position says the order.
+    const projects = order.map((id, position) => ({ id, position, archived_at: null, ...rows[id] })).reverse();
+    const { store, server } = make({ projects }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    server.state.down = true;
+    const [task] = await store.capture("Garden\n- rake");
+    expect(task.project_id).toBe(want);
+  });
+
   it("keeps every line of a refused list capture as a draft, and sends the lines as they read once retried", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();

@@ -766,6 +766,7 @@ function editPage(record, everyone, draft) {
   const dates = p.dates || [];
   const pets = p.pets || [];
   const names = p.other_names || [];
+  const hadNames = draft ? draft.had_names : JSON.stringify(names);
   const { ui } = aquamarine;
   const errors = fieldErrors;
   const remove = (op, i, what) => `<button class="btn-quiet small" name="op" value="${op}:${i}" aria-label="Remove ${what}" title="Remove ${what}"><span class="ext-icon" data-icon="x"></span></button>`;
@@ -835,7 +836,8 @@ function editPage(record, everyone, draft) {
     remove("date_remove", i, "this date"))).join("") +
     `<div><button class="btn small" name="op" value="date_add"><span class="ext-icon" data-icon="plus"></span>Add a date</button></div>`;
   // Shown parts carry over a round trip, even while still empty.
-  const keep = [...shownParts].map((part) => `<input type="hidden" name="show[]" value="${escape(part)}">`).join("");
+  const keep = `<input type="hidden" name="had_names" value="${escape(hadNames)}">` +
+    [...shownParts].map((part) => `<input type="hidden" name="show[]" value="${escape(part)}">`).join("");
   const folded = [
     ...(!names.length ? [["name_add", "Other names"]] : []),
     ...(others.length && !has("introduced_by", p.introduced_by) ? [["show:introduced_by", "Introduced by"]] : []),
@@ -911,7 +913,7 @@ function formToDraft(f) {
   return {
     // The app strips a field called "name", since it would shadow form.name.
     name: text(f.full_name) || "",
-    nickname: text(f.nickname), other_names: list(f.other_name).map((name) => String(name ?? "")), pronouns: text(f.pronouns),
+    nickname: text(f.nickname), other_names: list(f.other_name).map((name) => String(name ?? "")), had_names: String(f.had_names ?? ""), pronouns: text(f.pronouns),
     birthday: dateFrom(list(f.birthday)[0], !!list(f.birthday_no_year).length) || null,
     job: text(f.job), company: text(f.company),
     how_met: text(f.how_met), notes: text(f.notes), food: text(f.food), introduced_by: text(f.introduced_by),
@@ -934,13 +936,15 @@ function formToDraft(f) {
 
 // The record to save.
 function draftToPerson(d) {
-  const { photo_pending, remove_photo, tags, show, ...person } = d;
+  const { photo_pending, remove_photo, tags, show, had_names, other_names, ...person } = d;
   const label = (s) => (s ? { label: s } : {});
   return {
     ...person,
     // Tags live on the record, not in data; null removes tags saved in data before 2.3.
     tags: null,
-    other_names: otherNames(person.other_names, person.name),
+    // Saved whole, so names not changed here would undo what another device
+    // saved since.
+    ...(JSON.stringify(other_names) !== had_names && { other_names: otherNames(other_names, person.name) }),
     close: d.close.kind ? withoutNulls(d.close) : null,
     contacts: d.contacts.filter((c) => c.value).map((c) => ({ type: c.type, value: c.value, ...label(c.label) })),
     socials: d.socials.filter((s) => s.handle).map((s) => ({ network: s.network, handle: s.handle, ...label(s.label) })),

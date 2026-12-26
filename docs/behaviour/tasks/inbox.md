@@ -55,7 +55,7 @@ When the server answers, the entry is replaced by the tasks it made. The text is
 
 - A text of one line makes one task. A leading bullet, number or check box mark is dropped.
 - A text of several lines makes one task per bullet line. Bullets are "-", "*", "•", "1." or "1)", and "[ ]" or "[x]". Lines without a bullet make no task in that case.
-- A line without a bullet directly above bullet lines is their heading, read without its leading "#"s and trailing ":". Each task under it, up to the next heading, goes to the project the heading names (by name, other name or keyword, ignoring case and emoji) unless its own line names a project; otherwise the heading becomes a tag on each, in tag form: lowercase words joined by "-", at most 40 characters ("# work stuff" gives `work-stuff`). A heading of only emoji or punctuation gives nothing. Other lines without a bullet, such as a heading with no list under it, are dropped.
+- A line without a bullet directly above bullet lines is their heading, read without its leading "#"s and trailing ":". Each task under it, up to the next heading, goes to the project the heading names (by name or keyword, or else by an other name that only one project has, ignoring case and emoji) unless its own line names a project; otherwise the heading becomes a tag on each, in tag form: lowercase words joined by "-", at most 40 characters ("# work stuff" gives `work-stuff`). A heading of only emoji or punctuation gives nothing. Other lines without a bullet, such as a heading with no list under it, are dropped.
 - A text of several lines with no bullet makes one task per line, at any number of lines.
 - Blank lines are ignored.
 

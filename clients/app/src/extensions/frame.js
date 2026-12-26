@@ -12,6 +12,7 @@
 import { problemOf } from "./field_problem.js";
 import { axisEnds } from "./chart_scale.js";
 import { cutLabel, tabForKey, watchTabs } from "../ui/tab_row.js";
+import { focusAddedRow, focusAfterRemove } from "../ui/repeat_rows.js";
 import { suggestionRows } from "./frame_suggest.js";
 
 var SVG = "http://www.w3.org/2000/svg";
@@ -1129,6 +1130,32 @@ export function runFrame(root, port, keys, own) {
     // Nothing inside a closed details can take focus.
     (el?.closest("details:not([open])")?.querySelector("summary") || el)?.focus({ preventScroll: true });
   };
+  // The rows of the forms' lists (.ext-repeat), by the button that removes
+  // each: its value says what it removes and which, such as "name_remove:0".
+  var removeButtons = () => [...root.querySelectorAll(".ext-repeat button[name]")].filter((b) => /:\d+$/.test(b.value));
+  var rowKind = (button) => button.value.replace(/\d+$/, "");
+  var ofKind = (kind) => removeButtons().filter((b) => rowKind(b) === kind);
+  // The rows there were when a button that adds or removes one was pressed.
+  var rowsPressed = null;
+  var pressRows = (button) => {
+    var rows = removeButtons();
+    var group = rows.includes(button) ? button.closest(".ext-repeat").parentElement : null;
+    var adds = group && [...group.querySelectorAll("button[name]")].find((b) => !b.closest(".ext-repeat"));
+    rowsPressed = {
+      counts: rows.reduce((counts, b) => counts.set(rowKind(b), (counts.get(rowKind(b)) || 0) + 1), new Map()),
+      removed: group && { kind: rowKind(button), at: ofKind(rowKind(button)).indexOf(button), add: adds?.value }
+    };
+  };
+  var focusRows = ({ counts, removed }) => {
+    if (removed) {
+      var add = [...root.querySelectorAll("button[name]")].find((b) => b.value === removed.add);
+      // Nothing inside a closed menu can take focus.
+      focusAfterRemove(ofKind(removed.kind), removed.at, add?.closest("details:not([open])")?.querySelector("summary") || add);
+      return;
+    }
+    var added = removeButtons().findLast((b) => ofKind(rowKind(b)).length > (counts.get(rowKind(b)) || 0));
+    if (added) focusAddedRow(added.closest(".ext-repeat"));
+  };
   // What stops the watchers of the page's ui.tabs rows.
   var tabRows = [];
   // The tab or the part of a More menu that has focus.
@@ -1439,6 +1466,8 @@ export function runFrame(root, port, keys, own) {
     tabRows = enhanceTabs(root, () => { if (drawn) suggested.draw(shownPath, true); });
     if (control) restoreControl(control);
     if (tabbed) focusTab(tabbed, samePage);
+    if (rowsPressed && samePage) focusRows(rowsPressed);
+    rowsPressed = null;
     var results = root.querySelector("[data-results]")?.dataset.results || "";
     if (status.textContent !== results) status.textContent = results;
     enhancePhotoInputs(root);
@@ -1485,6 +1514,7 @@ export function runFrame(root, port, keys, own) {
   var sentField = null;
   // `error`: why the app could not save the form, shown by its Save.
   function idle(n, error) {
+    rowsPressed = null;
     if (error && sent) {
       // A render during the save, such as one after a sync, dropped the text.
       if (!root.contains(sent) && sentField?.path === shownPath) {
@@ -1563,6 +1593,7 @@ export function runFrame(root, port, keys, own) {
     else if (m.t === "suggested-rows" || m.t === "decided" || m.t === "show-row") suggested.message(m, shownPath);
     else if (m.t === "suggested") { var done = waiting.get(m.id); waiting.delete(m.id); done?.(Array.isArray(m.options) ? m.options : []); }
     else if (m.t === "key") press(shortcutTarget(root, String(m.key), !!m.shift));
+    else if (m.t === "scrolled") root.style.setProperty("--scrolled", `${Number(m.top) || 0}px`);
     else if (m.t === "escape") closeLayer();
     else if (m.t === "pick") { var item = menuItems[m.index]; if (item && root.contains(item.el)) item.el.click(); }
     else if (m.t === "reveal") {
@@ -1698,6 +1729,8 @@ export function runFrame(root, port, keys, own) {
     submitted = true;
     failed = null;
     sent = form;
+    rowsPressed = null;
+    if (e.submitter?.value) pressRows(e.submitter);
     var typedIn = fieldInUse();
     sentField = typedIn?.el.form === form ? { ...typedIn, path: shownPath } : null;
     var n = act({ action: form.dataset.action, data: fields(form, e.submitter), confirm: confirmOf(form), form: true });

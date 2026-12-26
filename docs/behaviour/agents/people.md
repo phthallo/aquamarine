@@ -19,11 +19,11 @@ Within a note it reads the lines of prose. Headings, quotes, code blocks, indent
 A line mentions a person when it has:
 
 - their full name, or their first name or nickname, in any case, with or without a possessive `'s` or `’s`;
-- one of their other names, whole: "The Boss" is not "the";
+- one of their other names, whole and of any length: "The Boss" is not "the";
 - their first name with one typo, for names of 5 or more letters: the same first letter, written with a capital and not at the start of a sentence;
 - `@` and their first name, or a link to their record (`people/<id>`, as `[@Maya](aquamarine:people/<id>)` writes it).
 
-A first name that two people share names neither of them. Writing the full name settles it.
+A first name that two people share names neither of them. Writing the full name settles it. A person's whole full name or nickname comes before the same words as another person's other name: "Met Bea Yew" mentions Bea Yew, not somebody also called that. A first name alone doesn't: when it is another person's other name too, it names neither.
 
 First names that are also ordinary words, such as Will, Mark, May, Rose and An, count only when written with a capital and not at the start of a sentence. "Will call the bank" mentions no one, while "Talked to Will" does. A month name used as a date, as in "in May" or "May 3", mentions no one either. Day and month names never match a name by a typo, so "Friday" isn't Frida.
 

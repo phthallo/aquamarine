@@ -119,14 +119,14 @@ export abstract class StoreSearch extends StoreNotifications {
     const days = this.dailyNotesOn(q, notes);
     const pages = notes.filter((p) => hit(p.title, p.body) || days.has(p.id));
     const tasks = [...this.tasks.values()].filter((t) => hit(t.title, t.notes) && passes(filters, "tasks", t));
-    const projects = [...this.projectList, ...this.archivedProjects].filter((p) => hit(p.name) && passes(filters, "projects", p));
+    const projects = [...this.projectList, ...this.archivedProjects].filter((p) => hit(p.name, p.other_names?.join("\n")) && passes(filters, "projects", p));
     const routines = [...this.routineList, ...this.archivedRoutines].filter((r) => hit(r.name) && passes(filters, "routines", r));
     const events = this.cachedEvents().filter((e) => !e.locked && hit(e.title, e.location) && passes(filters, "events", e));
     return {
       query: query.trim(),
       pages: byMatch(q, pages, (p) => [p.title, p.body], byRecent, days),
       tasks: byMatch(q, tasks, (t) => [t.title, t.notes], openFirst),
-      projects: byMatch(q, projects, (p) => [p.name], byPosition),
+      projects: byMatch(q, projects, (p) => [p.name, p.other_names?.join("\n")], byPosition),
       routines: byMatch(q, routines, (r) => [r.name], byPosition),
       events: byMatch(q, events, eventFields, latestStart),
       records: []

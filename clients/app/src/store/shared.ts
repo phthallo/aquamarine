@@ -409,16 +409,16 @@ export function captureLines(text: string): { text: string; heading: string | nu
 const tagSlug = (text: string) =>
   [...(text.toLowerCase().match(/[\p{Alphabetic}\p{N}_]+/gu) ?? []).join("-")].slice(0, 40).join("").replace(/-+$/, "");
 // The server's `heading_context`: the project a heading names, or its tag.
-export function headingContext(heading: string | null, projects: Iterable<Project>): { project_id: string } | { tag: string } | null {
+// `projects` are the active ones in their order. The first whose own name or
+// keyword it is comes before the only one with it as another name.
+export function headingContext(heading: string | null, projects: Project[]): { project_id: string } | { tag: string } | null {
   if (!heading) return null;
   const slug = tagSlug(heading);
   const lower = heading.toLowerCase();
   const called = (name: string) => name.toLowerCase() === lower || (slug && tagSlug(name) === slug);
-  const active = [...projects].filter((p) => !p.archived_at);
-  const others = active.filter((p) => !called(p.name) && p.other_names?.some(called));
-  const own = active.filter((p) => called(p.name) || (slug && p.keyword === slug));
-  // Another name that a second project has too names neither.
-  const named = !others.length ? own[0] : active.find((p) => slug && p.keyword === slug) ?? (own.length + others.length === 1 ? others[0] : undefined);
+  const own = projects.find((p) => called(p.name) || (slug && p.keyword === slug));
+  const others = own ? [] : projects.filter((p) => p.other_names?.some(called));
+  const named = own ?? (others.length === 1 ? others[0] : undefined);
   if (named) return { project_id: named.id };
   return slug ? { tag: slug } : null;
 }
