@@ -151,8 +151,9 @@ export interface Workspace {
 // they go and which tab they belong to. Dropping on a leaf's edge splits
 // it; dropping on its middle adds a tab.
 // `lead` is drawn first in the main view's tab strip while that strip
-// starts at the workspace's left edge.
-export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = false, lead }: { onTabChange: () => void; restoreTab?: boolean; lead?: () => JSX.Element }): Workspace {
+// starts at the workspace's left edge. `closeOver` closes what shows above a
+// full screen pane, and answers whether there was anything.
+export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = false, lead, closeOver }: { onTabChange: () => void; restoreTab?: boolean; lead?: () => JSX.Element; closeOver?: () => boolean }): Workspace {
   const main = document.createElement("div");
   main.className = "main";
   const el = document.createElement("div");
@@ -1224,7 +1225,13 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         widgetPicker.querySelector("button")?.focus();
         return true;
       }
-      if (e.key === "Escape" && full()) { e.preventDefault(); setFull(null); return true; }
+      if (e.key === "Escape" && full()) {
+        e.preventDefault();
+        // A held key only does the first step. A drag ends on its own listener,
+        // which runs after this one.
+        if (!e.repeat && !dragging() && !closeOver?.()) setFull(null);
+        return true;
+      }
       // A bar that the pointer opened covers part of its widget, so Escape
       // closes it until the pointer leaves (WCAG 1.4.13).
       if (e.key === "Escape") {

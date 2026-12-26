@@ -11,6 +11,7 @@ import { keysFor } from "../src/collection_keys";
 import { preload } from "./preload";
 import { isoDate } from "../src/format";
 import { setAskMode } from "../src/ask_mode";
+import { begin, dragging } from "../src/dnd";
 // The app loads its screens with a dynamic import.
 beforeAll(() => preload("screens/today", "screens/views", "screens/calendar", "screens/pages"));
 
@@ -479,6 +480,203 @@ describe("the AI beside what it is about, on a wide window", () => {
     await wait(50);
     expect(document.querySelector(".ai-card[data-folded]")).not.toBeNull();
     store.stop();
+  });
+
+  // Today in the main pane, shown full screen, with one answered card open.
+  async function overFullPane() {
+    const opened = await open("today");
+    fireEvent.click(button(document.querySelector(".main-leaf")!, "Full screen"));
+    const thread = opened.store.ai.branch({ anchor: ".today-tray .composer", route: "today" });
+    await opened.store.ai.ask("what is first", { screen: "today" }, thread.id);
+    const card = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-card") ?? Promise.reject(new Error("no card")));
+    await wait(50);
+    (document.activeElement as HTMLElement | null)?.blur();
+    return { ...opened, card };
+  }
+  const isFull = () => !!document.querySelector(".leaf.full");
+  const pressEscape = () => fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+
+  it.each([
+    ["nowhere", () => null],
+    ["in the card's field", () => document.querySelector<HTMLElement>(".ai-card textarea")],
+    ["on the card", () => document.querySelector<HTMLElement>(".ai-card")],
+    ["in Today's write box", () => document.querySelector<HTMLElement>(".today-tray textarea")],
+    ["on a pane tab", () => document.querySelector<HTMLElement>(".main-leaf [role=tab]")],
+    ["on the pane's Full screen button", () => document.querySelector<HTMLElement>(".main-leaf .full-toggle")],
+    ["on the pill's crosshair", () => document.querySelector<HTMLElement>(".ai-pill-ask .ai-knob")]
+  ])("over a full screen pane, Escape with the focus %s closes the open card and the next one leaves full screen", async (_, focused) => {
+    const { store } = await overFullPane();
+    const at = focused();
+    at?.focus();
+    expect(document.activeElement).toBe(at ?? document.body);
+    pressEscape();
+    await vi.waitFor(() => expect(document.querySelector(".ai-card")).toBeNull());
+    expect(isFull()).toBe(true);
+    pressEscape();
+    expect(isFull()).toBe(false);
+    store.stop();
+  });
+
+  it("over a full screen pane without a write box, Escape in the card closes it and the next one leaves full screen", async () => {
+    const { store } = await open("inbox");
+    fireEvent.click(button(document.querySelector(".main-leaf")!, "Full screen"));
+    fireEvent.focusIn(content().querySelector('[data-ref="task:t1"]')!);
+    fireEvent.keyDown(document.querySelector(".ai-pill-ask .ai-knob")!, { key: "Enter" });
+    await wait();
+    expect(document.activeElement).toBe(document.querySelector(".ai-card textarea"));
+    pressEscape();
+    await vi.waitFor(() => expect(document.querySelector(".ai-card")).toBeNull());
+    expect(isFull()).toBe(true);
+    pressEscape();
+    expect(isFull()).toBe(false);
+    store.stop();
+  });
+
+  it("over a full screen pane, Escape with the focus on a row closes the open cards one by one, and a held one stops after the first", async () => {
+    const { store } = await open("inbox");
+    fireEvent.click(button(document.querySelector(".main-leaf")!, "Full screen"));
+    const row = content().querySelector<HTMLElement>('[data-ref="task:t1"]')!;
+    for (const text of ["what is first", "what is next"]) {
+      const thread = store.ai.branch({ anchor: '[data-ref="task:t1"]' });
+      await store.ai.ask(text, { screen: "inbox" }, thread.id);
+    }
+    const cards = () => document.querySelectorAll(".ai-card").length;
+    await vi.waitFor(() => expect(cards()).toBe(2));
+    await wait(50);
+    row.focus();
+    expect(document.activeElement).toBe(row);
+    for (const left of [1, 0]) {
+      pressEscape();
+      await vi.waitFor(() => expect(cards()).toBe(left));
+      fireEvent.keyDown(document.activeElement!, { key: "Escape", repeat: true });
+      await wait();
+      expect([cards(), isFull()]).toEqual([left, true]);
+    }
+    pressEscape();
+    expect(isFull()).toBe(false);
+    store.stop();
+  });
+
+  it("over a full screen pane, Escape during a drag only ends the drag", async () => {
+    const { store, card } = await overFullPane();
+    begin({ type: "task", task_id: "t1" }, "Task");
+    pressEscape();
+    expect(dragging()).toBeNull();
+    expect([document.querySelector(".ai-card"), isFull()]).toEqual([card, true]);
+    store.stop();
+  });
+
+  it.each([
+    ["nowhere", () => null],
+    ["on a pane tab", () => document.querySelector<HTMLElement>(".main-leaf [role=tab]")]
+  ])("over a full screen pane, Escape with the focus %s focuses a card with unsent text instead of closing it", async (_, focused) => {
+    const { store, card } = await overFullPane();
+    fireEvent.input(card.querySelector("textarea")!, { target: { value: "and then" } });
+    focused()?.focus();
+    pressEscape();
+    expect(document.activeElement).toBe(card);
+    expect([document.querySelector(".ai-card"), isFull()]).toEqual([card, true]);
+    store.stop();
+  });
+
+  it("Escape leaves full screen at once when the only card is folded, from another screen", async () => {
+    const { store, card } = await overFullPane();
+    location.hash = "#/inbox";
+    await vi.waitFor(() => expect(card.hasAttribute("data-folded")).toBe(true));
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(isFull()).toBe(true);
+    pressEscape();
+    expect(isFull()).toBe(false);
+    expect(document.querySelector(".ai-card[data-folded]")).toBe(card);
+    store.stop();
+  });
+
+  it("Escape in the AI chat widget's box leaves its full screen", async () => {
+    const layout = { tabs: [{ route: "inbox" }], active: 0, root: { type: "split", dir: "row", sizes: [2, 1], children: [{ type: "main" }, { type: "leaf", widgets: [{ kind: "ai-chat" }], active: 0 }] } };
+    const { store } = await open("inbox", { preferences: { layout } });
+    const box = await vi.waitFor(() => document.querySelector<HTMLTextAreaElement>(".ai-chat textarea") ?? Promise.reject(new Error("no chat")));
+    fireEvent.click(button(box.closest(".leaf")!, "Full screen"));
+    expect(box.closest(".leaf.full")).not.toBeNull();
+    box.focus();
+    pressEscape();
+    expect(isFull()).toBe(false);
+    store.stop();
+  });
+
+  it("a card about something a full screen pane covers waits by the pill with no line, and goes back beside it after", async () => {
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.matches('[data-ref="task:t1"]') ? new DOMRect(300, 200, 200, 30) : this.matches(".ai-pill-ask") ? new DOMRect(900, 700, 36, 36) : new DOMRect();
+    });
+    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".ai-card") ? 300 : 0; });
+    try {
+      const layout = { tabs: [{ route: "inbox" }], active: 0, root: { type: "split", dir: "row", sizes: [2, 1], children: [{ type: "main" }, { type: "leaf", widgets: [{ kind: "week" }], active: 0 }] } };
+      const { store } = await open("inbox", { preferences: { layout } });
+      fireEvent.focusIn(content().querySelector('.main-leaf [data-ref="task:t1"]')!);
+      fireEvent.keyDown(document.querySelector(".ai-pill-ask .ai-knob")!, { key: "Enter" });
+      await wait(50);
+      const place = () => document.querySelector<HTMLElement>(".ai-card")!.style.transform;
+      const line = () => document.querySelector(".ai-wires .line")!.getAttribute("d");
+      const beside = place();
+      expect(line()).toBeTruthy();
+
+      const toggle = button(document.querySelector(".leaf:not(.main-leaf)")!, "Full screen");
+      fireEvent.click(toggle);
+      await wait(50);
+      expect(document.querySelector(".ai-card")!.hasAttribute("data-folded")).toBe(false);
+      expect(line()).toBeFalsy();
+      expect(place()).not.toBe(beside);
+
+      fireEvent.click(toggle);
+      await wait(50);
+      expect(line()).toBeTruthy();
+      expect(place()).toBe(beside);
+      store.stop();
+    } finally {
+      rect.mockRestore();
+      width.mockRestore();
+    }
+  });
+
+  it("Ctrl+J opens the pill when a full screen pane covers Today's write box", async () => {
+    const layout = { tabs: [{ route: "today" }], active: 0, root: { type: "split", dir: "row", sizes: [2, 1], children: [{ type: "main" }, { type: "leaf", widgets: [{ kind: "week" }], active: 0 }] } };
+    const { store } = await open("today", { preferences: { layout } });
+    fireEvent.click(button(document.querySelector(".leaf:not(.main-leaf)")!, "Full screen"));
+    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+    await wait();
+    expect(document.activeElement).toBe(document.querySelector(".ai-pill-ask textarea"));
+    store.stop();
+  });
+
+  it("the pill moves off Today's write box as soon as a side pane leaves full screen", async () => {
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.matches(".ai-pill-ask") ? new DOMRect(500, 690, 440, 42) : this.matches(".today-tray .composer") ? new DOMRect(100, 680, 600, 60) : new DOMRect();
+    });
+    try {
+      const layout = { tabs: [{ route: "today" }], active: 0, root: { type: "split", dir: "row", sizes: [2, 1], children: [{ type: "main" }, { type: "leaf", widgets: [{ kind: "week" }], active: 0 }] } };
+      const { store } = await open("today", { preferences: { layout } });
+      fireEvent.click(button(document.querySelector(".leaf:not(.main-leaf)")!, "Full screen"));
+      fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+      await wait();
+      expect(document.activeElement).toBe(document.querySelector(".ai-pill-ask textarea"));
+      const bottom = () => document.querySelector<HTMLElement>(".ai-pill-ask")!.style.getPropertyValue("--ai-pill-bottom");
+      expect(bottom()).toBe("");
+      // jsdom always matches :placeholder-shown, so the pill keeps the focus instead of a draft.
+      fireEvent.click(button(document.querySelector(".leaf.full")!, "Full screen"));
+      expect(isFull()).toBe(false);
+      expect(bottom()).toBe(`${innerHeight - 680 + 8}px`);
+      store.stop();
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
+  it("draws the cards, their lines and the pill over a full screen pane and under the phone drawer", () => {
+    const css = (file: string) => readFileSync(resolve(__dirname, "../src/styles", file), "utf8");
+    const z = (name: string) => Number(css("application.css").match(new RegExp(`--z-${name}: (\\d+)`))![1]);
+    const above = Number(css("app/shell.css").match(/\.leaf\.full \{[^}]*z-index: calc\(var\(--z-fixed\) \+ (\d+)\)/)![1]);
+    expect(z("ai")).toBeGreaterThan(z("fixed") + above);
+    expect(z("ai")).toBeLessThan(z("drawer"));
+    for (const name of ["ai-wires", "ai-pill-ask", "ai-card"]) expect(css("ai_anchored.css")).toMatch(new RegExp(`^\\.${name} \\{[^}]*z-index: var\\(--z-ai\\)`, "m"));
   });
 
   it("Ctrl+J again leaves ask mode in an empty write box, and keeps it while the box has words", async () => {
