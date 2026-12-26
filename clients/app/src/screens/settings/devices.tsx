@@ -1,17 +1,19 @@
 import { createSignal, onMount, For, Show } from "solid-js";
 import type { Store } from "../../store";
-import type { AgentAccess, AiAction, Device } from "../../types";
+import type { AccessEdit, AgentAccess, AiAction, Device } from "../../types";
 import { AddRow } from "~/ui/add-row";
 import { Button } from "~/ui/button";
 import { Switch, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
-import { attempt, errorText } from "../../notify";
+import { ApiError } from "../../api";
+import { dropped } from "../../keep_focus";
+import { attempt, errorText, notice } from "../../notify";
 import { fmtDate, fmtRelative } from "../../format";
 import { shownSummary } from "../../ai_session";
 import { CORE, keysFor } from "../../collection_keys";
 import { hostFor } from "../../extensions/hosts";
 import { confirm } from "../confirm";
 import { openExternal } from "../../platform";
-import { AccessFields, accessWords, LevelControl, reachesNothing } from "./agent_access";
+import { AccessFields, accessWords, edited, LevelControl, reachesNothing } from "./agent_access";
 import { removeItem, Row, Secret, SettingsList, SwitchRow, undoAdd, useLoad, usePaging } from "./row";
 
 const SHARES = "Lets an MCP client with this token see the screen you are on, your Now task and what changed since you were last here";
@@ -140,7 +142,7 @@ export function Devices(props: { store: Store }) {
   async function shareContext(d: Device, on: boolean) {
     setAsked({ ...asked(), [d.id]: on });
     await attempt(async () => {
-      await api().shareContext(d.id, on);
+      await whileSignedIn(d, () => api().shareContext(d.id, on));
       d.share_context = on;
       // Shows it when "Try again" in the failure note got this answer.
       setAsked({ ...asked() });
@@ -149,42 +151,71 @@ export function Devices(props: { store: Store }) {
     if (asked()[d.id] === on) setAsked({ ...asked(), [d.id]: undefined });
   }
 
-  // What was chosen for an agent, which its row shows at once. The device
-  // keeps its object, as above, and the answer isn't read back: the server
-  // may word the same access by another main level.
-  const [chosen, setChosen] = createSignal<Record<string, AgentAccess | undefined>>({});
-  const accessOf = (d: Device) => chosen()[d.id] ?? d.access!;
+  // What was changed for an agent and has no answer yet, oldest first. Its
+  // row shows them at once, on what the server last answered. The device
+  // keeps its object, as above.
+  type Change = { device: Device; access?: AccessEdit; idleDays?: number };
+  const [unsaved, setUnsaved] = createSignal<Change[]>([]);
+  const changesOf = (d: Device) => unsaved().filter((c) => c.device === d);
+  const accessOf = (d: Device) => changesOf(d).reduce((access, c) => (c.access ? edited(access, c.access) : access), d.access!);
+  // Full access has none, so a change of level can bring it or take it.
+  const idleDays = (d: Device) => changesOf(d).reduce((days, c) => c.idleDays ?? days, d.idle_days);
   // One at a time, so the last choice is the one that stays.
   let saving: Promise<unknown> = Promise.resolve();
-  function changeAccess(d: Device, access: AgentAccess) {
-    setChosen({ ...chosen(), [d.id]: access });
+  function change(change: Change) {
+    const d = change.device;
+    setUnsaved([...unsaved(), change]);
     saving = saving.then(async () => {
-      const saved = await attempt(async () => {
-        const { idle_days } = await api().changeAccess(d.id, access);
-        d.access = access;
-        d.idle_days = idle_days;
-        setChosen({ ...chosen() });
-      });
-      if (!saved && chosen()[d.id] === access) setChosen({ ...chosen(), [d.id]: undefined });
+      if (devices().includes(d)) await attempt(() => whileSignedIn(d, async () => {
+        if (change.access) {
+          const { access, idle_days } = await api().changeAccess(d.id, change.access);
+          Object.assign(d, { access, idle_days });
+        } else {
+          await api().setIdleDays(d.id, change.idleDays!);
+          d.idle_days = change.idleDays;
+        }
+      }));
+      setUnsaved(unsaved().filter((c) => c !== change));
     });
   }
 
-  // Full access has none, so a change of level can bring it or take it.
-  const idleDays = (d: Device) => (chosen(), d.idle_days);
-  async function setIdleDays(d: Device, select: HTMLSelectElement) {
-    const days = Number(select.value);
-    const saved = await attempt(async () => {
-      await api().setIdleDays(d.id, days);
-      d.idle_days = days;
-      select.value = String(days);
-    });
-    if (!saved) select.value = String(d.idle_days);
+  // Takes a row off the list when the server no longer has its session.
+  async function whileSignedIn(d: Device, save: () => Promise<unknown>) {
+    try {
+      await save();
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 404)) throw e;
+      const focus = besideRow(d);
+      setDevices(devices().filter((x) => x !== d));
+      focus();
+      notice({ kind: "failed", text: `${label(d)} was already signed out.` });
+    }
+  }
+
+  // Each row's own control: an agent's line, or the Sign out of a plain row.
+  const controls = new Map<Device, HTMLElement>();
+  const own = (d: Device) => (el: HTMLElement) => { controls.set(d, el); };
+  // Focuses the row after `d`'s, or the one before, once `d`'s has gone.
+  function besideRow(d: Device) {
+    const group = controls.get(d)?.closest(".group");
+    const rows = [...controls.values()].filter((el) => el.isConnected && group?.contains(el))
+      .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    const at = rows.indexOf(controls.get(d)!);
+    return () => {
+      controls.delete(d);
+      const next = [...rows.slice(at + 1), ...rows.slice(0, Math.max(at, 0)).reverse()].find((el) => el.isConnected);
+      if (dropped()) (next ?? group?.querySelector<HTMLElement>(".add-row input"))?.focus();
+    };
   }
 
   async function signOut(d: Device) {
     const keyDevice = keys().identity?.devices.some((x) => x.id === d.id && x.approved);
     const body = keyDevice ? "This device was approved for the account key and may still hold it. To remove its access to encrypted data, revoke it under Settings, Encryption instead." : undefined;
-    await removeItem(d, setDevices, { title: `Sign out ${label(d)}?`, body, action: "Sign out" }, () => api().deleteDevice(d.id));
+    let focus = () => {};
+    await removeItem(d, setDevices, { title: `Sign out ${label(d)}?`, body, action: "Sign out" }, async () => {
+      await api().deleteDevice(d.id);
+      focus = besideRow(d);
+    }, () => focus());
   }
 
   // Signs a token that carries keys out and moves every collection it had a
@@ -221,17 +252,17 @@ export function Devices(props: { store: Store }) {
         <h2>Apps and tokens</h2>
         <SettingsList items={list() && apps()} error={error()} retry={load} empty="No device tokens" label="Apps and tokens">{(d) => d.access ? (
           <details class="agent">
-            <summary>
+            <summary ref={own(d)}>
               <span class="agent-name">
                 <span class="agent-label">{label(d)}</span>
                 <span class="hint">{d.last_used_at ? `used ${fmtRelative(d.last_used_at)}` : "never used"}</span>
               </span>
               <span class="hint">{accessWords(accessOf(d))}</span>
             </summary>
-            <AccessFields access={accessOf(d)} full={d.access.level === "full" || accessOf(d).level === "full"} keys={d.carries_keys} extension={(id) => extensionName(props.store, id)} onChange={(access) => changeAccess(d, access)} />
+            <AccessFields access={accessOf(d)} full={d.access.level === "full" || accessOf(d).level === "full"} keys={d.carries_keys} extension={(id) => extensionName(props.store, id)} onChange={(access) => change({ device: d, access })} />
             <Show when={idleDays(d) != null}>
               <Row label="Sign out when unused for" for={`idle-${d.id}`}>
-                <select id={`idle-${d.id}`} value={idleDays(d)} onChange={(e) => setIdleDays(d, e.currentTarget)}>
+                <select id={`idle-${d.id}`} value={idleDays(d)} onChange={(e) => change({ device: d, idleDays: Number(e.currentTarget.value) })}>
                   <For each={IDLE_DAYS}>{([days, name]) => <option value={days}>{name}</option>}</For>
                 </select>
               </Row>
@@ -258,12 +289,12 @@ export function Devices(props: { store: Store }) {
               <Show when={!d.current && d.carries_keys && d.collection_keys?.length && keys().desktop}>
                 <Button size="sm" variant="outline" onClick={() => revokeAndRekey(d)}>Replace keys</Button>
               </Show>
-              <Show when={!d.current}><Button size="sm" variant="outline" onClick={() => signOut(d)}>Sign out</Button></Show>
+              <Show when={!d.current}><Button ref={own(d)} size="sm" variant="outline" onClick={() => signOut(d)}>Sign out</Button></Show>
             </div>
           </Row>
         )}</SettingsList>
         <AddRow label="Add a device token" placeholder="Device name, such as Work laptop" maxLength={60} onAdd={add} details={() => (
-            <AccessFields access={adding()} full extension={(id) => extensionName(props.store, id)} onChange={setAdding} />
+            <AccessFields access={adding()} full extension={(id) => extensionName(props.store, id)} onChange={(edit) => setAdding(edited(adding(), edit))} />
         )} />
         {/* Under the add row, so the list above it stays where it was. */}
         <Show when={token()}>
@@ -277,7 +308,7 @@ export function Devices(props: { store: Store }) {
             <summary>Extension tokens ({extensions().length})</summary>
             <For each={extensions()}>{(d) => (
               <Row label={label(d)} hint={meta(props.store, d)} detail={areaList(props.store, d)}>
-                <Button size="sm" variant="outline" onClick={() => signOut(d)}>Sign out</Button>
+                <Button ref={own(d)} size="sm" variant="outline" onClick={() => signOut(d)}>Sign out</Button>
               </Row>
             )}</For>
           </details>
@@ -288,7 +319,7 @@ export function Devices(props: { store: Store }) {
           <h2>Browsers</h2>
           <For each={browsers()}>{(d) => (
             <Row label={label(d)} hint={meta(props.store, d)}>
-              <Show when={!d.current}><Button size="sm" variant="outline" onClick={() => signOut(d)}>Sign out</Button></Show>
+              <Show when={!d.current}><Button ref={own(d)} size="sm" variant="outline" onClick={() => signOut(d)}>Sign out</Button></Show>
             </Row>
           )}</For>
         </div>

@@ -1548,6 +1548,8 @@ fn device_refusals(env: &Env) -> Outcome {
         .same("/name", json!("x".repeat(60)))?;
     ws.post("/settings/devices", json!({ "name": "Workflow: Tidy" }))?
         .refused(422, "A token's name can't start with \"Workflow:\"")?;
+    ws.post("/settings/devices", json!({ "name": " web App\u{200b}" }))?
+        .refused(422, "A token's name can't be \"Web app\"")?;
     ws.post("/settings/devices", json!({ "name": "\u{1}" }))?
         .refused(422, "Name can't be blank")?;
     // Without scopes an extension's token would reach everything.

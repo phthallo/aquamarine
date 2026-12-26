@@ -84,9 +84,11 @@ pub const ALL_SCOPES: &[&str] = &[
 pub const OUTSIDE_SCOPES: &[&str] = &["run:workflows", "propose:workflows", "browser:tasks"];
 
 /// Whether an extension may not declare `scope`: one of [`OUTSIDE_SCOPES`],
-/// or a suggestion, which only an MCP client makes.
+/// or a suggestion, which only an MCP client makes, or an exception to one.
 pub fn outside_scope(scope: &str) -> bool {
-    OUTSIDE_SCOPES.contains(&scope) || scope.starts_with("suggest:")
+    OUTSIDE_SCOPES.contains(&scope)
+        || scope.starts_with("suggest:")
+        || scope.starts_with(EXCEPT_EXTENSION)
 }
 
 /// The scope that lets a token suggest what `change` lets one do; `None`
@@ -115,14 +117,23 @@ pub enum Grant {
 /// extension as `<scope>:<extension id>`.
 const EXTENSION_SCOPES: &[&str] = &["read:extensions", "write:extensions", "suggest:extensions"];
 
+/// `except:extensions:<id>`: the token's broad extension scopes don't reach
+/// this extension, only its narrow ones do.
+pub const EXCEPT_EXTENSION: &str = "except:extensions:";
+
 /// An extension's `theme.save`, which the app runs itself: no route takes
 /// it, so a token holding it can change nothing on the server.
 pub const THEME_SCOPE: &str = "write:settings:theme";
 
-/// A scope in `ALL_SCOPES`, `THEME_SCOPE`, or `read:extensions:<id>` or
-/// `write:extensions:<id>` for one extension's records.
+/// A scope in `ALL_SCOPES`, `THEME_SCOPE`, or one of `EXTENSION_SCOPES` or
+/// `except:extensions` narrowed to one extension's records.
 pub fn known_scope(scope: &str) -> bool {
-    ALL_SCOPES.contains(&scope) || scope == THEME_SCOPE || narrowed(scope).is_some()
+    ALL_SCOPES.contains(&scope)
+        || scope == THEME_SCOPE
+        || narrowed(scope).is_some()
+        || scope
+            .strip_prefix(EXCEPT_EXTENSION)
+            .is_some_and(crate::routes::extensions::routable)
 }
 
 /// The broad scope of a narrow extension scope.
@@ -138,6 +149,23 @@ fn narrowed(scope: &str) -> Option<&'static str> {
 /// The scope that covers one extension's records only.
 pub fn extension_scope(broad: &str, extension_id: &str) -> String {
     format!("{broad}:{extension_id}")
+}
+
+/// Whether a token with `scopes` holds `wanted`. A broad extension scope is
+/// held only where no `except:extensions:<id>` takes something away from it.
+pub fn holds(scopes: &[String], wanted: &str) -> bool {
+    let mut excepted = scopes
+        .iter()
+        .filter_map(|scope| scope.strip_prefix(EXCEPT_EXTENSION));
+    if let Some(broad) = narrowed(wanted) {
+        let own = excepted.any(|id| extension_scope(broad, id) == wanted);
+        return scopes.iter().any(|granted| {
+            covers(granted, wanted) && !(own && EXTENSION_SCOPES.contains(&granted.as_str()))
+        });
+    }
+    scopes.iter().any(|granted| covers(granted, wanted))
+        && (!EXTENSION_SCOPES.contains(&wanted)
+            || excepted.all(|id| holds(scopes, &extension_scope(wanted, id))))
 }
 
 /// Whether `granted` covers `wanted`: the same scope, or a broad extension
@@ -156,7 +184,7 @@ pub fn covers(granted: &str, wanted: &str) -> bool {
 /// "Scopes must be from …", naming the narrow extension scopes too.
 pub fn scopes_message() -> String {
     format!(
-        "Scopes must be from {}, read:extensions:<id>, suggest:extensions:<id> or write:extensions:<id>",
+        "Scopes must be from {}, read:extensions:<id>, suggest:extensions:<id>, write:extensions:<id> or except:extensions:<id>",
         ALL_SCOPES.join(", ")
     )
 }
@@ -192,6 +220,16 @@ pub(crate) fn token_name(raw: &str) -> Result<String, &'static str> {
     }
     if passes_for_workflow(&name) {
         return Err("A token's name can't start with \"Workflow:\"");
+    }
+    Ok(name)
+}
+
+/// The [`token_name`] of a token that someone makes. The web app's own token
+/// is known by its name, so no other takes it.
+pub(crate) fn new_token_name(raw: &str) -> Result<String, &'static str> {
+    let name = token_name(raw)?;
+    if name.eq_ignore_ascii_case(WEB_APP_NAME) {
+        return Err("A token's name can't be \"Web app\"");
     }
     Ok(name)
 }
@@ -614,7 +652,7 @@ impl Session {
     pub fn allows(&self, scope: &str) -> bool {
         self.scopes
             .as_ref()
-            .is_none_or(|scopes| scopes.iter().any(|s| covers(s, scope)))
+            .is_none_or(|scopes| holds(scopes, scope))
     }
 
     /// What this token may do with a tool that needs `scope`. Of the scopes
@@ -1093,6 +1131,22 @@ async fn resume_key_token(
     session.secret = Some(secret);
     mark_used(pool, &session, ip, now).await?;
     Ok(Some(session))
+}
+
+/// [`Session::writer`] of the session `id`; `None` once it is signed out.
+pub(crate) async fn writer_of(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<crate::changes::Writer>, sqlx::Error> {
+    let row = sqlx::query(&session_query("s.id = $1"))
+        .bind(id)
+        .fetch_optional(conn)
+        .await?;
+    let session = row.as_ref().map(session_from).transpose()?;
+    let now = Utc::now().naive_utc();
+    Ok(session
+        .filter(|session| !session.expired(now))
+        .map(|session| session.writer()))
 }
 
 /// Writes at most every ten minutes per address, without touching
@@ -1616,6 +1670,9 @@ mod tests {
             ("read:extensions:", false),
             ("read:extensions:a", false),
             ("read:extensions:people:x", false),
+            ("except:extensions:people", true),
+            ("except:extensions", false),
+            ("except:extensions:", false),
             ("read:notes:people", false),
             ("publish:notes:people", false),
         ] {

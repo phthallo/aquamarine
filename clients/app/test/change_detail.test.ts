@@ -66,6 +66,8 @@ describe("what a change's row says after its name", () => {
     ["a line suggested for a note, and the words it comes from", action("notes_upsert", { id: "n1", section: "Decisions", entries: ["We take Hall B"], source_text: "OK, Hall B it is." }), ["We take Hall B", "from “OK, Hall B it is.”"]],
     ["nothing for lines without a source", action("notes_upsert", { id: "n1", section: "Log", entries: ["Ran"] }), []],
     ["each changed field of a task", action("tasks_update", { id: "t1", due_on: "2026-11-05", priority: 2, blocked_by: ["t2"] }), ["Due tomorrow → Thu 5, No priority → Medium priority", "Blocked by none → Ask for a quote"]],
+    ["that a task's notes go", action("tasks_update", { id: "t1", notes: "" }), ["Notes removed"]],
+    ["that an event's description changes", action("events_update", { id: "e1", description: "Bring a mug" }), ["Description edited"]],
     ["that a task links to another record", action("tasks_update", { id: "t2", record_refs: ["people:p2"] }), ["Links changed"]],
     ["what a saved change set", action("tasks_update", { id: "t1", due_on: "2026-11-04" }, { status: "applied" }), ["Due tomorrow"]],
     ["the day of an extension's record", action("people_add_gift", { person_id: "p1", name: "Tea", given_on: "2026-11-04" }), ["Given on tomorrow"]],

@@ -1296,7 +1296,7 @@ export function movedEvent(action: AiAction, before: CalendarEvent): CalendarEve
   return { ...before, id: `ai-${action.id}`, title: str(a.title) || before.title, starts_at: str(a.starts_at) || before.starts_at, ends_at: str(a.ends_at) || before.ends_at, ...(typeof a.all_day === "boolean" && { all_day: a.all_day }) };
 }
 
-const CORE: Record<string, [string, string]> = {
+export const CORE: Record<string, [string, string]> = {
   tasks_create: ["Add", "task"], tasks_update: ["Change", "task"], tasks_complete: ["Complete", "task"], tasks_reopen: ["Reopen", "task"],
   tasks_pause: ["Pause", "task"], tasks_resume: ["Resume", "task"], tasks_unschedule: ["Unschedule", "task"], tasks_schedule: ["Plan", "task"],
   events_create: ["Add", "event"], events_update: ["Change", "event"], events_delete: ["Delete", "event"],

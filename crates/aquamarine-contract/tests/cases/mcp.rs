@@ -114,7 +114,12 @@ const ALL_TOOLS: &[&str] = &[
     "notes_edit_canvas",
 ];
 
-fn post(env: &Env, token: Option<&str>, account: Option<&str>, body: &str) -> Result<Resp, String> {
+pub(super) fn post(
+    env: &Env,
+    token: Option<&str>,
+    account: Option<&str>,
+    body: &str,
+) -> Result<Resp, String> {
     let bearer = token.map(|t| format!("Bearer {t}"));
     let mut headers = vec![
         ("Content-Type", "application/json"),

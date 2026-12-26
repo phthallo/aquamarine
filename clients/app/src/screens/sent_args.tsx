@@ -11,7 +11,7 @@ function named(key: string) {
 
 const isPlain = (value: unknown) => typeof value !== "object" || value === null;
 
-function asText(value: unknown): string {
+export function asText(value: unknown): string {
   if (value === null || value === undefined) return "None";
   if (typeof value === "string") return value || "Empty";
   if (typeof value === "boolean") return value ? "Yes" : "No";

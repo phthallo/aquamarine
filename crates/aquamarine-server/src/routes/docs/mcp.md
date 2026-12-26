@@ -66,6 +66,8 @@ Where a token may only suggest (`suggest:notes`, `suggest:tasks` and so on), a t
 
 Don't tell the person that it is done, and don't send it again. What the write would refuse is refused at once. End-to-end encrypted data takes no suggestions, because a waiting change is kept as readable text.
 
+One suggestion may hold 1 MB. Send longer text in smaller parts. For one person, 100 suggestions and 4 MB of them may wait at a time. After that, a new one is refused until the person has decided some.
+
 ## Workflows
 
 A client can reach the member's workflows only through two scopes the member gives it, and never runs or changes one they have not reviewed:

@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, onTestFinished } from "vitest";
 import { render, cleanup } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Devices } from "../src/screens/settings/devices";
+import { watchFocus } from "../src/focus_return";
+import { clearNote } from "../src/notify";
 
 afterEach(cleanup);
 
@@ -97,9 +99,9 @@ describe("sign-in and devices", () => {
     const chosen = (group: string) => claude.querySelector(`[role="group"][aria-label="${group}"] [aria-pressed="true"]`)?.textContent;
 
     press("Access", "Read");
-    await vi.waitFor(() => expect(sent).toEqual([{ level: "read", areas: { calendar: "read" } }]));
+    await vi.waitFor(() => expect(sent).toEqual([{ level: "read" }]));
     claude.querySelector<HTMLButtonElement>('[aria-label="Remove the exception for Calendar"]')!.click();
-    await vi.waitFor(() => expect(sent[1]).toEqual({ level: "read", areas: {} }));
+    await vi.waitFor(() => expect(sent[1]).toEqual({ areas: { calendar: null } }));
     expect(claude.isConnected && claude.open).toBe(true);
     expect(claude.querySelector("summary > .hint")!.textContent).toBe("Read");
 
@@ -111,7 +113,7 @@ describe("sign-in and devices", () => {
     await vi.waitFor(() => expect(chosen("Publishing")).toBe("None"));
     expect(sent).toHaveLength(2);
     press("Publishing", "Suggest");
-    await vi.waitFor(() => expect(sent[2]).toEqual({ level: "read", areas: { publishing: "suggest" } }));
+    await vi.waitFor(() => expect(sent[2]).toEqual({ areas: { publishing: "suggest" } }));
 
     refuse = true;
     press("Access", "Change");
@@ -151,6 +153,104 @@ describe("sign-in and devices", () => {
     [...phone.querySelectorAll("button")].find((b) => b.textContent === "Read")!.click();
     await vi.waitFor(() => expect(phone.querySelector("select")?.value).toBe("90"));
     store.stop();
+  });
+
+  // The Devices screen of `devices`, whose PATCHes wait for `answer` when it is given.
+  async function agents(devices: Record<string, unknown>[], answer?: () => Promise<void>) {
+    const server = fakeServer({ devices });
+    const sent: unknown[] = [];
+    const fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PATCH" && String(url).includes("/settings/devices/")) {
+        sent.push(JSON.parse(String(init.body)));
+        await answer?.();
+        if (!server.state.devices.some((d: { id: string }) => String(url).endsWith(d.id))) return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+      }
+      return server.fetch(String(url), init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const heading = document.body.appendChild(document.createElement("main"));
+    heading.innerHTML = "<h1>Settings</h1>";
+    const { container, findByText } = render(() => <Devices store={store} />, { container: heading.appendChild(document.createElement("div")) });
+    const stop = watchFocus();
+    onTestFinished(() => { stop(); store.stop(); heading.remove(); clearNote(); });
+    await findByText("Apps and tokens");
+    await vi.waitFor(() => expect(container.querySelector(".agent")).toBeTruthy());
+    const row = (name: string) => [...container.querySelectorAll<HTMLDetailsElement>("details.agent")].find((a) => a.querySelector(".agent-label")!.textContent === name)!;
+    const button = (name: string, text: string, group = "") => [...row(name).querySelectorAll<HTMLButtonElement>(`${group && `[role="group"][aria-label="${group}"] `}button`)].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === text)!;
+    return { server, sent, container, row, button };
+  }
+  const agent = (id: string, name: string, access: object, extra = {}) => device(id, "device", { name, access, idle_days: 90, ...extra });
+
+  it("sends only the change to an access that another device lowered since, and shows what the server then has", async () => {
+    const { server, sent, row, button } = await agents([agent("d1", "Claude", { level: "change", areas: { notes: "read" } })]);
+    row("Claude").open = true;
+    // On another device.
+    server.state.devices[0] = { ...server.state.devices[0], access: { level: "read", areas: { notes: "read" } } };
+    button("Claude", "None", "Notes").click();
+    await vi.waitFor(() => expect(row("Claude").querySelector("summary > .hint")!.textContent).toBe("Read, 1 exception"));
+    expect(sent).toEqual([{ access: { areas: { notes: "none" } } }]);
+    expect(server.state.devices[0].access).toEqual({ level: "read", areas: { notes: "none" } });
+  });
+
+  it("saves the choices of an agent one after the other, the days with the level, when answers are slow", async () => {
+    const answers: (() => void)[] = [];
+    const { server, sent, row, button } = await agents([agent("d1", "Claude", { level: "change", areas: {} })], () => new Promise((done) => { answers.push(done); }));
+    row("Claude").open = true;
+    const select = row("Claude").querySelector("select")!;
+    const pick = (value: string) => { select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); };
+    pick("30");
+    pick("0");
+    button("Claude", "Read", "Access").click();
+    await vi.waitFor(() => expect(sent).toEqual([{ idle_days: 30 }]));
+    expect(select.value).toBe("0");
+    for (let n = 1; n <= 3; n++) {
+      await vi.waitFor(() => expect(answers).toHaveLength(n));
+      expect([select.value, row("Claude").querySelector("summary > .hint")!.textContent]).toEqual(["0", "Read"]);
+      answers[n - 1]();
+    }
+    await vi.waitFor(() => expect(server.state.devices[0]).toMatchObject({ idle_days: 0, access: { level: "read", areas: {} } }));
+    expect(sent).toEqual([{ idle_days: 30 }, { idle_days: 0 }, { access: { level: "read" } }]);
+    expect(select.value).toBe("0");
+  });
+
+  it("takes an agent that was already signed out off the list and says so", async () => {
+    for (const choose of [
+      (row: HTMLElement) => { const select = row.querySelector("select")!; select.focus(); select.value = "0"; select.dispatchEvent(new Event("change", { bubbles: true })); },
+      (row: HTMLElement) => { const read = [...row.querySelectorAll<HTMLButtonElement>('[aria-label="Access"] button')].find((b) => b.textContent === "Read")!; read.focus(); read.click(); }
+    ]) {
+      const { server, sent, row } = await agents([agent("d1", "Claude", { level: "suggest", areas: {} }), agent("d2", "Cursor", { level: "read", areas: {} }, { created_at: "2026-11-01T10:00:00Z" })]);
+      row("Claude").open = true;
+      server.state.devices = server.state.devices.filter((d: { id: string }) => d.id !== "d1");
+      choose(row("Claude"));
+      await vi.waitFor(() => expect(row("Claude")).toBeUndefined());
+      expect(sent).toHaveLength(1);
+      expect(document.querySelector("#note")?.textContent).toContain("Claude was already signed out.");
+      expect(document.activeElement).toBe(row("Cursor").querySelector("summary"));
+    }
+  });
+
+  it("keeps the keyboard beside an exception that is removed and a device that is signed out", async () => {
+    const { row, button } = await agents([agent("d1", "Claude", { level: "change", areas: { notes: "read", tasks: "none" } }), agent("d2", "Cursor", { level: "read", areas: {} }, { created_at: "2026-11-01T10:00:00Z" }), agent("d3", "Goose", { level: "read", areas: {} }, { created_at: "2026-10-01T10:00:00Z" })]);
+    row("Claude").open = true;
+    const focused = () => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent;
+    const press = (el: HTMLElement) => { el.focus(); el.click(); };
+    press(button("Claude", "Remove the exception for Notes"));
+    await vi.waitFor(() => expect(focused()).toBe("Remove the exception for Tasks"));
+    press(button("Claude", "Remove the exception for Tasks"));
+    await vi.waitFor(() => expect(focused()).toBe("Add exception"));
+    const signOut = async (name: string) => {
+      press(button(name, "Sign out"));
+      const sure = await vi.waitFor(() => [...document.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button, [role=dialog] button")].find((b) => b.textContent === "Sign out") ?? Promise.reject(new Error("not asked")));
+      sure.click();
+      await vi.waitFor(() => expect(row(name)).toBeUndefined());
+    };
+    await signOut("Cursor");
+    await vi.waitFor(() => expect(document.activeElement).toBe(row("Goose").querySelector("summary")));
+    await signOut("Goose");
+    await vi.waitFor(() => expect(document.activeElement).toBe(row("Claude").querySelector("summary")));
+    await signOut("Claude");
+    await vi.waitFor(() => expect(focused()).toBe("Add a device token"));
   });
 
   it("turns Share context on for a token, and back off when the server refuses, with its list of areas left open", async () => {

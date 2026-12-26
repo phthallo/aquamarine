@@ -243,7 +243,11 @@ uncovered list: Rust answers its two 403 refusals, then 501.
 - [x] GET /api/v1/settings/devices
 - [x] POST /api/v1/settings/devices (without `key_token`)
 - [x] DELETE /api/v1/settings/devices/:id
-- [x] PATCH /api/v1/settings/devices/:id (`share_context`; the signed-in app only)
+- [x] PATCH /api/v1/settings/devices/:id (`share_context`;
+  `access` with `level`, `areas` or both, merged into what the token has, where
+  an area set to null is no exception any more; or `idle_days`, 30, 90, 365 or 0
+  for never. An agent already signed out for lack of use answers 404. The
+  signed-in app only. Cases `agent-access/*`)
 
 ### Unit 4: Projects
 
