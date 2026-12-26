@@ -1596,6 +1596,11 @@ impl Calls<'_> {
         let (pool, ws, run, reads) = (self.pool, self.ws, self.run, self.reads);
         // From here on, a `call_tool` is the call of the tool it names.
         let made: Vec<Call> = made.into_iter().map(|c| self.tools.meant(c)).collect();
+        self.seen.turn = made
+            .iter()
+            .filter(|call| call.name == "tasks_create")
+            .map(|call| call.input.clone())
+            .collect();
         let doing: Vec<_> = made
             .iter()
             .map(|call| {
@@ -3190,16 +3195,21 @@ async fn quick_task(
     conn: &mut PgConnection,
     ws: &Ws,
     run: &Run,
-    claimed: &mut Vec<usize>,
+    claimed: &mut Vec<(usize, String)>,
     line: Option<usize>,
     args: &Map<String, Value>,
+    turn: &[Value],
 ) -> Result<Quick, ApiError> {
     let ids = quick_ids(run);
     if ids.is_empty() {
         return Ok(Quick::Create);
     }
-    let parent = args.get("parent_id").filter(|id| params::present(id));
-    let parent = parent.map(|id| params::to_s(id).trim().to_owned());
+    let parent_of = |id: Option<&Value>| {
+        id.filter(|id| params::present(id))
+            .map(|id| params::to_s(id).trim().to_owned())
+            .map(|id| Uuid::parse_str(&id).map_or(id, |id| id.to_string()))
+    };
+    let parent = parent_of(args.get("parent_id"));
     let parent_id = parent.as_deref().and_then(|id| Uuid::parse_str(id).ok());
     let mut under = parent
         .as_ref()
@@ -3241,16 +3251,24 @@ async fn quick_task(
         .map(|task| task.as_ref().map(|task| task.title.as_str()))
         .collect();
     let lines = numbered_lines(run);
-    let Some(at) = pair_quick(&titles, &lines, claimed, &title, line, under) else {
+    let turn: Vec<_> = turn
+        .iter()
+        .filter(|made| parent.is_some() && parent_of(made.get("parent_id")) == parent)
+        .map(|made| {
+            let title = made.get("title").map(params::to_s).unwrap_or_default();
+            (title, made.get(toolbox::LINE).and_then(line_number))
+        })
+        .collect();
+    let Some(at) = pair_quick(&titles, &lines, claimed, &title, line, under, &turn) else {
         return Ok(Quick::Create);
     };
     let Some(task) = &saved[at] else {
         return Ok(Quick::Gone);
     };
-    if claimed.contains(&at) {
+    if claimed.iter().any(|(line, _)| *line == at) {
         return Ok(Quick::Same(task.id));
     }
-    claimed.push(at);
+    claimed.push((at, title));
     let mut changes = quick_changes(task, args, ws.zone);
     // `tasks_update` refuses all of a change that has a parent it can't take.
     let takes = match parent_id {
@@ -3342,49 +3360,108 @@ fn title_words(text: &str) -> Vec<String> {
 /// number, as the model can miscount. `under` is set for a subtask, to the
 /// line its parent was saved from, if any. The number of a subtask that the
 /// model adds can be its parent's, so there it counts only for a line
-/// written under the parent's.
+/// written under the parent's, and not when another task of `turn` is that
+/// line's. `turn` has the title and number of each subtask of the same parent
+/// that the model makes in this turn, this one too. `taken` has each line used
+/// so far, with the title of the model's task that it went to.
 fn pair_quick(
     saved: &[Option<&str>],
     lines: &[Line],
-    taken: &[usize],
+    taken: &[(usize, String)],
     title: &str,
     line: Option<usize>,
     under: Option<Option<usize>>,
+    turn: &[(String, Option<usize>)],
 ) -> Option<usize> {
     let title = title_words(title);
-    let same = |at: &usize| {
-        let texts = [saved[*at], lines.get(*at).map(|line| line.text)];
-        !title.is_empty()
+    let reads = |at: usize, words: &[String]| {
+        let texts = [saved[at], lines.get(at).map(|line| line.text)];
+        !words.is_empty()
             && texts
                 .iter()
                 .flatten()
-                .any(|text| title_words(text) == title)
+                .any(|text| title_words(text) == words)
+    };
+    let used = |at: &usize| taken.iter().any(|(line, _)| line == at);
+    // The model can make a call again after its task was renamed.
+    let again = |(_, by): &(usize, String)| title_words(by) == title;
+    let same =
+        |at: &usize| reads(*at, &title) || taken.iter().any(|one| one.0 == *at && again(one));
+    let used_by_other = |at: &usize, words: &[String]| {
+        taken
+            .iter()
+            .any(|(line, by)| line == at && title_words(by) != words)
     };
     let parent = under.flatten();
     let fits = |at: &usize| parent.is_none_or(|parent| is_under(lines, parent, *at));
     let named = line.and_then(|line| line.checked_sub(1));
     let numbered = named
-        .filter(|at| *at < lines.len() && !(taken.contains(at) && saved[*at].is_some()))
+        .filter(|at| *at < lines.len() && !(used(at) && saved[*at].is_some()))
         .filter(fits);
+    let turn: Vec<_> = turn
+        .iter()
+        .map(|(title, line)| {
+            (
+                title_words(title),
+                line.and_then(|line| line.checked_sub(1)),
+            )
+        })
+        .collect();
+    // Whether the turn has as many tasks with the words of line `at` as there
+    // are lines for them, without the tasks that `moved` is true for.
+    let all_read = |at: usize, moved: &dyn Fn(usize, &[String]) -> bool| {
+        turn.iter().any(|(words, _)| {
+            let free = |line: &usize| *line == at || fits(line) && !used_by_other(line, words);
+            let tasks = turn.iter().filter(|(other, named)| {
+                other == words && !named.is_some_and(|line| moved(line, words))
+            });
+            let texts = (0..lines.len()).filter(|line| free(line) && reads(*line, words));
+            reads(at, words) && tasks.count() >= texts.count()
+        })
+    };
+    // Whether another task of the turn is the one from line `at`. It isn't
+    // when its number is of a line that it can be from, as the model can swap
+    // two numbers.
+    let spoken_for = |at: usize| {
+        all_read(at, &|line, words| {
+            line != at
+                && line < lines.len()
+                && fits(&line)
+                && !used_by_other(&line, words)
+                && !reads(line, words)
+                && !all_read(line, &|_, _| false)
+        })
+    };
+    let numbered = numbered.filter(|at| same(at) || !spoken_for(*at));
+    // The line's task went to one that the model added in an earlier turn.
+    let lost = |at: &usize| {
+        parent.is_some()
+            && fits(at)
+            && used(at)
+            && !taken.iter().any(again)
+            && saved[*at].is_some_and(|now| title_words(now) != title)
+    };
     // A subtask can have a line's words without being it: when that line is
     // used already, or written under the line of another task.
     let apart = |at: &usize| {
         let own = parent.is_some_and(|parent| parent == *at || fits(at));
         let elsewhere = || parent.is_some() && (0..*at).any(|line| is_under(lines, line, *at));
-        under.is_some() && named != Some(*at) && !own && (taken.contains(at) || elsewhere())
+        under.is_some() && named != Some(*at) && !own && (used(at) || elsewhere())
     };
     let exact = (0..saved.len()).filter(same).filter(|at| !apart(at));
     let exact = exact.min_by_key(|at| {
         (
             parent == Some(*at),
             !fits(at),
-            taken.contains(at),
+            used(at),
+            lost(at),
             saved[*at].is_none(),
         )
     });
+    let exact = exact.filter(|at| !lost(at));
     numbered
         .filter(same)
-        .or(exact.filter(|at| !taken.contains(at)))
+        .or(exact.filter(|at| !used(at)))
         .or(numbered)
         .or(exact)
 }
@@ -3666,7 +3743,7 @@ async fn handle(
         }
         from_journal(&run.context, &mut args);
         let line = args.remove(toolbox::LINE).as_ref().and_then(line_number);
-        match quick_task(conn, ws, run, &mut seen.quick, line, &args).await? {
+        match quick_task(conn, ws, run, &mut seen.quick, line, &args, &seen.turn).await? {
             Quick::Create => {}
             Quick::Gone => return Ok(result(&call.id, QUICK_GONE, false)),
             Quick::Same(id) => {
@@ -5229,7 +5306,10 @@ struct NoteReads(HashMap<String, bool>);
 struct Seen {
     notes: NoteReads,
     made: sources::Made,
-    quick: Vec<usize>,
+    /// Each with the title of that call's task.
+    quick: Vec<(usize, String)>,
+    /// The input of each `tasks_create` of the turn being answered.
+    turn: Vec<Value>,
     fetches: usize,
     /// A `web_fetch` answered a page's text.
     fetched: bool,
@@ -6604,6 +6684,12 @@ mod tests {
         }
     }
 
+    /// Lines taken by tasks with the titles that they have in `saved`.
+    fn taken_as(saved: &[Option<&str>], taken: &[usize]) -> Vec<(usize, String)> {
+        let title = |at: usize| saved[at].unwrap_or_default().to_owned();
+        taken.iter().map(|at| (*at, title(*at))).collect()
+    }
+
     #[test]
     fn a_subtask_pairs_with_a_line_only_when_it_is_that_line() {
         let saved = [
@@ -6651,11 +6737,196 @@ mod tests {
         ];
         for (taken, title, line, under, expected) in cases {
             assert_eq!(
-                pair_quick(&saved, &lines, taken, title, line, under),
+                pair_quick(
+                    &saved,
+                    &lines,
+                    &taken_as(&saved, taken),
+                    title,
+                    line,
+                    under,
+                    &[]
+                ),
                 expected,
                 "{title:?} numbered {line:?} under {under:?}, taken {taken:?}"
             );
         }
+        // The turn's subtasks of the party, each with its number and the line
+        // it is from.
+        type Turn = &'static [(&'static str, Option<usize>, Option<usize>)];
+        let nested = "- [ ] plan party\n  - [ ] invite friends\n  - [ ] buy balloons";
+        let twins = "- [ ] plan party\n  - [ ] call mum\n  - [ ] call mum";
+        let turns: [(&str, Turn); 14] = [
+            (
+                nested,
+                &[
+                    ("Order cake", Some(2), None),
+                    ("Invite friends", Some(2), Some(1)),
+                ],
+            ),
+            (
+                nested,
+                &[
+                    ("Order cake", Some(2), None),
+                    ("Invite friends", None, Some(1)),
+                ],
+            ),
+            // The added one moved the numbers after it.
+            (
+                nested,
+                &[
+                    ("Order cake", Some(2), None),
+                    ("Invite friends", Some(3), Some(1)),
+                    ("Buy balloons", Some(4), Some(2)),
+                ],
+            ),
+            // Reworded and miscounted: no line is left for a new task.
+            (
+                nested,
+                &[
+                    ("Ask friends", Some(3), Some(2)),
+                    ("Buy balloons", Some(2), Some(1)),
+                ],
+            ),
+            (
+                nested,
+                &[
+                    ("Freunde einladen", Some(2), Some(1)),
+                    ("Buy balloons", Some(3), Some(2)),
+                ],
+            ),
+            (
+                nested,
+                &[
+                    ("Freunde einladen", Some(2), Some(1)),
+                    ("Ballons kaufen", Some(3), Some(2)),
+                ],
+            ),
+            (
+                twins,
+                &[
+                    ("Appeler maman", Some(2), Some(1)),
+                    ("Call mum", Some(3), Some(2)),
+                ],
+            ),
+            (
+                twins,
+                &[
+                    ("Appeler maman", Some(2), Some(1)),
+                    ("Call mum", None, Some(2)),
+                ],
+            ),
+            (
+                twins,
+                &[
+                    ("Order cake", Some(2), None),
+                    ("Call mum", Some(2), Some(1)),
+                    ("Call mum", Some(3), Some(2)),
+                ],
+            ),
+            // The first can be the reworded one of the two lines.
+            (
+                twins,
+                &[
+                    ("Appeler maman", Some(2), Some(1)),
+                    ("Call mum", Some(2), Some(2)),
+                ],
+            ),
+            (
+                "- [ ] plan party\n  - [ ] buy milk\n  - [ ] buy milk\n  - [ ] call mum",
+                &[
+                    ("Acheter du lait", Some(4), Some(3)),
+                    ("Buy milk", Some(3), Some(2)),
+                    ("Call mum", Some(2), Some(1)),
+                ],
+            ),
+            // Each line has its own task, one of them with more words.
+            (
+                twins,
+                &[
+                    ("Call mum", Some(2), Some(1)),
+                    ("Call mum about the cake", Some(3), Some(2)),
+                ],
+            ),
+            (
+                twins,
+                &[
+                    ("Call mum", Some(3), Some(2)),
+                    ("Call mum about the cake", Some(2), Some(1)),
+                ],
+            ),
+            (
+                twins,
+                &[
+                    ("Call mum", None, Some(1)),
+                    ("Call mum about the cake", Some(3), Some(2)),
+                ],
+            ),
+        ];
+        for (prompt, turn) in turns {
+            let lines = checkbox_lines(prompt);
+            let saved: Vec<Option<&str>> = lines.iter().map(|line| Some(line.text)).collect();
+            let told: Vec<_> = turn.iter().map(|(t, n, _)| (t.to_string(), *n)).collect();
+            let mut taken = taken_as(&saved, &[0]);
+            for (title, line, expected) in turn {
+                let at = pair_quick(&saved, &lines, &taken, title, *line, party, &told);
+                assert_eq!(at, *expected, "{title:?} of {turn:?}");
+                taken.extend(at.map(|at| (at, title.to_string())));
+            }
+        }
+        // The app saves the title without the date words. A line whose task was
+        // removed is still that line.
+        let dated = "- [ ] plan party\n  - [ ] call mum on monday\n  - [ ] call mum on friday";
+        let told = [
+            ("Call mum".to_string(), Some(2)),
+            ("Call mum about the cake".to_string(), Some(3)),
+        ];
+        for (prompt, last) in [(dated, Some("call mum")), (twins, None)] {
+            let lines = checkbox_lines(prompt);
+            let saved = [Some("plan party"), Some("call mum"), last];
+            let taken = [(0, "Plan party".to_string()), (1, "Call mum".to_string())];
+            assert_eq!(
+                pair_quick(&saved, &lines, &taken, &told[1].0, Some(3), party, &told),
+                Some(2),
+                "the last line of {prompt:?} has the task {last:?}"
+            );
+        }
+        // A subtask in a later turn than the one that took the line: the title
+        // of that one, what the line's task is called now, expected.
+        let lines = checkbox_lines(nested);
+        for (by, now, title, expected) in [
+            ("Order cake", Some("Order cake"), "Invite friends", None),
+            (
+                "Order cake",
+                Some("invite friends"),
+                "Invite friends",
+                Some(1),
+            ),
+            ("Order cake", None, "Invite friends", Some(1)),
+            // The member renamed the task, and the model repeats its call.
+            (
+                "Invite friends",
+                Some("Ask everyone"),
+                "Invite friends",
+                Some(1),
+            ),
+            ("Ask friends", Some("Ask everyone"), "Ask friends", Some(1)),
+        ] {
+            let saved = [Some("plan party"), now, Some("buy balloons")];
+            let taken = [(0, "Plan party".to_string()), (1, by.to_string())];
+            assert_eq!(
+                pair_quick(&saved, &lines, &taken, title, Some(2), party, &[]),
+                expected,
+                "{title:?} after {by:?}, whose task is now {now:?}"
+            );
+        }
+        // Its parent has the same words, but is not the subtask.
+        let lines = checkbox_lines("- [ ] call mum\n  - [ ] call mum\n  - [ ] buy milk");
+        let saved = [Some("call mum"), Some("Order cake"), Some("buy milk")];
+        let taken = [(1, "Order cake".to_string())];
+        assert_eq!(
+            pair_quick(&saved, &lines, &taken, "Call mum", Some(3), party, &[]),
+            Some(2)
+        );
         // Of two lines with the same words, the one under the parent.
         let lines = checkbox_lines(
             "- [ ] call mum\n- [ ] trip\n  - [ ] call mum\n- [ ] party\n  - [ ] call mum",
@@ -6669,7 +6940,15 @@ mod tests {
         ];
         for (parent, expected) in [(1, 2), (3, 4)] {
             assert_eq!(
-                pair_quick(&saved, &lines, &[], "Call mum", None, Some(Some(parent))),
+                pair_quick(
+                    &saved,
+                    &lines,
+                    &[],
+                    "Call mum",
+                    None,
+                    Some(Some(parent)),
+                    &[]
+                ),
                 Some(expected)
             );
         }
@@ -6738,7 +7017,15 @@ mod tests {
             let line_of = |text| Line { indent: 0, text };
             let lines: Vec<Line> = texts.iter().copied().map(line_of).collect();
             assert_eq!(
-                pair_quick(saved, &lines, taken, title, line, None),
+                pair_quick(
+                    saved,
+                    &lines,
+                    &taken_as(saved, taken),
+                    title,
+                    line,
+                    None,
+                    &[]
+                ),
                 expected,
                 "{title:?} numbered {line:?} of {saved:?}"
             );
