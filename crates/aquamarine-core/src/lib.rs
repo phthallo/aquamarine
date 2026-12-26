@@ -12,6 +12,7 @@ pub mod estimate;
 pub mod failure;
 #[cfg(feature = "dates")]
 pub mod ics;
+pub mod identity;
 pub mod ink;
 pub mod keys;
 pub mod labels;
