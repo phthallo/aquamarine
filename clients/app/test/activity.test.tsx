@@ -192,6 +192,30 @@ describe("Activity", () => {
     expect(rows()[0].querySelector("a.uc-record")).toBeNull();
   });
 
+  const three: Receipt = { ...added, count: 3, items: ["t1", "s1", "t2"].map((record_id) => ({ ...added.items[0], record_id })) };
+  it.each([
+    ["one added task", added, false, []],
+    ["one added task that another device gave a subtask", added, true, ["t1", "s1", "mine", "t2"]],
+    ["tasks added with a subtask", three, false, []],
+    ["tasks added with a subtask, one of which another device gave another", three, true, ["t1", "s1", "mine"]]
+  ])("deletes on Undo no subtask that the receipt didn't make: %s", async (_, receipt, given, left) => {
+    const { rows, store, server } = await open([receipt]);
+    const refused = vi.fn();
+    store.addEventListener("refused", (e) => refused((e as CustomEvent<string>).detail));
+    if (receipt === three || given) server.state.tasks.push({ id: "s1", title: "Find the card", status: "inbox", parent_id: "t1" });
+    await store.loadSubtasks("t1");
+    if (given) server.state.tasks.push({ id: "mine", title: "Mine", status: "inbox", parent_id: "t1" });
+    if (receipt === three || given) server.state.tasks.push({ id: "t2", title: "Pay rent", status: "inbox" });
+    await vi.waitFor(() => expect(buttons(rows()[0])).toEqual(["Undo"]));
+    rows()[0].querySelector<HTMLButtonElement>(".uc-act button")!.click();
+    await vi.waitFor(() => expect(buttons(rows()[0])).toEqual([]));
+    await store.saveNow(true);
+    await store.flush();
+    expect(server.state.tasks.map((t: { id: string }) => t.id)).toEqual(left);
+    expect(refused.mock.calls).toEqual(given ? [["This was edited after the change, so undo would lose that edit."]] : []);
+    expect(store.tasks.has("t1")).toBe(given);
+  });
+
   it("keeps its routes when a tab or link opens them, which unknown routes are not", () => {
     expect(["activity", "activity/task/t1"].map((r) => currentRoute(r).route)).toEqual(["activity", "activity/task/t1"]);
   });

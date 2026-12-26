@@ -136,6 +136,43 @@ describe("importers", () => {
     store.stop();
   });
 
+  it.each([["online", false], ["made offline", true]])("keeps on Undo %s a task that another device gave a subtask, with its steps and project", async (_, offline) => {
+    const server = fakeServer({ tasks: [], projects: [] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const project = (title: string, task: string) => ({ type: "project", attributes: { title, items: [{ type: "to-do", attributes: { title: task, "checklist-items": [{ type: "checklist-item", attributes: { title: `${task}: ask`, completed: true } }] } }] } });
+    const p = await read([file("things.json", JSON.stringify([project("Move house", "Book van"), project("Garden", "Buy seeds")]))]);
+    const plan = await toChangeSet(p, await store.importWorkspace());
+    const undo = undoApplied(store, await applyPlan(store, plan, plan.rows.map((r) => r.id)), "Added 2 tasks");
+    await store.flush();
+    const van = server.state.tasks.find((t: { title: string }) => t.title === "Book van");
+    const elsewhere = () => server.state.tasks.push({ id: "s1", title: "Mine", status: "inbox", parent_id: van.id });
+    // The person's own task in the project, and one another device moved out since.
+    const add = async (title: string) => (await store.createTask({ title, project_id: van.project_id })).id;
+    const [own, out] = [await add("Pack boxes"), await add("Call mum")];
+    await store.flush();
+    server.state.tasks.find((t: { title: string }) => t.title === "Call mum").project_id = null;
+    if (offline) server.state.down = true;
+    else elsewhere();
+    const { kept } = await undo();
+    if (offline) {
+      elsewhere();
+      // The try made offline may still be ending.
+      await store.flush();
+      server.state.down = false;
+    } else expect(kept).toBe(1);
+    await store.flush();
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["Book van", "Book van: ask", "Pack boxes", "Call mum", "Mine"]);
+    const [house] = server.state.projects;
+    expect(server.state.projects.map((x: { name: string }) => x.name)).toEqual(["Move house"]);
+    expect([...store.projects.values()].map((x) => x.name)).toEqual(["Move house"]);
+    expect(store.tasks.get(van.id)?.project_id).toBe(house.id);
+    await store.sync();
+    expect(store.tasks.get(store.serverId(own))?.project_id).toBe(house.id);
+    if (offline) expect(store.tasks.get(store.serverId(out))?.project_id).toBeNull();
+    store.stop();
+  });
+
   it("reads plain Markdown: UTF-16 and byte order marks, macOS file names made NFC, and what is not text skipped", async () => {
     const utf16 = new Uint8Array([0xff, 0xfe, ...[..."Café"].flatMap((c) => [c.charCodeAt(0), 0])]);
     const p = await read([zip({

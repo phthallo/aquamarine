@@ -2097,8 +2097,8 @@ async fn update(
     Ok(Json(body))
 }
 
-/// `DELETE /tasks/:id`. With `if_no_subtasks`, a task that has any is refused
-/// with 409.
+/// `DELETE /tasks/:id`. With `only_subtasks`, a list of ids, a task that has
+/// any other subtask is refused with 409.
 async fn destroy(
     ctx: Ctx<TasksController>,
     State(state): State<AppState>,
@@ -2115,10 +2115,18 @@ async fn destroy(
     {
         return Err(ApiError::not_found());
     }
-    if params.get("if_no_subtasks").and_then(params::boolean) == Some(true) {
+    if params.has("only_subtasks") {
+        // Anything but a list is refused: without the check, all would go.
+        let only: Vec<Uuid> = params
+            .list("only_subtasks")
+            .ok_or_else(params::bad_request)?
+            .iter()
+            .filter_map(|id| Uuid::parse_str(id.as_str()?).ok())
+            .collect();
         // A subtask being added holds its parent, so the check below sees it.
         lock_to_destroy(&mut tx, ws.account_id, task.id).await?;
-        if !below(&mut tx, ws.account_id, &[task.id]).await?.is_empty() {
+        let below = below(&mut tx, ws.account_id, &[task.id]).await?;
+        if below.iter().any(|id| !only.contains(id)) {
             return Err(ApiError::new(StatusCode::CONFLICT, EDITED_SINCE));
         }
     }

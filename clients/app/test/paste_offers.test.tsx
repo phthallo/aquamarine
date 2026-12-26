@@ -123,6 +123,32 @@ describe("paste offers", () => {
     t.done();
   });
 
+  it.each([["online", false], ["made offline", true]])("keep on Undo %s a task that another device gave a subtask, with its line", async (_, offline) => {
+    const before = "- book flights\n- pack charger";
+    const t = await setUp(before);
+    await t.open(before);
+    pick("2 tasks");
+    await vi.waitFor(() => expect(t.note.body).toContain("task-"));
+    await t.store.flush();
+    const linked = t.note.body.split("\n");
+    const task = fromNote(t.server.state.tasks).find((x) => x.title === "pack charger") as Made & { id: string };
+    const elsewhere = () => t.server.state.tasks.push({ id: "s1", title: "Mine", status: "inbox", parent_id: task.id });
+    if (offline) t.server.state.down = true;
+    else elsewhere();
+    await undoLast();
+    if (offline) {
+      expect(t.note.body).toBe(before);
+      elsewhere();
+      // The try made offline may still be ending.
+      await t.store.flush();
+      t.server.state.down = false;
+      await t.store.flush();
+    } else expect(document.getElementById("note")!.firstChild!.textContent).toBe("Undone, except 1 task edited since.");
+    expect(t.note.body).toBe(["- book flights", linked[1]].join("\n"));
+    expect(t.server.state.tasks.filter((x: { id: string; parent_id?: string }) => x.parent_id === task.id || fromNote([x as never]).length).map((x: Made) => x.title)).toEqual(["pack charger", "Mine"]);
+    t.done();
+  });
+
   it("make one task of a line that names several days", async () => {
     const t = await setUp("- pay rent friday, call mum monday\n- milk");
     await t.open("- pay rent friday, call mum monday\n- milk");

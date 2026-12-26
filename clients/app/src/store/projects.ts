@@ -30,10 +30,12 @@ export abstract class StoreProjects extends StoreImports {
   }
 
   // Tasks keep existing without the project; the server clears their project_id.
-  async deleteProject(id: string) {
+  // `unless`: tasks being deleted, and the project stays if the server
+  // refuses one of those.
+  async deleteProject(id: string, unless?: string[]) {
     this.projects.delete(id);
     for (const task of this.tasks.values()) if (task.project_id === id) this.tasks.set(task.id, { ...task, project_id: null });
-    this.enqueueDelete({ kind: "project.delete", id });
+    this.enqueueDelete({ kind: "project.delete", id, ...(unless?.length && { unless }) });
   }
 
   // Puts the active projects in the order of `ids`.

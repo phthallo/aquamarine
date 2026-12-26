@@ -1860,15 +1860,20 @@ export class CaptureChat {
       for (const message of messages) message.tasks = Math.max(0, message.tasks + by);
       for (const message of new Set(messages)) this.update(message);
     };
-    let undone: { message: CaptureMessage; task?: Task | undefined; pageId: string | null; rows: SuggestionDecision[] }[] = [];
+    let undone: { id: string; message: CaptureMessage; task?: Task | undefined; pageId: string | null; rows: SuggestionDecision[] }[] = [];
     notice({ text: said(lines.length), undo: { run: async () => {
       // A create still being sent would otherwise be dropped from the queue
       // here and saved on the server anyway.
       if (lines.some(({ id }) => isLocal(store.serverId(id)))) await store.flush();
       const { dismissLine } = await import("./quick_tasks");
       const before = lines.map((l) => ({ ...l, task: store.knownTask(store.serverId(l.id)) }));
-      const { kept } = await step.undo();
-      undone = before.filter(({ id }) => !store.knownTask(store.serverId(id))).map(({ message, line, task }) => ({ message, task, ...dismissLine(store, message, line, task) }));
+      const { kept } = await step.undo((ids) => {
+        const back = undone.filter((u) => ids.includes(u.id));
+        undone = undone.filter((u) => !back.includes(u));
+        for (const { pageId, rows } of back) if (pageId) removeDecisions(store, pageId, rows);
+        count(back.map((u) => u.message), 1);
+      });
+      undone = before.filter(({ id }) => !store.knownTask(store.serverId(id))).map(({ id, message, line, task }) => ({ id, message, task, ...dismissLine(store, message, line, task) }));
       count(undone.map((u) => u.message), -1);
       return new Partly(kept, said(undone.length));
     }, redo: async () => {

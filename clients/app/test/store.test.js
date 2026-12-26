@@ -1155,6 +1155,49 @@ describe("outbox", () => {
     expect(made.map((t) => store.draftError(t.id))).toEqual([null, null, null]);
   });
 
+  it.each([[false, []], [true, ["Pack", "Mine", "Charger"]]])("deletes a made task offline with its subtask not yet sent, whole or not at all: another device's subtask %s", async (given, left) => {
+    const server = fakeServer({ tasks: [] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const { id } = await store.createTask({ title: "Pack" });
+    await store.flush();
+    server.state.down = true;
+    const sub = await store.createTask({ title: "Charger", parent_id: id });
+    const refused = [];
+    const task = { id, subtasks: [sub.id] };
+    expect(await store.deleteMadeTasks([task], (t) => refused.push(t))).toEqual({ deleted: [task], refused: null });
+    if (given) server.state.tasks.push({ id: "s1", title: "Mine", status: "inbox", parent_id: store.serverId(id) });
+    // The try made offline may still be ending.
+    await store.flush();
+    server.state.down = false;
+    await store.flush();
+    expect(server.state.tasks.map((t) => t.title)).toEqual(left);
+    expect(refused).toEqual(given ? [task] : []);
+    if (given) expect((await store.loadSubtasks(store.serverId(id))).map((t) => t.title)).toEqual(["Mine", "Charger"]);
+    store.stop();
+  });
+
+  it.each([["during the Undo", false], ["after an Undo offline", true]])("deletes a made task when an older edit of the original is refused %s, and the Undo's own write is not", async (_, offline) => {
+    const event = { id: "e1", title: "Standup", starts_at: "2026-11-02T10:00:00Z", ends_at: "2026-11-02T11:00:00Z", source: "aquamarine" };
+    const server = fakeServer({ tasks: [], events: [event] });
+    const refusing = (url, init = {}) => (init.method === "PATCH" && !server.state.down && String(init.body).includes("Too long") ? Promise.resolve(Response.json({ error: "Title is too long" }, { status: 422 })) : server.fetch(url, init));
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: refusing });
+    await store.refresh();
+    const { id } = await store.createTask({ title: "Standup" });
+    await store.flush();
+    server.state.down = true;
+    store.updateEvent("e1", { title: "Too long" });
+    store.updateEvent("e1", { excluded_dates: [] });
+    await store.flush();
+    server.state.down = offline;
+    expect(await store.deleteMadeTasks([{ id }], undefined, ["e1"])).toEqual({ deleted: [{ id }], refused: null });
+    server.state.down = false;
+    await store.flush();
+    await store.flush();
+    expect([server.state.tasks, store.pending]).toEqual([[], 0]);
+    store.stop();
+  });
+
   it("keeps the subtasks of a refused task until it is sent again, and drops them with it when it is discarded", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
