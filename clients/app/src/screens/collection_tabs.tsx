@@ -21,7 +21,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/ui/dro
 import { IconButton } from "~/ui/icon-button";
 import { TabMenuItem } from "~/ui/tab_menu_item";
 import { savedViews } from "../views/generic/saved";
-import { openFromTab, viewPanel, ViewTabs, type OwnTab, type Pick } from "../views/generic/view_tabs";
+import { openFromTab, viewPanel, ViewTabs, type OwnTab, type Pick, type RowSlot } from "../views/generic/view_tabs";
 import { sameSource, type ViewSource } from "../views/generic/types";
 
 import "../styles/collections.css";
@@ -116,7 +116,7 @@ export function CollectionHead(props: { store: Store; nav: Nav; current: string;
 
 // One collection's heading, and the row of its list, the `tabs` its extension
 // gives that list, and its saved views. `value` is the id of the chosen tab.
-export function CollectionTabs(props: { store: Store; nav: Nav; extensionId: string; collection: string; label: string; route: string; tabs?: ListTab[] | undefined; value?: string | undefined; onPick?: ((path: string, how: Pick) => void) | undefined; controls?: (el: HTMLElement) => void; children?: JSX.Element }) {
+export function CollectionTabs(props: { store: Store; nav: Nav; extensionId: string; collection: string; label: string; route: string; tabs?: ListTab[] | undefined; value?: string | undefined; onPick?: ((path: string, how: Pick) => void) | undefined; controls?: (slot: RowSlot) => void; children?: JSX.Element }) {
   const store = useStore(props.store);
   const source = (): ViewSource => ({ kind: "records", extension: props.extensionId, collection: props.collection });
   const views = createMemo(() => (store(), savedViews(props.store).filter((v) => sameSource(v.source, source()))));
@@ -138,7 +138,7 @@ export function CollectionTabs(props: { store: Store; nav: Nav; extensionId: str
       <CollectionHead store={props.store} nav={props.nav} current={props.route} label={props.label}>{props.children}</CollectionHead>
       <ViewTabs store={props.store} nav={props.nav} id={TABS} label={props.label} own={own()} views={views()} value={props.value ?? ALL}
         onPick={pick} onNewTab={(id) => props.nav.openTab(routeOf(id))}
-        sources={[source()]} preset={() => ({ source: source() })} controls={(el) => props.controls?.(el)} />
+        sources={[source()]} preset={() => ({ source: source() })} controls={(slot) => props.controls?.(slot)} />
     </>
   );
 }

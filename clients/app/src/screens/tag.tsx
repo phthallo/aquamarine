@@ -22,16 +22,16 @@ import { tagRoute } from "./routes";
 import { isClosed } from "../task_status";
 import type { SavedView } from "../views/generic/types";
 import { retagViews, savedViews, viewTag } from "../views/generic/saved";
-import { OpenView, openFromTab, viewPanel, ViewTabs, type Pick } from "../views/generic/view_tabs";
+import { OpenView, openFromTab, viewPanel, ViewTabs, type Pick, type RowSlot } from "../views/generic/view_tabs";
 
 // Everything carrying one tag. Tasks and pages come from the store; events
 // are not synced, so they come from the server.
-export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
+export function TagSummary(props: { store: Store; nav: Nav; name: string; onRename: (name: string) => void }) {
   const store = useStore(props.store);
   const tasks = createMemo(() => [...store().tasks.values()].filter((t) => (t.tags || []).includes(props.name))
     .sort((a, b) => Number(isClosed(a)) - Number(isClosed(b))));
   const pages = createMemo(() => store().pageList.filter((p) => (p.tags || []).includes(props.name)));
-  const [events, { refetch }] = createResource(() => props.store.api.taggedEvents(props.name).catch(() => [] as CalendarEvent[]));
+  const [events, { refetch }] = createResource(() => props.name, (name) => props.store.api.taggedEvents(name).catch(() => [] as CalendarEvent[]));
   // Records are read as their extension, so a sealed collection is searched on this device.
   const [records] = createResource(() => [props.name, store().extensionRecordsVersion] as const,
     ([name]) => hostFor(props.store)?.tagged(name) ?? []);
@@ -39,7 +39,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
   const total = () => tasks().length + pages().length + (events()?.length || 0) + recordCount();
 
   // A tag only exists on the server once something carries it, so a fresh name has no swatches yet.
-  const [tag, { refetch: refetchTag }] = createResource(() => props.store.api.tagUses().then((all) => all.find((t) => t.name === props.name)));
+  const [tag, { refetch: refetchTag }] = createResource(() => props.name, (name) => props.store.api.tagUses().then((all) => all.find((t) => t.name === name)));
   // Reading an errored resource throws.
   const found = () => (tag.error ? undefined : tag());
   const unreachable = () => store().offline || (tag.error instanceof ApiError && tag.error.unreachable);
@@ -48,7 +48,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
     props.store.setTagColor(next.name, next.color);
   });
   // Tasks and pages carry the new name after a sync, so the store refreshes
-  // before the screen moves to the renamed tag.
+  // before the page takes the new name.
   async function rename(t: TagUse, input: HTMLInputElement) {
     const name = input.value.trim();
     if (!name || name === t.name) {
@@ -61,7 +61,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
       props.store.setTagColor(next.name, next.color);
       await retagViews(props.store, t.name, next.name);
       await props.store.refresh();
-      props.nav.replace(tagRoute(next.name));
+      props.onRename(next.name);
     });
     if (!ok) input.value = t.name;
   }
@@ -142,7 +142,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
 function TagPage(props: { store: Store; nav: Nav; name: string; main: boolean; saved: Accessor<string | null>; setSaved: (id: string | null) => void; onRename: (name: string) => void }) {
   const store = useStore(props.store);
   const views = createMemo(() => (store(), savedViews(props.store).filter((v) => viewTag(v) === props.name)));
-  const [slot, setSlot] = createSignal<HTMLElement>();
+  const [slot, setSlot] = createSignal<RowSlot>();
   const tabsId = props.main ? "tag" : `tag-${createUniqueId()}`;
   const value = () => props.saved() ?? ALL;
   const routeOf = (id: string) => (id === ALL ? tagRoute(props.name) : `${tagRoute(props.name)}/view/${id}`);
@@ -166,7 +166,7 @@ function TagPage(props: { store: Store; nav: Nav; name: string; main: boolean; s
       <ViewTabs store={props.store} nav={props.nav} id={tabsId} label={`#${props.name}`} own={[{ id: ALL, label: "All", icon: Tag }]} views={views()} value={value()} onPick={pick} onLeft={follow}
         onNewTab={(id) => props.nav.openTab(routeOf(id))} preset={() => ({})} tag={props.name} controls={setSlot} />
       <div {...viewPanel(tabsId, value())}>
-        <Show when={props.saved()} fallback={<TagSummary store={props.store} nav={props.nav} name={props.name} />}>
+        <Show when={props.saved()} fallback={<TagSummary store={props.store} nav={props.nav} name={props.name} onRename={props.onRename} />}>
           {(id) => <OpenView store={props.store} nav={props.nav} id={id()} slot={slot()} tag={props.name} />}
         </Show>
       </div>
@@ -180,9 +180,17 @@ const ALL = "all";
 export function tagScreen(store: Store, nav: Nav, tag: string, { main = false, saved, onRename }: { main?: boolean; saved?: string | undefined; onRename?: ((name: string) => void) | undefined } = {}): Screen {
   const [name, setName] = createSignal(tag);
   const [open, setOpen] = createSignal(saved ?? null);
-  const screen = mountScreen(() => <TagPage store={store} nav={nav} name={name()} main={main} saved={open} setSaved={setOpen} onRename={(next) => { setName(next); onRename?.(next); }} />);
+  let closed = false;
+  const renamed = (next: string) => {
+    setName(next);
+    onRename?.(next);
+    // Another screen may be open by the time the server has answered.
+    if (main && !closed) nav.replace(open() ? `${tagRoute(next)}/view/${open()}` : tagRoute(next));
+  };
+  const screen = mountScreen(() => <TagPage store={store} nav={nav} name={name()} main={main} saved={open} setSaved={setOpen} onRename={renamed} />);
   return {
     ...screen,
+    dispose() { closed = true; screen.dispose(); },
     show(route) {
       const [head, tag, view, id] = route.split("/");
       if (head !== "tag" || decodeURIComponent(tag ?? "") !== name()) return false;

@@ -138,7 +138,7 @@ describe("tag screen", () => {
   it("renames the tag and moves to its new name", async () => {
     const { store, server } = await storeWith({ tasks }, withTags);
     const nav = { replace: vi.fn(), go: vi.fn() } as unknown as Nav;
-    const el = show(tagScreen(store, nav, "home"));
+    const el = show(tagScreen(store, nav, "home", { main: true }));
     await wait();
 
     const name = el.querySelector<HTMLInputElement>(".tag-edit input")!;

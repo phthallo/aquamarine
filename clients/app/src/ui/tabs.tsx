@@ -1,10 +1,10 @@
-import { createSignal, For, onCleanup, onMount, Show, type Component, type JSX } from "solid-js"
+import { batch, createSignal, For, onCleanup, onMount, Show, type Component, type JSX } from "solid-js"
 import type { LucideProps } from "lucide-solid"
 
 import type { MenuEntry } from "~/actions/action"
 import { dropInto, type Payload } from "~/dnd"
 import { ownMenu } from "~/menu_target"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu"
 import { TabMenuItem } from "~/ui/tab_menu_item"
 import { cutLabel, tabForKey, watchTabs } from "~/ui/tab_row"
 import { tip } from "~/ui/tip"
@@ -53,6 +53,10 @@ export function Tabs<T extends string>(props: {
   attach?: ((id: T, el: HTMLButtonElement) => void) | undefined
   // After the last tab and More, such as "Add a view".
   end?: JSX.Element
+  // Controls that move into More where the row is too narrow for them, in
+  // `steps`: its parent's data-fold has the step reached. `items` are the menu
+  // rows that stand in for them, and `mark` says what a dot on More is for.
+  fold?: { steps: number; items: (step: number) => JSX.Element; mark?: (step: number) => string }
   // "text" keeps the Text look whatever the preference.
   look?: "text"
   class?: string
@@ -60,12 +64,13 @@ export function Tabs<T extends string>(props: {
   let row!: HTMLDivElement
   let list!: HTMLDivElement
   const [hidden, setHidden] = createSignal<string[]>([])
+  const [step, setStep] = createSignal(0)
   const [moreOpen, setMoreOpen] = createSignal(false)
   const ids = () => props.items.map((t) => t.id)
   const item = (id: string) => props.items.find((t) => t.id === id)
   const choose = (id: T, replace = false) => { if (id !== props.value) props.onChange(id, { replace }) }
 
-  onMount(() => onCleanup(watchTabs(row, (tabs: HTMLElement[]) => setHidden(tabs.map((el) => el.dataset.tab!)))))
+  onMount(() => onCleanup(watchTabs(row, (tabs: HTMLElement[], at: number) => batch(() => { setHidden(tabs.map((el) => el.dataset.tab!)); setStep(at) }), props.fold?.steps)))
 
   function keydown(e: KeyboardEvent) {
     const to = tabForKey(e, list) as HTMLElement | null
@@ -86,7 +91,7 @@ export function Tabs<T extends string>(props: {
     </>
   )
   const nameOf = (t: TabItem) => (t.dot ? [t.label, typeof t.dot === "string" ? 0 : t.count, t.dot].filter(Boolean).join(", ") : undefined)
-  const hiddenDots = () => hidden().map(item).filter((t) => t?.dot).map((t) => nameOf(t!))
+  const hiddenDots = () => [...hidden().map(item).filter((t) => t?.dot).map((t) => nameOf(t!)), props.fold?.mark?.(step())].filter(Boolean)
   // The tab that Tab reaches.
   const stop = () => (item(props.value) ?? props.items.find((t) => !t.disabled))?.id
   // Keyed by id, so that a tab keeps its element and the focus when its
@@ -154,13 +159,17 @@ export function Tabs<T extends string>(props: {
       <div class="tab-more" hidden>
         <DropdownMenu open={moreOpen()} onOpenChange={setMoreOpen}>
           <DropdownMenuTrigger ref={attachMore} aria-label={hiddenDots().length ? `More, ${hiddenDots().join(", ")}` : undefined}>
-            More
+            <span class="tab-more-label">More</span>
             <Show when={hiddenDots().length}><span class="presence-dot" aria-hidden="true" /></Show>
           </DropdownMenuTrigger>
           <DropdownMenuContent>
             <For each={hidden()}>{(id) => (
               <Show when={item(id)}>{(t) => <MoreItem id={id as T} tab={t() as TabItem<T>} />}</Show>
             )}</For>
+            <Show when={step()}>
+              <Show when={hidden().length}><DropdownMenuSeparator /></Show>
+              {props.fold!.items(step())}
+            </Show>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

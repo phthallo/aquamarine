@@ -29,6 +29,15 @@ describe("Tabs", () => {
     expect(chosen).toEqual([["c", true], ["d", true], ["a", true], ["d", true], ["a", true], ["c", false]]);
   });
 
+  it("hides what doesn't fit in a row 0 px wide", () => {
+    const rects = vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([new DOMRect()] as unknown as DOMRectList);
+    const box = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 60, 32));
+    boot([{ id: "a", label: "All" }, { id: "b", label: "Books" }, { id: "c", label: "Courses" }], "b");
+    expect(screen.getAllByRole("tab", { hidden: true }).map((t) => t.hidden)).toEqual([true, false, true]);
+    rects.mockRestore();
+    box.mockRestore();
+  });
+
   it("says what a dot stands for in the tab's name", () => {
     boot([{ id: "w", label: "Waiting", dot: 3 }, { id: "c", label: "Changes", dot: 0 }], "c");
     expect(screen.getAllByRole("tab").map((t) => t.getAttribute("aria-label") ?? t.textContent)).toEqual(["Waiting, 3", "Changes"]);

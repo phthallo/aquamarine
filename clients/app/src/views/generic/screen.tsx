@@ -2,7 +2,7 @@ import { For, Index, Show, createMemo, createResource, createSignal, onCleanup }
 import { Dynamic } from "solid-js/web";
 import "../../styles/saved_views.css";
 import { Portal } from "solid-js/web";
-import { ArrowUpRight, CalendarPlus, Copy, Ellipsis, LayoutGrid, Pencil, Plus, SlidersHorizontal, Trash2 } from "lucide-solid";
+import { ArrowUpRight, CalendarPlus, Copy, Ellipsis, LayoutGrid, ListFilter, Pencil, Plus, SlidersHorizontal, Trash2 } from "lucide-solid";
 import type { PaletteItem } from "../../screens/palette";
 import { IconButton } from "~/ui/icon-button";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
@@ -25,10 +25,11 @@ import { todayOf } from "../../needs";
 import { hostFor } from "../../extensions/hosts";
 import { FilterBar, filterCount, normalizeFilter } from "../task_filters";
 import { FilterButton } from "~/ui/filter-button";
+import type { Panel } from "~/ui/view-picker";
 import { fieldsOf } from "./model.js";
 import { dated, groupable } from "./view_items";
 import { KIND_OPTIONS, RecordView, fieldOf } from "./record_view";
-import { NoView } from "./view_tabs";
+import { NoView, type RowSlot } from "./view_tabs";
 import { sourceChoices, sourceName, useSource, type Source } from "./sources";
 import { NAME_MAX, createView, deleteView, duplicateView, feedable, type ViewPatch, resumeFeed, roomForView, savedView, savedViews, startFeed, stopFeed, tagPatch, updateView, viewFeeds, viewTag, type ViewFeed } from "./saved";
 import { defaultPick } from "../../collections";
@@ -68,7 +69,7 @@ function SavedViewPage(props: { store: Store; nav: Nav; id: string }) {
 // `local`: a pane's own display, sort and filter laid over the saved view,
 // so the widget leaves the saved view as it is.
 export interface ViewOverlay { patch: () => ViewPatch; set: (patch: ViewPatch) => void }
-export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compact?: boolean; headSlot?: () => HTMLElement | undefined; size?: () => TileSize; local?: ViewOverlay; controls?: () => HTMLElement | undefined; tag?: string | undefined }) {
+export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compact?: boolean; headSlot?: () => HTMLElement | undefined; size?: () => TileSize; local?: ViewOverlay; controls?: () => RowSlot | undefined; tag?: string | undefined }) {
   const s = useStore(props.store);
   // A filter still waiting as the view closes is this view's, not the next one's.
   const id = props.view.id;
@@ -99,9 +100,10 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
   const from = () => (view().source.kind !== "events" ? null : view().kind === "calendar" ? `${day().slice(0, 7)}-01` : view().kind === "timeline" ? day() : null);
   const source = useSource(props.store, props.nav, view, from);
   let head: HTMLElement | undefined;
-  const measured = useTileSize(() => props.controls?.() ?? head);
+  const measured = useTileSize(() => props.controls?.()?.el ?? head);
   const size = () => props.size?.() ?? measured();
   const [filterOpen, setFilterOpen] = createSignal(false);
+  const [displayOpen, setDisplayOpen] = createSignal(false);
   const sort = (field: string) => {
     const now = view().sort;
     const next = now?.field !== field ? { field } : now.desc ? undefined : { field, desc: true };
@@ -121,12 +123,22 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
     return isTasks() ? filterCount({ ...filter(), ...locked }) : Object.values({ ...picks(), ...locked }).filter(Boolean).length;
   };
   const pickFilter = (next: Record<string, string>) => change(view().source.kind === "events" ? { tag: next.tag || undefined } : { filter: next });
+  // The row draws the items itself, so they go once this view is closed.
+  const offer = (slot: RowSlot) => {
+    slot.offer(() => [
+      { label: "Filter", icon: ListFilter, count: count(), run: () => setFilterOpen(!filterOpen()) },
+      { label: "Display", icon: SlidersHorizontal, run: () => setDisplayOpen(true) }
+    ]);
+    onCleanup(() => slot.offer(() => []));
+    return slot.el;
+  };
   const actions = () => (
     <div class="actions gview-actions">
           <Show when={!props.headSlot}>
             <FilterButton count={count()} expanded={filterOpen()} label={!atMost(size(), "compact")} onClick={() => setFilterOpen(!filterOpen())} />
           </Show>
           <Display view={view()} source={source()} compact={atMost(size(), "compact")} set={change} pane={!!props.headSlot}
+            panel={{ open: displayOpen, setOpen: setDisplayOpen, closed: () => props.controls?.()?.closed() }}
             filters={props.headSlot ? { open: filterOpen(), count: count(), toggle: () => setFilterOpen(!filterOpen()) } : undefined} />
           <Show when={props.compact}>
             <IconButton label="Open view" onClick={() => props.nav.open(`view/${view().id}`)}><ArrowUpRight size={14} /></IconButton>
@@ -145,13 +157,13 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
   );
   return (
     <>
-      <Show when={props.controls ? props.controls() : props.headSlot?.()} fallback={
+      <Show when={props.controls ? props.controls() : props.headSlot?.()} keyed fallback={
         <Show when={!props.controls}><header ref={head} class={props.compact ? "gview-head compact" : "gview-head"}>
           <Show when={!props.compact}><h1 class="repeats-bar">{view().name}</h1></Show>
           {actions()}
         </header></Show>
       }>
-        {(slot) => <Portal mount={slot()}>{actions()}</Portal>}
+        {(slot) => <Portal mount={slot instanceof HTMLElement ? slot : offer(slot)}>{actions()}</Portal>}
       </Show>
       <Show when={filterOpen()}>
         <Show when={isTasks()} fallback={<PickBar picks={picks()} source={source()} lockedTag={props.tag} onChange={pickFilter} />}>
@@ -190,7 +202,7 @@ function PickBar(props: { picks: Record<string, string>; source: Source; lockedT
 // The Display menu: the kind, then the settings that kind reads. With
 // `filters`, in a pane, it opens from the pane's ⋯ View settings button and
 // holds the Filters toggle too.
-function Display(props: { view: SavedView; source: Source; compact: boolean; set: (patch: ViewPatch) => void; pane: boolean; filters?: { open: boolean; count: number; toggle: () => void } | undefined }) {
+function Display(props: { view: SavedView; source: Source; compact: boolean; set: (patch: ViewPatch) => void; pane: boolean; panel: Panel; filters?: { open: boolean; count: number; toggle: () => void } | undefined }) {
   const set = (patch: ViewPatch) => props.set(patch);
   const current = () => KIND_OPTIONS.find((k) => k.id === props.view.kind)!;
   const fields = () => props.source.fields;
@@ -214,7 +226,7 @@ function Display(props: { view: SavedView; source: Source; compact: boolean; set
     set({ columns: next });
   };
   return (
-    <Popover>
+    <Popover open={props.panel.open()} onOpenChange={props.panel.setOpen}>
       <Show when={props.pane} fallback={
         <PopoverTrigger as={Button} size="sm" variant="outline" class="view-picker" aria-label={`Display: ${current().name}`} title="Display">
           <SlidersHorizontal size={14} aria-hidden="true" />
@@ -223,7 +235,7 @@ function Display(props: { view: SavedView; source: Source; compact: boolean; set
       }>
         <PopoverTrigger as={IconButton} class="widget-settings" label="View settings"><Ellipsis size={14} aria-hidden="true" /></PopoverTrigger>
       </Show>
-      <PopoverContent class="gview-display" trapFocus>
+      <PopoverContent class="gview-display" trapFocus onCloseAutoFocus={() => props.panel.closed()}>
         <div class="gview-kinds" role="radiogroup" aria-label="Show as">
           <Index each={KIND_OPTIONS}>{(k) => (
             <button type="button" role="radio" aria-checked={props.view.kind === k().id} class={props.view.kind === k().id ? "on" : ""} onClick={() => set({ kind: k().id as ViewKind })}>
