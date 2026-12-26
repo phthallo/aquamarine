@@ -40,6 +40,10 @@ pub struct Session {
     /// a scope list) and `areas`, the areas whose level differs from it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<Value>,
+    /// After how many days without use an outside agent's token is signed
+    /// out, 0 for never; left out for a session this never applies to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_days: Option<i32>,
 }
 
 /// `POST /settings/devices` (201): a new token. Only a token that does not

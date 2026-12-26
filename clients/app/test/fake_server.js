@@ -484,7 +484,7 @@ export function fakeServer(options = {}) {
     if (path === "/settings/devices" && method === "GET") return json(state.devices);
     if (path === "/settings/devices" && method === "POST") {
       const access = body.access ?? (body.kind === "extension" || body.key_token ? undefined : { level: "full", areas: {} });
-      const device = { ...(access && { access }), id: `d${state.devices.length + 1}`, kind: body.kind || "device", name: body.name || "Device", scopes: body.scopes || null, extension_id: body.extension_id || null, user_agent: null, ip_address: null, last_used_at: null, created_at: new Date().toISOString(), current: false };
+      const device = { ...(access && { access, ...(access.level !== "full" && { idle_days: 90 }) }), id: `d${state.devices.length + 1}`, kind: body.kind || "device", name: body.name || "Device", scopes: body.scopes || null, extension_id: body.extension_id || null, user_agent: null, ip_address: null, last_used_at: null, created_at: new Date().toISOString(), current: false };
       state.devices.push(device);
       return json({ ...device, token: `tok-${device.id}` }, 201);
     }
@@ -511,10 +511,14 @@ export function fakeServer(options = {}) {
       state.devices = state.devices.filter((d) => d.id !== device[1]);
       return json(null, 204);
     }
+    if (device && method === "PATCH" && "idle_days" in body) {
+      Object.assign(state.devices.find((d) => d.id === device[1]), body);
+      return json(null, 204);
+    }
     if (device && method === "PATCH" && body.access) {
       const found = state.devices.find((d) => d.id === device[1]);
       if (!found?.access) return json({ error: "Not found" }, 404);
-      return json(Object.assign(found, { access: body.access }));
+      return json(Object.assign(found, { access: body.access, idle_days: body.access.level === "full" ? undefined : found.idle_days ?? 90 }));
     }
     if (path === "/settings/webhooks" && method === "GET") return json(state.webhooks);
     if (path === "/settings/webhooks" && method === "POST") {

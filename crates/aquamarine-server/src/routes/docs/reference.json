@@ -2262,7 +2262,7 @@
           "scope": [
             "read:settings"
           ],
-          "description": "Every session of the signed-in identity: devices, extensions and browsers. An outside agent's has `access`: its `level` and the `areas` that differ."
+          "description": "Every session of the signed-in identity: devices, extensions and browsers. An outside agent's has `access`: its `level` and the `areas` that differ, and `idle_days`: after how many days without use it is signed out, 0 for never."
         },
         {
           "verbs": [
@@ -2292,7 +2292,7 @@
           "scope": [
             "write:settings"
           ],
-          "description": "Sets `share_context` (true or false): whether an MCP client with this token may call `context_now`. Or sets `access`, as when making a token, and answers the session; it holds from the token's next request, and the level `full` drops the scope list. Only the signed-in app may change either; a token, even one with every scope, answers 403, 400 when `share_context` is not a boolean and 404 for a session that is not the identity's."
+          "description": "Sets `share_context` (true or false): whether an MCP client with this token may call `context_now`. Or sets `access`, as when making a token, and answers the session; it holds from the token's next request, and the level `full` drops the scope list. Or sets `idle_days` (30, 90, 365 or 0 for never): after how many days without use the agent's token is signed out; other values answer 422, and a session without `idle_days` 404. Only the signed-in app may change them; a token, even one with every scope, answers 403, 400 when `share_context` is not a boolean and 404 for a session that is not the identity's."
         }
       ]
     },

@@ -16,6 +16,8 @@ import { removeItem, Row, Secret, SettingsList, SwitchRow, undoAdd, useLoad, use
 
 const SHARES = "Lets an MCP client with this token see the screen you are on, your Now task and what changed since you were last here";
 
+// 0 is never.
+const IDLE_DAYS = [[30, "30 days"], [90, "90 days"], [365, "1 year"], [0, "Never"]] as const;
 const EXPIRY_DAYS = [7, 30, 90, 365];
 
 // Scope families a token with keys can be given, as `read:<family>` and `write:<family>`.
@@ -158,12 +160,25 @@ export function Devices(props: { store: Store }) {
     setChosen({ ...chosen(), [d.id]: access });
     saving = saving.then(async () => {
       const saved = await attempt(async () => {
-        await api().changeAccess(d.id, access);
+        const { idle_days } = await api().changeAccess(d.id, access);
         d.access = access;
+        d.idle_days = idle_days;
         setChosen({ ...chosen() });
       });
       if (!saved && chosen()[d.id] === access) setChosen({ ...chosen(), [d.id]: undefined });
     });
+  }
+
+  // Full access has none, so a change of level can bring it or take it.
+  const idleDays = (d: Device) => (chosen(), d.idle_days);
+  async function setIdleDays(d: Device, select: HTMLSelectElement) {
+    const days = Number(select.value);
+    const saved = await attempt(async () => {
+      await api().setIdleDays(d.id, days);
+      d.idle_days = days;
+      select.value = String(days);
+    });
+    if (!saved) select.value = String(d.idle_days);
   }
 
   async function signOut(d: Device) {
@@ -214,6 +229,13 @@ export function Devices(props: { store: Store }) {
               <span class="hint">{accessWords(accessOf(d))}</span>
             </summary>
             <AccessFields access={accessOf(d)} full={d.access.level === "full" || accessOf(d).level === "full"} keys={d.carries_keys} extension={(id) => extensionName(props.store, id)} onChange={(access) => changeAccess(d, access)} />
+            <Show when={idleDays(d) != null}>
+              <Row label="Sign out when unused for" for={`idle-${d.id}`}>
+                <select id={`idle-${d.id}`} value={idleDays(d)} onChange={(e) => setIdleDays(d, e.currentTarget)}>
+                  <For each={IDLE_DAYS}>{([days, name]) => <option value={days}>{name}</option>}</For>
+                </select>
+              </Row>
+            </Show>
             <SwitchRow label="Share context" title={SHARES} checked={shares(d)} onChange={(on) => shareContext(d, on)} />
             <Row label="Token" hint={meta(props.store, d)}>
               <div class="row">

@@ -36,6 +36,7 @@
         "tasks": "change"
       }
     },
+    "idle_days": 90,
     "token": "fake-token"
   }
 }

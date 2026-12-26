@@ -58,6 +58,7 @@
       "areas": {
         "extensions": "change"
       }
-    }
+    },
+    "idle_days": 90
   }
 }

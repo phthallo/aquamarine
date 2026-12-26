@@ -633,6 +633,9 @@ export interface Device {
   share_context?: boolean;
   // Only for an outside agent: a token made here or over OAuth.
   access?: AgentAccess;
+  // After how many days without use it is signed out, 0 for never. Missing
+  // where that never happens.
+  idle_days?: number | undefined;
   current: boolean;
   token?: string;
 }

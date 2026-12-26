@@ -370,7 +370,8 @@ The client registers at `/oauth/register` as a public client, sends the user
 to `/oauth/authorize` with an S256 PKCE challenge, and exchanges the code at
 `/oauth/token`. The token is a device token bound to the workspace the user
 picked. It has the scopes of the level the user picks, Suggest at
-first, and of the exceptions they give by area. It does not expire, so no refresh token is issued. The user
+first, and of the exceptions they give by area. It has no end date, so no refresh token is issued, but it
+is signed out after 90 days without use, or the time the user picks. The user
 signs it out in Settings, Sign-in and devices, under "Apps and tokens".
 
 ### Tools
