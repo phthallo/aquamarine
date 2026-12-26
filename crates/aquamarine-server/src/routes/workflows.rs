@@ -679,7 +679,7 @@ async fn clients(
         let scopes: Vec<String> = row.try_get("scopes")?;
         let writes = wanted
             .iter()
-            .any(|scope| scopes.iter().any(|s| crate::auth::covers(s, scope)));
+            .any(|scope| crate::auth::holds(&scopes, scope));
         if !writes {
             continue;
         }
@@ -5637,7 +5637,7 @@ fn unreached(scopes: &[String], fetches: bool, servers: bool) -> Vec<&'static st
     ];
     let mut lost: Vec<&str> = KINDS
         .iter()
-        .filter(|(wanted, _)| !scopes.iter().any(|s| crate::auth::covers(s, wanted)))
+        .filter(|(wanted, _)| !crate::auth::holds(scopes, wanted))
         .map(|(_, kind)| *kind)
         .collect();
     if fetches {

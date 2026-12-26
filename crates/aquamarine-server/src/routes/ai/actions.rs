@@ -10,17 +10,19 @@ use axum::{Json, Router};
 use chrono::{Datelike, NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sqlx::postgres::PgQueryResult;
 use sqlx::{FromRow, PgConnection, Row};
 use uuid::Uuid;
 
 use super::executor::{self, Failure};
 use super::moved_dates::{self, SHOWN};
-use super::workspace::{SEALED_EVENT_FIELDS, SealedEvent, SealedFolder, SealedPage, versions};
+use super::workspace::{
+    self, SEALED_EVENT_FIELDS, SealedEvent, SealedFolder, SealedPage, versions,
+};
 use super::{agent, fixed_step, require_ai_enabled, toolbox};
-use crate::auth::{Controller, Ctx, Rule};
-use crate::changes::Maker;
+use crate::auth::{self, Controller, Ctx, Rule};
+use crate::changes::{Maker, Writer};
 use crate::params::{self, Params};
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
@@ -351,6 +353,33 @@ pub(super) const WITH_HALVES: &str = "id = ANY(ARRAY(SELECT unnest($1::uuid[]) \
      UNION SELECT s.id FROM ai_actions s WHERE s.moved_with = ANY($1) \
      UNION SELECT s.moved_with FROM ai_actions s WHERE s.id = ANY($1)))";
 
+/// The lock taken before any row lock by whatever keeps or decides a
+/// suggestion of `user`'s outside agents: accepting one locks its row, then
+/// its record, then the agent's other suggestions for that record.
+pub(super) async fn suggestions_lock(conn: &mut PgConnection, user: Uuid) -> Result<(), ApiError> {
+    crate::routes::client_ids::xact_lock(conn, &format!("suggestions:{user}")).await?;
+    Ok(())
+}
+
+/// [`suggestions_lock`] when one of `ids` is a suggestion.
+async fn lock_suggestions(
+    conn: &mut PgConnection,
+    user: Uuid,
+    ids: &[Uuid],
+) -> Result<(), ApiError> {
+    let any: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ai_actions WHERE id = ANY($1) AND user_id = $2 AND suggested)",
+    )
+    .bind(ids)
+    .bind(user)
+    .fetch_one(&mut *conn)
+    .await?;
+    if any {
+        suggestions_lock(conn, user).await?;
+    }
+    Ok(())
+}
+
 /// `set_action`, locked for the change: `with_lock` reloads the row. Both
 /// halves of a move are locked in id order, so two requests that decide it by
 /// different halves don't each wait for the other.
@@ -361,6 +390,7 @@ pub(super) async fn locked(
     id: &str,
 ) -> Result<Action, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    lock_suggestions(conn, user, &[id]).await?;
     sqlx::query(&format!(
         "SELECT id FROM ai_actions WHERE {WITH_HALVES} AND user_id = $2 AND account_id = $3 \
          ORDER BY id FOR UPDATE"
@@ -1030,9 +1060,12 @@ async fn decide_half<C: Controller>(
         && proposed
         && let Some(now) = suggestion_stale(conn, action, &ws).await?
     {
-        sqlx::query("UPDATE ai_actions SET page_updated_at = $2 WHERE id = $1")
+        let mut args = action.arguments.as_object().cloned().unwrap_or_default();
+        list_tasks(conn, &ws, &action.tool, &mut args).await?;
+        sqlx::query("UPDATE ai_actions SET page_updated_at = $2, arguments = $3 WHERE id = $1")
             .bind(action.id)
             .bind(now)
+            .bind(Value::Object(args))
             .execute(&mut *conn)
             .await?;
         let body = reload(conn, action.id).await?.json(ctx.zone);
@@ -1093,7 +1126,13 @@ async fn decide_half<C: Controller>(
                 Some(page) => record_updated_at(conn, ctx.account.id, page).await?,
                 None => None,
             };
-            let applied = executor::apply(conn, action, &ws, (*sealed)?, &by).await;
+            let applied = if action.suggested {
+                let writer = suggester(conn, action, ctx.session.identity_id).await?;
+                let apply = executor::apply(conn, action, &ws, (*sealed)?, &by);
+                crate::changes::as_writer(writer, apply).await
+            } else {
+                executor::apply(conn, action, &ws, (*sealed)?, &by).await
+            };
             if applied.is_ok() {
                 carry_siblings(conn, action, ctx.account.id, before).await?;
                 carry_suggestions(conn, action, ctx.account.id).await?;
@@ -1129,6 +1168,30 @@ async fn decide_half<C: Controller>(
         Err(Failure::Api(error)) => Err(error),
         Err(Failure::Refused(message)) => Ok(Outcome::Refused(message)),
     }
+}
+
+/// The writer of what a suggestion changes: the agent's session, so that a
+/// workflow it starts reaches only what the agent does now, for the member
+/// `identity` who accepts it. A signed-out agent has no scopes.
+async fn suggester(
+    conn: &mut PgConnection,
+    action: &Action,
+    identity: Uuid,
+) -> Result<Writer, sqlx::Error> {
+    let session: Option<Uuid> =
+        sqlx::query_scalar("SELECT session_id FROM ai_actions WHERE id = $1")
+            .bind(action.id)
+            .fetch_one(&mut *conn)
+            .await?;
+    let writer = match session {
+        Some(session) => auth::writer_of(conn, session).await?,
+        None => None,
+    };
+    Ok(writer.unwrap_or(Writer {
+        id: Uuid::nil(),
+        identity,
+        scopes: Some(Vec::new()),
+    }))
 }
 
 /// Changes' summaries with each quoted daily note's title, an ISO day, in
@@ -1191,8 +1254,40 @@ const STALE: &str = "The note changed since this edit was proposed. Check the ch
 const SUGGESTION_STALE: &str =
     "This record changed since the change was suggested. Check the change again.";
 
-/// The table of the record that a suggested change names by `id`.
+const MEETINGS_TASKS: &str = "meetings_tasks";
+
+/// Puts the tasks a suggested `meetings_tasks` would make in its arguments,
+/// for its card. The tool declares no such argument, so accepting makes those
+/// of the note as it then is, which the staleness check holds to this list.
+pub(super) async fn list_tasks(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    tool: &str,
+    args: &mut Map<String, Value>,
+) -> Result<(), ApiError> {
+    if tool == MEETINGS_TASKS {
+        let note = args.get("page_id").map(params::to_s).unwrap_or_default();
+        let listed = workspace::listed_action_tasks(conn, ws, &note).await?;
+        args.insert("tasks".into(), listed);
+    }
+    Ok(())
+}
+
+/// The id of the record that the suggested `tool` with `args` changes.
+fn suggested_record(tool: &str, args: &Value) -> String {
+    let key = if tool == MEETINGS_TASKS {
+        "page_id"
+    } else {
+        "id"
+    };
+    args.get(key).map(params::to_s).unwrap_or_default()
+}
+
+/// The table of the record that a suggested change names.
 fn suggested_table(tool: &str) -> &'static str {
+    if tool == MEETINGS_TASKS {
+        return "pages";
+    }
     match tool.split('_').next() {
         Some("notes") => "pages",
         Some("tasks") => "tasks",
@@ -1215,7 +1310,7 @@ pub(super) async fn suggestion_base(
     if toolbox::adds_to_note(tool) {
         return Ok(None);
     }
-    let text = args.get("id").map(params::to_s).unwrap_or_default();
+    let text = suggested_record(tool, args);
     let Ok(id) = Uuid::parse_str(text.trim()) else {
         return Ok(None);
     };
@@ -1257,9 +1352,12 @@ async fn carry_suggestions(
     applied: &Action,
     account: Uuid,
 ) -> Result<(), ApiError> {
-    let (true, Some(record), Some(base)) =
-        (applied.suggested, page_of(applied), applied.page_updated_at)
-    else {
+    let record = suggested_record(&applied.tool, &applied.arguments);
+    let (true, Ok(record), Some(base)) = (
+        applied.suggested,
+        Uuid::parse_str(record.trim()),
+        applied.page_updated_at,
+    ) else {
         return Ok(());
     };
     let table = suggested_table(&applied.tool);
@@ -1569,6 +1667,7 @@ async fn together(
         }
     }
     let mut tx = state.pool.begin().await?;
+    lock_suggestions(&mut tx, ctx.user.id, &named).await?;
     let mut found: Vec<(Uuid, NaiveDateTime)> = sqlx::query_as(&format!(
         "SELECT id, created_at FROM ai_actions WHERE {WITH_HALVES} AND user_id = $2 \
          AND account_id = $3 ORDER BY id FOR UPDATE"
@@ -1687,7 +1786,9 @@ async fn edit(
     };
     let mut tx = state.pool.begin().await?;
     let by = (ctx.user.id, ctx.account.id);
-    moved_dates::lock(&mut tx, by, Uuid::parse_str(&id).ok()).await?;
+    let uuid = Uuid::parse_str(&id).ok();
+    lock_suggestions(&mut tx, ctx.user.id, uuid.as_slice()).await?;
+    moved_dates::lock(&mut tx, by, uuid).await?;
     let action = locked(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
     if let Some(error) = action.decided() {
         let body = action.json(ctx.zone);
@@ -1786,6 +1887,9 @@ async fn edit(
             Ok(_) => return Err(unprocessable("A change cannot use its own record.".into())),
             Err(problem) => return Err(unprocessable(problem)),
         }
+    }
+    if action.suggested {
+        list_tasks(&mut tx, &ws, &action.tool, &mut args).await?;
     }
     let summary = toolbox::summary(
         &mut tx,

@@ -2,11 +2,13 @@
 //! suggest or change. A level is stored as the scopes it stands for, so every
 //! check reads `sessions.scopes`; this module turns one into the other for
 //! Settings and the OAuth connect page.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::auth::{THEME_SCOPE, extension_scope, known_scope, suggest_scope};
+use crate::auth::{
+    EXCEPT_EXTENSION, THEME_SCOPE, extension_scope, holds, known_scope, suggest_scope,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -187,18 +189,31 @@ impl Area {
     }
 }
 
-/// What the scopes of one extension's records allow, as an area of its own
-/// named `extensions:<id>`.
-fn one_extension(scope: &str) -> Option<(&str, Level)> {
-    let (verb, area) = scope.split_once(':')?;
-    let id = area.strip_prefix("extensions:")?;
-    let level = match verb {
-        "read" => Level::Read,
-        "suggest" => Level::Suggest,
-        "write" => Level::Change,
-        _ => return None,
-    };
-    (!id.is_empty()).then_some((area, level))
+/// The extension whose records alone `scope` is about.
+fn one_extension(scope: &str) -> Option<&str> {
+    let (_, area) = scope.split_once(':')?;
+    area.strip_prefix("extensions:").filter(|id| !id.is_empty())
+}
+
+/// The level that `scopes` give in the records of the extension `id`.
+fn extension_level(scopes: &[String], id: &str) -> Level {
+    let has = |broad: &str| holds(scopes, &extension_scope(broad, id));
+    if has("write:extensions") {
+        Level::Change
+    } else if has("suggest:extensions") {
+        Level::Suggest
+    } else if has("read:extensions") {
+        Level::Read
+    } else {
+        Level::None
+    }
+}
+
+fn extensions_area() -> &'static Area {
+    AREAS
+        .iter()
+        .find(|area| area.key == EXTENSIONS)
+        .expect("extensions is an area")
 }
 
 /// A client's main level and the areas that differ from it.
@@ -209,6 +224,15 @@ pub struct Access {
     pub areas: BTreeMap<String, Level>,
 }
 
+/// One change of a client's access: the level or the areas it names, and
+/// nothing else. An area without a level is no longer an exception.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Edit {
+    pub level: Option<Level>,
+    pub areas: BTreeMap<String, Option<Level>>,
+}
+
 fn areas(key_token: bool) -> impl Iterator<Item = &'static Area> {
     AREAS.iter().filter(move |area| area.keys || !key_token)
 }
@@ -217,11 +241,13 @@ impl Access {
     /// `scopes` as the main level that leaves the fewest areas different; of
     /// two that leave as many, the lower one.
     pub fn of(scopes: &[String], key_token: bool) -> Self {
-        let mut single: BTreeMap<String, Level> = BTreeMap::new();
-        for (area, level) in scopes.iter().filter_map(|s| one_extension(s)) {
-            let held = single.entry(area.into()).or_insert(level);
-            *held = level.max(*held);
-        }
+        let broad = extensions_area().level_in(scopes);
+        let single: BTreeMap<String, Level> = scopes
+            .iter()
+            .filter_map(|scope| one_extension(scope))
+            .map(|id| (format!("extensions:{id}"), extension_level(scopes, id)))
+            .filter(|(_, level)| *level != broad)
+            .collect();
         let with = |level: Level| {
             let mut different: BTreeMap<String, Level> = areas(key_token)
                 .map(|area| (area, area.level_in(scopes)))
@@ -241,6 +267,28 @@ impl Access {
             .unwrap_or_else(|| with(Level::None))
     }
 
+    /// The access as the member last set it, when `scopes` still stand for
+    /// it: an exception on the main level is in no scope.
+    pub fn shown(set: Option<Self>, scopes: &[String], key_token: bool) -> Self {
+        let sorted = |scopes: &[String]| scopes.iter().cloned().collect::<BTreeSet<_>>();
+        set.filter(|set| {
+            set.scopes(scopes, key_token)
+                .is_ok_and(|same| sorted(&same) == sorted(scopes))
+        })
+        .unwrap_or_else(|| Self::of(scopes, key_token))
+    }
+
+    pub fn edited(mut self, edit: Edit) -> Self {
+        self.level = edit.level.unwrap_or(self.level);
+        for (key, level) in edit.areas {
+            match level {
+                Some(level) => self.areas.insert(key, level),
+                None => self.areas.remove(&key),
+            };
+        }
+        self
+    }
+
     /// The scopes this access stands for. An area whose level stays as it is
     /// in `current` keeps the scopes it has.
     pub fn scopes(&self, current: &[String], key_token: bool) -> Result<Vec<String>, String> {
@@ -254,34 +302,37 @@ impl Access {
                 return Err(format!("{key} can't have the level {}", level.as_str()));
             }
         }
+        let level_of = |area: &Area| {
+            let own = self.areas.get(area.key).copied();
+            own.unwrap_or_else(|| area.under(self.level))
+        };
         for area in areas(key_token) {
-            let wanted = self
-                .areas
-                .get(area.key)
-                .copied()
-                .unwrap_or_else(|| area.under(self.level));
+            let wanted = level_of(area);
             if wanted == area.level_in(current) {
                 out.extend(current.iter().filter(|s| area.owns(s)).cloned());
             } else {
                 out.extend(area.scopes(wanted));
             }
         }
-        for (key, level) in &self.areas {
-            let Some(id) = key.strip_prefix("extensions:") else {
-                continue;
-            };
-            let held: Vec<&String> = current
-                .iter()
-                .filter(|s| one_extension(s).is_some_and(|(area, _)| area == key))
-                .collect();
-            let holds = held.iter().filter_map(|s| one_extension(s)).map(|(_, l)| l);
-            if holds.max() == Some(*level) {
-                out.extend(held.into_iter().cloned());
-                continue;
+        let extensions = extensions_area();
+        let broad = level_of(extensions);
+        let named = self
+            .areas
+            .keys()
+            .filter_map(|k| k.strip_prefix("extensions:"));
+        let held = current.iter().filter_map(|s| one_extension(s));
+        for id in named.chain(held).collect::<BTreeSet<_>>() {
+            let own = self.areas.get(&format!("extensions:{id}")).copied();
+            let wanted = own.unwrap_or(broad);
+            if wanted == extension_level(current, id) && broad == extensions.level_in(current) {
+                let same = current.iter().filter(|s| one_extension(s) == Some(id));
+                out.extend(same.cloned());
+            } else if wanted != broad {
+                // The broad scopes would cover a lower level.
+                out.extend((wanted < broad).then(|| format!("{EXCEPT_EXTENSION}{id}")));
+                let scopes = extensions.scopes(wanted);
+                out.extend(scopes.iter().map(|scope| extension_scope(scope, id)));
             }
-            let area = AREAS.iter().find(|area| area.key == EXTENSIONS);
-            let broad = area.map(|area| area.scopes(*level)).unwrap_or_default();
-            out.extend(broad.iter().map(|scope| extension_scope(scope, id)));
         }
         out.extend(current.iter().filter(|s| *s == THEME_SCOPE).cloned());
         Ok(out)
@@ -351,6 +402,110 @@ mod tests {
         assert!(!lowered.contains(&"write:tasks".into()));
         assert!(lowered.contains(&"suggest:tasks".into()));
         assert!(lowered.contains(&"run:workflows".into()));
+    }
+
+    const LEVELS: [Level; 4] = [Level::None, Level::Read, Level::Suggest, Level::Change];
+
+    /// What `scopes` let a token do with each verb of `area`, or of one
+    /// extension's records.
+    fn enforced(scopes: &[String], area: &Area, id: Option<&str>) -> Level {
+        let scope = |scope: &str| match id {
+            Some(id) => extension_scope(scope, id),
+            None => scope.to_string(),
+        };
+        let has = |wanted: &str| holds(scopes, &scope(wanted));
+        if has(area.change) {
+            Level::Change
+        } else if area.suggest().is_some_and(|s| has(&s)) {
+            Level::Suggest
+        } else if area.read.is_some_and(has) {
+            Level::Read
+        } else {
+            Level::None
+        }
+    }
+
+    #[test]
+    fn every_exception_of_an_area_is_enforced() {
+        for main in LEVELS {
+            for area in AREAS {
+                for level in area.levels() {
+                    let set = access(main, &[(area.key, level)]);
+                    let scopes = set.scopes(&[], false).unwrap();
+                    assert!(scopes.iter().all(|s| known_scope(s)));
+                    for other in AREAS {
+                        let want = if other.key == area.key {
+                            level
+                        } else {
+                            other.under(main)
+                        };
+                        let got = enforced(&scopes, other, None);
+                        assert_eq!(got, want, "{main:?} {} {level:?}: {}", area.key, other.key);
+                    }
+                    assert_eq!(Access::shown(Some(set.clone()), &scopes, false), set);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_exception_of_one_extension_is_enforced() {
+        let area = extensions_area();
+        let mut before = Vec::new();
+        for main in LEVELS {
+            for broad in [
+                None,
+                Some(Level::None),
+                Some(Level::Read),
+                Some(Level::Suggest),
+                Some(Level::Change),
+            ] {
+                for level in LEVELS {
+                    let mut set = access(main, &[("extensions:people", level)]);
+                    if let Some(broad) = broad {
+                        set.areas.insert(EXTENSIONS.into(), broad);
+                    }
+                    let broad = broad.unwrap_or(main);
+                    let named = format!("{main:?} {broad:?} {level:?}");
+                    // From nothing, and from each level set before.
+                    for current in [Vec::new(), before] {
+                        let scopes = set.scopes(&current, false).unwrap();
+                        assert!(scopes.iter().all(|s| known_scope(s)), "{named}");
+                        let people = enforced(&scopes, area, Some("people"));
+                        assert_eq!(people, level, "{named} from {current:?}");
+                        assert_eq!(enforced(&scopes, area, Some("recipes")), broad, "{named}");
+                        // The scope of every extension's records reaches the
+                        // lower of the two.
+                        assert_eq!(enforced(&scopes, area, None), broad.min(level), "{named}");
+                        assert_eq!(Access::shown(Some(set.clone()), &scopes, false), set);
+                        let read_back = Access::of(&scopes, false);
+                        let shown = read_back.areas.get("extensions:people");
+                        assert_eq!(shown, (level != broad).then_some(&level), "{named}");
+                    }
+                    before = set.scopes(&[], false).unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_edit_changes_only_what_it_names() {
+        let edit = |sent: serde_json::Value| serde_json::from_value::<Edit>(sent).unwrap();
+        let set = access(Level::Change, &[("notes", Level::Read)]);
+        let lower = set.edited(edit(serde_json::json!({ "level": "read" })));
+        assert_eq!(lower, access(Level::Read, &[("notes", Level::Read)]));
+        let scopes = lower.scopes(&[], false).unwrap();
+        // The scopes alone can't say that Notes is an exception.
+        assert_eq!(Access::of(&scopes, false), access(Level::Read, &[]));
+        assert_eq!(Access::shown(Some(lower.clone()), &scopes, false), lower);
+        // Scopes changed since are shown as they are.
+        let since = list(&["read:tasks"]);
+        let shown = Access::shown(Some(lower.clone()), &since, false);
+        assert_eq!(shown, access(Level::None, &[("tasks", Level::Read)]));
+        let more = lower.edited(edit(
+            serde_json::json!({ "areas": { "tasks": "none", "notes": null } }),
+        ));
+        assert_eq!(more, access(Level::Read, &[("tasks", Level::None)]));
     }
 
     #[test]

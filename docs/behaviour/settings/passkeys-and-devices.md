@@ -65,7 +65,7 @@ The rest of the screen works. The lists do not refresh by themselves.
 
 **Add a device token.** The token gets the level picked, Suggest at first, and works only in the open workspace. "Full access" gives every scope in every workspace, which a phone or another device signing in with the token needs. The server answers with the token once. The row "New token" with the hint "Shown once" shows it and the new row is added at the top of the list. The token is not shown again after the tab closes. On success the name field clears and the access returns to Suggest; on a refusal both are kept.
 
-**Sign out a device or browser.** Asks `Sign out <name>?` with "Sign out" and "Cancel". For a device that was approved for the account key, the dialog adds a body saying it may still hold the key and that its access to encrypted data is removed under Settings, Encryption. When the server accepts, the row disappears and that session stops working. The current session has no button here; the server refuses it too.
+**Sign out a device or browser.** Asks `Sign out <name>?` with "Sign out" and "Cancel". For a device that was approved for the account key, the dialog adds a body saying it may still hold the key and that its access to encrypted data is removed under Settings, Encryption. When the server accepts, the row disappears and that session stops working. The keyboard focus goes to the next row, or to the one before it; removing an exception moves it to the next exception, the one before or "Add exception". The current session has no button here; the server refuses it too.
 
 A refusal shows an error note with the server's message for 6 seconds and leaves the list as it was.
 

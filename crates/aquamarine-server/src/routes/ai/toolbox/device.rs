@@ -486,11 +486,10 @@ pub(crate) async fn reach(
     );
     let mut toolbox = bare(tools, pool, user);
     toolbox.for_extension_workflow(conn, workflow).await?;
-    let changed_notes = toolbox.limited.as_ref().is_some_and(|(_, scopes)| {
-        scopes
-            .iter()
-            .any(|granted| crate::auth::covers(granted, "read:notes"))
-    });
+    let changed_notes = toolbox
+        .limited
+        .as_ref()
+        .is_some_and(|(_, scopes)| crate::auth::holds(scopes, "read:notes"));
     let people: Vec<&Tool> = toolbox
         .tools
         .iter()

@@ -866,7 +866,7 @@ fn scopes_allow(tool: &Tool, scope: Option<&str>, scopes: &[String]) -> bool {
     if labels::decide(&limited, tool.sink(), tool.kind()).rule == Rule::Block {
         return false;
     }
-    let has = |s: &str| scopes.iter().any(|granted| crate::auth::covers(granted, s));
+    let has = |s: &str| crate::auth::holds(scopes, s);
     if let Some(declared) = &tool.extension {
         return has(&declared.extension_scope());
     }
@@ -1139,7 +1139,7 @@ impl Toolbox {
     /// is limited to an extension's scopes, which always reach the
     /// extension's own records, or to those of a client that sent it input.
     fn allows(&self, scope: &str) -> bool {
-        let covered = |scopes: &[String]| scopes.iter().any(|granted| auth::covers(granted, scope));
+        let covered = |scopes: &[String]| auth::holds(scopes, scope);
         self.limited.as_ref().is_none_or(|(extension, scopes)| {
             scope == auth::extension_scope("read:extensions", extension) || covered(scopes)
         }) && self.caller.as_ref().is_none_or(|scopes| covered(scopes))
@@ -1593,7 +1593,7 @@ impl Toolbox {
         // data out go.
         let full = crate::auth::ALL_SCOPES
             .iter()
-            .all(|wanted| scopes.iter().any(|s| crate::auth::covers(s, wanted)));
+            .all(|wanted| crate::auth::holds(&scopes, wanted));
         // The client's token shares context only through its own switch.
         self.tools.retain(|t| t.name != super::context::TOOL);
         self.tools.retain(|t| {
@@ -2108,15 +2108,18 @@ pub(super) async fn summary(
                 .unwrap_or_default(),
                 _ => String::new(),
             };
+            // First, as a long summary is cut at its end and the card names the
+            // folder nowhere else.
             let mut parts = Vec::new();
+            if has("parent_id") {
+                let folder = page(conn, account, &arg("parent_id")).await?;
+                parts.push(format!("move into {folder}"));
+            }
             if has("title") {
                 parts.push(format!("rename to {}", quoted(&arg("title"))));
             }
             if let Some(body) = new_body {
                 parts.push(body_change(&before, &params::to_s(body)));
-            }
-            if has("parent_id") {
-                parts.push("move".into());
             }
             if args.contains_key("tags") {
                 parts.push("tags".into());
@@ -2143,7 +2146,15 @@ pub(super) async fn summary(
                 format!("Add entries to {note}: {}", quoted(&arg("section")))
             }
         }
-        "notes_add_card" => format!("Add a card to {}", page(conn, account, &arg("id")).await?),
+        "notes_add_card" => {
+            let shown = if has("note_id") {
+                format!(": {}", page(conn, account, &arg("note_id")).await?)
+            } else {
+                String::new()
+            };
+            let canvas = page(conn, account, &arg("id")).await?;
+            format!("Add a card to {canvas}{shown}")
+        }
         "notes_edit_canvas" => format!(
             "Change the cards of {}",
             page(conn, account, &arg("id")).await?
@@ -2238,10 +2249,17 @@ pub(super) async fn summary(
             }
         }
         super::workspace::NOTIFY_ME => format!("Notify you: {}", quoted(&arg("title"))),
-        "notes_publish" => format!(
-            "Publish {} on the web",
-            page(conn, account, &arg("id")).await?
-        ),
+        "notes_publish" => {
+            let (domains, id) = ("publishing_domains", arg("domain_id"));
+            let at = if has("domain_id") {
+                let host = named(conn, domains, "host", account, &id, "unknown domain").await?;
+                format!(" at {host}")
+            } else {
+                String::new()
+            };
+            let note = page(conn, account, &arg("id")).await?;
+            format!("Publish {note} on the web{at}")
+        }
         "notes_unpublish" => format!(
             "Take {} off the web",
             page(conn, account, &arg("id")).await?
@@ -2622,6 +2640,39 @@ async fn named(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The app's test reads the same table, and finds each argument in the
+    /// change's summary or its card (clients/app/test/ai_args.test.tsx).
+    #[test]
+    fn the_cards_table_has_every_argument_an_agent_can_suggest() {
+        let table: Value = serde_json::from_str(include_str!(
+            "../../../../../clients/app/test/suggested_tools.json"
+        ))
+        .unwrap();
+        let keys = |value: &Value| {
+            let keys = value.as_object().into_iter().flat_map(Map::keys);
+            keys.cloned().collect::<BTreeSet<_>>()
+        };
+        let suggested = workspace::tools().into_iter().filter(|tool| {
+            tool.write
+                && !workspace::AI_TOOLS.contains(&tool.name)
+                && !workspace::MCP_TOOLS.contains(&tool.name)
+                && workspace::each_scope(tool.scope)
+                    .all(|scope| scope.starts_with("read:") || auth::suggest_scope(scope).is_some())
+        });
+        let mut names = BTreeSet::new();
+        for tool in suggested {
+            let listed = keys(&table["tools"][tool.name]["arguments"]);
+            assert_eq!(
+                listed,
+                keys(&tool.input_schema["properties"]),
+                "{}",
+                tool.name
+            );
+            names.insert(tool.name.to_string());
+        }
+        assert_eq!(names, keys(&table["tools"]));
+    }
 
     #[test]
     fn a_runs_context_keeps_where_its_outside_text_came_from() {

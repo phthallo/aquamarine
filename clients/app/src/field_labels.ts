@@ -8,7 +8,7 @@ export const FIELD_LABELS: Record<string, string> = {
   // The assistant's `tasks_update` names a member here.
   assignee: "Assignee",
   body: "Text", note_date: "Date", color: "Colour",
-  starts_at: "Start", ends_at: "End", meeting_url: "Meeting link", excluded_dates: "Skipped dates"
+  starts_at: "Start", ends_at: "End", meeting_url: "Meeting link", excluded_dates: "Skipped dates", series_id: "Repeating event", use_custom_css: "Custom CSS"
 };
 // Labels that need more words inside a sentence.
 const IN_WORDS: Record<string, string> = {

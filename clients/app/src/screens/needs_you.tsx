@@ -41,7 +41,8 @@ import { EmptyState } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
 import { InstructionsDiff } from "~/ui/instructions-diff";
 import { timePassed } from "../event_times";
-import { TimePassed } from "~/ui/proposal-row";
+import { heldReason, TimePassed } from "~/ui/proposal-row";
+import { ActionArgs, hasDetails } from "./ai_args";
 import { MoreMenu } from "./settings/row";
 
 import "../styles/needs_you.css";
@@ -1035,9 +1036,12 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
       else await needs.accept(`needs:${first().run_id ?? first().id}`, list);
     } finally { setBusy(false); }
   };
+  // An outside agent's suggestion says all it would write: the member has no
+  // conversation that it follows from.
+  const told = () => !first().run_id && !!first().client && (hasDetails(actions()[0], props.store) || !!heldReason(actions()[0]));
   // One plain change is its own title; a booking's message or a tuning's
   // instructions still show under it.
-  const rows = () => props.actions.length > 1 || !!first().booking || first().tool === "workflows_tune" || first().tool === "notes_add_results" || timePassed(props.store, actions()[0], now());
+  const rows = () => props.actions.length > 1 || !!first().booking || first().tool === "workflows_tune" || first().tool === "notes_add_results" || told() || timePassed(props.store, actions()[0], now());
   const whyLink = () => (
     <Show when={explains()}>
       <Show when={first().run_id}>
@@ -1058,6 +1062,10 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
           <li class="needs-change" data-status={a.status}>{tick}
             <span class="needs-change-text">{props.actions.length > 1 ? changeLine(props.store, a) : null}
               <TimePassed store={props.store} action={a} />
+              <Show when={told()}>
+                <Show when={heldReason(a)}>{(reason) => <span class="wait-reason">{reason()}</span>}</Show>
+                <div class="ai-args"><ActionArgs store={props.store} action={a} /></div>
+              </Show>
               <Show when={first().booking && bookingMessage(a)}>{(text) => <VisitorMessage text={text()} />}</Show>
               <Show when={a.tool === "workflows_tune"}>
                 <Show when={tuning(a)}>{(t) => <p class="needs-why">{t().reason}</p>}</Show>

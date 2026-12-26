@@ -1,5 +1,5 @@
 import type {
-  AgentAccess, Answer, AskSettings, Autoplan, Calendar, CalendarEvent, CalendarFeed, Change, Device, EarlierEvents, FocusSession, FocusThen, GoogleCalendars, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
+  AccessEdit, AgentAccess, Answer, AskSettings, Autoplan, Calendar, CalendarEvent, CalendarFeed, Change, Device, EarlierEvents, FocusSession, FocusThen, GoogleCalendars, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
   SearchResults, SignInMethodList, StoredAttachment, StoredAttachmentVersion, TagUse, Task, Today, Webhook
 } from "./types";
 import type { PageVersion, PageVersionText, RunAgain } from "./types";
@@ -723,7 +723,8 @@ export class Api {
   devices() { return this.get<Device[]>("/settings/devices"); }
   // The token is in this answer only. Without scopes it has full access.
   createDevice(name: string, access: AgentAccess) { return this.post<Device>("/settings/devices", { name, ...(access.level !== "full" && { access }) }); }
-  changeAccess(id: string, access: AgentAccess) { return this.patch<Device>(`/settings/devices/${id}`, { access }); }
+  // Answers the access as it then is, with what another device changed.
+  changeAccess(id: string, access: AccessEdit) { return this.patch<Device>(`/settings/devices/${id}`, { access }); }
   deleteDevice(id: string) { return this.delete(`/settings/devices/${id}`); }
   setIdleDays(id: string, days: number) { return this.patch<void>(`/settings/devices/${id}`, { idle_days: days }); }
   shareContext(id: string, share: boolean) { return this.patch<void>(`/settings/devices/${id}`, { share_context: share }); }

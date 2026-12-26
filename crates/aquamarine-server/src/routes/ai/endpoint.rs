@@ -1412,8 +1412,12 @@ const SUGGESTED_PASSWORD: &str = "Nothing was changed. A suggestion can't hold a
     Suggest publishing without it, and ask the person to set the password.";
 const WAITING: &str = "Nothing has changed yet. This change waits for the person to accept it in \
     Aquamarine. Don't send it again.";
-/// The suggestions of outside agents that may wait for one member.
+/// The suggestions of outside agents that may wait for one member, and the
+/// bytes of JSON that one, and all of them, may hold: `GET /needs` answers
+/// them whole.
 const MAX_WAITING: i64 = 100;
+const MAX_SUGGESTION_BYTES: usize = 1024 * 1024;
+const MAX_WAITING_BYTES: usize = 4 * MAX_SUGGESTION_BYTES;
 
 /// Keeps a write of a client on the level Suggest as a waiting change. The
 /// write runs first and is rolled back, so what it would refuse is refused
@@ -1422,7 +1426,7 @@ async fn suggest(
     caller: &Caller,
     mut tx: sqlx::Transaction<'static, sqlx::Postgres>,
     tool: &toolbox::Tool,
-    args: Map<String, Value>,
+    mut fields: Map<String, Value>,
 ) -> Result<Reply, ApiError> {
     let ws = caller.ws();
     let refused = |text: &str| Ok(workspace::failure(text, Map::new()));
@@ -1431,10 +1435,18 @@ async fn suggest(
     if auth::reads_decrypted_notes(&mut tx, &caller.session, ws.account_id).await? {
         return refused(SEALED_SUGGESTION);
     }
-    crate::routes::client_ids::xact_lock(&mut tx, &format!("suggestions:{}", caller.user.id))
-        .await?;
-    let waiting: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM ai_actions WHERE account_id = $1 AND user_id = $2 AND suggested \
+    let size = json!(fields).to_string().len();
+    if size > MAX_SUGGESTION_BYTES {
+        return refused(&format!(
+            "Nothing was changed. This suggestion is larger than {} MB, the most that one may \
+             hold. Send the text in smaller parts, each as its own suggestion.",
+            MAX_SUGGESTION_BYTES >> 20
+        ));
+    }
+    actions::suggestions_lock(&mut tx, caller.user.id).await?;
+    let (waiting, bytes): (i64, i64) = sqlx::query_as(
+        "SELECT count(*), COALESCE(sum(octet_length(arguments::text)), 0)::bigint \
+         FROM ai_actions WHERE account_id = $1 AND user_id = $2 AND suggested \
          AND status = 'proposed'",
     )
     .bind(ws.account_id)
@@ -1447,32 +1459,46 @@ async fn suggest(
              Try again once they have decided some of them."
         ));
     }
+    if usize::try_from(bytes).unwrap_or(usize::MAX) + size > MAX_WAITING_BYTES {
+        return refused(&format!(
+            "Nothing was changed. The suggested changes that wait for the person may hold {} MB \
+             together, and this one doesn't fit. Ask the person to decide some of them, or \
+             suggest less text.",
+            MAX_WAITING_BYTES >> 20
+        ));
+    }
     let session = Some(&caller.session);
-    let summary = toolbox::summary(&mut tx, tool, &args, ws.account_id, ws.zone, session).await?;
-    let args = Value::Object(args);
+    let warning = publication_warning(&mut tx, caller, &tool.name, &mut fields).await?;
+    let summary = toolbox::summary(&mut tx, tool, &fields, ws.account_id, ws.zone, session).await?;
+    let args = Value::Object(fields.clone());
     let base = actions::suggestion_base(&mut tx, &ws, &tool.name, &args).await?;
+    // Under the lock on the note, so the list is of the text it is checked for.
+    if let Err(error) = actions::list_tasks(&mut tx, &ws, &tool.name, &mut fields).await {
+        return workspace::reply(Err(error));
+    }
+    let args = Value::Object(fields.clone());
     let proposed = ActionStatus::Proposed;
-    let id = record(
-        &mut tx,
-        caller,
-        &tool.name,
-        args.clone(),
-        &summary,
-        proposed,
-    )
-    .await?;
+    let id = record(&mut tx, caller, &tool.name, args, &summary, proposed).await?;
     sqlx::query("SAVEPOINT suggestion")
         .execute(&mut *tx)
         .await?;
     let tried = if workspace::PUBLICATION_TOOLS.contains(&tool.name.as_str()) {
-        let args = args.as_object().cloned().unwrap_or_default();
         let by = publisher(caller);
-        match workspace::change_publication(&mut tx, &by, &tool.name, &args).await {
+        match workspace::change_publication(&mut tx, &by, &tool.name, &fields).await {
             Ok(_) => None,
             Err(error) => Some(workspace::reply(Err(error))?),
         }
     } else {
         let action = actions::reload(&mut tx, id).await?;
+        match executor::refuse_twin(&mut tx, &action, &ws).await {
+            Ok(()) => {}
+            Err(Failure::Refused(message)) => {
+                return refused(&format!(
+                    "{message} Nothing was changed; don't suggest it again."
+                ));
+            }
+            Err(Failure::Api(error)) => return Err(error),
+        }
         match executor::apply_for_client(&mut tx, &action, &ws, &caller.session).await {
             Ok((_, Some(reply))) => reply.error.then_some(reply),
             Ok((_, None)) => return refused("not found"),
@@ -1487,11 +1513,15 @@ async fn suggest(
     sqlx::query("ROLLBACK TO SAVEPOINT suggestion")
         .execute(&mut *tx)
         .await?;
-    sqlx::query("UPDATE ai_actions SET suggested = true, page_updated_at = $2 WHERE id = $1")
-        .bind(id)
-        .bind(base)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE ai_actions SET suggested = true, page_updated_at = $2, wait_reason = $3 \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(base)
+    .bind(warning)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     workspace::reply(Ok(json!({
         "status": "waiting",
@@ -1499,6 +1529,61 @@ async fn suggest(
         "suggestion_id": id.to_string(),
         "message": WAITING,
     })))
+}
+
+/// The titles a suggestion's warning names; the rest are counted.
+const WARNED: usize = 5;
+
+/// What an agent's `confirm` would let a suggested publication skip, for the
+/// member to read before accepting. One that skips nothing now is left out
+/// of `args`, so accepting still says what stopped working since.
+async fn publication_warning(
+    conn: &mut sqlx::PgConnection,
+    caller: &Caller,
+    name: &str,
+    args: &mut Map<String, Value>,
+) -> Result<Option<String>, ApiError> {
+    let (key, listed, warning) = match name {
+        "notes_publish" => ("confirm", "items", "Some links will not work for visitors"),
+        "notes_unpublish" => (
+            "confirm_takedown",
+            "linked_from",
+            "Other published notes link to this one",
+        ),
+        _ => return Ok(None),
+    };
+    let Some(confirm) = args.remove(key) else {
+        return Ok(None);
+    };
+    sqlx::query("SAVEPOINT unconfirmed")
+        .execute(&mut *conn)
+        .await?;
+    let tried = workspace::change_publication(conn, &publisher(caller), name, args).await;
+    sqlx::query("ROLLBACK TO SAVEPOINT unconfirmed")
+        .execute(&mut *conn)
+        .await?;
+    let Err(error) = tried else {
+        return Ok(None);
+    };
+    let mut titles: Vec<&str> = Vec::new();
+    for item in error.body()[listed].as_array().into_iter().flatten() {
+        let title = item["title"].as_str().unwrap_or_default();
+        if item["blocking"] != json!(false) && !titles.contains(&title) {
+            titles.push(title);
+        }
+    }
+    if titles.is_empty() {
+        return Ok(None);
+    }
+    args.insert(key.into(), confirm);
+    let more = titles.len().saturating_sub(WARNED);
+    titles.truncate(WARNED);
+    let more = if more > 0 {
+        format!(" and {more} more")
+    } else {
+        String::new()
+    };
+    Ok(Some(format!("{warning}: {}{more}.", titles.join(", "))))
 }
 
 /// A write's answer with the id of its receipt in Activity, which is its

@@ -41,7 +41,8 @@ The app names the extension's token after `name`. A `name` that starts with
 "Workflow:", also written with look-alike letters, cannot get a token. This
 is a courtesy so that task labels do not confuse people: the server marks a
 workflow's tasks by how they were made, never by the name. An extension's
-token cannot have `run:workflows`, `propose:workflows` or a `suggest:` scope.
+token cannot have `run:workflows`, `propose:workflows` or a `suggest:` or
+`except:` scope.
 
 If the server stops taking the token, for example because the person was
 removed from the workspace or signed the token out, the extension stops and

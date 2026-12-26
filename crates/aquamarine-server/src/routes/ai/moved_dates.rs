@@ -252,7 +252,8 @@ pub(super) async fn lock(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "SELECT id FROM ai_actions WHERE user_id = $1 AND account_id = $2 AND status = 'proposed' \
-         AND (id = $3 OR tool IN ('events_update', 'events_create')) ORDER BY id FOR UPDATE",
+         AND (id = $3 OR tool IN ('events_update', 'events_create') AND NOT suggested) \
+         ORDER BY id FOR UPDATE",
     )
     .bind(user)
     .bind(account)

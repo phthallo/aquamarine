@@ -22,7 +22,7 @@ import { NARROW, useBox, useMedia } from "~/ui/responsive";
 import { todayOf } from "../needs";
 import type { RefKey } from "../ai_refs";
 import { placedViews } from "../extensions/placed";
-import { ActionArgs, hasDetails, isTask } from "./ai_args";
+import { ActionArgs, hasDetails, isTask, taskText } from "./ai_args";
 import { changeDetail } from "../change_detail";
 import { Records, repeatedNames, Reply, savedWhen } from "./ai_records";
 import { RunFailure } from "./run_failure";
@@ -245,8 +245,9 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
   const waitsToSend = () => action().remote && action().status === "proposed";
   // An editable task shows its time, else its due date, in its own field.
   const sets = () => changeDetail(store(), action(), editable() ? [action().arguments.scheduled_at ? "scheduled_at" : "due_on"] : []);
-  // The line under a task's name already holds what its details would.
-  const folds = () => !isTask(action()) && hasDetails(action(), props.store);
+  // The line under a task's name already holds what its details would, but
+  // for its notes.
+  const folds = () => (isTask(action()) ? !!taskText(action()) : hasDetails(action(), props.store));
   const show = () => {
     if (!showChange(props.store, props.nav, action())) setDetails(!details());
   };
@@ -268,13 +269,13 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
       state={
         <>
           <Show when={STATUS[action().status] && !(props.headSaysDone && action().status === "applied")}><span class="state">{action().status === "applied" ? capitalized(pastOf(action())) : STATUS[action().status]}</span></Show>
-          <Show when={!editable() && !props.icons && !waitsToSend() && folds()}>
+          <Show when={!waitsToSend() && folds()}>
             <button type="button" class="ai-more" aria-expanded={details() ? "true" : "false"} aria-label="Details" title={argsHeading(action())} onClick={() => setDetails(!details())}><ChevronRight size={14} class="chev" /></button>
           </Show>
         </>
       }>
       <Show when={(details() && folds()) || waitsToSend()}>
-        <ActionArgs action={action()} store={props.store} class="ai-args" />
+        <div class="ai-args"><ActionArgs action={action()} store={props.store} named /></div>
       </Show>
     </ProposalRow>
   );

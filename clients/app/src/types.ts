@@ -613,6 +613,9 @@ export interface WebSignInStart {
 // it. "full": every scope in every workspace.
 export type AgentLevel = "none" | "read" | "suggest" | "change" | "full";
 export interface AgentAccess { level: AgentLevel; areas: Record<string, Exclude<AgentLevel, "full">> }
+// One change of it: the level or the areas it names. An area set to null is
+// no longer an exception.
+export interface AccessEdit { level?: AgentLevel; areas?: Record<string, Exclude<AgentLevel, "full"> | null> }
 
 export interface Device {
   id: string;

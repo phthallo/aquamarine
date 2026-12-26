@@ -577,6 +577,17 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
+  it("opens the notes of a suggested task under the line that only mentions them", async () => {
+    const { store } = await ask("settings", [task("a1", { title: "Call the dentist", notes: "Ask about Friday" }), task("a2", { title: "Book taxi" })]);
+    const [item, other] = document.querySelectorAll<HTMLElement>(".ai-answer .ai-item");
+    expect(item.textContent).toContain("with notes");
+    expect(item.textContent).not.toContain("Ask about Friday");
+    fireEvent.click(item.querySelector('[aria-label="Details"]')!);
+    expect(item.querySelector(".ai-args")!.textContent).toBe("Ask about Friday");
+    expect(other.querySelector('[aria-label="Details"]')).toBeNull();
+    store.stop();
+  });
+
   it("shows what a waiting change sends to another server, with no Details button to close it", async () => {
     const comment = { ...task("a1", { body: "Fixed in March" }), tool: "work__comment", summary: "Comment on #42", remote: true, server: "Work" };
     const { store } = await ask("settings", [comment]);

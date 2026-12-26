@@ -125,7 +125,11 @@ async fn put_under_top(
 /// A task made after this change was proposed, by hand, by a note
 /// suggestion or by another waiting change, may have its title now. A
 /// record added to an extension since may be the one this change adds.
-async fn refuse_twin(conn: &mut PgConnection, action: &Action, ws: &Ws) -> Result<(), Failure> {
+pub(super) async fn refuse_twin(
+    conn: &mut PgConnection,
+    action: &Action,
+    ws: &Ws,
+) -> Result<(), Failure> {
     if action.remote() {
         return Ok(());
     }

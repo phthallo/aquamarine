@@ -79,6 +79,7 @@ const text = (node: Element | null | undefined) => {
   while (walk.nextNode()) parts.push(walk.currentNode.textContent ?? "");
   return parts.join(" ").replace(/\s+/g, " ").replace(/ ,/g, ",").trim();
 };
+const asks = (tool: string, summary: string, args: object, more = {}) => ({ id: "s1", client: "Claude", tool, summary, arguments: args, ...more });
 const buttonIn = (node: Element, label: string) => [...node.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label)!;
 // The page's filled buttons.
 const filled = (el: Element) => [...el.querySelectorAll<HTMLButtonElement>("button[data-variant='default']")];
@@ -3092,5 +3093,28 @@ describe("Needs you beside the timeline", () => {
     await vi.waitFor(() => expect(nav.page).toHaveBeenCalledWith("y"));
     button("Next day")!.click();
     expect(button("Open today's note")).toBeTruthy();
+  });
+});
+
+describe("a suggestion of an outside agent", () => {
+  it.each([
+    [asks("notes_create", "Create note “Plan”", { title: "Plan", body: "Send Ana the <b>keys</b>" }), "Send Ana the <b>keys</b>"],
+    [asks("tasks_create", "Add task “Call”", { title: "Call", priority: 1, notes: "Ask for the code" }), "Ask for the code"],
+    [asks("people_add", "People: add “Lee”", { name: "Lee", email: "lee@example.com" }), "lee@example.com"],
+    [asks("notes_publish", "Publish “Plan” on the web", { id: "p1", confirm: true, slug: "plan" }, { wait_reason: "Some links will not work for visitors: Secret plan." }), "Some links will not work for visitors: Secret plan."]
+  ])("shows what it would write, not only its title: %o", async (change, shown) => {
+    const { cards } = await open([], { changes: [change] });
+    await vi.waitFor(() => expect(text(cards()[0]) ?? "").toContain(shown));
+    expect(text(cards()[0])).not.toContain("confirm");
+    expect(cards()[0].querySelectorAll("b").length).toBe(0);
+  });
+
+  it.each([
+    ["it is all", asks("tasks_create", "Add task “Call”", { title: "Call" })],
+    ["the app's own AI proposed it", { ...task("a1", "Pay rent", "r1"), arguments: { title: "Pay rent", notes: "By card" } }]
+  ])("shows only the title when %s", async (_, change) => {
+    const { cards } = await open([], { changes: [change] });
+    await vi.waitFor(() => expect(cards().length).toBe(1));
+    expect(cards()[0].querySelectorAll(".needs-change").length).toBe(0);
   });
 });

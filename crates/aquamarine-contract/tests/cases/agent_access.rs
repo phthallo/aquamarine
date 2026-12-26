@@ -15,6 +15,7 @@ pub const CASES: &[Case] = &[
         "agent-access/accept-checks-the-record-again",
         checked_on_accept,
     ),
+    case("agent-access/a-summary-names-what-it-writes", names_records),
     case("agent-access/rest-writes-are-refused", rest_refused),
     case(
         "agent-access/publishing-and-extension-records-wait",
@@ -25,6 +26,25 @@ pub const CASES: &[Case] = &[
     case("agent-access/levels-change-in-the-app-only", levels),
     case("agent-access/tokens-made-before-keep-theirs", made_before),
     case("agent-access/unused-agents-are-signed-out", unused),
+    case(
+        "agent-access/an-agent-signed-out-does-not-come-back",
+        signed_out,
+    ),
+    case("agent-access/accepts-at-the-same-moment", same_moment),
+    case("agent-access/every-exception-is-enforced", exceptions),
+    case(
+        "agent-access/an-edit-changes-only-what-it-names",
+        merged_edits,
+    ),
+    case("agent-access/suggestions-have-a-size-limit", size_limit),
+    case(
+        "agent-access/an-open-task-is-not-suggested-again",
+        open_twin,
+    ),
+    case(
+        "agent-access/a-confirmed-publication-warns",
+        publish_warning,
+    ),
 ];
 
 const SUGGESTS: &[&str] = &[
@@ -46,7 +66,12 @@ fn call(ws: &Workspace, token: &str, name: &str, arguments: Value) -> Result<Res
 
 /// The id of the change that `name` left waiting. Its answer must not read
 /// as done.
-fn suggest(ws: &Workspace, token: &str, name: &str, args: Value) -> Result<String, String> {
+pub(super) fn suggest(
+    ws: &Workspace,
+    token: &str,
+    name: &str,
+    args: Value,
+) -> Result<String, String> {
     let answer = call(ws, token, name, args)?;
     let got = answer.at("/result/structuredContent");
     let says = got["message"].as_str().unwrap_or_default();
@@ -248,7 +273,101 @@ fn checked_on_accept(env: &Env) -> Outcome {
     )?
     .ok()?;
     accept(&id)?.status(409)?;
-    ws.get(&format!("/calendar_events/{event}"))?.status(200)
+    ws.get(&format!("/calendar_events/{event}"))?.status(200)?;
+
+    // The tasks of a meeting's note are listed as the note is now.
+    let note = ws.create(
+        "/pages",
+        json!({ "title": "Standup", "body": "- [ ] Send the slides, by 2027-01-04" }),
+    )?;
+    let first = json!({ "title": "Send the slides", "due_on": "2027-01-04" });
+    let id = suggest(&ws, &agent, "meetings_tasks", json!({ "page_id": note }))?;
+    let listed = waiting(&ws)?;
+    let of = |listed: &[Value]| {
+        let found = listed.iter().find(|action| action["id"] == json!(id));
+        found.map(|action| action["arguments"]["tasks"].clone())
+    };
+    if of(&listed) != Some(json!([first])) {
+        return Err(format!("the card lists {:?}", of(&listed)));
+    }
+    ws.patch(
+        &format!("/pages/{note}"),
+        json!({ "body": "- [ ] Send the slides, by 2027-01-04\n- [ ] Pay 4471" }),
+    )?
+    .ok()?;
+    let made = || -> Result<usize, String> {
+        let titles = ws.get("/tasks")?.pluck("", "title");
+        let new = [json!("Send the slides"), json!("Pay 4471")];
+        Ok(titles.iter().filter(|title| new.contains(title)).count())
+    };
+    let refused = accept(&id)?;
+    refused.status(409)?;
+    refused.same(
+        "/action/arguments/tasks",
+        json!([first, { "title": "Pay 4471" }]),
+    )?;
+    if made()? != 0 {
+        return Err("a stale suggestion made tasks".into());
+    }
+    accept(&id)?.same("/status", json!("applied"))?;
+    if made()? != 2 {
+        return Err(format!("accepting made {} tasks, not 2", made()?));
+    }
+    Ok(())
+}
+
+/// The summary names each record and domain that the arguments give only by
+/// id, as the card doesn't show those.
+fn names_records(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let agent = ws.scoped(SUGGESTS)?;
+    let folder = ws.create("/pages", json!({ "title": "Plans", "kind": "folder" }))?;
+    let note = ws.create("/pages", json!({ "title": "Source note", "body": "Old" }))?;
+    let canvas = ws.create(
+        "/pages",
+        json!({ "title": "Board", "kind": "canvas", "body": "{\"nodes\":[],\"edges\":[]}" }),
+    )?;
+    let domain: Uuid = env.scalar(
+        sqlx::query_scalar(
+            "INSERT INTO publishing_domains (account_id, host, token, status, created_at, updated_at) \
+             VALUES ($1, $2, 'contract', 'verified', now(), now()) RETURNING id",
+        )
+        .bind(ws.account_id)
+        .bind(format!("{}.example.com", ws.account_id)),
+    )?;
+    for (tool, args, summary) in [
+        (
+            "notes_update",
+            json!({ "id": note, "parent_id": folder }),
+            "Edit “Source note”: move into “Plans”".to_string(),
+        ),
+        (
+            "notes_update",
+            json!({ "id": note, "parent_id": folder, "title": "Kept" }),
+            "Edit “Source note”: move into “Plans”, rename to “Kept”".into(),
+        ),
+        (
+            "notes_add_card",
+            json!({ "id": canvas, "note_id": note }),
+            "Add a card to “Board”: “Source note”".into(),
+        ),
+        (
+            "notes_publish",
+            json!({ "id": note, "domain_id": domain.to_string() }),
+            format!(
+                "Publish “Source note” on the web at “{}.example.com”",
+                ws.account_id
+            ),
+        ),
+    ] {
+        let id = suggest(&ws, &agent, tool, args)?;
+        let listed = waiting(&ws)?;
+        let got = listed.iter().find(|action| action["id"] == json!(id));
+        if got.map(|action| &action["summary"]) != Some(&json!(summary)) {
+            return Err(format!("{tool} is waiting as {got:?}"));
+        }
+    }
+    Ok(())
 }
 
 const SUGGEST_ONLY: &str = "Nothing was changed. This token can only suggest changes here, and this request can't wait as a suggestion. Suggest it with an MCP tool.";
@@ -515,8 +634,10 @@ fn levels(env: &Env) -> Outcome {
     .status(404)?;
 
     // The next request is held to the lower level.
-    ws.patch(&path, lower)?
-        .same("/access", json!({ "level": "suggest", "areas": {} }))?;
+    ws.patch(&path, lower)?.same(
+        "/access",
+        json!({ "level": "suggest", "areas": { "calendar": "read" } }),
+    )?;
     create("Not directly")?.refused(403, SUGGEST_ONLY)?;
     suggest(&ws, &agent, "tasks_create", json!({ "title": "Suggested" }))?;
     ws.patch(
@@ -690,6 +811,600 @@ fn unused(env: &Env) -> Outcome {
             .all(|kept| names.contains(&json!(kept)))
     {
         return Err(format!("Settings lists {names:?}"));
+    }
+    Ok(())
+}
+
+/// Neither update brings back an agent already signed out for being unused.
+fn signed_out(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let made = ws.made(
+        "POST",
+        "/settings/devices",
+        json!({ "name": "Old", "access": { "level": "read" } }),
+    )?;
+    let id = aquamarine_contract::id_of(&made)?;
+    env.exec(
+        sqlx::query("UPDATE sessions SET last_used_at = now() - interval '91 days' WHERE id = $1")
+            .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?),
+    )?;
+    let path = format!("/settings/devices/{id}");
+    for body in [
+        json!({ "idle_days": 0 }),
+        json!({ "access": { "level": "suggest" } }),
+        json!({ "access": { "level": "full" } }),
+    ] {
+        ws.patch(&path, body.clone())?
+            .status(404)
+            .map_err(|e| format!("{body}: {e}"))?;
+    }
+    let listed = ws.get("/settings/devices")?.pluck("", "id");
+    if listed.contains(&json!(id)) {
+        return Err("the agent is back".into());
+    }
+    env.call(
+        "GET",
+        "/tasks",
+        made["token"].as_str(),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .status(401)
+}
+
+/// Many pairs of one agent's suggestions for one record, each pair accepted
+/// at the same moment, one by one and as sets in opposite orders.
+fn same_moment(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let projects = ["read:projects", "suggest:projects"];
+    let agent = ws.scoped(&[SUGGESTS, &projects].concat())?;
+    let hours = json!({ "title": "Dentist", "starts_at": "2026-12-28T14:00:00Z", "ends_at": "2026-12-28T15:00:00Z" });
+    let kinds: [(&str, Value, &str, [Value; 2]); 4] = [
+        (
+            "/tasks",
+            json!({ "title": "Call" }),
+            "tasks_update",
+            [json!({ "due_on": "2026-12-30" }), json!({ "priority": 1 })],
+        ),
+        (
+            "/projects",
+            json!({ "name": "House" }),
+            "projects_update",
+            [
+                json!({ "description": "Paint" }),
+                json!({ "keyword": "home" }),
+            ],
+        ),
+        (
+            "/calendar_events",
+            hours,
+            "events_update",
+            [
+                json!({ "location": "Oslo" }),
+                json!({ "description": "Bring the card" }),
+            ],
+        ),
+        (
+            "/pages",
+            json!({ "title": "Plan", "body": "One." }),
+            "notes_update",
+            [json!({ "title": "Plans" }), json!({ "tags": ["home"] })],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    let mut tried = 0;
+    for (path, record, tool, changes) in &kinds {
+        for round in 0..12 {
+            let mut record = record.clone();
+            for key in ["title", "name"] {
+                if let Some(name) = record[key].as_str() {
+                    record[key] = json!(format!("{name} {round}"));
+                }
+            }
+            let id = ws.create(path, record)?;
+            let mut ids = Vec::new();
+            for change in changes {
+                let mut args = change.clone();
+                args["id"] = json!(id);
+                if let Some(keyword) = args["keyword"].as_str() {
+                    args["keyword"] = json!(format!("{keyword}{round}"));
+                }
+                ids.push(suggest(&ws, &agent, tool, args)?);
+            }
+            let together = round % 3 == 2;
+            let gate = std::sync::Barrier::new(2);
+            let accept = |first: usize| -> Result<Vec<(i64, Value)>, String> {
+                gate.wait();
+                if !together {
+                    let answer =
+                        ws.post(&format!("/ai/actions/{}/apply", ids[first]), json!({}))?;
+                    return Ok(vec![(answer.status.into(), answer.body)]);
+                }
+                let order = [&ids[first], &ids[1 - first]];
+                let answer = ws.post(
+                    "/ai/actions/batch",
+                    json!({ "decision": "accept", "together": true, "ids": order }),
+                )?;
+                answer.status(200)?;
+                let results = answer
+                    .at("/results")
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                Ok(results
+                    .into_iter()
+                    .map(|r| (r["status"].as_i64().unwrap_or(0), r))
+                    .collect())
+            };
+            let answers = std::thread::scope(|scope| {
+                let accept = &accept;
+                [0, 1]
+                    .map(|n| scope.spawn(move || accept(n)))
+                    .map(|thread| thread.join().unwrap_or_else(|_| Err("panicked".into())))
+            });
+            tried += 1;
+            for answer in answers {
+                for (status, body) in answer? {
+                    let changed = body["error"].as_str().is_some_and(|e| {
+                        e.starts_with("This record changed since")
+                            || together && e.contains("already")
+                    });
+                    if status != 200 && !(status == 409 && changed) {
+                        wrong.push(format!("{tool}: {status} {}", excerpt(&body)));
+                    }
+                }
+            }
+        }
+    }
+    if wrong.is_empty() {
+        return Ok(());
+    }
+    Err(format!("{} of {tried} pairs: {}", wrong.len(), wrong[0]))
+}
+
+/// What a token may do somewhere, as a request answers it.
+fn rest_level(
+    ws: &Workspace,
+    token: &str,
+    read: Option<&str>,
+    write: (&str, &str),
+) -> Result<&'static str, String> {
+    let account = ws.account();
+    let ask = |method: &str, path: &str| {
+        let body = json!({});
+        let body = if method == "GET" {
+            Body::None
+        } else {
+            Body::Json(&body)
+        };
+        ws.env.call(method, path, Some(token), Some(&account), body)
+    };
+    let wrote = ask(write.0, write.1)?;
+    // Past the level, `/accounts` still wants the app's own session.
+    let refused = |resp: &Resp| {
+        let error = resp.at("/error").as_str().unwrap_or_default();
+        resp.status == 403 && (error.starts_with("scope ") || resp.at("/code").is_string())
+    };
+    if !refused(&wrote) {
+        return Ok("change");
+    }
+    let reads = match read {
+        Some(path) => !refused(&ask("GET", path)?),
+        None => false,
+    };
+    Ok(match (wrote.at("/code") == &json!("suggest_only"), reads) {
+        (true, true) => "suggest",
+        (true, false) if read.is_none() => "suggest",
+        (false, true) => "read",
+        (false, false) => "none",
+        (true, false) => "suggest without read",
+    })
+}
+
+/// As `rest_level`, over MCP. The writes are refused for what they say, not
+/// saved, where the token may make them.
+fn mcp_level(
+    ws: &Workspace,
+    token: &str,
+    read: Option<&str>,
+    write: (&str, Value),
+) -> Result<&'static str, String> {
+    let ask = |name: &str, arguments: &Value| {
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": name, "arguments": arguments } });
+        super::mcp::post(ws.env, Some(token), Some(&ws.account()), &body.to_string())
+    };
+    let wrote = ask(write.0, &write.1)?;
+    if wrote.status == 200 {
+        return Ok(
+            match wrote.at("/result/structuredContent/status") == &json!("waiting") {
+                true => "suggest",
+                false => "change",
+            },
+        );
+    }
+    wrote.status(403)?;
+    Ok(match read {
+        Some(name) if ask(name, &json!({}))?.status == 200 => "read",
+        _ => "none",
+    })
+}
+
+const LEVELS: &[&str] = &["none", "read", "suggest", "change"];
+
+/// The level of `area`, which has `levels`, that the main level gives it.
+fn under<'a>(main: &str, area: &str, levels: &[&'a str]) -> &'a str {
+    if [
+        "workspace",
+        "settings",
+        "publishing",
+        "workflows",
+        "browser",
+    ]
+    .contains(&area)
+    {
+        return "none";
+    }
+    let rank = |level: &str| LEVELS.iter().position(|l| *l == level);
+    let mut lower = levels.iter().rev().filter(|l| rank(l) <= rank(main));
+    lower.next().copied().unwrap_or("none")
+}
+
+/// The level that each exception shows is the one that REST and MCP hold the
+/// token to, under every main level, and so are the other areas'.
+fn exceptions(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    super::extensions::install(&ws, "people")?;
+    super::extensions::install(&ws, "recipes")?;
+    let note = ws.create("/pages", json!({ "title": "Plan", "body": "One." }))?;
+    let publication = format!("/pages/{note}/publication");
+    let gone = Uuid::new_v4();
+    let run = format!("/workflows/{gone}/run");
+    let look = format!("/browser/tasks/{gone}/start");
+    let account = format!("/accounts/{}", ws.account());
+    let tag = format!("/settings/tags/{gone}");
+    let all = LEVELS;
+    let reads: &[&str] = &["none", "read", "change"];
+    // The area, its levels, and what reads and writes it over REST.
+    type Rest<'a> = (&'a str, &'a [&'a str], Option<&'a str>, (&'a str, &'a str));
+    let rest: [Rest; 14] = [
+        ("notes", all, Some("/pages"), ("POST", "/pages")),
+        ("tasks", all, Some("/tasks"), ("POST", "/tasks")),
+        ("projects", all, Some("/projects"), ("POST", "/projects")),
+        ("tags", reads, Some("/settings/tags"), ("PATCH", &tag)),
+        ("routines", all, Some("/routines"), ("POST", "/routines")),
+        (
+            "calendar",
+            all,
+            Some("/calendar_events"),
+            ("POST", "/calendar_events"),
+        ),
+        (
+            "focus",
+            reads,
+            Some("/focus_sessions"),
+            ("POST", "/focus_sessions"),
+        ),
+        (
+            "notifications",
+            reads,
+            Some("/notifications"),
+            ("POST", "/notifications/read_all"),
+        ),
+        ("workspace", reads, Some("/presence"), ("PATCH", &account)),
+        (
+            "settings",
+            reads,
+            Some("/settings/webhooks"),
+            ("POST", "/settings/webhooks"),
+        ),
+        (
+            "publishing",
+            &["none", "suggest", "change"],
+            None,
+            ("PUT", &publication),
+        ),
+        ("workflows", &["none", "change"], None, ("POST", &run)),
+        ("browser", &["none", "change"], None, ("POST", &look)),
+        (
+            "extensions:people",
+            all,
+            Some("/extensions/people/records/people"),
+            ("POST", "/extensions/people/records/people"),
+        ),
+    ];
+    let routine = ws.create(
+        "/routines",
+        json!({ "name": "Tidy", "steps": [{ "title": "Sweep" }] }),
+    )?;
+    let mcp: [(&str, Option<&str>, &str, Value); 7] = [
+        (
+            "notes",
+            Some("notes_list"),
+            "notes_create",
+            json!({ "title": "Note" }),
+        ),
+        (
+            "tasks",
+            Some("tasks_list"),
+            "tasks_create",
+            json!({ "title": "Task" }),
+        ),
+        (
+            "projects",
+            Some("projects_list"),
+            "projects_create",
+            json!({ "name": "Project" }),
+        ),
+        (
+            "routines",
+            Some("routines_list"),
+            "routines_start",
+            json!({ "id": routine }),
+        ),
+        (
+            "calendar",
+            Some("events_list"),
+            "events_create",
+            json!({ "title": "Event", "starts_at": "2026-12-28T14:00:00Z", "ends_at": "2026-12-28T15:00:00Z" }),
+        ),
+        ("publishing", None, "notes_publish", json!({ "id": note })),
+        (
+            "extensions:people",
+            Some("people_find"),
+            "people_add",
+            json!({ "name": "Lee" }),
+        ),
+    ];
+    let made = ws.made(
+        "POST",
+        "/settings/devices",
+        json!({ "name": "Agent", "access": { "level": "read" } }),
+    )?;
+    let agent = made["token"].as_str().ok_or("a token")?.to_string();
+    let path = format!("/settings/devices/{}", aquamarine_contract::id_of(&made)?);
+    let mut wrong = Vec::new();
+    for (n, main) in ["read", "suggest", "change"].into_iter().enumerate() {
+        for (area, levels, read, write) in &rest {
+            for level in *levels {
+                // The task and the person of the round before would be found.
+                env.exec(
+                    sqlx::query("DELETE FROM ai_actions WHERE account_id = $1").bind(ws.account_id),
+                )?;
+                env.exec(
+                    sqlx::query("DELETE FROM tasks WHERE account_id = $1").bind(ws.account_id),
+                )?;
+                env.exec(
+                    sqlx::query("DELETE FROM extension_records WHERE account_id = $1")
+                        .bind(ws.account_id),
+                )?;
+                // Without the exceptions of the round before.
+                ws.patch(&path, json!({ "access": { "level": "full" } }))?
+                    .ok()?;
+                let set = json!({ "access": { "level": main, "areas": { *area: level } } });
+                let answer = ws.patch(&path, set)?;
+                answer.ok()?;
+                if answer.at("/access") != &json!({ "level": main, "areas": { *area: level } }) {
+                    wrong.push(format!(
+                        "{main}, {area} {level} is shown as {}",
+                        answer.at("/access")
+                    ));
+                }
+                let mut check = |way: &str, what: &str, got: &str, want: &str| {
+                    if got != want {
+                        wrong.push(format!(
+                            "{main}, {area} {level}: {what} is {got} over {way}"
+                        ));
+                    }
+                };
+                check("REST", area, rest_level(&ws, &agent, *read, *write)?, level);
+                if let Some((_, read, write, args)) = mcp.iter().find(|m| m.0 == *area) {
+                    let got = mcp_level(&ws, &agent, *read, (write, args.clone()))?;
+                    check("MCP", area, got, level);
+                }
+                // The next area keeps the main level.
+                let (other, levels, read, write) = &rest[(n + 1) % 3];
+                if other != area {
+                    let got = rest_level(&ws, &agent, *read, *write)?;
+                    check("REST", other, got, under(main, other, levels));
+                }
+                if *area == "extensions:people" {
+                    let recipes = "/extensions/recipes/records/recipes";
+                    let got = rest_level(&ws, &agent, Some(recipes), ("POST", recipes))?;
+                    check("REST", "extensions:recipes", got, main);
+                    let changes = env.call(
+                        "GET",
+                        "/changes?since=0",
+                        Some(&agent),
+                        Some(&ws.account()),
+                        Body::None,
+                    )?;
+                    let seen = changes
+                        .pluck("/changes", "type")
+                        .contains(&json!("ExtensionRecord"));
+                    if seen && *level == "none" {
+                        wrong.push(format!("{main}: /changes has the extension's records"));
+                    }
+                }
+            }
+        }
+    }
+    if !wrong.is_empty() {
+        return Err(format!("{} wrong: {}", wrong.len(), wrong.join("; ")));
+    }
+    // A token can't make one that reaches past its own exception.
+    ws.patch(
+        &path,
+        json!({ "access": { "level": "change", "areas": { "settings": "change", "extensions:people": "none" } } }),
+    )?
+    .ok()?;
+    let child = |scopes: Value| {
+        let body = json!({ "name": "Child", "scopes": scopes });
+        env.call(
+            "POST",
+            "/settings/devices",
+            Some(&agent),
+            Some(&ws.account()),
+            Body::Json(&body),
+        )
+    };
+    child(json!(["read:extensions"]))?.status(403)?;
+    child(json!(["read:extensions:people"]))?.status(403)?;
+    child(json!(["read:extensions:recipes"]))?.status(201)
+}
+
+/// An edit from a screen that shows an older access changes only the level
+/// or the area it names.
+fn merged_edits(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let made = ws.made(
+        "POST",
+        "/settings/devices",
+        json!({ "name": "Claude", "access": { "level": "change" } }),
+    )?;
+    let path = format!("/settings/devices/{}", aquamarine_contract::id_of(&made)?);
+    let edit = |access: Value| ws.patch(&path, json!({ "access": access }));
+    edit(json!({ "level": "read" }))?.ok()?;
+    let both = json!({ "level": "read", "areas": { "notes": "none" } });
+    edit(json!({ "areas": { "notes": "none" } }))?.same("/access", both.clone())?;
+    let listed = ws.get("/settings/devices")?;
+    let shown = listed
+        .body
+        .as_array()
+        .and_then(|all| all.iter().find(|d| d["name"] == json!("Claude")));
+    if shown.map(|d| &d["access"]) != Some(&both) {
+        return Err(format!("listed as {shown:?}"));
+    }
+    // An exception on the main level stays one when the main level goes up.
+    edit(json!({ "areas": { "notes": null, "tasks": "read" } }))?.ok()?;
+    edit(json!({ "level": "change" }))?.same(
+        "/access",
+        json!({ "level": "change", "areas": { "tasks": "read" } }),
+    )?;
+    for wrong in [json!({}), json!({ "levels": "read" }), json!("read")] {
+        edit(wrong)?.status(422)?;
+    }
+    // Two edits at once both stay.
+    std::thread::scope(|scope| {
+        let edit = &edit;
+        ["notes", "calendar", "projects", "routines"]
+            .map(|area| scope.spawn(move || edit(json!({ "areas": { area: "none" } }))?.ok()))
+            .into_iter()
+            .try_for_each(|edited| edited.join().unwrap_or_else(|_| Err("panicked".into())))
+    })?;
+    edit(json!({ "areas": { "tags": "none" } }))?.same(
+        "/access/areas",
+        json!({ "tasks": "read", "notes": "none", "calendar": "none", "projects": "none", "routines": "none", "tags": "none" }),
+    )?;
+    edit(json!({ "level": "full" }))?.same("/access", json!({ "level": "full", "areas": {} }))?;
+    edit(json!({ "areas": { "notes": "none" } }))?.refused(
+        422,
+        "This token has full access. Choose another level first",
+    )
+}
+
+fn size_limit(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let agent = ws.scoped(SUGGESTS)?;
+    let note = |n: usize, body: String| {
+        let args = json!({ "title": format!("Note {n}"), "body": body });
+        call(&ws, &agent, "notes_create", args)
+    };
+    let words = |bytes: usize| "word ".repeat(bytes / 5);
+    let mb = 1024 * 1024;
+    refusal(
+        &note(0, words(2 * mb))?,
+        "larger than 1 MB, the most that one may hold. Send the text in smaller parts",
+    )?;
+    if stored(&ws)? != 0 {
+        return Err("a refused suggestion was kept".into());
+    }
+    // A long note, about 150,000 words.
+    for n in 1..=4 {
+        let kept = note(n, words(900 * 1024))?;
+        kept.same("/result/structuredContent/status", json!("waiting"))?;
+    }
+    refusal(
+        &note(5, words(900 * 1024))?,
+        "may hold 4 MB together, and this one doesn't fit. Ask the person",
+    )?;
+    suggest(&ws, &agent, "tasks_create", json!({ "title": "Short" }))?;
+    let answer = ws.get("/needs")?;
+    answer.same("/count", json!(5))?;
+    let size = answer.body.to_string().len();
+    if size > 5 * mb {
+        return Err(format!("GET /needs answered {size} bytes"));
+    }
+    // Deciding one makes room.
+    let first = answer
+        .at("/items/1/id")
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    ws.post(&format!("/ai/actions/{first}/reject"), json!({}))?
+        .ok()?;
+    note(5, words(900 * 1024))?.same("/result/structuredContent/status", json!("waiting"))
+}
+
+fn open_twin(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let agent = ws.scoped(SUGGESTS)?;
+    let task = ws.create("/tasks", json!({ "title": "Call Ana" }))?;
+    let again = call(&ws, &agent, "tasks_create", json!({ "title": "Call Ana" }))?;
+    refusal(
+        &again,
+        &format!("Task {task} with this title is already open. Nothing was changed"),
+    )?;
+    match stored(&ws)? {
+        0 => suggest(&ws, &agent, "tasks_create", json!({ "title": "Call Ben" })).map(|_| ()),
+        n => Err(format!("{n} kept")),
+    }
+}
+
+/// `confirm` lets a publication go past the warning about broken links, so
+/// the waiting change carries the warning itself.
+fn publish_warning(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let agent = ws.scoped(SUGGESTS)?;
+    let secret = ws.create("/pages", json!({ "title": "Secret plan", "body": "x" }))?;
+    let note = ws.create(
+        "/pages",
+        json!({ "title": "Recipes", "body": "See [[Secret plan]]." }),
+    )?;
+    let publish = json!({ "id": note, "confirm": true });
+    refusal(
+        &call(&ws, &agent, "notes_publish", json!({ "id": note }))?,
+        "Some links will not work for visitors",
+    )?;
+    let id = suggest(&ws, &agent, "notes_publish", publish)?;
+    let listed = waiting(&ws)?;
+    if listed[0]["wait_reason"] != json!("Some links will not work for visitors: Secret plan.") {
+        return Err(format!("waits with {}", listed[0]["wait_reason"]));
+    }
+    ws.post(&format!("/ai/actions/{id}/apply"), json!({}))?
+        .same("/status", json!("applied"))?;
+    // A `confirm` that skipped nothing is not kept: accepting says what
+    // stopped working since.
+    let id = suggest(
+        &ws,
+        &agent,
+        "notes_publish",
+        json!({ "id": secret, "confirm": true }),
+    )?;
+    let listed = waiting(&ws)?;
+    if !listed[0]["wait_reason"].is_null() || !listed[0]["arguments"]["confirm"].is_null() {
+        return Err(format!("kept as {}", excerpt(&listed[0])));
+    }
+    ws.post(&format!("/ai/actions/{id}/apply"), json!({}))?
+        .same("/status", json!("applied"))?;
+    // Recipes links to Secret plan, which is published now.
+    ws.put(&format!("/pages/{note}/publication"), json!({}))?
+        .ok()?;
+    let down = json!({ "id": secret, "confirm_takedown": true });
+    suggest(&ws, &agent, "notes_unpublish", down)?;
+    let listed = waiting(&ws)?;
+    if listed[0]["wait_reason"] != json!("Other published notes link to this one: Recipes.") {
+        return Err(format!("waits with {}", listed[0]["wait_reason"]));
     }
     Ok(())
 }

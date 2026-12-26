@@ -21,7 +21,7 @@ use uuid::Uuid;
 use aquamarine_core::{crypto, messages};
 
 use super::keys;
-use crate::access::Access;
+use crate::access::{Access, Edit};
 use crate::auth::{
     CAPTURE, Controller, Ctx, IDLE_CHOICES, IDLE_DAYS, IDLE_SQL, Rule, WEB_APP_NAME, covers,
     extension_scope, known_scope, scopes_message,
@@ -48,7 +48,7 @@ pub fn router() -> Router<AppState> {
 const COLUMNS: &str = "id, kind, name, user_agent, ip_address, last_used_at, last_used_ip, \
                        created_at, expires_at, scopes, extension_id, public_key, \
                        token_certificate, token_signer_id, secret_digest, share_context, interactive, \
-                       idle_days";
+                       idle_days, access";
 const TOKEN_LENGTH: usize = 36;
 
 /// `Current.user_agent` and `Current.ip_address`, which a new session keeps.
@@ -96,6 +96,7 @@ struct Device {
     share_context: bool,
     interactive: bool,
     idle_days: Option<i32>,
+    access: Option<Value>,
 }
 
 impl Device {
@@ -115,9 +116,15 @@ impl Device {
             .is_some_and(|d| !params::blank(d))
     }
 
+    fn shown_access(&self, scopes: &[String]) -> Access {
+        let set = self.access.clone();
+        let set = set.and_then(|set| serde_json::from_value(set).ok());
+        Access::shown(set, scopes, self.carries_keys())
+    }
+
     fn access(&self) -> Option<Value> {
         self.agent().then(|| match &self.scopes {
-            Some(scopes) => json!(Access::of(scopes, self.carries_keys())),
+            Some(scopes) => json!(self.shown_access(scopes)),
             None => json!({ "level": FULL, "areas": {} }),
         })
     }
@@ -268,7 +275,7 @@ fn name_param(params: &Params, default: &str) -> Result<String, ApiError> {
         .filter(|v| params::present(v))
         .and_then(params::string)
     {
-        Some(name) => crate::auth::token_name(&name).map_err(|e| params::invalid(&[e.into()])),
+        Some(name) => crate::auth::new_token_name(&name).map_err(|e| params::invalid(&[e.into()])),
         None => Ok(default.into()),
     }
 }
@@ -293,9 +300,13 @@ async fn create(
     params: Params,
 ) -> Result<(StatusCode, Json<NewSession>), ApiError> {
     let session = &ctx.session;
+    let access: Option<Access> = params
+        .has("access")
+        .then(|| sent_access(&params))
+        .transpose()?;
     let scopes = match params.get("scopes") {
-        _ if params.has("access") => {
-            let scopes = sent_access(&params)?
+        _ if let Some(access) = &access => {
+            let scopes = access
                 .scopes(&[], false)
                 .map_err(|e| params::invalid(&[e]))?;
             if scopes.is_empty() {
@@ -396,8 +407,8 @@ async fn create(
     let now = time::now();
     let device: Device = sqlx::query_as(&format!(
         "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, scopes, \
-         extension_id, account_id, expires_at, created_at, updated_at, idle_days) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12) RETURNING {COLUMNS}"
+         extension_id, account_id, expires_at, created_at, updated_at, idle_days, access) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13) RETURNING {COLUMNS}"
     ))
     .bind(session.identity_id)
     .bind(crate::auth::token_digest(&token))
@@ -411,6 +422,7 @@ async fn create(
     .bind(expires_at)
     .bind(now)
     .bind((kind == "device" && extension_id.is_none() && scopes.is_some()).then_some(IDLE_DAYS))
+    .bind(access.map(|access| json!(access)))
     .fetch_one(&state.pool)
     .await?;
     Ok((
@@ -657,10 +669,12 @@ async fn destroy(
 /// workspace.
 const FULL: &str = "full";
 
-/// The `access` parameter: `{level, areas}`.
-fn sent_access(params: &Params) -> Result<Access, ApiError> {
+/// The `access` parameter: `{level, areas}`, of which an [`Edit`] names what
+/// it changes.
+fn sent_access<T: serde::de::DeserializeOwned>(params: &Params) -> Result<T, ApiError> {
     params
         .get("access")
+        .filter(|sent| sent.as_object().is_some_and(|sent| !sent.is_empty()))
         .and_then(|sent| serde_json::from_value(sent.clone()).ok())
         .ok_or_else(|| {
             params::invalid(&[
@@ -670,7 +684,8 @@ fn sent_access(params: &Params) -> Result<Access, ApiError> {
         })
 }
 
-/// Sets what an outside agent may do, from its next request on.
+/// Changes what an outside agent may do, from its next request on. What the
+/// edit doesn't name stays as it is here, whatever the sender's screen shows.
 async fn change_access(
     ctx: &Ctx<DevicesController>,
     state: &AppState,
@@ -679,8 +694,10 @@ async fn change_access(
 ) -> Result<Json<Session>, ApiError> {
     let mut tx = state.pool.begin().await?;
     let device: Device = sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM sessions WHERE identity_id = $1 AND id = $2 FOR UPDATE"
+        "SELECT {COLUMNS} FROM sessions WHERE identity_id = $2 AND id = $3 AND NOT {IDLE_SQL} \
+         FOR UPDATE"
     ))
+    .bind(time::now())
     .bind(ctx.session.identity_id)
     .bind(id)
     .fetch_optional(&mut *tx)
@@ -689,17 +706,33 @@ async fn change_access(
     .ok_or_else(ApiError::not_found)?;
     let sent = params.get("access").unwrap_or(&Value::Null);
     let keys = device.carries_keys();
-    let scopes = if sent["level"] == FULL && !keys {
-        None
+    let (access, scopes) = if sent["level"] == FULL && !keys {
+        (None, None)
     } else {
+        let edit: Edit = sent_access(params)?;
         let current = device.scopes.as_deref().unwrap_or_default();
-        let scopes = sent_access(params)?.scopes(current, keys);
-        Some(scopes.map_err(|e| params::invalid(&[e]))?)
+        let access = match (&device.scopes, edit.level) {
+            (Some(_), _) => device.shown_access(current),
+            (None, Some(level)) => Access {
+                level,
+                areas: Default::default(),
+            },
+            (None, None) => {
+                return Err(params::invalid(&[
+                    "This token has full access. Choose another level first".into(),
+                ]));
+            }
+        }
+        .edited(edit);
+        let scopes = access
+            .scopes(current, keys)
+            .map_err(|e| params::invalid(&[e]))?;
+        (Some(json!(access)), Some(scopes))
     };
     // A token without a scope list works in every workspace and stays signed
     // in; one with a list only in its own, and until it is left unused.
     let device: Device = sqlx::query_as(&format!(
-        "UPDATE sessions SET scopes = $3, updated_at = $5, \
+        "UPDATE sessions SET scopes = $3, access = $7, updated_at = $5, \
          account_id = CASE WHEN $3::varchar[] IS NULL THEN NULL ELSE COALESCE(account_id, $4) END, \
          idle_days = CASE WHEN $3::varchar[] IS NULL THEN NULL \
            WHEN scopes IS NULL THEN $6 ELSE idle_days END \
@@ -711,6 +744,7 @@ async fn change_access(
     .bind(ctx.account.id)
     .bind(time::now())
     .bind(IDLE_DAYS)
+    .bind(&access)
     .fetch_one(&mut *tx)
     .await?;
     let mut keys = held(&mut tx, &[id], ctx.account.id).await?;
@@ -750,14 +784,14 @@ async fn update(
                 "Idle days must be 30, 90, 365 or 0 for never".into(),
             ]));
         };
-        let changed = sqlx::query(
-            "UPDATE sessions SET idle_days = $3, updated_at = $4 \
-             WHERE identity_id = $1 AND id = $2 AND idle_days IS NOT NULL",
-        )
+        let changed = sqlx::query(&format!(
+            "UPDATE sessions SET idle_days = $4, updated_at = $1 \
+             WHERE identity_id = $2 AND id = $3 AND idle_days IS NOT NULL AND NOT {IDLE_SQL}"
+        ))
+        .bind(time::now())
         .bind(ctx.session.identity_id)
         .bind(id)
         .bind(days)
-        .bind(time::now())
         .execute(&state.pool)
         .await?;
         if changed.rows_affected() == 0 {

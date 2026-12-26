@@ -518,7 +518,9 @@ export function fakeServer(options = {}) {
     if (device && method === "PATCH" && body.access) {
       const found = state.devices.find((d) => d.id === device[1]);
       if (!found?.access) return json({ error: "Not found" }, 404);
-      return json(Object.assign(found, { access: body.access, idle_days: body.access.level === "full" ? undefined : found.idle_days ?? 90 }));
+      const { level = found.access.level, areas } = body.access;
+      const merged = level === "full" ? {} : Object.fromEntries(Object.entries({ ...found.access.areas, ...areas }).filter(([, l]) => l !== null));
+      return json(Object.assign(found, { access: { level, areas: merged }, idle_days: level === "full" ? undefined : found.idle_days ?? 90 }));
     }
     if (path === "/settings/webhooks" && method === "GET") return json(state.webhooks);
     if (path === "/settings/webhooks" && method === "POST") {

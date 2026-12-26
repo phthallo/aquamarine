@@ -1,0 +1,320 @@
+{
+  "unshown": {
+    "version": "What the change was made from. Not written.",
+    "card_versions": "What the change was made from. Not written.",
+    "confirm": "Not written. The card's wait reason says what it skips.",
+    "confirm_takedown": "Not written. The card's wait reason says what it skips.",
+    "source_anchor": "The time of the journal entry in the linked note, which the card names."
+  },
+  "names": {
+    "n1": "Hall hire",
+    "n2": "Plans",
+    "t1": "Book the hall",
+    "t2": "Ask for a quote",
+    "pr1": "Open day",
+    "e1": "Committee",
+    "r1": "Morning",
+    "d1": "notes.example.com",
+    "wont_do": "won't do"
+  },
+  "tools": {
+    "notes_create": {
+      "summary": "Create note “Title that goes on for so long that the summary of the change cuts it and the...” in “Plans”",
+      "arguments": {
+        "title": "Title that goes on for so long that the summary of the change cuts it and the end of it is title 4471",
+        "body": "Body that goes on for so long that the summary of the change cuts it and the end of it is body 4471",
+        "parent_id": "n2",
+        "tags": [
+          "club"
+        ],
+        "kind": "page",
+        "template": true
+      }
+    },
+    "notes_update": {
+      "summary": "Edit “Hall hire”: move into “Plans”, rename to “Title that goes on for so long that the summary of the change cuts it and the...”, + 1 line, − 1 line, tags",
+      "arguments": {
+        "id": "n1",
+        "title": "Title that goes on for so long that the summary of the change cuts it and the end of it is title 4471",
+        "body": "Body that goes on for so long that the summary of the change cuts it and the end of it is body 4471",
+        "parent_id": "n2",
+        "tags": [
+          "club"
+        ],
+        "version": "v1",
+        "confirm": true,
+        "starred": true
+      }
+    },
+    "notes_append": {
+      "summary": "Add to “Hall hire”",
+      "arguments": {
+        "id": "n1",
+        "date": "2026-11-04",
+        "text": "Text that goes on for so long that the summary of the change cuts it and the end of it is text 4471"
+      }
+    },
+    "notes_upsert": {
+      "summary": "Add entries to “Hall hire”: “Section that goes on for so long that the summary of the change cuts it and t...”",
+      "arguments": {
+        "id": "n1",
+        "date": "2026-11-04",
+        "section": "Section that goes on for so long that the summary of the change cuts it and the end of it is section 4471",
+        "entries": [
+          "Entry that goes on for so long that the summary of the change cuts it and the end of it is entry 4471"
+        ]
+      }
+    },
+    "notes_replace_section": {
+      "summary": "Edit “Hall hire”: rewrite “Heading that goes on for so long that the summary of the change cuts it and t...”",
+      "arguments": {
+        "id": "n1",
+        "heading": "Heading that goes on for so long that the summary of the change cuts it and the end of it is heading 4471",
+        "text": "Text that goes on for so long that the summary of the change cuts it and the end of it is text 4471",
+        "version": "v1",
+        "confirm": true
+      }
+    },
+    "notes_archive": {
+      "summary": "Archive “Hall hire”",
+      "arguments": {
+        "id": "n1"
+      }
+    },
+    "notes_restore": {
+      "summary": "Restore “Hall hire”",
+      "arguments": {
+        "id": "n1"
+      }
+    },
+    "notes_move": {
+      "summary": "Move “Hall hire” into “Plans”",
+      "arguments": {
+        "id": "n1",
+        "parent_id": "n2",
+        "position": 3
+      }
+    },
+    "notes_publish": {
+      "summary": "Publish “Hall hire” on the web at “notes.example.com”",
+      "arguments": {
+        "id": "n1",
+        "confirm": true,
+        "display": {
+          "backlinks": true
+        },
+        "password": "code 4471",
+        "expires_at": "2026-11-05T09:30:00Z",
+        "slug": "hall-hire",
+        "domain_id": "d1",
+        "use_custom_css": true
+      }
+    },
+    "notes_unpublish": {
+      "summary": "Take “Hall hire” off the web",
+      "arguments": {
+        "id": "n1",
+        "confirm_takedown": true
+      }
+    },
+    "notes_add_card": {
+      "summary": "Add a card to “Hall hire”: “Plans”",
+      "arguments": {
+        "id": "n1",
+        "text": "Text that goes on for so long that the summary of the change cuts it and the end of it is text 4471",
+        "note_id": "n2",
+        "file": "plan-4471.png"
+      }
+    },
+    "notes_edit_canvas": {
+      "summary": "Change the cards of “Hall hire”",
+      "arguments": {
+        "id": "n1",
+        "version": "v1",
+        "card_versions": [
+          {
+            "card": "c1",
+            "version": "v2"
+          }
+        ],
+        "place": [
+          {
+            "card": "c2",
+            "x": 4471
+          }
+        ],
+        "connect": [
+          {
+            "from": "c2",
+            "to": "c3",
+            "label": "Then"
+          }
+        ],
+        "remove": [
+          "c4"
+        ],
+        "disconnect": [
+          "l5"
+        ],
+        "confirm": true
+      }
+    },
+    "tasks_create": {
+      "summary": "Create task “Title that goes on for so long that the summary of the change cuts it and the...”",
+      "arguments": {
+        "title": "Title that goes on for so long that the summary of the change cuts it and the end of it is title 4471",
+        "notes": "Notes that goes on for so long that the summary of the change cuts it and the end of it is notes 4471",
+        "priority": 2,
+        "due_on": "2026-11-05",
+        "scheduled_at": "2026-11-04T09:30:00Z",
+        "duration_minutes": 45,
+        "reminder_minutes": 10,
+        "assignee": "Ana",
+        "snoozed_until": "2026-11-04T08:00:00Z",
+        "blocked_by": [
+          "t2"
+        ],
+        "project_id": "pr1",
+        "page_id": "n1",
+        "source_anchor": "22:20",
+        "parent_id": "t2",
+        "tags": [
+          "club"
+        ],
+        "record_refs": [
+          "people/p1"
+        ],
+        "source_text": "Source that goes on for so long that the summary of the change cuts it and the end of it is source 4471"
+      }
+    },
+    "tasks_update": {
+      "summary": "Mark task “Book the hall” as won't do",
+      "arguments": {
+        "id": "t1",
+        "title": "Title that goes on for so long that the summary of the change cuts it and the end of it is title 4471",
+        "notes": "Notes that goes on for so long that the summary of the change cuts it and the end of it is notes 4471",
+        "priority": 2,
+        "due_on": "2026-11-05",
+        "scheduled_at": "2026-11-04T09:30:00Z",
+        "duration_minutes": 45,
+        "reminder_minutes": 10,
+        "assignee": "Ana",
+        "snoozed_until": "2026-11-04T08:00:00Z",
+        "blocked_by": [
+          "t2"
+        ],
+        "project_id": "pr1",
+        "page_id": "n1",
+        "source_anchor": "22:20",
+        "parent_id": "t2",
+        "tags": [
+          "club"
+        ],
+        "record_refs": [
+          "people/p1"
+        ],
+        "status": "wont_do"
+      }
+    },
+    "tasks_complete": {
+      "summary": "Complete task “Book the hall”",
+      "arguments": {
+        "id": "t1",
+        "anyway": true
+      }
+    },
+    "tasks_reopen": {
+      "summary": "Reopen task “Book the hall”",
+      "arguments": {
+        "id": "t1"
+      }
+    },
+    "meetings_tasks": {
+      "summary": "Make tasks from the action items in “Hall hire”",
+      "arguments": {
+        "page_id": "n1"
+      }
+    },
+    "projects_create": {
+      "summary": "Create project “Name that goes on for so long that the summary of the change cuts it and the ...”",
+      "arguments": {
+        "name": "Name that goes on for so long that the summary of the change cuts it and the end of it is name 4471",
+        "color": "teal",
+        "keyword": "hall"
+      }
+    },
+    "projects_update": {
+      "summary": "Rename project “Open day” to “Name that goes on for so long that the summary of the change cuts it and the ...”",
+      "arguments": {
+        "id": "pr1",
+        "name": "Name that goes on for so long that the summary of the change cuts it and the end of it is name 4471",
+        "color": "teal",
+        "keyword": "hall"
+      }
+    },
+    "routines_start": {
+      "summary": "Start routine “Morning”",
+      "arguments": {
+        "id": "r1",
+        "finish_by": "2026-11-04T09:30:00Z"
+      }
+    },
+    "events_create": {
+      "summary": "Create event “Title that goes on for so long that the summary of the change cuts it and the...”",
+      "arguments": {
+        "title": "Title that goes on for so long that the summary of the change cuts it and the end of it is title 4471",
+        "starts_at": "2026-11-04T09:30:00Z",
+        "ends_at": "2026-11-04T10:30:00Z",
+        "all_day": true,
+        "location": "Place that goes on for so long that the summary of the change cuts it and the end of it is place 4471",
+        "meeting_url": "https://meet.example/4471",
+        "description": "Description that goes on for so long that the summary of the change cuts it and the end of it is description 4471",
+        "recurrence": "FREQ=WEEKLY",
+        "excluded_dates": [
+          "2026-11-11"
+        ],
+        "series_id": "e1",
+        "original_date": "2026-11-18",
+        "tags": [
+          "club"
+        ],
+        "record_refs": [
+          "people/p1"
+        ]
+      }
+    },
+    "events_update": {
+      "summary": "Change event “Committee”: all day",
+      "arguments": {
+        "id": "e1",
+        "title": "Title that goes on for so long that the summary of the change cuts it and the end of it is title 4471",
+        "starts_at": "2026-11-04T09:30:00Z",
+        "ends_at": "2026-11-04T10:30:00Z",
+        "all_day": true,
+        "location": "Place that goes on for so long that the summary of the change cuts it and the end of it is place 4471",
+        "meeting_url": "https://meet.example/4471",
+        "description": "Description that goes on for so long that the summary of the change cuts it and the end of it is description 4471",
+        "recurrence": "FREQ=WEEKLY",
+        "excluded_dates": [
+          "2026-11-11"
+        ],
+        "series_id": "e1",
+        "original_date": "2026-11-18",
+        "tags": [
+          "club"
+        ],
+        "record_refs": [
+          "people/p1"
+        ]
+      }
+    },
+    "events_delete": {
+      "summary": "Delete event “Committee”, keeping the 1 changed event",
+      "arguments": {
+        "id": "e1",
+        "keep_changed": true,
+        "confirm": true
+      }
+    }
+  }
+}

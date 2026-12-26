@@ -1,6 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
 import { X } from "lucide-solid";
-import type { AgentAccess, AgentLevel } from "../../types";
+import type { AccessEdit, AgentAccess, AgentLevel } from "../../types";
+import { dropped } from "../../keep_focus";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { Segmented } from "~/ui/segmented";
@@ -46,10 +47,16 @@ export function accessWords(access: AgentAccess) {
 
 export const reachesNothing = (access: AgentAccess) => access.level === "none" && Object.values(access.areas).every((level) => level === "none");
 
+export function edited(access: AgentAccess, edit: AccessEdit): AgentAccess {
+  if (edit.level === "full") return { level: "full", areas: {} };
+  const areas = Object.entries({ ...access.areas, ...edit.areas }).filter((area): area is [string, AreaLevel] => area[1] !== null);
+  return { level: edit.level ?? access.level, areas: Object.fromEntries(areas) };
+}
+
 // What an outside agent may do: its level, then the areas that differ.
 // `full`: offer the access of a token without a list, which also reaches
 // every workspace. `extension`: an extension's name from its id.
-export function AccessFields(props: { access: AgentAccess; full?: boolean; keys?: boolean | undefined; extension: (id: string) => string; onChange: (access: AgentAccess) => void }) {
+export function AccessFields(props: { access: AgentAccess; full?: boolean; keys?: boolean | undefined; extension: (id: string) => string; onChange: (edit: AccessEdit) => void }) {
   // Exceptions added here whose level isn't picked yet.
   const [added, setAdded] = createSignal<string[]>([]);
   const areas = () => AREAS.filter((a) => !props.keys || KEY_AREAS.includes(a.key));
@@ -69,32 +76,36 @@ export function AccessFields(props: { access: AgentAccess; full?: boolean; keys?
     ];
   };
   const nameOf = (key: string) => AREAS.find((a) => a.key === key)?.name ?? props.extension(key.slice("extensions:".length));
-  const set = (key: string, level: AgentLevel) => props.onChange({ ...props.access, areas: { ...props.access.areas, [key]: level as AreaLevel } });
+  const set = (key: string, level: AgentLevel) => props.onChange({ areas: { [key]: level as AreaLevel } });
+  const buttons = new Map<string, HTMLElement>();
+  let addButton: HTMLElement | undefined;
   const remove = (key: string) => {
+    const keys = shown();
+    const at = keys.indexOf(key);
     setAdded(added().filter((k) => k !== key));
-    if (!(key in props.access.areas)) return;
-    const { [key]: _, ...rest } = props.access.areas;
-    props.onChange({ ...props.access, areas: rest });
+    if (key in props.access.areas) props.onChange({ areas: { [key]: null } });
+    const beside = buttons.get(keys[at + 1] ?? keys[at - 1] ?? "") ?? addButton;
+    if (dropped()) beside?.focus();
   };
   const left = () => areas().filter((a) => !shown().includes(a.key));
   return (
     <>
       <Row label="Access">
         <LevelControl label="Access" levels={props.full ? [...ORDER, "full"] : ORDER} value={props.access.level}
-          onChange={(level) => props.onChange({ level, areas: level === "full" ? {} : props.access.areas })} />
+          onChange={(level) => props.onChange({ level })} />
       </Row>
       <For each={shown()}>{(key) => (
         <Row label={nameOf(key)}>
           <div class="row agent-level">
             <LevelControl label={nameOf(key)} levels={AREAS.find((a) => a.key === key)?.levels ?? ORDER} value={props.access.areas[key] ?? base(key)} onChange={(level) => set(key, level)} />
-            <IconButton size="sm" label={`Remove the exception for ${nameOf(key)}`} onClick={() => remove(key)}><X size={14} aria-hidden="true" /></IconButton>
+            <IconButton ref={(el: HTMLElement) => buttons.set(key, el)} size="sm" label={`Remove the exception for ${nameOf(key)}`} onClick={() => remove(key)}><X size={14} aria-hidden="true" /></IconButton>
           </div>
         </Row>
       )}</For>
       <Show when={props.access.level !== "full" && left().length}>
         <div class="row add">
           <DropdownMenu>
-            <DropdownMenuTrigger as={Button} type="button" size="sm" variant="ghost" class="edge">Add exception</DropdownMenuTrigger>
+            <DropdownMenuTrigger as={Button} ref={(el: HTMLElement) => { addButton = el; }} type="button" size="sm" variant="ghost" class="edge">Add exception</DropdownMenuTrigger>
             <DropdownMenuContent>
               <For each={left()}>{(a) => <DropdownMenuItem onSelect={() => setAdded([...added(), a.key])}>{a.name}</DropdownMenuItem>}</For>
             </DropdownMenuContent>

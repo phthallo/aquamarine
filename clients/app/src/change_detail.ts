@@ -82,7 +82,7 @@ function fieldValue(store: Store | undefined, key: string, value: unknown): stri
   }
 }
 
-const labelOf = (key: string) => FIELD_LABELS[key] || key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, " ");
+export const labelOf = (key: string) => FIELD_LABELS[key] || key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, " ");
 
 export type FieldChange = { label: string; from: string; to: string };
 
@@ -98,7 +98,7 @@ const idsIn = (value: unknown) => (isBlank(value) ? "" : [value].flat().map(Stri
 function fieldChange(store: Store | undefined, before: Task | CalendarEvent | undefined, key: string, next: unknown): FieldChange | null {
   // "High priority" already names the field.
   const label = key === "priority" ? "" : labelOf(key);
-  if (LONG.has(key)) return { label, from: "", to: "edited" };
+  if (LONG.has(key)) return { label, from: "", to: isBlank(next) ? "removed" : "edited" };
   const to = fieldValue(store, key, next);
   if (!before) return { label, from: "", to };
   const assignee = key === "assignee" ? (before as Task).assignee_id : undefined;

@@ -1,12 +1,13 @@
-import { createMemo, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import type { Store } from "../store";
 import type { AiAction } from "../types";
 import { diffText } from "../text_diff";
-import { fmtDay, isoDate } from "../format";
-import { changeClock, moment, taskDetail } from "../change_detail";
+import { fmtDay, isoDate, noteTitle } from "../format";
+import { CORE } from "../ai_session";
+import { changeClock, labelOf, moment, taskDetail } from "../change_detail";
 import { changeTime } from "../event_times";
 import { addedNow } from "../note_log";
-import { SentArgs } from "./sent_args";
+import { asText, SentArgs } from "./sent_args";
 
 // The text a note tool writes, under the argument that holds it.
 const NOTE_TEXT: Record<string, string> = { notes_create: "body", notes_update: "body", notes_append: "text", notes_upsert: "entries", notes_replace_section: "text" };
@@ -31,6 +32,14 @@ function noteChange(action: AiAction, store: Store | undefined): { before: strin
   if (action.tool === "notes_update") return { before: now, after: text };
   if (action.tool === "notes_append") return { before: now, after: now ? `${now.replace(/\n*$/, "")}\n${text}` : text };
   return { before: "", after: text };
+}
+
+// The note whose text a waiting change replaces, while this device doesn't
+// have that text to show what goes.
+function unread(action: AiAction, store: Store | undefined): string | null {
+  const { id, body } = action.arguments;
+  if (action.remote || action.tool !== "notes_update" || action.status !== "proposed" || typeof id !== "string" || typeof body !== "string") return null;
+  return store?.pages.get(id)?.body == null ? id : null;
 }
 
 // Unchanged text keeps two lines on each side of a change.
@@ -62,30 +71,48 @@ function taskLine(action: AiAction, store: Store | undefined) {
   return line.charAt(0).toUpperCase() + line.slice(1);
 }
 
-// Arguments no one reads: ids, where a change came from, and the versions of
-// the note and cards it was made from. The words a line is suggested from are
-// under the change's name.
-const hidden = (key: string, tool: string) => key === "id" || key.endsWith("_id") || key === "source_anchor"
-  || key === "source_text" || ((key === "version" || key === "card_versions") && tool.startsWith("notes_"));
+// Arguments of the app's own tools that the card leaves out: the notes that
+// the summary names, where a change came from, and the versions of the note
+// and cards it was made from. What `confirm` skips is the change's wait
+// reason. The words a line is suggested from are under the change's name.
+const UNLISTED = new Set(["parent_id", "page_id", "note_id", "source_anchor", "source_text", "confirm", "confirm_takedown", "version", "card_versions"]);
+// The summary names the record, and the domain that a note goes to.
+const hidden = (key: string, value: unknown, tool: string) => key === "id" || (tool in CORE && (UNLISTED.has(key) || (key === "domain_id" && !!value)));
+
+// The name of a record that an argument holds the id of, where this device has it.
+function recordName(store: Store | undefined, id: string) {
+  const page = store?.pages.get(id);
+  return page ? noteTitle(page) : store?.tasks.get(id)?.title ?? store?.cachedEvents().find((e) => e.id === id)?.title;
+}
+
+// The title of a new task that is too long for the summary.
+function cutTitle(action: AiAction): string | null {
+  const title = action.tool === "tasks_create" && typeof action.arguments.title === "string" ? action.arguments.title.trim().split(/\s+/).join(" ") : "";
+  return action.summary.includes(title) ? null : title;
+}
+
+// What a task change writes and `taskLine` only mentions.
+export const taskText = (action: AiAction) => (isTask(action) && typeof action.arguments.notes === "string" && action.arguments.notes) || null;
 
 export const isTask = (action: AiAction) => !action.remote && (action.tool === "tasks_create" || action.tool === "tasks_update");
 
 // The arguments listed by name: all of them for another server, else those
 // that neither the diff nor `hidden` covers.
 const listed = (action: AiAction, inDiff: boolean) => Object.entries(action.arguments || {})
-  .filter(([k]) => action.remote || (!hidden(k, action.tool) && (!inDiff || k !== NOTE_TEXT[action.tool])));
+  .filter(([k, v]) => action.remote || (!hidden(k, v, action.tool) && (!inDiff || k !== NOTE_TEXT[action.tool])));
 
 // Whether ActionArgs shows anything for the action.
 export function hasDetails(action: AiAction, store: Store | undefined): boolean {
   if (!Object.keys(action.arguments || {}).length) return false;
-  if (isTask(action)) return !!taskLine(action, store);
+  if (isTask(action)) return !!(taskLine(action, store) || cutTitle(action));
   const change = noteChange(action, store);
-  return !!(change && (change.before || change.after)) || listed(action, !!change).length > 0;
+  return !!(change && (change.before || change.after)) || !!unread(action, store) || listed(action, !!change).length > 0;
 }
 
 // What an action sends when accepted: a task as one line, a note's change as
-// a diff, and other arguments as name and value.
-export function ActionArgs(props: { action: AiAction; store?: Store | undefined; class?: string }) {
+// a diff, and other arguments as name and value. `named`: the row above
+// already has a task's title and line.
+export function ActionArgs(props: { action: AiAction; store?: Store | undefined; class?: string; named?: boolean }) {
   return (
     <Show when={!props.action.remote} fallback={<SentArgs action={props.action} class={props.class} />}>
       <OwnArgs {...props} />
@@ -93,16 +120,37 @@ export function ActionArgs(props: { action: AiAction; store?: Store | undefined;
   );
 }
 
-function OwnArgs(props: { action: AiAction; store?: Store | undefined; class?: string }) {
-  const change = () => noteChange(props.action, props.store);
+function OwnArgs(props: { action: AiAction; store?: Store | undefined; class?: string; named?: boolean }) {
+  // Not a resource, which would blank the screen's Suspense while it loads.
+  const [loaded, setLoaded] = createSignal(0);
+  createEffect(() => {
+    const id = unread(props.action, props.store);
+    if (id) props.store?.loadPage(id).then(() => setLoaded((n) => n + 1), () => {});
+  });
+  const change = () => (loaded(), noteChange(props.action, props.store));
   const parts = createMemo(() => {
     const c = change();
     return c ? diffText(c.before, c.after) : [];
   });
   const rest = () => listed(props.action, !!change());
-  const shown = (value: unknown) => typeof value === "string" ? readable(value, props.action, props.store) : JSON.stringify(value, null, 2);
+  // `tasks` of a meeting's note, each as the change that would make it.
+  const taskRow = (args: Record<string, unknown>) => [args.title, ...taskDetail(props.store, { ...props.action, tool: "tasks_create", arguments: args })].join(", ");
+  const shown = (key: string, value: unknown) => {
+    if (props.action.tool === "meetings_tasks" && key === "tasks" && Array.isArray(value) && value.length) return value.map(taskRow).join("\n");
+    if (typeof value !== "string" || !value) return asText(value);
+    return (key.endsWith("_id") && recordName(props.store, value)) || readable(value, props.action, props.store);
+  };
   return (
-    <Show when={!isTask(props.action)} fallback={<Show when={taskLine(props.action, props.store)}>{(line) => <p class={props.class}>{line()}</p>}</Show>}>
+    <Show when={!isTask(props.action)} fallback={
+      <>
+        <Show when={!props.named}>
+          <Show when={cutTitle(props.action)}>{(title) => <p class={props.class}>{title()}</p>}</Show>
+          <Show when={taskLine(props.action, props.store)}>{(line) => <p class={props.class}>{line()}</p>}</Show>
+        </Show>
+        <Show when={taskText(props.action)}>{(notes) => <div class="ai-diff"><ins>{notes()}</ins></div>}</Show>
+      </>
+    }>
+      <Show when={(loaded(), unread(props.action, props.store))}><p class={props.class}>Replaces the note's text</p></Show>
       <Show when={parts().length}>
         <div class="ai-diff">
           <For each={parts()}>{(p, i) =>
@@ -112,7 +160,7 @@ function OwnArgs(props: { action: AiAction; store?: Store | undefined; class?: s
       <Show when={rest().length}>
         <dl class={props.class}>
           <For each={rest()}>{([key, value]) => (
-            <><dt>{key}</dt><dd>{shown(value)}</dd></>
+            <><dt>{labelOf(key)}</dt><dd>{shown(key, value)}</dd></>
           )}</For>
         </dl>
       </Show>

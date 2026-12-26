@@ -300,6 +300,10 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-call-refused", workflow_call_refused),
     case("ai/workflows-call-limited", workflow_call_limited),
     case("ai/workflows-change-limited", workflow_change_limited),
+    case(
+        "ai/workflows-suggestion-limited",
+        workflow_suggestion_limited,
+    ),
     case("ai/workflows-change-mixed", workflow_change_mixed),
     case("ai/workflows-change-synced", workflow_change_synced),
     case("ai/workflows-proposed", workflow_proposed),
@@ -17376,6 +17380,183 @@ fn workflow_change_limited(env: &Env) -> Outcome {
         ws.delete(&format!("/settings/devices/{client_id}"))?.ok()?;
         if shown()?["full_access_clients"] != json!([]) {
             return Err("revoking the client left it in full_access_clients".into());
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A change that the member accepts from an agent on Suggest starts a run
+/// limited to that agent's scopes as they are when it is accepted, and to none
+/// once it is signed out. However it is accepted, the change log has the
+/// agent's session as the writer and the member as the person, and the
+/// member's own next task starts a full run again.
+fn workflow_suggestion_limited(env: &Env) -> Outcome {
+    use super::agent_access::suggest;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    const SCOPES: &[&str] = &["read:tasks", "suggest:tasks"];
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = free_port()?;
+    let listener = listen_with(port, requests.clone(), stop.clone(), |_, _| (200, REPLY[0]))?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+        )?;
+        let id = ws.create(
+            "/workflows",
+            json!({ "name": "Triage", "instructions": "Triage the task.", "fetches": true,
+                    "starts": [change_start("Task", "created")] }),
+        )?;
+        let agent = ws.scoped(SCOPES)?;
+        let agent_id = session_of(env, &agent)?;
+        let accept = |action: &str| ws.post(&format!("/ai/actions/{action}/apply"), json!({}));
+        let create = |token: &str, title: &str| {
+            suggest(&ws, token, "tasks_create", json!({ "title": title }))
+        };
+        // The writer of the newest change to the record that `action` changed.
+        let wrote = |way: &str, action: &Value, writer: &str, scopes: &[&str]| -> Outcome {
+            if action["status"] != json!("applied") {
+                return Err(format!("{way}: {action}"));
+            }
+            let record = action["result"]["id"].as_str().ok_or("no record")?;
+            let got: Value = env.scalar(
+                sqlx::query_scalar(
+                    "SELECT jsonb_build_object('origin', origin, 'client', client, 'writer', writer_id, \
+                     'identity', writer_identity_id, 'scopes', writer_scopes) FROM changes \
+                     WHERE account_id = $1 AND record_id = $2 ORDER BY id DESC LIMIT 1",
+                )
+                .bind(ws.account_id)
+                .bind(Uuid::parse_str(record).map_err(|e| e.to_string())?),
+            )?;
+            let want = json!({ "origin": "mcp", "client": "Contract", "writer": writer,
+                               "identity": ws.identity_id, "scopes": scopes });
+            if got != want {
+                return Err(format!("{way}: the change log has {got}, not {want}"));
+            }
+            Ok(())
+        };
+        let run = |count: usize, limited_to: Value| -> Outcome {
+            workflows_job(env)?;
+            let (listed, _, tools, _) = change_run(env, &ws, &id, count, &requests)?;
+            let reaches =
+                ["web_fetch", "notes_create", "notes_list"].map(|t| tools.iter().any(|x| x == t));
+            if listed["limited_to"] != limited_to || reaches != [limited_to.is_null(); 3] {
+                return Err(format!("run {count} is listed as {listed} with {tools:?}"));
+            }
+            age_runs(env, &id)
+        };
+        let no_one = Uuid::nil().to_string();
+
+        let first = accept(&create(&agent, "One")?)?;
+        wrote("alone", &first.body, &agent_id, SCOPES)?;
+        run(1, json!(SCOPES))?;
+
+        let gone = ws.scoped(SCOPES)?;
+        let left = create(&gone, "Signed out")?;
+        ws.delete(&format!("/settings/devices/{}", session_of(env, &gone)?))?
+            .ok()?;
+        wrote("signed out", &accept(&left)?.body, &no_one, &[])?;
+        run(2, json!([]))?;
+
+        ws.create("/tasks", json!({ "title": "Mine" }))?;
+        run(3, Value::Null)?;
+
+        // Signed out for lack of use, and not deleted yet.
+        let idle = ws.scoped(SCOPES)?;
+        let left = create(&idle, "Unused")?;
+        env.exec(
+            sqlx::query(
+                "UPDATE sessions SET idle_days = 30, last_used_at = now() - interval '31 days' \
+                 WHERE id = $1",
+            )
+            .bind(Uuid::parse_str(&session_of(env, &idle)?).map_err(|e| e.to_string())?),
+        )?;
+        wrote("unused", &accept(&left)?.body, &no_one, &[])?;
+
+        // Each change of a batch has its own writer, also after one that fails.
+        let other = ws.scoped(&["read:tasks", "read:notes", "suggest:tasks"])?;
+        let other_id = session_of(env, &other)?;
+        for together in [false, true] {
+            let way = format!("together {together}");
+            let task = ws.create("/tasks", json!({ "title": "Gone" }))?;
+            let fails = suggest(
+                &ws,
+                &agent,
+                "tasks_update",
+                json!({ "id": task, "priority": 1 }),
+            )?;
+            ws.delete(&format!("/tasks/{task}"))?.ok()?;
+            let ids = [
+                create(&agent, &format!("A {together}"))?,
+                fails,
+                create(&other, &format!("B {together}"))?,
+            ];
+            let done = ws.post(
+                "/ai/actions/batch",
+                json!({ "ids": ids, "decision": "accept", "together": together }),
+            )?;
+            if done.at("/results/1/action/status") != &json!("failed") {
+                return Err(format!("{way}: {}", done.body));
+            }
+            wrote(&way, done.at("/results/0/action"), &agent_id, SCOPES)?;
+            wrote(
+                &way,
+                done.at("/results/2/action"),
+                &other_id,
+                &["read:tasks", "read:notes", "suggest:tasks"],
+            )?;
+        }
+
+        let task = ws.create("/tasks", json!({ "title": "Call Ana" }))?;
+        let rename = suggest(
+            &ws,
+            &agent,
+            "tasks_update",
+            json!({ "id": task, "title": "Call Ben" }),
+        )?;
+        ws.patch(&format!("/tasks/{task}"), json!({ "title": "Call Cy" }))?
+            .ok()?;
+        accept(&rename)?.status(409)?;
+        let renamed = accept(&rename)?;
+        wrote("after a stale refusal", &renamed.body, &agent_id, SCOPES)?;
+
+        let edited = create(&agent, "Edited")?;
+        ws.patch(
+            &format!("/ai/actions/{edited}"),
+            json!({ "arguments": { "title": "Edited by me" } }),
+        )?
+        .status(200)?;
+        wrote("edited", &accept(&edited)?.body, &agent_id, SCOPES)?;
+
+        // The scopes it has now, not those it suggested with.
+        let lowered = create(&agent, "Lowered")?;
+        env.exec(
+            sqlx::query("UPDATE sessions SET scopes = '{read:tasks}' WHERE id = $1")
+                .bind(Uuid::parse_str(&agent_id).map_err(|e| e.to_string())?),
+        )?;
+        let lowered = accept(&lowered)?;
+        wrote("lowered", &lowered.body, &agent_id, &["read:tasks"])?;
+
+        // Undo is the member's, and starts no run.
+        let action = lowered.at("/id").as_str().ok_or("no id")?;
+        ws.post(&format!("/ai/actions/{action}/undo"), json!({}))?
+            .same("/status", json!("undone"))?;
+        let undone: Value = env.scalar(
+            sqlx::query_scalar(
+                "SELECT jsonb_build_array(origin, writer_id) FROM changes WHERE account_id = $1 \
+                 ORDER BY id DESC LIMIT 1",
+            )
+            .bind(ws.account_id),
+        )?;
+        if undone != json!(["agent", null]) {
+            return Err(format!("the undo is logged as {undone}"));
         }
         Ok(())
     })();

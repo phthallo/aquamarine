@@ -49,7 +49,7 @@ Not applicable: no state is held between requests. A client that wants a step-by
 
 ### Finishing
 
-**Suggest.** A tool that writes in an area where the token may only suggest changes nothing. It answers `{"status": "waiting", "applied": false, "suggestion_id", "message"}`, and the change waits in Needs you ([proposed actions](../ai/proposed-actions.md#suggestions-of-outside-agents)). In an end-to-end encrypted collection the suggestion is refused, as it would be kept as readable text: "Nothing was changed. This data is end-to-end encrypted, …". A suggested publication can't hold a password. At most 100 suggestions wait for one person in a workspace.
+**Suggest.** A tool that writes in an area where the token may only suggest changes nothing. It answers `{"status": "waiting", "applied": false, "suggestion_id", "message"}`, and the change waits in Needs you ([proposed actions](../ai/proposed-actions.md#suggestions-of-outside-agents)). In an end-to-end encrypted collection the suggestion is refused, as it would be kept as readable text: "Nothing was changed. This data is end-to-end encrypted, …". A suggested publication can't hold a password. At most 100 suggestions wait for one person in a workspace. One may hold 1 MB (about 170,000 words), and all that wait 4 MB together; past that the answer says to send the text in smaller parts, or to ask the person to decide some first. A task whose title is already open is refused at once.
 
 **What a client sees.** `tools/list` shows only the tools the token can call or suggest with. The tools and the scope each needs:
 

@@ -2949,16 +2949,21 @@ async fn task_values(
 const MEETING_SEALED: &str = "This note is end-to-end encrypted, so its action items can only be \
     read with its key: give the workflow a key copy, or call this with a token that holds the key.";
 
-/// `meetings_tasks`: a task for each open action item of the note that the
-/// note has no task of the same title for, open or done.
-async fn meetings_tasks(
+/// A task that `meetings_tasks` would make.
+struct ActionTask {
+    title: String,
+    member: Option<Uuid>,
+    due_on: Option<NaiveDate>,
+}
+
+/// A task for each open action item of the note `page` that it has no task of
+/// the same title for, open or done; and the titles of those it has.
+async fn action_tasks(
     conn: &mut PgConnection,
     ws: &Ws,
     keys: Option<&Keys>,
-    writes: &mut Writes,
-    page_id: &str,
-) -> Result<Value, ApiError> {
-    let page = find_id(conn, "pages", ws.account_id, page_id).await?;
+    page: Uuid,
+) -> Result<(Vec<ActionTask>, Vec<String>), ApiError> {
     let note = opened_page(conn, ws, keys, page).await?;
     if note.get("ciphertext").is_some_and(|c| !c.is_null()) {
         return Err(refused(MEETING_SEALED));
@@ -2974,7 +2979,7 @@ async fn meetings_tasks(
             .await?
             .into_iter()
             .collect();
-    let mut created = Vec::new();
+    let mut made = Vec::new();
     let mut skipped = Vec::new();
     for item in items {
         let member = item
@@ -2986,19 +2991,62 @@ async fn meetings_tasks(
             Some(_) => item.what.clone(),
             None => item.title_with_owner(),
         };
-        if !known.insert(title.to_lowercase()) {
+        if known.insert(title.to_lowercase()) {
+            made.push(ActionTask {
+                title,
+                member,
+                due_on: item.due_on,
+            });
+        } else {
             skipped.push(title);
-            continue;
         }
+    }
+    Ok((made, skipped))
+}
+
+/// The tasks a waiting `meetings_tasks` would make now, each as the arguments
+/// of a `tasks_create`, for its card.
+pub(super) async fn listed_action_tasks(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    page_id: &str,
+) -> Result<Value, ApiError> {
+    let page = find_id(conn, "pages", ws.account_id, page_id).await?;
+    let (made, _) = action_tasks(conn, ws, None, page).await?;
+    let listed = made.into_iter().map(|task| {
+        let mut args = Map::from_iter([("title".to_string(), json!(task.title))]);
+        if let Some(member) = task.member {
+            args.insert("assignee".into(), json!(member.to_string()));
+        }
+        if let Some(due) = task.due_on {
+            args.insert("due_on".into(), json!(due.to_string()));
+        }
+        Value::Object(args)
+    });
+    Ok(listed.collect())
+}
+
+/// `meetings_tasks`: makes the [`action_tasks`] of the note.
+async fn meetings_tasks(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    keys: Option<&Keys>,
+    writes: &mut Writes,
+    page_id: &str,
+) -> Result<Value, ApiError> {
+    let page = find_id(conn, "pages", ws.account_id, page_id).await?;
+    let (items, skipped) = action_tasks(conn, ws, keys, page).await?;
+    let mut created = Vec::new();
+    for item in items {
         let mut attrs = Map::new();
-        attrs.insert("title".into(), json!(title));
+        attrs.insert("title".into(), json!(item.title));
         attrs.insert("page_id".into(), json!(page.to_string()));
         if let Some(due) = item.due_on {
             attrs.insert("due_on".into(), json!(due.to_string()));
         }
         let mut task = tasks::Stored::new();
         let tag_names = task.assign(&Params(attrs), conn, ws).await?;
-        task.f.assignee_id = match (member, writes.user) {
+        task.f.assignee_id = match (item.member, writes.user) {
             (Some(member), _) => Some(member),
             (None, Some(user)) => tasks::default_assignee(conn, ws.account_id, user).await?,
             (None, None) => None,

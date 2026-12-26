@@ -691,7 +691,7 @@ fn device_name(params: &Params) -> Result<Option<String>, ApiError> {
     else {
         return Ok(None);
     };
-    auth::token_name(&raw)
+    auth::new_token_name(&raw)
         .map(Some)
         .map_err(|message| params::invalid(&[message.to_string()]))
 }
@@ -1540,6 +1540,7 @@ mod tests {
         assert_eq!(name(json!("  ")), None);
         assert_eq!(name(json!(7)), Some("7".into()));
         assert!(device_name(&params(json!("Workflow: Tidy"))).is_err());
+        assert!(device_name(&params(json!(" web app\u{200b}"))).is_err());
     }
 
     #[test]

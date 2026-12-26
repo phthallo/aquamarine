@@ -160,7 +160,9 @@
 .settings .row:not(.block) > form.row { flex-wrap: nowrap; }
 .settings .row:not(.block) > form.row > input { flex: 1; width: auto; min-width: 0; }
 .settings .row:not(.block) > :is(select, .segment, .tz-trigger) { flex: 0 1 var(--settings-control); width: var(--settings-control); min-width: 0; }
-.settings .row:not(.block) > .segment > button { flex: 1; }
+/* Each button at least as wide as its label, and the group as wide as its buttons. */
+.settings .row:not(.block) > .segment { flex: none; width: auto; min-width: min(var(--settings-control), 100%); max-width: 100%; }
+.settings .row:not(.block) > .segment > button { flex: 1 0 auto; }
 /* Beside a control-column control, the control shrinks before the label does,
    so a short label never breaks inside a word. The label wraps past half the row. */
 .settings .row:not(.block):has(> :where(select, .segment, .tz-trigger, form.row, input:is([type="text"], [type="email"], [type="url"], [type="password"], [type="search"]))) > div:first-child { flex-shrink: 0; max-width: 50%; }
