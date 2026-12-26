@@ -2240,6 +2240,7 @@ async fn delete(conn: &mut PgConnection, workflows: &[Uuid]) -> Result<(), sqlx:
     if workflows.is_empty() {
         return Ok(());
     }
+    meeting_notes::keep(conn, workflows).await?;
     sqlx::query("DELETE FROM ai_runs WHERE workflow_id = ANY($1)")
         .bind(workflows)
         .execute(&mut *conn)
@@ -2292,7 +2293,8 @@ pub(crate) async fn delete_of_member(
             .bind(user)
             .fetch_all(&mut *conn)
             .await?;
-    delete(conn, &ids).await
+    delete(conn, &ids).await?;
+    meeting_notes::forget_member(conn, account, user).await
 }
 
 /// Deletes the workflows that act for an agent, before the agent goes.

@@ -9,7 +9,7 @@ use chrono::NaiveDate;
 use regex::Regex;
 
 use crate::dates::{self, DateOrder};
-use crate::markdown::scan;
+use crate::markdown::{self, scan};
 use crate::note_write::log::{self, Context, Section, SectionKey};
 
 /// One action item. `owner` is the name before the first colon, when the
@@ -215,6 +215,8 @@ pub fn listed<'a>(body: &'a str, heading: &str, entry: &str, cx: &Context) -> Op
 
 fn same_line(a: &str, b: &str) -> bool {
     let [(number_a, a), (number_b, b)] = [a, b].map(|text| {
+        // "10\. Mai" is how a note keeps "10. Mai" from being a list.
+        let text = &markdown::unescape(text);
         let words = unmarked(text);
         let marks = MARKS.find(text).map_or("", |m| m.as_str());
         let number: String = marks.chars().filter(char::is_ascii_digit).collect();
@@ -591,18 +593,20 @@ mod tests {
 
     #[test]
     fn a_decision_is_listed_only_in_the_same_words() {
-        let body = "## Decisions\n\n- Tickets cost 5 euros for every adult.\n* [ ] Ana runs\n  the desk\n1. Doors open at nine\n3. Mai: Hall B\n\nWe meet weekly\n\n### Food\n\n- Lunch is free\n\n## Notes\n\n- We take Hall C\n";
+        let body = "## Decisions\n\n- Tickets cost 5 euros for every adult.\n* [ ] Ana runs\n  the desk\n1. Doors open at nine\n3. Mai: Hall B\n- 10\\. Mai: Probe\n\nWe meet weekly\n\n### Food\n\n- Lunch is free\n\n## Notes\n\n- We take Hall C\n";
         for (entry, wanted) in [
             ("- tickets  cost 5 euros for every ADULT", true),
             ("Ana runs the desk!", true),
             ("Doors open at nine", true),
             ("3. Mai: Hall B", true),
+            ("10. Mai: Probe", true),
             ("We meet weekly.", true),
             ("Lunch is free", true),
             ("Tickets cost 8 euros for every adult", false),
             ("Tickets don't cost 5 euros for every adult", false),
             ("Lee runs the desk", false),
             ("4. Mai: Hall B", false),
+            ("12. Mai: Probe", false),
             ("Doors open", false),
             ("We take Hall C", false),
         ] {

@@ -3,17 +3,17 @@
 //! section, and tasks. The workflow's instructions say what to look for. Here
 //! is what they can't promise: which notes a run is for, that it only adds,
 //! and that nothing is suggested twice.
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use aquamarine_core::meetings;
 use aquamarine_core::note_write::log;
 use serde_json::{Map, Value, json};
-use sqlx::PgConnection;
+use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 use super::actions::Action;
 use super::toolbox::Tool;
-use super::{executor, existing_records, sources, workspace};
+use super::{agent, executor, existing_records, sources, workspace};
 use crate::routes::tasks::Ws;
 use crate::routes::{related, sealed};
 use crate::{ApiError, params, time};
@@ -33,6 +33,14 @@ pub(super) const SOURCE: &str = "source_text";
 /// What was around that quote, of the change `a`. An edit through the API
 /// that changes the quote takes it away.
 const AROUND: &str = "COALESCE(a.source_around, a.arguments ->> 'source_text')";
+/// The changes suggested for the note `$3` in the workspace `$1`, with those
+/// that [`keep`] left on it.
+const SUGGESTED: &str = "(SELECT ai_run_id, user_id, tool, status, arguments, source_around, result \
+       FROM ai_actions WHERE account_id = $1 \
+     UNION ALL SELECT NULL, d.user_id, d.tool, d.status, d.arguments, d.source_around, d.result \
+       FROM pages p, jsonb_to_recordset(p.meeting_record -> 'decided') AS d(user_id uuid, \
+         tool text, status text, arguments jsonb, source_around text, result jsonb) \
+       WHERE p.account_id = $1 AND p.id = $3::text::uuid) a";
 
 pub(super) fn may_propose(tool: &str) -> bool {
     WRITES.iter().any(|(name, _)| *name == tool)
@@ -129,7 +137,7 @@ async fn prepared(
     .bind(account)
     .bind(&ids)
     .bind(CONTEXT)
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await?;
     let mut found: HashMap<Uuid, Vec<String>> = HashMap::new();
     for (note, args) in &rows {
@@ -139,7 +147,131 @@ async fn prepared(
             texts.extend(workspace::entries(args));
         }
     }
+    let kept: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT p.id, l.line FROM pages p, \
+         jsonb_array_elements_text(p.meeting_record -> 'prepared') AS l(line) \
+         WHERE p.account_id = $1 AND p.id = ANY($2)",
+    )
+    .bind(account)
+    .bind(notes)
+    .fetch_all(conn)
+    .await?;
+    for (note, line) in kept {
+        found.entry(note).or_default().push(line);
+    }
     Ok(found)
+}
+
+/// A change that [`keep`] reads.
+#[derive(FromRow)]
+struct Change {
+    account_id: Uuid,
+    user_id: Uuid,
+    /// Suggested after a meeting, not written before one.
+    suggested: bool,
+    tool: String,
+    status: String,
+    arguments: Value,
+    source_around: Option<String>,
+    /// The id of the record it made or changed.
+    made: Option<String>,
+}
+
+/// Before `workflows` go with their runs and changes: keeps on each note
+/// what Meeting prep's knew of it, for when the member adds it again. That is
+/// the quotes of the suggestions decided on, and its lines that are still
+/// there. Locks the changes before the notes, as accepting one does.
+pub(crate) async fn keep(conn: &mut PgConnection, workflows: &[Uuid]) -> Result<(), sqlx::Error> {
+    let rows: Vec<Change> = sqlx::query_as(
+        "SELECT a.account_id, a.user_id, r.context ? $3 AS suggested, a.tool, a.status, a.arguments, \
+             a.source_around, a.result ->> 'id' AS made FROM ai_actions a \
+             JOIN ai_runs r ON r.id = a.ai_run_id JOIN workflows w ON w.id = r.workflow_id \
+             JOIN users u ON u.id = w.agent_id WHERE w.id = ANY($1) AND u.agent_slug = $2 \
+             AND a.status IN ('applied', 'rejected', 'undone') AND NOT r.context ? 'replay' \
+             ORDER BY a.created_at, a.id FOR UPDATE OF a",
+    )
+    .bind(workflows)
+    .bind(SLUG)
+    .bind(CONTEXT)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut notes: BTreeMap<(Uuid, Uuid), Vec<Value>> = BTreeMap::new();
+    for change in rows {
+        let Some(args) = change.arguments.as_object() else {
+            continue;
+        };
+        let key = names_note(&change.tool).filter(|_| change.suggested);
+        let note = key.map_or_else(
+            || change.made.clone().unwrap_or_default(),
+            |key| text(args, key),
+        );
+        let Ok(note) = Uuid::parse_str(note.trim()) else {
+            continue;
+        };
+        let decided = notes.entry((change.account_id, note)).or_default();
+        if let Some(key) = key.filter(|_| args.contains_key(SOURCE)) {
+            let kept: Map<String, Value> = args
+                .iter()
+                .filter(|(name, _)| [key, SOURCE, "title"].contains(&name.as_str()))
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect();
+            decided.push(json!({
+                "user_id": change.user_id, "tool": change.tool, "status": change.status,
+                "arguments": kept, "source_around": change.source_around,
+                "result": { "id": change.made },
+            }));
+        }
+    }
+    for ((account, note), decided) in notes {
+        let texts = prepared(conn, account, &[note]).await?.remove(&note);
+        // An encrypted note keeps nothing in plain text.
+        let body: Option<Option<String>> = sqlx::query_scalar(&format!(
+            "SELECT body FROM pages WHERE account_id = $1 AND id = $2 AND NOT {} FOR UPDATE",
+            agent::sealed_notes_sql("pages.account_id")
+        ))
+        .bind(account)
+        .bind(note)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let Some(body) = body.map(Option::unwrap_or_default) else {
+            continue;
+        };
+        let texts = texts.unwrap_or_default();
+        let lines: BTreeSet<&str> = texts
+            .iter()
+            .flat_map(|text| text.lines())
+            .map(str::trim)
+            .filter(|line| line.contains(char::is_alphanumeric) && body.contains(line))
+            .collect();
+        sqlx::query(
+            "UPDATE pages SET meeting_record = jsonb_build_object('prepared', $2::jsonb, \
+             'decided', COALESCE(meeting_record -> 'decided', '[]') || $3::jsonb) WHERE id = $1",
+        )
+        .bind(note)
+        .bind(json!(lines))
+        .bind(json!(decided))
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Forgets what [`keep`] left of the suggestions of a member who leaves.
+pub(crate) async fn forget_member(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE pages SET meeting_record = jsonb_set(meeting_record, '{decided}', \
+         (SELECT COALESCE(jsonb_agg(d), '[]') FROM jsonb_array_elements(meeting_record -> 'decided') d \
+          WHERE d ->> 'user_id' <> $2::text)) WHERE account_id = $1 AND meeting_record IS NOT NULL",
+    )
+    .bind(account)
+    .bind(user)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 fn text(args: &Map<String, Value>, key: &str) -> String {
@@ -281,9 +413,9 @@ pub(super) async fn check(
     // One this member dismissed or undid isn't suggested again; what another
     // member did with theirs only counts once it is in the note.
     let earlier: Vec<(String, String)> = sqlx::query_as(&format!(
-        "SELECT a.arguments ->> '{SOURCE}', {AROUND} FROM ai_actions a WHERE a.account_id = $1 \
-         AND a.tool = $2 AND lower(a.arguments ->> '{key}') = $3 AND a.arguments ? '{SOURCE}' \
-         AND a.ai_run_id <> $4 AND (a.status = 'applied' \
+        "SELECT a.arguments ->> '{SOURCE}', {AROUND} FROM {SUGGESTED} \
+         WHERE a.tool = $2 AND lower(a.arguments ->> '{key}') = $3 AND a.arguments ? '{SOURCE}' \
+         AND a.ai_run_id IS DISTINCT FROM $4 AND (a.status = 'applied' \
            OR (a.user_id = $5 AND a.status IN ('proposed', 'rejected', 'undone')))"
     ))
     .bind(ws.account_id)
@@ -423,8 +555,8 @@ pub(super) async fn taken(
     .await?;
     let around = around.unwrap_or_default();
     let accepted: Vec<(Value, String, Option<String>)> = sqlx::query_as(&format!(
-        "SELECT a.arguments, {AROUND}, a.result ->> 'id' FROM ai_actions a WHERE a.account_id = $1 \
-         AND a.tool = $2 AND lower(a.arguments ->> '{key}') = $3 AND a.arguments ? '{SOURCE}' \
+        "SELECT a.arguments, {AROUND}, a.result ->> 'id' FROM {SUGGESTED} \
+         WHERE a.tool = $2 AND lower(a.arguments ->> '{key}') = $3 AND a.arguments ? '{SOURCE}' \
          AND a.ai_run_id IS DISTINCT FROM $4 AND a.status = 'applied'"
     ))
     .bind(account)

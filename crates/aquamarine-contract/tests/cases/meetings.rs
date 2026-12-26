@@ -16,6 +16,7 @@ pub const CASES: &[Case] = &[
     case("meetings/suggests-and-keeps-newer-text", keeps_newer_text),
     case("meetings/suggests-nothing-twice", nothing_twice),
     case("meetings/dismissed-stays-dismissed", stays_dismissed),
+    case("meetings/remembers-when-added-again", added_again),
     case("meetings/keeps-line-endings", keeps_line_endings),
     case("meetings/no-note-no-model", no_note_no_model),
     case(
@@ -530,7 +531,7 @@ fn keeps_newer_text(env: &Env) -> Outcome {
     made.same("/0/page_id", json!(note))?;
 
     // Only the same words are the same decision.
-    let body = "## Decisions\n\n- Tickets cost 5 euros for every adult.\n\n## Notes\n\nAdults pay 8 euros after all. Doors open on 3 May. Ana has the keys on 3 May. Children pay too.\n";
+    let body = "## Decisions\n\n- Tickets cost 5 euros for every adult.\n\n## Notes\n\nAdults pay 8 euros after all. Doors open on 3 May. Ana has the keys on 3 May. Children pay too. Am 10. Mai proben wir. Am 12. Mai ist das Fest.\n";
     ws_body(&kim, &note, body)?;
     let entry = |line: &str, quote: &str| decision(&note, line, quote);
     model.will_call(vec![
@@ -544,6 +545,8 @@ fn keeps_newer_text(env: &Env) -> Outcome {
             "* tickets cost 5 euros for every  Adult",
             "Children pay too.",
         ),
+        entry("10. Mai: Probe", "Am 10. Mai proben wir."),
+        entry("12. Mai: Fest", "Am 12. Mai ist das Fest."),
     ]);
     kim.run_now(2)?;
     answered(&model, 3, "has it already")?;
@@ -551,7 +554,7 @@ fn keeps_newer_text(env: &Env) -> Outcome {
     let now = kim.body(&note)?;
     let wanted = body.replace(
         "adult.\n",
-        "adult.\n- Tickets cost 8 euros for every adult\n- 3 May: doors open\n- 3 May: Ana has the keys\n",
+        "adult.\n- Tickets cost 8 euros for every adult\n- 3 May: doors open\n- 3 May: Ana has the keys\n- 10\\. Mai: Probe\n- 12\\. Mai: Fest\n",
     );
     expect("with each decision, the note reads", &now, now == wanted)
 }
@@ -824,6 +827,77 @@ fn stays_dismissed(env: &Env) -> Outcome {
     expect("with the notes encrypted, kept", left, left == 0)
 }
 
+/// Meeting prep removed and added again still knows what the member decided
+/// and what it wrote in "Prep". What only waited can be suggested again.
+fn added_again(env: &Env) -> Outcome {
+    let model = Model::start()?;
+    let kim = Member::new(env.workspace()?, &model, "Meeting prep")?;
+    let note = kim.note("Planning", "## Prep\n")?;
+    kim.prepare(&model, &note, "- Open: the budget")?;
+    let body = kim.body(&note)?
+        + "\n## Notes\n\nWe take Hall B. The permit is stuck. Sam books the bus. Ana sends the slides.\n";
+    ws_body(&kim, &note, &body)?;
+    kim.event(8, &[&note])?;
+    model.will_call(vec![
+        decision(&note, "Hall B is the venue", "We take Hall B."),
+        task(&note, "Call the city office", "The permit is stuck."),
+        decision(&note, "Sam has the bus", "Sam books the bus."),
+        task(&note, "Send the slides", "Ana sends the slides."),
+    ]);
+    kim.tick(1)?;
+    let waiting = kim.waiting()?;
+    let [venue, permit, bus, _slides] = &waiting[..] else {
+        return Err(format!("these wait: {waiting:?}"));
+    };
+    kim.accept(venue)?.same("/status", json!("applied"))?;
+    kim.accept(bus)?.same("/status", json!("applied"))?;
+    for (action, how) in [(bus, "undo"), (permit, "reject")] {
+        let id = action["id"].as_str().unwrap_or_default();
+        kim.ws
+            .post(&format!("/ai/actions/{id}/{how}"), json!({}))?
+            .ok()?;
+    }
+    // The member took the accepted line out of the note.
+    ws_body(&kim, &note, &body)?;
+
+    let mut kim = kim;
+    for time in ["first", "second"] {
+        let agent = kim.agent.as_str().unwrap_or_default();
+        kim.ws
+            .delete(&format!("/settings/agents/{agent}"))?
+            .status(204)?;
+        kim = Member::new(kim.ws, &model, "Meeting prep")?;
+        model.will_call(vec![
+            decision(&note, "The fair is in Hall B", "We take Hall B"),
+            task(&note, "Ring the city", "The permit is stuck."),
+            decision(&note, "The bus is booked", "Sam books the bus."),
+            decision(&note, "The budget is open", "Open: the budget"),
+            task(&note, "Mail the slides", "Ana sends the slides."),
+        ]);
+        kim.run_now(1)?;
+        for at in 0..3 {
+            answered(&model, at, "suggested from the same words before")
+                .map_err(|e| format!("added again the {time} time, {e}"))?;
+        }
+        answered(&model, 3, "Prep was written before the meeting")?;
+        let left = kim.waiting()?;
+        let titles: Vec<&Value> = left.iter().map(|a| &a["arguments"]["title"]).collect();
+        expect("these wait", &titles, titles == [&json!("Mail the slides")])?;
+    }
+
+    let page = kim.ws.get(&format!("/pages/{note}"))?.body.to_string();
+    expect("answered", &page, !page.contains("meeting_record"))?;
+    super::keys::encrypt_pages(env, &kim.ws)?;
+    let kept: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT count(*) FROM pages p WHERE account_id = $1 \
+             AND to_jsonb(p) ->> 'meeting_record' IS NOT NULL",
+        )
+        .bind(kim.ws.account_id),
+    )?;
+    expect("with the notes encrypted, kept", kept, kept == 0)
+}
+
 /// Accepting a decision leaves the line endings of a note from Windows.
 fn keeps_line_endings(env: &Env) -> Outcome {
     let model = Model::start()?;
@@ -1037,7 +1111,33 @@ fn two_members(env: &Env) -> Outcome {
             .post(&format!("/ai/actions/{id}/undo"), json!({}))?
             .ok()?;
     }
-    lee.accept_all()
+    lee.accept_all()?;
+
+    // What is kept of Lee's decisions without the agent goes with Lee.
+    let kept = || -> Result<bool, String> {
+        env.scalar(
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pages WHERE account_id = $1 \
+                 AND strpos(meeting_record::text, $2) > 0)",
+            )
+            .bind(kim.ws.account_id)
+            .bind(lee.ws.user_id.to_string()),
+        )
+    };
+    let agent = lee.agent.as_str().unwrap_or_default();
+    lee.ws
+        .delete(&format!("/settings/agents/{agent}"))?
+        .status(204)?;
+    expect("without the agent, kept", kept()?, kept()?)?;
+    let membership: Uuid = env.scalar(
+        sqlx::query_scalar("SELECT id FROM memberships WHERE account_id = $1 AND user_id = $2")
+            .bind(kim.ws.account_id)
+            .bind(lee.ws.user_id),
+    )?;
+    kim.ws
+        .delete(&format!("/settings/members/{membership}"))?
+        .ok()?;
+    expect("once Lee left, kept", kept()?, !kept()?)
 }
 
 /// An event that links two notes: each suggestion goes to the note its
