@@ -17,8 +17,7 @@ import { savedView, savedViews } from "../views/generic/saved";
 import { OpenView, openFromTab, stayHere, viewPanel, ViewTabs, type Pick, type RowSlot } from "../views/generic/view_tabs";
 import { DraftNotice } from "./tasks";
 import { VIEWS, SHOWS_DONE, isViewId, applyMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
-import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, typedText, keepTypedText, FilterBar, type TaskFilter, type TaskOwner } from "../views/task_filters";
-import { isSnoozed } from "../views/task_meta";
+import { EMPTY_FILTER, normalizeFilter, filterActive, filterClock, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, typedText, keepTypedText, FilterBar, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { isClosed } from "../task_status";
 import { Segmented } from "~/ui/segmented";
 import { Archive, CalendarClock, ChevronDown, Download, FolderPlus, LayoutGrid, List, ListFilter, Plus, Repeat, RotateCcw, SlidersHorizontal, UserRound, Users } from "lucide-solid";
@@ -208,18 +207,18 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
     try { await run(); } finally { setPlanning(false); }
   }
   const selection = createListSelection();
-  // Snoozed tasks show only under the All filter until they wake.
+  // Snoozed tasks wake and the days of the filter move while it is open.
   const [now, setNow] = createSignal(Date.now());
   const ticker = setInterval(() => setNow(Date.now()), 60_000);
   onCleanup(() => clearInterval(ticker));
   const inForce = () => (savedId() ? normalizeFilter(openSaved()?.filter) : filter());
-  const awake = createMemo(() => (inForce().status === "all" ? tasks() : tasks().filter((t) => isClosed(t) || !isSnoozed(t, now()))));
-  const shown = createMemo(() => filterTasks(awake(), inForce(), store().pref("timezone")));
+  const clock = () => filterClock(store(), now());
+  const shown = createMemo(() => filterTasks(tasks(), inForce(), clock()));
   // The Open filter hides finished tasks, but a view with a Done group or
   // column still gets the latest ones, so a task finished there stays in sight.
   const drawn = createMemo(() => {
     if (filter().status !== "open" || !SHOWS_DONE.includes(view())) return shown();
-    return [...shown(), ...recentlyDone(filterTasks(tasks(), { ...filter(), status: "done" }, store().pref("timezone")), 30)];
+    return [...shown(), ...recentlyDone(filterTasks(tasks(), { ...filter(), status: "done" }, clock()), 30)];
   });
   const projects = () => store().projectList;
   // The width of the pane holding the page, read again whenever the page
@@ -286,7 +285,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
       <Show when={showFilter()}>
         <FilterBar filter={filter()} projects={projects()} tags={tagNames(tasks()).filter((name) => !store().heldTags.has(name))} onChange={setFilter} field={(el) => { searchField = el; }} />
       </Show>
-      <PendingTasks store={props.store} bulkKey="tasks" where={(t) => !t.parent_id && filterTasks([t], filter(), store().pref("timezone")).length > 0} />
+      <PendingTasks store={props.store} bulkKey="tasks" where={(t) => !t.parent_id && filterTasks([t], filter(), clock()).length > 0} />
       <Show when={filterActive(filter()) && tasks().length > 0 && drawn().length === 0}>
         <EmptyState size="line" title="Nothing matches these filters" action={<Button variant="link" size="sm" onClick={() => setFilter({ ...EMPTY_FILTER })}>Clear filters</Button>} />
       </Show>

@@ -37,6 +37,7 @@ pub mod trust;
 mod types;
 pub mod typo;
 pub mod untrusted;
+#[cfg(feature = "dates")]
 pub mod views;
 pub mod workflow_steps;
 

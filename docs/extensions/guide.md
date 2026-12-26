@@ -713,7 +713,11 @@ workflows and saved views. Nothing is added until they ask for it.
   `all_day`, `location` and `tags`. A collection's fields are its schema's
   properties as views read them, plus `tags`. Only a tasks view takes a
   `filter`, with the keys of the task filter (`status`, `tag`,
-  `project_id`, `from`, `to`, `priority`, `text`, `made_by`) as text.
+  `project_id`, `when`, `from`, `to`, `by`, `priority`, `text`,
+  `made_by`) as text. `when` is `overdue`, `today`, `tomorrow`,
+  `this_week`, `next_week`, `this_month` or `next_month` and takes the
+  place of `from` and `to`; `by: "due"` compares the due date in place of
+  the task's day.
   Only an events view takes a `tag`.
 - A view that breaks these rules is not added: the dialog leaves it out
   with a line saying why, and offers the rest of the blueprint.

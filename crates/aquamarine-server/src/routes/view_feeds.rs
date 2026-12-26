@@ -6,8 +6,9 @@
 //! the password, shown once when the feed is made and kept only as its
 //! SHA-256. Only tasks and calendar events make feeds, and never encrypted
 //! events: the server cannot read them, and the feed must not make it.
+use aquamarine_core::api::tasks::Task;
 use aquamarine_core::ics::{self, Event};
-use aquamarine_core::views::TaskFilter;
+use aquamarine_core::views::{Clock, TaskFilter};
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -99,7 +100,7 @@ async fn index(ctx: FeedCtx, State(state): State<AppState>) -> Result<Json<Vec<V
 /// What a saved view feeds, from the member's preference.
 #[derive(Debug, PartialEq)]
 enum Source {
-    Tasks(TaskFilter),
+    Tasks(Box<TaskFilter>),
     Events { tag: String },
 }
 
@@ -114,7 +115,9 @@ fn view_source(prefs: &Value, view_id: &str) -> Option<(String, Source)> {
         .unwrap_or("Saved view")
         .to_string();
     let source = match view.pointer("/source/kind").and_then(Value::as_str)? {
-        "tasks" => Source::Tasks(TaskFilter::read(view.get("filter").unwrap_or(&Value::Null))),
+        "tasks" => Source::Tasks(Box::new(TaskFilter::read(
+            view.get("filter").unwrap_or(&Value::Null),
+        ))),
         "events" => Source::Events {
             tag: view
                 .get("tag")
@@ -336,21 +339,33 @@ async fn task_events(
         .await?;
     let only_mine = shared > 1
         && preferences::get(&account.preferences, "task_owner").as_str() != Some("everyone");
+    let clock = clock_of(&account.preferences, zone, time::now());
     let me = user.to_string();
     let found = tasks::serialize(conn, &ws, &stored).await?;
     Ok(found
         .iter()
         .filter(|t| !only_mine || t.assignee_id.as_deref().is_none_or(|a| a == me))
-        .filter_map(|t| {
-            let task = serde_json::to_value(t).ok()?;
-            let day = ics::task_day(&task)?;
-            let day_text = day.format("%Y-%m-%d").to_string();
-            if !filter.matches(t, Some(&day_text)) {
-                return None;
-            }
-            ics::task_event(&task, &site::host())
-        })
+        .filter_map(|t| passing_event(t, filter, &clock))
         .collect())
+}
+
+/// What the view's filter reads the time by at `now`, a UTC time.
+fn clock_of(prefs: &Value, zone: Tz, now: NaiveDateTime) -> Clock {
+    Clock {
+        now: now.and_utc(),
+        today: time::date_in(now, zone),
+        sunday: preferences::get(prefs, "week_start") == "sunday",
+    }
+}
+
+/// A task that passes `filter` as an event.
+fn passing_event(t: &Task, filter: &TaskFilter, clock: &Clock) -> Option<Event> {
+    let task = serde_json::to_value(t).ok()?;
+    let day = ics::task_day(&task)?.to_string();
+    if !filter.matches(t, Some(&day), clock) {
+        return None;
+    }
+    ics::task_event(&task, &site::host())
 }
 
 /// The workspace's calendar events from `PAST_DAYS` ago to `AHEAD_DAYS`
@@ -390,7 +405,6 @@ fn event_of(mut e: Value, tag: &str, home: Tz) -> Option<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aquamarine_core::api::tasks::Task;
     use aquamarine_core::ics::When;
     use chrono::NaiveDate;
 
@@ -432,6 +446,33 @@ mod tests {
             t[k] = v.clone();
         }
         serde_json::from_value(t).unwrap()
+    }
+
+    #[test]
+    fn a_view_of_this_week_moves_on_at_the_workspaces_midnight() {
+        let filter = TaskFilter::read(&json!({"when": "this_week"}));
+        // Friday 1 January 2027, and a snooze that ends on it.
+        let friday = task(json!({"due_on": "2027-01-01"}));
+        let snoozed = task(json!({"due_on": "2027-01-01",
+            "snoozed_until": "2027-01-01T00:00:00.000+11:00"}));
+        let shown = |t: &Task, start: &str, at: &str| {
+            let now = NaiveDateTime::parse_from_str(at, "%Y-%m-%d %H:%M").unwrap();
+            let clock = clock_of(&json!({"week_start": start}), SYDNEY, now);
+            passing_event(t, &filter, &clock).is_some()
+        };
+        // Midnight in Sydney is 13:00 UTC the day before.
+        for (start, at, expected) in [
+            ("monday", "2026-12-27 12:59", false),
+            ("monday", "2026-12-27 13:00", true),
+            ("monday", "2027-01-03 12:59", true),
+            ("monday", "2027-01-03 13:00", false),
+            ("sunday", "2026-12-26 12:59", false),
+            ("sunday", "2026-12-26 13:00", true),
+        ] {
+            assert_eq!(shown(&friday, start, at), expected, "{start} {at}");
+        }
+        assert!(!shown(&snoozed, "monday", "2026-12-31 12:59"));
+        assert!(shown(&snoozed, "monday", "2026-12-31 13:00"));
     }
 
     /// The feed's whole document, byte for byte, so moving where its

@@ -77,6 +77,23 @@ describe("a saved view of tasks", () => {
     screen.dispose();
   });
 
+  it("hides a snoozed task as Lists does, except under All", async () => {
+    const until = "2999-01-01T00:00:00Z";
+    const server = fakeServer({ tasks: [...tasks,
+      { id: "t4", title: "Renew passport", status: "inbox", position: 4, tags: [], snoozed_until: until },
+      { id: "t5", title: "Old idea", status: "wont_do", position: 5, tags: [], snoozed_until: until }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const view = createView(store, { name: "Work", source: { kind: "tasks" }, kind: "table" })!;
+    await settle();
+    const screen = savedViewScreen(store, nav, view.id);
+    const shown = async (status: string) => { updateView(store, view.id, { filter: { status } }); await settle(); return texts(screen.el, ".gview-table tbody tr .gview-open"); };
+    expect(await shown("open")).toEqual(["Buy milk", "Write report"]);
+    expect(await shown("done")).toEqual(["Filed taxes", "Old idea"]);
+    expect(await shown("all")).toEqual(["Buy milk", "Write report", "Filed taxes", "Renew passport", "Old idea"]);
+    screen.dispose();
+  });
+
   it("is deleted, and Undo puts it back with its settings", async () => {
     const store = await setUp();
     const view = createView(store, { name: "Later", source: { kind: "tasks" }, kind: "board", group: "priority" })!;
