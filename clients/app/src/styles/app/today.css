@@ -368,6 +368,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
      stays in view. The inline padding holds the check, which sticks out of
      its row by up to 12px. */
   .today-timeline > .today-tray > .tray-log { max-height: calc((100cqh - var(--kb-inset)) * 0.4); margin-inline: -12px; padding-inline: 12px; overflow-x: hidden; overflow-y: auto; }
+  /* About the last two entries, so that some of the timeline shows as well.
+     An open reply, which can wait for a decision, has the room above. */
+  :root[data-phone="on"] .today-timeline:not([data-low]) > .today-tray > .tray-log:not(:has(.tray-reply)) { max-height: calc((100cqh - var(--kb-inset)) * 0.2); }
 }
 /* Under the timeline the note never reaches the page's header, or it would
    push the write box down out of the pane. Over a keyboard that covers most

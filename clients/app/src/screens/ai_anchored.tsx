@@ -489,7 +489,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     const t = open.find((o) => o.id === ai().thread.id) ?? open.at(-1);
     if (!t) return false;
     const card = cards.get(t.id)!;
-    if (card.querySelector("textarea")?.value.trim()) card.focus();
+    if (card.querySelector<HTMLTextAreaElement>(":scope > .ai-ask textarea")?.value.trim()) card.focus();
     else props.store.ai.close(t.id);
     return true;
   };
@@ -643,6 +643,9 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   }
 
   function close(t: Thread) {
+    // A changed title is saved as its field is left, not as the field goes.
+    const at = document.activeElement;
+    if (at instanceof HTMLElement && cards.get(t.id)?.contains(at)) at.blur();
     props.store.ai.close(t.id);
     // Where a page has a write box, that is its ask field.
     (document.querySelector<HTMLElement>(".today-tray[data-today]:not([hidden]) .composer textarea") ?? pill)?.focus();

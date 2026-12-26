@@ -106,7 +106,7 @@
 /* A drafted follow-up: the words to send, kept as written. */
 .follow-up-text { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm); }
 /* Two cards beside Today's timeline: no headings, no bar and no status, and
-   long words end after two lines, a reply's draft after three. */
+   long words end after two lines, except those that a button sends. */
 .needs[data-compact] { position: relative; flex: 0 1 auto; min-height: 0; gap: 8px; }
 .needs[data-compact] .needs-group { display: contents; }
 .needs[data-compact] .needs-card:not(.needs-small) { --card-pad: 12px; padding-block: var(--card-pad); }
@@ -114,24 +114,24 @@
    which it is found to fit again. */
 .needs[data-compact] [data-need][inert] { position: absolute; inset-inline: 0; top: 0; visibility: hidden; }
 /* The last card that shows scrolls inside when it is too tall, over its
-   buttons. */
+   buttons. Its parts keep their height, or a field and cut words give way
+   before it scrolls. */
+.needs[data-compact] .needs-card:not(.needs-small) > * { flex-shrink: 0; }
 .needs[data-compact] [data-need] { flex: none; }
 .needs[data-compact] [data-last]:not(.needs-small) { flex: 0 1 auto; min-height: 0; overflow: hidden auto; overflow-anchor: none; }
 .needs[data-compact] :is(.uc-foot, .needs-actions, .reply-foot) { position: sticky; bottom: calc(-1 * var(--card-pad)); z-index: 1; margin-block: -4px calc(-1 * var(--card-pad)); padding-block: 4px var(--card-pad); background: var(--surface); }
 .needs[data-compact] :is(.needs-bar, .needs-agent-head, .needs-group-head, .needs-more, .needs-status, .needs-held, [data-left-off]), .needs[data-compact] .needs-group:not(:has([data-need])) { display: none; }
-.needs[data-compact] :is(.uc-label, .needs-question, .stuck-title, .reply-title, .reply-to, .reply-text, .reply-draft, .follow-up-text, .needs-why, .needs-detail, .needs-change-text:not(:has(> *))) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.needs[data-compact] .reply-draft { -webkit-line-clamp: 3; }
-/* Borders in place of the padding, in which a line cut off would show. */
-.needs[data-compact] :is(.reply-draft, .follow-up-text) { padding-block: 0; border-block: 8px solid var(--surface-2); }
+.needs[data-compact] :is(.uc-label, .needs-question, .stuck-title, .reply-title, .reply-to, .reply-text, .needs-why, .needs-detail, .needs-change-text:not(:has(> *))) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .needs[data-compact] .reply-said .reply-more, .needs[data-compact] .reply-said + .reply-by { display: none; }
 /* By the tile's height and not the card's, on which fit depends. */
 [data-tile-short] .needs[data-compact] :is(.reply-said, a.reply-after) { display: none; }
 [data-tile-short] .needs[data-compact] .reply-field { max-height: 88px; }
+/* The chips say how the words will be read; the card keeps room for its own. */
+[data-tile-short] .today-timeline[data-note] > .today-tray .tray-preview { display: none; }
 @media (pointer: fine) { [data-tile-short] .needs[data-compact] > .needs-done { min-height: 0; } }
 @container (max-height: 340px) {
   .needs[data-compact] .needs-card:not(.needs-small) { --card-pad: 8px; gap: 6px; }
   .needs[data-compact] .needs-set > .needs-from { display: none; }
-  .needs[data-compact] .reply-draft { -webkit-line-clamp: 1; border-block-width: 4px; }
 }
 /* Two columns where the full list has the room: a card, or a group with its
    heading, in each cell. */

@@ -62,24 +62,44 @@ export function hideCovered(tray: () => HTMLElement) {
   return (el: HTMLElement) => observer.observe(el);
 }
 
-// While a log shows its end, hides the line that its top edge cuts.
+// While a log shows its end, hides the entry that its top edge cuts, or in the
+// last entry the line. What has the focus is never hidden. A log at its
+// highest gives the room of what it hides to what is above it; any other would
+// grow into that room.
 export function wholeLines(log: HTMLElement) {
   const fit = () => {
-    log.style.clipPath = "";
+    log.style.clipPath = log.style.marginTop = "";
     if (log.scrollTop <= 0 || log.scrollHeight - log.scrollTop - log.clientHeight >= 2) return;
     const { top } = log.getBoundingClientRect();
-    const range = document.createRange();
-    for (const said of log.querySelectorAll(".tray-said")) {
-      range.selectNodeContents(said);
-      const line = [...range.getClientRects()].find((r) => r.top < top && r.bottom > top);
-      // 2px: descenders can reach past the box of their text.
-      if (line) return void (log.style.clipPath = `inset(${line.bottom - top + 2}px 0 0)`);
+    const cuts = (r: DOMRect) => r.top < top - 1 && r.bottom > top + 1;
+    const cut = [...log.children].find((el) => cuts(el.getBoundingClientRect()));
+    if (!cut) return;
+    let end = cut.getBoundingClientRect().bottom;
+    if (cut === log.lastElementChild) {
+      end = top;
+      const range = document.createRange();
+      const words = document.createTreeWalker(cut, NodeFilter.SHOW_TEXT);
+      while (words.nextNode()) {
+        range.selectNodeContents(words.currentNode);
+        // 2px: descenders can reach past the box of their text.
+        for (const line of range.getClientRects()) if (cuts(line)) end = Math.max(end, line.bottom + 2);
+      }
+    }
+    const at = document.activeElement;
+    if (end > top && !(at && cut.contains(at) && at.getBoundingClientRect().top < end)) {
+      log.style.clipPath = `inset(${end - top}px 0 0)`;
+      const { marginTop, maxHeight } = getComputedStyle(log);
+      if (log.offsetHeight >= parseFloat(maxHeight) - 1) log.style.marginTop = `${parseFloat(marginTop) - (end - top)}px`;
     }
   };
-  const observer = new ResizeObserver(fit);
-  observer.observe(log);
+  const size = new ResizeObserver(fit);
+  size.observe(log);
+  const words = new MutationObserver(fit);
+  words.observe(log, { childList: true, characterData: true, subtree: true });
   log.addEventListener("scroll", fit, { passive: true });
-  onCleanup(() => observer.disconnect());
+  log.addEventListener("focusin", fit);
+  log.addEventListener("focusout", fit);
+  onCleanup(() => { size.disconnect(); words.disconnect(); });
 }
 
 // For an element whose content changes as the member types. It grows with its

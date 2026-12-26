@@ -39,6 +39,7 @@ import { Tabs } from "../ui/tabs";
 import { RelatedStrip } from "./related_strip";
 import { buildTimeline, endOfWeek, minutesOf as lengthOf, pastDay, questions, tookTasks, tooLateForLater, type Question, type Row } from "../today_timeline";
 import { nearestDuration } from "../task_choices";
+import { isTyping, overlayOpen } from "../keys";
 import { fetchBestHours, type BestHours } from "../best_hours";
 import { slippedTasks } from "../views/slipped";
 
@@ -169,6 +170,18 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
     (arrow?.isConnected ? arrow : title1).focus();
   };
   createEffect(() => { if (questionToShow()) setOffset(0); });
+  // The list has its own Escape once it has loaded (needs_you.tsx).
+  createEffect(() => {
+    if (!full() || !wide() || needsYou()) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.shiftKey || e.defaultPrevented || isTyping(e.target) || overlayOpen()) return;
+      if (e.target !== document.body && !columns()?.closest(".page")?.contains(e.target as Node)) return;
+      e.preventDefault();
+      back();
+    };
+    document.addEventListener("keydown", onKey);
+    onCleanup(() => document.removeEventListener("keydown", onKey));
+  });
   return (
     <>
       <header class="tl-head">

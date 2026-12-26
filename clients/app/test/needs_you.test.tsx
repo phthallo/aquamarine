@@ -2789,12 +2789,21 @@ describe("Needs you beside the timeline", () => {
     expect([field.isConnected, document.activeElement === field, cards()[0].contains(field), cards().length]).toEqual([true, true, true, 2]);
   });
 
-  it("moves the focus from a decided card to the next one, and from the last to Undo", async () => {
+  it("moves the focus from a decided card to the next one, from Undo to the card that came back, and from the last to Undo", async () => {
     onTestFinished(watchFocus());
     const { el, titles, cards, lines } = await today([waiting[0], waiting[3]]);
     await vi.waitFor(() => expect(cards()).toHaveLength(2));
     await settle();
     cards()[0].focus();
+    fireEvent.keyDown(cards()[0], { key: "d" });
+    await vi.waitFor(() => expect(lines()).toEqual(["Dismissed “Add task ‘Renew the card’” Undo"]));
+    await settle();
+    const back = buttonIn(el.querySelector(".needs-done")!, "Undo");
+    back.focus();
+    fireEvent.click(back, { detail: 0 });
+    await vi.waitFor(() => expect(titles()).toEqual(["Add task “Renew the card”", "Add task “Water the plants”"]));
+    await vi.waitFor(() => expect(document.activeElement).toBe(cards()[0]));
+    await settle();
     fireEvent.keyDown(cards()[0], { key: "a" });
     await vi.waitFor(() => expect(lines()).toEqual(["Added task “Renew the card” Undo"]));
     await vi.waitFor(() => expect(document.activeElement).toBe(cards()[0]));

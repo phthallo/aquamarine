@@ -2,7 +2,7 @@ import { afterAll, afterEach, expect, test, vi } from "vitest";
 import { render } from "solid-js/web";
 import type { Store } from "../src/store";
 import { TimelineScreen } from "../src/screens/today_timeline";
-import { setTodayTab } from "../src/needs";
+import { setTodayTab, todayTab } from "../src/needs";
 import { NOOP_NAV, PreviewStore, SAMPLE_DAY, timelineActions } from "../src/ui/today_preview";
 
 const loaded = vi.hoisted(() => ({ needsYou: false, fail: false }));
@@ -71,17 +71,27 @@ test("the home page's Today has only the note beside the timeline, and loads no 
   expect(loaded.needsYou).toBe(false);
 });
 
-test("Needs you whose file didn't load is asked for again once back online, with the timeline still there", async () => {
+test("Needs you whose file didn't load is asked for again once back online, with the timeline still there, and Escape leaves its page", async () => {
   loaded.fail = true;
+  const style = document.head.appendChild(document.createElement("style"));
+  style.textContent = ".today-timeline { display: grid; }";
   const store = new PreviewStore();
   store.fill(SAMPLE_DAY, "2026-12-15");
   const el = document.body.appendChild(document.createElement("div"));
   dispose = render(() => <TimelineScreen store={store as unknown as Store} nav={NOOP_NAV} actions={timelineActions} />, el);
   setTodayTab("needs");
   await new Promise((r) => setTimeout(r, 50));
-  const cards = () => el.querySelector(".tl-needs")!.textContent;
+  const cards = () => el.querySelector(".tl-needs-list")?.textContent ?? "";
   expect(cards()).toBe("");
   expect(el.querySelector(".tl-main .tl")).not.toBeNull();
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(todayTab()).toBe("timeline");
+  style.remove();
+  document.dispatchEvent(new Event("tilechange"));
+  // One load at a time: vitest can give the real file to a second one.
+  await new Promise((r) => setTimeout(r, 50));
+  setTodayTab("needs");
+  await new Promise((r) => setTimeout(r, 50));
   loaded.fail = false;
   window.dispatchEvent(new Event("online"));
   await vi.waitFor(() => expect(cards()).toBe("The cards"));

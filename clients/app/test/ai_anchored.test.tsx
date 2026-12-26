@@ -382,9 +382,26 @@ describe("the AI beside what it is about, on a wide window", () => {
     }
   });
 
-  it("after a card's change is added with the pointer the cursor is in the card's field, and Escape closes the card, also with nothing focused", async () => {
+  it("after a card's change is added with the pointer the cursor is in the card's field, and Escape closes the card, also with nothing focused or tasks proposed, whose changed title it keeps", async () => {
     const { store } = await open("settings");
     const pill = document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!;
+    const titleField = () => vi.waitFor(() => document.querySelector<HTMLTextAreaElement>(".ai-card .ai-title textarea") ?? Promise.reject(new Error("no title")));
+    type(pill, "call the dentist");
+    const title = await titleField();
+    // As a browser does; jsdom fires no change event as a field is left.
+    title.addEventListener("blur", () => fireEvent.change(title));
+    title.focus();
+    fireEvent.input(title, { target: { value: "Call the new dentist" } });
+    fireEvent.keyDown(title, { key: "Escape" });
+    await vi.waitFor(() => expect(document.querySelector(".ai-card")).toBeNull());
+    await vi.waitFor(() => expect(store.ai.actions.get("a1")!.arguments.title).toBe("Call the new dentist"));
+
+    type(pill, "call the dentist");
+    await titleField();
+    pill.blur();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await vi.waitFor(() => expect(document.querySelector(".ai-card")).toBeNull());
+
     type(pill, "call the dentist");
     const card = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-card") ?? Promise.reject(new Error("no card")));
     const add = await vi.waitFor(() => button(card, "Add task") ?? Promise.reject(new Error("no button")));

@@ -89,7 +89,8 @@ interface Needs {
   dismissLater: (key: string, text: string, send: () => Promise<unknown>) => void;
   lines: () => Dismissed[];
   addLine: (line: Dismissed, of: string | null) => void;
-  undo: (line: Dismissed) => Promise<void>;
+  // `keyboard`: the focus follows to the card that comes back.
+  undo: (line: Dismissed, keyboard?: boolean) => Promise<void>;
   // A row's own Undo took back what the last decision's line tells of.
   unplace: () => void;
   // A set's ticks, kept while its card is off the page.
@@ -308,18 +309,31 @@ function Waiting(props: NeedsProps) {
     addLine({ key, agent: null, text, inline: true, undo: async () => hideUntilSent([key], false), send: sendHidden([key], send) });
     hideUntilSent([key], true);
   };
-  const undo = async (line: Dismissed) => {
+  const undo = async (line: Dismissed, keyboard = false) => {
     const from = last();
+    const waited = cardKeys();
     setLines(allLines().filter((l) => l !== line));
     if (from?.line === line) {
       setLast(null);
       focusRun();
     }
+    const at = document.activeElement;
     let undone: unknown = true;
     undoing++;
     if (line.undo) await attempt(async () => { undone = await line.undo!(); });
     undoing--;
     if (undone === false && from?.line === line && !last()) setLast(from);
+    const now = document.activeElement;
+    // Not once the member has moved the focus. It is on the page or its
+    // heading after the Undo button has gone.
+    if (!keyboard || run.card() || (now && now !== at && now !== document.body && !now.matches("h1"))) return;
+    const back = cardKeys().find((key) => !waited.includes(key));
+    const card = back && [...list.querySelectorAll<HTMLElement>("[data-need]")].find((c) => c.dataset.card === back);
+    if (!card) return;
+    // fit can have hidden it already, and shows a card in use.
+    card.removeAttribute("inert");
+    card.focus();
+    fit();
   };
   const sendAll = () => {
     const waiting = allLines().filter((l) => l.send);
@@ -939,7 +953,7 @@ function DismissedLine(props: { line: Dismissed | undefined }) {
           <Show when={line().link}>{(link) => <>{" "}<Button variant="link" size="sm" onClick={link().go}>{link().label}</Button></>}</Show>
         </span>
         <Show when={line().out}>{(out) => <Button as="a" ref={take} variant="link" size="sm" tone="quiet" href={out().url} target="_blank" rel="noopener noreferrer">{out().label}</Button>}</Show>
-        <Show when={line().undo}><Button ref={take} variant="link" size="sm" tone="quiet" aria-describedby={id} onClick={() => void needs.undo(line())}>Undo</Button></Show>
+        <Show when={line().undo}><Button ref={take} variant="link" size="sm" tone="quiet" aria-describedby={id} onClick={(e: MouseEvent) => void needs.undo(line(), e.detail === 0)}>Undo</Button></Show>
       </p>
     )}</Show>
   );
