@@ -98,7 +98,7 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Pane.** A region of the window beside or below the main view that holds widgets. The main view and panes are split by draggable dividers.
 
-**Needs you.** Today's second tab, beside "Timeline": one card for each thing that waits for the member to decide (proposed changes, questions, people to add, tasks found in the journal, entries to file). Its count shows on the tab, beside "Today" in the sidebar, in the tray's link and in the widget. See [needs you](today/needs-you.md).
+**Needs you.** A part of Today, beside the timeline or in a narrow pane its second tab: one card for each thing that waits for the member to decide (proposed changes, questions, people to add, tasks found in the journal, entries to file). Its count shows on the tab, beside "Today" in the sidebar, in the tray's link and in the widget. See [needs you](today/needs-you.md).
 
 **Working now.** A widget with the member's running AI runs and waiting workflow sessions, each with its latest step and a "Stop" button, and the last runs that ended. See [working now](today/working-now.md).
 

@@ -10,8 +10,8 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `today.test.tsx`, `today_timeline.test.ts`, `today_tray_kept.test.tsx`, `today_tray_lines.test.tsx`; free time: `cargo test -p aquamarine-core plan`; `node script/drive.mjs go today screenshot /tmp/x.png`
 
 ### Needs you
-- **Reach:** the second tab on Today ("Timeline" | "Needs you", today only); the count beside Today in the sidebar; the tray's "N need you" link; the Needs you widget. Cards for proposed changes (one for each run), questions, extension questions, people to add, journal tasks and entries to file; keys J K A D E; "Why?".
-- **Route:** `go today`, then the "Needs you" tab. No route of its own.
+- **Reach:** beside Today's timeline in a pane 760 px wide or more, with the arrow "Open Needs you" to the full list; the "Needs you" tab in a narrower pane and on a phone; the count beside Today in the sidebar; the Needs you widget. Cards for proposed changes (one for each run), questions, extension questions, people to add, journal tasks and entries to file; keys J K A D E; "Why?".
+- **Route:** `go today`, then the arrow "Open Needs you", or in a narrow pane the "Needs you" tab. No route of its own.
 - **Behaviour:** [needs you](behaviour/today/needs-you.md).
 - **Proof:** `needs_you.test.tsx`; contract case `needs/proposals-and-questions`; `node script/drive.mjs go today screenshot /tmp/x.png`
 

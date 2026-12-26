@@ -2,9 +2,9 @@
 
 ## Summary
 
-"Needs you" is the second tab of Today. It lists what waits for the member to decide, one card for each: messages to other people that the AI drafted, changes the AI or a workflow proposed (one card for each run), questions the AI asked that nobody answered, questions an extension offers, people an answer named, tasks the journal sweep found, entries waiting to be filed, workflows a journal entry asked for, and workflows that failures paused or that the member's AI limits stopped ([workflows](../workflows.md)). Today has two tabs, "Timeline" and "Needs you". The cards show on today only. "Needs you" has a dot while anything waits, with the count in its tooltip.
+"Needs you" is a part of Today. In a narrow pane it is Today's second tab; in a wide one its first two cards show above the day's note, and an arrow opens the full list ([beside the timeline](#beside)). It lists what waits for the member to decide, one card for each: messages to other people that the AI drafted, changes the AI or a workflow proposed (one card for each run), questions the AI asked that nobody answered, questions an extension offers, people an answer named, tasks the journal sweep found, entries waiting to be filed, workflows a journal entry asked for, and workflows that failures paused or that the member's AI limits stopped ([workflows](../workflows.md)). The cards show on today only.
 
-The count is the number of cards: the people an answer named share one card and count once. The same count shows beside "Today" in the sidebar, beside "Today" in the phone's bottom navigation bar (as "Today 4", read out "Today, 4 need you") and in the "Needs you" widget, and nowhere else: Today's tray has no count of its own, a phone has no "changes to review" row above its bottom bar, and the More button carries no count. The count and the cards are built from what this device already holds, so they show with no request, except for those that come from the server's `GET /needs`: questions that a workflow or agent run asked, workflows a journal entry asked for, paused and stopped workflows, and browser tasks that wait for an answer.
+The count is the number of cards: the people an answer named share one card and count once. The same count shows beside "Today" in the sidebar, beside "Today" in the phone's bottom navigation bar (as "Today 4", read out "Today, 4 need you") in the "Needs you" widget and after the name of Today's tab or heading, and nowhere else: Today's tray has no count of its own, a phone has no "changes to review" row above its bottom bar, and the More button carries no count. The count and the cards are built from what this device already holds, so they show with no request, except for those that come from the server's `GET /needs`: questions that a workflow or agent run asked, workflows a journal entry asked for, paused and stopped workflows, and browser tasks that wait for an answer.
 
 `GET /needs` also answers `left_off`: what AI runs read and chose not to propose ([left-off items](../ai/proposed-actions.md#left-off-items)). It waits for nothing, so it is in no count, no badge and neither "Needs you" widget. The tab lists it [at its end](#left-off).
 
@@ -16,19 +16,19 @@ Nothing here decides by itself. A card with no answer stays, and the count stays
 
 ## The simple case
 
-A workflow proposes two tasks. The sidebar shows "1" after "Today". The user opens Today and sees a dot on the tab "Needs you". They open the tab. Under the open heading "Morning triage" (the workflow's name), one card reads "Add 2 tasks", a row with a tick for each task, and one row of actions: "Add all", "Dismiss" and "Why?". They press "Add all". The tasks are added, the card, the dot and the sidebar's "1" go, and the tab shows "Nothing needs you".
+A workflow proposes two tasks. The sidebar shows "1" after "Today". The user opens Today and sees "Needs you 1". They press the arrow beside the heading "Needs you" (in a narrow pane, the tab). Under the open heading "Morning triage" (the workflow's name), one card reads "Add 2 tasks", a row with a tick for each task, and one row of actions: "Add all", "Dismiss" and "Why?". They press "Add all". The tasks are added, the card and the counts go, and the tab shows "Nothing needs you".
 
 ## The interaction, event by event
 
 ```mermaid
 stateDiagram-v2
     [*] --> Timeline: open Today
-    Timeline --> NeedsYou: the tab, the tray link, a widget, the Right arrow
-    NeedsYou --> Timeline: the Timeline tab, the Left arrow
+    Timeline --> NeedsYou: the tab or the arrow, a widget, the Right arrow
+    NeedsYou --> Timeline: the Timeline tab, the Left arrow, or on a wide pane Back or Escape
     NeedsYou --> OtherDay: "Previous day" or "Next day"
     Timeline --> OtherDay: "Previous day" or "Next day"
     OtherDay --> Timeline: "Today", or the day arrows
-    OtherDay --> NeedsYou: the "Needs you" tab
+    OtherDay --> NeedsYou: the "Needs you" tab or arrow
     NeedsYou --> NeedsYou: decide a card (commit)
     NeedsYou --> Run: "10 minutes" or "Keep going"
     Run --> Run: decide a card (commit), Skip, Tomorrow (commit), Undo
@@ -39,9 +39,24 @@ stateDiagram-v2
 
 ### Starting
 
-The tab bar (a tab list labelled "Today") shows under the header on every day. On another day "Timeline" is the chosen tab, and "Needs you" returns to today and opens there. The tab bar follows the setting "Tabs" in Settings, Appearance. The user picks "Needs you" with a click, with the arrow keys, Home or End (which move the focus too), or by a widget's button. A question's line in the "Needs you" widget, and a "Needs an answer" row in the "Working now" widget, open the tab with that question in view and focused, or with the focus on Undo while its dismiss waits. These rows only open the question; "Dismiss" is on its card. Opening the tab asks the server for waiting questions. A failed request keeps the last answer and shows nothing.
+<a id="beside"></a>**A wide pane** has the two columns of [Today](today-dashboard.md): 760 px wide or more, however short. It has no tabs. The right column starts with the heading "Needs you", the count ("99+" past 99) and an arrow, "Open Needs you".
 
-The tab chosen is remembered for the session on this device, for every Today screen, not saved to the workspace. If the user leaves Today on "Needs you", it opens on "Needs you" next time. The day arrows choose "Timeline", so going to another day and back shows today's timeline.
+- **Cards.** Under the heading are the first two cards of the list, also when their group is folded in the list. The second shows only where it fits whole. Each names who proposed it, except in a pane under 340 px tall. Long words end after two lines, and the full list has the whole text. The words that a button sends or copies, a reply's draft and a follow-up, are never cut. The first button is outlined and none is filled. One card too tall for the column scrolls inside, with its buttons in view over the text, and keeps the height of its parts while the member types in the note's box.
+- **In a short pane** one card shows, a reply without the message it answers and its link to the service. The day's note gives way to the card: first to its heading with its arrow and the write box, then to the write box alone. The write box is always at the bottom of the column. An entry that failed or that waits for an answer still shows. While the note has given way, the line above the chips that says what the typed words will become is left out.
+- **A card in use** keeps its place while new cards arrive: one that has the focus, whose draft is being edited or whose request runs. The new ones show in the count and the full list.
+- **After a decision** the next card comes up, and one line above the cards says what was decided, with Undo where it can be taken back. The next decision's line takes its place. The focus, when it was in the card, goes to the card that takes its place, so that the next key decides that one, or else to Undo. Undo pressed with the keyboard puts the focus on the card that came back. A press within half a second of the cards changing does nothing.
+- **The arrow** opens the full list across the pane, with a back arrow and the title "Needs you". The cards are in two columns. The timeline and the note are hidden. The back arrow and Escape return to the timeline, with the focus on the arrow. Escape first goes to an open menu, to a field being typed in and to the ten-minute run. It also leaves the page when the list could not be loaded.
+- **With nothing waiting** there is no heading, only the note. The heading stays while a line with Undo shows.
+- **On another day** the heading, the count and the arrow show without cards. The arrow opens today's list.
+- **Keys.** `A`, `D` and `E` act on a card beside the timeline only while the focus is in it. `J` and `K` don't move between these two.
+
+The arrow, the tabs and a change of the pane's width keep the Undo lines, the ticks and what is typed in a reply. Links to Needs you, such as a widget's, open the full list.
+
+When the list's code could not be loaded, the timeline stays, and it is asked for again when the full list or the tab opens and when the device is back online.
+
+In a narrow pane and on a phone, also one on its side, the tab bar (a tab list labelled "Today") shows under the header on every day. On another day "Timeline" is the chosen tab, and "Needs you" returns to today and opens there. The tab bar follows the setting "Tabs" in Settings, Appearance. The user picks "Needs you" with a click, with the arrow keys, Home or End (which move the focus too), or by a widget's button. A question's line in the "Needs you" widget, and a "Needs an answer" row in the "Working now" widget, open the tab with that question in view and focused, or with the focus on Undo while its dismiss waits. These rows only open the question; "Dismiss" is on its card. Opening the tab asks the server for waiting questions. A failed request keeps the last answer and shows nothing.
+
+The tab chosen, or the full list being open, is remembered for the session on this device, for every Today screen, not saved to the workspace. If the user leaves Today on "Needs you", it opens on "Needs you" next time. The day arrows choose "Timeline", so going to another day and back shows today's timeline.
 
 The page has three parts, top to bottom.
 
@@ -51,7 +66,7 @@ The page has three parts, top to bottom.
 
 1. **A question the AI asked** in a conversation on this device: "AI asks", the question, one button for each suggested answer, "Reply", which opens that conversation, and "Dismiss".
 2. **A question a workflow or agent run asked** that no conversation on this device holds: "<workflow's name> asks" (or "AI asks"), the question, its suggested answers and "Dismiss". It has no "Reply".
-3. **"Workflows to run"**: workflows that a journal entry of the last 7 days asked for while no app was open, and that wait for the member. A workflow waits when it can no longer start by itself (after the day the entry was written on, or 15 minutes after it was written where that is later), when the entry's text was shared from another app, or when 20 other requests waited. Each workflow has one row, for the newest entry that asked for it, and there are at most 20 rows. A row shows the workflow's current name, "Asked today" or "Asked <date>" in the workspace's date format, "Run" and a dismiss button. While the entry is still in a note on this device, "Asked <date>" opens that note. "Run" also starts a paused workflow. The row then reads "Started “<name>”" with "Open workflow", which gets the focus, until the tab is left. Deleting the workflow removes the row. A question from a browser task comes after these rows.
+3. **"Workflows to run"**: workflows that a journal entry of the last 7 days asked for while no app was open, and that wait for the member. A workflow waits when it can no longer start by itself (after the day the entry was written on, or 15 minutes after it was written where that is later), when the entry's text was shared from another app, or when 20 other requests waited. Each workflow has one row, for the newest entry that asked for it, and there are at most 20 rows. A row shows the workflow's current name, "Asked today" or "Asked <date>" in the workspace's date format, "Run" and a dismiss button. While the entry is still in a note on this device, "Asked <date>" opens that note. "Run" also starts a paused workflow. The row then reads "Started “<name>”" with "Open workflow", which gets the focus, until Today is left. Deleting the workflow removes the row. A question from a browser task comes after these rows.
 4. **A question an extension offers**: a small card "<Extension name> asks <question>" with "Answer", a button "Not now" and a menu "<Extension name> questions" with "Stop asking".
 5. **People to add**: one card of the People extension's proposals from an answer ([community extensions](../extensions/community-extensions.md)). Once shown, it stays mounted so its "Added" line and Undo outlive the proposal.
 6. **"Tasks from your journal"**: tasks the journal sweep found that were never made into tasks. A task whose title matches an open task, up to case and outer spaces, is not listed, and "Add" on one made since the sweep drops the row instead. Each row shows the title (the quoted sentence is its tooltip), "Add" and a dismiss button labelled "Dismiss <title>".
@@ -74,16 +89,16 @@ The page has three parts, top to bottom.
 
 - **Title.** "Reply to Priya in #studio", "Reply to Priya in a direct message", "Reply in a thread in #studio" when the card can't tell who it answers, or "Message to #studio" for a new post. The names come from the service, so until it answers, and when its answer can't be read, the title is "Send a message in Slack". The name is the person the message is addressed to, or else the last author who isn't the member. Slack gives the member's own id with a sign-in; a connection made any other way has none, so its cards name only a person the message is addressed to.
 - **The message it answers**, the last one that isn't the member's, and any after it, each with its author ("You" for the member's own) and time, cut at four lines with "Show more", and "Show N earlier messages" above them. They are read from the service each time the card shows and are not saved. "Loading the conversation…" shows until then.
-- **The draft**, always in full, under "You".
+- **The draft**, under "You", in full.
 - **Send**, **Edit**, **Dismiss**, and a quiet "Open in Slack" at the far end, which opens the conversation there. When the service names neither a person nor a channel, the card says "Slack didn’t say who this goes to." and "Open in Slack" is the main button in place of Send.
 
-Send waits 5 seconds on this device. The card shows "Sending…" with "Undo", and nothing goes to the server until the wait ends. Undo brings the card back with its draft. Closing or reloading the tab, or losing the connection, during the wait cancels it, and the card stays. When the member leaves the tab during the wait, a notice "Sending to Priya in #studio" with "Undo" takes its place until the wait ends. That notice has no close button, Escape and a swipe do nothing to it, and another notice shows above it instead of replacing it. Its Undo leaves "Not sent to Priya in #studio" with "Open", which opens the card. Ctrl/Cmd+Z during a wait cancels the newest waiting message before it undoes any other change. When focus was in the card, it stays there as the buttons change. A page that the system stopped during the wait, such as an app in the background, does not send either.
+Send waits 5 seconds on this device. The card shows "Sending…" with "Undo", and nothing goes to the server until the wait ends. Undo brings the card back with its draft. Closing or reloading the tab, or losing the connection, during the wait cancels it, and the card stays. When the card goes out of sight during the wait, as when the member leaves the tab, a notice "Sending to Priya in #studio" with "Undo" takes its place until the wait ends. That notice has no close button, Escape and a swipe do nothing to it, and another notice shows above it instead of replacing it. Its Undo leaves "Not sent to Priya in #studio" with "Open", which opens the card. Ctrl/Cmd+Z during a wait cancels the newest waiting message before it undoes any other change. When focus was in the card, it stays there as the buttons change. A page that the system stopped during the wait, such as an app in the background, does not send either.
 
 Then the server reads the conversation again and sends the text the card showed, once, whichever tab or device asked first.
 
 | What happened | The card |
 |---|---|
-| Sent | "Sent to Priya in #studio" with "Edit or delete in Slack", which opens the message, until the member leaves the tab. |
+| Sent | "Sent to Priya in #studio" with "Edit or delete in Slack", which opens the message, until the member leaves Today. |
 | A newer message came | Not sent. The card shows the new messages and "Not sent. There’s a newer message.". "Edit" is the main button, with a quiet "Send anyway"; once the draft is edited, Send is the main button again. |
 | The connection dropped during the wait | "Not sent. The connection dropped." and "Try again". |
 | The service refused it or could not be reached before the send | "Not sent." with the reason, and "Try again". |
@@ -130,7 +145,7 @@ With nothing waiting the tab shows "Nothing needs you".
 | Done | "Already done" |
 | Repeats a record | "Same as “<the record's title>”". When this device can't read the record: "Already in your tasks", "Already in your calendar" or "Already in your notes". When the record was deleted: "Same as a deleted task", "Same as a deleted event" or "Same as a deleted note". When the run named no record: "Already exists". |
 
-"Add" makes the task at once, and the row becomes "Added “<title>”" with "Undo", which gets the focus. While the request runs, the button is greyed and a press does nothing. The added row keeps its height, so the next "Add" stays where it was. No notice repeats it. The row stays until the member leaves the tab, but is not in the number, and with only added rows the heading is "Left off". When the last row goes while it has the focus, the heading takes the focus and stays until the focus leaves it. An added row whose item is listed again, as another device undid it, has "Add" again. "Undo" deletes the task and brings the row back, with the focus on "Add", also when the connection drops before the list is read again. When an open task still has the title, as another device undid the item and added it again, the row goes and a notice says "You already have an open task with this title.", as "Add" does for such a title. `J`, `K` and the filled button skip these rows, and `A`, `D` and `E` do nothing while the focus is on one.
+"Add" makes the task at once, and the row becomes "Added “<title>”" with "Undo", which gets the focus. While the request runs, the button is greyed and a press does nothing. The added row keeps its height, so the next "Add" stays where it was. No notice repeats it. The row stays until the member leaves Today, but is not in the number, and with only added rows the heading is "Left off". When the last row goes while it has the focus, the heading takes the focus and stays until the focus leaves it. An added row whose item is listed again, as another device undid it, has "Add" again. "Undo" deletes the task and brings the row back, with the focus on "Add", also when the connection drops before the list is read again. When an open task still has the title, as another device undid the item and added it again, the row goes and a notice says "You already have an open task with this title.", as "Add" does for such a title. `J`, `K` and the filled button skip these rows, and `A`, `D` and `E` do nothing while the focus is on one.
 
 <a id="run"></a>**The ten-minute run.** "10 minutes" shows with two cards or more. It replaces the list, the status lines and "left off" with one card, the first in the page's order, whether or not its group is folded. The bar then reads "2 of 6", "8 min left" and has a Stop button. The card has what it has in the list, with the agent's or workflow's name above its title, as there is no heading.
 
@@ -153,7 +168,7 @@ Opening the tab and leaving it decides nothing. Closing a card's "Why?" changes 
 
 - **"Why?".** Opens a line under the actions: the run's own reply; when it left none, "The workflow <name> proposed these." for a workflow's run, or what the member wrote, "You wrote: “<message>”", cut to three lines, for any other. With neither, as when the message was cleared because the workspace is encrypted, it says "The message for this change isn't kept." The run is fetched when the line is opened, and the line is empty while it loads. If that fails it says "Couldn't load this. Try again." and pressing "Why?" again fetches it again; otherwise pressing it again closes the line. An MCP client's change has no run, so it has no "Why?".
 - **Ticks.** Unticking a change also unticks the changes that use what it makes; "Add all" then reads "Accept <n>" ([proposed actions](../ai/proposed-actions.md)).
-- **"Answer" on an extension question.** The tray's write box turns to that question: its label reads "Answer: <question>", with the extension's placeholder or "Answer", and a Cancel.
+- **"Answer" on an extension question.** The note shows, if it was hidden, and its write box turns to that question until it is answered or cancelled: its label reads "Answer: <question>", with the extension's placeholder or "Answer", and a Cancel.
 
 ### While extended
 
@@ -164,7 +179,7 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 ### Finishing
 
 - **Accept on a change set.** Goes straight to the server as the AI bar's buttons do, with progress and failures on the card. Accepted changes become records; the card leaves with its last waiting change.
-- **Dismiss.** Every dismiss leaves a quiet line "Dismissed “<title>”" with "Undo" in the item's place, until the member leaves the tab. For change sets the line sits at the end of the agent's group. After a dismiss, Undo gets focus. Undo puts the item back. See "History and undo" for when the dismiss is sent.
+- **Dismiss.** Every dismiss leaves a quiet line "Dismissed “<title>”" with "Undo" in the item's place, until the member leaves Today. For change sets the line sits at the end of the agent's group. After a dismiss, Undo gets focus. Undo puts the item back. See "History and undo" for when the dismiss is sent.
 - **A suggested answer.** Sends the answer as the next message of the conversation (for a question from a workflow or agent run, as a new run in its conversation) and the question leaves. An error shows as a status note and the question stays, also when the run that reads the answer fails.
 - **"Not now" and "Stop asking".** "Not now" hides that question for today and counts the refusal for that extension; "Stop asking" marks the extension stopped, so it asks no more.
 - **"Add" on a row.** Makes the task or files the entry; a failed write shows its error and the row stays. The dismiss removes the row and leaves a Dismissed line.
@@ -175,8 +190,8 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Not today | The day's timeline shows. | "Needs you" returns to today and opens there. |
-| Count over 99 | The sidebar and the widget read "99+". The tab's tooltip has the full number. | The number follows the cards. |
+| Not today | The day's timeline shows, on a wide pane with the heading and count. | "Needs you" returns to today and opens there. |
+| Count over 99 | The sidebar, the widget and the tab or heading read "99+". The tab's tooltip has the full number. | The number follows the cards. |
 | One waiting | "1 needs you" in the widget. | No effect. |
 | Narrow window | The same tab, in the Today screen. The phone's bottom bar shows the count beside "Today". | No effect. |
 | Encrypted workspace | The same cards. A dismiss that the server would strip waits until its Dismissed line goes (see History and undo). | No effect. |
@@ -186,9 +201,9 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Stops a run. No effect on the list. | Not confirmed whether Escape cancels an answer to an extension question in the box; its Cancel does. |
+| Escape | Stops a run. On a wide pane it closes the full list. No effect on the tab. | Not confirmed whether Escape cancels an answer to an extension question in the box; its Cancel does. |
 | Click outside | No effect. | No effect. |
-| Navigate away | The tab choice is kept; nothing is decided. A run ends. | A decision already sent completes. A dismiss still waiting is sent, and the Dismissed lines go. |
+| Navigate away | "Away" is another screen; the timeline is not. The tab choice is kept; nothing is decided. A run ends. | A decision already sent completes. A dismiss still waiting is sent, and the Dismissed lines go. |
 | Switch workspace | The cards and the count are those of the new workspace; questions fetched earlier are dropped. A run ends. | A decision in flight completes on the server, as in [proposed actions](../ai/proposed-actions.md#cancel-and-interrupt). A dismiss still waiting is sent first, and the Dismissed lines go. |
 | Window hidden or closed | Nothing is lost; the cards come from the store and the server. | A dismiss still waiting is sent (see History and undo for what is lost). |
 | Server unreachable | Tomorrow is queued. The count stays, from what the device holds. Deciding a change set fails with an error. | Same. |
@@ -212,11 +227,11 @@ Tomorrow stores the kind of card and an id, never a title. For a suggestion to a
 
 **History and undo.** [The run](#run) has one line with Undo for its last decision. In the list, a change set's "Undo all" shows for two or more applied changes. A single applied change has no Undo on the card. A found task added or an entry filed keeps a line with "Undo" in its group.
 
-Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the member leaves the tab.
+Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the member leaves Today.
 
 - **Change sets.** The dismiss is sent at once, and Undo asks the server to put the changes back to waiting (`POST /ai/actions/:id/reopen`, or the batch's "reopen"). The server refuses this after the dismiss stripped the change, so for those the dismiss waits instead: when the workspace has an encrypted extension collection, for a device run's change (`read_updated_at`), and for a change that writes a note this device encrypts.
 - **AI questions, journal rows, entries to file, extension questions** ("Not now", the ✕) **and suggestions to answer** wait the same way. A dismissed AI question is marked on its run (`POST /ai/runs/:id/dismiss_question`), so it leaves the other devices too, and the AI gets no answer. Another device whose AI bar holds the conversation asks for the run again when its live notice arrives, and drops the question.
-- **A waiting dismiss** is hidden at once, left out of the count on this device, and sent when the line goes: the tab is left, or the window is hidden or closed (`pagehide`).
+- **A waiting dismiss** is hidden at once, left out of the count on this device, and sent when the line goes: Today is left, or the window is hidden or closed (`pagehide`).
 - **A waiting dismiss that fails**, such as one sent offline, puts the item back in the list and the count, with a notice. An AI question whose conversation was deleted, or a workflow whose entry was, goes with no notice.
 - **Costs of waiting.** Until it is sent, other devices, the AI bar on other devices and their counts still show the item. The dismiss of an AI question or a workflow to run is sent even as the window closes. Another item's is lost if the window closes before the request completes, and the item shows again on the next load. The capture box on another device keeps showing a dismissed question until the app loads again there.
 - **Self-tuning.** A dismiss that was sent may queue a self-tuning job for the agent. Undo puts the changes back, but the job stays queued.
@@ -240,10 +255,10 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
 
 **Where the count shows.**
 
-- **The tab.** A dot after "Needs you" when something waits. The number is in its tooltip and its accessible name, such as "Needs you, 2 waiting" or "Needs you, 6 waiting from 3 agents".
+- **The tab.** A quiet number after "Needs you" when something waits, "99+" past 99. On a wide pane the heading has it. The tab's tooltip and accessible name have it in words, such as "Needs you, 2 waiting" or "Needs you, 6 waiting from 3 agents".
 - **The sidebar.** A quiet number after "Today". Read aloud as ", N need you".
 - **The phone's bottom navigation bar.** The number after "Today" ("Today 4"), read out "Today, 4 need you".
-- **The tray.** The tray under the timeline carries no count, since the tab above it does. It no longer lists extension questions, people proposals or found tasks.
+- **The tray.** The note's tray carries no count, since the tab or heading above it does. It no longer lists extension questions, people proposals or found tasks.
 - **The widget.** "Needs you" in the widget tray ([panes and widgets](../shell/panes-and-widgets.md)): a button "N need(s) you" and the first 4 lines (a change set as "<agent name, else the source> · <set title>", the same title as the tab, then the questions' text), each opening Today on "Needs you"; with none, "Nothing needs you". Its pane header has "Open Needs you".
 
 ## Edge cases
@@ -260,6 +275,7 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
 - **Not confirmed:** the keys on a phone.
 - Kept tests: `clients/app/test/needs_you.test.tsx`:
   - "loads the waiting changes with AI off"
+  - the "Needs you beside the timeline" suite, with `clients/app/test/today_preview.test.tsx` "the home page's Today has only the note beside the timeline, and loads no Needs you even when the app was left on it" and `clients/app/test/extensions.test.tsx` "shows the note under the Needs you tab only while its box answers a question"
   - "shows one card per run's changes and per question, as many as the count says"
   - "dismisses a question with Undo, and tells the server as the tab is left"
   - "brings a question back when its dismiss fails"

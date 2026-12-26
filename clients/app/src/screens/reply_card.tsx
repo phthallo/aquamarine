@@ -28,6 +28,8 @@ export default function ReplyCard(props: {
   store: Store;
   action: AiAction;
   primary: boolean;
+  // Drawn, but out of sight: a wait to send then has its notice.
+  away: boolean;
   ref: (el: HTMLElement) => void;
   dismiss: (title: string) => void;
   sent: (text: string, link: string) => void;
@@ -90,8 +92,8 @@ export default function ReplyCard(props: {
 
   onMount(() => {
     void loadConversation(props.store, id);
-    onCleanup(showCard(id, (name, to) => props.sent(sentTo(words.draft, name), to)));
   });
+  createEffect(() => { if (!props.away) onCleanup(showCard(id, (name, to) => props.sent(sentTo(words.draft, name), to))); });
   // What was sent may show in the conversation, which tells the member
   // whether to send it again.
   createEffect(on(at, (now) => { if (now === "unconfirmed") void loadConversation(props.store, id); }, { defer: true }));

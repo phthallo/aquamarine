@@ -46,7 +46,7 @@ body:has(.ai-pill-ask) .doc .doc-status { justify-content: flex-start; }
 /* Today's write box, a canvas's top bar and the AI chat widget hold the ask
    entry, so the folded button is not drawn over them. Its field stays
    focusable for Mod+J and their Ask buttons, and opens above any bar under it. */
-body:has(.today-tray .composer, .canvas-page, .ai-chat, .ai-chat-loading) .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) { opacity: 0; pointer-events: none; }
+body:has(.today-tray:not([hidden]) .composer, .canvas-page, .ai-chat, .ai-chat-loading) .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) { opacity: 0; pointer-events: none; }
 /* Opening reveals the field from the round button at the right edge. A clip
    repaints; animating width would lay the page out on every frame. */
 .ai-pill-ask:is(:focus-within, :has(textarea:not(:placeholder-shown))) { animation: ai-pill-open 160ms var(--ease-out); }
