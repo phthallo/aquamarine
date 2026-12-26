@@ -536,7 +536,7 @@ function remember(change: Change) {
 export class Refused extends Error {}
 
 // The refusal of one that would overwrite a newer edit, in the words of the
-// server's undo of an AI change (`EDITED_SINCE` in executor.rs).
+// server's undo of an AI change (`EDITED_SINCE` in tasks.rs).
 export class EditedSince extends Refused {
   constructor(verb: "undo" | "redo") {
     super(verb === "undo" ? "This was edited after the change, so undo would lose that edit." : "This was edited after the undo, so redo would lose that edit.");

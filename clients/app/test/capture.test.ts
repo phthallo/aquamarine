@@ -4,7 +4,7 @@ import { keysFor } from "../src/collection_keys";
 import { saveAutonomy } from "../src/suggest_setting";
 import { fileEntry, unfile } from "../src/filing";
 import { CaptureChat } from "../src/capture";
-import { clearUndo, redoLast, undoLast } from "../src/notify";
+import { clearUndo, notice, redoLast, undoLast } from "../src/notify";
 import { pageScreen } from "../src/screens/pages";
 import type { Nav } from "../src/screens/shell";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
@@ -1090,6 +1090,87 @@ describe("capture chat filing", () => {
     await store.flush();
     expect(server.state.tasks.find((t: any) => t.title === "Dragon heist")).toMatchObject({ project_id: "w1", page_id: "p1" });
     store.stop();
+  });
+
+  const EDITED = "This was edited after the change, so undo would lose that edit.";
+  // Files an entry as a new task, in the tray or from an entry held for the sweep.
+  async function filedTask(held = false) {
+    localStorage.clear();
+    document.getElementById("note")?.replaceChildren();
+    const { store, server } = await chat([filing("project", "w1")], [], { projects: [{ id: "w1", name: "Wedding", position: 1 }] });
+    store.addEventListener("refused", (e) => notice({ kind: "failed", text: (e as CustomEvent<string>).detail }));
+    if (held) saveAutonomy(store, "file", "suggest");
+    const c = store.captureChat;
+    await c.send("ask the florist about peonies");
+    if (held) await c.addFiling(c.toFile[0].key);
+    await store.flush();
+    const key = held ? c.toFile[0].key : c.messages[0].id;
+    const made = server.state.tasks.find((t: any) => t.title === "Dragon heist");
+    onTestFinished(() => store.stop());
+    return {
+      store, server, id: made.id as string,
+      undo: () => (held ? c.dismissFiling(key) : c.unfileMessage(key)),
+      filed: () => !!(held ? c.toFile[0] : c.messages[0])?.filed,
+      left: () => server.state.tasks.filter((t: any) => t.id === made.id || t.parent_id === made.id).map((t: any) => t.title),
+      elsewhere: () => { server.state.tasks.push({ id: "s1", title: "Mine", status: "inbox", parent_id: made.id }); },
+      note: () => document.getElementById("note")?.textContent ?? ""
+    };
+  }
+
+  it.each([
+    ["added here", false, async ({ store, id }) => { await store.createTask({ title: "Mine", parent_id: id }); }],
+    ["added here, undone from Needs you", true, async ({ store, id }) => { await store.createTask({ title: "Mine", parent_id: id }); }],
+    ["finished", false, async ({ store, id }) => {
+      await store.loadSubtasks(id);
+      await store.completeTask((await store.createTask({ title: "Mine", parent_id: id })).id);
+    }],
+    ["added offline", false, async ({ store, server, id }) => {
+      server.state.down = true;
+      await store.createTask({ title: "Mine", parent_id: id });
+    }],
+    ["added on another device", false, async ({ elsewhere }) => elsewhere()],
+    ["added on another device as the delete is sent", true, async ({ store, elsewhere }) => {
+      const read = store.api.task.bind(store.api);
+      vi.spyOn(store.api, "task").mockImplementationOnce(async (task) => { const answer = await read(task); elsewhere(); return answer; });
+    }]
+  ] as [string, boolean, (f: Awaited<ReturnType<typeof filedTask>>) => Promise<void>][])("keeps the filed task on Undo when it has a subtask %s", async (_, held, add) => {
+    const f = await filedTask(held);
+    await add(f);
+    for (let press = 0; press < 2; press++) {
+      await f.undo();
+      expect(f.note()).toContain(EDITED);
+      expect(f.filed()).toBe(true);
+      expect(f.store.tasks.has(f.id)).toBe(true);
+    }
+    f.server.state.down = false;
+    await f.store.flush();
+    expect(f.left()).toEqual(["Dragon heist", "Mine"]);
+  });
+
+  it.each([["in the tray", false], ["in Needs you", true]])("brings the filing back %s when the server refuses an Undo made offline", async (_, held) => {
+    const f = await filedTask(held);
+    f.server.state.down = true;
+    await f.undo();
+    expect(f.filed()).toBe(false);
+    f.elsewhere();
+    // The try made offline may still be ending.
+    await f.store.flush();
+    f.server.state.down = false;
+    await f.store.flush();
+    expect(f.note()).toContain(EDITED);
+    expect(f.filed()).toBe(true);
+    expect(f.store.tasks.has(f.id)).toBe(true);
+    expect(f.left()).toEqual(["Dragon heist", "Mine"]);
+  });
+
+  it.each([["in the tray", false], ["in Needs you", true]])("deletes the filed task once when Undo is pressed twice %s", async (_, held) => {
+    const f = await filedTask(held);
+    await Promise.all([f.undo(), f.undo()]);
+    await f.undo();
+    expect(f.left()).toEqual([]);
+    expect(f.filed()).toBe(false);
+    expect(f.note()).not.toContain(EDITED);
+    expect(f.server.state.requests.filter((r) => r.method === "DELETE")).toHaveLength(1);
   });
 
   it.each([

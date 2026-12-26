@@ -6,7 +6,7 @@ import { taskLinesOf, trimEntry } from "./quick_parse";
 import type { AiBlock, AiRun, JournalSource, SuggestionDecision, Task } from "./types";
 import { entryAnchor, entryAt, entryText, journalAuthor, journalEntries, journalEntry, stampLength, withEntryReplaced, withJournalEntry, withoutJournalEntry } from "./journal";
 import { entryLinks, LINK_LINE, linkEntry } from "./journal_links";
-import { addedTasks, errorText, notice, NOTHING, Partly, taskEditedSince } from "./notify";
+import { addedTasks, EditedSince, errorText, notice, NOTHING, Partly, taskEditedSince } from "./notify";
 import { localId } from "./store/shared";
 import { parseCoreRef } from "./references";
 import { embedMarkdown, replaceLink, withFileBack, withFileLine, type Upload } from "./attachments";
@@ -237,9 +237,13 @@ function toRunItem({ id, sent, text, links, shared, quick }: CaptureMessage, { p
   return { id, sent: sent.toISOString(), pageId, anchor, length: entryText(text).length, links, shared, quick };
 }
 
-// Says why `unfile` took nothing back: Recipes isn't running, or the block
-// added to a note was edited since.
+// Says why `unfile` took nothing back: the task has subtasks, Recipes isn't
+// running, or the block added to a note was edited since.
 function notUnfiled(store: Store, filed: Filed, verb: "remove" | "move", openNote?: (pageId: string) => void) {
+  if (filed.task) {
+    notice({ kind: "failed", text: new EditedSince("undo").message });
+    return;
+  }
   if (filed.recipe) {
     notice({ kind: "failed", text: `Couldn't ${verb} the recipe while Recipes is off.` });
     return;
@@ -847,10 +851,12 @@ export class CaptureChat {
   async dismissFiling(key: string, openNote?: (pageId: string) => void) {
     const item = this.toFile.find((f) => f.key === key);
     if (!item) return;
-    if (item.filed && !(await unfile(this.store, item.filed))) {
-      notUnfiled(this.store, item.filed, "remove", openNote);
-      return;
-    }
+    if (item.filed && !(await this.takeBack(item.filed, "remove", openNote, () => {
+      this.toFileGone.delete(key);
+      this.toFile = [...this.toFile, item];
+      this.store.changed();
+      this.keepToFile();
+    }))) return;
     countSuggestion(this.store, "file", false);
     recordDecision(this.store, item.entry.dailyId, "file", item.filed ? "undone" : "dismissed", { key, text: item.entry.text.slice(0, 500) });
     this.toFile = this.toFile.filter((f) => f.key !== key);
@@ -2242,6 +2248,21 @@ export class CaptureChat {
     }
   }
 
+  // `unfile`, which says why when it takes nothing back. A second press
+  // while the first waits for the server does nothing.
+  private async takeBack(filed: Filed, verb: "remove" | "move", openNote?: (pageId: string) => void, whenRefused?: () => void) {
+    if (this.takingBack.has(filed)) return false;
+    this.takingBack.add(filed);
+    try {
+      const done = await unfile(this.store, filed, whenRefused);
+      if (!done) notUnfiled(this.store, filed, verb, openNote);
+      return done;
+    } finally {
+      this.takingBack.delete(filed);
+    }
+  }
+  private takingBack = new Set<Filed>();
+
   // Takes the message's filing back. A new note is archived, with Undo; a
   // block added to a note and edited since stays, and `openNote` adds an
   // Open note button.
@@ -2249,10 +2270,10 @@ export class CaptureChat {
     const message = this.live.get(id);
     const filed = message?.filed;
     if (!message || !filed) return;
-    if (!(await unfile(this.store, filed))) {
-      notUnfiled(this.store, filed, "remove", openNote);
-      return;
-    }
+    if (!(await this.takeBack(filed, "remove", openNote, () => {
+      message.filed = filed;
+      this.update(message);
+    }))) return;
     message.filed = null;
     this.update(message);
     this.countUndone(message, filed);
@@ -2280,10 +2301,7 @@ export class CaptureChat {
       move(store.serverId(filed.pageId), parentId);
       message.filed = { ...filed, guess: false };
     } else {
-      if (!(await unfile(store, filed))) {
-        notUnfiled(store, filed, "move", openNote);
-        return;
-      }
+      if (!(await this.takeBack(filed, "move", openNote))) return;
       message.filed = fileAsNote(store, filed.entry, filed.title, parentId);
     }
     this.countUndone(message, filed);

@@ -8,11 +8,11 @@ export abstract class StoreHolds extends StoreOutbox {
   // sent is just forgotten; once sent, the server may have it, so the
   // create stays and the delete follows it, moved to the server's id by
   // `adopt`. A capture of several lines also stays for its other lines.
-  protected enqueueDelete(entry: Entry & { kind: "task.delete" | "project.delete" | "routine.delete" | "event.delete"; id: string }) {
+  protected enqueueDelete(entry: Entry & { kind: "task.delete" | "project.delete" | "routine.delete" | "event.delete"; id: string }, whenRefused?: () => void) {
     entry.id = this.serverId(entry.id);
     const id = entry.id;
     for (const sub of this.unsentUnder([id])) this.enqueueDelete({ kind: "task.delete", id: sub });
-    if (!isLocal(id)) return this.enqueue(entry);
+    if (!isLocal(id)) return this.enqueue(entry, whenRefused);
     const create = this.outbox.find((e) => isCreate(e) && madeIds(e).includes(id)) as Extract<Entry, { uid: string }> | undefined;
     // The server made nothing for a draft: deleting it discards it, or one
     // line of a refused capture.
@@ -21,7 +21,7 @@ export abstract class StoreHolds extends StoreOutbox {
     }
     const kept = !!create && create.refused == null && (create.tried || madeIds(create).length > 1);
     this.outbox = this.outbox.filter((e) => (e === create && (kept || create.refused != null)) || !("id" in e && e.id === id));
-    if (kept) return this.enqueue(entry);
+    if (kept) return this.enqueue(entry, whenRefused);
     this.snapshot();
     this.changed();
   }

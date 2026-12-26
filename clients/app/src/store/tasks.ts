@@ -1,5 +1,6 @@
 import type { JournalSource, Task } from "../types";
 import type { AutoplanPlacement } from "../types";
+import { ApiError, Superseded } from "../api";
 import { isLocal, localId, captureLines, headingContext } from "./shared";
 import { StoreCalendar } from "./calendar";
 import { isClosed } from "../task_status";
@@ -97,6 +98,32 @@ export abstract class StoreTasks extends StoreCalendar {
     this.tasks.delete(id);
     this.dropSubtask(id);
     this.enqueueDelete({ kind: "task.delete", id });
+  }
+
+  // Deletes a task unless it has subtasks, and answers whether it did.
+  // `whenRefused` runs if the server refuses a delete that waited for it.
+  async deleteTaskAlone(id: string, whenRefused?: () => void): Promise<boolean> {
+    const generation = this._generation;
+    await this.flush();
+    if (this.stale(generation)) throw new Superseded();
+    id = this.serverId(id);
+    const subtasks = await this.loadSubtasks(id).catch((e) => {
+      if (e instanceof ApiError && e.status === 404) return [];
+      throw e;
+    });
+    if (this.stale(generation)) throw new Superseded();
+    if ((subtasks?.length ?? this.knownTask(id)?.subtasks_total) || this.unsentUnder([id]).length) return false;
+    let refused = false;
+    let answered = false;
+    this.tasks.delete(id);
+    this.dropSubtask(id);
+    this.enqueueDelete({ kind: "task.delete", id, alone: true }, () => {
+      refused = true;
+      if (answered) whenRefused?.();
+    });
+    await this.flush();
+    answered = true;
+    return !refused;
   }
 
   // Makes a deleted task again, without its subtasks. The server never takes
