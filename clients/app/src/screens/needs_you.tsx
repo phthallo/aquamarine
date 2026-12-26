@@ -488,7 +488,8 @@ function Waiting(props: NeedsProps) {
     });
     const last = all.filter((c) => !c.hasAttribute("inert")).at(-1);
     for (const c of all) c.toggleAttribute("data-last", c === last);
-    const wanted = Math.min(used, LEAST);
+    const status = list.querySelector(":scope > .needs-status");
+    const wanted = Math.min(used || (status?.scrollHeight ?? 0), LEAST);
     if (wanted <= room - note) columns!.removeAttribute("data-note");
     else columns!.dataset.note = wanted <= room - (composer?.offsetHeight ?? 0) - NOTE_HEAD ? "head" : "box";
   };
@@ -764,7 +765,8 @@ function Waiting(props: NeedsProps) {
           {fileGroup()}
           {askGroup()}
         </Show>
-        <Show when={status()}>
+        {/* Beside the timeline only with no card, as what the count is of. */}
+        <Show when={status() && !(compact() && cardKeys().length)}>
           <section class="needs-status" aria-label="Agents and workflows">
             <For each={statusOnly()}>{(group) => <StatusOnly store={props.store} nav={props.nav} group={group} />}</For>
             <FailingWatches store={props.store} />
