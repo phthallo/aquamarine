@@ -342,14 +342,78 @@ describe("questions Ask can't answer", () => {
     await vi.waitFor(() => expect(rows()).toEqual(kept));
   });
 
-  it("moves focus to the search box when a question is pressed with the keyboard", async () => {
-    const { screen, press } = await begin(["one?"]);
+  it("moves focus to the search box when a question is pressed with the keyboard, where Enter opens nothing until the text changes", async () => {
+    const { screen, search, nav, press, type, enter } = await begin(["one?"]);
+    const page = { id: "p1", title: "One", updated_at: "2026-11-01T10:00:00Z" };
+    search.mockImplementation(async (query) => ({ ...none, query, pages: [page] as SearchResults["pages"] }));
     onTestFinished(watchFocus());
     const row = screen.el.querySelector<HTMLElement>(".question-row .page-row")!;
     row.focus();
     row.click();
     await new Promise((r) => setTimeout(r, 20));
     expect(document.activeElement).toBe(press("Search"));
+    // Before the results, with them, and with the answer.
+    enter();
+    await vi.waitFor(() => expect(section(screen.el, "Notes 1")).toEqual(["One"]));
+    enter();
+    expect(screen.el.querySelector(".ask-answer")?.textContent).toContain("Thursday.");
+    expect(nav.page).not.toHaveBeenCalled();
+    type("one");
+    enter();
+    await vi.waitFor(() => expect(nav.page).toHaveBeenCalledWith("p1"));
+  });
+
+  it.each(["Unanswered", "the Ask button"])("asks again on Enter after a failure, once for a held Enter: %s", async (from) => {
+    const { screen, search, ask, nav, type, submit, enter } = await begin(["one?"]);
+    const page = { id: "p1", title: "One", updated_at: "2026-11-01T10:00:00Z" };
+    search.mockImplementation(async (query) => ({ ...none, query, pages: [page] as SearchResults["pages"] }));
+    ask.mockRejectedValueOnce(new ApiError(0, "Can't reach the server."));
+    if (from === "Unanswered") screen.el.querySelector<HTMLElement>(".question-row .page-row")!.click();
+    else { type("one?"); submit(); }
+    await vi.waitFor(() => expect(section(screen.el, "Notes 1")).toEqual(["One"]));
+    screen.el.querySelector(".search-box")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, repeat: true }));
+    expect(ask).toHaveBeenCalledTimes(1);
+    enter();
+    enter();
+    expect(ask.mock.calls).toEqual([["one?"], ["one?"]]);
+    await vi.waitFor(() => expect(screen.el.querySelector(".ask-answer")).not.toBeNull());
+    enter();
+    expect(nav.page).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Answer, string[], string[]]>([
+    ["leaves out a question answered since", { answer: "Friday.", sources: [], unanswered: false }, [], ["two?"]],
+    ["keeps one place for a question with no answer again", unanswered(), ["ONE?"], ["ONE?", "two?"]]
+  ])("on Undo of a removal, %s", async (_, reply, listed, kept) => {
+    // Asked before the removal, and answered after it.
+    const { store, ask, type, submit, rows, press } = await begin(["one?", "two?"]);
+    const { reply: coming, answer } = later();
+    ask.mockReturnValue(coming);
+    type("ONE?");
+    submit();
+    type("");
+    press("Remove: one?").click();
+    const undo = [...document.querySelectorAll<HTMLButtonElement>("#note button")].find((b) => b.textContent === "Undo")!;
+    answer(reply);
+    await vi.waitFor(() => expect(unansweredQuestions(store)).toEqual([...listed, "two?"]));
+    await new Promise((r) => setTimeout(r, 20));
+    undo.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(rows() ?? unansweredQuestions(store)).toEqual(kept);
+  });
+
+  it("shows the names of the notes read without brackets, in an answer and where there is none", async () => {
+    const { screen, ask, type, submit } = await begin();
+    const sources = ["Craft fair notes", "Craft", 'The "big" [2026] plan (v1.0)', "2025-11-21", "The *big* `x` plan", "0", null].map((title, i) => ({ id: `n${i}`, title, icon: null })) as Answer["sources"];
+    const text = "No: **[Craft fair notes]**, [Craft], [The 'big' [2026] plan (v1.0)], [2025-11-21] and [Untitled]. [Craft][Craft fair notes] [Craft]. [Craft\nfair notes], [The *big* `x` plan]. Kept: arr[0], [sic], [craft], [Craft, sic], `[Craft]`, [Craft](https://a.example).";
+    for (const unanswered of [true, false]) {
+      ask.mockResolvedValue({ answer: text, sources, unanswered });
+      type(`fair ${unanswered}`);
+      submit();
+      await vi.waitFor(() => expect(screen.el.querySelector(".ask-answer")?.textContent?.trim()).toBe(
+        "No: Craft fair notes, Craft, The 'big' [2026] plan (v1.0), 21 Nov 2025 and Untitled. Craft, Craft fair notes, Craft. Craft\nfair notes, The big x plan. Kept: arr[0], [sic], [craft], [Craft, sic], [Craft], Craft."
+      ));
+    }
   });
 
   it.each([

@@ -28,8 +28,9 @@ const FORBID_ATTR = ["style", "srcset", "sizes", "poster", "background", "ping"]
 // is a page in this workspace, so missing ones can be styled.
 // `dates`: show bare ISO days in the text in the workspace's date format,
 // for prose the AI wrote. `breaks`: a single line break shows as one, as
-// Obsidian draws a canvas text card.
-export function render(source: string, { exists = () => true, remoteImages = "link", attachment, dates = false, breaks = false }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages; attachment?: AttachmentLookup | undefined; dates?: boolean; breaks?: boolean } = {}) {
+// Obsidian draws a canvas text card. `cited`: the notes that Ask's model names
+// as [Title]; those names show without the brackets.
+export function render(source: string, { exists = () => true, remoteImages = "link", attachment, dates = false, breaks = false, cited = [] }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages; attachment?: AttachmentLookup | undefined; dates?: boolean; breaks?: boolean; cited?: { title: string | null }[] } = {}) {
   const lines = withoutFrontmatter(source).replaceAll(MARK, String.fromCharCode(0xfffd)).split("\n");
   const layout = markColumns(lines);
   const parse = (body: string[]) => { const s = settle(body.join("\n")); return { html: marked.parse(s.text, { breaks }) as string, links: s.links }; };
@@ -62,8 +63,54 @@ export function render(source: string, { exists = () => true, remoteImages = "li
       img.replaceWith(link);
     }
   }
+  if (cited.length) namesIn(fragment, cited.map((p) => p.title?.trim() || "Untitled"));
   if (dates) proseDatesIn(fragment);
   const holder = document.createElement("div");
   holder.append(fragment);
   return holder.innerHTML;
+}
+
+const BLOCKS = "p, li, td, th, h1, h2, h3, h4, h5, h6, blockquote, div, pre";
+
+// The text a title shows as once its own Markdown is drawn.
+function drawn(title: string) {
+  return DOMPurify.sanitize(marked.parseInline(title) as string, { RETURN_DOM_FRAGMENT: true }).textContent ?? "";
+}
+
+// Takes the brackets off the names, with a comma between two side by side. A
+// title's Markdown and a line's end split a name over text nodes, so each
+// block's text is read as one. Longest first, for a title that is the start of
+// another. The server sends the model a title's " as '. A bracket right after
+// a word is code or a footnote ("arr[0]"), not a name.
+function namesIn(root: ParentNode, titles: string[]) {
+  const names = [...new Set(titles.flatMap((t) => [t, drawn(t).trim()]))].filter(Boolean).sort((a, b) => b.length - a.length)
+    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/["']/g, "[\"']").replace(/\s+/g, "\\s+"));
+  const name = `\\[(?:${names.join("|")})\\]`;
+  const cited = new RegExp(`(?<![\\w$)\\]])${name}(?:\\s*${name})*`, "g");
+  const blocks: Text[][] = [];
+  let last: Element | null | undefined;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+    const block = n.parentElement?.closest(BLOCKS) ?? null;
+    if (block !== last) blocks.push([]);
+    last = block;
+    blocks.at(-1)!.push(n);
+  }
+  for (const nodes of blocks) {
+    const text = nodes.map((n) => n.data).join("");
+    const edits: [at: number, put: string][] = [];
+    for (const run of text.matchAll(cited)) {
+      for (const one of run[0].matchAll(new RegExp(name, "g"))) {
+        const end = one.index + one[0].length;
+        const next = run[0][end];
+        edits.push([run.index + one.index, ""], [run.index + end - 1, next == null ? "" : next === "[" ? ", " : ","]);
+      }
+    }
+    // From the end, so the places before stay right.
+    for (const [at, put] of edits.reverse()) {
+      let from = 0;
+      const node = nodes.find((n) => at < from + n.length || !(from += n.length))!;
+      if (!node.parentElement?.closest("code, pre, a, kbd")) node.replaceData(at - from, 1, put);
+    }
+  }
 }
