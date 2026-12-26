@@ -388,6 +388,12 @@ async fn destroy(
     let mut tx = state.pool.begin().await?;
     let of = sources::Of::Account(ctx.account.id);
     left_off::lock_accounts_of(&mut tx, of).await?;
+    // The connection before its links, as a sync that writes several links does.
+    // This lock lets an event that is in Google be saved meanwhile.
+    sqlx::query("SELECT 1 FROM connections WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(connection.id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM sync_links WHERE connection_id = $1")
         .bind(connection.id)
         .execute(&mut *tx)

@@ -9,7 +9,7 @@ use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, NaiveDateTime, TimeDelta, Utc};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{Connection as _, PgConnection, PgPool};
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 
@@ -132,7 +132,8 @@ async fn pull(pool: &PgPool, ws: &Ws, connection: Connection) -> Result<(), Erro
     let response = sync(&connection, from, &["items", "projects"], &[]).await?;
     let mut reading = Reading::new(since);
     reading.answered = clock(pool).await?;
-    reading.already = synced.filter(|_| cursor.is_some() && truthy(response.get("full_sync")));
+    reading.full = truthy(response.get("full_sync"));
+    reading.already = synced.filter(|_| cursor.is_some() && reading.full);
     let token = response
         .get("sync_token")
         .filter(|v| !v.is_null())
@@ -153,6 +154,7 @@ async fn pull(pool: &PgPool, ws: &Ws, connection: Connection) -> Result<(), Erro
         .filter(|_| !reading.again.load(Ordering::Relaxed))
         .or(cursor);
     connection.mark_synced(pool, token.as_deref()).await?;
+    read_unread(pool, ws, &connection, synced).await?;
     // No pull still has an answer from before these were deleted.
     sqlx::query(
         "DELETE FROM sync_links WHERE connection_id = $1 AND record_id = id AND updated_at < $2",
@@ -164,12 +166,65 @@ async fn pull(pool: &PgPool, ws: &Ws, connection: Connection) -> Result<(), Erro
     Ok(())
 }
 
+/// Reads the records that are [`UNREAD`], once no push of them waits. Only an
+/// answer with everything is sure to have them. Nothing else is written from it,
+/// and the cursor stays, as such an answer lacks what was finished or deleted.
+async fn read_unread(
+    pool: &PgPool,
+    ws: &Ws,
+    connection: &Connection,
+    synced: Option<NaiveDateTime>,
+) -> Result<(), Error> {
+    let unread: Vec<(Uuid, String, Value)> = sqlx::query_as(
+        "SELECT id, external_id, external_version::jsonb->$2 FROM sync_links l \
+         WHERE connection_id = $1 AND strpos(external_version, to_json($2::text)::text) > 0 \
+         AND NOT EXISTS (SELECT 1 FROM queue_jobs WHERE kind = $3 AND failed_at IS NULL \
+         AND args->>'connection_id' = l.connection_id::text \
+         AND args->>'record_id' = l.record_id::text) ORDER BY record_type, id",
+    )
+    .bind(connection.id)
+    .bind(UNREAD)
+    .bind(jobs::PUSH)
+    .fetch_all(pool)
+    .await?;
+    if unread.is_empty() {
+        return Ok(());
+    }
+    let mut reading = Reading::new(clock(pool).await?);
+    let answer = sync(connection, "*", &["items", "projects"], &[]).await?;
+    reading.answered = clock(pool).await?;
+    reading.full = true;
+    reading.already = synced;
+    for (link, external_id, mark) in unread {
+        if let Some(remote) = remote_of(&answer, &external_id) {
+            if external_id.starts_with("project:") {
+                apply_project(pool, ws, connection, remote, &reading).await?;
+            } else {
+                apply_item(pool, ws, connection, remote, &reading).await?;
+            }
+        }
+        // Not one that was noted since.
+        sqlx::query(
+            "UPDATE sync_links SET external_version = (external_version::jsonb - $2)::text \
+             WHERE id = $1 AND external_version::jsonb->$2 = $3",
+        )
+        .bind(link)
+        .bind(UNREAD)
+        .bind(mark)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
 /// One pull's answer from Todoist.
 pub(super) struct Reading {
     /// The database's time just before the request.
     since: DateTime<Utc>,
     /// The same just after the answer.
     answered: DateTime<Utc>,
+    /// It has everything, not only what changed since the last pull.
+    full: bool,
     /// The last sync before this one, when the answer has everything again.
     already: Option<NaiveDateTime>,
     /// [`inbox_id`], once an item needs it.
@@ -183,6 +238,7 @@ impl Reading {
         Self {
             since,
             answered: since,
+            full: false,
             already: None,
             inbox: OnceCell::new(),
             again: AtomicBool::new(false),
@@ -230,15 +286,17 @@ impl Reading {
             .iter()
             .any(|at| moment(known.get(*at)).is_some_and(|at| at > self.since));
         if outdated {
-            self.again.store(true, Ordering::Relaxed);
+            self.unread(conn, link).await?;
         }
         Ok(outdated)
     }
 
     /// Has the next pull read the record again while a push that sent one of its
     /// fields waits for an answer. After this pull's token, the answer to a
-    /// retry would lack the record. Once the last retry has failed, the base loses
-    /// the commands of such fields, which this returns.
+    /// retry would lack the record. After an answer with everything, which each
+    /// pull would then ask for again, it is noted as [`UNREAD`] instead. Once the
+    /// last retry has failed, the base loses the commands of such fields, which
+    /// this returns.
     async fn awaits(
         &self,
         conn: &mut PgConnection,
@@ -251,7 +309,7 @@ impl Reading {
         if let Some((version, fields)) =
             sqlx::query_as("SELECT external_version, external_fields FROM sync_links WHERE id = $1")
                 .bind(link.id)
-                .fetch_optional(conn)
+                .fetch_optional(&mut *conn)
                 .await?
         {
             (link.external_version, link.external_fields) = (version, fields);
@@ -266,7 +324,7 @@ impl Reading {
             .is_none_or(|base| sent.iter().any(|field| !base[field].is_string()));
         if waits {
             if unanswered {
-                self.again.store(true, Ordering::Relaxed);
+                self.unread(conn, link).await?;
             }
             return Ok(Vec::new());
         }
@@ -291,21 +349,40 @@ impl Reading {
         connection: &Connection,
         link: &Link,
     ) -> Result<bool, sqlx::Error> {
-        let deleting = link.record_id == link.id
-            || queued(conn, connection.id, link.record_id, "deleted", false).await?;
+        let ended = link.record_id == link.id;
+        let deleting =
+            ended || queued(conn, connection.id, link.record_id, "deleted", false).await?;
         let restored = sqlx::query(
             "DELETE FROM sync_links WHERE id = $1 AND record_id = id AND updated_at < $2",
         )
         .bind(link.id)
         .bind(self.since.naive_utc())
-        .execute(conn)
+        .execute(&mut *conn)
         .await?
         .rows_affected()
             == 1;
         if deleting && !restored {
-            self.again.store(true, Ordering::Relaxed);
+            self.unread(conn, link).await?;
         }
         Ok(restored)
+    }
+
+    /// Has a pull read the record again, once no push of it waits. After an answer
+    /// with everything the old cursor may have expired, so the record is noted.
+    async fn unread(&self, conn: &mut PgConnection, link: &Link) -> Result<(), sqlx::Error> {
+        if !self.full {
+            self.again.store(true, Ordering::Relaxed);
+            return Ok(());
+        }
+        sqlx::query(
+            "UPDATE sync_links SET external_version = (COALESCE(external_version, '{}')::jsonb \
+             || jsonb_build_object($2::text, clock_timestamp()))::text WHERE id = $1",
+        )
+        .bind(link.id)
+        .bind(UNREAD)
+        .execute(conn)
+        .await?;
+        Ok(())
     }
 }
 
@@ -313,6 +390,8 @@ impl Reading {
 const PUSHED_AT: &str = "pushed_at";
 /// When the answer that a pull wrote came.
 const PULLED_AT: &str = "pulled_at";
+/// When a pull that read everything left the record for [`read_unread`].
+const UNREAD: &str = "unread";
 
 fn moment(at: Option<&Value>) -> Option<DateTime<Utc>> {
     let at = DateTime::parse_from_rfc3339(at?.as_str()?).ok()?;
@@ -353,6 +432,10 @@ fn known(version: Option<&str>) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
+fn gone(link: &Link) -> bool {
+    known(link.external_version.as_deref()).contains_key(GONE)
+}
+
 async fn save_known(
     conn: &mut PgConnection,
     link: Uuid,
@@ -361,7 +444,9 @@ async fn save_known(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE sync_links SET external_version = ($2::jsonb || \
-         jsonb_build_object($3::text, COALESCE($4, clock_timestamp())))::text WHERE id = $1",
+         jsonb_build_object($3::text, COALESCE($4, clock_timestamp())) || \
+         COALESCE((SELECT jsonb_object_agg(key, value) FROM jsonb_each(external_version::jsonb) \
+         WHERE key = ANY($5)), '{}'))::text WHERE id = $1",
     )
     .bind(link)
     .bind(Value::Object(known))
@@ -371,6 +456,7 @@ async fn save_known(
         PUSHED_AT
     })
     .bind(pulled)
+    .bind(vec![UNREAD, GONE])
     .execute(conn)
     .await?;
     Ok(())
@@ -389,6 +475,14 @@ fn set_by(command: &Value) -> Map<String, Value> {
     }
 }
 
+/// The record that a link has as `external_id`, when the answer has it.
+fn remote_of<'a>(answer: &'a Map<String, Value>, external_id: &str) -> Option<&'a Value> {
+    let (kind, id) = external_id.split_once(':')?;
+    array(answer.get(&format!("{kind}s")))
+        .into_iter()
+        .find(|remote| text(remote.get("id")) == id)
+}
+
 /// The digests of a record in the answer to the commands. A field that they
 /// set is null, which is no digest, unless it has what was sent: completing a
 /// repeating task leaves it open, and a retry can find a later change. The next
@@ -398,10 +492,7 @@ fn answered(
     external_id: &str,
     commands: &[Value],
 ) -> Result<Map<String, Value>, Error> {
-    let (kind, id) = external_id.split_once(':').unwrap_or_default();
-    let remote = array(answer.get(&format!("{kind}s")))
-        .into_iter()
-        .find(|remote| text(remote.get("id")) == id)
+    let remote = remote_of(answer, external_id)
         .map(remote_fields)
         .unwrap_or_default();
     let mut theirs = digests(&remote)?;
@@ -451,10 +542,15 @@ fn remote_name(field: &str) -> &str {
 /// [`updates`] sent it, the base has its command instead of a digest.
 fn digests(fields: &Map<String, Value>) -> Result<Map<String, Value>, Error> {
     let digest = |(field, value): (&String, &Value)| {
-        let digest = key_ring::seal(&["todoist field", field, &value.to_string()])?;
+        let digest = digest(field, value)?;
         Ok((field.clone(), json!(digest)))
     };
     fields.iter().map(digest).collect()
+}
+
+fn digest(field: &str, value: &Value) -> Result<String, Error> {
+    let digest = key_ring::seal(&["todoist field", field, &value.to_string()])?;
+    Ok(digest)
 }
 
 /// The link's base. One from before every link had it is made from the change
@@ -532,6 +628,21 @@ async fn last_edits(conn: &mut PgConnection, link: &Link) -> Result<Map<String, 
         }
     }
     Ok(last)
+}
+
+/// The change that finished the task, when only the one after it made it won't
+/// do. Todoist knows both as one finish.
+async fn finish_before(conn: &mut PgConnection, link: &Link) -> Result<Option<i64>, sqlx::Error> {
+    let before: Option<(i64, bool)> = sqlx::query_as(
+        "SELECT c.id, c.finished FROM sync_links l \
+         JOIN changes c ON c.account_id = l.account_id AND c.record_id = l.record_id \
+         AND c.record_type = l.record_type \
+         WHERE l.id = $1 AND 'status' = ANY(c.fields) ORDER BY c.id DESC OFFSET 1 LIMIT 1",
+    )
+    .bind(link.id)
+    .fetch_optional(conn)
+    .await?;
+    Ok(before.filter(|(_, finished)| *finished).map(|(id, _)| id))
 }
 
 /// The fields of `ours` that were edited here since `base`.
@@ -652,6 +763,148 @@ fn text(value: Option<&Value>) -> String {
         .unwrap_or_default()
 }
 
+/// The link of what a pull has read. Without one the connection is
+/// locked, so that another pull or an add doesn't link it too.
+async fn link_of(
+    conn: &mut PgConnection,
+    connection: &Connection,
+    external_id: &str,
+) -> Result<Option<Link>, sqlx::Error> {
+    let link = Link::by_external(conn, connection.id, external_id).await?;
+    if link.is_some() {
+        return Ok(link);
+    }
+    lock(conn, connection).await?;
+    Link::by_external(conn, connection.id, external_id).await
+}
+
+/// Locks the connection until the transaction ends. A disconnect locks it before
+/// the links too, so a transaction that locks more than one link starts with this.
+async fn lock(conn: &mut PgConnection, connection: &Connection) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT 1 FROM connections WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(connection.id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// In a task's `external_version`: Todoist deleted the task with its project,
+/// and whether it was in that project here as well.
+const GONE: &str = "gone";
+
+/// Notes on the tasks that Todoist had in a deleted project that they are gone
+/// there. They stay here, without a project, which is then no edit. The tasks are
+/// locked before their links, as [`apply_item`] does.
+async fn project_gone(
+    conn: &mut PgConnection,
+    connection: &Connection,
+    external_id: &str,
+    project: Uuid,
+) -> Result<(), Error> {
+    let within = within(external_id)?;
+    sqlx::query(
+        "SELECT 1 FROM sync_links l JOIN tasks t ON t.id = l.record_id \
+         WHERE l.connection_id = $1 AND l.record_type = 'Task' \
+         AND strpos(l.external_version, $2) > 0 ORDER BY t.id FOR UPDATE OF t",
+    )
+    .bind(connection.id)
+    .bind(&within)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE sync_links SET external_version = (external_version::jsonb || jsonb_build_object(\
+         $4::text, COALESCE(external_fields->>'project' = $3, false)))::text, \
+         external_fields = CASE WHEN external_fields->>'project' = $3 \
+         THEN external_fields || jsonb_build_object('project', $5::text) ELSE external_fields END \
+         WHERE connection_id = $1 AND record_type = 'Task' AND strpos(external_version, $2) > 0",
+    )
+    .bind(connection.id)
+    .bind(&within)
+    .bind(digest("project", &json!(project))?)
+    .bind(GONE)
+    .bind(digest("project", &Value::Null)?)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The digest that the `external_version` of each task in the project has.
+fn within(project_external: &str) -> Result<String, Error> {
+    digest(
+        "project_id",
+        &json!(project_external.trim_start_matches("project:")),
+    )
+}
+
+/// Puts the tasks that went with a project back in it, now that the member has
+/// restored it in Todoist as `project`, and sends what was edited since. One that
+/// was put in another project here stays there.
+async fn project_back(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    connection: &Connection,
+    external_id: &str,
+    project: Uuid,
+) -> Result<(), Error> {
+    let gone: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
+        "SELECT l.id, t.id, t.project_id IS NULL AND (l.external_version::jsonb->>$3)::boolean \
+         FROM sync_links l JOIN tasks t ON t.id = l.record_id \
+         WHERE l.connection_id = $1 AND l.record_type = 'Task' \
+         AND strpos(l.external_version, $2) > 0 AND l.external_version::jsonb ? $3 \
+         ORDER BY t.id FOR UPDATE OF t",
+    )
+    .bind(connection.id)
+    .bind(within(external_id)?)
+    .bind(GONE)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (link, task, returns) in gone {
+        if returns {
+            sqlx::query("UPDATE tasks SET project_id = $2, updated_at = $3 WHERE id = $1")
+                .bind(task)
+                .bind(project)
+                .bind(time::now())
+                .execute(&mut *conn)
+                .await?;
+            changes.updated("Task", task);
+            changes.changed_fields("Task", task, &["project_id"]);
+            sqlx::query(
+                "UPDATE sync_links SET external_fields = \
+                 external_fields || jsonb_build_object('project', $2::text) WHERE id = $1",
+            )
+            .bind(link)
+            .bind(digest("project", &json!(project))?)
+            .execute(&mut *conn)
+            .await?;
+        }
+        task_back(conn, connection, link, task).await?;
+    }
+    Ok(())
+}
+
+/// Todoist has the task: if it was gone, sends what was edited here since.
+async fn task_back(
+    conn: &mut PgConnection,
+    connection: &Connection,
+    link: Uuid,
+    task: Uuid,
+) -> Result<(), sqlx::Error> {
+    let was_gone = sqlx::query(
+        "UPDATE sync_links SET external_version = (external_version::jsonb - $2)::text \
+         WHERE id = $1 AND external_version::jsonb ? $2",
+    )
+    .bind(link)
+    .bind(GONE)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected()
+        == 1;
+    if !was_gone {
+        return Ok(());
+    }
+    push_again(conn, connection, "Task", task, "updated").await
+}
+
 async fn apply_project(
     pool: &PgPool,
     ws: &Ws,
@@ -663,7 +916,7 @@ async fn apply_project(
     let mut tx = pool.begin().await?;
     let mut changes = Changes::new(ws.account_id);
     changes.skip_sync(&connection.provider);
-    let mut link = Link::by_external(&mut tx, connection.id, &external_id).await?;
+    let mut link = link_of(&mut tx, connection, &external_id).await?;
     let existing = match &link {
         Some(link) => link
             .record(&mut tx)
@@ -672,12 +925,18 @@ async fn apply_project(
             .map(|(_, id)| id),
         None => None,
     };
-    if truthy(remote.get("is_deleted")) {
+    let deleted = truthy(remote.get("is_deleted"));
+    if deleted || existing.is_none() {
+        // The links of its tasks are written too.
+        lock(&mut tx, connection).await?;
+    }
+    if deleted {
         if let Some(id) = existing {
             sqlx::query("UPDATE tasks SET project_id = NULL WHERE project_id = $1")
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
+            project_gone(&mut tx, connection, &external_id, id).await?;
             sqlx::query("DELETE FROM projects WHERE id = $1")
                 .bind(id)
                 .execute(&mut *tx)
@@ -704,6 +963,7 @@ async fn apply_project(
             link = None;
         } else {
             // Deleted here, also when Todoist is still to be told.
+            tx.commit().await?;
             return Ok(());
         }
     }
@@ -769,6 +1029,7 @@ async fn apply_project(
             .fetch_one(&mut *tx)
             .await?;
             changes.created("Project", id);
+            project_back(&mut tx, &mut changes, connection, &external_id, id).await?;
             id
         }
     };
@@ -807,7 +1068,7 @@ pub(super) async fn apply_item(
     let mut tx = pool.begin().await?;
     let mut changes = Changes::new(ws.account_id);
     changes.skip_sync(&connection.provider);
-    let mut link = Link::by_external(&mut tx, connection.id, &external_id).await?;
+    let mut link = link_of(&mut tx, connection, &external_id).await?;
     let before = match &link {
         Some(link) if link.record_type == "Task" => {
             tasks::find_for_update(&mut tx, ws, &link.record_id.to_string())
@@ -826,10 +1087,20 @@ pub(super) async fn apply_item(
             .map(|(_, id)| id),
         None => None,
     };
+    let project_deleted = project_link.is_some() && project.is_none();
     if truthy(remote.get("is_deleted")) {
         // Todoist deletes a project's tasks with it. One deleted here leaves them.
-        let with_project = project_link.is_some() && project.is_none();
-        if let Some(task) = before.as_ref().filter(|_| !with_project) {
+        if project_deleted && let Some(link) = &link {
+            sqlx::query(
+                "UPDATE sync_links SET external_version = (jsonb_build_object($2::text, false) \
+                 || COALESCE(external_version, '{}')::jsonb)::text WHERE id = $1",
+            )
+            .bind(link.id)
+            .bind(GONE)
+            .execute(&mut *tx)
+            .await?;
+        }
+        if let Some(task) = before.as_ref().filter(|_| !project_deleted) {
             tasks::destroy_task(&mut tx, &mut changes, task.id).await?;
             Link::destroy_for(&mut tx, "Task", task.id).await?;
         }
@@ -840,6 +1111,9 @@ pub(super) async fn apply_item(
     }
     if let Some(old) = &mut link {
         if before.is_some() {
+            if !project_deleted {
+                task_back(&mut tx, connection, old.id, old.record_id).await?;
+            }
             if reading.skips(&mut tx, connection, old, remote).await? {
                 tx.commit().await?;
                 return Ok(());
@@ -848,6 +1122,7 @@ pub(super) async fn apply_item(
             link = None;
         } else {
             // Deleted here, also when Todoist is still to be told.
+            tx.commit().await?;
             return Ok(());
         }
     }
@@ -883,6 +1158,8 @@ pub(super) async fn apply_item(
     let timed = due.as_deref().filter(|d| d.len() > 10);
     if let Some(due) = timed {
         task.f.scheduled_at = time::parse_time(due, ws.zone);
+    } else if due.is_none() {
+        task.f.scheduled_at = None;
     }
     // Todoist has no deadline beside the time, so one here stays with its time.
     let same_time = timed.is_some()
@@ -910,6 +1187,10 @@ pub(super) async fn apply_item(
     if let Some((link, before)) = link.as_ref().zip(before.as_ref()) {
         let ours = task_fields(before);
         old = base(&mut tx, link, &ours).await?;
+        if before.f.project_id.is_none() && deleted_from(&mut tx, connection, &old).await? {
+            // As in `project_gone`, which is still to come.
+            old["project"] = json!(digest("project", &Value::Null)?);
+        }
         kept_here = kept(link, &old, remote, &ours, &theirs)?;
         for field in &kept_here {
             match field.as_str() {
@@ -979,11 +1260,11 @@ fn command(kind: &str, id: Uuid, args: Map<String, Value>) -> Value {
     json!({ "type": kind, "uuid": id, "args": args })
 }
 
-/// The id of the command of a `kind` that sends a change, the same in every
-/// retry.
-fn command_id(change_id: Uuid, kind: &str) -> Uuid {
+/// The id of the command of a `kind` that sends `what`, a change, the same in
+/// every retry.
+fn command_id(what: Uuid, kind: &str) -> Uuid {
     let hash = Sha256::new()
-        .chain_update(change_id.as_bytes())
+        .chain_update(what.as_bytes())
         .chain_update(kind)
         .finalize();
     let mut bytes = [0; 16];
@@ -1301,10 +1582,7 @@ async fn add_claimed(
     let mut tx = pool.begin().await?;
     // One add at a time chooses, so that two don't choose the same. The
     // connection first, in the order its delete locks these rows.
-    sqlx::query("SELECT 1 FROM connections WHERE id = $1 FOR NO KEY UPDATE")
-        .bind(connection.id)
-        .execute(&mut *tx)
-        .await?;
+    lock(&mut tx, connection).await?;
     let remote = match &new {
         Some(remote) => {
             let external_id = format!("{prefix}:{remote}");
@@ -1669,6 +1947,29 @@ fn updates(
     Ok((commands, unanswered))
 }
 
+/// Whether the project that the task was in, by its link's `base`, is deleted
+/// here and not yet in Todoist.
+async fn deleted_from(
+    conn: &mut PgConnection,
+    connection: &Connection,
+    base: &Value,
+) -> Result<bool, Error> {
+    let deleted: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT record_id FROM sync_links l WHERE connection_id = $1 \
+         AND record_type = 'Project' AND record_id <> id \
+         AND NOT EXISTS (SELECT 1 FROM projects WHERE id = l.record_id)",
+    )
+    .bind(connection.id)
+    .fetch_all(conn)
+    .await?;
+    for project in deleted {
+        if base["project"] == digest("project", &json!(project))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 async fn push_task(
     pool: &PgPool,
     ws: &Ws,
@@ -1683,17 +1984,35 @@ async fn push_task(
     let id = json!(link.external_id.trim_start_matches("item:"));
     let send = |kind: &str, args| command(kind, command_id(pushed.change_id, kind), args);
     let mut conn = pool.acquire().await?;
+    let gone = gone(&link);
     if pushed.action == "deleted" {
-        let delete = send("item_delete", args(&[("id", id)]));
-        run(pool, &connection, &link, vec![delete], Map::new()).await?;
+        let delete = if gone {
+            Vec::new()
+        } else {
+            vec![send("item_delete", args(&[("id", id)]))]
+        };
+        run(pool, &connection, &link, delete, Map::new()).await?;
         end_link(&mut conn, link.id).await?;
         return Ok(());
     }
-    // Before the task, so that an edit in between is sent as a new one.
-    let mut last = last_edits(&mut conn, &link).await?;
-    let Ok(task) = tasks::find(&mut conn, ws, &pushed.record_id.to_string()).await else {
+    if gone {
+        return Ok(());
+    }
+    // Both as of one moment: an edit after it has a push of its own.
+    let mut tx = conn.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        .execute(&mut *tx)
+        .await?;
+    let mut last = last_edits(&mut tx, &link).await?;
+    let Ok(task) = tasks::find(&mut tx, ws, &pushed.record_id.to_string()).await else {
         return Ok(());
     };
+    if task.f.status == Status::WontDo
+        && let Some(finish) = finish_before(&mut tx, &link).await?
+    {
+        last.insert("checked".into(), json!(finish));
+    }
+    tx.commit().await?;
     if task.f.scheduled_at.is_some() {
         // Todoist isn't told of a deadline beside the time.
         last.insert("due".into(), json!(last.get("scheduled_at")));
@@ -1701,16 +2020,25 @@ async fn push_task(
     let mut edits = task_fields(&task);
     let base = base(&mut conn, &link, &edits).await?;
     let edited = edited(&base, &edits)?;
-    // Only the push of a new status sends it, with the same id in each retry:
-    // completing a repeating task twice would skip a day.
     edits
         .retain(|field, _| edited.contains(field) && (field != "checked" || pushed.status_changed));
+    if task.f.project_id.is_none() && deleted_from(&mut conn, &connection, &base).await? {
+        // For `project_gone`, once Todoist has deleted the project.
+        edits.remove("project");
+    }
     let mut update = edits.clone();
     update.retain(|field, _| !UNSENT.contains(&field.as_str()));
     let checked = update.remove("checked");
     let (mut list, unanswered) = updates(pushed, "item_update", update, &id, &base, &last)?;
     if checked.is_some() {
-        list.push(send(status_command(&task), args(&[("id", id)])));
+        // One id in every push that sends this finish: completing a repeating task
+        // twice would skip a day.
+        let kind = status_command(&task);
+        let status = match last.get("checked") {
+            Some(edit) => command_id(link.id, &format!("{kind} {edit}")),
+            None => command_id(pushed.change_id, kind),
+        };
+        list.push(command(kind, status, args(&[("id", id)])));
     }
     let sent = (list, unanswered);
     send_edits(pool, &connection, &link, base, &edits, sent).await
@@ -1732,7 +2060,11 @@ async fn push_project(
     if pushed.action == "deleted" {
         let delete = send("project_delete", args(&[("id", id)]));
         run(pool, &connection, &link, vec![delete], Map::new()).await?;
-        end_link(&mut conn, link.id).await?;
+        let mut tx = conn.begin().await?;
+        lock(&mut tx, &connection).await?;
+        project_gone(&mut tx, &connection, &link.external_id, link.record_id).await?;
+        end_link(&mut tx, link.id).await?;
+        tx.commit().await?;
         return Ok(());
     }
     let last = last_edits(&mut conn, &link).await?;
