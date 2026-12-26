@@ -439,6 +439,7 @@ fn bare(tools: Vec<Tool>, pool: &PgPool, user: Uuid) -> Toolbox {
         caller: None,
         links: None,
         outside: Default::default(),
+        relied: Default::default(),
         rules: Default::default(),
         workflow_rules: Value::Null,
     }
@@ -1052,6 +1053,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_limited_run_lists_only_what_its_caller_may_read() {
+        let pool = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+        let mut toolbox = bare(Vec::new(), &pool, Uuid::nil());
+        let (read, unread) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        toolbox.relied().add([read]);
+        let kinds = ["task", "event", "note", "person"];
+        let listed = |toolbox: &Toolbox, id| kinds.map(|kind| toolbox.may_list(kind, &id));
+        assert_eq!(listed(&toolbox, read), [true; 4]);
+        assert_eq!(listed(&toolbox, unread), [false; 4]);
+        toolbox.for_caller(vec!["read:tasks".into(), "read:extensions:people".into()]);
+        assert_eq!(listed(&toolbox, read), [true, false, false, true]);
+    }
+
+    #[tokio::test]
     async fn a_keyed_run_names_the_kinds_it_read_not_all_its_copies_cover() {
         let toolbox = Toolbox {
             tools: Vec::new(),
@@ -1081,6 +1096,7 @@ mod tests {
             caller: None,
             links: None,
             outside: Default::default(),
+            relied: Default::default(),
             rules: Default::default(),
             workflow_rules: Value::Null,
         };
@@ -1147,6 +1163,7 @@ mod tests {
             caller: None,
             links: None,
             outside: Default::default(),
+            relied: Default::default(),
             rules: Default::default(),
             workflow_rules: Value::Null,
         };

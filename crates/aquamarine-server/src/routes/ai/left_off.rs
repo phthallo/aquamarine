@@ -467,7 +467,7 @@ async fn kept(
                 for kind in [Kind::Task, Kind::Event] {
                     let checked =
                         sources::check(&mut tx, by, (tool, kind), &about, made, false).await;
-                    known |= matches!(checked, Checked::Repeat(_));
+                    known |= matches!(checked, Checked::Repeat { .. });
                 }
                 if known {
                     continue;

@@ -1107,8 +1107,12 @@ pub(super) enum Checked {
         older: Vec<Uuid>,
         apart: Apart,
     },
-    /// It would repeat something; the answer for the model.
-    Repeat(String),
+    /// It would repeat something: the answer for the model, and the record of
+    /// the member's that it names.
+    Repeat {
+        answer: String,
+        record: Option<Uuid>,
+    },
 }
 
 /// Whether the member has a change like this about the same item. A check
@@ -1162,10 +1166,13 @@ async fn checked(
     if let (Some(server), Some(service)) = (&tool.server, service) {
         let others = other_replies(conn, by, server.id, &about).await?;
         return match others.first() {
-            Some(reply) if service.mail() => Ok(Checked::Repeat(format!(
-                "A reply to the same item already waits for the person as change {reply}. Nothing \
-                 was saved; don't answer the mail about it too."
-            ))),
+            Some(reply) if service.mail() => Ok(Checked::Repeat {
+                answer: format!(
+                    "A reply to the same item already waits for the person as change {reply}. \
+                     Nothing was saved; don't answer the mail about it too."
+                ),
+                record: None,
+            }),
             _ => go(about, others, apart),
         };
     }
@@ -1178,6 +1185,11 @@ async fn checked(
     let found = before(conn, by, kind, &about).await?;
     apart.changes.extend(found.kept);
     let copied = matches!(found.before, Before::Synced(_));
+    let record = match found.before {
+        Before::Synced(id) | Before::Open(id) => Some(id),
+        Before::Done(id) if kind != Kind::Notice => id,
+        _ => None,
+    };
     let answer = match found.before {
         Before::Nothing => None,
         Before::Older(older) => return go(about, older, apart),
@@ -1217,7 +1229,7 @@ async fn checked(
         answer.push_str(" If the person asked for another one, leave out `about`.");
     }
     handled(conn, by, kind, &about, &found.places).await?;
-    Ok(Checked::Repeat(answer))
+    Ok(Checked::Repeat { answer, record })
 }
 
 /// Takes back replies that wait, for one that takes their place.

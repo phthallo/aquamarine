@@ -1363,6 +1363,7 @@ pub(super) fn for_model(reply: Reply) -> (String, bool) {
     match serde_json::from_str::<Value>(&reply.text) {
         Ok(mut data) => {
             fit_canvas_answer(&mut data);
+            fit_events(&mut data);
             (compact(&data), false)
         }
         Err(_) => (reply.text, false),
@@ -1382,6 +1383,25 @@ fn fit_canvas_answer(answer: &mut Value) {
     if let Some(canvas) = answer.get_mut("canvas") {
         let rest = whole - size(canvas) + FRAME;
         fit_canvas(canvas, RESULT_LIMIT.saturating_sub(rest));
+    }
+}
+
+/// Shortens the long descriptions in a list of events too large for the
+/// model's read, so that the cut of the answer does not take the id and title
+/// of an event, which come after its description.
+fn fit_events(answer: &mut Value) {
+    const DESCRIPTION: usize = 2_000;
+    if compact(answer).chars().count() <= RESULT_LIMIT {
+        return;
+    }
+    for event in answer.as_array_mut().into_iter().flatten() {
+        if event.get("starts_at").is_some()
+            && let Some(Value::String(text)) = event.get_mut("description")
+            && let Some((end, _)) = text.char_indices().nth(DESCRIPTION)
+        {
+            text.truncate(end);
+            text.push_str("… (cut)");
+        }
     }
 }
 
@@ -3428,6 +3448,22 @@ mod tests {
             .unwrap();
         assert!(headings < read.find("\"body\"").unwrap());
         assert!(read.chars().count() > RESULT_LIMIT);
+    }
+
+    #[test]
+    fn a_long_description_leaves_the_events_their_ids() {
+        let event = |id: &str, chars: usize| {
+            json!({ "all_day": false, "description": "é".repeat(chars), "id": id,
+                "starts_at": "2027-01-04T09:00:00.000Z", "title": "Regatta" })
+        };
+        let given = |events: &Value| for_model(answer(events.clone())).0;
+        let short = json!([event("a", 9_000), event("b", 9_000)]);
+        assert_eq!(given(&short), compact(&short));
+        let read = given(&json!([event("a", RESULT_LIMIT), event("b", 30)]));
+        assert!(read.chars().count() < RESULT_LIMIT, "{read}");
+        for whole in ["\"id\":\"a\"", "\"id\":\"b\"", "… (cut)\"", &"é".repeat(30)] {
+            assert!(read.contains(whole), "{whole}: {read}");
+        }
     }
 
     #[test]

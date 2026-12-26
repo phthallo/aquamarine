@@ -49,7 +49,7 @@ use super::workspace::versions::{self, Overwrite};
 use super::written::Written;
 use super::{
     actions, ask, executor, existing_records, extension_tools, fixed_step, left_off, mail,
-    meeting_notes, same_section, servers, sign_in_offer, step, whats_new, workspace,
+    meeting_notes, relied, same_section, servers, sign_in_offer, step, whats_new, workspace,
 };
 use crate::auth::Account;
 use crate::params;
@@ -274,7 +274,8 @@ pub(crate) fn is_light(context: &Value) -> bool {
 /// the client shows stay. An unattended run there loses its transcript only.
 /// Any run that ended loses the memory note text, and the destination
 /// titles and record labels the app sent, and the titles it showed or was
-/// told of records that are encrypted by now. A run that stopped or failed
+/// told of records that are encrypted by now. One that a device drove loses
+/// the ids of the records it read ([`relied::KEY`]). A run that stopped or failed
 /// while the model wrote its reply again gets the first reply back
 /// ([`HELD_REPLY`]), in place of what the model said on the way to the second.
 pub(crate) async fn forget_sealed_text(
@@ -285,6 +286,14 @@ pub(crate) async fn forget_sealed_text(
     blocks::forget_sealed_titles(conn, run).await?;
     about::forget_sealed(conn, run).await?;
     left_off::forget_transcript(conn, run).await?;
+    sqlx::query(
+        "UPDATE ai_runs SET context = context - $2::text \
+         WHERE id = $1 AND status <> 'running' AND context ? 'device_loop' AND context ? $2",
+    )
+    .bind(run)
+    .bind(relied::KEY)
+    .execute(&mut *conn)
+    .await?;
     let context: Option<Value> = sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1")
         .bind(run)
         .fetch_optional(&mut *conn)
@@ -580,6 +589,14 @@ impl Run {
 /// A tool call's result: `{ id:, content:, error: }`.
 fn result(id: &Value, content: impl Into<String>, error: bool) -> Value {
     json!({ "id": id, "content": content.into(), "error": error })
+}
+
+/// The [`result`] of a call that changed nothing because of `record`, named
+/// in a field of its own for [`relied`], here and in a reply: the sentences
+/// can quote a record's name, which anyone may have written.
+fn names_record(id: &Value, record: Uuid, message: &str) -> Value {
+    let told = json!({ "id": record, "message": message });
+    result(id, told.to_string(), false)
 }
 
 /// `Ai::RunJob.perform_later`, in the transaction that made the run.
@@ -1767,6 +1784,8 @@ async fn prepare(
     if let Some(kinds) = read_encrypted(&run.context) {
         tools.already_read(kinds);
     }
+    // What the earlier requests of a device's run read.
+    tools.relied().add_stored(run.context.get(relied::KEY));
     // The transcript a reply carries on holds what the earlier run read.
     let marked = Outside::of_context(&run.context);
     tools.read_outside(marked.clone());
@@ -1897,11 +1916,17 @@ impl Calls<'_> {
                 results.push(result(&call.id, told, error));
             } else if call.name == SHOW_RECORDS {
                 let mut conn = pool.acquire().await?;
-                let (block, told) = blocks::records(&mut conn, ws, &call.input).await?;
-                // A search-first answer's notes are its sources, one line.
-                match blocks::only_notes(&block).filter(|_| searches_first(&run.context)) {
-                    Some(notes) => blocks::add_sources(self.shown, notes, false, None),
-                    None => blocks::keep(self.shown, block),
+                let saved = relied::saved(&mut conn, run.user_id, run.conversation_id).await?;
+                let tools = &self.tools;
+                tools.relied().add(saved);
+                let may_list = |kind: &str, id: &Uuid| tools.may_list(kind, id);
+                let (block, told) = blocks::records(&mut conn, ws, &call.input, may_list).await?;
+                if let Some(block) = block {
+                    // A search-first answer's notes are its sources, one line.
+                    match blocks::only_notes(&block).filter(|_| searches_first(&run.context)) {
+                        Some(notes) => blocks::add_sources(self.shown, notes, false, None),
+                        None => blocks::keep(self.shown, block),
+                    }
                 }
                 results.push(result(&call.id, told, false));
             } else if call.name == JOURNAL_NOTE && capture {
@@ -1972,6 +1997,12 @@ impl Calls<'_> {
                 };
                 let mut answer =
                     handle(pool, ws, run, &self.tools, &mut self.seen, call, now).await?;
+                if answer["error"] == json!(false) {
+                    let content = answer["content"].as_str().unwrap_or_default();
+                    self.tools
+                        .relied()
+                        .add_result(&call.name, &call.input, content);
+                }
                 if capture && call.name == toolbox::WEB_FETCH && answer["error"] == json!(false) {
                     let url = call.input.get("url").map(params::to_s).unwrap_or_default();
                     let text = answer["quarantine"]["text"]
@@ -2341,6 +2372,7 @@ pub(crate) async fn device_calls(
         .bind(json!(calls.seen.quick))
         .execute(pool)
         .await?;
+        store_relied(&mut *pool.acquire().await?, &run, &calls.tools).await?;
         Ok::<Vec<Value>, Stop>(results)
     }
     .await
@@ -2865,12 +2897,15 @@ async fn first_text(
     let text = user_text(conn, ws, run, tools, connected).await?;
     let made = earlier_results(conn, run, tools, ws.zone).await?;
     let changes = changes_text(conn, run).await?;
-    Ok(if follows {
+    let text = if follows {
         let earlier = retold(conn, run).await?;
+        tools.relied().add_retold(&earlier);
         format!("{earlier}\n\n{text}{made}{changes}{now}")
     } else {
         format!("{text}{made}{changes}{now}")
-    })
+    };
+    store_relied(conn, run, tools).await?;
+    Ok(text)
 }
 
 /// `opening`: the transcript this run starts from: the previous run's,
@@ -2925,6 +2960,8 @@ async fn opening(
         page_changed,
     );
     let attached = attached(conn, ws, run, tools, repeat, connected).await?;
+    tools.relied().add_stored(before.get(relied::KEY));
+    store_relied(conn, run, tools).await?;
     let attached = if attached.is_empty() {
         String::new()
     } else {
@@ -2950,6 +2987,7 @@ async fn opening(
             run.prompt
         ))),
     }
+    tools.relied().add_transcript(&transcript);
     Ok(transcript)
 }
 
@@ -4013,10 +4051,10 @@ async fn handle(
             Quick::Gone => return Ok(result(&call.id, QUICK_GONE, false)),
             Quick::Refused(problem) => return Ok(result(&call.id, problem.to_string(), true)),
             Quick::Same(id) => {
-                return Ok(result(
+                return Ok(names_record(
                     &call.id,
-                    format!("Saved already as task {id}, as you read it. Nothing changed."),
-                    false,
+                    id,
+                    &format!("Saved already as task {id}, as you read it. Nothing changed."),
                 ));
             }
             Quick::Update(update) => match tools.find("tasks_update") {
@@ -4045,7 +4083,12 @@ async fn handle(
                     older,
                     apart,
                 } => (Some((kind, about)), older, apart),
-                Checked::Repeat(answer) => return Ok(result(&call.id, answer, false)),
+                Checked::Repeat { answer, record } => {
+                    return Ok(match record {
+                        Some(record) => names_record(&call.id, record, &answer),
+                        None => result(&call.id, answer, false),
+                    });
+                }
             }
         }
         None => (None, Vec::new(), sources::Apart::default()),
@@ -4055,12 +4098,12 @@ async fn handle(
         && let Some(id) =
             crate::routes::tasks::open_twin(conn, run.account_id, &args, &apart.records).await?
     {
-        return Ok(result(
+        return Ok(names_record(
             &call.id,
-            format!(
+            id,
+            &format!(
                 "Task {id} with this title is already open. Nothing changed; don't make it again."
             ),
-            false,
         ));
     }
     if let Err(message) = keep_day(tool, &mut args, ws.zone) {
@@ -4127,7 +4170,7 @@ async fn handle(
         && let Some(existing) =
             existing_records::find(conn, run.account_id, declared, &args).await?
     {
-        return Ok(result(&call.id, existing.answer(), false));
+        return Ok(names_record(&call.id, existing.id, &existing.answer()));
     }
     let corrected = match input
         .get(toolbox::REPLACES)
@@ -5178,7 +5221,11 @@ async fn with_open_tasks(
     tools.read_outside(Outside::synced(conn, account, &ids).await?);
     let list: Vec<String> = open
         .iter()
-        .map(|(id, title)| format!("- {title} (task {id})"))
+        // On one line, so that no title can pass for another task.
+        .map(|(id, title)| {
+            let title: Vec<&str> = title.split_whitespace().collect();
+            format!("- {} (task {id})", title.join(" "))
+        })
         .collect();
     Ok(format!(
         "{text}\n\nOpen tasks already made from this note, not to make again:\n{}",
@@ -5645,6 +5692,25 @@ pub(super) async fn store_outside(
         .bind(outside.to_context())
         .execute(&mut *conn)
         .await?;
+    Ok(())
+}
+
+/// Keeps on the run's row the records that the run has read so far, for the
+/// next request of a device that drives it and for a reply to it. A run
+/// nobody watches lists none.
+async fn store_relied(conn: &mut PgConnection, run: &Run, tools: &Toolbox) -> sqlx::Result<()> {
+    if unattended(&run.context) {
+        return Ok(());
+    }
+    let read = tools.relied().to_context();
+    // A device's request can end after its run, which has let go of the list.
+    sqlx::query(
+        "UPDATE ai_runs SET context = context || $2::jsonb WHERE id = $1 AND status = 'running'",
+    )
+    .bind(run.id)
+    .bind(read)
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 
@@ -6271,6 +6337,7 @@ async fn attached(
             // JSON a `<` is only ever inside a string.
             let records = workspace::compact(&Value::Object(records)).replace('<', "\\u003c");
             clip |= workspace::reads_clip(&records);
+            tools.relied().add(relied::ids("", &records));
             outside
                 .add(Outside::synced(conn, run.account_id, &toolbox::record_ids(&records)).await?);
             parts.push(format!("<context>\n{records}\n</context>"));
@@ -6290,6 +6357,7 @@ async fn attached(
     if searches_first(&run.context) {
         let found = found_notes(conn, run).await?;
         pages.extend(found.iter().map(|note| note.id));
+        tools.relied().add(found.iter().map(|note| note.id));
         // The server has no text of an end-to-end encrypted note to check.
         clip |= found.iter().any(|note| marked_untrusted(&note.text));
         if !found.is_empty() {

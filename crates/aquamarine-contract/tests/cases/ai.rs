@@ -7455,6 +7455,10 @@ fn answer_blocks(env: &Env) -> Outcome {
         let show = |id: &str, args: Value| json!({ "id": id, "type": "function", "function": { "name": "show_records", "arguments": args.to_string() } });
         let answers: Vec<&'static str> = [
             json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                { "id": "call_tasks", "type": "function", "function": { "name": "tasks_list", "arguments": "{}" } },
+                { "id": "call_notes", "type": "function", "function": { "name": "notes_get", "arguments": json!({ "id": review }).to_string() } },
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
                 show("call_week", json!({ "title": "Next week · Nov 23–29", "empty": "Nothing scheduled", "records": [
                     { "kind": "task", "id": call }, { "kind": "task", "id": elsewhere },
                 ] })),
@@ -7528,7 +7532,7 @@ fn answer_blocks(env: &Env) -> Outcome {
             .iter()
             .map(|r| serde_json::from_str(&r.body).unwrap_or(Value::Null))
             .collect();
-        let [first, listed, _, replied, _] = bodies.as_slice() else {
+        let [first, _, listed, _, replied, _] = bodies.as_slice() else {
             return Err(format!("the model took {} requests", bodies.len()));
         };
         let tools = tool_names(first);
@@ -7543,7 +7547,7 @@ fn answer_blocks(env: &Env) -> Outcome {
             .and_then(|m| m["content"].as_str())
             .unwrap_or_default();
         if week
-            != "Shown under your reply as \"Next week · Nov 23–29\" with 1 record. Do not list them again in your reply. 1 id(s) were not found and are left out."
+            != "Shown under your reply as \"Next week · Nov 23–29\" with 1 record. Do not list them again in your reply. 1 id(s) are left out because no tool gave you them as a record's id. Look those records up, then call show_records again."
         {
             return Err(format!("show_records result: {week}"));
         }
@@ -16862,11 +16866,12 @@ fn workflow_call_limited(env: &Env) -> Outcome {
     use std::sync::{Arc, Mutex};
 
     const SECRET: &str = "Rose bed code 4471";
+    const TITLE: &str = "Garden 4471";
     let requests = Arc::new(Mutex::new(Vec::new()));
     let stop = Arc::new(AtomicBool::new(false));
     let note: Arc<Mutex<String>> = Arc::default();
     let asked_for = note.clone();
-    // Asks for the note, then answers once it has a tool's result.
+    // Asks for the note and lists it, then answers once it has a tool's result.
     let port = free_port()?;
     let listener = listen_with(port, requests.clone(), stop.clone(), move |request, _| {
         if request.body.contains("\"role\":\"tool\"") {
@@ -16875,7 +16880,9 @@ fn workflow_call_limited(env: &Env) -> Outcome {
         let id = asked_for.lock().unwrap().clone();
         let call = json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": {
             "role": "assistant", "content": null, "tool_calls": [{ "id": "call_read", "type": "function",
-            "function": { "name": "notes_get", "arguments": json!({ "id": id }).to_string() } }] } }] });
+            "function": { "name": "notes_get", "arguments": json!({ "id": id }).to_string() } },
+            { "id": "call_show", "type": "function", "function": { "name": "show_records", "arguments":
+            json!({ "title": "Notes", "records": [{ "kind": "note", "id": id }] }).to_string() } }] } }] });
         (200, Box::leak(call.to_string().into_boxed_str()))
     })?;
     let result = (|| {
@@ -16884,8 +16891,7 @@ fn workflow_call_limited(env: &Env) -> Outcome {
             "/ai/providers",
             json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
         )?;
-        *note.lock().unwrap() =
-            ws.create("/pages", json!({ "title": "Garden", "body": SECRET }))?;
+        *note.lock().unwrap() = ws.create("/pages", json!({ "title": TITLE, "body": SECRET }))?;
         let server = ws.create(
             "/ai/servers",
             json!({ "name": "Local tools", "url": "http://127.0.0.1:9/mcp" }),
@@ -16954,8 +16960,8 @@ fn workflow_call_limited(env: &Env) -> Outcome {
                 "a run sent input lost the caller's own reach: {tools:?}"
             ));
         }
-        if seen.contains(SECRET) {
-            return Err("the note's text reached a run its caller cannot read notes in".into());
+        if seen.contains(SECRET) || seen.contains(TITLE) {
+            return Err("the note reached a run its caller cannot read notes in".into());
         }
         if listed["limited_to"] != json!(["read:tasks", "run:workflows"]) {
             return Err(format!(
