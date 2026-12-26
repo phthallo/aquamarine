@@ -14,7 +14,7 @@ use aquamarine_core::record_links::{self, Link};
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
 use chrono_tz::Tz;
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -185,6 +185,20 @@ impl Kind {
             Self::Task => "true",
             Self::Event => "ciphertext IS NULL",
             Self::Project | Self::Routine => "archived_at IS NULL",
+        }
+    }
+
+    /// Which rows are ahead and which are undated, as `Named::from_row`
+    /// places them. `$6` is the start of today, `$7` its date and `$8` now.
+    fn places(self) -> [&'static str; 2] {
+        match self {
+            Self::Task => [
+                "(status NOT IN ('done', 'wont_do') AND dated \
+                 AND at >= CASE WHEN day IS NULL THEN $6 ELSE $7 END)",
+                "(status NOT IN ('done', 'wont_do') AND NOT dated)",
+            ],
+            Self::Event => ["(ends > $8)", "false"],
+            Self::Note | Self::Project | Self::Routine => ["false", "false"],
         }
     }
 
@@ -412,6 +426,10 @@ impl Named {
         matches!(&self.how[..], [how] if how == SUBTASK)
     }
 
+    fn blocks(&self) -> bool {
+        self.how.iter().any(|how| how == BLOCKS)
+    }
+
     fn json(&self) -> Value {
         let mut json = json!({
             "kind": self.kind,
@@ -463,7 +481,8 @@ struct Group {
 
 impl Group {
     /// The first `each` of `rows`, out of `whole`. Rows that are only
-    /// subtasks get half the places, and those that the others leave.
+    /// subtasks get half the places, and those that the others leave. A
+    /// blocker takes the place of the last row that is neither.
     fn new(kind: String, mut rows: Vec<Named>, whole: usize, each: usize) -> Self {
         rows.sort_by_key(Named::order);
         let others = rows.iter().filter(|row| !row.only_subtask()).count();
@@ -473,7 +492,17 @@ impl Group {
             subtasks += usize::from(row.only_subtask());
             !row.only_subtask() || subtasks <= places
         });
-        rows.truncate(each);
+        let left = rows.split_off(each.min(rows.len()));
+        for blocker in left.into_iter().filter(Named::blocks) {
+            let Some(last) = rows
+                .iter()
+                .rposition(|row| !row.blocks() && !row.only_subtask())
+            else {
+                break;
+            };
+            rows.remove(last);
+            rows.push(blocker);
+        }
         Self { kind, rows, whole }
     }
 }
@@ -1045,17 +1074,6 @@ impl<'a> Lookup<'a> {
     ) -> Result<Connections, ApiError> {
         let mut links = Links::default();
         let mut records: HashMap<String, HashMap<Uuid, Named>> = HashMap::new();
-        for kind in Kind::ALL {
-            if self.reader.reads(kind) {
-                for (id, how) in inward(self.conn, self.ws.account_id, kind, key).await? {
-                    // The screens list a note's and a project's own tasks apart,
-                    // and get neither a task's subtasks nor those it blocks.
-                    if kind != Kind::Task || how == LINKS || !limits.inward {
-                        links.add(kind, id, how);
-                    }
-                }
-            }
-        }
         let sealed = self.sealed.iter();
         let mut encrypted: Vec<String> = sealed.map(|kind| kind.name().to_string()).collect();
         for install in self.installs.clone() {
@@ -1067,8 +1085,10 @@ impl<'a> Lookup<'a> {
             for (reference, how) in self.outward(key, &subject).await? {
                 match Key::parse(&reference) {
                     Some(to) if to == *key => {}
-                    Some(Key::Core(kind, id)) if self.reader.reads(kind) => {
-                        links.add(kind, id, &how);
+                    Some(Key::Core(kind, id)) => {
+                        let (ids, hows) = links.core.entry(kind).or_default();
+                        ids.push(id);
+                        hows.push(how);
                     }
                     Some(Key::Record(_, id)) => links.records.push((reference, id, how)),
                     _ => {}
@@ -1079,14 +1099,15 @@ impl<'a> Lookup<'a> {
 
         let mut groups = Vec::new();
         for kind in Kind::ALL {
-            let Some(found) = links.core.remove(&kind) else {
+            if !self.reader.reads(kind) {
                 continue;
-            };
+            }
+            let linked = links.core.remove(&kind).unwrap_or_default();
             let passage_of = limits
                 .passages
                 .then(|| Mention::new(key, &subject))
                 .filter(|_| kind == Kind::Note);
-            let group = self.group(kind, &found, key, limits.each, passage_of);
+            let group = self.group(kind, linked, key, limits, passage_of);
             groups.push(group.await?);
         }
         let mut kinds: Vec<_> = records.into_iter().collect();
@@ -1104,35 +1125,64 @@ impl<'a> Lookup<'a> {
         })
     }
 
-    /// The app's own records in `found`, less the subject itself.
+    /// The app's own records that link `key`, and those in `linked`, which it
+    /// links, less the subject itself.
     async fn group(
         &mut self,
         kind: Kind,
-        found: &HashMap<Uuid, Vec<String>>,
+        (ids, hows): (Vec<Uuid>, Vec<String>),
         key: &Key,
-        each: usize,
+        limits: Limits,
         mention: Option<Mention>,
     ) -> Result<Group, ApiError> {
-        let own = matches!(key, Key::Core(of, _) if *of == kind).then(|| key.id());
-        let ids: Vec<Uuid> = found
-            .keys()
-            .copied()
-            .filter(|id| Some(*id) != own)
+        let each = limits.each;
+        let found: String = inward(kind, key)
+            .into_iter()
+            // The screens list a note's and a project's own tasks apart,
+            // and get neither a task's subtasks nor those it blocks.
+            .filter(|(_, how)| kind != Kind::Task || *how == LINKS || !limits.inward)
+            .zip(-3_i64..)
+            .map(|((sql, how), n)| {
+                format!("SELECT id, {n} AS n, '{how}' AS how FROM ({sql}) l (id) UNION ALL ")
+            })
             .collect();
-        // Tasks and events are cut below: a repeating event's row has only
-        // its first day.
-        let cut = match kind {
-            Kind::Task | Kind::Event => String::new(),
-            _ => format!("ORDER BY at DESC, id LIMIT {each}"),
+        let not_own = match key {
+            Key::Core(of, _) if *of == kind => "WHERE id <> $3",
+            _ => "",
         };
+        // `Group::new` needs the first rows of each share.
+        let (share, uncut) = match kind {
+            Kind::Task => (
+                format!("hows <@ ARRAY['{SUBTASK}'], '{BLOCKS}' = ANY(hows)"),
+                "",
+            ),
+            // The row of a repeating event has only its first day.
+            Kind::Event => ("recurrence IS NULL".into(), "OR recurrence IS NOT NULL"),
+            _ => ("true".into(), ""),
+        };
+        let [ahead, undated] = kind.places();
+        let today = time::today(self.ws.zone).and_time(NaiveTime::MIN);
         let rows = sqlx::query(&format!(
-            "SELECT count(*) OVER () AS whole, {} \
-             WHERE account_id = $1 AND id = ANY($2) AND {} {cut}",
+            "SELECT * FROM (SELECT *, count(*) OVER () AS whole, row_number() OVER ( \
+                 PARTITION BY {share} ORDER BY {ahead} DESC, {undated} DESC, \
+                 CASE WHEN {ahead} THEN at END, at DESC, id) AS nth \
+               FROM (SELECT {} WHERE account_id = $1 AND {}) named \
+               JOIN (SELECT id, array_agg(how ORDER BY n) AS hows FROM ( \
+                   {found} SELECT id, n, how \
+                   FROM unnest($4::uuid[], $5::text[]) WITH ORDINALITY l (id, how, n) \
+                 ) found {not_own} GROUP BY id) found USING (id)) ranked \
+             WHERE nth <= {each} {uncut}",
             kind.columns(),
             kind.shown(),
         ))
         .bind(self.ws.account_id)
+        .bind(key.reference())
+        .bind(key.id())
         .bind(&ids)
+        .bind(&hows)
+        .bind(time::local(self.ws.zone, today))
+        .bind(today)
+        .bind(time::now())
         .fetch_all(&mut *self.conn)
         .await?;
         let whole = match rows.first() {
@@ -1142,7 +1192,9 @@ impl<'a> Lookup<'a> {
         let mut named = Vec::with_capacity(rows.len());
         for row in &rows {
             let mut one = Named::from_row(kind, row, self.ws)?;
-            one.how = found.get(&one.id).cloned().unwrap_or_default();
+            for how in row.try_get::<Vec<String>, _>("hows")? {
+                one.because(&how);
+            }
             if let Some(mention) = &mention {
                 let body: &str = row.try_get("body")?;
                 one.passage = if row.try_get("canvas")? {
@@ -1332,21 +1384,12 @@ impl<'a> Lookup<'a> {
     }
 }
 
-/// The records found so far, each with how it is connected.
+/// What the subject links, each with how it is connected.
 #[derive(Default)]
 struct Links {
-    core: HashMap<Kind, HashMap<Uuid, Vec<String>>>,
-    /// Those of extensions that the subject links.
+    core: HashMap<Kind, (Vec<Uuid>, Vec<String>)>,
+    /// Those of extensions.
     records: Vec<(String, Uuid, String)>,
-}
-
-impl Links {
-    fn add(&mut self, kind: Kind, id: Uuid, how: &str) {
-        let hows = self.core.entry(kind).or_default().entry(id).or_default();
-        if !hows.iter().any(|h| h == how) {
-            hows.push(how.to_string());
-        }
-    }
 }
 
 /// One of the app's own records, archived or not.
@@ -1369,17 +1412,12 @@ async fn core_row(
 
 const LINKS: &str = "links to it";
 const SUBTASK: &str = "is a subtask of it";
+const BLOCKS: &str = "blocks it";
 
-/// The `kind` rows of a workspace that link `to`, by id. Sealed and
-/// archived ones may be among them.
-async fn inward(
-    conn: &mut PgConnection,
-    account: Uuid,
-    kind: Kind,
-    to: &Key,
-) -> Result<Vec<(Uuid, &'static str)>, sqlx::Error> {
-    let mut found: Vec<(Uuid, &'static str)> = Vec::new();
-    let reference = to.reference();
+/// Queries for the ids of the `kind` rows of workspace `$1` that link `to`,
+/// whose reference is `$2` and id `$3`, each with how. Sealed and archived
+/// ones may be among them.
+fn inward(kind: Kind, to: &Key) -> Vec<(&'static str, &'static str)> {
     let by_reference = match kind {
         Kind::Note => Some(
             "SELECT id FROM pages WHERE account_id = $1 AND record_refs @> ARRAY[$2]::varchar[]",
@@ -1391,55 +1429,44 @@ async fn inward(
         ),
         Kind::Project | Kind::Routine => None,
     };
-    if let Some(sql) = by_reference {
-        let ids: Vec<Uuid> = sqlx::query_scalar(sql)
-            .bind(account)
-            .bind(&reference)
-            .fetch_all(&mut *conn)
-            .await?;
-        found.extend(ids.into_iter().map(|id| (id, LINKS)));
-    }
     let by_id = match (kind, to) {
         (Kind::Note, Key::Core(Kind::Note, _)) => Some((
             "SELECT p.id FROM page_links l JOIN pages p ON p.id = l.source_page_id \
-             WHERE p.account_id = $1 AND l.target_page_id = $2",
+             WHERE p.account_id = $1 AND l.target_page_id = $3",
             LINKS,
         )),
         (Kind::Task, Key::Core(Kind::Note, _)) => Some((
-            "SELECT id FROM tasks WHERE account_id = $1 AND page_id = $2",
+            "SELECT id FROM tasks WHERE account_id = $1 AND page_id = $3",
             "has it as its note",
         )),
         (Kind::Project, Key::Core(Kind::Note, _)) => Some((
-            "SELECT id FROM projects WHERE account_id = $1 AND page_id = $2",
+            "SELECT id FROM projects WHERE account_id = $1 AND page_id = $3",
             "has it as its note",
         )),
         (Kind::Routine, Key::Core(Kind::Note, _)) => Some((
-            "SELECT DISTINCT routine_id FROM routine_steps WHERE account_id = $1 AND page_id = $2",
+            "SELECT DISTINCT routine_id FROM routine_steps WHERE account_id = $1 AND page_id = $3",
             "a step has it as its note",
         )),
         (Kind::Task, Key::Core(Kind::Project, _)) => Some((
-            "SELECT id FROM tasks WHERE account_id = $1 AND project_id = $2",
+            "SELECT id FROM tasks WHERE account_id = $1 AND project_id = $3",
             "is in it",
         )),
         (Kind::Task, Key::Core(Kind::Task, _)) => Some((
-            "SELECT id FROM tasks WHERE account_id = $1 AND parent_id = $2",
+            "SELECT id FROM tasks WHERE account_id = $1 AND parent_id = $3",
             SUBTASK,
         )),
         _ => None,
     };
     let blocked = matches!((kind, to), (Kind::Task, Key::Core(Kind::Task, _))).then_some((
-        "SELECT id FROM tasks WHERE account_id = $1 AND $2 = ANY(blocked_by)",
+        "SELECT id FROM tasks WHERE account_id = $1 AND $3 = ANY(blocked_by)",
         "is blocked by it",
     ));
-    for (sql, how) in by_id.into_iter().chain(blocked) {
-        let ids: Vec<Uuid> = sqlx::query_scalar(sql)
-            .bind(account)
-            .bind(to.id())
-            .fetch_all(&mut *conn)
-            .await?;
-        found.extend(ids.into_iter().map(|id| (id, how)));
-    }
-    Ok(found)
+    let by_reference = by_reference.map(|sql| (sql, LINKS));
+    by_reference
+        .into_iter()
+        .chain(by_id)
+        .chain(blocked)
+        .collect()
 }
 
 /// The notes that hold `reference`, by id, sealed or archived ones too.
@@ -1451,8 +1478,17 @@ pub(crate) async fn notes_holding(
     let Some(key) = Key::parse(reference) else {
         return Ok(Vec::new());
     };
-    let found = inward(conn, account, Kind::Note, &key).await?;
-    Ok(found.into_iter().map(|(id, _)| id).collect())
+    let mut found = Vec::new();
+    for (sql, _) in inward(Kind::Note, &key) {
+        let ids: Vec<Uuid> = sqlx::query_scalar(sql)
+            .bind(account)
+            .bind(key.reference())
+            .bind(key.id())
+            .fetch_all(&mut *conn)
+            .await?;
+        found.extend(ids);
+    }
+    Ok(found)
 }
 
 /// Where one of the app's own records keeps a reference.
@@ -1474,7 +1510,7 @@ impl Field {
             Self::Project => "its project",
             Self::Step => "the note of one of its steps",
             Self::Parent => "its parent task",
-            Self::Blocker => "blocks it",
+            Self::Blocker => BLOCKS,
         }
     }
 }

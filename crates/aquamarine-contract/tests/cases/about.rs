@@ -23,8 +23,13 @@ pub const CASES: &[Case] = &[
     case("about/sealed-records-are-left-out-and-named", sealed),
     case("about/deleted-and-archived-records", gone),
     case("about/a-cut-list-says-how-many-are-left", cut),
+    case("about/blockers-keep-a-place", blockers_keep_a_place),
     case("about/plans-come-first-with-their-status", plans),
     case("about/a-runs-first-message", first_message),
+    case(
+        "about/a-runs-first-message-has-a-blocker",
+        first_message_of_a_task,
+    ),
     case("about/a-run-a-change-started", started_by_a_change),
     case(
         "about/encrypting-a-collection-clears-what-runs-were-told",
@@ -671,6 +676,68 @@ fn cut(env: &Env) -> Outcome {
     answer.same("/more", json!({ "task": 5 }))
 }
 
+/// `count` tasks that wait on `task`, due from today on.
+fn waiting(env: &Env, ws: &Workspace, task: &str, count: i32) -> Outcome {
+    env.exec(
+        sqlx::query(
+            "INSERT INTO tasks (account_id, title, blocked_by, due_on, created_at, updated_at) \
+             SELECT $1, 'Waits ' || n, ARRAY[$2], $3 + n, now(), now() \
+             FROM generate_series(1, $4) n",
+        )
+        .bind(ws.account_id)
+        .bind(Uuid::parse_str(task).map_err(|e| e.to_string())?)
+        .bind(Utc::now().date_naive())
+        .bind(count),
+    )?;
+    Ok(())
+}
+
+/// Thousands of tasks that wait on a task leave room for what it waits on,
+/// and are counted, each once.
+fn blockers_keep_a_place(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let other = env.workspace()?;
+    let permit = ws.create("/tasks", json!({ "title": "Permit" }))?;
+    ws.post(&format!("/tasks/{permit}/complete"), json!({}))?
+        .ok()?;
+    let hall = ws.create("/tasks", json!({ "title": "Hall", "blocked_by": [permit] }))?;
+    waiting(env, &ws, &hall, 3_000)?;
+    waiting(env, &other, &hall, 5)?;
+    let to_hall = format!("aquamarine/task-{hall}");
+    env.exec(
+        sqlx::query(
+            "UPDATE tasks SET record_refs = ARRAY[$2] WHERE account_id = $1 AND title LIKE 'Waits %'",
+        )
+        .bind(ws.account_id)
+        .bind(&to_hall),
+    )?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO pages (account_id, title, record_refs, archived_at, created_at, updated_at) \
+             SELECT $1, 'Note ' || n, ARRAY[$2], CASE WHEN n > 25 THEN now() END, now(), now() \
+             FROM generate_series(1, 60) n",
+        )
+        .bind(ws.account_id)
+        .bind(&to_hall),
+    )?;
+
+    let reference = format!("task:{hall}");
+    let answer = about(&ws, &ws.token, &reference)?;
+    answer.ok()?;
+    answer.same("/more", json!({ "note": 5, "task": 2_981 }))?;
+    answer.same("/connections/20/title", json!("Waits 1"))?;
+    answer.same(
+        "/connections/20/how",
+        json!("links to it; is blocked by it"),
+    )?;
+    answer.same("/connections/38/title", json!("Waits 19"))?;
+    answer.same("/connections/39/title", json!("Permit"))?;
+    answer.same("/connections/39/how", json!("blocks it"))?;
+    answer.same("/connections/40", Value::Null)?;
+    let token = ws.scoped(&["read:tasks"])?;
+    about(&ws, &token, &reference)?.same("/more", json!({ "task": 2_981 }))
+}
+
 /// What is planned with someone: the nearest first, and what is done or
 /// over last.
 fn plans(env: &Env) -> Outcome {
@@ -890,6 +957,29 @@ fn first_message(env: &Env) -> Outcome {
         let told_of = told(requests)?;
         if !told_of.is_null() {
             return Err(format!("the run is told {told_of} beside a broken record"));
+        }
+        Ok(())
+    })
+}
+
+/// A run about a task is told what blocks it, however many tasks wait on it.
+fn first_message_of_a_task(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let permit = ws.create("/tasks", json!({ "title": "Permit" }))?;
+    let hall = ws.create("/tasks", json!({ "title": "Hall", "blocked_by": [permit] }))?;
+    waiting(env, &ws, &hall, 8)?;
+    with_model(&ws, in_turn(REPLY), |requests| {
+        ask(&ws, json!({ "task_ids": [hall] }))?;
+        let told_of = told(requests)?;
+        let expected = [
+            "task|Permit|blocks it",
+            "task|Waits 1|is blocked by it",
+            "task|Waits 2|is blocked by it",
+            "task|Waits 3|is blocked by it",
+            "task|Waits 4|is blocked by it",
+        ];
+        if rows(&told_of) != expected || told_of["more"] != json!({ "task": 4 }) {
+            return Err(format!("the run is told {told_of}"));
         }
         Ok(())
     })
