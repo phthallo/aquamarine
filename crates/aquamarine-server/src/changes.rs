@@ -1,5 +1,6 @@
 //! The change log `GET /changes` reads (Rails' `Tracked` concern): one row
 //! per record a transaction created, updated or deleted.
+use chrono::NaiveDateTime;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -45,6 +46,38 @@ pub struct Writer {
     pub id: Uuid,
     pub identity: Uuid,
     pub scopes: Option<Vec<String>>,
+    pub call: Option<Call>,
+}
+
+/// One MCP call or REST request of an outside client, as `changes.call_id`
+/// and `caller` keep it: [`calls`] counts it once, however many rows it writes.
+#[derive(Clone, Debug)]
+pub struct Call {
+    pub id: Uuid,
+    pub client: String,
+}
+
+/// How many calls since `since` changed something in `account` for the client
+/// that `writer` is a session of. Its other tokens have the same name, or had
+/// it when they made their changes.
+pub(crate) async fn calls(
+    conn: &mut PgConnection,
+    account: Uuid,
+    writer: &Writer,
+    since: NaiveDateTime,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT count(DISTINCT call_id) FROM changes WHERE account_id = $1 \
+         AND writer_identity_id = $2 AND call_id IS NOT NULL AND created_at > $3 \
+         AND (writer_id = $4 OR caller = $5)",
+    )
+    .bind(account)
+    .bind(writer.identity)
+    .bind(since)
+    .bind(writer.id)
+    .bind(writer.call.as_ref().map(|call| &call.client))
+    .fetch_one(conn)
+    .await
 }
 
 tokio::task_local! {
@@ -136,6 +169,8 @@ struct Entry {
     collection: Option<(String, String)>,
     /// The names of the fields the record's updates changed.
     fields: Vec<&'static str>,
+    /// Every save so far left the record as it was.
+    unchanged: bool,
 }
 
 impl Changes {
@@ -225,6 +260,17 @@ impl Changes {
         self.note(record_type, id, "updated", false);
     }
 
+    /// An update that left the record as it was, which is logged all the same
+    /// but is no change of an outside client's.
+    pub fn resaved(&mut self, record_type: &'static str, id: Uuid) {
+        let at = |e: &Entry| e.record_type == record_type && e.id == id;
+        let before = self.entries.iter().find(|e| at(e)).map(|e| e.unchanged);
+        self.updated(record_type, id);
+        if let Some(entry) = self.entries.iter_mut().find(|e| at(e)) {
+            entry.unchanged = before.unwrap_or(true);
+        }
+    }
+
     /// An update that finished the record: a task's status moving to done,
     /// a routine run or focus session ending.
     pub fn finished(&mut self, record_type: &'static str, id: Uuid) {
@@ -270,6 +316,7 @@ impl Changes {
                 }
                 entry.finished = finished;
                 entry.status_changed = false;
+                entry.unchanged = false;
             }
             None => self.entries.push(Entry {
                 record_type,
@@ -279,6 +326,7 @@ impl Changes {
                 status_changed: false,
                 collection: None,
                 fields: Vec::new(),
+                unchanged: false,
             }),
         }
     }
@@ -318,6 +366,7 @@ impl Changes {
         let writer = (self.origin != Some("agent"))
             .then(current_writer)
             .flatten();
+        let call = writer.as_ref().and_then(|w| w.call.as_ref());
         let client = match (&self.client, self.origin, &writer) {
             (None, None, Some(_)) => current_made_for(),
             _ => self.client.clone(),
@@ -327,9 +376,9 @@ impl Changes {
             sqlx::query(
                 "INSERT INTO changes (account_id, record_type, record_id, action, created_at, \
                  origin, client, finished, extension_id, collection, writer_id, \
-                 writer_identity_id, writer_scopes, fields) \
+                 writer_identity_id, writer_scopes, fields, call_id, caller) \
                  SELECT $1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, r.extension_id), \
-                 COALESCE($10, r.collection), $12, $13, $14, $15 FROM (SELECT 1) one \
+                 COALESCE($10, r.collection), $12, $13, $14, $15, $16, $17 FROM (SELECT 1) one \
                  LEFT JOIN extension_records r ON $2 = $11 AND r.id = $3 AND r.account_id = $1",
             )
             .bind(self.account_id)
@@ -347,6 +396,8 @@ impl Changes {
             .bind(writer.as_ref().map(|w| w.identity))
             .bind(writer.as_ref().and_then(|w| w.scopes.as_ref()))
             .bind((entry.action == "updated" && !entry.fields.is_empty()).then_some(&entry.fields))
+            .bind(call.filter(|_| !entry.unchanged).map(|c| c.id))
+            .bind(call.filter(|_| !entry.unchanged).map(|c| &c.client))
             .execute(&mut *conn)
             .await?;
             events.push_changed(entry.record_type, entry.action, entry.id);

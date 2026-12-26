@@ -14,6 +14,16 @@
 .uc-set[data-layout="foot"] { display: flex; flex-direction: column; gap: 8px; }
 .uc-set[data-layout="foot"] .uc-label { margin: 0; white-space: normal; overflow-wrap: anywhere; }
 .uc-set[data-layout="foot"] .uc-items { display: flex; flex-direction: column; gap: 6px; padding-left: 0; }
+/* What stands below the rows that show. */
+.uc-rest { display: flex; flex-wrap: wrap; gap: 0 12px; margin-top: 6px; font-size: var(--text-sm); }
+/* Each row is as high as a finger needs, and its left end is the tick's. */
+@media (pointer: coarse) {
+  .uc-set[data-layout="foot"] .uc-items { gap: 0; }
+  .uc-set[data-layout="foot"] li:has(> .uc-tick) { position: relative; min-height: 44px; padding-block: 11px; }
+  .uc-set[data-layout="foot"] .uc-tick::before { content: ""; position: absolute; inset: 0 auto 0 -14px; width: 44px; }
+  .uc-rest { margin-top: 0; }
+  .uc-rest button { min-height: 44px; }
+}
 .uc-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--uc-gap, 8px); min-width: 0; }
 .uc-trailing { margin-left: auto; font-size: var(--text-sm); }
 /* ticks="quiet": ink on the strong line, so the buttons outrank them. */

@@ -2862,6 +2862,37 @@ fn oauth_sign_in(env: &Env) -> Outcome {
     )?;
     proposed.same("/result/structuredContent/enabled", json!(false))?;
 
+    // A client that approves a connection itself still has one count of
+    // changes with it.
+    let made = env.call(
+        "POST",
+        "/settings/devices",
+        Some(&device),
+        Some(&account.to_string()),
+        Body::Json(&json!({ "name": "Approver" })),
+    )?;
+    made.status(201)?;
+    browser.bearer = made.at("/token").as_str().map(str::to_string);
+    page(&browser.get(&authorize)?)?;
+    let back = location(&allow(&mut browser, "&level=change")?)?.to_string();
+    browser.bearer = None;
+    let code = query_param(&back, "code").ok_or("a code")?;
+    let body = format!(
+        "grant_type=authorization_code&code={code}&client_id={client_id}&redirect_uri={}&code_verifier={verifier}",
+        encode(redirect_uri)
+    );
+    let issued = env.call_out("POST", "/oauth/token", &form_headers, Some(body.as_bytes()))?;
+    issued.status(200)?;
+    let digest =
+        aquamarine_contract::token_digest(issued.at("/access_token").as_str().unwrap_or_default());
+    let counted: Option<String> = env.scalar(
+        sqlx::query_scalar("SELECT client FROM sessions WHERE token = $1").bind(digest.clone()),
+    )?;
+    if counted.as_deref() != Some("Approver") {
+        return Err(format!("the approved token counts for {counted:?}"));
+    }
+    env.exec(sqlx::query("DELETE FROM sessions WHERE token = $1").bind(digest))?;
+
     // Settings, Account lists the client, and signing it out ends its access.
     let devices = env.call("GET", "/settings/devices", Some(&device), None, Body::None)?;
     let listed = devices

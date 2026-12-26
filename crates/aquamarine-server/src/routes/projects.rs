@@ -251,6 +251,10 @@ pub(crate) async fn save(
     } else {
         project.check(false)?;
     }
+    if project.same(before) {
+        changes.resaved("Project", project.id);
+        return Ok(project);
+    }
     changes.updated("Project", project.id);
     let changed: Vec<&'static str> = [
         ("name", project.name != before.name),
@@ -265,9 +269,6 @@ pub(crate) async fn save(
     .map(|(name, _)| name)
     .collect();
     changes.changed_fields("Project", project.id, &changed);
-    if project.same(before) {
-        return Ok(project);
-    }
     let row = sqlx::query(&format!(
         "UPDATE projects SET name = $2, color = $3, keyword = $4, page_id = $5, position = $6, \
          archived_at = $7, updated_at = $8, other_names = $9 WHERE id = $1 RETURNING {COLUMNS}"

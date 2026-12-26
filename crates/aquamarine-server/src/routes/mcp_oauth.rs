@@ -373,6 +373,8 @@ struct Grant {
     account_id: Uuid,
     scopes: Vec<String>,
     name: String,
+    /// The client that approved this, when it was not the person.
+    client: Option<String>,
     user_agent: Option<String>,
     ip: Option<String>,
     issued: Instant,
@@ -717,19 +719,16 @@ async fn decide(
         if params.text("share_context") == "1" {
             scopes.push(CONTEXT_SCOPE.into());
         }
-        let identity = b
-            .signed_in
-            .as_ref()
-            .map(|s| s.identity_id)
-            .ok_or_else(ApiError::unauthenticated)?;
+        let signed_in = b.signed_in.as_ref().ok_or_else(ApiError::unauthenticated)?;
         let code = issue(Grant {
             client_id: request.client_id.clone(),
             redirect_uri: request.redirect_uri.clone(),
             challenge: request.challenge.clone(),
-            identity_id: identity,
+            identity_id: signed_in.identity_id,
             account_id: account,
             scopes,
             name: request.client.name.clone(),
+            client: signed_in.outside().then(|| signed_in.client().into()),
             user_agent: b.user_agent.clone(),
             ip: b.ip.map(|ip| ip.to_string()),
             issued: Instant::now(),
@@ -807,8 +806,8 @@ async fn create_token(state: &AppState, grant: &Grant) -> Result<Option<String>,
     let now = time::now();
     let made = sqlx::query(
         "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, scopes, \
-         account_id, created_at, updated_at, share_context, idle_days) \
-         SELECT $1, $2, 'device', $3, $4, $5, $6, $7, $8, $8, $9, $10 WHERE EXISTS ( \
+         account_id, created_at, updated_at, share_context, idle_days, client) \
+         SELECT $1, $2, 'device', $3, $4, $5, $6, $7, $8, $8, $9, $10, $11 WHERE EXISTS ( \
          SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id \
          WHERE u.identity_id = $1 AND m.account_id = $7)",
     )
@@ -822,6 +821,7 @@ async fn create_token(state: &AppState, grant: &Grant) -> Result<Option<String>,
     .bind(now)
     .bind(grant.scopes.iter().any(|s| s == CONTEXT_SCOPE))
     .bind(auth::IDLE_DAYS)
+    .bind(&grant.client)
     .execute(&state.pool)
     .await?;
     Ok((made.rows_affected() > 0).then_some(token))
@@ -945,6 +945,7 @@ mod tests {
             account_id: Uuid::nil(),
             scopes: Vec::new(),
             name: "Claude".into(),
+            client: None,
             user_agent: None,
             ip: None,
             issued: Instant::now(),

@@ -1044,9 +1044,12 @@ pub(crate) async fn save(
             .await?,
         )
     };
-    let record = saved.unwrap_or(record);
-    changes.updated(RECORD, record.id);
-    Ok(record)
+    if saved.is_some() {
+        changes.updated(RECORD, record.id);
+    } else {
+        changes.resaved(RECORD, record.id);
+    }
+    Ok(saved.unwrap_or(record))
 }
 
 /// Sets `record`'s tags to `names` when given. A change moves `updated_at`,

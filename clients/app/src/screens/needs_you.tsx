@@ -18,7 +18,7 @@ import { hostFor } from "../extensions/hosts";
 import { keysFor } from "../collection_keys";
 import { attempt, notice } from "../notify";
 import { causeOf, fixOf } from "../run_result";
-import { hideUntilSent, summaryText, type BulkVerb } from "../ai_session";
+import { countedVerb, hideUntilSent, summaryText, type BulkVerb } from "../ai_session";
 import { fmtDate, localDay, noteTitle } from "../format";
 import { dayOf } from "../zone";
 import { pageOf } from "../filing";
@@ -28,7 +28,7 @@ import { nextTask } from "../next_task";
 import { openTwin } from "../task_twin";
 import { listShortcut } from "../shortcuts";
 import { askText, resultCards, stateLine } from "../browser_task";
-import { addLeftOff, agentGroups, asksToAnswer, browserNeeds, cappedWorkflows, cardKey, changeLine, decides, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, inOrder, isTalk, laterDismissed, laterKey, leftOffItems, openQuestions, ownerOf, pausedWorkflows, proposalSets, putBack, putOff, putOffCount, questionToShow, refreshNeeds, PEOPLE, remoteQuestions, setQuestionToShow, setTitle, setTrayAnswering, takeBack, TITLE_OPEN, todayOf, tuning, undoLeftOff, unlessGone, waitingCards, workflowsToStart, type AgentGroup, type AgentRef, type BrowserNeed, type PausedWorkflow, type ToStart } from "../needs";
+import { addLeftOff, agentGroups, asksToAnswer, burstTitle, browserNeeds, cappedWorkflows, cardKey, changeLine, decides, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, inOrder, isTalk, laterDismissed, laterKey, leftOffItems, openQuestions, ownerOf, pausedWorkflows, proposalSets, putBack, putOff, putOffCount, questionToShow, refreshNeeds, PEOPLE, remoteQuestions, setQuestionToShow, setTitle, setTrayAnswering, takeBack, TITLE_OPEN, todayOf, tuning, undoLeftOff, unlessGone, waitingCards, workflowsToStart, type AgentGroup, type AgentRef, type BrowserNeed, type PausedWorkflow, type ToStart } from "../needs";
 import { tip } from "~/ui/tip";
 import { failingWatches, refreshWatches } from "../web_watches";
 import { FailingWatches } from "./failing_watch";
@@ -281,10 +281,12 @@ function Waiting(props: NeedsProps) {
   };
   const accept = async (key: string, actions: AiAction[]) => {
     const say = decided();
-    const text = acceptedText(setTitle(props.store, actions));
-    if (!(await bulk(key, actions, "apply"))) return;
-    const undoable = actions.map((a) => props.store.ai.latest(a)).filter((a) => a.status === "applied" && a.undoable);
-    say(text, undoable.length ? () => bulk(`${key}:undo`, undoable, "undo") : undefined);
+    await bulk(key, actions, "apply");
+    // Also when others of the set were refused.
+    const made = actions.map((a) => props.store.ai.latest(a)).filter((a) => a.status === "applied");
+    if (!made.length || props.store.stale(generation)) return;
+    const undoable = made.filter((a) => a.undoable);
+    say(acceptedText(setTitle(props.store, made)), undoable.length ? () => bulk(`${key}:undo`, undoable, "undo") : undefined);
   };
   // A dismiss that waits, sent when its line goes. A switch of workspace
   // clears the notices shown before it ends.
@@ -1011,9 +1013,16 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
     setReturning(true);
     try { await attempt(() => putBack(props.store, held())); } finally { setReturning(false); }
   };
-  const actions = () => (store(), props.actions.map((a) => props.store.ai.latest(a)));
+  // A sync makes every change anew. One that is the same keeps its row, and
+  // with it the focus.
+  const actions = createMemo((was: AiAction[]) => (store(), props.actions.map((a) => {
+    const now = props.store.ai.latest(a);
+    const old = was.find((o) => o.id === a.id);
+    return old && old !== now && JSON.stringify(old) === JSON.stringify(now) ? old : now;
+  })), []);
   const first = () => props.actions[0];
   const title = () => setTitle(props.store, actions());
+  const burst = () => !!first().burst_id;
   const from = () => first().booking ?? props.agent?.name ?? first().workflow_name ?? first().client ?? "AI";
   // An offer of Auto says why in its title.
   const explains = () => !first().booking && first().tool !== "workflows_set_level";
@@ -1029,19 +1038,30 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
     return wrote() ? `You wrote: “${run()!.prompt}”` : "The message for this change isn't kept.";
   };
   const [busy, setBusy] = createSignal(false);
+  const bulkKey = `needs:${key}`;
   const decide = async (list: AiAction[], verb: BulkVerb) => {
+    // The buttons go while the request runs, so the card has their focus.
+    const at = document.activeElement;
+    const card = at?.closest<HTMLElement>("[data-need]");
+    card?.focus({ preventScroll: true });
     setBusy(true);
     try {
       if (verb === "reject") await needs.dismissSet(list, props.agent, title());
-      else await needs.accept(`needs:${first().run_id ?? first().id}`, list);
-    } finally { setBusy(false); }
+      else await needs.accept(bulkKey, list);
+    } finally {
+      setBusy(false);
+      if (card && card !== at && document.activeElement === card) {
+        (card.querySelector<HTMLElement>(".accept:enabled") ?? card.querySelector<HTMLElement>(".uc-tick"))?.focus({ preventScroll: true });
+      }
+    }
   };
   // An outside agent's suggestion says all it would write: the member has no
   // conversation that it follows from.
-  const told = () => !first().run_id && !!first().client && (hasDetails(actions()[0], props.store) || !!heldReason(actions()[0]));
+  const told = (a: AiAction) => !a.run_id && !!a.client && (hasDetails(a, props.store) || !!heldReason(a));
+  const refused = (a: AiAction) => (store(), props.store.ai.bulks.get(bulkKey)?.failed.find((f) => f.action.id === a.id)?.error);
   // One plain change is its own title; a booking's message or a tuning's
   // instructions still show under it.
-  const rows = () => props.actions.length > 1 || !!first().booking || first().tool === "workflows_tune" || first().tool === "notes_add_results" || told() || timePassed(props.store, actions()[0], now());
+  const rows = () => props.actions.length > 1 || burst() || !!refused(first()) || !!first().booking || first().tool === "workflows_tune" || first().tool === "notes_add_results" || told(actions()[0]) || timePassed(props.store, actions()[0], now());
   const whyLink = () => (
     <Show when={explains()}>
       <Show when={first().run_id}>
@@ -1052,17 +1072,18 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
   );
   return (
     <section class="needs-card needs-set" data-need tabindex="-1" aria-busy={busy()} ref={ref}>
-      <Show when={props.alone || !props.agent}><p class="needs-from">{from()}</p></Show>
-      <ChangeSet label={title()} actions={actions()} busy={busy()} decide={decide} layout="foot" ticks="quiet" kept={needs.ticks(key)} primary={primary()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
-        verbs={isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : props.actions.length === 1 && title().startsWith("Move ") ? { accept: "Move", dismiss: "Dismiss" } : undefined} buttonsFirst={isResults(props.actions)}
+      <Show when={!burst() && (props.alone || !props.agent)}><p class="needs-from">{from()}</p></Show>
+      <ChangeSet label={burst() ? burstTitle(actions()) : title()} arrivals={burst() ? "unticked" : undefined} refused={refused} actions={actions()} busy={busy()} decide={decide} layout="foot" ticks="quiet" kept={needs.ticks(key)} primary={primary()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
+        verbs={isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : burst() && props.actions.length === 1 ? { accept: countedVerb(actions()), dismiss: "Dismiss" }: props.actions.length === 1 && title().startsWith("Move ") ? { accept: "Move", dismiss: "Dismiss" } : undefined} buttonsFirst={isResults(props.actions)}
         status={<Show when={why()}>
           <p class="needs-why" classList={{ clamp: wrote() }}>{reason()}</p>
         </Show>}
         item={(a, tick) => (
           <li class="needs-change" data-status={a.status}>{tick}
-            <span class="needs-change-text">{props.actions.length > 1 ? changeLine(props.store, a) : null}
+            <span class="needs-change-text">{props.actions.length > 1 || burst() ? changeLine(props.store, a) : null}
+              <Show when={refused(a)}>{(why) => <span class="wait-reason">{why()}</span>}</Show>
               <TimePassed store={props.store} action={a} />
-              <Show when={told()}>
+              <Show when={told(a)}>
                 <Show when={heldReason(a)}>{(reason) => <span class="wait-reason">{reason()}</span>}</Show>
                 <div class="ai-args"><ActionArgs store={props.store} action={a} /></div>
               </Show>

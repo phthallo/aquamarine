@@ -6015,6 +6015,7 @@ async fn unhandled(
                     id,
                     identity,
                     scopes: row.try_get("writer_scopes")?,
+                    call: None,
                 }),
                 _ => None,
             };
@@ -7532,6 +7533,7 @@ mod tests {
                 id: Uuid::from_u128(id),
                 identity,
                 scopes: scopes.map(|s| s.iter().map(|s| s.to_string()).collect()),
+                call: None,
             }),
             ..change(1, 1, None, 0)
         };

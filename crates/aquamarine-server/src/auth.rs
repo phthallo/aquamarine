@@ -474,6 +474,8 @@ pub struct Session {
     interactive: bool,
     /// `sessions.idle_days`: null where it never ends for lack of use.
     idle_days: Option<i32>,
+    /// `sessions.client`: the client whose token made this one.
+    client: Option<String>,
     /// An aqm_ token's secret, which opens the keys it carries.
     secret: Option<TokenSecret>,
     /// The plain token this request signed in with.
@@ -533,6 +535,12 @@ impl Session {
             && self.extension_id.is_none()
     }
 
+    /// Whether a program that is not the app, its runner or its capture box
+    /// holds this session.
+    pub(crate) fn outside(&self) -> bool {
+        !self.app() && !self.runner() && !self.capture()
+    }
+
     pub(crate) fn interactive(&self) -> bool {
         self.interactive
     }
@@ -569,6 +577,12 @@ impl Session {
             .as_deref()
             .filter(|n| !n.trim().is_empty())
             .unwrap_or("MCP client")
+    }
+
+    /// The client this session's changes count for, whatever name it gave a
+    /// token that it made.
+    pub(crate) fn client(&self) -> &str {
+        self.client.as_deref().unwrap_or(self.client_name())
     }
 
     /// The extension a token was made for, whatever its kind.
@@ -636,6 +650,10 @@ impl Session {
             id: self.id,
             identity: self.identity_id,
             scopes,
+            call: self.outside().then(|| crate::changes::Call {
+                id: Uuid::new_v4(),
+                client: self.client().to_string(),
+            }),
         }
     }
 
@@ -1020,7 +1038,7 @@ fn session_query(condition: &str) -> String {
     format!(
         "SELECT s.id, s.identity_id, s.kind, s.name, s.scopes, s.account_id, s.extension_id, \
          s.secret_digest, s.expires_at, s.created_at, s.last_used_at, s.last_used_ip, \
-         s.interactive, s.idle_days, {IDENTITY_COLUMNS} FROM sessions s JOIN identities i ON i.id = s.identity_id \
+         s.interactive, s.idle_days, s.client, {IDENTITY_COLUMNS} FROM sessions s JOIN identities i ON i.id = s.identity_id \
          LEFT JOIN users u ON u.identity_id = i.id WHERE {condition}"
     )
 }
@@ -1059,6 +1077,7 @@ fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
         last_used_ip: row.try_get("last_used_ip")?,
         interactive: row.try_get("interactive")?,
         idle_days: row.try_get("idle_days")?,
+        client: row.try_get("client")?,
         secret: None,
         presented: None,
         email_address: row.try_get("email_address")?,
@@ -1616,6 +1635,7 @@ mod tests {
             last_used_at: None,
             last_used_ip: None,
             interactive: false,
+            client: None,
             idle_days: None,
             secret: None,
             presented: None,

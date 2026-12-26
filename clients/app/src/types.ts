@@ -965,6 +965,8 @@ export interface AiAction {
   undoable: boolean;
   // The device token's name when an MCP client made the change.
   client: string | null;
+  // The card that an MCP client's changes over its limit wait in together.
+  burst_id?: string;
   created_at: string;
   applied_at?: string | null;
   // A run of a workflow on Auto proposed it for an encrypted note: a
