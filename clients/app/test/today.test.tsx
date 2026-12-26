@@ -1172,24 +1172,82 @@ describe("today tray readings", () => {
     store.stop();
   });
 
-  it("makes the task a line reads as, opens it beside the box with Undo, and writes nothing to the journal", async () => {
+  it("makes the task a line reads as, says it once in a line above the box with Undo, and writes nothing to the journal", async () => {
     const { server, store, screen } = await mount({ preferences: { timezone: "UTC" }, projects: [{ id: "pr1", name: "Spring hackathon", keyword: "hackathon" }] });
     type(screen.el, "venue walkthrough fri 3pm #hackathon");
     await vi.waitFor(() => expect(reading(screen.el)[0]).toBe("Task · Fri 6 15:00"));
     box(screen.el).focus();
     key(screen.el, "Enter");
 
-    const sheet = () => document.querySelector<HTMLElement>(".landed");
-    await vi.waitFor(() => expect(sheet()?.querySelector(".landed-saved")?.textContent).toContain("Saved to Fri 6"));
-    expect([...sheet()!.querySelectorAll(".landed-fields dd")].map((d) => d.textContent)).toEqual([`Fri 6, ${store.clock("2026-11-06T15:00:00Z")}`, "Spring hackathon"]);
+    const line = () => screen.el.querySelector<HTMLElement>(".today-tray > .landed[role=status]");
+    const shown = () => [".landed-title", ".landed-when", ".landed-more"].map((part) => line()?.querySelector(part)?.textContent);
+    await vi.waitFor(() => expect(shown()).toEqual(["Saved: venue walkthrough", `Fri 6, ${store.clock("2026-11-06T15:00:00Z")}`, "Spring hackathon"]));
+    expect(line()!.nextElementSibling).toBe(box(screen.el).form);
+    expect(document.querySelector("[role=dialog]")).toBeNull();
     expect(document.activeElement).toBe(box(screen.el));
     await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string }) => t.title)).toContain("venue walkthrough"));
     expect(server.state.pages.some((p: { body?: string }) => p.body?.includes("venue walkthrough"))).toBe(false);
     expect(screen.el.querySelector(".tray-entry")).toBeNull();
 
-    button(sheet()!, "Undo").click();
+    button(line()!, "Undo").focus();
+    button(line()!, "Undo").click();
     await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string }) => t.title)).not.toContain("venue walkthrough"));
-    await vi.waitFor(() => expect(sheet()).toBeNull());
+    await vi.waitFor(() => expect(line()).toBeNull());
+    expect(document.activeElement).toBe(box(screen.el));
+    screen.dispose!();
+    store.stop();
+  });
+
+  it("opens the saved record from its line, closes the line on Escape and Close, and shows only the newest entry", async () => {
+    const { server, store, screen, nav } = await mount({ preferences: { timezone: "UTC" }, tasks: [] });
+    const line = () => screen.el.querySelector<HTMLElement>(".landed");
+    const title = () => line()?.querySelector(".landed-title")?.textContent;
+    const enter = (text: string) => { type(screen.el, text); box(screen.el).focus(); key(screen.el, "Enter"); };
+    enter("call the florist tomorrow");
+    await vi.waitFor(() => expect(title()).toBe("Saved: call the florist"));
+    enter("order chairs tomorrow");
+    await vi.waitFor(() => expect(title()).toBe("Saved: order chairs"));
+    button(line()!, "Open task").click();
+    expect(nav.task).toHaveBeenCalledWith(server.state.tasks.find((t: { title: string }) => t.title === "order chairs").id);
+    expect(line()).toBeNull();
+
+    enter("print the badges tomorrow");
+    await vi.waitFor(() => expect(title()).toBe("Saved: print the badges"));
+    key(screen.el, "Escape");
+    expect(line()).toBeNull();
+
+    enter("book the van tomorrow");
+    await vi.waitFor(() => expect(title()).toBe("Saved: book the van"));
+    button(line()!, "Close").focus();
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect([line(), document.activeElement]).toEqual([null, box(screen.el)]);
+
+    enter("sweep the hall tomorrow");
+    await vi.waitFor(() => expect(title()).toBe("Saved: sweep the hall"));
+    enter("The hall smells of paint");
+    await vi.waitFor(() => expect(screen.el.querySelector(".tray-entry")?.textContent).toContain("smells of paint"));
+    expect(line()).toBeNull();
+    screen.dispose!();
+    store.stop();
+  });
+
+  it("an undo that ends after a newer record came leaves the newer one's line", async () => {
+    const { store, screen } = await mount({ preferences: { timezone: "UTC" }, tasks: [] });
+    const title = () => screen.el.querySelector(".landed-title")?.textContent;
+    const enter = (text: string) => { type(screen.el, text); box(screen.el).focus(); key(screen.el, "Enter"); };
+    enter("call the florist tomorrow");
+    await vi.waitFor(() => expect(title()).toBe("Saved: call the florist"));
+    let go!: () => void;
+    const held = new Promise<void>((resolve) => (go = resolve));
+    const remove = store.deleteTask.bind(store);
+    vi.spyOn(store, "deleteTask").mockImplementation(async (id) => { await held; return remove(id); });
+    button(screen.el.querySelector(".landed")!, "Undo").click();
+    enter("order chairs tomorrow");
+    await vi.waitFor(() => expect(title()).toBe("Saved: order chairs"));
+    go();
+    await vi.waitFor(() => expect([...store.tasks.values()].map((t) => t.title)).toEqual(["order chairs"]));
+    await wait();
+    expect(title()).toBe("Saved: order chairs");
     screen.dispose!();
     store.stop();
   });
@@ -1214,7 +1272,7 @@ describe("today tray readings", () => {
     return tasks.map((t) => [t.title, tasks.find((p) => p.id === t.parent_id)?.title ?? null]);
   };
 
-  it("saves indented task boxes as subtasks, lists all of them in the saved sheet, and Undo removes them all", async () => {
+  it("saves indented task boxes as subtasks, counts them in the saved line, and Undo removes them all", async () => {
     await wasmReady;
     clearUndo();
     const { server, store, screen } = await mount({ preferences: { timezone: "UTC" }, tasks: [] });
@@ -1224,10 +1282,10 @@ describe("today tray readings", () => {
     key(screen.el, "Enter");
     const saved = [["pack the craft box", null], ["glue sticks", "pack the craft box"], ["safety scissors", "pack the craft box"]];
     await vi.waitFor(() => expect(under(server)).toEqual(saved));
-    const sheet = () => document.querySelector<HTMLElement>(".landed");
-    await vi.waitFor(() => expect(sheet()?.querySelector(".landed-title")?.textContent).toBe("Tasks 3 tasks"));
-    expect([...sheet()!.querySelectorAll(".landed-list > li")].map((l) => [l.textContent, l.classList.contains("sub")])).toEqual([["pack the craft box", false], ["glue sticks", true], ["safety scissors", true]]);
-    button(sheet()!, "Undo all").click();
+    const line = () => document.querySelector<HTMLElement>(".landed");
+    await vi.waitFor(() => expect(line()?.querySelector(".landed-title")?.textContent).toBe("Saved: 3 tasks"));
+    expect(button(line()!, "Open task")).toBeUndefined();
+    button(line()!, "Undo all").click();
     await vi.waitFor(() => expect(server.state.tasks).toEqual([]));
     await redoLast();
     await vi.waitFor(() => expect(under(server)).toEqual(saved));

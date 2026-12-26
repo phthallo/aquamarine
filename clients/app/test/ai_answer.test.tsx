@@ -425,7 +425,7 @@ describe("the answer card", () => {
     store.stop();
   });
 
-  it("asks with the landed sheet of a saved task open, and the answer takes the sheet's place", async () => {
+  it("asks with the line of a saved task open, and the answer takes the line's place", async () => {
     const { store, runs } = await open("today");
     const input = await vi.waitFor(() => box() ?? Promise.reject(new Error("no composer")));
     type(input, "call the caterer tomorrow 3pm");

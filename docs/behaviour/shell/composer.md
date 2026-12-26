@@ -8,7 +8,7 @@ The composer is also where the AI is asked. On a narrow window or a phone, Ctrl/
 
 ## The simple case
 
-On the Today timeline the user types "venue walkthrough fri 3pm #hackathon". The chips read "Task · Fri 19 15:00", "Event · Fri 19 15:00–16:00", "Journal" and "Ask AI", with the task chip picked, and the line above them reads "Adds a task: venue walkthrough" over "Fri 19 15:00 · Spring hackathon". The user presses Enter. The box empties and keeps focus. A sheet opens at the right edge of the window, above the box: "Task" and the title, with the quiet line "Saved to Fri 19 · Undo" under them, then the task's fields (When, Length, Repeats, Project, Tags, Where, For, each only when set), with "Open task" at its foot. Nothing is written to the journal.
+On the Today timeline the user types "venue walkthrough fri 3pm #hackathon". The chips read "Task · Fri 19 15:00", "Event · Fri 19 15:00–16:00", "Journal" and "Ask AI", with the task chip picked, and the line above them reads "Adds a task: venue walkthrough" over "Fri 19 15:00 · Spring hackathon". The user presses Enter. The box empties and keeps focus. A line shows in the tray directly above the box: "venue walkthrough", "Fri 19, 15:00", "Undo", "Open" and a close button (×), with "Spring hackathon" on a second line. Nothing is written to the journal.
 
 ## The interaction, event by event
 
@@ -21,7 +21,7 @@ stateDiagram-v2
     Reading --> Landed: Enter on Task or Event (commit)
     Reading --> Empty: Enter on Journal or Ask AI (commit)
     Landed --> Empty: Undo, ×, Escape
-    Landed --> Reading: typing again (the sheet stays)
+    Landed --> Reading: typing again (the line stays)
 ```
 
 ### Starting
@@ -61,15 +61,15 @@ The chips and the line above them follow every keystroke. The strip that holds t
 
 ### Finishing
 
-- **Task.** Each task is made on this device at once with the fields shown and queued for the server ([records and sync](../foundations/records-and-sync.md)). A task that names no day, written on another day's tray, is due that day, at the time in the line if it has one. One that repeats on named weekdays is due on the first of them from the real today, on every page. The sheet opens with "Saved to <day>" (or "Saved" with no day) and "Undo"; several tasks show as a list with "Undo all", subtasks indented under their task. "Open task" opens the task editor and closes the sheet.
-- **Event.** The event is made with the day and times shown, or as an all-day event when no time was read; with no time length it lasts an hour. One that names no day, written on another day's tray, is on that day. One that repeats on named weekdays is on the first of them from the real today, on every page. The sheet shows When, Where and Tags, with "Open calendar".
-- **An extension's reading.** The extension runs the reading with the text after the keyword, as a command the user started, so it may open a screen: Recipes opens its new-recipe form with the page imported, or with the address in the form and a message when the page cannot be read. An empty address opens the form with "Paste the address of a recipe page.". If the extension fails, its message shows as an error note. If the text no longer starts with the keyword, or the extension was updated and has no such reading, nothing runs and an error or nothing shows. Nothing is written to the journal, and no landing sheet opens.
+- **Task.** Each task is made on this device at once with the fields shown and queued for the server ([records and sync](../foundations/records-and-sync.md)). A task that names no day, written on another day's tray, is due that day, at the time in the line if it has one. One that repeats on named weekdays is due on the first of them from the real today, on every page. The saved line shows the title, the day and time if it has one, "Undo" and "Open", which opens the task editor and closes the line. Several tasks, subtasks counted, show as "3 tasks" with "Undo all" and no "Open".
+- **Event.** The event is made with the day and times shown, or as an all-day event when no time was read; with no time length it lasts an hour. One that names no day, written on another day's tray, is on that day. One that repeats on named weekdays is on the first of them from the real today, on every page. The saved line shows the title, the day and times, "Undo" and "Open", which opens the calendar.
+- **An extension's reading.** The extension runs the reading with the text after the keyword, as a command the user started, so it may open a screen: Recipes opens its new-recipe form with the page imported, or with the address in the form and a message when the page cannot be read. An empty address opens the form with "Paste the address of a recipe page.". If the extension fails, its message shows as an error note. If the text no longer starts with the keyword, or the extension was updated and has no such reading, nothing runs and an error or nothing shows. Nothing is written to the journal, and no saved line shows.
 - **Workflow.** The [Workflows](../workflows.md) screen opens, as from "Automate…" (from the launcher, in the main window), with a new workflow's form filled: the start that was read (a schedule with no time read runs at 09:00), the rest of the words as the instructions, and the same words, cut to 80 characters, as the name. "Changes" keeps its default, so the workflow asks first. Nothing is saved until the user saves the form, and nothing is written to the journal. Reloading the screen shows the list, not the form again.
 - **Run <name>.** The workflow starts, and nothing is written to the journal, unless the line says more than the workflow to start: then the whole line also goes to the note, and the AI does not read it. Today's tray shows how the start went: "Started: <name>" with "Open workflow", or "Not started: <name>" with the reason and "Run" to try again. On another day's tray a notice says the same.
 - **Journal.** The words go to the day's note exactly as before ([quick capture](quick-capture.md)).
 - **Ask AI.** The words are asked in the AI's current conversation, with what was selected on screen before the box took focus, and the answer card opens above the box. The box stays in ask mode while the card shows, so the next line is a reply; Escape or the card's × leaves ask mode ([asking the AI](../ai/ai-bar.md)). On a wide window the answer opens in a card beside the box instead, which takes the replies, and the box leaves ask mode.
 
-The sheet does not take focus, so the user can type the next line at once. It stops above the box, and above the strip while that shows, when the box is under it, and is only as tall as its content, never over the top bar. It has no dimmed area and the page stays usable; a click elsewhere does not close it. Its close button (×) and Escape (in the box or the sheet) close it. A new task or event replaces it, and a question sent to the AI closes it, so the answer card takes its place. Ctrl/Cmd+J and the app's other shortcuts work while it is open. "Undo" removes what was made and closes the sheet, with the status note "Undone: Added task <title>" and "Redo". The change is also on the undo list, so Ctrl/Cmd+Z undoes it, outside a text field or in the box while it is empty after the send. The sheet closes when what it shows is undone, or when its tasks are deleted. No status note shows when the record is made: the sheet is its receipt.
+The saved line is part of the tray, above the box and above the strip while that shows, and covers nothing. It does not take focus, so the user can type the next line at once. A long title is cut with an ellipsis. The project, tags, repeat, length, place and assignee show on a second line, as many as fit; where the tray is 440 px wide or less, the day and time start that line. In a short tile the line takes the place of the entries, and hides while the box holds words. Where the strip leaves it no room, it hides until there is room again. A click elsewhere does not close it. Its close button (×) and Escape (in the box or the line) close it, and the cursor stays in the box. A new entry, task or event takes its place, and so does the answer card above the box. Ctrl/Cmd+J and the app's other shortcuts work while it shows. "Undo" removes what was made and closes the line, with the status note "Undone: Added task <title>" and "Redo". The change is also on the undo list, so Ctrl/Cmd+Z undoes it, outside a text field or in the box while it is empty after the send. The line closes when what it shows is undone, or when its tasks are deleted. No status note shows when the record is made: the line is its receipt, and a screen reader reads it after "Saved:".
 
 ## Speaking
 
@@ -120,10 +120,10 @@ On Journal each link is a line of the entry, before the words, and the page goes
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Today, the docked tray, a phone | The sheet along the right edge on a window at least 1100 px wide, else along the bottom, above the box. | No effect. |
+| Today, the docked tray, a phone | The saved line above the box. | No effect. |
 | Narrow window, docked | The tray is a raised sheet above the bottom bar, and the box in it has the page's colour while it has the focus ([quick capture](quick-capture.md)). | Widening the window docks it as on the desktop; the text stays. |
 | Another day's tray | Journal writes to that day's note; a task or event that names no day is on that day. On a day already gone, a line that names no day picks Journal. | No effect. |
-| Desktop launcher, Write tab | A task or event shows the launcher's own "Saved · Open" line in place of the sheet, then the launcher hides; "Open" opens the task, or the calendar for an event. After "Run <name>" the launcher stays open and its tray shows how the start went. | No effect. |
+| Desktop launcher, Write tab | A task or event shows the launcher's own "Saved · Open" line in place of the saved line, then the launcher hides; "Open" opens the task, or the calendar for an event. After "Run <name>" the launcher stays open and its tray shows how the start went. | No effect. |
 | AI off | No "Ask AI", "Workflow" or "Run <name>" chip; a question is journal. | Turning the AI on adds the chip at the next keystroke. |
 | Text starts with an extension's keyword | A chip for the reading, picked only when its preview answered within 50 ms. | Editing the text asks for the preview again; text that no longer starts with the keyword removes the chip. |
 | Extension turned off or not running | No chip; the text is read as before. | No effect. |
@@ -134,17 +134,17 @@ On Journal each link is a line of the entry, before the words, and the page goes
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Closes the docked tray ([quick capture](quick-capture.md)). In Today's own box, closes the AI's open card ([asking the AI](../ai/ai-bar.md)). Ask mode ends first. With the sheet of a saved task or event open, closes that sheet first. | Same. |
-| Android's Back, or the app's own Back and Forward | The same as Escape, wherever the cursor is; the page stays. | Same. |
-| Click outside | No effect. | No effect; the sheet stays. |
-| Navigate away | The docked tray stays, with its text. The docked tray and Today's own box show the same text, files, picked chip and picked length, so text typed in one is in the other. It is kept in memory while neither is on screen, and is there when either opens again. | The sheet stays with the docked tray. On Today, the page's own box takes over the sheet, or the AI's open answer, from the docked tray. Leaving Today closes them. |
+| Escape | Closes the docked tray ([quick capture](quick-capture.md)). In Today's own box, closes the AI's open card ([asking the AI](../ai/ai-bar.md)). Ask mode ends first. With the line of a saved task or event showing, closes that line first. | Same. |
+| Android's Back, or the app's own Back and Forward | With the tray docked, the same as Escape, wherever the cursor is; the page stays. From Today's own page they go to another page, and the saved line closes. | Same. |
+| Click outside | No effect. | No effect; the line stays. |
+| Navigate away | The docked tray stays, with its text. The docked tray and Today's own box show the same text, files, picked chip and picked length, so text typed in one is in the other. It is kept in memory while neither is on screen, and is there when either opens again. | The line stays with the docked tray. On Today, the page's own box takes over the line, or the AI's open answer, from the docked tray. Leaving Today closes them. |
 | Answer an extension's question | The box empties for the answer. Text typed before comes back afterwards, with its picked chip and length. An answer that was not sent joins that text as a new line. | Same. |
-| Switch workspace | The box shows the text typed in the other workspace, if any; each person and workspace has its own. | The sheet closes. Undo from before the switch is cleared. |
+| Switch workspace | The box shows the text typed in the other workspace, if any; each person and workspace has its own. | The line closes. Undo from before the switch is cleared. |
 | Window closed or reloaded | The text and files are lost. | A made record is already queued and is sent later. |
 | Server unreachable | Reading works offline. A question that could not be sent goes back into the text, in front of anything typed since. | Tasks and events are made on this device and sent once back online. |
 | Signed out | The text is lost, in every workspace. | Queued writes are kept ([sign out](../start/sign-out.md)). |
 | Key unavailable | No effect on reading. | An event in an encrypted calendar with no key here cannot be saved; the write is refused with the server's message. |
-| Changed elsewhere | No effect. | The sheet shows the task as it is now on this device. |
+| Changed elsewhere | No effect. | The line shows the task as it is now on this device. |
 | Deleted elsewhere | No effect. | Undo of a task deleted elsewhere fails with the server's message. |
 | Input changes | A keystroke reads the text again. | Same. |
 
@@ -158,7 +158,7 @@ On Journal each link is a line of the entry, before the words, and the page goes
 
 **Other devices and members.** They see the record after sync. An assigned member sees the task as theirs.
 
-**History and undo.** The sheet's Undo, and the undo list for Ctrl/Cmd+Z ([actions and input](../foundations/actions-and-input.md)).
+**History and undo.** The line's Undo, and the undo list for Ctrl/Cmd+Z ([actions and input](../foundations/actions-and-input.md)).
 
 **Containers.** A project keyword or "#tag" that names a project puts the task in it.
 
@@ -184,9 +184,8 @@ On Journal each link is a line of the entry, before the words, and the page goes
 
 ## Open questions and verification
 
-- Not confirmed: the sheet's layout in a 1/3 tile; it is placed against the window, not the tile.
 - Not confirmed: whether the box empties after an extension's reading runs; the code returns the result of the run as Task and Event do.
 - The tray's rows for extension questions, people proposals and found tasks moved to [Needs you](../today/needs-you.md); the composer is unchanged by that.
 - Kept tests for extension readings: `clients/app/test/extensions.test.tsx` "hands Today's text to a reading only after its keyword, waits 50 ms for the preview, and runs it as a command"; "refuses a manifest reading the app cannot offer".
 - Kept tests for files: `clients/app/test/today_tray_kept.test.tsx` "today's tray photos and files", `clients/app/test/composer.test.tsx` "the files in the write box", `clients/app/test/capture_kinds.test.ts`, `clients/app/test/upload_fetch.test.ts`.
-- Kept tests: `clients/app/test/today.test.tsx` "today tray readings" (the reading table, Ask AI, the Workflow reading, starting a workflow by name, the landing sheet and its Undo, Tab and Shift+Tab, @name while encrypted). The phrasings that name a workflow are in `crates/aquamarine-core/src/dates/run_line_cases.json`, which the core and `clients/app/test/intent_readings.test.ts` both read. `clients/app/test/tray_draft.test.tsx` (text not sent, an open answer and the sheet across Today and the docked tray). `clients/app/test/undo.test.ts` "merges done notices of one kind within 2 seconds into one whose Undo all undoes each, and starts over after".
+- Kept tests: `clients/app/test/today.test.tsx` "today tray readings" (the reading table, Ask AI, the Workflow reading, starting a workflow by name, the saved line and its Undo, Tab and Shift+Tab, @name while encrypted). The phrasings that name a workflow are in `crates/aquamarine-core/src/dates/run_line_cases.json`, which the core and `clients/app/test/intent_readings.test.ts` both read. `clients/app/test/tray_draft.test.tsx` (text not sent, an open answer and the saved line across Today and the docked tray). `clients/app/test/undo.test.ts` "merges done notices of one kind within 2 seconds into one whose Undo all undoes each, and starts over after".

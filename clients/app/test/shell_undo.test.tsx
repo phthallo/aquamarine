@@ -102,14 +102,14 @@ async function addInTray(data: object = {}) {
   fireEvent.input(box, { target: { value: "essay friday, quiz monday" } });
   await screen.findByRole("radio", { name: "2 tasks", checked: true });
   fireEvent.keyDown(box, { key: "Enter" });
-  await screen.findByRole("dialog", { name: "2 tasks" });
+  await screen.findByText("2 tasks", { selector: ".landed-title" });
   await store.flush();
   const titles = () => [...store.tasks.values()].map((t) => t.title).sort();
   return { server, store, titles, find: (title: string) => [...store.tasks.values()].find((t) => t.title === title)! };
 }
 
 describe("Undo and Redo of what was just added", () => {
-  it("undoes and redoes from the emptied write box, and closes the saved card", async () => {
+  it("undoes and redoes from the emptied write box, and closes the saved line", async () => {
     const { store } = await open({ tasks: [], pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: at }] });
     location.hash = "#/today";
     render(() => <Shell store={store} />);
@@ -118,13 +118,13 @@ describe("Undo and Redo of what was just added", () => {
     fireEvent.input(box, { target: { value: "essay friday" } });
     await screen.findByRole("radio", { name: /^Task/, checked: true });
     fireEvent.keyDown(box, { key: "Enter" });
-    await screen.findByRole("dialog", { name: "essay" });
+    await screen.findByText("essay", { selector: ".landed-title" });
     const titles = () => [...store.tasks.values()].map((t) => t.title);
 
     fireEvent.keyDown(box, { key: "z", ctrlKey: true });
     await vi.waitFor(() => expect(shown()).toBe("Undone: Added task essay"));
     expect(titles()).toEqual([]);
-    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: /essay|Task/ })).toBeNull());
+    await vi.waitFor(() => expect(screen.queryByText(/essay|Task/, { selector: ".landed-title" })).toBeNull());
     fireEvent.keyDown(box, { key: "z", ctrlKey: true, shiftKey: true });
     await vi.waitFor(() => expect(titles()).toEqual(["essay"]));
 
@@ -164,14 +164,14 @@ describe("Undo and Redo of what was just added", () => {
     expect(tasks()).toEqual([["Pack", ["Wool socks"]]]);
   });
 
-  it("makes an event again, and closes its saved card", async () => {
+  it("makes an event again, and closes its saved line", async () => {
     const { server, store } = await open({ tasks: [], events: [], pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: at }] });
     render(() => <DayTray store={store} nav={{ go: vi.fn(), task: vi.fn(), page: vi.fn() }} date="2026-11-03" offset={0} />);
     const box = await screen.findByRole("textbox");
     fireEvent.input(box, { target: { value: "dentist tomorrow 3-4pm" } });
     await screen.findByRole("radio", { name: /^Event/, checked: true });
     fireEvent.keyDown(box, { key: "Enter" });
-    await screen.findByRole("dialog", { name: "dentist" });
+    await screen.findByText("dentist", { selector: ".landed-title" });
     await store.flush();
     const events = () => server.state.events.map((e: { title: string }) => e.title);
     expect(events()).toEqual(["dentist"]);
@@ -179,7 +179,7 @@ describe("Undo and Redo of what was just added", () => {
     await undoLast();
     await store.flush();
     expect(events()).toEqual([]);
-    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "dentist" })).toBeNull());
+    await vi.waitFor(() => expect(screen.queryByText("dentist", { selector: ".landed-title" })).toBeNull());
     await redoLast();
     await store.flush();
     expect(events()).toEqual(["dentist"]);

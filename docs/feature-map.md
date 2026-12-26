@@ -363,8 +363,8 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [title parsing](behaviour/tasks/title-parsing.md), section Readings; [composer](behaviour/shell/composer.md).
 - **Proof:** `cargo test -p aquamarine-core --lib dates::`; `cargo test -p aquamarine-server --lib captures`; `intent_readings.test.ts` (the same case table on the WebAssembly build), `task_editor.test.tsx`, `today.test.tsx` "today tray readings"; contract case `tasks/parse`.
 
-### Composer readings and the landing sheet
-- **Reach:** the write box of Today's tray, wherever it shows (Today, Ctrl+N or Alt+N docked, the launcher's Write tab, phones, the Android share sheet and widget). Chips Task, Event, Journal and Ask AI; Tab and Shift+Tab pick; Enter makes the task or event and opens it in a sheet with Undo.
+### Composer readings and the saved line
+- **Reach:** the write box of Today's tray, wherever it shows (Today, Ctrl+N or Alt+N docked, the launcher's Write tab, phones, the Android share sheet and widget). Chips Task, Event, Journal and Ask AI; Tab and Shift+Tab pick; Enter makes the task or event and shows it in a line above the box with Undo.
 - **Behaviour:** [composer](behaviour/shell/composer.md).
 - **Proof:** `today.test.tsx` "today tray readings"; `undo.test.ts` (merged done notices).
 
