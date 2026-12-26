@@ -218,17 +218,6 @@ impl Connection {
         Ok(())
     }
 
-    /// `update!(sync_cursor:)`.
-    pub(crate) async fn save_cursor(&self, pool: &PgPool, cursor: &str) -> Result<(), sqlx::Error> {
-        sqlx::query("UPDATE connections SET sync_cursor = $2, updated_at = $3 WHERE id = $1")
-            .bind(self.id)
-            .bind(cursor)
-            .bind(time::now())
-            .execute(pool)
-            .await?;
-        Ok(())
-    }
-
     /// Sets the keys of `settings` and leaves the others, which a member may
     /// be changing.
     pub(crate) async fn merge_settings(
