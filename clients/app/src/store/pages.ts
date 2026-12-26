@@ -193,9 +193,9 @@ export abstract class StorePages extends StoreTasks {
     return publication;
   }
 
-  async restorePage(id: string) {
+  async restorePage(id: string, only: { offline?: true; unless?: string[] } = {}) {
     const page = this.patchPage(id, { archived_at: null });
-    this.enqueue({ kind: "page.restore", id });
+    this.enqueue({ kind: "page.restore", id, ...only });
     this.savedNoteChanged(id, this.pages.get(id)?.parent_id);
     return page;
   }

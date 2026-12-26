@@ -5,7 +5,7 @@ import { wasmLoaded, wasmReady } from "../wasm";
 import { addDays } from "../calendar";
 import { EVENT_FIELDS } from "../sealing";
 import { writtenEvent } from "../recurrence";
-import { CALENDARS_KEPT, isLocal, localId, placeEvent } from "./shared";
+import { CALENDARS_KEPT, isLocal, localId, placeEvent, withSkip } from "./shared";
 import { StoreHolds } from "./holds";
 import { isClosed } from "../task_status";
 
@@ -80,6 +80,15 @@ export abstract class StoreCalendar extends StoreHolds {
       attrs = { ...Object.fromEntries(EVENT_FIELDS.map((f) => [f, known[f] ?? (f === "record_refs" ? [] : "")])), ...attrs };
     }
     this.enqueue({ kind: "event.update", id, attrs, ...(external ? { external } : {}) });
+  }
+
+  // Skips one day of a repeating event, or without `on` no longer does. The
+  // days that other devices skipped stay.
+  skipDay(id: string, day: string, on: boolean) {
+    const known = this.findEvent(id, []);
+    const attrs = { excluded_dates: withSkip(known?.excluded_dates, { day, on }) };
+    if (known) this.placeOnToday(id, { ...writtenEvent(known, attrs), id });
+    this.enqueue({ kind: "event.update", id, attrs, skip: { day, on } });
   }
 
   // A connected calendar's event, whose text stays plain. One whose text

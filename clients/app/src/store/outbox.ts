@@ -4,7 +4,7 @@ import { wasmLoaded, wasmReady } from "../wasm";
 import { mergeLines } from "../text_merge";
 import { holdsEdit, mergeKeepingBoth, mergeWords } from "../word_merge";
 import { withEntriesOf } from "../journal";
-import { CONFLICT_COPY, relink, type Sealable, KEY_WAIT, KEY_LOST, DROPPED, DROPPED_KEPT, type Entry, type ExtensionRecordWrite, type NotesEdit, ExtensionNotReady, isLocal, isCreate, madeIds, names, sameRecord, editsRecord, DELETES, RETRY_FIRST, RETRY_MOST, DRAFTS, withAddedLines, splitEntry } from "./shared";
+import { CONFLICT_COPY, relink, type Sealable, KEY_WAIT, KEY_LOST, DROPPED, DROPPED_KEPT, type Entry, type ExtensionRecordWrite, type NotesEdit, ExtensionNotReady, isLocal, isCreate, madeIds, names, sameRecord, editsRecord, DELETES, RETRY_FIRST, RETRY_MOST, DRAFTS, withAddedLines, splitEntry, withSkip } from "./shared";
 import { StoreSync } from "./sync";
 
 type QueuedNotes = Extract<Entry, { kind: "task.update" | "ext_record" }> & { base_notes: string };
@@ -366,7 +366,7 @@ export abstract class StoreOutbox extends StoreSync {
         if (isCreate(entry)) this.dropCreate(entry);
         else this.dequeue(entry);
         this._whenRefused.get(entry)?.(refusal);
-        for (const other of this.outbox.filter((e) => "id" in entry && (e.kind === "task.delete" || (e.kind === "project.delete" && entry.kind === "task.delete")) && e.unless?.includes(entry.id))) {
+        for (const other of this.outbox.filter((e) => "id" in entry && (e.kind === "task.delete" || (e.kind === "project.delete" && entry.kind === "task.delete") || (e.kind === "page.restore" && (entry.kind === "task.delete" || entry.kind === "page.restore"))) && e.unless?.includes(entry.id))) {
           // The write that `unless` is about is the last one before the delete.
           if ("id" in entry && this.outbox.slice(0, this.outbox.indexOf(other)).some((e) => "id" in e && e.id === entry.id)) continue;
           this.dequeue(other);
@@ -791,7 +791,7 @@ export abstract class StoreOutbox extends StoreSync {
       case "page.archive":
       case "page.restore":
       case "page.favorite": {
-        const page = await (entry.kind === "page.archive" ? api.archivePage(entry.id, entry.confirm_takedown) : entry.kind === "page.restore" ? api.restorePage(entry.id) : api.favoritePage(entry.id));
+        const page = await (entry.kind === "page.archive" ? api.archivePage(entry.id, entry.confirm_takedown) : entry.kind === "page.restore" ? api.restorePage(entry.id, entry.offline) : api.favoritePage(entry.id));
         this.rebase(page.id, page.updated_at, page.body);
         this.accept(this.pages, page);
         break;
@@ -878,9 +878,11 @@ export abstract class StoreOutbox extends StoreSync {
         this.settleEvent([local, event.id], deleted ? null : event);
         break;
       }
-      case "event.update":
-        this.settleEvent([entry.id], await api.updateEvent(entry.id, entry.attrs, entry.external));
+      case "event.update": {
+        const attrs = entry.skip ? { excluded_dates: withSkip((await api.event(entry.id)).excluded_dates, entry.skip) } : entry.attrs;
+        this.settleEvent([entry.id], await api.updateEvent(entry.id, attrs, entry.external));
         break;
+      }
       case "event.delete":
         await api.deleteEvent(entry.id);
         this.settleEvent([entry.id], null);

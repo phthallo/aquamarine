@@ -1215,6 +1215,10 @@ fn archive_takedown(env: &Env) -> Outcome {
     archived.status(200)?;
     archived.same("/publication/live", json!(false))?;
     archived.same("/publication/path", json!(path))?;
+    let offline = ws.post(&format!("/pages/{id}/restore"), json!({ "publish": false }))?;
+    offline.status(200)?;
+    offline.same("/archived_at", Value::Null)?;
+    offline.same("/publication/live", json!(false))?;
     let restored = ws.post(&format!("/pages/{id}/restore"), json!({}))?;
     restored.status(200)?;
     restored.same("/publication/live", json!(true))?;

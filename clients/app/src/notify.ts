@@ -857,10 +857,10 @@ function tree(store: Store, task: Task | undefined, seen = new Set<string>()): T
 
 // Undo of added tasks: deletes those not edited since, nor given a subtask
 // that wasn't made with them, and answers them. Refuses when that is none.
-// `whenRefused` runs for one that the server refuses later. `unless` as for
-// Store.deleteMadeTasks.
-export async function deleteMade<T extends MadeTask>(store: Store, made: T[], whenRefused?: (task: T) => void, unless?: string[]) {
-  const { deleted, refused } = await store.deleteMadeTasks(made.filter((m) => !m.edited()), whenRefused, unless);
+// `whenRefused` runs for one that the server refuses later. `unless` and
+// `queued` as for Store.deleteMadeTasks.
+export async function deleteMade<T extends MadeTask>(store: Store, made: T[], whenRefused?: (task: T) => void, unless?: string[], queued?: () => unknown) {
+  const { deleted, refused } = await store.deleteMadeTasks(made.filter((m) => !m.edited()), whenRefused, unless, queued);
   if (made.length && !deleted.length) throw refused ?? new EditedSince("undo");
   return deleted;
 }

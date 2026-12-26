@@ -5,7 +5,8 @@ import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { askAbout } from "../src/note_comments";
 import { setDateFormat } from "../src/format";
-import { clearNote, notice } from "../src/notify";
+import { clearNote, clearUndo, notice } from "../src/notify";
+import { convertRecord } from "../src/convert";
 import { pageScreen, pagesScreen } from "../src/screens/pages";
 import type { Nav } from "../src/screens/shell";
 import { EditorView } from "@codemirror/view";
@@ -2436,6 +2437,63 @@ describe("convert", () => {
     }
     [...document.querySelectorAll<HTMLButtonElement>(".task-editor button")].find((b) => b.getAttribute("aria-label") === "Close")?.click();
     screen.dispose!();
+    store.stop();
+  });
+});
+
+describe("converting a published note", () => {
+  it.each([
+    ["puts it back online once the task is gone", null, [true, false, true], ["Kit"]],
+    ["puts it back online once the event is gone", "event", [true, false, true], ["Kit"]],
+    ["leaves it offline when another device gave the task a subtask", "refused", [true, false], ["Kit", "Trip", "Mine"]],
+    ["leaves it offline when the server refuses that later", "later", [true, false], ["Kit", "Trip", "Mine"]],
+    ["puts it back online when the page reloads before the task's delete is answered", "reload", [true, false, true], ["Kit"]]
+  ])("Undo %s", async (_, how, online, left) => {
+    clearUndo();
+    const page = { id: "p1", title: "Trip", body: "Pack bags\n", updated_at: "2026-11-01T10:00:00Z", publication: { path: "/p/trip", live: true, stale: false } };
+    const server = fakeServer({ pages: [page], tasks: [{ id: "k1", title: "Kit", status: "inbox" }] });
+    const now = () => server.state.pages[0];
+    const seen: boolean[] = [true];
+    let hang = false;
+    const fetch: typeof server.fetch = async (url: string, init: { method?: string } = {}) => {
+      if (hang && init.method === "DELETE") return new Promise(() => {});
+      const answer = await server.fetch(url, init);
+      if (seen.at(-1) !== now().publication.live) seen.push(now().publication.live);
+      return answer;
+    };
+    const session = memoryStorage();
+    let store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch, session });
+    await store.refresh();
+    const converted = convertRecord(store, { kind: "note", page: store.pages.get("p1")!, body: page.body }, how === "event" ? "event" : "task", "convert");
+    await vi.waitFor(() => expect(document.querySelector(".confirm")).not.toBeNull());
+    [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === "Archive and unpublish")!.click();
+    expect(await converted).toBe(true);
+    await store.flush();
+    expect([now().publication.live, !!now().archived_at]).toEqual([false, true]);
+
+    if (left.includes("Mine")) server.state.tasks.push({ id: "s1", title: "Mine", status: "inbox", parent_id: server.state.tasks.at(-1).id });
+    server.state.down = how === "later";
+    hang = how === "reload";
+    document.querySelector<HTMLButtonElement>("#note button")!.click();
+    if (how === "refused") await vi.waitFor(() => expect(document.querySelector("#note")?.textContent).toContain("This was edited after the change"));
+    else if (how === "reload") {
+      await vi.waitFor(() => expect(now().archived_at).toBeFalsy());
+      await vi.waitFor(() => expect(store.tasks.size).toBe(1));
+      expect(seen).toEqual([true, false]);
+      await store.saveNow();
+      store.stop();
+      hang = false;
+      store = new Store(store.storage, { fetch, session });
+      await store.refresh();
+    } else await vi.waitFor(() => expect(document.querySelector("#note")?.textContent).toContain("Undone"));
+    server.state.down = false;
+    await store.flush();
+    await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(left));
+    await store.flush();
+    expect(seen).toEqual(online);
+    expect(!!now().archived_at).toBe(how === "refused");
+    expect(!!store.pages.get("p1")?.publication?.live).toBe(online.at(-1));
+    [...document.querySelectorAll<HTMLButtonElement>(".task-editor button")].find((b) => b.getAttribute("aria-label") === "Close")?.click();
     store.stop();
   });
 });
