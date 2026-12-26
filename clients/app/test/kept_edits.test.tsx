@@ -52,6 +52,21 @@ async function shell(options: Record<string, unknown>) {
 }
 
 describe("edits in a form whose screen the member left", () => {
+  it("come back with the sources of a first step What's new", async () => {
+    const steps = [{ kind: "tool", tool: "whats_new", arguments: { sources: [{ service: "gmail" }] } }, { kind: "ai", instructions: "Go" }];
+    const { pane, go, openRow, type, leaveAndReturn } = await shell({ workflows: [workflow({ instructions: null, steps })] });
+    await go("workflows");
+    await openRow("Water plants");
+    const card = () => pane()!.querySelector("[aria-label='Source 1']")!;
+    const what = card().querySelectorAll("select")[1]!;
+    what.value = "labels";
+    what.dispatchEvent(new Event("change", { bubbles: true }));
+    type(card().querySelector("input")!, "work");
+    await leaveAndReturn("workflows");
+    await vi.waitFor(() => expect(card().querySelector("input")!.value).toBe("work"));
+    expect(pane()!.textContent).toContain("Unsaved edits");
+  });
+
   it("come back with the workflow: its time and its tool's arguments, over what changed elsewhere since", async () => {
     const { server, pane, go, button, openRow, type, leaveAndReturn } = await shell({ workflows: [workflow({ instructions: null, tool: "tasks_create", tool_arguments: { title: "Water" } })] });
     await go("workflows");

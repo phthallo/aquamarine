@@ -1,4 +1,4 @@
-//! The workflow step "Get what's new": what it reads in GitHub and
+//! The workflow step "What's new": what it reads in GitHub and
 //! Gmail, what it gives the steps after it, and how far it moves on. The
 //! services and the model are the stand-ins of `sources`.
 use std::sync::Arc;
@@ -259,6 +259,8 @@ fn quiet_week(env: &Env) -> Outcome {
         finished(&ws, runs.at("/0/id").as_str().ok_or("no run")?)?;
         let ended = newest_run(&ws, &morning, 1).map_err(|e| format!("day {day}: {e}"))?;
         quiet(&services, &ended, 0, "Nothing new")?;
+        ws.get(&format!("/workflows/{morning}/runs"))?
+            .same("/0/nothing_new", json!(true))?;
         let this = ended.at("/id").as_str().unwrap_or("").to_string();
         if this == last {
             return Err(format!("day {day}: no new run"));
@@ -439,6 +441,8 @@ fn one_down(env: &Env) -> Outcome {
         "/reply",
         json!("Nothing new in GitHub. Gmail could not be read: Gmail is turned off."),
     )?;
+    ws.get(&format!("/workflows/{morning}/runs"))?
+        .same("/0/nothing_new", json!(false))?;
     if services.called("search_threads").len() != searched {
         return Err("a service that is turned off was read".into());
     }
@@ -784,55 +788,43 @@ fn hidden_instruction(env: &Env) -> Outcome {
     }
 }
 
-/// What a workflow with the step may be saved as, and that today's form is
-/// offered the step only once a workflow has it.
+/// What a workflow with the step may be saved as, and that the list of tools
+/// leaves the step out, as the form has its own choice for it.
 fn saving(env: &Env) -> Outcome {
     let (_services, ws, _) = setup(env)?;
     let ai = json!({ "kind": "ai", "instructions": "Go." });
     let gmail = || step(json!([{ "service": "gmail" }]));
-    let tools = || -> Result<Vec<Value>, String> {
-        let listed = ws.get("/workflows/tools")?;
-        listed.ok()?;
-        let all = listed.body.as_array().cloned().unwrap_or_default();
-        Ok(all
-            .into_iter()
-            .filter(|t| t["name"] == "whats_new")
-            .collect())
-    };
-    if !tools()?.is_empty() {
-        return Err("the form offers a step it can't fill in".into());
-    }
     let one = |source: Value| json!([step(json!([source])), ai]);
     for (steps, more, message) in [
         (
             json!([gmail(), ai]),
             json!({ "fetches": true }),
-            "“Get what's new” can't be in a workflow that reads web pages",
+            "“What's new” can't be in a workflow that reads web pages",
         ),
         (
             json!([gmail(), { "kind": "tool", "tool": "notes_check_watches", "arguments": {} }]),
             json!({}),
-            "“Get what's new” can't be in a workflow that reads web pages",
+            "“What's new” can't be in a workflow that reads web pages",
         ),
         (
             json!([gmail(), ai]),
             json!({ "runs_on": "device" }),
-            "“Get what's new” runs only on the server",
+            "“What's new” runs only on the server",
         ),
         (
             json!([ai, gmail()]),
             json!({}),
-            "“Get what's new” must be the first step",
+            "“What's new” must be the first step",
         ),
         (
             json!([gmail(), gmail(), ai]),
             json!({}),
-            "A workflow can have “Get what's new” only once",
+            "A workflow can have “What's new” only once",
         ),
         (
             json!([gmail()]),
             json!({}),
-            "“Get what's new” needs a step after it that uses what it finds",
+            "“What's new” needs a step after it that uses what it finds",
         ),
         (
             one(json!({ "service": "pigeon" })),
@@ -874,7 +866,7 @@ fn saving(env: &Env) -> Outcome {
         (
             json!([step(json!([])), ai]),
             json!({}),
-            "Step 1: Get what's new needs 1 to 3 sources",
+            "Step 1: What's new needs 1 to 3 sources",
         ),
         (
             json!([
@@ -898,12 +890,13 @@ fn saving(env: &Env) -> Outcome {
     let path = format!("/workflows/{morning}");
     ws.patch(&path, json!({ "fetches": true }))?.refused(
         422,
-        "“Get what's new” can't be in a workflow that reads web pages",
+        "“What's new” can't be in a workflow that reads web pages",
     )?;
     // The form sends the whole workflow back as it read it.
     let shown = ws.get("/workflows")?;
     let steps = shown.at("/0/steps").clone();
-    if tools()?.len() != 1 || steps[0]["arguments"]["sources"] != sources {
+    let tools = ws.get("/workflows/tools")?.pluck("", "name");
+    if tools.contains(&json!("whats_new")) || steps[0]["arguments"]["sources"] != sources {
         return Err(format!("the form can't keep the step: {steps}"));
     }
     ws.patch(&path, json!({ "name": "Early", "steps": steps }))?

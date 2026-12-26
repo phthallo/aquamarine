@@ -1,4 +1,4 @@
-//! A workflow's step "Get what's new": fixed reads of the services its member
+//! A workflow's step "What's new": fixed reads of the services its member
 //! connected, from where the workflow's last good run stopped. The model
 //! writes none of them. With nothing new the run ends before any model call.
 //!
@@ -39,7 +39,7 @@ use crate::time;
 
 /// The step's name as a tool. No run is offered it.
 pub(crate) const TOOL: &str = "whats_new";
-const LABEL: &str = "Get what's new";
+const LABEL: &str = "What's new";
 /// The workspace's tool that reads the watched web pages.
 const CHECK_WATCHES: &str = "notes_check_watches";
 
@@ -81,24 +81,10 @@ const CONTEXT: &str = "whats_new";
 const ENDED_EMPTY: &str = "nothing";
 const ENDED_UNREAD: &str = "unread";
 
-/// The step as `GET /workflows/tools` lists it.
-pub(super) fn listed() -> Value {
-    json!({
-        "name": TOOL,
-        "label": LABEL,
-        "description": "Reads what changed in your connected services since the last run and gives it to the steps after it. With nothing new the run ends there.",
-        "input_schema": {
-            "type": "object",
-            "properties": { "sources": {
-                "type": "array",
-                "title": "Sources",
-                "description": "1 to 3 of: {\"service\": \"gmail\", \"labels\": [\"work\"]}, {\"service\": \"github\", \"reviews\": true, \"mentions\": true, \"assigned\": true, \"repositories\": [\"mona/notes\"]}",
-            } },
-            "required": ["sources"],
-        },
-        "server": null,
-        "server_id": null,
-    })
+/// Whether a run with this `context` ended here because nothing was new in
+/// any source.
+pub(super) fn found_nothing(context: &Value) -> bool {
+    context[CONTEXT]["ended"] == json!(ENDED_EMPTY)
 }
 
 /// One service and what the member chose to read there.

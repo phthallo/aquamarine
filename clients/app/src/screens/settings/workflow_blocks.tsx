@@ -411,8 +411,8 @@ type Props = {
   // The saved workflow's starts that its clock conditions never let through.
   warning?: Workflow["warning"];
   // Why an outside client's ask can't send text: the workflow runs one tool,
-  // or holds a key copy.
-  noInput?: "tool" | "key" | null;
+  // reads the member's services, or holds a key copy.
+  noInput?: "tool" | "news" | "key" | null;
   // What the last save refused, shown under its card.
   invalid?: BlocksProblem | null;
 };
@@ -801,7 +801,7 @@ export function WorkflowBlocksForm(props: Props) {
         <div class="hint">Encrypted: conditions see only tags and author.</div>
       </Show>
       <Show when={s.start.kind === "call"}>
-        <div class="hint">{props.noInput === "tool" ? "Runs one tool: callers can't send text." : props.noInput === "key" ? "Holds a key: callers can't send text." : "Started by tokens allowed to run workflows."}</div>
+        <div class="hint">{props.noInput === "tool" ? "Runs one tool: callers can't send text." : props.noInput === "news" ? "Reads your services: callers can't send text." : props.noInput === "key" ? "Holds a key: callers can't send text." : "Started by tokens allowed to run workflows."}</div>
       </Show>
       {/* The saved warning is about the start and clock as saved, so an edit to either clears it. */}
       <Show when={s.start.id && props.warning?.starts.includes(s.start.id) && !touched().has(s.key) && clockText() === savedClock}>

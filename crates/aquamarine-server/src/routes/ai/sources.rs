@@ -527,7 +527,7 @@ async fn keep(conn: &mut PgConnection, by: By, report: Report) -> Result<(), sql
     Ok(())
 }
 
-/// Which of `keys` "Get what's new" gave earlier runs of `workflow`, by hash:
+/// Which of `keys` "What's new" gave earlier runs of `workflow`, by hash:
 /// `true` for a run that ended well. Of a run that broke that is only what it
 /// made a change about, as the change is still there.
 pub(super) async fn given(
