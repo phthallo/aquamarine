@@ -211,7 +211,7 @@ pub fn meanwhile<T: Send>(
         let sent = scope.spawn(request);
         // Dropping the transaction on a failure lets the request go on.
         let changed = (move || {
-            env.wait_for_lock("")?;
+            env.wait_for_lock_of(&mut tx)?;
             env.exec_in(&mut tx, sqlx::query(change).bind(id))?;
             env.commit(tx)
         })();
