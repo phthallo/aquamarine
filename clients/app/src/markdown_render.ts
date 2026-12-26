@@ -3,7 +3,7 @@
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { placeLinks, settle, withoutFrontmatter, type AttachmentLookup } from "./markdown";
-import { proseDatesIn } from "./note_links";
+import { proseDatesIn, proseIn } from "./note_links";
 import { MARK, columnsHtml, markColumns, withoutMarkers } from "./columns";
 import { highlightCode } from "./editor/code_highlight";
 
@@ -28,8 +28,9 @@ const FORBID_ATTR = ["style", "srcset", "sizes", "poster", "background", "ping"]
 // is a page in this workspace, so missing ones can be styled.
 // `dates`: show bare ISO days in the text in the workspace's date format,
 // for prose the AI wrote. `breaks`: a single line break shows as one, as
-// Obsidian draws a canvas text card.
-export function render(source: string, { exists = () => true, remoteImages = "link", attachment, dates = false, breaks = false }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages; attachment?: AttachmentLookup | undefined; dates?: boolean; breaks?: boolean } = {}) {
+// Obsidian draws a canvas text card. `cited`: the notes that Ask's model names
+// as [Title]; those names show without the brackets.
+export function render(source: string, { exists = () => true, remoteImages = "link", attachment, dates = false, breaks = false, cited = [] }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages; attachment?: AttachmentLookup | undefined; dates?: boolean; breaks?: boolean; cited?: { title: string | null }[] } = {}) {
   const lines = withoutFrontmatter(source).replaceAll(MARK, String.fromCharCode(0xfffd)).split("\n");
   const layout = markColumns(lines);
   const parse = (body: string[]) => { const s = settle(body.join("\n")); return { html: marked.parse(s.text, { breaks }) as string, links: s.links }; };
@@ -62,8 +63,17 @@ export function render(source: string, { exists = () => true, remoteImages = "li
       img.replaceWith(link);
     }
   }
+  if (cited.length) namesIn(fragment, cited.map((p) => p.title?.trim() || "Untitled"));
   if (dates) proseDatesIn(fragment);
   const holder = document.createElement("div");
   holder.append(fragment);
   return holder.innerHTML;
+}
+
+// Longest first, for a title that is the start of another. The server sends
+// the model a title's " as '.
+function namesIn(root: ParentNode, titles: string[]) {
+  const names = titles.sort((a, b) => b.length - a.length).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/"/g, "[\"']"));
+  const cited = new RegExp(`\\[(${names.join("|")})\\]`, "g");
+  proseIn(root, (text) => text.replace(cited, "$1"));
 }

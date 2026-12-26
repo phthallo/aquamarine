@@ -159,14 +159,16 @@ export function proseDates(text: string) {
 }
 
 // proseDates for rendered HTML: every text node outside code and links.
-export function proseDatesIn(root: ParentNode) {
+export const proseDatesIn = (root: ParentNode) => proseIn(root, datesIn);
+
+export function proseIn(root: ParentNode, change: (text: string) => string) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes: Text[] = [];
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     if (!(n.parentElement?.closest("code, pre, a, kbd"))) nodes.push(n as Text);
   }
   for (const n of nodes) {
-    const next = datesIn(n.data);
+    const next = change(n.data);
     if (next !== n.data) n.data = next;
   }
 }

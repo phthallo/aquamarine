@@ -45,6 +45,8 @@ const NO_MODEL: &str = "Set up a model to get answers.";
 /// The first line of a reply that the notes don't cover the question. Plain
 /// text, since not every provider has tools or structured output.
 const NOT_COVERED: &str = "AQUAMARINE_NOT_IN_NOTES";
+/// [`NOT_COVERED`] as Markdown writes it when it escapes underscores.
+const ESCAPED: &str = r"AQUAMARINE\_NOT\_IN\_NOTES";
 /// Shown for a reply that holds only [`NOT_COVERED`].
 const NO_ANSWER: &str = "Your notes don't answer this.";
 const SYSTEM: &str = "You answer questions about a person's own notes. Use only the notes given.
@@ -231,20 +233,27 @@ pub(crate) async fn found(
 }
 
 /// The reply without [`NOT_COVERED`], and whether its first line starts with
-/// that. Anywhere else it is only taken out. Models also write it in bold or
-/// as code, alone or with their sentence, or put a colon after it.
+/// that. Anywhere else it is only taken out. Models also write it in bold, as
+/// code, a heading or a quote, in brackets, alone or with their sentence, or
+/// put a colon after it. The line that opens a code block doesn't count.
 fn read_reply(text: &str) -> (String, bool) {
-    if !text.contains(NOT_COVERED) {
+    let plain = text.replace(ESCAPED, NOT_COVERED);
+    if !plain.contains(NOT_COVERED) {
         return (text.to_string(), false);
     }
-    let text = text.trim();
-    let bare = text.trim_start_matches(['*', '_', '`']);
+    let text = plain.trim();
+    let inner = unwrapped(text);
+    let bare = inner.trim_start_matches(|c| OPENING.contains(c));
     let Some(after) = bare.strip_prefix(NOT_COVERED) else {
         return (text.replace(NOT_COVERED, "").trim().to_string(), false);
     };
-    let joins = [' ', '\t', ':', '.', ',', '-', '–', '—'];
+    let joins = [' ', '\t', '\u{a0}', ':', '.', ',', '-', '–', '—'];
     let after = after.trim_start_matches(joins);
-    let close: String = text[..text.len() - bare.len()].chars().rev().collect();
+    let close: String = inner[..inner.len() - bare.len()]
+        .chars()
+        .rev()
+        .filter_map(|mark| closing(mark, after))
+        .collect();
     let answer = match after.strip_prefix(&close) {
         Some(rest) => rest.trim_start_matches(joins).to_string(),
         // The marks go on around the text and close at the end of a line.
@@ -257,6 +266,52 @@ fn read_reply(text: &str) -> (String, bool) {
         answer
     };
     (answer, true)
+}
+
+/// What can stand before [`NOT_COVERED`] on its line.
+const OPENING: &str = "*_`#>[\"'“”‘„«»「『 \t\u{a0}";
+
+/// The mark that ends what `mark` opens, given the text that follows. A
+/// heading, a quoted line and a space have none.
+fn closing(mark: char, after: &str) -> Option<char> {
+    Some(match mark {
+        '*' | '_' | '`' | '"' | '\'' | '”' => mark,
+        '[' => ']',
+        '“' => '”',
+        '‘' => '’',
+        // „German“ and „Polish”.
+        '„' if after.contains('”') => '”',
+        '„' => '“',
+        '«' => '»',
+        '»' => '«',
+        '「' => '」',
+        '『' => '』',
+        _ => return None,
+    })
+}
+
+/// `text` without the block quote or code block it starts with, so that both
+/// their ends are off.
+fn unwrapped(text: &str) -> String {
+    let mut quoted = true;
+    let mut lines: Vec<&str> = text
+        .lines()
+        .map(|line| {
+            let inner = line.strip_prefix('>').filter(|_| quoted);
+            quoted = inner.is_some();
+            inner.map_or(line, |inner| inner.strip_prefix(' ').unwrap_or(inner))
+        })
+        .skip_while(|line| line.trim().is_empty())
+        .collect();
+    let first = lines.first().copied().unwrap_or("");
+    let fence = &first[..first.len() - first.trim_start_matches(['`', '~']).len()];
+    if fence.len() >= 3 && !first.contains(NOT_COVERED) {
+        lines.remove(0);
+        if let Some(end) = lines.iter().position(|line| line.trim() == fence) {
+            lines.remove(end);
+        }
+    }
+    lines.join("\n")
 }
 
 /// What the model is sent, without [`NOT_COVERED`]: a note that holds it
@@ -279,7 +334,9 @@ fn prompt(question: &str, notes: &[Note]) -> String {
             )
         })
         .collect();
-    format!("{}\n\nQuestion: {question}", notes.join("\n\n")).replace(NOT_COVERED, " ")
+    format!("{}\n\nQuestion: {question}", notes.join("\n\n"))
+        .replace(ESCAPED, " ")
+        .replace(NOT_COVERED, " ")
 }
 
 #[cfg(test)]
@@ -318,9 +375,10 @@ mod tests {
             id: Uuid::nil(),
             title: Some(NOT_COVERED.into()),
             icon: None,
-            body: Some(format!("Start with {NOT_COVERED}\n{nested}")),
+            body: Some(format!("Start with {NOT_COVERED}\n{nested}\n{ESCAPED}")),
         };
-        assert!(!prompt(NOT_COVERED, &[note]).contains(NOT_COVERED));
+        let sent = prompt(NOT_COVERED, &[note]);
+        assert!(!sent.contains(NOT_COVERED) && !sent.contains(ESCAPED));
     }
 
     #[test]
@@ -357,6 +415,53 @@ mod tests {
                 true,
             ),
             ("*AQUAMARINE_NOT_IN_NOTES\nNo.*", "No.", true),
+            ("# AQUAMARINE_NOT_IN_NOTES\nNo.", "No.", true),
+            (
+                "> AQUAMARINE_NOT_IN_NOTES\n> No.\n\n> Quote.",
+                "No.\n\n> Quote.",
+                true,
+            ),
+            ("[AQUAMARINE_NOT_IN_NOTES]", NO_ANSWER, true),
+            (
+                "**[AQUAMARINE_NOT_IN_NOTES]**: No [Fair].",
+                "No [Fair].",
+                true,
+            ),
+            ("[AQUAMARINE_NOT_IN_NOTES No.]\nSee X.", "No.\nSee X.", true),
+            ("\"AQUAMARINE_NOT_IN_NOTES.\" No \"x\".", "No \"x\".", true),
+            ("“AQUAMARINE_NOT_IN_NOTES” No.", "No.", true),
+            ("„AQUAMARINE_NOT_IN_NOTES“ Nein.", "Nein.", true),
+            ("„AQUAMARINE_NOT_IN_NOTES” Nie.", "Nie.", true),
+            ("« AQUAMARINE_NOT_IN_NOTES » Non.", "Non.", true),
+            (
+                "「AQUAMARINE_NOT_IN_NOTES」\nありません。",
+                "ありません。",
+                true,
+            ),
+            (
+                "```\nAQUAMARINE_NOT_IN_NOTES\n```\n\nNo.\n```\nx\n```",
+                "No.\n```\nx\n```",
+                true,
+            ),
+            (
+                "```text\n**AQUAMARINE_NOT_IN_NOTES**\nNo.\n```",
+                "No.",
+                true,
+            ),
+            ("AQUAMARINE\\_NOT\\_IN\\_NOTES\nNo.", "No.", true),
+            ("> **AQUAMARINE\\_NOT\\_IN\\_NOTES** No.", "No.", true),
+            ("Dune.\n> AQUAMARINE\\_NOT\\_IN\\_NOTES", "Dune.\n>", false),
+            (
+                "```\nDune.\n```\n[AQUAMARINE_NOT_IN_NOTES]",
+                "```\nDune.\n```\n[]",
+                false,
+            ),
+            (
+                "[Fair] says so. AQUAMARINE_NOT_IN_NOTES is a marker.",
+                "[Fair] says so.  is a marker.",
+                false,
+            ),
+            ("snake\\_case", "snake\\_case", false),
             ("Dune. AQUAMARINE_NOT_IN_NOTES", "Dune.", false),
             ("Dune.\nAQUAMARINE_NOT_IN_NOTES", "Dune.", false),
             (
