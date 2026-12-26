@@ -461,7 +461,7 @@ export class AiSession {
   // come first.
   private keepAction(action: AiAction) {
     if (action.moves) this.actions.delete(action.moves.id);
-    this.actions.set(action.id, action);
+    this.actions.set(action.id, withArguments(action));
   }
 
   // A run started elsewhere, such as a question asked in a note: the
@@ -995,7 +995,7 @@ export class AiSession {
     saved = [...saved, ...undoable];
     if (this.store.stale(generation)) return;
     const known = this.actions;
-    this.actions = new Map([...saved.reverse().filter((a) => !known.has(a.id)).map((a) => [a.id, a] as const), ...known]);
+    this.actions = new Map([...saved.reverse().filter((a) => !known.has(a.id)).map((a) => [a.id, withArguments(a)] as const), ...known]);
     this.store.changed();
     // Which of them the member put off on another device, for the counts.
     if (!again && this.proposals.length + this.replies.length) void import("./needs").then((m) => m.refreshNeeds(this.store));
@@ -1030,7 +1030,7 @@ export class AiSession {
       if (!left() || (!state.running && here() && !this.bulks.has(key))) this.bulks.set(key, state);
       this.store.changed();
     };
-    const put = (action: AiAction, now?: AiAction) => { if (now && here()) this.actions.set(action.id, now); };
+    const put = (action: AiAction, now?: AiAction) => { if (now && here()) this.actions.set(action.id, withArguments(now)); };
     const fail = (sent: AiAction[], e: unknown) => update({ failed: [...state.failed, ...sent.map((action) => ({ action, error: (e as Error).message || "That didn't work." }))] });
     update({});
     const decision = verb === "apply" ? "accept" : verb === "reject" ? "skip" : verb;
@@ -1245,6 +1245,9 @@ function labelsFor(labels: Record<string, string> | undefined, records: string[]
   const kept = Object.entries(labels || {}).filter(([ref]) => records?.includes(ref));
   return kept.length ? Object.fromEntries(kept) : undefined;
 }
+
+// A change can come without its arguments: it reads as one that names nothing.
+const withArguments = (action: AiAction): AiAction => (action.arguments ? action : { ...action, arguments: {} });
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : null);
 

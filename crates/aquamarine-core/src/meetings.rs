@@ -205,7 +205,8 @@ pub fn headed_meeting(body: &str, cx: &Context) -> bool {
 
 /// The line of `body` that has the decision `entry` in the section `heading`
 /// or one below it: the same words but for case, spacing, list marks and end
-/// punctuation.
+/// punctuation. `entry` is plain words, or words copied from a note with their
+/// backslashes.
 pub fn listed<'a>(body: &'a str, heading: &str, entry: &str, cx: &Context) -> Option<&'a str> {
     let lines: Vec<&str> = body.lines().collect();
     let sections = log::sections(&lines, cx);
@@ -221,14 +222,15 @@ pub fn listed<'a>(body: &'a str, heading: &str, entry: &str, cx: &Context) -> Op
             let items = s.entries.iter().map(|e| (e.start, e.end));
             items.chain(s.paragraphs.iter().map(|(start, end, _)| (*start, *end)))
         })
-        .find(|(start, end)| same_line(&lines[*start..*end].join(" "), entry))
+        .find(|(start, end)| {
+            let line = markdown::unescape(&lines[*start..*end].join(" "));
+            same_line(&line, entry) || same_line(&line, &markdown::unescape(entry))
+        })
         .map(|(start, _)| lines[start])
 }
 
 fn same_line(a: &str, b: &str) -> bool {
     let [(number_a, a), (number_b, b)] = [a, b].map(|text| {
-        // "10\. Mai" is how a note keeps "10. Mai" from being a list.
-        let text = &markdown::unescape(text);
         let words = unmarked(text);
         let marks = MARKS.find(text).map_or("", |m| m.as_str());
         let number: String = marks.chars().filter(char::is_ascii_digit).collect();
@@ -618,13 +620,15 @@ mod tests {
 
     #[test]
     fn a_decision_is_listed_only_in_the_same_words() {
-        let body = "## Decisions\n\n- Tickets cost 5 euros for every adult.\n* [ ] Ana runs\n  the desk\n1. Doors open at nine\n3. Mai: Hall B\n- 10\\. Mai: Probe\n\nWe meet weekly\n\n### Food\n\n- Lunch is free\n\n## Notes\n\n- We take Hall C\n";
+        let body = "## Decisions\n\n- Tickets cost 5 euros for every adult.\n* [ ] Ana runs\n  the desk\n1. Doors open at nine\n3. Mai: Hall B\n- 10\\. Mai: Probe\n- \\*\\*Hall B\\*\\* has C:\\\\plans\n\nWe meet weekly\n\n### Food\n\n- Lunch is free\n\n## Notes\n\n- We take Hall C\n";
         for (entry, wanted) in [
             ("- tickets  cost 5 euros for every ADULT", true),
             ("Ana runs the desk!", true),
             ("Doors open at nine", true),
             ("3. Mai: Hall B", true),
             ("10. Mai: Probe", true),
+            (r"10\. Mai: Probe", true),
+            (r"**Hall B** has C:\plans", true),
             ("We meet weekly.", true),
             ("Lunch is free", true),
             ("Tickets cost 8 euros for every adult", false),

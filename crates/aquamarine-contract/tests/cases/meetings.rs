@@ -547,7 +547,7 @@ fn keeps_newer_text(env: &Env) -> Outcome {
             "Children pay too.",
         ),
         entry("10. Mai: Probe", "Am 10. Mai proben wir."),
-        entry("12. Mai: Fest", "Am 12. Mai ist das Fest."),
+        entry("12. Mai: **Fest**", "Am 12. Mai ist das Fest."),
     ]);
     kim.run_now(2)?;
     answered(&model, 3, "has it already")?;
@@ -555,7 +555,7 @@ fn keeps_newer_text(env: &Env) -> Outcome {
     let now = kim.body(&note)?;
     let wanted = body.replace(
         "adult.\n",
-        "adult.\n- Tickets cost 8 euros for every adult\n- 3 May: doors open\n- 3 May: Ana has the keys\n- 10\\. Mai: Probe\n- 12\\. Mai: Fest\n",
+        "adult.\n- Tickets cost 8 euros for every adult\n- 3 May: doors open\n- 3 May: Ana has the keys\n- 10\\. Mai: Probe\n- 12\\. Mai: \\*\\*Fest\\*\\*\n",
     );
     expect("with each decision, the note reads", &now, now == wanted)
 }
