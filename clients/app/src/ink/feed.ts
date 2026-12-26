@@ -5,10 +5,11 @@ import type { Change } from "../types";
 
 export const INK_TYPES = new Set(["PageInk", "TaskInk", "EventInk", "DayInk", "RecordInk"]);
 
-type Listener = (change: Change) => void;
+type Listener = (change: Change | null) => void;
 const listeners = new Set<Listener>();
 
-export function inkChanged(change: Change) {
+// `null`: a full refresh passed over changes, and any ink may be among them.
+export function inkChanged(change: Change | null) {
   for (const f of listeners) f(change);
 }
 

@@ -205,9 +205,12 @@ export abstract class StoreSync extends StoreSession {
       this.takePages(pages);
       this.tellNotes();
       this.notesIn();
-      // The lists above hold no extension records, and the feed won't bring
-      // the ones before the new cursor.
-      if (me.cursor > this._cursor) this.recordsChanged();
+      // The lists above hold no extension records or ink, and the feed won't
+      // bring the ones before the new cursor.
+      if (me.cursor > this._cursor) {
+        this.recordsChanged();
+        inkChanged(null);
+      }
       this._cursor = me.cursor;
       this.dropLeftWorkspaces(me, this.accounts);
       this.accounts = me.accounts;
@@ -361,8 +364,13 @@ export abstract class StoreSync extends StoreSession {
         active = false;
         if (this.stale(generation)) return;
         // The server pruned the changes after this cursor, deletions among
-        // them: only a full refresh brings this device back in step.
-        if (feed.reset) {
+        // them: only a full refresh brings this device back in step. A tag's
+        // change doesn't bring what carries the tag. The cursor stays before
+        // it, so a refresh that fails is asked for again.
+        if (feed.reset || feed.changes.some((change) => change.type === "Tag" && change.action !== "created")) {
+          // The refresh doesn't read Needs you, which a change passed over
+          // may be about.
+          this.needsChanged();
           void this.refreshLater();
           return;
         }

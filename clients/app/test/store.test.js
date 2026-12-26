@@ -2,6 +2,9 @@ import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
 import { notesLinking, renameNote } from "../src/note_rename";
+// Loaded first: Vitest can hand a second import() of it a module that is
+// still loading, which a browser never does.
+import "../src/needs";
 import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 import searchDates from "../../../crates/aquamarine-core/src/dates/search_cases.json";
 
@@ -697,6 +700,24 @@ describe("sync", () => {
     await store.sync();
     await vi.waitFor(() => expect(store.tasks.size).toBe(0));
     expect(store.cursor).toBe(40);
+  });
+
+  it.each([["PATCH", ["house"]], ["DELETE", []]])("brings what a tag was on after a %s of the tag elsewhere, also when the first fetch fails", async (method, tags) => {
+    const server = fakeServer({ tasks: [{ id: "t1", title: "Buy milk", status: "todo", tags: ["home"] }] });
+    let failing = false;
+    const fetch = (url, init) => (failing && String(url).includes("/routines") ? Promise.reject(new TypeError("fetch failed")) : server.fetch(url, init));
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await server.fetch("https://s/api/v1/settings/tags/home", { method, body: JSON.stringify({ name: "house" }) });
+    server.change("Tag", { id: "home" }, method === "DELETE" ? "deleted" : "updated");
+    failing = true;
+    await store.sync();
+    await store.idle();
+    expect(store.tasks.get("t1").tags).toEqual(["home"]);
+    failing = false;
+    await store.sync();
+    await store.idle();
+    expect(store.tasks.get("t1").tags).toEqual(tags);
   });
 
   it("drops a kept page body on refresh when the page changed elsewhere", async () => {

@@ -260,6 +260,37 @@ describe("the views of Lists as tabs", () => {
     await vi.waitFor(() => expect(location.hash).toBe("#/tag/chores"));
   });
 
+  it("follows a tag renamed elsewhere from its All tab, in the main view and in a pane", async () => {
+    const { store, server, root, tabs } = await lists("#/tasks/list", (s) => { table(s, "Home tasks", { status: "open", tag: "home" }); });
+    location.hash = "#/tag/home";
+    const names: string[] = [];
+    const pane = tagScreen(store, nav, "home", { onRename: (name) => names.push(name) });
+    await vi.waitFor(() => expect([root, pane.el].map((el) => el.querySelector<HTMLInputElement>(".tag-edit input")?.value)).toEqual(["home", "home"]));
+    await server.fetch("https://s/api/v1/settings/tags/home", { method: "PATCH", body: JSON.stringify({ name: "house" }) });
+    server.change("Tag", { id: "home" });
+    await store.sync();
+    await vi.waitFor(() => expect([location.hash, root.querySelector("h1")!.textContent, texts(root, ".section .title")]).toEqual(["#/tag/house", "#house", ["Buy milk"]]));
+    expect(tabs()[0]).toBe("All (chosen)");
+    await vi.waitFor(() => expect([names, pane.el.querySelector("h1")!.textContent, pane.el.querySelector<HTMLInputElement>(".tag-edit input")!.value]).toEqual([["house"], "#house", "house"]));
+    pane.dispose?.();
+  });
+
+  it("keeps a name being typed when another tag changes", async () => {
+    const { store, server, root } = await lists("#/tasks/list");
+    location.hash = "#/tag/home";
+    const field = await vi.waitFor(() => root.querySelector<HTMLInputElement>(".tag-edit input") ?? Promise.reject(new Error("no field")));
+    field.focus();
+    fireEvent.input(field, { target: { value: "home-reno" } });
+    const reads = () => server.state.requests.filter((r) => r.path === "/settings/tags" && r.method === "GET").length;
+    const before = reads();
+    server.change("Tag", { id: "work" });
+    await store.sync();
+    await vi.waitFor(() => expect(reads()).toBeGreaterThan(before));
+    await store.idle();
+    await new Promise((done) => setTimeout(done, 20));
+    expect(field.value).toBe("home-reno");
+  });
+
   it("follows the rename in a pane, and leaves the address of the main view", async () => {
     const { store } = await lists("#/tasks/list", (s) => { table(s, "Home tasks", { status: "open", tag: "home" }); });
     const names: string[] = [];
@@ -275,11 +306,12 @@ describe("the views of Lists as tabs", () => {
   it("puts Filter and Display in More where they don't fit, and + and the view's menu after them", async () => {
     // What is left for the tabs once the row has moved controls into More.
     let left = [20, 60, 90];
+    let tabWidth = 44;
     const step = (el: Element) => Number(el.closest<HTMLElement>(".view-tabs")?.dataset.fold ?? 0);
     const spies = [
       vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return left[step(this)] ?? 0; }),
       vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) { return Math.max(44, left[step(this)] ?? 0); }),
-      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 44, 32))
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, tabWidth, 32))
     ];
     try {
       const { root, choose, store } = await lists("#/tasks/list", (s) => { table(s, "Mine", { status: "open", tag: "work" }); });
@@ -301,6 +333,26 @@ describe("the views of Lists as tabs", () => {
       more.focus();
       fireEvent.keyDown(more, { key: "Enter" });
       await vi.waitFor(() => expect(texts(document.body, "[role=menuitem]").slice(-5)).toEqual(["Filter", "Display", "New view", "New project", "Mine actions"]));
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+
+      // A longer name keeps the buttons beside it only while it has 96 px.
+      const row = root.querySelector<HTMLElement>(".view-tabs")!;
+      const refit = async (widths: number[], fold: string) => {
+        left = widths;
+        document.documentElement.dataset.refit = String(widths);
+        await vi.waitFor(() => expect(row.dataset.fold).toBe(fold));
+        return row.querySelector<HTMLElement>("[role=tablist]")!.style.getPropertyValue("--tab-room");
+      };
+      tabWidth = 180;
+      expect(await refit([96, 130, 160], "0")).toBe("96px");
+      const filter = row.querySelector<HTMLElement>(".filter-btn")!;
+      filter.focus();
+      expect(document.activeElement).toBe(filter);
+      row.querySelector<HTMLElement>(".view-controls")!.style.visibility = "hidden";
+      expect(await refit([95, 130, 160], "1")).toBe("130px");
+      expect(document.activeElement).toBe(more);
+      expect(await refit([95, 95, 95, 60], "3")).toBe("60px");
+      expect(await refit([200, 200, 200], "0")).toBe("");
     } finally {
       for (const spy of spies) spy.mockRestore();
       delete document.documentElement.dataset.refit;

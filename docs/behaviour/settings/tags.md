@@ -60,7 +60,7 @@ Renaming or deleting also rewrites note bodies and task titles (`crates/aquamari
 
 ## The tag's own page
 
-`tag/<name>` has one row of tabs under the heading "#<name>". "All" has the tag's name, colour and "Delete tag", then everything that carries the tag: tasks, notes, events and extension records. After it come the member's [saved views](../tasks/saved-views.md) narrowed to the tag, and "+" ("Add a view"), whose new view is narrowed to it. A view opens at `tag/<name>/view/<id>`; in a pane it opens in the pane. When another device renames the tag while a view is open, the page of the new name opens with the same view.
+`tag/<name>` has one row of tabs under the heading "#<name>". "All" has the tag's name, colour and "Delete tag", then everything that carries the tag: tasks, notes, events and extension records. After it come the member's [saved views](../tasks/saved-views.md) narrowed to the tag, and "+" ("Add a view"), whose new view is narrowed to it. A view opens at `tag/<name>/view/<id>`; in a pane it opens in the pane. When the tag is renamed in another pane or on another device, the page takes the new name, with the same tab open.
 
 ## Modifiers
 
@@ -98,7 +98,7 @@ After any of these the user is left on the Tags tab, with the list as the last a
 
 **Encryption.** None. Tags are stored readable even in an encrypted workspace.
 
-**Offline and sync.** Not queued. Offline, the tab shows an error or the list it already read. After a change is accepted, other devices read the tag list again at their next sync.
+**Offline and sync.** Not queued. Offline, the tab shows an error or the list it already read. After a change is accepted, other devices fetch everything again at their next sync, because the change feed names the tag but not every record that carries it. If that fetch fails, the sync after it tries again.
 
 **Other devices and members.** Everyone shares the tags. Other devices' chips change colour and name within about 30 seconds.
 

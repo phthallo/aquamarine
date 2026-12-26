@@ -2,7 +2,7 @@
 // sandboxed frame whose forms and buttons come back as the view's actions.
 // As with widgets, nothing that loads a remote resource survives the
 // cleaning.
-import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount, Show } from "solid-js";
 import DOMPurify from "dompurify";
 import { useStore, mountScreen } from "../solid";
 import type { Store } from "../store";
@@ -25,7 +25,7 @@ import { setPlaced } from "./placed";
 import { slotsOf, suggestedRows, type FrameSlot, type Row } from "./suggest";
 import { tagRoute, viewRoute } from "../screens/routes";
 import { CollectionActions, collectionPanel, CollectionTabs, listedViews, listTabId, listTabs, underTabs } from "../screens/collection_tabs";
-import { openFromTab, stayHere, type Pick } from "../views/generic/view_tabs";
+import { OpenView, openFromTab, stayHere, type Pick, type RowSlot } from "../views/generic/view_tabs";
 import { COLLECTIONS } from "../screens/nav";
 import { parseExtRoute } from "../ext_routes";
 import { screenUrl } from "../app_links";
@@ -88,8 +88,17 @@ export function viewNotice(t: ViewToast, run: (() => Promise<unknown>) | null, c
 // Builds the screen for an extension's view (ext_routes.ts). Which view a
 // route's second part names is read again when the extension's views become
 // known, such as once it starts on a new device.
-export function extensionViewScreen(store: Store, nav: Nav, route: string, main = false): Screen {
+// `saved`: the saved view open at the start in a pane, which has no address and
+// hears of each change through `onSaved`.
+export interface CollectionPane { saved?: string | undefined; onSaved?: (id: string | null) => void }
+export function extensionViewScreen(store: Store, nav: Nav, route: string, main = false, pane: CollectionPane = {}): Screen {
   const [shown, setShown] = createSignal(route);
+  const [saved, setSaved] = createSignal(pane.saved ?? null);
+  const openSaved = (id: string | null) => {
+    if (id === saved()) return;
+    setSaved(id);
+    pane.onSaved?.(id);
+  };
   let painted!: () => void;
   const ready = new Promise<void>((resolve) => { painted = resolve; });
   let at = parseExtRoute(route);
@@ -100,7 +109,7 @@ export function extensionViewScreen(store: Store, nav: Nav, route: string, main 
       equals: (a, b) => a.extensionId === b.extensionId && a.viewId === b.viewId && a.path === b.path
     });
     createEffect(() => { at = read(); });
-    return <ExtensionView store={store} nav={nav} extensionId={read().extensionId} viewId={read().viewId} path={read().path} main={main} onPainted={painted} />;
+    return <ExtensionView store={store} nav={nav} extensionId={read().extensionId} viewId={read().viewId} path={read().path} main={main} setPath={(path) => setShown(viewRoute(at.extensionId, at.viewId, path))} saved={saved()} setSaved={openSaved} onPainted={painted} />;
   }, "page ext-view");
   // Another path of the same view renders into the same frame, so the old
   // content stays until the new one replaces it.
@@ -121,7 +130,7 @@ function typing(target: EventTarget | null) {
 
 // `onPainted` runs once the view has something to show: the frame's first
 // drawn render or an error.
-function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; viewId: string; path: string; main: boolean; onPainted?: () => void }) {
+function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; viewId: string; path: string; main: boolean; setPath: (path: string) => void; saved: string | null; setSaved: (id: string | null) => void; onPainted?: () => void }) {
   const store = useStore(props.store);
   const [html, setHtml] = createSignal<string | null>(null);
   const [error, setError] = createSignal<string | null>(null);
@@ -208,12 +217,12 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   const missingName = () => (store(), host()?.missingName(props.extensionId));
   createEffect(() => { if (error()) props.onPainted?.(); });
 
-  // In the main view, the list of a view that a `listing` names has the tabs
-  // of Collections above it. They go away once the frame has drawn a record
+  // The list of a view that a `listing` names has the tabs of Collections
+  // above it. They go away once the frame has drawn a record
   // or a form, and come back once it has drawn the list, so nothing moves
   // before the page changes.
   const listed = createMemo(() => {
-    const at = props.main && entry();
+    const at = entry();
     return at ? listedViews(props.store).find((v) => v.extensionId === at.extensionId && v.id === at.id) ?? null : null;
   }, null, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   let posted = { path: props.path, tabs: listTabs("", "") };
@@ -223,9 +232,15 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   const ownTabs = createMemo<ReturnType<typeof listTabs>>((before) => (drawn().tabs.length || !drawn().path ? drawn().tabs : before.map((t) => ({ ...t, count: "" }))), [], { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   const pathShown = () => (error() ? props.path : drawn().path);
   const isList = (path: string) => !path || ownTabs().some((t) => t.path === path);
-  const tabbed = () => (isList(pathShown()) ? listed() : null);
+  const tabbed = () => (props.saved || isList(pathShown()) ? listed() : null);
+  const tabsId = props.main ? "collection" : `collection-${createUniqueId()}`;
+  const [rowSlot, setRowSlot] = createSignal<RowSlot>();
+  const chosenTab = () => props.saved ?? listTabId(pathShown());
   const pickTab = (path: string, how: Pick) => {
-    if (how.replace) openFromTab(props.nav, viewRoute(props.extensionId, props.viewId, path), how);
+    if (!props.main) {
+      props.setSaved(null);
+      props.setPath(path);
+    } else if (how.replace) openFromTab(props.nav, viewRoute(props.extensionId, props.viewId, path), how);
     else {
       stayHere();
       if (path !== props.path) goTo(path);
@@ -234,7 +249,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   // Off since before this screen opened. Its views aren't known then, so a view
   // not named after the extension reads as the first part of the path.
   const listedOff = createMemo(() => {
-    if (!props.main || entry() || arriving()) return undefined;
+    if (entry() || arriving()) return undefined;
     return Object.entries(host()?.installed.get(props.extensionId)?.manifest.collections ?? {})
       .flatMap(([key, c]) => (c.listing && [props.viewId, props.path.split("/")[0]].includes(c.listing.view) ? [[key, c.listing] as const] : []))[0];
   }, undefined, { equals: (a, b) => a?.[1] === b?.[1] });
@@ -244,7 +259,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   createEffect(() => {
     store();
     if (listed()) wasListed = true;
-    else if (wasListed && !props.store.stale(opened) && !keptViews(props.store).some((v) => v.extensionId === props.extensionId)) replaceHash(COLLECTIONS.route);
+    else if (props.main && wasListed && !props.store.stale(opened) && !keptViews(props.store).some((v) => v.extensionId === props.extensionId)) replaceHash(COLLECTIONS.route);
   });
 
   // The view's paths this tab went through, newest last. Going to the path
@@ -614,14 +629,17 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     <>
     <Show when={tabbed()}>{(view) => (
       <CollectionTabs store={props.store} nav={props.nav} extensionId={view().extensionId} collection={view().listing.collection} label={view().listing.name} route={viewRoute(view().extensionId, view().id)}
-        tabs={ownTabs()} value={listTabId(pathShown())} onPick={pickTab}>
+        id={tabsId} tabs={ownTabs()} value={chosenTab()} onPick={pickTab} onSaved={props.main ? undefined : props.setSaved} controls={setRowSlot}>
         <CollectionActions store={props.store} nav={props.nav} view={view()} onNew={goTo} />
       </CollectionTabs>
     )}</Show>
     <Show when={listedOff()}>{(off) => (
-      <CollectionTabs store={props.store} nav={props.nav} extensionId={props.extensionId} collection={off()[0]} label={off()[1].name} route={viewRoute(props.extensionId, props.viewId)} />
+      <CollectionTabs store={props.store} nav={props.nav} extensionId={props.extensionId} collection={off()[0]} label={off()[1].name} route={viewRoute(props.extensionId, props.viewId)}
+        id={tabsId} value={props.saved ?? undefined} onPick={props.main ? undefined : pickTab} onSaved={props.main ? undefined : props.setSaved} controls={setRowSlot} />
     )}</Show>
-    <div ref={body} class="ext-view-body" {...(tabbed() ? collectionPanel(listTabId(pathShown())) : listedOff() ? collectionPanel() : {})} aria-busy={busy() ? "true" : undefined}>
+    <Show when={(tabbed() || listedOff()) && props.saved}>{(id) => <div {...collectionPanel(tabsId, id())}><OpenView store={props.store} nav={props.nav} id={id()} slot={rowSlot()} /></div>}</Show>
+    {/* Hidden, not taken out: a frame that leaves the page loads again. */}
+    <div ref={body} class="ext-view-body" hidden={!!(tabbed() || listedOff()) && !!props.saved} {...(props.saved ? {} : tabbed() ? collectionPanel(tabsId, chosenTab()) : listedOff() ? collectionPanel(tabsId) : {})} aria-busy={busy() ? "true" : undefined}>
       <Show when={error()}><div class="ext-error" role="alert">{error()}</div></Show>
       {/* Code is installed per device; turning it on is synced. */}
       <Show when={entry()} fallback={

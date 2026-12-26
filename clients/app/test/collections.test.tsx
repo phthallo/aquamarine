@@ -353,6 +353,37 @@ describe("the Collections screen", () => {
     await vi.waitFor(() => expect(at()).toEqual(["#/ext/films/library/seen", ["All", "Seen 2 (chosen)", "Reels"], 1, "seen"]));
   });
 
+  it("has the one row of tabs in a pane too, and keeps the view that is open there", async () => {
+    const layout = { tabs: [{ route: "collections" }], root: { type: "split", dir: "row", sizes: [1, 1], children: [{ type: "main" }, { type: "leaf", active: 0, widgets: [{ kind: "screen", route: "ext/films/library" }] }] } };
+    const { store } = await collections([record("films", day(1), { name: "Harbour Lights", format: "reel" })], { listTabs: true, before: async (server, s) => {
+      await withViews({ v1: REELS })(server, s);
+      await s.updatePreferences({ layout });
+    } });
+    const pane = () => document.querySelector<HTMLElement>('[data-kind="screen"] .widget-body')!;
+    const tab = (name: string) => [...pane().querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent!.trim() === name)!;
+    const shows = () => [
+      [...pane().querySelectorAll("[role=tab]")].map((t) => `${t.textContent!.trim()}${t.getAttribute("aria-selected") === "true" ? " (chosen)" : ""}`),
+      pane().querySelectorAll(".tab-row").length,
+      [...pane().querySelectorAll("[role=tabpanel]:not([hidden]) :is(.gview-open, #reels p)")].map((el) => el.textContent)
+    ];
+    const kept = () => (store.preferences.layout as typeof layout & { root: { children: { widgets: { view_id?: string }[] }[] } }).root.children[1]!.widgets[0]!.view_id;
+    await vi.waitFor(() => expect(shows()).toEqual([["All (chosen)", "Seen 1", "Reels"], 1, ["every"]]));
+    tab("Seen 1").click();
+    await vi.waitFor(() => expect(shows()).toEqual([["All", "Seen 1 (chosen)", "Reels"], 1, ["seen"]]));
+    tab("Reels").focus();
+    tab("Reels").click();
+    await vi.waitFor(() => expect(shows()).toEqual([["All", "Seen 1", "Reels (chosen)"], 1, ["Harbour Lights"]]));
+    expect([document.activeElement, location.hash]).toEqual([tab("Reels"), "#/collections"]);
+    await vi.waitFor(() => expect(kept()).toBe("v1"));
+
+    // Drawn again, it opens where it was; deleted on another device, it goes to All.
+    await store.updatePreferences({ layout: { ...(store.preferences.layout as object) } });
+    await vi.waitFor(() => expect(shows()).toEqual([["All", "Seen 1", "Reels (chosen)"], 1, ["Harbour Lights"]]));
+    await store.updatePreferences({ saved_views: {} });
+    await vi.waitFor(() => expect(shows()).toEqual([["All (chosen)", "Seen 1"], 1, ["every"]]));
+    await vi.waitFor(() => expect(kept()).toBeUndefined());
+  });
+
   it("keeps a saved view's settings while its extension is off", async () => {
     // The list has a name of its own, apart from the collection's key.
     const { name } = FILMS.listing;

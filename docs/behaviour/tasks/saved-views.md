@@ -49,7 +49,7 @@ A view that isn't on this device says "This view was deleted" once the server ha
 
 Delete removes the view and stops its feed, and the notice offers Undo, which restores both. A feed restored this way keeps its old link. When the deleted view is open in a row of tabs, the row's first tab opens in its place. When another device deleted it, the app also says "<name> was deleted".
 
-When a tag is renamed, the views narrowed to it follow. Renamed on its own page, that page takes the new name in place, with its tabs and the focus where they were; in a pane the main view's address stays. A view open on the tag's page stays open on the page of the new name, also when another device renamed the tag.
+When a tag is renamed, the views narrowed to it follow. Renamed on its own page, that page takes the new name in place, with its tabs and the focus where they were; in a pane the main view's address stays. A view open on the tag's page stays open on the page of the new name, also when another device renamed the tag. On "All" the page takes the new name too when the tag is renamed in another pane or on another device, once this device has synced.
 
 ## Calendar feed
 
@@ -77,7 +77,7 @@ The settings live in one "Display" menu (option C). Two other options were drawn
 
 ## Limits
 
-- The row of tabs is one line in both looks. What doesn't fit goes under "More", and the chosen tab always shows. In a narrow pane Filter and Display go under "More" as items that open the same panels, with a dot on "More" and on the item while a filter is on. In a narrower one "New view" ("Add a view" on a tag's page or a collection) and the view's ⋯ menu go there too, and in the narrowest "More" shows only its arrow. A name is cut at 220 px, or sooner in a narrow pane; its tooltip has it whole.
+- The row of tabs is one line in both looks. What doesn't fit goes under "More", and the chosen tab always shows. Once a longer chosen name would get less than 96 px, Filter and Display go under "More" as items that open the same panels, with a dot on "More" and on the item while a filter is on. Where that is not enough, "New view" ("Add a view" on a tag's page or a collection) and the view's ⋯ menu go there too, and last "More" shows only its arrow. The focus moves to "More" from a button that goes there. A name is cut at 220 px, or sooner where the row has less room, all of which it takes; its tooltip has it whole.
 - 100 saved views per member, and 60,000 characters for all of them together.
 - A board or chart shows 30 groups; the rest join one "Other" group, which takes no drops.
 - Rows show 50 at a time, with "Show more".

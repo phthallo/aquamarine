@@ -48,8 +48,7 @@ function menuOf(store: Store, nav: Nav, view: ListedView): MenuEntry[] {
 const openInNewTab = (nav: Nav, route: string) => ({ label: "Open in new tab", glyph: PanelTop, run: () => nav.openTab(route) });
 
 const ALL = "all";
-const TABS = "collection";
-export const collectionPanel = (value = ALL) => viewPanel(TABS, value);
+export const collectionPanel = (id: string, value = ALL) => viewPanel(id, value);
 
 // A tab an extension's list has of its own, such as Unread in Saved.
 export interface ListTab { path: string; label: string; icon: string; count: string; disabled: boolean }
@@ -116,7 +115,8 @@ export function CollectionHead(props: { store: Store; nav: Nav; current: string;
 
 // One collection's heading, and the row of its list, the `tabs` its extension
 // gives that list, and its saved views. `value` is the id of the chosen tab.
-export function CollectionTabs(props: { store: Store; nav: Nav; extensionId: string; collection: string; label: string; route: string; tabs?: ListTab[] | undefined; value?: string | undefined; onPick?: ((path: string, how: Pick) => void) | undefined; controls?: (slot: RowSlot) => void; children?: JSX.Element }) {
+// In a pane `onSaved` opens a saved view there.
+export function CollectionTabs(props: { store: Store; nav: Nav; id: string; extensionId: string; collection: string; label: string; route: string; tabs?: ListTab[] | undefined; value?: string | undefined; onPick?: ((path: string, how: Pick) => void) | undefined; onSaved?: ((id: string) => void) | undefined; controls?: (slot: RowSlot) => void; children?: JSX.Element }) {
   const store = useStore(props.store);
   const source = (): ViewSource => ({ kind: "records", extension: props.extensionId, collection: props.collection });
   const views = createMemo(() => (store(), savedViews(props.store).filter((v) => sameSource(v.source, source()))));
@@ -131,12 +131,13 @@ export function CollectionTabs(props: { store: Store; nav: Nav; extensionId: str
   const pick = (id: string, how: Pick) => {
     const path = pathOf(id);
     if (path !== null && props.onPick) props.onPick(path, how);
+    else if (path === null && props.onSaved) props.onSaved(id);
     else openFromTab(props.nav, routeOf(id), how);
   };
   return (
     <>
       <CollectionHead store={props.store} nav={props.nav} current={props.route} label={props.label}>{props.children}</CollectionHead>
-      <ViewTabs store={props.store} nav={props.nav} id={TABS} label={props.label} own={own()} views={views()} value={props.value ?? ALL}
+      <ViewTabs store={props.store} nav={props.nav} id={props.id} label={props.label} own={own()} views={views()} value={props.value ?? ALL}
         onPick={pick} onNewTab={(id) => props.nav.openTab(routeOf(id))}
         sources={[source()]} preset={() => ({ source: source() })} controls={(slot) => props.controls?.(slot)} />
     </>

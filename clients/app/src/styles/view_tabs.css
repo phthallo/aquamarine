@@ -1,13 +1,11 @@
 /* The row of saved views (views/generic/view_tabs.tsx). It is one line in both
    looks, and what doesn't fit is in More. */
 .view-tabs { --drop-gap: 4px; position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 12px; }
-.view-tabs > .tab-row { flex: 1 1 0; align-items: center; min-width: 0; margin: 0; container-type: inline-size; }
+.view-tabs > .tab-row { flex: 1 1 0; align-items: center; min-width: 0; margin: 0; }
 .view-tabs .tab-row .tab-label { -webkit-line-clamp: 1; overflow-wrap: normal; word-break: break-all; }
 /* A long name leaves room for the tabs beside it, and in a narrow pane for More
-   and +, `--beside` wide; its tooltip has it whole. A percentage here would
-   widen the list. */
-.view-tabs { --beside: 132px; }
-.view-tabs .tab-row [role="tab"] { max-width: clamp(44px, 100cqi - var(--beside), 220px); }
+   and what follows (--tab-room, set by ui/tab_row.js); its tooltip has it whole. */
+.view-tabs .tab-row [role="tab"] { max-width: min(220px, var(--tab-room, 220px)); }
 .view-tabs :is([role="tab"], [role="menuitem"]) > .dot { flex: none; }
 .view-add { flex: none; color: var(--ink-3); }
 .view-controls, .view-tools, .view-slot, .view-slot > div { display: flex; flex: none; align-items: center; gap: 6px; }
@@ -15,8 +13,9 @@
 /* Controls that are in More instead (data-fold, set by ui/tab_row.js). They
    keep their size and place, for the panels they open and to be measured. */
 .view-tabs:not([data-fold="0"]) .view-tools, .view-tabs:is([data-fold="2"], [data-fold="3"]) :is(.view-controls, .view-add) { position: absolute; right: 0; visibility: hidden; }
-.view-tabs[data-fold="2"] { --beside: 92px; }
-.view-tabs[data-fold="3"] { --beside: 48px; }
+/* The dot is for the filters in More. Left over from a later step, it would
+   take room as the first one is measured. */
+.view-tabs[data-fold="0"] .tab-more .presence-dot { display: none; }
 .view-tabs[data-fold="3"] .tab-more-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .view-tabs[data-fold="3"] .tab-more > button { justify-content: center; width: 44px; padding-inline: 0; }
 :root[data-tab-look="tiles"] .view-tabs { --drop-gap: 8px; }
@@ -24,5 +23,5 @@
 :root[data-tab-look="tiles"] .view-tabs > .tab-row:not([data-look="text"]) > [role="tablist"] { display: flex; flex: 0 1 auto; }
 :root[data-tab-look="tiles"] .view-tabs > .tab-row:not([data-look="text"]) > .tab-more:not([hidden]) { display: block; }
 :root[data-tab-look="tiles"] .view-tabs > .tab-row:not([data-look="text"]) > .tab-more > button { min-height: 44px; }
-@media (pointer: coarse) { .view-tabs:is([data-fold="0"], [data-fold="1"]) { --beside: 144px; } .view-tabs .tab-row [role="tab"] { min-width: 44px; justify-content: center; } .view-tabs :is(.view-add, .view-controls button) { min-width: 44px; min-height: 44px; } }
+@media (pointer: coarse) { .view-tabs .tab-row [role="tab"] { min-width: 44px; justify-content: center; } .view-tabs :is(.view-add, .view-controls button) { min-width: 44px; min-height: 44px; } }
 [role="tabpanel"] > .vfilter { margin-top: 0; }

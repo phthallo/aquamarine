@@ -200,6 +200,25 @@ describe("ink", () => {
     saveHandwriting(false);
   });
 
+  it.each(["with a tag's change", "that the server no longer lists"])("brings ink changed elsewhere %s to an open note", async (how) => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage(signedIn), { fetch: server.fetch });
+    const row = (id: string) => ({ id, user_id: "u1", target_kind: "page", target_id: "p1", field: "body", data: DATA, ciphertext: null, key_version: null });
+    server.state.ink = [row("erased"), row("kept")];
+    await store.refresh();
+    const groups = inkCache(store).groups({ kind: "page", id: "p1" });
+    await vi.waitFor(() => expect(groups().map((g) => g.id)).toEqual(["erased", "kept"]));
+
+    server.state.ink = [row("kept"), row("new")];
+    server.change("PageInk", { id: "erased" }, "deleted");
+    server.change("PageInk", row("new"), "created");
+    if (how === "with a tag's change") server.change("Tag", { id: "home" });
+    else Object.assign(server.state, { prunedBelow: server.state.cursor });
+    await store.sync();
+    await store.idle();
+    await vi.waitFor(() => expect(groups().map((g) => g.id)).toEqual(["kept", "new"]));
+  });
+
   describe("until the server has it", () => {
     const kept = memoryIdb();
     const open: { store: Store; cache: ReturnType<typeof inkCache> }[] = [];
