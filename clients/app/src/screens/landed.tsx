@@ -23,7 +23,7 @@ const dayAt = (store: Store, at: string) => dayOf(new Date(at), store.timezone);
 export function LandedSheet(props: { store: Store; nav: Pick<Nav, "go" | "task">; landed: Landed | null; onClose: () => void; avoid?: () => Element | undefined }) {
   const store = useStore(props.store);
   const today = () => store().today?.date || undefined;
-  const task = (id: string): Task | undefined => (store(), props.store.tasks.get(props.store.serverId(id)) ?? props.store.tasks.get(id));
+  const task = (id: string): Task | undefined => (store(), props.store.knownTask(props.store.serverId(id)) ?? props.store.knownTask(id));
   // The tasks that are still there.
   const ids = (l: Landed) => (l.kind === "task" ? l.ids.filter(task) : []);
   const many = (l: Landed) => ids(l).length > 1;
@@ -64,7 +64,7 @@ export function LandedSheet(props: { store: Store; nav: Pick<Nav, "go" | "task">
           <Match when={l().kind === "event" && l()}>{(e) => <EventFields store={props.store} attrs={(e() as Extract<Landed, { kind: "event" }>).attrs} />}</Match>
           <Match when={many(l())}>
             <ul class="landed-list">
-              <For each={ids(l())}>{(id) => <li>{task(id)?.title}<Show when={task(id)?.due_on}>{(d) => <span class="muted"> · {fmtDay(d(), today())}</span>}</Show></li>}</For>
+              <For each={ids(l())}>{(id) => <li classList={{ sub: !!task(id)?.parent_id }}>{task(id)?.title}<Show when={task(id)?.due_on}>{(d) => <span class="muted"> · {fmtDay(d(), today())}</span>}</Show></li>}</For>
             </ul>
           </Match>
           <Match when={task(ids(l())[0])}>{(t) => <TaskFields store={props.store} task={t()} />}</Match>

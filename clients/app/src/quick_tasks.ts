@@ -1,13 +1,30 @@
 // What an entry's checkbox lines became, loaded only when it is needed: capture.ts is loaded at startup.
 import { taskLines, type CaptureMessage } from "./capture";
+import { taskAttrs } from "./composer_readings";
 import { isoDate } from "./format";
+import { parseLine, taskLinesOf } from "./quick_parse";
 import { decisionsRead, recordDecision, removeDecisions, UNDONE_LINE } from "./suggest_decisions";
 import type { Store } from "./store";
-import type { Task } from "./types";
+import type { JournalSource, Parsed, Task } from "./types";
 
 // The server refuses text that ends in half an emoji.
 const cut = (text: string) => text.slice(0, 500).replace(/[\uD800-\uDBFF]$/, "");
 const undoneKey = (line: string) => UNDONE_LINE + cut(line.toLowerCase());
+
+// Makes a task of each checkbox line of `text`, an indented one as a subtask,
+// and answers their ids. The server reads a top line. A capture can't name a
+// parent, so this device reads the others as the server would.
+export async function addLines(store: Store, text: string, from?: JournalSource) {
+  const lines = await Promise.all(taskLinesOf(text).map(async ({ text, under }) => ({
+    text, under, attrs: under == null ? null : taskAttrs(await parseLine(store, text).catch(() => ({ title: text, tags: [], priority: 0 } as unknown as Parsed)))
+  })));
+  const ids: string[] = [];
+  for (const { text, under, attrs } of lines) {
+    const made = attrs ? await store.createTask({ ...attrs, parent_id: ids[under!], ...(from && { page_id: from.pageId, source_anchor: from.anchor }) }) : (await store.capture(text, from))[0];
+    ids.push(made.id);
+  }
+  return ids;
+}
 
 // The ids of the tasks made from the lines of `text`, after a restart too.
 // That can lose the id that the server or Redo gave a task, so a task in
@@ -18,10 +35,12 @@ export function foundAgain(store: Store, quick: string[], text: string, made: Ta
   const ids = quick.map((id) => store.serverId(id));
   // One whose create still waits can be in the outbox only.
   for (const e of store.outbox) {
-    if (e.kind !== "capture" || !ids.includes(e.id) || store.tasks.has(e.id) || store.outbox.some((d) => d.kind === "task.delete" && d.id === e.id)) continue;
-    store.tasks.set(e.id, { id: e.id, title: e.text, status: "inbox", position: 1e9, tags: [], page_id: e.from?.pageId ?? null, source_anchor: e.from?.anchor ?? null } as unknown as Task);
+    if ((e.kind !== "capture" && e.kind !== "task.create") || !ids.includes(e.id) || store.knownTask(e.id) || store.outbox.some((d) => d.kind === "task.delete" && d.id === e.id)) continue;
+    const parent = e.kind === "task.create" && e.attrs.parent_id;
+    if (parent) store.subtasks.set(parent, [...(store.subtasks.get(parent) ?? []), { status: "inbox", position: 1e9, tags: [], ...e.attrs, id: e.id } as Task]);
+    if (e.kind === "capture") store.tasks.set(e.id, { id: e.id, title: e.text, status: "inbox", position: 1e9, tags: [], page_id: e.from?.pageId ?? null, source_anchor: e.from?.anchor ?? null } as unknown as Task);
   }
-  const lost = ids.map((id, i) => (!store.tasks.has(id) && lines[i]?.toLowerCase()) || "");
+  const lost = ids.map((id, i) => (!store.knownTask(id) && lines[i]?.toLowerCase()) || "");
   for (const { id, title } of made) {
     if (ids.includes(id)) continue;
     const words = title.toLowerCase().split(/\s+/);
@@ -40,11 +59,6 @@ export async function loadNested(store: Store, { run, quick }: CaptureMessage) {
   for (const { tool, status, arguments: { id, parent_id } } of run?.actions ?? []) {
     if (tool === "tasks_update" && status === "applied" && quick.includes(String(id)) && typeof parent_id === "string") await store.loadSubtasks(parent_id);
   }
-}
-
-export function isGone(store: Store, id: string) {
-  const now = store.serverId(id);
-  return !store.tasks.has(now) && ![...store.subtasks.values()].flat().some((t) => t.id === now);
 }
 
 // The line whose task was undone stays in the note, which would offer it again.

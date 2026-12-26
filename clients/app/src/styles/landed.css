@@ -9,3 +9,4 @@
 .landed-fields > dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .landed-list { margin: 0; padding-left: 18px; }
 .landed-list > li { padding: 4px 0; overflow-wrap: anywhere; }
+.landed-list > .sub { margin-left: 18px; }

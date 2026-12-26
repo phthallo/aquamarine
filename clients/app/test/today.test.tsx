@@ -6,7 +6,7 @@ import { todayScreen } from "../src/screens/today";
 import type { Nav } from "../src/screens/shell";
 import { encryptPages } from "./account_key_fixture";
 import { watchFocus } from "../src/focus_return";
-import { undoLast } from "../src/notify";
+import { clearUndo, redoLast, undoLast } from "../src/notify";
 import { wasmReady } from "../src/wasm";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -1204,6 +1204,58 @@ describe("today tray readings", () => {
     await vi.waitFor(() => expect(reading(screen.el)).toEqual(["1 task", ["Adds a task: essay, quiz monday", "Fri 6"]]));
     key(screen.el, "Enter");
     await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["essay, quiz monday"]));
+    screen.dispose!();
+    store.stop();
+  });
+
+  const CRAFT = "- [ ] pack the craft box\n  - [ ] glue sticks\n    - [ ] safety scissors";
+  const under = (server: ReturnType<typeof fakeServer>) => {
+    const tasks: { id: string; title: string; parent_id?: string }[] = server.state.tasks;
+    return tasks.map((t) => [t.title, tasks.find((p) => p.id === t.parent_id)?.title ?? null]);
+  };
+
+  it("saves indented task boxes as subtasks, lists all of them in the saved sheet, and Undo removes them all", async () => {
+    await wasmReady;
+    clearUndo();
+    const { server, store, screen } = await mount({ preferences: { timezone: "UTC" }, tasks: [] });
+    type(screen.el, CRAFT);
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll(".tray-preview > *")].map((l) => l.textContent)).toEqual(["Adds 3 tasks", "pack the craft box", "\u2003glue sticks", "\u2003safety scissors"]));
+    box(screen.el).focus();
+    key(screen.el, "Enter");
+    const saved = [["pack the craft box", null], ["glue sticks", "pack the craft box"], ["safety scissors", "pack the craft box"]];
+    await vi.waitFor(() => expect(under(server)).toEqual(saved));
+    const sheet = () => document.querySelector<HTMLElement>(".landed");
+    await vi.waitFor(() => expect(sheet()?.querySelector(".landed-title")?.textContent).toBe("Tasks 3 tasks"));
+    expect([...sheet()!.querySelectorAll(".landed-list > li")].map((l) => [l.textContent, l.classList.contains("sub")])).toEqual([["pack the craft box", false], ["glue sticks", true], ["safety scissors", true]]);
+    button(sheet()!, "Undo all").click();
+    await vi.waitFor(() => expect(server.state.tasks).toEqual([]));
+    await redoLast();
+    await vi.waitFor(() => expect(under(server)).toEqual(saved));
+    screen.dispose!();
+    store.stop();
+  });
+
+  it("sends indented boxes typed offline as subtasks once back online, and none of them after Undo", async () => {
+    await wasmReady;
+    clearUndo();
+    const { server, store, screen } = await mount({ preferences: { timezone: "UTC" }, tasks: [] });
+    const enter = async () => {
+      type(screen.el, CRAFT);
+      box(screen.el).focus();
+      key(screen.el, "Enter");
+      await vi.waitFor(() => expect(store.outbox).toHaveLength(3));
+    };
+    server.state.down = true;
+    await enter();
+    await undoLast();
+    server.state.down = false;
+    await store.flush();
+    expect(server.state.tasks).toEqual([]);
+    server.state.down = true;
+    await enter();
+    server.state.down = false;
+    await store.flush();
+    expect(under(server)).toEqual([["pack the craft box", null], ["glue sticks", "pack the craft box"], ["safety scissors", "pack the craft box"]]);
     screen.dispose!();
     store.stop();
   });

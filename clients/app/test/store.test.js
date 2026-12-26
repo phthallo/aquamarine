@@ -1155,6 +1155,35 @@ describe("outbox", () => {
     expect(made.map((t) => store.draftError(t.id))).toEqual([null, null, null]);
   });
 
+  it("keeps the subtasks of a refused task until it is sent again, and drops them with it when it is discarded", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    const pack = async () => {
+      server.state.refuse = true;
+      const box = await store.createTask({ title: "pack the craft box" });
+      await store.flush();
+      const glue = await store.createTask({ title: "glue sticks", parent_id: box.id });
+      await store.flush();
+      server.state.refuse = false;
+      await store.flush();
+      expect(store.draftError(box.id)).toBe("Title is too long");
+      expect(store.subtasks.get(box.id)).toMatchObject([{ id: glue.id, title: "glue sticks" }]);
+      return box.id;
+    };
+    await store.retryDraft(await pack());
+    const [, box, glue] = server.state.tasks;
+    expect([box, glue]).toMatchObject([{ title: "pack the craft box" }, { title: "glue sticks", parent_id: box.id }]);
+    expect(store.subtasks.get(box.id)).toMatchObject([{ id: glue.id }]);
+
+    const told = [];
+    store.addEventListener("refused", (e) => told.push(e.detail));
+    await store.deleteTask(await pack());
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(server.state.tasks).toHaveLength(3);
+    expect(told).toEqual([]);
+  });
+
   it("keeps a refused task as a draft until a fixed title is sent, and sends nothing for a discarded one", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
