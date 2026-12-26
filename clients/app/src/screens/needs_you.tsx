@@ -18,7 +18,7 @@ import { hostFor } from "../extensions/hosts";
 import { keysFor } from "../collection_keys";
 import { attempt, notice } from "../notify";
 import { causeOf, fixOf } from "../run_result";
-import { countedVerb, hideUntilSent, summaryText, type BulkVerb } from "../ai_session";
+import { hideUntilSent, summaryText, type BulkVerb } from "../ai_session";
 import { fmtDate, localDay, noteTitle } from "../format";
 import { dayOf } from "../zone";
 import { pageOf } from "../filing";
@@ -1074,7 +1074,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
     <section class="needs-card needs-set" data-need tabindex="-1" aria-busy={busy()} ref={ref}>
       <Show when={!burst() && (props.alone || !props.agent)}><p class="needs-from">{from()}</p></Show>
       <ChangeSet label={burst() ? burstTitle(actions()) : title()} arrivals={burst() ? "unticked" : undefined} refused={refused} actions={actions()} busy={busy()} decide={decide} layout="foot" ticks="quiet" kept={needs.ticks(key)} primary={primary()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
-        verbs={isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : burst() && props.actions.length === 1 ? { accept: countedVerb(actions()), dismiss: "Dismiss" }: props.actions.length === 1 && title().startsWith("Move ") ? { accept: "Move", dismiss: "Dismiss" } : undefined} buttonsFirst={isResults(props.actions)}
+        verbs={isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : props.actions.length === 1 && !burst() && title().startsWith("Move ") ? { accept: "Move", dismiss: "Dismiss" } : undefined} buttonsFirst={isResults(props.actions)}
         status={<Show when={why()}>
           <p class="needs-why" classList={{ clamp: wrote() }}>{reason()}</p>
         </Show>}
@@ -1243,8 +1243,8 @@ function Offer(props: { store: Store; offer: TrayOffer; today: string }) {
   );
 }
 
-// Small suggestions of one kind, three at a time, with Add all and Dismiss
-// all. One added or filed shows `done` and Undo in its place; one
+// Small suggestions of one kind, three at a time, with "Add 4" and Dismiss
+// all for every waiting one. One added or filed shows `done` and Undo in its place; one
 // dismissed shows a Dismissed line with Undo until the tab is left.
 function Group<T>(props: {
   title: string;
@@ -1290,7 +1290,7 @@ function Group<T>(props: {
         <div class="needs-group-head">
           <h2>{props.title}</h2>
           <Show when={!props.action && pending().length > 1}>
-            <Button variant="ghost" size="sm" onClick={() => attempt(async () => { for (const item of pending()) await props.add(item); })}>Add all</Button>
+            <Button variant="ghost" size="sm" onClick={() => attempt(async () => { for (const item of pending()) await props.add(item); })}>Add {pending().length}</Button>
             <Button variant="ghost" size="sm" onClick={() => { for (const item of pending()) dismiss(item); }}>Dismiss all</Button>
           </Show>
         </div>

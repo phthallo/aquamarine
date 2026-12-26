@@ -1879,7 +1879,7 @@ describe("the aquamarine object", () => {
         expect([...el.querySelectorAll(".pp-row")].map((r) => r.textContent)).toEqual(["Samsister"]);
         expect(el.querySelector(".pp-left")!.textContent).toBe("Not added: Ana (in People), Leeds");
 
-        button("Add 1").click();
+        button("Add").click();
         await vi.waitFor(() => expect(el.querySelector(".pp-done")?.textContent).toBe("Added Sam to PeopleUndo"));
         const sam = people().find(([, d]) => d.name === "Sam")![0];
         expect(people()).toContainEqual([sam, { name: "Sam", close: { kind: "sister" } }]);
@@ -1897,6 +1897,35 @@ describe("the aquamarine object", () => {
         await vi.waitFor(() => expect(memory()).toContain("## People who matter\n\nSam, my sister; Ana from work\n"));
         expect(people().map(([id]) => id)).toEqual([ana]);
         expect(el.querySelector(".pp-done")).toBeNull();
+      } finally {
+        dispose();
+        el.remove();
+      }
+    });
+
+    it("counts the people it adds and the ones it updates on the button", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(day(3));
+      const { server, store, host } = await workspace();
+      server.state.records.push({ id: uuid(9), extension_id: "people", collection: "people", data: { name: "Ana Ruiz" }, tags: [] });
+      for (const id of ["people", "personal"]) await host.install((await host.index()).find((e) => e.id === id)!);
+      await host.enable("people");
+      await host.enable("personal", false, "people");
+      const el = document.createElement("div");
+      document.body.append(el);
+      const dispose = render(() => <Today store={store} nav={{ go: vi.fn(), task: vi.fn(), page: vi.fn(), ai: vi.fn() }} />, el);
+      const accept = () => el.querySelector<HTMLButtonElement>(".pp .tray-question-actions button");
+      try {
+        await vi.waitFor(() => expect(host.trayRows(store.today!.date).map((r) => r.id)).toEqual(["people"]));
+        await host.answerTray("personal", "people", "Sam, my sister; Ana from work");
+        await vi.waitFor(() => expect(el.querySelectorAll(".pp-row")).toHaveLength(2));
+        expect(accept()!.textContent).toBe("Accept 2");
+        el.querySelector<HTMLButtonElement>("[aria-label=\"Don't add Sam\"]")!.click();
+        await vi.waitFor(() => expect(accept()!.textContent).toBe("Update"));
+        [...el.querySelectorAll<HTMLButtonElement>(".pp-restore")].find((b) => b.textContent === "Sam")!.click();
+        await vi.waitFor(() => expect(accept()!.textContent).toBe("Accept 2"));
+        accept()!.click();
+        await vi.waitFor(() => expect(el.querySelector(".pp-done")?.textContent).toBe("Added Sam to People, and updated Ana RuizUndo"));
       } finally {
         dispose();
         el.remove();
@@ -2474,7 +2503,7 @@ describe("the aquamarine object", () => {
     const ticks = [...sheet.querySelectorAll<HTMLInputElement>(".uc-tick")];
     ticks[2].click();
     expect(ticks.map((t) => t.checked)).toEqual([true, true, false, false, true, true, true]);
-    [...sheet.querySelectorAll("button")].find((b) => b.textContent === "Accept 5")!.click();
+    [...sheet.querySelectorAll("button")].find((b) => b.textContent === "Add 5")!.click();
     await done;
     const views = () => Object.values((store.preferences.saved_views ?? {}) as Record<string, { name: string }>);
     expect(views()).toEqual([expect.objectContaining({ name: "Home board", source: { kind: "tasks" }, kind: "board", group: "column", filter: { status: "open", tag: "home" } })]);

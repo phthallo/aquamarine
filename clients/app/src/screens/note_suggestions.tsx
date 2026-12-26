@@ -3269,7 +3269,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const toggle = (row: BatchRow) => setSkipped((s) => { const next = new Set(s); if (!next.delete(row)) next.add(row); return next; });
     return (
       <SuggestCard label={b().summary} icon={ListChecks} role="dialog" onKeyDown={batchKey} head={<SuggestText>{b().summary}</SuggestText>}
-        primary={{ label: `Add ${checked()}`, run: () => void addBatch(b()), disabled: !checked() }} dismiss={{ label: "Dismiss", run: () => close() }}
+        primary={{ label: checked() ? `Add ${checked()}` : "Add", run: () => void addBatch(b()), disabled: !checked() }} dismiss={{ label: "Dismiss", run: () => close() }}
         more={all().filter((a) => a.card).map((a) => asCard(a)!)}>
         <ul class="sg-batch">
           <For each={b().rows}>{(row, i) => (

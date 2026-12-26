@@ -1777,7 +1777,9 @@ describe("page", () => {
     const card = q<HTMLElement>(panel(), "[aria-label='Create 3 tasks for next week']");
     const rows = [...card.querySelectorAll("li")];
     expect(rows.map((r) => q(r, "span[title]").textContent)).toEqual(["pay rent", "call the landlord", "book flights"]);
-    q<HTMLInputElement>(rows[2], "input").click();
+    for (const row of rows) q<HTMLInputElement>(row, "input").click();
+    expect(shownButtons()).toContain("Add");
+    for (const row of rows.slice(0, 2)) q<HTMLInputElement>(row, "input").click();
     expect(shownButtons()).toContain("Add 2");
     choose("Add 2");
     const created = () => server.state.requests.filter((r: { method: string; path: string }) => r.method === "POST" && r.path === "/tasks") as { body: { title: string; due_on?: string } }[];

@@ -2,6 +2,7 @@ import { createMemo, createSignal, For, onMount, Show, untrack } from "solid-js"
 import { createStore, produce, unwrap } from "solid-js/store";
 import { X } from "lucide-solid";
 import type { Store } from "../store";
+import { countVerbs } from "../ai_session";
 import type { ExtensionHost, PeopleProposal } from "../extensions/host";
 import type { StoredRecord } from "../collection_keys";
 import { Button } from "../ui/button";
@@ -106,10 +107,11 @@ function ProposalRow(props: { store: Store; host: ExtensionHost; proposal: Peopl
   }
   onMount(() => void find(null));
 
-  const creates = () => list.rows.filter(willCreate).length;
-  const updates = () => list.rows.filter(willUpdate).length;
-  const links = () => list.links.filter((l) => !l.dropped && linkShown(list, l)).length;
-  const addLabel = () => (creates() ? `Add ${creates()}` : updates() ? `Update ${updates()}` : "Add");
+  // The verb of each change that the button saves.
+  const verbs = () => [
+    ...list.rows.flatMap((row) => (willCreate(row) ? ["Add"] : willUpdate(row) ? ["Update"] : [])),
+    ...list.links.flatMap((l) => (!l.dropped && linkShown(list, l) ? ["Add"] : []))
+  ];
 
   async function add() {
     const { done } = props;
@@ -150,7 +152,7 @@ function ProposalRow(props: { store: Store; host: ExtensionHost; proposal: Peopl
           <h3 class="pp-title">Add to People</h3>
           <List list={list} change={(fn) => setList(produce(fn))} />
           <div class="tray-question-actions">
-            <Button variant="outline" size="sm" disabled={state().at === "saving" || !(creates() || updates() || links())} onClick={() => void add()}>{addLabel()}</Button>
+            <Button variant="outline" size="sm" disabled={state().at === "saving" || !verbs().length} onClick={() => void add()}>{verbs().length ? countVerbs(verbs()) : "Add"}</Button>
             <Button variant="ghost" size="sm" disabled={state().at === "saving"} onClick={end}>Not now</Button>
           </div>
         </Show>

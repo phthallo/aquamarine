@@ -16,7 +16,7 @@ wait 500
 press Enter
 see 7 changes
 wait 1500
-click Accept all
+click Accept 7
 wait 1500
 poster
 wait 2000

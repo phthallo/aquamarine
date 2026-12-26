@@ -632,7 +632,7 @@ describe("the answer card", () => {
   // Focus in the write box would make Ctrl+Z undo what is typed there.
   it.each([
     { titles: ["Call the dentist"], accept: "Add task", undo: "Undo" },
-    { titles: ["Call the dentist", "Book a flight"], accept: "Add all", undo: "Undo all" }
+    { titles: ["Call the dentist", "Book a flight"], accept: "Add 2", undo: "Undo all" }
   ])("moves the focus from $accept to $undo when pressed with the keyboard, where Ctrl+Z takes the change back", async ({ titles, accept, undo }) => {
     const actions = titles.map((title, i) => ({ ...addTask, id: `a${i}`, summary: `Add task “${title}”`, arguments: { title } }));
     const { store } = await open("settings", {}, [], { actions });
@@ -652,7 +652,7 @@ describe("the answer card", () => {
     store.stop();
   });
 
-  it.each([{ presses: ["Add all", "Undo all"] }, { presses: ["Dismiss all"] }])("keeps the cursor in Today's composer after $presses", async ({ presses }) => {
+  it.each([{ presses: ["Add 2", "Undo all"] }, { presses: ["Dismiss all"] }])("keeps the cursor in Today's composer after $presses", async ({ presses }) => {
     const actions = ["Call the dentist", "Book a flight"].map((title, i) => ({ ...addTask, id: `a${i}`, summary: `Add task “${title}”`, arguments: { title } }));
     const { store } = await open("today", {}, [], { actions });
     ctrlJ();

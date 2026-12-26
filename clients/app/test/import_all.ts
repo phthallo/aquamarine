@@ -1,7 +1,7 @@
 import { applyPlan, previewFiles, toChangeSet } from "../src/importers";
 import type { Store } from "../src/store";
 
-// An import with every row of its change set accepted, as pressing "Add all"
+// An import with every row of its change set accepted, as pressing "Add 3"
 // in the Data tab's dialog does. Null when no importer reads the files.
 export async function importAll(store: Store, files: File[]) {
   const preview = await previewFiles(files);

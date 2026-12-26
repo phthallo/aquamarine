@@ -325,7 +325,7 @@ export function suggestionRows(root, port, own, show) {
         if (s.ids.length > 1) {
           var { host, wrap } = box("div", "suggested-bar", "block");
           var actions = el("span", "suggested-actions");
-          var accept = button("btn small", "Accept all", s.ids, "apply");
+          var accept = button("btn small", s.accept, s.ids, "apply");
           actions.append(accept, button("btn-quiet small", "Dismiss all", s.ids, "reject"));
           wrap.append(el("span", "", s.label), actions);
           slot.prepend(host);

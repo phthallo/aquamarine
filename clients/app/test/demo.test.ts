@@ -139,7 +139,7 @@ describe("the demo", () => {
     expect(new DemoBackend(prefixedStorage(localStorage)).state.tasks.find((t) => t.id === taskId)?.scheduled_at).toBe(original.scheduled_at);
   });
 
-  // The app's own ask and poll, then the answer card's edit and Accept all.
+  // The app's own ask and poll, then the answer card's edit and accept button.
   it("answers a demo question as an AI run, then decides its changes in one batch", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {

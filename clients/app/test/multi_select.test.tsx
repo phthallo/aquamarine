@@ -217,7 +217,7 @@ describe("replan", () => {
     vi.setSystemTime(new Date(2026, 10, 3, 8));
     const { store, server } = await storeWith(OVERDUE);
     void resetMyDay(store);
-    const accept = await vi.waitFor(() => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "Plan all") ?? Promise.reject(new Error("no set")));
+    const accept = await vi.waitFor(() => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "Plan 2") ?? Promise.reject(new Error("no set")));
     const asked = () => server.state.requests.filter((r: { path: string }) => r.path === "/tasks/autoplan").map((r: { body: Record<string, unknown> }) => r.body);
     expect(asked()).toEqual([expect.objectContaining({ from: "2026-11-03", to: "2026-11-09", preview: true, replan: true, task_ids: ["late", "missed", "huge"] })]);
     const sheet = document.querySelector<HTMLElement>(".reset-day")!;

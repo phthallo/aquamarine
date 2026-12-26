@@ -8,7 +8,7 @@ import { bulkWithUndo, Decide, decideWithUndo, ProposalRow } from "~/ui/proposal
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, Task } from "../types";
-import { allVerb, extensionOf, groupLabel, itemLabel, pendingTask, summaryText, targetOf, type BulkVerb } from "../ai_session";
+import { extensionOf, groupLabel, itemLabel, pendingTask, setVerb, summaryText, targetOf, type BulkVerb } from "../ai_session";
 import { changeDetail, taskChanges } from "../change_detail";
 import { dayOf } from "../zone";
 import { TIME_PASSED, timePassed, workspaceTime } from "../event_times";
@@ -96,7 +96,7 @@ function useRetryable(store: () => Store, key: () => string) {
   });
 }
 
-// Progress of Accept all and the like, then what failed and why.
+// Progress of deciding several changes at once, then what failed and why.
 export function BulkStatus(props: { store: Store; bulkKey: string }) {
   const store = useStore(props.store);
   const bulk = () => store().ai.bulks.get(props.bulkKey);
@@ -118,8 +118,8 @@ export function BulkStatus(props: { store: Store; bulkKey: string }) {
   );
 }
 
-// Add all (or the verb all the changes share) and Dismiss all over the
-// proposals shown in one place. Given
+// The accept button, with how many changes it takes ("Add 2"), and Dismiss all
+// over the proposals shown in one place. Given
 // `nav`, the label goes to the changes, the next one on each click; a
 // change no screen shows opens the list of changes instead. With `list`
 // the label always opens that list, where each change is decided alone.
@@ -165,12 +165,9 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
   const summary = (a: AiAction) => (workflow() ? summaryText(a) : named(a.workflow_name, summaryText(a)));
   const text = () => props.label || named(workflow(), groupLabel(props.actions));
   const earlier = () => props.earlier ?? [];
-  // "Add 2" says how many where "Add all" could take in the earlier ones.
-  const all = (verb: string) => (earlier().length && props.actions.length > 1 ? verb.replace(/ all$/, ` ${props.actions.length}`) : verb);
-  const acceptLabel = () => {
-    const verb = allVerb(accepts());
-    return accepts().length < props.actions.length ? `${verb.replace(/ all$/, "")} ${accepts().length}` : all(verb);
-  };
+  const acceptLabel = () => setVerb(accepts(), props.actions);
+  // "Dismiss all" could take in the earlier ones.
+  const dismissLabel = () => (props.actions.length < 2 ? "Dismiss" : earlier().length ? `Dismiss ${props.actions.length}` : "Dismiss all");
   const row = (action: AiAction) => (
     <ProposalRow as="li" store={props.store} action={action} icons {...marks(action)} name={
       <span class="summary">{summary(action)}<Show when={props.when?.(action)}>{(when) => <>{" "}<span class="when">{when()}</span></>}</Show></span>
@@ -209,7 +206,7 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
         <Show when={props.actions.length && !deciding()}>
           <span class="ai-decide" data-passed={passed() ? "" : undefined}>
             <Button variant={passed() ? "ghost" : "outline"} size="sm" class="accept" onClick={() => bulkWithUndo(props.store, props.bulkKey, accepts(), "apply")}>{acceptLabel()}</Button>
-            <Button variant={passed() ? "outline" : "ghost"} size="sm" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "reject")}>{props.actions.length === 1 ? "Dismiss" : all("Dismiss all")}</Button>
+            <Button variant={passed() ? "outline" : "ghost"} size="sm" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "reject")}>{dismissLabel()}</Button>
           </span>
         </Show>
       </div>
@@ -241,7 +238,7 @@ export function pendingTasks(store: Store, where: (task: Task) => boolean): AiAc
 }
 
 // The proposed new tasks of one list, at its top, in one outlined group;
-// two or more get one Accept all bar above them.
+// two or more get one bar above them that decides them all.
 export function PendingTasks(props: { store: Store; bulkKey: string; where: (task: Task) => boolean; showTime?: boolean }) {
   const store = useStore(props.store);
   const actions = () => pendingTasks(store(), props.where);

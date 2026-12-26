@@ -462,6 +462,15 @@ describe("The AI's changes to a person's log", () => {
     expect(rows()[0].dataset.mode).toBe("new");
   });
 
+  it.each([
+    { dates: ["2027-01-09", "2027-01-10"], accept: "Add 2" },
+    { dates: ["2026-12-18", "2027-01-10"], accept: "Accept 2" }
+  ])("says $accept above entries dated $dates", async ({ dates, accept }) => {
+    const { rows, bar } = await open("timeline", (ana) => dates.map((date, i) => log(`Dinner ${i}`, date, "meal", [ana])));
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    expect([...bar().querySelectorAll("button")].map((b) => b.textContent)).toEqual([accept, "Dismiss all"]);
+  });
+
   it("shows a correction and a deletion on the entries they change, decides both at once and takes both back", async () => {
     const { server, rows, press, list, note, bar } = await open("timeline", () => [
       // The kind is named again but stays as it was.
@@ -477,8 +486,8 @@ describe("The AI's changes to a person's log", () => {
     // An entry whose date stays reads as the page's own entries do.
     expect(struck(rows()[1])).toEqual(["Call", "2 weeks ago", "Twice"]);
 
-    expect(bar().textContent).toBe("2 suggested changesAccept allDismiss all");
-    press(bar(), "Accept all");
+    expect(bar().textContent).toBe("2 suggested changesAccept 2Dismiss all");
+    press(bar(), "Accept 2");
     await vi.waitFor(() => expect(rows().map((r) => r.dataset.mode)).toEqual(["done", "deleted"]));
     const saved = () => server.state.records.filter((r: any) => r.collection === "interactions").map((r: any) => `${r.data.date} ${r.data.summary}`).sort();
     expect(saved()).toEqual(["2026-12-19 Lunch by the river"]);
@@ -516,16 +525,16 @@ describe("The AI's changes to a person's log", () => {
     }
   });
 
-  it("says in the notice and on each row what Accept all could not save, and keeps focus on the line above", async () => {
+  it("says in the notice and on each row what accepting them all could not save, and keeps focus on the line above", async () => {
     const { rows, press, list, note, bar } = await open("timeline", (ana) => [
       log("Concert", "2026-12-20", "met", [ana]), log("Dinner", "2026-12-18", "meal", [ana]), log("Call", "2026-12-15", "call", [ana])
     ], [], { Dinner: "Try later.", Call: "Not allowed." });
     await vi.waitFor(() => expect(rows()).toHaveLength(3));
-    press(bar(), "Accept all");
+    press(bar(), "Log 3");
     await vi.waitFor(() => expect(note().textContent).toContain("1 saved, 2 not saved"));
     const said = () => rows().map((r) => [r.dataset.mode, r.querySelector(".suggested-note")?.textContent]);
     await vi.waitFor(() => expect(said()).toEqual([["done", undefined], ["new", "Not saved: Try later."], ["new", "Not saved: Not allowed."]]));
-    await vi.waitFor(() => expect(bar().activeElement?.textContent).toBe("Accept all"));
+    await vi.waitFor(() => expect(bar().activeElement?.textContent).toBe("Log 2"));
 
     press(note(), "Undo");
     await vi.waitFor(() => expect(list()).toEqual(["+Dinner", "+Call"]));
@@ -546,7 +555,7 @@ describe("The AI's changes to a person's log", () => {
       return fetch(url, init);
     };
     clearNote();
-    press(bar(), "Accept all");
+    press(bar(), "Log 2");
     await vi.waitFor(() => expect(batch).toHaveBeenCalled());
     await store.switchWorkspace("a2");
     release();
@@ -578,7 +587,7 @@ describe("The AI's changes to a person's log", () => {
 
     expect(card.querySelector(".uc-label")!.textContent).toBe("3 changes");
     expect(card.querySelectorAll(".uc-items > li")).toHaveLength(3);
-    press(card, "Accept all");
+    press(card, "Accept 3");
     await vi.waitFor(() => expect(rows().map((r) => r.dataset.mode)).toEqual(["done", "done"]));
     const saved = server.state.records.filter((r: any) => r.collection === "interactions").map((r: any) => r.data.summary).sort();
     expect(saved).toEqual(["Call", "Dinner"]);
