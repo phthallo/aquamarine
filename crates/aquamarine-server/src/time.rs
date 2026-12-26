@@ -126,7 +126,7 @@ pub fn parse_time(text: &str, zone: Tz) -> Option<NaiveDateTime> {
         return None;
     }
     let hours: i64 = digits[..2].parse().ok()?;
-    let minutes: i64 = digits.get(2..).map_or(Ok(0), str::parse).ok()?;
+    let minutes: i64 = digits.get(2..4).map_or(Ok(0), str::parse).ok()?;
     Some(at - TimeDelta::minutes(sign * (hours * 60 + minutes)))
 }
 
@@ -146,6 +146,11 @@ mod tests {
             parse_time("2026-11-05T10:00:00+05:30", berlin),
             Some(utc("2026-11-05 04:30:00"))
         );
+        assert_eq!(
+            parse_time("2026-11-05T10:00-08", berlin),
+            Some(utc("2026-11-05 18:00:00"))
+        );
+        assert_eq!(parse_time("2026-11-05T10:00+5", berlin), None);
         assert_eq!(
             parse_time("2026-11-05 10:00", berlin),
             Some(utc("2026-11-05 09:00:00"))
