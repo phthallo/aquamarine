@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeAll } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Store } from "../src/store";
+import { notice } from "../src/notify";
+import { declarations, repoRoot } from "./css_rules";
 import { fakeServer, memoryStorage, WORKFLOW_BLOCKS } from "./fake_server.js";
 import { settingsScreen } from "../src/screens/settings";
 import { workflowsScreen } from "../src/screens/workflows_screen";
@@ -484,7 +488,7 @@ describe("settings sections", () => {
       expect(note("Group 1, any of")).toEqual(["Applies to the task start only."]);
       expect(note("Start 5")).toEqual(["Started by tokens allowed to run workflows."]);
       const step = (label: string) => [...form().querySelectorAll("label")].find((l) => l.textContent!.trim() === label)!.querySelector("input")!;
-      step("Run one tool").click();
+      step("Tool").click();
       await wait();
       expect(note("Start 5")).toEqual(["Runs one tool: callers can't send text."]);
       step("Instructions").click();
@@ -1363,6 +1367,69 @@ describe("settings sections", () => {
     const onTask = { id: "st-1", ...start("change", { on_record: "Task", on_action: "created" }), extension_id: null, collection: null };
     const tidy = { ...saved, id: "w1", name: "Tidy tasks", fetches: true, starts: [onTask], writers, full_access_clients: ["d3"] };
 
+    afterEach(() => { vi.useRealTimers(); });
+
+    it.each([
+      ["a saved workflow", "is saved", tidy], ["a saved workflow", "fails", tidy],
+      ["a new workflow", "is saved", null], ["a new workflow", "fails", null],
+    ])("can't edit %s opened again until its save answers, when it %s", async (_which, end, existing) => {
+      vi.useFakeTimers();
+      const { server, el, wait, form, pick, field } = await workflows({ devices, workflows: existing ? [{ ...existing }] : [] });
+      const open = async () => {
+        if (existing) await pick(existing.name, "Edit");
+        else button(el, "New workflow").click();
+        await wait();
+      };
+      await open();
+      type(field("Name"), "Water the plants");
+      type(field("Instructions"), "Say which are dry");
+      let answer!: () => void;
+      server.state.hold = new Promise<void>((done) => { answer = done; });
+      submit(form());
+      await wait();
+      server.state.hold = null;
+      el.querySelector<HTMLElement>("[aria-label=Back]")!.click();
+      await wait();
+      await open();
+      expect([form().inert, form().querySelector("[type=submit]")!.textContent, field("Name").value]).toEqual([true, "Saving…", "Water the plants"]);
+      server.state.down = end === "fails";
+      answer();
+      await wait(100);
+      if (end === "fails") {
+        expect([form().inert, field("Name").value, field("Instructions").value]).toEqual([false, "Water the plants", "Say which are dry"]);
+        expect(form().textContent).toContain("Unsaved edits");
+      } else {
+        expect(form()).toBeNull();
+        expect(server.state.workflows.map((w: { name: string }) => w.name)).toEqual(["Water the plants"]);
+      }
+      el.remove();
+    });
+
+    it("leaves the next new workflow editable after the one being made is discarded", async () => {
+      vi.useFakeTimers();
+      const { server, el, wait, form, field } = await workflows({ devices, workflows: [] });
+      const add = async () => { button(el, "New workflow").click(); await wait(); };
+      await add();
+      type(field("Name"), "Water the plants");
+      type(field("Instructions"), "Say which are dry");
+      let answer!: () => void;
+      server.state.hold = new Promise<void>((done) => { answer = done; });
+      submit(form());
+      await wait();
+      server.state.hold = null;
+      button(form(), "Cancel").click();
+      await wait();
+      button(document.querySelector<HTMLElement>(".confirm")!, "Discard").click();
+      await wait();
+      await add();
+      expect([form().inert, field("Name").value]).toEqual([false, ""]);
+      type(field("Name"), "Feed the cat");
+      answer();
+      await wait(100);
+      expect(field("Name").value).toBe("Feed the cat");
+      el.remove();
+    });
+
     it("lists each writer by name with its reach under it, asks before ticking one, and sends the list only when a tick changed", async () => {
       vi.useFakeTimers();
       try {
@@ -1621,7 +1688,7 @@ describe("settings sections", () => {
       button(el, "New workflow").click();
       type(field("Name"), "Morning");
       type(field("Instructions"), "Left behind");
-      box("Run one tool")!.click();
+      box("Tool")!.click();
       await wait();
       expect(field("Instructions")).toBeUndefined();
       expect(box("Fetch web pages")).toBeUndefined();
@@ -1660,7 +1727,7 @@ describe("settings sections", () => {
       button(el, "New workflow").click();
       type(field("Name"), "Search");
       box("Fetch web pages")!.click();
-      box("Run one tool")!.click();
+      box("Tool")!.click();
       await wait();
       choose("Tool", "notion__search");
       type(field("Query"), "plans");
@@ -1670,7 +1737,7 @@ describe("settings sections", () => {
       // Back on "Instructions" the server stays checked and the tool is not sent.
       button(el, "New workflow").click();
       type(field("Name"), "Ask");
-      box("Run one tool")!.click();
+      box("Tool")!.click();
       await wait();
       choose("Tool", "notion__search");
       type(field("Query"), "plans");
@@ -1713,7 +1780,7 @@ describe("settings sections", () => {
       const patched = (id: string) => server.state.requests.filter((r) => r.method === "PATCH" && r.path === `/workflows/${id}`).map((r) => r.body);
 
       await pick("Morning", "Edit");
-      expect(box("Run one tool")!.checked).toBe(true);
+      expect(box("Tool")!.checked).toBe(true);
       expect(field<HTMLSelectElement>("Tool").value).toBe("routines_start");
       expect(["Routine", "Count", "Ratio", "Mode", "Note", "Tags"].map((label) => field(label).value)).toEqual(["r1", "2", "", "full", "", "a, b"]);
       expect(box("Notify")!.checked).toBe(true);
@@ -1768,7 +1835,7 @@ describe("settings sections", () => {
       await wait();
       expect(box("Instructions")!.disabled).toBe(true);
       expect(box("Instructions")!.closest("label")!.title).toBe("Turn on Use AI first.");
-      expect(box("Run one tool")!.checked).toBe(true);
+      expect(box("Tool")!.checked).toBe(true);
       expect(field("Tool")).toBeDefined();
       button(el, "Cancel").click();
 
@@ -1782,6 +1849,388 @@ describe("settings sections", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("a first step What's new", () => {
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.useRealTimers(); });
+    const connected = (preset: string, name: string, tools: string[], over: Record<string, unknown> = {}) => ({
+      ...notion, id: `s-${preset}`, preset, name, auth_kind: "oauth", tools_refreshed_at: "2026-12-01T07:00:00Z", tools: tools.map((t) => ({ name: t, read_only: true, allowed: true })), ...over
+    });
+    const gmail = (over = {}) => connected("gmail", "Gmail", ["gmail_search_threads"], over);
+    const github = (over = {}) => connected("github", "GitHub", ["github_search_issues", "github_search_pull_requests"], over);
+    const ai = (instructions: string) => ({ kind: "ai", instructions });
+    const reads = (...sources: Record<string, unknown>[]) => ({ kind: "tool", tool: "whats_new", arguments: { sources } });
+    const reading = (steps: unknown[], over: Record<string, unknown> = {}) => ({ ...saved, id: "n1", name: "News", instructions: null, tool: null, tool_arguments: null, steps, ...over });
+    const watches = { name: "notes_check_watches", label: "Check watched pages", description: "Checks them.", server: null, server_id: null, input_schema: {} };
+
+    async function opened(options: Record<string, unknown> = {}) {
+      const page = await workflows({ ai: { servers: [gmail(), github()] }, workflowTools: [...workflowTools, watches], ...options });
+      const { form, el, wait, server } = page;
+      const box = (label: string, n = 0) => [...form().querySelectorAll("label")].filter((l) => l.textContent === label)[n]?.querySelector("input");
+      const press = async (label: string) => { form().querySelector<HTMLElement>(`[aria-label="${label}"]`)!.click(); await wait(); };
+      const save = async () => { submit(form()); await wait(); };
+      const open = async (name: string) => { button(rowOf(el, name), name).click(); await wait(); };
+      const sent = (method: string) => server.state.requests.filter((r) => r.method === method && r.path.startsWith("/workflows")).map((r) => r.body);
+      const errors = () => [...form().querySelectorAll(".form-error")].map((e) => e.textContent);
+      return { ...page, box, press, save, open, sent, errors };
+    }
+
+    it("is offered to every member, moves the typed instructions to step 2 and back, and saves its sources", async () => {
+      const { el, wait, form, field, inCard, choose, formButton, box, press, save, sent, errors } = await opened();
+      button(el, "New workflow").click();
+      type(field("Name"), "News");
+      type(field("Instructions"), "Tell me what needs me");
+      box("What's new")!.click();
+      await wait();
+      expect(field("Step 2 instructions").value).toBe("Tell me what needs me");
+      expect(form().querySelector<HTMLButtonElement>("[aria-label='Remove step 2']")!.disabled).toBe(true);
+      box("Instructions")!.click();
+      await wait();
+      expect(field("Instructions").value).toBe("Tell me what needs me");
+      expect(field("Step 2 instructions")).toBeUndefined();
+      box("What's new")!.click();
+      await wait();
+      // Only the first step has it, and the lists of tools don't.
+      expect(box("What's new", 1)).toBeUndefined();
+
+      expect(inCard("Source 1", "Service").value).toBe("gmail");
+      choose(inCard("Source 1", "What"), "labels");
+      await wait();
+      await save();
+      expect(errors()).toEqual(["Name at least one label."]);
+      expect(document.activeElement).toBe(inCard("Source 1", "Labels"));
+      type(inCard<HTMLInputElement>("Source 1", "Labels"), " work, ,Post/In ");
+      formButton("Add source")[0].click();
+      await wait();
+      // Each service once: with none left, there is nothing to add.
+      expect([...inCard("Source 2", "Service").options].map((o) => o.textContent)).toEqual(["GitHub"]);
+      expect(formButton("Add source")).toEqual([]);
+      for (const label of ["Assigned to me", "Waiting for my review", "Mentions me"]) box(label)!.click();
+      await save();
+      expect(errors()).toEqual(["Choose at least one."]);
+      box("Mentions me")!.click();
+      formButton("Choose repositories")[0].click();
+      await wait();
+      type(inCard<HTMLInputElement>("Source 2", "Repositories"), "notes");
+      await save();
+      expect(errors()).toEqual(["Write “notes” like mona/notes."]);
+      type(inCard<HTMLInputElement>("Source 2", "Repositories"), "a/1, a/2, a/3, a/4, a/5, a/6");
+      await save();
+      expect(errors()).toEqual(["At most 5 repositories."]);
+      type(inCard<HTMLInputElement>("Source 2", "Repositories"), "mona/notes");
+
+      await press("Remove source: Gmail");
+      expect(document.activeElement).toBe(inCard("Source 1", "Service"));
+      expect(inCard("Source 1", "Service").value).toBe("github");
+      await press("Remove source: GitHub");
+      expect(document.activeElement).toBe(formButton("Add source")[0]);
+      await save();
+      expect(errors()).toEqual(["Add a source."]);
+      expect(sent("POST")).toEqual([]);
+      formButton("Add source")[0].click();
+      await wait();
+      // A double press on Create makes one.
+      submit(form());
+      await save();
+      expect(sent("POST").map((b) => [b.steps, b.fetches, b.runs_on])).toEqual([[[reads({ service: "gmail" }), ai("Tell me what needs me")], false, "server"]]);
+    });
+
+    it("saves one made elsewhere as it was, and changes only what the member edits", async () => {
+      const steps = [reads({ service: "github", reviews: true, mentions: false, repositories: ["mona/notes"], drafts: 1 }, { service: "pigeon", loft: 2 }, { service: "gmail", labels: [] }), ai("Go")];
+      const { inCard, card, formButton, save, open, sent, box, pick } = await opened({ workflows: [reading(steps)] });
+      await open("News");
+      expect(["Source 1", "Source 2", "Source 3"].map((c) => [inCard(c, "Service").selectedOptions[0].textContent, card(c).textContent!.includes("Has a choice this app can't show.")]))
+        .toEqual([["GitHub", true], ["pigeon", true], ["Gmail", false]]);
+      expect(formButton("Add source")).toEqual([]);
+      await save();
+      await open("News");
+      box("Assigned to me")!.click();
+      await save();
+      const [first, second] = sent("PATCH").map((b) => b.steps);
+      expect(first).toEqual(steps);
+      expect(second[0].arguments.sources[0]).toEqual({ service: "github", reviews: true, mentions: false, repositories: ["mona/notes"], drafts: 1, assigned: true });
+      await pick("News", "Duplicate");
+      await save();
+      expect(sent("POST").map((b) => [b.name, b.steps])).toEqual([["News copy", second]]);
+    });
+
+    it.each([
+      ["not connected", [], "Gmail isn't connected."],
+      ["never signed in to", [gmail({ status: "needs_sign_in", tools: [], tools_refreshed_at: null })], "Gmail isn't connected."],
+      ["signed out", [gmail({ status: "needs_sign_in" })], "Gmail is signed out."],
+      ["turned off", [gmail({ status: "disabled", enabled: false })], "Gmail is turned off."],
+      ["not allowed to be read", [gmail({ tools: [{ name: "gmail_search_threads", read_only: true, allowed: false }] })], "“Search mail” is off."],
+      ["ready", [gmail()], null]
+    ])("says at the card that a service is %s, with a way to its settings", async (_state, servers, text) => {
+      const { open, card, server } = await opened({ ai: { servers }, workflows: [reading([reads({ service: "gmail" }), ai("Go")])] });
+      await open("News");
+      expect([...card("Source 1").querySelectorAll(".hint")].map((h) => h.textContent)).toEqual(text ? [`${text} Open Gmail settings`] : []);
+      if (text) expect(card("Source 1").querySelector("a")!.getAttribute("href")).toBe("#/settings/integrations/gmail");
+      expect(server.state.requests.filter((r) => r.path.startsWith("/ai/servers"))).toEqual([]);
+    });
+
+    it("turns off what the server refuses beside it, and keeps the choice for another first step", async () => {
+      const { el, wait, form, field, choose, box, save, sent, errors, hints } = await opened();
+      button(el, "New workflow").click();
+      type(field("Name"), "News");
+      box("Fetch web pages")!.click();
+      box("Run on this device when the app is open")!.click();
+      await wait();
+      box("What's new")!.click();
+      await wait();
+      expect(["Fetch web pages", "Run on this device when the app is open"].map((l) => [box(l)!.checked, box(l)!.disabled])).toEqual([[false, true], [false, true]]);
+      expect(hints().filter((h) => h === "Off with What's new.")).toHaveLength(2);
+      await save();
+      expect(errors()).toEqual(["Write the instructions."]);
+      expect(document.activeElement).toBe(field("Step 2 instructions"));
+      box("Tool", 1)!.click();
+      await wait();
+      const tools = field<HTMLSelectElement>("Step 2 tool");
+      expect([...tools.options].filter((o) => o.disabled).map((o) => o.textContent)).toEqual(["Check watched pages"]);
+      choose(tools, "notes_check_watches");
+      await wait();
+      expect(errors()).toEqual(["Can't be used with What's new."]);
+      await save();
+      expect(sent("POST")).toEqual([]);
+      box("Instructions")!.click();
+      await wait();
+      expect(errors()).toEqual([]);
+      expect(box("Run on this device when the app is open")!.checked).toBe(true);
+      expect(form().textContent).not.toContain("Off with What's new.");
+    });
+
+    it.each([
+      ["Step 1: Gmail: “a}” can't be one of labels", 0],
+      ["“What's new” can't be in a workflow that reads web pages", 0],
+      ["Step 2's instructions are too long (maximum is 4000 characters)", 1]
+    ])("shows the server's refusal at the step it is about: %s", async (stepRefusal, at) => {
+      const { open, save, form, wait, field } = await opened({ stepRefusal, workflows: [reading([reads({ service: "gmail" }), ai("Go")])] });
+      await open("News");
+      await save();
+      expect([...form().querySelectorAll(".workflow-step")].map((s) => s.querySelector(".form-error")?.textContent)).toEqual(at ? [undefined, stepRefusal] : [stepRefusal, undefined]);
+      expect(noteText()).not.toContain(stepRefusal);
+      type(field("Step 2 instructions"), "Go on");
+      await wait();
+      expect(form().querySelector(".form-error")).toBeNull();
+    });
+
+    // What the step fields show, and whether the form counts as edited.
+    const shown = (form: HTMLFormElement) => [
+      [...form.querySelectorAll<HTMLInputElement>("input[name^=workflow-step]")].filter((i) => i.checked).map((i) => i.closest("label")!.textContent),
+      [...form.querySelectorAll<HTMLInputElement>(".workflow-step :is(textarea, select, input:not([type=radio]))")].map((i) => (i.type === "checkbox" ? i.checked : i.value)),
+      form.textContent!.includes("Unsaved edits")
+    ];
+    const TYPES = ["Instructions", "Tool", "What's new"];
+    const other = (from: string) => TYPES.filter((t) => t !== from);
+    // Every order of the types that starts and ends at `from`, up to 4 switches long.
+    const trips = (from: string) => {
+      const [a, b] = other(from);
+      return [[a], [b], [a, b], [b, a], [a, b, a], [b, a, b], [a, from, b]].map((trip) => [...trip, from]);
+    };
+    const tool = { kind: "tool", tool: "routines_start", arguments: { routine: "r1", note: "Slowly" } };
+    const one = (over: Record<string, unknown>) => ({ ...saved, id: "n1", name: "News", ...over });
+
+    it.each([
+      ["saved instructions", one({ instructions: "AAA" }), {}],
+      ["saved instructions, Use AI off", one({ instructions: "AAA" }), { ai_enabled: false }],
+      ["saved instructions and a step", reading([ai("AAA"), ai("BBB")]), {}],
+      ["saved instructions and a step, Use AI off", reading([ai("AAA"), ai("BBB")]), { ai_enabled: false }],
+      ["saved instructions and two steps", reading([ai("AAA"), ai("BBB"), tool]), {}],
+      ["a saved tool", one({ instructions: null, tool: "routines_start", tool_arguments: tool.arguments }), {}],
+      ["a saved tool, Use AI off", one({ instructions: null, tool: "routines_start", tool_arguments: tool.arguments }), { ai_enabled: false }],
+      ["a saved tool and a step", reading([tool, ai("BBB")]), {}],
+      ["a saved tool and two steps", reading([tool, tool, ai("CCC")]), {}],
+      ["a saved What's new and a step", reading([reads({ service: "github", reviews: true }), ai("BBB")]), {}],
+      ["a saved What's new and a tool, Use AI off", reading([reads({ service: "gmail" }), tool]), { ai_enabled: false }],
+      ["a saved What's new and two steps", reading([reads({ service: "gmail", labels: ["work"] }), ai("BBB"), ai("CCC")]), {}]
+    ])("leaves %s as it was after a look at the other types", async (_what, workflow, aiSettings) => {
+      const { wait, form, box, open } = await opened({ ai: { servers: [gmail(), github()], ...aiSettings }, workflows: [workflow] });
+      await open("News");
+      const before = shown(form());
+      expect(before[2]).toBe(false);
+      const from = (before[0] as string[])[0];
+      for (const trip of trips(from)) {
+        // Instructions are off where the workflow has none and Use AI is off.
+        if (from !== "Instructions" && box("Instructions")!.disabled && trip.includes("Instructions")) continue;
+        for (const type of trip) { box(type)!.click(); await wait(); }
+        expect([trip, ...shown(form())]).toEqual([trip, ...before]);
+      }
+    });
+
+    it.each([
+      [["AAA"]], [["AAA", ""]], [["AAA", "BBB"]], [["AAA", "BBB", "CCC"]], [["AAA", "", ""]], [["", "BBB"]], [["", ""]], [[""]]
+    ])("leaves the typed steps %j of a new workflow as they were after a look at the other types", async (texts) => {
+      const { el, wait, form, field, formButton, box } = await opened();
+      button(el, "New workflow").click();
+      type(field("Name"), "News");
+      for (const [i, text] of texts.entries()) {
+        if (i) { formButton("Add step")[0].click(); await wait(); }
+        type(field(i ? `Step ${i + 1} instructions` : "Instructions"), text);
+      }
+      const before = shown(form());
+      for (const trip of trips("Instructions")) {
+        for (const next of trip) { box(next)!.click(); await wait(); }
+        expect([trip, ...shown(form())]).toEqual([trip, ...before]);
+      }
+    });
+
+    it("has a link to a service's settings that is 44px high on touch", () => {
+      expect(declarations(readFileSync(join(repoRoot, "clients/app/src/styles/workflows_screen.css"), "utf8"))).toContainEqual({ selector: "@media (pointer: coarse) .wf-card > .hint > a", declaration: "min-height: 44px" });
+    });
+
+    it("keeps the text of step 1 when a later step is emptied under it", async () => {
+      const { wait, field, box, open } = await opened({ workflows: [reading([ai("AAA"), ai("BBB")])] });
+      await open("News");
+      box("What's new")!.click();
+      await wait();
+      type(field("Step 2 instructions"), "");
+      for (const next of ["Tool", "Instructions"]) { box(next)!.click(); await wait(); }
+      expect([field("Instructions").value, field("Step 2 instructions").value]).toEqual(["AAA", ""]);
+    });
+
+    it("keeps a step written under What's new beside a tool, and takes back an empty one or the text of step 1", async () => {
+      const { el, wait, field, box, open } = await opened({ ai: { servers: [gmail()] }, workflows: [reading([reads({ service: "gmail" }), ai("Go")])] });
+      const go = async (next: string) => { box(next)!.click(); await wait(); };
+      await open("News");
+      await go("Tool");
+      expect(field("Step 2 instructions").value).toBe("Go");
+      await go("What's new");
+      button(el, "Cancel").click();
+      await wait();
+      button(el, "New workflow").click();
+      await wait();
+      await go("Tool");
+      await go("What's new");
+      await go("Tool");
+      expect(field("Step 2 instructions")).toBeUndefined();
+      await go("What's new");
+      type(field("Step 2 instructions"), "Sum it up");
+      await go("Tool");
+      expect(field("Step 2 instructions").value).toBe("Sum it up");
+      button(el, "Cancel").click();
+      await wait();
+      button(document.querySelector<HTMLElement>("[role=alertdialog], [role=dialog]")!, "Discard").click();
+      await wait();
+      button(el, "New workflow").click();
+      await wait();
+      type(field("Instructions"), "AAA");
+      await go("What's new");
+      await go("Tool");
+      expect(field("Step 2 instructions")).toBeUndefined();
+      await go("Instructions");
+      expect(field("Instructions").value).toBe("AAA");
+    });
+
+    it("keeps what was typed for each service, and saves only the chosen one", async () => {
+      const { wait, form, inCard, choose, formButton, box, save, open, sent } = await opened({ workflows: [reading([reads({ service: "gmail" }), ai("Go")])] });
+      await open("News");
+      const service = async (key: string) => { choose(inCard("Source 1", "Service"), key); await wait(); };
+      await service("github");
+      await service("gmail");
+      expect(form().textContent).not.toContain("Unsaved edits");
+      choose(inCard("Source 1", "What"), "labels");
+      await wait();
+      type(inCard<HTMLInputElement>("Source 1", "Labels"), "work");
+      await service("github");
+      box("Mentions me")!.click();
+      formButton("Choose repositories")[0].click();
+      await wait();
+      type(inCard<HTMLInputElement>("Source 1", "Repositories"), "mona/notes");
+      await service("gmail");
+      expect([inCard("Source 1", "What").value, inCard<HTMLInputElement>("Source 1", "Labels").value]).toEqual(["labels", "work"]);
+      for (const next of ["Instructions", "What's new"]) { box(next)!.click(); await wait(); }
+      await service("github");
+      expect([inCard<HTMLInputElement>("Source 1", "Repositories").value, box("Mentions me")!.checked, box("Assigned to me")!.checked]).toEqual(["mona/notes", false, true]);
+      await save();
+      expect(sent("PATCH").map((b) => b.steps)).toEqual([[reads({ service: "github", assigned: true, reviews: true, mentions: false, repositories: ["mona/notes"] }), ai("Go")]]);
+    });
+
+    const refusal = "Step 1: Gmail: “a}” can't be one of labels";
+    const two = () => [reading([reads({ service: "gmail" }), ai("Go")]), { ...saved, id: "o1", name: "Other" }];
+
+    it("takes a refusal off when another workflow opens or one is added", async () => {
+      const { el, wait, save, open, errors } = await opened({ stepRefusal: refusal, workflows: two() });
+      for (const next of ["Other", "New workflow"]) {
+        await open("News");
+        await save();
+        expect(errors()).toEqual([refusal]);
+        button(el, next).click();
+        await wait();
+        expect(errors()).toEqual([]);
+      }
+    });
+
+    // Presses Save and answers once the member has gone on with `go`.
+    async function answeredAfter(page: Awaited<ReturnType<typeof opened>>, go: () => Promise<void>) {
+      let answer!: () => void;
+      page.server.state.hold = new Promise<void>((done) => { answer = done; });
+      await page.save();
+      page.server.state.hold = null;
+      await go();
+      answer();
+      await page.wait();
+    }
+
+    it("names the workflow that a late refusal is about when its form is gone", async () => {
+      const page = await opened({ stepRefusal: refusal, workflows: two() });
+      const { el, wait, open, errors, form, field } = page;
+      for (const next of ["Other", "New workflow", "Cancel"]) {
+        await open("News");
+        await answeredAfter(page, async () => {
+          button(el, next).click();
+          await wait(100);
+          notice({ text: "Before" });
+          if (next === "Other") field("Name").focus();
+        });
+        expect(noteText()).toBe(`News wasn't saved. ${refusal}`);
+        if (next === "Cancel") { expect(form()).toBeNull(); continue; }
+        expect(errors()).toEqual([]);
+        expect(document.activeElement).toBe(field("Name"));
+      }
+      // One closed and opened again is another form.
+      await open("News");
+      await answeredAfter(page, async () => { button(el, "Cancel").click(); await wait(); await open("News"); });
+      expect([errors(), noteText()]).toEqual([[], `News wasn't saved. ${refusal}`]);
+    });
+
+    it("leaves another open form and its edits alone when a save goes through late", async () => {
+      const onTask = { id: "st1", ...start("change", { on_record: "Task", on_action: "created" }) };
+      const connections = [{ provider: "todoist", name: "Todoist", summary: "", configured: true, settings: [], connection: { status: "ok" } }];
+      const [news, plain] = two();
+      const page = await opened({ connections, workflows: [{ ...news, starts: [onTask] }, { ...plain, starts: [onTask], full_access_integrations: ["todoist"] }] });
+      const { el, wait, open, field, form, server } = page;
+      await open("News");
+      type(field("Step 2 instructions"), "Go on");
+      await answeredAfter(page, async () => {
+        el.querySelector<HTMLElement>("[aria-label=Back]")!.click();
+        await wait();
+        expect(rowOf(el, "News")!.textContent).toContain("Unsaved edits");
+        await open("Other");
+        type(field("Instructions"), "Half written");
+      });
+      expect(field("Instructions").value).toBe("Half written");
+      expect(form().textContent).toContain("Unsaved edits");
+      expect(rowOf(el, "News")!.textContent).not.toContain("Unsaved edits");
+      expect(server.state.workflows[0].steps[1].instructions).toBe("Go on");
+      // The full access ticked in the other form isn't given to this one.
+      expect(server.state.requests.filter((r) => r.method === "PUT")).toEqual([]);
+    });
+
+    it("says when it last found nothing new in place of a row for that run", async () => {
+      const ran = (id: string, reply: string, nothing_new: boolean) => ({ id, conversation_id: id, prompt: "", reply, status: "done", error: null, question: null, actions: [], created_at: new Date().toISOString(), nothing_new });
+      const list = { n1: [ran("r2", "Nothing new in GitHub. Gmail could not be read: Gmail is turned off.", false), ran("r1", "Nothing new", true)], n2: [ran("r3", "Nothing new", true)], n3: [ran("r4", "Nothing new", false)] };
+      const next = { starts: [daily()], next_run_at: "2999-01-01T07:00:00Z" };
+      const steps = [reads({ service: "gmail" }), ai("Go")];
+      const { el, open } = await opened({ workflows: [reading(steps, next), reading(steps, { id: "n2", name: "Quiet" }), reading(steps, { id: "n3", name: "Partly" })], workflowRuns: list });
+      const shown = () => [el.querySelector(".workflow-runs > .hint")?.textContent ?? "", el.querySelectorAll(".run-row").length, el.querySelector(".workflow-runs")!.textContent!.includes("No runs yet")];
+      await open("News");
+      expect(shown()).toEqual([expect.stringMatching(/^Last checked today at \d\d:\d\d\. Next /), 1, false]);
+      await open("Quiet");
+      expect(shown()).toEqual([expect.stringMatching(/^Last checked today at \d\d:\d\d$/), 0, false]);
+      await open("Partly");
+      expect(shown()).toEqual(["", 1, false]);
+    });
   });
 
   it("puts focus on a new workflow's name field or an opened one's heading, and back where the form was opened from when it closes", async () => {

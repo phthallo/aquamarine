@@ -21,6 +21,7 @@ use super::agent::{self, AGREED_HOST, SELECTION_LIMIT};
 use super::toolbox::Outside;
 use super::{
     actions, blocks, browser, fixed_step, left_off, providers, require_ai_enabled, sign_in_offer,
+    whats_new,
 };
 use crate::auth::{Controller, Ctx, Rule, User};
 use crate::params::{self, Params};
@@ -441,6 +442,8 @@ async fn of_rows(
         // `retry_of` names the first run that failed, on each retry of it.
         // `retrying` is set on a failed run while its automatic retry waits.
         json["retry_of"] = run.context.get("retry_of").cloned().unwrap_or(Value::Null);
+        json["nothing_new"] =
+            json!(run.status == RunStatus::Done && whats_new::found_nothing(&run.context));
         json["retrying"] = json!(run.context.get("retrying") == Some(&Value::Bool(true)));
     }
     Ok(out)

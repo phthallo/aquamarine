@@ -102,7 +102,7 @@ pub(super) struct Service {
     pub(super) reads: &'static [Reads],
     /// Those of `reads` whose results the service forbids storing.
     pub(super) unstored: &'static [&'static str],
-    /// Empty for a service that "Get what's new" can't read.
+    /// Empty for a service that "What's new" can't read.
     pub(super) news: &'static [News],
     /// What always asks, named for the member.
     pub(super) asks: &'static [&'static str],

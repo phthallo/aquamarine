@@ -463,7 +463,7 @@ fn steps_of(stored: Option<Value>) -> Option<Vec<Step>> {
     stored.and_then(|value| serde_json::from_value(value).ok())
 }
 
-/// Whether one of the steps is "Get what's new".
+/// Whether one of the steps is "What's new".
 fn reads_services(steps: &[Step]) -> bool {
     steps
         .iter()
@@ -6339,7 +6339,7 @@ fn start_of_day(now: NaiveDateTime, zone: Tz) -> NaiveDateTime {
 
 /// The runs the daily run limit counts, of `ai_runs`: workflow runs that
 /// reached a model and that the member did not start ("Run now", a try). One
-/// that "Get what's new" ended reached none.
+/// that "What's new" ended reached none.
 const COUNTED_RUN: &str = "workflow_id IS NOT NULL AND ai_provider_id IS NOT NULL \
      AND NOT context ?| array['asked', 'replay'] AND NOT context @? '$.whats_new.ended'";
 
@@ -7319,7 +7319,7 @@ fn told_cause(error: &str, failure: Option<&Value>) -> String {
 async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
     // An ask in place is answered in the note the member has open: it notifies
     // nobody, and its failures pause nothing. Neither does a run that ended
-    // at "Get what's new", which says nothing of whether the steps after it
+    // at "What's new", which says nothing of whether the steps after it
     // work, so it ends no row of failures either.
     let row = sqlx::query(&format!(
         "SELECT ended.status, ended.error, ended.failure, w.id, w.account_id, w.user_id, w.name, \

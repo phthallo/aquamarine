@@ -1248,8 +1248,9 @@ export function fakeServer(options = {}) {
     // A workflow has instructions or one tool to run, never both. The tool
     // must be offered, with its required arguments, and a remote one's
     // server must be among the workflow's servers.
+    // `options.stepRefusal`: what a save of several steps is refused with.
     const stepRefusal = (/** @type {any} */ w) => {
-      if (w.steps?.length > 1) return w.instructions?.trim() || w.tool ? "Send steps, or instructions or a tool, not both" : w.steps.length > 8 ? "A workflow can have at most 8 steps" : null;
+      if (w.steps?.length > 1) return w.instructions?.trim() || w.tool ? "Send steps, or instructions or a tool, not both" : w.steps.length > 8 ? "A workflow can have at most 8 steps" : options.stepRefusal ?? null;
       if (w.instructions != null && w.tool != null) return "Instructions and a tool can't both be set";
       if (w.tool == null) return w.instructions?.trim() ? null : "Instructions can't be blank";
       const tool = state.workflowTools.find((t) => t.name === w.tool);

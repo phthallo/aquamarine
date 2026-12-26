@@ -358,7 +358,7 @@ pub(super) fn newest(thread: &Value) -> Option<Newest> {
     })
 }
 
-/// One message as "Get what's new" tells of it: without what it quotes.
+/// One message as "What's new" tells of it: without what it quotes.
 pub(super) struct Sent {
     pub(super) id: String,
     pub(super) address: String,
