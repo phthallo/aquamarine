@@ -1,10 +1,12 @@
 import type { Store } from "../store";
-import type { CalendarEvent, SearchRecord } from "../types";
+import type { Answer, CalendarEvent, SearchRecord } from "../types";
 import type { Nav } from "./shell";
 import { hostFor } from "../extensions/hosts";
 import { viewRoute } from "./routes";
 import { attempt, notice } from "../notify";
 import { parseCoreRef, type CoreKind } from "../links";
+
+const eventOf = async (store: Store, id: string) => store.cachedEvents().find((e) => e.id === id) ?? await store.api.event(id);
 
 // The editors are loaded when used: they import this file themselves.
 function openCore(store: Store, nav: Pick<Nav, "go">, kind: CoreKind, id: string) {
@@ -13,8 +15,7 @@ function openCore(store: Store, nav: Pick<Nav, "go">, kind: CoreKind, id: string
   if (kind === "routine") return nav.go(`routines/${id}`);
   return attempt(async () => {
     if (kind === "task") return void (await import("./task_editor")).taskEditor(store, { id });
-    const event = store.cachedEvents().find((e) => e.id === id) ?? await store.api.event(id);
-    return void (await import("./calendar")).eventEditor(store, { event });
+    return void (await import("./calendar")).eventEditor(store, { event: await eventOf(store, id) });
   });
 }
 
@@ -35,6 +36,12 @@ export function openFoundRecord(store: Store, nav: Pick<Nav, "go">, rec: SearchR
   if (rec.note) return nav.go(`page/${rec.note.id}`);
   if (rec.view) return nav.go(viewRoute(rec.extension_id, rec.view, rec.id));
   openRecord(store, nav, rec.extension_id, rec.id);
+}
+
+// A note, event or task that an Ask answer used.
+export function openSource(store: Store, nav: Pick<Nav, "go">, { type, id }: Answer["sources"][number]) {
+  if (type === "event") return attempt(async () => void openEvent(store, nav, await eventOf(store, id)));
+  return openCore(store, nav, type, id);
 }
 
 // An event opens its record when an extension owns it, else its editor.

@@ -165,6 +165,24 @@ async fn ranked(
     scanning.await.map_err(|_| sqlx::Error::WorkerCrashed)?
 }
 
+/// Those of `records`, each its id, title and text, that share a word with
+/// `query`, best match first.
+pub(in crate::routes::ai) async fn matching(
+    query: Query,
+    records: Vec<(Uuid, String, String)>,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    let _place = SCANS.acquire().await.ok();
+    tokio::task::spawn_blocking(move || {
+        let mut scan = Scan::new(&query);
+        for (id, title, text) in &records {
+            scan.add(*id, title, text, false);
+        }
+        scan.ranked().0
+    })
+    .await
+    .map_err(|_| sqlx::Error::WorkerCrashed)
+}
+
 /// The notes that share a word with `query`. `clause` narrows them; an end-
 /// to-end encrypted note has no text here to match.
 pub(in crate::routes::ai) async fn notes(

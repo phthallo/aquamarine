@@ -57,6 +57,12 @@ pub const CASES: &[Case] = &[
     case("ai/ask-reads-canvas-cards", ask_reads_canvas_cards),
     case("ai/ask-finds-events-and-tasks", ask_finds_events_and_tasks),
     case(
+        "ai/ask-picks-by-date-and-state",
+        ask_picks_by_date_and_state,
+    ),
+    case("ai/ask-looks-back", ask_looks_back),
+    case("ai/ask-picks-by-real-dates", ask_picks_by_real_dates),
+    case(
         "ai/run-context-reads-canvas-cards",
         run_context_reads_canvas_cards,
     ),
@@ -4412,7 +4418,7 @@ fn ask_own_model(env: &Env) -> Outcome {
         blank.refused(422, "Ask something first.")?;
         blank.same("/sources", json!([]))?;
         let unmatched = ws.post("/ask", json!({ "question": "What did I plant?" }))?;
-        unmatched.refused(422, "Nothing in your notes matched.")?;
+        unmatched.refused(422, "Nothing matched.")?;
         unmatched.same("/sources", json!([]))?;
         unmatched.same("/unanswered", json!(true))?;
 
@@ -4574,7 +4580,7 @@ fn ask_reads_canvas_cards(env: &Env) -> Outcome {
         }
         // Card positions and ids are not words a question matches.
         ws.post("/ask", json!({ "question": "width height group" }))?
-            .refused(422, "Nothing in your notes matched.")
+            .refused(422, "Nothing matched.")
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
@@ -4735,7 +4741,7 @@ fn ask_finds_events_and_tasks(env: &Env) -> Outcome {
 
         // Not another workspace's, a sealed one's, or what the token can't read.
         let nothing = |asked: Resp| -> Outcome {
-            asked.refused(422, "Nothing in your notes matched.")?;
+            asked.refused(422, "Nothing matched.")?;
             asked.same("/sources", json!([]))
         };
         let theirs = env.workspace()?;
@@ -4801,6 +4807,449 @@ fn ask_finds_events_and_tasks(env: &Env) -> Outcome {
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
     result
+}
+
+/// A workspace in Sydney whose Ask runs on a local stand-in for a model.
+struct Asking<'e> {
+    env: &'e Env,
+    ws: Workspace<'e>,
+    requests: std::sync::Arc<std::sync::Mutex<Vec<super::settings::Delivery>>>,
+    today: chrono::NaiveDate,
+}
+
+impl Asking<'_> {
+    /// The titles of the sources, and what the model was sent; neither when
+    /// nothing matched.
+    fn ask(&self, token: Option<&str>, question: &str) -> Result<(Vec<String>, String), String> {
+        let sent = json!({ "question": question });
+        let account = self.ws.account();
+        let asked = match token {
+            Some(token) => {
+                let body = Body::Json(&sent);
+                self.env
+                    .call("POST", "/ask", Some(token), Some(&account), body)?
+            }
+            None => self.ws.post("/ask", sent)?,
+        };
+        if asked.status == 422 {
+            asked.refused(422, "Nothing matched.")?;
+            return Ok((Vec::new(), String::new()));
+        }
+        asked.ok()?;
+        let sources = asked.at("/sources").as_array().cloned().unwrap_or_default();
+        let title = |source: &Value| source["title"].as_str().unwrap_or_default().to_string();
+        let requests = self.requests.lock().unwrap();
+        let sent: Value =
+            serde_json::from_str(&requests.last().ok_or("the model was not asked")?.body)
+                .map_err(|e| e.to_string())?;
+        let user = sent["messages"].as_array().and_then(|m| m.last());
+        let user = user.and_then(|m| m["content"].as_str()).unwrap_or_default();
+        Ok((sources.iter().map(title).collect(), user.to_string()))
+    }
+
+    /// What the model was sent, when the sources are `titles`.
+    fn gives(&self, question: &str, titles: &[&str]) -> Result<String, String> {
+        let (seen, sent) = self.ask(None, question)?;
+        if seen != titles {
+            return Err(format!("{question:?} gave {seen:?}, not {titles:?}"));
+        }
+        Ok(sent)
+    }
+
+    fn day(&self, n: i64) -> chrono::NaiveDate {
+        self.today + chrono::TimeDelta::days(n)
+    }
+
+    /// Half an hour from `hour` in Sydney.
+    fn event(
+        &self,
+        title: &str,
+        on: chrono::NaiveDate,
+        hour: u32,
+        more: Value,
+    ) -> Result<String, String> {
+        let mut sent = json!({
+            "title": title,
+            "starts_at": format!("{on}T{hour:02}:00"),
+            "ends_at": format!("{on}T{hour:02}:30"),
+            "timezone": "Australia/Sydney",
+        });
+        for (key, value) in more.as_object().into_iter().flatten() {
+            sent[key] = value.clone();
+        }
+        self.ws.create("/calendar_events", sent)
+    }
+
+    fn prefer(&self, preferences: Value) -> Outcome {
+        let changed = self
+            .ws
+            .patch("/me", json!({ "preferences": preferences }))?;
+        changed.ok()
+    }
+}
+
+fn asking(env: &Env, case: impl FnOnce(&Asking) -> Outcome) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    const ANSWER: &[&str] = &[
+        r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"So."},"finish_reason":"stop"}]}"#,
+    ];
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = free_port()?;
+    let listener = listen_in_turn(port, requests.clone(), stop.clone(), ANSWER)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3", "selected": true }),
+        )?;
+        let today = env.scalar(sqlx::query_scalar(
+            "SELECT (now() AT TIME ZONE 'Australia/Sydney')::date",
+        ))?;
+        let asking = Asking {
+            env,
+            ws,
+            requests,
+            today,
+        };
+        asking.prefer(
+            json!({ "timezone": "Australia/Sydney", "date_format": "dmy", "week_start": "monday" }),
+        )?;
+        case(&asking)
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A question that names a day or a state is sent the events on that day and
+/// the open tasks due then, whatever they are called. The days are the
+/// workspace's, on the date it is there now.
+fn ask_picks_by_date_and_state(env: &Env) -> Outcome {
+    asking(env, |a| {
+        let (ws, today) = (&a.ws, a.today);
+        let gives = |question: &str, titles: &[&str]| a.gives(question, titles);
+        let day = |n| a.day(n);
+        let event = |title: &str, on, hour, more| a.event(title, on, hour, more);
+        let task = |title: &str, due: chrono::NaiveDate| {
+            ws.create(
+                "/tasks",
+                json!({ "title": title, "due_on": due.to_string() }),
+            )
+        };
+
+        gives("What is on today?", &[])?;
+        gives("What is overdue?", &[])?;
+        // The first and last minutes of the day in Sydney, on other days in UTC.
+        event("Dawn swim", today, 0, json!({}))?;
+        event("Night shift", today, 23, json!({}))?;
+        event("Osteopath", day(1), 9, json!({}))?;
+        event("Stargazing", day(-1), 21, json!({}))?;
+        event(
+            "Flower market",
+            day(2),
+            0,
+            json!({ "all_day": true, "starts_at": day(2).to_string(), "ends_at": day(3).to_string() }),
+        )?;
+        task("Post the parcel", today)?;
+        task("Water the ferns", day(-3))?;
+        let done = task("Sweep the porch", today)?;
+        ws.post(&format!("/tasks/{done}/complete"), json!({}))?
+            .ok()?;
+        ws.create("/tasks", json!({ "title": "Learn a waltz" }))?;
+        ws.post(
+            "/pages",
+            json!({ "title": "Overdue library books", "body": "Two novels." }),
+        )?
+        .ok()?;
+        ws.post(
+            "/pages",
+            json!({ "title": "Weather", "body": "How far the sun is." }),
+        )?
+        .ok()?;
+
+        for question in ["What do I have today?", "What's on tonight?"] {
+            gives(question, &["Dawn swim", "Post the parcel", "Night shift"])?;
+        }
+        gives("What is on tomorrow?", &["Osteopath"])?;
+        gives("What was on yesterday?", &["Stargazing"])?;
+        gives(
+            &format!("What is on {}?", day(2).format("%A")),
+            &["Flower market"],
+        )?;
+        gives(
+            &format!("What is on {}?", today.format("%A")),
+            &["Dawn swim", "Post the parcel", "Night shift"],
+        )?;
+        gives(
+            &format!("What's on {}?", day(1).format("%-d %B %Y")),
+            &["Osteopath"],
+        )?;
+        gives(
+            "What is overdue?",
+            &["Water the ferns", "Overdue library books"],
+        )?;
+        gives(
+            "What are my open tasks?",
+            &["Water the ferns", "Post the parcel", "Learn a waltz"],
+        )?;
+        // Only sometimes a date.
+        gives("How far is the sun?", &["Weather"])?;
+
+        // Not another workspace's, a sealed one's, or what the token can't read.
+        let theirs = env.workspace()?;
+        theirs.create(
+            "/tasks",
+            json!({ "title": "Not yours", "due_on": day(5).to_string() }),
+        )?;
+        env.exec(
+            sqlx::query(
+                "INSERT INTO calendar_events (account_id, title, ciphertext, key_version, starts_at, ends_at, created_at, updated_at) \
+                 VALUES ($1, 'Sealed', 'sealed', 1, $2, $2 + interval '1 hour', now(), now())",
+            )
+            .bind(ws.account_id)
+            .bind(day(5).and_hms_opt(3, 0, 0)),
+        )?;
+        gives(&day(5).format("What is on %-d %B %Y?").to_string(), &[])?;
+        for (scopes, titles) in [
+            (
+                &["read:notes", "read:calendar"],
+                &["Dawn swim", "Night shift"][..],
+            ),
+            (&["read:notes", "read:tasks"], &["Post the parcel"][..]),
+        ] {
+            let (seen, _) = a.ask(Some(&ws.scoped(scopes)?), "What do I have today?")?;
+            if seen != titles {
+                return Err(format!("a token with {scopes:?} was given {seen:?}"));
+            }
+        }
+        Ok(())
+    })
+}
+
+/// A question that looks back is sent the last such weekday and the tasks
+/// finished then, and one that can look either way both days.
+fn ask_looks_back(env: &Env) -> Outcome {
+    asking(env, |a| {
+        let (ws, today) = (&a.ws, a.today);
+        let gives = |question: &str, titles: &[&str]| a.gives(question, titles);
+        let day = |n| a.day(n);
+        let event = |title: &str, on, hour| a.event(title, on, hour, json!({}));
+        let task = |title: &str, due: chrono::NaiveDate| {
+            ws.create(
+                "/tasks",
+                json!({ "title": title, "due_on": due.to_string() }),
+            )
+        };
+        event("Bat walk", day(-2), 21)?;
+        event("Stargazing", day(-1), 21)?;
+        event("Dawn swim", today, 0)?;
+        event("Flower market", day(2), 9)?;
+        event("Kiln opening", day(6), 10)?;
+        let porch = task("Sweep the porch", day(9))?;
+        let hinges = task("Oil the hinges", day(9))?;
+        let ferns = task("Water the ferns", day(-9))?;
+
+        let weekday = day(-1).format("%A");
+        gives(&format!("Who came on {weekday}?"), &["Stargazing"])?;
+        gives(&format!("What is on {weekday}?"), &["Kiln opening"])?;
+        gives(
+            &format!("What was planned for {weekday}?"),
+            &["Stargazing", "Kiln opening"],
+        )?;
+        gives("Is anything on the day after tomorrow?", &["Flower market"])?;
+        gives("What do I have in 2 days?", &["Flower market"])?;
+        gives("What was on the day before yesterday?", &["Bat walk"])?;
+        gives("What do I have this afternoon?", &["Dawn swim"])?;
+        let (seen, _) = a.ask(None, "Which events are on this month?")?;
+        if !seen.iter().any(|title| title == "Dawn swim") {
+            return Err(format!("this month gave {seen:?}"));
+        }
+
+        // Half an hour after and before midnight in Sydney.
+        for (id, minutes) in [(&porch, 30), (&hinges, -30)] {
+            ws.post(&format!("/tasks/{id}/complete"), json!({}))?.ok()?;
+            env.exec(
+                sqlx::query(
+                    "UPDATE tasks SET completed_at = ($2::date + make_interval(mins => $3)) \
+                     AT TIME ZONE 'Australia/Sydney' AT TIME ZONE 'UTC' WHERE id = $1",
+                )
+                .bind(uuid::Uuid::parse_str(id).map_err(|e| e.to_string())?)
+                .bind(today)
+                .bind(minutes),
+            )?;
+        }
+        let sent = gives("Which tasks did I finish today?", &["Sweep the porch"])?;
+        let finished = today.format("State: finished on %Y-%m-%d (%A) 00:30\n");
+        if !sent.contains(&finished.to_string()) {
+            return Err(format!("{finished} is not in {sent}"));
+        }
+        gives(
+            "What did I do yesterday?",
+            &["Stargazing", "Oil the hinges"],
+        )?;
+        gives("What do I have today?", &["Dawn swim"])?;
+        // Many open ones leave room for it.
+        for n in 1..=8 {
+            task(&format!("Shelf {n}"), day(-1))?;
+        }
+        let (seen, _) = a.ask(None, "What did I do yesterday?")?;
+        if !seen.iter().any(|title| title == "Oil the hinges") {
+            return Err(format!("yesterday gave {seen:?}"));
+        }
+
+        let asleep = day(3).format("open, snoozed until %Y-%m-%d (%A) 00:00\n");
+        for (until, state) in [(3, asleep.to_string()), (-1, "open\n".into())] {
+            ws.patch(
+                &format!("/tasks/{ferns}"),
+                json!({ "snoozed_until": format!("{}T00:00", day(until)) }),
+            )?
+            .ok()?;
+            let (_, sent) = a.ask(None, "What is overdue?")?;
+            if !sent.contains(&format!("State: {state}")) {
+                return Err(format!("{state:?} is not in {sent}"));
+            }
+        }
+        Ok(())
+    })
+}
+
+/// The dates are read in the member's order, a repeating event counts on its
+/// real dates, and a long list leaves room for the question's other words.
+fn ask_picks_by_real_dates(env: &Env) -> Outcome {
+    use chrono::{Datelike, Days, NaiveDate};
+
+    asking(env, |a| {
+        let today = a.today;
+        let gives = |question: &str, titles: &[&str]| a.gives(question, titles);
+        let day = |n| a.day(n);
+        let event = |title: &str, on, hour, more| a.event(title, on, hour, more);
+        let prefer = |preferences| a.prefer(preferences);
+
+        // The member's own order, on a day that reads both ways.
+        let (first, second) = (
+            NaiveDate::from_ymd_opt(2041, 3, 4).ok_or("no date")?,
+            NaiveDate::from_ymd_opt(2041, 4, 3).ok_or("no date")?,
+        );
+        event("Kite day", first, 10, json!({}))?;
+        event("Boat day", second, 10, json!({}))?;
+        gives("What is on 4/3/2041?", &["Kite day"])?;
+        prefer(json!({ "date_format": "mdy" }))?;
+        gives("What is on 4/3/2041?", &["Boat day"])?;
+
+        // Its real dates: one skipped, one moved to the day after.
+        let from = day(20);
+        let choir = event(
+            "Choir practice",
+            from,
+            18,
+            json!({ "recurrence": "FREQ=DAILY;COUNT=10", "excluded_dates": [day(21).to_string(), day(22).to_string()] }),
+        )?;
+        event(
+            "Choir practice",
+            day(23),
+            8,
+            json!({ "series_id": choir, "original_date": day(22).to_string() }),
+        )?;
+        let on = |n| day(n).format("What is on %-d %B %Y?").to_string();
+        gives(&on(21), &[])?;
+        gives(&on(22), &[])?;
+        let sent = gives(&on(23), &["Choir practice"])?;
+        let when = day(23).format("%Y-%m-%d (%A)");
+        let dates = format!("On the days asked: {when} 08:00 to 08:30; {when} 18:00 to 18:30\n");
+        if !sent.contains(&dates) {
+            return Err(format!("{dates:?} is not in {sent}"));
+        }
+
+        // The week runs from the day the workspace starts it on.
+        let monday =
+            today - Days::new(today.weekday().num_days_from_monday().into()) + Days::new(7);
+        let sunday = monday + Days::new(6);
+        event("Monday lunch", monday, 12, json!({}))?;
+        event("Sunday roast", sunday, 12, json!({}))?;
+        let has = |question: &str, title: &str, wanted: bool| -> Outcome {
+            let (seen, _) = a.ask(None, question)?;
+            match seen.iter().any(|t| t == title) == wanted {
+                true => Ok(()),
+                false => Err(format!("{question:?} gave {seen:?}")),
+            }
+        };
+        has("What events do I have next week?", "Sunday roast", true)?;
+        prefer(json!({ "week_start": "sunday" }))?;
+        let on_sunday = today.weekday() == chrono::Weekday::Sun;
+        has(
+            "What events do I have next week?",
+            "Sunday roast",
+            on_sunday,
+        )?;
+        has(
+            "What events do I have next week?",
+            "Monday lunch",
+            !on_sunday,
+        )?;
+        has("What do I have next weekend?", "Sunday roast", true)?;
+
+        // The dentist on that day, else the dentist, and still the rest of a day.
+        let friday = NaiveDate::from_ymd_opt(2042, 1, 3).ok_or("no date")?;
+        event("Dentist", friday, 9, json!({}))?;
+        event("Dentist", friday + Days::new(4), 9, json!({}))?;
+        for n in 0..10 {
+            event(
+                &format!("Stall {}", char::from(b'A' + n as u8)),
+                friday,
+                10 + n,
+                json!({}),
+            )?;
+        }
+        let sent = gives(
+            "When is the dentist on 3 January 2042?",
+            &[
+                "Dentist", "Stall A", "Stall B", "Stall C", "Stall D", "Stall E", "Stall F",
+                "Dentist",
+            ],
+        )?;
+        if !sent.contains("(Friday) 09:00") || !sent.contains("(Tuesday) 09:00") {
+            return Err(format!("the model was sent {sent}"));
+        }
+        let (seen, sent) = a.ask(None, "What is on 3 January 2042?")?;
+        if seen.len() != 8
+            || !sent.contains("\n3 more of the events and tasks asked for did not fit.")
+        {
+            return Err(format!("{seen:?} from {sent}"));
+        }
+        let (seen, _) = a.ask(None, "Is the dentist on 5 January 2042?")?;
+        if seen != ["Dentist", "Dentist"] {
+            return Err(format!("another day's dentist is {seen:?}"));
+        }
+
+        // Overdue tasks that share a word leave a place for the best event.
+        event("Invoice review with Priya", day(3), 9, json!({}))?;
+        a.ws.post(
+            "/pages",
+            json!({ "title": "Invoice numbering", "body": "" }),
+        )?
+        .ok()?;
+        for n in 1..=9 {
+            a.ws.create(
+                "/tasks",
+                json!({ "title": format!("Chase invoice {n}"), "due_on": day(-n).to_string() }),
+            )?;
+        }
+        let question = "When am I seeing Priya about the overdue invoices?";
+        let (seen, sent) = a.ask(None, question)?;
+        if seen.len() != 8
+            || !seen
+                .iter()
+                .any(|title| title == "Invoice review with Priya")
+            || !seen.iter().any(|title| title == "Invoice numbering")
+            || !sent.contains("\n3 more of the events and tasks asked for did not fit.")
+        {
+            return Err(format!("{seen:?} from {sent}"));
+        }
+        Ok(())
+    })
 }
 
 /// A run asked with a canvas open, or with a canvas among the picked notes,

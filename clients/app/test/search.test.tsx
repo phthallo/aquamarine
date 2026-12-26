@@ -31,8 +31,9 @@ async function open(results: Partial<SearchResults>, ask_settings: AskSettings =
   document.body.append(screen.el);
   const box = screen.el.querySelector<HTMLInputElement>(".search-box")!;
   const type = (text: string) => { box.value = text; box.dispatchEvent(new InputEvent("input", { bubbles: true })); };
-  const enter = (repeat = false) => box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, repeat }));
-  return { screen, store, nav, ask, search, type, enter };
+  const press = (more: KeyboardEventInit) => box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...more }));
+  const enter = (repeat = false) => press({ repeat });
+  return { screen, store, nav, ask, search, type, enter, press };
 }
 
 // The row titles under the section headed `heading`.
@@ -175,7 +176,8 @@ describe("search", () => {
     ["there is no model", { ai_enabled: true, answering: null }, () => {}, false],
     ["the device is offline", { ai_enabled: true, answering: MODEL }, ({ store }) => { store.offline = true; store.changed(); }, false],
     ["the search failed", { ai_enabled: true, answering: MODEL }, ({ search }) => { search.mockRejectedValue(new ApiError(500, "The server had a problem.")); }, false],
-    ["the key was held since before the box had focus", { ai_enabled: true, answering: MODEL }, () => {}, true]
+    ["the key was held since before the box had focus", { ai_enabled: true, answering: MODEL }, () => {}, true],
+    ["it commits text being composed", { ai_enabled: true, answering: MODEL }, (s) => { s.enter = () => s.press({ keyCode: 229 }); }, false]
   ])("doesn't ask on Enter when nothing matches and %s", async (_, settings, set, held) => {
     const s = await open({}, settings);
     onTestFinished(() => s.screen.dispose!());
@@ -234,6 +236,38 @@ describe("search", () => {
     await vi.waitFor(() => expect(editTask).toHaveBeenCalledWith(store, { id: "t1" }));
   });
 
+  it("opens an answer's event that an extension owns in its record, and a subtask in its task", async () => {
+    const { screen, store, nav, ask, type } = await open({});
+    const event = { id: "e1", title: "Lab report", starts_at: "2027-01-03T01:30:00Z", ends_at: "2027-01-03T03:00:00Z", extension_id: "uni", record_id: "r1" } as unknown as CalendarEvent;
+    vi.spyOn(store.api, "event").mockResolvedValue(event);
+    registerHost(store, { referenceFor: () => ({ view: "work" }), views: () => [] } as unknown as ExtensionHost);
+    const editEvent = vi.spyOn(calendar, "eventEditor").mockResolvedValue(false as never);
+    const parent = [...store.tasks.values()][0]!;
+    vi.spyOn(store.api, "task").mockResolvedValue({ id: "s1", title: "Oat milk", parent_id: parent.id, subtasks: [] } as never);
+    onTestFinished(() => { editEvent.mockRestore(); screen.dispose!(); document.querySelector(".task-editor")?.remove(); });
+    ask.mockResolvedValue({ answer: "Soon.", unanswered: false, sources: [
+      { id: "e1", type: "event", title: "Lab report", icon: null }, { id: "s1", type: "task", title: "Oat milk", icon: null }
+    ] });
+    type("What is left?");
+    await vi.waitFor(() => expect(screen.el.querySelector("button[type=submit]")).not.toBeNull());
+    screen.el.querySelector<HTMLButtonElement>("button[type=submit]")!.click();
+    await vi.waitFor(() => expect(section(screen.el, "Sources")).toHaveLength(2));
+    for (const row of screen.el.querySelectorAll<HTMLElement>(".section button.page-row")) row.click();
+    await vi.waitFor(() => expect(nav.go).toHaveBeenCalledWith("ext/uni/work/r1"));
+    expect(editEvent).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>(".task-editor #task-title")?.value).toBe(parent.title));
+  });
+
+  it("shows a source's name without brackets as the server sends it to the model", async () => {
+    const { screen, ask, type } = await open({});
+    onTestFinished(() => screen.dispose!());
+    ask.mockResolvedValue({ answer: "See [A ‹b› 'c']. Not [x].", unanswered: false, sources: [{ id: "n1", type: "note", title: "A <b> \"c\"", icon: null }] });
+    type("What is left?");
+    await vi.waitFor(() => expect(screen.el.querySelector("button[type=submit]")).not.toBeNull());
+    screen.el.querySelector<HTMLButtonElement>("button[type=submit]")!.click();
+    await vi.waitFor(() => expect(screen.el.querySelector(".ask-answer")?.textContent?.trim()).toBe("See A ‹b› 'c'. Not [x]."));
+  });
+
   it("says nothing matches when there is no answer, and not under one", async () => {
     const { screen, ask, type } = await open({});
     const says = () => screen.el.querySelector(".search-results")!.textContent;
@@ -258,7 +292,7 @@ describe("questions Ask can't answer", () => {
   const LISTED = [...Array.from({ length: 500 }, (_, i): [string, Record<string, unknown>] => [`p${i}`, { name: `Person ${i}` }]), ...PEOPLE];
   const link = (id: string) => `[@Someone](aquamarine:people/${id})`;
   const unanswered = (bodies: string[] = []): Answer => ({ answer: "The notes do not say.", sources: bodies.map((_, i) => ({ id: `n${i}`, type: "note", title: `Note ${i}`, icon: null })), unanswered: true });
-  const noMatch = new ApiError(422, "Nothing in your notes matched.", { error: "Nothing in your notes matched.", sources: [], unanswered: true });
+  const noMatch = new ApiError(422, "Nothing matched.", { error: "Nothing matched.", sources: [], unanswered: true });
 
   async function begin(kept: string[] = []) {
     localStorage.clear();

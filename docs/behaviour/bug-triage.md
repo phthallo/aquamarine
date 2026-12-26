@@ -409,7 +409,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 39. Ask answers from unrelated pages when nothing matches
 
-- **Status:** fixed on main 0bae97d3. 2464db00: `crates/aquamarine-server/src/routes/ai/ask.rs` `pick` returns only matching notes, and a search with no match answers "Nothing in your notes matched." (422).
+- **Status:** fixed on main 0bae97d3. 2464db00: `crates/aquamarine-server/src/routes/ai/ask.rs` `pick` returns only matching notes, and a search with no match answers "Nothing matched." (422).
 - **Cause:** `app/models/note_query.rb` falls back to the most recent pages.
 - **Drafting status:** not confirmed.
 - **Raised by:** [ask](search/ask.md).

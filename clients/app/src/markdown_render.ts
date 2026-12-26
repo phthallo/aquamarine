@@ -80,11 +80,11 @@ function drawn(title: string) {
 // Takes the brackets off the names, with a comma between two side by side. A
 // title's Markdown and a line's end split a name over text nodes, so each
 // block's text is read as one. Longest first, for a title that is the start of
-// another. The server sends the model a title's " as '. A bracket right after
-// a word is code or a footnote ("arr[0]"), not a name.
+// another. The server sends the model a title's " as ', and its <> as ‹›. A
+// bracket right after a word is code or a footnote ("arr[0]"), not a name.
 function namesIn(root: ParentNode, titles: string[]) {
   const names = [...new Set(titles.flatMap((t) => [t, drawn(t).trim()]))].filter(Boolean).sort((a, b) => b.length - a.length)
-    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/["']/g, "[\"']").replace(/\s+/g, "\\s+"));
+    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/["']/g, "[\"']").replace(/</g, "[<‹]").replace(/>/g, "[>›]").replace(/\s+/g, "\\s+"));
   const name = `\\[(?:${names.join("|")})\\]`;
   const cited = new RegExp(`(?<![\\w$)\\]])${name}(?:\\s*${name})*`, "g");
   const blocks: Text[][] = [];

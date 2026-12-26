@@ -22,5 +22,5 @@ pages, events and tasks. It is off unless the member has switched on Use AI and 
 under Settings > Models and tools > Models. The key is the member's own and
 is never read anywhere else, and the only call to the model happens when
 someone submits a question on that page. What is sent with the question
-is chosen by a word search on the server, not by the model. Nothing is
+is chosen on the server, by the words, days and task states in it, not by the model. Nothing is
 cached, logged or sent in the background.
