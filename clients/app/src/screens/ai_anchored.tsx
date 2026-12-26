@@ -37,11 +37,16 @@ type Navigate = Pick<Nav, "go" | "task" | "page">;
 // `ask` sends a question typed in the header's search field, its card hung
 // under the field.
 // `focus` can also put a prepared question in the pill's field, unsent.
-export type Register = (focus: (prepared?: string) => void, point: (targets: Pointed[], again?: boolean) => void, ask: (text: string, field: Element, said: boolean) => void) => void;
+// `escapes` tells whether the Escape being pressed closes or focuses a card.
+export type Register = (focus: (prepared?: string) => void, point: (targets: Pointed[], again?: boolean) => void, ask: (text: string, field: Element, said: boolean) => void, escapes: () => boolean) => void;
 
 // Every AI surface carries `data-ai-ui`: the shell keeps its shortcuts out
 // of them, and dropping a new thread never lands on one.
 const outsideAi = (el: Element | null) => !!el && !el.closest("[data-ai-ui]");
+
+// A pane shown full screen covers everything outside it.
+const fullPane = () => document.querySelector<HTMLElement>(".workspace .leaf.full");
+const uncovered = (els: Iterable<Element>, pane: Element | null = fullPane()) => (pane ? [...els].filter((e) => pane.contains(e)) : [...els]);
 
 // One line to type in. Enter sends once, clearing the field straight away;
 // a send that fails puts the text back if nothing new was typed. While the
@@ -140,12 +145,13 @@ function freeSpot(at: { x: number; y: number }, { w, h, stack }: Size, area: Are
 // the page's title row, Today's tabs, the bar that adds all proposed changes
 // and the write box. `days` is the calendar's row of days, which it covers only
 // when there is no other spot.
-function pageBoxes(vh: number) {
+function pageBoxes(vh: number, pane: Element | null) {
+  const all = (selector: string) => uncovered(document.querySelectorAll(selector), pane);
   const pop = document.querySelector(".mark-pop")?.getBoundingClientRect();
-  const heads = new Set([...document.querySelectorAll(".content h1")].filter((h) => !h.closest(".prose")).map((h) => h.closest(".content header") ?? h));
-  const titles = [...heads, ...document.querySelectorAll(".content .tab-row, .content .ai-proposal-bar")].map((h) => boxOf(h.getBoundingClientRect())).filter((b) => b.w > 1 && b.h > 1 && b.y + b.h > 0 && b.y + b.h < vh / 2);
-  const composer = [...document.querySelectorAll(":is(.today-tray, .ai-chat) .composer, .calendar-proposals .ai-proposal-bar")].map((c) => boxOf(c.getBoundingClientRect())).filter((b) => b.w && b.y < vh);
-  const days = [...document.querySelectorAll(".content .calendar-page .week")].flatMap((week) => {
+  const heads = new Set(all(".content h1").filter((h) => !h.closest(".prose")).map((h) => h.closest(".content header") ?? h));
+  const titles = [...heads, ...all(".content .tab-row, .content .ai-proposal-bar")].map((h) => boxOf(h.getBoundingClientRect())).filter((b) => b.w > 1 && b.h > 1 && b.y + b.h > 0 && b.y + b.h < vh / 2);
+  const composer = all(":is(.today-tray, .ai-chat) .composer, .calendar-proposals .ai-proposal-bar").map((c) => boxOf(c.getBoundingClientRect())).filter((b) => b.w && b.y < vh);
+  const days = all(".content .calendar-page .week").flatMap((week) => {
     const row = week.querySelector(":scope > .head")?.getBoundingClientRect();
     const { left, width } = week.getBoundingClientRect();
     return row?.height ? [{ x: left, y: row.top, w: width, h: row.height, cost: COVERS_DAYS }] : [];
@@ -203,7 +209,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     let top = Infinity;
     let right = -Infinity;
     let composer: DOMRect | undefined;
-    for (const bar of document.querySelectorAll<HTMLElement>("[data-bottom-chrome], .today-tray, .ai-chat, .calendar-proposals .ai-proposal-bar")) {
+    for (const bar of uncovered(document.querySelectorAll("[data-bottom-chrome], .today-tray, .ai-chat, .calendar-proposals .ai-proposal-bar"))) {
       // Today's tray is a whole column on wide screens; only its box is low.
       const own = bar.querySelector(".composer")?.getBoundingClientRect();
       const b = own ?? bar.getBoundingClientRect();
@@ -247,9 +253,10 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     return props.store.ai.ask(text, now, thread.id, undefined, said);
   }
 
-  // Elements are looked up again only after the store changes or one of
-  // them leaves the page, not every frame.
+  // Elements are looked up again only after the store changes, one of them
+  // leaves the page or a pane goes full screen or back, not every frame.
   let version = 0;
+  let pane: HTMLElement | null = null;
   createEffect(on(store, () => version++));
   const targetsOf = (t: Thread): Element[] => {
     let held = anchors.get(t.id);
@@ -263,7 +270,10 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     const content = document.querySelector(".content") || document.body;
     // A record's row in the sidebar is never a target: a card there sits
     // far from the change, so without one in the page it waits by the pill.
-    const onPage = (selector: string) => [...document.querySelectorAll(selector)].find((e) => outsideAi(e) && !e.closest(".side"));
+    // One that a full screen pane covers counts only when that pane has none.
+    const first = (els: Element[]) => uncovered(els, pane)[0] ?? els[0];
+    const onPage = (selector: string) => first([...document.querySelectorAll(selector)].filter((e) => outsideAi(e) && !e.closest(".side")));
+    const inContent = (selector: string) => first([...content.querySelectorAll(selector)]);
     const out: Element[] = [];
     if (held?.isConnected) out.push(held);
     // Words changed in a note that is still open point at nothing.
@@ -288,8 +298,8 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
       const a = props.store.ai.latest(action);
       const kind = RECORD_KIND[a.tool.split("_")[0]];
       const id = a.result?.id || (a.tool.endsWith("_update") ? a.arguments.id : undefined);
-      const el = content.querySelector(attrIs("data-ai-action", a.id))
-        || (a.status === "applied" && kind && typeof id === "string" ? content.querySelector(attrIs("data-ref", `${kind}:${id}`)) : null);
+      const el = inContent(attrIs("data-ai-action", a.id))
+        || (a.status === "applied" && kind && typeof id === "string" ? inContent(attrIs("data-ref", `${kind}:${id}`)) : null);
       if (el && outsideAi(el) && !out.includes(el)) out.push(el);
     }
     found.set(t.id, { key, els: out.filter((e) => e !== held) });
@@ -335,6 +345,8 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   }
   function layout(again = false) {
     const vw = window.innerWidth, vh = window.innerHeight;
+    const now = fullPane();
+    if (now !== pane) { pane = now; version++; }
     const threads = shown();
     const away = threads.filter((t) => !isHome(t));
     for (const t of away) settled.delete(t.id);
@@ -348,16 +360,16 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
       if (el.dataset.folded !== undefined) heads.set(t.id, { w: el.offsetWidth, h: el.offsetHeight, stack: 0 });
       else if (!el.hidden) full.set(t.id, { w: el.offsetWidth, h: el.offsetHeight, stack: el.querySelector<HTMLElement>(".ai-card-stack")?.offsetHeight || 0 });
       const targets = t === stray ? [] : targetsOf(t);
-      const lines = targets.map((e) => ({ el: e, r: e.getBoundingClientRect() })).filter(({ r }) => r.width && r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw);
+      const lines = uncovered(targets, pane).map((e) => ({ el: e, r: e.getBoundingClientRect() })).filter(({ r }) => r.width && r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw);
       const size = full.get(t.id) ?? { w: el.offsetWidth, h: el.offsetHeight, stack: 0 };
       const key = t === stray ? awayKey(t.id) : t.id;
       return [{ t, el, targets, lines, rects: lines.map((l) => l.r), ...size, key, pin: t === stray && opened() !== t.id ? undefined : moved.get(key), x: 0, y: 0 }];
     });
 
     const bar = pill?.isConnected ? pill.closest(".ai-pill-ask")?.getBoundingClientRect() : undefined;
-    const side = document.querySelector(".side")?.getBoundingClientRect();
-    const head = document.querySelector(".app-head")?.getBoundingClientRect();
-    const { pop, titles, composer, days } = pageBoxes(vh);
+    const side = pane ? undefined : document.querySelector(".side")?.getBoundingClientRect();
+    const head = (pane ? pane.querySelector(":scope > :is(.leaf-head, .tabs)") : document.querySelector(".app-head"))?.getBoundingClientRect();
+    const { pop, titles, composer, days } = pageBoxes(vh, pane);
     const area: Area = {
       left: side && side.width && side.right > 0 && side.right < vw / 2 ? side.right + EDGE : EDGE,
       top: Math.max(EDGE, head && head.width && head.bottom < vh / 2 ? head.bottom + STEP : 0),
@@ -371,7 +383,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
 
     // The spot a card asks for: where it was dragged, under the search field,
     // beside its targets, or by the pill when it is folded, those scrolled away
-    // or there are none yet. One whose targets went stays where it was.
+    // or covered, or there are none yet. One whose targets went stays where it was.
     const wanted = (m: (typeof measured)[number], w: number, h: number, shut: boolean) => {
       const { t, rects } = m;
       if (m.pin) return m.pin;
@@ -482,11 +494,15 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     return at;
   }
 
-  // Closes the open card, the one in use first. One with unsent text gets the
+  // The card Escape closes: the one in use, else the newest open here.
+  const openCard = () => {
+    const open = shown().filter((t) => !views()[t.id] && cards.has(t.id));
+    return open.find((o) => o.id === ai().thread.id) ?? open.at(-1);
+  };
+  // Closes the open card. One with unsent text gets the
   // focus instead. Answers false when no card is open on this screen.
   const closeOpen = () => {
-    const open = shown().filter((t) => !views()[t.id] && cards.has(t.id));
-    const t = open.find((o) => o.id === ai().thread.id) ?? open.at(-1);
+    const t = openCard();
     if (!t) return false;
     const card = cards.get(t.id)!;
     if (card.querySelector<HTMLTextAreaElement>(":scope > .ai-ask textarea")?.value.trim()) card.focus();
@@ -647,8 +663,10 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     const at = document.activeElement;
     if (at instanceof HTMLElement && cards.get(t.id)?.contains(at)) at.blur();
     props.store.ai.close(t.id);
-    // Where a page has a write box, that is its ask field.
-    (document.querySelector<HTMLElement>(".today-tray[data-today]:not([hidden]) .composer textarea") ?? pill)?.focus();
+    // Where a page has a write box, that is its ask field. In a full screen
+    // pane without one, the next Escape is the pane's, not the pill's.
+    const [box] = uncovered(document.querySelectorAll(".today-tray[data-today]:not([hidden]) .composer textarea")) as HTMLElement[];
+    (box ?? fullPane()?.querySelector<HTMLElement>(".full-toggle") ?? pill)?.focus();
   }
   // Opens a folded card where it is.
   function unfold(t: Thread) {
@@ -675,7 +693,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   props.register((prepared) => {
     if (pill && prepared) addText(pill, prepared);
     else pill?.focus();
-  }, point, askFrom);
+  }, point, askFrom, () => wasLoose && !!openCard());
 
   return (
     <>

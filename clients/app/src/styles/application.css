@@ -113,10 +113,11 @@
   --z-raised: 1;
   --z-sticky: 10;
   --z-fixed: 30;
-  /* The narrow-screen drawer and its scrim, and the AI command bar, receipt
-     and answer popover. Both sit over full-screen panes. */
+  /* The AI cards, their lines and the ask pill, over full-screen panes
+     (--z-fixed + 5). */
+  --z-ai: 38;
+  /* The narrow-screen drawer and its scrim. */
   --z-drawer: 40;
-  --z-ai: 40;
   --z-modal: 50;
   --z-popover: 60;
   --z-toast: 70;

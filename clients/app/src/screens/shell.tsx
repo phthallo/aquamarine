@@ -330,10 +330,11 @@ export function Shell(props: { store: Store }) {
   };
   // A question about no record in particular leaves a closed conversation
   // about one, which stays in History. On a wide window the pill takes it,
-  // unless the main pane shows Today's write box: the open pill would cover
-  // the timeline above that box.
+  // unless the main pane shows Today's write box and no full screen pane
+  // covers it: the open pill would cover the timeline above that box.
   const askNew = () => {
-    if (anchored()) return todayBox(ws.main) ? askIn() : toAnchored("focus");
+    const box = todayBox(ws.main);
+    if (anchored()) return box && (!ws.full() || box.closest(".leaf.full")) ? askIn() : toAnchored("focus");
     if (s.ai.thread.label && !askMode()) s.ai.branch();
     askIn();
   };
@@ -851,6 +852,8 @@ export function Shell(props: { store: Store }) {
       }
     }
     if (screen?.shortcut?.(e)) return;
+    // An open AI card closes before the pane under it leaves full screen.
+    if (e.key === "Escape" && ws.full() && pill?.[3]()) return;
     if (ws.shortcut(e)) return;
     if (listKey(e, activePane(ws.main), { focusTask })) return;
     if (key) runKey(key, e);

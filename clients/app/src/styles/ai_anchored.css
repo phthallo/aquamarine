@@ -15,7 +15,7 @@
 .ai-knob:focus-visible { background: color-mix(in srgb, var(--ink) 6%, var(--bg)); color: var(--ink); }
 @media (hover: hover) and (pointer: fine) { .ai-knob:hover { background: color-mix(in srgb, var(--ink) 6%, var(--bg)); color: var(--ink); } }
 .ai-knob:active { cursor: grabbing; }
-.ai-wires { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: var(--z-fixed); pointer-events: none; overflow: visible; }
+.ai-wires { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: var(--z-ai); pointer-events: none; overflow: visible; }
 .ai-wires path { fill: none; stroke: var(--accent); stroke-width: 1.25; opacity: 0.55; }
 .ai-wires .branch { stroke-dasharray: 4 4; opacity: 0.45; }
 .ai-wires .dot { fill: var(--accent); stroke: none; opacity: 0.8; }
@@ -23,7 +23,7 @@
 /* A round button in the bottom-right corner until it has focus or text,
    then the full field. The textarea stays focusable while folded so
    Mod+J and Tab still reach it. */
-.ai-pill-ask { --pill-inset: var(--sidebar, 0px); --pill-right: calc(16px + var(--safe-right)); position: fixed; right: var(--pill-right); bottom: calc(36px + var(--safe-bottom)); z-index: var(--z-fixed); box-sizing: border-box; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); }
+.ai-pill-ask { --pill-inset: var(--sidebar, 0px); --pill-right: calc(16px + var(--safe-right)); position: fixed; right: var(--pill-right); bottom: calc(36px + var(--safe-bottom)); z-index: var(--z-ai); box-sizing: border-box; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); }
 /* It floats over the page, so its fill is opaque, focused or not. */
 .ai-pill-ask .composer-box, .ai-pill-ask .composer-box:focus-within { border-color: transparent; border-radius: var(--radius-key); background: var(--field); box-shadow: var(--shadow); }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ai-pill-ask { --pill-inset: 0px; --pill-right: calc(84px + var(--safe-right)); } }
@@ -55,7 +55,7 @@ body:has(.today-tray:not([hidden]) .composer, .canvas-page, .ai-chat, .ai-chat-l
 [data-motion="off"] .ai-pill-ask { animation: none; }
 .ai-pill-ask textarea { max-height: 4lh; }
 .ai-pill-ask .ai-with { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); color: var(--ink-3); }
-.ai-card { position: fixed; left: 0; top: 0; z-index: var(--z-fixed); display: flex; flex-direction: column; width: 300px; max-height: min(420px, 60vh, var(--ai-card-room, 100vh)); border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--popover); box-shadow: var(--shadow); will-change: transform; animation: ai-card-in 160ms var(--ease-out); }
+.ai-card { position: fixed; left: 0; top: 0; z-index: var(--z-ai); display: flex; flex-direction: column; width: 300px; max-height: min(420px, 60vh, var(--ai-card-room, 100vh)); border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--popover); box-shadow: var(--shadow); will-change: transform; animation: ai-card-in 160ms var(--ease-out); }
 .ai-card:focus-within { border-color: var(--line-strong); }
 .ai-card:focus { outline: none; }
 @keyframes ai-card-in { from { opacity: 0; } }
