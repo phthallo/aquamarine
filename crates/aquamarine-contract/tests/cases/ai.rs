@@ -53,6 +53,7 @@ pub const CASES: &[Case] = &[
     case("ai/orphan-action-refused", orphan_action_refused),
     case("ai/ask-own-model", ask_own_model),
     case("ai/ask-says-unanswered", ask_says_unanswered),
+    case("ai/ask-lists-named-sources", ask_lists_named_sources),
     case("ai/ask-key-moves-to-owner", ask_key_moves_to_owner),
     case("ai/ask-reads-canvas-cards", ask_reads_canvas_cards),
     case("ai/ask-finds-events-and-tasks", ask_finds_events_and_tasks),
@@ -4555,6 +4556,57 @@ fn ask_says_unanswered(env: &Env) -> Outcome {
             let user = messages.last().ok_or("no question")?.to_string();
             if !user.contains("Reading Dune") || user.contains(MARKER) {
                 return Err(format!("the model was sent {user}"));
+            }
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// Ask lists the sources that the answer names in brackets, every one of the
+/// same title, and all of them when it names none or has no answer.
+fn ask_lists_named_sources(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    const TURNS: &[&str] = &[
+        r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"Bring oars [regatta plan]."},"finish_reason":"stop"}]}"#,
+        r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"Bring oars [Regatta]."},"finish_reason":"stop"}]}"#,
+        r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"Bring oars [Boats]."},"finish_reason":"stop"}]}"#,
+        r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"AQUAMARINE_NOT_IN_NOTES\n[Regatta] does not say."},"finish_reason":"stop"}]}"#,
+    ];
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = free_port()?;
+    let listener = listen_in_turn(port, requests, stop.clone(), TURNS)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3", "selected": true }),
+        )?;
+        let plan = ws.create("/pages", json!({ "title": "Regatta plan", "body": "Oars" }))?;
+        let note = ws.create("/pages", json!({ "title": "Regatta", "body": "Oars" }))?;
+        let task = ws.create("/tasks", json!({ "title": "Regatta" }))?;
+        let every = [&plan, &note, &task];
+        for (named, want) in [
+            ("one", &every[..1]),
+            ("two of one title", &every[1..]),
+            ("no source", &every[..]),
+            ("one, without an answer", &every[..]),
+        ] {
+            let asked = ws.post(
+                "/ask",
+                json!({ "question": "What do I bring to the regatta?" }),
+            )?;
+            asked.ok()?;
+            let sources = asked.pluck("/sources", "id");
+            if sources.len() != want.len() || !want.iter().all(|id| sources.contains(&json!(id))) {
+                return Err(format!(
+                    "{named}: the sources are {sources:?}, not {want:?}"
+                ));
             }
         }
         Ok(())
