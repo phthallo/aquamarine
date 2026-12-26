@@ -1001,6 +1001,21 @@ fn entry_key(item: &[String], sec: &Section, cx: &Context) -> EntryKey {
 /// same words. A missing section is added. The note's own lines are kept
 /// as they are.
 pub fn upsert(body: &str, section: &str, entries: &[String], cx: &Context) -> Upserted {
+    write(body, section, entries, cx, covered)
+}
+
+/// [`upsert`] that adds every entry, also beside one like it.
+pub fn insert(body: &str, section: &str, entries: &[String], cx: &Context) -> Upserted {
+    write(body, section, entries, cx, |_, _, _| None)
+}
+
+fn write(
+    body: &str,
+    section: &str,
+    entries: &[String],
+    cx: &Context,
+    has: impl for<'a> Fn(&'a Section, &EntryKey, &str) -> Option<&'a Entry>,
+) -> Upserted {
     let mut note = Note::new(body);
     let (level, title) = heading_parts(section);
     let key = section_key(title, cx);
@@ -1015,7 +1030,7 @@ pub fn upsert(body: &str, section: &str, entries: &[String], cx: &Context) -> Up
         };
         let entry = item[0].clone();
         let ekey = entry_key(&item, &sec, cx);
-        if let Some(old) = covered(&sec, &ekey, &item.join(" ")) {
+        if let Some(old) = has(&sec, &ekey, &item.join(" ")) {
             results.push(EntryResult {
                 entry,
                 outcome: Outcome::Kept {

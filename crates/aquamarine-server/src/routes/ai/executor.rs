@@ -107,7 +107,7 @@ async fn refuse_twin(conn: &mut PgConnection, action: &Action, ws: &Ws) -> Resul
     {
         return Err(Failure::Refused(existing.refusal()));
     }
-    if let Some(why) = meeting_notes::taken(conn, ws.account_id, action).await? {
+    if let Some(why) = meeting_notes::taken(conn, ws, action).await? {
         return Err(Failure::Refused(why.into()));
     }
     let Some(args) = action

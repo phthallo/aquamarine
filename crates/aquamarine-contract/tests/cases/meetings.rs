@@ -257,6 +257,7 @@ impl Drop for Model {
 /// A member with Meeting prep, as the "Ready-made" tab adds it.
 struct Member<'e> {
     ws: Workspace<'e>,
+    agent: Value,
     /// The workflow that starts when an event ends.
     workflow: String,
 }
@@ -271,10 +272,7 @@ impl<'e> Member<'e> {
             "/ai/providers",
             json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{}/v1", model.port), "model": "llama3", "selected": true }),
         )?;
-        let pack: Value = serde_json::from_str(include_str!(
-            "../../../../community/agents/standing/meeting-prep.json"
-        ))
-        .map_err(|e| e.to_string())?;
+        let pack = pack()?;
         let made = ws.post(
             "/settings/agents",
             json!({ "name": name, "slug": pack["slug"] }),
@@ -285,19 +283,36 @@ impl<'e> Member<'e> {
             .and_then(|agents| agents.iter().find(|a| a["name"] == json!(name)))
             .map(|a| a["user_id"].clone())
             .ok_or_else(|| format!("the answer lists no agent: {}", made.body))?;
-        let entry = pack["workflows"]
-            .as_array()
-            .and_then(|all| {
-                all.iter()
-                    .find(|w| w["id"] == json!("recap_after_meetings"))
-            })
-            .ok_or("the pack has no workflow after meetings")?;
-        let workflow = ws.create(
-            "/workflows",
-            json!({ "name": entry["name"], "instructions": entry["instructions"], "starts": entry["starts"],
-                    "agent_id": agent, "level": pack["tier"] }),
-        )?;
-        Ok(Self { ws, workflow })
+        let workflow = add_workflow(&ws, &agent, "recap_after_meetings")?;
+        Ok(Self {
+            ws,
+            agent,
+            workflow,
+        })
+    }
+
+    /// Lets "Prep before meetings" add `line` to the note's "Prep", and
+    /// accepts it.
+    fn prepare(&self, model: &Model, note: &str, line: &str) -> Outcome {
+        let text = format!("## Prep\n\n{line}");
+        let workflow = add_workflow(&self.ws, &self.agent, "prep_before_meetings")?;
+        model.will_call(vec![("notes_append", json!({ "id": note, "text": text }))]);
+        self.ws
+            .post(&format!("/workflows/{workflow}/run"), json!({}))?
+            .status(201)?;
+        super::ai::newest_run(&self.ws, &workflow, 1)?;
+        self.accept_all()?;
+        model.will_call(Vec::new());
+        let body = self.body(note)?;
+        let prepared = body.contains(&format!("## Prep\n{line}\n"));
+        expect("the prepared note reads", &body, prepared)
+    }
+
+    fn run_now(&self, runs: usize) -> Outcome {
+        self.ws
+            .post(&format!("/workflows/{}/run", self.workflow), json!({}))?
+            .status(201)?;
+        self.ended(runs)
     }
 
     fn note(&self, title: &str, body: &str) -> Result<String, String> {
@@ -371,6 +386,26 @@ impl<'e> Member<'e> {
                 .bind(self.ws.user_id),
         )
     }
+}
+
+fn pack() -> Result<Value, String> {
+    serde_json::from_str(include_str!(
+        "../../../../community/agents/standing/meeting-prep.json"
+    ))
+    .map_err(|e| e.to_string())
+}
+
+fn add_workflow(ws: &Workspace, agent: &Value, id: &str) -> Result<String, String> {
+    let pack = pack()?;
+    let entry = pack["workflows"]
+        .as_array()
+        .and_then(|all| all.iter().find(|w| w["id"] == json!(id)))
+        .ok_or_else(|| format!("the pack has no workflow {id}"))?;
+    ws.create(
+        "/workflows",
+        json!({ "name": entry["name"], "instructions": entry["instructions"], "starts": entry["starts"],
+                "agent_id": agent, "level": pack["tier"] }),
+    )
 }
 
 fn at(minutes: i64) -> String {
@@ -483,7 +518,33 @@ fn keeps_newer_text(env: &Env) -> Outcome {
         &titles,
         titles == [json!("Call the city office")],
     )?;
-    made.same("/0/page_id", json!(note))
+    made.same("/0/page_id", json!(note))?;
+
+    // Only the same words are the same decision.
+    let body = "## Decisions\n\n- Tickets cost 5 euros for every adult.\n\n## Notes\n\nAdults pay 8 euros after all. Doors open on 3 May. Ana has the keys on 3 May. Children pay too.\n";
+    ws_body(&kim, &note, body)?;
+    let entry = |line: &str, quote: &str| decision(&note, line, quote);
+    model.will_call(vec![
+        entry(
+            "Tickets cost 8 euros for every adult",
+            "Adults pay 8 euros after all.",
+        ),
+        entry("3 May: doors open", "Doors open on 3 May."),
+        entry("3 May: Ana has the keys", "Ana has the keys on 3 May."),
+        entry(
+            "* tickets cost 5 euros for every  Adult",
+            "Children pay too.",
+        ),
+    ]);
+    kim.run_now(2)?;
+    answered(&model, 3, "has it already")?;
+    kim.accept_all()?;
+    let now = kim.body(&note)?;
+    let wanted = body.replace(
+        "adult.\n",
+        "adult.\n- Tickets cost 8 euros for every adult\n- 3 May: doors open\n- 3 May: Ana has the keys\n",
+    );
+    expect("with each decision, the note reads", &now, now == wanted)
 }
 
 fn ws_body(member: &Member, note: &str, body: &str) -> Outcome {
@@ -574,13 +635,28 @@ fn nothing_twice(env: &Env) -> Outcome {
         (4, "Lee compares prices", "Lee asks for a quote."),
     ] {
         model.will_call(vec![decision(&note, line, quote)]);
-        kim.ws
-            .post(&format!("/workflows/{}/run", kim.workflow), json!({}))?
-            .status(201)?;
-        kim.ended(runs)?;
+        kim.run_now(runs)?;
     }
     let left = kim.waiting()?.len();
-    expect("changes that wait", left, left == 3)
+    expect("changes that wait", left, left == 3)?;
+
+    // A dismissed quote of two words doesn't stand for a sentence with them.
+    ws_body(&kim, &note, "Lee likes Hall B\n")?;
+    model.will_call(vec![decision(&note, "Hall B it is", "Hall B")]);
+    kim.run_now(5)?;
+    let waiting = kim.waiting()?;
+    let short = waiting.last().ok_or("nothing waits")?;
+    expect("it waits", short, waiting.len() == 4)?;
+    let short = short["id"].as_str().unwrap_or_default();
+    kim.ws
+        .post(&format!("/ai/actions/{short}/reject"), json!({}))?
+        .ok()?;
+    let deposit = "We pay the deposit for Hall B before June.";
+    ws_body(&kim, &note, &format!("{deposit}\n"))?;
+    model.will_call(vec![decision(&note, "Pay the deposit by June", deposit)]);
+    kim.run_now(6)?;
+    let left = kim.waiting()?.len();
+    expect("with the longer sentence these wait", left, left == 4)
 }
 
 /// An event with no note, or whose notes say nothing, starts no run and
@@ -588,9 +664,12 @@ fn nothing_twice(env: &Env) -> Outcome {
 fn no_note_no_model(env: &Env) -> Outcome {
     let model = Model::start()?;
     let kim = Member::new(env.workspace()?, &model, "Meeting prep")?;
-    let template = "---\ntags: [meeting]\n---\n# Meeting\n\n## Prep\n\n- Last time: the venue\n\n## Notes\n\n- \n\n## Decisions\n\n- \n\n## Actions\n\n- [ ] \n";
+    let template = "---\ntags: [meeting]\n---\n# Meeting\n\n## Prep\n\n## Notes\n\n- \n\n## Decisions\n\n- \n\n## Actions\n\n- [ ] \n";
     let empty = kim.note("Empty", "")?;
     let untouched = kim.note("Untouched", template)?;
+    kim.prepare(&model, &untouched, "- Open: the budget")?;
+    let asked_before = model.times_asked();
+    let told_before = kim.told()?;
     let archived = kim.note("Archived", "We take Hall B.")?;
     kim.ws
         .post(&format!("/pages/{archived}/archive"), json!({}))?
@@ -606,16 +685,27 @@ fn no_note_no_model(env: &Env) -> Outcome {
     )?;
     kim.ended(0)?;
     let asked = model.times_asked();
-    expect("the model was asked", asked, asked == 0)?;
+    expect("the model was asked", asked, asked == asked_before)?;
     let told = kim.told()?;
-    expect("notifications", told, told == 0)?;
-    // The same event starts one once something is written.
+    expect("notifications", told, told == told_before)?;
+    // The same event starts one once something is written, also right below
+    // the prepared lines, which themselves were not said at the meeting.
+    let prepared = kim.body(&untouched)?;
     ws_body(
         &kim,
         &untouched,
-        &template.replace("## Notes\n\n- ", "## Notes\n\n- We met"),
+        &prepared.replace("the budget\n", "the budget\n\nWe take Hall B.\n"),
     )?;
-    kim.tick(1)?;
+    model.will_call(vec![
+        decision(&untouched, "Hall B is the venue", "We take Hall B."),
+        decision(&untouched, "The budget is open", "Open: the budget"),
+    ]);
+    kim.run_now(1)?;
+    answered(&model, 1, "Prep was written before the meeting")?;
+    let waiting = kim.waiting()?;
+    expect("these wait", &waiting, waiting.len() == 1)?;
+    model.will_call(Vec::new());
+    kim.tick(2)?;
 
     // Where notes are end-to-end encrypted, the server can't read one.
     let lee = Member::new(env.workspace()?, &model, "Meeting prep")?;
@@ -723,16 +813,21 @@ fn two_members(env: &Env) -> Outcome {
     ]);
     kim.tick(1)?;
     model.will_call(vec![
-        decision(&note, "The fair is in Hall B", "We take Hall B"),
+        decision(&note, "Hall B is the venue.", "We take Hall B"),
         task(
             &note,
-            "Ask about the permit",
+            "Call the city office about the permit",
+            "The permit is stuck at the city office.",
+        ),
+        task(
+            &note,
+            "Send the slides",
             "The permit is stuck at the city office.",
         ),
     ]);
     lee.tick(1)?;
     let theirs = lee.waiting()?;
-    let [venue, permit] = &theirs[..] else {
+    let [venue, permit, slides] = &theirs[..] else {
         return Err(format!("for Lee these wait: {theirs:?}"));
     };
     kim.accept_all()?;
@@ -741,13 +836,15 @@ fn two_members(env: &Env) -> Outcome {
         .refused(409, "The note already has this decision.")?;
     lee.accept(permit)?
         .refused(409, "The note already has this task.")?;
+    // The other task of that sentence is one of its own.
+    lee.accept(slides)?.same("/status", json!("applied"))?;
     let now = kim.body(&note)?;
     expect("the note reads", &now, now == body)?;
     let tasks: i64 = env.scalar(
         sqlx::query_scalar("SELECT count(*) FROM tasks WHERE account_id = $1")
             .bind(kim.ws.account_id),
     )?;
-    expect("tasks", tasks, tasks == 1)?;
+    expect("tasks", tasks, tasks == 2)?;
     // Kim takes both back, so Lee's say something new again.
     let applied = kim.ws.get("/ai/actions?status=undoable")?;
     for action in applied.body.as_array().into_iter().flatten() {
