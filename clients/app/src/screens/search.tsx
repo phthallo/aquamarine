@@ -42,8 +42,24 @@ const PRESETS: [SearchFilters, FilterKey][] = [
 
 // When the newest counted reply to each question was asked. Kept past the
 // screen: a reply can come after it closed and the question was asked again.
-const counted = new Map<string, number>();
+// Dropped with the workspace or session, whose late replies count for nothing.
+const counted = new WeakMap<Store, Map<string, number>>();
 let asks = 0;
+
+function count(store: Store, key: string, ask: number) {
+  const replies = counted.get(store) ?? new Map<string, number>();
+  if (!replies.size) {
+    counted.set(store, replies);
+    const generation = store.generation;
+    const forget = () => {
+      if (!store.stale(generation)) return;
+      replies.clear();
+      store.removeEventListener("change", forget);
+    };
+    store.addEventListener("change", forget);
+  }
+  replies.set(key, ask);
+}
 
 const collectionWords = (collection: string) => {
   const words = collection.replace(/_/g, " ");
@@ -89,6 +105,11 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
   // Enter pressed while the results for the typed text are still on their
   // way: it is acted on when they arrive.
   let entered = false;
+  // A second or held Enter on a question lands in the box, and must not open
+  // a note over its answer.
+  let askedAgain = false;
+  // The question that failed last, which Enter asks again.
+  let failed = "";
   let generation = 0;
   // Runs again whichever of search and ask failed last.
   let retry = () => {};
@@ -96,7 +117,8 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
   createEffect(on([query, filters], ([q, f]) => {
     clearTimeout(timer);
     const mine = ++generation;
-    entered = false;
+    entered = askedAgain = false;
+    failed = "";
     setAnswer(null);
     if (!q.trim() && !anyFilter(f)) { setResults(null); setError(""); setSearching(false); return; }
     setSearching(true);
@@ -133,6 +155,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
     const generation = props.store.generation;
     const moved = () => props.store.stale(generation);
     setAsking(true);
+    failed = "";
     setError("");
     let reply: Answer;
     try {
@@ -142,8 +165,8 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
         throw e;
       });
       if (moved()) return;
-      if (mine < (counted.get(key) ?? 0)) return;
-      counted.set(key, mine);
+      if (mine < (counted.get(props.store)?.get(key) ?? 0)) return;
+      count(props.store, key, mine);
       if (reply.unanswered) noteUnanswered(props.store, q);
       else dropUnanswered(props.store, q);
       if (mine !== asked) return;
@@ -154,7 +177,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
       setAnswer(null);
       // Use AI was turned off, or the model removed, since the page opened.
       if (e instanceof ApiError && e.status === 403) refetchAsk();
-      else { retry = () => ask(q); setError(errorText(e)); }
+      else { failed = q; retry = () => ask(q); setError(errorText(e)); }
       return;
     } finally {
       if (mine === asked) setAsking(false);
@@ -169,13 +192,17 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
   const focusBox = (e: MouseEvent) => { if (e.detail === 0) box.focus(); };
   function askAgain(q: string, e: MouseEvent) {
     setQuery(q);
+    askedAgain = true;
     focusBox(e);
     ask(q);
   }
   function removeQuestion(q: string, e: MouseEvent) {
-    let putBack = dropUnanswered(props.store, q);
+    const counts = () => counted.get(props.store)?.get(q.toLowerCase());
+    const remove = () => ({ putBack: dropUnanswered(props.store, q), at: counts() });
+    let removed = remove();
     if (!questions().length) focusBox(e);
-    undoNote("Removed the question", () => putBack(), () => { putBack = dropUnanswered(props.store, q); });
+    // A reply since then has listed the question again or answered it.
+    undoNote("Removed the question", () => { if (counts() === removed.at) removed.putBack(); }, () => { removed = remove(); });
   }
   // A question too long for a title is kept whole in the note.
   function noteFrom(q: string) {
@@ -203,8 +230,17 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
   const searches = () => (idle() ? searchedRecently(props.store) : []);
   const questions = () => (idle() ? unansweredQuestions(props.store) : []);
 
-  function enter() {
-    if (!query().trim()) return;
+  function enter(held = false) {
+    const typed = query().trim();
+    if (!typed) return;
+    if (failed === typed) {
+      // A held Enter would spend the member's model key on each repeat.
+      if (held) return;
+      askedAgain = true;
+      ask(typed);
+      return;
+    }
+    if (askedAgain) return;
     if (searching()) { entered = true; return; }
     const r = results();
     if (!r || total() === 0) return;
@@ -234,7 +270,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
           dir="auto"
           value={query()}
           onInput={(e) => setQuery(e.currentTarget.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); enter(); } }}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); enter(e.repeat); } }}
           ref={(el) => { box = el; queueMicrotask(() => el.focus()); }}
         />
         <Show when={canAsk()}>
@@ -297,7 +333,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
       <Show when={error()}><LoadState error={error()} retry={() => retry()} /></Show>
       <Show when={answer()}>{(a) => (
         <>
-          <article class="prose ask-answer" dir="auto" innerHTML={render(a().answer, { remoteImages: "drop", dates: true })} />
+          <article class="prose ask-answer" dir="auto" innerHTML={render(a().answer, { remoteImages: "drop", dates: true, cited: a().sources })} />
           <Show when={a().sources.length}>
             <section class="section">
               <h2>{a().unanswered ? "Closest notes" : "Sources"}</h2>
