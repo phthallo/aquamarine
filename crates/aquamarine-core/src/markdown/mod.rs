@@ -402,7 +402,7 @@ pub(crate) fn settle(
 
 /// `gsub(/\\(.)/, '\1')`: a backslash before any character but a line break
 /// is dropped.
-fn unescape(s: &str) -> String {
+pub(crate) fn unescape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {

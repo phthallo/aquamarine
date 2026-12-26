@@ -235,6 +235,10 @@ describe("rich editor Markdown", () => {
     view.destroy();
   });
 
+  it.each(["10\\. Mai", "1\\) Fest", "\\+ 5 euros", "\\# 3 wins", "\\> 5 people", "\\>5 people", "\\* starred"])("keeps the line start %s as text in an edited list", (text) => {
+    expect(format(`- ${text} tip\n`, "tip", "bold")).toBe(`- ${text} **tip**\n`);
+  });
+
   it("does not escape callout or wikilink brackets in edited text", () => {
     const out = format("[!note] tip and [[Page]]\n", "tip", "bold");
     expect(out).toBe("[!note] **tip** and [[Page]]\n");

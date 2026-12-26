@@ -9,8 +9,10 @@
 //! section already holds is left out.
 
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
 
 use chrono::{Datelike, NaiveDate};
+use regex::Regex;
 use serde::Serialize;
 
 use super::{appended, code_lines, headings, table};
@@ -1007,9 +1009,28 @@ pub fn upsert(body: &str, section: &str, entries: &[String], cx: &Context) -> Up
     write(body, section, entries, cx, covered)
 }
 
-/// [`upsert`] that adds every entry, also beside one like it.
+/// [`upsert`] that adds every entry, also beside one like it, and shows
+/// each as written: "10. Mai" is no numbered list.
 pub fn insert(body: &str, section: &str, entries: &[String], cx: &Context) -> Upserted {
-    write(body, section, entries, cx, |_, _, _| None)
+    let entries: Vec<String> = entries.iter().map(|e| plain_item(e)).collect();
+    write(body, section, &entries, cx, |_, _, _| None)
+}
+
+/// `text` as a list item, after "- " or "* " when it has either, with a
+/// start that Markdown would read as a mark escaped, as the editor's `escape`
+/// (`clients/app/src/editor/markdown_doc.ts`) writes it.
+fn plain_item(text: &str) -> String {
+    static MARK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:(\d+)([.)](?:\s|$))|(>|(?:#{1,6}|[-+*])(?:\s|$)))")
+            .expect("a valid pattern")
+    });
+    let text = text.trim();
+    let text = ["- ", "* "]
+        .iter()
+        .find_map(|mark| text.strip_prefix(mark))
+        .unwrap_or(text)
+        .trim_start();
+    format!("- {}", MARK.replace(text, r"$1\$2$3"))
 }
 
 fn write(
@@ -1441,6 +1462,40 @@ mod tests {
         let read = sections(&lines, &c);
         let years: Vec<_> = [0, 3, 5].map(|i| line_year(&read, i)).into();
         assert_eq!(years, [None, Some(2024), None]);
+    }
+
+    #[test]
+    fn an_inserted_line_shows_as_written() {
+        for (entry, line, shown) in [
+            ("10. Mai", r"- 10\. Mai", "10. Mai"),
+            ("- 10. Mai", r"- 10\. Mai", "10. Mai"),
+            ("1) Fest", r"- 1\) Fest", "1) Fest"),
+            ("+ 5 euros", r"- \+ 5 euros", "+ 5 euros"),
+            ("# 3 wins", r"- \# 3 wins", "# 3 wins"),
+            ("> 5 people", r"- \> 5 people", "&gt; 5 people"),
+            (">5 people", r"- \>5 people", "&gt;5 people"),
+            ("* Hall B", "- Hall B", "Hall B"),
+            ("10.5 euros each", "- 10.5 euros each", "10.5 euros each"),
+            ("#hall is free", "- #hall is free", "#hall is free"),
+            ("-5 degrees", "- -5 degrees", "-5 degrees"),
+        ] {
+            let done = insert(
+                "## Decisions\n- Hi\n",
+                "Decisions",
+                &[entry.into()],
+                &cx(""),
+            );
+            assert_eq!(
+                done.body,
+                format!("## Decisions\n- Hi\n{line}\n"),
+                "{entry}"
+            );
+            let html = crate::markdown::render_html(&done.body, &Default::default());
+            assert!(
+                html.contains(&format!("<li>{shown}</li>")),
+                "{entry}: {html}"
+            );
+        }
     }
 
     #[test]
