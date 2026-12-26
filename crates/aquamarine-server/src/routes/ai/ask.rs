@@ -20,6 +20,7 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 use super::providers::{self, Stored, text_reply};
@@ -181,9 +182,16 @@ async fn create(
     Ok(match asked {
         Ok(text) => {
             let (answer, unanswered) = read_reply(&text);
+            let used = if unanswered {
+                Vec::new()
+            } else {
+                named(&answer, &sources)
+            };
+            let all = used.is_empty();
+            let listed = sources.iter().filter(|s| all || used.contains(&s.id));
             Json(json!({
                 "answer": answer,
-                "sources": sources.iter().map(Source::json).collect::<Vec<_>>(),
+                "sources": listed.map(Source::json).collect::<Vec<_>>(),
                 "unanswered": unanswered,
             }))
             .into_response()
@@ -710,6 +718,60 @@ fn read_reply(text: &str) -> (String, bool) {
     (answer, true)
 }
 
+/// The sources whose titles stand in square brackets in `answer`, as the app's
+/// `namesIn` finds them, in any case: a bracket right after a word is code or
+/// a footnote. A title can hold brackets, so the longest one that fits counts.
+fn named(answer: &str, sources: &[Source]) -> Vec<Uuid> {
+    let mut titles: Vec<(String, Uuid)> = sources
+        .iter()
+        .map(|source| {
+            let sent = one_line(source.display_title());
+            let title = folded(&ESCAPED.replace_all(&sent, " "));
+            (format!("[{title}]"), source.id)
+        })
+        .collect();
+    titles.sort_by_key(|(title, _)| std::cmp::Reverse(title.len()));
+    let answer = folded(answer);
+    let mut found = Vec::new();
+    let mut rest = answer.as_str();
+    let mut in_word = false;
+    while let Some(next) = rest.chars().next() {
+        let name = titles
+            .iter()
+            .map(|(title, _)| title)
+            .find(|title| !in_word && rest.starts_with(title.as_str()));
+        if let Some(name) = name {
+            found.extend(titles.iter().filter(|(t, _)| t == name).map(|(_, id)| *id));
+            rest = &rest[name.len()..];
+        } else {
+            in_word = next.is_ascii_alphanumeric() || ['_', '$', ')', ']'].contains(&next);
+            rest = &rest[next.len_utf8()..];
+        }
+    }
+    found
+}
+
+/// `text` for comparing a title with what a model wrote of it: in lower case,
+/// composed, on one line, with one kind of quotation mark and of bracket and
+/// without the backslashes that Markdown escapes with.
+fn folded(text: &str) -> String {
+    let text: String = text
+        .nfc()
+        .filter(|c| *c != '\\')
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            '"' | '“' | '”' | '‘' | '’' => '\'',
+            '<' => '‹',
+            '>' => '›',
+            '［' | '【' => '[',
+            '］' | '】' => ']',
+            c => c,
+        })
+        .collect();
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words.join(" ").replace("[ ", "[").replace(" ]", "]")
+}
+
 /// What can stand before [`NOT_COVERED`] on its line.
 const OPENING: &str = "*_`#>-+[\"'“”‘„«»「『 \t\u{a0}";
 
@@ -820,6 +882,47 @@ mod tests {
             excluded_dates: String::new(),
             timezone: None,
             outside: false,
+        }
+    }
+
+    #[test]
+    fn an_answer_names_its_sources_by_their_titles_in_brackets() {
+        let sources: Vec<Source> = [
+            "Plan",
+            "Plan B",
+            "Trip [Plan]\nto \"Oslo\"",
+            "Weekly",
+            "weekly",
+            "Überblick",
+            "買い物",
+            "",
+            "Notes_2027 *draft*",
+        ]
+        .iter()
+        .zip(1..)
+        .map(|(title, n)| Source {
+            id: Uuid::from_u128(n),
+            kind: "note".into(),
+            title: Some((*title).into()),
+            icon: None,
+            body: None,
+        })
+        .collect();
+        for (answer, want) in [
+            ("On Friday [Plan B].", vec![2]),
+            ("On Friday [plan][Plan B].", vec![1, 2]),
+            ("See [Trip [Plan] to 'Oslo'].", vec![3]),
+            ("See [Trip [Plan]\nto “Oslo”].", vec![3]),
+            ("Every Monday [Weekly].", vec![4, 5]),
+            ("Siehe [U\u{308}BERBLICK].", vec![6]),
+            ("牛乳です【買い物】。", vec![7]),
+            ("It has no name [Untitled].", vec![8]),
+            (r"Soon [Notes\_2027 \*draft\*].", vec![9]),
+            ("Ask [Someone else], or take list[Plan].", vec![]),
+            ("The plan is Plan B.", vec![]),
+        ] {
+            let want: Vec<Uuid> = want.into_iter().map(Uuid::from_u128).collect();
+            assert_eq!(named(answer, &sources), want, "{answer}");
         }
     }
 
