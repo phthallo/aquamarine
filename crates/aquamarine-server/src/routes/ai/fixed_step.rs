@@ -369,23 +369,14 @@ pub(super) fn passes() -> Vec<Tool> {
 }
 
 /// `GET /workflows/tools`: the tools the member may choose for a fixed step
-/// in this workspace. "Get what's new" has no form yet, so only a member with
-/// a workflow that has it is shown it: that workflow's form then keeps it.
+/// in this workspace. "What's new" isn't among them: the form has its own
+/// choice for it.
 pub(crate) async fn listed(
     conn: &mut PgConnection,
     account: Uuid,
     user: Uuid,
 ) -> Result<Vec<Value>, ApiError> {
-    let whats_new: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM workflows WHERE account_id = $1 AND user_id = $2 \
-         AND steps @> jsonb_build_array(jsonb_build_object('tool', $3::text)))",
-    )
-    .bind(account)
-    .bind(user)
-    .bind(whats_new::TOOL)
-    .fetch_one(&mut *conn)
-    .await?;
-    let mut listed: Vec<Value> = tools(conn, account, user)
+    Ok(tools(conn, account, user)
         .await?
         .iter()
         .map(|tool| {
@@ -399,11 +390,7 @@ pub(crate) async fn listed(
                 "server_id": tool.server.as_ref().map(|server| server.id.to_string()),
             })
         })
-        .collect();
-    if whats_new {
-        listed.push(whats_new::listed());
-    }
-    Ok(listed)
+        .collect())
 }
 
 /// The tool a fixed step names, when `user` may run it now in `account`

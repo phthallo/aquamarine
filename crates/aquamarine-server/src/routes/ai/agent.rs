@@ -911,7 +911,7 @@ async fn context_now(pool: &PgPool, run: Uuid) -> Result<Map<String, Value>, sql
     Ok(context.as_object().cloned().unwrap_or_default())
 }
 
-/// How often an AI step may be started for the items of "Get what's new". To
+/// How often an AI step may be started for the items of "What's new". To
 /// find one refused item among 40 takes at most 14.
 const TRIES: usize = 16;
 /// How long an AI step may start again after a refusal. The run's job has a

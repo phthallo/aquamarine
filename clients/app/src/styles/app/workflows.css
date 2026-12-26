@@ -78,7 +78,6 @@
 .wf-blocks, .wf-section { display: flex; flex-direction: column; gap: 6px; }
 .wf-blocks { gap: 14px; align-self: stretch; }
 :is(.wf-section, .workflow-step-head, .ai-form) > .label { font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
-.ai-form > .label { margin-bottom: -10px; }
 .wf-list { display: flex; flex-direction: column; }
 .wf-card { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 44px 12px 12px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); }
 .wf-card > .wf-remove { position: absolute; top: 4px; right: 4px; }
@@ -89,7 +88,9 @@
 .wf-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 8px 10px; }
 /* A condition's value (a long tag or folder name) takes half the card, not a third. */
 .wf-fields.wf-pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
-.wf-fields .field { margin: 0; min-width: 0; }
+/* A source's two fields stack in a pane under 420px: both columns, their gap and the card's padding. */
+.wf-fields.wf-source { grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr)); }
+:is(.wf-fields, .wf-card) > .field { margin: 0; min-width: 0; }
 .wf-card :is(input, select):disabled { color: var(--ink-3); cursor: not-allowed; }
 .wf-fields .field > :is(input, select) { width: 100%; }
 .wf-fields .field input[type="number"] { width: 80px; }

@@ -90,12 +90,13 @@ p.workflows-fact > .hint { text-align: right; }
 .workflow-try-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .workflow-try-row select { flex: 1 1 20em; min-width: 0; text-overflow: ellipsis; }
 .workflow-try .hint:empty { display: none; }
-/* Steps after the first (settings/workflow_steps.tsx) keep the form's spacing. */
+/* The steps (settings/workflows.tsx, workflow_steps.tsx) keep the form's spacing. */
 .workflow-step { display: flex; flex-direction: column; gap: inherit; }
 .workflow-step > .checks { justify-content: flex-start; }
-.workflow-step-head { display: flex; align-items: center; gap: 4px; }
+.workflow-step-head { display: flex; align-items: center; gap: 4px; margin-bottom: -10px; }
 .workflow-step-head > .label { flex: 1; }
-.workflow-step-head > button { margin-block: -6px; }
+/* A 44px button on touch adds no height to the row, so every step has the same gap under its name. */
+.workflow-step-head > button { margin-block: -12px; }
 
 /* Narrow: each row is a name over what the hidden columns said, and an open
    record takes the whole page until closed. */
@@ -119,6 +120,7 @@ p.workflows-fact > .hint { text-align: right; }
   /* In the Runs tab the whole row does the same, and the name above keeps its area. */
   :root .workflows-under > .workflows-failed::after { content: none; }
   .workflows-fact { min-height: 44px; }
+  .wf-card > .hint > a { display: inline-flex; align-items: center; min-height: 44px; }
   .workflow-pane .run-row > summary { padding-block: 12px; }
 }
 :root[data-eink="on"] :is(.workflow-pane select, .workflows-attention > button, .workflows-paused > button, .workflows-review, .workflows-row .workflows-failed, .workflows-fact) { min-height: 48px; }

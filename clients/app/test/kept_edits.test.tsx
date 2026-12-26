@@ -52,6 +52,39 @@ async function shell(options: Record<string, unknown>) {
 }
 
 describe("edits in a form whose screen the member left", () => {
+  it("come back with the sources of a first step What's new", async () => {
+    const steps = [{ kind: "tool", tool: "whats_new", arguments: { sources: [{ service: "gmail" }] } }, { kind: "ai", instructions: "Go" }];
+    const { pane, go, openRow, type, leaveAndReturn } = await shell({ workflows: [workflow({ instructions: null, steps })] });
+    await go("workflows");
+    await openRow("Water plants");
+    const card = () => pane()!.querySelector("[aria-label='Source 1']")!;
+    const what = card().querySelectorAll("select")[1]!;
+    what.value = "labels";
+    what.dispatchEvent(new Event("change", { bubbles: true }));
+    type(card().querySelector("input")!, "work");
+    await leaveAndReturn("workflows");
+    await vi.waitFor(() => expect(card().querySelector("input")!.value).toBe("work"));
+    expect(pane()!.textContent).toContain("Unsaved edits");
+  });
+
+  it("stay after a save that is refused once the screen is gone, which says so in a note", async () => {
+    const steps = [{ kind: "tool", tool: "whats_new", arguments: { sources: [{ service: "gmail" }] } }, { kind: "ai", instructions: "Go" }];
+    const { server, pane, go, openRow, type, leaveAndReturn } = await shell({ stepRefusal: "Step 1: no", workflows: [workflow({ instructions: null, steps })] });
+    await go("workflows");
+    await openRow("Water plants");
+    const text = () => pane()?.querySelector<HTMLTextAreaElement>("textarea");
+    type(text()!, "Go on");
+    let answer!: () => void;
+    server.state.hold = new Promise<void>((done) => { answer = done; });
+    pane()!.querySelector("form")!.requestSubmit();
+    await vi.waitFor(() => expect(server.state.requests.some((r: { method: string }) => r.method === "PATCH")).toBe(true));
+    server.state.hold = null;
+    await leaveAndReturn("workflows");
+    answer();
+    await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toBe("Water plants wasn't saved. Step 1: no"));
+    expect([text()!.value, pane()!.querySelector(".form-error")]).toEqual(["Go on", null]);
+  });
+
   it("come back with the workflow: its time and its tool's arguments, over what changed elsewhere since", async () => {
     const { server, pane, go, button, openRow, type, leaveAndReturn } = await shell({ workflows: [workflow({ instructions: null, tool: "tasks_create", tool_arguments: { title: "Water" } })] });
     await go("workflows");

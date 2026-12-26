@@ -34,7 +34,7 @@ async function open(workflows: object[] = []) {
     [...form().querySelectorAll('[role=group][aria-label="Start 1"] .field')].find((f) => f.querySelector(".label")?.textContent === label)?.querySelector<T>("input, select") as T;
   const save = async () => { form().dispatchEvent(new Event("submit", { cancelable: true })); await wait(); };
   const sent = (method: string) => server.state.requests.filter((r: { method: string; path: string }) => r.method === method && r.path.startsWith("/workflows")).map((r: { body: Record<string, unknown> }) => r.body);
-  const stepNames = () => [...form().querySelectorAll(".workflow-step .label")].map((l) => l.textContent);
+  const stepNames = () => [...form().querySelectorAll(".workflow-step-head .label")].map((l) => l.textContent).slice(1);
   return { el, wait, form, button, labelled, type, choose, inCard, save, sent, stepNames };
 }
 
