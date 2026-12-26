@@ -1,4 +1,5 @@
 import type { Store } from "./store";
+import { otherNamesOf } from "./other_names";
 import { allRecords } from "./views/generic/sources";
 import { people_mentions } from "./wasm/aquamarine_wasm.js";
 import { wasmReady } from "./wasm";
@@ -14,7 +15,7 @@ export async function linkedPeople(store: Store, question: string, noteIds: stri
   const records = await allRecords(store, "people", "people");
   const people = records.flatMap(({ id, data }) => {
     const names = [data?.name, data?.nickname].filter((n): n is string => typeof n === "string" && !!n.trim());
-    return names.length && !data?.archived ? [{ id, names }] : [];
+    return names.length && !data?.archived ? [{ id, names, other_names: otherNamesOf(data) }] : [];
   });
   if (!people.length || store.stale(generation)) return [];
   await wasmReady;

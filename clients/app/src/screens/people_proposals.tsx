@@ -9,6 +9,7 @@ import { IconButton } from "../ui/icon-button";
 import { TextField, TextFieldInput } from "../ui/text-field";
 import { NARROW, useMedia } from "../ui/responsive";
 import { aiHost, notesSealed, peopleAiAgreed, savePeopleAiHost, type AiEndpoint } from "../suggest_setting";
+import { otherNamesOf } from "../other_names";
 import { referenceHref } from "../references";
 import { viewRoute } from "../ext_routes";
 import {
@@ -30,7 +31,7 @@ function personOf(r: StoredRecord): PersonRecord[] {
   if (typeof d.name !== "string" || d.archived) return [];
   const kind = (d.close as { kind?: unknown } | undefined)?.kind;
   return [{
-    id: r.id, name: d.name, nickname: typeof d.nickname === "string" ? d.nickname : "",
+    id: r.id, name: d.name, nickname: typeof d.nickname === "string" ? d.nickname : "", other_names: otherNamesOf(d),
     kind: typeof kind === "string" ? kind.trim() : "",
     relationships: Array.isArray(d.relationships) ? d.relationships as PersonRecord["relationships"] : []
   }];

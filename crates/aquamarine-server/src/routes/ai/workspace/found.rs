@@ -387,10 +387,10 @@ pub(in crate::routes::ai) async fn search(
         let at_rest = crate::encryption::key()?;
         let query = query();
         let mut scan = Scan::new(&query);
-        for (title, record) in
+        for (title, others, record) in
             views::titled_records(conn, ws, at_rest, &preferences, "", None, may_read).await?
         {
-            scan.add(record, &title, "", false);
+            scan.add(record, &title, &others, false);
         }
         let mut records = scan.ranked().0;
         records.truncate(FAMILY_LIMIT);

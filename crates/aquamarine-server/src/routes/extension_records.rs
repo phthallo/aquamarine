@@ -8,6 +8,7 @@
 //! current key on save.
 use std::collections::HashMap;
 
+use aquamarine_core::identity;
 use axum::extract::{FromRequestParts, Path, State};
 use axum::http::request::Parts;
 use axum::http::{Method, StatusCode};
@@ -494,8 +495,9 @@ pub(crate) async fn search(
 }
 
 /// Search's matches in a collection the server can read: the records whose
-/// `field` is text that `wanted` accepts, newest first, each with that text
-/// as its title. Reads at most the `scanned` newest records, changed within
+/// `field` is text that `wanted` accepts, alone or followed by the record's
+/// other names, newest first, each with that text as its title and with the
+/// other names. Reads at most the `scanned` newest records, changed within
 /// `days` when given. Sealed records are skipped.
 pub(crate) async fn titled(
     conn: &mut PgConnection,
@@ -504,7 +506,7 @@ pub(crate) async fn titled(
     wanted: impl Fn(&str) -> bool,
     days: Option<u32>,
     scanned: i64,
-) -> Result<Vec<(Value, String)>, ApiError> {
+) -> Result<Vec<(Value, String, String)>, ApiError> {
     let changed = days.map_or(String::new(), |days| {
         format!(" AND updated_at >= (now() AT TIME ZONE 'UTC') - interval '{days} days'")
     });
@@ -522,8 +524,10 @@ pub(crate) async fn titled(
         let Some(title) = payload.get(field).and_then(Value::as_str) else {
             continue;
         };
-        if wanted(title) {
-            found.push((record.base_json(records.zone), title.to_string()));
+        let others: Vec<&str> = identity::other_names(&payload).collect();
+        let others = others.join("\n");
+        if wanted(&format!("{title}\n{others}")) {
+            found.push((record.base_json(records.zone), title.to_string(), others));
         }
     }
     Ok(found)

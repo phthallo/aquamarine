@@ -263,26 +263,32 @@ mod tests {
             Person {
                 id: "maya".into(),
                 names: vec!["Maya Lopez".into()],
+                other_names: vec![],
             },
             Person {
                 id: "sam".into(),
                 names: vec!["Sam Ito".into(), "Sammy".into()],
+                other_names: vec![],
             },
             Person {
                 id: "jordan".into(),
                 names: vec!["Jordan Blake".into()],
+                other_names: vec![],
             },
             Person {
                 id: "sam2".into(),
                 names: vec!["Sam Ng".into()],
+                other_names: vec![],
             },
             Person {
                 id: "jo".into(),
                 names: vec!["Jo".into()],
+                other_names: vec![],
             },
             Person {
                 id: "ana".into(),
                 names: vec!["Ana Silva".into()],
+                other_names: vec![],
             },
         ]
     }

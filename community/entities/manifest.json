@@ -1,7 +1,7 @@
 {
   "id": "entities",
   "name": "Organisations and places",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "minAppVersion": "0.1.9",
   "description": "A tab for the organisations and places in your life, such as employers, schools, clubs, cafés and venues: how to reach them, the people there, and every note, task and event that mentions them with & or entity:.",
   "capture": "An organisation or place the user mentions with details worth keeping, such as a company, school, club, café or venue: add it with entities_add (kind organisation or place), or change it with entities_update.",
@@ -17,6 +17,7 @@
         "required": ["name", "kind"],
         "properties": {
           "name": { "type": "string", "minLength": 1, "maxLength": 120, "title": "Name" },
+          "other_names": { "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "\\S" }, "title": "Other names", "description": "Other names it is known by, such as an abbreviation or a former name" },
           "kind": { "type": "string", "enum": ["organisation", "place"], "title": "Kind" },
           "category": { "type": "string", "maxLength": 60, "title": "Category", "description": "Such as company, school, club, café or venue" },
           "website": { "type": "string", "maxLength": 2000, "pattern": "^https?://", "title": "Website" },
@@ -31,7 +32,7 @@
     }
   },
   "tools": [
-    { "name": "add", "collection": "entities", "action": "create", "description": "Add an organisation or place: `name` and `kind` (organisation or place), and optionally a category, website, email, phone, address, the organisation it is `part_of` (\"entities/<id>\") and `people` (\"people/<id>\" refs)." },
+    { "name": "add", "collection": "entities", "action": "create", "description": "Add an organisation or place: `name` and `kind` (organisation or place), and optionally `other_names`, a category, website, email, phone, address, the organisation it is `part_of` (\"entities/<id>\") and `people` (\"people/<id>\" refs)." },
     { "name": "list", "collection": "entities", "action": "list", "description": "List organisations and places; `query` matches a name, category, address or note." },
     { "name": "get", "collection": "entities", "action": "get", "description": "One organisation or place." },
     { "name": "update", "collection": "entities", "action": "update", "description": "Change fields of an organisation or place." }

@@ -275,7 +275,7 @@ export function parseAnswer(text: string): Found {
 // Matching -------------------------------------------------------------------
 
 export type Entry = { person_id: string; kind: string };
-export type PersonRecord = { id: string; name: string; nickname: string; kind: string; relationships: Entry[] };
+export type PersonRecord = { id: string; name: string; nickname: string; other_names: string[]; kind: string; relationships: Entry[] };
 
 // One proposed person. `candidate` is the People record the name may be;
 // `linked` says the row is that record rather than a new person.
@@ -286,11 +286,11 @@ export type Proposal = { rows: Row[]; links: Link[]; skipped: string[] };
 const lowerOf = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
 const firstOf = (s: string) => lowerOf(s).split(" ")[0];
 
-// The People record a name is, by full name or nickname, then by a first
+// The People record a name is, by full name, nickname or other name, then by a first
 // name only one person has; otherwise a likely record to offer.
 function matchOne(name: string, records: PersonRecord[]): { candidate: PersonRecord | null; linked: boolean } {
   const n = lowerOf(name);
-  const exact = records.filter((r) => lowerOf(r.name) === n || (r.nickname && lowerOf(r.nickname) === n));
+  const exact = records.filter((r) => [r.name, r.nickname, ...r.other_names].some((own) => own && lowerOf(own) === n));
   if (exact.length) return { candidate: exact[0], linked: exact.length === 1 };
   if (n.includes(" ")) return { candidate: null, linked: false };
   const sameFirst = records.filter((r) => firstOf(r.name) === n);

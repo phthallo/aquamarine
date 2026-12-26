@@ -6,6 +6,7 @@
 //! step's `saves`) decides whether they wait. The passes are offered only
 //! to fixed steps: neither the app's AI nor MCP clients see them.
 use aquamarine_core::commitments::{self, Person};
+use aquamarine_core::identity;
 use aquamarine_core::plan;
 use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone, Timelike};
 use serde_json::{Map, Value, json};
@@ -508,6 +509,7 @@ pub(crate) async fn people(
             people.push(Person {
                 id: id.to_string(),
                 names,
+                other_names: identity::other_names(&data).map(String::from).collect(),
             });
         }
     }
