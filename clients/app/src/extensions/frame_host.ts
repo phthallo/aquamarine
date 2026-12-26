@@ -384,17 +384,35 @@ function scrollParent(el: HTMLElement) {
   }
   return null;
 }
-// `still`: what is in view already doesn't move, however near the edge it is.
-function reveal(el: HTMLElement, top: number, bottom: number, still: boolean) {
+function visibleArea(el: HTMLElement) {
   const view = window.visualViewport;
-  const box = el.getBoundingClientRect();
   const parent = scrollParent(el);
   const area = parent?.getBoundingClientRect();
-  const visibleTop = Math.max(view ? view.offsetTop : 0, area ? area.top : 0);
-  const visibleBottom = Math.min(view ? view.offsetTop + view.height : window.innerHeight, area ? area.bottom : Infinity);
-  const fieldTop = box.top + top;
+  return {
+    parent,
+    visibleTop: Math.max(view ? view.offsetTop : 0, area ? area.top : 0),
+    visibleBottom: Math.min(view ? view.offsetTop + view.height : window.innerHeight, area ? area.bottom : Infinity)
+  };
+}
+// How much of a field is out of view past one edge, or Infinity when none of
+// it is in view.
+function hiddenPart(el: HTMLElement, top: number, bottom: number, height: number) {
+  const { visibleTop, visibleBottom } = visibleArea(el);
+  const at = el.getBoundingClientRect().top;
+  const hidden = Math.max(0, visibleTop - at - top, at + bottom - visibleBottom);
+  return hidden < height ? hidden : Infinity;
+}
+// `still`: what is in view already doesn't move, however near the edge it is.
+// `label`: how far above `top` the field's label starts. It comes along only
+// when the view has room for both.
+function reveal(el: HTMLElement, top: number, bottom: number, label: number, still: boolean) {
+  const box = el.getBoundingClientRect();
+  const { parent, visibleTop, visibleBottom } = visibleArea(el);
+  const room = visibleBottom - visibleTop - (bottom - top);
+  const extra = label <= room ? label : 0;
+  const fieldTop = box.top + top - extra;
   const fieldBottom = box.top + bottom;
-  const spare = visibleBottom - visibleTop - (fieldBottom - fieldTop);
+  const spare = room - extra;
   const above = fieldTop < visibleTop - 1;
   // All in view, or it fills the view.
   if (still && above === fieldBottom > visibleBottom + 1) return;
@@ -427,6 +445,8 @@ if (typeof window !== "undefined") {
 export function connectFrame(frame: Frame, handlers: FrameHandlers) {
   let keys: string[] = [];
   let asked: number[] = [];
+  // Of the field with the focus, just before the frame's last redraw.
+  let hiddenBefore = 0;
   frame.onMessage((m: any) => {
     if (!m || typeof m !== "object") return;
     switch (m.t) {
@@ -495,10 +515,14 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
       case "keys": keys = strings(m.keys, 200, 20); break;
       case "drawn": handlers.drawn?.(); break;
       case "undrawn": handlers.undrawn?.(); break;
+      case "redraw": hiddenBefore = hiddenPart(frame.el, m.top, m.bottom, m.height); break;
       // A field being typed in, or a field or message the frame wants seen.
+      // `kept`: a redraw gave the field back the focus it had, so the page
+      // moves only if that left less of the field in view.
       case "typing":
       case "show":
-        if (Number.isFinite(m.top) && Number.isFinite(m.bottom)) reveal(frame.el, m.top, m.bottom, m.t === "show");
+        if (m.kept && hiddenPart(frame.el, m.top, m.bottom, m.height) <= hiddenBefore + 1) break;
+        if (Number.isFinite(m.top) && Number.isFinite(m.bottom)) reveal(frame.el, m.top, m.bottom, Number.isFinite(m.label) ? m.label : 0, m.t === "show");
         break;
       // Read by Android's Back (android.ts): an open menu closes first, and
       // a changed form asks before it is left.
