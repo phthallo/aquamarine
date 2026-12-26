@@ -1271,6 +1271,27 @@ async fn top_of(
     .await
 }
 
+/// Every task under `ids`, at any depth, as [`destroy_task`] deletes them.
+pub(crate) async fn below(
+    conn: &mut PgConnection,
+    account: Uuid,
+    ids: &[Uuid],
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_scalar(
+        "WITH RECURSIVE down(id) AS ( \
+           SELECT id FROM tasks WHERE account_id = $1 AND parent_id = ANY($2) \
+           UNION SELECT t.id FROM tasks t JOIN down ON t.parent_id = down.id) \
+         SELECT id FROM down ORDER BY id",
+    )
+    .bind(account)
+    .bind(ids)
+    .fetch_all(conn)
+    .await
+}
+
 /// The parent Undo gives `task`, which was under `parent`, so that a list
 /// shows it and its subtasks. The caller holds `lock_with_parents` for both.
 pub(crate) async fn parent_after_undo(
@@ -1483,6 +1504,15 @@ async fn take_back_occurrence(
     changes: &mut Changes,
     id: Uuid,
 ) -> Result<(), sqlx::Error> {
+    // A subtask being added holds its parent, so the check below sees it.
+    sqlx::query(
+        "SELECT 1 FROM tasks WHERE spawned_from_id = $1 \
+         OR parent_id IN (SELECT id FROM tasks WHERE spawned_from_id = $1) \
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(id)
+    .execute(&mut *conn)
+    .await?;
     let untouched: Vec<Uuid> = sqlx::query_scalar(
         "SELECT t.id FROM tasks t WHERE t.spawned_from_id = $1 \
          AND t.status NOT IN ('done', 'wont_do') \

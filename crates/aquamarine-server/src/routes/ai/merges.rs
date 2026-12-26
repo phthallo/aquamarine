@@ -866,16 +866,18 @@ fn uuid(value: &Value) -> Result<Uuid, Failure> {
         .ok_or_else(|| Failure::Refused("This change cannot be undone.".into()))
 }
 
-/// The parent the task that undoing `undo` makes again had, and the tasks
-/// that waited on it.
-pub(super) fn recreates(undo: &Value) -> Option<(Option<Uuid>, Vec<Uuid>)> {
+/// The tasks that the task undoing `undo` makes again was linked to (its
+/// parent, the one it repeats and those it waited on), and the tasks that
+/// waited on it.
+pub(super) fn recreates(undo: &Value) -> Option<(Vec<Uuid>, Vec<Uuid>)> {
     let id = |value: &Value| value.as_str().and_then(|s| Uuid::parse_str(s).ok());
     (undo["kind"] == RECREATE_TASK).then(|| {
         let waiting = undo["blocked"].as_array().into_iter().flatten();
-        (
-            id(&undo["row"]["parent_id"]),
-            waiting.filter_map(|w| id(&w["id"])).collect(),
-        )
+        let row = &undo["row"];
+        let mut links = ids(&row["blocked_by"]);
+        links.extend(id(&row["parent_id"]));
+        links.extend(id(&row["spawned_from_id"]));
+        (links, waiting.filter_map(|w| id(&w["id"])).collect())
     })
 }
 
@@ -914,6 +916,20 @@ async fn recreate_task(
     if let Ok(parent) = uuid(&row["parent_id"]) {
         row["parent_id"] = json!(tasks::parent_after_undo(conn, account, id, parent).await?);
     }
+    let mut links = ids(&row["blocked_by"]);
+    links.extend(uuid(&row["spawned_from_id"]).ok());
+    let left: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM tasks WHERE account_id = $1 AND id = ANY($2)")
+            .bind(account)
+            .bind(links)
+            .fetch_all(&mut *conn)
+            .await?;
+    if !uuid(&row["spawned_from_id"]).is_ok_and(|from| left.contains(&from)) {
+        row["spawned_from_id"] = Value::Null;
+    }
+    let mut blocked_by = ids(&row["blocked_by"]);
+    blocked_by.retain(|id| left.contains(id));
+    row["blocked_by"] = json!(blocked_by);
     // The project it had may be gone since. A row stored before
     // `tasks` had `reminded_for` lacks it, and the column takes no NULL.
     sqlx::query(

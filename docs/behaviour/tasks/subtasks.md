@@ -88,7 +88,7 @@ Saving a new task creates the task first, then each pending line as a subtask of
 
 **Other devices and members.** Creating a subtask or changing its done state logs an update on the parent, so other devices see the parent's "<done>/<total>" change after the next sync. They see the subtasks themselves only in an editor or Focus opened after the change.
 
-**History and undo.** No undo, except that Undo of tasks added in Today's box takes their subtasks too, and Redo makes them again. When one of the subtasks was edited since, the task stays with all of them.
+**History and undo.** No undo, except that Undo of tasks added in Today's box takes their subtasks too, and Redo makes them again. When one of the subtasks was edited since, the task stays with all of them. Undo of an AI change is refused while a task it would delete has a subtask that the change didn't make ([proposed actions](../ai/proposed-actions.md)).
 
 **Containers.** A subtask does not take its parent's project. It has none unless set through the API.
 

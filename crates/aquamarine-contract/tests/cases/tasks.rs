@@ -488,7 +488,19 @@ fn complete_reopen(env: &Env) -> Outcome {
     .ok()?;
     ws.post(&format!("/tasks/{id}/reopen"), json!({}))?.ok()?;
     ws.get(&format!("/tasks/{next_id}"))?
-        .same("/notes", json!("Front only"))
+        .same("/notes", json!("Front only"))?;
+    // So does one that gets a subtask while the reopen waits.
+    ws.delete(&format!("/tasks/{next_id}"))?.status(204)?;
+    ws.post(&format!("/tasks/{id}/complete"), json!({}))?.ok()?;
+    let next = ws.get("/tasks?status=inbox")?;
+    let next_id = next.at("/0/id").as_str().unwrap_or_default().to_string();
+    let add = super::ai::add_subtask(&ws);
+    meanwhile(env, "tasks", &next_id, &add, || {
+        ws.post(&format!("/tasks/{id}/reopen"), json!({}))
+    })?
+    .ok()?;
+    ws.get(&format!("/tasks/{next_id}"))?
+        .same("/subtasks_total", json!(3))
 }
 
 /// Won't do closes a task without finishing it: no completed time, off the

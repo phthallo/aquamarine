@@ -67,7 +67,7 @@ Each Sunday it looks for notes with no home and tags written two ways.
 
 ## Merges and Undo
 
-One Undo on a merge puts back everything it changed: the note that stayed, every note whose link was rewritten, the moved tasks, and the merged note, out of the archive. Undoing a task merge brings the deleted task back with its id, tags and subtasks, and tasks wait on it again. Undoing a tag merge makes the tag again with its colour, its records and the text it had. If any of those was edited after the merge, Undo is refused with "This was edited after the change, so undo would lose that edit.", and nothing is undone.
+One Undo on a merge puts back everything it changed: the note that stayed, every note whose link was rewritten, the moved tasks, and the merged note, out of the archive. Undoing a task merge brings the deleted task back with its id, tags and subtasks, and tasks wait on it again. If the task it repeats, or one it waited on, was deleted since, it comes back without that link. Undoing a tag merge makes the tag again with its colour, its records and the text it had. If any of those was edited after the merge, Undo is refused with "This was edited after the change, so undo would lose that edit.", and nothing is undone.
 
 ## Other members' records
 
@@ -115,7 +115,7 @@ A pass's run reply reads "2 saved, 1 waiting for you.", or "Nothing to change.".
 
 - Not built: running the passes on a device for sealed notes, and linking people and projects.
 - Core variant tables: `crates/aquamarine-core/src/note_agents/` (links, stale, distil, templates, overlap, merge: titles, tags, moved lines, rewritten links, homes).
-- Contract cases for G17 and G20: `notes-agents/a-note-inside-another-merges-and-undo-restores-every-note`, `notes-agents/tasks-with-one-title-merge-and-undo-brings-the-deleted-task-back`, `notes-agents/a-note-another-member-just-edited-is-not-merged`, `notes-agents/a-homeless-note-gets-a-folder-and-links`, `notes-agents/near-duplicate-tags-merge-and-undo-splits-them-again`, `notes-agents/a-merged-task-keeps-the-other-ones-date-project-and-assignee`, `notes-agents/a-merge-in-a-capture-waits-and-tells-equal-titles-apart`.
+- Contract cases for G17 and G20: `notes-agents/a-note-inside-another-merges-and-undo-restores-every-note`, `notes-agents/tasks-with-one-title-merge-and-undo-brings-the-deleted-task-back`, `notes-agents/a-note-another-member-just-edited-is-not-merged`, `notes-agents/a-homeless-note-gets-a-folder-and-links`, `notes-agents/near-duplicate-tags-merge-and-undo-splits-them-again`, `notes-agents/a-merged-task-keeps-the-other-ones-date-project-and-assignee`, `notes-agents/a-merge-in-a-capture-waits-and-tells-equal-titles-apart`, `ai/undo-merge-after-linked-tasks-are-gone`.
 - Server unit tests: `crates/aquamarine-server/src/routes/ai/rule_passes.rs`, including that every pack in `community/agents` is indexed and its workflows name real tools and starts.
 - Contract cases in `crates/aquamarine-contract/tests/cases/notes_agents.rs`: `notes-agents/exact-links-save-and-near-ones-wait-in-the-margin`, `notes-agents/a-newer-linked-note-settles-a-tbd-line`, `notes-agents/three-notes-with-one-structure-offer-a-template`.
 - Vitest `clients/app/test/note_marks.test.tsx`: "decides a notes agent's line suggestion from its row, in its own words".
