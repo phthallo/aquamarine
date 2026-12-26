@@ -438,13 +438,16 @@ describe("task list widget", () => {
   it.each(["simple", "list"])("shows its filter's typed text, which opens and closes the filters, in the %s format", async (format) => {
     const { container, saved, done } = await mountWidget("tasks", { tasks: [{ id: "t1", title: "Buy milk", tags: [] }, { id: "t2", title: "Dig", tags: [] }] },
       { filter: { text: " milk " }, ...(format === "list" && { detailed: true, view: "list" }) }, "medium");
-    const chip = () => container.querySelector<HTMLButtonElement>("button.chip[aria-pressed=true]");
+    const chip = () => container.querySelector<HTMLButtonElement>(".filter-text button");
+    const pressed = () => chip()!.getAttribute("aria-pressed");
     const field = () => container.querySelector<HTMLInputElement>('[aria-label="Search tasks"]');
     expect([chip()?.textContent, chip()?.title, chip()?.getAttribute("aria-label"), chip()?.getAttribute("aria-expanded")]).toEqual(["milk", "milk", "Filters, milk", "false"]);
+    expect(pressed()).toBe("false");
     chip()!.click();
     await vi.waitFor(() => expect(field()?.value).toBe(" milk "));
-    expect(chip()!.getAttribute("aria-expanded")).toBe("true");
+    expect([chip()!.getAttribute("aria-expanded"), pressed()]).toEqual(["true", "true"]);
     chip()!.click();
+    expect(pressed()).toBe("false");
     expect([field(), chip()?.textContent, saved.filter]).toEqual([null, "milk", { text: " milk " }]);
     chip()!.click();
     await vi.waitFor(() => expect(field()).not.toBeNull());

@@ -175,9 +175,12 @@ export function DayTray(props: {
       return {
         label: n === 1 ? "Undo change" : "Undo changes",
         run: async () => {
-          await Promise.all(groups.map((g) => props.store.ai.bulk(g.key, g.list, "undo")));
+          const here = props.store.ai.fromHere();
+          const [failed] = (await Promise.all(groups.map((g) => props.store.ai.bulk(g.key, g.list, "undo")))).flat();
+          if (!failed) return;
           // A failure shows with Try again in the opened reply.
-          if (groups.some((g) => props.store.ai.bulks.get(g.key)?.failed.length)) setOpen(m(), true);
+          if (here()) setOpen(m(), true);
+          else notice({ kind: "failed", text: failed.error });
         }
       };
     }

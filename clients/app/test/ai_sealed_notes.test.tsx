@@ -24,7 +24,20 @@ async function workspace(options: Record<string, unknown> = {}, fail: Record<str
   const ai = fakeAi(server, [], { saved: true, fail, beforeApply: (_a: AiAction, stored: Map<string, AiAction>) => before?.(stored) });
   // The encrypted notes with their ciphertext, which the fake server's list
   // of pages does not answer apart; the app opens note bodies from it.
-  const fetch: typeof ai.fetch = (input: unknown, init?: object) => new URL(String(input)).pathname.endsWith("/encryption/pages/records")
+  let hold: { part: string; asked: () => void; gate: Promise<void> } | null = null;
+  const elsewhere: string[] = [];
+  const fetch: typeof ai.fetch = async (input: unknown, init?: RequestInit) => {
+    if (new Headers(init?.headers).get("X-Aquamarine-Account") === "a2") {
+      const path = new URL(String(input)).pathname;
+      if (!path.includes("/ai/")) return server.fetch(input, init);
+      if ((init?.method ?? "GET") !== "GET") elsewhere.push(path);
+      return Response.json([]);
+    }
+    const held = hold && String(input).includes(hold.part) ? hold : null;
+    if (held) { hold = null; held.asked(); await held.gate; }
+    return answer(input, init);
+  };
+  const answer: typeof ai.fetch = (input: unknown, init?: object) => new URL(String(input)).pathname.endsWith("/encryption/pages/records")
     ? Promise.resolve(Response.json(server.state.pages.filter((p: { ciphertext?: string }) => p.ciphertext).map(({ id, updated_at, ciphertext, key_version }: Record<string, unknown>) => ({ id, updated_at, ciphertext, key_version }))))
     : ai.fetch(input, init);
   const store = new Store(memoryStorage(signedIn), { fetch });
@@ -34,7 +47,19 @@ async function workspace(options: Record<string, unknown> = {}, fail: Record<str
   // How often the app asked for the changes it applies without asking.
   const asked = () => ai.requests.filter((r: { query: string }) => r.query === "?auto_apply=1").length;
   return {
-    server, store, ai, id,
+    server, store, ai, id, elsewhere,
+    // Switches to workspace a2, which has no changes, while the next
+    // request whose address has `part` waits for its answer.
+    switchDuring: async <T,>(part: string, run: () => Promise<T>): Promise<T> => {
+      server.me.accounts = [{ id: "a1", name: "Home" }, { id: "a2", name: "Work" }];
+      let release = () => {};
+      const asked = new Promise<void>((done) => { hold = { part, asked: done, gate: new Promise((open) => { release = open; }) }; });
+      const running = run();
+      await asked;
+      await store.switchWorkspace("a2");
+      release();
+      return running;
+    },
     propose: (action: Proposed) => ai.propose({ summary: "Add to a note", created_at: "2026-12-07T06:00:00Z", ...action }),
     // Turns AI on and fetches the changes proposed since the store's first
     // load, as a run's end notice has the app do.
@@ -391,6 +416,33 @@ describe("an agent's note writes in an encrypted workspace", () => {
 
     expect(await store.ai.decide(action("s3"), "apply")).toBe(true);
     expect(accepts()).toHaveLength(1);
+    store.stop();
+  });
+
+  it("keeps a change applied without asking out of the workspace switched to meanwhile", async () => {
+    const { store, propose, start, switchDuring, accepts, elsewhere } = await workspace();
+    await start();
+    propose({ id: "w1", tool: "notes_append", arguments: { date: "2026-12-07", text: TEXT }, auto_apply: true });
+    await switchDuring("/w1/apply", () => store.ai.applyWaiting());
+    expect(accepts()).toHaveLength(1);
+    expect([...store.ai.actions.keys()]).toEqual([]);
+    expect(elsewhere).toEqual([]);
+    store.stop();
+  });
+
+  it("does not accept in the workspace switched to a change that was being asked for again", async () => {
+    const { server, store, propose, start, switchDuring, action, seal, elsewhere } = await workspace();
+    const id = crypto.randomUUID();
+    server.state.pages.push({ id, title: null, ciphertext: await seal(id, { title: "Life", body: "## Health\nOld text" }), key_version: 1, tags: [], links: [], updated_at: "2026-11-02T10:00:00.000Z" });
+    await store.refresh();
+    const change = { id: "s1", tool: "notes_replace_section", arguments: { id, heading: "Health", text: "Runs" } };
+    propose({ ...change, read_updated_at: "2026-11-02T09:00:00.000Z" });
+    await start();
+    const stale = action("s1");
+    propose({ ...change, read_updated_at: "2026-11-02T10:00:00.000Z" });
+    expect(await switchDuring("status=proposed", () => store.ai.decide(stale, "apply"))).toBe(false);
+    expect([...store.ai.actions.keys()]).toEqual([]);
+    expect(elsewhere).toEqual([]);
     store.stop();
   });
 });

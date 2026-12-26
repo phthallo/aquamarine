@@ -202,12 +202,14 @@ function OfferRow(props: { store: Store; offer: AiAction }) {
   const words = createMemo(() => offerWords(props.offer));
   const key = (offer: AiAction) => `notif:${offer.id}`;
   const busy = () => !!store().ai.bulks.get(key(props.offer))?.running;
-  // Whether it was done. A press while an answer is on its way does nothing.
+  // Whether it was done, for a notice in its own workspace. A press while an
+  // answer is on its way does nothing.
   const decide = async (offer: AiAction, verb: BulkVerb) => {
     const { ai } = props.store;
     if (ai.bulks.get(key(offer))?.running) return false;
-    await ai.bulk(key(offer), [offer], verb);
-    const failed = ai.bulks.get(key(offer))?.failed ?? [];
+    const here = ai.fromHere();
+    const failed = await ai.bulk(key(offer), [offer], verb);
+    if (!here()) return false;
     if (failed.length) notice({ kind: "failed", text: failed[0].error });
     return failed.length === 0;
   };

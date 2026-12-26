@@ -1,12 +1,12 @@
 import { createSignal } from "solid-js";
 import { ApiError, Superseded, type SealedNote, type SealedRecord } from "./api";
 import { clearDrafts, dropDraft, hasDraft } from "./ai_drafts";
+import { keysFor } from "./collection_keys";
 import { hostFor } from "./extensions/hosts";
 import type { ProposedRecord } from "./extensions/host";
 import type { Store } from "./store";
 import { LOCAL_IDS } from "./store/shared";
-import type { AiAction, AiBlock, AiContext, AiRun, CalendarEvent, DeviceLoopOffer, RunAgain, Task } from "./types";
-import { nowLine } from "./device_time";
+import type { AiAction, AiBlock, AiContext, AiRun, CalendarEvent, RunAgain, Task } from "./types";
 import type { CanvasSpot } from "./point_context";
 import { notice } from "./notify";
 import { allowedLabels, noteTextAllowed } from "./suggest_setting";
@@ -190,11 +190,16 @@ export class AiSession {
   // Accepted workspace changes that can still be taken back.
   get undoable(): AiAction[] { return [...this.actions.values()].filter((a) => a.status === "applied" && a.undoable && !a.remote); }
   latest(action: AiAction) { return this.actions.get(action.id) || action; }
-  // The undecided changes outside the given threads, whose open cards
-  // already show theirs.
-  proposalsOutside(threads: Thread[]): AiAction[] {
-    const shown = new Set(threads.flatMap((t) => t.runs.flatMap((r) => r.actions.map((a) => a.id))));
-    return this.proposals.filter((a) => !shown.has(a.id));
+  // Whether the workspace open now is still, or again, the one open at this
+  // call, for the same person. A change given with the question, such as a
+  // late answer's, is shown there only.
+  fromHere() {
+    const key = this.store.keptKey("ai");
+    return (action?: AiAction): boolean => {
+      const here = key === this.store.keptKey("ai");
+      if (here && action) this.set(action);
+      return here;
+    };
   }
 
   private put(thread: Thread, run: AiRun) {
@@ -576,11 +581,12 @@ export class AiSession {
 
   // The run as it stands after the request.
   private async stopRun(thread: Thread, run: AiRun): Promise<AiRun> {
+    const here = this.fromHere();
     try {
       const stopped = await this.store.api.cancelAiRun(run.id);
       // A local model's run stops on this device too, mid-request.
       void import("./device_loop").then((m) => m.stopDeviceRun(run.id));
-      this.put(thread, stopped);
+      if (here()) this.put(thread, stopped);
       return stopped;
     } catch (e) {
       notice({ kind: "failed", text: (e as Error).message || "That didn't work. Try again." });
@@ -647,13 +653,13 @@ export class AiSession {
     run = started;
     // A local model: this device calls it, and the run is followed as any other.
     if (offer) {
-      const opening = openingOf(offer, context, this.store.timezone);
       const runId = run.id;
       const store = this.store;
+      const { timezone } = store;
       // Drafts are the assistant's alone, as `makes_draft` on the server.
       const drafts = !context.light && !context.capture;
       this.driven.add(runId);
-      void import("./device_loop").then(async (m) => m.driveDeviceRun(drafts ? await m.draftingApi(store, runId) : store.api, offer, opening));
+      void import("./device_loop").then(async (m) => m.driveDeviceRun(drafts ? await m.draftingApi(store, runId) : store.api, offer, m.openingOf(offer, context, timezone)));
     }
     this.sentWith.set(run.id, sent);
     this.put(thread, run);
@@ -792,18 +798,18 @@ export class AiSession {
 
   // Accepts, skips or undoes one change, then fetches what it changed.
   async decide(action: AiAction, verb: Verb): Promise<boolean> {
-    const api = this.store.api;
+    const { api } = this.store;
+    const here = this.fromHere();
     try {
-      this.set(await (verb === "apply" ? this.accept(action) : verb === "reject" ? api.rejectAiAction(action.id) : api.undoAiAction(action.id)));
+      if (!here(await (verb === "apply" ? this.accept(action) : verb === "reject" ? api.rejectAiAction(action.id) : api.undoAiAction(action.id)))) return true;
     } catch (e) {
       // A change decided elsewhere comes back as it now stands. A note
       // edited since the change was proposed is fetched again, so the
       // change shows against what the note says now.
       const now: AiAction | undefined = e instanceof ApiError && e.status === 409 ? e.data?.action : undefined;
-      if (now) this.set(now);
       // One of the member's devices applied it while this one asked.
       const done = verb === "apply" && action.auto_apply && now?.status === "applied";
-      if (now && verb === "apply" && (done || NOTE_EDITS.has(action.tool))) await this.reload([action]);
+      if (here(now) && now && verb === "apply" && (done || NOTE_EDITS.has(action.tool))) await this.reload([action]);
       if (done) return true;
       // This tab left the workspace meanwhile; the change stays proposed there.
       if (!(e instanceof Superseded)) notice({ kind: "failed", text: (e as Error).message || "That didn't work. Try again." });
@@ -824,11 +830,13 @@ export class AiSession {
   // after the run read it is asked for again once: accepting an earlier
   // change of the same run moves the time the server keeps for it.
   private async accept(action: AiAction, earlier: ProposedRecord[] = [], waiting = false): Promise<AiAction> {
+    const here = this.fromHere();
     try {
       return await this.acceptOnce(action, earlier, waiting);
     } catch (e) {
       if (!(e instanceof ApiError && e.data?.read_stale)) throw e;
       const fresh = (await this.store.api.aiProposals().catch(() => [] as AiAction[])).find((a) => a.id === action.id);
+      if (!here()) throw new Superseded();
       if (!fresh?.read_updated_at || fresh.read_updated_at === action.read_updated_at) throw e;
       this.set(fresh);
       return this.acceptOnce(fresh, earlier, waiting);
@@ -838,11 +846,13 @@ export class AiSession {
   private async acceptOnce(action: AiAction, earlier: ProposedRecord[], waiting: boolean): Promise<AiAction> {
     const { store } = this;
     const generation = store.generation;
-    const seal = async () => {
-      const sealed = await store.sealedNote(action, waiting);
+    // What is encrypted after a switch has the next workspace's key.
+    const current = async <T>(sealing: Promise<T>) => {
+      const sealed = await sealing;
       if (store.stale(generation)) throw new Superseded();
       return sealed;
     };
+    const seal = () => current(store.sealedNote(action, waiting));
     const send = async (sealed: SealedNote) => {
       // Text typed in the note while it was read and encrypted.
       if (!sealed.created) store.refuseWhileEditing(sealed.id);
@@ -854,7 +864,7 @@ export class AiSession {
       }
     };
     let sealed = await seal();
-    if (!sealed) return store.api.applyAiAction(action, await this.sealedRecord(action, earlier));
+    if (!sealed) return store.api.applyAiAction(action, await current(this.sealedRecord(action, earlier)));
     let applied: AiAction;
     try {
       applied = await send(sealed);
@@ -904,6 +914,7 @@ export class AiSession {
     if (this.applying || !store.aiEnabled || !store.holdsNotesKey) return;
     this.applying = true;
     const generation = store.generation;
+    const here = this.fromHere();
     try {
       for (const action of await store.api.aiAutoApply()) {
         if (store.stale(generation) || !store.holdsNotesKey) return;
@@ -911,7 +922,7 @@ export class AiSession {
         if (action.status !== "proposed" || !SEALED_NOTE_WRITES.has(action.tool) || (this.parked.get(action.id) ?? 0) > Date.now()) continue;
         const park = () => this.parked.set(action.id, Date.now() + PARKED_RETRY_MS);
         try {
-          this.set(await this.accept(action, [], true));
+          here(await this.accept(action, [], true));
           this.parked.delete(action.id);
         } catch (e) {
           if (store.stale(generation)) return;
@@ -921,7 +932,7 @@ export class AiSession {
           // or its note changed after the run read it, so it waits for the member.
           if (now) this.set(now);
           if (now && (now.status !== "proposed" || !now.auto_apply)) continue;
-          if (refusal?.data?.final) await store.api.rejectAiAction(action.id).then((rejected) => this.set(rejected), park);
+          if (refusal?.data?.final) await store.api.rejectAiAction(action.id).then(here, park);
           else if (refusal?.status !== 0) park();
         }
       }
@@ -943,22 +954,17 @@ export class AiSession {
     return (await hostFor(this.store)?.sealProposedRecord(action.tool, action.arguments, earlier, action.read_updated_at)) ?? null;
   }
 
-  // A proposal with changed arguments, then accepted: a note edit with
-  // some parts skipped.
-  async editAndApply(action: AiAction, args: Record<string, unknown>): Promise<boolean> {
-    return (await this.edit(action, args)) && this.decide(this.latest(action), "apply");
-  }
-
-  // A proposal with changed arguments, still waiting.
+  // A proposal with changed arguments, still waiting. False also when another
+  // workspace is open by then, where the change can't be accepted.
   async edit(action: AiAction, args: Record<string, unknown>): Promise<boolean> {
+    const here = this.fromHere();
     try {
-      this.set(await this.store.api.editAiAction(action.id, args));
+      return here(await this.store.api.editAiAction(action.id, args));
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409 && e.data?.action) this.set(e.data.action);
+      if (e instanceof ApiError && e.status === 409) here(e.data?.action);
       notice({ kind: "failed", text: (e as Error).message || "That didn't work. Try again." });
       return false;
     }
-    return true;
   }
 
   // The proposals still waiting from before the app started, and the
@@ -998,81 +1004,113 @@ export class AiSession {
   // runs undo newest first; a change encrypted here is built on the ids
   // the ones before it made. A call to another service can't be taken back
   // with a transaction, so a group with one is decided change by change.
-  async bulk(key: string, actions: AiAction[], verb: BulkVerb, retry = false) {
+  async bulk(key: string, actions: AiAction[], verb: BulkVerb, retry = false): Promise<Bulk["failed"]> {
     const together = !actions.some((a) => a.remote);
     const prior = this.bulks.get(key);
-    if (prior?.running) return;
+    if (prior?.running) return [];
     const past = verb === "apply" && actions[0] ? pastOfAll(actions) : verb === "reject" ? "dismissed" : verb === "reopen" ? "put back" : "undone";
     const done = retry && prior ? prior.done : 0;
+    const accepting = verb === "apply";
     // Replaced, not changed in place, so what shows it sees each step.
     let state: Bulk = { verb, past, total: done + actions.length, done, failed: [], running: true };
+    // After a workspace switch the rest still goes to the one it was made in.
+    const { api, generation } = this.store;
+    const left = () => this.store.stale(generation);
+    const here = this.fromHere();
     const update = (next: Partial<Bulk>) => {
       state = { ...state, ...next };
-      this.bulks.set(key, state);
+      // Back in its workspace, only how it ended.
+      if (!left() || (!state.running && here() && !this.bulks.has(key))) this.bulks.set(key, state);
       this.store.changed();
     };
+    const put = (action: AiAction, now?: AiAction) => { if (now && here()) this.actions.set(action.id, now); };
+    const fail = (sent: AiAction[], e: unknown) => update({ failed: [...state.failed, ...sent.map((action) => ({ action, error: (e as Error).message || "That didn't work." }))] });
     update({});
     const decision = verb === "apply" ? "accept" : verb === "reject" ? "skip" : verb;
     const proposed: ProposedRecord[] = [];
-    const { generation } = this.store;
     let chunk: AiAction[] = [];
     let records: Record<string, SealedRecord> = {};
-    const send = async () => {
-      const sent = chunk;
+    // The tools whose changes need the open workspace's keys or records.
+    // After a switch the store answers for the next one, so the last answer
+    // from before it holds.
+    let keyed = new Set<string>();
+    const look = () => { if (accepting && !left()) keyed = new Set(actions.map((a) => a.tool).filter((tool) => this.needsKeys(tool))); };
+    look();
+    // Such a change that a switch interrupts is not sent, and waits there.
+    const waits = (a: AiAction) => accepting && left() && !a.remote && !records[a.id] && keyed.has(a.tool);
+    const send = async (): Promise<void> => {
+      const sent = chunk.filter((a) => !waits(a));
       const sealed = records;
       chunk = [];
       records = {};
       if (!sent.length) return;
       try {
-        const { results } = await this.store.api.decideAiActions(sent, decision, sealed, together);
-        if (this.store.stale(generation)) return;
+        const { results } = await api.decideAiActions(sent, decision, sealed, together, !left());
         let done = 0;
         const failed: Bulk["failed"] = [];
         for (const [n, result] of results.entries()) {
           const action = sent[n];
-          if (result.action) this.actions.set(action.id, result.action);
+          put(action, result.action);
           if (result.status === 200) done++;
           else failed.push({ action, error: result.error || "That didn't work.", refused: result.status === 409 });
         }
         update({ done: state.done + done, failed: [...state.failed, ...failed] });
       } catch (e) {
-        const error = (e as Error).message || "That didn't work.";
-        update({ failed: [...state.failed, ...sent.map((action) => ({ action, error }))] });
+        if (!(e instanceof Superseded)) return fail(sent, e);
+        // The switch came while an event of the batch was encrypted.
+        chunk = sent.filter((a) => sealed[a.id] || !waits(a));
+        records = sealed;
+        if (chunk.length < sent.length) return send();
+        chunk = [];
+        records = {};
       }
     };
     for (const listed of actions) {
       let action = listed;
       try {
-        if (decision === "accept") {
+        if (accepting && !left()) {
           // A change encrypted here holds the ids it uses, so what it uses
           // is made first; the server swaps them in the others itself.
           const waiting = madeIdsUsed(action).some((id) => chunk.some((c) => c.id === id));
           if (waiting && ((await this.store.sealsNoteOf(action)) || (await this.sealedRecord(action, [...proposed])))) await send();
           action = this.withMadeIds(action);
+          // Each is built on the note as the one before left it, so these
+          // are accepted one at a time.
+          if ((await this.store.sealsNoteOf(action)) && !left()) {
+            await send();
+            if (left()) continue;
+            put(action, await this.accept(action));
+            update({ done: state.done + 1 });
+            continue;
+          }
+          const record = await this.sealedRecord(action, proposed);
+          look();
+          if (record && !left()) records[action.id] = record;
         }
-        // Each is built on the note as the one before left it, so these
-        // are accepted one at a time.
-        if (decision === "accept" && (await this.store.sealsNoteOf(action))) {
-          await send();
-          this.actions.set(action.id, await this.accept(action));
-          update({ done: state.done + 1 });
-          continue;
-        }
-        const record = decision === "accept" ? await this.sealedRecord(action, proposed) : null;
-        if (record) records[action.id] = record;
-        chunk.push(action);
+        if (!waits(action)) chunk.push(action);
       } catch (e) {
-        if (e instanceof ApiError && e.status === 409 && e.data?.action) this.actions.set(action.id, e.data.action);
-        update({ failed: [...state.failed, { action, error: (e as Error).message || "That didn't work." }] });
+        if (e instanceof Superseded) continue;
+        if (e instanceof ApiError && e.status === 409) put(action, e.data?.action);
+        fail([action], e);
       }
       if (chunk.length >= BATCH) await send();
     }
     await send();
     update({ running: false });
-    if ((verb === "apply" || verb === "undo") && state.done) await this.reload(actions.filter((a) => !a.remote));
+    if ((verb === "apply" || verb === "undo") && state.done && here()) await this.reload(actions.filter((a) => !a.remote));
+    return state.failed;
   }
 
   bulks = new Map<string, Bulk>();
+
+  // Whether this device encrypts what accepting a change of `tool` writes,
+  // by what it knows now. True while it doesn't know.
+  private needsKeys(tool: string): boolean {
+    const collection = tool === "events_create" ? "calendar_events" : SEALED_NOTE_WRITES.has(tool) ? "pages" : null;
+    if (!collection) return !!hostFor(this.store)?.sealsProposed(tool);
+    const keys = keysFor(this.store);
+    return keys.stateUnknown || keys.encrypted("aquamarine", collection);
+  }
 
   // `action` with each `new:<id>` of a change already accepted swapped for
   // the id of what that change made; the server does the same on accept.
@@ -1140,15 +1178,6 @@ export class AiSession {
     this.driven.clear();
     this.cardWaiting = false;
   }
-}
-
-// The first message of a run this device drives: the server's when it sends
-// one, else the prompt and the selection with the time, as the server's
-// loop starts.
-function openingOf(offer: DeviceLoopOffer, context: AiContext, timeZone: string | undefined) {
-  if (offer.opening) return offer.opening;
-  const selection = typeof context.selection === "string" ? context.selection.trim() : "";
-  return [offer.instructions, selection && `Selected text:\n${selection}`].filter(Boolean).join("\n\n") + nowLine(timeZone);
 }
 
 // `new:<action id>`: in a proposed change, what an earlier change of the

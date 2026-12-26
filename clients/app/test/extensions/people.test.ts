@@ -14,6 +14,7 @@ import { connectFrame, inlineFrame } from "../../src/extensions/frame_host";
 import { fillHostParts, prepareHtml } from "../../src/extensions/enhance";
 import { extensionViewScreen, sanitizeView } from "../../src/extensions/view";
 import { placedViews } from "../../src/extensions/placed";
+import { clearNote } from "../../src/notify";
 import { viewRoute } from "../../src/screens/routes";
 import { Answer } from "../../src/screens/ai_bar";
 import type { Nav } from "../../src/screens/shell";
@@ -484,6 +485,29 @@ describe("The AI's changes to a person's log", () => {
 
     press(note(), "Undo");
     await vi.waitFor(() => expect(list()).toEqual(["+Dinner", "+Call"]));
+  });
+
+  it("says nothing of a set in the workspace switched to while it was decided", async () => {
+    const { server, store, rows, press, note, bar } = await open("timeline", (ana) => [log("Concert", "2026-12-20", "met", [ana]), log("Dinner", "2026-12-18", "meal", [ana])]);
+    server.me.accounts.push({ id: "a2", name: "Work" });
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    const { fetch } = store.api;
+    let release = () => {};
+    const batch = vi.fn();
+    store.api.fetch = async (url, init) => {
+      if (String(url).endsWith("/ai/actions/batch")) {
+        batch();
+        await new Promise<void>((done) => { release = done; });
+      }
+      return fetch(url, init);
+    };
+    clearNote();
+    press(bar(), "Accept all");
+    await vi.waitFor(() => expect(batch).toHaveBeenCalled());
+    await store.switchWorkspace("a2");
+    release();
+    await new Promise((done) => setTimeout(done, 50));
+    expect(!note() || note().hidden).toBe(true);
   });
 
   it("marks the Timeline tab from a tab without the log, and goes to the entry there", async () => {

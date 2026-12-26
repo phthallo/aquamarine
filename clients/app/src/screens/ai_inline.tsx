@@ -312,13 +312,14 @@ export function NoteProposal(props: { store: Store; pageId: string; body: string
     const action = latest();
     if (!action || busy()) return;
     setBusy(true);
+    const here = props.store.ai.fromHere();
     const older = mine().slice(0, -1);
     const skipped = new Set([...choices()].filter(([, keep]) => !keep).map(([hunk]) => hunk));
     const done = !accept
       ? await props.store.ai.decide(action, "reject")
       : (!skipped.size || await props.store.ai.edit(action, { ...action.arguments, body: compose(parts(), skipped) }))
         && await decideWithUndo(props.store, props.store.ai.latest(action), "apply");
-    if (done) for (const a of older) await props.store.ai.decide(a, "reject");
+    for (const a of older) if (done && here()) await props.store.ai.decide(a, "reject");
     setBusy(false);
   };
   const choose = (hunk: number, keep: boolean) => {

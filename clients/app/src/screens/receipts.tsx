@@ -74,9 +74,8 @@ export async function undoReceipt(store: Store, r: Receipt): Promise<Receipt | n
     return { ...r, items: r.items.map((i) => (plan.items.includes(i) ? { ...i, present: false } : i)) };
   }
   const key = `activity:${r.id}`;
-  await store.ai.bulk(key, plan.actions, "undo");
+  const [refused] = await store.ai.bulk(key, plan.actions, "undo");
   const undone = plan.actions.filter((a) => store.ai.latest(a).status === "undone").length;
-  const refused = store.ai.bulks.get(key)?.failed[0];
   if (refused) notice({ kind: "failed", text: undone ? `${undone} of ${plan.actions.length} undone. ${refused.error}` : refused.error });
   else if (undone) notice({ text: undone === 1 ? "Undone" : `${undone} changes undone` });
   return { ...r, actions: r.actions.map((a) => store.ai.latest(a)) };

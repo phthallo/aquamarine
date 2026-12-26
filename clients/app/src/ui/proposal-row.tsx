@@ -63,6 +63,7 @@ const namesOf = (actions: AiAction[]) => (actions.length === 1 ? summaryText(act
 function undoably<T>(store: Store, actions: AiAction[], accept: () => Promise<T>, undo: (applied: AiAction[]) => Promise<void>): Promise<T> {
   const own = actions.filter((a) => !a.remote)
   if (!own.length) return accept()
+  const here = store.ai.fromHere()
   let ended = false
   let listed = true
   let key = ""
@@ -87,7 +88,7 @@ function undoably<T>(store: Store, actions: AiAction[], accept: () => Promise<T>
       throw e
     }
     forget()
-    return left.length ? new Partly(0, namesOf(left)) : NOTHING
+    return left.length && here() ? new Partly(0, namesOf(left)) : NOTHING
   }, undefined, { dropped: forget, stale: () => ended && !applied().length })
   return running
 }
@@ -100,16 +101,17 @@ const accepting = new Map<string, Promise<unknown>>()
 // `store.ai.decide`, with an accepted change on the Ctrl+Z list. `before` is
 // awaited first, such as edits still saving.
 export async function decideWithUndo(store: Store, action: AiAction, verb: Verb, before?: () => Promise<unknown>): Promise<boolean> {
+  const here = store.ai.fromHere()
   if (verb === "apply") {
     const done = undoably(store, [action], async () => {
       await before?.()
-      return store.ai.decide(store.ai.latest(action), "apply")
+      return here() && store.ai.decide(store.ai.latest(action), "apply")
     }, async () => {
       try {
-        store.ai.set(await store.api.undoAiAction(action.id))
+        here(await store.api.undoAiAction(action.id))
       } catch (e) {
         if (!(e instanceof ApiError && e.status === 409)) throw e
-        if (e.data?.action) store.ai.set(e.data.action)
+        here(e.data?.action)
         throw new Refused(e.message)
       }
       await store.ai.reload([action])
@@ -127,24 +129,24 @@ export async function decideWithUndo(store: Store, action: AiAction, verb: Verb,
     if (undo) return undo()
   }
   await before?.()
-  return store.ai.decide(store.ai.latest(action), verb)
+  return here() && store.ai.decide(store.ai.latest(action), verb)
 }
 
 // `store.ai.bulk`, with an accepted set as one entry on the Ctrl+Z list.
 // `before` is awaited first, as in `decideWithUndo`.
 export async function bulkWithUndo(store: Store, key: string, actions: AiAction[], verb: BulkVerb, retry = false, before?: () => Promise<unknown>): Promise<void> {
+  const here = store.ai.fromHere()
   if (verb === "undo" || retry) await accepting.get(key)?.catch(() => {})
   if (store.ai.bulks.get(key)?.running || accepting.has(key)) return
   const undo = verb === "undo" && undos.get(idsOf(actions))
   if (undo) return void await undo()
   const run = async () => {
     await before?.()
-    await store.ai.bulk(key, actions, verb, retry)
+    if (here()) await store.ai.bulk(key, actions, verb, retry)
   }
   if (verb !== "apply") return run()
   const done = undoably(store, actions, run, async (applied) => {
-    await store.ai.bulk(key, applied, "undo")
-    const failed = store.ai.bulks.get(key)?.failed ?? []
+    const failed = await store.ai.bulk(key, applied, "undo")
     // One that failed for another reason, such as no connection, can be tried again.
     const again = failed.find((f) => !f.refused)
     if (again) throw new Error(again.error)

@@ -69,7 +69,7 @@ export function TasksWidget(props: WidgetProps) {
       <OpenButton head={props.head} label="Open list" onOpen={() => props.nav.open("tasks/list", filter() ? { filter: filter() } : {})} />
       <Show when={text()}>
         <div class="filter-text">
-          <Chip size="md" pressed title={text()} aria-label={`Filters, ${text()}`} aria-expanded={filterOpen() ? "true" : "false"} onClick={() => setFilterOpen(!filterOpen())}><span class="name">{text()}</span></Chip>
+          <Chip size="md" pressed={filterOpen()} title={text()} aria-label={`Filters, ${text()}`} aria-expanded={filterOpen() ? "true" : "false"} onClick={() => setFilterOpen(!filterOpen())}><span class="name">{text()}</span></Chip>
         </div>
       </Show>
       <Show when={format() !== "simple"} fallback={

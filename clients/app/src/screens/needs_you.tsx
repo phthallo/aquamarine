@@ -12,7 +12,6 @@ import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, AiContext, AiRun, LeftOffItem } from "../types";
-import { Superseded } from "../api";
 import { startAsked, type FileFound } from "../capture";
 import type { ExtensionHost, TrayOffer } from "../extensions/host";
 import { hostFor } from "../extensions/hosts";
@@ -204,6 +203,11 @@ function Waiting(props: { store: Store; nav: Nav }) {
     const undoable = actions.map((a) => props.store.ai.latest(a)).filter((a) => a.status === "applied" && a.undoable);
     say(text, undoable.length ? () => bulk(`${key}:undo`, undoable, "undo") : undefined);
   };
+  // A dismiss that waits, sent when its line goes. A switch of workspace
+  // clears the notices shown before it ends.
+  const sendHidden = (keys: string[], send: () => Promise<unknown>) => async () => {
+    try { await send(); } catch (e) { await props.store.leaving; throw e; } finally { hideUntilSent(keys, false); }
+  };
   const dismissSet = async (actions: AiAction[], agent: AgentRef | null, title: string) => {
     // By the changes, not the run: People pages' rows of one run are
     // dismissed one by one, each with its own line.
@@ -228,10 +232,10 @@ function Waiting(props: { store: Store; nav: Nav }) {
     if (props.store.stale(generation)) return;
     if (strips) {
       hideUntilSent(ids, true);
-      addLine({ key, agent, text, undo: async () => hideUntilSent(ids, false), send: async () => {
-        await props.store.ai.bulk(key, actions, "reject");
-        hideUntilSent(ids, false);
-      } }, of);
+      addLine({ key, agent, text, undo: async () => hideUntilSent(ids, false), send: sendHidden(ids, async () => {
+        const failed = (await props.store.ai.bulk(key, actions, "reject")).find((f) => !f.refused);
+        if (failed) throw new Error(failed.error);
+      }) }, of);
       return;
     }
     if (await bulk(key, actions, "reject")) addLine({ key, agent, text, undo: () => bulk(`${key}:back`, actions, "reopen") }, of);
@@ -240,9 +244,7 @@ function Waiting(props: { store: Store; nav: Nav }) {
     // The line first: its Undo then takes the focus before the app's focus
     // watcher sees that the card is gone and moves it to the page's heading.
     // An item whose dismiss fails shows again beside the notice.
-    addLine({ key, agent: null, text, inline: true, undo: async () => hideUntilSent([key], false), send: async () => {
-      try { await send(); } catch (e) { throw props.store.stale(generation) ? new Superseded() : e; } finally { hideUntilSent([key], false); }
-    } });
+    addLine({ key, agent: null, text, inline: true, undo: async () => hideUntilSent([key], false), send: sendHidden([key], send) });
     hideUntilSent([key], true);
   };
   const undo = async (line: Dismissed) => {

@@ -110,9 +110,11 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
   }
   const undo = (r: AiRun) => act(r, async () => {
     const actions = undoable(r);
-    await props.store.ai.bulk(`run:${r.id}`, actions, "undo");
+    const here = props.store.ai.fromHere();
+    const [failed] = await props.store.ai.bulk(`run:${r.id}`, actions, "undo");
+    if (!failed && !here()) return;
     const undone = actions.filter((a) => props.store.ai.latest(a).status === "undone").length;
-    if (undone < actions.length) throw new Error(props.store.ai.bulks.get(`run:${r.id}`)?.failed[0]?.error ?? "That didn't work.");
+    if (undone < actions.length) throw new Error(failed?.error ?? "That didn't work.");
     notice({ text: undone === 1 ? "Undone" : `${undone} changes undone` });
   });
   const retry = (r: AiRun, w: Workflow) => act(r, async () => {

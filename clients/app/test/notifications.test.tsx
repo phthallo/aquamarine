@@ -8,7 +8,7 @@ import { follow, followClicked, Notifications } from "../src/screens/notificatio
 import { workflowsScreen } from "../src/screens/workflows_screen";
 import type { Nav } from "../src/screens/shell";
 import type { OnboardingUpdate } from "../src/types";
-import { undoLast } from "../src/notify";
+import { clearNote, undoLast } from "../src/notify";
 
 beforeAll(() => preload("screens/settings/workflows"));
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -469,6 +469,41 @@ describe("notifications popover", () => {
     await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("Close-out saves without asking"));
     await undoLast();
     expect(ai.requests.filter((r) => r.path === "/ai/actions/batch").map((r) => [r.body.decision, r.body.ids])).toEqual([["skip", ["o1"]], ["reopen", ["o1"]], ["accept", ["o1"]], ["undo", ["o1"]]]);
+  });
+
+  it.each([["Turn on Auto", "away"], ["Dismiss", "away"], ["Turn on Auto", "away and back"]])("after %s is pressed and the workspace switched %s, shows the notice with Undo only in its own workspace", async (label, where) => {
+    const offer = { id: "o1", tool: "workflows_set_level", arguments: { workflow: "w1", level: "auto", before: "ask" }, workflow_name: "Close-out",
+      summary: "You accepted all of Close-out's changes 6 times in 2 weeks. Let it save without asking?" };
+    const server = fakeServer({});
+    server.me.accounts.push({ id: "a2", name: "Work" });
+    const ai = fakeAi(server, [offer], { saved: true });
+    const sent: (string | null)[] = [];
+    let release = () => {};
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).includes("/ai/actions/batch")) {
+        sent.push(new Headers(init?.headers).get("X-Aquamarine-Account"));
+        await new Promise<void>((done) => { release = done; });
+      }
+      return ai.fetch(url, init);
+    } });
+    await store.refresh();
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Notifications store={store} nav={{ go: vi.fn(), task: vi.fn() } as unknown as Nav} />, el);
+    onTestFinished(() => { dispose(); el.remove(); store.stop(); });
+    await vi.waitFor(() => expect(buttonIn(el, label)).toBeDefined());
+    clearNote();
+    buttonIn(el, label)!.click();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await store.switchWorkspace("a2");
+    if (where === "away and back") await store.switchWorkspace("a1");
+    release();
+    await wait(30);
+    const note = document.getElementById("note");
+    if (where === "away and back") expect(note!.textContent).toContain("Close-out saves without asking");
+    else expect(!note || note.hidden).toBe(true);
+    if (where === "away") await undoLast();
+    expect(sent).toEqual(["a1"]);
   });
 
   it("undoes a run's changes from its line under Changes, which keeps the focus, says only what the server undid, and lists what a sync brings", async () => {

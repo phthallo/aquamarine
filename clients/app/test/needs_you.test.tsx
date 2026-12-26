@@ -5,6 +5,10 @@ import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import NeedsYou from "../src/screens/needs_you";
+import { NoteProposal } from "../src/screens/ai_inline";
+import { undoReceipt } from "../src/screens/receipts";
+import { RunsTab } from "../src/screens/workflows/runs_tab";
+import { bulkWithUndo, decideWithUndo } from "../src/ui/proposal-row";
 import { watchFocus } from "../src/focus_return";
 import { changeLine, countLabel, dismissQuestion, needsCount, putOff, refreshNeeds, setQuestionToShow, setTitle, takeBack, waitingCards } from "../src/needs";
 import * as needs from "../src/needs";
@@ -19,7 +23,8 @@ import { timePassed } from "../src/event_times";
 import { wasmReady } from "../src/wasm";
 import titles from "./change_titles.json";
 import type { Nav } from "../src/screens/shell";
-import type { AiAction, CalendarEvent, LeftOffItem } from "../src/types";
+import type { Receipt } from "../src/activity";
+import type { AiAction, AiRun, CalendarEvent, LeftOffItem } from "../src/types";
 import { encryptPages } from "./account_key_fixture";
 
 const task = (id: string, title: string, run_id?: string) => ({ id, run_id, tool: "tasks_create", summary: `Add task “${title}”`, arguments: { title } });
@@ -1966,7 +1971,7 @@ describe("Needs you after a switch of workspace", () => {
         return Response.json(searchParams.get("status") === "proposed" ? own : []);
       }
       if (account === "a2" && pathname.endsWith("/needs")) return Response.json({ items: [] });
-      if (!/\/actions\/batch$|\/dismiss_question$|\/run$/.test(pathname)) return fetch(url, init);
+      if (!/\/actions\/batch$|\/dismiss_question$|\/(run|reject|apply|undo|cancel)$/.test(pathname) && init?.method !== "PATCH") return fetch(url, init);
       sent.push(`${account} ${init?.body ? JSON.parse(String(init.body)).ids ?? "" : pathname.split("/").at(-2)}`);
       const answer = hold ? await new Promise<Response | undefined>((done) => { release = done; }) : undefined;
       return answer ?? fetch(url, init);
@@ -2009,6 +2014,230 @@ describe("Needs you after a switch of workspace", () => {
     await answered(Response.json({ results: [{ id: "a1", status: 409, error: "The task list is locked", action: { ...task("a1", "Call the bank"), status: "proposed" } }] }));
     expect(shown()).toBe(OWN);
     expect(document.getElementById("note")?.textContent ?? "").toBe("");
+  });
+
+  it("keeps a single change that was refused late out of the workspace switched to", async () => {
+    const { store, sent, shown, switched, answered } = await begin();
+    const decided = store.ai.decide(store.ai.actions.get("a1")!, "reject");
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await switched();
+    await answered(Response.json({ error: "The task list is locked", action: { ...task("a1", "Call the bank"), status: "proposed" } }, { status: 409 }));
+    expect(await decided).toBe(false);
+    expect(shown()).toBe(OWN);
+  });
+
+  it.each(["one by one", "as a set"])("shows a decision made %s once its own workspace is open again", async (how) => {
+    const { store, sent, bar, switched, answered } = await begin();
+    const change = store.ai.actions.get("a1")!;
+    const decided = how === "as a set" ? store.ai.bulk("k", [change], "reject") : store.ai.decide(change, "reject");
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await switched();
+    await store.switchWorkspace("a1");
+    await vi.waitFor(() => expect([...store.ai.actions.keys()].sort()).toEqual(["a1", "a2"]));
+    await answered();
+    await decided;
+    expect(store.ai.latest(change).status).toBe("rejected");
+    expect(store.ai.actions.get("a2")!.status).toBe("proposed");
+    expect(bar()).toMatch(/^1 waiting/);
+  });
+
+  it.each(["alone", "in a set"])("keeps an edit, and the accept that waits for it, out of the workspace switched to, %s", async (how) => {
+    const { store, sent, shown, switched, answered } = await begin();
+    const change = store.ai.actions.get("a1")!;
+    const before = () => store.ai.edit(change, { title: "Call the new bank" });
+    const accepted = how === "alone" ? decideWithUndo(store, change, "apply", before) : bulkWithUndo(store, "k", [change], "apply", false, before);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await switched();
+    await answered();
+    // One the fix doesn't stop is held too.
+    await answered();
+    await accepted;
+    expect(sent).toHaveLength(1);
+    expect(shown()).toBe(OWN);
+  });
+
+  it.each(["done", "refused"])("answers no to an edit that is %s in another workspace", async (how) => {
+    const { store, sent, shown, switched, answered } = await begin();
+    const edited = store.ai.edit(store.ai.actions.get("a1")!, { title: "Call the new bank" });
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await switched();
+    await answered(how === "refused" ? Response.json({ error: "Already decided", action: { ...task("a1", "Call the bank"), status: "proposed" } }, { status: 409 }) : undefined);
+    expect(await edited).toBe(false);
+    expect(shown()).toBe(OWN);
+  });
+
+  it("dismisses no older edit of a note in the workspace switched to while the newest was accepted", async () => {
+    const edit = (id: string, body: string) => ({ id, tool: "notes_update", summary: "Edit “Plan”", arguments: { id: "p1", body } });
+    const { store, sent, switched, answered } = await begin({ changes: [edit("n1", "Old"), edit("n2", "New")] });
+    const slot = document.body.appendChild(document.createElement("div"));
+    const dispose = render(() => <NoteProposal store={store} pageId="p1" body="Text" title="Plan" />, slot);
+    onTestFinished(() => { dispose(); slot.remove(); });
+    buttonIn(slot, "Accept all").click();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await switched();
+    await answered();
+    expect(sent.map((s) => s.slice(0, 2))).toEqual(["a1"]);
+  });
+
+  it.each(["done", "refused"])("shows nothing of an Undo that is %s after the switch", async (how) => {
+    const { store, sent, shown, switched, answered } = await begin();
+    const change = store.ai.actions.get("a1")!;
+    const accepted = decideWithUndo(store, change, "apply");
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await answered();
+    expect(await accepted).toBe(true);
+    const undone = decideWithUndo(store, store.ai.latest(change), "undo");
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await switched();
+    await answered(how === "refused" ? Response.json({ error: "Edited since", action: { ...task("a1", "Call the bank"), status: "proposed" } }, { status: 409 }) : undefined);
+    await undone;
+    expect(shown()).toBe(OWN);
+    expect([...store.ai.actions.keys()].sort()).toEqual(["b1", "b2"]);
+    if (how === "done") expect(document.getElementById("note")?.textContent ?? "").toBe("");
+  });
+
+  it("keeps the changes of a run stopped late out of the workspace switched to", async () => {
+    const { store, sent, shown, switched, answered } = await begin();
+    const run = { id: "r5", conversation_id: "r5", prompt: "Plan", reply: "", status: "running", error: null, question: null, created_at: "2026-11-01T00:00:00Z", actions: [] };
+    store.ai.thread.runs = [run as unknown as AiRun];
+    const stopped = store.ai.cancel();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await switched();
+    await answered(Response.json({ ...run, status: "cancelled", actions: [{ ...task("a1", "Call the bank"), status: "proposed" }] }));
+    await stopped;
+    expect(shown()).toBe(OWN);
+  });
+
+  it("sends every batch of a long dismiss to the workspace it was made in", async () => {
+    const { el, sent, shown, switched, answered } = await begin({ changes: Array.from({ length: 150 }, (_, i) => task(`c${i}`, `Task ${i}`, "r1")) });
+    buttonIn(el, "Dismiss").click();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await switched();
+    await answered();
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await answered();
+    expect(sent.map((s) => [s.slice(0, 2), s.split(",").length])).toEqual([["a1", 100], ["a1", 50]]);
+    expect(shown()).toBe(OWN);
+  });
+
+  it.each([
+    ["tasks_create", "away"], ["tasks_create", "away and back"], ["events_create", "away"], ["notes_create", "away"]
+  ])("sends every batch of a long accept of plain changes, %s, after a switch %s", async (tool, where) => {
+    const { store, sent, shown, switched, answered } = await begin({ changes: Array.from({ length: 150 }, (_, i) => ({ ...task(`c${i}`, `Item ${i}`, "r1"), tool })) });
+    const accepted = store.ai.bulk("k", store.ai.proposals, "apply");
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await switched();
+    if (where === "away and back") await store.switchWorkspace("a1");
+    await answered();
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await answered();
+    expect(await accepted).toEqual([]);
+    expect(sent.map((s) => [s.slice(0, 2), s.split(",").length])).toEqual([["a1", 100], ["a1", 50]]);
+    if (where === "away") expect(shown()).toBe(OWN);
+  });
+
+  const busy = () => Response.json({ error: "The server is busy" }, { status: 503 });
+  const refusal = () => Response.json({ results: [{ id: "a1", status: 409, error: "Edited since", action: { ...task("a1", "Call the bank"), status: "applied", undoable: true } }] });
+  const said = () => document.getElementById("note")?.textContent ?? "";
+  // Accepts a1, then holds what `undo` sends.
+  async function undoing(undo: (at: Awaited<ReturnType<typeof begin>>, applied: AiAction) => unknown, options = {}) {
+    const at = await begin(options);
+    const change = at.store.ai.actions.get("a1")!;
+    const accepted = bulkWithUndo(at.store, "k", [change], "apply");
+    await vi.waitFor(() => expect(at.sent).toHaveLength(1));
+    await at.answered();
+    await accepted;
+    const undone = undo(at, at.store.ai.latest(change));
+    await vi.waitFor(() => expect(at.sent).toHaveLength(2));
+    await at.switched();
+    return { ...at, undone };
+  }
+  const receipt = (a: AiAction) => ({ id: "a:1", at: "2026-11-02T00:00:00Z", writer: { kind: "ai", name: null, extension_id: null }, count: 1, items: [], actions: [a] }) as Receipt;
+
+  it.each([
+    ["answers 503", "away and back", busy, "The server is busy"], ["answers 409", "away and back", refusal, "Edited since"],
+    ["answers 503", "away", busy, "The server is busy"], ["answers 409", "away", refusal, "Edited since"]
+  ])("says why the Undo of a set did nothing when the server %s after a switch %s", async (_, where, answer, why) => {
+    const { store, undone, answered } = await undoing(({ store }, a) => bulkWithUndo(store, "k", [a], "undo"));
+    if (where === "away and back") await store.switchWorkspace("a1");
+    await answered(answer());
+    await undone;
+    expect(said()).toContain(why);
+    expect(said()).not.toContain("Undone");
+  });
+
+  it.each([["done", undefined, ""], ["refused", busy, "The server is busy"]])("says of a receipt's Undo that is %s after the switch only why it failed", async (_, answer, why) => {
+    const { undone, answered } = await undoing(({ store }, a) => undoReceipt(store, receipt(a)));
+    await answered(answer?.());
+    await undone;
+    expect(said()).toBe(why);
+  });
+
+  it.each([["done", undefined, ""], ["refused", busy, "The server is busy"]])("says of a run's Undo that is %s after the switch only why it failed", async (_, answer, why) => {
+    const run = { id: "r1", conversation_id: "r1", prompt: "", reply: null, status: "done", error: null, question: null, created_at: "2026-11-01T00:00:00Z", actions: [{ ...task("a1", "Call the bank"), status: "applied", undoable: true }] };
+    const slot = document.body.appendChild(document.createElement("div"));
+    const { answered } = await undoing(async ({ store }) => {
+      const dispose = render(() => <RunsTab store={store} workflows={[]} onOpen={() => {}} onChanged={() => {}} />, slot);
+      onTestFinished(() => { dispose(); slot.remove(); });
+      await vi.waitFor(() => expect(buttonIn(slot, "Undo")).toBeTruthy());
+      buttonIn(slot, "Undo").click();
+    }, { workflows: [{ id: "w1", name: "Sort" }], workflowRuns: { w1: [run] } });
+    await answered(answer?.());
+    expect(said()).toBe(why);
+  });
+
+  it("shows how a set that failed ended once its own workspace is open again", async () => {
+    const { store, sent, switched, answered } = await begin();
+    const accepted = store.ai.bulk("k", [store.ai.actions.get("a1")!], "apply");
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await switched();
+    expect(store.ai.bulks.size).toBe(0);
+    await store.switchWorkspace("a1");
+    await answered(busy());
+    await accepted;
+    expect(store.ai.bulks.get("k")).toMatchObject({ running: false, failed: [{ error: "The server is busy" }] });
+  });
+
+  it("keeps a new session when a long dismiss of the one before is refused its old token", async () => {
+    const { store, sent, answered } = await begin({ changes: Array.from({ length: 150 }, (_, i) => task(`c${i}`, `Task ${i}`, "r1")) });
+    const dismissed = store.ai.bulk("k", store.ai.proposals, "reject");
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await store.signOut();
+    const fetch = store.fetchFn!;
+    store.fetchFn = store.api.fetch = async (url, init) => (String(url).endsWith("/session") && init?.method === "POST"
+      ? Response.json({ token: "tok2", user: { id: "u1", name: "Ana" }, accounts }, { status: 201 }) : fetch(url, init));
+    await store.redeemCode("a@example.com", "CODE", "p");
+    expect(store.token).toBe("tok2");
+    await answered();
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await answered(Response.json({ error: "Sign in again" }, { status: 401 }));
+    await dismissed;
+    expect([store.signedIn, store.token]).toEqual([true, "tok2"]);
+  });
+
+  it.each([
+    ["question", "before the switch ends"], ["question", "after the switch"],
+    ["change", "before the switch ends"], ["change", "after the switch"]
+  ])("says that the waiting dismiss of a %s failed %s, and brings its card back", async (kind, when) => {
+    const change = { ...task("x1", "Follow up"), read_updated_at: "2026-11-02T06:00:00Z" };
+    const { el, store, sent, shown, switched, answered } = await begin(kind === "question" ? { needs: [question], changes: [] } : { changes: [change] });
+    await vi.waitFor(() => expect(buttonIn(el, "Dismiss")).toBeTruthy());
+    buttonIn(el, "Dismiss").click();
+    await vi.waitFor(() => expect(shown()).toContain("Dismissed “"));
+    const offline = when === "before the switch ends";
+    if (offline) {
+      store.api.fetch = () => Promise.reject(new TypeError("offline"));
+      // The switch waits for a delete that is still being sent.
+      vi.spyOn(store as unknown as { commitHolds(): Promise<unknown> }, "commitHolds").mockReturnValueOnce(new Promise((done) => setTimeout(done, 50)));
+    }
+    await switched();
+    if (!offline) {
+      expect(sent).toHaveLength(1);
+      await answered(Response.json({ error: "The server is busy" }, { status: 503 }));
+    }
+    await vi.waitFor(() => expect(document.querySelector("#note.error:not([hidden])")?.textContent).toContain(offline ? "Can't reach the server" : "The server is busy"));
+    expect(needs.laterDismissed().size).toBe(0);
+    expect(shown()).toBe(OWN);
   });
 
   it("shows no line of what was decided there, nor its run", async () => {

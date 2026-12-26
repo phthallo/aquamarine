@@ -961,9 +961,10 @@ export class Api {
   // `records`: by action id, proposed extension records the extension host sealed.
   // `together`: one transaction, in the order the changes were made (undo
   // newest first), each change using what the earlier ones made.
-  async decideAiActions(actions: AiAction[], decision: "accept" | "skip" | "undo" | "reopen", records: Record<string, SealedRecord> = {}, together = false) {
+  // `sealing` false: no event here needs encrypting.
+  async decideAiActions(actions: AiAction[], decision: "accept" | "skip" | "undo" | "reopen", records: Record<string, SealedRecord> = {}, together = false, sealing = true) {
     const sealed: Record<string, SealedRecord> = { ...records };
-    if (decision === "accept" && actions.some((a) => a.tool === "events_create") && (await this.sealing?.encrypts("calendar_events"))) {
+    if (sealing && decision === "accept" && actions.some((a) => a.tool === "events_create") && (await this.sealing?.encrypts("calendar_events"))) {
       for (const action of actions.filter((a) => a.tool === "events_create")) {
         const id = crypto.randomUUID();
         const { ciphertext, key_version } = await this.sealing!.event(id, { title: "", ...action.arguments });
