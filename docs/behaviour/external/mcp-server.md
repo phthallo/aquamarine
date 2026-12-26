@@ -60,6 +60,17 @@ Not applicable: no state is held between requests. A client that wants a step-by
 - A change to end-to-end encrypted data can't wait, so over the limit it is refused: "Nothing was changed. You made many changes in a short time, … Try again in ten minutes." So is every write of a token that can read encrypted notes.
 - The app's own sessions, its AI, workflows and runners have no such limit.
 
+<a id="repeated-creates"></a>**A create sent again.** A client that lost the answer to `tasks_create`, `notes_create` or `events_create` may send the same call again. When it does so within ten minutes, nothing is added. The answer is a success with the first item as it is now, its first `receipt_id`, and `already_made`: "An earlier call with the same arguments made this, so nothing was added. To make a second one, call again with `separate` true."
+
+- The client is known as for the [limit above](#many-changes), so a new token of the same name is the same client. Another client, another member and another workspace get an item of their own and are not told of the first.
+- All arguments must be the same, not only the title. `separate` is not one of them and is not kept. A call with an argument that the tool doesn't have always makes a new item, because that argument isn't kept to compare.
+- The first item must still be there and not archived, its change not undone, and the token must have the read scope of its area. Else the call makes a new item. A task that was completed or changed since still counts.
+- While the same create still waits as a suggestion, the answer has its `suggestion_id` and no second one waits. A dismissed suggestion doesn't count. Once accepted, the answer is the item, unless the person edited the suggestion first: then the call makes a new one. A suggestion of a token that was signed out since is not found.
+- The same call sent twice at once makes one item: the second waits for the first.
+- A repeat is not a change: it adds nothing to Activity, starts no workflow and doesn't count towards the limit above. It is looked for before the limit, so a client over the limit still gets its item.
+- `separate: true` always makes a new item, also when that call is itself sent again.
+- In an end-to-end encrypted collection a create sent again makes a second item, because the server keeps no arguments to compare, nor a digest of them. Every other tool runs again as before.
+
 **What a client sees.** `tools/list` shows only the tools the token can call or suggest with. The tools and the scope each needs:
 
 - Notes: `notes_list`, `notes_get`, `notes_publication_get` (`read:notes`); `notes_create`, `notes_update`, `notes_append`, `notes_upsert`, `notes_replace_section`, `notes_archive`, `notes_add_card`, `notes_edit_canvas` (`write:notes`); `notes_publish`, `notes_unpublish` (`publish:notes`). `notes_create` takes a `kind` of page, folder or section, so a client can make folders and sections. `notes_archive` archives a page or folder; a folder's pages move up to where the folder was. A canvas is read as its cards and connections. A card shows the first 500 characters of its text, and one with more has `text_cut: true`; `notes_get` with `card` and the card's id gives that card whole, with a `version` of that card alone. `notes_add_card` adds a text card, a note card or a file card (`file`, the name of one of the workspace's plain attachments, such as a Studio reference's image), and `notes_edit_canvas` moves, resizes, connects and removes cards and removes connections, each edit undoable from the app.
@@ -113,7 +124,7 @@ In an end-to-end encrypted workspace the server opens the note with the token's 
 | Navigate away | Not applicable. | Not applicable. |
 | Switch workspace | The app's workspace does not affect a client; it names its own. | Same. |
 | Window hidden or closed | No effect. The server works without the app open. | No effect. |
-| Server unreachable | The client reports the error; nothing was changed. | A write whose answer was lost may or may not have been applied. Not confirmed. |
+| Server unreachable | The client reports the error; nothing was changed. | A write whose answer was lost may or may not have been applied. A create can be [sent again](#repeated-creates), with the exceptions listed there. |
 | Signed out | Signing out of the app does not end a client's token. | Same; revoke the token to stop it. |
 | Key unavailable | Encrypted collections are not reachable without a token with keys. | Same. |
 | Changed elsewhere | A client reads the current record. | A change that replaces a note's text is refused when that text changed after the client read it. Any other update replaces the fields it sends, without a conflict check. |
@@ -160,6 +171,7 @@ In an end-to-end encrypted workspace the server opens the note with the token's 
 
 - **Not confirmed:** whether undo of a client change that was since edited in the app overwrites the newer edit.
 - Kept tests, contract cases in `crates/aquamarine-contract/tests/cases/mcp.rs`: "mcp/refusals", "mcp/initialize", "mcp/json-rpc-errors", "mcp/scopes", "mcp/tool-calls", "mcp/project-writes", "mcp/today", "mcp/tasks-list-limit", "mcp/writes-are-recorded", "mcp/saved-tasks-and-events-name-their-day", "mcp/resources", "mcp/publication-tools", "mcp/extension-tools", "mcp/oauth-sign-in". The docs page lists the served tools, built from the same definitions (`reference` in `crates/aquamarine-server/src/routes/ai/endpoint.rs`). "sealed/today-marks-encrypted-events" in `sealed.rs` covers `today` in an end-to-end encrypted calendar.
-- No kept test covers a lost answer on a write, or the 200-note limit.
+- Kept tests for a create sent again: "repeated-creates/answer-with-the-first-item", "repeated-creates/leave-no-trace", "repeated-creates/at-the-same-moment", "repeated-creates/do-not-wait-for-other-clients", "repeated-creates/of-the-same-client-only", "repeated-creates/need-the-first-item", "repeated-creates/an-unknown-argument", "repeated-creates/a-separate-one", "repeated-creates/a-waiting-suggestion", "repeated-creates/at-the-limit" and "repeated-creates/start-no-workflow" in `repeated_creates.rs`, and "sealed/key-token-creates-again" in `sealed.rs`.
+- No kept test covers the 200-note limit.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

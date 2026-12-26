@@ -42,6 +42,7 @@ mod presence;
 mod projects;
 mod published;
 mod push;
+mod repeated_creates;
 mod reports;
 mod research;
 mod resurfacing;
@@ -144,6 +145,7 @@ pub fn all() -> Vec<Case> {
         resurfacing::CASES,
         people_pages::CASES,
         existing_records::CASES,
+        repeated_creates::CASES,
         audience_agents::CASES,
         search_first::CASES,
         slack::CASES,

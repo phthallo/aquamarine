@@ -276,6 +276,7 @@ An MCP client whose level in an area is Suggest ([API tokens](../external/api-to
 - **Dismiss** and **Undo** work as for the assistant's proposals. An accepted suggestion also shows under "Changes they made".
 - Deciding one needs no "Use AI": no model of the app had a part in it.
 - Only the member whose token it was sees or decides it, and only in its workspace. A token with a level can't decide one, also not its own; a token with full access acts as the member and can.
+- The same `tasks_create`, `notes_create` or `events_create` that a client [sends again](../external/mcp-server.md#repeated-creates) within ten minutes, while the first still waits, adds no second suggestion. After Dismiss it does.
 - Nothing waits for an end-to-end encrypted collection: the suggestion is refused. So is a task whose title is already open, which accepting would refuse, and one past the [limits](../external/mcp-server.md).
 
 <a id="many-changes"></a>**Many changes in a short time.** The changes of a client past [20 in ten minutes](../external/mcp-server.md#many-changes) wait as suggestions do, but in one card for each client. Its title says who and how many: "Claude wants to complete 26 more tasks" when all are of one kind, else "Claude wants to make 5 more changes: add 4 tasks and delete an event". The rows, ticks and buttons are those of every [change-set card](../today/needs-you.md) there, and:

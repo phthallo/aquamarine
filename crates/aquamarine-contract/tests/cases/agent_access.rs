@@ -62,7 +62,7 @@ pub const CASES: &[Case] = &[
     ),
 ];
 
-const SUGGESTS: &[&str] = &[
+pub(super) const SUGGESTS: &[&str] = &[
     "read:notes",
     "suggest:notes",
     "read:tasks",
@@ -74,7 +74,12 @@ const SUGGESTS: &[&str] = &[
     "suggest:publishing",
 ];
 
-fn call(ws: &Workspace, token: &str, name: &str, arguments: Value) -> Result<Resp, String> {
+pub(super) fn call(
+    ws: &Workspace,
+    token: &str,
+    name: &str,
+    arguments: Value,
+) -> Result<Resp, String> {
     let sent = json!({ "name": name, "arguments": arguments });
     super::mcp::rpc(ws, token, "tools/call", sent)
 }
@@ -1000,7 +1005,7 @@ fn at_once(
     })
 }
 
-fn decide_set(
+pub(super) fn decide_set(
     ws: &Workspace,
     ids: &[String],
     decision: &str,
@@ -1779,7 +1784,7 @@ fn publish_warning(env: &Env) -> Outcome {
     Ok(())
 }
 
-const CHANGES: &[&str] = &[
+pub(super) const CHANGES: &[&str] = &[
     "read:notes",
     "write:notes",
     "read:tasks",
@@ -1789,10 +1794,10 @@ const CHANGES: &[&str] = &[
     "publish:notes",
 ];
 /// `BURST` in the server's routes/ai/endpoint.rs.
-const BURST: usize = 20;
+pub(super) const BURST: usize = 20;
 
 /// Whether `name` was made at once; a waiting one must answer as [`suggest`].
-fn direct(ws: &Workspace, token: &str, name: &str, args: Value) -> Result<bool, String> {
+pub(super) fn direct(ws: &Workspace, token: &str, name: &str, args: Value) -> Result<bool, String> {
     let answer = call(ws, token, name, args)?;
     let got = answer.at("/result/structuredContent");
     match (answer.at("/result/isError"), got["status"].as_str()) {
@@ -1802,14 +1807,11 @@ fn direct(ws: &Workspace, token: &str, name: &str, args: Value) -> Result<bool, 
     }
 }
 
-fn fill(ws: &Workspace, token: &str, calls: usize) -> Outcome {
+pub(super) fn fill(ws: &Workspace, token: &str, calls: usize) -> Outcome {
     for n in 0..calls {
-        if !direct(
-            ws,
-            token,
-            "tasks_create",
-            json!({ "title": format!("Filler {n}") }),
-        )? {
+        // Its own title each time, or it would be a repeat.
+        let title = format!("Filler {}", Uuid::new_v4());
+        if !direct(ws, token, "tasks_create", json!({ "title": title }))? {
             return Err(format!("change {} waits", n + 1));
         }
     }

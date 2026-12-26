@@ -47,7 +47,9 @@ use crate::key_ring::KeySource;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::Ws;
-use crate::routes::{about, activity, agents, extensions, mcp_oauth, notifications, workflows};
+use crate::routes::{
+    about, activity, agents, client_ids, extensions, mcp_oauth, notifications, workflows,
+};
 use crate::{ApiError, AppState, params, preferences, time};
 
 const URI_PREFIX: &str = "aquamarine://";
@@ -934,7 +936,11 @@ impl Served {
     /// The input schema, an object unless it says otherwise.
     fn input_schema(&self) -> Value {
         match self {
-            Self::Core(tool) => tool.input_schema.clone(),
+            Self::Core(tool) => {
+                let mut schema = tool.input_schema.clone();
+                offer_separate(tool.name, &mut schema);
+                schema
+            }
             Self::Extension(declared) => {
                 let mut schema = declared.input();
                 if schema.get("type").is_none() {
@@ -1306,6 +1312,10 @@ async fn call(
         _ => {}
     }
     let mut tx = pool.begin().await?;
+    // Before `waits`, which would hold the repeat of a change already made.
+    if let Some(reply) = repeated(caller, &mut tx, tool, &args).await? {
+        return Ok(alone(reply));
+    }
     let waits = waits(caller, &mut tx, tool.scope).await?;
     let sealed = sealed_collection(&mut tx, ws.account_id, name).await?;
     if sealed && let Some(waits) = waits {
@@ -1395,6 +1405,140 @@ async fn call(
     Ok((reply, starts))
 }
 
+/// The tools whose repeated calls answer with the first item, with the item's
+/// table and the scope that reads it.
+const REPEATABLE: &[(&str, &str, &str)] = &[
+    ("tasks_create", "tasks", "read:tasks"),
+    ("notes_create", "pages", "read:notes"),
+    ("events_create", "calendar_events", "read:calendar"),
+];
+/// For how long a client's same call counts as sent again.
+const REPEAT_WINDOW: TimeDelta = TimeDelta::minutes(10);
+
+const ALREADY_MADE: &str = "An earlier call with the same arguments made this, so nothing was \
+    added. To make a second one, call again with `separate` true.";
+const ALREADY_WAITING: &str = "Nothing has changed yet. The same change already waits for the \
+    person to accept it in Aquamarine. Don't send it again. To suggest a second one, call again \
+    with `separate` true.";
+
+/// Adds `separate` to the schema of a tool in [`REPEATABLE`]. The tool's own
+/// schema lacks it, so `sent_args` keeps it out of the stored arguments.
+fn offer_separate(name: &str, schema: &mut Value) {
+    if REPEATABLE.iter().any(|(tool, ..)| *tool == name) {
+        schema["properties"][existing_records::SEPARATE] = json!({ "type": "boolean", "description": "Only after an answer said that the same call was already made, and you want a second one: true." });
+    }
+}
+
+/// The answer to a create that this client sent before within
+/// [`REPEAT_WINDOW`], most likely because it lost the first answer: the item
+/// it made, or the suggestion that waits. A client is known as `changes::calls`
+/// knows it.
+///
+/// Takes the client's own lock, so that the same call sent twice at once waits
+/// for the first. It is always taken before `actions::suggestions_lock` and any
+/// row lock, and nothing that holds one of those takes it.
+async fn repeated(
+    caller: &Caller,
+    conn: &mut PgConnection,
+    tool: &workspace::Tool,
+    args: &Map<String, Value>,
+) -> Result<Option<Reply>, ApiError> {
+    let (ws, name) = (caller.ws(), tool.name);
+    let Some((_, table, read)) = REPEATABLE.iter().find(|(tool, ..)| *tool == name) else {
+        return Ok(None);
+    };
+    if existing_records::says_separate(args.get(existing_records::SEPARATE))
+        || sealed_collection(conn, ws.account_id, name).await?
+    {
+        return Ok(None);
+    }
+    let Some(tool) = toolbox::workspace_tool(conn, ws.account_id, name, false, false).await? else {
+        return Ok(None);
+    };
+    let mut args = args.clone();
+    toolbox::whole_days(&tool, &mut args, ws.zone);
+    let sent = tool.sent_args(&Value::Object(args.clone()));
+    // An argument the tool doesn't have isn't kept, so it can't be compared.
+    if args
+        .keys()
+        .any(|key| key != existing_records::SEPARATE && !sent.contains_key(key))
+    {
+        return Ok(None);
+    }
+    let args = Value::Object(sent);
+    let session = &caller.session;
+    let client = session.outside().then(|| session.client());
+    let holder = client.map_or_else(|| session.id.to_string(), str::to_string);
+    let lock = format!("creates:{}:{}:{holder}", ws.account_id, caller.user.id);
+    client_ids::xact_lock(conn, &lock).await?;
+    let since = time::now() - REPEAT_WINDOW;
+    if session.allows(read) {
+        let active = if *table == "pages" {
+            "AND i.archived_at IS NULL"
+        } else {
+            ""
+        };
+        // The change log has the client's name even after its token is gone. An
+        // accepted suggestion is logged as the member's, so its token says.
+        // `recent` and a plan made for these values keep the planner on the
+        // index by time: it else reads every change of the member.
+        let first: Option<(Uuid, Uuid)> = sqlx::query_as(&format!(
+            "WITH recent AS MATERIALIZED (SELECT * FROM ai_actions WHERE account_id = $1 \
+               AND client IS NOT NULL AND created_at > $5 AND tool = $3 AND status = 'applied') \
+             SELECT a.id, i.id FROM recent a \
+             JOIN {table} i ON i.id = (a.result ->> 'id')::uuid {active} \
+             WHERE a.user_id = $2 AND a.arguments = $4 AND (a.session_id = $6 \
+               OR EXISTS (SELECT 1 FROM changes c WHERE c.account_id = $1 AND c.record_id = i.id \
+                 AND c.action = 'created' AND c.caller = $7) \
+               OR (a.suggested AND {OF_CLIENT})) \
+             ORDER BY a.created_at, a.id LIMIT 1"
+        ))
+        .bind(ws.account_id)
+        .bind(caller.user.id)
+        .bind(name)
+        .bind(&args)
+        .bind(since)
+        .bind(session.id)
+        .bind(client)
+        .persistent(false)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if let Some((action, item)) = first {
+            match workspace::created(conn, &ws, name, item).await {
+                Ok(mut data) => {
+                    data["already_made"] = json!(ALREADY_MADE);
+                    return Ok(Some(with_receipt(workspace::reply(Ok(data))?, action)));
+                }
+                // Deleted just now.
+                Err(error) if error.status() == StatusCode::NOT_FOUND => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    let waiting: Option<Uuid> = sqlx::query_scalar(&format!(
+        "SELECT a.id FROM ai_actions a WHERE a.account_id = $1 AND a.user_id = $2 \
+         AND a.tool = $3 AND a.arguments = $4 AND a.created_at > $5 \
+         AND a.suggested AND a.status = 'proposed' AND (a.session_id = $6 OR {OF_CLIENT}) \
+         ORDER BY a.created_at, a.id LIMIT 1"
+    ))
+    .bind(ws.account_id)
+    .bind(caller.user.id)
+    .bind(name)
+    .bind(&args)
+    .bind(since)
+    .bind(session.id)
+    .bind(client)
+    .fetch_optional(&mut *conn)
+    .await?;
+    waiting
+        .map(|id| workspace::reply(Ok(waiting_answer(id, ALREADY_WAITING))))
+        .transpose()
+}
+
+/// Whether a token of the client `$7` left the suggestion `a`.
+const OF_CLIENT: &str = "EXISTS (SELECT 1 FROM sessions s WHERE s.id = a.session_id \
+    AND COALESCE(s.client, a.client) = $7)";
+
 /// Whether the notes or events that the workspace tool `name` works on are
 /// end-to-end encrypted.
 async fn sealed_collection(
@@ -1437,8 +1581,8 @@ impl Waits {
 }
 
 /// Whether a write that needs `scope` waits, asked before `conn`'s transaction
-/// locks anything else. The lock is held until a direct write is committed, so
-/// that calls at the same moment count one another.
+/// locks anything but what [`repeated`] does. The lock is held until a direct
+/// write is committed, so that calls at the same moment count one another.
 async fn waits(
     caller: &Caller,
     conn: &mut PgConnection,
@@ -1580,12 +1724,16 @@ async fn suggest(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    workspace::reply(Ok(json!({
+    workspace::reply(Ok(waiting_answer(id, WAITING)))
+}
+
+fn waiting_answer(suggestion: Uuid, message: &str) -> Value {
+    json!({
         "status": "waiting",
         "applied": false,
-        "suggestion_id": id.to_string(),
-        "message": WAITING,
-    })))
+        "suggestion_id": suggestion.to_string(),
+        "message": message,
+    })
 }
 
 /// The titles a suggestion's warning names; the rest are counted.
@@ -1713,7 +1861,8 @@ pub(crate) fn reference() -> (Vec<Value>, Vec<Value>) {
         .into_iter()
         .filter(|t| !AI_TOOLS.contains(&t.name))
         .map(|tool| {
-            let schema = &tool.input_schema;
+            let mut schema = tool.input_schema;
+            offer_separate(tool.name, &mut schema);
             let required = schema["required"].as_array().cloned().unwrap_or_default();
             let mut arguments: Vec<(bool, Value)> = schema["properties"]
                 .as_object()
