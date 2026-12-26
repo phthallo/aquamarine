@@ -2,8 +2,9 @@ import type { Store } from "./store";
 import type { CalendarEvent, Parsed, Task, Workflow, WorkflowStart } from "./types";
 import { fmtDay } from "./format";
 import { cut } from "./point_context";
-import { describeParsed, readContext, readingsOf, readingsWhole, takeMember, TASK_LINE, workflowsNamed, type IntentTask, type Reading } from "./quick_parse";
+import { describeParsed, readContext, readingsOf, readingsWhole, takeMember, taskLinesOf, workflowsNamed, type IntentTask, type Reading } from "./quick_parse";
 import { instant, toInput } from "./zone";
+import { localId } from "./store/shared";
 import { firstDay, parseRule, shiftDay, withRule } from "./recurrence";
 
 // What the composer can do with the words in it. Task and Event come from
@@ -35,6 +36,8 @@ export type WorkflowReading = Extract<Reading, { kind: "workflow" }>;
 interface Tasks {
   task: TaskReading | null;
   assignees: (string | null)[];
+  // For each of `task`'s tasks, the place of the one it is a subtask of.
+  under?: (number | null)[];
 }
 
 export interface Readings extends Tasks {
@@ -128,8 +131,11 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
   const trimmed = text.trim();
   if (!trimmed) return { list: [], fallback: "journal", task: null, whole: null, event: null, workflow: null, run: [], runMore: false, assignees: [] };
   const lines = trimmed.split("\n").filter((l) => l.trim());
-  const boxes = lines.every((l) => TASK_LINE.test(l));
-  const body = boxes ? lines.map((l) => l.match(TASK_LINE)![1].trim()).join("\n") : trimmed;
+  const made = taskLinesOf(text);
+  const boxes = made.length === lines.length;
+  // Of several, each keeps a box, so the core makes one task of each.
+  const body = !boxes ? trimmed : lines.length === 1 ? made[0].text : made.map((l) => `- [ ] ${l.text}`).join("\n");
+  const under = boxes ? made.map((l) => l.under) : [];
   const { core, assignees, whole = null } = lines.length === 1 ? readLine(store, body, boxes, opts.day) : { core: readingsOf(body, readContext(store), opts.day), assignees: [] };
   const task = taskIn(core);
   const event = (core.find((r) => r.kind === "event") as EventReading | undefined) ?? null;
@@ -157,7 +163,7 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
 
   const list: ComposerReading[] = [];
   const today = store.today?.date || undefined;
-  if (task?.tasks.length) list.push({ id: "task", label: taskLabel(store, task, today), preview: taskPreview(store, readTasks(store, { task, assignees }, opts.day)) });
+  if (task?.tasks.length) list.push({ id: "task", label: taskLabel(store, task, today), preview: taskPreview(store, readTasks(store, { task, assignees, under }, opts.day)) });
   if (whole?.task) list.push({ id: "whole", label: "1 task", preview: taskPreview(store, readTasks(store, whole, opts.day)) });
   if (event && lines.length === 1) list.push({ id: "event", label: eventLabel(store, event, today), preview: eventPreview(store, event) });
   const short = (w: Workflow) => cut(w.name, 36);
@@ -177,7 +183,7 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
   if (sure && !(opts.asking && opts.ai)) fallback = sure.id;
   list.sort((a, b) => rank(a.id) - rank(b.id));
   if (!list.some((r) => r.id === fallback)) fallback = "journal";
-  return { list, fallback, task, whole, event, workflow, run, runMore: asked.more, assignees };
+  return { list, fallback, task, whole, event, workflow, run, runMore: asked.more, assignees, under };
 }
 
 const DAY_NAMES: Record<string, string> = { MO: "Mon", TU: "Tue", WE: "Wed", TH: "Thu", FR: "Fri", SA: "Sat", SU: "Sun" };
@@ -207,7 +213,12 @@ export const workflowRequestQuery = (store: Store, asked: string) =>
 
 // The fields of each task the task reading makes.
 export function readTasks(store: Store, r: Tasks, day: string | null): Parsed[] {
-  return (r.task?.tasks ?? []).map((t, i) => ({ ...asParsed(store, t, day), assignee_id: r.assignees[i] ?? null }));
+  const parents = new Map((r.under ?? []).flatMap((at) => (at == null ? [] : [[at, localId()]])));
+  return (r.task?.tasks ?? []).map((t, i) => {
+    const id = parents.get(i);
+    const parent_id = parents.get(r.under?.[i] ?? -1);
+    return { ...asParsed(store, t, day), assignee_id: r.assignees[i] ?? null, ...(id && { id }), ...(parent_id && { parent_id }) };
+  });
 }
 
 function taskLabel(store: Store, reading: TaskReading, today?: string) {
@@ -271,7 +282,8 @@ function wallInstant(store: Store, wall: string) {
 
 function taskPreview(store: Store, tasks: Parsed[]) {
   const read = tasks.map((t) => describeParsed(store, t).slice(1));
-  if (read.length > 1) return { head: `Adds ${read.length} tasks`, parts: [], lines: read.map((fields) => fields.join(" · ")) };
+  // An em space, as the browser drops a plain one at the start of a line.
+  if (read.length > 1) return { head: `Adds ${read.length} tasks`, parts: [], lines: read.map((fields, i) => (tasks[i].parent_id ? "\u2003" : "") + fields.join(" · ")) };
   const [title, ...parts] = read[0];
   return { head: `Adds a task: ${title}`, parts };
 }
@@ -305,6 +317,8 @@ export function taskAttrs(parsed: Parsed): Partial<Task> {
   if (parsed.recurrence) attrs.recurrence = parsed.recurrence;
   if (parsed.location) attrs.location = parsed.location;
   if (parsed.assignee_id) attrs.assignee_id = parsed.assignee_id;
+  if (parsed.id) attrs.id = parsed.id;
+  if (parsed.parent_id) attrs.parent_id = parsed.parent_id;
   return attrs;
 }
 

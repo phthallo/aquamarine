@@ -106,6 +106,10 @@ export interface Parsed {
   location: string | null;
   // Only for a task's line: the member an "@name" in it names, by user id.
   assignee_id?: string | null;
+  // Only for the tasks of indented lines: the id to make a task with, and
+  // that of the task it is a subtask of.
+  id?: string;
+  parent_id?: string;
 }
 
 export interface CalendarEvent {

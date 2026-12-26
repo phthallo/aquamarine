@@ -101,6 +101,17 @@ describe("several deadlines in one line", () => {
     for (const text of ["essay friday", "- [ ] essay friday, quiz monday", "- [ ] essay friday\n- [ ] quiz monday"]) expect(chips(text)).not.toContain("1 task");
   });
 
+  it("previews an indented box under its task, and one beside an indented first line beside it", async () => {
+    await wasmReady;
+    const lines = (text: string) => {
+      const read = composerReadings(store, text, { ai: false, day: null });
+      return [read.fallback, read.list[0].label, read.list[0].preview];
+    };
+    const preview = (...lines: string[]) => ["task", `${lines.length} tasks`, { head: `Adds ${lines.length} tasks`, parts: [], lines }];
+    expect(lines("- [ ] pack the craft box friday\r\n\t- [ ] glue sticks\r\n\t\t- [ ] 2. safety scissors\r\n- [ ] milk")).toEqual(preview("pack the craft box · Fri 6", "\u2003glue sticks", "\u2003safety scissors", "milk"));
+    expect(lines("  - [ ] glue sticks\n  - [ ] glue sticks\n    - [ ] lid")).toEqual(preview("glue sticks", "glue sticks", "\u2003lid"));
+  });
+
   it("keeps a line whole when one part names two members", async () => {
     await wasmReady;
     const read = composerReadings(store, "essay friday, quiz monday @ben @ada", { ai: false, day: null });

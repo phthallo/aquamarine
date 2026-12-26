@@ -8,12 +8,13 @@ import { restoredFields } from "../task_restore";
 export abstract class StoreTasks extends StoreCalendar {
   // One task per line the server will make, so an unsent capture of a list
   // shows as that list. The server's answer replaces them in order.
-  async capture(text: string, from?: JournalSource) {
+  // `id`: a local id picked before, for the first of them.
+  async capture(text: string, from?: JournalSource, id = localId()) {
     const lines = captureLines(text);
-    const made: Task[] = (lines.length ? lines : [{ text, heading: null }]).map(({ text: title, heading }) => {
+    const made: Task[] = (lines.length ? lines : [{ text, heading: null }]).map(({ text: title, heading }, i) => {
       const context = headingContext(heading, this.projects.values());
       return {
-        id: localId(), title, status: "inbox", position: 1e9, created_at: new Date().toISOString(), page_id: from?.pageId ?? null, source_anchor: from?.anchor ?? null,
+        id: i ? localId() : id, title, status: "inbox", position: 1e9, created_at: new Date().toISOString(), page_id: from?.pageId ?? null, source_anchor: from?.anchor ?? null,
         tags: context && "tag" in context ? [context.tag] : [],
         ...(context && "project_id" in context && { project_id: context.project_id })
       };
@@ -25,12 +26,16 @@ export abstract class StoreTasks extends StoreCalendar {
   }
 
   // `madeFrom`: the tasks and events whose text it takes over, deleted ones too.
-  async createTask(attrs: Partial<Task>, madeFrom: string[] = []) {
-    const task: Task = { status: "inbox", position: 1e9, tags: [], ...attrs, id: localId(), created_at: new Date().toISOString() } as Task;
+  // `id`: a local id picked before, for its subtasks to name.
+  async createTask({ id = localId(), ...attrs }: Partial<Task>, madeFrom: string[] = []) {
+    // A parent made on this device has no subtasks but those added here.
+    const own = !!attrs.parent_id && isLocal(attrs.parent_id);
+    if (attrs.parent_id) attrs.parent_id = this.serverId(attrs.parent_id);
+    const task: Task = { status: "inbox", position: 1e9, tags: [], ...attrs, id, created_at: new Date().toISOString() } as Task;
     // Subtasks stay out of the map, as in the change feed; their parent's
     // editor loads them from the server.
     if (task.parent_id == null) this.tasks.set(task.id, task);
-    else if (isLocal(task.parent_id)) this.subtasks.set(task.parent_id, [...(this.subtasks.get(task.parent_id) ?? []), task]);
+    else if (own) this.subtasks.set(task.parent_id, [...(this.subtasks.get(task.parent_id) ?? []), task]);
     else this.keepSubtask(task);
     this.enqueue({ kind: "task.create", id: task.id, uid: crypto.randomUUID(), attrs, ...this.sources(task.id, madeFrom) });
     return task;
@@ -48,7 +53,8 @@ export abstract class StoreTasks extends StoreCalendar {
     return task;
   }
 
-  protected knownTask(id: string) {
+  // A task or subtask on this device.
+  knownTask(id: string) {
     return this.tasks.get(id) ?? [...this.subtasks.values()].flat().find((t) => t.id === id);
   }
 
