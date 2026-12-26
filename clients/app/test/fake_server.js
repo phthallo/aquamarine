@@ -275,6 +275,8 @@ export function fakeServer(options = {}) {
     cursor: state.cursor
   };
 
+  // A renamed tag's id, by its name now; every other tag's id is its name.
+  const tagIds = new Map();
   const json = (body, status = 200) => new Response(body === null ? null : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   // Like the server's create routes: a client id already taken answers that
   // record with 200 and makes nothing.
@@ -460,7 +462,7 @@ export function fakeServer(options = {}) {
     if (path === "/settings/tags" && method === "GET") {
       const uses = new Map();
       for (const t of [...state.pages, ...state.tasks, ...state.records].flatMap((r) => r.tags || [])) uses.set(t, (uses.get(t) || 0) + 1);
-      return json([...uses].map(([name, n]) => ({ id: name, name, color: options.tagColors?.[name] || "gray", uses: n })));
+      return json([...uses].map(([name, n]) => ({ id: tagIds.get(name) ?? name, name, color: options.tagColors?.[name] || "gray", uses: n })));
     }
     const connectionSync = path.match(/^\/settings\/connections\/([^/]+)\/sync$/);
     if (connectionSync && method === "POST") return json({ ok: true }, 202);
@@ -900,7 +902,8 @@ export function fakeServer(options = {}) {
     if (/^\/settings\/tags\/[^/]+$/.test(path) && ["PATCH", "DELETE"].includes(method)) {
       const refused = deadlocked("The tag or a record that uses it");
       if (refused) return refused;
-      const name = decodeURIComponent(path.split("/").pop() || "");
+      const id = decodeURIComponent(path.split("/").pop() || "");
+      const name = [...tagIds].find(([, kept]) => kept === id)?.[0] ?? id;
       const holders = [...state.pages, ...state.tasks, ...state.records].filter((r) => r.tags?.includes(name));
       if (method === "DELETE") {
         for (const r of holders) r.tags = r.tags.filter((/** @type {string} */ t) => t !== name);
@@ -908,7 +911,9 @@ export function fakeServer(options = {}) {
       }
       const next = body.name ?? name;
       for (const r of holders) r.tags = r.tags.map((/** @type {string} */ t) => (t === name ? next : t));
-      return json({ id: name, name: next, color: body.color ?? options.tagColors?.[name] ?? "gray", uses: holders.length });
+      tagIds.delete(name);
+      tagIds.set(next, id);
+      return json({ id, name: next, color: body.color ?? options.tagColors?.[name] ?? "gray", uses: holders.length });
     }
     if (path === "/pages" && method === "POST") {
       // A sealed page keeps the id its ciphertext was bound to, and answers its text null.

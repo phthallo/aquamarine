@@ -541,11 +541,12 @@ export class InkCache {
 
   // A change from another device. A note's, task's or calendar group
   // arrives opened; a record's arrives sealed when its collection is.
-  private heard(change: Change) {
-    const record = change.record as unknown as InkGroup | null;
+  private heard(change: Change | null) {
+    const record = change?.record as unknown as InkGroup | null;
     for (const e of this.entries.values()) {
       if (!this.here(e)) continue;
-      if (change.action === "deleted") {
+      if (!change) void this.refresh(e);
+      else if (change.action === "deleted") {
         if (!e.read) e.touched.add(change.record_id);
         if (!e.rows.some((r) => r.id === change.record_id)) continue;
         e.rows = e.rows.filter((r) => r.id !== change.record_id);

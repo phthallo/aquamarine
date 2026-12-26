@@ -10,6 +10,8 @@ import { humanize } from "../views/generic/sources";
 import { OpenView, type RowSlot } from "../views/generic/view_tabs";
 import { CollectionActions, collectionPanel, CollectionTabs, listedView, listTabs } from "./collection_tabs";
 
+const TABS = "collection";
+
 export function collectionViewScreen(store: Store, nav: Nav, path: string): Screen {
   const [, extensionId = "", collection = "", first = ""] = path.split("/");
   const [id, setId] = createSignal(first);
@@ -30,12 +32,12 @@ export function collectionViewScreen(store: Store, nav: Nav, path: string): Scre
     const tabs = createMemo(() => listTabs(html.latest, ""));
     return (
       <>
-        <CollectionTabs store={store} nav={nav} extensionId={extensionId} collection={collection} label={label()} route={own()} tabs={tabs()} value={id()} controls={setSlot}>
+        <CollectionTabs store={store} nav={nav} id={TABS} extensionId={extensionId} collection={collection} label={label()} route={own()} tabs={tabs()} value={id()} controls={setSlot}>
           <Show when={listed()}>{(view) => (
             <CollectionActions store={store} nav={nav} view={view()} onNew={(to) => nav.go(viewRoute(extensionId, view().id, to))} />
           )}</Show>
         </CollectionTabs>
-        <div {...collectionPanel(id())}><OpenView store={store} nav={nav} id={id()} slot={slot()} /></div>
+        <div {...collectionPanel(TABS, id())}><OpenView store={store} nav={nav} id={id()} slot={slot()} /></div>
       </>
     );
   }, "page wide");

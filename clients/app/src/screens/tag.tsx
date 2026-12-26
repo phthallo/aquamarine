@@ -1,4 +1,4 @@
-import { createMemo, createResource, createSignal, createUniqueId, For, Show, type Accessor } from "solid-js";
+import { createMemo, createResource, createSignal, createUniqueId, For, onCleanup, Show, type Accessor } from "solid-js";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
@@ -39,9 +39,36 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string; onRena
   const total = () => tasks().length + pages().length + (events()?.length || 0) + recordCount();
 
   // A tag only exists on the server once something carries it, so a fresh name has no swatches yet.
-  const [tag, { refetch: refetchTag }] = createResource(() => props.name, (name) => props.store.api.tagUses().then((all) => all.find((t) => t.name === name)));
+  // Its colours come again whenever any tag changed, here or on another device.
+  const colors = createMemo(() => store().me?.tag_colors);
+  let renaming = false;
+  let closed = false;
+  onCleanup(() => { closed = true; });
+  // The name it was last found by, which a rename here changes later.
+  let asked = "";
+  const [tag, { refetch: refetchTag }] = createResource(() => [props.name, colors()] as const, async ([name], { value: before }): Promise<TagUse | undefined> => {
+    const known = name === asked ? (before as TagUse | undefined) : undefined;
+    asked = name;
+    try {
+      const all = await props.store.api.tagUses();
+      const now = all.find((t) => t.id === known?.id) ?? all.find((t) => t.name === name);
+      if (now && now.name !== name) void follow(name, now);
+      return now;
+    } catch (e) {
+      if (known) return known;
+      throw e;
+    }
+  });
+  // Renamed in another pane or on another device. The pane that renamed it may
+  // still be fetching what carries the new name.
+  async function follow(from: string, seen: TagUse) {
+    await props.store.idle();
+    if (!closed && !renaming && props.name === from) props.onRename(seen.name);
+  }
   // Reading an errored resource throws.
   const found = () => (tag.error ? undefined : tag());
+  // A memo, so that reading the tag again doesn't replace what is being typed.
+  const savedName = createMemo(() => found()?.name ?? "");
   const unreachable = () => store().offline || (tag.error instanceof ApiError && tag.error.unreachable);
   const recolor = (t: TagUse, color: string) => attempt(async () => {
     const next = await props.store.api.updateTag(t.id, { color });
@@ -55,6 +82,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string; onRena
       input.value = t.name;
       return;
     }
+    renaming = true;
     const ok = await attempt(async () => {
       const next = await props.store.renameTag(t, name);
       props.store.setTagColor(t.name, null);
@@ -63,6 +91,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string; onRena
       await props.store.refresh();
       props.onRename(next.name);
     });
+    renaming = false;
     if (!ok) input.value = t.name;
   }
   // The delete is sent once its Undo window ends (Store.holdTagDelete).
@@ -88,7 +117,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string; onRena
         </Show>
       }>{(t) => (
         <div class="row tag-edit">
-          <input type="text" maxlength={40} aria-label="Name" value={t().name} onChange={(e) => rename(t(), e.currentTarget)} />
+          <input type="text" maxlength={40} aria-label="Name" value={savedName()} onChange={(e) => rename(t(), e.currentTarget)} />
           <ColorSwatches colors={TAG_COLORS} value={store().tagColors[props.name] || "gray"} label={`Colour of #${props.name}`} onChange={(c) => recolor(t(), c)} />
           <Button size="sm" variant="danger-quiet" class="ml-auto" onClick={() => remove(t())}>Delete tag</Button>
         </div>

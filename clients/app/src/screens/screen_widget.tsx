@@ -22,7 +22,15 @@ function ScreenWidget(props: WidgetProps) {
   if (head === "tasks" && !currentRoute(route).filter) return <ListsScreen {...props} picked={id === "view" ? undefined : id} />;
   if (head === "pages") return <NotesScreen {...props} folder={id} />;
   if (head === "tag" && id) return <TagScreen {...props} name={decodeURIComponent(id)} />;
+  if (head === "ext") return <CollectionScreen {...props} route={route} />;
   return <RouteScreen {...props} route={route} />;
+}
+
+function CollectionScreen(props: WidgetProps & { route: string }) {
+  const config = props.config;
+  const onSaved = (id: string | null) => { if (id) config.view_id = id; else delete config.view_id; props.tools.save(); };
+  const screen = lazyScreen(async () => (await import("../extensions/view")).extensionViewScreen(props.store, props.nav, props.route, false, { saved: config.view_id, onSaved }));
+  return <Mounted {...props} screen={screen} />;
 }
 
 function TagScreen(props: WidgetProps & { name: string }) {

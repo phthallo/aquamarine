@@ -32,6 +32,11 @@ export function cutLabel(tab) {
 var NEXT_SHOWN = 28;
 var NEXT_CUT = 16;
 
+// The least that is left of a longer chosen tab before controls make room for
+// it, and of any tab at all, in pixels.
+var CHOSEN_KEPT = 96;
+var TAB_KEPT = 44;
+
 // On a touch phone, tiles that would take more than two lines take one, which
 // scrolls sideways to the edge of the screen. Dragging is slow on e-ink, so
 // they stay in lines there.
@@ -103,6 +108,7 @@ function fitTabs(row, list, more, keep) {
   more.hidden = !keep;
   delete row.dataset.oneLine;
   list.style.removeProperty("--tile-extra");
+  list.style.removeProperty("--tab-room");
   if (getComputedStyle(list).display === "grid") {
     fitTiles(row, list, tabs);
     return [];
@@ -113,6 +119,11 @@ function fitTabs(row, list, more, keep) {
   if (widths.reduce((sum, w) => sum + w + gap, -gap) <= list.clientWidth + 0.5) return [];
   more.hidden = false;
   var chosen = tabs.findIndex((t) => t.getAttribute("aria-selected") === "true");
+  // A percentage in max-width would widen the list instead.
+  if (widths[chosen] > list.clientWidth) {
+    widths[chosen] = Math.max(TAB_KEPT, list.clientWidth);
+    list.style.setProperty("--tab-room", `${widths[chosen]}px`);
+  }
   var left = list.clientWidth + 0.5 - (chosen < 0 ? -gap : widths[chosen]);
   var full = false;
   return tabs.filter((t, i) => {
@@ -131,7 +142,8 @@ var tilesAt = new Map();
 // Fits the row now and each time its width, its tabs or the app's look
 // change, and calls `onFit` with the hidden tabs. Returns what stops it.
 // `steps`: how many times the box around the row can move controls into More,
-// by its data-fold, until the chosen tab fits. `onFit` hears the step too.
+// by its data-fold, until the chosen tab fits or has CHOSEN_KEPT. `onFit` hears
+// the step too.
 export function watchTabs(row, onFit, steps = 0) {
   var list = row.querySelector('[role="tablist"]');
   var more = row.querySelector(":scope > .tab-more");
@@ -159,7 +171,7 @@ export function watchTabs(row, onFit, steps = 0) {
     var step = 0;
     var hidden = fitAt(step);
     if (!hidden) return;
-    while (step < steps && list.scrollWidth > list.clientWidth) hidden = fitAt(++step);
+    while (step < steps && list.style.getPropertyValue("--tab-room") && list.clientWidth < CHOSEN_KEPT) hidden = fitAt(++step);
     var before = size;
     size = "";
     if ("oneLine" in row.dataset) {
@@ -175,6 +187,9 @@ export function watchTabs(row, onFit, steps = 0) {
       else if (size !== before) late = true;
     }
     onFit(hidden, step);
+    // The browser would drop the focus of what is in More now.
+    var active = row.ownerDocument.activeElement;
+    if ((steps ? box : row).contains(active) && (active.hidden || getComputedStyle(active).visibility === "hidden")) more.querySelector("button, summary")?.focus();
   };
   var touched = (e) => {
     var was = held;
@@ -191,8 +206,8 @@ export function watchTabs(row, onFit, steps = 0) {
   // A press gives focus too: a line that moved under it would lose the click.
   list.addEventListener("focusin", (e) => { if (e.target.matches(":focus-visible")) showTile(list, e.target.closest('[role="tab"]')); });
   var resized = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
-  // Folding changes the row's own width, so the box and what is beside the row are watched.
-  for (var el of steps ? [box, ...box.children].filter((el) => el !== row) : [row]) resized?.observe(el);
+  // Folding changes the row's own width, so the box and what is beside the tabs are watched.
+  for (var el of steps ? [box, more, ...box.children].filter((el) => el !== row) : [row]) resized?.observe(el);
   var changes = new MutationObserver(fit);
   changes.observe(list, { childList: true, characterData: true, subtree: true, attributeFilter: ["aria-selected"] });
   // Its attributes carry the look, the font and the density.

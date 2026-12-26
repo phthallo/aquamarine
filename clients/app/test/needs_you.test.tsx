@@ -2009,6 +2009,15 @@ describe("What AI runs left off", () => {
     await vi.waitFor(() => expect(rows(at)).toEqual(["Order the badges Might not be for you Add"]));
   });
 
+  it("follows a change that comes with a tag's", async () => {
+    const at = await start([left("Call the venue"), left("Print the maps")]);
+    at.server.state.leftOff = [at.server.state.leftOff[1]];
+    at.server.change("LeftOffItem", { id: "i1" });
+    at.server.change("Tag", { id: "home" });
+    await at.store.sync();
+    await vi.waitFor(() => expect(rows(at)).toEqual(["Print the maps Might not be for you Add"]));
+  });
+
   it("follows what another device adds and undoes", async () => {
     const at = await start([left("Call the venue"), left("Print the maps")]);
     const all = at.server.state.leftOff;
