@@ -111,9 +111,9 @@ describe("the views of Lists as tabs", () => {
   let close = () => {};
   afterEach(() => { close(); close = () => {}; });
 
-  async function lists(hash = "#/tasks/list", seed?: (store: Store) => void) {
+  async function lists(hash = "#/tasks/list", seed?: (store: Store) => void, wrap: (fetch: typeof globalThis.fetch) => typeof globalThis.fetch = (f) => f) {
     const server = fakeServer({ tasks: structuredClone(tasks), projects: [{ id: "pr1", name: "Work", color: "blue", position: 0, archived_at: null }] });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: wrap(server.fetch) });
     await store.refresh();
     seed?.(store);
     location.hash = hash;
@@ -290,6 +290,28 @@ describe("the views of Lists as tabs", () => {
     expect(tabs()[0]).toBe("All (chosen)");
     await vi.waitFor(() => expect([names, pane.el.querySelector("h1")!.textContent, pane.el.querySelector<HTMLInputElement>(".tag-edit input")!.value]).toEqual([["house"], "#house", "house"]));
     pane.dispose?.();
+  });
+
+  it("stays on a tag renamed elsewhere, with what carries it, until what carries the new name could be fetched", async () => {
+    let failing = false;
+    const { store, server, root } = await lists("#/tasks/list", undefined, (fetch) => (url, init) => (failing && String(url).includes("/routines") ? Promise.resolve(new Response(JSON.stringify({ error: "Internal server error" }), { status: 500 })) : fetch(url, init)));
+    location.hash = "#/tag/home";
+    await vi.waitFor(() => expect(texts(root, ".section .title")).toEqual(["Buy milk"]));
+    await server.fetch("https://s/api/v1/settings/tags/home", { method: "PATCH", body: JSON.stringify({ name: "house" }) });
+    server.change("Tag", { id: "home" });
+    const added = { id: "t9", title: "Sweep", status: "inbox", position: 9, tags: ["house"] };
+    server.state.tasks.push(added);
+    server.change("Task", added, "created");
+    failing = true;
+    const page = () => [location.hash, texts(root, ".section .title")];
+    await store.sync();
+    await store.idle();
+    await new Promise((done) => setTimeout(done, 50));
+    expect(store.tasks.has("t9")).toBe(true);
+    expect(page()).toEqual(["#/tag/home", ["Buy milk"]]);
+    failing = false;
+    await store.sync();
+    await vi.waitFor(() => expect(page()).toEqual(["#/tag/house", ["Buy milk", "Sweep"]]));
   });
 
   it("keeps a name being typed when another tag changes", async () => {

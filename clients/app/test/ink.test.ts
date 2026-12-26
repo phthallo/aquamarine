@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, it, expect, vi } from "vitest";
+import { createRoot } from "solid-js";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { memoryIdb } from "./memory_idb";
@@ -17,6 +18,8 @@ import type { InkData } from "../src/ink/group";
 
 const signedIn = { server: "https://s", token: "tok", account: "a1" };
 const DATA: InkData = { v: 1, mode: "text", anchor: { quote: "Lunch", prefix: "", suffix: " with Anna", start: 0 }, strokes: "AQABAgA=", size: 0.15, color: null, pen: true };
+
+const inkReads = (server: ReturnType<typeof fakeServer>) => server.state.requests.filter((r: { method: string; path: string }) => r.method === "GET" && r.path === "/ink").length;
 
 describe("ink", () => {
   it("sends ink on an end-to-end encrypted note sealed, and another device opens it", async () => {
@@ -217,6 +220,30 @@ describe("ink", () => {
     await store.sync();
     await store.idle();
     await vi.waitFor(() => expect(groups().map((g) => g.id)).toEqual(["kept", "new"]));
+  });
+
+  it("keeps a stroke on an encrypted note that was accepted while an older answer was on its way", async () => {
+    const server = fakeServer();
+    let held: Promise<void> | null = null;
+    const store = new Store(memoryStorage(signedIn), { fetch: async (url, init) => {
+      const response = await server.fetch(url, init);
+      if (new URL(String(url)).pathname.endsWith("/ink") && init?.method === "GET") await held;
+      return response;
+    } });
+    await store.refresh();
+    const { id } = await encryptPages(server, store, "Lunch with Anna");
+    const target = { kind: "page" as const, id };
+    let answer!: () => void;
+    held = new Promise((r) => { answer = r; });
+    const groups = inkCache(store).groups(target);
+    await vi.waitFor(() => expect(inkReads(server)).toBe(1));
+    await inkCache(store).add(target, "x", DATA);
+    expect(server.state.ink[0].ciphertext).toEqual(expect.any(String));
+    answer();
+    held = null;
+    await new Promise((r) => setTimeout(r, 60));
+    expect(groups().map((g) => [g.id, g.data])).toEqual([["x", DATA]]);
+    expect(inkReads(server)).toBe(2);
   });
 
   describe("until the server has it", () => {
@@ -546,6 +573,189 @@ describe("ink", () => {
       } finally {
         delete (navigator as { locks?: unknown }).locks;
       }
+    });
+
+    // Holds back every answer to GET /ink, which the server has read by then.
+    // Each call of the returned function lets the next one through.
+    function slowReads(link: ReturnType<typeof tab>["link"]) {
+      const waiting: (() => void)[] = [];
+      link.ink = async (send, init) => {
+        const response = await send();
+        if (init.method === "GET") await new Promise<void>((r) => waiting.push(r));
+        return response;
+      };
+      return async () => {
+        await vi.waitFor(() => expect(waiting).not.toHaveLength(0));
+        waiting.shift()!();
+        await settled();
+      };
+    }
+
+    it("shows what was drawn, erased and deleted elsewhere while an older answer was on its way, and stops asking while more is drawn", async () => {
+      const server = fakeServer();
+      server.state.ink = [row("mine"), row("theirs"), row("kept")];
+      const { store, cache, link } = tab(server);
+      await store.refresh();
+      const groups = cache.groups(page);
+      await vi.waitFor(() => expect(groups()).toHaveLength(3));
+      const next = slowReads(link);
+      server.change("PageInk", row("kept"));
+      await store.sync();
+      await vi.waitFor(() => expect(inkReads(server)).toBe(2));
+
+      await cache.add(page, "first", DATA);
+      await cache.remove(page, "mine");
+      server.state.ink = server.state.ink.filter((g) => g.id !== "theirs");
+      server.change("PageInk", { id: "theirs" }, "deleted");
+      await store.sync();
+      await next();
+      expect(ids(groups())).toEqual(["first", "kept"]);
+      await vi.waitFor(() => expect(inkReads(server)).toBe(3));
+      await cache.add(page, "second", DATA);
+      await next();
+      expect([ids(groups()), inkReads(server)]).toEqual([["first", "kept", "second"], 3]);
+    });
+
+    it("keeps a stroke that failed and was sent again while an older answer was on its way", async () => {
+      const server = fakeServer();
+      const { cache, link } = tab(server);
+      const next = slowReads(link);
+      const groups = cache.groups(page);
+      await vi.waitFor(() => expect(inkReads(server)).toBe(1));
+      const online = link.ink;
+      link.ink = offline;
+      await cache.add(page, "x", DATA);
+      link.ink = online;
+      cache.retry();
+      await vi.waitFor(() => expect(ids(server.state.ink)).toEqual(["x"]));
+      await settled();
+      await next();
+      expect(ids(groups())).toEqual(["x"]);
+    });
+
+    it("reads at the next sync what a read that failed after a refresh missed", async () => {
+      const server = fakeServer();
+      const { store, cache, link } = tab(server);
+      await store.refresh();
+      const groups = cache.groups(page);
+      await settled();
+      server.state.ink = [row("x")];
+      server.change("PageInk", row("x"), "created");
+      link.ink = async () => new Response(JSON.stringify({ error: "Internal server error" }), { status: 500 });
+      await store.refresh();
+      await settled();
+      expect(groups()).toEqual([]);
+      link.ink = undefined;
+      await store.sync();
+      await vi.waitFor(() => expect(ids(groups())).toEqual(["x"]));
+    });
+
+    // A surface that shows `scope` until `close` is called.
+    const surface = (cache: ReturnType<typeof inkCache>, scope: { kind: "page"; id: string }) => createRoot((close) => ({ groups: cache.groups(scope), close }));
+
+    it("reads only the open notes after a refresh, and a closed one when it opens again, showing what it had until the answer", async () => {
+      const server = fakeServer();
+      server.state.ink = [row("erased"), row("kept")];
+      const { store, cache, link } = tab(server);
+      await store.refresh();
+      const visited = Array.from({ length: 10 }, (_, i) => surface(cache, { kind: "page", id: `p${i}` }));
+      const note = [surface(cache, page), surface(cache, page)];
+      const other = surface(cache, { kind: "page", id: "other" });
+      await vi.waitFor(() => expect(ids(note[0].groups())).toEqual(["erased", "kept"]));
+      await settled();
+      for (const s of [...visited, note[0], other]) s.close();
+      await settled();
+
+      server.state.ink = [row("kept")];
+      server.change("PageInk", { id: "erased" }, "deleted");
+      let before = inkReads(server);
+      await store.refresh();
+      await vi.waitFor(() => expect(ids(note[1].groups())).toEqual(["kept"]));
+      await settled();
+      expect(inkReads(server) - before).toBe(1);
+
+      note[1].close();
+      await settled();
+      server.state.ink = [row("new")];
+      server.change("PageInk", { id: "kept" }, "deleted");
+      server.change("PageInk", row("new"), "created");
+      before = inkReads(server);
+      await store.refresh();
+      await settled();
+      expect(inkReads(server)).toBe(before);
+      const next = slowReads(link);
+      const again = surface(cache, page);
+      await settled();
+      expect(ids(again.groups())).toEqual(["kept"]);
+      await next();
+      expect([ids(again.groups()), inkReads(server) - before]).toEqual([["new"], 1]);
+      again.close();
+      await settled();
+
+      // Without a connection it shows what the device has.
+      server.state.ink = [row("new"), row("newer")];
+      server.change("PageInk", row("newer"), "created");
+      await store.refresh();
+      link.ink = offline;
+      const last = surface(cache, page);
+      await vi.waitFor(() => expect(ids(last.groups())).toEqual(["new"]));
+      link.ink = undefined;
+      window.dispatchEvent(new Event("online"));
+      await vi.waitFor(() => expect(ids(last.groups())).toEqual(["new", "newer"]));
+      last.close();
+    });
+
+    it("reads again a note that was closed while it was being read and changed meanwhile", async () => {
+      const server = fakeServer();
+      server.state.ink = [row("erased")];
+      const { store, cache, link } = tab(server);
+      await store.refresh();
+      const next = slowReads(link);
+      const first = surface(cache, page);
+      await vi.waitFor(() => expect(inkReads(server)).toBe(1));
+      first.close();
+      await settled();
+      server.state.ink = [row("new")];
+      server.change("PageInk", { id: "erased" }, "deleted");
+      server.change("PageInk", row("new"), "created");
+      await store.refresh();
+      await next();
+      expect(inkReads(server)).toBe(1);
+      const again = surface(cache, page);
+      expect(ids(again.groups())).toEqual(["erased"]);
+      await next();
+      expect(ids(again.groups())).toEqual(["new"]);
+      again.close();
+    });
+
+    it("reads a note's ink once when it is on screen before the first refresh", async () => {
+      const server = fakeServer();
+      server.state.ink = [row("x")];
+      const { store, cache } = tab(server);
+      const groups = cache.groups(page);
+      await store.refresh();
+      await vi.waitFor(() => expect(ids(groups())).toEqual(["x"]));
+      await settled();
+      expect(inkReads(server)).toBe(1);
+    });
+
+    it("keeps a stroke drawn after the person came back to a workspace that they left during the read", async () => {
+      const server = fakeServer();
+      server.state.ink = [row("old")];
+      const { store, cache, link } = tab(server);
+      await store.refresh();
+      const next = slowReads(link);
+      const groups = cache.groups(page);
+      await vi.waitFor(() => expect(inkReads(server)).toBe(1));
+      await store.switchWorkspace("a2");
+      server.state.ink = [row("new")];
+      await store.switchWorkspace("a1");
+      await settled();
+      await cache.add(page, "x", DATA);
+      await next();
+      expect(ids(groups())).toContain("x");
+      await next();
+      expect(ids(groups())).toEqual(["new", "x"]);
     });
 
     // Ada and Ben are members of the one workspace. `sent`: each write that

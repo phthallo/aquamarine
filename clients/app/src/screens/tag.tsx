@@ -60,10 +60,11 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string; onRena
     }
   });
   // Renamed in another pane or on another device. The pane that renamed it may
-  // still be fetching what carries the new name.
+  // still be fetching what carries the new name. Where that fetch failed, the
+  // tag is read again once one works.
   async function follow(from: string, seen: TagUse) {
     await props.store.idle();
-    if (!closed && !renaming && props.name === from) props.onRename(seen.name);
+    if (!closed && !renaming && !props.store.tagsBehind && props.name === from) props.onRename(seen.name);
   }
   // Reading an errored resource throws.
   const found = () => (tag.error ? undefined : tag());

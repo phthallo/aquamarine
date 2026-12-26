@@ -94,6 +94,14 @@ export abstract class StoreSync extends StoreSession {
       void import("../needs").then((m) => m.refreshWaiting(this as unknown as Store));
     });
   }
+  // Needs you asked for again where a change after `cursor`, which a refresh
+  // passed over, may be about it. Not after every refresh: one follows each
+  // accepted AI change, and the answers redraw the row that has the focus.
+  private async needsSince(cursor: number, generation: number) {
+    const feed = await this.api.changes(cursor, false).catch(() => null);
+    if (this.stale(generation)) return;
+    if (!feed || feed.reset || feed.more || feed.changes.some((change) => change.type === "LeftOffItem")) this.needsChanged();
+  }
   // A notice came during a sync, which may have read the feed before it.
   private _syncAgain = false;
   private todayAt = 0;
@@ -154,6 +162,8 @@ export abstract class StoreSync extends StoreSession {
     // The lists below don't say that a task was deleted.
     this.parentThere.clear();
     this.error = null;
+    let cursorRead!: () => void;
+    this.cursorRead = new Promise((resolve) => { cursorRead = resolve; });
     this.changed();
     try {
       const api = this.api;
@@ -173,6 +183,8 @@ export abstract class StoreSync extends StoreSession {
       // they load comes again from the feed and is not skipped.
       me ??= await this.askMe(api);
       if (this.stale(generation)) return;
+      this.cursorsRead++;
+      cursorRead();
       // With no notes here yet, the screens show the first notes request's
       // notes while the rest load. The refresh goes on until every note is
       // in, so nothing that takes the notes for all of them runs before.
@@ -205,13 +217,17 @@ export abstract class StoreSync extends StoreSession {
       this.takePages(pages);
       this.tellNotes();
       this.notesIn();
-      // The lists above hold no extension records or ink, and the feed won't
-      // bring the ones before the new cursor.
+      // The lists above hold no extension records, ink or Needs you, and the
+      // feed won't bring the ones before the new cursor.
+      // A renamed or deleted tag names no extension record that carries it.
+      if (me.cursor > this._cursor || this.tagsBehind) this.recordsChanged();
       if (me.cursor > this._cursor) {
-        this.recordsChanged();
         inkChanged(null);
+        // On a first fetch the screens ask for Needs you themselves.
+        if (this._cursor) void this.needsSince(this._cursor, generation);
       }
       this._cursor = me.cursor;
+      this._tagCursor = null;
       this.dropLeftWorkspaces(me, this.accounts);
       this.accounts = me.accounts;
       this.offline = false;
@@ -243,7 +259,11 @@ export abstract class StoreSync extends StoreSession {
     } catch (e) {
       await this.failSync(e, generation);
     } finally {
-      if (!this.stale(generation)) this.endSync();
+      cursorRead();
+      if (!this.stale(generation)) {
+        this.cursorRead = null;
+        this.endSync();
+      }
     }
   }
 
@@ -364,16 +384,15 @@ export abstract class StoreSync extends StoreSession {
         active = false;
         if (this.stale(generation)) return;
         // The server pruned the changes after this cursor, deletions among
-        // them: only a full refresh brings this device back in step. A tag's
-        // change doesn't bring what carries the tag. The cursor stays before
-        // it, so a refresh that fails is asked for again.
-        if (feed.reset || feed.changes.some((change) => change.type === "Tag" && change.action !== "created")) {
+        // them: only a full refresh brings this device back in step.
+        if (feed.reset) {
           // The refresh doesn't read Needs you, which a change passed over
           // may be about.
           this.needsChanged();
           void this.refreshLater();
           return;
         }
+        if (feed.changes.some((change) => change.type === "Tag" && change.action !== "created")) this._tagCursor ??= this._cursor;
         if (feed.changes.length) received = true;
         for (const change of feed.changes) {
           if (change.type === "Account" || change.type === "Tag") meChanged = true;
@@ -382,6 +401,9 @@ export abstract class StoreSync extends StoreSession {
         this._cursor = feed.cursor;
         more = feed.more === true;
       }
+      // A tag's change doesn't bring what carries the tag, only a refresh does.
+      // Asked for at each sync until one works; the feed goes on meanwhile.
+      if (this.tagsBehind) void this.refreshLater();
       if (this.strays().length) await this.flush();
       if (this.stale(generation)) return;
       // The list is not kept between runs, and a restart resumes from the

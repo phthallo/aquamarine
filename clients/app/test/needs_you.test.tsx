@@ -2018,6 +2018,14 @@ describe("What AI runs left off", () => {
     await vi.waitFor(() => expect(rows(at)).toEqual(["Print the maps Might not be for you Add"]));
   });
 
+  it("follows a change that a refresh passes over", async () => {
+    const at = await start([left("Call the venue"), left("Print the maps")]);
+    at.server.state.leftOff = [at.server.state.leftOff[1]];
+    at.server.change("LeftOffItem", { id: "i1" });
+    await at.store.refresh();
+    await vi.waitFor(() => expect(rows(at)).toEqual(["Print the maps Might not be for you Add"]));
+  });
+
   it("follows what another device adds and undoes", async () => {
     const at = await start([left("Call the venue"), left("Print the maps")]);
     const all = at.server.state.leftOff;

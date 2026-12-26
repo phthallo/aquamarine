@@ -98,7 +98,7 @@ After any of these the user is left on the Tags tab, with the list as the last a
 
 **Encryption.** None. Tags are stored readable even in an encrypted workspace.
 
-**Offline and sync.** Not queued. Offline, the tab shows an error or the list it already read. After a change is accepted, other devices fetch everything again at their next sync, because the change feed names the tag but not every record that carries it. If that fetch fails, the sync after it tries again.
+**Offline and sync.** Not queued. Offline, the tab shows an error or the list it already read. After a change is accepted, other devices fetch everything again at their next sync, because the change feed names the tag but not every record that carries it. A change of only the colour does the same, because the feed doesn't say what changed about the tag. If that fetch fails, each sync after it tries again, also after a restart. Meanwhile the other changes of the feed still arrive, records show the old name, and the tag's own page stays on it.
 
 **Other devices and members.** Everyone shares the tags. Other devices' chips change colour and name within about 30 seconds.
 

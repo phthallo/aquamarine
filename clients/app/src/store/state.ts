@@ -243,6 +243,14 @@ export abstract class StoreState extends EventTarget {
   protected _account!: string | null;
   protected _token!: string | null;
   protected _cursor = 0;
+  // The cursor before a tag's change while no refresh has brought what carries
+  // the tag. The device copy keeps this one, so that a restart meets the change
+  // again.
+  protected _tagCursor: number | null = null;
+  // How many refreshes have read their cursor, and, while one still has to, a
+  // promise that resolves once it has or has ended.
+  cursorsRead = 0;
+  cursorRead: Promise<void> | null = null;
   // This tab's id in outbox keys, and the wait for its lock.
   protected _tab!: string;
   protected _tabHeld: Promise<void> | null = null;
@@ -333,6 +341,7 @@ export abstract class StoreState extends EventTarget {
   get token() { return this._keychainToken !== undefined ? this._keychainToken : this._token; }
   get accountId() { return this._account; }
   get cursor() { return this._cursor; }
+  get tagsBehind() { return this._tagCursor != null; }
   protected remember(key: string, value: string | null) {
     try {
       value == null ? this._session.removeItem(key) : this._session.setItem(key, value);
