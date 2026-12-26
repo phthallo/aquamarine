@@ -487,6 +487,10 @@ export abstract class StoreState extends EventTarget {
   // outbox, so it is not always the first.
   protected _sending: Entry | null = null;
 
+  // Whether the server still has a task that unsent subtasks are under, as
+  // it last said. Asked again after a full refresh or a restart.
+  protected parentThere = new Map<string, boolean>();
+
   // The open workspace's members, kept in the next snapshot so a start with
   // no network still knows whether the workspace is shared. Empty until
   // loaded, which reads as a workspace of one, so a workspace of one is
@@ -523,6 +527,7 @@ export abstract class StoreState extends EventTarget {
   protected abstract keepSubtask(task: Task): void;
   protected abstract dropSubtask(id: string): void;
   protected abstract dropGoneTask(id: string): void;
+  protected abstract strays(): Entry[];
   protected abstract heldBack(id: string): boolean;
   protected abstract commitHolds(closing?: boolean, dead?: boolean): Promise<unknown[]>;
   protected abstract withHeld(): { tasks: Task[]; subtasks: [string, Task[]][]; projects: Project[]; routines: Routine[] };

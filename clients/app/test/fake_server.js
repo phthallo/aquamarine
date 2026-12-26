@@ -280,6 +280,8 @@ export function fakeServer(options = {}) {
   // record with 200 and makes nothing.
   const repeat = (list, body) => (body.id ? list.find((r) => r.id === body.id) : null);
   const captures = new Map();
+  // Every task made by a create, as the server refuses a deleted one's id.
+  const madeTasks = new Set();
 
   // `redeem_magic_link`: the unused code of `email` that `pending` (the
   // token POST /session/code answered, or its email link's proof) names,
@@ -1634,11 +1636,13 @@ export function fakeServer(options = {}) {
     if (path === "/tasks" && method === "POST") {
       const known = repeat(state.tasks, body);
       if (known) return json(known);
+      if (madeTasks.has(body.id)) return json({ error: "the record with that id was deleted" }, 410);
       if (body.parent_id && !state.tasks.some((t) => t.id === body.parent_id)) return json({ error: "Not found" }, 404);
       // A task made with the person's own token names no maker.
       // An extension's task gets a UUID, as the host refuses any other id.
       const task = { id: tokenExtension ? crypto.randomUUID() : nextTaskId(), status: "inbox", position: 99, tags: [], priority: 0, created_by: null, created_by_kind: null, ...body, ...(tokenExtension ? { extension_id: tokenExtension } : {}) };
       state.tasks.push(task);
+      madeTasks.add(task.id);
       return json(task, 201);
     }
     const one = path.match(/^\/tasks\/([^/]+)$/);
