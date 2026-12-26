@@ -2429,12 +2429,17 @@ fn task_when(args: &Map<String, Value>, zone: Tz) -> String {
 /// all-day one its days.
 fn event_when(args: &Map<String, Value>, zone: Tz) -> String {
     let starts = args.get("starts_at").map(params::to_s).unwrap_or_default();
-    all_day_when(args, zone).unwrap_or_else(|| format!(" at {}", moment(&starts, zone)))
+    let day = |day: chrono::NaiveDate| day.format("%a %-d %b").to_string();
+    all_day_when(args, zone, day).unwrap_or_else(|| format!(" at {}", moment(&starts, zone)))
 }
 
-/// The days a new all-day event is on in its own zone, " on Sun 27 Dec".
-/// None for any other event.
-pub(super) fn all_day_when(args: &Map<String, Value>, zone: Tz) -> Option<String> {
+/// The days a new all-day event is on in its own zone, " on Sun 27 Dec", each
+/// as `day` writes it. None for any other event.
+pub(super) fn all_day_when(
+    args: &Map<String, Value>,
+    zone: Tz,
+    day: impl Fn(chrono::NaiveDate) -> String,
+) -> Option<String> {
     if args.get("all_day").and_then(params::boolean) != Some(true) {
         return None;
     }
@@ -2445,7 +2450,6 @@ pub(super) fn all_day_when(args: &Map<String, Value>, zone: Tz) -> Option<String
     let last = time::parse_time(&sent("ends_at"), own).map_or(first, |ends| {
         time::date_in(ends - chrono::TimeDelta::microseconds(1), own).max(first)
     });
-    let day = |day: chrono::NaiveDate| day.format("%a %-d %b");
     Some(if first == last {
         format!(" on {}", day(first))
     } else {
