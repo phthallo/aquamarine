@@ -56,6 +56,7 @@ struct Project {
     id: Uuid,
     name: String,
     keyword: Option<String>,
+    other_names: Vec<String>,
 }
 
 async fn active_projects(
@@ -63,7 +64,7 @@ async fn active_projects(
     account_id: Uuid,
 ) -> Result<Vec<Project>, sqlx::Error> {
     let rows = sqlx::query(
-        "SELECT id, name, keyword FROM projects WHERE account_id = $1 AND archived_at IS NULL",
+        "SELECT id, name, keyword, other_names FROM projects WHERE account_id = $1 AND archived_at IS NULL",
     )
     .bind(account_id)
     .fetch_all(&mut *conn)
@@ -74,6 +75,7 @@ async fn active_projects(
                 id: row.try_get("id")?,
                 name: row.try_get("name")?,
                 keyword: row.try_get("keyword")?,
+                other_names: row.try_get("other_names")?,
             })
         })
         .collect()
@@ -138,6 +140,7 @@ fn core_projects(projects: &[Project]) -> Vec<dates::Project> {
         .map(|project| dates::Project {
             name: project.name.clone(),
             keyword: project.keyword.clone(),
+            other_names: project.other_names.clone(),
         })
         .collect()
 }
@@ -158,6 +161,7 @@ fn readings(line: &str, at: Reading, projects: &[Project]) -> Value {
             id: p.id.to_string(),
             name: p.name.clone(),
             keyword: p.keyword.clone(),
+            other_names: p.other_names.clone(),
         })
         .collect();
     let settings = intent::Settings {
@@ -503,6 +507,7 @@ mod tests {
             id: Uuid::from_u128(1),
             name: "Work".into(),
             keyword: Some("work".into()),
+            other_names: vec![],
         }]
     }
 
@@ -538,6 +543,7 @@ mod tests {
                 id: Uuid::from_u128(i as u128 + 1),
                 name: p["name"].as_str().expect("name").into(),
                 keyword: p["keyword"].as_str().map(str::to_string),
+                other_names: vec![],
             })
             .collect();
         let table_ids: Vec<(String, String)> = table["projects"]
@@ -604,6 +610,7 @@ mod tests {
             id: Uuid::from_u128(2),
             name: "Home".into(),
             keyword: None,
+            other_names: vec![],
         });
         candidates(text)
             .iter()

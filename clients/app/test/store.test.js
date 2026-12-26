@@ -1119,6 +1119,10 @@ describe("outbox", () => {
     ["WORK:\n1. email Bob", [["email Bob", "pr1", []]]],
     ["#work\n- email Bob", [["email Bob", "pr1", []]]],
     ["🏠 Home\n- vacuum", [["vacuum", "pr2", []]]],
+    ["The Loft\n- vacuum", [["vacuum", "pr2", []]]],
+    ["## Кухня!\n- vacuum", [["vacuum", "pr2", []]]],
+    ["Shed\n- vacuum", [["vacuum", null, ["shed"]]]],
+    ["Plot\n- vacuum", [["vacuum", "pr3", []]]],
     ["🛒 Groceries 🥛\n- milk", [["milk", null, ["groceries"]]]],
     ["## 🛒\n- milk", [["milk", null, []]]],
     ["## Home\n- vacuum\n\n## Work\n- email Bob", [["vacuum", "pr2", []], ["email Bob", "pr1", []]]],
@@ -1126,7 +1130,7 @@ describe("outbox", () => {
     ["- milk\n## Later", [["milk", null, []]]],
     ["- [ ] milk\n* [x] eggs\n1. [ ] call Bob\n[ ] bread", [["milk", null, []], ["eggs", null, []], ["call Bob", null, []], ["bread", null, []]]]
   ])("shows an unsent capture's heading as the project or tag of the tasks under it: %j", async (text, want) => {
-    const projects = [{ id: "pr1", name: "Work", keyword: "work", position: 0, archived_at: null }, { id: "pr2", name: "Home", keyword: null, position: 1, archived_at: null }];
+    const projects = [{ id: "pr1", name: "Work", keyword: "work", position: 0, archived_at: null }, { id: "pr2", name: "Home", keyword: null, other_names: ["The loft", "Кухня", "Shed", "Plot"], position: 1, archived_at: null }, { id: "pr3", name: "Garden", keyword: "plot", other_names: ["shed"], position: 2, archived_at: null }];
     const { store, server } = make({ projects }, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     server.state.down = true;

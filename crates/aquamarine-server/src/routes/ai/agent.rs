@@ -208,8 +208,8 @@ async fn projects_prompt(
     if !capture {
         return Ok(String::new());
     }
-    let projects: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT id, name FROM projects WHERE account_id = $1 AND archived_at IS NULL ORDER BY name LIMIT 200",
+    let projects: Vec<(Uuid, String, Vec<String>)> = sqlx::query_as(
+        "SELECT id, name, other_names FROM projects WHERE account_id = $1 AND archived_at IS NULL ORDER BY name LIMIT 200",
     )
     .bind(account)
     .fetch_all(&mut *conn)
@@ -217,13 +217,20 @@ async fn projects_prompt(
     Ok(projects_listing(&projects))
 }
 
-fn projects_listing(projects: &[(Uuid, String)]) -> String {
+fn projects_listing(projects: &[(Uuid, String, Vec<String>)]) -> String {
     if projects.is_empty() {
         return String::new();
     }
     let lines: Vec<String> = projects
         .iter()
-        .map(|(id, name)| format!("- {} (id: {id})", name.trim()))
+        .map(|(id, name, others)| {
+            let also = if others.is_empty() {
+                String::new()
+            } else {
+                format!(", also called {}", others.join(", "))
+            };
+            format!("- {}{also} (id: {id})", name.trim())
+        })
         .collect();
     format!(
         "\nThe workspace's projects, for project_id:\n<projects>\n{}\n</projects>\n",
@@ -7401,6 +7408,19 @@ mod tests {
         assert_eq!(read.chars().count(), 2 * LIGHT_AROUND + 4);
         assert_eq!(around(&body, "not there").chars().count(), 2 * LIGHT_AROUND);
         assert_eq!(around("short 1066", "1066"), "short 1066");
+    }
+
+    #[test]
+    fn a_capture_run_is_told_the_projects_other_names() {
+        let id = Uuid::nil();
+        let others = vec!["The Loft".to_string(), "Кухня".to_string()];
+        let listing = projects_listing(&[
+            (id, "Home".into(), others),
+            (id, "Garden".into(), Vec::new()),
+        ]);
+        let lines: Vec<&str> = listing.lines().filter(|l| l.starts_with("- ")).collect();
+        let home = format!("- Home, also called The Loft, Кухня (id: {id})");
+        assert_eq!(lines, [home, format!("- Garden (id: {id})")]);
     }
 
     #[test]

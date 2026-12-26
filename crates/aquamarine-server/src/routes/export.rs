@@ -338,6 +338,7 @@ async fn export_json_value(
         ("name", Text),
         ("color", Text),
         ("keyword", Text),
+        ("other_names", Texts),
         ("page_id", Id),
         ("archived_at", At),
     ];

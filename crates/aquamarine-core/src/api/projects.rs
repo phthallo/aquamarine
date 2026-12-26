@@ -8,6 +8,7 @@ pub struct Project {
     pub color: String,
     /// The word quick capture files a task under this project by.
     pub keyword: Option<String>,
+    pub other_names: Vec<String>,
     pub page_id: Option<String>,
     pub position: i64,
     pub archived_at: Option<String>,

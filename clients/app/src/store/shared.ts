@@ -413,10 +413,13 @@ export function headingContext(heading: string | null, projects: Iterable<Projec
   if (!heading) return null;
   const slug = tagSlug(heading);
   const lower = heading.toLowerCase();
-  for (const p of projects) {
-    if (p.archived_at) continue;
-    if (p.name.toLowerCase() === lower || (slug && (p.keyword === slug || tagSlug(p.name) === slug))) return { project_id: p.id };
-  }
+  const called = (name: string) => name.toLowerCase() === lower || (slug && tagSlug(name) === slug);
+  const active = [...projects].filter((p) => !p.archived_at);
+  const others = active.filter((p) => !called(p.name) && p.other_names?.some(called));
+  const own = active.filter((p) => called(p.name) || (slug && p.keyword === slug));
+  // Another name that a second project has too names neither.
+  const named = !others.length ? own[0] : active.find((p) => slug && p.keyword === slug) ?? (own.length + others.length === 1 ? others[0] : undefined);
+  if (named) return { project_id: named.id };
   return slug ? { tag: slug } : null;
 }
 // The `extensions` preference with approvals set, or removed where null.

@@ -158,7 +158,7 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Unscheduled.** The status of a task that is not scheduled, stored as `inbox`. The Unscheduled count is the number of such tasks. See [unscheduled tasks](tasks/inbox.md).
 
-**Project.** A named group of tasks with a colour and an optional capture keyword. See [projects](tasks/projects.md).
+**Project.** A named group of tasks with a colour, other names and an optional capture keyword. See [projects](tasks/projects.md).
 
 **Routine, routine run.** A routine is an ordered list of steps for a recurring part of the day; a run is one pass through its steps. See [routines](routines/routines.md) and [routine runs](routines/routine-runs.md).
 

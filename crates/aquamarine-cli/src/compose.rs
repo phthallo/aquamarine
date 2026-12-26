@@ -132,6 +132,7 @@ mod tests {
             id: "p1".into(),
             name: "Garden".into(),
             keyword: Some("garden".into()),
+            other_names: vec![],
         }];
         let got = tasks(
             "water roses #garden",

@@ -205,6 +205,7 @@ export interface Project {
   name: string;
   color?: string | null;
   keyword?: string | null;
+  other_names?: string[];
   page_id?: string | null;
   position?: number;
   archived_at?: string | null;

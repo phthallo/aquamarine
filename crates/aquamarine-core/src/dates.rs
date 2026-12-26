@@ -114,6 +114,7 @@ fn blank(text: &str) -> bool {
 pub struct Project {
     pub name: String,
     pub keyword: Option<String>,
+    pub other_names: Vec<String>,
 }
 
 /// What a task line names. `scheduled_at` is wall-clock time; `project` is
@@ -371,10 +372,11 @@ fn parse_rest(
     let title = remove(&title, &p.place, |c| {
         let place = marked.unmark(&c[1]);
         let place = strip(&place);
-        match projects
+        let wanted = place.to_lowercase();
+        let fits = projects
             .iter()
-            .position(|project| project.name.to_lowercase() == place.to_lowercase())
-        {
+            .map(|p| Fit::of(false, &p.name, &p.other_names, |n| n == wanted));
+        match one_named(fits) {
             Some(index) => r.project = Some(index),
             None => r.location = Some(place.to_string()),
         }
@@ -688,13 +690,53 @@ fn day_and_time(
     (rest, day.and_then(|d| d.date), time.and_then(|t| t.time))
 }
 
-/// The project a "#word" or "@word" names: by keyword, or by its name with
-/// spaces as "-".
+/// The project a "#word" or "@word" names: by keyword, or by one of its
+/// names with spaces as "-".
 fn project_named(word: &str, projects: &[Project]) -> Option<usize> {
     let lower = word.to_lowercase();
-    projects.iter().position(|project| {
-        project.keyword.as_deref() == Some(lower.as_str())
-            || project.name.to_lowercase().replace(' ', "-") == lower
+    one_named(projects.iter().map(|p| {
+        let keyword = p.keyword.as_deref() == Some(lower.as_str());
+        Fit::of(keyword, &p.name, &p.other_names, |n| {
+            n.replace(' ', "-") == lower
+        })
+    }))
+}
+
+/// How words fit a project.
+#[derive(Clone, Copy, PartialEq)]
+enum Fit {
+    Keyword,
+    Name,
+    OtherName,
+    No,
+}
+
+impl Fit {
+    /// `is` takes a name in lower case.
+    fn of(keyword: bool, name: &str, other_names: &[String], is: impl Fn(&str) -> bool) -> Self {
+        if keyword {
+            Self::Keyword
+        } else if is(&name.to_lowercase()) {
+            Self::Name
+        } else if other_names.iter().any(|n| is(&n.to_lowercase())) {
+            Self::OtherName
+        } else {
+            Self::No
+        }
+    }
+}
+
+/// The project that words name. Another name that is also a name of a second
+/// project names neither; a keyword is one project's own.
+fn one_named(fits: impl Iterator<Item = Fit>) -> Option<usize> {
+    let fits: Vec<Fit> = fits.collect();
+    let first = |fit| fits.iter().position(|f| *f == fit);
+    let Some(other) = first(Fit::OtherName) else {
+        return fits.iter().position(|f| *f != Fit::No);
+    };
+    first(Fit::Keyword).or_else(|| {
+        let alone = fits.iter().filter(|f| **f != Fit::No).count() == 1;
+        alone.then_some(other)
     })
 }
 
@@ -776,8 +818,8 @@ pub fn candidates(text: &str) -> Vec<Candidate> {
     picked
 }
 
-/// What a heading gives the tasks under it: the project it names, by name
-/// or keyword (an index into `projects`), or else a tag of its words.
+/// What a heading gives the tasks under it: the project it names, by a name
+/// or its keyword (an index into `projects`), or else a tag of its words.
 #[derive(Debug, PartialEq)]
 pub enum Context {
     Project(usize),
@@ -787,12 +829,12 @@ pub enum Context {
 pub fn heading_context(heading: &str, projects: &[Project]) -> Option<Context> {
     let slug = tag_slug(heading);
     let lower = heading.to_lowercase();
-    let named = projects.iter().position(|project| {
-        project.name.to_lowercase() == lower
-            || (!slug.is_empty()
-                && (project.keyword.as_deref() == Some(slug.as_str())
-                    || tag_slug(&project.name) == slug))
-    });
+    let named = one_named(projects.iter().map(|p| {
+        let keyword = !slug.is_empty() && p.keyword.as_deref() == Some(slug.as_str());
+        Fit::of(keyword, &p.name, &p.other_names, |n| {
+            n == lower || (!slug.is_empty() && tag_slug(n) == slug)
+        })
+    }));
     match named {
         Some(index) => Some(Context::Project(index)),
         None if slug.is_empty() => None,
@@ -833,10 +875,12 @@ mod tests {
             Project {
                 name: "Work".into(),
                 keyword: Some("work".into()),
+                other_names: vec![],
             },
             Project {
                 name: "Home Renovation".into(),
                 keyword: None,
+                other_names: vec![],
             },
         ]
     }
@@ -1628,6 +1672,47 @@ mod tests {
                 (r.title.as_str(), r.project, r.location.as_deref()),
                 (title, project, place),
                 "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn another_name_names_a_project_only_when_no_second_one_has_it() {
+        let project = |name: &str, keyword: Option<&str>, others: &[&str]| Project {
+            name: name.into(),
+            keyword: keyword.map(String::from),
+            other_names: others.iter().map(|n| n.to_string()).collect(),
+        };
+        let projects = [
+            project("Home Renovation", None, &["The Loft", "Кухня", "Shed"]),
+            project("Garden", None, &["shed", "Plot"]),
+            project("Allotment", Some("plot"), &[]),
+            project("Loft Club", None, &["Garden"]),
+        ];
+        for (line, wanted) in [
+            ("Buy tiles #the-loft", Some(0)),
+            ("Buy tiles @THE-LOFT", Some(0)),
+            ("Buy tiles @ the loft", Some(0)),
+            ("Buy tiles @ кухня", Some(0)),
+            ("Buy tiles #loft", None),
+            ("Buy tiles #shed", None),
+            ("Buy tiles @ Shed", None),
+            ("Buy tiles #garden", None),
+            ("Buy tiles #plot", Some(2)),
+        ] {
+            let parsed = parse_line(line, TUESDAY, None, &projects);
+            assert_eq!(parsed.project, wanted, "{line}");
+        }
+        for (heading, wanted) in [
+            ("The loft!", Context::Project(0)),
+            ("Кухня", Context::Project(0)),
+            ("Shed", Context::Tag("shed".into())),
+            ("Plot", Context::Project(2)),
+        ] {
+            assert_eq!(
+                heading_context(heading, &projects),
+                Some(wanted),
+                "{heading}"
             );
         }
     }

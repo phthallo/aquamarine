@@ -2,6 +2,7 @@
 //! provider push Rails' `Synced` enqueues is not ported yet (see
 //! docs/server-routes.md).
 use aquamarine_core::api::projects::Project;
+use aquamarine_core::identity;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -44,7 +45,7 @@ pub fn router() -> Router<AppState> {
 pub(crate) const COLORS: &[&str] = &["gray", "blue", "teal", "green", "amber", "rose", "violet"];
 
 pub(crate) const COLUMNS: &str =
-    "id, name, color, keyword, page_id, position, archived_at, updated_at";
+    "id, name, color, keyword, other_names, page_id, position, archived_at, updated_at";
 
 /// A project as stored, or as a request left it before validation.
 #[derive(Clone, FromRow)]
@@ -53,6 +54,7 @@ pub(crate) struct Stored {
     pub(crate) name: Option<String>,
     pub(crate) color: Option<String>,
     pub(crate) keyword: Option<String>,
+    other_names: Vec<String>,
     pub(crate) page_id: Option<Uuid>,
     position: i32,
     pub(crate) archived_at: Option<NaiveDateTime>,
@@ -69,6 +71,7 @@ impl Stored {
             &self.name,
             &self.color,
             &self.keyword,
+            &self.other_names,
             self.page_id,
             self.position,
             self.archived_at,
@@ -76,6 +79,7 @@ impl Stored {
             &other.name,
             &other.color,
             &other.keyword,
+            &other.other_names,
             other.page_id,
             other.position,
             other.archived_at,
@@ -88,6 +92,7 @@ impl Stored {
             name: self.name.clone().unwrap_or_default(),
             color: self.color.clone().unwrap_or_default(),
             keyword: self.keyword.clone(),
+            other_names: self.other_names.clone(),
             page_id: self.page_id.map(|id| id.to_string()),
             position: self.position.into(),
             archived_at: self.archived_at.map(|at| time::json(at, zone)),
@@ -134,6 +139,15 @@ impl Stored {
         {
             errors.push("Keyword is too long (maximum is 40 characters)".to_string());
         }
+        if self.other_names.len() > identity::MAX_OTHER_NAMES {
+            errors.push(format!(
+                "Other names are too many (maximum is {})",
+                identity::MAX_OTHER_NAMES
+            ));
+        }
+        if self.other_names.iter().any(|n| n.chars().count() > 80) {
+            errors.push("Other names are too long (maximum is 80 characters)".to_string());
+        }
         if keyword_taken {
             errors.push("Keyword has already been taken".to_string());
         }
@@ -145,7 +159,7 @@ impl Stored {
     }
 
     /// `project_params`: name, color, keyword (stripped, lowercased, nil
-    /// when blank) and a page of this workspace.
+    /// when blank), other names and a page of this workspace.
     pub(crate) async fn assign(
         &mut self,
         params: &Params,
@@ -158,6 +172,11 @@ impl Stored {
         if let Some(keyword) = p.keyword.sent() {
             self.keyword = params::filled(keyword).map(|k| params::strip(&k).to_lowercase());
         }
+        if let Some(names) = p.other_names.sent() {
+            self.other_names = names.unwrap_or_default();
+        }
+        let own = self.name.as_deref().unwrap_or_default();
+        self.other_names = identity::clean_other_names(&self.other_names, own);
         if let Some(page) = p.page_id.sent() {
             self.page_id = match params::filled(page) {
                 Some(id) => Some(page_of(conn, account_id, &Value::String(id)).await?),
@@ -175,6 +194,7 @@ struct ProjectPatch {
     name: Patch<String>,
     color: Patch<String>,
     keyword: Patch<String>,
+    other_names: Patch<Vec<String>>,
     page_id: Patch<String>,
 }
 
@@ -233,6 +253,7 @@ pub(crate) async fn save(
         ("name", project.name != before.name),
         ("color", project.color != before.color),
         ("keyword", project.keyword != before.keyword),
+        ("other_names", project.other_names != before.other_names),
         ("page_id", project.page_id != before.page_id),
         ("archived_at", project.archived_at != before.archived_at),
     ]
@@ -246,7 +267,7 @@ pub(crate) async fn save(
     }
     let row = sqlx::query(&format!(
         "UPDATE projects SET name = $2, color = $3, keyword = $4, page_id = $5, position = $6, \
-         archived_at = $7, updated_at = $8 WHERE id = $1 RETURNING {COLUMNS}"
+         archived_at = $7, updated_at = $8, other_names = $9 WHERE id = $1 RETURNING {COLUMNS}"
     ))
     .bind(project.id)
     .bind(&project.name)
@@ -256,6 +277,7 @@ pub(crate) async fn save(
     .bind(project.position)
     .bind(project.archived_at)
     .bind(time::now())
+    .bind(&project.other_names)
     .fetch_one(&mut *conn)
     .await?;
     Ok(Stored::from(&row)?)
@@ -356,6 +378,7 @@ async fn build(
         name: None,
         color: Some("blue".into()),
         keyword: None,
+        other_names: Vec::new(),
         page_id: None,
         position: i32::try_from(count).unwrap_or(i32::MAX),
         archived_at: None,
@@ -374,8 +397,8 @@ async fn insert(
 ) -> Result<Stored, ApiError> {
     project.validate(conn, account_id).await?;
     let row = sqlx::query(&format!(
-        "INSERT INTO projects (id, account_id, name, color, keyword, page_id, position, created_at, updated_at) \
-         VALUES ($8, $1, $2, $3, $4, $5, $6, $7, $7) RETURNING {COLUMNS}"
+        "INSERT INTO projects (id, account_id, name, color, keyword, page_id, position, created_at, updated_at, other_names) \
+         VALUES ($8, $1, $2, $3, $4, $5, $6, $7, $7, $9) RETURNING {COLUMNS}"
     ))
     .bind(account_id)
     .bind(&project.name)
@@ -385,6 +408,7 @@ async fn insert(
     .bind(project.position)
     .bind(time::now())
     .bind(project.id)
+    .bind(&project.other_names)
     .fetch_one(&mut *conn)
     .await?;
     let project = Stored::from(&row)?;
@@ -405,6 +429,7 @@ pub(crate) async fn create_named(
         name: Some(name.into()),
         color: Some("blue".into()),
         keyword: None,
+        other_names: Vec::new(),
         page_id: None,
         position,
         archived_at: None,

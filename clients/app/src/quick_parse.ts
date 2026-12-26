@@ -59,14 +59,14 @@ export type Reading = Intent & { score: number };
 export interface ReadContext {
   today: string;
   order: DateOrder;
-  projects: { id: string; name: string; keyword: string | null }[];
+  projects: { id: string; name: string; keyword: string | null; other_names: string[] }[];
   // Unset: the device's zone, as elsewhere in the app.
   zone?: string | undefined;
 }
 
 export function readContext(store: Store): ReadContext {
   const zone = store.timezone;
-  const projects = [...store.projects.values()].filter((p) => !p.archived_at).map((p) => ({ id: p.id, name: p.name, keyword: p.keyword ?? null }));
+  const projects = [...store.projects.values()].filter((p) => !p.archived_at).map((p) => ({ id: p.id, name: p.name, keyword: p.keyword ?? null, other_names: p.other_names ?? [] }));
   return { today: dayOf(new Date(), zone), order: dateOrder(store.pref("date_format")), projects, zone };
 }
 

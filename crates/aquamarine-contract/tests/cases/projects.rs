@@ -11,6 +11,7 @@ pub const CASES: &[Case] = &[
     case("projects/create", create),
     case("projects/update", update),
     case("projects/keyword-is-unique", keyword_unique),
+    case("projects/other-names", other_names),
     case("projects/archive-and-restore", archive),
     case("projects/reorder", reorder),
     case("projects/show-and-destroy", show_and_destroy),
@@ -157,6 +158,71 @@ fn keyword_unique(env: &Env) -> Outcome {
             json!({ "name": "Garden", "keyword": "garden" }),
         )?
         .same("/keyword", json!("garden"))
+}
+
+/// A project's other names are kept once, name it in a capture and in
+/// `about`, and name nothing when a second project has the same one.
+fn other_names(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let kept = json!(["The Loft", "Кухня"]);
+    let made = ws.post(
+        "/projects",
+        json!({ "name": "Home Renovation",
+            "other_names": [" The  Loft", "", "the loft", "HOME renovation", "Кухня"] }),
+    )?;
+    env.expect(&made, "projects_create")?;
+    made.same("/other_names", kept.clone())?;
+    let home = made.at("/id").as_str().unwrap_or_default().to_string();
+    let path = format!("/projects/{home}");
+    let twenty: Vec<String> = (0..20).map(|n| format!("Name {n}")).collect();
+    let mut more = twenty.clone();
+    more.push("One more".into());
+    ws.patch(&path, json!({ "other_names": more }))?
+        .refused(422, "Other names are too many (maximum is 20)")?;
+    ws.patch(&path, json!({ "other_names": ["é".repeat(81)] }))?
+        .refused(422, "Other names are too long (maximum is 80 characters)")?;
+    ws.patch(&path, json!({ "color": "rose" }))?
+        .same("/other_names", kept)?;
+    let renamed = ws.patch(&path, json!({ "name": "the loft" }))?;
+    renamed.same("/other_names", json!(["Кухня"]))?;
+    ws.patch(
+        &path,
+        json!({ "name": "Home Renovation", "other_names": ["The Loft", "Shed"] }),
+    )?
+    .same("/other_names", json!(["The Loft", "Shed"]))?;
+
+    let garden = ws.create(
+        "/projects",
+        json!({ "name": "Garden", "other_names": ["shed"] }),
+    )?;
+    let captured = |text: &str| -> Result<Value, String> {
+        let made = ws.post("/captures", json!({ "text": text }))?;
+        Ok(made.at("/tasks/0/project_id").clone())
+    };
+    for (text, project) in [
+        ("Buy tiles #the-loft", json!(home)),
+        ("The loft:\n- buy paint", json!(home)),
+        ("Buy nails #shed", Value::Null),
+    ] {
+        let found = captured(text)?;
+        if found != project {
+            return Err(format!("{text:?} went to {found}"));
+        }
+    }
+    ws.get("/about?ref=the%20loft")?
+        .same("/record/id", json!(home))?;
+    let several = ws.get("/about?ref=SHED")?;
+    let mut ids = several.pluck("/candidates", "id");
+    ids.sort_by_key(|id| id.to_string());
+    let mut wanted = vec![json!(home), json!(garden)];
+    wanted.sort_by_key(|id| id.to_string());
+    if ids != wanted {
+        return Err(format!("candidates: {}", several.at("")));
+    }
+    ws.patch(&path, json!({ "other_names": twenty }))?
+        .same("/other_names", json!(twenty))?;
+    ws.patch(&path, json!({ "other_names": null }))?
+        .same("/other_names", json!([]))
 }
 
 fn page(ws: &Workspace, title: &str) -> Result<Uuid, String> {
