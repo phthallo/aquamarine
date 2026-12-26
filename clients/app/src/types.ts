@@ -155,6 +155,18 @@ export interface CalendarEvent {
   google_sync?: "synced" | "pending" | "refused" | "repeating" | "encrypted" | "not_sent" | undefined;
 }
 
+// The note a member chose as agent instructions, and `text`: exactly what
+// their outside agents would get of it, whether approved or not.
+export interface AgentInstructionsPanel {
+  note: string | null;
+  title: string | null;
+  state: "none" | "encrypted" | "archived" | "empty" | "not_approved" | "changed" | "approved";
+  text: string | null;
+  digest: string | null;
+  // `text` holds only the start of the note.
+  cut: boolean;
+}
+
 // A calendar subscribed to by ICS or webcal link. The link itself is never
 // sent back, only its host.
 export interface CalendarFeed {

@@ -13,6 +13,7 @@ import { CORE, keysFor } from "../../collection_keys";
 import { hostFor } from "../../extensions/hosts";
 import { confirm } from "../confirm";
 import { openExternal } from "../../platform";
+import { AgentInstructions } from "./agent_instructions";
 import { AccessFields, accessWords, edited, LevelControl, reachesNothing } from "./agent_access";
 import { removeItem, Row, Secret, SettingsList, SwitchRow, undoAdd, useLoad, usePaging } from "./row";
 
@@ -250,6 +251,7 @@ export function Devices(props: { store: Store }) {
     <>
       <div class="group">
         <h2>Apps and tokens</h2>
+        <AgentInstructions store={props.store} />
         <SettingsList items={list() && apps()} error={error()} retry={load} empty="No device tokens" label="Apps and tokens">{(d) => d.access ? (
           <details class="agent">
             <summary ref={own(d)}>

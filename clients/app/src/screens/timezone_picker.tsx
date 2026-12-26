@@ -1,5 +1,6 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal } from "solid-js";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
+import { SearchList } from "~/ui/search-list";
 import { timezoneOptions } from "../preference_fields.js";
 import { etcZoneLabel } from "../zone";
 
@@ -12,8 +13,6 @@ function offsetOf(zone: string) {
     return "";
   }
 }
-
-const fold = (s: string) => s.toLowerCase().replace(/[_/\s]+/g, " ").trim();
 
 // Chromium and Node list some zones by their old IANA names.
 const RENAMED: Record<string, string> = {
@@ -33,93 +32,20 @@ const RENAMED: Record<string, string> = {
 // "new york" or "gmt+10".
 export function TimezonePicker(props: { value: string; onChange: (zone: string) => void; label: string; title?: string; class?: string; id?: string | undefined }) {
   const [open, setOpen] = createSignal(false);
-  const [query, setQuery] = createSignal("");
-  const [active, setActive] = createSignal(0);
   const zones = createMemo(() => timezoneOptions(props.value).map(([value, name]: [string, string]) => {
-    const offset = offsetOf(value);
+    const hint = offsetOf(value);
     const label = etcZoneLabel(value) ?? name;
-    return { value, label, offset, text: fold(`${label} ${name} ${RENAMED[value] || ""} ${offset}`) };
+    return { value, label, hint, text: `${label} ${name} ${RENAMED[value] || ""} ${hint}` };
   }));
-  const shown = createMemo(() => {
-    const words = fold(query()).split(" ").filter(Boolean);
-    return words.length ? zones().filter((z) => words.every((w) => z.text.includes(w))) : zones();
-  });
-  let list: HTMLUListElement | undefined;
-  const listId = `tz-list-${Math.random().toString(36).slice(2, 8)}`;
-
-  function show(next: boolean) {
-    setOpen(next);
-    if (!next) return;
-    setQuery("");
-    const at = zones().findIndex((z) => z.value === props.value);
-    setActive(Math.max(0, at));
-    queueMicrotask(() => scrollTo(active()));
-  }
-  function scrollTo(i: number) {
-    list?.querySelector(`[data-index="${i}"]`)?.scrollIntoView?.({ block: "nearest" });
-  }
-  function move(by: number) {
-    const n = shown().length;
-    if (!n) return;
-    const next = Math.min(n - 1, Math.max(0, active() + by));
-    setActive(next);
-    scrollTo(next);
-  }
-  function choose(zone: string) {
-    props.onChange(zone);
-    setOpen(false);
-  }
-  function keydown(e: KeyboardEvent) {
-    if (e.key === "ArrowDown") { e.preventDefault(); move(1); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); move(-1); }
-    else if (e.key === "PageDown") { e.preventDefault(); move(10); }
-    else if (e.key === "PageUp") { e.preventDefault(); move(-10); }
-    else if (e.key === "Enter") {
-      e.preventDefault();
-      const zone = shown()[active()];
-      if (zone) choose(zone.value);
-    }
-  }
   const current = () => zones().find((z) => z.value === props.value);
 
   return (
-    <Popover open={open()} onOpenChange={show} placement="bottom-start">
+    <Popover open={open()} onOpenChange={setOpen} placement="bottom-start">
       <PopoverTrigger as="button" type="button" id={props.id} class={`tz-trigger ${props.class || ""}`} aria-label={props.label} title={props.title || props.label}>
         <span class="name">{current()?.label || etcZoneLabel(props.value) || props.value}</span>
       </PopoverTrigger>
       <PopoverContent class="tz-picker" trapFocus>
-        <input
-          type="search"
-          enterkeyhint="search"
-          class="tz-search"
-          role="combobox"
-          aria-label={`Search ${props.label.toLowerCase()}`}
-          aria-expanded="true"
-          aria-controls={listId}
-          aria-activedescendant={shown()[active()] ? `${listId}-${active()}` : undefined}
-          placeholder="Search city or offset"
-          autofocus
-          value={query()}
-          onInput={(e) => { setQuery(e.currentTarget.value); setActive(0); if (list) list.scrollTop = 0; }}
-          onKeyDown={keydown}
-        />
-        <ul class="tz-list" role="listbox" id={listId} aria-label={props.label} ref={list}>
-          <For each={shown()}>{(z, i) => (
-            <li
-              role="option"
-              id={`${listId}-${i()}`}
-              data-index={i()}
-              aria-selected={z.value === props.value}
-              classList={{ active: i() === active() }}
-              onPointerMove={() => setActive(i())}
-              onClick={() => choose(z.value)}
-            >
-              <span class="name">{z.label}</span>
-              <span class="offset">{z.offset}</span>
-            </li>
-          )}</For>
-        </ul>
-        <Show when={!shown().length}><p class="tz-empty">No matching timezone</p></Show>
+        <SearchList open={open()} label={props.label} placeholder="Search city or offset" empty="No matching timezone" options={zones()} value={props.value} onChoose={(zone) => { props.onChange(zone); setOpen(false); }} />
       </PopoverContent>
     </Popover>
   );

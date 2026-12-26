@@ -48,7 +48,8 @@ use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::Ws;
 use crate::routes::{
-    about, activity, agents, client_ids, extensions, mcp_oauth, notifications, workflows,
+    about, activity, agent_instructions, agents, client_ids, extensions, mcp_oauth, notifications,
+    workflows,
 };
 use crate::{ApiError, AppState, params, preferences, time};
 
@@ -172,6 +173,13 @@ impl Caller {
         if !listing.is_empty() {
             text.push_str("\n\n");
             text.push_str(listing.trim_end());
+        }
+        if self.allowed("read:notes")
+            && let Some(block) =
+                agent_instructions::approved(&self.state.pool, self.account.id, self.user.id).await
+        {
+            text.push_str("\n\n");
+            text.push_str(&block);
         }
         Ok(text)
     }

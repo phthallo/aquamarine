@@ -240,6 +240,10 @@ uncovered list: Rust answers its two 403 refusals, then 501.
 - [x] POST /api/v1/settings/passkeys/options
 - [x] GET /api/v1/settings/sign_in_methods (new in Rust:
   `src/routes/settings_sign_in.rs`; case `settings/sign-in-methods`)
+- [x] GET, PUT /api/v1/settings/agent_instructions, POST
+  /api/v1/settings/agent_instructions/approval (Rust only, for the app's own
+  session: the note chosen as agent instructions, the block that MCP clients
+  would get of it, and its approval by digest; cases `agent-instructions/*`)
 - [x] GET /api/v1/settings/devices
 - [x] POST /api/v1/settings/devices (without `key_token`)
 - [x] DELETE /api/v1/settings/devices/:id

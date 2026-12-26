@@ -25,6 +25,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::about;
+use super::agent_instructions;
 use super::ai::{self, blocks};
 use super::extension_records as records;
 use super::extensions::{self, CORE, Install};
@@ -1173,6 +1174,7 @@ async fn redact_ai_history(
         .bind(account)
         .execute(&mut *tx)
         .await?;
+        agent_instructions::forget_account(tx, account).await?;
         sqlx::query(
             "UPDATE pages SET meeting_record = NULL \
              WHERE account_id = $1 AND meeting_record IS NOT NULL",

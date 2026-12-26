@@ -41,7 +41,7 @@ describe("sign-in and devices", () => {
     expect(tokens.open).toBe(false);
     expect(labels(tokens)).toEqual(["People", "Personal"]);
     // The tokens the member made are listed above, without the extensions'.
-    const made = [...groups[0].querySelectorAll(".row > div > label")].filter((l) => !l.closest(".token-group, .share-context")).map((l) => l.textContent);
+    const made = [...groups[0].querySelectorAll(".row > div > label")].filter((l) => !l.closest(".token-group, .share-context, .agent-instructions")).map((l) => l.textContent);
     expect(made).toEqual(["Laptop"]);
     store.stop();
   });
