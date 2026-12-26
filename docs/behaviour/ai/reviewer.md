@@ -94,7 +94,7 @@ On Auto each hold is the Reviewer's own applied change (`needs_hold`), filed und
 
 "Restore" on a held card and "Undo" in Activity do the same: they delete the hold. The set waits in Needs you again and counts again. Putting a set back does not lower the Reviewer's level, unlike undoing a change a workflow on Auto saved without asking ([workflows](../workflows.md#what-moves-a-level)).
 
-The Reviewer never accepts or dismisses a change. A held set is decided by the member after "Restore", with the card's usual buttons ("Add" or "Accept all", and "Dismiss"). On a card that shows a merged set, the accept button and "Dismiss" decide the changes of both sets, and "Restore" on the card's "Includes <agent>'s change." line separates the merged set into its own card again.
+The Reviewer never accepts or dismisses a change. A held set is decided by the member after "Restore", with the card's usual buttons ("Add" or "Accept 3", and "Dismiss"). On a card that shows a merged set, the accept button and "Dismiss" decide the changes of both sets, and "Restore" on the card's "Includes <agent>'s change." line separates the merged set into its own card again.
 
 ## What Needs you shows
 

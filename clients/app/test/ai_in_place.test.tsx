@@ -133,7 +133,7 @@ describe("AI changes in place", () => {
     const older = vi.fn();
     undoNote("Older change", older);
     const set = document.querySelector<HTMLElement>(".ai-answer .ai-group")!;
-    fireEvent.click(button(set, "Add all"), { detail: 1 });
+    fireEvent.click(button(set, "Add 2"), { detail: 1 });
     await waitFor(() => expect(button(set, "Undo all")).toBeTruthy());
 
     const offline = vi.spyOn(store.api, "decideAiActions").mockRejectedValueOnce(new TypeError("fetch failed"));
@@ -470,9 +470,10 @@ describe("AI changes in place", () => {
     fireEvent.click(button(bar, "Add 1"));
     await waitFor(() => expect(server.state.events.map((e: any) => e.title)).toEqual(["Reading"]));
     await waitFor(() => expect(store.ai.proposals.map((a) => a.id)).toEqual(["a1", "a3", "a4"]));
-    // One of the two left is still to come, so the buttons stay as they were.
+    // One of the two left is still to come, so the buttons stay as they were,
+    // and the follow-up can only be added with the passed event it uses.
     expect(notice()).toBe("Dentist has passed.");
-    expect(decide()).toEqual(["Add all", "Dismiss all"]);
+    expect(decide()).toEqual(["Add 2", "Dismiss all"]);
     expect(bar.querySelector(":scope > .ai-decide")!.hasAttribute("data-passed")).toBe(false);
     store.stop();
   });
@@ -481,7 +482,7 @@ describe("AI changes in place", () => {
     const event = (id: string, title: string) => ({ id, run_id: "new", created_at: "2026-11-01T10:00:00Z", tool: "events_create", summary: `Add event “${title}”`, arguments: { title, starts_at: "2026-11-02T10:00:00Z", ends_at: "2026-11-02T11:00:00Z" } });
     const { store } = await ask("calendar", [event("a1", "Dentist"), event("a2", "Reading")], { server: { today: isoDate(new Date()) }, fail: { a2: "calendar is full" } });
     const bar = content().querySelector<HTMLElement>(".ai-proposal-bar")!;
-    fireEvent.click(button(bar, "Add all"));
+    fireEvent.click(button(bar, "Add 2"));
     await waitFor(() => expect(bar.querySelector(".ai-bulk")?.textContent).toContain("1 failed: calendar is full"));
     expect(button(bar, "Try again")).toBeUndefined();
     expect([button(bar, "Add"), button(bar, "Dismiss")].every(Boolean)).toBe(true);
@@ -510,7 +511,7 @@ describe("AI changes in place", () => {
     const card = bar.querySelector<HTMLElement>(".ai-group")!;
     expect(card.querySelector(".uc-label")!.textContent).toBe("Add 2 tasks");
     fireEvent.change(card.querySelector<HTMLTextAreaElement>('.ai-item [aria-label="Title"]')!, { target: { value: "Pay rent by Friday" } });
-    fireEvent.click(button(card, "Add all"));
+    fireEvent.click(button(card, "Add 2"));
     await wait(100);
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pay rent by Friday", "Call landlord"]);
     expect(card.querySelector(".uc-label")!.textContent).toBe("2 tasks added");
@@ -582,7 +583,7 @@ describe("AI changes in place", () => {
     fireEvent.click(tick("Tip driver"));
     expect(tick("Book taxi").checked).toBe(true);
     fireEvent.click(tick("Book taxi"));
-    fireEvent.click(button(card, "Accept 1"));
+    fireEvent.click(button(card, "Add 1"));
     await wait(100);
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pack bags"]);
     expect(ai.requests.find((r: any) => r.path === "/ai/actions/batch")!.body).toEqual({ ids: ["a1"], decision: "accept", together: true });
@@ -687,7 +688,7 @@ describe("AI changes in place", () => {
     const sheet = await waitFor(() => document.querySelector<HTMLElement>(".uc-sheet") ?? Promise.reject(new Error("no sheet")));
     expect(sheet.querySelectorAll(".ai-item")).toHaveLength(12);
     expect(sheet.querySelector('.ai-more[aria-expanded="true"]')).toBeNull();
-    expect(button(sheet, "Accept all")).toBeTruthy();
+    expect(button(sheet, "Accept 12")).toBeTruthy();
     store.stop();
   });
 
@@ -702,7 +703,7 @@ describe("AI changes in place", () => {
     const group = document.querySelector<HTMLElement>(".ai-answer .ai-group")!;
     expect(group.querySelector(".ai-to-rows")!.textContent).toBe("3 tasks below");
     expect(group.querySelector(".ai-items, .ai-decide")).toBeNull();
-    fireEvent.click(button(content(), "Add all"));
+    fireEvent.click(button(content(), "Add 3"));
     await wait(100);
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pack bags", "Water plants"]);
     const status = content().querySelector<HTMLElement>(".ai-bulk")!;

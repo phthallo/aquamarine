@@ -12,7 +12,7 @@ Export needs the server to be reachable, except the Markdown export of an encryp
 
 The user opens Settings, then "Data", and presses "Download" on "Notes as Markdown". The button reads "Preparing" for a moment. On the web, the browser saves a file named like "my-notes-2026-11-11.zip". In the desktop app, a save dialog titled "Save export" opens with that name; the user picks a place and confirms. A status note says "Saved my-notes-2026-11-11.zip". Opening the zip shows one Markdown file per note, in folders named after the note's parents.
 
-For import, the user presses "Choose files" and picks a Notion export zip. The button reads "Reading" while this device reads the zip, then the dialog "Import from Notion" opens. Its first line sums up the rows, such as "Add 14 notes", with "Add all" and "Dismiss all". Below it each row has a checkbox, the note's title and, in muted text, where it goes ("Work › Plans"). A last line reads "3 already here · 1 skipped" with "Show skipped". The user unticks two notes; the button now reads "Accept 12". They press it, the dialog closes, and a status note says "Added 12 notes" with "Undo". The new notes are in the notes tree.
+For import, the user presses "Choose files" and picks a Notion export zip. The button reads "Reading" while this device reads the zip, then the dialog "Import from Notion" opens. Its first line sums up the rows, such as "Add 14 notes", with "Add 14" and "Dismiss all". Below it each row has a checkbox, the note's title and, in muted text, where it goes ("Work › Plans"). A last line reads "3 already here · 1 skipped" with "Show skipped". The user unticks two notes; the button now reads "Add 12". They press it, the dialog closes, and a status note says "Added 12 notes" with "Undo". The new notes are in the notes tree.
 
 ## The interaction, event by event
 
@@ -30,7 +30,7 @@ stateDiagram-v2
     Reading --> Idle: nothing new (note)
     Reading --> Review: "Import from <app>" dialog
     Review --> Idle: Dismiss all, Escape or close (nothing written)
-    Review --> Writing: Add all or Accept N
+    Review --> Writing: Add N
     Writing --> Added: note "Added …" with Undo
     Writing --> Idle: refused (error note, Retry when part was written)
     Added --> Idle: Undo (everything added is taken back)
@@ -69,7 +69,7 @@ If nothing is left to add, no dialog opens: a note says "Nothing new. N already 
 
 ### The dialog
 
-The dialog lists one row per note, project, task, routine and workflow, and every row starts ticked. A folder the import makes is not a row: it is made when a note in it is kept. A note inside another imported note (at any depth), or a task in an imported project, depends on it: unticking the parent unticks it, and ticking it ticks the parent. The button reads "Add all" while everything is ticked and "Accept N" otherwise; it is disabled when nothing is ticked. "Dismiss all", Escape and the close button close the dialog and write nothing. Rows are 44 px tall. On a narrow window the dialog fills the screen.
+The dialog lists one row per note, project, task, routine and workflow, and every row starts ticked. A folder the import makes is not a row: it is made when a note in it is kept. A note inside another imported note (at any depth), or a task in an imported project, depends on it: unticking the parent unticks it, and ticking it ticks the parent. The button counts the ticked rows, "Add 12"; it is disabled when nothing is ticked. "Dismiss all", Escape and the close button close the dialog and write nothing. Rows are 44 px tall. On a narrow window the dialog fills the screen.
 
 ### Writing
 

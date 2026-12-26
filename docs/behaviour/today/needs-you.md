@@ -133,7 +133,7 @@ Edit changes the text and nothing else: "Done" saves it and "Restore draft" brin
 
 **One filled button.** The page has one filled (primary) button: the accept of the card in focus, or of the first card when none has focus. On a card whose time has passed it is "Dismiss" instead. Every other accept is outlined. The filled button moves as focus moves (`J`, `K`, Tab, a click).
 
-The small suggestions ("Tasks from your journal", "Entries to file", "Suggestions to answer", "Workflows to run") show 3 rows, then a quiet link "Show N more" that shows the rest. With two or more rows waiting, the heading of "Tasks from your journal" and "Entries to file" has "Add all" and "Dismiss all", which act on every waiting row, one after the other. A row once added or filed stays in its place as a quiet line, "Added “<title>”" or "Filed “<title>” in <place>", with "Undo", which deletes the task or takes the entry back out of the place it was filed.
+The small suggestions ("Tasks from your journal", "Entries to file", "Suggestions to answer", "Workflows to run") show 3 rows, then a quiet link "Show N more" that shows the rest. With two or more rows waiting, the heading of "Tasks from your journal" and "Entries to file" has "Add 3" and "Dismiss all", which act on every waiting row, one after the other. A row once added or filed stays in its place as a quiet line, "Added “<title>”" or "Filed “<title>” in <place>", with "Undo", which deletes the task or takes the entry back out of the place it was filed.
 
 With nothing waiting the tab shows "Nothing needs you".
 
@@ -266,7 +266,7 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
 
 - The count is of decisions, not of changes. A change set counts once however many changes it holds, so a People pages run that names two people reads "Needs you 1", as the "Add 2 tasks" set above does. The people an answer named count once, as their one card. Found tasks and entries to file are each decided on their own row, so each counts once.
 - A question stays 7 days, then it no longer counts.
-- A "Group" of two or more rows runs "Add all" in order and stops at the first error.
+- A "Group" of two or more rows adds them in order and stops at the first error.
 - A set the AI bar and this tab both show is the same set: deciding it in one removes it from the other.
 
 ## Open questions and verification

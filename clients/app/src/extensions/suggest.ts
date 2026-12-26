@@ -4,7 +4,7 @@
 // never sees one.
 import type { Store } from "../store";
 import type { AiAction } from "../types";
-import { acceptVerb } from "../ai_session";
+import { acceptVerb, countVerbs } from "../ai_session";
 import { fmtDayLabel, fmtFullDate, isoDate, localDay } from "../format";
 import { linkPill } from "../links";
 import { heldReason } from "~/ui/proposal-row";
@@ -44,7 +44,7 @@ export interface Row {
   named: string;
   label: string;
 }
-export interface FrameSlot { slot: number; at: string | null; items: Row[]; ids: string[]; label: string }
+export interface FrameSlot { slot: number; at: string | null; items: Row[]; ids: string[]; label: string; accept: string }
 
 const FIELD = /^[a-z][a-z0-9_]{0,40}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -120,6 +120,7 @@ export async function suggestedRows(store: Store, extensionId: string, slots: (S
       }
     })());
 
+    const verbs = new Map<string, string>();
     const rowOf = async (a: AiAction): Promise<Row | null> => {
       const kindOf = tools.get(a.tool)!.action;
       const open = a.status === "proposed";
@@ -173,7 +174,9 @@ export async function suggestedRows(store: Store, extensionId: string, slots: (S
       const others = part(await withOthers(data), old && await withOthers(old));
       const sameLinks = !old || !slot.refs || list(old[slot.refs]).join() === list(data[slot.refs]).join();
       const what = { new: "Suggested", change: "Suggested change", delete: "Suggested deletion", done: "Saved", deleted: "Deleted" }[mode];
-      const verb = acceptVerb(a);
+      // What is still to come can't be logged yet.
+      const verb = acceptVerb(a) === "Log" && date > today ? "Add" : acceptVerb(a);
+      verbs.set(a.id, verb);
       return {
         id: a.id, mode, entry, date,
         kind: part(kind, old && kindIn(old)),
@@ -184,8 +187,7 @@ export async function suggestedRows(store: Store, extensionId: string, slots: (S
         links: await linksOf(data),
         ...(sameLinks ? {} : { linksWas: (await linksOf(old!)).map((l) => l.text).join(", ") }),
         note: (open && refused.get(a.id)) || heldReason(a),
-        // What is still to come can't be logged yet.
-        accept: mode === "new" ? `${verb === "Log" && date > today ? "Add" : verb} ${nouns[valueOf(data, slot.kind)] || kind.toLowerCase()}` : mode === "change" ? "Save change" : mode === "delete" ? "Delete" : null,
+        accept: mode === "new" ? `${verb} ${nouns[valueOf(data, slot.kind)] || kind.toLowerCase()}` : mode === "change" ? "Save change" : mode === "delete" ? "Delete" : null,
         tag: null,
         named: `${kind}, ${day}`,
         label: `${what}: ${kind}, ${day}`
@@ -203,7 +205,8 @@ export async function suggestedRows(store: Store, extensionId: string, slots: (S
     if (ids.length === 1) for (const r of items) if (r.accept) r.tag = "Suggested";
     return {
       slot: n, at: slot.at ?? null, items: slot.at ? items.filter((r) => r.accept) : items, ids,
-      label: slot.at ? `${ids.length} ${ids.length === 1 ? "suggestion" : "suggestions"}` : `${ids.length} suggested changes`
+      label: slot.at ? `${ids.length} ${ids.length === 1 ? "suggestion" : "suggestions"}` : `${ids.length} suggested changes`,
+      accept: countVerbs(ids.map((id) => verbs.get(id)!))
     };
   }));
   return out.filter((s): s is FrameSlot => s !== null);

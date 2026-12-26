@@ -2340,7 +2340,7 @@ describe("settings sections", () => {
     expect(server.state.requests.some((r) => r.path === "/pages/batch")).toBe(false);
 
     dialog.querySelectorAll<HTMLInputElement>(".uc-tick")[1].click();
-    [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Accept 1")!.click();
+    [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Add 1")!.click();
     await vi.waitFor(() => expect(document.querySelector(".imp-sheet")).toBeNull());
     const sent = server.state.requests.find((r) => r.path === "/pages/batch")!.body as { pages: { id: string; title: string; body: string }[] };
     expect(sent.pages.map((p) => [p.title, p.body])).toEqual([["Ideas", "new"]]);

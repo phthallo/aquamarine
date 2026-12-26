@@ -88,7 +88,7 @@ describe("autoplan preview", () => {
     expect(sheet.querySelector(".left-for-later")!.textContent).toContain("Write the report");
 
     rows[1].click();
-    button(sheet, "Accept 1")!.click();
+    button(sheet, "Plan 1")!.click();
     await done;
 
     expect(autoplanCalls(server)[1]).toEqual(expect.objectContaining({ from: "2026-11-03", placements: [{ id: "a", scheduled_at: new Date(2026, 10, 3, 9).toISOString() }] }));
@@ -120,7 +120,7 @@ describe("autoplan preview", () => {
     expect(document.getElementById("note")!.firstChild!.textContent).toBe("Undone, except 1 task edited since.");
   });
 
-  it("lists every block in the dialog past 10, with Plan all as the one filled button", async () => {
+  it("lists every block in the dialog past 10, with the accept button as the one filled button", async () => {
     const many = Array.from({ length: 11 }, (_, i) => ({ id: `t${i}`, title: `Task ${i}`, status: "inbox", position: i, tags: [] }));
     const server = fakeServer({ tasks: many });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
@@ -131,7 +131,7 @@ describe("autoplan preview", () => {
     expect(sheet.querySelector(".uc-label")!.textContent).toBe("Plan 11 tasks");
     expect(sheet.querySelectorAll(".uc-items .plan-row")).toHaveLength(11);
     expect(button(sheet, "Review")).toBeUndefined();
-    expect([...sheet.querySelectorAll("button[data-variant=default]")].map((b) => b.textContent?.trim())).toEqual(["Plan all"]);
+    expect([...sheet.querySelectorAll("button[data-variant=default]")].map((b) => b.textContent?.trim())).toEqual(["Plan 11"]);
     button(sheet, "Dismiss all")!.click();
     await done;
   });
@@ -146,7 +146,7 @@ describe("autoplan preview", () => {
     const sheet = document.querySelector<HTMLElement>(".autoplan-sheet")!;
     expect(sheet.querySelector("p.muted")!.textContent).toBe(line);
     expect(sheet.querySelector(".uc-label")!.textContent).toBe("Plan 2 tasks");
-    button(sheet, "Plan all")!.click();
+    button(sheet, "Plan 2")!.click();
     await done;
     expect(autoplanCalls(server)[1]).toEqual(expect.objectContaining({ from: "2026-11-09", to: "2026-11-09" }));
     expect(store.tasks.get("a")!.scheduled_at).toBe(new Date(2026, 10, 9, 9).toISOString());
@@ -264,7 +264,7 @@ describe("autoplan preview", () => {
     await vi.waitFor(() => expect(dues()).toEqual(["1 h from 10 of your tasks", null, null]));
     expect(autoplanCalls(server)[1]).toEqual(expect.objectContaining({ preview: true, realistic: true }));
     sheet.querySelectorAll<HTMLInputElement>(".uc-items input.uc-tick")[2].click();
-    button(sheet, "Accept 2")!.click();
+    button(sheet, "Plan 2")!.click();
     await done;
     expect(autoplanCalls(server)[2]).toEqual(expect.objectContaining({ realistic: true }));
     expect(store.tasks.get("a")!.duration_minutes).toBe(60);

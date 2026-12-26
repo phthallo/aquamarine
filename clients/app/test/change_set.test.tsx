@@ -22,9 +22,11 @@ function buttons(actions: AiAction[]) {
 
 describe("ChangeSet", () => {
   // A set of one read "Dismiss all", as the AI bar showed it.
-  it("names its buttons for one change or for all", () => {
+  it("says on its button what accepting does and to how many", () => {
+    const done = { ...task("a3", "Water the plants"), tool: "tasks_complete" } as AiAction;
     expect(buttons([task("a1", "Call the bank")])).toEqual(["Add", "Dismiss"]);
-    expect(buttons([task("a1", "Call the bank"), task("a2", "Pay rent")])).toEqual(["Add all", "Dismiss all"]);
+    expect(buttons([task("a1", "Call the bank"), task("a2", "Pay rent")])).toEqual(["Add 2", "Dismiss all"]);
+    expect(buttons([task("a1", "Call the bank"), task("a2", "Pay rent"), done])).toEqual(["Accept 3", "Dismiss all"]);
   });
 
   // A card whose changes can be decided and can grow while it is open.
@@ -55,7 +57,7 @@ describe("ChangeSet", () => {
   ])("accepts part of a set and then the rest: %s", (_, passed) => {
     const card = open([task("a1", "Call the bank"), task("a2", "Pay rent")], passed);
     if (!passed.length) card.ticks()[1].click();
-    expect(card.accept().textContent).toBe("Accept 1");
+    expect(card.accept().textContent).toBe("Add 1");
     card.accept().click();
     expect([card.accept().textContent, card.accept().disabled]).toEqual(["Add", false]);
     card.accept().click();
@@ -108,7 +110,7 @@ describe("ChangeSet", () => {
   it("says why a long set, whose rows are in its sheet, accepts fewer than all", () => {
     const many = Array.from({ length: 11 }, (_, i) => ({ ...task(`a${i}`, `Task ${i}`), depends_on: i === 2 || i === 3 ? ["a1"] : [] }) as AiAction);
     const card = open(many, ["a1"]);
-    expect([card.accept().textContent, card.notice()]).toEqual(["Accept 8", "Leaves out 1 past event and 2 changes that use it."]);
+    expect([card.accept().textContent, card.notice()]).toEqual(["Add 8", "Leaves out 1 past event and 2 changes that use it."]);
   });
 
   it("lists every change to another server on the card, however many", () => {

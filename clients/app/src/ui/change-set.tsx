@@ -1,7 +1,7 @@
 import { createComputed, createMemo, createSignal, For, on, Show, untrack, type JSX } from "solid-js"
 
 import { TIME_PASSED } from "~/event_times"
-import { allVerb, countedVerb, doneLabel, kindsOf, kindSummary, PAST, pastOfAll, summaryText, type Verb } from "~/ai_session"
+import { doneLabel, kindsOf, kindSummary, PAST, pastOfAll, setVerb, summaryText, type Verb } from "~/ai_session"
 import { pressAccept } from "~/keep_focus"
 import { leftOutText, linked, UsesPassed, usesTexts, withUsers } from "~/linked_changes"
 import type { AiAction } from "~/types"
@@ -149,11 +149,7 @@ export function ChangeSet(props: ChangeSetProps) {
       />
     )
   }
-  const counted = () => {
-    const n = ticked().length
-    return n ? `${countedVerb(ticked())} ${n}` : countedVerb(proposed())
-  }
-  const acceptLabel = () => props.verbs?.accept ?? (foot() && proposed().length > 1 ? counted() : ticked().length !== proposed().length ? `Accept ${ticked().length}` : allVerb(proposed()))
+  const acceptLabel = () => props.verbs?.accept ?? setVerb(ticked(), proposed())
   const dismissLabel = () => props.verbs?.dismiss ?? (foot() || proposed().length === 1 ? "Dismiss" : "Dismiss all")
   const leftOut = () => {
     const out = proposed().filter((a) => unticked().has(a.id))

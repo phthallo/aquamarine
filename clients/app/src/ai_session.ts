@@ -1455,18 +1455,14 @@ export function acceptVerb(action: AiAction) {
   return verb === "Edit" ? "Apply" : verb || "Accept";
 }
 
-// The word on the button for a whole set: "Add all" when every change adds,
-// and only the verb for a set of one.
-export function allVerb(actions: AiAction[]) {
-  const verbs = new Set(actions.map(acceptVerb));
-  return `${verbs.size === 1 ? [...verbs][0] : "Accept"}${actions.length === 1 ? "" : " all"}`;
-}
-
-// The verb before a count of changes, as in "Complete 26".
-export function countedVerb(actions: AiAction[]) {
-  const verbs = new Set(actions.map(acceptVerb));
+// The accept button of a set, for the `picked` ones of it: "Complete 26" when
+// all of those complete a task, "Accept 3" when they differ. A set of one, or
+// one with none picked, has the verb alone.
+export const setVerb = (picked: AiAction[], set = picked) => countVerbs(picked.map(acceptVerb), set.map(acceptVerb));
+export function countVerbs(picked: string[], set = picked) {
+  const verbs = new Set(picked.length ? picked : set);
   const [verb = "Accept"] = verbs.size === 1 ? verbs : [];
-  return verb;
+  return set.length < 2 || !picked.length ? verb : `${verb} ${picked.length}`;
 }
 
 // The summary with a quoted YYYY-MM-DD as the app shows dates. Where the
