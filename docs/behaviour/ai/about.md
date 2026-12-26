@@ -38,7 +38,7 @@ Connections come from:
 
 Each has its kind, id, title, date and `how` it is connected. A task has its `status`. A task or event that repeats has `repeats`, and its next day as `date`. A note that links the record also has the passage around the link.
 
-Of each kind, what is coming up is first, nearest first. Then come open tasks without a day, and then the rest, newest first: done and overdue tasks, past events and records without a day ahead. There are at most 20 of each kind (200 in the app's lists), and `more` counts the others by kind. When a task has more connected tasks than that, those that are only its subtasks take at most half the places, or as many as the other tasks leave.
+Of each kind, what is coming up is first, nearest first. Then come open tasks without a day, and then the rest, newest first: done and overdue tasks, past events and records without a day ahead. There are at most 20 of each kind (200 in the app's lists), and `more` counts the others by kind. When a task has more connected tasks than that, those that are only its subtasks take at most half the places, or as many as the other tasks leave. The tasks that block it take places before the other tasks that are not only its subtasks, such as those it blocks. The order stays the same.
 
 ### A run's first message
 
