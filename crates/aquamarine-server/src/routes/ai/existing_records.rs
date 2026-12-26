@@ -42,7 +42,7 @@ enum Likeness {
 }
 
 pub(super) struct Existing {
-    id: Uuid,
+    pub(super) id: Uuid,
     label: String,
     /// The tool that changes it, when the extension has one.
     update: Option<String>,

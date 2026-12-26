@@ -42,6 +42,7 @@ pub mod people;
 pub mod providers;
 mod record_changes;
 mod references;
+mod relied;
 mod reply_check;
 pub(crate) mod reviewer;
 pub(crate) mod rule_passes;
