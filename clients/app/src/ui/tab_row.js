@@ -94,12 +94,13 @@ function showTile(list, tab) {
 
 // In a row of one line, hides the tabs that don't fit and shows the More menu
 // for them; the chosen tab always stays. A grid of tiles shows every tab.
-// Returns the hidden ones, or null while the row has no size.
-function fitTabs(row, list, more) {
-  if (!row.clientWidth) return null;
+// Returns the hidden ones, or null while the row isn't drawn. `keep` shows More
+// also when every tab fits.
+function fitTabs(row, list, more, keep) {
+  if (!row.clientWidth && !row.getClientRects().length) return null;
   var tabs = [...list.children];
   for (var tab of tabs) tab.hidden = false;
-  more.hidden = true;
+  more.hidden = !keep;
   delete row.dataset.oneLine;
   list.style.removeProperty("--tile-extra");
   if (getComputedStyle(list).display === "grid") {
@@ -129,9 +130,12 @@ var tilesAt = new Map();
 
 // Fits the row now and each time its width, its tabs or the app's look
 // change, and calls `onFit` with the hidden tabs. Returns what stops it.
-export function watchTabs(row, onFit) {
+// `steps`: how many times the box around the row can move controls into More,
+// by its data-fold, until the chosen tab fits. `onFit` hears the step too.
+export function watchTabs(row, onFit, steps = 0) {
   var list = row.querySelector('[role="tablist"]');
   var more = row.querySelector(":scope > .tab-more");
+  var box = row.parentElement;
   var name = list.getAttribute("aria-label");
   var at = tilesAt.get(name) ?? 0;
   var shown = null;
@@ -147,9 +151,15 @@ export function watchTabs(row, onFit) {
     showTile(list, shown);
     at = list.scrollLeft;
   };
+  var fitAt = (step) => {
+    if (steps) box.dataset.fold = step;
+    return fitTabs(row, list, more, step > 0);
+  };
   var fit = () => {
-    var hidden = fitTabs(row, list, more);
+    var step = 0;
+    var hidden = fitAt(step);
     if (!hidden) return;
+    while (step < steps && list.scrollWidth > list.clientWidth) hidden = fitAt(++step);
     var before = size;
     size = "";
     if ("oneLine" in row.dataset) {
@@ -164,7 +174,7 @@ export function watchTabs(row, onFit) {
       if (other || (size !== before && !held)) showChosen();
       else if (size !== before) late = true;
     }
-    onFit(hidden);
+    onFit(hidden, step);
   };
   var touched = (e) => {
     var was = held;
@@ -181,7 +191,8 @@ export function watchTabs(row, onFit) {
   // A press gives focus too: a line that moved under it would lose the click.
   list.addEventListener("focusin", (e) => { if (e.target.matches(":focus-visible")) showTile(list, e.target.closest('[role="tab"]')); });
   var resized = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
-  resized?.observe(row);
+  // Folding changes the row's own width, so the box and what is beside the row are watched.
+  for (var el of steps ? [box, ...box.children].filter((el) => el !== row) : [row]) resized?.observe(el);
   var changes = new MutationObserver(fit);
   changes.observe(list, { childList: true, characterData: true, subtree: true, attributeFilter: ["aria-selected"] });
   // Its attributes carry the look, the font and the density.

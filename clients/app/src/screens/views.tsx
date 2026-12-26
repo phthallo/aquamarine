@@ -14,14 +14,14 @@ import { autoplanSheet, resetMyDay } from "./autoplan";
 import { createListSelection, SelectionSlot } from "../views/selection";
 import { archivedProjects, projectTabs } from "./projects";
 import { savedView, savedViews } from "../views/generic/saved";
-import { OpenView, openFromTab, stayHere, viewPanel, ViewTabs, type Pick } from "../views/generic/view_tabs";
+import { OpenView, openFromTab, stayHere, viewPanel, ViewTabs, type Pick, type RowSlot } from "../views/generic/view_tabs";
 import { DraftNotice } from "./tasks";
 import { VIEWS, SHOWS_DONE, isViewId, applyMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
 import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, typedText, keepTypedText, FilterBar, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { isSnoozed } from "../views/task_meta";
 import { isClosed } from "../task_status";
 import { Segmented } from "~/ui/segmented";
-import { Archive, CalendarClock, ChevronDown, Download, FolderPlus, LayoutGrid, List, ListFilter, Plus, Repeat, RotateCcw, UserRound, Users } from "lucide-solid";
+import { Archive, CalendarClock, ChevronDown, Download, FolderPlus, LayoutGrid, List, ListFilter, Plus, Repeat, RotateCcw, SlidersHorizontal, UserRound, Users } from "lucide-solid";
 import { DropdownMenuCheckboxItem, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "~/ui/dropdown-menu";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { ViewPicker } from "~/ui/view-picker";
@@ -148,7 +148,8 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
   const [savedId, setSavedId] = createSignal<string | null>(props.saved ?? null);
   const openSaved = createMemo(() => (savedId() ? (store(), savedView(props.store, savedId()!)) : null));
   const listViews = createMemo(() => (store(), savedViews(props.store).filter((v) => v.source.kind === "tasks")));
-  const [slot, setSlot] = createSignal<HTMLElement>();
+  const [slot, setSlot] = createSignal<RowSlot>();
+  const [displayOpen, setDisplayOpen] = createSignal(false);
   const tabsId = scope() === "global" ? "lists" : `lists-${createUniqueId()}`;
   const toSaved = (id: string | null, how: Pick) => {
     if (props.onSaved) {
@@ -171,7 +172,8 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
     if (!savedId()) return projectRow.pick(id);
     // The filter shown last is the one this tab stood for.
     if (id !== projectRow.value()) setFilter(projectRow.filterOf(id));
-    toSaved(null, how);
+    // A double click on a project edits it, so its tab opens without waiting for one.
+    toSaved(null, props.store.projects.has(id) && !how.replace ? { ...how, now: true } : how);
   }
 
   let searchField: HTMLInputElement | undefined;
@@ -265,9 +267,10 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
           <ViewTabs store={props.store} nav={props.nav} id={tabsId} label="Lists" own={projectRow.own()} views={listViews()} value={savedId() ?? projectRow.value()} onPick={pickTab}
             onNewTab={(id) => (listViews().some((v) => v.id === id) ? props.nav.openTab(`tasks/view/${id}`) : projectRow.newTab(id))}
             sources={[{ kind: "tasks" }]} preset={() => ({ source: { kind: "tasks" }, ...(!savedId() && { kind: view() === "kanban" ? "board" : view() === "calendar" ? "calendar" : "table", filter: { ...filter() } }) })}
-            add={[{ label: "New project", glyph: FolderPlus, run: () => void projectRow.add() }]} drop={projectRow.drop} attach={projectRow.attach} controls={setSlot}>
+            add={[{ label: "New project", glyph: FolderPlus, run: () => void projectRow.add() }]} drop={projectRow.drop} attach={projectRow.attach} controls={setSlot}
+            tools={[{ label: "Filter", icon: ListFilter, count: filterCount(filter()), run: toggleFilter }, ...(narrow() ? [] : [{ label: "Display", icon: SlidersHorizontal, run: () => setDisplayOpen(true) }])]}>
             <FilterButton count={filterCount(filter())} expanded={showFilter()} onClick={toggleFilter} />
-            <Show when={!narrow()}><ViewPicker label="Display" options={VIEWS} value={view()} onChange={pick} /></Show>
+            <Show when={!narrow()}><ViewPicker label="Display" options={VIEWS} value={view()} onChange={pick} panel={{ open: displayOpen, setOpen: setDisplayOpen, closed: () => slot()?.closed() }} /></Show>
           </ViewTabs>
         </div>
       </Show>

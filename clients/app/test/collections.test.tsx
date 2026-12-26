@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
@@ -354,12 +354,16 @@ describe("the Collections screen", () => {
   });
 
   it("keeps a saved view's settings while its extension is off", async () => {
+    // The list has a name of its own, apart from the collection's key.
+    const { name } = FILMS.listing;
+    FILMS.listing.name = "Cinema";
+    onTestFinished(() => { FILMS.listing.name = name; });
     const { host, heading, tabs, leave } = await collections([], { before: withViews({ v1: REELS }) });
     await leave(() => { location.hash = REELS_AT; });
     await vi.waitFor(() => expect(tabs()).toEqual(["All", "Reels (chosen)"]));
     void host.disable("films");
     await vi.waitFor(() => expect(document.querySelector(".main .page")!.textContent).toContain("Turn on the extension that keeps Films"));
-    expect([heading(), tabs()]).toEqual(["Films", ["All", "Reels (chosen)"]]);
+    expect([heading(), tabs()]).toEqual(["Cinema", ["All", "Reels (chosen)"]]);
   });
 
   it("opens a view in More as its tab does: Ctrl+click, middle-click or the right-click menu", async () => {

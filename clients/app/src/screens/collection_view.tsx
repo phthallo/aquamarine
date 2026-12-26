@@ -7,7 +7,7 @@ import type { Nav, Screen } from "./shell";
 import { hostFor } from "../extensions/hosts";
 import { viewRoute } from "../ext_routes";
 import { humanize } from "../views/generic/sources";
-import { OpenView } from "../views/generic/view_tabs";
+import { OpenView, type RowSlot } from "../views/generic/view_tabs";
 import { CollectionActions, collectionPanel, CollectionTabs, listedView, listTabs } from "./collection_tabs";
 
 export function collectionViewScreen(store: Store, nav: Nav, path: string): Screen {
@@ -16,7 +16,9 @@ export function collectionViewScreen(store: Store, nav: Nav, path: string): Scre
   const screen = mountScreen(() => {
     const live = useStore(store);
     const listed = () => (live(), listedView(store, extensionId, collection));
-    const [slot, setSlot] = createSignal<HTMLElement>();
+    const [slot, setSlot] = createSignal<RowSlot>();
+    // An extension that is off still names its list in its manifest.
+    const label = () => listed()?.listing.name ?? (live(), hostFor(store)?.installed.get(extensionId)?.manifest.collections?.[collection]?.listing?.name) ?? humanize(collection);
     // The list of an extension that is off is at its main view, which says so.
     const own = () => viewRoute(extensionId, listed()?.id ?? extensionId);
     // The list's own tabs are in the HTML of the list, which isn't on this page.
@@ -28,7 +30,7 @@ export function collectionViewScreen(store: Store, nav: Nav, path: string): Scre
     const tabs = createMemo(() => listTabs(html.latest, ""));
     return (
       <>
-        <CollectionTabs store={store} nav={nav} extensionId={extensionId} collection={collection} label={listed()?.listing.name ?? humanize(collection)} route={own()} tabs={tabs()} value={id()} controls={setSlot}>
+        <CollectionTabs store={store} nav={nav} extensionId={extensionId} collection={collection} label={label()} route={own()} tabs={tabs()} value={id()} controls={setSlot}>
           <Show when={listed()}>{(view) => (
             <CollectionActions store={store} nav={nav} view={view()} onNew={(to) => nav.go(viewRoute(extensionId, view().id, to))} />
           )}</Show>

@@ -95,7 +95,7 @@ describe("the views of Lists as tabs", () => {
   afterEach(() => { close(); close = () => {}; });
 
   async function lists(hash = "#/tasks/list", seed?: (store: Store) => void) {
-    const server = fakeServer({ tasks, projects: [{ id: "pr1", name: "Work", color: "blue", position: 0, archived_at: null }] });
+    const server = fakeServer({ tasks: structuredClone(tasks), projects: [{ id: "pr1", name: "Work", color: "blue", position: 0, archived_at: null }] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
     seed?.(store);
@@ -238,6 +238,87 @@ describe("the views of Lists as tabs", () => {
     await retagViews(store, "house", "flat");
     await vi.waitFor(() => expect([names, pane.el.querySelector("h1")!.textContent, texts(pane.el, "[role=tab][aria-selected=true]")]).toEqual([["flat"], "#flat", ["Home tasks"]]));
     pane.dispose?.();
+  });
+
+  it("takes the new name when the tag is renamed on its own page", async () => {
+    const { store, root, tab, tabs, named } = await lists("#/tasks/list", (s) => { table(s, "Home tasks", { status: "open", tag: "home" }); });
+    location.hash = "#/tag/home";
+    const field = await vi.waitFor(() => root.querySelector<HTMLInputElement>(".tag-edit input") ?? Promise.reject(new Error("no field")));
+    const rename = (name: string) => { field.focus(); fireEvent.change(field, { target: { value: name } }); };
+    const page = () => [location.hash, root.querySelector("h1")!.textContent, tabs(), texts(root, ".section .title"), field.value];
+    rename("chores");
+    await vi.waitFor(() => expect(page()).toEqual(["#/tag/chores", "#chores", ["All (chosen)", "Home tasks"], ["Buy milk"], "chores"]));
+    expect(document.activeElement).toBe(field);
+
+    named("Add a view").click();
+    const name = await vi.waitFor(() => document.querySelector<HTMLInputElement>("#gview-new-name") ?? Promise.reject(new Error("no dialog")));
+    fireEvent.input(name, { target: { value: "Later" } });
+    fireEvent.submit(name.form!);
+    await vi.waitFor(() => expect(tabs()).toEqual(["All", "Home tasks", "Later (chosen)"]));
+    expect([location.hash, savedViews(store).map((v) => v.filter?.tag)]).toEqual([`#/tag/chores/view/${savedViews(store)[1]!.id}`, ["chores", "chores"]]);
+    tab("All").click();
+    await vi.waitFor(() => expect(location.hash).toBe("#/tag/chores"));
+  });
+
+  it("follows the rename in a pane, and leaves the address of the main view", async () => {
+    const { store } = await lists("#/tasks/list", (s) => { table(s, "Home tasks", { status: "open", tag: "home" }); });
+    const names: string[] = [];
+    const replace = vi.fn();
+    const pane = tagScreen(store, { ...nav, replace }, "home", { onRename: (name) => names.push(name) });
+    const field = await vi.waitFor(() => pane.el.querySelector<HTMLInputElement>(".tag-edit input") ?? Promise.reject(new Error("no field")));
+    fireEvent.change(field, { target: { value: "chores" } });
+    await vi.waitFor(() => expect([names, pane.el.querySelector("h1")!.textContent, texts(pane.el, ".view-tabs .tab-label")]).toEqual([["chores"], "#chores", ["All", "Home tasks"]]));
+    expect(replace).not.toHaveBeenCalled();
+    pane.dispose?.();
+  });
+
+  it("puts Filter and Display in More where they don't fit, and + and the view's menu after them", async () => {
+    // What is left for the tabs once the row has moved controls into More.
+    let left = [20, 60, 90];
+    const step = (el: Element) => Number(el.closest<HTMLElement>(".view-tabs")?.dataset.fold ?? 0);
+    const spies = [
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return left[step(this)] ?? 0; }),
+      vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) { return Math.max(44, left[step(this)] ?? 0); }),
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 44, 32))
+    ];
+    try {
+      const { root, choose, store } = await lists("#/tasks/list", (s) => { table(s, "Mine", { status: "open", tag: "work" }); });
+      location.hash = `#/tasks/view/${savedViews(store)[0]!.id}`;
+      const more = await vi.waitFor(() => root.querySelector<HTMLElement>('.view-tabs .tab-more:not([hidden]) > [aria-label="More, 1 filter on"]') ?? Promise.reject(new Error("no More")));
+      await choose(more, "Filter");
+      await vi.waitFor(() => expect(root.querySelector(".vfilter")).not.toBeNull());
+      await choose(more, "Display");
+      const board = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>(".gview-display [role=radio]")].find((r) => r.textContent === "Board") ?? Promise.reject(new Error("no Display")));
+      board.click();
+      expect(savedViews(store)[0]!.kind).toBe("board");
+      expect(root.querySelector<HTMLElement>(".view-tabs")!.dataset.fold).toBe("1");
+      fireEvent.keyDown(board, { key: "Escape" });
+      await vi.waitFor(() => expect(document.querySelector(".gview-display[data-expanded]")).toBeNull());
+
+      left = [20, 30, 90];
+      document.documentElement.dataset.refit = "";
+      await vi.waitFor(() => expect(root.querySelector<HTMLElement>(".view-tabs")!.dataset.fold).toBe("2"));
+      more.focus();
+      fireEvent.keyDown(more, { key: "Enter" });
+      await vi.waitFor(() => expect(texts(document.body, "[role=menuitem]").slice(-5)).toEqual(["Filter", "Display", "New view", "New project", "Mine actions"]));
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+      delete document.documentElement.dataset.refit;
+    }
+  });
+
+  it("edits a project on a double click over a view, and opens no app tab", async () => {
+    const { store, root, tab, tabs } = await lists("#/tasks/list", (s) => { table(s, "Mine"); });
+    await store.updatePreferences({ double_click_new_tab: true });
+    location.hash = `#/tasks/view/${savedViews(store)[0]!.id}`;
+    await vi.waitFor(() => expect(tabs()).toContain("Mine (chosen)"));
+    fireEvent.click(tab("Work"), { detail: 1 });
+    fireEvent.click(tab("Work"), { detail: 2 });
+    fireEvent.dblClick(tab("Work"));
+    await vi.waitFor(() => expect(document.querySelector(".project-editor")).not.toBeNull());
+    await vi.waitFor(() => expect(tabs()).toContain("Work (chosen)"));
+    await new Promise((r) => setTimeout(r, 600));
+    expect(root.querySelectorAll(".tabs .tab")).toHaveLength(1);
   });
 
   it("asks for no name once there are 100", async () => {

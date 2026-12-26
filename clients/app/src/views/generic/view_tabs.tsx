@@ -1,16 +1,18 @@
-import { createEffect, createMemo, lazy, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, lazy, on, Show, type JSX } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { CalendarPlus, Copy, Ellipsis, PanelTop, Pencil, Plus, Trash2 } from "lucide-solid";
 import "../../styles/view_tabs.css";
 import { useStore } from "../../solid";
 import type { Store } from "../../store";
 import type { Nav } from "../../screens/shell";
 import { ActionMenuItems } from "../../actions/menu";
-import { SEPARATOR, type MenuEntry } from "../../actions/action";
-import { replaceHash } from "../../history_nav";
+import { SEPARATOR, type Action, type Icon, type MenuEntry } from "../../actions/action";
+import { pushRoute, replaceHash } from "../../history_nav";
 import { signalPer } from "../../signal_per";
 import { notice } from "../../notify";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { EmptyState } from "~/ui/empty-state";
+import { filtersOn } from "~/ui/filter-button";
 import { IconButton } from "~/ui/icon-button";
 import { Tabs, type TabDrop, type TabItem } from "~/ui/tabs";
 import { duplicateView, feedable, roomForView, savedView, type ViewPatch } from "./saved";
@@ -34,6 +36,7 @@ addEventListener("hashchange", () => { if (location.hash !== `#/${fromTab}`) fro
 
 export const stayHere = () => clearTimeout(opening);
 
+// `now`: at once, without the rest of an arrow key or the wait for a double click.
 export interface Pick { replace: boolean; now?: boolean }
 
 export function openFromTab(nav: Nav, route: string, { replace, now }: Pick) {
@@ -43,6 +46,7 @@ export function openFromTab(nav: Nav, route: string, { replace, now }: Pick) {
     if (location.hash !== from || from === `#/${route}`) return;
     fromTab = route;
     if (replace) replaceHash(route);
+    else if (now) pushRoute(route);
     else nav.go(route);
   };
   if (replace && !now) opening = setTimeout(go, ARROW_MS);
@@ -50,6 +54,15 @@ export function openFromTab(nav: Nav, route: string, { replace, now }: Pick) {
 }
 
 export interface OwnTab extends TabItem { menu?: (() => MenuEntry[]) | undefined }
+
+// Filter or Display, as the item it is in More where the row has no room for
+// its button.
+export interface RowTool { label: string; icon: Icon; count?: number; run: () => void }
+
+// The end of the row, for the open view: `el` takes its buttons and `offer`
+// their items. `closed` puts the focus on More after a panel whose own button
+// is not shown.
+export interface RowSlot { el: HTMLElement; offer: (tools: () => RowTool[]) => void; closed: () => void }
 
 export function ViewTabs(props: {
   store: Store;
@@ -74,9 +87,10 @@ export function ViewTabs(props: {
   drop?: ((id: string) => TabDrop | undefined) | undefined;
   attach?: ((id: string, el: HTMLButtonElement) => void) | undefined;
   // Where the open view puts its Filter and Display.
-  controls: (el: HTMLElement) => void;
-  // The Filter and Display of the screen's own tabs.
+  controls: (slot: RowSlot) => void;
+  // The Filter and Display of the screen's own tabs, and their items in More.
   children?: JSX.Element;
+  tools?: RowTool[] | undefined;
 }) {
   let root!: HTMLDivElement;
   const store = props.store;
@@ -164,23 +178,51 @@ export function ViewTabs(props: {
     return own.length || !props.onNewTab ? own : [{ label: "Open in new tab", glyph: PanelTop, run: () => props.onNewTab!(id) }];
   };
   const name = () => items().find((t) => t.id === chosen())?.label;
+  const addEntries = (): MenuEntry[] => (props.add?.length ? [{ label: "New view", glyph: Plus, run: () => void add() }, ...props.add] : [{ label: "Add a view", glyph: Plus, run: () => void add() }]);
   const Add = () => (
     <Show when={props.add?.length} fallback={<IconButton class="view-add" label="Add a view" onClick={() => void add()}><Plus size={16} aria-hidden="true" /></IconButton>}>
       <DropdownMenu>
         <DropdownMenuTrigger as={IconButton} class="view-add" label="Add a view"><Plus size={16} aria-hidden="true" /></DropdownMenuTrigger>
         <DropdownMenuContent>
-          <ActionMenuItems entries={() => [{ label: "New view", glyph: Plus, run: () => void add() }, ...props.add!]} />
+          <ActionMenuItems entries={addEntries} />
         </DropdownMenuContent>
       </DropdownMenu>
     </Show>
   );
+  const [offered, setOffered] = createSignal<() => RowTool[]>(() => []);
+  const tools = () => (view(chosen()) ? offered()() : props.tools ?? []);
+  const slot = (el: HTMLElement): RowSlot => ({
+    el,
+    offer: (next) => setOffered(() => next),
+    closed: () => queueMicrotask(() => { if (document.activeElement === document.body) root.querySelector<HTMLElement>(".tab-more > button")?.focus(); })
+  });
+  // First Filter and Display, then "+" and the chosen tab's menu too, then the
+  // word More (styles/view_tabs.css).
+  const fold = {
+    steps: 3,
+    mark: (step: number) => (step ? filtersOn(tools().reduce((n, t) => n + (t.count ?? 0), 0)) : ""),
+    items: (step: number) => (
+      <>
+        <For each={tools()}>{(t) => (
+          <DropdownMenuItem aria-label={t.count ? `${t.label}, ${filtersOn(t.count)}` : undefined} onSelect={() => t.run()}>
+            <Dynamic component={t.icon} size={14} aria-hidden="true" />{t.label}<Show when={t.count}><span class="presence-dot" aria-hidden="true" /></Show>
+          </DropdownMenuItem>
+        )}</For>
+        <Show when={step > 1}>
+          <ActionMenuItems entries={() => [...addEntries(), ...(entries().length ? [{ label: `${name()} actions`, glyph: Ellipsis, items: entries().filter((e): e is Action => e !== SEPARATOR) }] : [])]} />
+        </Show>
+      </>
+    )
+  };
   return (
     <div class="view-tabs" ref={root}>
       <Tabs id={props.id} label={props.label} items={items()} value={value()} onChange={pick} onNewTab={props.onNewTab}
-        menu={contextOf} drop={props.drop} attach={props.attach} end={<Add />} />
+        menu={contextOf} drop={props.drop} attach={props.attach} end={<Add />} fold={fold} />
       <div class="view-controls">
-        <div class="view-slot" ref={(el) => props.controls(el)} />
-        <Show when={!view(chosen())}>{props.children}</Show>
+        <div class="view-tools">
+          <div class="view-slot" ref={(el) => props.controls(slot(el))} />
+          <Show when={!view(chosen())}>{props.children}</Show>
+        </div>
         <Show when={entries().length}>
           <DropdownMenu placement="bottom-end">
             <DropdownMenuTrigger as={IconButton} label={`${name()} actions`}><Ellipsis size={16} aria-hidden="true" /></DropdownMenuTrigger>
@@ -204,7 +246,7 @@ export function NoView(props: { store: Store; children: (title: string) => JSX.E
 }
 
 // The view of the chosen tab, with its Filter and Display in the row above.
-export function OpenView(props: { store: Store; nav: Nav; id: string; slot: HTMLElement | undefined; tag?: string | undefined }) {
+export function OpenView(props: { store: Store; nav: Nav; id: string; slot: RowSlot | undefined; tag?: string | undefined }) {
   const s = useStore(props.store);
   const view = createMemo(() => (s(), savedView(props.store, props.id)));
   return (
