@@ -78,6 +78,8 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Receipt.** One line of [Activity](shell/activity.md): the changes one writer made in one save of the change log, or one AI run's or MCP call's changes. It names the writer, the time and the records touched, and carries Undo where that can work. A write made through MCP answers the id of its receipt as `receipt_id`.
 
+**Agent instructions.** The note a member chose whose text goes to every outside agent they connect. Only a person changes it ([passkeys and devices](settings/passkeys-and-devices.md#agent-instructions)).
+
 **Reviewer.** A standing agent that looks at another agent's set of changes when its run ends. On Auto it holds back a set that is stale or already waiting, and shows a set inside an older one when both change the same records. It never accepts or dismisses a change, and each hold has an Undo in Activity. See [reviewer](ai/reviewer.md).
 
 **Sync.** Sending the outbox, then reading the change feed. *Refresh* is a full fetch of every record instead of the change feed.

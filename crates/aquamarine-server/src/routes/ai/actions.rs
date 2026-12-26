@@ -24,6 +24,7 @@ use super::{agent, fixed_step, require_ai_enabled, toolbox};
 use crate::auth::{self, Controller, Ctx, Rule};
 use crate::changes::{Maker, Writer};
 use crate::params::{self, Params};
+use crate::routes::agent_note;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::{self, Ws};
@@ -69,7 +70,7 @@ fn columns() -> String {
     format!(
         "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
          a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
-         a.page_updated_at, a.suggested, a.read_on_device, a.wait_reason, a.depends_on, \
+         a.page_updated_at, a.suggested, a.read_on_device, {} AS wait_reason, a.depends_on, \
          a.send_started_at, a.moved_with, {} AS moves, s.name AS server_name, s.preset AS server_preset, \
          s.url AS server_url, (SELECT w.name FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
@@ -82,10 +83,12 @@ fn columns() -> String {
          (SELECT jsonb_build_object('kind', h.kind, 'reason', h.reason, 'held', h.held, \
             'merged_into', h.merged_into, 'receipt_id', h.receipt_id) \
           FROM review_holds h WHERE h.ai_run_id = a.ai_run_id) AS review, \
-         {} AS auto_apply",
+         {} AS auto_apply, {} AS agent_instructions",
+        agent_note::reason_sql(),
         moved_dates::MOVES,
         crate::public_form::booking::RUN_KEY,
-        agent::auto_apply_sql()
+        agent::auto_apply_sql(),
+        agent_note::changes_it_sql()
     )
 }
 const FROM: &str = "ai_actions a LEFT JOIN remote_mcp_servers s ON s.id = a.remote_mcp_server_id";
@@ -152,6 +155,8 @@ pub(super) struct Action {
     auto_apply: bool,
     /// Why a workflow's change waits although the workflow saves at once.
     wait_reason: Option<String>,
+    /// It changes a note that instructs a member's agents (`agent_note`).
+    agent_instructions: bool,
     /// The earlier changes whose records this one uses (`new:<id>`).
     pub(super) depends_on: Vec<Uuid>,
     /// On the half of a move that skips the date: the one that stands for
@@ -249,6 +254,9 @@ impl Action {
             "depends_on": self.depends_on.iter().map(Uuid::to_string).collect::<Vec<_>>(),
             "created_id": self.created_id(),
         });
+        if self.agent_instructions {
+            out["agent_instructions"] = json!(true);
+        }
         if let Some(name) = &self.workflow_name {
             out["workflow_name"] = json!(name);
         }
@@ -1208,11 +1216,16 @@ async fn suggester(
         Some(session) => auth::writer_of(conn, session).await?,
         None => None,
     };
-    Ok(writer.unwrap_or(Writer {
-        id: Uuid::nil(),
-        identity,
-        scopes: Some(Vec::new()),
-    }))
+    Ok(Writer {
+        // The one who accepts it decides, not the agent.
+        app: crate::changes::by_member(),
+        ..writer.unwrap_or(Writer {
+            id: Uuid::nil(),
+            identity,
+            scopes: Some(Vec::new()),
+            app: false,
+        })
+    })
 }
 
 /// Changes' summaries with each quoted daily note's title, an ISO day, in
@@ -1856,6 +1869,9 @@ async fn edit(
             Json(json!({ "error": error, "action": body })),
         )
             .into_response());
+    }
+    if action.agent_instructions {
+        agent_note::guard_waiting()?;
     }
     if let Some((service, sends)) = action.sends() {
         let refused = match action.claim() {

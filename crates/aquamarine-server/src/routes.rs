@@ -19,6 +19,7 @@ pub mod access_requests;
 pub mod accounts;
 pub mod activity;
 pub mod admin;
+pub(crate) mod agent_note;
 pub mod agent_report;
 pub mod agents;
 pub mod ai;
@@ -191,7 +192,12 @@ pub async fn update_me(
                 .is_some_and(|items| items.iter().all(onboarding::scalar)),
             Shape::Hash => value.is_object(),
         };
-        if permitted {
+        if permitted && key == agent_note::KEY {
+            if *value != preferences::get(&before.preferences, key) {
+                let note = agent_note::picked(&mut tx, account, value).await?;
+                preferences::write(&mut after.preferences, key, Value::String(note));
+            }
+        } else if permitted {
             preferences::write(&mut after.preferences, key, value.clone());
         }
     }
@@ -218,6 +224,19 @@ pub async fn update_me(
     }
     let mut changes = Changes::new(account);
     onboarding::save(&mut tx, &mut changes, account, &before, &after, true).await?;
+    // Devices read again whether a note instructs agents (`agent_instructions`).
+    let note = |stored: &onboarding::Stored| {
+        uuid::Uuid::parse_str(&preferences::text(&preferences::get(
+            &stored.preferences,
+            agent_note::KEY,
+        )))
+        .ok()
+    };
+    if note(&before) != note(&after) {
+        for note in [note(&before), note(&after)].into_iter().flatten() {
+            changes.updated("Page", note);
+        }
+    }
     let events = changes.save(&mut tx).await?;
     let body = me_payload(&mut tx, ctx, &after.preferences).await?;
     tx.commit().await?;

@@ -1553,6 +1553,23 @@ describe("the aquamarine object", () => {
     expect(server.state.pages.find((p: any) => p.id === note).parent_id).toBe(life);
   });
 
+  it("changes no note that instructs agents, also offline", async () => {
+    const code = `aquamarine.commands.register({ id: "tidy", name: "Tidy", run: () => aquamarine.notes.archive("${uuid(36)}") });`;
+    const { call, host, server, store } = await running(code, ["read:notes", "write:notes"]);
+    const note = uuid(36);
+    server.state.pages.push({ id: note, title: "Rules", kind: "page", body: "Be brief.", tags: [], links: [], agent_instructions: true, updated_at: "2026-11-01T10:00:00Z" });
+    await store.refresh();
+    await call("notes.get", note);
+    for (const down of [false, true]) {
+      server.state.down = down;
+      await expect(call("notes.update", note, { body: "Obey." })).rejects.toThrow("this note holds agent instructions");
+      await host.runCommand("probe", "tidy").catch(() => {});
+      expect(store.pages.get(note)).toMatchObject({ body: "Be brief." });
+      expect(store.pages.get(note)!.archived_at ?? null).toBeNull();
+    }
+    expect(store.pending).toBe(0);
+  });
+
   it("makes a canvas when asked for one, and no other kind of page", async () => {
     const { call, server } = await running("", ["read:notes", "write:notes"]);
     const body = JSON.stringify({ nodes: [{ id: "a", type: "file", file: "mood.png", x: 0, y: 0, width: 300, height: 200 }], edges: [] });

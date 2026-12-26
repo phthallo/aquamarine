@@ -636,6 +636,7 @@ impl Session {
             id: self.id,
             identity: self.identity_id,
             scopes,
+            app: self.app(),
         }
     }
 

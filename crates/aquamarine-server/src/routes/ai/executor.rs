@@ -29,9 +29,11 @@ use super::{
     existing_records, internal, mail, meeting_notes, merges, moved_dates, servers, sources,
 };
 use crate::auth::Session;
-use crate::changes::Changes;
+use crate::changes::{Changes, undecided};
 use crate::key_ring::KeySource;
 use crate::params::{self, Params};
+use crate::queue::boxed;
+use crate::routes::agent_note;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::pages::{
     Earlier, Restored, announce, archive_page, canvas, create_sealed, find_or_create_daily, lock,
@@ -90,8 +92,16 @@ pub(super) async fn apply(
     let under_top = put_under_top(conn, action, ws).await?;
     let action = under_top.as_ref().unwrap_or(action);
     refuse_twin(conn, action, ws).await?;
-    let applied = apply_workspace(conn, action, ws, sealed, None, Overwrite::Unchecked).await?;
-    Ok(applied.0)
+    let applying = boxed(|| apply_workspace(conn, action, ws, sealed, None, Overwrite::Unchecked));
+    if agent_note::SHOWN.contains(&action.tool.as_str()) {
+        return Ok(applying.await?.0);
+    }
+    match undecided(applying).await {
+        Err(Failure::Refused(why)) if why == agent_note::HELD => {
+            Err(refused(agent_note::NOT_SHOWN))
+        }
+        applied => Ok(applied?.0),
+    }
 }
 
 /// The change with the top task as the new task's parent, saved so that its
@@ -175,7 +185,10 @@ pub(super) async fn apply_now(
     refuse_twin(conn, action, ws).await?;
     // An edit of another change can have paired it since it was proposed.
     moved_dates::part(conn, &[action.id]).await?;
-    apply_workspace(conn, action, ws, None, None, overwrite).await
+    undecided(boxed(|| {
+        apply_workspace(conn, action, ws, None, None, overwrite)
+    }))
+    .await
 }
 
 /// The workspace change of a workflow's fixed step, saved as its run makes
@@ -189,8 +202,8 @@ pub(super) async fn apply_fixed(
     if let Some(refusal) = action.decided() {
         return Err(Failure::Refused(refusal));
     }
-    let applied = apply_workspace(conn, action, ws, None, None, Overwrite::Unchecked).await?;
-    Ok(applied.0)
+    let applying = boxed(|| apply_workspace(conn, action, ws, None, None, Overwrite::Unchecked));
+    Ok(undecided(applying).await?.0)
 }
 
 /// A publication is not in the change list, so it has no undo record.
@@ -211,6 +224,7 @@ async fn apply_publication(
             finish(conn, action.id, Some(body), None, None).await?;
             Ok(events)
         }
+        Err(error) if agent_note::refused(&error) => Err(refused(agent_note::HELD)),
         Err(error) if error.status().is_client_error() => {
             sqlx::query("ROLLBACK TO SAVEPOINT executor")
                 .execute(&mut *conn)
@@ -743,6 +757,9 @@ async fn apply_logged(
         }
         Err(error) => return Err(error.into()),
     };
+    if reply.error && agent_note::refused_text(&reply.text) {
+        return Err(refused(agent_note::HELD));
+    }
     if reply.error {
         sqlx::query("ROLLBACK TO SAVEPOINT executor")
             .execute(&mut *conn)
@@ -1579,6 +1596,14 @@ async fn link_line(
     let Some(body) = plain_body(conn, account, page_id).await? else {
         return Ok(None);
     };
+    // A task's card doesn't show the link, so agent instructions get none.
+    let note = Uuid::parse_str(page_id.trim()).ok();
+    if !agent_note::chosen(conn, account, note.as_slice())
+        .await?
+        .is_empty()
+    {
+        return Ok(None);
+    }
     let Some(at) = once(&body, words) else {
         return Ok(None);
     };

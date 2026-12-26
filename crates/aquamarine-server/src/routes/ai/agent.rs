@@ -412,7 +412,7 @@ pub(crate) fn auto_apply_sql() -> String {
     // A change made from a note the device read, which has changed since,
     // waits for the member, who can only skip it.
     format!(
-        "(a.remote_mcp_server_id IS NULL AND NOT a.waits_for_member AND a.tool IN ({}) \
+        "(a.remote_mcp_server_id IS NULL AND NOT a.waits_for_member AND NOT {} AND a.tool IN ({}) \
          AND (EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = a.ai_run_id \
          AND r.context @> '{{\"unattended\": true, \"saves\": true}}'::jsonb) \
          OR (a.tool = 'notes_create' AND a.arguments @> '{{\"{DRAFT}\": true}}'::jsonb)) AND {} \
@@ -422,6 +422,7 @@ pub(crate) fn auto_apply_sql() -> String {
          THEN (a.arguments->>'id')::uuid END) \
          AND date_trunc('milliseconds', p.updated_at) \
          <> date_trunc('milliseconds', a.page_updated_at))))",
+        crate::routes::agent_note::changes_it_sql(),
         tools.join(", "),
         sealed_notes_sql("a.account_id")
     )

@@ -20,6 +20,7 @@
 // `ext_enabled` lists what runs on this device. The member's `extensions`
 // preference syncs what they enabled, with the scopes, scope option and
 // source approved; a device that has the same code turns those on by itself.
+import { instructsAgents } from "../agent_note";
 import spec from "./spec.json";
 import { validateManifest, validateIndex, compareVersions, effectiveScopes, APP_VERSION, API_VERSION, KIND, VIEW_PATH, type Listing, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
@@ -2694,6 +2695,12 @@ function firstCopy<T extends Task | null>(ext: Running, task: T): T {
   return task;
 }
 
+// An offline edit and an archive go with the member's own session, which the
+// server lets change the note.
+function leaveInstructions(store: Store, pageId: string) {
+  if (instructsAgents(store, pageId)) throw new Error("this note holds agent instructions, so only the person changes it");
+}
+
 // One handler per method in spec.json; `this` is the host. The check after
 // the table fails the build's tests when the spec names a method with none.
 const HANDLERS: Record<string, Handler> = {
@@ -2756,6 +2763,7 @@ const HANDLERS: Record<string, Handler> = {
     const a = pick(attrs, ["title", "body", "tag_names", "parent_id"], "changes");
     if (a.parent_id != null) a.parent_id = folderId(this.store, a.parent_id);
     const wanted = id(pageId);
+    leaveInstructions(this.store, wanted);
     // Offline, only a note this device holds, so the change merges with its body.
     return this.writeNote(ext, () => ext.api.updatePage(wanted, a), () => (this.store.pages.has(wanted) ? this.store.updatePage(wanted, a as Partial<Page>) : undefined));
   },
@@ -2766,6 +2774,7 @@ const HANDLERS: Record<string, Handler> = {
     if (!ext.commandsRunning) throw new Error("notes.archive only works while one of the extension's commands or a view's action runs");
     const wanted = id(pageId);
     const page = this.store.pages.get(wanted) ?? await this.fetchPage(ext, wanted);
+    leaveInstructions(this.store, wanted);
     if (!isNoteOrCanvas(page)) throw new Error("only a note or a canvas can be archived");
     if (page.archived_at) return withoutBody(page);
     if (page.publication?.live) throw new Error("a published note is archived by the person, who confirms taking it offline");

@@ -41,12 +41,15 @@ use super::extension_tools::{self, Declared};
 use super::workspace::{self, AI_TOOLS, ANY_READ, ANY_WRITE, Reply, Writes};
 use super::{context, existing_records, runs, toolbox};
 use crate::auth::{self, ALL_SCOPES, Account, Grant, READ_SCOPES, Session, User};
-use crate::changes::Maker;
+use crate::changes::{Maker, Writer, as_accepted};
 use crate::key_ring::KeySource;
+use crate::queue::boxed;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::Ws;
-use crate::routes::{about, activity, agents, extensions, mcp_oauth, notifications, workflows};
+use crate::routes::{
+    about, activity, agent_note, agents, extensions, mcp_oauth, notifications, workflows,
+};
 use crate::{ApiError, AppState, params, preferences, time};
 
 const URI_PREFIX: &str = "aquamarine://";
@@ -169,6 +172,10 @@ impl Caller {
         if !listing.is_empty() {
             text.push_str("\n\n");
             text.push_str(listing.trim_end());
+        }
+        if self.allowed("read:notes") {
+            let (account, user) = (self.account.id, self.user.id);
+            text.push_str(&agent_note::instructions(&self.state.pool, account, user).await);
         }
         Ok(text)
     }
@@ -745,7 +752,11 @@ impl ServerHandler for Handler {
         }
         // `rmcp` may serve the call in a task of its own, which the request's
         // writer does not reach.
-        let writer = caller.session.writer();
+        // Nobody decides on a tool call in the app, whichever token makes it.
+        let writer = Writer {
+            app: false,
+            ..caller.session.writer()
+        };
         let reply = crate::changes::as_writer(writer, async {
             match tool {
                 Served::Core(tool) => call(&caller, &tool, args).await,
@@ -1132,7 +1143,9 @@ async fn call(
     let name = tool.name;
     let alone = |reply: Reply| (reply, Vec::new());
     match name {
-        "notes_publish" | "notes_unpublish" if caller.grant(tool.scope) == Grant::Suggest => {
+        "notes_publish" | "notes_unpublish"
+            if caller.grant(tool.scope) == Grant::Suggest || instructs(caller, &args).await? =>
+        {
             let mut tx = pool.begin().await?;
             if sealed_collection(&mut tx, ws.account_id, name).await? {
                 return Ok(alone(workspace::failure(SEALED_SUGGESTION, Map::new())));
@@ -1144,7 +1157,7 @@ async fn call(
                 .await?
                 .ok_or_else(ApiError::not_found)?;
             let args = tool.sent_args(&Value::Object(args));
-            return suggest(caller, tx, &tool, args).await.map(alone);
+            return boxed(|| suggest(caller, tx, &tool, args)).await.map(alone);
         }
         "notes_publication_get" | "notes_publish" | "notes_unpublish" => {
             return publication(caller, name, &args).await.map(alone);
@@ -1311,7 +1324,7 @@ async fn call(
     toolbox::whole_days(&tool, &mut args, ws.zone);
     if suggests {
         let args = tool.sent_args(&Value::Object(args));
-        return suggest(caller, tx, &tool, args).await.map(alone);
+        return boxed(|| suggest(caller, tx, &tool, args)).await.map(alone);
     }
     if sealed && unconfirmed_loss(name, &args) {
         return Ok(alone(workspace::failure(SEALED_LOSS, Map::new())));
@@ -1346,6 +1359,7 @@ async fn call(
         }
     } else {
         let args = tool.sent_args(&Value::Object(args));
+        let sent = args.clone();
         let summary = toolbox::summary(
             &mut tx,
             &tool,
@@ -1368,6 +1382,11 @@ async fn call(
         match executor::apply_for_client(&mut tx, &action, &ws, &caller.session).await {
             Ok((events, Some(reply))) => (events, with_receipt(reply, id)),
             Ok((events, None)) => (events, workspace::failure("not found", Map::new())),
+            Err(Failure::Refused(why)) if why == agent_note::HELD => {
+                tx.rollback().await?;
+                let tx = pool.begin().await?;
+                return boxed(|| suggest(caller, tx, &tool, sent)).await.map(alone);
+            }
             // Dropping the transaction drops the proposed action too.
             Err(Failure::Refused(message)) => {
                 return Ok(alone(workspace::failure(&message, Map::new())));
@@ -1386,6 +1405,15 @@ async fn call(
     tx.commit().await?;
     events.send(pool);
     Ok((reply, starts))
+}
+
+/// Whether the note a publication tool names holds agent instructions.
+async fn instructs(caller: &Caller, args: &Map<String, Value>) -> Result<bool, ApiError> {
+    let id = args.get("id").map(params::to_s).unwrap_or_default();
+    let note = Uuid::parse_str(&id).ok();
+    let mut conn = caller.state.pool.acquire().await?;
+    let chosen = agent_note::chosen(&mut conn, caller.account.id, note.as_slice()).await?;
+    Ok(!chosen.is_empty())
 }
 
 /// Whether the notes or events that the workspace tool `name` works on are
@@ -1484,7 +1512,8 @@ async fn suggest(
         .await?;
     let tried = if workspace::PUBLICATION_TOOLS.contains(&tool.name.as_str()) {
         let by = publisher(caller);
-        match workspace::change_publication(&mut tx, &by, &tool.name, &fields).await {
+        let trying = boxed(|| workspace::change_publication(&mut tx, &by, &tool.name, &fields));
+        match as_accepted(trying).await {
             Ok(_) => None,
             Err(error) => Some(workspace::reply(Err(error))?),
         }
@@ -1499,7 +1528,13 @@ async fn suggest(
             }
             Err(Failure::Api(error)) => return Err(error),
         }
-        match executor::apply_for_client(&mut tx, &action, &ws, &caller.session).await {
+        let trying = boxed(|| executor::apply_for_client(&mut tx, &action, &ws, &caller.session));
+        let tried = if agent_note::SHOWN.contains(&tool.name.as_str()) {
+            as_accepted(trying).await
+        } else {
+            trying.await
+        };
+        match tried {
             Ok((_, Some(reply))) => reply.error.then_some(reply),
             Ok((_, None)) => return refused("not found"),
             Err(Failure::Refused(message)) => return refused(&message),
@@ -1558,7 +1593,11 @@ async fn publication_warning(
     sqlx::query("SAVEPOINT unconfirmed")
         .execute(&mut *conn)
         .await?;
-    let tried = workspace::change_publication(conn, &publisher(caller), name, args).await;
+    let by = publisher(caller);
+    let tried = as_accepted(boxed(|| {
+        workspace::change_publication(conn, &by, name, args)
+    }))
+    .await;
     sqlx::query("ROLLBACK TO SAVEPOINT unconfirmed")
         .execute(&mut *conn)
         .await?;

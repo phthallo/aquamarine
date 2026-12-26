@@ -324,6 +324,8 @@ export interface Page {
   template?: boolean;
   // Made by the AI from "make ..." and not yet kept or discarded.
   draft?: boolean;
+  // A member of the workspace chose it as their agent instructions.
+  agent_instructions?: true;
   archived_at?: string | null;
   updated_at?: string;
   // When the content last changed; a move or reorder leaves it.
@@ -972,6 +974,8 @@ export interface AiAction {
   // Set when the change of a run on Auto was held for a decision because
   // the run had read encrypted data and the change is not encrypted.
   wait_reason?: string | null;
+  // It changes a note that a member chose as their agent instructions.
+  agent_instructions?: true;
   // The workflow whose run made the change; left out for any other run.
   workflow_name?: string;
   // "Booking request from <name>" for a booking page's request, whose run

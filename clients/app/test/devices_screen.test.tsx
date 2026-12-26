@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, onTestFinished } from "vitest";
-import { render, cleanup } from "@solidjs/testing-library";
+import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Devices } from "../src/screens/settings/devices";
 import { watchFocus } from "../src/focus_return";
 import { clearNote } from "../src/notify";
+import { Sealing } from "../src/sealing";
 
 afterEach(cleanup);
 
@@ -42,7 +43,7 @@ describe("sign-in and devices", () => {
     expect(labels(tokens)).toEqual(["People", "Personal"]);
     // The tokens the member made are listed above, without the extensions'.
     const made = [...groups[0].querySelectorAll(".row > div > label")].filter((l) => !l.closest(".token-group, .share-context")).map((l) => l.textContent);
-    expect(made).toEqual(["Laptop"]);
+    expect(made).toEqual(["Agent instructions", "Laptop"]);
     store.stop();
   });
 
@@ -285,5 +286,87 @@ describe("sign-in and devices", () => {
     expect(share().checked).toBe(true);
     expect(getByText("Limited to 3 areas").closest("details")!.open).toBe(true);
     store.stop();
+  });
+
+  // The row "Agent instructions" over `pages`, with `preferences` as saved.
+  async function instructions(preferences: Record<string, unknown>, pages: object[] = [], devices: object[] = []) {
+    const server = fakeServer({ preferences, devices, pages: pages.map((p) => ({ kind: "page", tags: [], links: [], updated_at: "2026-12-01T10:00:00Z", ...p })) });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const view = render(() => <Devices store={store} />);
+    onTestFinished(() => { clearNote(); store.stop(); });
+    const row = () => [...view.container.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector(":scope > div > label")?.textContent === "Agent instructions")!;
+    const press = (name: string) => [...row().querySelectorAll("button")].find((b) => b.textContent === name)!.click();
+    const saved = () => server.me.account.preferences.agent_instructions_note;
+    const buttons = () => [...row().querySelectorAll("button")].map((b) => b.textContent);
+    return { server, store, view, row, press, saved, buttons };
+  }
+
+  it("chooses, changes and removes the note that instructs agents, and makes a new one", async () => {
+    const { server, store, row, press, saved, buttons } = await instructions({}, [{ id: "n1", title: "Rules", body: "Be brief." }, { id: "f1", title: "Work", kind: "folder", body: "" }]);
+    await vi.waitFor(() => expect(buttons()).toEqual(["Choose note"]));
+    press("Choose note");
+    const select = () => row().querySelector("select")!;
+    expect([...select().options].map((o) => o.textContent)).toEqual(["No note", "Rules"]);
+    key(select(), "Escape");
+    expect(buttons()).toEqual(["Choose note"]);
+    press("Choose note");
+    fireEvent.input(select(), { target: { value: "n1" } });
+    await store.flush();
+    expect(saved()).toBe("n1");
+    expect(buttons()).toEqual(["Rules", "Change", "Remove"]);
+    expect(row().querySelector(".hint")).toBeNull();
+    press("Rules");
+    expect(location.hash).toBe("#/page/n1");
+
+    press("Change");
+    press("New");
+    await store.flush();
+    const made = server.state.pages.find((p: { title: string }) => p.title === "Agent instructions");
+    expect(saved()).toBe(made.id);
+    await vi.waitFor(() => expect(row().querySelector(".hint")?.textContent).toBe("Empty"));
+    press("Remove");
+    await store.flush();
+    expect(saved()).toBe("");
+    expect(buttons()).toEqual(["Choose note"]);
+  });
+
+  it.each([
+    ["counts a text over the limit in characters", { body: "😀".repeat(4001) }, "4,001 of 4,000 characters"],
+    ["says nothing of a text at the limit", { body: "a".repeat(4000) }, undefined],
+    ["says that an archived note is not sent", { body: "Be brief.", archived_at: "2026-12-02T10:00:00Z" }, "Archived, not sent"]
+  ])("%s", async (_, page, hint) => {
+    const { row, buttons } = await instructions({ agent_instructions_note: "n1" }, [{ id: "n1", title: "Rules", ...page }]);
+    await vi.waitFor(() => expect(buttons()).toEqual(["Rules", "Change", "Remove"]));
+    await vi.waitFor(() => expect(row().querySelector(".hint")?.textContent).toBe(hint));
+  });
+
+  it("says when the note was deleted", async () => {
+    const { row, buttons } = await instructions({ agent_instructions_note: "gone" });
+    await vi.waitFor(() => expect(row().querySelector(".hint")?.textContent).toBe("Deleted"));
+    expect(buttons()).toEqual(["Change", "Remove"]);
+  });
+
+  it("offers no choice where notes are encrypted", async () => {
+    vi.spyOn(Sealing.prototype, "encrypts").mockResolvedValue(true);
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    const { row, buttons } = await instructions({});
+    await vi.waitFor(() => expect(row().querySelector(".hint")?.textContent).toBe("Encrypted notes are not sent"));
+    expect(buttons()).toEqual([]);
+  });
+
+  it("names the agents that can't read notes, so aren't given the instructions, while a note is chosen", async () => {
+    const access = { level: "none", areas: {} };
+    const devices = [
+      device("d1", "device", { name: "Blind", access, scopes: ["read:tasks"] }),
+      device("d2", "device", { name: "Reader", access, scopes: ["read:notes"] }),
+      device("d3", "device", { name: "Full", access: { level: "full", areas: {} }, scopes: null })
+    ];
+    const { view, press } = await instructions({ agent_instructions_note: "n1" }, [{ id: "n1", title: "Rules", body: "Be brief." }], devices);
+    await view.findByText("Blind");
+    const told = () => [...view.container.querySelectorAll(".agent-name")].filter((n) => n.textContent!.includes("no agent instructions")).map((n) => n.querySelector(".agent-label")!.textContent);
+    expect(told()).toEqual(["Blind"]);
+    press("Remove");
+    expect(told()).toEqual([]);
   });
 });

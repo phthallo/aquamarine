@@ -103,6 +103,13 @@ describe("a proposed change's details", () => {
     expect(added.join("")).toContain("bread");
   });
 
+  it("shows the text that a rewritten section loses", () => {
+    const { added, removed, names } = show(action("notes_replace_section", { id: "p1", heading: "13 December", text: "- Buy bread" }));
+    expect(removed.join("")).toContain("milk");
+    expect(added.join("")).toContain("bread");
+    expect(names).toEqual(["Heading"]);
+  });
+
   it("says that a note's text is replaced until it can show what goes", async () => {
     const pages = new Map([["p2", { id: "p2", title: "Hall" }]]);
     const later: { body?: string; fails?: true }[] = [{ fails: true }, { body: "- Old line" }];

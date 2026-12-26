@@ -285,6 +285,30 @@ describe("Needs you", () => {
   });
 
   // Two merged changes to one task read "…: due on" twice, with no values.
+  it.each([
+    ["alone", 0, true],
+    ["in a long set", 11, true],
+    ["but not of another note", 0, false]
+  ])("shows the whole change that a run makes to agent instructions, %s", async (_, more, instructs) => {
+    const note = { id: "n1", kind: "page", title: "Rules", body: "Be brief.\nBe kind.", tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" };
+    const body = Array.from({ length: 40 }, (_, i) => `Rule ${i + 1}`).join("\n");
+    const edit = { id: "v1", run_id: "rv", workflow_name: "Tidy", tool: "notes_update", summary: "Edit “Rules”: + 40 lines, − 2 lines", arguments: { id: "n1", body }, wait_reason: "This changes your agent instructions.", ...(instructs && { agent_instructions: true }) };
+    const others = Array.from({ length: more }, (_, i) => task(`o${i}`, `Task ${i}`, "rv"));
+    const { cards } = await open([edit, ...others], { needs: [], pages: [note] });
+    const card = () => cards().find((c) => c.textContent!.includes("Rules"));
+    await vi.waitFor(() => expect(card()).toBeDefined());
+    const lines = (tag: string) => [...card()!.querySelectorAll(tag)].map((n) => n.textContent).join("");
+    if (!instructs) {
+      expect(card()!.querySelector(".ai-diff")).toBeNull();
+      return;
+    }
+    await vi.waitFor(() => expect(lines("del")).toContain("Be kind."));
+    expect(lines("ins")).toBe(body);
+    // Not in a box that scrolls, which would hide the rest.
+    expect(card()!.querySelector(".ai-diff.whole")).not.toBeNull();
+    expect(card()!.querySelector(".wait-reason")!.textContent).toBe("This changes your agent instructions.");
+  });
+
   it("shows the new values on a set's change lines, in the member's date format", async () => {
     const due = (id: string, day: string, more: object = {}) => ({ id, run_id: "rv", workflow_name: "Contradiction check", tool: "tasks_update", summary: `Change task “Venue walkthrough”: ${["due on", ...Object.keys(more).map((k) => k.replace(/_/g, " "))].sort().join(", ")}`, arguments: { id: "t1", due_on: day, ...more } });
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 20) });

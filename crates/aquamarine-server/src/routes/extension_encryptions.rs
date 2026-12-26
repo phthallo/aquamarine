@@ -748,6 +748,10 @@ async fn rewrite_records(
         read_at(&sent[&record.id.to_string()], record.updated_at)?;
     }
 
+    if core.is_some_and(|core| core.table == "pages") {
+        let pages: Vec<Uuid> = stored.iter().map(|record| record.id).collect();
+        super::agent_note::guard(tx, account, &pages).await?;
+    }
     let now = time::now();
     for record in &stored {
         let ciphertext = text(&sent[&record.id.to_string()], "ciphertext");

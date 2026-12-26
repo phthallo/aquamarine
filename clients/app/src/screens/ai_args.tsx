@@ -7,10 +7,14 @@ import { CORE } from "../ai_session";
 import { changeClock, labelOf, moment, taskDetail } from "../change_detail";
 import { changeTime } from "../event_times";
 import { addedNow } from "../note_log";
+import { withSection } from "../note_section";
 import { asText, SentArgs } from "./sent_args";
 
 // The text a note tool writes, under the argument that holds it.
 const NOTE_TEXT: Record<string, string> = { notes_create: "body", notes_update: "body", notes_append: "text", notes_upsert: "entries", notes_replace_section: "text" };
+
+// The tools that replace text the note has.
+const REPLACES = new Set(["notes_update", "notes_replace_section"]);
 
 // The note as it would read after the change, next to how it reads now.
 // Only a waiting change is compared with the note: once applied, the note
@@ -30,6 +34,10 @@ function noteChange(action: AiAction, store: Store | undefined): { before: strin
   }
   if (action.tool === "notes_upsert") return { before: "", after: `## ${typeof args.section === "string" ? args.section : ""}\n${text}` };
   if (action.tool === "notes_update") return { before: now, after: text };
+  if (action.tool === "notes_replace_section" && page?.body != null) {
+    const after = withSection(now, typeof args.heading === "string" ? args.heading : "", text);
+    if (after != null) return { before: now, after };
+  }
   if (action.tool === "notes_append") return { before: now, after: now ? `${now.replace(/\n*$/, "")}\n${text}` : text };
   return { before: "", after: text };
 }
@@ -37,8 +45,8 @@ function noteChange(action: AiAction, store: Store | undefined): { before: strin
 // The note whose text a waiting change replaces, while this device doesn't
 // have that text to show what goes.
 function unread(action: AiAction, store: Store | undefined): string | null {
-  const { id, body } = action.arguments;
-  if (action.remote || action.tool !== "notes_update" || action.status !== "proposed" || typeof id !== "string" || typeof body !== "string") return null;
+  const { id } = action.arguments;
+  if (action.remote || !REPLACES.has(action.tool) || action.status !== "proposed" || typeof id !== "string" || typeof action.arguments[NOTE_TEXT[action.tool]] !== "string") return null;
   return store?.pages.get(id)?.body == null ? id : null;
 }
 
@@ -152,7 +160,7 @@ function OwnArgs(props: { action: AiAction; store?: Store | undefined; class?: s
     }>
       <Show when={(loaded(), unread(props.action, props.store))}><p class={props.class}>Replaces the note's text</p></Show>
       <Show when={parts().length}>
-        <div class="ai-diff">
+        <div class="ai-diff" classList={{ whole: props.action.agent_instructions }}>
           <For each={parts()}>{(p, i) =>
             p.op === "eq" ? around(p.text, i() === 0, i() === parts().length - 1) : p.op === "del" ? <del>{p.text}</del> : <ins>{p.text}</ins>}</For>
         </div>

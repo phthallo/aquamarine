@@ -23,7 +23,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::ai::agent;
-use super::{client_ids, sealed};
+use super::{agent_note, client_ids, sealed};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::{Changes, Maker};
 use crate::key_ring::{KeySource, Keys};
@@ -400,6 +400,7 @@ async fn serialize_all(
     .into_iter()
     .map(|(page, user, name): (Uuid, Uuid, String)| (page, (user, name)))
     .collect();
+    let instructing = agent_note::instructing(conn, &ids).await?;
     let uuid = |id: Option<Uuid>| id.map(|id| id.to_string());
     let at = |at: Option<NaiveDateTime>| at.map(|at| time::json(at, zone));
     Ok(pages
@@ -453,6 +454,9 @@ async fn serialize_all(
                     "edited_by".into(),
                     json!({ "id": user.to_string(), "name": name }),
                 );
+            }
+            if instructing.contains(&page.id) {
+                map.insert("agent_instructions".into(), json!(true));
             }
             if listed {
                 map.remove("body");
@@ -742,6 +746,14 @@ impl Save {
             row.body.clear();
         }
         let before_columns = self.before.as_ref().map(PageRow::columns);
+        let rewritten = before_columns.as_ref().is_some_and(|before| {
+            (&before.title, &before.body, &before.ciphertext)
+                != (&row.title, &row.body, &row.ciphertext)
+                || (before.parent_id, before.archived_at) != (row.parent_id, row.archived_at)
+        });
+        if rewritten {
+            agent_note::guard(conn, account, &[row.id]).await?;
+        }
         let key_changed = match &before_columns {
             Some(before) => {
                 before.ciphertext != row.ciphertext || before.key_version != row.key_version
@@ -1945,12 +1957,14 @@ async fn destroy(
     if page.archived_at.is_none() {
         return Err(params::invalid(&["Archive the page first".to_string()]));
     }
+    agent_note::guard(&mut tx, account, &[page.id]).await?;
     let mut changes = Changes::new(account);
     let children: Vec<Uuid> =
         sqlx::query_scalar("UPDATE pages SET parent_id = NULL WHERE parent_id = $1 RETURNING id")
             .bind(page.id)
             .fetch_all(&mut *tx)
             .await?;
+    agent_note::guard(&mut tx, account, &children).await?;
     for child in children {
         changes.updated("Page", child);
     }
