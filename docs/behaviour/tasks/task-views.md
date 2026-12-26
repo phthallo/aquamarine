@@ -160,6 +160,7 @@ After any of these the user is on the same screen, in the same view, with the ca
 
 ## Edge cases
 
+- **Long details** stay inside the row at any width, for a task and for one the AI suggests: the line under the title wraps, a word or tag longer than the line breaks, and a long project name ends in an ellipsis.
 - **A title with no spaces** wraps at the card's edge, and the project and tag chips beside it are cut with an ellipsis, so nothing runs over the title. An Arabic or Hebrew title stays on the row's left side; where a row cuts a long one, it loses its end, not its start.
 - **Done tasks with the default filter.** The default filter is "Open", which hides finished tasks, but List, Kanban and Stream still get the 30 most recently finished ones for their done group or column ([task filters](task-filters.md)).
 - **Dropping on Kanban's folded "Done"** completes the task; the count goes up and the card is hidden until the column is opened.
