@@ -1,5 +1,5 @@
 import { createSignal, getListener } from "solid-js";
-import { wallClock } from "./zone";
+import { dayOf, wallClock } from "./zone";
 
 // Time and duration formatting, following the workspace's time format.
 export function fmtTime(at: string | null | undefined, timeFormat?: string, tz?: string) {
@@ -66,6 +66,13 @@ let dateFormat = "day_month";
 export function setDateFormat(format: string) {
   dateFormat = format || "day_month";
 }
+// Its timezone and time_format, for titles written without the store.
+let workspace: { timezone?: string | undefined; timeFormat?: string } = {};
+export function setWorkspaceClock(timezone: string | undefined, timeFormat: string) {
+  workspace = { timezone, timeFormat };
+}
+export const workspaceToday = () => dayOf(new Date(), workspace.timezone);
+export const workspaceTimeOfDay = (time: string) => fmtTimeOfDay(time, workspace.timeFormat);
 const numeric = (format: string) => format === "dmy" || format === "mdy" || format === "iso";
 
 export function fmtDate(d: Date, format = dateFormat) {

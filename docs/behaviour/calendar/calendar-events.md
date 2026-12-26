@@ -177,6 +177,7 @@ A change of only an event's start, proposed by the AI or made with `events_updat
 - A click on a block with a pointer movement above 5 px is a drag, not a click. An event that cannot be dragged has no drag, so the click still opens it.
 - The parse can move the event to the time, date and length a title names.
 - A repeating event the AI proposes is drawn as one block until it is accepted.
+- One date that the AI moves is one suggestion, see [a moved date](../ai/proposed-actions.md).
 - In an encrypted calendar the title is not parsed, so the repeat is set with the "Repeat" row.
 - A repeating event in Google Calendar comes in as one event for each occurrence, so a change or delete here applies to that occurrence only. The sheet cannot tell such an occurrence from a single event. A repeating event made here is not sent to Google.
 - A drag or resize of a repeating event has no undo.

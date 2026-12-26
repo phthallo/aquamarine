@@ -207,7 +207,7 @@ export function changeDetail(store: Store, action: AiAction, leaveOut: string[] 
   const args = action.arguments;
   switch (action.tool) {
     case "tasks_create": case "tasks_update": case "tasks_schedule": return taskDetail(store, action, leaveOut);
-    case "events_create": return linesOf([eventWhen({ ...eventTimes(store, action), recurrence: args.recurrence }, changeClock(store, action))], newFields(store, args, EVENT_TIMES));
+    case "events_create": return linesOf([eventWhen({ ...eventTimes(store, action), recurrence: args.recurrence }, changeClock(store, action))], newFields(store, args, action.moves ? new Set([...EVENT_TIMES, "original_date"]) : EVENT_TIMES));
     case "events_update": return eventChanges(store, action);
     case "events_delete": {
       const event = store.cachedEvents().find((e) => e.id === args.id);

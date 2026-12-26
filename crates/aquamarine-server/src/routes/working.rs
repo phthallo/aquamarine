@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use super::activity::limit_of;
 use super::ai::change_titles::with_field_words;
+use super::ai::moved_dates::{MOVES, SHOWN};
 use super::ai::workspace::handoff::HandOff;
 use super::ai::workspace::in_place::InPlace;
 use super::ai::{agent, browser, workspace};
@@ -219,7 +220,8 @@ async fn index(
     let steps = sqlx::query(&format!(
         "SELECT ai_run_id, count(*)::bigint AS n, \
            (array_agg(summary ORDER BY created_at DESC, id DESC))[1:{STEPS}] AS lines \
-         FROM ai_actions WHERE ai_run_id = ANY($1) AND user_id = $2 GROUP BY ai_run_id"
+         FROM ai_actions WHERE ai_run_id = ANY($1) AND user_id = $2 AND moved_with IS NULL \
+         GROUP BY ai_run_id"
     ))
     .bind(&runs)
     .bind(ctx.user.id)
@@ -382,16 +384,17 @@ async fn finished(
              count(*) FILTER (WHERE k.failed) AS failed, \
              count(*) FILTER (WHERE k.proposed) AS proposed, \
              count(*) FILTER (WHERE k.waiting) AS waiting, \
-             (array_agg(jsonb_build_object('tool', k.tool, 'remote', k.remote, 'summary', k.summary) \
+             (array_agg(jsonb_build_object('tool', k.tool, 'remote', k.remote, 'summary', k.summary, \
+                 'moves', k.moves) \
                  ORDER BY k.proposed DESC, k.failed DESC, k.status = 'proposed' DESC, k.created_at, k.id) \
                FILTER (WHERE k.made OR k.failed OR k.proposed))[1] AS change \
-           FROM (SELECT a.id, a.tool, a.status, a.summary, a.created_at, \
+           FROM (SELECT a.id, a.tool, a.status, a.summary, a.created_at, {MOVES} AS moves, \
                (a.remote_mcp_server_id IS NOT NULL OR a.tool LIKE '%\\_\\_%') AS remote, \
                (a.status = 'applied' OR {saving}) AND a.tool <> $5 AS made, \
                (a.status = 'applied' OR {saving}) AND a.tool = $5 AS sent, \
                a.status = 'failed' AS failed, \
                a.status = 'proposed' AND NOT {saving} AS proposed, {waiting} AS waiting \
-             FROM ended e JOIN ai_actions a ON a.ai_run_id = e.id WHERE e.chain = g.chain \
+             FROM ended e JOIN ai_actions a ON a.ai_run_id = e.id AND {SHOWN} WHERE e.chain = g.chain \
                AND (g.workflow_id IS NOT NULL OR e.id = g.id \
                  OR (a.status = 'proposed' AND NOT {saving}))) k) c \
          LEFT JOIN workflows w ON w.id = g.workflow_id \
@@ -415,6 +418,11 @@ async fn finished(
         let mut change: Option<Value> = row.try_get("change")?;
         if let Some(change) = &mut change {
             change["summary"] = json!(summary_of(change["summary"].as_str().unwrap_or("")));
+            if change["moves"].is_null()
+                && let Some(change) = change.as_object_mut()
+            {
+                change.remove("moves");
+            }
         }
         list.push(json!({
             "id": row.try_get::<Uuid, _>("id")?.to_string(),

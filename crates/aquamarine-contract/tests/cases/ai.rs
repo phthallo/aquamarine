@@ -6095,16 +6095,33 @@ fn change_in_the_shown_zone(env: &Env) -> Outcome {
             }
             Ok(())
         };
-        let skips = json!({ "excluded_dates": ["2027-01-17"] });
-        check("the shown 18 January skipped", action(&daily)?, &skips)?;
-        for (name, .., sent) in &table {
-            check(name, action(&series[name])?, sent)?;
-        }
+        let mut wrong_days = None;
+        // Skipped with "Late walk", which is accepted for both.
+        ws.get(&format!("/calendar_events/{daily}"))?
+            .same("/excluded_dates", json!(["2027-01-17"]))?;
         check(
             "the shown 17 January moved",
             action("Moved")?,
             &json!({ "original_date": "2027-01-16" }),
         )?;
+        for (name, .., sent) in &table {
+            // Skipped with "Moved".
+            if *name == "another day skipped" {
+                let mut days = ws
+                    .get(&format!("/calendar_events/{}", series[name]))?
+                    .at("/excluded_dates")
+                    .clone();
+                if let Some(days) = days.as_array_mut() {
+                    days.sort_by_key(Value::to_string);
+                }
+                if days != sent["excluded_dates"] {
+                    wrong_days = Some(format!("{name}: skips {days}"));
+                }
+                continue;
+            }
+            check(name, action(&series[name])?, sent)?;
+        }
+        wrong.extend(wrong_days);
         ws.post(&format!("/ai/actions/{}/apply", action(&page)?), json!({}))?
             .same("/status", json!("applied"))?;
         let expires = ws
@@ -6126,7 +6143,11 @@ fn change_in_the_shown_zone(env: &Env) -> Outcome {
 
 /// Asks `prompt` with `context` of a model that calls `calls`, and answers
 /// the finished run.
-fn proposed_by(ws: &Workspace, calls: &[(&str, Value)], sent: Value) -> Result<Resp, String> {
+pub(super) fn proposed_by(
+    ws: &Workspace,
+    calls: &[(&str, Value)],
+    sent: Value,
+) -> Result<Resp, String> {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 

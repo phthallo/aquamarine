@@ -20,6 +20,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
+use super::ai::moved_dates::SHOWN;
 use super::ai::runs::RunStatus;
 use super::ai::usage::{ANY_UNREPORTED, COUNTED_TOKENS};
 use super::ai::workspace::handoff::{self, HandOff};
@@ -208,15 +209,15 @@ fn select() -> String {
         "SELECT {COLUMNS}, r.id AS run_id, \
          r.status AS run_status, r.created_at AS run_started_at, r.error AS run_error, \
          (SELECT COUNT(*) FROM ai_actions a WHERE a.ai_run_id = r.id AND a.status = 'proposed' \
-         AND NOT {auto_apply}) AS run_waiting, \
+         AND {SHOWN} AND NOT {auto_apply}) AS run_waiting, \
          (SELECT COALESCE(jsonb_agg(jsonb_build_object('tool', a.tool, \
            'kind', a.undo ->> 'kind', \
            'note', COALESCE(a.undo ->> 'id', a.result ->> 'id', a.arguments ->> 'id'), \
            'undo', a.undo IS NOT NULL AND a.undo <> 'null'::jsonb, \
            'at', a.applied_at) ORDER BY a.created_at, a.id), '[]'::jsonb) \
-          FROM ai_actions a WHERE a.ai_run_id = r.id AND a.status = 'applied') AS run_applied, \
+          FROM ai_actions a WHERE a.ai_run_id = r.id AND a.status = 'applied' AND {SHOWN}) AS run_applied, \
          (SELECT COUNT(*) FROM ai_actions a JOIN ai_runs wr ON wr.id = a.ai_run_id \
-          WHERE wr.workflow_id = w.id AND a.status = 'proposed' AND NOT {auto_apply}) \
+          WHERE wr.workflow_id = w.id AND a.status = 'proposed' AND {SHOWN} AND NOT {auto_apply}) \
          AS waiting, \
          (SELECT COUNT(*) FROM ai_actions a JOIN ai_runs wr ON wr.id = a.ai_run_id \
           WHERE wr.workflow_id = w.id AND a.status = 'proposed' AND {auto_apply}) \

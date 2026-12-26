@@ -918,6 +918,8 @@ export interface WorkflowRecordKind {
   fields?: { field: string; label: string; type: "text" | "number" | "bool" | "date" }[];
 }
 
+export interface Moves { id: string; series: string; on: string; from: string; to: string; title: string | null; at?: [string, string]; all_day?: boolean; until?: string }
+
 export interface AiAction {
   id: string;
   tool: string;
@@ -937,6 +939,11 @@ export interface AiAction {
   // The earlier changes of the same run whose records this one uses
   // (`new:<id>` in its arguments).
   depends_on?: string[];
+  // Set on the new event of a moved date of a repeating event, which stands
+  // for the change that skips the date too: the server leaves that one, `id`,
+  // out and decides both (routes/ai/moved_dates.rs). `on`: the date on the
+  // event's own clock. `at`, `all_day` and `until`: only where they change.
+  moves?: Moves;
   // Once accepted, the id of the record the change made.
   created_id?: string | null;
   remote: boolean;

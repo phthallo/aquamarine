@@ -6,12 +6,12 @@ import { hostFor } from "./extensions/hosts";
 import type { ProposedRecord } from "./extensions/host";
 import type { Store } from "./store";
 import { LOCAL_IDS } from "./store/shared";
-import type { AiAction, AiBlock, AiContext, AiRun, CalendarEvent, RunAgain, Task } from "./types";
+import type { AiAction, AiBlock, AiContext, AiRun, CalendarEvent, Moves, RunAgain, Task } from "./types";
 import type { CanvasSpot } from "./point_context";
 import { notice } from "./notify";
 import { allowedLabels, noteTextAllowed } from "./suggest_setting";
 import type { RunPiece } from "./live";
-import { noteTitle, quotedDays, titleDay } from "./format";
+import { fmtDate, fmtFullDate, localDay, noteTitle, quotedDays, titleDay, workspaceTimeOfDay, workspaceToday } from "./format";
 import { fieldWord } from "./field_labels";
 
 // The agent's note writes this device builds and encrypts where notes are
@@ -205,7 +205,7 @@ export class AiSession {
   private put(thread: Thread, run: AiRun) {
     const i = thread.runs.findIndex((r) => r.id === run.id);
     thread.runs = i < 0 ? [...thread.runs, run] : thread.runs.map((r, n) => (n === i ? run : r));
-    for (const action of run.actions) this.actions.set(action.id, action);
+    for (const action of run.actions) this.keepAction(action);
     if (run.status !== "running") this.driven.delete(run.id);
     // Not for each piece of a reply's text.
     if (i < 0 || run.status !== "running") this.keep();
@@ -457,17 +457,24 @@ export class AiSession {
     this.store.changed();
   }
 
+  // A moved date takes the place of the skip it was made with, which may have
+  // come first.
+  private keepAction(action: AiAction) {
+    if (action.moves) this.actions.delete(action.moves.id);
+    this.actions.set(action.id, action);
+  }
+
   // A run started elsewhere, such as a question asked in a note: the
   // changes it proposes wait on the screens they change, as the bar's do.
   // The run stays out of the bar's conversation.
   track(run: AiRun) {
     if (!run.actions.length) return;
-    for (const action of run.actions) this.actions.set(action.id, action);
+    for (const action of run.actions) this.keepAction(action);
     this.store.changed();
   }
 
   set(action: AiAction) {
-    this.actions.set(action.id, action);
+    this.keepAction(action);
     this.store.changed();
   }
 
@@ -1361,7 +1368,7 @@ const plural = (word: string) =>
   Object.keys(IRREGULAR).find((many) => IRREGULAR[many] === word) ?? (/[^aeiou]y$/.test(word) ? `${word.slice(0, -1)}ies` : /(s|x|ch|sh)$/.test(word) ? `${word}es` : `${word}s`);
 
 // What a change is called by.
-type Named = Pick<AiAction, "tool" | "remote" | "summary">;
+type Named = Pick<AiAction, "tool" | "remote" | "summary" | "moves"> & { arguments?: AiAction["arguments"] };
 
 // The verb and the kind of record an action works on, for one and for
 // several: ["Add", "task", "tasks"]. An extension's summary reads
@@ -1372,7 +1379,7 @@ function verbOf(action: Named): [string, string, string] | null {
   // The Reviewer either held another agent's set back or showed it with the
   // set it overlaps (ai/reviewer.rs); its summary starts with which.
   if (action.tool === "needs_hold") return [action.summary.startsWith("Showed") ? "Show" : "Hold back", "change set", "change sets"];
-  const core = CORE[action.tool];
+  const core = action.moves ? [moveVerb(action.moves), "event"] : CORE[action.tool];
   if (core) return [core[0], core[1], plural(core[1])];
   if (action.remote) return null;
   const match = action.summary.match(/^([^:“]+):\s*([^“(]*)/);
@@ -1385,6 +1392,8 @@ function verbOf(action: Named): [string, string, string] | null {
   return [verb, /\sand\s/.test(named) ? "record" : one, /\sand\s/.test(named) ? "records" : plural(one)];
 }
 
+const sameKind = (actions: AiAction[]) => actions.every((a) => a.tool === actions[0].tool && !!a.moves === !!actions[0].moves);
+
 export function groupLabel(all: AiAction[]) {
   if (all.length === 1) return summaryText(all[0]);
   const changes = all.filter((a) => !isSentNotification(a));
@@ -1395,7 +1404,7 @@ export function groupLabel(all: AiAction[]) {
   if (n === 1) return "1 change";
   if (first.remote) return `${n} changes in ${first.server || "another service"}`;
   const verb = verbOf(first);
-  if (!verb || actions.some((a) => a.tool !== first.tool)) return `${n} changes`;
+  if (!verb || !sameKind(actions)) return `${n} changes`;
   return `${verb[0]} ${n} ${verb[2]}`;
 }
 
@@ -1403,7 +1412,7 @@ export function groupLabel(all: AiAction[]) {
 export function countLabel(actions: AiAction[]) {
   const first = actions[0];
   const n = actions.length;
-  const verb = first && actions.every((a) => a.tool === first.tool) ? verbOf(first) : null;
+  const verb = first && sameKind(actions) ? verbOf(first) : null;
   if (!verb) return n === 1 ? "1 change" : `${n} changes`;
   return `${n} ${n === 1 ? verb[1] : verb[2]}`;
 }
@@ -1466,9 +1475,33 @@ export const shownSummary = (summary: string) => quotedDays(namedSummary(summary
 // An extension's summary reads as a sentence here: "People: update
 // interaction “…”" is "Change interaction “…”".
 export function summaryText(action: Named) {
+  if (action.moves) return moveTitle(action.moves, action.arguments?.title);
   const verb = CORE[action.tool] || action.tool === "needs_hold" ? null : verbOf(action);
   const summary = verb && verb[1] !== "record" ? action.summary.replace(/^[^:“]+:[^“(]*(?=“)/, `${verb[0]} ${verb[1]} `) : action.summary;
   return shownSummary(summary);
+}
+
+// A day in a change's title: the year is left out when it is this one in the
+// workspace's zone.
+export function titleDate(ymd: string): string {
+  return (workspaceToday().slice(0, 4) === ymd.slice(0, 4) ? fmtDate : fmtFullDate)(localDay(ymd));
+}
+
+// A date that keeps its day and times has only other fields changed.
+const moveVerb = ({ from, to, at, all_day }: Moves) => (from !== to || at || all_day ? "Move" : "Change");
+
+// "Move “Toy library swap” from today to Sun 27 Dec", with the times where
+// they change. The server words it the same (`move_title` in change_titles.rs).
+function moveTitle(moves: Moves, title: unknown): string {
+  const renamed = str(title);
+  const name = moves.title || renamed;
+  const day = (ymd: string) => (ymd === workspaceToday() ? "today" : titleDate(ymd));
+  const from = day(moves.from);
+  const times = moves.at ? moves.at.map(workspaceTimeOfDay).join("–") : moves.all_day ? "all day" : "";
+  const where = moves.from === moves.to
+    ? `${from === "today" ? from : `on ${from}`}${times && ` to ${times}`}`
+    : `from ${from} to ${day(moves.to)}${times && `, ${times}`}`;
+  return `${moveVerb(moves)} ${name ? `“${name}”` : "an event"} ${where}${moves.until ? ` until ${day(moves.until)}` : ""}${renamed && renamed !== name ? `, title to “${renamed}”` : ""}`;
 }
 
 // An extension's change with its verb first, where `summaryText` keeps the
@@ -1499,9 +1532,10 @@ export function itemLabel(action: AiAction) {
 
 // A change's row in a card. A daily note's name is only its date, so its row
 // is the whole summary: "Edit “18 Dec”: − 1 line". So is the row of a change
-// to another server, whose summary says where it goes (sent_args.tsx).
+// to another server, whose summary says where it goes (sent_args.tsx), and of
+// a moved date, as two of one event have the same name.
 export function rowLabel(action: AiAction) {
-  return action.remote || action.tool in CORE && titleDay(action.summary.match(/“([^”]*)”/)?.[1] ?? "") ? summaryText(action) : itemLabel(action);
+  return action.remote || action.moves || action.tool in CORE && titleDay(action.summary.match(/“([^”]*)”/)?.[1] ?? "") ? summaryText(action) : itemLabel(action);
 }
 
 // The extension a tool belongs to: its MCP name starts with the

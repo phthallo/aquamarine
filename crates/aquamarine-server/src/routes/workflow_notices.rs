@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use super::ai::auto_offer::{self, NOTICE};
 use super::ai::change_titles::{self, Change};
+use super::ai::moved_dates::{MOVES, SHOWN};
 use super::ai::{agent, reviewer};
 use super::notifications;
 use super::workflows::path;
@@ -34,10 +35,10 @@ const RECOUNT_AFTER: TimeDelta = TimeDelta::seconds(3);
 /// The proposed changes that wait for the member, by `ai_actions` row `a`.
 /// Left out are those the app applies without asking, those only shown in a
 /// note's margin or where they apply (a workflow on Suggest), and the sets
-/// the Reviewer held back.
+/// the Reviewer held back, and of a move the half that skips the date.
 pub(crate) fn waits_sql() -> String {
     format!(
-        "a.status = 'proposed' AND NOT a.margin_only AND a.ai_run_id IS NOT NULL \
+        "a.status = 'proposed' AND {SHOWN} AND NOT a.margin_only AND a.ai_run_id IS NOT NULL \
          AND NOT {} AND NOT {} \
          AND NOT EXISTS (SELECT 1 FROM ai_runs sr JOIN workflows sw ON sw.id = sr.workflow_id \
            WHERE sr.id = a.ai_run_id AND sw.suggest_only)",
@@ -66,10 +67,19 @@ pub(crate) async fn review(
     .bind(workflow)
     .fetch_one(&mut *conn)
     .await?;
-    type Row = (Uuid, String, String, Value, bool, Option<String>, i64);
+    type Row = (
+        Uuid,
+        String,
+        String,
+        Value,
+        bool,
+        Option<String>,
+        Option<Value>,
+        i64,
+    );
     let waiting: Vec<Row> = sqlx::query_as(&format!(
         "SELECT a.account_id, a.tool, a.summary, a.arguments, \
-           a.remote_mcp_server_id IS NOT NULL OR a.tool LIKE '%\\_\\_%', s.name, count(*) OVER () \
+           a.remote_mcp_server_id IS NOT NULL OR a.tool LIKE '%\\_\\_%', s.name, {MOVES}, count(*) OVER () \
          FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
          LEFT JOIN remote_mcp_servers s ON s.id = a.remote_mcp_server_id \
          WHERE r.workflow_id = $1 AND a.tool <> $2 AND {} \
@@ -88,15 +98,17 @@ pub(crate) async fn review(
         n => format!("{name} has {n} changes to review"),
     };
     let mut changes = Vec::new();
-    for (account, tool, summary, arguments, remote, server, _) in &waiting {
+    for (account, tool, summary, arguments, remote, server, moves, _) in &waiting {
         let change = Change {
             tool,
             summary,
             arguments,
             remote: *remote,
             server: server.as_deref(),
+            moves: moves.as_ref(),
         };
-        changes.push(change_titles::title(conn, *account, &preferences, &change).await?);
+        // Read on a later day too, so it doesn't say "today".
+        changes.push(change_titles::title(conn, *account, &preferences, &change, false).await?);
     }
     let body = changes.join(" · ");
     Ok(Some(Review { title, body }))

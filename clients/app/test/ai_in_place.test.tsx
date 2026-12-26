@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect, afterEach, beforeAll, beforeEach, vi } from "vitest";
 import { render, cleanup, fireEvent, waitFor } from "@solidjs/testing-library";
+import type { AiAction } from "../src/types";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
@@ -346,6 +347,37 @@ describe("AI changes in place", () => {
     fireEvent.click(button(document.querySelector("[role=dialog][aria-label='Revision']")!, "Add event"));
     await waitFor(() => expect(blocks()).toEqual([]));
     expect(applied()).toEqual(["a1"]);
+    store.stop();
+  });
+
+  it.each(["inbox", "calendar"])("shows a moved date of a repeating event as one change, beside %s", async (route) => {
+    const [monday, tuesday] = ["2026-11-16", "2026-11-17"];
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${monday}T08:30:00Z`) });
+    const swap = (day: string) => ({ id: "s1", title: "Toy library swap", tags: [], all_day: false, starts_at: `${day}T10:00:00Z`, ends_at: `${day}T11:00:00Z`, recurrence: "FREQ=DAILY", excluded_dates: [] });
+    const { store } = await ask(route, [{
+      id: "a2", tool: "events_create", summary: "Create event “Toy library swap” at Tue 17 Nov 14:00",
+      arguments: { title: "Toy library swap", starts_at: `${tuesday}T14:00:00Z`, ends_at: `${tuesday}T15:00:00Z`, series_id: "s1", original_date: monday },
+      moves: { id: "a1", series: "s1", on: monday, from: monday, to: tuesday, title: "Toy library swap", at: ["14:00", "15:00"] }
+    }], { server: { today: monday, preferences: { timezone: "UTC" }, events: [swap(monday)] } });
+    const title = "Move “Toy library swap” from today to Tue 17 Nov, 14:00–15:00";
+    const block = () => content().querySelector<HTMLElement>(`.col[data-date="${tuesday}"] .block.ai-pending`)!;
+    if (route === "calendar") {
+      expect([...content().querySelectorAll<HTMLElement>(".ai-struck")].map((b) => b.closest<HTMLElement>(".col")!.dataset.date)).toEqual([monday]);
+      fireEvent.click(button(block(), "Proposed: Toy library swap, 14:00"));
+      await waitFor(() => expect(document.querySelector(".proposed-event .n")!.textContent).toBe(title));
+    } else {
+      expect([...document.querySelectorAll(".ai-item .name, .ai-item .detail")].map((n) => n.textContent)).toEqual([title, "tomorrow, 14:00–15:00"]);
+    }
+
+    // The skip can come first, while the run goes on.
+    const { moves, ...skip } = store.ai.actions.get("a2")!;
+    store.ai.set({ ...skip, id: "a1" });
+    store.ai.set({ ...skip, moves: moves! });
+    expect(store.ai.proposals.map((a) => a.id)).toEqual(["a2"]);
+
+    fireEvent.click(button(document.querySelector(route === "calendar" ? ".proposed-event" : ".ai-item")!, "Move event"));
+    await waitFor(() => expect(store.ai.proposals).toEqual([]));
+    expect(store.ai.latest({ id: "a2" } as AiAction).status).toBe("applied");
     store.stop();
   });
 

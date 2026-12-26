@@ -3,7 +3,7 @@ import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { ChangeSet } from "../src/ui/change-set";
-import { countLabel, kindSummary, rowLabel, summaryText } from "../src/ai_session";
+import { countLabel, groupLabel, kindSummary, rowLabel, summaryText } from "../src/ai_session";
 import { usesTexts } from "../src/linked_changes";
 import type { AiAction } from "../src/types";
 
@@ -128,6 +128,14 @@ describe("ChangeSet", () => {
     expect(words("Study: courses add “Biology”", 2)).toEqual(["2 courses", "Added 2 courses"]);
     expect(words("Organisations and places: add “Corner cafe”", 1)).toEqual(["1 record", "Added a record"]);
     expect(words("People: add (end-to-end encrypted record)", 2)).toEqual(["2 people", "Added 2 people"]);
+  });
+
+  it("counts a moved date apart from new events, and names it in full in its row", () => {
+    const event = (id: string, more = {}) => ({ id, tool: "events_create", summary: "Create event “Swap” at Sun 27 Dec 10:00", arguments: { title: "Swap" }, status: "proposed", ...more }) as unknown as AiAction;
+    const move = (id: string) => event(id, { moves: { id: "s", from: "2020-12-20", to: "2020-12-27", title: "Swap" } });
+    expect([countLabel([move("a1")]), groupLabel([move("a1"), move("a2")]), groupLabel([move("a1"), event("a2")])]).toEqual(["1 event", "Move 2 events", "2 changes"]);
+    expect(kindSummary([move("a1"), move("a2")], true)).toBe("Moved 2 events");
+    expect(rowLabel(move("a1"))).toBe("Move “Swap” from Sun 20 Dec 2020 to Sun 27 Dec 2020");
   });
 
   // It read "People: update interaction “…”".

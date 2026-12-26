@@ -5,7 +5,7 @@ import type { Store } from "../store";
 import { noteOpened } from "../recent";
 import type { Nav, Screen } from "./shell";
 import type { AiAction, Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Page, Parsed, Project, Task } from "../types";
-import { movedEvent, pendingEvent } from "../ai_session";
+import { movedEvent, pendingEvent, summaryText } from "../ai_session";
 import { eventWhen } from "../change_detail";
 import { TIME_PASSED, changeTime, eventTimes, timePassed } from "../event_times";
 import { TimePassed } from "~/ui/proposal-row";
@@ -428,8 +428,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     [],
     { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) }
   );
-  const struck = (eventId: string) => proposed().some((a) =>
-    a.arguments.id === eventId && (a.tool === "events_delete" || (a.tool === "events_update" && !!(a.arguments.starts_at || a.arguments.ends_at))));
+  const struck = (event: CalendarEvent) => proposed().some((a) => a.moves
+    ? a.moves.series === event.id && a.moves.on === occurrenceDate(event, store().timezone)
+    : a.arguments.id === event.id && (a.tool === "events_delete" || (a.tool === "events_update" && !!(a.arguments.starts_at || a.arguments.ends_at))));
   const eventById = (id: unknown) => data()?.days.flatMap((d) => d.events).find((e) => e.id === id);
   // Repeats can be drawn once the WebAssembly has loaded.
   const repeatsReady = createMemo(() => { store(); return wasmLoaded(); });
@@ -699,7 +700,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
             <span class="t">{timeOf(p.block.start)}</span>
           </PopoverTrigger>
           <PopoverContent class="proposed-event" arrowKeys aria-label={title()} aria-describedby={passedText(p.action) ? notice : undefined} onOpenAutoFocus={focusDismiss}>
-            <p class="n">{title()}</p>
+            <p class="n">{p.action.moves ? summaryText(p.action) : title()}</p>
             <p class="t">{timeOf(p.block.start)} – {timeOf(p.block.end)}</p>
             <TimePassed id={notice} store={props.store} action={p.action} />
             <Decide store={props.store} action={p.action} />
@@ -1065,7 +1066,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
               const [moreOpen, setMoreOpen] = createSignal(false);
               const items = (list: { events: CalendarEvent[]; proposals: ReturnType<typeof proposals>; due: Task[] }) => (<>
                 <For each={list.events}>{(event) => (
-                  <button type="button" class={`block event${eventClass(event, store().tagColors)}${struck(event.id) ? " ai-struck" : ""}${notSent(event) ? " not-sent" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} data-ref={`event:${event.id}`} data-ink-key={inkOn() ? eventInkKey(event, store().timezone) : undefined} data-starts={event.starts_at} title={event.title + feedTitle(event) + (notSent(event) ? `, not saved yet: ${notSent(event)}` : "")} onClick={() => { setMoreOpen(false); open({ kind: "event", event }); }}>
+                  <button type="button" class={`block event${eventClass(event, store().tagColors)}${struck(event) ? " ai-struck" : ""}${notSent(event) ? " not-sent" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} data-ref={`event:${event.id}`} data-ink-key={inkOn() ? eventInkKey(event, store().timezone) : undefined} data-starts={event.starts_at} title={event.title + feedTitle(event) + (notSent(event) ? `, not saved yet: ${notSent(event)}` : "")} onClick={() => { setMoreOpen(false); open({ kind: "event", event }); }}>
                     <Show when={event.feed}><Link2 class="feed-mark" size={10} aria-hidden="true" /></Show>{event.title}
                   </button>
                 )}</For>
@@ -1172,7 +1173,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                   return (
                     <button
                       type="button"
-                      class={`block event${eventClass(event, store().tagColors)}${short(block) ? " short" : ""}${struck(event.id) ? " ai-struck" : ""}${notSent(event) ? " not-sent" : ""}`}
+                      class={`block event${eventClass(event, store().tagColors)}${short(block) ? " short" : ""}${struck(event) ? " ai-struck" : ""}${notSent(event) ? " not-sent" : ""}`}
                       data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
                       style={blockBox(block)}
                       title={`${event.title}${feedTitle(event)}, ${timeOf(block.start)}${notSent(event) ? `, not saved yet: ${notSent(event)}` : ""}`}

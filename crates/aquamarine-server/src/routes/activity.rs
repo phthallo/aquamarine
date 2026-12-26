@@ -294,7 +294,7 @@ pub(crate) async fn list(
            LEFT JOIN workflows w ON w.id = r.workflow_id \
            LEFT JOIN users ag ON ag.id = w.agent_id AND ag.is_agent \
            WHERE $5 AND a.account_id = $1 AND a.user_id = $2 \
-             AND a.status IN ('applied', 'undone', 'failed') \
+             AND a.status IN ('applied', 'undone', 'failed') AND a.moved_with IS NULL \
              AND ($7::uuid IS NULL OR (a.arguments::text || COALESCE(a.result::text, '') \
                || COALESCE(a.undo::text, '')) LIKE '%' || $7::text || '%') \
              AND ($8::text IS NULL OR a.summary ILIKE $8) \

@@ -19,7 +19,7 @@ import { PERSON_RULES } from "../src/ai_answers";
 import { CORE, keysFor } from "../src/collection_keys";
 import { loadAccepted, saveAccepted, type Accepted } from "../src/screens/suggest_records";
 import { clearNote } from "../src/notify";
-import { fmtTime, setDateFormat } from "../src/format";
+import { fmtTime, setDateFormat, setWorkspaceClock } from "../src/format";
 import { timePassed } from "../src/event_times";
 import { wasmReady } from "../src/wasm";
 import { shiftDay } from "../src/recurrence";
@@ -2596,6 +2596,7 @@ describe("the title of one change", () => {
   afterEach(() => {
     vi.useRealTimers();
     setDateFormat("day_month");
+    setWorkspaceClock(undefined, "24h");
   });
   type Case = { tool: string; summary: string; arguments: object; title: string; event?: keyof typeof titles.events; server?: string; now?: string; date_format?: string; time_format?: string };
   // `days_skipped`: how many days in a row are skipped from each date.
@@ -2603,6 +2604,7 @@ describe("the title of one change", () => {
   const read = ({ title: _, event, server, now, date_format, time_format, ...change }: Case) => {
     vi.setSystemTime(now ?? titles.now);
     setDateFormat(date_format ?? "day_month");
+    setWorkspaceClock(titles.timezone, time_format ?? "24h");
     const of: Partial<CalendarEvent> & { times_skipped?: number; days_skipped?: number } = event ? titles.events[event] : {};
     const skipped = (of.excluded_dates ?? []).flatMap((day) => Array.from({ length: of.days_skipped ?? 1 }, (_, i) => shiftDay(day, i)));
     const held = event ? [{ id: "e1", ...of, excluded_dates: Array(of.times_skipped ?? 1).fill(skipped).flat() }] : [];
@@ -2639,6 +2641,8 @@ describe("setTitle", () => {
     ["two kinds added", set(["events_create"], ["tasks_create"], ["tasks_create"]), "Add 2 tasks and 1 event"],
     ["one of each added", set(["tasks_create"], ["events_create"], ["notes_create"]), "Add 1 task, 1 event and 1 note"],
     ["one kind added", set(["tasks_create"], ["tasks_create"]), "Add 2 tasks"],
+    ["a moved date and a task", set(["events_create", {}, { moves: { from: "2026-12-20", to: "2026-12-27" } }], ["tasks_create"]), "Move 1 event, add 1 task"],
+    ["a moved date and a new event", set(["events_create", {}, { moves: { from: "2026-12-20", to: "2026-12-27" } }], ["events_create"]), "Move 1 event, add 1 event"],
     ["an add and a change", set(["tasks_create"], ["tasks_create"], ["notes_update"]), "Add 2 tasks, edit 1 note"],
     ["an add and a line in a note", set(["tasks_create"], ["notes_insert_after"]), "Add 1 task and 1 line"],
     ["adds in another service", set(["tasks_create"], ["tasks_create"], ["issues_create", {}, { remote: true }]), "Add 2 tasks, accept 1 change"],

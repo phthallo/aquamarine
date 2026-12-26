@@ -11,8 +11,8 @@ import { eventTimes, nextTimes, serverDay } from "./event_times";
 import { shiftDay } from "./recurrence";
 import { allDayDays, dayOf } from "./zone";
 import { askKey, askLater, type AskLater } from "./ask_later";
-import { extensionTitle, hideUntilSent, kindsOf, kindSummary, laterDismissed, summaryText } from "./ai_session";
-import { fmtDate, fmtFullDate, localDay, noteTitle } from "./format";
+import { extensionTitle, hideUntilSent, kindsOf, kindSummary, laterDismissed, summaryText, titleDate } from "./ai_session";
+import { noteTitle } from "./format";
 import { fieldWord } from "./field_labels";
 
 // Proposed changes, one set per run; an MCP client's change is a set alone.
@@ -200,6 +200,7 @@ const TIMES: Record<string, string> = { __proto__: null as never, starts_at: "st
 const REPEAT = "repeat";
 export function changeLine(store: Store, action: AiAction): string {
   const text = summaryText(action);
+  if (action.moves) return text;
   const args = action.arguments ?? {};
   // The summary of a new all-day event has its days without a year, or a time
   // in one stored when it still gave that.
@@ -207,7 +208,7 @@ export function changeLine(store: Store, action: AiAction): string {
     const times = eventTimes(store, action);
     if (!times.start || !times.allDay) return text;
     const { first, last } = daysOf(times);
-    const days = first === last ? `on ${dayText(store, first)}` : `from ${dayText(store, first)} to ${dayText(store, last)}`;
+    const days = first === last ? `on ${titleDate(first)}` : `from ${titleDate(first)} to ${titleDate(last)}`;
     return text.replace(/” (at|on|from) [^”,]*(?=[^”]*$)/, `” ${days}`);
   }
   // The server lists the fields in key order (a serde_json map).
@@ -219,7 +220,7 @@ export function changeLine(store: Store, action: AiAction): string {
   if (times === null) return text;
   const fields = times?.repeat ? keys.filter((k) => k !== "recurrence") : keys;
   const day = movedTo(store, action, fields, times?.start);
-  if (day) return `Move ${text.slice(0, -named.length - 2).replace(/^Change (task |event )?/, "")} to ${[dayText(store, day), times?.repeat].filter(Boolean).join(", ")}`;
+  if (day) return `Move ${text.slice(0, -named.length - 2).replace(/^Change (task |event )?/, "")} to ${[titleDate(day), times?.repeat].filter(Boolean).join(", ")}`;
   // An event's start reads before its end, and its repeat after both.
   const place = (k: string) => (k === "starts_at" ? "ends_at" : k === "ends_at" ? "ends_at_" : k === REPEAT ? "ends_at__" : k);
   const shown = [...fields, ...(times?.repeat ? [REPEAT] : [])].sort((a, b) => (place(a) < place(b) ? -1 : 1));
@@ -259,14 +260,14 @@ function fieldValue(store: Store, action: AiAction, key: string, times?: ReturnT
   const day = DAYS[key];
   if (day && value === null) return `no ${day} date`;
   const date = day && serverDay(value);
-  if (date) return `${day} ${dayText(store, date)}`;
+  if (date) return `${day} ${titleDate(date)}`;
   if (TIMES[key] && times && typeof value === "string") {
     const { start, end, allDay, zone } = times;
     const at = key === "starts_at" ? start : end;
     // An all-day event ends at the midnight after its last day, which is its
     // first when its end is before that.
     const on = at && dayOf(allDay && at === end ? new Date(Math.max(at.getTime() - 1, start?.getTime() ?? 0)) : at, allDay ? zone : store.timezone);
-    if (on) return `${TIMES[key]} ${dayText(store, on)}${allDay ? "" : ` ${store.clock(at.toISOString())}`}`;
+    if (on) return `${TIMES[key]} ${titleDate(on)}${allDay ? "" : ` ${store.clock(at.toISOString())}`}`;
   }
   // Other values are codes, ids or text that read badly on one line.
   return fieldWord(key);
@@ -274,12 +275,6 @@ function fieldValue(store: Store, action: AiAction, key: string, times?: ReturnT
 
 // The model can send any JSON for a title; the server writes an object as JSON.
 const titleTo = (value: unknown) => `title to “${typeof value === "object" ? JSON.stringify(value) : value}”`;
-
-// The year is left out when it is this one in the workspace's zone.
-function dayText(store: Store, ymd: string): string {
-  const thisYear = dayOf(new Date(), store.timezone).slice(0, 4) === ymd.slice(0, 4);
-  return (thisYear ? fmtDate : fmtFullDate)(localDay(ymd));
-}
 
 // The note a change writes to. A new task's page_id is only its link.
 function noteOf(action: AiAction): string | null {

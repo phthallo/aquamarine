@@ -16,6 +16,7 @@ use sqlx::{FromRow, PgConnection, Row};
 use uuid::Uuid;
 
 use super::executor::{self, Failure};
+use super::moved_dates::{self, SHOWN};
 use super::workspace::{SEALED_EVENT_FIELDS, SealedEvent, SealedFolder, SealedPage, versions};
 use super::{agent, fixed_step, require_ai_enabled, toolbox};
 use crate::auth::{Controller, Ctx, Rule};
@@ -67,7 +68,7 @@ fn columns() -> String {
         "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
          a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
          a.page_updated_at, a.read_on_device, a.wait_reason, a.depends_on, \
-         a.send_started_at, s.name AS server_name, s.preset AS server_preset, \
+         a.send_started_at, a.moved_with, {} AS moves, s.name AS server_name, s.preset AS server_preset, \
          s.url AS server_url, (SELECT w.name FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
          (SELECT r.prompt FROM ai_runs r WHERE r.id = a.ai_run_id AND r.context ? '{}') AS booking, \
@@ -80,6 +81,7 @@ fn columns() -> String {
             'merged_into', h.merged_into, 'receipt_id', h.receipt_id) \
           FROM review_holds h WHERE h.ai_run_id = a.ai_run_id) AS review, \
          {} AS auto_apply",
+        moved_dates::MOVES,
         crate::public_form::booking::RUN_KEY,
         agent::auto_apply_sql()
     )
@@ -148,9 +150,19 @@ pub(super) struct Action {
     wait_reason: Option<String>,
     /// The earlier changes whose records this one uses (`new:<id>`).
     pub(super) depends_on: Vec<Uuid>,
+    /// On the half of a move that skips the date: the one that stands for
+    /// both, which has `moves` (`moved_dates.rs`).
+    pub(super) moved_with: Option<Uuid>,
+    moves: Option<Value>,
 }
 
 impl Action {
+    /// The other half of a move.
+    pub(super) fn other_half(&self) -> Option<Uuid> {
+        self.moved_with
+            .or_else(|| Uuid::parse_str(self.moves.as_ref()?.get("id")?.as_str()?).ok())
+    }
+
     /// The id of the record the change made, once it is applied: its
     /// result's, or its undo record's. A note write for encrypted notes
     /// keeps only the note's id in its arguments once decided.
@@ -240,6 +252,9 @@ impl Action {
         if let Some(review) = &self.review {
             out["review"] = review.clone();
         }
+        if let Some(moves) = &self.moves {
+            out["moves"] = moves.clone();
+        }
         if let Some(at) = self.page_updated_at.filter(|_| self.read_on_device) {
             out["read_updated_at"] = json!(time::json(at, zone));
         }
@@ -287,13 +302,13 @@ impl Action {
     }
 }
 
-/// The actions of runs, in the order a run lists them.
+/// The actions of runs, in the order a run lists them, a move as one.
 pub(super) async fn of_runs(
     conn: &mut PgConnection,
     runs: &[Uuid],
 ) -> Result<Vec<(Uuid, Action)>, sqlx::Error> {
     let rows = sqlx::query(&format!(
-        "SELECT {} FROM {FROM} WHERE a.ai_run_id = ANY($1) ORDER BY a.created_at, a.id",
+        "SELECT {} FROM {FROM} WHERE a.ai_run_id = ANY($1) AND {SHOWN} ORDER BY a.created_at, a.id",
         columns()
     ))
     .bind(runs)
@@ -324,7 +339,14 @@ pub(crate) async fn json_of(
     Ok(actions.iter().map(|a| a.json(zone)).collect())
 }
 
-/// `set_action`, locked for the change: `with_lock` reloads the row.
+/// The `ai_actions` rows with the ids `$1` and the other halves of their moves.
+pub(super) const WITH_HALVES: &str = "id = ANY(ARRAY(SELECT unnest($1::uuid[]) \
+     UNION SELECT s.id FROM ai_actions s WHERE s.moved_with = ANY($1) \
+     UNION SELECT s.moved_with FROM ai_actions s WHERE s.id = ANY($1)))";
+
+/// `set_action`, locked for the change: `with_lock` reloads the row. Both
+/// halves of a move are locked in id order, so two requests that decide it by
+/// different halves don't each wait for the other.
 pub(super) async fn locked(
     conn: &mut PgConnection,
     user: Uuid,
@@ -332,6 +354,15 @@ pub(super) async fn locked(
     id: &str,
 ) -> Result<Action, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    sqlx::query(&format!(
+        "SELECT id FROM ai_actions WHERE {WITH_HALVES} AND user_id = $2 AND account_id = $3 \
+         ORDER BY id FOR UPDATE"
+    ))
+    .bind([id].as_slice())
+    .bind(user)
+    .bind(account)
+    .execute(&mut *conn)
+    .await?;
     sqlx::query_as(&format!(
         "SELECT {} FROM {FROM} WHERE a.id = $1 AND a.user_id = $2 AND a.account_id = $3 \
          FOR UPDATE OF a",
@@ -624,7 +655,7 @@ async fn index(
     let status = status.filter(|_| !waiting);
     let sql = format!(
         "SELECT {} FROM {FROM} WHERE a.user_id = $1 AND a.account_id = $2 \
-         AND {filter} ORDER BY {order} LIMIT 100",
+         AND {SHOWN} AND {filter} ORDER BY {order} LIMIT 100",
         columns()
     );
     let mut query = sqlx::query_as::<_, Action>(&sql)
@@ -923,8 +954,57 @@ enum Outcome {
 
 pub(super) const BEING_SAVED: &str = "This change is being saved.";
 
-/// One decision on `action`, locked in `conn`'s transaction.
+impl Step {
+    /// The same decision for the other half of a move.
+    fn for_other_half(&self) -> Self {
+        match self {
+            Self::Apply { .. } => Self::Apply {
+                sealed: Box::new(Ok(None)),
+                again: None,
+            },
+            Self::Reject => Self::Reject,
+            Self::Undo => Self::Undo,
+            Self::Reopen => Self::Reopen,
+        }
+    }
+}
+
+/// One decision on `action`, locked in `conn`'s transaction, and on the other
+/// half of a move. When either is refused the caller rolls both back.
 async fn decide_in<C: Controller>(
+    conn: &mut PgConnection,
+    ctx: &Ctx<C>,
+    action: &Action,
+    step: Step,
+) -> Result<Outcome, ApiError> {
+    let Some(other) = action.other_half() else {
+        return decide_half(conn, ctx, action, step).await;
+    };
+    let other = locked(conn, ctx.user.id, ctx.account.id, &other.to_string()).await?;
+    let accepts = matches!(step, Step::Apply { .. });
+    // The date is skipped before the new event is made, and undone after it.
+    let skip_first = !matches!(step, Step::Undo);
+    let for_other = step.for_other_half();
+    let mut halves = [(action, step), (&other, for_other)];
+    if action.moved_with.is_some() != skip_first {
+        halves.reverse();
+    }
+    let mut events = crate::webhooks::Events::new(ctx.account.id);
+    for (half, step) in halves {
+        match decide_half(conn, ctx, half, step).await? {
+            Outcome::Done(body, _) if accepts && body["status"] != "applied" => {
+                return Ok(Outcome::Refused(params::to_s(&body["error"])));
+            }
+            Outcome::Done(_, sent) => events.extend(sent),
+            refused => return Ok(refused),
+        }
+    }
+    let body = reload(conn, action.id).await?.json(ctx.zone);
+    Ok(Outcome::Done(body, events))
+}
+
+/// One decision on `action` alone.
+async fn decide_half<C: Controller>(
     conn: &mut PgConnection,
     ctx: &Ctx<C>,
     action: &Action,
@@ -1372,15 +1452,16 @@ async fn together(
         }
     }
     let mut tx = state.pool.begin().await?;
-    let found: Vec<(Uuid, NaiveDateTime)> = sqlx::query_as(
-        "SELECT id, created_at FROM ai_actions WHERE id = ANY($1) AND user_id = $2 \
-         AND account_id = $3 ORDER BY id FOR UPDATE",
-    )
+    let mut found: Vec<(Uuid, NaiveDateTime)> = sqlx::query_as(&format!(
+        "SELECT id, created_at FROM ai_actions WHERE {WITH_HALVES} AND user_id = $2 \
+         AND account_id = $3 ORDER BY id FOR UPDATE"
+    ))
     .bind(&named)
     .bind(ctx.user.id)
     .bind(ctx.account.id)
     .fetch_all(&mut *tx)
     .await?;
+    found.retain(|(id, _)| named.contains(id));
     let ids_found: Vec<Uuid> = found.iter().map(|(id, _)| *id).collect();
     super::meeting_notes::lock_notes(&mut tx, ctx.account.id, &ids_found).await?;
     let mut order = found;
@@ -1391,8 +1472,18 @@ async fn together(
     let mut answers: Vec<(Uuid, Value)> = Vec::new();
     let mut events = Vec::new();
     let mut remote = Vec::new();
+    let mut with_other_half = Vec::new();
     for (id, _) in order {
         let action = locked(&mut tx, ctx.user.id, ctx.account.id, &id.to_string()).await?;
+        // Its other half, named before it, was decided with it.
+        if with_other_half.contains(&Some(id)) {
+            let body = action.json(ctx.zone);
+            answers.push((
+                id,
+                json!({ "id": id.to_string(), "status": 200, "action": body }),
+            ));
+            continue;
+        }
         let step = step(&id.to_string());
         if action.remote() && matches!(step, Step::Apply { .. }) {
             remote.push((id, step));
@@ -1408,6 +1499,7 @@ async fn together(
                     .execute(&mut *tx)
                     .await?;
                 events.push(sent);
+                with_other_half.push(action.other_half());
                 json!({ "id": id.to_string(), "status": 200, "action": body })
             }
             Ok(Outcome::Kept(error, body)) => {
@@ -1477,6 +1569,8 @@ async fn edit(
         return Err(unprocessable("Arguments must be an object.".into()));
     };
     let mut tx = state.pool.begin().await?;
+    let by = (ctx.user.id, ctx.account.id);
+    moved_dates::lock(&mut tx, by, Uuid::parse_str(&id).ok()).await?;
     let action = locked(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
     if let Some(error) = action.decided() {
         let body = action.json(ctx.zone);
@@ -1597,6 +1691,9 @@ async fn edit(
     .execute(&mut *tx)
     .await?;
     saved(&done)?;
+    if let Some(run) = run.filter(|_| action.tool.starts_with("events_")) {
+        moved_dates::pair(&mut tx, &ws, run).await?;
+    }
     let body = reload(&mut tx, action.id).await?.json(ctx.zone);
     tx.commit().await?;
     Ok(Json(body).into_response())

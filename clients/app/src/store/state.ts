@@ -1,7 +1,7 @@
 import { Api, Superseded } from "../api";
 import type { Account, Calendar, CalendarEvent, FocusSession, Me, Member, Notification, Page, PageKind, Project, Routine, Task, Today } from "../types";
 import type { Store } from "../store";
-import { fmtTime, setDateFormat } from "../format";
+import { fmtTime, setDateFormat, setWorkspaceClock } from "../format";
 import { setLinkStyle } from "../note_links";
 import { setShortcuts } from "../shortcuts";
 import { validTimezone } from "../zone";
@@ -31,6 +31,7 @@ export abstract class StoreState extends EventTarget {
   set me(me: Me | null) {
     this._me = me;
     setDateFormat(this.pref("date_format"));
+    setWorkspaceClock(this.timezone, this.timeFormat);
     setLinkStyle(this.pref("link_style"), (title) => this.noteFolders(title));
     setShortcuts(this.preferences.shortcuts);
   }

@@ -189,7 +189,7 @@ const WEEK: &str = "SELECT \
      FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
      JOIN workflows w ON w.id = r.workflow_id \
      WHERE w.agent_id = $1 AND a.created_at >= $2 AND NOT r.context ? 'tier_offer' \
-       AND NOT a.left_off";
+       AND NOT a.left_off AND a.moved_with IS NULL";
 
 /// An agent's last 7 days.
 #[derive(Debug, Default, PartialEq)]
@@ -236,7 +236,7 @@ pub(super) const WORKFLOW_WEEK: &str = "(SELECT jsonb_build_object( \
        'dismissed', count(*) FILTER (WHERE a.status = 'rejected')) \
      FROM ai_actions a JOIN ai_runs k ON k.id = a.ai_run_id \
      WHERE k.workflow_id = w.id AND NOT k.context ? 'tier_offer' AND a.tool <> 'notify_me' \
-       AND NOT a.left_off AND a.created_at >= (now() AT TIME ZONE 'UTC') - interval '7 days')";
+       AND NOT a.left_off AND a.moved_with IS NULL AND a.created_at >= (now() AT TIME ZONE 'UTC') - interval '7 days')";
 
 /// `{done, dismissed, kept}` from the [`WORKFLOW_WEEK`] of `row`.
 pub(super) fn workflow_week(row: &PgRow) -> Result<Value, sqlx::Error> {

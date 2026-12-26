@@ -35,6 +35,7 @@ mod mail;
 mod mcp;
 pub(crate) mod meeting_notes;
 pub(crate) mod merges;
+pub(crate) mod moved_dates;
 pub(crate) mod oauth;
 pub mod onboarding;
 pub mod people;

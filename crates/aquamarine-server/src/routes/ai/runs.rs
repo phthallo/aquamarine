@@ -599,7 +599,7 @@ async fn index(
            CASE WHEN a.status = 'applied' AND a.tool = $4 THEN 'sent' ELSE a.status END, \
            COUNT(*) FROM ai_actions a \
          JOIN ai_runs r ON r.id = a.ai_run_id WHERE r.user_id = $1 AND r.account_id = $2 \
-         AND r.conversation_id = ANY($3) GROUP BY 1, 2",
+         AND r.conversation_id = ANY($3) AND a.moved_with IS NULL GROUP BY 1, 2",
     )
     .bind(ctx.user.id)
     .bind(ctx.account.id)

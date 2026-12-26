@@ -34,6 +34,7 @@ use super::blocks::{
 };
 use super::browser::suggest;
 use super::existing_records::Waiting;
+use super::moved_dates;
 use super::providers::{
     self, Stored as Provider, anthropic_messages_streamed, openai_chat_streamed,
 };
@@ -3984,6 +3985,17 @@ async fn handle(
             }
         }
     }
+    // Nothing from a try can be accepted, so it takes no change's place.
+    let replaces = tool.server.is_none() && !run.context.contains_key("replay");
+    let moves_dates = own_tool && tool.name.starts_with("events_");
+    let earlier = if moves_dates && replaces {
+        match moved_dates::earlier(conn, ws, run.id, &tool.name, &mut args).await? {
+            Ok(earlier) => earlier,
+            Err(refused) => return Ok(result(&call.id, refused, true)),
+        }
+    } else {
+        moved_dates::Earlier::default()
+    };
     let (summary, effect) = match tool.extension.as_ref().filter(|d| d.updates()) {
         Some(declared) => {
             extension_tools::update_summary(conn, run.account_id, ws.zone, declared, &args).await?
@@ -4053,6 +4065,7 @@ async fn handle(
     let save = save.filter(|_| {
         !waits && !held && !after_fetch && !drops && !sealed_record && !waits_on_earlier
     });
+    let saves = save.is_some() && saves_at_once(tool);
     // Only a draft that saves now is one: a new note that has to wait is
     // proposed as any other change.
     let draft = draft && save.is_some();
@@ -4069,6 +4082,9 @@ async fn handle(
     let device_read = record.zip(read_at);
     // The waiting changes go only when the one in their place is saved.
     let mut tx = conn.begin().await?;
+    if moves_dates {
+        moved_dates::lock(&mut tx, (run.user_id, run.account_id), None).await?;
+    }
     // A change to the same record, or a new page or task of the same title,
     // still waiting from earlier in the conversation, or from an earlier run
     // of the same workflow, is replaced by this one; a new one of the same
@@ -4088,8 +4104,6 @@ async fn handle(
     };
     let mut replaced: Vec<String> = Vec::new();
     let mut replaced_ids: Vec<Uuid> = Vec::new();
-    // Nothing from a try can be accepted, so it takes no change's place.
-    let replaces = tool.server.is_none() && !run.context.contains_key("replay");
     if let Some((key, Some(value))) = same.filter(|_| replaces) {
         // A replaced note for an encrypted workspace is decided, so its text
         // goes, as when it is accepted or skipped.
@@ -4098,16 +4112,18 @@ async fn handle(
         } else {
             ""
         };
-        let rows: Vec<(Uuid, String)> = sqlx::query_as(&format!(
+        let rows: Vec<(Uuid, String, bool)> = sqlx::query_as(&format!(
             "UPDATE ai_actions SET status = 'replaced', updated_at = $5{forget} \
-             WHERE status = 'proposed' AND user_id = $1 AND tool = $2 \
+             WHERE status = 'proposed' AND user_id = $1 AND (id = ANY($14) OR tool = $2 \
              AND (id = ANY($11) OR ai_run_id IN (SELECT id FROM ai_runs \
                WHERE conversation_id = $6 OR workflow_id = $9) \
              AND (id = ANY($10) OR (id <> ALL($12) AND (ai_run_id <> $7 OR $8) AND (arguments -> $3 = $4 \
                OR ($8 AND lower(btrim(arguments ->> $3)) = lower(btrim($4 #>> '{{}}')))) \
+               AND jsonb_build_array(arguments -> 'series_id', arguments -> 'original_date') = $13 \
+               AND moved_with IS NULL \
                AND ($8 OR NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = ai_actions.ai_run_id \
-                 AND r.conversation_id IS DISTINCT FROM $6 AND {}))))) \
-             RETURNING id, summary",
+                 AND r.conversation_id IS DISTINCT FROM $6 AND {})))))) \
+             RETURNING id, summary, tool = $2",
             same_section::PARTLY_ACCEPTED
         ))
         .bind(run.user_id)
@@ -4122,9 +4138,11 @@ async fn handle(
         .bind(&twins)
         .bind(&older)
         .bind(&apart.changes)
+        .bind(json!([args.get("series_id"), args.get("original_date")]))
+        .bind(&earlier.replaced)
         .fetch_all(&mut *tx)
         .await?;
-        let ids: Vec<Uuid> = rows.iter().map(|(id, _)| *id).collect();
+        let ids: Vec<Uuid> = rows.iter().map(|(id, ..)| *id).collect();
         if let Some(sealed) = tool.extension.as_ref().filter(|d| d.sealed_write()) {
             for id in &ids {
                 let old = actions::reload(&mut tx, *id).await?;
@@ -4132,8 +4150,10 @@ async fn handle(
             }
         }
         actions::forget_keyed(&mut tx, &ids).await?;
-        replaced_ids = ids;
-        replaced = rows.into_iter().map(|(_, summary)| summary).collect();
+        moved_dates::part(&mut tx, &ids).await?;
+        // What used a replaced new event can't use an update in its place.
+        replaced_ids = rows.iter().filter(|row| row.2).map(|row| row.0).collect();
+        replaced = rows.into_iter().map(|(_, summary, _)| summary).collect();
     }
     let replaced = if replaced.is_empty() {
         String::new()
@@ -4175,6 +4195,13 @@ async fn handle(
         }
         taken = Some(sources::kept(&mut tx, reader, *kind, about).await?);
         sources::made(&mut tx, reader, *kind, about, action).await;
+    }
+    // What is saved at once stays a change of its own.
+    if moves_dates && !saves {
+        if let Some(old) = &earlier.kept {
+            moved_dates::keep_skip(&mut tx, old, action, run.id).await?;
+        }
+        moved_dates::pair(&mut tx, ws, run.id).await?;
     }
     tx.commit().await?;
     if let Some((kind, _)) = &about {
@@ -4794,7 +4821,8 @@ async fn same_in_run(
         "SELECT id FROM ai_actions WHERE ai_run_id = $1 AND tool = $2 AND id <> ALL($7) \
          AND ((status IN ('proposed', 'applied') AND arguments - $4 = $3) \
            OR (status = 'applied' AND btrim($6) <> '' \
-             AND lower(btrim(arguments ->> $5)) = lower(btrim($6)))) \
+             AND lower(btrim(arguments ->> $5)) = lower(btrim($6)) \
+             AND jsonb_build_array(arguments -> 'series_id', arguments -> 'original_date') = $8)) \
          ORDER BY created_at LIMIT 1",
     )
     .bind(run)
@@ -4804,6 +4832,7 @@ async fn same_in_run(
     .bind(key)
     .bind(named)
     .bind(apart)
+    .bind(json!([args.get("series_id"), args.get("original_date")]))
     .fetch_optional(conn)
     .await
 }

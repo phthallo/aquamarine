@@ -413,7 +413,7 @@ pub(crate) async fn first_auto_run(conn: &mut PgConnection, run: Uuid) -> Result
     let row: Option<(Uuid, String, Uuid, Uuid, i64)> = sqlx::query_as(
         "SELECT w.id, w.name, w.account_id, w.user_id, \
          (SELECT count(*) FROM ai_actions a WHERE a.ai_run_id = r.id AND a.status = 'applied' \
-          AND a.tool <> $3 AND NOT a.left_off) \
+          AND a.tool <> $3 AND NOT a.left_off AND a.moved_with IS NULL) \
          FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
          WHERE r.id = $1 AND w.saves AND r.created_at >= w.auto_since \
          AND r.context @> '{\"unattended\": true, \"saves\": true}'::jsonb \
@@ -474,7 +474,7 @@ pub(crate) async fn first_auto_text(
              AND r.context @> '{\"unattended\": true, \"saves\": true}'::jsonb \
              ORDER BY r.created_at DESC LIMIT 1)) \
          WHERE n.id = $2 AND a.status IN ('applied', 'undone') AND a.tool <> $3 \
-         AND NOT a.margin_only AND NOT a.left_off",
+         AND NOT a.margin_only AND NOT a.left_off AND a.moved_with IS NULL",
     )
     .bind(workflow)
     .bind(notification)
