@@ -37,6 +37,8 @@
 .needs-text:has(> .needs-open) { overflow: visible; }
 .needs-open { display: block; margin-top: 2px; border: 0; white-space: normal; text-align: start; }
 .needs-x { color: var(--ink-3); }
+/* Its request runs. */
+[data-left-off] [aria-disabled="true"] { color: var(--ink-3); cursor: default; }
 /* An added, filed or dismissed one, in its place: quiet, with Undo. */
 .needs-done { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding-inline: 14px; font-size: var(--text-sm); color: var(--ink-2); }
 .needs-done > span { min-width: 0; overflow-wrap: anywhere; }

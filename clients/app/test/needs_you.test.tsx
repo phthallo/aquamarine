@@ -1657,13 +1657,15 @@ describe("What AI runs left off", () => {
       left("Book a room", "duplicate", { record: { type: "Task", id: "t1" } }),
       left("Book a train", "duplicate", { record: { type: "Task", id: "gone" } }),
       left("Meet Sam", "duplicate", { record: { type: "CalendarEvent", id: "gone" } }),
-      left("Write the brief", "duplicate", { record: { type: "Page", id: "gone" } })
+      left("Write the brief", "duplicate", { record: { type: "Page", id: "gone" } }),
+      ...["Task", "CalendarEvent", "Page"].map((deleted_record) => left(`Old ${deleted_record}`, "duplicate", { deleted_record })),
+      left("Order pens", "duplicate")
     ];
     const at = await open([], { needs: [question], leftOff, tasks: [{ id: "t1", title: "Reserve the hall", status: "inbox", position: 1, tags: [] }] });
     await vi.waitFor(() => expect(section(at)).toBeTruthy());
     await vi.waitFor(() => expect(at.cards()).toHaveLength(3));
     expect(at.el.querySelector(".needs")!.lastElementChild).toBe(section(at));
-    expect(text(section(at))).toBe("8 left off");
+    expect(text(section(at))).toBe("12 left off");
     expect(heading(at).getAttribute("aria-expanded")).toBe("false");
     expect(needsCount(at.store)).toBe(3);
     expect(at.el.querySelector(".needs-bar p")!.textContent).toBe("3 waiting");
@@ -1671,7 +1673,8 @@ describe("What AI runs left off", () => {
     expect(rows(at)).toEqual([
       `${LONG} Might not be for you Add`, "Order the badges Mina was asked Add", "Print the maps Someone else was asked Add",
       "Pay the deposit Already done Add", "Book a room Same as “Reserve the hall” Add", "Book a train Already in your tasks Add",
-      "Meet Sam Already in your calendar Add", "Write the brief Already in your notes Add"
+      "Meet Sam Already in your calendar Add", "Write the brief Already in your notes Add",
+      "Old Task Same as a deleted task Add", "Old CalendarEvent Same as a deleted event Add", "Old Page Same as a deleted note Add", "Order pens Already exists Add"
     ]);
     expect(at.cards()).toHaveLength(3);
     // The keys act on what waits, not from here.
@@ -1878,6 +1881,93 @@ describe("What AI runs left off", () => {
     expect(asks()).toBe(1);
   });
 
+  it("says that an open task has the title when Undo finds it added again on another device", async () => {
+    const at = await start([left("Call the venue"), left("Print the maps")]);
+    button(at, "Add Call the venue").click();
+    await vi.waitFor(() => expect(titles(at)).toEqual(["Call the venue"]));
+    await at.store.idle();
+    // Its new change has an id of its own, which this device never heard of.
+    await at.store.api.undoAiAction("left-i1");
+    at.server.state.leftOff = at.server.state.leftOff.filter((i: LeftOffItem) => i.id !== "i1");
+    at.server.state.tasks.push({ id: "t9", title: "Call the venue", status: "inbox", position: 1, tags: [] });
+    undo(at).click();
+    await vi.waitFor(() => expect(noted()).toContain("You already have an open task with this title."));
+    expect(rows(at)).toEqual(["Print the maps Might not be for you Add"]);
+    expect(titles(at)).toEqual(["Call the venue"]);
+  });
+
+  it("brings the row back when the connection drops right after Undo", async () => {
+    let down = false;
+    const at: Opened = await start([left("Call the venue")], {}, (fetch) => async (url, init) => {
+      if (down) throw new TypeError("Failed to fetch");
+      const answer = await fetch(url, init);
+      if (String(url).endsWith("/undo")) down = true;
+      return answer;
+    });
+    button(at, "Add Call the venue").click();
+    await vi.waitFor(() => expect(titles(at)).toEqual(["Call the venue"]));
+    await at.store.idle();
+    undo(at).click();
+    await vi.waitFor(() => expect(undo(at)).toBeUndefined());
+    expect(rows(at)).toEqual(["Call the venue Might not be for you Add"]);
+    expect(titles(at)).toEqual([]);
+  });
+
+  it("greys Add while its request runs, also after the list was closed, and sends one request", async () => {
+    let answer!: () => void;
+    const { sent, wrap } = adds(async (send) => {
+      await new Promise<void>((done) => { answer = done; });
+      return send();
+    });
+    const at = await start([left("Call the venue"), left("Print the maps")], {}, wrap);
+    button(at, "Add Call the venue").click();
+    const greyed = () => ["Add Call the venue", "Add Print the maps"].map((name) => button(at, name).getAttribute("aria-disabled"));
+    expect(greyed()).toEqual(["true", null]);
+    heading(at).click();
+    heading(at).click();
+    expect(greyed()).toEqual(["true", null]);
+    button(at, "Add Call the venue").click();
+    await new Promise((done) => setTimeout(done, 20));
+    expect(sent).toHaveLength(1);
+    answer();
+    await vi.waitFor(() => expect(undo(at)).toBeTruthy());
+    expect(undo(at).getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("keeps the height of an added row, so the next Add stays where it is", async () => {
+    const at = await start([left(LONG), left("Print the maps")]);
+    const card = button(at, `Add ${LONG}`).closest<HTMLElement>(".needs-card")!;
+    card.getBoundingClientRect = () => ({ height: 116 }) as DOMRect;
+    button(at, `Add ${LONG}`).click();
+    await vi.waitFor(() => expect(undo(at)).toBeTruthy());
+    expect(undo(at).closest<HTMLElement>(".needs-done")!.style.minHeight).toContain("116px");
+  });
+
+  it("goes by the code of a refusal, and shows the server's words for one without that code", async () => {
+    const refusals = [
+      { error: "Other words", code: "title_open" },
+      { error: "The task's list was deleted." },
+      { error: "Not now.", code: "other" }
+    ];
+    const at = await start([left("Call the venue")], {}, adds(async () => (
+      new Response(JSON.stringify(refusals.shift()), { status: 409, headers: { "Content-Type": "application/json" } })
+    )).wrap);
+    for (const words of ["You already have an open task with this title.", "The task's list was deleted.", "Not now."]) {
+      clearNote();
+      button(at, "Add Call the venue").click();
+      await vi.waitFor(() => expect(noted()).toContain(words));
+      await vi.waitFor(() => expect(button(at, "Add Call the venue").getAttribute("aria-disabled")).toBeNull());
+    }
+  });
+
+  it("goes when the last row does and the focus is elsewhere", async () => {
+    const at = await start([left("Call the venue")]);
+    at.server.state.tasks.push({ id: "t9", title: "Call the venue", status: "inbox", position: 1, tags: [] });
+    button(at, "Add Call the venue").click();
+    await at.store.refresh();
+    await vi.waitFor(() => expect(section(at)).toBeNull());
+  });
+
   it("counts only what can still be added, and hides an added one too while AI is off", async () => {
     const at = await start([left("Call the venue"), left("Print the maps")]);
     button(at, "Add Call the venue").click();
@@ -1900,10 +1990,12 @@ describe("What AI runs left off", () => {
       await vi.waitFor(() => expect(button(at, `Add ${title}`)).toBeNull());
       await vi.waitFor(() => expect(document.activeElement).toBe(next ? button(at, next) : heading(at)));
     }
-    expect(text(section(at))).toBe("0 left off");
     fireEvent.keyDown(document.activeElement!, { key: "a" });
     await new Promise((done) => setTimeout(done, 20));
     expect(needsCount(at.store)).toBe(1);
+    expect(text(section(at))).toBe("Left off");
+    at.tab.focus();
+    await vi.waitFor(() => expect(section(at)).toBeNull());
   });
 
   it("keeps the task when it was edited after the add, and says why", async () => {

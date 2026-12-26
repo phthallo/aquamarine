@@ -765,6 +765,8 @@ export interface LeftOffItem {
   source: LeftOffRecord | null;
   service: string | null;
   record: LeftOffRecord | null;
+  // The type of the record it named, once that was deleted.
+  deleted_record?: LeftOffRecord["type"] | null;
   outside: boolean;
   added_at: string | null;
   at: string;

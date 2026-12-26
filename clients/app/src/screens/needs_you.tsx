@@ -25,9 +25,10 @@ import { pageOf } from "../filing";
 import { askDetail, askTitle, dismissAskLater } from "../ask_later";
 import { isTyping, overlayOpen } from "../keys";
 import { nextTask } from "../next_task";
+import { openTwin } from "../task_twin";
 import { listShortcut } from "../shortcuts";
 import { askText, resultCards, stateLine } from "../browser_task";
-import { addLeftOff, agentGroups, asksToAnswer, browserNeeds, cappedWorkflows, cardKey, changeLine, decides, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, isTalk, laterDismissed, laterKey, leftOffItems, openQuestions, ownerOf, pausedWorkflows, proposalSets, putBack, putOff, putOffCount, questionToShow, refreshNeeds, remoteQuestions, setQuestionToShow, setTitle, setTrayAnswering, takeBack, todayOf, tuning, undoLeftOff, unlessGone, waitingCards, workflowsToStart, type AgentGroup, type AgentRef, type BrowserNeed, type PausedWorkflow, type ToStart } from "../needs";
+import { addLeftOff, agentGroups, asksToAnswer, browserNeeds, cappedWorkflows, cardKey, changeLine, decides, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, isTalk, laterDismissed, laterKey, leftOffItems, openQuestions, ownerOf, pausedWorkflows, proposalSets, putBack, putOff, putOffCount, questionToShow, refreshNeeds, remoteQuestions, setQuestionToShow, setTitle, setTrayAnswering, takeBack, TITLE_OPEN, todayOf, tuning, undoLeftOff, unlessGone, waitingCards, workflowsToStart, type AgentGroup, type AgentRef, type BrowserNeed, type PausedWorkflow, type ToStart } from "../needs";
 import { tip } from "~/ui/tip";
 import { failingWatches, refreshWatches } from "../web_watches";
 import { FailingWatches } from "./failing_watch";
@@ -1109,11 +1110,10 @@ function GroupRow(props: { label: string; detail: string; open?: (() => void) | 
 function LeftOff(props: { store: Store }) {
   const store = useStore(props.store);
   const [open, setOpen] = createSignal(false);
-  // `action` is null while the task is being made.
-  const [added, setAdded] = createSignal<ReadonlyMap<string, { item: LeftOffItem; action: AiAction | null }>>(new Map());
-  // Once an item was pressed the row stays with nothing left in it, so focus
-  // is not sent to where A acts on the first card.
-  const [used, setUsed] = createSignal(false);
+  // `action` is null while the task is being made. `height`: the row's before
+  // Add, which it keeps so that the next Add stays where it is.
+  const [added, setAdded] = createSignal<ReadonlyMap<string, { item: LeftOffItem; action: AiAction | null; height: number }>>(new Map());
+  const [busy, setBusy] = createSignal<ReadonlySet<string>>(new Set());
   const listed = createMemo(() => (store(), leftOffItems(props.store)));
   // One that is listed again was undone on another device.
   createEffect(() => {
@@ -1127,31 +1127,45 @@ function LeftOff(props: { store: Store }) {
     const all = new Map([...kept, ...listed()].map((i) => [i.id, i]));
     return [...all.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
   });
+  let section: HTMLElement | undefined;
+  let head!: HTMLButtonElement;
+  const [blurred, setBlurred] = createSignal(0);
+  // With nothing left in it the row stays while it has the focus, which would
+  // else go to where A acts on the first card. A memo, so that it is read
+  // before the last item's button leaves the page.
+  const holds = createMemo(() => (blurred(), !rows().length && !!section?.contains(document.activeElement)));
+  createEffect(() => { if (holds()) head.focus({ preventScroll: true }); });
   const row = (id: string) => {
     const find = () => rows().find((i) => i.id === id);
     const item = createMemo((last: LeftOffItem) => find() ?? last, untrack(find)!);
     const action = () => added().get(id)?.action;
+    let height = 0;
     const put = (action?: AiAction | null) => {
       const next = new Map(added());
       if (action === undefined) next.delete(id);
-      else next.set(id, { item: item(), action });
+      else next.set(id, { item: item(), action, height });
       setAdded(next);
     };
-    let busy = false;
+    const running = () => busy().has(id) || undefined;
     let pressed = false;
     const run = async (work: () => Promise<void>) => {
-      if (busy) return;
-      busy = pressed = true;
-      setUsed(true);
-      try { await attempt(work); } finally { busy = false; }
+      if (running()) return;
+      pressed = true;
+      setBusy(new Set([...busy(), id]));
+      try { await attempt(work); } finally { setBusy(new Set([...busy()].filter((b) => b !== id))); }
     };
+    let card!: HTMLDivElement;
     const add = () => run(async () => {
+      height = card.getBoundingClientRect().height;
       put(null);
       try { put(await addLeftOff(props.store, item())); } catch (e) { put(); throw e; }
     });
     const undo = (made: AiAction) => run(async () => {
+      const { title } = item().data!;
       await undoLeftOff(props.store, item(), made);
       put();
+      // Another device added it again, say, so the list leaves it out.
+      if (openTwin(props.store, title)) throw new Error(TITLE_OPEN);
     });
     // Add and Undo take each other's place, and the focus with it.
     const ref = (el: HTMLElement) => { if (pressed) take(el); };
@@ -1160,30 +1174,31 @@ function LeftOff(props: { store: Store }) {
     const key = `left-off:${id}`;
     return (
       <Show when={action()} fallback={
-        <div class="needs-card needs-small" data-focus-key={key}>
+        <div ref={card} class="needs-card needs-small" data-focus-key={key}>
           <span class="needs-text" data-untrusted={item().outside ? "true" : undefined}>
             {title()}
             <span class="needs-detail">{leftOffReason(props.store, item())}</span>
           </span>
-          <Button ref={ref} variant="outline" size="sm" aria-label={`Add ${title()}`} onClick={add}>Add</Button>
+          <Button ref={ref} variant="outline" size="sm" aria-label={`Add ${title()}`} aria-disabled={running()} onClick={add}>Add</Button>
         </div>
       }>{(made) => (
-        <p class="needs-done" data-focus-key={key} aria-live="polite">
+        <p class="needs-done" data-focus-key={key} aria-live="polite" style={{ "min-height": `max(44px, ${added().get(id)?.height ?? 0}px)` }}>
           <span id={text}>{`Added “${title()}”`}</span>
-          <Button ref={ref} variant="link" size="sm" tone="quiet" aria-describedby={text} onClick={() => undo(made())}>Undo</Button>
+          <Button ref={ref} variant="link" size="sm" tone="quiet" aria-describedby={text} aria-disabled={running()} onClick={() => undo(made())}>Undo</Button>
         </p>
       )}</Show>
     );
   };
   // The server adds nothing while AI is off.
-  const shows = () => (store(), props.store.aiEnabled && (rows().length > 0 || used()));
+  const count = () => rows().filter((i) => !added().get(i.id)?.action).length;
+  const shows = () => (store(), props.store.aiEnabled && (rows().length > 0 || holds()));
   return (
     <Show when={shows()}>
-      <section class="needs-group" aria-label="Left off" data-left-off>
+      <section class="needs-group" aria-label="Left off" data-left-off ref={section}>
         <div class="needs-agent-head" data-focus-key="left-off">
-          <button type="button" class="needs-agent" data-group aria-expanded={open()} onClick={() => setOpen(!open())}>
+          <button ref={head} type="button" class="needs-agent" data-group aria-expanded={open()} onClick={() => setOpen(!open())} onBlur={() => nextTask(() => setBlurred(blurred() + 1))}>
             <ChevronRight class="needs-chevron" size={14} aria-hidden="true" />
-            <span class="needs-agent-name">{rows().filter((i) => !added().get(i.id)?.action).length} left off</span>
+            <span class="needs-agent-name">{count() ? `${count()} left off` : "Left off"}</span>
           </button>
         </div>
         <Show when={open()}><For each={rows().map((i) => i.id)}>{row}</For></Show>
@@ -1193,13 +1208,15 @@ function LeftOff(props: { store: Store }) {
 }
 
 const ALREADY = { Task: "Already in your tasks", CalendarEvent: "Already in your calendar", Page: "Already in your notes" };
+const DELETED = { Task: "Same as a deleted task", CalendarEvent: "Same as a deleted event", Page: "Same as a deleted note" };
 
-function leftOffReason(store: Store, { reason, data, record }: LeftOffItem): string {
+function leftOffReason(store: Store, { reason, data, record, deleted_record: deleted }: LeftOffItem): string {
   if (reason === "unsure") return "Might not be for you";
   if (reason === "other_person") return `${data?.name || "Someone else"} was asked`;
   if (reason === "done") return "Already done";
   const title = record && titleOf(store, record);
   if (title) return `Same as “${title}”`;
+  if (deleted) return DELETED[deleted];
   return record ? ALREADY[record.type] : "Already exists";
 }
 
