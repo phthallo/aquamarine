@@ -57,6 +57,10 @@ function movedEnd(start: Date, before: { start: string; end: string }, allDay: b
   return instant(dayOf(start, zone), (Date.parse(last) - Date.parse(first)) / 3_600_000 + 24, 0, zone);
 }
 
+// A stored `all_day` as the server reads it (`params::boolean`): the model can
+// send a word, a number or a list.
+const isTrue = (sent: unknown) => sent != null && (typeof sent === "object" || !["", "0", "f", "F", "false", "FALSE", "off", "OFF"].includes(String(sent)));
+
 // The start and end an event has once the change is accepted. A move keeps
 // what it doesn't name, and one of the start alone the event's length.
 export function eventTimes(store: Store, action: AiAction): { start: Date | null; end: Date | null; allDay: boolean; zone: string } {
@@ -64,7 +68,7 @@ export function eventTimes(store: Store, action: AiAction): { start: Date | null
   const before = eventOf(store, action);
   const zone = eventZone(store, action, before);
   const start = serverTime(args.starts_at ?? before?.series_starts_at ?? before?.starts_at, zone);
-  const allDay = (args.all_day ?? before?.all_day) === true;
+  const allDay = isTrue(args.all_day === undefined ? before?.all_day : args.all_day);
   const was = before && { start: before.series_starts_at ?? before.starts_at, end: before.series_ends_at ?? before.ends_at };
   let end = was && start && args.starts_at && !args.ends_at ? movedEnd(start, was, allDay, zone) : serverTime(args.ends_at ?? was?.end, zone);
   // An all-day event may name its one day as both start and end.
@@ -73,13 +77,21 @@ export function eventTimes(store: Store, action: AiAction): { start: Date | null
 }
 
 // The server stores a proposal's arguments as the model sent them: a list, or
-// days joined with commas.
+// days joined with commas. As there, anything else in it is passed over.
 const skippedDays = ({ excluded_dates: sent }: AiAction["arguments"], before?: CalendarEvent) =>
-  Array.isArray(sent) ? sent : typeof sent === "string" ? sent.split(/[\s,]+/) : before?.excluded_dates;
+  Array.isArray(sent) || typeof sent === "string"
+    ? [sent].flat().filter((days) => typeof days === "string").join().split(",").flatMap((day) => (/^\s*\d+-\d+-\d+\s*$/.test(day) && serverDay(day)) || [])
+    : before?.excluded_dates;
 
-// The most days to look ahead for the next occurrence, so that the day is
-// before the year 10000. `FAR` in the server's change_titles.rs is the same.
-const FAR = 2_800_000;
+// The rule the event has once the change is accepted. The server passes over
+// one that isn't text.
+function ruleText({ recurrence: sent }: AiAction["arguments"], before?: CalendarEvent): string | null {
+  const rule = sent === undefined ? before?.recurrence : sent;
+  return typeof rule === "string" ? rule : null;
+}
+
+// The most days from one occurrence to the next, for an interval of 1.
+const APART = { DAILY: 1, WEEKLY: 7, MONTHLY: 31, YEARLY: 366 };
 
 // For a title: the times `eventTimes` gives, or for a repeating event those
 // of the occurrence that comes next, with the repeat in words. Null for one
@@ -88,23 +100,24 @@ export function nextTimes(store: Store, action: AiAction): (ReturnType<typeof ev
   const times = eventTimes(store, action);
   const args = action.arguments;
   const before = eventOf(store, action);
-  const recurrence = args.recurrence === undefined ? before?.recurrence : args.recurrence;
+  const recurrence = ruleText(args, before);
   if (!recurrence || !times.start || !times.end) return { ...times, repeat: "" };
   if (!wasmLoaded()) return null;
-  const rule = parseRule(String(recurrence));
+  const rule = parseRule(recurrence);
   if (!rule) return { ...times, repeat: "" };
   const series = {
     recurrence, all_day: times.allDay, timezone: times.zone, excluded_dates: skippedDays(args, before),
     starts_at: times.start.toISOString(), ends_at: times.end.toISOString()
   } as CalendarEvent;
   const now = Date.now();
-  const today = dayOf(new Date(now), times.zone);
-  // A month holds the next one of most rules.
-  for (const days of [31, 366, Math.min(FAR, 366 * rule.interval * ((series.excluded_dates?.length ?? 0) + 1))]) {
-    const next = occurrencesIn(series, today, shiftDay(today, days)).find((one) => Date.parse(one.ends_at) > now);
-    if (next) return { ...times, start: new Date(next.starts_at), end: new Date(next.ends_at), repeat: ruleWords(rule) };
-  }
-  return { ...times, repeat: ruleWords(rule) };
+  // One that ends before it starts is over by its start; an all-day one lasts at least its day.
+  const from = dayOf(new Date(Math.max(now, +times.start, times.allDay ? now : now + +times.start - +times.end)), times.zone);
+  // Every day of the rule in these but one could be skipped, and that one over.
+  const ahead = new Set(series.excluded_dates?.filter((day) => day >= from));
+  const days = APART[rule.freq] * rule.interval * (ahead.size + 2);
+  // Only those of the first few days can be over.
+  const next = occurrencesIn(series, from, shiftDay(from, days), undefined, 5).find((one) => Date.parse(one.ends_at) > now);
+  return { ...times, ...(next && { start: new Date(next.starts_at), end: new Date(next.ends_at) }), repeat: ruleWords(rule) };
 }
 
 // Whether the time a proposed event is for went by while it waited: for a
@@ -122,7 +135,7 @@ export function timePassed(store: Store, action: AiAction, now: number): boolean
   if (!start) return false;
   const over = Math.max(start.getTime(), end?.getTime() ?? 0);
   const proposed = new Date(action.created_at).getTime();
-  const recurrence = args.recurrence === undefined ? before?.recurrence : args.recurrence;
+  const recurrence = ruleText(args, before);
   if (!recurrence) return over <= now && !(proposed >= over);
   if (!wasmLoaded()) return false;
   const series = {

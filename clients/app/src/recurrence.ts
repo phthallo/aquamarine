@@ -43,7 +43,9 @@ const dayNumber = (ymd: string) => {
   const [y, m, d] = ymd.split("-").map(Number);
   return Math.round(Date.UTC(y, m - 1, d) / 86400000);
 };
-const ymdOf = (day: number) => new Date(day * 86400000).toISOString().slice(0, 10);
+// A YYYY-MM-DD has no day after 9999-12-31, so that is the last one.
+const LAST = dayNumber("9999-12-31");
+const ymdOf = (day: number) => new Date(Math.min(day, LAST) * 86400000).toISOString().slice(0, 10);
 export const shiftDay = (ymd: string, by: number) => ymdOf(dayNumber(ymd) + by);
 // 0 is Monday.
 export const weekdayOf = (ymd: string) => (new Date(dayNumber(ymd) * 86400000).getUTCDay() + 6) % 7;
@@ -69,8 +71,8 @@ export const occurrenceDate = (event: CalendarEvent, home?: string) => dayOf(new
 // A repeating event once for each occurrence that starts between the days
 // `from` and `to`, with a day's margin either side; any other event as it is.
 // An occurrence keeps the event's id with its own times. None until the
-// WebAssembly has loaded.
-export function occurrencesIn(event: CalendarEvent, from: string, to: string, home?: string): CalendarEvent[] {
+// WebAssembly has loaded. Placing one is slow, so `most` stops at the first few.
+export function occurrencesIn(event: CalendarEvent, from: string, to: string, home?: string, most?: number): CalendarEvent[] {
   if (event.recurrence && !wasmLoaded()) return [];
   const rule = parseRule(event.recurrence);
   if (!rule) return [event];
@@ -79,11 +81,12 @@ export function occurrencesIn(event: CalendarEvent, from: string, to: string, ho
   if (Number.isNaN(starts.getTime()) || Number.isNaN(ends.getTime())) return [event];
   const first = dayOf(starts, tz);
   const place = placing(starts, ends, !!event.all_day, tz);
-  const reach = Math.floor((wallMinutes(ends, tz) - wallMinutes(starts, tz)) / 1440) + 2;
+  const reach = Math.max(0, Math.floor((wallMinutes(ends, tz) - wallMinutes(starts, tz)) / 1440)) + 2;
   const skipped = new Set(event.excluded_dates || []);
   const near = shiftDay(from, -reach);
   return ruleDays(rule, first, near, shiftDay(to, 1))
     .filter((date) => !skipped.has(date))
+    .slice(0, most)
     .map((date) => ({
       ...event,
       ...place(date),

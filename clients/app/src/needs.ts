@@ -192,13 +192,14 @@ const REPEAT = "repeat";
 export function changeLine(store: Store, action: AiAction): string {
   const text = summaryText(action);
   const args = action.arguments ?? {};
-  // The summary of a new all-day event stored when it still gave a time.
-  if (action.tool === "events_create" && args.all_day === true) {
+  // The summary of a new all-day event has its days without a year, or a time
+  // in one stored when it still gave that.
+  if (action.tool === "events_create") {
     const times = eventTimes(store, action);
-    if (!times.start) return text;
+    if (!times.start || !times.allDay) return text;
     const { first, last } = daysOf(times);
-    const day = (ymd: string) => fmtDate(localDay(ymd), "day_month");
-    return text.replace(/ at [^”]*:\d\d(?=[^”]*$)/, first === last ? ` on ${day(first)}` : ` from ${day(first)} to ${day(last)}`);
+    const days = first === last ? `on ${dayText(store, first)}` : `from ${dayText(store, first)} to ${dayText(store, last)}`;
+    return text.replace(/” (at|on|from) [^”,]*(?=[^”]*$)/, `” ${days}`);
   }
   // The server lists the fields in key order (a serde_json map).
   const keys = Object.keys(args).filter((k) => k !== "id").sort();
@@ -253,8 +254,9 @@ function fieldValue(store: Store, action: AiAction, key: string, times?: ReturnT
   if (TIMES[key] && times && typeof value === "string") {
     const { start, end, allDay, zone } = times;
     const at = key === "starts_at" ? start : end;
-    // An all-day event ends at the midnight after its last day.
-    const on = at && dayOf(allDay && at === end ? new Date(at.getTime() - 1) : at, allDay ? zone : store.timezone);
+    // An all-day event ends at the midnight after its last day, which is its
+    // first when its end is before that.
+    const on = at && dayOf(allDay && at === end ? new Date(Math.max(at.getTime() - 1, start?.getTime() ?? 0)) : at, allDay ? zone : store.timezone);
     if (on) return `${TIMES[key]} ${dayText(store, on)}${allDay ? "" : ` ${store.clock(at.toISOString())}`}`;
   }
   // Other values are codes, ids or text that read badly on one line.

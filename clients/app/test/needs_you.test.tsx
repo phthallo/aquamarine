@@ -21,6 +21,7 @@ import { clearNote } from "../src/notify";
 import { fmtTime, setDateFormat } from "../src/format";
 import { timePassed } from "../src/event_times";
 import { wasmReady } from "../src/wasm";
+import { shiftDay } from "../src/recurrence";
 import titles from "./change_titles.json";
 import type { Nav } from "../src/screens/shell";
 import type { Receipt } from "../src/activity";
@@ -441,6 +442,8 @@ describe("Needs you", () => {
       ["repeating, with only a skipped day to come", true, passed({ ...over, recurrence: "FREQ=DAILY;COUNT=2", excluded_dates: ["2026-12-23"] })],
       ["repeating, with skipped days that aren't a list", false, passed({ ...over, recurrence: "FREQ=DAILY;COUNT=2", excluded_dates: {} })],
       ["repeating, with the next time years away", false, passed({ ...over, recurrence: "FREQ=YEARLY;INTERVAL=3;UNTIL=20400101" })],
+      ["repeating, up to the last year there is", false, passed({ starts_at: "9999-03-05T10:00:00Z", ends_at: "9999-03-05T11:00:00Z", recurrence: "FREQ=YEARLY;COUNT=3" })],
+      ["a rule sent as a list", true, passed({ ...over, recurrence: ["FREQ=DAILY;COUNT=2"] })],
       ["repeating, over before it was proposed", false, passed({ starts_at: "2026-12-14T10:00:00Z", ends_at: "2026-12-14T11:00:00Z", recurrence: "FREQ=DAILY;COUNT=3" })],
       ["an all-day event that names its one day twice", false, passed({ starts_at: "2026-12-22T00:00:00Z", ends_at: "2026-12-22T00:00:00Z", all_day: true })],
       ["already added", false, passed(over, { status: "applied" })],
@@ -2271,13 +2274,25 @@ describe("the title of one change", () => {
     setDateFormat("day_month");
   });
   type Case = { tool: string; summary: string; arguments: object; title: string; event?: keyof typeof titles.events; server?: string; now?: string; date_format?: string; time_format?: string };
-  it.each((titles.cases as Case[]).map((c) => [c.title, c] as const))("reads %s", (title, { event, server, now, date_format, time_format, ...change }) => {
+  // `days_skipped`: how many days in a row are skipped from each date.
+  const cases = (titles.cases as Case[]).map((c) => [c.title, c] as const);
+  const read = ({ title: _, event, server, now, date_format, time_format, ...change }: Case) => {
     vi.setSystemTime(now ?? titles.now);
     setDateFormat(date_format ?? "day_month");
-    const of: Partial<CalendarEvent> & { times_skipped?: number } = event ? titles.events[event] : {};
-    const held = event ? [{ id: "e1", ...of, excluded_dates: Array(of.times_skipped ?? 1).fill(of.excluded_dates ?? []).flat() }] : [];
+    const of: Partial<CalendarEvent> & { times_skipped?: number; days_skipped?: number } = event ? titles.events[event] : {};
+    const skipped = (of.excluded_dates ?? []).flatMap((day) => Array.from({ length: of.days_skipped ?? 1 }, (_, i) => shiftDay(day, i)));
+    const held = event ? [{ id: "e1", ...of, excluded_dates: Array(of.times_skipped ?? 1).fill(skipped).flat() }] : [];
     const store = { timezone: titles.timezone, cachedEvents: () => held, clock: (at: string) => fmtTime(at, time_format ?? "24h", titles.timezone) } as unknown as Store;
-    expect(setTitle(store, [{ id: "c1", status: "proposed", remote: !!server, server, ...change } as unknown as AiAction])).toBe(title);
+    return setTitle(store, [{ id: "c1", status: "proposed", remote: !!server, server, ...change } as unknown as AiAction]);
+  };
+  it.each(cases)("reads %s", (title, change) => {
+    expect(read(change)).toBe(title);
+  });
+  it.each(cases.filter(([, c]) => c.event))("reads the clock a few times for %s", (_, change) => {
+    const clock = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
+    onTestFinished(() => clock.mockRestore());
+    read(change);
+    expect(clock.mock.calls.length).toBeLessThan(200);
   });
   it.each(Object.entries(titles.fields))("calls the field %s %s", (key, word) => {
     const change = { id: "c1", tool: "tasks_update", status: "proposed", summary: `Change task “Plan”: ${key.replace(/_/g, " ")}` };

@@ -318,12 +318,14 @@ fn change_line(change: &Change, before: Option<&Before>, look: &Look) -> String 
     format!("{subject}: {}", said.join(", "))
 }
 
-/// The summary of a new all-day event stored when it still gave a time,
-/// "Create event “Fair” at Sun 27 Dec 00:00", with its days instead.
+/// The summary of a new all-day event, "Create event “Fair” on Mon 4 Jan", with
+/// its days as titles write them. One stored when it still gave a time has
+/// " at Mon 4 Jan 00:00" there.
 fn with_days(text: &str, args: &Map<String, Value>, look: &Look) -> Option<String> {
-    static TIMED: LazyLock<Regex> = LazyLock::new(|| regex(r"(?s)^(.*”) at [^”]*:\d\d([^”]*)$"));
-    let found = TIMED.captures(text)?;
-    let when = all_day_when(args, look.zone)?;
+    static WHEN: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?s)^(.*”) (?:at|on|from) [^”,]*([^”]*)$"));
+    let found = WHEN.captures(text)?;
+    let when = all_day_when(args, look.zone, |day| day_text(day, look))?;
     Some(format!("{}{when}{}", &found[1], &found[2]))
 }
 
@@ -337,10 +339,6 @@ fn day_text(day: NaiveDate, look: &Look) -> String {
     let label = label.strip_suffix(&this_year).unwrap_or(&label);
     format!("{} {label}", day.format("%a"))
 }
-
-/// The most days to look ahead for the next occurrence, so that the day is
-/// before the year 10000. `FAR` in clients/app/src/event_times.ts is the same.
-const FAR: i64 = 2_800_000;
 
 /// The times an event has once its change is accepted.
 struct Moved {
@@ -389,12 +387,13 @@ impl Moved {
             Some(Value::String(days)) => days.clone(),
             _ => before.map(|b| b.excluded_dates.clone()).unwrap_or_default(),
         };
-        let next = match (start, end, &parsed) {
-            (Some(start), Some(end), Some(parsed)) => {
-                let skips = i64::try_from(recurrence::excluded(&skipped).len()).unwrap_or(0);
-                let far = 366 * i64::from(parsed.interval) * (skips + 1);
-                [366, far.min(FAR)].iter().find_map(|days| {
-                    let range = (look.now, look.now + TimeDelta::days(*days));
+        // The app looks no further than the year 9999.
+        let last = time::parse_time("9999-12-31T23:59:59", zone);
+        let next = match (start, end, &parsed, last) {
+            (Some(start), Some(end), Some(_), Some(last)) => {
+                let year = look.now.max(start) + TimeDelta::days(366);
+                [year.min(last), last].iter().find_map(|to| {
+                    let range = (look.now, *to);
                     recurrence::occurrences(rule, &skipped, (start, end), all_day, range, zone)
                         .first()
                         .map(|(start, end)| (Some(*start), Some(*end)))
@@ -486,7 +485,13 @@ mod tests {
             let before = case["event"].as_str().map(|name| {
                 let event = &table["events"][name];
                 let skipped = event["excluded_dates"].as_array().into_iter().flatten();
-                let skipped = skipped.map(params::to_s).collect::<Vec<_>>().join(",");
+                // How many days in a row are skipped from each date.
+                let run = event["days_skipped"].as_u64().unwrap_or(1);
+                let skipped = skipped.flat_map(|day| {
+                    let day = time::parse_date(&params::to_s(day)).unwrap();
+                    (0..run).map(move |n| (day + chrono::Days::new(n)).to_string())
+                });
+                let skipped = skipped.collect::<Vec<_>>().join(",");
                 let times = event["times_skipped"].as_u64().unwrap_or(1);
                 Before {
                     starts_at: at(&event["starts_at"]),
