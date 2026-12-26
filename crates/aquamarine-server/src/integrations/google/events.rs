@@ -1898,6 +1898,7 @@ pub(super) mod tests {
     use axum::body::Bytes;
     use axum::extract::State;
     use axum::http::{HeaderMap, Method, StatusCode, Uri};
+    use chrono::Utc;
     use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
     use super::*;
@@ -3120,13 +3121,15 @@ pub(super) mod tests {
                 Some(todoist.id),
             ),
         ] {
-            todoist::apply_item(&flow.pool, &flow.ws, &todoist, &item, &Default::default())
+            let reading = todoist::Reading::new(Utc::now());
+            todoist::apply_item(&flow.pool, &flow.ws, &todoist, &item, &reading)
                 .await
                 .unwrap_or_else(|_| panic!("applied"));
             assert_eq!(flow.outside("tasks", paint).await, from, "{item}");
         }
         let item = json!({ "id": "2", "content": "Call Lee" });
-        todoist::apply_item(&flow.pool, &flow.ws, &todoist, &item, &Default::default())
+        let reading = todoist::Reading::new(Utc::now());
+        todoist::apply_item(&flow.pool, &flow.ws, &todoist, &item, &reading)
             .await
             .unwrap_or_else(|_| panic!("applied"));
         let made: Option<Uuid> =
