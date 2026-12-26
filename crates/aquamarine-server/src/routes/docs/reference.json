@@ -1440,7 +1440,7 @@
           "scope": [
             "read:notes"
           ],
-          "description": "Answers `question` from the workspace's pages, and its events and tasks where the token has `read:calendar` and `read:tasks`, on the asking member's own model. `sources` lists what was used, each with its `id`, `type` (`note`, `event` or `task`), `title` and `icon`. `unanswered` is true when the sources don't cover the question, also in the 422 when nothing matched. Answers 403 when Use AI is off or the member has no model set up."
+          "description": "Answers `question` from the workspace's pages, and its events and tasks where the token has `read:calendar` and `read:tasks`, on the asking member's own model. `sources` lists the ones that `answer` names by title in square brackets, or all that the model was given when it names none or `unanswered` is true, each with its `id`, `type` (`note`, `event` or `task`), `title` and `icon`. `unanswered` is true when the sources don't cover the question, also in the 422 when nothing matched. Answers 403 when Use AI is off or the member has no model set up."
         }
       ]
     },
