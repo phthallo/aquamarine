@@ -2,7 +2,7 @@
   "cases": [
     { "name": "a dash", "text": "- [ ] call mum", "lines": ["call mum"] },
     { "name": "no dash, no space in the box", "text": "[ ] call mum\n\n-[] buy milk", "lines": ["call mum", "buy milk"] },
-    { "name": "indented", "text": "- [ ] plan party\n  - [ ] invite friends \n\t- [ ] order cake", "lines": ["plan party", "invite friends", "order cake"] },
+    { "name": "indented", "text": "- [ ] plan party\n  - [ ] invite friends \n\t- [ ] order cake", "lines": ["plan party", "invite friends", "order cake"], "under": [null, 0, 0] },
     { "name": "beside other text", "text": "felt tired today\n- [ ] call mum", "lines": ["call mum"] },
     { "name": "Windows line ends", "text": "- [ ] call mum\r\n- [ ] buy milk\r\nfelt tired", "lines": ["call mum", "buy milk"] },
     { "name": "a tab in the box", "text": "- [\t] call mum\n- [ ] buy milk", "lines": ["call mum", "buy milk"] },
@@ -13,6 +13,15 @@
     { "name": "two spaces in the box", "text": "- [  ] call mum", "lines": [] },
     { "name": "no box", "text": "call mum tomorrow", "lines": [] },
     { "name": "no words", "text": "felt tired\n- [ ]", "lines": [] },
-    { "name": "ticked", "text": "- [x] done already", "lines": [] }
+    { "name": "ticked", "text": "- [x] done already", "lines": [] },
+    { "name": "deeper than one level", "text": "- [ ] plan party\n  - [ ] invite friends\n    - [ ] write the list\n- [ ] buy milk\n    - [ ] find a bag", "lines": ["plan party", "invite friends", "write the list", "buy milk", "find a bag"], "under": [null, 0, 0, null, 3] },
+    { "name": "one to four spaces and a tab", "text": "- [ ] a\n - [ ] b\n- [ ] c\n   - [ ] d\n    - [ ] e\n\t- [ ] f", "lines": ["a", "b", "c", "d", "e", "f"], "under": [null, 0, null, 2, 2, 2] },
+    { "name": "an indented first line", "text": "  - [ ] glue\n  - [ ] scissors\n    - [ ] sharpen them\n- [ ] paint", "lines": ["glue", "scissors", "sharpen them", "paint"], "under": [null, null, 1, null] },
+    { "name": "under a ticked line", "text": "- [ ] tidy up\n- [x] pack the box\n  - [ ] glue\n    - [ ] lid", "lines": ["tidy up", "glue", "lid"], "under": [null, null, 1] },
+    { "name": "a ticked line under a task", "text": "- [ ] pack the box\n  - [x] glue\n    - [ ] lid", "lines": ["pack the box", "lid"], "under": [null, 0] },
+    { "name": "under an empty box", "text": "- [ ] tidy up\n- [ ]\n  - [ ] glue", "lines": ["tidy up", "glue"], "under": [null, null] },
+    { "name": "nested with Windows line ends", "text": "- [ ] pack the box\r\n  - [ ] glue\r\n", "lines": ["pack the box", "glue"], "under": [null, 0] },
+    { "name": "the same words twice", "text": "- [ ] glue\n  - [ ] glue\n  - [ ] glue", "lines": ["glue", "glue", "glue"], "under": [null, 0, 0] },
+    { "name": "text between", "text": "- [ ] pack the box\nit is in the hall\n  - [ ] glue", "lines": ["pack the box", "glue"], "under": [null, 0] }
   ]
 }

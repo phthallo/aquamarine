@@ -420,6 +420,30 @@ describe("text from the phone's capture box", () => {
     expect(asked.mock.calls[0][1]).toMatchObject({ quick_task_ids: made.map((t: any) => t.id) });
   });
 
+  it("names a phone entry's task and subtasks in their lines' order when the app restarts before the server had them all", async () => {
+    const text = "slept in\n- [ ] pack the craft box\n  - [ ] glue sticks\n- [ ] buy milk";
+    const { server, phone, prompts, start } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text }]);
+    const lost = vi.spyOn(store.api, "createTask").mockRejectedValue(new ApiError(0, "Couldn't reach the server"));
+    watchCapture(store);
+    await store.refresh();
+    await settled(phone);
+    await vi.waitFor(() => expect(lost).toHaveBeenCalled());
+    await store.captureChat.retryWaiting();
+    expect(prompts).toEqual([]);
+    expect(await store.writesKept()).toBe(true);
+
+    start();
+    const asked = vi.spyOn(store.api, "aiRun");
+    watchCapture(store);
+    await store.refresh();
+    await store.captureChat.retryWaiting();
+    await vi.waitFor(() => expect(prompts).toHaveLength(1));
+    const id = (title: string) => server.state.tasks.find((t: any) => t.title === title)?.id;
+    expect(server.state.tasks.filter((t: any) => t.source_anchor)).toHaveLength(3);
+    expect(server.state.tasks.find((t: any) => t.title === "glue sticks").parent_id).toBe(id("pack the craft box"));
+    expect(asked.mock.calls[0][1]).toMatchObject({ quick_task_ids: [id("pack the craft box"), id("glue sticks"), id("buy milk")] });
+  });
+
   it.each([["", false], [" after a restart", true]])("names the task that Redo made when a phone entry's run is tried again%s", async (_, restarted) => {
     clearUndo();
     const { server, phone, prompts, start } = await open([{ id: UUID, at: "2026-11-03T08:00:00Z", text: "slept in\n[ ] buy milk" }]);

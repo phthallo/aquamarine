@@ -499,6 +499,45 @@ describe("capture chat checkbox lines with the AI on", () => {
     store.stop();
   });
 
+  const BOX = "long day\n- [ ] pack the craft box saturday\n  - [ ] glue sticks\n  - [ ] glue sticks #craft";
+  const nested = (server: { state: { tasks: { id: string; title: string; parent_id?: string }[] } }) =>
+    server.state.tasks.map((t) => [t.title, server.state.tasks.find((p) => p.id === t.parent_id)?.title ?? null]);
+
+  it("puts an entry's indented lines under their task, names each to the AI, and Undo and Redo take all of them", async () => {
+    const { store, server, runBodies } = await quickChat();
+    clearUndo();
+    await store.captureChat.send(BOX);
+    await store.flush();
+    const all = [["pack the craft box saturday", null], ["glue sticks", "pack the craft box saturday"], ["glue sticks", "pack the craft box saturday"]];
+    expect(nested(server)).toEqual(all);
+    expect(server.state.tasks[2]).toMatchObject({ tags: ["craft"], page_id: "p1", source_anchor: "10:00" });
+    expect(runBodies()[0].context.quick_task_ids).toEqual(server.state.tasks.map((t: { id: string }) => t.id));
+    expect(document.querySelector("#note")?.textContent).toContain("Added 3 tasks");
+    await undoLast();
+    await store.flush();
+    expect(server.state.tasks).toEqual([]);
+    expect(store.captureChat.messages[0].tasks).toBe(0);
+    await redoLast();
+    await store.flush();
+    expect(nested(server)).toEqual(all);
+    expect(store.captureChat.messages[0].tasks).toBe(3);
+    store.stop();
+  });
+
+  it("keeps the task and its subtasks on Undo when a subtask was renamed since", async () => {
+    const { store, server } = await quickChat();
+    clearUndo();
+    await store.captureChat.send(`${BOX}\n- [ ] buy milk`);
+    await store.flush();
+    await store.updateTask(server.state.tasks[1].id, { title: "glue gun" });
+    await store.flush();
+    await undoLast();
+    await store.flush();
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["pack the craft box saturday", "glue gun", "glue sticks"]);
+    expect(store.captureChat.messages[0].tasks).toBe(3);
+    store.stop();
+  });
+
   it("takes a one-line message out of the note when the AI put its task under another one", async () => {
     const nesting = { id: "a1", tool: "tasks_update", summary: "Change task", arguments: { parent_id: "old" } };
     const { store, server } = await quickChat([nesting], "applies");
@@ -719,17 +758,20 @@ describe("capture chat filing", () => {
     store.stop();
   });
 
-  it("makes a task from each checkbox line that the server counts", async () => {
+  it("makes a task from each checkbox line that the server counts, an indented one a subtask of the top task above it", async () => {
     const { cases } = JSON.parse(readFileSync(resolve(__dirname, "../../../crates/aquamarine-core/tests/fixtures/checkbox_lines.json"), "utf8"));
     localStorage.clear();
     const { store, server } = await chat([]);
     server.me.user.ai_enabled = false;
     await store.refresh();
-    const made = vi.spyOn(store, "capture");
-    for (const { name, text, lines } of cases) {
-      made.mockClear();
+    for (const { name, text, lines, under = lines.map(() => null) } of cases) {
+      server.state.tasks = [];
       await store.captureChat.send(text);
-      expect(made.mock.calls.map(([line]) => line), name).toEqual(lines);
+      await store.flush();
+      const made = server.state.tasks as { id: string; title: string; parent_id?: string }[];
+      expect(made.map((t) => t.title), name).toEqual(lines);
+      expect(made.map((t) => (t.parent_id ? made.findIndex((p) => p.id === t.parent_id) : null)), name).toEqual(under);
+      expect(store.captureChat.messages.at(-1)!.tasks, name).toBe(lines.length);
     }
     store.stop();
   });

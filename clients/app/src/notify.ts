@@ -847,11 +847,19 @@ export function deleteMade<T extends MadeTask>(store: Store, made: T[]) {
 }
 
 // The undo and redo of tasks just added: redo makes the ones that undo
-// deleted again, with their subtasks.
+// deleted again, with their subtasks. A subtask in `ids` goes and comes back
+// with its parent there.
 export function addedTasks(store: Store, ids: string[]) {
-  const made: MadeTask[] = ids.map((id) => ({ id, edited: taskEditedSince(store, id) }));
+  const added = new Set(ids.map((id) => store.serverId(id)));
+  const under = new Map(ids.map((id) => [id, subtasksOf(store, id).filter((t) => added.has(t.id)).map((t) => t.id)]));
+  const subs = new Set([...under.values()].flat());
+  const made: MadeTask[] = ids.filter((id) => !subs.has(store.serverId(id))).map((id) => ({ id, edited: taskEditedSince(store, id) }));
+  const count = (of: MadeTask[]) => of.reduce((n, { id }) => n + 1 + under.get(id)!.length, 0);
   const read = (of: MadeTask) => ({ of, task: store.tasks.get(store.serverId(of.id)), subtasks: subtasksOf(store, of.id) });
-  const label = (tasks: ReturnType<typeof read>[]) => (tasks.length === 1 ? `Added task ${tasks[0].task?.title ?? ""}`.trim() : `Added ${tasks.length} tasks`);
+  const label = (tasks: ReturnType<typeof read>[]) => {
+    const n = count(tasks.map((t) => t.of));
+    return n === 1 ? `Added task ${tasks[0].task?.title ?? ""}`.trim() : `Added ${n} tasks`;
+  };
   let undone: ReturnType<typeof read>[] = [];
   return {
     made,
@@ -860,7 +868,7 @@ export function addedTasks(store: Store, ids: string[]) {
       const before = made.map(read);
       const deleted = await deleteMade(store, made);
       undone = before.filter(({ of }) => deleted.includes(of));
-      return new Partly(made.length - deleted.length, label(undone));
+      return new Partly(count(made) - count(deleted), label(undone));
     },
     async redo() {
       for (const { of, task, subtasks } of undone) {

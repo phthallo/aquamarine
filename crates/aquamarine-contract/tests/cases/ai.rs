@@ -6751,6 +6751,24 @@ fn capture_lines(env: &Env) -> Outcome {
         return Err(format!("the parents are {parents:?}"));
     }
 
+    // The app keeps subtasks one level deep, and a model that reads a deeper
+    // line as a subtask of a subtask doesn't move it there.
+    let ws = member(false)?;
+    let party = ws.create("/tasks", json!({ "title": "plan party" }))?;
+    let sub = |title: &str| ws.create("/tasks", json!({ "title": title, "parent_id": party }));
+    let (friends, list) = (sub("invite friends")?, sub("write the list")?);
+    services.ask(
+        &ws,
+        json!({
+            "prompt": "- [ ] plan party\n  - [ ] invite friends\n    - [ ] write the list",
+            "context": { "capture": true, "quick_task_ids": [party, friends, list] },
+        }),
+        vec![read("Write the guest list", json!(3), &friends)],
+    )?;
+    let kept = ws.get(&format!("/tasks/{list}"))?;
+    kept.same("/title", json!("Write the guest list"))?;
+    kept.same("/parent_id", json!(party))?;
+
     // A subtask that the model adds can have the next line's number. The line
     // keeps its task when both come in one turn; in separate turns both tasks
     // are still there.

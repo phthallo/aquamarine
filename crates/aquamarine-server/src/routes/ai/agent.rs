@@ -3274,7 +3274,12 @@ async fn quick_task(
     let takes = match parent_id {
         Some(id) if task.parent_id == Some(id) => false,
         Some(id) => match crate::routes::tasks::find(conn, ws, &id.to_string()).await {
-            Ok(_) => !crate::routes::tasks::inside(conn, id, task.id).await?,
+            // The app put a deep line under the top task: lists show one level.
+            Ok(_) => {
+                let within = task.parent_id.unwrap_or(task.id);
+                !crate::routes::tasks::inside(conn, id, within).await?
+                    && !crate::routes::tasks::inside(conn, id, task.id).await?
+            }
             Err(error) if error.status() == StatusCode::NOT_FOUND => false,
             Err(error) => return Err(error),
         },
@@ -5624,7 +5629,7 @@ const CAPTURE_RULES: &str = " Make only the changes their words support, once ea
   (\"check the deploy\" goes to a releases project). Leave it out only when no project has anything to do with it.
 - A checkbox line (\"- [ ] call mum\") is saved as a task before you read it. Create it as usual with the title, date,
   time, tags and project you read, and its number in <checkbox_lines> as `line`; the saved task changes to match
-  instead of a second one being made. A line indented under another is its subtask, with a number of its own.
+  instead of a second one being made. A line indented under others is a subtask of the top one, with a number of its own.
 - A task for a named day (\"tomorrow\", \"on Friday\"): set due_on to that date, worked out from the time the
   message was written, which can be earlier than the current time. The same goes for \"today\" and \"in an hour\".
 - Most messages need no reply: end without text, since saved changes and filed entries show themselves. Reply in one

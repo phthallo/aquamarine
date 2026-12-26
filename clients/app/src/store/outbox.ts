@@ -398,10 +398,16 @@ export abstract class StoreOutbox extends StoreSync {
     if (at >= 0) this.outbox.splice(at, 1);
   }
 
+  // The subtasks of `ids` that the server doesn't have yet.
+  protected unsentUnder(ids: string[]) {
+    return this.outbox.flatMap((e) => (e.kind === "task.create" && ids.includes(e.attrs.parent_id ?? "") ? [e.id] : []));
+  }
+
   // A create the server will not take: the writes queued for the record
   // would name a local id it never had, so they go with it.
   protected dropCreate(create: Extract<Entry, { uid: string }>) {
     const ids = madeIds(create);
+    ids.push(...this.unsentUnder(ids));
     this.outbox = this.outbox.filter((e) => e !== create && !("id" in e && ids.includes(e.id)));
     for (const entry of this.outbox) if ("ids" in entry) entry.ids = entry.ids.filter((i) => !ids.includes(i));
   }

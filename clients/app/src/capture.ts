@@ -2,7 +2,7 @@ import { isLocal, type Store } from "./store";
 import { ApiError, staysQueued, Superseded, type TakenEntry } from "./api";
 import { isoDate } from "./format";
 import { dayOf } from "./zone";
-import { TASK_LINE } from "./quick_parse";
+import { taskLinesOf, trimEntry } from "./quick_parse";
 import type { AiBlock, AiRun, JournalSource, SuggestionDecision, Task } from "./types";
 import { entryAnchor, entryAt, entryText, journalAuthor, journalEntries, journalEntry, stampLength, withEntryReplaced, withJournalEntry, withoutJournalEntry } from "./journal";
 import { entryLinks, LINK_LINE, linkEntry } from "./journal_links";
@@ -31,7 +31,7 @@ export interface SweepFound extends SweepItem { added: string | null }
 export interface FileFound { key: string; block: FilingBlock; entry: FiledEntry; filed: Filed | null; day: string | null }
 
 // The server counts them too (agent.rs checkbox_lines), tested against checkbox_lines.json.
-export const taskLines = (text: string) => text.split("\n").flatMap((line) => line.trim().match(TASK_LINE)?.[1] || []);
+export const taskLines = (text: string) => taskLinesOf(text).map((line) => line.text);
 
 // The tasks made from a message's checkbox lines, one for each of `lines`.
 interface QuickAdded { message: CaptureMessage; ids: string[]; lines: string[] }
@@ -864,7 +864,7 @@ export class CaptureChat {
   // note the one before wrote. `chip`: an answer picked from the AI's
   // buttons, which are its words, so it stays out of the journal.
   send(text: string, { chip = false, prompt, links }: { chip?: boolean; prompt?: string; links?: number } = {}) {
-    text = text.trim();
+    text = trimEntry(text);
     if (!text) return this.queue;
     this.countKeptFilings();
     // Kept messages come back after a reload, so ids must not repeat across sessions.
@@ -1216,7 +1216,8 @@ export class CaptureChat {
     const lines = [...links, ...addresses.map((a) => a.line)];
     // The AI reads the caption only: a sealed file's name stays on the device,
     // and a page's title is not the person's words.
-    const sent = this.send([...lines, text.trim()].filter(Boolean).join("\n"), { prompt: text.trim(), links: lines.length });
+    const words = trimEntry(text);
+    const sent = this.send([...lines, words].filter(Boolean).join("\n"), { prompt: words, links: lines.length });
     message = this.live.get(this.messages.at(-1)!.id);
     if (message) {
       this.files.set(message.id, uploads);
@@ -1451,10 +1452,7 @@ export class CaptureChat {
       message.plain = true;
       this.takeBackUndone(message);
       // Made already when an earlier request was refused.
-      if (!(await this.quickMadeFor(message, from)).length) for (const line of taskLines(message.text)) {
-        await store.capture(line, from);
-        message.tasks++;
-      }
+      if (!(await this.quickMadeFor(message, from)).length) message.tasks += (await this.addLines(message.text, from)).length;
       return this.update(message);
     }
     const text = message.prompt ?? message.text;
@@ -1467,7 +1465,7 @@ export class CaptureChat {
     if (store.stale(generation)) return;
     const quickIds = quick.map((id) => store.serverId(id));
     // A task still unsent would arrive beside the one the AI makes.
-    if (quickIds.some((id) => isLocal(id) && store.tasks.has(id))) {
+    if (quickIds.some((id) => isLocal(id) && store.knownTask(id))) {
       if (message.phone && store.offline) return;
       if (!(await this.startRun(message)) || store.stale(generation)) return;
       message.plain = true;
@@ -1726,8 +1724,7 @@ export class CaptureChat {
     if (!lines.length || await notesSealed(this.store)) return [];
     const made = await this.quickMadeFor(message, from);
     if (made.length) return made;
-    const ids: string[] = [];
-    for (const line of lines) ids.push((await this.store.capture(line, from))[0].id);
+    const ids = await this.addLines(message.text, from);
     message.tasks += ids.length;
     message.quick = ids;
     this.update(message);
@@ -1741,10 +1738,15 @@ export class CaptureChat {
     return ids;
   }
 
+  private async addLines(text: string, from?: JournalSource) {
+    if (!taskLines(text).length) return [];
+    return (await import("./quick_tasks")).addLines(this.store, text, from);
+  }
+
   // The tasks made from its checkbox lines before the server was lost or the app closed.
   private async quickMadeFor({ quick, phone, text }: CaptureMessage, from?: JournalSource) {
     if (!phone || !from) return quick;
-    const made = this.tasksOf(from);
+    const made = this.withSubtasks(from);
     if (!quick.length) return made.map((t) => t.id);
     return (await import("./quick_tasks")).foundAgain(this.store, quick, text, made);
   }
@@ -1769,6 +1771,11 @@ export class CaptureChat {
     return [...this.store.tasks.values()].filter((t) => anchor && t.source_anchor === anchor && t.page_id && this.store.serverId(t.page_id) === page);
   }
 
+  // Each with its subtasks from the entry after it, so in the order of the entry's lines.
+  private withSubtasks(from: JournalSource) {
+    return this.tasksOf(from).flatMap((t) => [t, ...(this.store.subtasks.get(t.id) ?? []).filter((s) => s.source_anchor === from.anchor)]);
+  }
+
   private saidTasks(added: QuickAdded[]) {
     const { store } = this;
     const said = (n: number) => (n === 1 ? "Added 1 task" : `Added ${n} tasks`);
@@ -1785,9 +1792,9 @@ export class CaptureChat {
       // here and saved on the server anyway.
       if (lines.some(({ id }) => isLocal(store.serverId(id)))) await store.flush();
       const { dismissLine } = await import("./quick_tasks");
-      const before = lines.map((l) => ({ ...l, task: store.tasks.get(store.serverId(l.id)) }));
+      const before = lines.map((l) => ({ ...l, task: store.knownTask(store.serverId(l.id)) }));
       const { kept } = await step.undo();
-      undone = before.filter(({ id }) => !store.tasks.has(store.serverId(id))).map(({ message, line, task }) => ({ message, ...dismissLine(store, message, line, task) }));
+      undone = before.filter(({ id }) => !store.knownTask(store.serverId(id))).map(({ message, line, task }) => ({ message, ...dismissLine(store, message, line, task) }));
       count(undone.map((u) => u.message), -1);
       return new Partly(kept, said(undone.length));
     }, redo: async () => {
@@ -1824,7 +1831,7 @@ export class CaptureChat {
     }
     await this.store.updatePage(pageId, { body: next });
     // Tasks made from the entry would otherwise link to one that is gone.
-    for (const task of this.tasksOf({ pageId, anchor: entryAnchor(message.written) })) {
+    for (const task of this.withSubtasks({ pageId, anchor: entryAnchor(message.written) })) {
       await this.store.updateTask(task.id, { page_id: null, source_anchor: null });
     }
     message.written = null;
@@ -1991,7 +1998,7 @@ export class CaptureChat {
     const request = !!run.blocks?.some((b) => b.type === "not_journal");
     const oneCheckbox = message.quick.length === 1 && !message.text.trim().includes("\n");
     // Undo of the task leaves its line in the note.
-    const undone = oneCheckbox && (await import("./quick_tasks")).isGone(store, message.quick[0]);
+    const undone = oneCheckbox && !store.knownTask(store.serverId(message.quick[0]));
     if (noted || (server && request)) {
       // The entry has this run's links, was edited since, or is a request that
       // the server decided about.

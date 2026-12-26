@@ -26,6 +26,7 @@ For a new task there is no parent yet, so the subtask list is held in the dialog
 
 - **Task editor.** The "Subtasks" field shows once the task has a subtask or "Subtasks" is picked from the "Add" row. Type in its "Subtask" field and press Enter. Enter here adds the subtask and does not save the task.
 - **Focus.** Press Ctrl+S (Cmd+S) or choose "Add subtask" from the menu; a field with the placeholder "Add a subtask" opens under the task's subtasks. Enter adds, Escape closes the field and clears the text.
+- **Today's box.** A task box typed indented under another ("- [ ] pack the craft box", then "  - [ ] glue sticks") is saved as its subtask ([composer](../shell/composer.md)). A tab counts as four spaces, and any deeper indent counts. Lists show one level, so a deeper line is a subtask of the same top task. A line under a ticked or empty box, which makes no task, is a task of its own unless that box is itself under a task. A line of plain text between changes nothing. When every box is indented alike, none is under another.
 - **Elsewhere.** The API, the AI and MCP clients set a parent when they create a task. No other screen creates subtasks.
 
 ### Ending at once
@@ -83,11 +84,11 @@ Saving a new task creates the task first, then each pending line as a subtask of
 
 **Encryption.** No interaction. Tasks are not encrypted.
 
-**Offline and sync.** Each action, including a rename, is one queued write. A subtask made offline gets a local id until accepted; its parent must already be accepted, because the write carries the parent id and is held behind the parent's create ([records and sync](../foundations/records-and-sync.md)). Subtasks are not kept in the device's task list. The app keeps the subtasks of each task it has loaded in its stored copy, and the task editor shows them when the server cannot be reached.
+**Offline and sync.** Each action, including a rename, is one queued write. A subtask made offline gets a local id until accepted; its parent must already be accepted, because the write carries the parent id and is held behind the parent's create ([records and sync](../foundations/records-and-sync.md)). While the server refuses the parent, its new subtasks wait with it, and "Try again" sends them all. Deleting or discarding a parent that was never sent drops them too. Subtasks are not kept in the device's task list. The app keeps the subtasks of each task it has loaded in its stored copy, and the task editor shows them when the server cannot be reached.
 
 **Other devices and members.** Creating a subtask or changing its done state logs an update on the parent, so other devices see the parent's "<done>/<total>" change after the next sync. They see the subtasks themselves only in an editor or Focus opened after the change.
 
-**History and undo.** No undo.
+**History and undo.** No undo, except that Undo of tasks added in Today's box takes their subtasks too, and Redo makes them again. When one of the subtasks was edited since, the task stays with all of them.
 
 **Containers.** A subtask does not take its parent's project. It has none unless set through the API.
 
@@ -116,6 +117,6 @@ Saving a new task creates the task first, then each pending line as a subtask of
 
 ## Open questions and verification
 
-- Kept tests: `clients/app/test/task_editor.test.tsx` "edits an existing task with its subtasks", "keeps a subtask the server refuses in the list, marked, and sends it once renamed" and "shows the subtasks last loaded while the server is unreachable, and says so when there are none on this device". `clients/app/test/task_views.test.tsx` "renders every view with every root task and no subtasks" and "shows how many subtasks are done on a task that has them". Contract case `tasks/complete-and-reopen` (counts, and subtasks copied open onto the next occurrence). No kept test covers Focus subtasks or pending lines of a new task.
+- Kept tests: `clients/app/test/task_editor.test.tsx` "edits an existing task with its subtasks", "keeps a subtask the server refuses in the list, marked, and sends it once renamed" and "shows the subtasks last loaded while the server is unreachable, and says so when there are none on this device". `clients/app/test/task_views.test.tsx` "renders every view with every root task and no subtasks" and "shows how many subtasks are done on a task that has them". Contract case `tasks/complete-and-reopen` (counts, and subtasks copied open onto the next occurrence). `clients/app/test/today.test.tsx` "saves indented task boxes as subtasks, lists all of them in the saved sheet, and Undo removes them all" and "sends indented boxes typed offline as subtasks once back online, and none of them after Undo". `clients/app/test/store.test.js` "keeps the subtasks of a refused task until it is sent again, and drops them with it when it is discarded". No kept test covers Focus subtasks or pending lines of a new task.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

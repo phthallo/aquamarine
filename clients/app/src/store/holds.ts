@@ -11,6 +11,7 @@ export abstract class StoreHolds extends StoreOutbox {
   protected enqueueDelete(entry: Entry & { kind: "task.delete" | "project.delete" | "routine.delete" | "event.delete"; id: string }) {
     entry.id = this.serverId(entry.id);
     const id = entry.id;
+    for (const sub of this.unsentUnder([id])) this.enqueueDelete({ kind: "task.delete", id: sub });
     if (!isLocal(id)) return this.enqueue(entry);
     const create = this.outbox.find((e) => isCreate(e) && madeIds(e).includes(id)) as Extract<Entry, { uid: string }> | undefined;
     // The server made nothing for a draft: deleting it discards it, or one
