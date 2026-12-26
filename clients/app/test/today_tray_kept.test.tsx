@@ -570,7 +570,7 @@ describe("today's tray photos and files", () => {
     fireEvent.input(box, { target: { value: "essay friday, quiz monday" } });
     await screen.findByRole("radio", { name: "2 tasks", checked: true });
     send(box);
-    await screen.findByRole("dialog", { name: "2 tasks" });
+    await screen.findByText("2 tasks", { selector: ".landed-title" });
     await store.flush();
     const made = [...store.tasks.values()].filter((t) => ["essay", "quiz"].includes(t.title));
     expect(made.map((t) => t.notes)).toEqual([expect.stringContaining("https://tides.example/moon"), expect.stringContaining("https://tides.example/moon")]);

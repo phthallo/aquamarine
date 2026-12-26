@@ -196,7 +196,7 @@ describe("what the docked box shows when Today takes over", () => {
     await add();
     await toToday();
     await vi.waitFor(() => expect(document.querySelectorAll(".landed")).toHaveLength(1));
-    document.querySelector<HTMLElement>(".landed-undo")!.click();
+    [...document.querySelectorAll<HTMLElement>(".landed button")].find((b) => b.textContent === "Undo")!.click();
     await vi.waitFor(() => expect([milk(), document.querySelector(".landed")]).toEqual([0, null]));
 
     await toLists();
