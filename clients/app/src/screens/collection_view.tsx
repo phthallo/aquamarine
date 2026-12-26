@@ -1,13 +1,14 @@
 // A saved view of one collection, under the collection's own heading and tabs
 // (`collections/<extension>/<collection>/<view>`).
-import { createSignal, Show } from "solid-js";
+import { createMemo, createResource, createSignal, Show } from "solid-js";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
+import { hostFor } from "../extensions/hosts";
 import { viewRoute } from "../ext_routes";
 import { humanize } from "../views/generic/sources";
 import { OpenView } from "../views/generic/view_tabs";
-import { CollectionActions, collectionPanel, CollectionTabs, listedView } from "./collection_tabs";
+import { CollectionActions, collectionPanel, CollectionTabs, listedView, listTabs } from "./collection_tabs";
 
 export function collectionViewScreen(store: Store, nav: Nav, path: string): Screen {
   const [, extensionId = "", collection = "", first = ""] = path.split("/");
@@ -18,9 +19,16 @@ export function collectionViewScreen(store: Store, nav: Nav, path: string): Scre
     const [slot, setSlot] = createSignal<HTMLElement>();
     // The list of an extension that is off is at its main view, which says so.
     const own = () => viewRoute(extensionId, listed()?.id ?? extensionId);
+    // The list's own tabs are in the HTML of the list, which isn't on this page.
+    const running = createMemo(() => (live(), listed() ? hostFor(store)?.viewCopy(extensionId, listed()!.id) ?? null : null));
+    const version = createMemo(() => live().extensionRecordsVersion);
+    const [html] = createResource(() => running() && ([running(), version()] as const), () => hostFor(store)!.renderView(extensionId, listed()!.id, "").catch(() => ""), {
+      initialValue: (listed() && hostFor(store)?.keptRender(extensionId, listed()!.id, "")) ?? ""
+    });
+    const tabs = createMemo(() => listTabs(html.latest, ""));
     return (
       <>
-        <CollectionTabs store={store} nav={nav} extensionId={extensionId} collection={collection} label={listed()?.listing.name ?? humanize(collection)} route={own()} saved={id()} controls={setSlot}>
+        <CollectionTabs store={store} nav={nav} extensionId={extensionId} collection={collection} label={listed()?.listing.name ?? humanize(collection)} route={own()} tabs={tabs()} value={id()} controls={setSlot}>
           <Show when={listed()}>{(view) => (
             <CollectionActions store={store} nav={nav} view={view()} onNew={(to) => nav.go(viewRoute(extensionId, view().id, to))} />
           )}</Show>

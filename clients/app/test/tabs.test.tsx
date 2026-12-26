@@ -87,6 +87,12 @@ describe("Tiles on a phone", () => {
     expect(line(5)).toBe(false);
   });
 
+  it("take one line where the row is too narrow to show a next tile", () => {
+    width = 20;
+    boot(tiles(9), "t0");
+    expect(oneLine()).toBe(true);
+  });
+
   it("stay where they were scrolled by hand until another one is chosen", async () => {
     const [items, setItems] = createSignal<TabItem[]>(tiles(9));
     const [value, setValue] = createSignal("t0");

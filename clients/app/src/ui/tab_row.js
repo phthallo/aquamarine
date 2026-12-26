@@ -60,6 +60,8 @@ function fitTiles(row, list, tabs) {
   var boxes = tabs.map((tab) => tab.getBoundingClientRect());
   if (boxes.at(-1).right - left <= list.clientWidth) return;
   var last = boxes.findLastIndex((b) => b.left - left < list.clientWidth - NEXT_SHOWN);
+  // The row is narrower than what shows of a next tile.
+  if (last < 0) return;
   var missing = list.clientWidth + NEXT_CUT - (boxes[last].right - left);
   if (missing > 0) list.style.setProperty("--tile-extra", `${missing / (last + 1)}px`);
 }
@@ -90,9 +92,9 @@ function showTile(list, tab) {
   if (Math.abs(to - list.scrollLeft) >= 1) list.scrollLeft = to;
 }
 
-// In the Text look, hides the tabs that don't fit and shows the More menu for
-// them; the chosen tab always stays. Tiles shows every tab. Returns the hidden
-// ones, or null while the row has no size.
+// In a row of one line, hides the tabs that don't fit and shows the More menu
+// for them; the chosen tab always stays. A grid of tiles shows every tab.
+// Returns the hidden ones, or null while the row has no size.
 function fitTabs(row, list, more) {
   if (!row.clientWidth) return null;
   var tabs = [...list.children];

@@ -47,14 +47,16 @@ A gate is left only by completing it. Signing out or a 401 answer returns to the
 | Screen | Route | Reached from |
 |---|---|---|
 | Today | `today` | Sidebar, Ctrl+1 (Alt+1 in the web app) |
-| Lists | `tasks`, `tasks/<view>` | Sidebar, Ctrl+3 (Alt+3); the palette's "Unscheduled" and project rows, the Unscheduled counts and project chips open it filtered |
+| Lists | `tasks`, `tasks/<view>`, `tasks/view/<id>` (a [saved view](../tasks/saved-views.md)) | Sidebar, Ctrl+3 (Alt+3); the palette's "Unscheduled" and project rows, the Unscheduled counts and project chips open it filtered |
 | Calendar | `calendar` | Sidebar, Ctrl+2 (Alt+2) |
 | Routines | `routines`, `routines/<id>` (a run, or its Start view); `routines/<id>/start` (from a Start button, replaced by `routines/<id>`) | The sidebar once shown, the "Routines" button on Lists, a routine row. No key and no palette "Go" row. |
 | Notes | `pages` | Ctrl+4 (Alt+4), the palette, the sidebar once shown |
 | A note | `page/<id>`, `page/new` | Page tree, favourites, links, palette, search |
 | Focus | `focus`, `focus/<id>` | A task, the palette, the sidebar once shown |
 | Search | `search`, `search/<query>` | Palette, the sidebar once shown |
-| A tag | `tag/<name>` | A tag chip |
+| A tag | `tag/<name>`, `tag/<name>/view/<id>` (a saved view) | A tag chip |
+| Collections | `collections`, `collections/<extension>/<collection>/<id>` (a saved view of a collection) | Sidebar, palette |
+| Saved views | `view` (the list), `view/<id>` | The palette, Lists' "⋯" menu |
 | Settings | `settings`, `settings/<tab>` | Sidebar, palette |
 | An extension view | `ext/...` | Sidebar, palette |
 

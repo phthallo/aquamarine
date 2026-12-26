@@ -24,7 +24,8 @@ import { signalPer } from "../signal_per";
 import { setPlaced } from "./placed";
 import { slotsOf, suggestedRows, type FrameSlot, type Row } from "./suggest";
 import { tagRoute, viewRoute } from "../screens/routes";
-import { CollectionActions, collectionPanel, CollectionTabs, listedViews, underTabs } from "../screens/collection_tabs";
+import { CollectionActions, collectionPanel, CollectionTabs, listedViews, listTabId, listTabs, underTabs } from "../screens/collection_tabs";
+import { openFromTab, stayHere, type Pick } from "../views/generic/view_tabs";
 import { COLLECTIONS } from "../screens/nav";
 import { parseExtRoute } from "../ext_routes";
 import { screenUrl } from "../app_links";
@@ -215,9 +216,21 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     const at = props.main && entry();
     return at ? listedViews(props.store).find((v) => v.extensionId === at.extensionId && v.id === at.id) ?? null : null;
   }, null, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
-  let posted = props.path;
-  const [drawn, setDrawn] = createSignal(props.path);
-  const tabbed = () => ((error() ? props.path : drawn()) ? null : listed());
+  let posted = { path: props.path, tabs: listTabs("", "") };
+  const [drawn, setDrawn] = createSignal(posted);
+  // The tabs of the list last drawn. A record, a form and an empty list have
+  // none, and counts read before don't hold there.
+  const ownTabs = createMemo<ReturnType<typeof listTabs>>((before) => (drawn().tabs.length || !drawn().path ? drawn().tabs : before.map((t) => ({ ...t, count: "" }))), [], { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  const pathShown = () => (error() ? props.path : drawn().path);
+  const isList = (path: string) => !path || ownTabs().some((t) => t.path === path);
+  const tabbed = () => (isList(pathShown()) ? listed() : null);
+  const pickTab = (path: string, how: Pick) => {
+    if (how.replace) openFromTab(props.nav, viewRoute(props.extensionId, props.viewId, path), how);
+    else {
+      stayHere();
+      if (path !== props.path) goTo(path);
+    }
+  };
   // Off since before this screen opened. Its views aren't known then, so a view
   // not named after the extension reads as the first part of the path.
   const listedOff = createMemo(() => {
@@ -358,8 +371,9 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     if (markup === null || !h) return;
     owed = null;
     undrawn = false;
-    posted = props.path;
-    ensureFrame(h).post({ t: "render", html: view && !posted ? underTabs(markup, view.listing.form?.path) : markup, path: posted });
+    posted = { path: props.path, tabs: view ? listTabs(markup, props.path) : [] };
+    const list = view && (posted.tabs.length || isList(posted.path));
+    ensureFrame(h).post({ t: "render", html: list ? underTabs(markup, posted.path, view.listing.form?.path) : markup, path: posted.path });
     setSlots({ path: props.path, list: slotsOf(markup) });
   }
   createEffect(on([html, listed], ([markup, view]) => post(markup, view)));
@@ -599,14 +613,15 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   return (
     <>
     <Show when={tabbed()}>{(view) => (
-      <CollectionTabs store={props.store} nav={props.nav} extensionId={view().extensionId} collection={view().listing.collection} label={view().listing.name} route={viewRoute(view().extensionId, view().id)}>
+      <CollectionTabs store={props.store} nav={props.nav} extensionId={view().extensionId} collection={view().listing.collection} label={view().listing.name} route={viewRoute(view().extensionId, view().id)}
+        tabs={ownTabs()} value={listTabId(pathShown())} onPick={pickTab}>
         <CollectionActions store={props.store} nav={props.nav} view={view()} onNew={goTo} />
       </CollectionTabs>
     )}</Show>
     <Show when={listedOff()}>{(off) => (
       <CollectionTabs store={props.store} nav={props.nav} extensionId={props.extensionId} collection={off()[0]} label={off()[1].name} route={viewRoute(props.extensionId, props.viewId)} />
     )}</Show>
-    <div ref={body} class="ext-view-body" {...(tabbed() || listedOff() ? collectionPanel() : {})} aria-busy={busy() ? "true" : undefined}>
+    <div ref={body} class="ext-view-body" {...(tabbed() ? collectionPanel(listTabId(pathShown())) : listedOff() ? collectionPanel() : {})} aria-busy={busy() ? "true" : undefined}>
       <Show when={error()}><div class="ext-error" role="alert">{error()}</div></Show>
       {/* Code is installed per device; turning it on is synced. */}
       <Show when={entry()} fallback={

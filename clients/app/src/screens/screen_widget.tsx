@@ -4,7 +4,7 @@ import { useStore } from "../solid";
 import { currentRoute } from "../merged_routes";
 import type { NotesView } from "../notes_view";
 import type { TaskOwner } from "../views/task_filters";
-import { lazyScreen, screenFor, viewsScreen } from "./routes";
+import { lazyScreen, screenFor, tagRoute, viewsScreen } from "./routes";
 import { widgetByKind, type WidgetDef, type WidgetProps } from "./widgets";
 
 // A whole screen (Today, Projects, a routine...) in a pane, so anything the
@@ -21,7 +21,14 @@ function ScreenWidget(props: WidgetProps) {
   }
   if (head === "tasks" && !currentRoute(route).filter) return <ListsScreen {...props} picked={id === "view" ? undefined : id} />;
   if (head === "pages") return <NotesScreen {...props} folder={id} />;
+  if (head === "tag" && id) return <TagScreen {...props} name={decodeURIComponent(id)} />;
   return <RouteScreen {...props} route={route} />;
+}
+
+function TagScreen(props: WidgetProps & { name: string }) {
+  const onRename = (name: string) => { props.config.route = tagRoute(name); props.tools.save(); };
+  const screen = lazyScreen(async () => (await import("./tag")).tagScreen(props.store, props.nav, props.name, { onRename }));
+  return <Mounted {...props} screen={screen} />;
 }
 
 function ListsScreen(props: WidgetProps & { picked: string | undefined }) {

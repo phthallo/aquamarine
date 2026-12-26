@@ -40,7 +40,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** contract case `ai/make-note-saves-a-draft`.
 
 ### Lists
-- **Reach:** sidebar item Lists; bottom nav Lists; Mod+3 / Alt+3. `tasks/<id>` opens one list; `inbox` (Unscheduled) is an optional sidebar item.
+- **Reach:** sidebar item Lists; bottom nav Lists; Mod+3 / Alt+3. Its row of tabs has All, Unscheduled, the projects and the saved views of tasks. `tasks/<view>` opens one way of showing it; `inbox` (Unscheduled) is an optional sidebar item.
 - **Route:** `go tasks`
 - **Proof:** `task_screens.test.tsx`, `task_views.test.tsx`, `views_screen.test.tsx`, `task_filters.test.tsx`, `task_editor.test.tsx`; `node script/drive.mjs go tasks screenshot /tmp/x.png`
 - **Multi-select:** Ctrl/Cmd+click or Shift+click rows, or "Select" in a row's record menu (right-click or hold); the bar at the foot has the bulk actions. Also in the note tree and search. Proof: `multi_select.test.tsx`.
@@ -48,8 +48,8 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Autoplan:** header menu ⋯ › "Autoplan" on Lists and Today opens the plan as one set of changes; the Calendar draws it dashed on the grid. The scheduler is `aquamarine-core` `schedule`, called by `POST /tasks/autoplan`. Behaviour: [autoplan](behaviour/tasks/autoplan.md). Proof: `cargo test -p aquamarine-core schedule`; `autoplan.test.tsx`; contract cases `tasks/autoplan*`.
 
 ### Saved views
-- **Reach:** palette "New view", "Saved views" and each view by name; Lists ⋯ › "Save as view" and "Saved views"; the Saved view widget; an extension blueprint's change set ([templates from extensions](behaviour/notes/templates.md#templates-from-extensions)). Not in the sidebar.
-- **Route:** `go view` (the list), `go view/<id>`
+- **Reach:** palette "New view", "Saved views" and each view by name; the tabs of Lists, a collection and a tag's page, with "+" ("Add a view"); Lists ⋯ › "Saved views"; the Saved view widget; an extension blueprint's change set ([templates from extensions](behaviour/notes/templates.md#templates-from-extensions)). Not in the sidebar.
+- **Route:** `go view` (the list), `go view/<id>`, `go tasks/view/<id>`, `go collections/<extension>/<collection>/<id>`, `go tag/<name>/view/<id>`
 - **Does:** tasks, notes, events or an extension collection as a table, board, gallery, timeline, calendar or chart; per member; a secret calendar feed for tasks and events views. Extensions get the same table, board and gallery in `ui.crud` (`views`).
 - **Behaviour:** [saved views](behaviour/tasks/saved-views.md)
 - **Proof:** `saved_views.test.tsx`, `view_model.test.ts`, `extension_crud_views.test.ts`, `task_filters.test.tsx`, `importers.test.ts` (blueprint views); `cargo test -p aquamarine-core views ics`; `cargo test -p aquamarine-server view_feed`; contract cases `view_feeds/*`
@@ -202,22 +202,23 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Tag
 - **Reach:** a tag chip on a task, note or card, or a tag in the sidebar or Settings Tags.
-- **Route:** `go tag/<name>`
+- **Route:** `go tag/<name>`, `go tag/<name>/view/<id>` for a saved view
+- **Behaviour:** [tags](behaviour/settings/tags.md#the-tags-own-page)
 - **Proof:** `task_screens.test.tsx`, `shell_routes.test.tsx`; `node script/drive.mjs go tag/home screenshot /tmp/x.png`
 
 ### Extension view
-- **Reach:** a tab on Collections (People, Recipes, Subscriptions and others with a listing), whose "⋯" menu has "Show in sidebar"; a sidebar item for a view without one (Studio, Goals and others).
+- **Reach:** the menu in the heading of Collections (People, Recipes, Subscriptions and others with a listing), whose "⋯" menu has "Show in sidebar"; a sidebar item for a view without one (Studio, Goals and others).
 - **Route:** `go ext/<extension>` for the main view, `go ext/<extension>/<view>` for another (a path after either is optional)
 - **Proof:** `extensions.test.tsx`, `ext_routes.test.ts`, `extensions/people.test.ts`, `extensions/subscriptions.test.ts`, `extensions/studio.test.ts`, `extensions/word_count.test.ts`; `node script/drive.mjs go ext/people screenshot /tmp/x.png`
 
 ### Study pack: Study, Flashcards, References
-- **Reach:** sidebar items "Study" and "Flashcards" and the "References" tab on Collections once installed from Settings, Extensions; `^`/`course:`, `~`/`cite:` in a note; the "Coming up" and "Flashcards due" widgets; the "Review flashcards" command.
+- **Reach:** sidebar items "Study" and "Flashcards" and "References" in the menu of Collections once installed from Settings, Extensions; `^`/`course:`, `~`/`cite:` in a note; the "Coming up" and "Flashcards due" widgets; the "Review flashcards" command.
 - **Route:** `go ext/study`, `go ext/flashcards/review`, `go ext/citations/new`
 - **Behaviour:** [study](behaviour/extensions/study.md), [flashcards](behaviour/extensions/flashcards.md), [references](behaviour/extensions/citations.md); options drawn in `docs/design/study-pack/`.
 - **Proof:** `extensions/study.test.ts`, `extensions/flashcards.test.ts`, `extensions/citations.test.ts`; contract case `extensions/study-pack`.
 
 ### Trackers, Organisations and places, Goals, Meetings
-- **Reach:** sidebar items "Trackers", "Goals" and "Time" and the "Orgs and places" tab on Collections once installed from Settings, Extensions; `&`/`entity:` in a note; the "Trackers", "Goals" and "Time this week" widgets; the Today check-in for a tracker set to ask; the command "Meetings: Make tasks from meeting notes" and the "Meeting notes" blueprint.
+- **Reach:** sidebar items "Trackers", "Goals" and "Time" and "Orgs and places" in the menu of Collections once installed from Settings, Extensions; `&`/`entity:` in a note; the "Trackers", "Goals" and "Time this week" widgets; the Today check-in for a tracker set to ask; the command "Meetings: Make tasks from meeting notes" and the "Meeting notes" blueprint.
 - **Route:** `go ext/trackers`, `go ext/entities`, `go ext/goals`, `go ext/goals/time`; Meetings has none, it is a workflow.
 - **Behaviour:** [trackers](behaviour/extensions/trackers.md), [organisations and places](behaviour/extensions/entities.md), [goals and time](behaviour/extensions/goals.md), [meetings](behaviour/extensions/meetings.md); the report behind Time: [time report](behaviour/focus/time-report.md); options drawn in `docs/design/trackers-goals/`.
 - **Proof:** `extensions/trackers.test.ts`, `extensions/entities.test.ts`, `extensions/goals.test.ts`; contract cases `extensions/trackers-entities-goals`, `reports/time-by-project-and-tag`, `reports/time-refused`, `reports/time-mcp-tool`, `meetings/tasks-from-action-items`, `meetings/tasks-sealed-refused`; the unit tests in `aquamarine-core` `meetings`.
@@ -235,7 +236,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 ## Across screens
 
 ### Page tabs
-- **Reach:** Today, Collections, Workflows and agents, the launcher's Search and Write, and `aquamarine.ui.tabs` in an extension (Studio, a person's page); Settings > Appearance > Tabs picks Text or Tiles (`data-tab-look` on the page). One component: `clients/app/src/ui/tabs.tsx`, with `ui/tab_row.js` and `styles/app/tabs.css` shared with extension frames. Kit: `extensions/components.md#uitabs`.
+- **Reach:** Today, Lists, a collection, a tag's page, Workflows and agents, the launcher's Search and Write, and `aquamarine.ui.tabs` in an extension (Studio, a person's page); Settings > Appearance > Tabs picks Text or Tiles (`data-tab-look` on the page). One component: `clients/app/src/ui/tabs.tsx`, with `ui/tab_row.js` and `styles/app/tabs.css` shared with extension frames. Kit: `extensions/components.md#uitabs`.
 - **Proof:** `tabs.test.tsx`, `extension_frame.test.ts` "ui.tabs in a frame"
 
 ### Keyboard drag

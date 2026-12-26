@@ -28,6 +28,7 @@ import { FilterButton } from "~/ui/filter-button";
 import { fieldsOf } from "./model.js";
 import { dated, groupable } from "./view_items";
 import { KIND_OPTIONS, RecordView, fieldOf } from "./record_view";
+import { NoView } from "./view_tabs";
 import { sourceChoices, sourceName, useSource, type Source } from "./sources";
 import { NAME_MAX, createView, deleteView, duplicateView, feedable, type ViewPatch, resumeFeed, roomForView, savedView, savedViews, startFeed, stopFeed, tagPatch, updateView, viewFeeds, viewTag, type ViewFeed } from "./saved";
 import { defaultPick } from "../../collections";
@@ -53,7 +54,7 @@ function SavedViewPage(props: { store: Store; nav: Nav; id: string }) {
   const view = createMemo(() => (s(), savedView(props.store, props.id)));
   return (
     <Show when={view()} fallback={
-      <EmptyState title="This view was deleted" action={<Button size="sm" variant="outline" onClick={() => props.nav.go("view")}>Saved views</Button>} />
+      <NoView store={props.store}>{(title) => <EmptyState title={title} action={<Button size="sm" variant="outline" onClick={() => props.nav.go("view")}>Saved views</Button>} />}</NoView>
     }>
       {(v) => <ViewBody store={props.store} nav={props.nav} view={v()} />}
     </Show>
@@ -453,13 +454,16 @@ export function SavedViewWidget(props: WidgetProps) {
     const made = await newViewDialog(props.store);
     if (made) pick(made.id);
   };
+  const empty = (text: string) => <WidgetEmpty text={text} action={<Button size="sm" variant="outline" onClick={add}>New view</Button>} />;
   const [root, setRoot] = createSignal<HTMLDivElement>();
   const box = useBox(root);
   const size = (): TileSize => ((patch().kind ?? view()?.kind) === "calendar" && !fitsMonthOfCards(box()) ? "compact" : props.size());
   return (
     <WidgetBody ref={setRoot} class="gview-widget">
       <Show when={view()} fallback={
-        <Show when={views().length} fallback={<WidgetEmpty text={props.config.view_id ? "This view was deleted" : "No saved views"} action={<Button size="sm" variant="outline" onClick={add}>New view</Button>} />}>
+        <Show when={views().length} fallback={
+          <Show when={props.config.view_id} fallback={empty("No saved views")}><NoView store={props.store}>{empty}</NoView></Show>
+        }>
           <ul class="gview-index" aria-label="Show a saved view">
             <For each={views()}>{(v) => {
               const kind = KIND_OPTIONS.find((k) => k.id === v.kind)!;

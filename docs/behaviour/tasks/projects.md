@@ -2,21 +2,21 @@
 
 ## Summary
 
-A project is a named, coloured group of tasks. A task is in at most one project. Projects live in a row of chips above the task views on the Lists screen ([task views](task-views.md)): "All", "Unscheduled", one chip per active project and a "+" button ("New project"). A chip shows the project's name, its colour and the number of its open tasks. Clicking a chip filters the views to that project ([task filters](task-filters.md)). Dropping a task on a chip moves the task into the project ([drag tasks](drag-tasks.md)).
+A project is a named, coloured group of tasks. A task is in at most one project. Projects are tabs in the row under the heading of the Lists screen ([task views](task-views.md)): "All", "Unscheduled", one tab per active project, then the [saved views](saved-views.md) of tasks and a "+" button ("Add a view") whose menu has "New project". A project's tab shows its name, its colour and the number of its open tasks. Clicking it filters the views to that project ([task filters](task-filters.md)). Dropping a task on it moves the task into the project ([drag tasks](drag-tasks.md)).
 
-There is no Projects screen and no page for one project: the project row is where projects are listed, created, edited and restored, and a project's tasks are its filtered Lists screen. Every link to a project (the palette's project rows, "New project" in the palette and in the Projects widget, search results, a project chip on a task card) opens the Lists screen in the list view filtered to that project. That list's header reads the project's name, as its tab does. A project in the Projects widget opens in a new tab, so the note or screen beside the widget stays open. The old routes `projects` (opens Lists) and `project/<id>` (opens that filtered list) still work. No progress bar or "N of M done" text is shown for a project.
+There is no Projects screen and no page for one project: the row of tabs is where projects are listed, created and edited, and a project's tasks are its filtered Lists screen. Every link to a project (the palette's project rows, "New project" in the palette and in the Projects widget, search results, a project chip on a task card) opens the Lists screen in the list view filtered to that project. That list's header reads the project's name, as its tab does. A project in the Projects widget opens in a new tab, so the note or screen beside the widget stays open. The old routes `projects` (opens Lists) and `project/<id>` (opens that filtered list) still work. No progress bar or "N of M done" text is shown for a project.
 
 A project has a name, a colour, an optional keyword and an optional linked note. The keyword lets a typed "#keyword" in a title or capture choose the project ([title parsing](title-parsing.md)). Projects can be created, edited, reordered by dragging, archived, restored and deleted. Archiving hides a project but keeps its tasks in it; deleting removes the project and keeps its tasks without a project.
 
 ## The simple case
 
-The user presses "+" in the project row. The "New project" dialog opens with the name selected. They type "Garden", leave the colour on blue and press Enter. The dialog closes and a "Garden" chip appears at the end of the row, already selected, so the views show only Garden tasks (none yet). The project is saved in the background ([records and sync](../foundations/records-and-sync.md)).
+The user presses "+" at the end of the row of tabs, then "New project". The "New project" dialog opens with the name selected. They type "Garden", leave the colour on blue and press Enter. The dialog closes and a "Garden" tab appears after the other projects, already chosen, so the views show only Garden tasks (none yet). The project is saved in the background ([records and sync](../foundations/records-and-sync.md)).
 
 ## The interaction, event by event
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Dialog: "+", double-click a chip, the pencil, or the palette entry "New project"
+    [*] --> Dialog: "+", double-click a tab, "Edit project", or the palette entry "New project"
     Dialog --> Closed: Escape, click outside (discard)
     Dialog --> Saved: Save or Enter with a name (commit)
     Dialog --> Archived: "Archive" (commit, no question)
@@ -30,11 +30,12 @@ stateDiagram-v2
 
 ### Starting
 
-- **New.** The "+" chip (label "New project") or the palette entry "New project". The dialog is titled "New project".
-- **Edit.** Double-click a chip, or press the pencil ("Edit project") that appears at the end of the row when a project is selected. The dialog is titled "Project". If the project is gone, it reads "This project was deleted."
-- **Archived list.** The "Archived" chip, with its count, appears only when some project is archived. It opens a dialog, "Archived projects", which lists each with a "Restore" button, or "Nothing archived.". This is the only place to restore a project; there is no "This project is archived" banner.
-- **Reorder.** Drag a chip left or right ([actions and input](../foundations/actions-and-input.md)).
-- **Open the linked note.** The note icon ("Open project note") at the end of the row, when the selected project has a linked note. It opens the note, not a project screen.
+- **New.** "New project" in the "+" menu, or the palette entry "New project". The dialog is titled "New project".
+- **Edit.** Double-click a project's tab, or choose "Edit project" in its right-click menu or in the ⋯ menu ("<name> actions") at the end of the row while the project is chosen. The dialog is titled "Project". If the project is gone, it reads "This project was deleted."
+- **Archived list.** "Archived projects" in the header's ⋯ menu appears only when some project is archived. It opens a dialog, "Archived projects", which lists each with a "Restore" button, or "Nothing archived.". This is the only place to restore a project; there is no "This project is archived" banner.
+- **Reorder.** Drag a project's tab left or right ([actions and input](../foundations/actions-and-input.md)). Projects under "More" keep their order.
+- **Open in a new tab.** Ctrl+click, middle-click, or "Open in new tab" in the right-click menu of a project, "All" or "Unscheduled".
+- **Open the linked note.** "Project note" in the same menus as "Edit project", when the project has a linked note. It opens the note, not a project screen.
 
 ### Ending at once
 
@@ -61,11 +62,11 @@ For an existing project there are also "Archive" and "Delete" buttons.
 
 ### Finishing
 
-- **Save.** The chip appears or changes at once on this device and one write is queued. A new project is selected in the row, so the views filter to it. When the server accepts it, nothing visible changes. A new project goes to the end of the order.
-- **Archive.** No question is asked. The dialog closes when the write is accepted locally; if it fails, the dialog stays open and an error note shows. The chip leaves the row and appears in "Archived projects". Its tasks stay in it and stay visible in other filters, but the project no longer appears in the "Project" drop-downs of the filter and of the task editor, and "#keyword" no longer matches it.
-- **Restore.** The chip returns at its old place in the order.
-- **Delete.** The question reads "Delete <name>?" with "Its tasks stay, without a project." and the buttons "Delete" and "Cancel". After "Delete" the project and its chip are gone, the row selects "All" if the deleted project was selected, and every task that was in it shows no project at once. The linked page, if any, is not deleted. A project made on this device and never sent is simply forgotten.
-- **Reorder.** Dropping a chip between others puts it there. The new order is queued as one write. Archived projects are not reordered.
+- **Save.** The tab appears or changes at once on this device and one write is queued. A new project is chosen in the row, so the views filter to it. When the server accepts it, nothing visible changes. A new project goes to the end of the order.
+- **Archive.** No question is asked. The dialog closes when the write is accepted locally; if it fails, the dialog stays open and an error note shows. The tab leaves the row and the project appears in "Archived projects". Its tasks stay in it and stay visible in other filters, but the project no longer appears in the "Project" drop-downs of the filter and of the task editor, and "#keyword" no longer matches it.
+- **Restore.** The tab returns at its old place in the order.
+- **Delete.** The question reads "Delete <name>?" with "Its tasks stay, without a project." and the buttons "Delete" and "Cancel". After "Delete" the project and its tab are gone, the row chooses "All" if the deleted project was chosen, and every task that was in it shows no project at once. The linked page, if any, is not deleted. A project made on this device and never sent is simply forgotten.
+- **Reorder.** Dropping a tab between others puts it there. The new order is queued as one write. Archived projects are not reordered.
 
 If the server refuses a write, the project returns to the server's version and an error note shows ([records and sync](../foundations/records-and-sync.md#finishing)).
 
@@ -75,8 +76,8 @@ If the server refuses a write, the project returns to the server's version and a
 |---|---|---|
 | New project | Colour blue, no keyword, no page. | The user can change each field. |
 | Existing project | The saved values. | Same. |
-| Selected project | The pencil and page icon show at the end of the row. | No effect. |
-| Narrow window | The row scrolls or wraps with the screen. Not confirmed. | No effect. |
+| Chosen project | The ⋯ menu with its actions shows at the end of the row. | No effect. |
+| Narrow window | The row stays one line. Tabs that don't fit are under "More", with the same clicks, menu and drops. | No effect. |
 | Offline | All actions work and are queued. | Same. |
 | Encrypted workspace | Same; projects are not encrypted. | No effect. |
 | Member (not owner) | Same as owner. | No effect. |
@@ -94,7 +95,7 @@ If the server refuses a write, the project returns to the server's version and a
 | Signed out | The app returns to sign-in. | Queued changes are kept on this device and sent after the same person signs in again. |
 | Key unavailable | Cannot happen. Projects are not encrypted. | Cannot happen. |
 | Changed elsewhere | The row follows within 30 seconds. | The dialog keeps its values; Save overwrites name, colour, keyword and page together. |
-| Deleted elsewhere | The chip disappears. | The open dialog stays; Save is refused and an error note shows. Not confirmed. |
+| Deleted elsewhere | The tab disappears. | The open dialog stays; Save is refused and an error note shows. Not confirmed. |
 | Input changes | No effect. | No effect. |
 
 ## Interactions with other systems
@@ -107,7 +108,7 @@ If the server refuses a write, the project returns to the server's version and a
 
 **Other devices and members.** They see the change within 30 seconds.
 
-**History and undo.** No undo, except for a task dropped on a project chip ([drag tasks](drag-tasks.md)). Archive can be undone with "Restore". Delete cannot.
+**History and undo.** No undo, except for a task dropped on a project's tab ([drag tasks](drag-tasks.md)). Archive can be undone with "Restore". Delete cannot.
 
 **Containers.** A project is a container of tasks only. It is not a folder of pages; its page is an ordinary note that the project links to.
 
@@ -127,10 +128,10 @@ If the server refuses a write, the project returns to the server's version and a
 
 ## Edge cases
 
-- **Count.** A chip counts open top-level tasks in the project, not subtasks, not done tasks.
+- **Count.** A tab counts open top-level tasks in the project, not subtasks, not done tasks.
 - **Same keyword twice.** The server refuses a keyword another project of the workspace already has, archived projects included, with "Keyword has already been taken". The check ignores case and surrounding spaces, since keywords are saved trimmed and in lower case. The dialog checks the projects on this device first and stays open with the message under the keyword field. For a new project it also waits for the server's answer when the server can be reached: a refusal keeps the dialog open with the typed values and the server's reason, and nothing is made. Offline, the dialog closes and a later refusal removes the project with an error note.
 - **Keyword and name.** "#garden" matches a project by keyword or by its name with spaces turned into hyphens.
-- **A project chip click keeps the status** filter ("Done", "All"); only "Unscheduled" becomes "Open" ([task filters](task-filters.md)).
+- **A click on a project's tab keeps the status** filter ("Done", "All"); only "Unscheduled" becomes "Open" ([task filters](task-filters.md)).
 - **Clicking a project name on a task** opens a task list for that project instead of the task.
 - **A saved tab or link to a deleted project** (`project/<id>`) opens Lists filtered to that id and shows nothing; there is no "This project was deleted." page.
 - **Deleting the selected project from its dialog** clears the project from the filter, so "All" is selected and every open task shows. A project deleted on another device leaves a filter that names it, and the views show nothing until "All" is chosen. Not confirmed.
@@ -140,6 +141,6 @@ If the server refuses a write, the project returns to the server's version and a
 ## Open questions and verification
 
 - **Product question:** should archiving a project ask first, or move its open tasks?
-- Kept tests: `clients/app/test/store.test.js` "reorders and archives projects locally and sends the writes, with the new project's server id, once back online". `clients/app/test/task_screens.test.tsx` "open the Tasks list filtered to the inbox or to that project", "shows every open task after the project it was filtered to is deleted", "restores an archived project from the project bar" and "stays open with the typed values and the reason when the server refuses a new project". Contract cases `projects/create`, `projects/update`, `projects/keyword-is-unique`, `projects/archive-and-restore`, `projects/reorder` and `projects/show-and-destroy`. No kept test covers chip drops or the keyword field.
+- Kept tests: `clients/app/test/store.test.js` "reorders and archives projects locally and sends the writes, with the new project's server id, once back online". `clients/app/test/task_screens.test.tsx` "open the Tasks list filtered to the inbox or to that project", "shows every open task after the project it was filtered to is deleted", "restores an archived project from the menu" and "stays open with the typed values and the reason when the server refuses a new project". Contract cases `projects/create`, `projects/update`, `projects/keyword-is-unique`, `projects/archive-and-restore`, `projects/reorder` and `projects/show-and-destroy`. No kept test covers drops on a tab or the keyword field.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

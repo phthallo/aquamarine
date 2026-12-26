@@ -112,7 +112,7 @@ After any of these the user is on the same screen with the task in the state the
 
 **History and undo.** Completing with the check button or "Done" offers "Undo" for 8 seconds, except for a repeating task. It reopens the task and puts it back in the Kanban column it was in. If the task was closed another way or reopened since, here or on another device, undo changes nothing and says so, and so does redo when the task is no longer as the undo left it ([drag tasks](drag-tasks.md)). "Undo all", for tasks done within 2 seconds of each other, leaves such a task out and undoes the others. Pause, resume, reopen and delete have no undo. The AI and MCP clients can complete and reopen tasks and the AI offers undo for its own changes ([proposed actions](../ai/proposed-actions.md)).
 
-**Containers.** Completing leaves the task in its project. Deleting a task changes the open count on its project chip ([projects](projects.md)).
+**Containers.** Completing leaves the task in its project. Deleting a task changes the open count on its project's tab ([projects](projects.md)).
 
 **Archived and locked state.** A done task is not archived; it stays in the workspace and shows in lists that include done tasks ([task filters](task-filters.md)).
 

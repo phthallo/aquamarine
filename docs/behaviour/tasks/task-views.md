@@ -4,13 +4,13 @@
 
 The Lists screen (its header reads "Lists"; its route is `tasks`) shows the workspace's tasks in one of nine views: "List", "Kanban", "Grid", "Planner", "Skyline", "Stream", "Workload", "Matrix" and "Calendar". All nine show the same tasks. They differ in how they group them and in what dropping a card on a group does. Every view shows root tasks only; subtasks never appear as cards ([subtasks](subtasks.md)).
 
-The view is chosen in the "View" drop-down in the screen's header. The choice is saved as the member's "Task view" preference, so the next tab, the web app and the member's other devices open the same view. Which tasks a view shows is decided by the filter ([task filters](task-filters.md)). The project row above the views is described in [projects](projects.md). Lists is the one place for unscheduled tasks and for each project: unscheduled tasks and a project are filters of this screen's list, not screens of their own ([unscheduled tasks](inbox.md)). The header menu holds "Autoplan" ([autoplan](autoplan.md)), "Routines" (opens the Routines screen) and "New task" ([task editor](task-editor.md)); the narrower the screen, the more of these fold into the menu. Moving a card by drag is described in [drag tasks](drag-tasks.md); this document names where each view accepts a drop.
+The view is chosen in the "Display" menu at the end of the row of tabs, beside "Filter". The choice is saved as the member's "Task view" preference, so the next tab, the web app and the member's other devices open the same view. Which tasks a view shows is decided by the filter ([task filters](task-filters.md)). The row of tabs under the heading has "All", "Unscheduled" and the projects ([projects](projects.md)), then the [saved views](saved-views.md) of tasks and "+" ("Add a view"). It is one line; what doesn't fit is under "More". An open saved view has its own Filter and Display there, its name is the screen's heading, and its address is `tasks/view/<id>`. Lists is the one place for unscheduled tasks and for each project: unscheduled tasks and a project are filters of this screen's list, not screens of their own ([unscheduled tasks](inbox.md)). The header menu holds "Autoplan" ([autoplan](autoplan.md)), "Routines" (opens the Routines screen) and "New task" ([task editor](task-editor.md)); the narrower the screen, the more of these fold into the menu. Moving a card by drag is described in [drag tasks](drag-tasks.md); this document names where each view accepts a drop.
 
 The same views also run inside a pane as a task list widget, with a "Filters" toggle instead of the header ([panes and widgets](../shell/panes-and-widgets.md)).
 
 ## The simple case
 
-The user opens Lists. The List view shows "Overdue", "Today", "This week", "Later" and "No date" groups, each with a count. They pick "Kanban" in the "View" drop-down. The cards regroup into "Backlog", "Next", "Doing" and "Done" columns at once, the address becomes `tasks/kanban`, and the choice is sent to the server in the background. They click the "+" in the "Next" column header. The task editor opens ([task editor](task-editor.md)); they type a title and press Enter, and a new card appears in "Next".
+The user opens Lists. The List view shows "Overdue", "Today", "This week", "Later" and "No date" groups, each with a count. They pick "Kanban" in the "Display" menu. The cards regroup into "Backlog", "Next", "Doing" and "Done" columns at once, the address becomes `tasks/kanban`, and the choice is sent to the server in the background. They click the "+" in the "Next" column header. The task editor opens ([task editor](task-editor.md)); they type a title and press Enter, and a new card appears in "Next".
 
 ## The interaction, event by event
 
@@ -34,7 +34,7 @@ stateDiagram-v2
 A view starts in one of these ways:
 
 - **Opening Lists** from the sidebar, Alt+3 in the web app, Mod+3 in the desktop app (Ctrl+3 on Linux and Windows, Cmd+3 on macOS), the palette or a link. The view is the one named in the route (`tasks/<view>`), else the "Task view" preference, else "List". An unknown view name in the route opens "List".
-- **Picking a view** in the "View" drop-down. The screen redraws at once. The route of the tab becomes `tasks/<view>` without adding a history entry, and the preference is written if it differs.
+- **Picking a view** in the "Display" menu. The screen redraws at once. The route of the tab becomes `tasks/<view>` without adding a history entry, and the preference is written if it differs.
 - **Moving the range** in Planner or Calendar with "Back" (‹), "Forward" (›) or "Today". Planner moves a week at a time; Calendar a month at a time. "Today" returns to the current week or month.
 - **A card** is clicked, or focused and opened with Enter.
 - **A card's check button** is clicked, or the row is focused and Space or X is pressed ([actions and input](../foundations/actions-and-input.md#starting)).
@@ -58,7 +58,7 @@ A view is a place to look, so most of it has no extended phase. The phases that 
 
 - The view keeps redrawing as the tasks change: a task completed, moved or added on another device appears in its new group within 30 seconds ([records and sync](../foundations/records-and-sync.md#the-change-feed)).
 - The date range of Planner and Calendar is kept only on screen. Switching to another view and back keeps it while the screen stays open; leaving the screen forgets it.
-- Typing in the filter bar or the project row changes which cards are shown without leaving the view.
+- Typing in the filter bar or choosing a tab changes which cards are shown without leaving the view.
 
 ### Finishing
 
@@ -142,7 +142,7 @@ After any of these the user is on the same screen, in the same view, with the ca
 
 **History and undo.** The check button offers "Undo" for 8 seconds ("Task done"), except for a repeating task. Moving a card between columns, groups, days or cells, including to the Done column, shows "Moved <title>" with "Undo"; Ctrl+Z or Cmd+Z does the same. A reorder has no undo ([drag tasks](drag-tasks.md)).
 
-**Containers.** Projects group tasks in Grid and in the project row ([projects](projects.md)). Pages, folders and sections do not apply.
+**Containers.** Projects group tasks in Grid and are tabs above the views ([projects](projects.md)). Pages, folders and sections do not apply.
 
 **Archived and locked state.** Tasks in an archived project still show in every view; Grid lists them under "No project". There is no archived state for tasks.
 

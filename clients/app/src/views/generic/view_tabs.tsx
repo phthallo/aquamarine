@@ -1,5 +1,5 @@
 import { createEffect, createMemo, lazy, on, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { CalendarPlus, Copy, Ellipsis, Pencil, Plus, Trash2 } from "lucide-solid";
+import { CalendarPlus, Copy, Ellipsis, PanelTop, Pencil, Plus, Trash2 } from "lucide-solid";
 import "../../styles/view_tabs.css";
 import { useStore } from "../../solid";
 import type { Store } from "../../store";
@@ -61,6 +61,8 @@ export function ViewTabs(props: {
   views: SavedView[];
   value: string;
   onPick: (id: string, how: Pick) => void;
+  // Whether the screen goes on to where a view that left the row is now.
+  onLeft?: ((view: SavedView) => boolean) | undefined;
   onNewTab?: ((id: string) => void) | undefined;
   // What a new view starts from, and the sources it can show (all without).
   preset: () => ViewPatch;
@@ -91,9 +93,10 @@ export function ViewTabs(props: {
     mine = null;
     if (id === value()) {
       // The second click of a double click opens a new tab, so this one stays
-      // where it was.
-      if (!second || id === chosen()) return;
-      setPressed(null);
+      // where it was. Any other on the screen's own chosen tab puts back what
+      // that tab stands for, such as the open tasks.
+      if (second && id !== chosen()) setPressed(null);
+      else if (second || id !== chosen() || view(id)) return;
     } else setPressed(id);
     props.onPick(id, { replace });
   }
@@ -118,7 +121,9 @@ export function ViewTabs(props: {
     const now = view(chosen());
     if (now) return void (last = now);
     if (!last || last.id !== chosen() || store.stale(generation)) return;
-    if (mine !== last.id && !savedView(store, last.id)) notice({ text: `${last.name} was deleted` });
+    const left = savedView(store, last.id);
+    if (left && props.onLeft?.(left)) return;
+    if (mine !== last.id && !left) notice({ text: `${last.name} was deleted` });
     props.onPick(props.own[0]!.id, { replace: true, now: true });
   });
 
@@ -153,6 +158,11 @@ export function ViewTabs(props: {
     ];
   };
   const entries = () => menuOf(chosen());
+  // One action needs no ⋯ button beside the row.
+  const contextOf = (id: string): MenuEntry[] => {
+    const own = menuOf(id);
+    return own.length || !props.onNewTab ? own : [{ label: "Open in new tab", glyph: PanelTop, run: () => props.onNewTab!(id) }];
+  };
   const name = () => items().find((t) => t.id === chosen())?.label;
   const Add = () => (
     <Show when={props.add?.length} fallback={<IconButton class="view-add" label="Add a view" onClick={() => void add()}><Plus size={16} aria-hidden="true" /></IconButton>}>
@@ -167,7 +177,7 @@ export function ViewTabs(props: {
   return (
     <div class="view-tabs" ref={root}>
       <Tabs id={props.id} label={props.label} items={items()} value={value()} onChange={pick} onNewTab={props.onNewTab}
-        menu={menuOf} drop={props.drop} attach={props.attach} end={<Add />} />
+        menu={contextOf} drop={props.drop} attach={props.attach} end={<Add />} />
       <div class="view-controls">
         <div class="view-slot" ref={(el) => props.controls(el)} />
         <Show when={!view(chosen())}>{props.children}</Show>
@@ -185,13 +195,20 @@ export function ViewTabs(props: {
 // What the tab panel of tab `value` carries.
 export const viewPanel = (id: string, value: string) => ({ role: "tabpanel", id: `${id}-panel`, "aria-labelledby": `${id}-${value}` }) as const;
 
+// What stands in for a view that isn't there. Until the server has answered,
+// this device can't tell one it hasn't synced from a deleted one.
+export function NoView(props: { store: Store; children: (title: string) => JSX.Element }) {
+  const s = useStore(props.store);
+  const title = () => (s().offline || (!s().meFromServer && s().error) ? "This view can't be loaded" : s().meFromServer ? "This view was deleted" : "");
+  return <Show when={title()} keyed>{(title) => props.children(title)}</Show>;
+}
+
 // The view of the chosen tab, with its Filter and Display in the row above.
 export function OpenView(props: { store: Store; nav: Nav; id: string; slot: HTMLElement | undefined; tag?: string | undefined }) {
   const s = useStore(props.store);
   const view = createMemo(() => (s(), savedView(props.store, props.id)));
-  const known = () => s().meFromServer || s().offline;
   return (
-    <Show when={view()?.id} keyed fallback={<Show when={known()}><EmptyState size="line" title="This view was deleted" /></Show>}>
+    <Show when={view()?.id} keyed fallback={<NoView store={props.store}>{(title) => <EmptyState size="line" title={title} />}</NoView>}>
       {(id) => {
         let last = view()!;
         const own = () => (view()?.id === id ? (last = view()!) : last);

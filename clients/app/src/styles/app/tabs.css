@@ -26,7 +26,7 @@
 :root[data-tab-look="tiles"] .tab-row:not([data-look="text"]) { min-width: 100%; }
 :root[data-tab-look="tiles"] .tab-row:not([data-look="text"]) > [role="tablist"] { display: grid; flex: 1 1 0; grid-template-columns: repeat(auto-fill, minmax(min(150px, calc(50% - 4px)), 1fr)); gap: 8px; }
 :root[data-tab-look="tiles"] .tab-row:not([data-look="text"]) > .tab-more { display: none; }
-:root[data-tab-look="tiles"] .tab-row:not([data-look="text"]) [role="tab"] { display: flex; gap: 8px; min-height: 44px; padding: 6px 12px; border-radius: 10px; font-size: var(--text-base); line-height: 1.2; }
+:root[data-tab-look="tiles"] .tab-row:not([data-look="text"]) [role="tab"] { gap: 8px; min-height: 44px; padding: 6px 12px; border-radius: 10px; font-size: var(--text-base); line-height: 1.2; }
 :root[data-tab-look="tiles"] .tab-row:not([data-look="text"]) [role="tab"]:not([aria-selected="true"]) { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
 :root[data-tab-look="tiles"] .tab-row:not([data-look="text"]) [role="tab"]:disabled { color: var(--ink-3); }
 @media (hover: hover) and (pointer: fine) { :root[data-tab-look="tiles"] .tab-row:not([data-look="text"]) [role="tab"]:not([aria-selected="true"], :disabled):hover { background: color-mix(in srgb, var(--ink) 11%, transparent); } }

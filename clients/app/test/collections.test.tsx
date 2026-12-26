@@ -39,9 +39,11 @@ const record = (extension: string, updated: string, data: Record<string, unknown
 
 // The Collections screen with both extensions on. `answer` stands in front of
 // the server: it can wait, or give a Response of its own.
-async function collections(records: ReturnType<typeof record>[], { answer, before }: {
+async function collections(records: ReturnType<typeof record>[], { answer, before, listTabs = false }: {
   answer?: (url: URL) => Promise<Response | void> | Response | void;
   before?: (server: ReturnType<typeof fakeServer>, store: Store) => Promise<unknown>;
+  // Films' list has tabs of its own, All and Seen.
+  listTabs?: boolean;
 } = {}) {
   const server = fakeServer({ records });
   const urls: string[] = [];
@@ -54,6 +56,11 @@ async function collections(records: ReturnType<typeof record>[], { answer, befor
   const files = (async (url: string) => {
     const id = url.split("/").at(-2)!;
     if (url.endsWith("index.json")) return new Response(JSON.stringify(Object.keys(BOTH).map((name) => ({ id: name, name, url: `${name}/` }))));
+    if (listTabs && id === "films" && url.endsWith("main.js")) return new Response(`aquamarine.views.register({ id: "stats", name: "Stats", render: () => "" }); aquamarine.views.register({ id: "library", name: "films", render: async ({ path }) => {
+      if (path && path !== "seen") return "<h1>" + path + "</h1>";
+      const all = await aquamarine.records.list("films", { limit: 50 });
+      return "<header><h1>films</h1></header>" + aquamarine.ui.tabs([{ go: "", label: "All", icon: "box" }, { go: "seen", label: "Seen", icon: "check", count: all.length }], path, { label: "Films", panel: "reels" }) + '<div id="reels"><p>' + (path || "every") + "</p></div>";
+    } });`);
     if (url.endsWith("manifest.json")) return new Response(JSON.stringify({ id, name: `The ${id} extension`, version: "1.0.0", minAppVersion: "0.1.0", scopes: [], main: "main.js", collections: { [id]: BOTH[id] } }));
     return new Response(`aquamarine.views.register({ id: "stats", name: "Stats", render: () => "" }); aquamarine.views.register({ id: "${BOTH[id]!.listing.view}", name: "${id}", render: ({ path }) => path ? "<h1>" + path + "</h1>" : '<header><h1>${id}</h1><div class="actions"><button data-go="new" data-key="n">New</button><button data-go="map">Map</button></div></header><div class="ext-toolbar"><input type="search" data-key="/"></div>' });`);
   }) as typeof globalThis.fetch;
@@ -315,6 +322,35 @@ describe("the Collections screen", () => {
     expect(["New film", "Filters, 1 filter on", "Display: Table", "Reels actions"].map((name) => !!button(name))).toEqual([true, true, true, true]);
     history.back();
     await vi.waitFor(() => expect([location.hash, tabs()]).toEqual(["#/ext/films/library", ["All (chosen)", "Reels"]]));
+  });
+
+  it("has the tabs of the extension's own list in the one row, with their counts, keys and Back, also over a saved view", async () => {
+    const { tabs, tab, view, leave, host } = await collections([record("films", day(1), { name: "Harbour Lights", format: "reel" })], { before: withViews({ v1: REELS }), listTabs: true });
+    const at = () => [location.hash, tabs(), document.querySelectorAll(".main .tab-row").length, view()?.querySelector("p")?.textContent];
+    await leave(() => { location.hash = "#/ext/films/library"; });
+    await vi.waitFor(() => expect(at()).toEqual(["#/ext/films/library", ["All (chosen)", "Seen 1", "Reels"], 1, "every"]));
+    tab("Seen 1").focus();
+    tab("Seen 1").click();
+    const seen = ["#/ext/films/library/seen", ["All", "Seen 1 (chosen)", "Reels"], 1, "seen"];
+    await vi.waitFor(() => expect(at()).toEqual(seen));
+    expect([document.activeElement, view().getAttribute("aria-labelledby"), view().querySelector("header")!.hidden]).toEqual([tab("Seen 1"), tab("Seen 1").id, true]);
+    history.back();
+    await vi.waitFor(() => expect(at()).toEqual(["#/ext/films/library", ["All (chosen)", "Seen 1", "Reels"], 1, "every"]));
+
+    tab("Reels").click();
+    await vi.waitFor(() => expect([location.hash, tabs()]).toEqual([REELS_AT, ["All", "Seen 1", "Reels (chosen)"]]));
+    await host.createRecord("films", "films", { name: "Night Bus" });
+    await vi.waitFor(() => expect(tabs()[1]).toBe("Seen 2"));
+    const steps = history.length;
+    fireEvent.keyDown(tab("Reels"), { key: "ArrowLeft" });
+    await vi.waitFor(() => expect(at()).toEqual(["#/ext/films/library/seen", ["All", "Seen 2 (chosen)", "Reels"], 1, "seen"]));
+    expect(history.length).toBe(steps);
+
+    // A page of one record has neither the row nor the heading.
+    location.hash = "#/ext/films/library/new";
+    await vi.waitFor(() => expect([tabs(), view().querySelector("h1")?.textContent]).toEqual([[], "new"]));
+    history.back();
+    await vi.waitFor(() => expect(at()).toEqual(["#/ext/films/library/seen", ["All", "Seen 2 (chosen)", "Reels"], 1, "seen"]));
   });
 
   it("keeps a saved view's settings while its extension is off", async () => {

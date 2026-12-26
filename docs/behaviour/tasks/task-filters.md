@@ -2,13 +2,13 @@
 
 ## Summary
 
-A filter decides which tasks a task view shows. It has eight parts: a text search, a status, a tag, a project, a lowest priority, a first and last day, and who made the task. The filter bar sits above the views and is closed until the user opens it with the filter button. The project row in the header ([projects](projects.md)) edits the same filter.
+A filter decides which tasks a task view shows. It has eight parts: a text search, a status, a tag, a project, a lowest priority, a first and last day, and who made the task. The filter bar sits above the views and is closed until the user opens it with the filter button. The tabs "All", "Unscheduled" and each project's ([projects](projects.md)) edit the same filter. A [saved view](saved-views.md) has a filter of its own, and the global filter is back when the user leaves it.
 
 There are two kinds of filter. The main Tasks tab uses the workspace's global filter, which is saved as a preference (it has no control in Settings) and follows the user to other devices. Any other task list (a pane widget, or a tab opened from a link such as Today's counts) keeps its own filter on that tab or widget and does not touch the global one. Text typed in the bar of Lists is not saved, so it is empty after a reload. In the main Tasks tab it stays while the user moves between screens. In another tab or a pane it stays while that list is open, also when another window opens, closes or moves other tabs and panes. The default filter shows every task that is not done.
 
 ## The simple case
 
-The user opens Tasks and presses the filter button in the header. The bar opens with a "Search" field, drop-downs for status, tag, project and priority, and two date fields. They choose "High" in the priority drop-down. The list at once shows only high priority tasks, and the filter button turns on. Half a second later the filter is saved to the workspace. Next time Tasks opens, on this or another device, it still shows only high priority tasks. They press "Clear" and every open task shows again.
+The user opens Tasks and presses the filter button at the end of the row of tabs. The bar opens with a "Search" field, drop-downs for status, tag, project and priority, and two date fields. They choose "High" in the priority drop-down. The list at once shows only high priority tasks, and the filter button turns on. Half a second later the filter is saved to the workspace. Next time Tasks opens, on this or another device, it still shows only high priority tasks. They press "Clear" and every open task shows again.
 
 ## The interaction, event by event
 
@@ -26,9 +26,9 @@ stateDiagram-v2
 
 ### Starting
 
-- **The filter button** in the Lists header ("Filters") opens and closes the bar. In a pane widget the toggle reads "Filters", or "Filters · 2" when two parts differ from the default. A Task list widget whose filter has text also shows that text above its tasks, as a pressed chip like the chosen project's in Lists; pressing it opens and closes the bar and keeps the text. When the screen opens, the bar is open if text applies and closed otherwise, even when another part is set; the button shows as on while a filter applies. Closing the bar clears the text and keeps the other parts.
+- **The filter button** at the end of Lists' row of tabs ("Filter") opens and closes the bar. In a pane widget the toggle reads "Filters", or "Filters · 2" when two parts differ from the default. A Task list widget whose filter has text also shows that text above its tasks, as a pressed chip; pressing it opens and closes the bar and keeps the text. When the screen opens, the bar is open if text applies and closed otherwise, even when another part is set; the button shows as on while a filter applies. Closing the bar clears the text and keeps the other parts.
 - **The / key** in Lists opens the bar if it is closed and selects the text in "Search".
-- **The project row** above the views: "All", "Unscheduled" and each project's chip set the status and project parts at once ([projects](projects.md)).
+- **The tabs** above the views: "All", "Unscheduled" and each project's tab set the status and project parts at once ([projects](projects.md)).
 - **A link** that opens the task list with a filter: a tag or project chip, the Unscheduled count (Today, Counts widget), the palette's "Unscheduled" and project rows, a project in search results, "New project", and Today's "Left today" and "Overdue" counts. These open a task list tab with that filter ([unscheduled tasks](inbox.md), [navigation](../foundations/navigation.md)).
 
 ### Ending at once
@@ -44,7 +44,7 @@ The parts and their choices:
 | Part | Control | Choices | Matches |
 |---|---|---|---|
 | Text | "Search" field ("Search tasks") | Any text | Title, notes, location, category or a tag name contains the text, ignoring case and spaces at the ends |
-| Status | "Status" | "Open", "All", "Unscheduled", "Planned", "Done" | A snoozed open task shows only under "All" until its snooze ends, and the counts on the "Unscheduled" and project chips leave it out ([snooze](task-editor.md#snooze)). "Open" is every task that is not done or won't do; "Unscheduled" (status `inbox`) is not done and not scheduled; "Planned" is scheduled and not done; "Done" also shows won't-do tasks, each with a muted cross in place of the check |
+| Status | "Status" | "Open", "All", "Unscheduled", "Planned", "Done" | A snoozed open task shows only under "All" until its snooze ends, and the counts on the "Unscheduled" and project tabs leave it out ([snooze](task-editor.md#snooze)). "Open" is every task that is not done or won't do; "Unscheduled" (status `inbox`) is not done and not scheduled; "Planned" is scheduled and not done; "Done" also shows won't-do tasks, each with a muted cross in place of the check |
 | Tag | "Tag" | "Any tag" and every tag on any task, shown as `#name` | The task has exactly that tag |
 | Project | "Project" | "Any project" and each active project | The task is in that project |
 | Priority | "Priority" | "Any priority", "Low and up", "Medium and up", "High" | The task's priority is at least the choice |
@@ -58,7 +58,7 @@ All the parts must match. "Clear" appears once any part differs from the default
 - Every change applies to the views at once. Nothing else on the screen moves except the cards.
 - For the global filter, text is kept in this window and never saved. Each change of another part restarts a 400 ms timer. Changes in that time are one write of all the other parts. Until it is sent, the screen shows the user's version even if another device changes the preference.
 - Changing the view, opening a card or dragging a card does not change the filter.
-- The project row can change the filter while the bar is open; the bar shows the new values.
+- The tabs can change the filter while the bar is open; the bar shows the new values.
 
 ### Finishing
 
@@ -74,9 +74,9 @@ A stored filter with an unknown status, a missing part or a non-text value is re
 |---|---|---|
 | Main Tasks tab | Uses and saves the global filter. | No effect. |
 | Another tab or a pane widget | Starts from the filter it was opened with; its changes stay on the tab or widget. | No effect. |
-| Project chip clicked | Sets the project and keeps the other parts, the status included; an "Unscheduled" status becomes "Open". | A later change in the bar replaces it. |
-| "Unscheduled" chip clicked | Sets status to "Unscheduled", clears the project, keeps the other parts. | Same. |
-| "All" chip clicked | Resets status to "Open" and clears the project. | Same. |
+| A project's tab clicked | Sets the project and keeps the other parts, the status included; an "Unscheduled" status becomes "Open". | A later change in the bar replaces it. |
+| "Unscheduled" tab clicked | Sets status to "Unscheduled", clears the project, keeps the other parts. | Same. |
+| "All" tab clicked, also while it is chosen | Resets status to "Open" and clears the project. | Same. |
 | Narrow window | Same; the bar wraps. | No effect. |
 | Offline | Same; the preference write waits ([records and sync](../foundations/records-and-sync.md)). | Same. |
 | Encrypted workspace | Same; tasks and preferences are not encrypted. | No effect. |

@@ -1,14 +1,19 @@
-/* The row of saved views (views/generic/view_tabs.tsx). */
-.view-tabs { --drop-gap: 4px; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin: 0 0 12px; }
-.view-tabs > .tab-row { flex: 1 1 0; min-width: 0; margin: 0; }
+/* The row of saved views (views/generic/view_tabs.tsx). It is one line in both
+   looks, and what doesn't fit is in More. */
+.view-tabs { --drop-gap: 4px; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 12px; }
+.view-tabs > .tab-row { flex: 1 1 0; align-items: center; min-width: 0; margin: 0; container-type: inline-size; }
 .view-tabs .tab-row .tab-label { -webkit-line-clamp: 1; overflow-wrap: normal; word-break: break-all; }
-/* A long name leaves room for the tabs beside it; its tooltip has it whole. */
-:root:not([data-tab-look="tiles"]) .view-tabs [role="tab"] { max-width: min(100%, 220px); }
+/* A long name leaves room for the tabs beside it, and in a narrow pane for More
+   and +; its tooltip has it whole. A percentage here would widen the list. */
+.view-tabs .tab-row [role="tab"] { max-width: clamp(44px, 100cqi - 120px, 220px); }
 .view-tabs :is([role="tab"], [role="menuitem"]) > .dot { flex: none; }
 .view-add { flex: none; color: var(--ink-3); }
 .view-controls, .view-slot, .view-slot > div { display: flex; flex: none; align-items: center; gap: 6px; }
 .view-slot:empty { display: none; }
-/* Tiles take the whole width, and the controls go under them. */
-:root[data-tab-look="tiles"] .view-tabs { flex-wrap: wrap; justify-content: flex-end; }
-@media (pointer: coarse) { .view-tabs [role="tab"] { min-width: 44px; justify-content: center; } .view-tabs :is(.view-add, .view-controls button) { min-width: 44px; min-height: 44px; } }
+:root[data-tab-look="tiles"] .view-tabs { --drop-gap: 8px; }
+:root[data-tab-look="tiles"] .view-tabs > .tab-row:not([data-look="text"]) { gap: 8px; min-width: 0; }
+:root[data-tab-look="tiles"] .view-tabs > .tab-row:not([data-look="text"]) > [role="tablist"] { display: flex; flex: 0 1 auto; }
+:root[data-tab-look="tiles"] .view-tabs > .tab-row:not([data-look="text"]) > .tab-more:not([hidden]) { display: block; }
+:root[data-tab-look="tiles"] .view-tabs > .tab-row:not([data-look="text"]) > .tab-more > button { min-height: 44px; }
+@media (pointer: coarse) { .view-tabs .tab-row [role="tab"] { min-width: 44px; justify-content: center; } .view-tabs :is(.view-add, .view-controls button) { min-width: 44px; min-height: 44px; } }
 [role="tabpanel"] > .vfilter { margin-top: 0; }

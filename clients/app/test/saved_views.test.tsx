@@ -6,6 +6,7 @@ import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 import { Shell } from "../src/screens/shell";
 import { tagScreen } from "../src/screens/tag";
+import { viewsScreen } from "../src/screens/views";
 import { preload } from "./preload";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -184,6 +185,59 @@ describe("the views of Lists as tabs", () => {
     await store.updatePreferences({ saved_views: {} });
     await vi.waitFor(() => expect([location.hash, tabs()]).toEqual(["#/tasks/list", ["All (chosen)", "Unscheduled", "Work"]]));
     expect(document.getElementById("note")!.textContent).toContain("Mine was deleted");
+  });
+
+  it("resets the filter when All is chosen again", async () => {
+    const { store, tab, tabs } = await lists("#/tasks/list", (s) => { void s.updatePreferences({ task_filter: { status: "done" } }); });
+    await vi.waitFor(() => expect([tabs()[0], texts(document.body, ".vtitle")]).toEqual(["All (chosen)", ["Filed taxes"]]));
+    tab("All").click();
+    await vi.waitFor(() => expect(texts(document.body, ".vtitle")).toEqual(expect.arrayContaining(["Buy milk", "Write report!!"])));
+    await vi.waitFor(() => expect(store.preferences.task_filter).toMatchObject({ status: "open" }));
+  });
+
+  it("opens Unscheduled in a new tab from its right-click menu", async () => {
+    const { tab, tabs } = await lists();
+    const before = document.querySelectorAll(".tabs .tab").length;
+    fireEvent.contextMenu(tab("Unscheduled"));
+    const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === "Open in new tab") ?? Promise.reject(new Error("no menu")));
+    item.focus();
+    fireEvent.keyDown(item, { key: "Enter" });
+    await vi.waitFor(() => expect([document.querySelectorAll(".tabs .tab").length, tabs()[1]]).toEqual([before + 1, "Unscheduled (chosen)"]));
+  });
+
+  it("says that a view was deleted only once the server's list is known", async () => {
+    const server = fakeServer({ tasks });
+    const session = { server: "https://s", token: "tok", account: "a1" };
+    const store = new Store(memoryStorage(session), { fetch: server.fetch });
+    const screens = [savedViewScreen(store, nav, "gone"), viewsScreen(store, nav, undefined, { saved: "gone" }), tagScreen(store, nav, "home", { saved: "gone" })];
+    const said = () => screens.map((s) => ["deleted", "can't be loaded"].filter((words) => s.el.textContent!.includes(`This view ${words === "deleted" ? "was deleted" : words}`)));
+    await settle();
+    expect(said()).toEqual([[], [], []]);
+    server.state.down = true;
+    await store.refresh();
+    await vi.waitFor(() => expect(said()).toEqual(Array(3).fill(["can't be loaded"])));
+    server.state.down = false;
+    await store.refresh();
+    await vi.waitFor(() => expect(said()).toEqual(Array(3).fill(["deleted"])));
+    for (const s of screens) s.dispose?.();
+  });
+
+  it("follows a tag renamed on another device to its new page, with the view open", async () => {
+    const { store, tab, root } = await lists("#/tasks/list", (s) => { table(s, "Home tasks", { status: "open", tag: "home" }); });
+    const { id } = savedViews(store)[0]!;
+    location.hash = `#/tag/home/view/${id}`;
+    await vi.waitFor(() => expect(root.querySelector("h1")!.textContent).toBe("#home"));
+    await vi.waitFor(() => expect(tab("Home tasks").getAttribute("aria-selected")).toBe("true"));
+    await retagViews(store, "home", "house");
+    await vi.waitFor(() => expect([location.hash, root.querySelector("h1")!.textContent]).toEqual([`#/tag/house/view/${id}`, "#house"]));
+    expect(tab("Home tasks").getAttribute("aria-selected")).toBe("true");
+
+    // A pane has no address: it keeps the new name itself.
+    const names: string[] = [];
+    const pane = tagScreen(store, nav, "house", { saved: id, onRename: (name) => names.push(name) });
+    await retagViews(store, "house", "flat");
+    await vi.waitFor(() => expect([names, pane.el.querySelector("h1")!.textContent, texts(pane.el, "[role=tab][aria-selected=true]")]).toEqual([["flat"], "#flat", ["Home tasks"]]));
+    pane.dispose?.();
   });
 
   it("asks for no name once there are 100", async () => {
