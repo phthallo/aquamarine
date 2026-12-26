@@ -539,6 +539,38 @@ describe("capture chat checkbox lines with the AI on", () => {
     store.stop();
   });
 
+  it.each([["online", false], ["made offline", true]])("keeps a task whole on Undo %s when another device gave it a subtask, and Redo makes only the others", async (_, offline) => {
+    const { store, server } = await quickChat();
+    clearUndo();
+    store.addEventListener("refused", (e) => notice({ kind: "failed", text: (e as CustomEvent<string>).detail }));
+    await store.captureChat.send(`${BOX}\n- [ ] buy milk`);
+    await store.flush();
+    const boxed = nested(server).filter(([title]) => title !== "buy milk");
+    const mine = ["Mine", "pack the craft box saturday"];
+    const elsewhere = () => server.state.tasks.push({ id: "s1", title: "Mine", status: "done", parent_id: server.state.tasks[0].id });
+    const note = () => document.querySelector("#note")?.textContent;
+    if (offline) server.state.down = true;
+    else elsewhere();
+    await undoLast();
+    if (offline) {
+      expect(store.captureChat.messages[0].tasks).toBe(0);
+      elsewhere();
+      // The try made offline may still be ending.
+      await store.flush();
+      server.state.down = false;
+      await store.flush();
+      expect(note()).toContain("This was edited after the change, so undo would lose that edit.");
+    } else expect(note()).toContain("Undone, except 3 tasks edited since.");
+    expect(nested(server)).toEqual([...boxed, mine]);
+    expect(store.captureChat.messages[0].tasks).toBe(3);
+    await vi.waitFor(() => expect(server.state.decisions.filter((d: { decision: string }) => d.decision === "dismissed")).toHaveLength(1));
+    await redoLast();
+    await store.flush();
+    expect(nested(server)).toEqual([...boxed, mine, ["buy milk", null]]);
+    expect(store.captureChat.messages[0].tasks).toBe(4);
+    store.stop();
+  });
+
   it("takes a one-line message out of the note when the AI put its task under another one", async () => {
     const nesting = { id: "a1", tool: "tasks_update", summary: "Change task", arguments: { parent_id: "old" } };
     const { store, server } = await quickChat([nesting], "applies");
@@ -700,10 +732,12 @@ describe("capture chat checkbox lines with the AI on", () => {
   });
 
   it.each([
-    ["a task whose subtasks aren't on this device", "old", false],
-    ["a task whose subtasks are on this device", "old", true],
-    ["no task", null, false]
-  ])("keeps a subtask on Undo that another client moved under %s and edited", async (_, parent, loaded) => {
+    ["a task whose subtasks aren't on this device and edited", "old", false, "glue gun"],
+    ["a task whose subtasks are on this device and edited", "old", true, "glue gun"],
+    ["no task and edited", null, false, "glue gun"],
+    ["another task", "old", false, "glue sticks"],
+    ["another task whose subtasks are on this device", "old", true, "glue sticks"]
+  ])("keeps a subtask on Undo that another client moved under %s", async (_, parent, loaded, title) => {
     const { store, server } = await quickChat();
     clearUndo();
     server.state.tasks.push({ id: "old", title: "plan party", status: "inbox", tags: [] });
@@ -712,12 +746,12 @@ describe("capture chat checkbox lines with the AI on", () => {
     await store.flush();
     await store.sync();
     const glue = server.state.tasks.find((t: { title: string }) => t.title === "glue sticks")!;
-    Object.assign(glue, { title: "glue gun", parent_id: parent });
+    Object.assign(glue, { title, parent_id: parent });
     server.change("Task", { ...glue });
     await store.sync();
     await undoLast();
     await store.flush();
-    const kept = [["plan party", null], ["pack the craft box", null], ["glue gun", parent && "plan party"]];
+    const kept = [["plan party", null], ["pack the craft box", null], [title, parent && "plan party"]];
     expect(nested(server)).toEqual(kept);
     await redoLast();
     await store.flush();
@@ -1134,8 +1168,8 @@ describe("capture chat filing", () => {
     }],
     ["added on another device", false, async ({ elsewhere }) => elsewhere()],
     ["added on another device as the delete is sent", true, async ({ store, elsewhere }) => {
-      const read = store.api.task.bind(store.api);
-      vi.spyOn(store.api, "task").mockImplementationOnce(async (task) => { const answer = await read(task); elsewhere(); return answer; });
+      const send = store.api.deleteTask.bind(store.api);
+      vi.spyOn(store.api, "deleteTask").mockImplementationOnce((...sent) => { elsewhere(); return send(...sent); });
     }]
   ] as [string, boolean, (f: Awaited<ReturnType<typeof filedTask>>) => Promise<void>][])("keeps the filed task on Undo when it has a subtask %s", async (_, held, add) => {
     const f = await filedTask(held);

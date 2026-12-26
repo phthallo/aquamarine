@@ -152,7 +152,7 @@ After any of these the user is back on the screen they were on, with the task as
 
 **Other devices and members.** They see the saved task within 30 seconds. Concurrent edits of different fields both stand, because a save sends only the fields it changed.
 
-**History and undo.** Saving a new task shows a status note, "Added task <title>", with "Undo", which deletes the task and its subtasks; Redo makes them again. The change is on the undo list ([actions and input](../foundations/actions-and-input.md)). A saved change to an existing task has no undo: it is reverted by editing again. Delete cannot be undone.
+**History and undo.** Saving a new task shows a status note, "Added task <title>", with "Undo", which deletes the task and its subtasks; Redo makes them again. A task with a subtask added since stays, with all of them ([subtasks](subtasks.md)). The change is on the undo list ([actions and input](../foundations/actions-and-input.md)). A saved change to an existing task has no undo: it is reverted by editing again. Delete cannot be undone.
 
 **Containers.** The Project field moves the task into a project. The Note field links a note.
 

@@ -1,7 +1,7 @@
 import type { JournalSource, Task } from "../types";
 import type { AutoplanPlacement } from "../types";
 import { ApiError, Superseded } from "../api";
-import { EditedSince } from "../notify";
+import { EditedSince, Refused } from "../notify";
 import { isLocal, localId, captureLines, headingContext } from "./shared";
 import { StoreCalendar } from "./calendar";
 import { isClosed } from "../task_status";
@@ -95,41 +95,69 @@ export abstract class StoreTasks extends StoreCalendar {
     void import("../task_lines").then((m) => m.syncTaskLines(this.store, id, done)).catch(() => {});
   }
 
-  async deleteTask(id: string) {
+  // `only`: the server refuses it while the task has any other subtask.
+  async deleteTask(id: string, only?: string[]) {
     this.tasks.delete(id);
     this.dropSubtask(id);
-    this.enqueueDelete({ kind: "task.delete", id });
+    this.enqueueDelete({ kind: "task.delete", id, ...(only && { only: only.map((s) => this.serverId(s)) }) });
   }
 
-  // Deletes a task unless it has subtasks, and answers whether it did. A
-  // refusal, here or by the server, is told as "refused".
-  // `whenRefused` runs if the server refuses a delete that waited for it.
-  async deleteTaskAlone(id: string, whenRefused?: () => void): Promise<boolean> {
+  // `deleteMadeTasks` for one task made without subtasks. Answers whether it
+  // was deleted.
+  async deleteTaskAlone(id: string, whenRefused?: () => void) {
+    return (await this.deleteMadeTasks([{ id }], whenRefused)).deleted.length > 0;
+  }
+
+  // Deletes tasks that an action made, each with the subtasks the action
+  // made. One that has any other stays whole. Answers those deleted, and why
+  // the first of the others was refused; a refusal, here or by the server, is
+  // also told as "refused". `whenRefused` runs for one that the server
+  // refuses only after this has answered. `unless`: records just written, and
+  // the tasks stay if the server refuses one of those writes.
+  async deleteMadeTasks<T extends { id: string; subtasks?: string[] }>(tasks: T[], whenRefused?: (task: T) => void, unless: string[] = []): Promise<{ deleted: T[]; refused: Refused | null }> {
+    if (!tasks.length) return { deleted: [], refused: null };
     const generation = this._generation;
+    // A create still being sent would otherwise be saved on the server anyway.
     await this.flush();
     if (this.stale(generation)) throw new Superseded();
-    id = this.serverId(id);
-    const subtasks = await this.loadSubtasks(id).catch((e) => {
-      if (e instanceof ApiError && e.status === 404) return [];
-      throw e;
-    });
-    if (this.stale(generation)) throw new Superseded();
-    if ((subtasks?.length ?? this.knownTask(id)?.subtasks_total) || this.unsentUnder([id]).length) {
-      this.dispatchEvent(new CustomEvent("refused", { detail: new EditedSince("undo").message }));
-      return false;
+    for (const id of unless) {
+      const reason = this._refusals.get(this.serverId(id));
+      if (reason) throw new Refused(reason);
     }
-    let refused = false;
+    const made = ({ subtasks = [] }: T) => subtasks.map((s) => this.serverId(s));
+    const others = (task: T) => {
+      const id = this.serverId(task.id);
+      const own = made(task);
+      const list = this.subtasks.get(id);
+      return this.unsentUnder([id]).some((s) => !own.includes(s))
+        || (list ? list.some((t) => !own.includes(t.id)) : (this.knownTask(id)?.subtasks_total ?? 0) > own.length);
+    };
+    const refused = new Map<T, Refused>();
+    for (const task of tasks) {
+      if (!others(task)) continue;
+      // They may be gone from the server.
+      const there = await this.loadSubtasks(this.serverId(task.id)).then(() => true, (e) => {
+        if (e instanceof ApiError && e.status === 404) return false;
+        throw e;
+      });
+      if (this.stale(generation)) throw new Superseded();
+      if (there && others(task)) refused.set(task, new EditedSince("undo"));
+    }
+    if (refused.size) this.dispatchEvent(new CustomEvent("refused", { detail: new EditedSince("undo").message }));
     let answered = false;
-    this.tasks.delete(id);
-    this.dropSubtask(id);
-    this.enqueueDelete({ kind: "task.delete", id, alone: true }, () => {
-      refused = true;
-      if (answered) whenRefused?.();
-    });
+    for (const task of tasks.filter((t) => !refused.has(t))) {
+      const id = this.serverId(task.id);
+      const { restore } = this.removeForHold("task", id);
+      this.enqueueDelete({ kind: "task.delete", id, only: made(task), ...(unless.length && { unless: unless.map((u) => this.serverId(u)) }) }, (refusal) => {
+        restore(this.serverId(id));
+        refused.set(task, refusal && refusal.status !== 409 ? new Refused(refusal.message) : new EditedSince("undo"));
+        if (answered) whenRefused?.(task);
+      });
+    }
     await this.flush();
     if (this.stale(generation)) throw new Superseded();
     answered = true;
-    return !refused;
+    return { deleted: tasks.filter((t) => !refused.has(t)), refused: refused.values().next().value ?? null };
   }
 
   // Makes a deleted task again, without its subtasks. The server never takes

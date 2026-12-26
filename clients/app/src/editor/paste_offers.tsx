@@ -7,7 +7,7 @@ import { anchor, rectAnchor } from "~/ui/anchored";
 import { COARSE } from "~/ui/responsive";
 import type { Store } from "../store";
 import type { SuggestSource } from "../screens/note_suggestions";
-import { addedEvent, attempt, deleteMade, errorText, notice, Partly, taskEditedSince } from "../notify";
+import { addedEvent, attempt, deleteMade, errorText, madeTask, notice, Partly } from "../notify";
 import { wasmReady } from "../wasm";
 import { readContext, readingsWhole } from "../quick_parse";
 import { asParsed, eventAttrs, taskAttrs } from "../composer_readings";
@@ -183,15 +183,20 @@ async function makeTasks(host: PasteHost, suggest: SuggestSource, note: NoteWrit
     for (const id of made) await store.deleteTask(store.serverId(id)).catch(() => {});
     return;
   }
-  const tasks = made.map((id, i) => ({ id, title: offer.items[i].task.title, edited: taskEditedSince(store, id) }));
+  const tasks = made.map((id, i) => ({ ...madeTask(store, id), title: offer.items[i].task.title }));
   const undone = new Set<string>();
   let swaps: Swap[] = [];
+  let items: { text: string; id: string }[] = [];
   const added = (list: { title: string }[]) => (list.length === 1 ? `Added task ${list[0].title}` : `Added ${list.length} tasks`);
   notice({
     text: added(tasks),
     undo: {
       run: async () => {
-        const deleted = await deleteMade(store, tasks);
+        const deleted = await deleteMade(store, tasks, ({ id }) => {
+          undone.delete(id);
+          const kept = items.filter((item) => item.id === store.serverId(id));
+          if (kept.length) note.change((body) => linkTaskLines(body, kept).body);
+        });
         for (const { id } of deleted) undone.add(id);
         const back = swaps.filter((s) => deleted.some(({ id }) => s.after.includes(`task-${store.serverId(id)}`)));
         if (back.length) note.change((body) => swapBack(body, back));
@@ -202,7 +207,7 @@ async function makeTasks(host: PasteHost, suggest: SuggestSource, note: NoteWrit
   // Each line links its task once the task has the server's id, so the
   // link outlives this device's own id for it.
   const ids = await Promise.all(made.map((id) => settled(suggest, id)));
-  const items = offer.items.flatMap((item, i) => (ids[i] && !undone.has(made[i]) ? [{ text: item.text, id: ids[i]! }] : []));
+  items = offer.items.flatMap((item, i) => (ids[i] && !undone.has(made[i]) ? [{ text: item.text, id: ids[i]! }] : []));
   if (!items.length) return;
   note.change((body) => {
     const linked = linkTaskLines(body, items);

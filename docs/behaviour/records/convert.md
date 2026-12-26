@@ -84,7 +84,7 @@ If the workspace cannot write sealed notes or events yet (keys not loaded), the 
 
 If removing the original fails, the new record is removed again, the error shows, and nothing changes.
 
-Undo removes the new record and, for Convert, brings the original back, in one step. When the new record was edited since, Undo changes nothing and says so. The original comes back first, so when it cannot, the new record stays. When the new record's sheet is still open, Undo closes it without asking, and a Save from it writes nothing. When the new note is the page shown, Undo goes to the notes list.
+Undo removes the new record and, for Convert, brings the original back, in one step. When the new record was edited since, or is a task with a subtask added since, Undo changes nothing and says so. The original comes back first, and only then is the new record removed, so closing the app in between can leave both but never loses the original. When the server refuses to delete a new task, the original is taken away again, so nothing has changed, and the note says why; if the original can't be taken away again, both stay. When that refusal comes later, after an Undo made offline, both stay and an error note says why, also after a reload. When the server refuses to bring back the original, a new task stays and an error note says why. When the new record's sheet is still open, Undo closes it without asking, and a Save from it writes nothing. When the new note is the page shown, Undo goes to the notes list.
 
 ## What carries over
 
@@ -144,7 +144,7 @@ A task's spawned children (those with `spawned_from_id`) are left alone. A task 
 | Click outside | Closes the menu. | Same as Escape. |
 | Navigate away | The menu closes. | Cannot happen while a question is open; the dialogs are modal. After the new record is made, navigating leaves it in place. |
 | Switch workspace | Not confirmed. | Not confirmed. |
-| Window hidden or closed | Nothing was changed. | A write already made is kept and sent later; a question not yet answered is dropped. |
+| Window hidden or closed | Nothing was changed. | A write already made is kept and sent later; a question not yet answered is dropped. Closed during Undo, the original is back, and the new record may stay too. |
 | Server unreachable | The task sheet's save is queued, and Convert goes on. The creates and the delete are queued. | Same. A task's held delete is sent when the note closes. |
 | Signed out | The app returns to sign-in. | Queued writes are kept on this device and sent after the same person signs in again. |
 | Key unavailable | Neither Convert nor Copy is offered for a locked record. | If keys are not loaded, the reason shows as an error and nothing is written. |
@@ -192,7 +192,7 @@ After a cancel the user is left where they were, except on a repeating event, wh
 
 ## Open questions and verification
 
-- Kept tests: `clients/app/test/convert.test.ts` (the mapping), and the "convert" cases in `clients/app/test/task_editor.test.tsx`, `clients/app/test/calendar_screen.test.tsx` and `clients/app/test/pages.test.tsx`.
+- Kept tests: `clients/app/test/convert.test.ts` (the mapping), and the "convert" cases in `clients/app/test/task_editor.test.tsx`, `clients/app/test/calendar_screen.test.tsx` (with "converts an event to a task, and Undo …" for a reload and for each refusal) and `clients/app/test/pages.test.tsx`.
 - "Changed elsewhere" while a question is open is not confirmed.
 - The new unsaved event sheet and the archived note have no menu; this was read from the code, not run.
 - Task notes and event descriptions have no server limit of their own. The 500,000-character cut keeps a request under the server's 2 MB body limit; whether a lower, stated limit is wanted is open.

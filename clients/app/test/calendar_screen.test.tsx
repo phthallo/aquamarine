@@ -7,7 +7,7 @@ import type { Nav, Screen } from "../src/screens/shell";
 import { keysFor, CORE } from "../src/collection_keys";
 import { saveEink } from "../src/eink";
 import { moveTask } from "../src/task_drop";
-import { undoLast } from "../src/notify";
+import { clearUndo, notice, undoLast } from "../src/notify";
 import { mountScreen } from "../src/solid";
 import { addDays } from "../src/calendar";
 import { instant } from "../src/zone";
@@ -671,6 +671,83 @@ describe("event sheet convert", () => {
     const note = store.pages.get(store.serverId(made.id));
     expect(!note || !!note.archived_at).toBe(true);
     location.hash = "";
+    store.stop();
+  });
+
+  // Another device's subtask makes the server refuse the task's delete.
+  it.each([
+    ["loses neither when the page reloads before the task's delete is answered", "reload", ["event"], ""],
+    ["changes nothing when the server refuses the delete", "given", ["task"], "This was edited after the change, so undo would lose that edit."],
+    ["keeps both when the event can't go again after such a refusal", "stuck", ["event", "task"], "Can't delete this event"],
+    ["keeps both when the server refuses the delete after a reload offline", "given later", ["event", "task"], "This was edited after the change, so undo would lose that edit."],
+    ["keeps the task when the server refuses the event", "refused", ["task"], "Can't save this event"],
+    ["keeps the task when the server refuses the event after a reload offline", "refused later", ["task"], "Can't save this event"],
+    ["keeps the task not sent yet when the server refuses the event", "refused unsent", ["task"], "Can't save this event"],
+    ["keeps the task not sent yet when the server refuses the event after a reload offline", "refused unsent later", ["task"], "Can't save this event"]
+  ])("converts an event to a task, and Undo %s", async (_, how, left, says) => {
+    clearUndo();
+    const event = { id: "e1", title: "Standup", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine", description: "Agenda", tags: ["work"], record_refs: ["aquamarine/note-p1"], timezone: "Europe/Oslo" };
+    const server = fakeServer({ events: [event], tasks: [] });
+    const refuses: Record<string, string> = {};
+    let hang = false;
+    const fetch: typeof server.fetch = (url: string, init: { method?: string } = {}) => {
+      const request = `${init.method ?? "GET"} ${new URL(url).pathname.split("/").slice(3, 4)}`;
+      if (hang && request === "DELETE tasks") return new Promise(() => {});
+      if (refuses[request] && !server.state.down) return Promise.resolve(Response.json({ error: refuses[request] }, { status: 422 }));
+      return server.fetch(url, init);
+    };
+    const session = memoryStorage();
+    const told = (s: Store) => s.addEventListener("refused", (e) => notice({ kind: "failed", text: (e as CustomEvent<string>).detail }));
+    let store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch, session });
+    told(store);
+    await store.refresh();
+    // The write ahead of the task keeps it from being tried.
+    const unsent = how.includes("unsent");
+    server.state.down = unsent;
+    if (unsent) await store.createProject({ name: "Home" });
+    const closed = eventEditor(store, { event });
+    await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
+    await pickMenu(["Convert to", "Task"]);
+    expect(await closed).toBe(true);
+    await vi.waitFor(() => expect(document.getElementById("note")!.textContent).toContain("Converted to task"));
+    await store.flush();
+    expect([server.state.events, server.state.tasks.length]).toEqual(unsent ? [[event], 0] : [[], 1]);
+
+    const later = unsent || how.endsWith("later");
+    const refuse = () => {
+      if (how.startsWith("refused")) refuses["POST calendar_events"] = "Can't save this event";
+      else if (how !== "reload") server.state.tasks.push({ id: "s1", title: "Mine", status: "inbox", parent_id: server.state.tasks[0].id });
+      if (how === "stuck") refuses["DELETE calendar_events"] = "Can't delete this event";
+    };
+    server.state.down = later;
+    hang = how === "reload";
+    if (!later) refuse();
+    document.querySelector<HTMLButtonElement>("#note button")!.click();
+    if (hang) await vi.waitFor(() => expect(store.tasks.size).toBe(0));
+    else if (later) await vi.waitFor(() => expect(document.getElementById("note")!.textContent).toContain("Undone"));
+    else await vi.waitFor(() => expect(document.getElementById("note")!.textContent).toContain(says));
+    if (hang || later) {
+      const reload = how !== "refused unsent";
+      if (reload) {
+        await store.saveNow();
+        store.stop();
+      }
+      hang = false;
+      server.state.down = false;
+      refuse();
+      if (reload) {
+        store = new Store(store.storage, { fetch, session });
+        told(store);
+      }
+      await store.refresh();
+    }
+    await store.flush();
+    await vi.waitFor(() => expect(document.getElementById("note")!.textContent).toContain(says));
+    expect([...server.state.events.map(() => "event"), ...server.state.tasks.filter((t: { parent_id?: string }) => !t.parent_id).map(() => "task")]).toEqual(left);
+    const { id: _id, source: _source, ...fields } = event;
+    if (left.includes("event")) expect(server.state.events).toMatchObject([fields]);
+    if (left.includes("task")) expect([...store.tasks.values()].map((t) => t.title)).toContain("Standup");
+    [...document.querySelectorAll<HTMLButtonElement>(".task-editor button")].find((b) => b.getAttribute("aria-label") === "Close")?.click();
     store.stop();
   });
 

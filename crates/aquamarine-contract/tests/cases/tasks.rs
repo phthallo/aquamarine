@@ -1705,7 +1705,14 @@ fn show_destroy(env: &Env) -> Outcome {
     env.expect(&resp, "tasks_show")?;
     resp.same("/location", json!("Allotment"))?;
     resp.same("/subtasks/0/id", json!(child))?;
-    let alone = |id: &str| ws.delete(&format!("/tasks/{id}?if_no_subtasks=true"));
+    let only = |id: &str, made: Value| {
+        ws.call(
+            "DELETE",
+            &format!("/tasks/{id}"),
+            Body::Json(&json!({ "only_subtasks": made })),
+        )
+    };
+    let alone = |id: &str| only(id, json!([]));
     let since = "This was edited after the change, so undo would lose that edit.";
     alone(&id)?.refused(409, since)?;
     ws.post(&format!("/tasks/{child}/complete"), json!({}))?
@@ -1715,6 +1722,25 @@ fn show_destroy(env: &Env) -> Outcome {
     let add = super::ai::add_subtask(&ws);
     meanwhile(env, "tasks", &id, &add, || alone(&id))?.refused(409, since)?;
     let child = aquamarine_contract::id_of(ws.get(&format!("/tasks/{id}"))?.at("/subtasks/0"))?;
+    // With a list, one that isn't in it keeps the whole tree, whatever its depth.
+    let other = ws.create("/tasks", json!({ "title": "Buy string", "parent_id": id }))?;
+    only(&id, json!([child]))?.refused(409, since)?;
+    only(&id, json!(child))?.status(400)?;
+    only(&id, Value::Null)?.status(400)?;
+    let nested = ws.create("/tasks", json!({ "title": "Which colour?" }))?;
+    env.exec(
+        sqlx::query("UPDATE tasks SET parent_id = $1::uuid WHERE id = $2::uuid")
+            .bind(&other)
+            .bind(&nested),
+    )?;
+    only(&id, json!([child, other]))?.refused(409, since)?;
+    let left = ws.get(&format!("/tasks/{id}"))?.pluck("/subtasks", "id");
+    if left.len() != 2 {
+        return Err(format!("subtasks after the refusals: {left:?}"));
+    }
+    only(&other, json!([nested, "local-1", id]))?.status(204)?;
+    ws.get(&format!("/tasks/{nested}"))?
+        .refused(404, "not found")?;
     // Subtasks go with their task.
     let deleted = ws.delete(&format!("/tasks/{id}"))?;
     env.expect(&deleted, "tasks_destroy")?;

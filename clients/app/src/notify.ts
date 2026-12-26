@@ -806,7 +806,8 @@ export function taskEditedSince(store: Store, id: string) {
   if (!made) return () => false;
   const edited = editedSince(store, id, madeFields(made));
   const closed = isClosed(made);
-  const steps = () => subtasksOf(store, id).map((t) => JSON.stringify([t.title, isClosed(t), t.notes || "", t.due_on || ""])).sort().join("\n");
+  // One moved under another task stays in the list (Store.keepSubtask).
+  const steps = () => subtasksOf(store, id).map((t) => JSON.stringify([store.serverId(t.parent_id ?? "") === store.serverId(id), t.title, isClosed(t), t.notes || "", t.due_on || ""])).sort().join("\n");
   const madeSteps = steps();
   // One gone from its parent's list went under a task whose list isn't here.
   const gone = () => !task() && !!made.parent_id && !!store.knownTask(store.serverId(made.parent_id));
@@ -839,42 +840,53 @@ export function addedEvent(store: Store, id: string, attrs: Partial<CalendarEven
   };
 }
 
-// Undo of added tasks: deletes those not edited since and answers them.
-export interface MadeTask { id: string; edited: () => boolean }
-export function deleteMade<T extends MadeTask>(store: Store, made: T[]) {
-  return runAll(made, async ({ id, edited }) => {
-    if (edited()) throw new EditedSince("undo");
-    await store.deleteTask(store.serverId(id));
-  });
+// A task an action made and the ids of the subtasks it made under it.
+export interface MadeTask { id: string; edited: () => boolean; subtasks?: string[] }
+
+// Called right after the task was made, with its subtasks.
+export function madeTask(store: Store, id: string): MadeTask {
+  return { id, edited: taskEditedSince(store, id), subtasks: tree(store, store.knownTask(store.serverId(id))).slice(1).map((t) => t.id) };
+}
+
+// A task and all under it, a parent before its subtasks.
+function tree(store: Store, task: Task | undefined, seen = new Set<string>()): Task[] {
+  if (!task || seen.has(task.id)) return [];
+  seen.add(task.id);
+  return [task, ...subtasksOf(store, task.id).flatMap((t) => tree(store, t, seen))];
+}
+
+// Undo of added tasks: deletes those not edited since, nor given a subtask
+// that wasn't made with them, and answers them. Refuses when that is none.
+// `whenRefused` runs for one that the server refuses later. `unless` as for
+// Store.deleteMadeTasks.
+export async function deleteMade<T extends MadeTask>(store: Store, made: T[], whenRefused?: (task: T) => void, unless?: string[]) {
+  const { deleted, refused } = await store.deleteMadeTasks(made.filter((m) => !m.edited()), whenRefused, unless);
+  if (made.length && !deleted.length) throw refused ?? new EditedSince("undo");
+  return deleted;
 }
 
 // The undo and redo of tasks just added: redo makes the ones that undo
 // deleted again, with their subtasks, each under the task it was under. One
-// that is under another of `ids` goes or stays with it.
+// that is under another of `ids` goes or stays with it. `whenRefused` hears
+// the ids of a task and those under it that the server refuses later.
 export function addedTasks(store: Store, ids: string[]) {
-  const made: MadeTask[] = ids.map((id) => ({ id, edited: taskEditedSince(store, id) }));
+  const made = ids.map((id) => madeTask(store, id));
   const known = ({ id }: MadeTask) => store.knownTask(store.serverId(id));
-  // A task and all under it, a parent before its subtasks.
-  const tree = (task: Task | undefined, seen = new Set<string>()): Task[] => {
-    if (!task || seen.has(task.id)) return [];
-    seen.add(task.id);
-    return [task, ...subtasksOf(store, task.id).flatMap((t) => tree(t, seen))];
-  };
   const label = (tasks: (Task | undefined)[]) => (tasks.length === 1 ? `Added task ${tasks[0]?.title ?? ""}`.trim() : `Added ${tasks.length} tasks`);
-  let undone: { of: MadeTask[]; added: (Task | undefined)[]; tasks: Task[] }[] = [];
+  let undone: (MadeTask & { of: MadeTask[]; added: (Task | undefined)[]; tasks: Task[] })[] = [];
   return {
     made,
     text: label(made.map(known)),
-    async undo() {
-      const all = made.map((of) => ({ of, tasks: tree(known(of)) }));
+    async undo(whenRefused?: (ids: string[]) => void) {
+      const all = made.map((of) => ({ of, tasks: tree(store, known(of)) }));
       const inside = (m: MadeTask, tasks: Task[]) => tasks.some((t) => t.id === store.serverId(m.id));
       const tops = all.filter(({ of }) => !all.some((o) => o.of !== of && inside(of, o.tasks))).map(({ of: top, tasks }) => {
         const of = [top, ...made.filter((m) => m !== top && inside(m, tasks))];
-        return { of, added: of.map(known), tasks };
+        return { id: top.id, edited: () => of.some((m) => m.edited()), subtasks: of.flatMap((m) => [m.id, ...m.subtasks!]), of, added: of.map(known), tasks };
       });
-      undone = await runAll(tops, async ({ of }) => {
-        if (of.some((m) => m.edited())) throw new EditedSince("undo");
-        for (const { id } of [...of].reverse()) await store.deleteTask(store.serverId(id));
+      undone = await deleteMade(store, tops, (top) => {
+        undone = undone.filter((u) => u !== top);
+        whenRefused?.(top.of.map((m) => m.id));
       });
       const added = undone.flatMap((u) => u.added);
       return new Partly(made.length - added.length, label(added));

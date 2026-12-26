@@ -667,8 +667,8 @@ export class Api {
   updateTask(id: string, attrs: Partial<Task>, baseUpdatedAt?: string) {
     return this.patch<Task>(`/tasks/${id}`, { ...attrs, ...(baseUpdatedAt && { base_updated_at: baseUpdatedAt }) });
   }
-  // `alone`: refused with 409 while the task has subtasks.
-  deleteTask(id: string, alone = false) { return this.delete(`/tasks/${id}${alone ? "?if_no_subtasks=true" : ""}`); }
+  // `only`: refused with 409 while the task has any other subtask.
+  deleteTask(id: string, only?: string[]) { return this.send("DELETE", `/tasks/${id}`, { body: only && { only_subtasks: only } }); }
   pauseTask(id: string) { return this.post<Task>(`/tasks/${id}/pause`); }
   resumeTask(id: string) { return this.post<Task>(`/tasks/${id}/resume`); }
   unscheduleTask(id: string) { return this.post<Task>(`/tasks/${id}/unschedule`); }

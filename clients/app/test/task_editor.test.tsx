@@ -4,6 +4,7 @@ import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { taskEditor, type TaskEditorOptions } from "../src/screens/task_editor";
+import { clearUndo, redoLast, undoLast } from "../src/notify";
 import { eventEditor } from "../src/screens/calendar";
 import { wasmReady } from "../src/wasm";
 
@@ -69,6 +70,36 @@ describe("task editor", () => {
     submit(dialog);
     await closed;
     expect(request(server, "POST", "/tasks").body).toMatchObject({ title: "Call mum", priority: 3, due_on: "2026-11-04" });
+  });
+
+  it("takes a new task back on Undo with the subtasks saved with it, and stays whole once another device adds one", async () => {
+    clearUndo();
+    const { server, store, dialog, closed } = await open({}, { tasks: [] });
+    type(q(dialog, "#task-title"), "Pack");
+    button(dialog, "Subtasks").click();
+    await wait(0);
+    const line = q(dialog, "#task-subtask");
+    for (const title of ["Charger", "Passport"]) {
+      type(line, title);
+      line.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    }
+    submit(dialog);
+    await closed;
+    await store.flush();
+    const saved = () => server.state.tasks.map((t: { title: string; parent_id?: string }) => [t.title, server.state.tasks.find((p: { id: string }) => p.id === t.parent_id)?.title ?? null]);
+    const all = [["Pack", null], ["Charger", "Pack"], ["Passport", "Pack"]];
+    expect(saved()).toEqual(all);
+    await undoLast();
+    expect(saved()).toEqual([]);
+    await redoLast();
+    await store.flush();
+    expect(saved()).toEqual(all);
+    server.state.tasks.push({ id: "s1", title: "Mine", status: "inbox", parent_id: server.state.tasks[0].id });
+    await undoLast();
+    await store.flush();
+    expect(saved()).toEqual([...all, ["Mine", "Pack"]]);
+    expect(document.querySelector("#note")?.textContent).toContain("This was edited after the change, so undo would lose that edit.");
+    store.stop();
   });
 
   it("keeps a field the person set by hand when the title parses later", async () => {

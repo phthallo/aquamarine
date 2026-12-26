@@ -169,6 +169,8 @@ export function relink(entries: Entry[], local: string, id: string) {
     if ("id" in entry && entry.id === local) entry.id = id;
     if ("ids" in entry) entry.ids = entry.ids.map((i) => (i === local ? id : i));
     if ("made_from" in entry && entry.made_from) entry.made_from = entry.made_from.map((i) => (i === local ? id : i));
+    if ("only" in entry && entry.only) entry.only = entry.only.map((i) => (i === local ? id : i));
+    if ("unless" in entry && entry.unless) entry.unless = entry.unless.map((i) => (i === local ? id : i));
     if ("task_id" in entry && entry.task_id === local) entry.task_id = id;
     if ("parent_id" in entry && entry.parent_id === local) entry.parent_id = id;
     if (entry.kind === "capture" && entry.from?.pageId === local) entry.from.pageId = id;
@@ -268,8 +270,9 @@ export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?
   | { kind: "task.create"; id: string; uid: string; attrs: Partial<Task>; made_from?: string[] }
   | ({ kind: "task.update"; id: string; attrs: Partial<Task> } & NotesEdit)
   | { kind: "task.complete" | "task.wont_do" | "task.reopen" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
-  // `alone`: only while it has no subtasks.
-  | { kind: "task.delete"; id: string; alone?: true }
+  // `only`: refused while it has a subtask not among these. `unless`: not
+  // sent once the server refused a write to one of these records.
+  | { kind: "task.delete"; id: string; only?: string[]; unless?: string[] }
   | { kind: "task.reorder"; ids: string[] }
   // `more`: the local tasks shown for the second and later lines, in order.
   | { kind: "capture"; id: string; uid: string; text: string; from?: JournalSource; more?: string[] }
@@ -283,7 +286,9 @@ export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?
   | { kind: "page.restore" | "page.favorite"; id: string }
   | { kind: "project.create"; id: string; uid: string; attrs: Partial<Project> }
   | { kind: "project.update"; id: string; attrs: Partial<Project> }
-  | { kind: "project.archive" | "project.restore" | "project.delete"; id: string }
+  | { kind: "project.archive" | "project.restore"; id: string }
+  // `unless`: not sent once the server refused to delete one of these tasks.
+  | { kind: "project.delete"; id: string; unless?: string[] }
   | { kind: "project.reorder"; ids: string[] }
   | { kind: "routine.create"; id: string; uid: string; attrs: RoutineAttrs }
   | { kind: "routine.update"; id: string; attrs: RoutineAttrs }
@@ -356,7 +361,7 @@ export const madeIds = (e: Extract<Entry, { uid: string }>) => [e.id, ...(e.kind
 // The records an entry names, which the server must have before it is sent.
 export function names(e: Entry): unknown[] {
   const attrs = ("attrs" in e ? e.attrs : {}) as Record<string, unknown>;
-  return ["id" in e ? e.id : null, "task_id" in e ? e.task_id : null, "parent_id" in e ? e.parent_id : null, attrs.parent_id, attrs.project_id, attrs.page_id, e.kind === "capture" ? e.from?.pageId : null];
+  return ["id" in e ? e.id : null, "task_id" in e ? e.task_id : null, "parent_id" in e ? e.parent_id : null, attrs.parent_id, attrs.project_id, attrs.page_id, e.kind === "capture" ? e.from?.pageId : null, ...("unless" in e ? e.unless ?? [] : [])];
 }
 // Whether two writes are to the same record: a task's, or one of an
 // extension's records.
