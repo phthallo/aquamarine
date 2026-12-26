@@ -26,6 +26,7 @@ import { ReadingChips } from "../ui/reading-chips";
 import { NARROW, useMedia } from "../ui/responsive";
 import { journalAuthor, journalEntries, journalEntry, entryAnchor, withJournalEntry, linesOutsideJournal } from "../journal";
 import { linkWords } from "../journal_links";
+import { lineNow } from "../box_marks";
 import { hideCovered, keepEnd, keepHeight, wholeLines } from "../lib/keep_end";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { composerReadings, eventAttrs, readTasks, taskAttrs, tasksFor, workflowDraftQuery, type ReadingId, type Readings } from "../composer_readings";
@@ -567,16 +568,34 @@ export function DayTray(props: {
     }
     return sent;
   }
-  // Null while the note can't be changed. The note is read at the press, so a
-  // tick that waits its turn still means the line that was pressed.
-  const tick = createMemo((): Tick | null => (!page() || (store(), props.store.writeBlockedNow("pages")) ? null : (line, done) => {
+  // The last press on each box, until the note has it or refused it. The note is
+  // kept as it was at the press, as lines can come or go above while it waits.
+  const [presses, setPresses] = createSignal<Press[]>([]);
+  const pressed = createMemo(() => {
+    const now = presses().length ? page() : null;
+    return new Map(presses().flatMap((p) => {
+      const line = now && props.store.serverId(p.id) === props.store.serverId(now.id) ? lineNow(p.body, now.body ?? "", p.line) : null;
+      return line == null ? [] : [[line, p] as const];
+    }));
+  });
+  const press = async (line: number, done: boolean) => {
     const { id, body } = page()!;
-    const same = sameWorkspace();
-    return () => attempt(async () => {
-      const { tickLine } = await import("../tray_tick");
-      await tickLine(props.store, { id, body: body ?? "", line, done }, same);
-    });
-  }));
+    const before = pressed().get(line);
+    const box = before?.box ?? Symbol();
+    setPresses([...presses().filter((p) => p !== before), { box, id, body: body ?? "", line, done, same: sameWorkspace() }]);
+    if (before) return;
+    const latest = () => presses().find((p) => p.box === box)!;
+    for (let ran: Press | undefined; ran !== latest();) {
+      const now = ran = latest();
+      await attempt(async () => {
+        const { tickLine } = await import("../tray_tick");
+        await tickLine(props.store, now, now.same);
+      });
+    }
+    setPresses(presses().filter((p) => p.box !== box));
+  };
+  // Null while the note can't be changed.
+  const tick = createMemo((): Tick | null => (!page() || (store(), props.store.writeBlockedNow("pages")) ? null : { press: (line, done) => void press(line, done), pressed: (line) => pressed().get(line)?.done }));
   const openNote = () => attempt(async () => {
     props.nav.page((isToday() ? await props.store.dailyPage() : await props.store.dailyPageFor(props.date)).id);
     if (props.sheet) props.onClose?.();
@@ -772,8 +791,11 @@ const BULLET = /^[-*+]\s+(?!\[[ xX]\](?:\s|$))/;
 // Not code that ends on its own line, such as ```ls```.
 const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/;
 const BOX_LINE = /^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\](?:\s+(.*?))?\r?$/;
-// Ticks, or clears, the box on a line of the note once the answer is called.
-type Tick = (line: number, done: boolean) => () => Promise<unknown>;
+// A press on the box on line `line` of the note, which read `body`.
+interface Press { box: symbol; id: string; body: string; line: number; done: boolean; same: () => void }
+// Ticks, or clears, the box on a line of the note. `pressed`: what a press that
+// still waits leaves it as.
+interface Tick { press: (line: number, done: boolean) => void; pressed: (line: number) => boolean | undefined }
 // `line`: the note's line that the words start on, for an entry in the note.
 function Said(props: { words: string; line: number | undefined; tick: Tick | null }) {
   // Runs of text lines, and between them each box: its line, mark and words.
@@ -793,34 +815,19 @@ function Said(props: { words: string; line: number | undefined; tick: Tick | nul
   // the boxes beside it, which takes the focus off them, so it is one node too.
   return <Index each={parts()}>{(part, i) => {
     const words = () => linkWords(part().text.join("\n"));
-    if (i % 2) return <Box words={words()} done={part().done} press={props.tick && props.line != null ? (done) => props.tick!(props.line! + part().at, done) : null} />;
+    if (i % 2) {
+      const line = () => props.line! + part().at;
+      const tick = () => (props.line == null ? null : props.tick);
+      return (
+        <label class="tray-box">
+          <input type="checkbox" aria-label={words() ? undefined : "Done"} disabled={!tick()} checked={tick()?.pressed(line()) ?? part().done} onChange={(e) => tick()!.press(line(), e.currentTarget.checked)} />{words()}
+        </label>
+      );
+    }
     const text = document.createTextNode("");
     createRenderEffect(() => { text.data = words(); });
     return text;
   }}</Index>;
-}
-
-function Box(props: { words: string; done: boolean; press: ((done: boolean) => () => Promise<unknown>) | null }) {
-  // What was pressed, until the note has it or refused it.
-  const [pressed, setPressed] = createSignal<boolean | null>(null);
-  let next: (() => Promise<unknown>) | null = null;
-  const press = async (done: boolean) => {
-    const busy = pressed() !== null;
-    setPressed(done);
-    next = props.press!(done);
-    if (busy) return;
-    while (next) {
-      const run: () => Promise<unknown> = next;
-      next = null;
-      await run();
-    }
-    setPressed(null);
-  };
-  return (
-    <label class="tray-box">
-      <input type="checkbox" aria-label={props.words ? undefined : "Done"} disabled={!props.press} checked={pressed() ?? props.done} onChange={(e) => void press(e.currentTarget.checked)} />{props.words}
-    </label>
-  );
 }
 
 // `step` is what a running reply shows in place of `text`. The log is a live

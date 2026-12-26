@@ -3,20 +3,22 @@ import { coreRef, notesLinking } from "./links";
 import { isClosed } from "./task_status";
 import { stampLength } from "./journal";
 
-const FENCE = /^\s*(?:```|~~~)/;
-const BOX = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(?=\]\s)/;
+// Not code that ends on its own line, such as ```ls```.
+const FENCE = /^\s*(`{3,}(?!.*`)|~{3,})/;
+const BOX = /^(\s*(?:(?:[-*+]|\d+[.)])\s+)+\[)([ xX])(?=\]\s)/;
 
 // Ticks, or clears, the checkbox of every list item in `body` that links
 // task `id`. Null when no line changes.
 export function tickTaskLines(body: string, id: string, done: boolean): string | null {
   const href = `](aquamarine:${coreRef("task", id)})`;
-  let fenced = false;
+  let fence = "";
   let changed = false;
   const lines = body.split("\n").map((line) => {
-    if (FENCE.test(line)) { fenced = !fenced; return line; }
+    const [, mark] = FENCE.exec(line) ?? [];
+    if (mark && (!fence || (mark.startsWith(fence) && line.trim() === mark))) { fence = fence ? "" : mark; return line; }
     // Today's note column draws a box right after an entry's stamp too.
     const from = stampLength(line);
-    const box = fenced || !line.includes(href) ? null : BOX.exec(line.slice(from));
+    const box = fence || !line.includes(href) ? null : BOX.exec(line.slice(from));
     if (!box || (box[2] !== " ") === done) return line;
     changed = true;
     return line.slice(0, from) + box[1] + (done ? "x" : " ") + line.slice(from + box[0].length);

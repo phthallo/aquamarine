@@ -101,6 +101,26 @@ describe("a box in today's note", () => {
   });
 
   it.each([
+    ["in a list inside a list item", "**09:00** - - [ ] LINK"],
+    ["in a numbered list inside a list item, with CRLF", "**09:00** - 1. [ ] LINK\r\n- [ ] pay rent\r"],
+    ["after code that ends on its own line", "**09:00** ran\n```ls```\n- [ ] LINK"],
+    ["after a fence with a shorter one inside", "**09:00** ran\n````\n```\n````\n- [ ] LINK"]
+  ])("ticks a line %s with its task, and Undo clears it", async (_, entries) => {
+    const open = entries.replace("LINK", link("t1"));
+    const server = await tray(open, { tasks: [task({})] });
+    fireEvent.click(boxes()[0]);
+    await holds(server, open.replace("[ ]", "[x]"));
+    await vi.waitFor(() => expect(server.state.tasks[0].status).toBe("done"));
+    await settled();
+    expect(boxes()[0].checked).toBe(true);
+    [...document.querySelectorAll<HTMLButtonElement>("#note button")].find((b) => b.textContent === "Undo")!.click();
+    await vi.waitFor(() => expect(server.state.tasks[0].status).toBe("inbox"));
+    await holds(server, open);
+    await settled();
+    expect(boxes()[0].checked).toBe(false);
+  });
+
+  it.each([
     ["is done already", [task({ status: "done" })], "done"],
     ["was deleted", [], undefined],
     ["repeats", [task({ recurrence: "FREQ=WEEKLY" } as Partial<Task>)], "done"]
@@ -146,6 +166,40 @@ describe("a box in today's note", () => {
     await vi.waitFor(() => expect(notes()).toContain("Not saved: this line changed in the note."));
     await settled();
     expect(server.state.tasks[1].status).toBe("inbox");
+  });
+
+  it.each([
+    ["an entry", "**08:00** early\n- [ ] water the plants\n\n**09:00** plans\n"],
+    ["a line of its entry", "**09:00** plans\n- [ ] water the plants\n"]
+  ])("keeps the press on its line when %s comes above while it waits, and a second press on that box follows it", async (_, above) => {
+    const answers: (() => void)[] = [];
+    const server = await tray(`**09:00** plans\n- [ ] ${link("s1")}\n- [ ] pay rent`, {
+      tasks: [task({}), task({ id: "s1", parent_id: "t1" })],
+      fetch: (s) => async (url, init) => {
+        if (String(url).endsWith("/tasks/s1")) await new Promise<void>((go) => answers.push(go));
+        return s.fetch(url, init);
+      }
+    });
+    store!.tasks.delete("s1");
+    fireEvent.click(boxes()[0]);
+    expect(marks()).toBe("x ");
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    const now = `${above}- [ ] ${link("s1")}\n- [ ] pay rent`;
+    await store!.updatePage("p1", { body: `## Journal\n\n${now}\n` });
+    expect(marks()).toBe(" x ");
+    fireEvent.click(boxes()[1]);
+    expect(marks()).toBe("   ");
+    fireEvent.click(boxes()[1]);
+    expect(marks()).toBe(" x ");
+    // The second press waits for the first.
+    await settled();
+    expect(answers).toHaveLength(1);
+    answers[0]();
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]();
+    await holds(server, now.replace("[ ] [Buy", "[x] [Buy"));
+    await settled();
+    expect([marks(), server.state.tasks[1].status]).toEqual([" x ", "done"]);
   });
 
   it("keeps what another window wrote meanwhile", async () => {
