@@ -14,10 +14,11 @@ export interface TabItem<T extends string = string> {
   label: string
   // Shown in the Tiles look, and in the More menu.
   icon?: Component<LucideProps> | undefined
-  // How many the page holds, beside the label. 0 shows nothing.
-  count?: number | undefined
+  // How many the page holds, beside the label. 0 or "" shows nothing.
+  count?: number | string | undefined
   // How many wait there: a dot, with the number, or the words for it, in the
-  // tooltip and the name. 0 or "" shows nothing.
+  // tooltip and the name. 0 or "" shows nothing. A count shows in the dot's
+  // place, and the words then stand for both in the name.
   dot?: number | string | undefined
   disabled?: boolean | undefined
 }
@@ -68,10 +69,10 @@ export function Tabs<T extends string>(props: {
   const Marks = (own: { item: TabItem }) => (
     <>
       <Show when={own.item.count}>{" "}<span class="count">{own.item.count}</span></Show>
-      <Show when={own.item.dot}><span class="presence-dot" aria-hidden="true" /></Show>
+      <Show when={own.item.dot && !own.item.count}><span class="presence-dot" aria-hidden="true" /></Show>
     </>
   )
-  const nameOf = (t: TabItem) => (t.dot ? [t.label, t.count, t.dot].filter(Boolean).join(", ") : undefined)
+  const nameOf = (t: TabItem) => (t.dot ? [t.label, typeof t.dot === "string" ? 0 : t.count, t.dot].filter(Boolean).join(", ") : undefined)
   const hiddenDots = () => hidden().map(item).filter((t) => t?.dot).map((t) => nameOf(t!))
   // The tab that Tab reaches.
   const stop = () => (item(props.value) ?? props.items.find((t) => !t.disabled))?.id

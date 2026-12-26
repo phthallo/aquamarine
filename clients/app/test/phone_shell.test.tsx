@@ -127,8 +127,8 @@ describe("the phone shell", () => {
       expect(el).not.toBeNull();
       return el!;
     });
-    expect(tab.textContent).toBe("Needs you");
-    expect(tab.querySelector(".presence-dot")).not.toBeNull();
+    expect(tab.textContent).toBe("Needs you 2");
+    expect(tab.querySelector(".presence-dot")).toBeNull();
     expect(root.querySelector(".ai-review-bar")).toBeNull();
     expect(root.querySelector(".mobile-bar .more .badge")).toBeNull();
     dispose();
@@ -286,13 +286,13 @@ describe("the phone shell", () => {
     dispose();
   });
 
-  it("closes the docked tray when its Open shows the note", async () => {
+  it("closes the docked tray when its arrow shows the note", async () => {
     screen(390, 844, "coarse");
     const { root, dispose } = await mount();
     location.hash = "#/tasks";
     await vi.waitFor(() => expect(root.querySelector(".bottom-nav [aria-current]")?.textContent).toContain("Lists"));
     root.querySelector<HTMLElement>(".bottom-nav button[aria-label='Capture']")!.click();
-    [...root.querySelectorAll<HTMLElement>(".docked .tray-head button")].find((b) => b.textContent === "Open")!.click();
+    [...root.querySelectorAll<HTMLElement>(".docked .tray-head button")].find((b) => b.getAttribute("aria-label") === "Open today's note")!.click();
     await vi.waitFor(() => expect(location.hash).toMatch(/^#\/page\//));
     expect(root.querySelector(".app > .today-tray.docked")).toBeNull();
     dispose();

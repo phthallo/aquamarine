@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createRenderEffect, createResource, createSignal, createUniqueId, For, Index, type JSX, lazy, on, onCleanup, onMount, Show, type Signal } from "solid-js";
-import { Camera, Check, ChevronDown, ImagePlus, MessageSquare, Paperclip, Plus, X } from "lucide-solid";
+import { ArrowRight, Camera, Check, ChevronDown, ImagePlus, MessageSquare, Paperclip, Plus, X } from "lucide-solid";
 import { withKeys } from "../shortcuts";
 import { busyLine, groupActions, isSentNotification, sentText } from "../ai_session";
 import { useStore } from "../solid";
@@ -68,6 +68,7 @@ export function DayTray(props: {
   route?: () => string; docked?: boolean; onClose?: () => void; children?: JSX.Element;
   // Docked as a phone's sheet, which system Back and "Open" close.
   sheet?: boolean;
+  hidden?: boolean | undefined;
   // After the box's words are handed to the note, with what settles once
   // they are written and any AI reply to them has ended (the launcher
   // closes then).
@@ -587,7 +588,7 @@ export function DayTray(props: {
   });
 
   return (
-    <section class="today-tray" ref={(el) => { tray = el; watchHeight(el); }} classList={{ docked: props.docked }} hidden={!props.docked && !isToday() && sheetOpen()} aria-label={heading()} data-bottom-chrome={props.docked ? undefined : ""} data-ai-ui={props.docked ? "" : undefined} data-today={isToday() ? "" : undefined} data-open-layer={props.sheet ? "" : undefined}
+    <section class="today-tray" ref={(el) => { tray = el; watchHeight(el); }} classList={{ docked: props.docked }} hidden={props.hidden || (!props.docked && !isToday() && sheetOpen())} aria-label={heading()} data-bottom-chrome={props.docked ? undefined : ""} data-ai-ui={props.docked ? "" : undefined} data-today={isToday() ? "" : undefined} data-open-layer={props.sheet ? "" : undefined}
       // A press that takes the focus from the box brings the bottom bar back
       // while the keyboard is up, and the button moves away before the click.
       onMouseDown={(e) => { if (phone() && (e.target as Element).closest("button, a")) e.preventDefault(); }}
@@ -595,11 +596,11 @@ export function DayTray(props: {
       <h2 class="tray-head">
         {heading()}
         <span class="tray-head-actions">
-          <Show when={page() || isToday()}><Button variant="link" size="sm" class="h-auto p-0" onClick={() => void openNote()}>Open</Button></Show>
+          <IconButton label={`Open ${heading().replace(/^[TY]/, (c) => c.toLowerCase())}`} size="sm" onClick={() => void openNote()}><ArrowRight size={16} aria-hidden="true" /></IconButton>
           <Show when={props.docked}><IconButton label="Close" size="sm" onClick={() => props.onClose?.()}><X size={16} /></IconButton></Show>
         </span>
       </h2>
-      <div class="tray-log" ref={(el) => { log = el; keepEnd(el); watchHeight(el); if (props.docked) wholeLines(el); }} aria-live="polite">
+      <div class="tray-log" ref={(el) => { log = el; keepEnd(el); watchHeight(el); wholeLines(el); }} aria-live="polite">
         {/* Index keeps an opened entry open while the note changes around it. */}
         <Index each={entries()}>{(e) => (
           <Show when={e().message && replyOf(e().message)}

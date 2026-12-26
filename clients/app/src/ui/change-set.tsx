@@ -1,4 +1,4 @@
-import { createComputed, createMemo, createSignal, For, on, Show, type JSX } from "solid-js"
+import { createComputed, createMemo, createSignal, For, on, Show, untrack, type JSX } from "solid-js"
 
 import { TIME_PASSED } from "~/event_times"
 import { allVerb, doneLabel, kindSummary, pastOfAll, summaryText, type Verb } from "~/ai_session"
@@ -60,9 +60,18 @@ export type ChangeSetProps = {
   // False: no rows, as when the one change is the title itself.
   list?: boolean
   trailing?: JSX.Element
+  // The ticks, for a set that is taken off the page and drawn again.
+  kept?: Ticks | undefined
   class?: string
   ref?: (el: HTMLElement) => void
 }
+
+// The changes unticked, and those whose time has been looked at.
+export function createTicks() {
+  const [cleared, setCleared] = createSignal<ReadonlySet<string>>(new Set())
+  return { cleared, setCleared, seen: new Set<string>() }
+}
+export type Ticks = ReturnType<typeof createTicks>
 
 export function ChangeSet(props: ChangeSetProps) {
   const now = useNow()
@@ -79,8 +88,7 @@ export function ChangeSet(props: ChangeSetProps) {
     const ids = withUsers(props.actions, past().map((a) => a.id))
     return proposed().every((a) => ids.has(a.id)) ? [] : [...ids]
   }
-  const [cleared, setCleared] = createSignal<ReadonlySet<string>>(new Set())
-  const seen = new Set<string>()
+  const { cleared, setCleared, seen } = untrack(() => props.kept) ?? createTicks()
   createComputed(on([() => props.actions, ready], ([actions, known]) => {
     const joined = late().filter((id) => !seen.has(id))
     if (known) for (const a of actions) seen.add(a.id)

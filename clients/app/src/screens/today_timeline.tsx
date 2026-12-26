@@ -1,8 +1,9 @@
 import { createEffect, createMemo, createResource, createSignal, For, type JSX, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { SETTLE_MS, taskDay } from "../views/task_day";
 import { blockedMeta, isSnoozed, openBlockers, workingMeta } from "../views/task_meta";
 import { isClosed } from "../task_status";
-import { Bell, CalendarPlus, Flag, Sun, ZoomIn, ZoomOut } from "lucide-solid";
+import { ArrowLeft, ArrowRight, Bell, CalendarPlus, Flag, Sun, ZoomIn, ZoomOut } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -20,9 +21,9 @@ import { attempt, deleteNote, finishTask, type Step, undoable, undoNote, updateW
 import { LoadState } from "./load_state";
 import { ZoneNotice } from "./zone_notice";
 import { DayTray } from "./today_tray";
-import { TodayTray } from "./tray_questions";
+import { questionAnswered, TodayTray } from "./tray_questions";
 import { keptDraft } from "../tray_draft";
-import { questionToShow, refreshNeeds, setTodayTab, todayTab } from "../needs";
+import { countLabel, needsCount, questionToShow, refreshNeeds, setTodayTab, todayTab } from "../needs";
 import { needsWords } from "../needs_words";
 import { tip } from "../ui/tip";
 import { Button } from "../ui/button";
@@ -38,6 +39,7 @@ import { Tabs } from "../ui/tabs";
 import { RelatedStrip } from "./related_strip";
 import { buildTimeline, endOfWeek, minutesOf as lengthOf, pastDay, questions, tookTasks, tooLateForLater, type Question, type Row } from "../today_timeline";
 import { nearestDuration } from "../task_choices";
+import { isTyping, overlayOpen } from "../keys";
 import { fetchBestHours, type BestHours } from "../best_hours";
 import { slippedTasks } from "../views/slipped";
 
@@ -45,8 +47,11 @@ const HOUR = 3_600_000;
 // Hours between the times of an empty day, by how far it is zoomed in.
 const EMPTY_STEPS = [2, 1, 0.5];
 
-// Loaded when the Needs you tab first shows.
-const NeedsYou = lazy(() => import("./needs_you"));
+// Loaded once something waits beside the timeline or the full list opens. A
+// file that can't be loaded (chunks.ts tells) leaves the rest of Today, and is
+// asked for again, which `lazy` can't do.
+const [needsYou, setNeedsYou] = createSignal<typeof import("./needs_you").default>();
+const loadNeedsYou = () => import("./needs_you").then((m) => { setNeedsYou(() => m.default); }, () => {});
 
 // Desktop app only; shows nothing while the activity log is off.
 const TodayActivity = lazy(() => import("../activity_log_view").then((m) => ({ default: m.TodayActivity })));
@@ -92,6 +97,36 @@ function laterToday(store: Store, today: () => string | undefined) {
 
 type PendingRow = { kind: "ai"; at: number; title: string; action: AiAction };
 
+// The height of Today's two columns, or 0 while CSS (styles/app/today.css) has
+// one: the breakpoint is read from it, so that the two can't disagree. One
+// column in a short tile is marked `data-low`. A phone on its side is short
+// and wide, and keeps one.
+function useColumns(el: () => HTMLElement | undefined) {
+  const [height, setHeight] = createSignal(0);
+  createEffect(() => {
+    const node = el();
+    if (!node) return;
+    const read = () => {
+      const short = !!node.closest("[data-tile-short]");
+      node.toggleAttribute("data-low", short && document.documentElement.dataset.phone === "on");
+      const grid = getComputedStyle(node).display === "grid";
+      if (short && !grid) node.toggleAttribute("data-low", true);
+      setHeight(grid ? node.clientHeight || Infinity : 0);
+    };
+    read();
+    // The tile's height decides too (observeTile).
+    document.addEventListener("tilechange", read);
+    onCleanup(() => document.removeEventListener("tilechange", read));
+    if (typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(read);
+    observer.observe(node);
+    onCleanup(() => observer.disconnect());
+  });
+  return height;
+}
+// Columns lower than this have room for one card above the note.
+const TWO_CARDS = 500;
+
 // Today's timeline beside the day's note, with arrows to other days. A
 // past day shows what happened; a later day shows what is planned and the
 // free time left. `at` fixes the clock, for the app preview.
@@ -111,12 +146,46 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
   const needs = () => (store(), needsWords(props.store));
   onMount(() => void refreshNeeds(props.store));
   // Needs you shows on today only, so choosing it on another day goes there.
-  const tab = () => (isToday() ? todayTab() : "timeline");
+  const tab = () => (isToday() && props.at == null ? todayTab() : "timeline");
+  const full = () => tab() === "needs";
+  const count = createMemo(() => needsCount(store()));
+  const [columns, setColumns] = createSignal<HTMLElement>();
+  const height = useColumns(columns);
+  const wide = createMemo(() => height() > 0);
+  const room = createMemo(() => (height() < TWO_CARDS ? 1 : 2));
+  const [undoing, setUndoing] = createSignal(false);
+  const beside = () => wide() && !full();
+  const loaded = createMemo((was: boolean) => was || full() || (beside() && isToday() && count() > 0), false);
+  const load = () => { if (loaded() && !needsYou()) void loadNeedsYou(); };
+  createEffect(on([loaded, full], load));
+  window.addEventListener("online", load);
+  onCleanup(() => window.removeEventListener("online", load));
+  const answering = createMemo(() => !!questionAnswered(store()));
+  const openList = () => { setTodayTab("needs"); setOffset(0); };
+  let title1!: HTMLHeadingElement;
+  let arrow: HTMLButtonElement | undefined;
+  let backArrow: HTMLButtonElement | undefined;
+  const back = () => {
+    setTodayTab("timeline");
+    (arrow?.isConnected ? arrow : title1).focus();
+  };
   createEffect(() => { if (questionToShow()) setOffset(0); });
+  // The list has its own Escape once it has loaded (needs_you.tsx).
+  createEffect(() => {
+    if (!full() || !wide() || needsYou()) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.shiftKey || e.defaultPrevented || isTyping(e.target) || overlayOpen()) return;
+      if (e.target !== document.body && !columns()?.closest(".page")?.contains(e.target as Node)) return;
+      e.preventDefault();
+      back();
+    };
+    document.addEventListener("keydown", onKey);
+    onCleanup(() => document.removeEventListener("keydown", onKey));
+  });
   return (
     <>
       <header class="tl-head">
-        <h1 classList={{ "repeats-bar": isToday() }}>{title()}</h1><span class="sub">{fmtDate(localDay(date()))}</span>
+        <h1 ref={title1} tabindex="-1" classList={{ "repeats-bar": isToday() }}>{title()}</h1><span class="sub">{fmtDate(localDay(date()))}</span>
         <Show when={isToday() && store().today}>{(d) => <QuestionLink store={props.store} overdue={d().overdue || []} dismissed={dismissed()} dismiss={(id) => setDismissed(new Set([...dismissed(), id]))} restore={(id) => setDismissed(new Set([...dismissed()].filter((d) => d !== id)))} />}</Show>
         <div class="actions tl-head-menu">
           <OverflowMenu actions={props.actions(date(), isToday())} />
@@ -126,13 +195,14 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
         </div>
       </header>
       <ZoneNotice store={props.store} />
-      <Tabs id="today-tab" label="Today" panel={() => "today-panel"} value={tab()} onChange={(id) => { setTodayTab(id); if (id === "needs") setOffset(0); }}
-        items={[{ id: "timeline", label: "Timeline", icon: Sun }, { id: "needs", label: "Needs you", icon: Bell, dot: needs() }]} />
       <Show when={store().today} fallback={<LoadState error={store().error} retry={() => props.store.refresh()} />}>
-        <div class="today-timeline" data-past={offset() < 0 ? "" : undefined}>
-          <section class="tl-main" id="today-panel" role="tabpanel" aria-labelledby={`today-tab-${tab()}`}>
+        <Show when={!wide()}>
+          <Tabs id="today-tab" label="Today" panel={(id) => (id === "needs" ? "today-needs" : "today-panel")} value={tab()} onChange={(id) => (id === "needs" ? openList() : setTodayTab(id))}
+            items={[{ id: "timeline", label: "Timeline", icon: Sun }, { id: "needs", label: "Needs you", icon: Bell, count: countLabel(count()), dot: needs() }]} />
+        </Show>
+        <div class="today-timeline" ref={setColumns} data-past={offset() < 0 ? "" : undefined} data-needs={full() ? "" : undefined}>
+          <section class="tl-main" id="today-panel" hidden={full()} {...(wide() ? { "aria-label": "Timeline" } : { role: "tabpanel", "aria-labelledby": "today-tab-timeline" })}>
             <Switch>
-              <Match when={tab() === "needs"}><Suspense><NeedsYou store={props.store} nav={props.nav} /></Suspense></Match>
               <Match when={isToday()}>
                 <TodayTimeline store={props.store} nav={props.nav} dismissed={dismissed()} later={later} at={props.at} best={props.best} />
               </Match>
@@ -140,9 +210,23 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
               <Match when={offset() > 0}><OtherDay store={props.store} nav={props.nav} date={date()} past={false} /></Match>
             </Switch>
           </section>
+          <section class="tl-needs" id="today-needs" hidden={!full() && !(wide() && (count() || (isToday() && undoing())))} {...(wide() ? { "aria-labelledby": "today-needs-title" } : { role: "tabpanel", "aria-labelledby": "today-tab-needs" })}>
+            <Show when={wide()}>
+              <div class="tl-needs-head">
+                <Show when={full()}><IconButton label="Back to the timeline" ref={(el) => { backArrow = el; }} onClick={back}><ArrowLeft size={16} aria-hidden="true" /></IconButton></Show>
+                <h2 id="today-needs-title">Needs you<Show when={!full() && count()}>{" "}<span class="count">{countLabel(count())}</span></Show></h2>
+                <Show when={!full()}><IconButton label="Open Needs you" size="sm" ref={(el) => { arrow = el; }} onClick={() => { openList(); backArrow?.focus(); }}><ArrowRight size={16} aria-hidden="true" /></IconButton></Show>
+              </div>
+            </Show>
+            <Show when={loaded() && needsYou()}>{(NeedsYou) => (
+              <div class="tl-needs-list" hidden={!full() && !(wide() && isToday())}>
+                <Suspense><Dynamic component={NeedsYou()} store={props.store} nav={props.nav} compact={beside() ? room() : undefined} hidden={!full() && !(wide() && isToday())} back={wide() ? back : undefined} undoing={setUndoing} /></Suspense>
+              </div>
+            )}</Show>
+          </section>
           <Show when={date()} keyed>{(d) => (
             <Show when={isToday()} fallback={<DayTray store={props.store} nav={props.nav} date={d} offset={offset()} draft={draft()} />}>
-              <TodayTray store={props.store} nav={props.nav} date={d}><LaterLine store={props.store} later={later} /></TodayTray>
+              <TodayTray store={props.store} nav={props.nav} date={d} hidden={full() && !answering()}><LaterLine store={props.store} later={later} /></TodayTray>
             </Show>
           )}</Show>
         </div>

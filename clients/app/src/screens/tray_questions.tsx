@@ -9,19 +9,18 @@ import { todayDraft } from "../tray_draft";
 import { DayTray, type TrayAnswer } from "./today_tray";
 import type { Nav } from "./shell";
 
+// The question the box answers. One withdrawn or replaced meanwhile ends the
+// answer, because this looks it up and does not trust the picked ids.
+export function questionAnswered(store: Store) {
+  const p = trayAnswering();
+  return (p && hostFor(store)?.trayRows(store.today?.date ?? "").find((r) => r.extensionId === p.extensionId && r.id === p.id)) || null;
+}
+
 // Today's tray. Needs you lists the questions extensions offer; Answer there
 // turns this box to the question.
-export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page" | "ai"> & Partial<Pick<Nav, "open">>; date: string; children?: JSX.Element }) {
+export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page" | "ai"> & Partial<Pick<Nav, "open">>; date: string; hidden?: boolean; children?: JSX.Element }) {
   const store = useStore(props.store);
-  const host = () => (store(), hostFor(props.store));
-  const today = () => store().today?.date ?? "";
-  const rows = () => host()?.trayRows(today()) ?? [];
-  // A question withdrawn or replaced while it is being answered ends the
-  // answer, because the box follows this memo and not the picked ids.
-  const offer = createMemo(() => {
-    const p = trayAnswering();
-    return (p && rows().find((r) => r.extensionId === p.extensionId && r.id === p.id)) || null;
-  });
+  const offer = createMemo(() => questionAnswered(store()));
   const draft = todayDraft(props.store);
   let sending = false;
   const answer = createMemo((): TrayAnswer | null => {
@@ -46,7 +45,7 @@ export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | 
     };
   });
   return (
-    <DayTray store={props.store} nav={props.nav} date={props.date} offset={0} draft={draft()} answer={answer()}>
+    <DayTray store={props.store} nav={props.nav} date={props.date} offset={0} draft={draft()} answer={answer()} hidden={props.hidden}>
       {props.children}
     </DayTray>
   );

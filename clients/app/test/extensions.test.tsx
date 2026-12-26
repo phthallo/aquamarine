@@ -48,6 +48,8 @@ import spec from "../src/extensions/spec.json";
 import { ExtensionSources, Extensions } from "../src/screens/settings/extensions";
 import { TodayTray } from "../src/screens/tray_questions";
 import NeedsYou from "../src/screens/needs_you";
+import { TimelineScreen } from "../src/screens/today_timeline";
+import { setTodayTab } from "../src/needs";
 import { watchAutoEnable } from "../src/extensions/auto_enable";
 import { Notifications } from "../src/screens/notifications";
 import { CollectionEncryption } from "../src/screens/settings/collection_encryption";
@@ -1706,6 +1708,23 @@ describe("the aquamarine object", () => {
       vi.setSystemTime(day(4));
       const tomorrow = await launch(store);
       await vi.waitFor(() => expect(asked(store, tomorrow)).toEqual(["What city or town do you live in?"]));
+    });
+
+    it("shows the note under the Needs you tab only while its box answers a question", async () => {
+      const { store } = await personal();
+      const el = document.body.appendChild(document.createElement("div"));
+      setTodayTab("needs");
+      const dispose = render(() => <TimelineScreen store={store} nav={{ go: vi.fn(), task: vi.fn(), page: vi.fn() } as unknown as Nav} actions={() => []} />, el);
+      onTestFinished(() => { dispose(); el.remove(); setTodayTab("timeline"); });
+      const answer = await vi.waitFor(() => el.querySelector<HTMLButtonElement>(".needs-card[data-extension=personal] button[data-key=a]") ?? Promise.reject(new Error("no question")));
+      const note = el.querySelector<HTMLElement>(".today-tray")!;
+      expect(note.hidden).toBe(true);
+      answer.click();
+      expect(note.hidden).toBe(false);
+      const box = note.querySelector("textarea")!;
+      expect(document.activeElement).toBe(box);
+      fireEvent.keyDown(box, { key: "Escape" });
+      expect(note.hidden).toBe(true);
     });
 
     it("after the first week asks one a week", async () => {

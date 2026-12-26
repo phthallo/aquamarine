@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, onTestFinished, beforeEach, afterEach } from "vitest";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
@@ -149,6 +150,24 @@ describe("A reply in Needs you", () => {
     await wait(5100);
     expect(page.sends).toHaveLength(1);
     expect(note()!.textContent).toBe("Sent to Priya in #studio");
+  });
+
+  it("shows the notice of a wait while the timeline hides the card, and takes it back with the card", async () => {
+    const page = await open(() => page.sent());
+    page.leave();
+    const [hidden, setHidden] = createSignal(false);
+    onTestFinished(render(() => <NeedsYou store={page.store} nav={{ go: vi.fn() } as unknown as Nav} hidden={hidden()} />, page.el));
+    await vi.waitFor(() => expect(button(page.el, "Send").disabled).toBe(false));
+    button(page.el, "Send").click();
+    await wait(1000);
+    expect(note()).toBeNull();
+    setHidden(true);
+    await wait(0);
+    expect(note()!.textContent).toBe("Sending to Priya in #studio" + "Undo");
+    setHidden(false);
+    await wait(0);
+    expect(note()?.textContent ?? "").toBe("");
+    button(page.el, "Undo").click();
   });
 
   it("keeps the notice's Undo through Escape and other notices, for the whole wait", async () => {
