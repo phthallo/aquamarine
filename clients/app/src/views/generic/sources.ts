@@ -184,7 +184,7 @@ function eventSource(store: Store, nav: Nav, view: Accessor<SavedView>, from: Ac
 const RECORD_PAGE = 500;
 const RECORD_LIMIT = 5000;
 
-async function allRecords(store: Store, extensionId: string, collection: string) {
+export async function allRecords(store: Store, extensionId: string, collection: string) {
   const host = hostFor(store);
   if (!host) return [];
   const out = [];

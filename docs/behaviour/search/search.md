@@ -32,9 +32,10 @@ Leaving the box empty, with no filter chosen, shows no results. Instead it shows
 
 - one chip for each of the Filter choices "Only notes", "Open tasks", "Changed this week" and "Archived", which applies that filter as the Filter menu does;
 - "Recent": the last 8 notes and tasks opened on this device that are still there (archived notes and deleted records drop out);
-- "Searches": the last 5 searches on this device whose results were opened, by click or Enter. Clicking one searches it again.
+- "Searches": the last 5 searches on this device whose results were opened, by click or Enter. Clicking one searches it again;
+- "Unanswered": the last 20 questions that Ask had no answer to ([ask](ask.md)).
 
-Both lists are kept per server and workspace on this device and never sent. Where notes are encrypted, the searches are kept in memory only, so they last until the window closes. With nothing recent, only the chips show. Opening and leaving does nothing else.
+These lists are kept per server and workspace on this device and never sent. Where notes are encrypted, the searches and questions are kept in memory only, so they last until the window closes. With nothing recent, only the chips show. Opening and leaving does nothing else.
 
 ### Becoming extended
 
@@ -97,7 +98,7 @@ A result opens as any navigation does: a plain click waits out the double-click 
 
 **Other devices and members.** Everyone in the workspace searches the same records.
 
-**History and undo.** The last searches and opened notes and tasks are kept on this device only (see Ending at once).
+**History and undo.** The last searches, unanswered questions and opened notes and tasks are kept on this device only (see Ending at once).
 
 **Containers.** Search covers the current workspace only.
 

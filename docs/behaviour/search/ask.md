@@ -15,15 +15,17 @@ stateDiagram-v2
     [*] --> Box
     Box --> Asking: Ask button
     Asking --> Answer: server answers
+    Asking --> NoAnswer: notes do not cover it, or nothing matched
     Asking --> NotSetUp: server refuses with 403
-    Asking --> Failed: error, nothing matched, or unreachable
+    Asking --> Failed: error or unreachable
     Answer --> Box: new text or filter
+    NoAnswer --> Box: new text or filter
     NotSetUp --> NotSetUp: stays until the screen is rebuilt
 ```
 
 ### Starting
 
-The Ask button shows only when the member's "Use AI" is on and the member has a model. The screen reads this from `/settings/ask` and reads it again when the device is back online. When "Use AI" is on and the member has no model, typing in the search box shows the line "Set up a model to get answers." with the link "Settings, Models" (`#/settings/models-and-tools/models`). When "Use AI" is off, neither the button nor the line shows. Pressing the button with text asks. The button is disabled when the box is empty, while a question is in flight and while the device is offline, where its tooltip reads "Asking needs the server". Enter never asks: it opens the first result, or does nothing when there are none ([search](search.md)).
+The Ask button shows only when the member's "Use AI" is on and the member has a model. The screen reads this from `/settings/ask` and reads it again when the device is back online. When "Use AI" is on and the member has no model, typing in the search box shows the line "Set up a model to get answers." with the link "Settings, Models" (`#/settings/models-and-tools/models`). When "Use AI" is off, neither the button nor the line shows. Pressing the button with text asks. Pressing a question under "Unanswered" asks it again (see Finishing); pressed with the keyboard, focus goes to the search box. The button is disabled when the box is empty, while a question is in flight and while the device is offline, where its tooltip reads "Asking needs the server". Enter never asks: it opens the first result, or does nothing when there are none ([search](search.md)).
 
 ### Ending at once
 
@@ -31,19 +33,21 @@ An empty box does nothing.
 
 ### Becoming extended
 
-While the server works the button shows "Asking". Typing again is allowed and does not cancel the question; the answer shows when it arrives, even for text that has changed since.
+While the server works the button shows "Asking". Typing again is allowed and does not cancel the question; the answer shows when it arrives, even for text that has changed since. When a second question is asked from "Unanswered" meanwhile, only its answer shows, and the first still counts for the unanswered questions. When the same question is asked twice, a reply to the older one that arrives after the newer one's is ignored.
 
 ### While extended
 
-The server chooses at most 8 active notes that share a word with the question, best match first, in the order that the assistant's `search` uses ([search](search.md)). Common words such as "the" and "what" don't count. Only the first 2,000 characters of a question are searched for; the model gets all of it. Archived notes, folders and sections are not used. A canvas is matched and sent by the text of its cards, group labels and connection labels, never its JSON. A note longer than 6000 characters is cut to that: the passages that match the question best are kept, then the note's start, with "…" where text was left out. If no note matches, nothing is sent to the model. A sealed note's text is not readable on the server, so in an encrypted workspace it adds nothing ([privacy model](../../privacy-model.md)). The model is told to use only the notes given and to name them in square brackets. The answering model is the one set as `ask_model` when it is one of the member's own models; otherwise it is the one chosen under "Models" (the selected one, or the oldest). The request streams from the provider, so a long answer fails only when the provider stops sending, not after a fixed time.
+The server chooses at most 8 active notes that share a word with the question, best match first, in the order that the assistant's `search` uses ([search](search.md)). Common words such as "the" and "what" don't count. Only the first 2,000 characters of a question are searched for; the model gets all of it. Archived notes, folders and sections are not used. A canvas is matched and sent by the text of its cards, group labels and connection labels, never its JSON. A note longer than 6000 characters is cut to that: the passages that match the question best are kept, then the note's start, with "…" where text was left out. If no note matches, nothing is sent to the model. A sealed note's text is not readable on the server, so in an encrypted workspace it adds nothing ([privacy model](../../privacy-model.md)). The model is told to use only the notes given and to name them in square brackets. When they don't cover the question it writes a fixed marker, `AQUAMARINE_NOT_IN_NOTES`, alone on the first line. The server takes the marker out of the text and answers `unanswered: true`. The marker also counts in bold, italics or backticks, and with text after it on its line; that text is kept and the marks around the marker are not. A reply with nothing but the marker shows "Your notes don't answer this." Without the marker, or with one that is misspelt or later in the reply, the question counts as answered. The marker is also taken out of the notes and the question before they are sent, so a note that holds it can't have it repeated. The answering model is the one set as `ask_model` when it is one of the member's own models; otherwise it is the one chosen under "Models" (the selected one, or the oldest). The request streams from the provider, so a long answer fails only when the provider stops sending, not after a fixed time.
 
 ### Finishing
 
-The answer shows as formatted text above the search results, which stay visible under it. It is Markdown, shown without remote images. Under "Sources" the notes used are listed; clicking one opens it as in [search](search.md). Any change to the text or filters clears the answer.
+The answer shows as formatted text above the search results, which stay visible under it. When nothing matched the search, "Nothing matches" is hidden while an answer shows. It is Markdown, shown without remote images. Under "Sources" the notes used are listed; clicking one opens it as in [search](search.md). Any change to the text or filters clears the answer.
 
-When nothing in the notes matched, the server answers 422 "Nothing in your notes matched." and the screen shows that message in place of an answer. The server's note list is not shown.
+**No answer.** When the notes don't cover the question, the model's words show with the notes it read under "Closest notes" in place of "Sources". When nothing in the notes matched, the server answers 422 "Nothing in your notes matched." with `unanswered: true`, and that message shows in place of an answer, with no notes. Below either, "Linked people" lists at most 3 people from the People extension: those the question names, then those the notes read link to. Archived people are left out, and a name that is only written in a note, not linked, doesn't count. They are found on this device, so encrypted people and notes count too. A heading with nothing under it is not shown.
 
-When the member's "Use AI" is off, the server answers 403 "Turn on Use AI in Settings > Behaviour first."; when the member has no model, it answers 403 "Set up a model to get answers." On a 403 the screen reads `/settings/ask` again, so the Ask button goes away and the line "Set up a model to get answers." shows if it applies. This happens only when the setting changed after the screen read it, because the button is otherwise not shown. A blank question is refused with 422 "Ask something first." A person can ask at most 20 questions a minute; past that the server answers 429 and the screen shows "Too many questions. Try again in a minute." Other failures show the provider's message in place of the answer, worded as in the AI bar, for example "<name> rejected the key." The question and answer are not kept; leaving the screen loses them.
+**Unanswered questions.** A question with no answer is kept on this device, at most 20 for each server and workspace, newest first, the same words in any case once. It is kept as the last searches are ([search](search.md)): never sent, and in memory only where notes are encrypted. Before anything is typed, Search lists them under "Unanswered". Pressing one asks it again. "Start a note" on its row opens a new note titled with the question; a title is cut to 200 characters, and the note then holds the whole question. "Remove" takes it off the list, with Undo, and focus goes to "Remove" in the next row, or in the row before when it was the last. When the list is empty, focus goes to the search box after a removal with the keyboard. A question also leaves the list when it is answered. Offline, or without a model or "Use AI", the rows show but can't be pressed; the two actions still work. An error, a refusal or a failed model neither adds nor removes a question.
+
+When the member's "Use AI" is off, the server answers 403 "Turn on Use AI in Settings > Behaviour first."; when the member has no model, it answers 403 "Set up a model to get answers." On a 403 the screen reads `/settings/ask` again, so the Ask button goes away and the line "Set up a model to get answers." shows if it applies. This happens only when the setting changed after the screen read it, because the button is otherwise not shown. A blank question is refused with 422 "Ask something first." A person can ask at most 20 questions a minute; past that the server answers 429 and the screen shows "Too many questions. Try again in a minute." Other failures show the provider's message in place of the answer, worded as in the AI bar, for example "<name> rejected the key." The answer is not kept; leaving the screen loses it.
 
 ## Modifiers
 
@@ -63,8 +67,8 @@ When the member's "Use AI" is off, the server answers 403 "Turn on Use AI in Set
 |---|---|---|
 | Escape | No handler. | No handler. |
 | Click outside | No effect. | No effect. |
-| Navigate away | Screen closes; answer lost. | The request may finish on the server; the answer is not shown. |
-| Switch workspace | Rebuilt. | Same. |
+| Navigate away | Screen closes; answer lost. | The request may finish on the server; the answer is not shown, but a question with no answer is kept. |
+| Switch workspace | Rebuilt. | Rebuilt. The answer is dropped: neither workspace shows it or keeps the question. |
 | Window hidden or closed | No effect. | The answer is lost on close. |
 | Server unreachable | Cannot ask. | An error shows. |
 | Signed out | Returns to sign-in. | Same. |
@@ -79,11 +83,11 @@ When the member's "Use AI" is off, the server answers 403 "Turn on Use AI in Set
 
 **Encryption.** Sealed notes do not reach the model.
 
-**Offline and sync.** Needs the server.
+**Offline and sync.** Needs the server. The unanswered questions are on this device and show offline.
 
 **Other devices and members.** No shared history.
 
-**History and undo.** Nothing is kept, no undo.
+**History and undo.** Only questions with no answer are kept, on this device. Removing one can be undone.
 
 **Containers.** Current workspace only.
 
@@ -93,7 +97,7 @@ When the member's "Use AI" is off, the server answers 403 "Turn on Use AI in Set
 
 **Publishing.** No interaction.
 
-**Extensions.** No interaction.
+**Extensions.** "Linked people" come from People while it is on.
 
 **AI and MCP.** Ask uses the member's models from "Models" ([models and servers](../ai/models-and-servers.md)), the same ones as the AI bar, with the same provider error messages.
 
@@ -104,12 +108,12 @@ When the member's "Use AI" is off, the server answers 403 "Turn on Use AI in Set
 ## Edge cases
 
 - Ask sends note text to the member's chosen model provider whenever it is on.
-- A long question can match nothing because one of its words is in no note, even when other words match. Wording that differs from the note's ("cost" for "pricing") does not match. The user then sees the 422 message, not an answer.
+- A long question can match nothing because one of its words is in no note, even when other words match. Wording that differs from the note's ("cost" for "pricing") does not match. The user then sees the 422 message, not an answer, and the question is kept as unanswered.
 - Several questions in a row each spend the member's own key; the limit is 20 a minute per person.
 
 ## Open questions and verification
 
 - Not confirmed: what a sealed note contributes to the notes the server picks.
-- Kept tests: `clients/app/test/search.test.tsx` "does nothing on Enter when nothing matches"; "offers Ask only on a model of the member's own, and says where to add one while Use AI is on"; "keeps the results under an answer from the Ask button". Server, `crates/aquamarine-contract/tests/cases/ai.rs`: `ai/ask-key-moves-to-owner`; `ai/ask-own-model` (including the two 403 refusals and the 422 when nothing matches). The settings page is owned by [search answers](../settings/search-answers.md).
+- Kept tests: `clients/app/test/search.test.tsx` "does nothing on Enter when nothing matches"; "offers Ask only on a model of the member's own, and says where to add one while Use AI is on"; "keeps the results under an answer from the Ask button"; "says nothing matches when there is no answer, and not under one"; the group "questions Ask can't answer". `clients/app/test/offline_keys.test.ts` "keeps unanswered for the session…"; "keeps the 20 newest unanswered questions…"; "takes a removed question off storage…". Server, `ask.rs` "only_a_first_line_that_starts_with_the_marker_says_unanswered"; `crates/aquamarine-contract/tests/cases/ai.rs`: `ai/ask-key-moves-to-owner`; `ai/ask-own-model` (including the two 403 refusals and the 422 when nothing matches); `ai/ask-says-unanswered`. The settings page is owned by [search answers](../settings/search-answers.md).
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

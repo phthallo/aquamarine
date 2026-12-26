@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { searchScreen } from "../src/screens/search";
 import type { Nav } from "../src/screens/shell";
-import type { AskSettings, SearchResults } from "../src/types";
+import type { Answer, AskSettings, Page, SearchResults } from "../src/types";
+import type { ExtensionHost } from "../src/extensions/host";
+import { ApiError } from "../src/api";
+import { registerHost } from "../src/extensions/hosts";
+import { watchFocus } from "../src/focus_return";
 import { noteOpened } from "../src/recent";
+import { noteUnanswered, unansweredQuestions } from "../src/searches";
 import snippetCases from "../../../crates/aquamarine-server/src/routes/snippet_cases.json";
 
 const none: SearchResults = { query: "", pages: [], tasks: [], projects: [], routines: [], events: [], records: [] };
@@ -18,7 +23,7 @@ async function open(results: Partial<SearchResults>, ask_settings: AskSettings =
   await store.refresh();
   const search = vi.spyOn(store, "search").mockImplementation(async (query) => ({ ...none, query, ...results }));
   vi.spyOn(store.api, "askSettings").mockResolvedValue(ask_settings);
-  const ask = vi.spyOn(store.api, "ask").mockResolvedValue({ answer: "Thursday.", sources: [] });
+  const ask = vi.spyOn(store.api, "ask").mockResolvedValue({ answer: "Thursday.", sources: [], unanswered: false });
   const nav = { page: vi.fn(), task: vi.fn(), go: vi.fn(), open: vi.fn() };
   const screen = searchScreen(store, nav as unknown as Nav);
   document.body.append(screen.el);
@@ -162,7 +167,6 @@ describe("search", () => {
   });
 
   it("keeps the results under an answer from the Ask button", async () => {
-
     const page = { id: "p1", title: "Review notes", updated_at: "2026-11-01T10:00:00Z" };
     const { screen, type } = await open({ pages: [page] as SearchResults["pages"] });
     type("review");
@@ -171,5 +175,191 @@ describe("search", () => {
     await vi.waitFor(() => expect(screen.el.querySelector(".ask-answer")?.textContent).toContain("Thursday."));
     expect(screen.el.querySelector(".page-row .title")?.textContent).toBe("Review notes");
     screen.dispose!();
+  });
+
+  it("says nothing matches when there is no answer, and not under one", async () => {
+    const { screen, ask, type } = await open({});
+    const says = () => screen.el.querySelector(".search-results")!.textContent;
+    const submit = () => screen.el.querySelector<HTMLButtonElement>("button[type=submit]")!.click();
+    type("review");
+    await vi.waitFor(() => expect(says()).toContain("Nothing matches"));
+    submit();
+    await vi.waitFor(() => expect(screen.el.querySelector(".ask-answer")).not.toBeNull());
+    expect(says()).toBe("");
+    ask.mockRejectedValue(new ApiError(422, "Local rejected the key."));
+    submit();
+    await vi.waitFor(() => expect(says()).toContain("Nothing matches"));
+    screen.dispose!();
+  });
+});
+
+describe("questions Ask can't answer", () => {
+  const PEOPLE: [string, Record<string, unknown>][] = [
+    ["maya", { name: "Maya Chen" }], ["omar", { name: "Omar Haddad", nickname: "Oz" }], ["lena", { name: "Lena Fischer" }], ["ravi", { name: "Ravi Nair" }], ["old", { name: "Edith Old", archived: true }]
+  ];
+  // More people than the server lists at once, the ones above last.
+  const LISTED = [...Array.from({ length: 500 }, (_, i): [string, Record<string, unknown>] => [`p${i}`, { name: `Person ${i}` }]), ...PEOPLE];
+  const link = (id: string) => `[@Someone](aquamarine:people/${id})`;
+  const unanswered = (bodies: string[] = []): Answer => ({ answer: "The notes do not say.", sources: bodies.map((_, i) => ({ id: `n${i}`, title: `Note ${i}`, icon: null })), unanswered: true });
+  const noMatch = new ApiError(422, "Nothing in your notes matched.", { error: "Nothing in your notes matched.", sources: [], unanswered: true });
+
+  async function begin(kept: string[] = []) {
+    localStorage.clear();
+    const s = await open({});
+    onTestFinished(() => { s.screen.dispose!(); s.screen.el.remove(); });
+    registerHost(s.store, { collectionRecords: async (_: string, __: string, { limit, offset }: { limit: number; offset: number }) => LISTED.slice(offset, offset + limit).map(([id, data]) => ({ id, data })), views: () => [] } as unknown as ExtensionHost);
+    for (const q of [...kept].reverse()) noteUnanswered(s.store, q);
+    const button = () => s.screen.el.querySelector<HTMLButtonElement>("button[type=submit]");
+    await vi.waitFor(() => expect(button()).not.toBeNull());
+    const submit = () => s.screen.el.querySelector("form")!.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
+    const rows = () => section(s.screen.el, "Unanswered");
+    const press = (label: string) => s.screen.el.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+    return { ...s, button, submit, rows, press };
+  }
+  // A reply that comes when the test says.
+  function later() {
+    let answer!: (a: Answer) => void;
+    const reply = new Promise<Answer>((done) => (answer = done));
+    return { reply, answer };
+  }
+
+  it.each<[string, Answer | Error, string[]]>([
+    ["the notes don't cover it", unanswered(["x"]), ["When is the fair?", "other"]],
+    ["no note matched", noMatch, ["When is the fair?", "other"]],
+    ["it is answered", { answer: "Friday.", sources: [], unanswered: false }, ["other"]],
+    ["the model fails", new ApiError(422, "Local rejected the key.", { sources: [{ id: "n0" }] }), ["other", "WHEN is the fair?"]],
+    ["Use AI is off", new ApiError(403, "Turn on Use AI"), ["other", "WHEN is the fair?"]],
+    ["there were too many questions", new ApiError(429, "Too many questions."), ["other", "WHEN is the fair?"]],
+    ["the server can't be reached", new ApiError(0, "Can't reach the server."), ["other", "WHEN is the fair?"]]
+  ])("keeps, moves or drops the question when %s", async (_, reply, kept) => {
+    const { store, ask, type, submit, button } = await begin(["other", "WHEN is the fair?"]);
+    if (reply instanceof Error) ask.mockRejectedValue(reply);
+    else ask.mockResolvedValue(reply);
+    type(" When is the fair? ");
+    submit();
+    await vi.waitFor(() => expect(button()?.textContent).not.toBe("Asking"));
+    expect(ask).toHaveBeenCalledWith("When is the fair?");
+    expect(unansweredQuestions(store)).toEqual(kept);
+  });
+
+  it.each<[string, string, string[] | ApiError, string[] | null, string[] | null]>([
+    ["those the question names, then those the notes link, 3 at most", "What did oz say?", [`${link("lena")} and ${link("omar")}`, `${link("ravi")} ${link("maya")}`], ["Note 0", "Note 1"], ["Omar Haddad", "Lena Fischer", "Ravi Nair"]],
+    ["none who is archived, deleted or only named in a note", "When is it?", [`Maya Chen ${link("old")} ${link("gone")}`], ["Note 0"], null],
+    ["those the question names when no note matched", "Where does Maya live?", noMatch, null, ["Maya Chen"]],
+    ["no heading when there is nobody", "When is it?", noMatch, null, null]
+  ])("heads what is near a question with no answer, linked people: %s", async (_, question, notes, closest, people) => {
+    const { screen, store, ask, type, submit } = await begin();
+    if (notes instanceof ApiError) ask.mockRejectedValue(notes);
+    else {
+      ask.mockResolvedValue(unanswered(notes));
+      vi.spyOn(store, "loadPage").mockImplementation(async (id) => ({ id, title: id, body: notes[Number(id.slice(1))], tags: [], links: [] }) as Page);
+    }
+    type(question);
+    submit();
+    await vi.waitFor(() => expect(screen.el.querySelector(".ask-answer")).not.toBeNull());
+    await vi.waitFor(() => expect(section(screen.el, "Linked people")).toEqual(people));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(section(screen.el, "Linked people")).toEqual(people);
+    expect(section(screen.el, "Closest notes")).toEqual(closest);
+    expect(section(screen.el, "Sources")).toBeNull();
+  });
+
+  it("keeps and shows nothing of a reply that comes after a workspace switch", async () => {
+    const { screen, store, ask, type, submit } = await begin();
+    const { reply, answer } = later();
+    ask.mockReturnValue(reply);
+    type("When is the fair?");
+    submit();
+    await store.switchWorkspace("a2");
+    answer(unanswered(["x"]));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(unansweredQuestions(store)).toEqual([]);
+    expect(screen.el.querySelector(".ask-answer")).toBeNull();
+    expect(JSON.stringify({ ...localStorage })).not.toContain("fair");
+  });
+
+  it("asks once for two quick presses, and shows the newest of two questions while it keeps both", async () => {
+    const { screen, store, ask, type, submit } = await begin(["second?"]);
+    const [first, second] = [later(), later()];
+    ask.mockReturnValueOnce(first.reply).mockReturnValueOnce(second.reply);
+    type("first?");
+    submit();
+    submit();
+    expect(ask).toHaveBeenCalledTimes(1);
+    type("");
+    [...screen.el.querySelectorAll<HTMLElement>(".question-row .title")][0].click();
+    expect(ask.mock.calls).toEqual([["first?"], ["second?"]]);
+    second.answer({ ...unanswered(), answer: "Nothing on the second." });
+    await vi.waitFor(() => expect(screen.el.querySelector(".ask-answer")?.textContent).toContain("Nothing on the second."));
+    first.answer({ ...unanswered(), answer: "Nothing on the first." });
+    await vi.waitFor(() => expect(unansweredQuestions(store)).toEqual(["first?", "second?"]));
+    expect(screen.el.querySelector(".ask-answer")?.textContent).toContain("Nothing on the second.");
+  });
+
+  it("ignores a reply that comes after the reply to the same question asked later", async () => {
+    const { screen, store, ask, type } = await begin(["When is the fair?"]);
+    const [older, newer] = [later(), later()];
+    ask.mockReturnValueOnce(older.reply).mockReturnValueOnce(newer.reply);
+    for (let i = 0; i < 2; i++) {
+      type("");
+      screen.el.querySelector<HTMLElement>(".question-row .page-row")!.click();
+    }
+    expect(ask).toHaveBeenCalledTimes(2);
+    newer.answer({ answer: "Friday.", sources: [], unanswered: false });
+    await vi.waitFor(() => expect(unansweredQuestions(store)).toEqual([]));
+    older.answer(unanswered(["x"]));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(unansweredQuestions(store)).toEqual([]);
+  });
+
+  it("lists them before anything is typed, without the asking while offline or with no model", async () => {
+    const { screen, store, type, rows } = await begin(["متى المعرض؟", "When is the fair?"]);
+    expect(rows()).toEqual(["متى المعرض؟", "When is the fair?"]);
+    expect(screen.el.querySelectorAll("button.page-row")).toHaveLength(2);
+    expect(screen.el.querySelector(".question-row .name")!.getAttribute("dir")).toBe("auto");
+    type("x");
+    expect(rows()).toBeNull();
+    type("");
+    store.offline = true;
+    store.changed();
+    await vi.waitFor(() => expect(screen.el.querySelectorAll("button.page-row")).toHaveLength(0));
+    expect(rows()).toHaveLength(2);
+    expect(screen.el.querySelectorAll(".question-row .icon-btn")).toHaveLength(4);
+  });
+
+  it.each<[string, string[], string, string]>([
+    ["Remove in the row after it", ["one?", "two?", "three?"], "Remove: two?", "Remove: three?"],
+    ["Remove in the row before the last", ["one?", "two?"], "Remove: two?", "Remove: one?"],
+    ["the search box from the only row", ["one?"], "Remove: one?", "Search"]
+  ])("removes one with Undo, back in its place, and moves focus to %s", async (_, kept, pressed, focused) => {
+    const { press, rows } = await begin(kept);
+    onTestFinished(watchFocus());
+    press(pressed).focus();
+    press(pressed).click();
+    expect(rows() ?? []).toEqual(kept.filter((q) => pressed !== `Remove: ${q}`));
+    await vi.waitFor(() => expect(document.activeElement).toBe(press(focused)));
+    [...document.querySelectorAll<HTMLButtonElement>("#note button")].find((b) => b.textContent === "Undo")!.click();
+    await vi.waitFor(() => expect(rows()).toEqual(kept));
+  });
+
+  it("moves focus to the search box when a question is pressed with the keyboard", async () => {
+    const { screen, press } = await begin(["one?"]);
+    onTestFinished(watchFocus());
+    const row = screen.el.querySelector<HTMLElement>(".question-row .page-row")!;
+    row.focus();
+    row.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.activeElement).toBe(press("Search"));
+  });
+
+  it.each([
+    ["a short question", "When is the fair?", "When is the fair?", ""],
+    ["one of 1,000 characters, whole in the note", "é".repeat(1000), "é".repeat(200), `${"é".repeat(1000)}\n`]
+  ])("starts a note titled with %s", async (_, question, title, body) => {
+    const { store, nav, press } = await begin([question]);
+    press(`Start a note: ${question}`).click();
+    const note = store.pages.get(nav.page.mock.calls[0][0])!;
+    expect([note.title, note.body]).toEqual([title, body]);
+    expect(unansweredQuestions(store)).toEqual([question]);
   });
 });

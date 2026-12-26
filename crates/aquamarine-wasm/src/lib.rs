@@ -19,6 +19,7 @@ use aquamarine_core::markdown::highlight;
 use aquamarine_core::note_agents;
 use aquamarine_core::note_search;
 use aquamarine_core::note_write::log;
+use aquamarine_core::people;
 use aquamarine_core::plan;
 use aquamarine_core::provider_error::{self, Endpoint};
 use aquamarine_core::record_links;
@@ -672,6 +673,14 @@ pub fn note_link_mentions(body: &str, targets: &str, options: &str) -> String {
     let targets: Vec<note_agents::Target> = parsed!(targets);
     let options: note_agents::LinkOptions = parsed!(options);
     json!(note_agents::link_mentions(body, &targets, &options)).to_string()
+}
+
+/// `people::mentions`: `people` is a JSON array of `{id, names}`. Answers a
+/// JSON array of ids.
+#[wasm_bindgen]
+pub fn people_mentions(line: &str, people: &str) -> String {
+    let people: Vec<people::Person> = parsed!(people);
+    json!(people::mentions(line, &people)).to_string()
 }
 
 /// `stale_lines`: days are YYYY-MM-DD, `written_on` empty when unknown;
