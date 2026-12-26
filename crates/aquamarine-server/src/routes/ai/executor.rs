@@ -255,7 +255,7 @@ pub(super) async fn run_unlogged(
     sqlx::query("SAVEPOINT executor")
         .execute(&mut *conn)
         .await?;
-    let mut writes = writes_by(ws.account_id, user, Some(session), None);
+    let mut writes = writes_by(ws.account_id, user, Some(session), None, None);
     writes.overwrite = read_by(session);
     let reply = match daily_note(conn, ws, Some(session), &mut writes, tool, args).await? {
         Ok(dated) => {
@@ -281,25 +281,31 @@ pub(super) async fn run_unlogged(
     Ok((events, reply))
 }
 
-/// The writes of one change, marked with who makes it. Only MCP clients
-/// pass their session; without one the change is the app's own AI's, and
+/// The writes of one change, marked with who makes it. MCP clients pass
+/// their session, and `client` names the one whose suggestion the member
+/// accepted; without either the change is the app's own AI's, and
 /// `workflow` names the workflow whose run made it. The task a change makes
 /// is marked with the client's or the workflow's name.
 fn writes_by(
     account: Uuid,
     user: Uuid,
     session: Option<&Session>,
+    client: Option<&str>,
     workflow: Option<&str>,
 ) -> Writes {
     let mut writes = Writes::of(account, user);
-    match session {
-        Some(session) => {
+    match (session, client) {
+        (None, Some(client)) => {
+            writes.changes.by_mcp_client(client);
+            writes.author = Some(tasks::Creator::Client(client.to_string()));
+        }
+        (Some(session), _) => {
             writes.changes.by_mcp_client(session.client_name());
             writes.author = session
                 .agent_name("MCP client")
                 .map(|name| tasks::Creator::Client(name.to_string()));
         }
-        None => {
+        (None, None) => {
             writes.changes.by_agent();
             writes.author = workflow.map(|name| tasks::Creator::Workflow(name.to_string()));
         }
@@ -584,7 +590,10 @@ async fn apply_sealed_note(
         .execute(&mut *conn)
         .await?;
     let mut changes = Changes::new(account);
-    changes.by_agent();
+    match action.suggested_by() {
+        Some(client) => changes.by_mcp_client(client),
+        None => changes.by_agent(),
+    }
     let id = sealed.id.to_string();
     let saved = match base {
         None => {
@@ -712,6 +721,7 @@ async fn apply_logged(
         account,
         action.user_id,
         session,
+        action.suggested_by(),
         action.workflow_name.as_deref(),
     );
     writes.run = action.ai_run_id;

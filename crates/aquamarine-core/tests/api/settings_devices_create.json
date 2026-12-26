@@ -30,6 +30,12 @@
     "current": false,
     "carries_keys": false,
     "collection_keys": [],
+    "access": {
+      "level": "none",
+      "areas": {
+        "tasks": "change"
+      }
+    },
     "token": "fake-token"
   }
 }

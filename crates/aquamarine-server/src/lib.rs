@@ -13,6 +13,7 @@ use tower_http::trace::TraceLayer;
 #[macro_use]
 mod text_column;
 
+mod access;
 mod activity;
 pub mod at_rest;
 pub mod auth;

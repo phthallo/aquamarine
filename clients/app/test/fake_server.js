@@ -483,7 +483,8 @@ export function fakeServer(options = {}) {
     }
     if (path === "/settings/devices" && method === "GET") return json(state.devices);
     if (path === "/settings/devices" && method === "POST") {
-      const device = { id: `d${state.devices.length + 1}`, kind: body.kind || "device", name: body.name || "Device", scopes: body.scopes || null, extension_id: body.extension_id || null, user_agent: null, ip_address: null, last_used_at: null, created_at: new Date().toISOString(), current: false };
+      const access = body.access ?? (body.kind === "extension" || body.key_token ? undefined : { level: "full", areas: {} });
+      const device = { ...(access && { access }), id: `d${state.devices.length + 1}`, kind: body.kind || "device", name: body.name || "Device", scopes: body.scopes || null, extension_id: body.extension_id || null, user_agent: null, ip_address: null, last_used_at: null, created_at: new Date().toISOString(), current: false };
       state.devices.push(device);
       return json({ ...device, token: `tok-${device.id}` }, 201);
     }
@@ -509,6 +510,11 @@ export function fakeServer(options = {}) {
       if (state.devices.find((d) => d.id === device[1])?.current) return json({ error: "This device is the one you are using. Sign out instead." }, 422);
       state.devices = state.devices.filter((d) => d.id !== device[1]);
       return json(null, 204);
+    }
+    if (device && method === "PATCH" && body.access) {
+      const found = state.devices.find((d) => d.id === device[1]);
+      if (!found?.access) return json({ error: "Not found" }, 404);
+      return json(Object.assign(found, { access: body.access }));
     }
     if (path === "/settings/webhooks" && method === "GET") return json(state.webhooks);
     if (path === "/settings/webhooks" && method === "POST") {

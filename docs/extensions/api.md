@@ -369,9 +369,8 @@ authorization server metadata at `/.well-known/oauth-authorization-server`.
 The client registers at `/oauth/register` as a public client, sends the user
 to `/oauth/authorize` with an S256 PKCE challenge, and exchanges the code at
 `/oauth/token`. The token is a device token bound to the workspace the user
-picked. It has the read and write scopes for notes, tasks, routines,
-calendar and extensions, plus `read:projects`, and `publish:notes` when the
-user ticks it. It does not expire, so no refresh token is issued. The user
+picked. It has the scopes of the level the user picks, Suggest at
+first, and of the exceptions they give by area. It does not expire, so no refresh token is issued. The user
 signs it out in Settings, Sign-in and devices, under "Apps and tokens".
 
 ### Tools

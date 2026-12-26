@@ -30,7 +30,13 @@
           "collection": "recipes",
           "key_version": 1
         }
-      ]
+      ],
+      "access": {
+        "level": "none",
+        "areas": {
+          "extensions": "change"
+        }
+      }
     },
     {
       "id": "00000000-0000-4000-8000-000000000046",
@@ -52,7 +58,13 @@
       "token_signer_id": null,
       "current": false,
       "carries_keys": false,
-      "collection_keys": []
+      "collection_keys": [],
+      "access": {
+        "level": "none",
+        "areas": {
+          "tasks": "change"
+        }
+      }
     },
     {
       "id": "00000000-0000-4000-8000-000000000085",

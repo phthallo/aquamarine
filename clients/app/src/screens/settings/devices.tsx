@@ -1,6 +1,6 @@
 import { createSignal, onMount, For, Show } from "solid-js";
 import type { Store } from "../../store";
-import type { AiAction, Device } from "../../types";
+import type { AgentAccess, AiAction, Device } from "../../types";
 import { AddRow } from "~/ui/add-row";
 import { Button } from "~/ui/button";
 import { Switch, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
@@ -11,22 +11,24 @@ import { CORE, keysFor } from "../../collection_keys";
 import { hostFor } from "../../extensions/hosts";
 import { confirm } from "../confirm";
 import { openExternal } from "../../platform";
-import { removeItem, Row, Secret, SettingsList, undoAdd, useLoad, usePaging } from "./row";
+import { AccessFields, accessWords, LevelControl, reachesNothing } from "./agent_access";
+import { removeItem, Row, Secret, SettingsList, SwitchRow, undoAdd, useLoad, usePaging } from "./row";
+
+const SHARES = "Lets an MCP client with this token see the screen you are on, your Now task and what changed since you were last here";
 
 const EXPIRY_DAYS = [7, 30, 90, 365];
 
-// Scope families a limited token can be given, as `read:<family>` and `write:<family>`.
-const FAMILIES = [["notes", "Notes"], ["calendar", "Calendar"], ["extensions", "Extensions"]] as const;
-type Family = typeof FAMILIES[number][0];
+// Scope families a token with keys can be given, as `read:<family>` and `write:<family>`.
+type Family = "notes" | "calendar" | "extensions";
 const familyScopes = (family: Family, write: boolean) => write ? [`read:${family}`, `write:${family}`] : [`read:${family}`];
-// Workflow scopes a limited token can be given, each on its own.
-const WORKFLOW_SCOPES = [["run:workflows", "Start"], ["propose:workflows", "Propose"]] as const;
+const SUGGEST: AgentAccess = { level: "suggest", areas: {} };
 
 const extensionName = (store: Store, id: string) => hostFor(store)?.states().find((s) => s.id === id)?.manifest.name || id;
 
 // The area and verb of the scopes that aren't `<verb>:<area>`.
 const OTHER_SCOPES: Record<string, [string, string]> = {
   "browser:tasks": ["browser tasks", "run"],
+  "propose:workflows": ["workflows", "suggest"],
   "write:settings:theme": ["saved themes", "add"]
 };
 
@@ -85,8 +87,8 @@ function meta(store: Store, d: Device) {
   const parts = [d.current ? "This device" : `added ${fmtRelative(d.created_at)}`];
   if (d.last_used_at) parts.push(`used ${fmtRelative(d.last_used_at)}${d.last_used_ip ? ` from ${d.last_used_ip}` : ""}`);
   if (d.expires_at) parts.push(`expires ${fmtDate(new Date(d.expires_at))}`);
-  const areas = scopeAreas(d);
-  if (d.scopes && !areas.length) parts.push("no access");
+  const areas = d.access ? [] : scopeAreas(d);
+  if (!d.access && d.scopes && !areas.length) parts.push("no access");
   else if (areas.length && areas.length <= AREAS_IN_LINE) parts.push(`limited to ${areas.map((a) => areaName(store, a)).join(", ")}`);
   if (d.collection_keys?.length) parts.push(`keys for ${d.collection_keys.map((k) => collectionName(store, k.extension_id, k.collection)).join(", ")}`);
   if (d.kind === "browser" && d.ip_address && !d.last_used_ip) parts.push(`from ${d.ip_address}`);
@@ -99,12 +101,7 @@ export function Devices(props: { store: Store }) {
   const { value: list, setValue: setDevices, error, load } = useLoad(() => props.store.api.devices());
   const devices = (): Device[] => list() || [];
   const [token, setToken] = createSignal<string | null>(null);
-  const [limited, setLimited] = createSignal(false);
-  // 0 no access, 1 read, 2 read and change.
-  const [levels, setLevels] = createSignal<Partial<Record<Family, number>>>({});
-  const level = (f: Family) => levels()[f] || 0;
-  const setLevel = (f: Family, n: number) => setLevels({ ...levels(), [f]: n });
-  const [workflowScopes, setWorkflowScopes] = createSignal<string[]>([]);
+  const [adding, setAdding] = createSignal(SUGGEST);
   const api = () => props.store.api;
   const keys = () => keysFor(props.store);
   // Signing out warns about a device approved for the account key, which
@@ -117,13 +114,12 @@ export function Devices(props: { store: Store }) {
   const extensions = () => devices().filter((d) => d.kind === "extension").sort(byUse);
   const browsers = () => devices().filter((d) => d.kind === "browser").sort(byUse);
   async function add(name: string) {
-    const scopes = limited() ? [...FAMILIES.flatMap(([f]) => level(f) ? familyScopes(f, level(f) === 2) : []), ...WORKFLOW_SCOPES.map(([s]) => s).filter((s) => workflowScopes().includes(s))] : undefined;
-    if (scopes && !scopes.length) return "Choose at least one kind of access.";
+    if (reachesNothing(adding())) return "Choose at least one kind of access.";
     try {
-      const device = await api().createDevice(name, scopes);
+      const device = await api().createDevice(name, adding());
       setToken(device.token || null);
       setDevices([device, ...devices()]);
-      setLimited(false); setLevels({}); setWorkflowScopes([]);
+      setAdding(SUGGEST);
       undoAdd(`Added ${name}`, async () => {
         await api().deleteDevice(device.id);
         setDevices(devices().filter((d) => d.id !== device.id));
@@ -149,6 +145,25 @@ export function Devices(props: { store: Store }) {
     });
     // A later click may still be waiting for its answer.
     if (asked()[d.id] === on) setAsked({ ...asked(), [d.id]: undefined });
+  }
+
+  // What was chosen for an agent, which its row shows at once. The device
+  // keeps its object, as above, and the answer isn't read back: the server
+  // may word the same access by another main level.
+  const [chosen, setChosen] = createSignal<Record<string, AgentAccess | undefined>>({});
+  const accessOf = (d: Device) => chosen()[d.id] ?? d.access!;
+  // One at a time, so the last choice is the one that stays.
+  let saving: Promise<unknown> = Promise.resolve();
+  function changeAccess(d: Device, access: AgentAccess) {
+    setChosen({ ...chosen(), [d.id]: access });
+    saving = saving.then(async () => {
+      const saved = await attempt(async () => {
+        await api().changeAccess(d.id, access);
+        d.access = access;
+        setChosen({ ...chosen() });
+      });
+      if (!saved && chosen()[d.id] === access) setChosen({ ...chosen(), [d.id]: undefined });
+    });
   }
 
   async function signOut(d: Device) {
@@ -189,11 +204,31 @@ export function Devices(props: { store: Store }) {
     <>
       <div class="group">
         <h2>Apps and tokens</h2>
-        <SettingsList items={list() && apps()} error={error()} retry={load} empty="No device tokens" label="Apps and tokens">{(d) => (
+        <SettingsList items={list() && apps()} error={error()} retry={load} empty="No device tokens" label="Apps and tokens">{(d) => d.access ? (
+          <details class="agent">
+            <summary>
+              <span class="agent-name">
+                <span class="agent-label">{label(d)}</span>
+                <span class="hint">{d.last_used_at ? `used ${fmtRelative(d.last_used_at)}` : "never used"}</span>
+              </span>
+              <span class="hint">{accessWords(accessOf(d))}</span>
+            </summary>
+            <AccessFields access={accessOf(d)} full={d.access.level === "full" || accessOf(d).level === "full"} keys={d.carries_keys} extension={(id) => extensionName(props.store, id)} onChange={(access) => changeAccess(d, access)} />
+            <SwitchRow label="Share context" title={SHARES} checked={shares(d)} onChange={(on) => shareContext(d, on)} />
+            <Row label="Token" hint={meta(props.store, d)}>
+              <div class="row">
+                <Show when={d.carries_keys && d.collection_keys?.length && keys().desktop}>
+                  <Button size="sm" variant="outline" onClick={() => revokeAndRekey(d)}>Replace keys</Button>
+                </Show>
+                <Button size="sm" variant="outline" onClick={() => signOut(d)}>Sign out</Button>
+              </div>
+            </Row>
+          </details>
+        ) : (
           <Row label={label(d)} hint={meta(props.store, d)} detail={areaList(props.store, d)}>
             <div class="row">
               <Show when={!d.current}>
-                <Switch class="row share-context" checked={shares(d)} onChange={(on) => shareContext(d, on)} title="Lets an MCP client with this token see the screen you are on, your Now task and what changed since you were last here">
+                <Switch class="row share-context" checked={shares(d)} onChange={(on) => shareContext(d, on)} title={SHARES}>
                   <SwitchControl size="sm"><SwitchThumb /></SwitchControl>
                   <SwitchLabel>Share context</SwitchLabel>
                 </Switch>
@@ -206,29 +241,7 @@ export function Devices(props: { store: Store }) {
           </Row>
         )}</SettingsList>
         <AddRow label="Add a device token" placeholder="Device name, such as Work laptop" maxLength={60} onAdd={add} details={() => (
-            <>
-              <div class="check-list" role="radiogroup" aria-label="Access">
-                <label class="row"><input type="radio" name="device-access" checked={!limited()} onChange={() => setLimited(false)} /> Full access</label>
-                <label class="row"><input type="radio" name="device-access" checked={limited()} onChange={() => setLimited(true)} /> Limited access</label>
-              </div>
-              <Show when={limited()}>
-                <div class="check-list">
-                  <For each={FAMILIES}>{([f, title]) => (
-                    <div class="row" role="group" aria-label={title}>
-                      <span style={{ "min-width": "6rem" }}>{title}</span>
-                      <label class="row"><input type="checkbox" checked={level(f) >= 1} onChange={(e) => setLevel(f, e.currentTarget.checked ? 1 : 0)} /> Read</label>
-                      <label class="row"><input type="checkbox" checked={level(f) === 2} onChange={(e) => setLevel(f, e.currentTarget.checked ? 2 : 1)} /> Change</label>
-                    </div>
-                  )}</For>
-                  <div class="row" role="group" aria-label="Workflows">
-                    <span style={{ "min-width": "6rem" }}>Workflows</span>
-                    <For each={WORKFLOW_SCOPES}>{([scope, title]) => (
-                      <label class="row"><input type="checkbox" checked={workflowScopes().includes(scope)} onChange={(e) => setWorkflowScopes(e.currentTarget.checked ? [...workflowScopes(), scope] : workflowScopes().filter((s) => s !== scope))} /> {title}</label>
-                    )}</For>
-                  </div>
-                </div>
-              </Show>
-            </>
+            <AccessFields access={adding()} full extension={(id) => extensionName(props.store, id)} onChange={setAdding} />
         )} />
         {/* Under the add row, so the list above it stays where it was. */}
         <Show when={token()}>
@@ -327,7 +340,9 @@ export function McpAccess(props: { store: Store }) {
                     {collectionName(props.store, ext, c)}
                   </label>
                 )}</For>
-                <label class="row"><input type="checkbox" checked={writes()} onChange={(e) => setWrites(e.currentTarget.checked)} /> Can change records</label>
+                <Row label="Access">
+                  <LevelControl label="Access" levels={["read", "change"]} value={writes() ? "change" : "read"} onChange={(level) => setWrites(level === "change")} />
+                </Row>
                 <label class="row">Expires in
                   <select value={days()} onChange={(e) => setDays(Number(e.currentTarget.value))}>
                     <For each={EXPIRY_DAYS}>{(n) => <option value={n}>{n} days</option>}</For>

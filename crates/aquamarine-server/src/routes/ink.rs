@@ -207,6 +207,8 @@ fn allow(ctx: &InkCtx, verb: &str, kind: Kind) -> Result<(), ApiError> {
     let scope = format!("{verb}:{}", kind.family());
     if ctx.session.allows(&scope) {
         Ok(())
+    } else if ctx.session.grant(&scope) == crate::auth::Grant::Suggest {
+        Err(ctx.session.refusal(&[&scope]))
     } else {
         Err(ApiError::forbidden(format!(
             "this token needs {scope} for ink on {}",

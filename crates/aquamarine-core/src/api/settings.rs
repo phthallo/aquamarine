@@ -35,6 +35,11 @@ pub struct Session {
     /// A token an MCP client may call `context_now` with; left out when off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub share_context: bool,
+    /// For an outside agent, one made as a token or over OAuth: `level`
+    /// ("none", "read", "suggest", "change", or "full" for a token without
+    /// a scope list) and `areas`, the areas whose level differs from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<Value>,
 }
 
 /// `POST /settings/devices` (201): a new token. Only a token that does not

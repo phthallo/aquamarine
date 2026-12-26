@@ -18,7 +18,7 @@ Clients that keep a local copy read `GET /changes?since=<cursor>` to catch up wi
 
 ## Scopes
 
-A token made without a scope list can do everything its owner can. A token with a list is refused anything outside it. GET requests need the read scope of their family, and other methods need the write scope.
+A token made without a scope list can do everything its owner can. A token with a list is refused anything outside it. GET requests need the read scope of their family, and other methods need the write scope. A `suggest:` scope works only with MCP tools: a REST request can't wait for the person, so it answers `403` with the code `suggest_only`, and nothing changes.
 
 {{scopes}}
 

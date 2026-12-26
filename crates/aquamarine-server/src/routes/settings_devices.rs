@@ -9,19 +9,22 @@ use aquamarine_core::api::settings::{NewSession, Session};
 use axum::extract::{ConnectInfo, FromRequestParts, Path, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get};
 use axum::{Json, Router};
 use chrono::NaiveDateTime;
 use chrono_tz::Tz;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use aquamarine_core::{crypto, messages};
 
 use super::keys;
+use crate::access::Access;
 use crate::auth::{
-    CAPTURE, Controller, Ctx, Rule, covers, extension_scope, known_scope, scopes_message,
+    CAPTURE, Controller, Ctx, Rule, WEB_APP_NAME, covers, extension_scope, known_scope,
+    scopes_message,
 };
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time, token};
@@ -44,7 +47,7 @@ pub fn router() -> Router<AppState> {
 
 const COLUMNS: &str = "id, kind, name, user_agent, ip_address, last_used_at, last_used_ip, \
                        created_at, expires_at, scopes, extension_id, public_key, \
-                       token_certificate, token_signer_id, secret_digest, share_context";
+                       token_certificate, token_signer_id, secret_digest, share_context, interactive";
 const TOKEN_LENGTH: usize = 36;
 
 /// `Current.user_agent` and `Current.ip_address`, which a new session keeps.
@@ -90,12 +93,38 @@ struct Device {
     token_signer_id: Option<Uuid>,
     secret_digest: Option<String>,
     share_context: bool,
+    interactive: bool,
 }
 
 impl Device {
+    /// Whether this is an outside agent's token, whose level the member may
+    /// change: not one of the app's own sessions, a runner's or an
+    /// extension's.
+    fn agent(&self) -> bool {
+        self.kind == "device"
+            && !self.interactive
+            && self.extension_id.is_none()
+            && self.name.as_deref() != Some(WEB_APP_NAME)
+    }
+
+    fn carries_keys(&self) -> bool {
+        self.secret_digest
+            .as_deref()
+            .is_some_and(|d| !params::blank(d))
+    }
+
+    fn access(&self) -> Option<Value> {
+        self.agent().then(|| match &self.scopes {
+            Some(scopes) => json!(Access::of(scopes, self.carries_keys())),
+            None => json!({ "level": FULL, "areas": {} }),
+        })
+    }
+
     /// `serialize(session)`; `collection_keys` are its keys in this workspace.
     fn json(self, current: Uuid, keys: &mut HashMap<Uuid, Vec<HeldKey>>, zone: Tz) -> Session {
         let at = |at: Option<NaiveDateTime>| at.map(|t| time::json(t, zone));
+        let access = self.access();
+        let carries_keys = self.carries_keys();
         Session {
             id: self.id.to_string(),
             kind: self.kind,
@@ -115,9 +144,10 @@ impl Device {
             token_certificate: self.token_certificate,
             token_signer_id: self.token_signer_id.map(|id| id.to_string()),
             current: self.id == current,
-            carries_keys: self.secret_digest.is_some_and(|d| !params::blank(&d)),
+            carries_keys,
             collection_keys: keys.remove(&self.id).unwrap_or_default(),
             share_context: self.share_context,
+            access,
         }
     }
 }
@@ -260,6 +290,17 @@ async fn create(
 ) -> Result<(StatusCode, Json<NewSession>), ApiError> {
     let session = &ctx.session;
     let scopes = match params.get("scopes") {
+        _ if params.has("access") => {
+            let scopes = sent_access(&params)?
+                .scopes(&[], false)
+                .map_err(|e| params::invalid(&[e]))?;
+            if scopes.is_empty() {
+                return Err(params::invalid(&[
+                    "Choose at least one kind of access".into()
+                ]));
+            }
+            Some(scopes)
+        }
         Some(value) => Some(scope_list(value)),
         None => session.scopes().map(<[String]>::to_vec),
     };
@@ -315,10 +356,10 @@ async fn create(
         && scopes
             .iter()
             .flatten()
-            .any(|s| crate::auth::OUTSIDE_SCOPES.contains(&s.as_str()))
+            .any(|s| crate::auth::outside_scope(s))
     {
         return Err(params::invalid(&[
-            "An extension's token cannot run or propose workflows".to_string(),
+            "An extension's token cannot run or propose workflows, or suggest changes".to_string(),
         ]));
     }
     let expires_at = child_ends_at(
@@ -606,21 +647,90 @@ async fn destroy(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The level of a token without a scope list, which has every scope in every
+/// workspace.
+const FULL: &str = "full";
+
+/// The `access` parameter: `{level, areas}`.
+fn sent_access(params: &Params) -> Result<Access, ApiError> {
+    params
+        .get("access")
+        .and_then(|sent| serde_json::from_value(sent.clone()).ok())
+        .ok_or_else(|| {
+            params::invalid(&[
+                "Access needs a level of none, read, suggest or change, and the areas that differ"
+                    .into(),
+            ])
+        })
+}
+
+/// Sets what an outside agent may do, from its next request on.
+async fn change_access(
+    ctx: &Ctx<DevicesController>,
+    state: &AppState,
+    id: Uuid,
+    params: &Params,
+) -> Result<Json<Session>, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let device: Device = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM sessions WHERE identity_id = $1 AND id = $2 FOR UPDATE"
+    ))
+    .bind(ctx.session.identity_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .filter(Device::agent)
+    .ok_or_else(ApiError::not_found)?;
+    let sent = params.get("access").unwrap_or(&Value::Null);
+    let keys = device.carries_keys();
+    let scopes = if sent["level"] == FULL && !keys {
+        None
+    } else {
+        let current = device.scopes.as_deref().unwrap_or_default();
+        let scopes = sent_access(params)?.scopes(current, keys);
+        Some(scopes.map_err(|e| params::invalid(&[e]))?)
+    };
+    // A token without a scope list works in every workspace; one with a list
+    // only in its own.
+    let device: Device = sqlx::query_as(&format!(
+        "UPDATE sessions SET scopes = $3, updated_at = $5, \
+         account_id = CASE WHEN $3::varchar[] IS NULL THEN NULL ELSE COALESCE(account_id, $4) END \
+         WHERE identity_id = $1 AND id = $2 RETURNING {COLUMNS}"
+    ))
+    .bind(ctx.session.identity_id)
+    .bind(id)
+    .bind(&scopes)
+    .bind(ctx.account.id)
+    .bind(time::now())
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut keys = held(&mut tx, &[id], ctx.account.id).await?;
+    tx.commit().await?;
+    Ok(Json(device.json(ctx.session.id, &mut keys, ctx.zone)))
+}
+
 /// `PATCH /settings/devices/:id` with `share_context`: whether the token
-/// may call `context_now`. Only the signed-in app changes it.
+/// may call `context_now`, or with `access`: what an outside agent may do.
+/// Only the signed-in app changes either.
 async fn update(
     ctx: Ctx<DevicesController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
     params: Params,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Response, ApiError> {
     // Not any full token: it could make a child token and share through it.
     if !ctx.session.app() {
-        return Err(ApiError::forbidden(
-            "Share context is changed in the app, not with a token",
-        ));
+        return Err(ApiError::forbidden(if params.has("access") {
+            "An agent's access is changed in the app, not with a token"
+        } else {
+            "Share context is changed in the app, not with a token"
+        }));
     }
     let id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?;
+    if params.has("access") {
+        let changed = change_access(&ctx, &state, id, &params).await?;
+        return Ok(changed.into_response());
+    }
     let Some(Value::Bool(share)) = params.get("share_context") else {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
@@ -639,7 +749,7 @@ async fn update(
     if changed.rows_affected() == 0 {
         return Err(ApiError::not_found());
     }
-    Ok(StatusCode::NO_CONTENT)
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 #[cfg(test)]

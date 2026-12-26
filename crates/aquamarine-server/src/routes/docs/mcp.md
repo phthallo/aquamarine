@@ -42,7 +42,7 @@ Give the token only the scopes the client needs. Add the workspace id in `X-Aqua
 
 `POST {origin}/mcp` is a streamable HTTP MCP endpoint without a server-to-client stream: each request carries one JSON-RPC message and is answered in full. It accepts only bearer tokens, never the browser's session cookie.
 
-A client that signs in with OAuth registers itself, sends you to Aquamarine to pick a workspace and allow it, and gets a token for that workspace. The token appears in Settings → Sign-in and devices → Apps and tokens, where you can sign it out. It can read and write notes, tasks, routines, calendar events and extension records. Four more boxes are left unticked unless you tick them: publishing notes, starting workflows, proposing workflows, and "Share what I'm working on", which adds `read:workspace` and turns on Share context for the token so that `context_now` answers. Without that box the token gets neither, and REST answers 403 for what `read:workspace` reads, such as `/presence`.
+A client that signs in with OAuth registers itself, sends you to Aquamarine to pick a workspace and allow it, and gets a token for that workspace. The token appears in Settings → Sign-in and devices → Apps and tokens, where you can sign it out. You pick what it may do there: Read, Suggest or Change, with exceptions by area. Suggest is selected. Publishing and workflows are off unless you give them as exceptions. You can change the level later in the same place in Settings. The box "Share what I'm working on" adds `read:workspace` and turns on Share context for the token so that `context_now` answers. Without that box the token gets neither, and REST answers 403 for what `read:workspace` reads, such as `/presence`.
 
 To check a token by hand:
 
@@ -56,9 +56,19 @@ curl {origin}/mcp \
 
 A call needing a scope the token lacks is refused with HTTP 403 and `{ "error", "scopes" }` before it reaches the server. `tools/list` and `resources/templates/list` show only what the token can use. The scopes are the same as the [REST API's](/docs/api#scopes).
 
+## Suggested changes
+
+Where a token may only suggest (`suggest:notes`, `suggest:tasks` and so on), a tool that writes changes nothing. The change waits for the person, and the answer is:
+
+```json
+{ "status": "waiting", "applied": false, "suggestion_id": "…", "message": "Nothing has changed yet. …" }
+```
+
+Don't tell the person that it is done, and don't send it again. What the write would refuse is refused at once. End-to-end encrypted data takes no suggestions, because a waiting change is kept as readable text.
+
 ## Workflows
 
-A client can reach the member's workflows only through the two scopes the member ticks at sign-in, and never runs or changes one they have not reviewed:
+A client can reach the member's workflows only through two scopes the member gives it, and never runs or changes one they have not reviewed:
 
 - `workflows_list` lists the workflows that writes may start: those with a change start, with what they watch, and those the member lets outside clients ask to run (`can_run`). Call it before writing in response to a change you saw.
 - `workflows_run` (`run:workflows`) asks a workflow to run. Only a workflow the member gave the start "An outside client asks" can be asked; any other answers that it is not callable. `input` reaches only its AI steps, as data; a workflow whose steps are all tools, whose tool step uses an AI step's output, or that holds a key copy takes none.

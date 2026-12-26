@@ -52,6 +52,12 @@
         "collection": "recipes",
         "key_version": 1
       }
-    ]
+    ],
+    "access": {
+      "level": "none",
+      "areas": {
+        "extensions": "change"
+      }
+    }
   }
 }

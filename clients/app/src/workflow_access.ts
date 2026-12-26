@@ -17,12 +17,14 @@ export function scopeKinds(scopes: string[]) {
 export function scopeWords(scopes: string[]) {
   const of = (verb: string) => scopes.filter((s) => s.startsWith(`${verb}:`)).map((s) => s.split(":")[1]);
   const writes = new Set(of("write"));
+  const suggests = of("suggest").filter((f) => !writes.has(f));
   const reads = of("read").filter((f) => !writes.has(f));
   const parts = [];
   if (writes.size) parts.push(`write ${and([...writes].map(family))}`);
+  if (suggests.length) parts.push(`suggest changes to ${and([...new Set(suggests)].map(family))}`);
   if (reads.length) parts.push(`read ${and([...new Set(reads)].map(family))}`);
   if (scopes.includes("run:workflows")) parts.push("start workflows");
-  if (scopes.includes("propose:workflows")) parts.push("propose workflows");
+  if (scopes.includes("propose:workflows")) parts.push("suggest workflows");
   return parts.length ? and(parts) : "reach nothing";
 }
 

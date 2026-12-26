@@ -52,7 +52,7 @@ describe("settings rows", () => {
       .filter(({ declaration }) => drawsLine(declaration))
       .flatMap(({ selector, declaration }) => selectors(selector)
         .filter((s) => /\.settings\b/.test(s) && ROW.test(subject(s)))
-        .filter((s) => !(/\.row[^+~]*\+\s*[^+~\s]*\.row/.test(s) && /^border-top\s*:/.test(declaration)))
+        .filter((s) => !(/\.(?:row|agent)[^+~]*\+\s*[^+~\s]*\.row/.test(s) && /^border-top\s*:/.test(declaration)))
         .map((s) => `${file.slice(repoRoot.length)}: ${s} { ${declaration} }`)));
     expect(offending).toEqual([]);
   });

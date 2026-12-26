@@ -38,7 +38,8 @@ const RECOUNT_AFTER: TimeDelta = TimeDelta::seconds(3);
 /// the Reviewer held back, and of a move the half that skips the date.
 pub(crate) fn waits_sql() -> String {
     format!(
-        "a.status = 'proposed' AND {SHOWN} AND NOT a.margin_only AND a.ai_run_id IS NOT NULL \
+        "a.status = 'proposed' AND {SHOWN} AND NOT a.margin_only \
+         AND (a.ai_run_id IS NOT NULL OR a.suggested) \
          AND NOT {} AND NOT {} \
          AND NOT EXISTS (SELECT 1 FROM ai_runs sr JOIN workflows sw ON sw.id = sr.workflow_id \
            WHERE sr.id = a.ai_run_id AND sw.suggest_only)",
