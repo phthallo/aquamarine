@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { describe, it, expect, vi, onTestFinished, beforeAll, beforeEach, afterEach } from "vitest";
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
@@ -24,6 +25,7 @@ import { timePassed } from "../src/event_times";
 import { wasmReady } from "../src/wasm";
 import { shiftDay } from "../src/recurrence";
 import titles from "./change_titles.json";
+import { repoRoot } from "./css_rules";
 import type { Nav } from "../src/screens/shell";
 import type { Receipt } from "../src/activity";
 import type { AiAction, AiRun, CalendarEvent, LeftOffItem } from "../src/types";
@@ -2999,10 +3001,48 @@ describe("Needs you beside the timeline", () => {
     expect(el.querySelector(".needs-set:has(.uc-tick) .accept")!.textContent).toBe("Accept 1");
   });
 
-  // jsdom has no layout: a column `height` high, and cards 200 high.
+  // The list's own styles, in a pane this high: jsdom knows no @container.
+  const styled = (height: number) => {
+    const el = document.head.appendChild(document.createElement("style"));
+    onTestFinished(() => el.remove());
+    el.textContent = readFileSync(`${repoRoot}clients/app/src/styles/needs_you.css`, "utf8")
+      .replace(/^@container \(max-height: (\d+)px\) \{\n([\s\S]*?)^\}/gm, (_, most, rules) => (height <= Number(most) ? rules : ""));
+  };
+
+  const paused = { kind: "paused", id: "w1", at: "2026-11-03T07:00:00Z", workflow_name: "Morning summary", error: "Timed out." };
+  it("shows a paused workflow under the heading that counts it, but not beside a card", async () => {
+    styled(800);
+    const { el, section, store, ai, cards } = await today([], { needs: [paused] });
+    const line = () => el.querySelector(".needs-status");
+    await vi.waitFor(() => expect(text(line())).toBe("Morning summary Paused after 3 failed runs Resume Runs Why?"));
+    expect([text(section().querySelector("h2")), getComputedStyle(line()!).display]).toEqual(["Needs you 1", "flex"]);
+    ai.propose(waiting[0]);
+    await store.ai.loadProposals(true);
+    await vi.waitFor(() => expect(cards()).toHaveLength(1));
+    expect(line()).toBeNull();
+  });
+
+  it.each([[700, undefined], [260, "head"], [220, "box"]])("in a column %i high gives a paused workflow's lines room, with the note as %s", async (height, note) => {
+    sized(height);
+    const { el } = await today([], { needs: [paused] });
+    await vi.waitFor(() => expect(el.querySelector(".needs-status")).not.toBeNull());
+    await vi.waitFor(() => expect(el.querySelector<HTMLElement>(".today-timeline")!.dataset.note).toBe(note));
+  });
+
+  it.each([["a set", ".uc-label", ".uc-foot", {}], ["a question", ".needs-question", ".needs-actions", { needs: [question] }]])("puts what %s asks and its buttons on one row in a pane too low for both", async (_, ask, foot, options) => {
+    const { cards } = await today("needs" in options ? [] : waiting.slice(1, 3), options);
+    await vi.waitFor(() => expect(cards()).toHaveLength(1));
+    const places = () => [ask, foot].map((part) => getComputedStyle(cards()[0].querySelector(part)!)).map((s) => [s.getPropertyValue("grid-area"), s.position]);
+    styled(261);
+    expect(places()).toEqual([["", ""], ["", "sticky"]]);
+    styled(260);
+    expect(places()).toEqual([["1 / 1", ""], ["1 / 2", "static"]]);
+  });
+
+  // jsdom has no layout: a column `height` high, and cards and status lines 200 high.
   function sized(height: number) {
     const size = (name: "clientHeight" | "scrollHeight" | "offsetHeight", value: (el: Element) => number) => vi.spyOn((name === "offsetHeight" ? HTMLElement.prototype : Element.prototype) as HTMLElement, name, "get").mockImplementation(function (this: Element) { return value(this); });
-    const card = (el: Element) => (el.matches("[data-need]") ? 200 : 0);
+    const card = (el: Element) => (el.matches("[data-need], .needs-status") ? 200 : 0);
     const spies = [size("clientHeight", (el) => (el.matches(".today-timeline") ? height : card(el))), size("scrollHeight", card), size("offsetHeight", card),
       vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList)];
     onTestFinished(() => spies.forEach((s) => s.mockRestore()));

@@ -93,7 +93,7 @@
 /* Agents and workflows with nothing to decide, after the decisions. */
 .needs-status { display: flex; flex-direction: column; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line); font-size: var(--text-sm); color: var(--ink-2); }
 .needs-status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; margin: 0; min-height: var(--btn-h-sm); }
-.needs-status-name { flex: 1 1 12rem; display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; color: var(--ink); }
+.needs-status-name { flex: 1 1 12rem; display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
 .needs-status-line > span:not(.needs-status-name) { font-size: var(--text-xs); color: var(--ink-3); }
 /* A paused or capped workflow's last error, opened by its "Why?". */
 .needs-status-error { order: 1; flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
@@ -105,7 +105,7 @@
 @media (pointer: coarse) { .stuck-title { min-height: 44px; } }
 /* A drafted follow-up: the words to send, kept as written. */
 .follow-up-text { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm); }
-/* Two cards beside Today's timeline: no headings, no bar and no status, and
+/* Two cards beside Today's timeline: no headings and no bar, the status only with no card, and
    long words end after two lines, except those that a button sends. */
 .needs[data-compact] { position: relative; flex: 0 1 auto; min-height: 0; gap: 8px; }
 .needs[data-compact] .needs-group { display: contents; }
@@ -120,7 +120,9 @@
 .needs[data-compact] [data-need] { flex: none; }
 .needs[data-compact] [data-last]:not(.needs-small) { flex: 0 1 auto; min-height: 0; overflow: hidden auto; overflow-anchor: none; }
 .needs[data-compact] :is(.uc-foot, .needs-actions, .reply-foot) { position: sticky; bottom: calc(-1 * var(--card-pad)); z-index: 1; margin-block: -4px calc(-1 * var(--card-pad)); padding-block: 4px var(--card-pad); background: var(--surface); }
-.needs[data-compact] :is(.needs-bar, .needs-agent-head, .needs-group-head, .needs-more, .needs-status, .needs-held, [data-left-off]), .needs[data-compact] .needs-group:not(:has([data-need])) { display: none; }
+.needs[data-compact] :is(.needs-bar, .needs-agent-head, .needs-group-head, .needs-more, .needs-held, [data-left-off]), .needs[data-compact] .needs-group:not(:has([data-need])) { display: none; }
+/* Scrolling cuts what is outside, so its sides leave room for a focus ring. */
+.needs[data-compact] > .needs-status { min-height: 0; margin-inline: -4px; padding: 0 4px; border-top: 0; overflow-y: auto; }
 .needs[data-compact] :is(.uc-label, .needs-question, .stuck-title, .reply-title, .reply-to, .reply-text, .needs-why, .needs-detail, .needs-change-text:not(:has(> *))) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .needs[data-compact] .reply-said .reply-more, .needs[data-compact] .reply-said + .reply-by { display: none; }
 /* By the tile's height and not the card's, on which fit depends. */
@@ -132,6 +134,15 @@
 @container (max-height: 340px) {
   .needs[data-compact] .needs-card:not(.needs-small) { --card-pad: 8px; gap: 6px; }
   .needs[data-compact] .needs-set > .needs-from { display: none; }
+}
+/* Too low for what a card asks above its buttons: they share the first row,
+   and the rest scrolls under it. */
+@container (max-height: 260px) {
+  .needs[data-compact] :is(.needs-card:not(.needs-small), .uc-set) { --card-pad: 4px; display: grid; grid-template-columns: minmax(40%, 1fr) fit-content(55%); align-items: start; gap: 4px 8px; }
+  .needs[data-compact] :is(.needs-card:not(.needs-small), .uc-set) > * { grid-column: 1 / -1; }
+  .needs[data-compact] :is(.needs-card:not(.needs-small), .uc-set) > :is(.uc-label, .needs-question:not(.needs-question ~ *), .stuck-title, .reply-title) { grid-area: 1 / 1; font-size: var(--text-base); }
+  .needs[data-compact] :is(.needs-card:not(.needs-small), .uc-set) > :is(.uc-foot, .needs-actions, .reply-foot) { grid-area: 1 / 2; position: static; margin: 0; padding: 0; }
+  .needs[data-compact] .needs-card > .needs-from { display: none; }
 }
 /* Two columns where the full list has the room: a card, or a group with its
    heading, in each cell. */
