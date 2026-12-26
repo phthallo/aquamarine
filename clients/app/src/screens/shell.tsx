@@ -330,10 +330,11 @@ export function Shell(props: { store: Store }) {
   };
   // A question about no record in particular leaves a closed conversation
   // about one, which stays in History. On a wide window the pill takes it,
-  // unless the main pane shows Today's write box: the open pill would cover
-  // the timeline above that box.
+  // unless the main pane shows Today's write box and no full screen pane
+  // covers it: the open pill would cover the timeline above that box.
   const askNew = () => {
-    if (anchored()) return todayBox(ws.main) ? askIn() : toAnchored("focus");
+    const box = todayBox(ws.main);
+    if (anchored()) return box && (!ws.full() || box.closest(".leaf.full")) ? askIn() : toAnchored("focus");
     if (s.ai.thread.label && !askMode()) s.ai.branch();
     askIn();
   };
@@ -599,7 +600,8 @@ export function Shell(props: { store: Store }) {
       </Show>
     );
   };
-  const ws = workspace(s, nav, { onTabChange, restoreTab: !location.hash, lead: () => <>{sidebarToggle()}{historyControls()}</> });
+  const ws = workspace(s, nav, { onTabChange, restoreTab: !location.hash, lead: () => <>{sidebarToggle()}{historyControls()}</>,
+    closeOver: () => !document.activeElement?.matches(".ai-chat textarea") && !!pill?.[3]() });
 
   // The answer a phone showed before a reload; on Today, Today's own tray shows it.
   createEffect(() => {
@@ -1401,7 +1403,7 @@ export function Shell(props: { store: Store }) {
         <DayTray store={s} nav={nav} date={date} offset={0} draft={draft()} route={route} docked sheet={narrow()} onClose={() => setChatOpen(false)} />
       )}</Show>
       <Show when={anchored()}>
-        <AnchoredAi store={s} nav={nav} route={route} register={registerAnchored} onExpand={expand} />
+        <AnchoredAi store={s} nav={nav} route={route} full={ws.full()} register={registerAnchored} onExpand={expand} />
       </Show>
       <Show when={!narrow()}>
         <footer class="status">
