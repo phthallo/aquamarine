@@ -616,7 +616,9 @@ async fn save(
         if tags::repeats(ids) {
             return Err(params::invalid(&["Tag has already been taken".to_string()]));
         }
-        tags::replace(conn, account, "CalendarEvent", before.id, ids).await?;
+        if tags::replace(conn, account, "CalendarEvent", before.id, ids).await? {
+            changes.updated("CalendarEvent", before.id);
+        }
     }
     if client_sealed {
         let problem = if event.sealable() {
@@ -764,11 +766,12 @@ async fn write(
         }
         Some(before) => {
             // An update is logged even when nothing changed.
-            changes.updated("CalendarEvent", event.id);
-            changes.changed_fields("CalendarEvent", event.id, &changed_fields(before, &event));
             if event == *before {
+                changes.resaved("CalendarEvent", event.id);
                 return Ok(event);
             }
+            changes.updated("CalendarEvent", event.id);
+            changes.changed_fields("CalendarEvent", event.id, &changed_fields(before, &event));
             let row = sqlx::query(&format!(
                 "UPDATE calendar_events SET title = $2, starts_at = $3, ends_at = $4, all_day = $5, \
                  location = $6, meeting_url = $7, recurrence = $8, record_id = $9, record_refs = $10, \

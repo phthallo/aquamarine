@@ -1462,6 +1462,13 @@ export function allVerb(actions: AiAction[]) {
   return `${verbs.size === 1 ? [...verbs][0] : "Accept"}${actions.length === 1 ? "" : " all"}`;
 }
 
+// The verb before a count of changes, as in "Finish 26".
+export function countedVerb(actions: AiAction[]) {
+  const verbs = new Set(actions.map(acceptVerb));
+  const [verb = "Accept"] = verbs.size === 1 ? verbs : [];
+  return verb === "Complete" ? "Finish" : verb;
+}
+
 // The summary with a quoted YYYY-MM-DD as the app shows dates. Where the
 // change names no record the server holds (an agent left out or garbled the
 // id), the server quotes "unknown task"; that reads as "a task" here.

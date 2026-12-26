@@ -60,6 +60,8 @@ Pressing "Add" sends one request with the name and the level. "Full access" make
 
 **What Suggest does.** An MCP tool that writes tries the change first and takes it back, so what the write would refuse is refused at once. What can be saved is kept as a waiting change, and the client gets `status: "waiting"`, `applied: false` and "Nothing has changed yet. This change waits for the person to accept it in Aquamarine." See [proposed actions](../ai/proposed-actions.md#suggestions-of-outside-agents). A REST request that writes can't wait: it gets a 403 with the code `suggest_only` and "Nothing was changed. This token can only suggest changes here, and this request can't wait as a suggestion. Suggest it with an MCP tool."
 
+At the level Change, a client's changes over MCP wait too once it has made [20 in ten minutes](mcp-server.md#many-changes).
+
 **Changing the level.** The row in "Apps and tokens" opens to "Access" and the exceptions by area. A choice is sent at once and holds from the token's next request. Only the level or the area chosen is sent, and the server changes nothing else, so a screen that shows an older access never puts it back; the row then shows what the server has. Choices are saved one after the other. An exception stays one when it is on the same level as "Access", so it still holds when "Access" is raised. Changes that already wait stay. Only the signed-in app or a browser session may change a level; any token, even one with full access, gets a 403. Changing the level of a full-access token gives it a scope list and binds it to the open workspace.
 
 **Tokens made earlier** keep the scopes they have. The row shows them as the nearest level with exceptions, and changing one area leaves the scopes of the others as they were.

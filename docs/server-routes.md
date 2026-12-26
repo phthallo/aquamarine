@@ -1517,7 +1517,7 @@ Bearer-token only, one JSON-RPC message per POST. Replaces the mcp gem with
 `rmcp`. Tools write records through the same models, so the change, webhook
 and push callbacks above run.
 
-- [x] POST /mcp
+- [x] POST /mcp (after 20 changes of one client in ten minutes its next ones wait as suggestions with a `burst_id`, `waits` in `routes/ai/endpoint.rs`; cases `agent-access/a-burst-*`, `agent-access/what-a-burst-counts`)
 - [x] GET /mcp (answers 405)
 - [x] DELETE /mcp (answers 405)
 
@@ -2828,7 +2828,7 @@ once. Only the record types the session can read are listed, and other
 members' AI changes are left out.
 
 - [x] GET /api/v1/activity (any read scope; `after`, `limit` 1 to 200, `writer`, `record_type` with `record_id`, `q`)
-- [x] GET /api/v1/needs (full session; proposed changes grouped by run, run questions from the last 7 days that no later run in the conversation answered and the member has not dismissed (`capture: true` for one the capture box's run asked), workflows failures paused (`paused`, with the last failed run's `error` and `failure`), workflows whose newest run a token or run limit stopped (`capped`), workflows that a journal entry of the last 7 days asked for and that wait for the member (`to_start`, with the entry's `id`, `at` when it was written, and the `page_id` of the note that still has its line, or null), and browser tasks with a question that waits in the Task tab (`browser`); a paused or capped agent's workflow carries `agent: {id, name}`; the first page also has `left_off`, what AI runs chose not to propose, which `count` leaves out, and `snoozed`, the cards the member put off, which `items` and `count` leave out)
+- [x] GET /api/v1/needs (full session; proposed changes grouped by run, or by `burst_id` for those of an outside client over its limit, run questions from the last 7 days that no later run in the conversation answered and the member has not dismissed (`capture: true` for one the capture box's run asked), workflows failures paused (`paused`, with the last failed run's `error` and `failure`), workflows whose newest run a token or run limit stopped (`capped`), workflows that a journal entry of the last 7 days asked for and that wait for the member (`to_start`, with the entry's `id`, `at` when it was written, and the `page_id` of the note that still has its line, or null), and browser tasks with a question that waits in the Task tab (`browser`); a paused or capped agent's workflow carries `agent: {id, name}`; the first page also has `left_off`, what AI runs chose not to propose, which `count` leaves out, and `snoozed`, the cards the member put off, which `items` and `count` leave out)
 - [x] PUT /api/v1/needs/snoozes/:key (full session; `back_on`, the next day in the workspace's timezone; 204, 422 for a key that is no card's id; sends the live event `needs` to the member's full sessions; cases `needs/tomorrow`, `needs/tomorrow-of-task-agents`)
 - [x] DELETE /api/v1/needs/snoozes/:key (full session; 204 always)
 - [x] POST /api/v1/ai/left_off/:id/add (Rust only: makes the task of a left-off item once and marks the item; a device sends the `title` of one it sealed; the change it answers is undone with `POST /ai/actions/:id/undo`; 409 with the code `title_open` when an open task has the title; cases `left-off/*`)

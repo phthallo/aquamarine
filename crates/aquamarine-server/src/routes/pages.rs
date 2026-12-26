@@ -772,7 +772,10 @@ impl Save {
                 let mut compare = before.clone();
                 compare.updated_at = row.updated_at;
                 compare.edited_at = row.edited_at;
-                if compare != row {
+                if compare == row {
+                    // Rails records an update even when nothing changed.
+                    changes.resaved("Page", row.id);
+                } else {
                     row.updated_at = stamp;
                     if before.content_differs(&row) {
                         row.edited_at = stamp;
@@ -780,9 +783,8 @@ impl Save {
                     }
                     versions::keep(conn, account, before, &row, stamp, self.keep_version).await?;
                     update_row(conn, &row).await?;
+                    changes.updated("Page", row.id);
                 }
-                // Rails records an update even when nothing changed.
-                changes.updated("Page", row.id);
                 changes.changed_fields("Page", row.id, &before.changed_fields(&row));
             }
         }
@@ -794,7 +796,10 @@ impl Save {
                     changes.changed_fields("Page", row.id, &["tags"]);
                 }
             }
-            tags::replace(conn, account, "Page", row.id, &ids).await?;
+            let changed = tags::replace(conn, account, "Page", row.id, &ids).await?;
+            if changed && before_columns.is_some() {
+                changes.updated("Page", row.id);
+            }
         }
         let links_changed = match &self.before {
             Some(before) => before.body != page.body || before.link_titles != page.link_titles,

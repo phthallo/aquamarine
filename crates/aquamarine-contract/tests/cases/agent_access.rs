@@ -1,6 +1,7 @@
 //! An outside agent's level in each area: Suggest keeps a write as a change
 //! that waits for the member, on every way in, and only the signed-in app
-//! changes a level.
+//! changes a level. After 20 changes in ten minutes a client's next ones wait
+//! at the level Change too.
 use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace, excerpt};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -47,6 +48,13 @@ pub const CASES: &[Case] = &[
     case(
         "agent-access/a-confirmed-publication-warns",
         publish_warning,
+    ),
+    case("agent-access/a-burst-waits-as-one-card", burst),
+    case("agent-access/a-burst-at-the-same-moment", burst_at_once),
+    case("agent-access/what-a-burst-counts", burst_counts),
+    case(
+        "agent-access/a-burst-of-other-writes-waits",
+        burst_of_other_writes,
     ),
 ];
 
@@ -1528,6 +1536,14 @@ fn exceptions(env: &Env) -> Outcome {
                     sqlx::query("DELETE FROM extension_records WHERE account_id = $1")
                         .bind(ws.account_id),
                 )?;
+                // Nor would the writes of the rounds before make these wait.
+                env.exec(
+                    sqlx::query(
+                        "UPDATE changes SET created_at = created_at - interval '10 minutes' \
+                         WHERE account_id = $1",
+                    )
+                    .bind(ws.account_id),
+                )?;
                 // Without the exceptions of the round before.
                 ws.patch(&path, json!({ "access": { "level": "full" } }))?
                     .ok()?;
@@ -1757,4 +1773,293 @@ fn publish_warning(env: &Env) -> Outcome {
         return Err(format!("waits with {}", listed[0]["wait_reason"]));
     }
     Ok(())
+}
+
+const CHANGES: &[&str] = &[
+    "read:notes",
+    "write:notes",
+    "read:tasks",
+    "write:tasks",
+    "read:extensions",
+    "write:extensions",
+    "publish:notes",
+];
+/// `BURST` in the server's routes/ai/endpoint.rs.
+const BURST: usize = 20;
+
+/// Whether `name` was made at once; a waiting one must answer as [`suggest`].
+fn direct(ws: &Workspace, token: &str, name: &str, args: Value) -> Result<bool, String> {
+    let answer = call(ws, token, name, args)?;
+    let got = answer.at("/result/structuredContent");
+    match (answer.at("/result/isError"), got["status"].as_str()) {
+        (Value::Bool(false), Some("waiting")) => Ok(false),
+        (Value::Bool(false), _) if got["receipt_id"].is_string() => Ok(true),
+        _ => Err(format!("{name} answered {}", excerpt(&answer.body))),
+    }
+}
+
+fn fill(ws: &Workspace, token: &str, calls: usize) -> Outcome {
+    for n in 0..calls {
+        if !direct(
+            ws,
+            token,
+            "tasks_create",
+            json!({ "title": format!("Filler {n}") }),
+        )? {
+            return Err(format!("change {} waits", n + 1));
+        }
+    }
+    Ok(())
+}
+
+/// The cards of changes in Needs you, each with the ids that it lists.
+fn cards(ws: &Workspace) -> Result<Vec<Vec<Value>>, String> {
+    let needs = ws.get("/needs")?;
+    let items = needs.at("/items").as_array().cloned().unwrap_or_default();
+    needs.same("/count", json!(items.len()))?;
+    let ids = |item: &Value| {
+        let actions = item["actions"].as_array().cloned().unwrap_or_default();
+        actions.iter().map(|a| a["id"].clone()).collect()
+    };
+    Ok(items.iter().map(ids).collect())
+}
+
+/// Two tokens of one client share the limit and the card. Accepting the card
+/// refuses only what was edited since, and what waits stays as the limit ends.
+fn burst(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let tokens = [ws.scoped(CHANGES)?, ws.scoped(CHANGES)?];
+    let mut tasks = Vec::new();
+    for n in 0..3 {
+        tasks.push(ws.create("/tasks", json!({ "title": format!("Chore {n}") }))?);
+    }
+    fill(&ws, &tokens[0], BURST - 1)?;
+    fill(&ws, &tokens[1], 1)?;
+    let mut ids = Vec::new();
+    for (n, task) in tasks.iter().enumerate() {
+        ids.push(suggest(
+            &ws,
+            &tokens[n % 2],
+            "tasks_complete",
+            json!({ "id": task }),
+        )?);
+    }
+    let sent = tasks.iter().map(|id| ws.get(&format!("/tasks/{id}")));
+    for task in sent {
+        task?.same("/completed_at", Value::Null)?;
+    }
+    let listed = waiting(&ws)?;
+    let card = listed[0]["burst_id"].clone();
+    if !card.is_string() || listed.iter().any(|a| a["burst_id"] != card) {
+        return Err(format!(
+            "in cards of their own: {}",
+            excerpt(&json!(listed))
+        ));
+    }
+    if cards(&ws)? != [ids.iter().map(|id| json!(id)).collect::<Vec<_>>()] {
+        return Err(format!("the cards are {:?}", cards(&ws)?));
+    }
+    // Put off and back as one.
+    let snooze = format!(
+        "/needs/snoozes/changes:{}",
+        card.as_str().unwrap_or_default()
+    );
+    let day = chrono::Utc::now().date_naive() + chrono::TimeDelta::days(1);
+    ws.put(&snooze, json!({ "back_on": day.to_string() }))?
+        .ok()?;
+    ws.get("/needs")?.same("/count", json!(0))?;
+    ws.delete(&snooze)?.ok()?;
+
+    ws.patch(
+        &format!("/tasks/{}", tasks[1]),
+        json!({ "title": "Chore 1b" }),
+    )?
+    .ok()?;
+    let answers = decide_set(&ws, &ids, "accept", true)?;
+    let statuses: Vec<i64> = answers.iter().map(|(status, _)| *status).collect();
+    if statuses != [200, 409, 200] {
+        return Err(format!("accepting answered {statuses:?}"));
+    }
+    let why = answers[1].1["error"].as_str().unwrap_or_default();
+    if !why.starts_with("This record changed since") {
+        return Err(format!("refused with {why:?}"));
+    }
+    if cards(&ws)? != [[json!(ids[1])]] {
+        return Err(format!("then the cards are {:?}", cards(&ws)?));
+    }
+    env.exec(
+        sqlx::query(
+            "UPDATE changes SET created_at = created_at - interval '10 minutes' \
+             WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    // Those the member accepted do not count.
+    fill(&ws, &tokens[1], BURST)?;
+    let next = suggest(
+        &ws,
+        &tokens[0],
+        "tasks_create",
+        json!({ "title": "One more" }),
+    )?;
+    if cards(&ws)? != [[json!(ids[1]), json!(next)]] {
+        return Err(format!("at last the cards are {:?}", cards(&ws)?));
+    }
+    Ok(())
+}
+
+/// Calls of two tokens of one client that all arrive together.
+fn burst_at_once(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let tokens = [ws.scoped(CHANGES)?, ws.scoped(CHANGES)?];
+    let gate = std::sync::Barrier::new(2 * BURST);
+    let made = std::thread::scope(|scope| {
+        let (ws, tokens, gate) = (&ws, &tokens, &gate);
+        let calls: Vec<_> = (0..2 * BURST)
+            .map(|n| {
+                scope.spawn(move || {
+                    let args = json!({ "title": format!("Task {n}") });
+                    gate.wait();
+                    direct(ws, &tokens[n % 2], "tasks_create", args)
+                })
+            })
+            .collect();
+        let join = |call: std::thread::ScopedJoinHandle<_>| {
+            call.join().unwrap_or_else(|_| Err("panicked".into()))
+        };
+        calls.into_iter().map(join).collect::<Result<Vec<_>, _>>()
+    })?;
+    let at_once = made.iter().filter(|direct| **direct).count();
+    let tasks = ws.get("/tasks")?.pluck("", "id").len();
+    let cards = cards(&ws)?;
+    if (at_once, tasks) != (BURST, BURST) || cards.len() != 1 || cards[0].len() != BURST {
+        return Err(format!(
+            "{at_once} said to be made, {tasks} made, and {} cards wait",
+            cards.len()
+        ));
+    }
+    Ok(())
+}
+
+/// Requests to the REST API count but never wait. Reads, refusals and changes
+/// of nothing don't count, nor do another client's or the member's own.
+fn burst_counts(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let agent = ws.scoped(CHANGES)?;
+    let other = ws.create_token(json!({ "name": "Other", "scopes": CHANGES }))?;
+    let account = ws.account();
+    let rest = |n: usize| {
+        let sent = json!({ "title": format!("Sent {n}") });
+        env.call(
+            "POST",
+            "/tasks",
+            Some(&agent),
+            Some(&account),
+            Body::Json(&sent),
+        )
+    };
+    let made = rest(0)?;
+    made.status(201)?;
+    let id = made.at("/id").clone();
+    fill(&ws, &agent, BURST - 2)?;
+    for _ in 0..3 {
+        call(&ws, &agent, "tasks_list", json!({}))?;
+        refusal(
+            &call(&ws, &agent, "tasks_create", json!({ "title": " " }))?,
+            "Title",
+        )?;
+        let same = json!({ "id": id, "title": "Sent 0" });
+        if !direct(&ws, &agent, "tasks_update", same)? {
+            return Err("a change of nothing waits".into());
+        }
+    }
+    if !direct(
+        &ws,
+        &agent,
+        "tasks_update",
+        json!({ "id": id, "title": "Last" }),
+    )? {
+        return Err("change 20 waits".into());
+    }
+    suggest(
+        &ws,
+        &agent,
+        "tasks_update",
+        json!({ "id": id, "title": "Next" }),
+    )?;
+    rest(1)?.status(201)?;
+    fill(&ws, &other, 1)?;
+    for n in 0..=BURST {
+        let title = format!("Mine {n}");
+        if !direct(&ws, &ws.token, "tasks_create", json!({ "title": title }))? {
+            return Err("the member's own change waits".into());
+        }
+    }
+    // Signing a token out does not give its client a new start.
+    env.exec(
+        sqlx::query("DELETE FROM sessions WHERE token = $1")
+            .bind(aquamarine_contract::token_digest(&agent)),
+    )?;
+    let again = ws.scoped(CHANGES)?;
+    suggest(&ws, &again, "tasks_create", json!({ "title": "Again" }))?;
+    // Nor does a token that it makes itself, under another name.
+    let maker = ws.scoped(&[CHANGES, &["write:settings"]].concat())?;
+    let sent = json!({ "name": "Someone else", "scopes": CHANGES });
+    let child = env.call(
+        "POST",
+        "/settings/devices",
+        Some(&maker),
+        Some(&account),
+        Body::Json(&sent),
+    )?;
+    child.status(201)?;
+    let child = child.at("/token").as_str().unwrap_or_default();
+    suggest(&ws, child, "tasks_create", json!({ "title": "By another" }))?;
+    match cards(&ws)?.len() {
+        1 => Ok(()),
+        n => Err(format!("one client has {n} cards")),
+    }
+}
+
+/// Every tool that writes has the limit: a publication and an extension's
+/// record wait too, and encrypted data, which can't wait, is refused.
+fn burst_of_other_writes(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    super::extensions::install(&ws, "people")?;
+    let agent = ws.scoped(CHANGES)?;
+    let note = ws.create("/pages", json!({ "title": "Plan", "body": "One." }))?;
+    fill(&ws, &agent, BURST - 2)?;
+    if !direct(&ws, &agent, "people_add", json!({ "name": "Lee" }))? {
+        return Err("change 19 waits".into());
+    }
+    let published = || -> Result<bool, String> {
+        let state = call(
+            &ws,
+            &ws.token,
+            "notes_publication_get",
+            json!({ "id": note }),
+        )?;
+        Ok(!state.at("/result/structuredContent/publication").is_null())
+    };
+    call(&ws, &agent, "notes_publish", json!({ "id": note }))?
+        .same("/result/isError", json!(false))?;
+    if !published()? {
+        return Err("change 20 was not made".into());
+    }
+    suggest(&ws, &agent, "notes_unpublish", json!({ "id": note }))?;
+    suggest(&ws, &agent, "people_add", json!({ "name": "Mo" }))?;
+    let people = ws.get("/extensions/people/records/people")?;
+    if !published()? || people.pluck("", "id").len() != 1 {
+        return Err("a change over the limit was made".into());
+    }
+    super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+    let secret = json!({ "title": "Secret", "body": "Secret" });
+    refusal(
+        &call(&ws, &agent, "notes_create", secret)?,
+        "Try again in ten minutes",
+    )?;
+    match waiting(&ws)?.len() {
+        2 => Ok(()),
+        n => Err(format!("{n} changes wait")),
+    }
 }

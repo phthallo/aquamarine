@@ -11,11 +11,12 @@ import { eventTimes, nextTimes, serverDay } from "./event_times";
 import { shiftDay } from "./recurrence";
 import { allDayDays, dayOf } from "./zone";
 import { askKey, askLater, type AskLater } from "./ask_later";
-import { extensionTitle, hideUntilSent, kindsOf, kindSummary, laterDismissed, summaryText, titleDate } from "./ai_session";
+import { countedVerb, extensionTitle, hideUntilSent, kindsOf, kindSummary, laterDismissed, summaryText, titleDate } from "./ai_session";
 import { noteTitle } from "./format";
 import { fieldWord } from "./field_labels";
 
-// Proposed changes, one set per run; an MCP client's change is a set alone.
+// Proposed changes, one set per run; an MCP client's change is a set alone,
+// except those over its limit, which are one set.
 // A Suggest workflow's show only where they apply, as change marks. Sets the
 // Reviewer held back are left out (`heldSets`), except a merged one, which
 // joins the set it was merged into.
@@ -30,18 +31,23 @@ export function proposalSets(store: Store): AiAction[][] {
     if (action.reply) { sets.set(action.id, [action]); continue; }
     // A tuning proposal has no note to show in, so it always asks.
     if (action.suggest_only && action.tool !== "workflows_tune") continue;
-    const into = mergedInto(action);
-    if (action.review?.held && !into) continue;
-    const key = into ?? action.run_id ?? action.id;
+    if (action.review?.held && !mergedInto(action)) continue;
+    const key = setKey(action);
     sets.set(key, [...(sets.get(key) ?? []), action]);
   }
-  return [...sets].filter(([key]) => awake(store, `changes:${key}`)).map(([, set]) => set);
+  return [...sets].filter(([key]) => awake(store, `changes:${key}`)).map(([, set]) => (set[0].burst_id ? set.sort(oldestFirst) : set));
 }
 
 // The run whose card shows this held change; null when its set stands alone.
 function mergedInto(action: AiAction): string | null {
   return action.review?.held && action.review.kind === "merged" ? action.review.merged_into : null;
 }
+
+// `store.ai` puts those that a sync brings first, which would move the rows
+// of a card that is being read.
+const oldestFirst = (a: AiAction, b: AiAction) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
+
+const setKey = (action: AiAction) => mergedInto(action) ?? action.run_id ?? action.burst_id ?? action.id;
 
 // Sets the Reviewer held back, one per run, shown when the member asks.
 export function heldSets(store: Store): AiAction[][] {
@@ -115,7 +121,7 @@ export const laterKey = {
 // by. Those that the server knows are a kind and an id.
 export const cardKey = {
   ...laterKey,
-  changes: ([first]: AiAction[]) => `changes:${first.reply ? first.id : mergedInto(first) ?? first.run_id ?? first.id}`,
+  changes: ([first]: AiAction[]) => `changes:${first.reply ? first.id : setKey(first)}`,
   stuck: (s: StuckTask) => `stuck:${s.task_id}`,
   followUp: (f: FollowUp) => `follow_up:${f.id}`,
   browser: (b: { id: string }) => `browser:${b.id}`
@@ -161,6 +167,17 @@ export function setTitle(store: Store, actions: AiAction[]): string {
   const parts = kinds.map((k) => `${k.n} ${k.n === 1 ? k.noun : k.many}`);
   const last = parts.pop();
   return `Add ${parts.length ? `${parts.join(", ")} and ` : ""}${last}`;
+}
+
+// "Claude wants to finish 26 more tasks", over the changes of a client that
+// is over its limit; of more than one kind, "… wants to make 26 more changes".
+export function burstTitle(actions: AiAction[]): string {
+  const n = actions.length;
+  const [kind, ...others] = kindsOf(actions);
+  const one = !others.length && kind.n === n && kind.verb !== "Accept";
+  const verb = one ? countedVerb(actions).toLowerCase() : "make";
+  const noun = one ? (n === 1 ? kind.noun : kind.many) : n === 1 ? "change" : "changes";
+  return `${actions[0].client} wants to ${verb} ${n} more ${noun}`;
 }
 
 // A talk a workflow found in a note, such as People pages' "Maya Chen ·

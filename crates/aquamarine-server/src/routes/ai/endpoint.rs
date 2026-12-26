@@ -18,6 +18,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
+use chrono::TimeDelta;
 use chrono_tz::Tz;
 #[allow(deprecated)]
 use rmcp::model::{
@@ -41,7 +42,7 @@ use super::extension_tools::{self, Declared};
 use super::workspace::{self, AI_TOOLS, ANY_READ, ANY_WRITE, Reply, Writes};
 use super::{context, existing_records, runs, toolbox};
 use crate::auth::{self, ALL_SCOPES, Account, Grant, READ_SCOPES, Session, User};
-use crate::changes::Maker;
+use crate::changes::{self, Maker};
 use crate::key_ring::KeySource;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
@@ -159,7 +160,7 @@ impl Caller {
                  writing in response to a change you observed.",
             );
         }
-        if suggests(&self.session) {
+        if suggests(&self.session) || self.session.outside() && any_write(&self.session) {
             text.push_str(
                 " Some changes you make here wait for the person to accept them; the answer then \
                  has the status \"waiting\", and nothing has changed yet.",
@@ -746,7 +747,7 @@ impl ServerHandler for Handler {
         // `rmcp` may serve the call in a task of its own, which the request's
         // writer does not reach.
         let writer = caller.session.writer();
-        let reply = crate::changes::as_writer(writer, async {
+        let reply = changes::as_writer(writer, async {
             match tool {
                 Served::Core(tool) => call(&caller, &tool, args).await,
                 Served::Extension(declared) => call_extension(&caller, &declared, args).await,
@@ -994,15 +995,13 @@ async fn call_extension(
         return Ok((reply, Vec::new()));
     }
     let mut tx = pool.begin().await?;
+    let waits = waits(caller, &mut tx, &declared.extension_scope()).await?;
     let key_ring = caller.session.token_secret().is_some();
     let tool =
         toolbox::workspace_tool(&mut tx, ws.account_id, &declared.name, key_ring, false).await?;
-    if caller.grant(&declared.extension_scope()) == Grant::Suggest {
+    if let Some(waits) = waits {
         if declared.encrypted() {
-            return Ok((
-                workspace::failure(SEALED_SUGGESTION, Map::new()),
-                Vec::new(),
-            ));
+            return Ok((workspace::failure(waits.sealed(), Map::new()), Vec::new()));
         }
         let tool = tool.ok_or_else(ApiError::not_found)?;
         let input = Value::Object(args);
@@ -1016,7 +1015,7 @@ async fn call_extension(
                 Vec::new(),
             ));
         }
-        return Ok((suggest(caller, tx, &tool, args).await?, Vec::new()));
+        return Ok((suggest(caller, tx, &tool, args, waits).await?, Vec::new()));
     }
     let (events, reply) = match tool {
         Some(tool) if !declared.encrypted() => {
@@ -1132,10 +1131,16 @@ async fn call(
     let name = tool.name;
     let alone = |reply: Reply| (reply, Vec::new());
     match name {
-        "notes_publish" | "notes_unpublish" if caller.grant(tool.scope) == Grant::Suggest => {
+        "notes_publish" | "notes_unpublish" => {
             let mut tx = pool.begin().await?;
+            let Some(waits) = waits(caller, &mut tx, tool.scope).await? else {
+                let by = publisher(caller);
+                return workspace::publication_in(pool, tx, &by, name, &args)
+                    .await
+                    .map(alone);
+            };
             if sealed_collection(&mut tx, ws.account_id, name).await? {
-                return Ok(alone(workspace::failure(SEALED_SUGGESTION, Map::new())));
+                return Ok(alone(workspace::failure(waits.sealed(), Map::new())));
             }
             if args.get("password").is_some_and(params::present) {
                 return Ok(alone(workspace::failure(SUGGESTED_PASSWORD, Map::new())));
@@ -1144,10 +1149,12 @@ async fn call(
                 .await?
                 .ok_or_else(ApiError::not_found)?;
             let args = tool.sent_args(&Value::Object(args));
-            return suggest(caller, tx, &tool, args).await.map(alone);
+            return suggest(caller, tx, &tool, args, waits).await.map(alone);
         }
-        "notes_publication_get" | "notes_publish" | "notes_unpublish" => {
-            return publication(caller, name, &args).await.map(alone);
+        "notes_publication_get" => {
+            return workspace::publication(pool, &publisher(caller), name, &args)
+                .await
+                .map(alone);
         }
         "search" => {
             let _turn = workspace::found::turn().await;
@@ -1299,19 +1306,19 @@ async fn call(
         _ => {}
     }
     let mut tx = pool.begin().await?;
+    let waits = waits(caller, &mut tx, tool.scope).await?;
     let sealed = sealed_collection(&mut tx, ws.account_id, name).await?;
-    let suggests = caller.grant(tool.scope) == Grant::Suggest;
-    if sealed && suggests {
-        return Ok(alone(workspace::failure(SEALED_SUGGESTION, Map::new())));
+    if sealed && let Some(waits) = waits {
+        return Ok(alone(workspace::failure(waits.sealed(), Map::new())));
     }
     let key_ring = caller.session.token_secret().is_some();
     let tool = toolbox::workspace_tool(&mut tx, ws.account_id, name, key_ring, false)
         .await?
         .ok_or_else(ApiError::not_found)?;
     toolbox::whole_days(&tool, &mut args, ws.zone);
-    if suggests {
+    if let Some(waits) = waits {
         let args = tool.sent_args(&Value::Object(args));
-        return suggest(caller, tx, &tool, args).await.map(alone);
+        return suggest(caller, tx, &tool, args, waits).await.map(alone);
     }
     if sealed && unconfirmed_loss(name, &args) {
         return Ok(alone(workspace::failure(SEALED_LOSS, Map::new())));
@@ -1405,6 +1412,53 @@ async fn sealed_collection(
         .is_some())
 }
 
+/// The changes that one client of a member may make in a workspace within
+/// [`BURST_WINDOW`] before the next ones wait.
+const BURST: i64 = 20;
+const BURST_WINDOW: TimeDelta = TimeDelta::minutes(10);
+
+/// Why a client's write waits for the member.
+#[derive(Clone, Copy)]
+enum Waits {
+    /// The client may only suggest there.
+    Level,
+    /// It made [`BURST`] changes within [`BURST_WINDOW`].
+    Burst,
+}
+
+impl Waits {
+    /// The refusal of a write to end-to-end encrypted data, which can't wait.
+    fn sealed(self) -> &'static str {
+        match self {
+            Self::Level => SEALED_SUGGESTION,
+            Self::Burst => SEALED_BURST,
+        }
+    }
+}
+
+/// Whether a write that needs `scope` waits, asked before `conn`'s transaction
+/// locks anything else. The lock is held until a direct write is committed, so
+/// that calls at the same moment count one another.
+async fn waits(
+    caller: &Caller,
+    conn: &mut PgConnection,
+    scope: &str,
+) -> Result<Option<Waits>, ApiError> {
+    if caller.grant(scope) == Grant::Suggest {
+        return Ok(Some(Waits::Level));
+    }
+    if !caller.session.outside() {
+        return Ok(None);
+    }
+    actions::suggestions_lock(conn, caller.user.id).await?;
+    let since = time::now() - BURST_WINDOW;
+    let made = changes::calls(conn, caller.account.id, &caller.session.writer(), since).await?;
+    Ok((made >= BURST).then_some(Waits::Burst))
+}
+
+const SEALED_BURST: &str = "Nothing was changed. You made many changes in a short time, so your \
+    next ones wait for the person, and a change to end-to-end encrypted data can't wait. Try \
+    again in ten minutes.";
 const SEALED_SUGGESTION: &str = "Nothing was changed. This data is end-to-end encrypted, and a \
     change that waits for the person would be kept here as readable text. Ask the person to make \
     the change, or to let you change this data.";
@@ -1419,7 +1473,7 @@ const MAX_WAITING: i64 = 100;
 const MAX_SUGGESTION_BYTES: usize = 1024 * 1024;
 const MAX_WAITING_BYTES: usize = 4 * MAX_SUGGESTION_BYTES;
 
-/// Keeps a write of a client on the level Suggest as a waiting change. The
+/// Keeps a write that `waits` as a waiting change. The
 /// write runs first and is rolled back, so what it would refuse is refused
 /// now, and only what can be saved waits.
 async fn suggest(
@@ -1427,13 +1481,14 @@ async fn suggest(
     mut tx: sqlx::Transaction<'static, sqlx::Postgres>,
     tool: &toolbox::Tool,
     mut fields: Map<String, Value>,
+    waits: Waits,
 ) -> Result<Reply, ApiError> {
     let ws = caller.ws();
     let refused = |text: &str| Ok(workspace::failure(text, Map::new()));
     // Its text would be readable here, though its caller can read notes that
     // the server can't.
     if auth::reads_decrypted_notes(&mut tx, &caller.session, ws.account_id).await? {
-        return refused(SEALED_SUGGESTION);
+        return refused(waits.sealed());
     }
     let size = json!(fields).to_string().len();
     if size > MAX_SUGGESTION_BYTES {
@@ -1514,12 +1569,14 @@ async fn suggest(
         .execute(&mut *tx)
         .await?;
     sqlx::query(
-        "UPDATE ai_actions SET suggested = true, page_updated_at = $2, wait_reason = $3 \
+        "UPDATE ai_actions SET suggested = true, page_updated_at = $2, wait_reason = $3, \
+         burst_id = md5(account_id || '/' || user_id || '/' || $4)::uuid \
          WHERE id = $1",
     )
     .bind(id)
     .bind(base)
     .bind(warning)
+    .bind(matches!(waits, Waits::Burst).then(|| caller.session.client()))
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -1647,14 +1704,6 @@ fn publisher(caller: &Caller) -> Publisher<'_> {
         full_session: caller.session.full(),
         maker: Maker::mcp_client(caller.session.client_name()),
     }
-}
-
-async fn publication(
-    caller: &Caller,
-    name: &str,
-    args: &Map<String, Value>,
-) -> Result<Reply, ApiError> {
-    workspace::publication(&caller.state.pool, &publisher(caller), name, args).await
 }
 
 /// The MCP tools and resources as /docs/mcp lists them, built from the

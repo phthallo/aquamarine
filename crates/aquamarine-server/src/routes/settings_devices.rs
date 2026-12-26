@@ -407,8 +407,8 @@ async fn create(
     let now = time::now();
     let device: Device = sqlx::query_as(&format!(
         "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, scopes, \
-         extension_id, account_id, expires_at, created_at, updated_at, idle_days, access) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13) RETURNING {COLUMNS}"
+         extension_id, account_id, expires_at, created_at, updated_at, idle_days, access, client) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13, $14) RETURNING {COLUMNS}"
     ))
     .bind(session.identity_id)
     .bind(crate::auth::token_digest(&token))
@@ -423,6 +423,7 @@ async fn create(
     .bind(now)
     .bind((kind == "device" && extension_id.is_none() && scopes.is_some()).then_some(IDLE_DAYS))
     .bind(access.map(|access| json!(access)))
+    .bind(session.outside().then(|| session.client()))
     .fetch_one(&state.pool)
     .await?;
     Ok((
@@ -572,8 +573,8 @@ async fn create_key_token(
     let device: Device = sqlx::query_as(&format!(
         "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, scopes, \
          account_id, secret_digest, public_key, encrypted_private_key, expires_at, \
-         token_certificate, token_signer_id, created_at, updated_at, idle_days) \
-         VALUES ($1, $2, 'device', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $15) \
+         token_certificate, token_signer_id, created_at, updated_at, idle_days, client) \
+         VALUES ($1, $2, 'device', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $15, $16) \
          RETURNING {COLUMNS}"
     ))
     .bind(identity)
@@ -591,6 +592,7 @@ async fn create_key_token(
     .bind(signer_id)
     .bind(now)
     .bind(IDLE_DAYS)
+    .bind(ctx.session.outside().then(|| ctx.session.client()))
     .fetch_one(&mut *tx)
     .await?;
     let raws: Vec<Value> = grants

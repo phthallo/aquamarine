@@ -1,7 +1,7 @@
 import { createComputed, createMemo, createSignal, For, on, Show, untrack, type JSX } from "solid-js"
 
 import { TIME_PASSED } from "~/event_times"
-import { allVerb, doneLabel, kindSummary, pastOfAll, summaryText, type Verb } from "~/ai_session"
+import { allVerb, countedVerb, doneLabel, kindSummary, pastOfAll, summaryText, type Verb } from "~/ai_session"
 import { pressAccept } from "~/keep_focus"
 import { leftOutText, linked, UsesPassed, usesTexts, withUsers } from "~/linked_changes"
 import type { AiAction } from "~/types"
@@ -20,11 +20,13 @@ import "../styles/change-set.css"
 // dismiss, undo all. A change that uses what another makes is unticked
 // with it and ticked again with it. Past LONG_SET changes, unless the set
 // fills a dialog, the card says what they are by kind and lists them in a
-// sheet. Changes to another service are always listed, since what they send
+// sheet. With "foot" the card shows the first SHOWN of them and the rest on
+// request. Changes to another service are always listed, since what they send
 // can't be taken back. Colours and spacing come from the `--uc-*` tokens in
 // change-set.css, which a theme can set.
 
 export const LONG_SET = 10
+const SHOWN = 3
 
 export type ChangeSetProps = {
   // What the card is called while changes wait: "Add 3 tasks".
@@ -42,8 +44,8 @@ export type ChangeSetProps = {
   // is listed, however many, and accepting is the dialog's filled button.
   inDialog?: boolean
   // "foot": the label as the set's title, the rows, then the buttons in a
-  // row of their own after them, Dismiss without "all", and `trailing` at
-  // the row's end. "head" (the default): label and buttons in one line.
+  // row of their own after them, with a count and Dismiss without "all", and
+  // `trailing` at the row's end. "head" (the default): label and buttons in one line.
   layout?: "head" | "foot"
   // With "foot": the buttons go above the rows, for rows that can be long.
   buttonsFirst?: boolean
@@ -55,6 +57,11 @@ export type ChangeSetProps = {
   primary?: boolean
   // Whether the time a change is for has passed (event_times.ts).
   passed?: (action: AiAction, now: number) => boolean
+  // Changes that come while the set is on the page start unticked, as the
+  // person may not see them before they accept.
+  arrivals?: "unticked" | undefined
+  // Why the last decision refused a change, which then always has its row.
+  refused?: ((action: AiAction) => string | undefined) | undefined
   // The two buttons' own words, for a set of one change.
   verbs?: { accept: string; dismiss: string } | undefined
   // False: no rows, as when the one change is the title itself.
@@ -89,18 +96,23 @@ export function ChangeSet(props: ChangeSetProps) {
     return proposed().every((a) => ids.has(a.id)) ? [] : [...ids]
   }
   const { cleared, setCleared, seen } = untrack(() => props.kept) ?? createTicks()
-  createComputed(on([() => props.actions, ready], ([actions, known]) => {
+  const [fresh, setFresh] = createSignal<ReadonlySet<string>>(new Set())
+  createComputed(on([() => props.actions, ready], ([actions, known], was) => {
     const joined = late().filter((id) => !seen.has(id))
+    const came = was && props.arrivals === "unticked" ? actions.filter((a) => !was[0].some((o) => o.id === a.id) && !seen.has(a.id)).map((a) => a.id) : []
+    if (came.length) setFresh(new Set([...fresh(), ...came]))
+    joined.push(...came)
     if (known) for (const a of actions) seen.add(a.id)
     if (joined.length) setCleared(new Set([...cleared(), ...joined]))
   }))
+  const unseen = () => proposed().filter((a) => fresh().has(a.id) && unticked().has(a.id))
   // The last change left has no tick, so its buttons are for it.
   const unticked = (): ReadonlySet<string> => (proposed().length < 2 ? new Set() : cleared())
   const [sheet, setSheet] = createSignal(false)
   const applied = () => props.actions.filter((a) => a.status === "applied")
   const undoable = () => applied().filter((a) => a.undoable)
   const ticked = () => proposed().filter((a) => !unticked().has(a.id))
-  const long = () => !props.inDialog && props.actions.length > LONG_SET && !props.actions.some((a) => a.remote)
+  const long = () => !props.inDialog && !foot() && props.actions.length > LONG_SET && !props.actions.some((a) => a.remote)
   const foot = () => props.layout === "foot"
   const settled = () => !proposed().length && applied().length === props.actions.length
   const title = createMemo(() => {
@@ -129,15 +141,19 @@ export function ChangeSet(props: ChangeSetProps) {
       />
     )
   }
-  const acceptLabel = () => props.verbs?.accept ?? (ticked().length !== proposed().length ? `Accept ${ticked().length}` : allVerb(proposed()))
+  const counted = () => {
+    const n = ticked().length
+    return n ? `${countedVerb(ticked())} ${n}` : countedVerb(proposed())
+  }
+  const acceptLabel = () => props.verbs?.accept ?? (foot() && proposed().length > 1 ? counted() : ticked().length !== proposed().length ? `Accept ${ticked().length}` : allVerb(proposed()))
   const dismissLabel = () => props.verbs?.dismiss ?? (foot() || proposed().length === 1 ? "Dismiss" : "Dismiss all")
   const leftOut = () => {
     const out = proposed().filter((a) => unticked().has(a.id))
     const own = out.filter((a) => past().includes(a))
     return own.length ? leftOutText(own, out.filter((a) => uses().has(a.id))) : null
   }
-  // A long set's rows, which say this themselves, are in its sheet.
-  const notice = () => <Show when={long() && (passed() ? TIME_PASSED : leftOut())}>{(text) => <p class="wait-reason passed">{text()}</p>}</Show>
+  // The rows say this themselves, where they show.
+  const notice = () => <Show when={(long() || listed().length < props.actions.length) && (passed() ? TIME_PASSED : leftOut())}>{(text) => <p class="wait-reason passed">{text()}</p>}</Show>
   const accept = (e: MouseEvent) => {
     const set = e.currentTarget instanceof Element ? e.currentTarget.closest(".uc-set") : null
     return pressAccept(e, () => props.decide(ticked(), "apply"), () => set?.querySelector<HTMLElement>(":is(.uc-head, .ai-decide) button") ?? null)
@@ -161,12 +177,38 @@ export function ChangeSet(props: ChangeSetProps) {
       </Show>
     </>
   )
+  const [all, setAll] = createSignal(false)
+  const listed = createMemo(() => (!foot() || all() || props.actions.some((a) => a.remote) ? props.actions : props.actions.filter((a, i) => i < SHOWN || props.refused?.(a))))
+  let items: HTMLUListElement | undefined
+  // The buttons of the list go once pressed, so the first change that they
+  // act on takes the focus.
+  const showAll = (from: AiAction) => {
+    setAll(true)
+    items?.querySelectorAll<HTMLElement>(".uc-tick")[props.actions.filter((a) => a.status === "proposed").indexOf(from)]?.focus()
+  }
   const list = () => (
-    <ul class="uc-items">
-      <UsesPassed.Provider value={uses}>
-        <For each={props.actions}>{(action) => props.item(action, tick(action))}</For>
-      </UsesPassed.Provider>
-    </ul>
+    <>
+      <ul class="uc-items" ref={items}>
+        <UsesPassed.Provider value={uses}>
+          <For each={listed()}>{(action) => props.item(action, tick(action))}</For>
+        </UsesPassed.Provider>
+      </ul>
+      <Show when={props.actions.length > listed().length || unseen().length}>
+        <div class="uc-rest">
+          <Show when={props.actions.length - listed().length}>{(n) => (
+            <Button variant="link" size="sm" tone="quiet" onClick={() => showAll(props.actions.find((a) => !listed().includes(a))!)}>Show {n()} more</Button>
+          )}</Show>
+          <Show when={unseen().length}>{(n) => (
+            <Button variant="link" size="sm" tone="quiet" onClick={() => {
+              const [first] = unseen()
+              setCleared(new Set([...cleared()].filter((id) => !fresh().has(id))))
+              setFresh(new Set<string>())
+              showAll(first)
+            }}>Tick {n()} new</Button>
+          )}</Show>
+        </div>
+      </Show>
+    </>
   )
   const review = () => (
     <Show when={long()}>

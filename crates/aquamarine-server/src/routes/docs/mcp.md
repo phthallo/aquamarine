@@ -66,6 +66,8 @@ Where a token may only suggest (`suggest:notes`, `suggest:tasks` and so on), a t
 
 Don't tell the person that it is done, and don't send it again. What the write would refuse is refused at once. End-to-end encrypted data takes no suggestions, because a waiting change is kept as readable text.
 
+A token that may change data has a limit too. After a client has made 20 changes in ten minutes, in all its tokens together, its next ones wait in the same way and get the same answer, until fewer than 20 are from the last ten minutes. Requests to the REST API count but don't wait. Reads, refused calls and calls that change nothing don't count.
+
 One suggestion may hold 1 MB. Send longer text in smaller parts. For one person, 100 suggestions and 4 MB of them may wait at a time. After that, a new one is refused until the person has decided some.
 
 ## Workflows

@@ -42,11 +42,11 @@ vi.doMock("../src/needs", () => needs);
 vi.doMock("../src/screens/needs_you", () => screen);
 
 // `changes`: in place of the three that wait by default.
-async function open(more: object[] = [], { changes = [task("a1", "Call the bank", "r1"), task("a2", "Pay rent", "r1"), task("a3", "Water the plants")], ...options }: Record<string, unknown> & { changes?: object[] } = { needs: [question] }, wrap: (fetch: Fetch) => Fetch = (f) => f) {
+async function open(more: object[] = [], { fail, changes = [task("a1", "Call the bank", "r1"), task("a2", "Pay rent", "r1"), task("a3", "Water the plants")], ...options }: Record<string, unknown> & { changes?: object[]; fail?: Record<string, string> } = { needs: [question] }, wrap: (fetch: Fetch) => Fetch = (f) => f) {
   const server = fakeServer(options);
   server.me.user.ai_enabled = true;
   // Two changes from one run, and one an MCP client proposed alone.
-  const ai = fakeAi(server, [...changes, ...more], { saved: true });
+  const ai = fakeAi(server, [...changes, ...more], { saved: true, ...(fail && { fail }) });
   const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
   const store = new Store(storage, { fetch: wrap(ai.fetch) });
   await store.refresh();
@@ -68,7 +68,7 @@ async function open(more: object[] = [], { changes = [task("a1", "Call the bank"
   };
   onTestFinished(() => { dispose(); el.remove(); store.stop(); });
   const cards = () => [...el.querySelectorAll<HTMLElement>("[data-need]")];
-  return { server, store, storage, el, tab, cards, nav, remount, leave: () => dispose() };
+  return { server, ai, store, storage, el, tab, cards, nav, remount, leave: () => dispose() };
 }
 
 // The words a node shows, a space between each element's.
@@ -102,7 +102,7 @@ describe("Needs you", () => {
     await vi.waitFor(() => expect(cards()).toHaveLength(3));
     expect(needsCount(store)).toBe(3);
     expect(el.querySelector(".needs-bar p")!.textContent).toBe("3 waiting");
-    expect(cards().map((c) => c.querySelector(".uc-decide .accept, .needs-question")!.textContent)).toEqual(["Add all", "Add", "Which project?"]);
+    expect(cards().map((c) => c.querySelector(".uc-decide .accept, .needs-question")!.textContent)).toEqual(["Add 2", "Add", "Which project?"]);
   });
 
   it("dismisses a question with Undo, and tells the server as the tab is left", async () => {
@@ -242,7 +242,7 @@ describe("Needs you", () => {
     for (const head of el.querySelectorAll<HTMLButtonElement>("[data-group][aria-expanded='false']")) head.click();
     await vi.waitFor(() => expect(cards()).toHaveLength(6));
     const card = (text: string) => cards().find((c) => c.textContent!.includes(text))!;
-    expect(card("Hall booking").querySelector(".uc-decide .accept")!.textContent).toBe("Merge all");
+    expect(card("Hall booking").querySelector(".uc-decide .accept")!.textContent).toBe("Merge 2");
     expect(card("Hall booking").querySelector(".uc-label")!.textContent).toBe("Merge 1 note, merge 1 task");
     // Both changes are to one note, so the title names it.
     expect(card("Northside Hall").querySelector(".uc-label")!.textContent).toBe("Check 2 changes to Home");
@@ -822,7 +822,7 @@ describe("Needs you with agents and the Reviewer", () => {
     const { el, cards } = await open([agentTask("x1", "Follow up", "s1", stuck)], { needs: [question], stuck: [flagged] });
     await vi.waitFor(() => expect(cards()).toHaveLength(5));
     // Sets of no agent come first, so the first card is the run's set.
-    await vi.waitFor(() => expect(filled(el).map((b) => b.textContent)).toEqual(["Add all"]));
+    await vi.waitFor(() => expect(filled(el).map((b) => b.textContent)).toEqual(["Add 2"]));
     expect(cards()[0].contains(filled(el)[0])).toBe(true);
     cards().find((c) => c.dataset.stuck === "t1")!.focus();
     await vi.waitFor(() => expect(filled(el).map((b) => b.textContent)).toEqual(["Split"]));
@@ -1915,7 +1915,7 @@ describe("What AI runs left off", () => {
     expect(at.cards()).toHaveLength(3);
     // The keys act on what waits, not from here.
     button(at, "Add Order the badges").focus();
-    expect(filled(at.el).map((b) => b.textContent)).toEqual(["Add all"]);
+    expect(filled(at.el).map((b) => b.textContent)).toEqual(["Add 2"]);
     fireEvent.keyDown(document.activeElement!, { key: "a" });
     await new Promise((done) => setTimeout(done, 20));
     expect(needsCount(at.store)).toBe(3);
@@ -2913,7 +2913,7 @@ describe("Needs you beside the timeline", () => {
     expect(cards()[0].querySelector(".accept")).not.toBeNull();
     buttonIn(cards()[0], "Add").click();
     await vi.waitFor(() => expect(titles()[0]).toBe("Add 2 tasks"));
-    buttonIn(cards()[0], "Add all").click();
+    buttonIn(cards()[0], "Add 2").click();
     await new Promise((r) => setTimeout(r, 50));
     expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["Renew the card"]);
     expect(el.querySelectorAll(".needs-done")).toHaveLength(1);
@@ -3011,7 +3011,7 @@ describe("Needs you beside the timeline", () => {
     expect(tick()).toBeNull();
     button("Open Needs you")!.click();
     expect(tick()!.checked).toBe(false);
-    expect(el.querySelector(".needs-set:has(.uc-tick) .accept")!.textContent).toBe("Accept 1");
+    expect(el.querySelector(".needs-set:has(.uc-tick) .accept")!.textContent).toBe("Add 1");
   });
 
   // The list's own styles, in a pane this high: jsdom knows no @container.
@@ -3129,5 +3129,102 @@ describe("a suggestion of an outside agent", () => {
     const { cards } = await open([], { changes: [change] });
     await vi.waitFor(() => expect(cards().length).toBe(1));
     expect(cards()[0].querySelectorAll(".needs-change").length).toBe(0);
+  });
+});
+
+describe("the changes of a client over its limit", () => {
+  // As GET /ai/actions lists them.
+  const over = (n: number, tool = "tasks_complete", more = {}) => ({
+    id: `b${n}`, client: "Claude", burst_id: "card", run_id: null, tool, arguments: { id: `t${n}` },
+    summary: `${tool === "tasks_complete" ? "Complete" : "Reopen"} task “Chore ${n}”`, created_at: `2026-11-02T00:00:${String(n).padStart(2, "0")}Z`, ...more
+  });
+  const many = (n: number) => Array.from({ length: n }, (_, i) => over(i + 1));
+  const begin = async (changes: object[], more = {}) => {
+    const at = await open([], { changes, ...more });
+    await vi.waitFor(() => expect(at.cards()).toHaveLength(1));
+    const card = () => at.cards()[0];
+    const boxes = () => [...card().querySelectorAll<HTMLInputElement>(".uc-tick")];
+    return {
+      ...at, card, boxes,
+      title: () => card().querySelector(".uc-label")!.textContent,
+      accept: () => card().querySelector<HTMLButtonElement>(".accept")!,
+      sent: () => at.ai.requests.filter((r: { path: string }) => r.path === "/ai/actions/batch").map((r: { body: { decision: string; ids: string[] } }) => [r.body.decision, r.body.ids.length]),
+      arrive: async (...actions: object[]) => { actions.forEach((a) => at.ai.propose(a)); await at.store.ai.loadProposals(true); }
+    };
+  };
+
+  it("wait as one card, all ticked, with the first three shown", async () => {
+    const { store, card, boxes, title, accept, sent, cards } = await begin(many(26));
+    expect(needsCount(store)).toBe(1);
+    expect([title(), accept().textContent, accept().dataset.variant]).toEqual(["Claude wants to finish 26 more tasks", "Finish 26", "default"]);
+    expect(boxes().map((b) => [b.checked, b.getAttribute("aria-label")])).toEqual([1, 2, 3].map((n) => [true, `Include Complete task “Chore ${n}”`]));
+    const more = buttonIn(card(), "Show 23 more");
+    more.focus();
+    more.click();
+    expect(boxes()).toHaveLength(26);
+    expect(document.activeElement).toBe(boxes()[3]);
+    boxes()[1].click();
+    expect(accept().textContent).toBe("Finish 25");
+    accept().focus();
+    accept().click();
+    // The one without a tick still waits, with its own button.
+    await vi.waitFor(() => expect(title()).toBe("Claude wants to finish 1 more task"));
+    expect(text(card().querySelector(".needs-change"))).toBe("Complete task “Chore 2”");
+    await vi.waitFor(() => expect(document.activeElement).toBe(accept()));
+    expect(sent()).toEqual([["accept", 25]]);
+    expect(cards()).toHaveLength(1);
+  });
+
+  it.each([
+    [[over(1)], "Claude wants to finish 1 more task", "Finish"],
+    [[over(1), over(2, "tasks_reopen")], "Claude wants to make 2 more changes", "Accept 2"],
+    [[over(1, "later_tool", { summary: "Do it" })], "Claude wants to make 1 more change", "Accept"],
+    [[over(1), over(2), over(3)], "Claude wants to finish 3 more tasks", "Finish 3"]
+  ])("counts %#", async (changes, says, button) => {
+    const { title, accept } = await begin(changes);
+    expect([title(), accept().textContent]).toEqual([says, button]);
+  });
+
+  it("can't accept with no tick", async () => {
+    const { boxes, accept } = await begin(many(2));
+    for (const box of boxes()) box.click();
+    expect([accept().textContent, accept().disabled]).toEqual(["Finish", true]);
+  });
+
+  it("accepts none that came while the card was open until it is ticked", async () => {
+    const { boxes, title, accept, arrive, card, sent } = await begin(many(3));
+    boxes()[2].focus();
+    await arrive(over(4), over(5));
+    expect([title(), accept().textContent]).toEqual(["Claude wants to finish 5 more tasks", "Finish 3"]);
+    // The rows that were there keep the focus.
+    expect(document.activeElement).toBe(boxes()[2]);
+    buttonIn(card(), "Tick 2 new").click();
+    expect([boxes().length, accept().textContent, document.activeElement === boxes()[3]]).toEqual([5, "Finish 5", true]);
+    await arrive(over(6));
+    accept().click();
+    await vi.waitFor(() => expect(title()).toBe("Claude wants to finish 1 more task"));
+    expect(sent()).toEqual([["accept", 5]]);
+  });
+
+  it("says why one was refused beside it, and makes the others", async () => {
+    const why = "This record changed since the change was suggested. Check the change again.";
+    const { card, title, accept, store } = await begin(many(6), { fail: { b5: why } });
+    accept().click();
+    await vi.waitFor(() => expect(title()).toBe("Claude wants to finish 1 more task"));
+    expect(text(card().querySelector(".needs-change"))).toBe(`Complete task “Chore 5” ${why}`);
+    expect([...store.ai.actions.values()].filter((a) => a.status === "applied")).toHaveLength(5);
+  });
+
+  it("sends more than the server takes at once in parts, and dismisses the whole card with Undo", async () => {
+    const { card, accept, cards, sent, el } = await begin(many(130));
+    expect(accept().textContent).toBe("Finish 130");
+    buttonIn(card(), "Dismiss").click();
+    await vi.waitFor(() => expect(text(el.querySelector(".needs-done"))).toBe("Dismissed “Complete 130 tasks” Undo"));
+    expect(cards()).toHaveLength(0);
+    buttonIn(el.querySelector(".needs-done")!, "Undo").click();
+    await vi.waitFor(() => expect(cards()).toHaveLength(1));
+    accept().click();
+    await vi.waitFor(() => expect(cards()).toHaveLength(0));
+    expect(sent()).toEqual([["skip", 100], ["skip", 30], ["reopen", 100], ["reopen", 30], ["accept", 100], ["accept", 30]]);
   });
 });

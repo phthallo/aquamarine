@@ -1408,7 +1408,9 @@ pub(crate) async fn save(
         if tags::repeats(&tag_ids) {
             return Err(params::invalid(&["Tag has already been taken".to_string()]));
         }
-        tags::replace(conn, ws.account_id, "Task", task.id, &tag_ids).await?;
+        if tags::replace(conn, ws.account_id, "Task", task.id, &tag_ids).await? {
+            changes.updated("Task", task.id);
+        }
     }
     task.prepare();
     task.validate()?;
@@ -1435,6 +1437,8 @@ pub(crate) async fn save(
     task.before_save(Some(&before.f));
     if task.done() && task.f.status != before.f.status {
         changes.finished("Task", task.id);
+    } else if task.f == before.f {
+        changes.resaved("Task", task.id);
     } else {
         changes.updated("Task", task.id);
     }

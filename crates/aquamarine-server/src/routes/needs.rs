@@ -1,5 +1,6 @@
 //! `GET /needs`: what waits for the member, newest first: each AI run's or
-//! workflow's proposed changes as one set, the questions the AI asked
+//! workflow's proposed changes as one set, as those of an outside client over
+//! its limit, the questions the AI asked
 //! that nobody has answered or dismissed, the workflows paused after 3
 //! failures, the workflows the member's AI limits stopped, the workflows a
 //! journal entry asked for that wait for the member's Run, and the browser
@@ -146,7 +147,7 @@ pub(crate) async fn count(
     let today = time::today(zone);
     let awake = |kind, id| awake_sql(kind, id, today);
     sqlx::query_scalar(&format!(
-        "SELECT (SELECT count(DISTINCT COALESCE(a.ai_run_id, a.id)) FROM ai_actions a WHERE {} AND {}) \
+        "SELECT (SELECT count(DISTINCT COALESCE(a.ai_run_id, a.burst_id, a.id)) FROM ai_actions a WHERE {} AND {}) \
          + (SELECT count(*) FROM ai_runs r WHERE {} AND {}) \
          + (SELECT count(*) FROM workflows w WHERE {PAUSED_SQL}) \
          + (SELECT count(*) FROM workflows w {LAST_RUN} WHERE {}) \
@@ -154,7 +155,7 @@ pub(crate) async fn count(
          + (SELECT count(*) FROM browser_tasks t JOIN ai_runs r ON r.id = t.run_id \
             WHERE {BROWSER_SQL} AND {})",
         waiting_sql(),
-        awake("changes", "COALESCE(a.ai_run_id, a.id)"),
+        awake("changes", "COALESCE(a.ai_run_id, a.burst_id, a.id)"),
         question_sql(),
         awake("question", "r.id"),
         capped_sql(),
@@ -183,7 +184,7 @@ async fn tidy(
            WHEN 'changes' THEN EXISTS (SELECT 1 FROM ai_actions a \
              LEFT JOIN review_holds h ON h.ai_run_id = a.ai_run_id \
              WHERE a.account_id = $1 AND a.user_id = $2 AND a.status = 'proposed' \
-             AND split_part(z.key, ':', 2) IN (a.ai_run_id::text, a.id::text, h.merged_into::text)) \
+             AND split_part(z.key, ':', 2) IN (a.ai_run_id::text, a.burst_id::text, a.id::text, h.merged_into::text)) \
            WHEN 'question' THEN EXISTS (SELECT 1 FROM ai_runs r \
              WHERE r.id::text = split_part(z.key, ':', 2) AND {}) \
            WHEN 'start' THEN EXISTS (SELECT 1 FROM journal_entries e \
@@ -353,20 +354,20 @@ async fn index(
     }
     let count = count(&mut conn, ctx.account.id, ctx.user.id, ctx.zone).await?;
     let today = time::today(ctx.zone);
-    let changes_awake = awake_sql("changes", "COALESCE(a.ai_run_id, a.id)", today);
+    let changes_awake = awake_sql("changes", "COALESCE(a.ai_run_id, a.burst_id, a.id)", today);
     let question_awake = awake_sql("question", "r.id", today);
     let start_awake = awake_sql("start", "e.id", today);
     let browser_awake = awake_sql("browser", "r.id", today);
     let rows = sqlx::query(&format!(
         "SELECT * FROM ( \
-           SELECT 'changes' AS kind, COALESCE(a.ai_run_id, a.id) AS id, max(a.created_at) AS at, count(*) AS n, \
+           SELECT 'changes' AS kind, COALESCE(a.ai_run_id, a.burst_id, a.id) AS id, max(a.created_at) AS at, count(*) AS n, \
              (array_agg(a.id ORDER BY a.created_at, a.id))[1:{ITEMS}] AS action_ids, \
              max(w.name) AS workflow, NULL::jsonb AS question, NULL::uuid AS conversation_id, \
              NULL::jsonb AS agent \
            FROM ai_actions a \
            LEFT JOIN ai_runs r ON r.id = a.ai_run_id \
            LEFT JOIN workflows w ON w.id = r.workflow_id \
-           WHERE {waiting} AND {changes_awake} GROUP BY COALESCE(a.ai_run_id, a.id) \
+           WHERE {waiting} AND {changes_awake} GROUP BY COALESCE(a.ai_run_id, a.burst_id, a.id) \
            UNION ALL \
            SELECT 'question', r.id, r.created_at, 1, NULL, w.name, \
              r.question || jsonb_build_object('capture', \

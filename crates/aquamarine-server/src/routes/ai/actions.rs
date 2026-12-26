@@ -71,7 +71,7 @@ fn columns() -> String {
     format!(
         "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
          a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
-         a.page_updated_at, a.suggested, a.read_on_device, a.wait_reason, a.depends_on, \
+         a.page_updated_at, a.suggested, a.burst_id, a.read_on_device, a.wait_reason, a.depends_on, \
          a.send_started_at, a.moved_with, {} AS moves, s.name AS server_name, s.preset AS server_preset, \
          s.url AS server_url, (SELECT w.name FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
@@ -127,8 +127,10 @@ pub(super) struct Action {
     client: Option<String>,
     created_at: NaiveDateTime,
     page_updated_at: Option<NaiveDateTime>,
-    /// An outside agent on the level Suggest asked for it.
+    /// An outside agent on the level Suggest, or over its limit, asked for it.
     suggested: bool,
+    /// The card it waits in with its client's other changes over the limit.
+    burst_id: Option<Uuid>,
     /// A device run made it from what the device sent: `page_updated_at`
     /// is then its note's or record's as the device read it.
     read_on_device: bool,
@@ -253,6 +255,9 @@ impl Action {
         });
         if let Some(name) = &self.workflow_name {
             out["workflow_name"] = json!(name);
+        }
+        if let Some(card) = &self.burst_id {
+            out["burst_id"] = json!(card.to_string());
         }
         if let Some(title) = &self.booking {
             out["booking"] = json!(title);
@@ -1240,13 +1245,18 @@ async fn suggester(
             .fetch_one(&mut *conn)
             .await?;
     let writer = match session {
-        Some(session) => auth::writer_of(conn, session).await?,
+        // The member makes the change, so it is no call of the agent's.
+        Some(session) => auth::writer_of(conn, session).await?.map(|writer| Writer {
+            call: None,
+            ..writer
+        }),
         None => None,
     };
     Ok(writer.unwrap_or(Writer {
         id: Uuid::nil(),
         identity,
         scopes: Some(Vec::new()),
+        call: None,
     }))
 }
 
@@ -1496,7 +1506,8 @@ async fn carry_suggestions(
         "UPDATE ai_actions a SET page_updated_at = x.updated_at FROM {table} x \
          WHERE x.account_id = $2 AND x.id = $3 AND a.account_id = $2 AND a.id <> $1 \
          AND a.suggested AND a.status = 'proposed' AND a.page_updated_at = $4 \
-         AND a.session_id = (SELECT session_id FROM ai_actions WHERE id = $1) \
+         AND EXISTS (SELECT 1 FROM ai_actions d WHERE d.id = $1 \
+           AND (d.session_id = a.session_id OR d.burst_id = a.burst_id)) \
          AND lower(trim(a.arguments->>'id')) = $3::text \
          AND NOT (a.tool = 'notes_update' AND a.arguments ? 'body') \
          AND a.tool NOT IN ('notes_replace_section', 'notes_edit_canvas')"
