@@ -62,10 +62,11 @@ export function hideCovered(tray: () => HTMLElement) {
   return (el: HTMLElement) => observer.observe(el);
 }
 
-// While a log shows its end, hides the entry that its top edge cuts, or in the
-// last entry the line. What has the focus is never hidden. A log at its
-// highest gives the room of what it hides to what is above it; any other would
-// grow into that room.
+// While a log shows its end, hides the entry that its top edge cuts. What has
+// the focus is never hidden. A log at its highest gives the room of what it
+// hides to what is above it; any other would grow into that room, so there, as
+// in the last entry, only the cut line goes when the entry leaves more than a
+// line empty.
 export function wholeLines(log: HTMLElement) {
   const fit = () => {
     log.style.clipPath = log.style.marginTop = "";
@@ -75,7 +76,9 @@ export function wholeLines(log: HTMLElement) {
     const cut = [...log.children].find((el) => cuts(el.getBoundingClientRect()));
     if (!cut) return;
     let end = cut.getBoundingClientRect().bottom;
-    if (cut === log.lastElementChild) {
+    const { marginTop, maxHeight } = getComputedStyle(log);
+    const highest = log.offsetHeight >= parseFloat(maxHeight) - 1;
+    if (cut === log.lastElementChild || (!highest && end - top > lineOf(log))) {
       end = top;
       const range = document.createRange();
       const words = document.createTreeWalker(cut, NodeFilter.SHOW_TEXT);
@@ -88,8 +91,7 @@ export function wholeLines(log: HTMLElement) {
     const at = document.activeElement;
     if (end > top && !(at && cut.contains(at) && at.getBoundingClientRect().top < end)) {
       log.style.clipPath = `inset(${end - top}px 0 0)`;
-      const { marginTop, maxHeight } = getComputedStyle(log);
-      if (log.offsetHeight >= parseFloat(maxHeight) - 1) log.style.marginTop = `${parseFloat(marginTop) - (end - top)}px`;
+      if (highest) log.style.marginTop = `${parseFloat(marginTop) - (end - top)}px`;
     }
   };
   const size = new ResizeObserver(fit);

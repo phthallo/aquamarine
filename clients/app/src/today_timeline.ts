@@ -1,6 +1,6 @@
 // Today as one timeline: what was done, the task to do now, events and
-// scheduled tasks, and the free time between them. Free time lists tasks
-// without a time that fit it; they are suggestions and get no time.
+// scheduled tasks, and the free time between them. Each stretch of free time
+// has every task without a time that fits it, so one task can be in several.
 
 import { createSignal } from "solid-js";
 import type { CalendarEvent, Task } from "./types";
@@ -13,7 +13,6 @@ import { isClosed, isWontDo } from "./task_status";
 const MINUTE = 60_000;
 // Shorter free time isn't worth showing or filling.
 const MIN_GAP = 15;
-const PER_GAP = 3;
 // A task with no deadline untouched this long is asked about once.
 const STALE_DAYS = 28;
 
@@ -22,7 +21,11 @@ export type Row =
   | { kind: "now"; at: number; task: Task; minutes: number }
   | { kind: "task"; at: number; task: Task; minutes: number }
   | { kind: "event"; at: number; event: CalendarEvent }
-  | { kind: "gap"; at: number; minutes: number; tasks: Task[]; last: boolean };
+  | Gap;
+
+// A stretch of free time. `begun`: it starts now, or after the unscheduled
+// task in the Now row, so its start moves with the clock; its end does not.
+export interface Gap { kind: "gap"; at: number; until: number; minutes: number; begun: boolean; tasks: Task[] }
 
 export interface TimelineInput {
   now: number;
@@ -50,7 +53,7 @@ export interface TimelineInput {
 
 export interface Timeline {
   rows: Row[];
-  // Unscheduled tasks that fit no gap, most urgent first.
+  // Unscheduled tasks that fit no stretch, most urgent first.
   left: Task[];
 }
 
@@ -81,6 +84,11 @@ export function minutesLeftToday(now: number, dayEnd: number | undefined) {
 // today" has no later to move a task to.
 export const tooLateForLater = (now: number, dayEnd: number | undefined) => minutesLeftToday(now, dayEnd) < MIN_GAP;
 
+// When something put in the stretch starts: at its start, or once that has
+// passed at the next five-minute mark. The minutes from then to its end.
+export const startIn = (gap: Gap, now: number) => (gap.begun || gap.at < now ? Math.ceil(Math.max(gap.at, now) / (5 * MINUTE)) * 5 * MINUTE : gap.at);
+export const roomIn = (gap: Gap, now: number) => (gap.until - startIn(gap, now)) / MINUTE;
+
 // Where and how long `task` sits in the Now row: from its time for its
 // length when it has one, else from now for its length, cut at midnight.
 function nowSpan(task: Task, now: number, dayLeft: number, defaultMinutes: number) {
@@ -110,8 +118,8 @@ function freeGaps(from: number, until: number, busy: { start: number; end: numbe
   if (!ready()) return [];
   const pairs = busy.filter((b) => Number.isFinite(b.start) && Number.isFinite(b.end)).flatMap((b) => [b.start, b.end]);
   const flat = plan_free_gaps(from, until, Float64Array.from(pairs), 0, MIN_GAP * MINUTE);
-  const gaps: { at: number; minutes: number }[] = [];
-  for (let i = 0; i < flat.length; i += 2) gaps.push({ at: flat[i], minutes: Math.round(flat[i + 1] / MINUTE) });
+  const gaps: Gap[] = [];
+  for (let i = 0; i < flat.length; i += 2) gaps.push({ kind: "gap", at: flat[i], until: flat[i] + flat[i + 1], minutes: Math.round(flat[i + 1] / MINUTE), begun: false, tasks: [] });
   return gaps;
 }
 
@@ -132,19 +140,6 @@ export function buildTimeline(input: TimelineInput): Timeline {
   for (const t of done) rows.push({ kind: "done", at: doneAt(t), task: t });
 
   const pool = [...input.unscheduled].sort(byUrgency);
-  const used = new Set<string>();
-  const take = (capacity: number, limit: number, skip: ReadonlySet<string> = new Set()) => {
-    const picked: Task[] = [];
-    for (const t of pool) {
-      if (picked.length >= limit) break;
-      const m = minutesOf(t, defaultMinutes);
-      if (used.has(t.id) || skip.has(t.id) || m > capacity) continue;
-      used.add(t.id);
-      picked.push(t);
-      capacity -= m;
-    }
-    return picked;
-  };
 
   // The Now row: a task the user picked, else the scheduled task running
   // now, else the earliest one whose time has passed, else an unscheduled
@@ -169,39 +164,35 @@ export function buildTimeline(input: TimelineInput): Timeline {
   // An unscheduled task in the Now row takes the start of the free time.
   const first = gaps[0];
   const startsNow = first && first.at - now < MIN_GAP * MINUTE;
+  if (first) first.begun = first.at === now;
   if (!current) {
     const fits = startsNow ? first.minutes : end == null ? dayLeft : 0;
-    current = fits > 0 ? take(fits, 1, input.skipped)[0] : undefined;
+    current = pool.find((t) => !input.skipped.has(t.id) && minutesOf(t, defaultMinutes) <= fits);
   }
   // A picked task gets only the time left in the day.
   const span = current && nowSpan(current, now, dayLeft, defaultMinutes);
   const nowMinutes = span?.minutes;
-  if (current && !current.scheduled_at) {
-    used.add(current.id);
-    if (startsNow) {
-      first.at += nowMinutes! * MINUTE;
-      first.minutes -= nowMinutes!;
-      if (first.minutes < MIN_GAP) gaps.shift();
-    }
+  if (current && !current.scheduled_at && startsNow) {
+    first.at += nowMinutes! * MINUTE;
+    first.minutes -= nowMinutes!;
+    if (first.minutes < MIN_GAP) gaps.shift();
   }
   if (current) rows.push({ kind: "now", at: span!.at, task: current, minutes: nowMinutes! });
 
   // A second task with the Now task's title would read as the same task
   // twice; it stays in the tasks without a time.
   const title = (t: Task) => t.title.trim().toLowerCase();
-  const twins: ReadonlySet<string> = new Set(current ? pool.filter((t) => t.id !== current!.id && title(t) === title(current!)).map((t) => t.id) : []);
-  gaps.forEach((g, i) => rows.push({ kind: "gap", at: g.at, minutes: g.minutes, tasks: take(g.minutes, PER_GAP, twins), last: i === gaps.length - 1 }));
-  // Outside work hours there is no free time to fill, but unscheduled tasks
-  // still show, in a row with no length.
-  if (!gaps.length) {
-    const rest = take(Infinity, PER_GAP, twins);
-    if (rest.length) rows.push({ kind: "gap", at: now, minutes: 0, tasks: rest, last: true });
+  const rest = pool.filter((t) => t !== current);
+  const spare = current ? rest.filter((t) => title(t) !== title(current)) : rest;
+  for (const g of gaps) {
+    g.tasks = spare.filter((t) => minutesOf(t, defaultMinutes) <= roomIn(g, now));
+    rows.push(g);
   }
 
   // Ties sort done before now before gaps and planned items.
   const order = { done: 0, now: 1, gap: 2, event: 3, task: 3 } as const;
   rows.sort((a, b) => a.at - b.at || order[a.kind] - order[b.kind]);
-  return { rows, left: pool.filter((t) => !used.has(t.id)) };
+  return { rows, left: rest.filter((t) => !gaps.some((g) => g.tasks.includes(t))) };
 }
 
 export type PastRow =

@@ -122,7 +122,7 @@ The count updates as tasks arrive. Nothing marks which tasks are new.
 
 ## Edge cases
 
-- **Due but not scheduled.** A task due today with no time is unscheduled. In the timeline layout of Today it shows in the free time or under "Without a time".
+- **Due but not scheduled.** A task due today with no time is unscheduled. In the timeline layout of Today it shows in each row of free time it fits, or in "Without a time".
 - **Counts include only top-level tasks.** Subtasks never count ([subtasks](subtasks.md)).
 - **The "Unscheduled" chip count** is all unscheduled tasks, whatever the other filter parts are.
 - **A task dropped on Today** keeps its status. It gets a due date and stays unscheduled unless it was scheduled ([drag tasks](drag-tasks.md)).

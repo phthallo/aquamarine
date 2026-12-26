@@ -4,6 +4,8 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { todayScreen } from "../src/screens/today";
 import type { Nav } from "../src/screens/shell";
+import { createRoot } from "solid-js";
+import { wholeLines } from "../src/lib/keep_end";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -79,5 +81,30 @@ describe("today's note tray", () => {
     mark.click();
     expect(nav.task).toHaveBeenCalledWith("t9");
     screen.dispose!();
+  });
+
+  // jsdom has no layout: a log from 100 to 300 px, whose first entry has ten
+  // 21px lines, the seventh cut by the log's top, and a second entry at 173.
+  it("cuts a long older entry at a whole line where the log could grow, and hides all of it at the log's highest", () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    const rect = (top: number, bottom: number) => ({ top, bottom, height: bottom - top }) as DOMRect;
+    const log = document.createElement("div");
+    log.innerHTML = '<div><p class="tray-said" style="line-height: 21px">long</p></div><div><p class="tray-said">short</p></div>';
+    document.body.append(log);
+    for (const [key, value] of Object.entries({ scrollTop: 137, scrollHeight: 337, clientHeight: 200, offsetHeight: 200 })) Object.defineProperty(log, key, { value });
+    log.getBoundingClientRect = () => rect(100, 300);
+    log.children[0].getBoundingClientRect = () => rect(-37, 173);
+    log.children[1].getBoundingClientRect = () => rect(173, 300);
+    const lines = vi.fn(() => Array.from({ length: 10 }, (_, i) => rect(-37 + i * 21, -16 + i * 21)));
+    vi.spyOn(document, "createRange").mockReturnValue({ selectNodeContents() {}, getClientRects: lines } as unknown as Range);
+    const stop = createRoot((dispose) => { wholeLines(log); return dispose; });
+    log.dispatchEvent(new Event("scroll"));
+    expect(log.style.clipPath).toMatch(/^inset\(12px 0(px)? 0(px)?\)$/);
+    log.style.maxHeight = "200px";
+    log.dispatchEvent(new Event("scroll"));
+    expect(log.style.clipPath).toMatch(/^inset\(73px 0(px)? 0(px)?\)$/);
+    stop();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 });

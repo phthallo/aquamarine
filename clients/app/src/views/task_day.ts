@@ -6,6 +6,9 @@ import type { Patch } from "./task_views";
 
 // How long a ticked task keeps its place before the list closes up.
 export const SETTLE_MS = 1500;
+// A press on Today this soon after what is under the pointer changed was meant
+// for what was there before.
+export const MOVED_MS = 500;
 
 // The classes for a tag chip, tinted when the workspace gave the tag a colour.
 export function tagChipClass(color?: string) {
