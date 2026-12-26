@@ -109,8 +109,9 @@ Edit changes the text and nothing else: "Done" saves it and "Restore draft" brin
 
 **Agent and workflow groups.** Each group has a heading: a chevron, a dot for an agent (a blank of the same width for a workflow, so the names line up), and the agent's or workflow's name in bold. A plain workflow's sets of every run share its group. The heading is a button that opens and folds the group. Inside a card of a group there is no source line, since the heading names the agent or workflow. The sets of a workflow on "Suggest" show only as change marks.
 
-- **Open or folded.** The first group with something to decide starts open. Every other group starts folded. A folded heading also shows the title of the first item waiting and, when two or more wait, how many (a plain number; screen readers hear ", N waiting").
-- **Remembered.** Which groups are open or folded is kept on this device (local storage), for each agent and each workflow (by its name), and stays as the member left it on the next visit. It is not synced.
+- **Open or folded.** The first group with something to decide starts open. Every other group starts folded, also one that comes later. While the tab stays open, a decision, an Undo or a sync opens or folds no group, with one exception: a Dismiss in the ten-minute run opens the card's group, so that its Undo shows, unless the member folded that group. Once no group is left, the first to come starts open. A folded heading also shows the title of the first item waiting and, when two or more wait, how many (a plain number; screen readers hear ", N waiting").
+- **Order.** While the tab stays open, groups keep the order they first showed in, and one that comes later goes after them. A group that went, as its last card was decided, comes back in its place. A set with another agent's change [merged into it](../ai/reviewer.md) stays in its own group.
+- **Remembered.** Which groups the member opened or folded is kept on this device (local storage), for each agent and each workflow (by its name), and stays as the member left it on the next visit. Nothing is kept for a group the member never opened or folded. It is not synced.
 - **Inside an open group.** The Stuck detector's stuck tasks and Waiting-on's follow-ups come first. Then come the change sets, three of them, and a quiet link "Show N more" that shows the rest. Only a group hides sets this way; ungrouped sets never do. Then come the group's Dismissed lines.
 - **Status beside the name.** Small and grey, with quiet links. "Stopped at the AI limit" has "Limits", which opens Settings, AI. "Paused after 3 failed runs" has "Resume" and "Runs". "N held back" has "Show" and "Hide", which open the Reviewer's held sets inside the group; each shows its title, "Held back: <reason>" and "Restore". Held sets are left out of the count and the notification. A paused or stopped workflow has a quiet "Why?" too, which opens its last run's error on a line of its own and closes it again. For a paused workflow, the link that a [failed run](../workflows.md#why-a-run-failed) has to a page in Settings stands after the error, such as "Reconnect".
 
@@ -281,6 +282,7 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
   - "shows a quiet line for each watched page that can't be read, whose Stop watching stops it"
   - "groups agents' sets under their name, three and Show N more, keeps what the Reviewer held behind a status link, and leaves a Suggest agent's out"
   - "starts the first agent with something to decide open and the rest folded to one line, and keeps each as this device left it"
+  - the "keeps the groups as they first showed while the tab is open" suite
   - "gives the page one filled button, on the first card until another has focus"
   - "leaves a Dismissed line with Undo for a dismissed set, which puts its changes back"
   - "holds the dismiss of a device run's change until its line goes, so Undo needs no server"

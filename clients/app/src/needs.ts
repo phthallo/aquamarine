@@ -22,7 +22,9 @@ import { fieldWord } from "./field_labels";
 export function proposalSets(store: Store): AiAction[][] {
   const sets = new Map<string, AiAction[]>();
   const hidden = laterDismissed();
-  for (const action of [...store.ai.replies, ...store.ai.proposals]) {
+  // A set's first change says whose it is, so those merged into it go last.
+  const proposals = store.ai.proposals.sort((a, b) => Number(!!mergedInto(a)) - Number(!!mergedInto(b)));
+  for (const action of [...store.ai.replies, ...proposals]) {
     if (hidden.has(action.id)) continue;
     // A message to another person is always a card of its own.
     if (action.reply) { sets.set(action.id, [action]); continue; }
@@ -85,6 +87,13 @@ export function agentGroups(from: GroupSources): AgentGroup[] {
   for (const w of from.capped ?? []) of(w.agent ?? workflowRef(w.workflow_name)).capped.push(w);
   for (const agent of from.kept ?? []) of(agent);
   return [...(decides(none) || from.kept?.includes(null) ? [none] : []), ...groups.values()];
+}
+
+// `order`: ids of groups already on the page, which keep their places; the
+// others follow, and the group under no heading stays first.
+export function inOrder(groups: AgentGroup[], order: string[]): AgentGroup[] {
+  const at = (g: AgentGroup) => (!g.agent ? -1 : order.includes(g.agent.id) ? order.indexOf(g.agent.id) : order.length);
+  return [...groups].sort((a, b) => at(a) - at(b));
 }
 
 // A group with something to decide; one without has only status.
@@ -491,13 +500,13 @@ export const asksToAnswer = (store: Store): AskLater[] => askLater(store).filter
 
 export const PEOPLE = "people";
 // The keys of the cards that wait, in the order Needs you shows them, one
-// card each: the people an answer named share one.
-export function waitingCards(store: Store): string[] {
+// card each: the people an answer named share one. `order`: as in `inOrder`.
+export function waitingCards(store: Store, order: string[] = []): string[] {
   const host = hostFor(store);
   const today = todayOf(store);
   const chat = store.captureChat;
   const hidden = laterDismissed();
-  const groups = agentGroups({ sets: proposalSets(store), stuck: stuckTasks(store), followUps: followUps(store) });
+  const groups = inOrder(agentGroups({ sets: proposalSets(store), stuck: stuckTasks(store), followUps: followUps(store) }), order);
   return [
     ...groups.flatMap((g) => [
       ...g.stuck.map(cardKey.stuck),

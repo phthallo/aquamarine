@@ -584,6 +584,152 @@ describe("Needs you with agents and the Reviewer", () => {
     expect(head("Stuck detector").getAttribute("aria-expanded")).toBe("false");
   });
 
+  describe("keeps the groups as they first showed while the tab is open", () => {
+    const from = (id: string, title: string, workflow_name: string, more: object = {}) => ({ ...task(id, title, `run-${id}`), workflow_name, ...more });
+    // Weekly review's older card came first, its newer one after Follow up's.
+    const two = [from("w1", "Plan next week", "Weekly review"), from("f1", "Call Maya", "Follow up"), from("w2", "Clear the inbox", "Weekly review")];
+    async function begin(changes: object[] = two) {
+      // What the server holds later, newest first, for each workspace.
+      const later: Record<string, object[]> = { a1: [], a2: [] };
+      const at = await open([], { needs: [], changes }, (fetch) => async (url, init) => {
+        const { pathname, searchParams } = new URL(String(url));
+        const account = new Headers(init?.headers).get("X-Aquamarine-Account") ?? "a1";
+        const asked = pathname.endsWith("/ai/actions") && searchParams.get("status") === "proposed";
+        if (asked && (account === "a2" || later.a1.length)) return Response.json(later[account].map((a) => ({ ...a, status: "proposed" })));
+        return fetch(url, init);
+      });
+      onTestFinished(watchFocus());
+      const { el, store } = at;
+      const group = (name: string) => el.querySelector<HTMLElement>(`section.needs-group[aria-label='${name}']`)!;
+      const head = (name: string) => group(name).querySelector<HTMLButtonElement>("[data-group]")!;
+      // Each group's name, with "open" when it is.
+      const groups = () => [...el.querySelectorAll<HTMLElement>("section.needs-group")].map((g) => g.getAttribute("aria-label") + (g.hasAttribute("data-open") ? " open" : ""));
+      const press = (name: string, label: string) => {
+        const button = buttonIn(group(name), label);
+        button.focus();
+        button.click();
+      };
+      const arrive = async (...actions: object[]) => {
+        later.a1 = actions;
+        await store.ai.loadProposals(true);
+      };
+      const line = (name: string) => text(group(name)?.querySelector(".needs-done"));
+      const saved = () => localStorage.getItem("aquamarine.needs-open");
+      await vi.waitFor(() => expect(groups().length).toBeGreaterThan(0));
+      return { ...at, later, group, head, groups, press, arrive, line, saved };
+    }
+
+    it("when the older card of the first one is dismissed, with its Undo in place, and puts one that arrives last", async () => {
+      const { group, groups, press, arrive, line, saved } = await begin();
+      expect(groups()).toEqual(["Weekly review open", "Follow up"]);
+      const first = group("Weekly review");
+      press("Weekly review", "Dismiss");
+      await vi.waitFor(() => expect(line("Weekly review")).toBe("Dismissed “Add task ‘Plan next week’” Undo"));
+      expect(groups()).toEqual(["Weekly review open", "Follow up"]);
+      expect(group("Weekly review")).toBe(first);
+      await vi.waitFor(() => expect(document.activeElement).toBe(buttonIn(first, "Undo")));
+
+      await arrive(from("s1", "Agenda for Monday", "Stand-up"));
+      await vi.waitFor(() => expect(groups()).toEqual(["Weekly review open", "Follow up", "Stand-up"]));
+      expect(document.activeElement).toBe(buttonIn(first, "Undo"));
+
+      press("Weekly review", "Undo");
+      await vi.waitFor(() => expect(first.querySelectorAll("[data-need]")).toHaveLength(2));
+      expect(groups()).toEqual(["Weekly review open", "Follow up", "Stand-up"]);
+      expect(saved()).toBeNull();
+    });
+
+    it("when its cards are added, also the last, and opens the first of those that come once none is left", async () => {
+      const { el, groups, press, arrive, head } = await begin();
+      press("Weekly review", "Add");
+      await vi.waitFor(() => expect(el.querySelectorAll("[data-need]")).toHaveLength(1));
+      expect(groups()).toEqual(["Weekly review open", "Follow up"]);
+      press("Weekly review", "Add");
+      await vi.waitFor(() => expect(groups()).toEqual(["Follow up"]));
+      head("Follow up").click();
+      press("Follow up", "Add");
+      await vi.waitFor(() => expect(groups()).toEqual([]));
+      await arrive(from("s1", "Agenda for Monday", "Stand-up"));
+      await vi.waitFor(() => expect(groups()).toEqual(["Stand-up open"]));
+    });
+
+    it("when its last card is dismissed and put back, and one the member folded stays folded", async () => {
+      const { group, groups, press, head, line } = await begin([two[0], two[1], from("s1", "Agenda for Monday", "Stand-up")]);
+      press("Weekly review", "Dismiss");
+      await vi.waitFor(() => expect(line("Weekly review")).toContain("Undo"));
+      expect(groups()).toEqual(["Weekly review open", "Follow up", "Stand-up"]);
+      press("Weekly review", "Undo");
+      await vi.waitFor(() => expect(group("Weekly review")?.querySelector("[data-need]")).toBeTruthy());
+      expect(groups()).toEqual(["Weekly review open", "Follow up", "Stand-up"]);
+      head("Weekly review").click();
+      head("Stand-up").click();
+      press("Stand-up", "Dismiss");
+      await vi.waitFor(() => expect(line("Stand-up")).toContain("Undo"));
+      expect(groups()).toEqual(["Weekly review", "Follow up", "Stand-up open"]);
+    });
+
+    it("when a newer set of another is merged into one of its sets", async () => {
+      const { group, groups, arrive } = await begin();
+      await arrive(from("f2", "Book the caterer", "Follow up", { review: { kind: "merged", reason: "Both plan the week.", held: true, merged_into: "run-w1", receipt_id: "rc1" } }));
+      await vi.waitFor(() => expect(group("Weekly review").textContent).toContain("Book the caterer"));
+      expect(groups()).toEqual(["Weekly review open", "Follow up"]);
+      expect(group("Weekly review").querySelectorAll("[data-need]")).toHaveLength(2);
+    });
+
+    it("in the ten-minute run too, which goes in the page's order", async () => {
+      const { el, group, groups, press, line } = await begin();
+      press("Weekly review", "Dismiss");
+      await vi.waitFor(() => expect(line("Weekly review")).toContain("Undo"));
+      buttonIn(el, "10 minutes").click();
+      expect(el.querySelector(".needs-run-card .uc-label")!.textContent).toBe("Add task “Clear the inbox”");
+      // The run takes no press this soon after a card shows.
+      await new Promise((done) => setTimeout(done, 550));
+      buttonIn(el, "Dismiss").click();
+      await vi.waitFor(() => expect(el.querySelector(".needs-run-card .uc-label")!.textContent).toBe("Add task “Call Maya”"));
+      await new Promise((done) => setTimeout(done, 550));
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      await vi.waitFor(() => expect(group("Follow up")).toBeTruthy());
+      expect(groups()).toEqual(["Weekly review open", "Follow up"]);
+    });
+
+    it("but opens a folded one, for this visit, when the ten-minute run dismisses a card of it", async () => {
+      const { el, group, groups, line, saved } = await begin([task("u1", "Order paper"), two[0], two[1], from("f2", "Book the caterer", "Follow up")]);
+      expect(groups()).toEqual(["Weekly review open", "Follow up"]);
+      const shown = () => el.querySelector(".needs-run-card .uc-label")?.textContent;
+      // No press is taken this soon after a card shows or the run ends.
+      const settled = () => new Promise((done) => setTimeout(done, 550));
+      const act = async (label: string, next: string) => {
+        await settled();
+        buttonIn(el, label).click();
+        await vi.waitFor(() => expect(shown()).toBe(`Add task “${next}”`));
+      };
+      buttonIn(el, "10 minutes").click();
+      expect(shown()).toBe("Add task “Order paper”");
+      await act("Skip", "Plan next week");
+      await act("Add", "Call Maya");
+      await act("Dismiss", "Book the caterer");
+      await settled();
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      await vi.waitFor(() => expect(group("Follow up")).toBeTruthy());
+      await settled();
+      // Dismisses “Order paper”, whose line then takes the place of the run's last.
+      buttonIn(el, "Dismiss").click();
+      await vi.waitFor(() => expect(line("Follow up")).toBe("Dismissed “Add task ‘Call Maya’” Undo"));
+      expect(saved()).toBeNull();
+    });
+
+    it("and starts anew in the workspace switched to", async () => {
+      const { server, store, later, groups, press, line } = await begin();
+      server.me.accounts = [{ id: "a1", name: "Home" }, { id: "a2", name: "Work" }];
+      await store.refresh();
+      press("Weekly review", "Dismiss");
+      await vi.waitFor(() => expect(line("Weekly review")).toContain("Undo"));
+      later.a2 = [from("b2", "Order paper", "Weekly review"), from("b1", "Water the plants", "Garden")];
+      await store.switchWorkspace("a2");
+      await vi.waitFor(() => expect(groups()).toEqual(["Garden open", "Weekly review"]));
+    });
+  });
+
   it("gives the page one filled button, on the first card until another has focus", async () => {
     const flagged = { task_id: "t1", title: "Venue walkthrough", reason: "moved", moves: 4, due_on: "2026-12-12", flagged_at: "2026-12-19T06:00:00Z", agent: { id: stuck.id, name: stuck.name } };
     const { el, cards } = await open([agentTask("x1", "Follow up", "s1", stuck)], { needs: [question], stuck: [flagged] });

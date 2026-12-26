@@ -28,7 +28,7 @@ import { nextTask } from "../next_task";
 import { openTwin } from "../task_twin";
 import { listShortcut } from "../shortcuts";
 import { askText, resultCards, stateLine } from "../browser_task";
-import { addLeftOff, agentGroups, asksToAnswer, browserNeeds, cappedWorkflows, cardKey, changeLine, decides, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, isTalk, laterDismissed, laterKey, leftOffItems, openQuestions, ownerOf, pausedWorkflows, proposalSets, putBack, putOff, putOffCount, questionToShow, refreshNeeds, remoteQuestions, setQuestionToShow, setTitle, setTrayAnswering, takeBack, TITLE_OPEN, todayOf, tuning, undoLeftOff, unlessGone, waitingCards, workflowsToStart, type AgentGroup, type AgentRef, type BrowserNeed, type PausedWorkflow, type ToStart } from "../needs";
+import { addLeftOff, agentGroups, asksToAnswer, browserNeeds, cappedWorkflows, cardKey, changeLine, decides, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, inOrder, isTalk, laterDismissed, laterKey, leftOffItems, openQuestions, ownerOf, pausedWorkflows, proposalSets, putBack, putOff, putOffCount, questionToShow, refreshNeeds, remoteQuestions, setQuestionToShow, setTitle, setTrayAnswering, takeBack, TITLE_OPEN, todayOf, tuning, undoLeftOff, unlessGone, waitingCards, workflowsToStart, type AgentGroup, type AgentRef, type BrowserNeed, type PausedWorkflow, type ToStart } from "../needs";
 import { tip } from "~/ui/tip";
 import { failingWatches, refreshWatches } from "../web_watches";
 import { FailingWatches } from "./failing_watch";
@@ -108,8 +108,6 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
 function Waiting(props: { store: Store; nav: Nav }) {
   const store = useStore(props.store);
   const { generation } = props.store;
-  const cardKeys = createMemo(() => (store(), waitingCards(props.store)));
-  const run = createRun(cardKeys);
   // The run's last decision, on the card `of`. `placed`: the list shows it at
   // the item's own place too.
   const [last, setLast] = createSignal<{ of: string; line: Dismissed; skip?: true; placed?: boolean } | null>(null);
@@ -128,7 +126,17 @@ function Waiting(props: { store: Store; nav: Nav }) {
     kept: lines().map((l) => l.agent)
   }));
   const lined = (g: AgentGroup) => lines().some((l) => !l.inline && (l.agent?.id ?? null) === (g.agent?.id ?? null));
-  const deciding = createMemo(() => groups().filter((g) => decides(g) || lined(g)));
+  const waiting = createMemo(() => groups().filter((g) => decides(g) || lined(g)));
+  // The agents' and workflows' groups in the order they first showed. One
+  // that went keeps its place, as Undo can bring it back, until none is left.
+  const order = createMemo((was: string[]) => {
+    const now = waiting().flatMap((g) => g.agent?.id ?? []);
+    const kept = now.some((id) => was.includes(id)) ? was : [];
+    return [...kept, ...now.filter((id) => !kept.includes(id))];
+  }, []);
+  const deciding = createMemo(() => inOrder(waiting(), order()));
+  const cardKeys = createMemo(() => (store(), waitingCards(props.store, order())));
+  const run = createRun(cardKeys);
   const statusOnly = createMemo(() => groups().filter((g) => g.agent && !decides(g) && !lined(g)));
   const asked = () => (store(), openQuestions(props.store));
   const remote = () => (store(), remoteQuestions(props.store));
@@ -160,11 +168,10 @@ function Waiting(props: { store: Store; nav: Nav }) {
   const cleared = createMemo((was: boolean) => !cardKeys().length && (was || untrack(run.going)), false);
   const nothing = () => !decisions() || cleared();
 
-  // The first agent or workflow with something to decide starts open,
-  // unless this device folded it; a group stays as this device left it.
+  // The first agent or workflow to show starts open, unless this device
+  // folded it; a group stays as this device left it.
   const [open, setOpen] = createSignal(loadOpen());
-  const firstAgent = () => deciding().find((g) => g.agent)?.agent?.id ?? null;
-  const isOpen = (g: AgentGroup) => !g.agent || (open()[g.agent.id] ?? g.agent.id === firstAgent());
+  const isOpen = (g: AgentGroup) => !g.agent || (open()[g.agent.id] ?? g.agent.id === order()[0]);
   const toggle = (g: AgentGroup) => {
     if (!g.agent) return;
     const next = !isOpen(g);
@@ -186,6 +193,9 @@ function Waiting(props: { store: Store; nav: Nav }) {
   };
   const addLine = (line: Dismissed, of = run.card()) => batch(() => {
     setLines([...allLines().filter((l) => l.key !== line.key), line]);
+    // The run can dismiss a card of a folded group, whose heading would hide
+    // the Undo. One that the member folded stays so.
+    if (line.agent) setOpen({ [line.agent.id]: true, ...open() });
     if (of && of === run.card()) run.settle();
     setLast(of ? { of, line } : null);
   });
