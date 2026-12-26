@@ -876,10 +876,15 @@ export abstract class StoreOutbox extends StoreSync {
       const base = entry.base_body ?? "", mine = entry.attrs.body ?? "", theirs = current.body;
       // A daily note's entries go in by their time; other notes' stamps have no date.
       const daily = /^\d{4}-\d{2}-\d{2}$/.test(current.title ?? "");
-      const merged = entry.copy_uid ? null
+      let merged = entry.copy_uid ? null
         : mergeCanvas ? mergeCanvas(base, mine, theirs)
           : (daily ? withEntriesOf(base, mine, theirs, current.title!) : null) ?? withAddedLines(base, theirs, mine) ?? mergeLines(base, mine, theirs)
             ?? mergeWords(base, mine, theirs);
+      // Boxes ticked on neighbouring lines, which the merges above refuse.
+      if (merged == null && !canvas && !entry.copy_uid) {
+        const marks = await import("../box_marks").catch(() => null);
+        merged = marks && (marks.mergeMarks(base, mine, theirs) ?? marks.mergeMarks(base, theirs, mine));
+      }
       if (this.stale(generation)) throw new Superseded();
       if (merged != null) entry.attrs = { ...entry.attrs, body: merged };
       else {

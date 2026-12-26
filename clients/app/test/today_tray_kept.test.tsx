@@ -943,16 +943,13 @@ describe("today's tray entries written as a list item", () => {
     render(() => <DayTray store={store} nav={nav} date="2026-11-03" offset={0} />);
     const words = await vi.waitFor(() => document.querySelector(".tray-said") ?? Promise.reject(new Error("no entry")));
     const boxes = screen.queryAllByRole<HTMLInputElement>("checkbox");
-    // Only drawn, and named by its line for a screen reader.
+    // Named by its line for a screen reader.
     for (const box of boxes) {
-      expect(box.disabled).toBe(true);
+      expect(box.disabled).toBe(false);
       expect(box.labels).toHaveLength(1);
-      fireEvent.click(box.labels![0]);
       box.before(box.checked ? "☑" : "☐");
     }
     expect(words.textContent).toBe(shown);
-    await store.flush();
-    expect(server.state.pages[0].body).toBe(body);
     store.stop();
   });
 });

@@ -1,6 +1,7 @@
 import { isLocal, type Store } from "./store";
 import { coreRef, notesLinking } from "./links";
 import { isClosed } from "./task_status";
+import { stampLength } from "./journal";
 
 const FENCE = /^\s*(?:```|~~~)/;
 const BOX = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(?=\]\s)/;
@@ -13,10 +14,12 @@ export function tickTaskLines(body: string, id: string, done: boolean): string |
   let changed = false;
   const lines = body.split("\n").map((line) => {
     if (FENCE.test(line)) { fenced = !fenced; return line; }
-    const box = fenced || !line.includes(href) ? null : BOX.exec(line);
+    // Today's note column draws a box right after an entry's stamp too.
+    const from = stampLength(line);
+    const box = fenced || !line.includes(href) ? null : BOX.exec(line.slice(from));
     if (!box || (box[2] !== " ") === done) return line;
     changed = true;
-    return box[1] + (done ? "x" : " ") + line.slice(box[0].length);
+    return line.slice(0, from) + box[1] + (done ? "x" : " ") + line.slice(from + box[0].length);
   });
   return changed ? lines.join("\n") : null;
 }

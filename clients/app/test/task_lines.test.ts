@@ -9,6 +9,7 @@ describe("checklist lines that link a task", () => {
   it("tick when the task is completed and clear when it is reopened, leaving other lines alone", async () => {
     const body = [
       "- [ ] [Fix the ending](aquamarine:aquamarine/task-t1)",
+      "**09:00** - [ ] [Fix the ending](aquamarine:aquamarine/task-t1)",
       "- [ ] [Other](aquamarine:aquamarine/task-t12)",
       "- [ ] fix the ending",
       "```",
@@ -28,7 +29,7 @@ describe("checklist lines that link a task", () => {
     });
 
     await store.completeTask("t1");
-    await sent(body.replace("- [ ] [Fix the ending]", "- [x] [Fix the ending]"));
+    await sent(body.replace("- [ ] [Fix the ending]", "- [x] [Fix the ending]").replace("** - [ ]", "** - [x]"));
 
     await store.reopenTask("t1");
     await sent(body);

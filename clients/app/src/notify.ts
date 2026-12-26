@@ -935,12 +935,13 @@ export function closing(store: Store, id: string, close: "completeTask" | "wontD
   });
 }
 
-// Completes a task and offers to reopen it. Resolves true on success.
-export function finishTask(store: Store, id: string, anyway = false): Promise<boolean> {
-  const task = store.tasks.get(id);
-  const blockers = task && !anyway ? openBlockers(task, (b) => store.tasks.get(b)) : [];
+// Completes a task and offers to reopen it. Resolves true on success. `task`
+// and `others`, which can block it, are read from the server when this device
+// doesn't hold them.
+export function finishTask(store: Store, id: string, anyway = false, task = store.tasks.get(id), others: Task[] = []): Promise<boolean> {
+  const blockers = task && !anyway ? openBlockers(task, (b) => store.tasks.get(b) ?? others.find((t) => t.id === b)) : [];
   if (blockers.length) {
-    notice({ kind: "warning", text: blockedText(blockers.map((b) => b.title)), action: { label: "Done anyway", run: () => void finishTask(store, id, true) } });
+    notice({ kind: "warning", text: blockedText(blockers.map((b) => b.title)), action: { label: "Done anyway", run: () => void finishTask(store, id, true, task) } });
     return Promise.resolve(false);
   }
   return attempt(async () => {
