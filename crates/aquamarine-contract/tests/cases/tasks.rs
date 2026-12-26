@@ -1725,6 +1725,8 @@ fn show_destroy(env: &Env) -> Outcome {
     // With a list, one that isn't in it keeps the whole tree, whatever its depth.
     let other = ws.create("/tasks", json!({ "title": "Buy string", "parent_id": id }))?;
     only(&id, json!([child]))?.refused(409, since)?;
+    // A subtask goes or stays with a task that is in its list.
+    only(&child, json!([id, child, other]))?.refused(409, since)?;
     only(&id, json!(child))?.status(400)?;
     only(&id, Value::Null)?.status(400)?;
     let nested = ws.create("/tasks", json!({ "title": "Which colour?" }))?;
@@ -1738,7 +1740,7 @@ fn show_destroy(env: &Env) -> Outcome {
     if left.len() != 2 {
         return Err(format!("subtasks after the refusals: {left:?}"));
     }
-    only(&other, json!([nested, "local-1", id]))?.status(204)?;
+    only(&other, json!([nested, "local-1"]))?.status(204)?;
     ws.get(&format!("/tasks/{nested}"))?
         .refused(404, "not found")?;
     // Subtasks go with their task.

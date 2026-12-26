@@ -670,7 +670,7 @@ export class DemoBackend extends EventTarget {
       if (!found) return refuse(404, "Not found");
       if (method === "DELETE") {
         const subtasks = s.tasks.filter((t) => t.parent_id === found.id);
-        if (body?.only_subtasks && subtasks.some((t) => !body.only_subtasks.includes(t.id))) return refuse(409, "This was edited after the change, so undo would lose that edit.");
+        if (body?.only_subtasks && (body.only_subtasks.includes(found.parent_id) || subtasks.some((t) => !body.only_subtasks.includes(t.id)))) return refuse(409, "This was edited after the change, so undo would lose that edit.");
         for (const sub of subtasks) this.write("Task", sub, "deleted");
         this.write("Task", found, "deleted");
         return json(null, 204);

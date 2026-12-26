@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::ai::{left_off, sources};
+use super::ai::{actions, left_off, sources};
 use super::members::lock_account;
 use super::notifications;
 use super::pages::link;
@@ -534,6 +534,7 @@ async fn destroy(
     if !member {
         return Err(ApiError::not_found());
     }
+    actions::lock_all_of(&mut tx, &[account]).await?;
     lock_account(&mut tx, account).await?;
     let owner: Option<Uuid> = sqlx::query_scalar(
         "SELECT user_id FROM memberships WHERE account_id = $1 AND role = $2 ORDER BY id LIMIT 1",
@@ -636,6 +637,15 @@ async fn destroy_profile(
     let mut deleted = Vec::new();
     let mut events = Vec::new();
     if let Some(user) = &ctx.user {
+        let mut going: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT account_id FROM memberships WHERE user_id = $1 AND role = $2",
+        )
+        .bind(user.id)
+        .bind(OWNER)
+        .fetch_all(&mut *tx)
+        .await?;
+        going.push(user.id);
+        actions::lock_all_of(&mut tx, &going).await?;
         let memberships: Vec<(Uuid, Uuid, i32, String)> = sqlx::query_as(
             "SELECT m.id, m.account_id, m.role, a.name FROM memberships m \
              JOIN accounts a ON a.id = m.account_id WHERE m.user_id = $1 \

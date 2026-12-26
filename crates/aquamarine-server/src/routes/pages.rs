@@ -2053,8 +2053,13 @@ pub(crate) async fn archive_page(
     Ok((page.id, true))
 }
 
-/// `POST /pages/:id/restore`. With `publish: false` a publication that the
-/// archive took down stays offline until a restore without it.
+/// The `takedown_reason` of a publication that an archive took down and a
+/// restore with `publish: false` left offline: no later restore brings it back
+/// but one with `publish: true`.
+const KEPT_OFFLINE: &str = "kept_offline";
+
+/// `POST /pages/:id/restore`. `publish`: whether a publication that the
+/// archive took down comes back online; it does when nothing is sent.
 async fn restore(
     ctx: PageCtx,
     State(state): State<AppState>,
@@ -2062,10 +2067,7 @@ async fn restore(
     params: Params,
 ) -> Result<Response, ApiError> {
     let account = ctx.account.id;
-    let publish = params
-        .get("publish")
-        .and_then(params::boolean)
-        .unwrap_or(true);
+    let publish = params.get("publish").and_then(params::boolean);
     let mut tx = state.pool.begin().await?;
     let keys = ring(&mut tx, &ctx).await?;
     let keys = keys.as_ref();
@@ -2084,28 +2086,39 @@ async fn restore(
 }
 
 /// `Page#restore!`, bringing back the publication the archive took down
-/// if `publish` and no one has claimed its slug since. Answers the page and
-/// whether the publication came back, which the caller announces after
-/// saving `changes`.
+/// if no one has claimed its slug since; `publish` as for [`restore`]. Answers
+/// the page and whether the publication came back, which the caller announces
+/// after saving `changes`.
 pub(crate) async fn restore_page(
     conn: &mut PgConnection,
     account: Uuid,
     changes: &mut Changes,
     keys: Option<&Keys>,
     id: &str,
-    publish: bool,
+    publish: Option<bool>,
 ) -> Result<(Uuid, bool), ApiError> {
     lock(conn, account, id).await?;
     let mut page = find(conn, account, id).await?;
     page.open(keys);
     let page = set(conn, account, changes, page, keys, |p| p.archived_at = None).await?;
-    if !publish {
+    if publish == Some(false) {
+        sqlx::query(
+            "UPDATE publications SET takedown_reason = $2 \
+             WHERE page_id = $1 AND takedown_reason = 'archived'",
+        )
+        .bind(page.id)
+        .bind(KEPT_OFFLINE)
+        .execute(&mut *conn)
+        .await?;
         return Ok((page.id, false));
     }
-    let Some(publication) = publications::of_page(conn, page.id)
-        .await?
-        .filter(|p| p.row().takedown_reason.as_deref() == Some("archived"))
-    else {
+    let Some(publication) = publications::of_page(conn, page.id).await?.filter(|p| {
+        match p.row().takedown_reason.as_deref() {
+            Some("archived") => true,
+            Some(KEPT_OFFLINE) => publish == Some(true),
+            _ => false,
+        }
+    }) else {
         return Ok((page.id, false));
     };
     let held: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(

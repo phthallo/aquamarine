@@ -1983,7 +1983,7 @@ async fn revert(
             super::reviewer::release(conn, account, &id).await?;
         }
         Some("unarchive") => {
-            let (page, back_online) = restore_page(conn, account, changes, None, &id, true).await?;
+            let (page, back_online) = restore_page(conn, account, changes, None, &id, None).await?;
             if back_online {
                 announced.push(page);
             }

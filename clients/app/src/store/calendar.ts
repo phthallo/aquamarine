@@ -85,7 +85,7 @@ export abstract class StoreCalendar extends StoreHolds {
   // Skips one day of a repeating event, or without `on` no longer does. The
   // days that other devices skipped stay.
   skipDay(id: string, day: string, on: boolean) {
-    const known = this.findEvent(id, []);
+    const known = this.eventNow(id);
     const attrs = { excluded_dates: withSkip(known?.excluded_dates, { day, on }) };
     if (known) this.placeOnToday(id, { ...writtenEvent(known, attrs), id });
     this.enqueue({ kind: "event.update", id, attrs, skip: { day, on } });

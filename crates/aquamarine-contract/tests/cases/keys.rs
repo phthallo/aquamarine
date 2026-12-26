@@ -729,6 +729,25 @@ pub(super) fn rekey_pages(env: &Env, ws: &Workspace, held: &PagesKey) -> Outcome
     .same("/encrypted_collections/pages", json!(2))
 }
 
+/// What `DELETE /profile` is sent: the code mailed to `email`, asked for from
+/// the address `ip`, as codes are limited by it.
+pub(super) fn profile_code(env: &Env, email: &str, ip: &str) -> Result<Value, String> {
+    let asked = env.call_out(
+        "POST",
+        "/api/v1/session/code",
+        &[
+            ("Accept", "application/json"),
+            ("Content-Type", "application/json"),
+            ("X-Forwarded-For", ip),
+        ],
+        Some(json!({ "email_address": email }).to_string().as_bytes()),
+    )?;
+    asked.status(202)?;
+    let mail = aquamarine_contract::mail::to(email)?;
+    let code = mail.subject.rsplit(' ').next();
+    Ok(json!({ "code": code, "pending": asked.at("/pending") }))
+}
+
 /// Turns on encryption for the workspace's pages as Kim's desktop does,
 /// with Kim the only member.
 pub(super) fn encrypt_pages(env: &Env, ws: &Workspace) -> Result<PagesKey, String> {
@@ -1278,34 +1297,13 @@ fn member_deletes_account(env: &Env) -> Outcome {
     )?;
     asks_first(ws.delete(&format!("/settings/members/{membership}"))?)?;
 
-    let asked = env.call_out(
-        "POST",
-        "/api/v1/session/code",
-        &[
-            ("Accept", "application/json"),
-            ("Content-Type", "application/json"),
-            ("X-Forwarded-For", "203.0.113.210"),
-        ],
-        Some(json!({ "email_address": lee_email }).to_string().as_bytes()),
-    )?;
-    asked.status(202)?;
-    let pending = asked
-        .at("/pending")
-        .as_str()
-        .ok_or("no pending token")?
-        .to_string();
-    let code = aquamarine_contract::mail::to(&lee_email)?
-        .subject
-        .rsplit(' ')
-        .next()
-        .unwrap_or_default()
-        .to_string();
+    let sent = profile_code(env, &lee_email, "203.0.113.210")?;
     asks_first(env.call(
         "DELETE",
         "/profile",
         Some(&lee_token),
         None,
-        Body::Json(&json!({ "code": code, "pending": pending })),
+        Body::Json(&sent),
     )?)?;
     // The refusal keeps the code, which the confirmed delete then uses.
     env.call(
@@ -1313,7 +1311,7 @@ fn member_deletes_account(env: &Env) -> Outcome {
         "/profile",
         Some(&lee_token),
         None,
-        Body::Json(&json!({ "code": code, "pending": pending, "confirm_unopened_keys": true })),
+        Body::Json(&json!({ "code": sent["code"], "pending": sent["pending"], "confirm_unopened_keys": true })),
     )?
     .status(204)?;
 

@@ -2107,7 +2107,8 @@ async fn update(
 }
 
 /// `DELETE /tasks/:id`. With `only_subtasks`, a list of ids, a task that has
-/// any other subtask is refused with 409.
+/// any other subtask is refused with 409, and so is a subtask of one of them:
+/// that one's own delete takes it, and when that is refused both stay.
 async fn destroy(
     ctx: Ctx<TasksController>,
     State(state): State<AppState>,
@@ -2135,7 +2136,14 @@ async fn destroy(
         // A subtask being added holds its parent, so the check below sees it.
         lock_to_destroy(&mut tx, ws.account_id, task.id).await?;
         let below = below(&mut tx, ws.account_id, &[task.id]).await?;
-        if below.iter().any(|id| !only.contains(id)) {
+        let under: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM tasks WHERE id = $1 AND parent_id = ANY($2))",
+        )
+        .bind(task.id)
+        .bind(&only)
+        .fetch_one(&mut *tx)
+        .await?;
+        if under || below.iter().any(|id| !only.contains(id)) {
             return Err(ApiError::new(StatusCode::CONFLICT, EDITED_SINCE));
         }
     }

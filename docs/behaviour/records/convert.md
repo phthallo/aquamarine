@@ -111,7 +111,7 @@ An event converted as "This event" has no repeat, so no repeat item is dropped f
 
 Convert asks "This event" or "All events".
 
-- **This event.** The new record is made from that occurrence, without a repeat. That one day is skipped in the series. Undo removes the new record and un-skips the day. Only that day changes: days skipped on another device meanwhile stay skipped.
+- **This event.** The new record is made from that occurrence, without a repeat. That one day is skipped in the series. Undo removes the new record and un-skips the day. Only that day changes: days skipped on another device meanwhile, or converted here while offline, stay skipped. When the event was deleted on another device meanwhile, the new record stays and an error note says "The original was already deleted, so it can't be brought back."
 - **All events.** The new record is made from the first occurrence, with the repeat mapped as in the table. The whole event is deleted. Undo makes the event again under a new id. Events changed on their own (moved occurrences) are deleted by the server with the series; Undo makes the ones this device can read again, as part of the new series, as Delete's Undo does.
 - **Copy.** Takes all events, without asking, and leaves the series as it was.
 
@@ -121,7 +121,7 @@ Convert asks "This event" or "All events".
 |---|---|---|
 | Task | The delete is held until the note closes, as with Delete. | While the note is open, cancels the delete, so the task keeps its id, subtasks, focus sessions and links. After it closes: "The original was already deleted, so it can't be brought back." and the new record stays. |
 | Event | Deleted. | Makes it again under a new id, so notes that linked the old event lose the link. |
-| Note | Archived. A published note goes offline. | Restores it. A published note goes online again only once the server has deleted the new record, so an Undo that is refused leaves it offline. |
+| Note | Archived. A published note goes offline. | Restores it. A published note goes online again only once the server has deleted the new record, so an Undo that is refused leaves it offline. It then stays offline until it is published again: archiving and restoring it, or converting it again and Undo, doesn't publish it. Undo never publishes a note that was offline when it was converted. |
 
 A task's spawned children (those with `spawned_from_id`) are left alone. A task made by an extension or a workflow converts the same way.
 
@@ -192,7 +192,7 @@ After a cancel the user is left where they were, except on a repeating event, wh
 
 ## Open questions and verification
 
-- Kept tests: `clients/app/test/convert.test.ts` (the mapping), and the "convert" cases in `clients/app/test/task_editor.test.tsx`, `clients/app/test/calendar_screen.test.tsx` (with "converts an event to a task, and Undo …" for a reload and for each refusal, and "keeps a day skipped on another device when Undo brings back one converted class: …") and `clients/app/test/pages.test.tsx` (with "converting a published note").
+- Kept tests: `clients/app/test/convert.test.ts` (the mapping), and the "convert" cases in `clients/app/test/task_editor.test.tsx`, `clients/app/test/calendar_screen.test.tsx` (with "converts an event to a task, and Undo …" for a reload and for each refusal, and "keeps a day skipped on another device when Undo brings back one converted class: …", "keeps the event's converted days out of the calendar while offline, …" and "keeps the new task and says why when Undo finds the event deleted on another device") and `clients/app/test/pages.test.tsx` (with "converting a published note", and "leaves a note that a refused Undo left offline as it is …").
 - "Changed elsewhere" while a question is open is not confirmed.
 - The new unsaved event sheet and the archived note have no menu; this was read from the code, not run.
 - Task notes and event descriptions have no server limit of their own. The 500,000-character cut keeps a request under the server's 2 MB body limit; whether a lower, stated limit is wanted is open.

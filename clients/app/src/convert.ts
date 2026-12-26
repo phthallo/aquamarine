@@ -8,6 +8,7 @@ import { derivedFields, setProperties, withoutFrontmatter } from "./markdown";
 import { referenceMarkdown, referencesIn } from "./references";
 import { noteLinkMarkdown } from "./note_links";
 import { ApiError } from "./api";
+import { ORIGINAL_GONE } from "./store/shared";
 import { attempt, deleteMade, EditedSince, eventEditedSince, madeTask, notice, Refused, sameValue, undoNote } from "./notify";
 import { checkboxLine } from "./quick_parse";
 import { isClosed } from "./task_status";
@@ -336,7 +337,7 @@ export async function convertRecord(store: Store, from: Original, to: RecordKind
       await unmake();
       await removed.after?.(id);
     }
-  }, undefined, removed.until, "The original was already deleted, so it can't be brought back.");
+  }, undefined, removed.until, ORIGINAL_GONE);
   await open(store, made, id, opened.signal);
   return true;
 }
@@ -377,11 +378,12 @@ async function remove(store: Store, from: Exclude<Original, { kind: "task" }>, t
     const redo = () => store.archivePage(id(), { confirmTakedown: takedown });
     await redo();
     // Its public page waits until the server has deleted the new record: it
-    // must not go online for an Undo that is then refused.
+    // must not go online for an Undo that is then refused. One that was
+    // offline when the note was converted never does.
     return {
-      undo: async () => { await store.restorePage(id(), takedown ? { offline: true } : {}); return [id()]; },
+      undo: async () => { await store.restorePage(id(), { publish: false }); return [id()]; },
       redo,
-      ...(takedown && { after: (made: string) => store.restorePage(id(), { unless: [made, id()] }) })
+      ...(takedown && { after: (made: string) => store.restorePage(id(), { publish: true, unless: [made, id()] }) })
     };
   }
   const event = from.event;

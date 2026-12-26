@@ -2496,6 +2496,59 @@ describe("converting a published note", () => {
     [...document.querySelectorAll<HTMLButtonElement>(".task-editor button")].find((b) => b.getAttribute("aria-label") === "Close")?.click();
     store.stop();
   });
+
+  it("leaves a note offline on Undo that was offline before, as when its address was taken while it was archived", async () => {
+    clearUndo();
+    const page = { id: "p1", title: "Trip", body: "Pack bags\n", updated_at: "2026-11-01T10:00:00Z", publication: { path: "/p/trip", live: false, stale: false, archived: true } };
+    const server = fakeServer({ pages: [page], tasks: [] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    onTestFinished(() => store.stop());
+    await store.refresh();
+    expect(await convertRecord(store, { kind: "note", page: store.pages.get("p1")!, body: page.body }, "event", "convert")).toBe(true);
+    await store.flush();
+    document.querySelector<HTMLButtonElement>("#note button")!.click();
+    await vi.waitFor(() => expect(document.querySelector("#note")?.textContent).toContain("Undone"));
+    await store.flush();
+    expect([server.state.pages[0].publication.live, !!server.state.pages[0].archived_at]).toEqual([false, false]);
+  });
+
+  it("leaves a note that a refused Undo left offline as it is when it is converted, or archived and restored, again", async () => {
+    clearUndo();
+    const page = { id: "p1", title: "Trip", body: "Pack bags\n", updated_at: "2026-11-01T10:00:00Z", publication: { path: "/p/trip", live: true, stale: false } };
+    const server = fakeServer({ pages: [page], tasks: [] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    onTestFinished(() => store.stop());
+    const now = () => [server.state.pages[0].publication.live, !!server.state.pages[0].archived_at];
+    await store.refresh();
+    // The same two steps by hand, before anything is refused.
+    await store.archivePage("p1", { confirmTakedown: true });
+    await store.restorePage("p1");
+    await store.flush();
+    expect(now()).toEqual([true, false]);
+    for (const [round, refused] of [["first", true], ["second", true], ["third", false]] as const) {
+      const converted = convertRecord(store, { kind: "note", page: store.pages.get("p1")!, body: page.body }, "task", "convert");
+      if (round === "first") {
+        await vi.waitFor(() => expect(document.querySelector(".confirm")).not.toBeNull());
+        [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === "Archive and unpublish")!.click();
+      }
+      expect(await converted).toBe(true);
+      await store.flush();
+      expect(now()).toEqual([false, true]);
+      if (refused) server.state.tasks.push({ id: `s-${round}`, title: "Mine", status: "inbox", parent_id: server.state.tasks.at(-1).id });
+      server.state.down = true;
+      document.querySelector<HTMLButtonElement>("#note button")!.click();
+      await vi.waitFor(() => expect(document.querySelector("#note")?.textContent).toContain("Undone"));
+      server.state.down = false;
+      await store.flush();
+      await vi.waitFor(() => expect(store.pending).toBe(0));
+      expect([round, ...now()]).toEqual([round, false, false]);
+      [...document.querySelectorAll<HTMLButtonElement>(".task-editor button")].find((b) => b.getAttribute("aria-label") === "Close")?.click();
+    }
+    await store.archivePage("p1");
+    await store.restorePage("p1");
+    await store.flush();
+    expect(now()).toEqual([false, false]);
+  });
 });
 
 describe("a workflow's write to an encrypted note that is open", () => {

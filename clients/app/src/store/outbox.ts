@@ -4,7 +4,7 @@ import { wasmLoaded, wasmReady } from "../wasm";
 import { mergeLines } from "../text_merge";
 import { holdsEdit, mergeKeepingBoth, mergeWords } from "../word_merge";
 import { withEntriesOf } from "../journal";
-import { CONFLICT_COPY, relink, type Sealable, KEY_WAIT, KEY_LOST, DROPPED, DROPPED_KEPT, type Entry, type ExtensionRecordWrite, type NotesEdit, ExtensionNotReady, isLocal, isCreate, madeIds, names, sameRecord, editsRecord, DELETES, RETRY_FIRST, RETRY_MOST, DRAFTS, withAddedLines, splitEntry, withSkip } from "./shared";
+import { CONFLICT_COPY, relink, type Sealable, KEY_WAIT, KEY_LOST, DROPPED, DROPPED_KEPT, type Entry, type ExtensionRecordWrite, type NotesEdit, ExtensionNotReady, isLocal, isCreate, madeIds, names, sameRecord, editsRecord, DELETES, RETRY_FIRST, RETRY_MOST, DRAFTS, withAddedLines, splitEntry, ORIGINAL_GONE, withSkip } from "./shared";
 import { StoreSync } from "./sync";
 
 type QueuedNotes = Extract<Entry, { kind: "task.update" | "ext_record" }> & { base_notes: string };
@@ -296,9 +296,11 @@ export abstract class StoreOutbox extends StoreSync {
           await this.revert(entry, generation);
           continue;
         }
-        // Published from another device after this one queued the archive.
+        // Published from another device after this one queued the archive, or
+        // deleted before Undo stops skipping its day.
         const refusal = e.status === 409 && entry.kind === "page.archive"
-          ? new ApiError(409, "Not archived: this note was published from another device.") : e;
+          ? new ApiError(409, "Not archived: this note was published from another device.")
+          : e.status === 404 && entry.kind === "event.update" && entry.skip && !entry.skip.on ? new ApiError(404, ORIGINAL_GONE) : e;
         if (staysQueued(e)) {
           this.fail(refusal);
           this.changed();
@@ -791,7 +793,7 @@ export abstract class StoreOutbox extends StoreSync {
       case "page.archive":
       case "page.restore":
       case "page.favorite": {
-        const page = await (entry.kind === "page.archive" ? api.archivePage(entry.id, entry.confirm_takedown) : entry.kind === "page.restore" ? api.restorePage(entry.id, entry.offline) : api.favoritePage(entry.id));
+        const page = await (entry.kind === "page.archive" ? api.archivePage(entry.id, entry.confirm_takedown) : entry.kind === "page.restore" ? api.restorePage(entry.id, entry.publish) : api.favoritePage(entry.id));
         this.rebase(page.id, page.updated_at, page.body);
         this.accept(this.pages, page);
         break;

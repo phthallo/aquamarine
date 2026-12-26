@@ -13,6 +13,7 @@ use sqlx::{PgConnection, Row};
 use std::sync::LazyLock;
 use uuid::Uuid;
 
+use super::ai::actions;
 use super::{ADMIN, OWNER, ROLES, require_manager};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
@@ -343,6 +344,7 @@ pub(crate) async fn remove(
     user: Uuid,
     identity: Uuid,
 ) -> Result<Events, ApiError> {
+    actions::lock_all_of(&mut *tx, &[user]).await?;
     lock_account(&mut *tx, account).await?;
     sqlx::query("DELETE FROM memberships WHERE id = $1")
         .bind(membership)
@@ -893,6 +895,13 @@ async fn destroy_agent(
     }
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
+    let here: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM users WHERE id = $1 AND account_id = $2")
+            .bind(Uuid::parse_str(&id).ok())
+            .bind(account)
+            .fetch_all(&mut *tx)
+            .await?;
+    actions::lock_all_of(&mut tx, &here).await?;
     lock_account(&mut tx, account).await?;
     let (agent, owner, _) = find_agent(&mut tx, account, &id).await?;
     if owner != ctx.user.id {

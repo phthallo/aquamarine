@@ -3257,28 +3257,35 @@ fn undo_keeps_subtasks(env: &Env) -> Outcome {
     ws.get(&format!("/tasks/{task}"))?
         .same("/subtasks/0/title", json!("Mine"))?;
 
-    // A set that made the task and a subtask of it.
-    for mine in [false, true] {
-        let (first, task) = made(&format!("Party, {mine}"), None)?;
-        let (second, sub) = made(&format!("Cake, {mine}"), Some(&task))?;
+    // A set that made the task and a subtask of it: both go, or both stay.
+    for since in ["nothing", "a subtask", "an edit"] {
+        let (first, task) = made(&format!("Party, {since}"), None)?;
+        let (second, sub) = made(&format!("Cake, {since}"), Some(&task))?;
         undo(first)?.refused(409, EDITED_SINCE)?;
-        if mine {
-            ws.create("/tasks", json!({ "title": "Mine", "parent_id": task }))?;
+        match since {
+            "a subtask" => {
+                ws.create("/tasks", json!({ "title": "Mine", "parent_id": task }))?;
+            }
+            "an edit" => ws
+                .patch(&format!("/tasks/{task}"), json!({ "title": "Gala" }))?
+                .ok()?,
+            _ => {}
         }
         let undone = ws.post(
             "/ai/actions/batch",
             json!({ "ids": [first, second], "decision": "undo", "together": true }),
         )?;
-        let want = vec![json!(if mine { 409 } else { 200 }), json!(200)];
-        if undone.pluck("/results", "status") != want {
-            return Err(format!("set undone, {mine}: {}", undone.at("/results")));
+        let want = json!(if since == "nothing" { 200 } else { 409 });
+        if undone.pluck("/results", "status") != [want.clone(), want] {
+            return Err(format!("set undone, {since}: {}", undone.at("/results")));
         }
-        gone(&sub)?;
-        if mine {
-            ws.get(&format!("/tasks/{task}"))?
-                .same("/subtasks_total", json!(1))?;
-        } else {
+        if since == "nothing" {
+            gone(&sub)?;
             gone(&task)?;
+        } else {
+            undone.same("/results/1/error", json!(EDITED_SINCE))?;
+            undone.same("/results/1/action/status", json!("applied"))?;
+            under(&sub, &task)?;
         }
     }
     Ok(())
