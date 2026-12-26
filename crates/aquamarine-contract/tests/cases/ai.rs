@@ -3028,7 +3028,118 @@ fn task_edit_meanwhile(env: &Env) -> Outcome {
         409,
         "This was edited after the change, so undo would lose that edit.",
     )?;
-    ws.get(&path)?.same("/title", json!("Water the bean beds"))
+    ws.get(&path)?
+        .same("/title", json!("Water the bean beds"))?;
+
+    // Tasks that got a subtask or a parent after the change was proposed.
+    let make = |title: &str, parent: Option<&String>| {
+        ws.create("/tasks", json!({ "title": title, "parent_id": parent }))
+    };
+    let (corner, ribbon) = (make("Set up", None)?, make("Sort", None)?);
+    let propose = |tool: &str, args: Value| proposed(&ws, second, tool, args);
+    let apply = |id: Uuid| ws.post(&format!("/ai/actions/{id}/apply"), json!({}));
+    let nest = propose("tasks_update", json!({ "id": ribbon, "parent_id": corner }))?;
+    let add = propose(
+        "tasks_create",
+        json!({ "title": "Dust", "parent_id": ribbon }),
+    )?;
+    let ends = make("Cut", Some(&ribbon))?;
+    let refused = apply(nest)?;
+    refused.same("/status", json!("failed"))?;
+    refused.same("/error", json!(super::tasks::HAS_SUBTASKS))?;
+    let put_under = |id: &String, parent: &String| {
+        env.exec(
+            sqlx::query("UPDATE tasks SET parent_id = $1::text::uuid WHERE id::text = $2")
+                .bind(parent.clone())
+                .bind(id.clone()),
+        )
+    };
+    put_under(&ribbon, &corner)?;
+    let refused = apply(add)?;
+    refused.same("/status", json!("failed"))?;
+    refused.same("/error", json!(super::tasks::UNDER_SUBTASK))?;
+
+    // A merge hides none either, and one that moves no subtasks still works.
+    let (box_, lid) = (make("Box", None)?, make("Lid", None)?);
+    let into_subtask = propose("tasks_merge", json!({ "id": ends, "from": box_ }))?;
+    let without = propose("tasks_merge", json!({ "id": ends, "from": lid }))?;
+    make("Paint", Some(&box_))?;
+    let refused = apply(into_subtask)?;
+    refused.same("/status", json!("failed"))?;
+    refused.same(
+        "/error",
+        json!("A task that has subtasks can't be merged into a subtask. Merge the subtask into it"),
+    )?;
+    apply(without)?.same("/status", json!("applied"))?;
+    let refused = apply(propose(
+        "tasks_merge",
+        json!({ "id": ends, "from": ribbon }),
+    )?)?;
+    refused.same("/status", json!("failed"))?;
+    refused.same(
+        "/error",
+        json!("A task can't be merged into its own subtask. Merge the subtask into it"),
+    )?;
+
+    // A task that was deeper already moves out, and Undo puts it under the
+    // top task.
+    let out = propose("tasks_update", json!({ "id": ends, "parent_id": corner }))?;
+    let path = format!("/tasks/{ends}");
+    apply(out)?.same("/status", json!("applied"))?;
+    ws.get(&path)?.same("/parent_id", json!(corner))?;
+    let undo = |id: Uuid| ws.post(&format!("/ai/actions/{id}/undo"), json!({}));
+    undo(out)?.same("/status", json!("undone"))?;
+    ws.get(&path)?.same("/parent_id", json!(corner))?;
+
+    // Undo after the old parent went under another task or was deleted, or the
+    // task got a subtask, leaves no task where no list shows it.
+    let delete = |id: &String| ws.delete(&format!("/tasks/{id}"))?.status(204);
+    for merges in [false, true] {
+        for since in ["nested", "deleted", "subtask"] {
+            let (old, new) = (make("Old", None)?, make("New", None)?);
+            let task = make("Moved", Some(&old))?;
+            let change = if merges {
+                propose("tasks_merge", json!({ "id": new, "from": task }))?
+            } else {
+                propose("tasks_update", json!({ "id": task, "parent_id": new }))?
+            };
+            apply(change)?.same("/status", json!("applied"))?;
+            let want = match since {
+                "nested" => {
+                    let nest = propose("tasks_update", json!({ "id": old, "parent_id": corner }))?;
+                    apply(nest)?.same("/status", json!("applied"))?;
+                    json!(corner)
+                }
+                "deleted" => {
+                    delete(&old)?;
+                    Value::Null
+                }
+                // The merge deleted the task, so nothing can go under it.
+                _ if merges => continue,
+                _ => {
+                    put_under(&make("Late", None)?, &task)?;
+                    Value::Null
+                }
+            };
+            undo(change)?.same("/status", json!("undone"))?;
+            ws.get(&format!("/tasks/{task}"))?
+                .same("/parent_id", want)
+                .map_err(|e| format!("merges {merges}, {since}: {e}"))?;
+        }
+    }
+
+    // Undo locks the old parent and the task in a reorder's order, and sees
+    // that the parent moved while it waited.
+    let (old, task) = super::tasks::ordered(&ws)?;
+    let change = propose(
+        "tasks_update",
+        json!({ "id": task, "parent_id": make("New", None)? }),
+    )?;
+    apply(change)?.same("/status", json!("applied"))?;
+    let nest = super::tasks::lock_then_nest(&task, &corner);
+    meanwhile(env, "tasks", &old, &nest, || undo(change))?.same("/status", json!("undone"))?;
+    ws.get(&format!("/tasks/{task}"))?
+        .same("/parent_id", json!(corner))
 }
 
 /// Undoing a project the assistant made deletes it, unless tasks were put
@@ -6768,7 +6879,7 @@ fn capture_lines(env: &Env) -> Outcome {
 
     // A saved task goes under the parent the model gives it, never under itself
     // or one of its subtasks, and a parent that isn't there leaves it as it
-    // was. A task under one of a line's subtasks is not the line. The numbers
+    // was. A subtask gets no subtask. The numbers
     // come in the shapes that models send.
     let ws = member(false)?;
     let party = ws.create("/tasks", json!({ "title": "plan party" }))?;
@@ -6797,13 +6908,7 @@ fn capture_lines(env: &Env) -> Outcome {
     settled(
         &ws,
         "tasks given a parent",
-        &[
-            "Compare prices",
-            "Freunde einladen",
-            "Milch kaufen",
-            "oat milk",
-            "plan party",
-        ],
+        &["Freunde einladen", "Milch kaufen", "oat milk", "plan party"],
     )?;
     let parents: Vec<Option<String>> = env.scalar(
         sqlx::query_scalar(
@@ -6812,13 +6917,7 @@ fn capture_lines(env: &Env) -> Outcome {
         )
         .bind(ws.account_id),
     )?;
-    let expected = [
-        Some("oat milk"),
-        Some("plan party"),
-        None,
-        Some("Milch kaufen"),
-        None,
-    ];
+    let expected = [Some("plan party"), None, Some("Milch kaufen"), None];
     if parents.iter().map(Option::as_deref).ne(expected) {
         return Err(format!("the parents are {parents:?}"));
     }
@@ -6840,6 +6939,70 @@ fn capture_lines(env: &Env) -> Outcome {
     let kept = ws.get(&format!("/tasks/{list}"))?;
     kept.same("/title", json!("Write the guest list"))?;
     kept.same("/parent_id", json!(party))?;
+
+    // A line's task that has a subtask goes under no other task, whether the
+    // run saves or suggests. The model is told, and can send the rest again.
+    let ws = member(false)?;
+    let ribbon = ws.create("/tasks", json!({ "title": "sort the ribbon box" }))?;
+    let ends = ws.create(
+        "/tasks",
+        json!({ "title": "cut the frayed ends", "parent_id": ribbon }),
+    )?;
+    let corner = ws.create("/tasks", json!({ "title": "Set up the craft corner" }))?;
+    let told = |refusal: &str| -> Outcome {
+        let asked = services.last_asked().to_string();
+        if !asked.contains(refusal) {
+            return Err(format!("the model was not told {refusal:?}: {asked}"));
+        }
+        Ok(())
+    };
+    let first = "Sort the ribbon box by colour";
+    services.ask(
+        &ws,
+        json!({
+            "prompt": "set up the craft corner\n- [ ] sort the ribbon box\n  - [ ] cut the frayed ends",
+            "context": { "capture": true, "quick_task_ids": [ribbon, ends] },
+        }),
+        vec![read(first, json!(1), &corner)],
+    )?;
+    told(super::tasks::HAS_SUBTASKS)?;
+    let kept = ws.get(&format!("/tasks/{ribbon}"))?;
+    kept.same("/title", json!("sort the ribbon box"))?;
+    kept.same("/parent_id", Value::Null)?;
+    services.ask(
+        &ws,
+        json!({
+            "prompt": "- [ ] sort the ribbon box\n  - [ ] cut the frayed ends",
+            "context": { "capture": true, "quick_task_ids": [ribbon, ends] },
+        }),
+        vec![
+            read(first, json!(1), &corner),
+            vec![make(first, Some(1), None)],
+        ],
+    )?;
+    ws.get(&format!("/tasks/{ribbon}"))?
+        .same("/title", json!(first))?;
+    for (tool, args, refusal) in [
+        (
+            "tasks_update",
+            json!({ "id": ribbon, "parent_id": corner }),
+            super::tasks::HAS_SUBTASKS,
+        ),
+        (
+            "tasks_create",
+            json!({ "title": "Buy glue", "parent_id": ends }),
+            super::tasks::UNDER_SUBTASK,
+        ),
+    ] {
+        let run = services.ask(
+            &ws,
+            json!({ "prompt": "Tidy my tasks" }),
+            vec![vec![(tool.to_string(), args)]],
+        )?;
+        told(refusal)?;
+        ws.get(&format!("/ai/runs/{run}"))?
+            .same("/actions", json!([]))?;
+    }
 
     // A subtask that the model adds can have the next line's number. The line
     // keeps its task when both come in one turn; in separate turns both tasks

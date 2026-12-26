@@ -1,7 +1,7 @@
 //! `/tasks` (`Api::V1::TasksController` and the `Task` model it drives).
 //! Writes log changes; the webhooks and provider push Rails enqueues from
 //! the same callbacks are not ported yet (see docs/server-routes.md).
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use aquamarine_core::api::tasks::{Status, Task, TaskDetail};
 use aquamarine_core::dates::DateOrder;
@@ -558,7 +558,20 @@ impl Stored {
             cleared => cleared.map(|_| None),
         };
         let parent_id = match p.parent_id.sent().map(params::filled) {
-            Some(Some(id)) => Some(Some(find(conn, ws, &id).await?.id)),
+            Some(Some(id)) => {
+                let parent = find(conn, ws, &id).await?.id;
+                // `save` refuses a loop.
+                if self.f.parent_id != Some(parent) && !inside(conn, parent, self.id).await? {
+                    // Held so that it stays a top task until this commits.
+                    find_with(conn, ws, &id, " FOR SHARE").await?;
+                    if let Some(problem) =
+                        depth_problem(conn, ws.account_id, Some(self.id), parent).await?
+                    {
+                        return Err(params::invalid(&[problem.to_string()]));
+                    }
+                }
+                Some(Some(parent))
+            }
             cleared => cleared.map(|_| None),
         };
         let page_id = match p.page_id.sent().map(params::filled) {
@@ -959,6 +972,89 @@ pub(crate) async fn find_for_update(
     find_with(conn, ws, id, " FOR UPDATE").await
 }
 
+/// Locks task `id` and the `parent_id` a change sends for it, before anything
+/// else locks the task.
+pub(crate) async fn lock_for_move(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    id: &str,
+    parent: Option<&Value>,
+) -> Result<(), sqlx::Error> {
+    let parent = parent.and_then(|p| Uuid::parse_str(params::to_s(p).trim()).ok());
+    let (Ok(id), Some(parent)) = (Uuid::parse_str(id), parent) else {
+        return Ok(());
+    };
+    let moves: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM tasks WHERE id = $1 AND parent_id IS DISTINCT FROM $2)",
+    )
+    .bind(id)
+    .bind(parent)
+    .fetch_one(&mut *conn)
+    .await?;
+    if moves {
+        lock_with_parents(conn, ws.account_id, &[id], &[parent]).await?;
+    }
+    Ok(())
+}
+
+/// Locks `tasks` to change them, and `parents` with every task above them to
+/// keep them where they are. In the order of their ids, as `reorder`, a merge
+/// and a delete lock, so that none of these can deadlock with another.
+pub(crate) async fn lock_with_parents(
+    conn: &mut PgConnection,
+    account: Uuid,
+    tasks: &[Uuid],
+    parents: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    let mut above = with_above(conn, account, parents).await?;
+    loop {
+        let mut locks: BTreeMap<Uuid, &str> = above.iter().map(|id| (*id, "SHARE")).collect();
+        locks.extend(tasks.iter().map(|id| (*id, "UPDATE")));
+        sqlx::query("SAVEPOINT parents").execute(&mut *conn).await?;
+        for (id, lock) in locks {
+            sqlx::query(&format!(
+                "SELECT 1 FROM tasks WHERE account_id = $1 AND id = $2 FOR {lock}"
+            ))
+            .bind(account)
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
+        }
+        let now = with_above(conn, account, parents).await?;
+        if now == above {
+            sqlx::query("RELEASE SAVEPOINT parents")
+                .execute(&mut *conn)
+                .await?;
+            return Ok(());
+        }
+        // A parent moved while this waited. This gives the locks back, as the
+        // parent it has now can come before them.
+        sqlx::query("ROLLBACK TO SAVEPOINT parents")
+            .execute(&mut *conn)
+            .await?;
+        above = now;
+    }
+}
+
+/// `ids` and every task above them, in the order of their ids.
+async fn with_above(
+    conn: &mut PgConnection,
+    account: Uuid,
+    ids: &[Uuid],
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE up(id, parent_id) AS ( \
+           SELECT id, parent_id FROM tasks WHERE account_id = $1 AND id = ANY($2) \
+           UNION ALL SELECT t.id, t.parent_id FROM tasks t JOIN up ON t.id = up.parent_id) \
+           CYCLE id SET is_cycle USING path \
+         SELECT DISTINCT id FROM up ORDER BY id",
+    )
+    .bind(account)
+    .bind(ids)
+    .fetch_all(conn)
+    .await
+}
+
 /// `find_for_update` for several tasks. They are locked in the order of
 /// their ids, so two requests for the same tasks can't deadlock.
 async fn find_all_for_update(
@@ -1123,6 +1219,77 @@ pub(crate) async fn inside(
     .bind(id)
     .fetch_one(conn)
     .await
+}
+
+pub(crate) const UNDER_SUBTASK: &str = "Parent is itself a subtask, and a subtask can't have \
+    subtasks. Use its own parent, or leave parent_id out";
+const HAS_SUBTASKS: &str = "A task that has subtasks can't be put under another task";
+
+/// Why `task` can't go under `parent`: the app shows subtasks one level deep,
+/// so a deeper one would be in no list. One nested deeper already can stay.
+pub(crate) async fn depth_problem(
+    conn: &mut PgConnection,
+    account: Uuid,
+    task: Option<Uuid>,
+    parent: Uuid,
+) -> Result<Option<&'static str>, sqlx::Error> {
+    let (stays, has, under): (bool, bool, bool) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM tasks WHERE account_id = $1 AND id = $2 AND parent_id = $3), \
+         EXISTS (SELECT 1 FROM tasks WHERE account_id = $1 AND parent_id = $2), \
+         EXISTS (SELECT 1 FROM tasks WHERE account_id = $1 AND id = $3 AND parent_id IS NOT NULL)",
+    )
+    .bind(account)
+    .bind(task)
+    .bind(parent)
+    .fetch_one(conn)
+    .await?;
+    Ok(match (stays, has, under) {
+        (true, ..) => None,
+        (_, true, _) => Some(HAS_SUBTASKS),
+        (_, _, true) => Some(UNDER_SUBTASK),
+        _ => None,
+    })
+}
+
+/// The top task that `id` is under, or `id` itself. `None` when a task on the
+/// way up is gone.
+async fn top_of(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE up(id, parent_id) AS ( \
+           SELECT id, parent_id FROM tasks WHERE account_id = $1 AND id = $2 \
+           UNION ALL SELECT t.id, t.parent_id FROM tasks t JOIN up ON t.id = up.parent_id) \
+           CYCLE id SET is_cycle USING path \
+         SELECT id FROM up WHERE parent_id IS NULL",
+    )
+    .bind(account)
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// The parent Undo gives `task`, which was under `parent`, so that a list
+/// shows it and its subtasks. The caller holds `lock_with_parents` for both.
+pub(crate) async fn parent_after_undo(
+    conn: &mut PgConnection,
+    account: Uuid,
+    task: Uuid,
+    parent: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    let has_subtasks: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM tasks WHERE account_id = $1 AND parent_id = $2)",
+    )
+    .bind(account)
+    .bind(task)
+    .fetch_one(&mut *conn)
+    .await?;
+    if has_subtasks {
+        return Ok(None);
+    }
+    top_of(conn, account, parent).await
 }
 
 /// `update!`: new tags replace the old ones before the task is checked;
@@ -1497,6 +1664,14 @@ pub(crate) async fn destroy_task(
     changes: &mut Changes,
     id: Uuid,
 ) -> Result<(), sqlx::Error> {
+    // Every task this changes, in the order `lock_with_parents` takes.
+    sqlx::query(
+        "SELECT 1 FROM tasks WHERE id = $1 OR parent_id = $1 OR $1 = ANY(blocked_by) \
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(id)
+    .execute(&mut *conn)
+    .await?;
     let below: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "WITH RECURSIVE down(id, parent_id, position, created_at) AS ( \
            SELECT id, parent_id, position, created_at FROM tasks WHERE parent_id = $1 \
@@ -1741,7 +1916,7 @@ async fn show(
 async fn create(
     ctx: Ctx<TasksController>,
     State(state): State<AppState>,
-    params: Params,
+    mut params: Params,
 ) -> Result<(StatusCode, Json<Task>), ApiError> {
     let ws = Ws::of(&ctx);
     let id = super::client_ids::requested(&params)?;
@@ -1757,15 +1932,25 @@ async fn create(
     if let Some(id) = id {
         task.id = id;
     }
+    let client = ctx.session.agent_name("API client");
+    // The app's create, or an extension's, can have waited on a device while
+    // its parent went under another task, so it goes to the top task instead
+    // of being refused.
+    if client.is_none()
+        && let Some(parent) = params.get("parent_id").filter(|p| params::present(p))
+    {
+        let parent = find(&mut tx, &ws, &params::to_s(parent)).await?.id;
+        lock_with_parents(&mut tx, ws.account_id, &[], &[parent]).await?;
+        let top = top_of(&mut tx, ws.account_id, parent).await?;
+        let top = top.unwrap_or(parent);
+        params.0.insert("parent_id".into(), json!(top));
+    }
     let tag_names = task.assign(&params, &mut tx, &ws).await?;
     if !params.has("assignee_id") {
         task.f.assignee_id = default_assignee(&mut tx, ws.account_id, ctx.user.id).await?;
     }
     task.remind(ctx.user.id, None);
-    task.f.created_by = ctx
-        .session
-        .agent_name("API client")
-        .map(|name| Creator::Client(name.to_string()));
+    task.f.created_by = client.map(|name| Creator::Client(name.to_string()));
     task.f.extension_id = ctx.session.token_extension_id().map(str::to_string);
     let task = insert(&mut tx, &mut changes, &ws, task, tag_names).await?;
     super::client_ids::keep_outside_from(&mut tx, "tasks", ws.account_id, task.id, &params).await?;
@@ -1789,6 +1974,7 @@ async fn update(
     let base = base_updated_at(&params, ws.zone)?;
     let mut tx = state.pool.begin().await?;
     let mut changes = Changes::new(ws.account_id);
+    lock_for_move(&mut tx, &ws, &id, params.get("parent_id")).await?;
     let before = find_for_update(&mut tx, &ws, &id).await?;
     if params.has("notes") && base.is_some_and(|base| changed_since(before.updated_at, base)) {
         let current = one(&mut tx, &ws, &before).await?;

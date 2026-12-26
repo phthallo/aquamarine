@@ -731,6 +731,9 @@ async fn run_workspace(
         "id"
     };
     let id = args.get(id_key).map(params::to_s).unwrap_or_default();
+    if name == "tasks_update" {
+        tasks::lock_for_move(conn, ws, &id, args.get("parent_id")).await?;
+    }
     let before = match &tool.extension {
         Some(declared) => {
             let keys_from = session.map(KeySource::Token);
@@ -1460,6 +1463,48 @@ pub(super) async fn source_problem(
     })
 }
 
+/// Why the change `name` with `args` would nest tasks deeper than the app
+/// shows, checked when it is proposed so that the model can correct it.
+pub(super) async fn depth_problem(
+    conn: &mut PgConnection,
+    account: Uuid,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<Option<&'static str>, ApiError> {
+    let text = |key: &str| args.get(key).map(params::to_s).unwrap_or_default();
+    let id = |key: &str| Uuid::parse_str(text(key).trim()).ok();
+    let task = match name {
+        merges::TASKS_MERGE => {
+            return Ok(match (id("id"), id("from")) {
+                (Some(into), Some(from)) => {
+                    merges::depth_problem(conn, account, into, from).await?
+                }
+                _ => None,
+            });
+        }
+        "tasks_create" => None,
+        "tasks_update" => id("id"),
+        _ => return Ok(None),
+    };
+    let named = json!(text("parent_id"));
+    let Some(parent) = id("parent_id").or(super::actions::references(&named).pop()) else {
+        return Ok(None);
+    };
+    // The parent can be a change that has still to make its task.
+    let nested: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ai_actions WHERE id = $1 AND account_id = $2 \
+         AND btrim(arguments->>'parent_id') <> '')",
+    )
+    .bind(parent)
+    .bind(account)
+    .fetch_one(&mut *conn)
+    .await?;
+    if nested {
+        return Ok(Some(tasks::UNDER_SUBTASK));
+    }
+    Ok(tasks::depth_problem(conn, account, task, parent).await?)
+}
+
 /// Links the new task at `words` in the note `page_id` (see [`link_task`])
 /// and returns what its undo needs. Only a plaintext note holding the words
 /// once changes; the task is made either way.
@@ -1734,6 +1779,30 @@ fn notes_changed(undo: &Value, notes: &mut BTreeSet<Uuid>) {
     }
 }
 
+/// Adds to `changed` each task that undoing `undo` changes, and to `parents`
+/// each one it puts a task under.
+fn tasks_changed(undo: &Value, changed: &mut Vec<Uuid>, parents: &mut Vec<Uuid>) {
+    let id = |value: &Value, key: &str| Uuid::parse_str(&field(value, key)).ok();
+    match undo.get("kind").and_then(Value::as_str) {
+        Some(merges::MANY) => {
+            for step in undo["steps"].as_array().into_iter().flatten() {
+                tasks_changed(step, changed, parents);
+            }
+        }
+        Some("task") => {
+            changed.extend(id(undo, "id"));
+            changed.extend(uuids(undo.get("spawned")));
+            parents.extend(id(&undo["attrs"], "parent_id"));
+        }
+        _ => {
+            if let Some((parent, waiting)) = merges::recreates(undo) {
+                parents.extend(parent);
+                changed.extend(waiting);
+            }
+        }
+    }
+}
+
 /// `undo!`. A refusal or failure leaves the whole transaction to roll back.
 pub(super) async fn undo(
     conn: &mut PgConnection,
@@ -1754,6 +1823,11 @@ pub(super) async fn undo(
     notes_changed(&undo, &mut notes);
     for note in notes {
         lock(conn, ws.account_id, &note.to_string()).await?;
+    }
+    let (mut changed, mut parents) = (Vec::new(), Vec::new());
+    tasks_changed(&undo, &mut changed, &mut parents);
+    if !changed.is_empty() {
+        tasks::lock_with_parents(conn, ws.account_id, &changed, &parents).await?;
     }
     if let Some(expected) = undo.get("stamp").filter(|s| !s.is_null()) {
         let Some(current) = stamp(conn, ws, &undo).await? else {
@@ -1914,6 +1988,11 @@ async fn revert(
             let before = tasks::find_for_update(conn, ws, &id).await?;
             let mut task = before.clone();
             put_task_attrs(&mut task.f, &attrs);
+            if task.f.parent_id != before.f.parent_id
+                && let Some(parent) = task.f.parent_id
+            {
+                task.f.parent_id = tasks::parent_after_undo(conn, account, task.id, parent).await?;
+            }
             let names = tags::split(&attrs.get("tag_names").map(params::to_s).unwrap_or_default());
             tasks::save(conn, changes, ws, &before, task, Some(names)).await?;
             let spawned: Vec<Uuid> =

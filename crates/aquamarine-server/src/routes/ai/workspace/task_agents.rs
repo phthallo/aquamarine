@@ -1055,6 +1055,9 @@ pub(crate) async fn split(
     .fetch_optional(&mut *conn)
     .await?
     .ok_or_else(ApiError::not_found)?;
+    if let Some(problem) = tasks::depth_problem(&mut conn, account, None, task).await? {
+        return Ok(Err(problem.to_string()));
+    }
     let Some(provider_id) = super::super::providers::chosen(&mut conn, user).await? else {
         return Ok(Err("Add an AI model in Settings first.".to_string()));
     };

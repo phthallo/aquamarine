@@ -10,7 +10,7 @@ use serde_json::json;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::super::merges::{NOTES_MERGE, TAGS_MERGE, TASKS_MERGE, task_differences};
+use super::super::merges::{NOTES_MERGE, TAGS_MERGE, TASKS_MERGE, depth_problem, task_differences};
 use super::{MINE, Proposal, Run};
 use aquamarine_core::markdown::note_link;
 
@@ -332,6 +332,9 @@ async fn task_merges(
             };
             if busy.contains(&into.0)
                 || busy.contains(&from.0)
+                || depth_problem(conn, account, into.0, from.0)
+                    .await?
+                    .is_some()
                 || asked.contains(&pair(into.0.to_string(), from.0.to_string()))
             {
                 continue;

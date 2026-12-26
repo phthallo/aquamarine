@@ -758,6 +758,12 @@ pub(super) async fn record_as(
     {
         return Ok(Err(refused));
     }
+    if tool.server.is_none()
+        && let Some(problem) =
+            super::executor::depth_problem(&mut conn, account, &tool.name, &args).await?
+    {
+        return Ok(Err(problem.to_string()));
+    }
     let summary = match summary {
         Some(summary) => summary,
         None => toolbox::summary(&mut conn, &tool, &args, account, ws.zone, None).await?,
