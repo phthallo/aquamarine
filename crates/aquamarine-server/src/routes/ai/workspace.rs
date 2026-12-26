@@ -2210,6 +2210,24 @@ pub(super) async fn one(
         .ok_or_else(ApiError::not_found)
 }
 
+/// Record `id` as it is now, in the shape that `tool`, which made it, answers.
+pub(super) async fn created(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    tool: &str,
+    id: Uuid,
+) -> Result<Value, ApiError> {
+    Ok(match tool {
+        "tasks_create" => with_when(one(conn, ws, "Task", id).await?, ws.zone),
+        "events_create" => {
+            let mut event = calendar::created_event(conn, ws.account_id, ws.zone, id).await?;
+            recurrence::name_days(&mut event, ws.home);
+            with_when(event, ws.zone)
+        }
+        _ => opened_page(conn, ws, None, id).await?,
+    })
+}
+
 /// `serialize(page).except(:body, :ciphertext)`, and without the version,
 /// which only a reader of the text gets.
 fn without_body(mut page: Value) -> Value {

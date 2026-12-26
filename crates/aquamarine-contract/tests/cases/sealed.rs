@@ -39,6 +39,7 @@ pub const CASES: &[Case] = &[
         "sealed/search-first-sends-no-note-text-without-consent",
         search_first_no_consent,
     ),
+    case("sealed/key-token-creates-again", key_token_creates_again),
     case("sealed/key-token-adds-a-canvas-card", key_token_canvas_card),
     case("sealed/key-token-edits-canvas-cards", key_token_canvas_edit),
     case(
@@ -1542,6 +1543,37 @@ fn key_token_mcp(env: &Env) -> Outcome {
         "body",
         json!("Dear diary\n\nDay two\n"),
     )
+}
+
+/// The server keeps no arguments of a create in an end-to-end encrypted
+/// collection, so it can't tell that a call is a repeat.
+fn key_token_creates_again(env: &Env) -> Outcome {
+    let Sealed { ws, kim, pages, .. } = sealed_workspace(env)?;
+    let token = new_token(
+        &ws,
+        &kim,
+        &["read:notes", "write:notes"],
+        &[(CORE, "pages", pages.as_slice())],
+    );
+    let made = token.send(&ws)?;
+    made.status(201)?;
+    let header = token.header(&made)?;
+    for _ in 0..2 {
+        let args = json!({ "title": "Diary", "body": "Dear diary" });
+        let made = mcp_tool(&ws, &header, "notes_create", args)?;
+        if !made.contains("receipt_id") || made.contains("already_made") {
+            return Err(format!("notes_create answered {made}"));
+        }
+    }
+    let kept: Vec<Value> = env.scalar(
+        sqlx::query_scalar("SELECT array_agg(arguments) FROM ai_actions WHERE account_id = $1")
+            .bind(ws.account_id),
+    )?;
+    let only_id = |arguments: &Value| arguments.as_object().is_some_and(|a| a.keys().eq(["id"]));
+    if kept.len() != 2 || !kept.iter().all(only_id) {
+        return Err(format!("the changes keep {kept:?}"));
+    }
+    Ok(())
 }
 
 /// The token opens what devices sealed and seals what it writes, so a

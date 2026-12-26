@@ -68,6 +68,8 @@ Don't tell the person that it is done, and don't send it again. What the write w
 
 A token that may change data has a limit too. After a client has made 20 changes in ten minutes, in all its tokens together, its next ones wait in the same way and get the same answer, until fewer than 20 are from the last ten minutes. Requests to the REST API count but don't wait. Reads, refused calls and calls that change nothing don't count.
 
+If the answer to `tasks_create`, `notes_create` or `events_create` was lost, send the same call again within ten minutes. The answer is then the first item, with `already_made`, or the suggestion that waits, and nothing is added. To make a second one, add `separate: true`. The second call does make another item in an end-to-end encrypted collection, with a token that can't read that area, or when it has an argument that the tool doesn't list.
+
 One suggestion may hold 1 MB. Send longer text in smaller parts. For one person, 100 suggestions and 4 MB of them may wait at a time. After that, a new one is refused until the person has decided some.
 
 ## Workflows

@@ -18,7 +18,7 @@ use crate::{ApiError, encryption, params};
 
 /// What a call adds to say that its record is not the one it was told of.
 /// Never part of the record.
-const SEPARATE: &str = "separate";
+pub(super) const SEPARATE: &str = "separate";
 
 const TITLES: &[&str] = &["name", "title"];
 /// Other names one record goes by.
@@ -72,11 +72,11 @@ pub(super) fn offer_separate(declared: &Declared, schema: &mut Value) {
 
 /// Whether the call says that its record is a separate one.
 pub(super) fn separate(declared: &Declared, input: &Value) -> bool {
-    compared(declared)
-        && !talk(declared)
-        && input
-            .get(SEPARATE)
-            .is_some_and(|said| params::to_s(said) == "true")
+    compared(declared) && !talk(declared) && says_separate(input.get(SEPARATE))
+}
+
+pub(super) fn says_separate(said: Option<&Value>) -> bool {
+    said.is_some_and(|said| params::to_s(said) == "true")
 }
 
 impl Existing {

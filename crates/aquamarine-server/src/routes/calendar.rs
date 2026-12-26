@@ -1198,6 +1198,17 @@ pub(crate) async fn create_event(
     Ok(serialize(conn, &event, zone).await?)
 }
 
+/// Event `id` as [`create_event`] answered it.
+pub(crate) async fn created_event(
+    conn: &mut PgConnection,
+    account: Uuid,
+    zone: Tz,
+    id: Uuid,
+) -> Result<Value, ApiError> {
+    let event = find_in(conn, account, &id.to_string(), None, "").await?;
+    Ok(serialize(conn, &event, zone).await?)
+}
+
 /// `McpWorkspace#create_sealed_event`: an event whose text the app sealed
 /// under `id`; `params` holds no sealed field.
 pub(crate) async fn create_sealed_event(
