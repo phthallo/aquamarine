@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createRenderEffect, createResource, createSignal, createUniqueId, For, Index, type JSX, lazy, on, onCleanup, onMount, Show, type Signal } from "solid-js";
+import { createEffect, createMemo, createRenderEffect, createResource, createSignal, createUniqueId, For, Index, type JSX, lazy, on, onCleanup, onMount, Show, Suspense, type Signal } from "solid-js";
 import { ArrowRight, Camera, Check, ChevronDown, ImagePlus, MessageSquare, Paperclip, Plus, X } from "lucide-solid";
 import { withKeys } from "../shortcuts";
 import { busyLine, groupActions, isSentNotification, sentText } from "../ai_session";
@@ -47,7 +47,7 @@ const BESIDE_BOX = ".today-tray .composer";
 const Answer = lazy(() => import("./ai_bar").then((m) => ({ default: m.Answer })));
 // Imported with the first record the box makes.
 const TrayLength = lazy(() => import("./tray_length"));
-const LandedSheet = lazy(() => import("./landed").then((m) => ({ default: m.LandedSheet })));
+const LandedLine = lazy(() => import("./landed").then((m) => ({ default: m.LandedLine })));
 // Imported with the first question the box asks.
 const AnswerCard = lazy(() => import("./ai_answer").then((m) => ({ default: m.AnswerCard })));
 
@@ -73,7 +73,7 @@ export function DayTray(props: {
   // they are written and any AI reply to them has ended (the launcher
   // closes then).
   onSent?: (settled: Promise<unknown>) => void;
-  // A task or event the box made, in place of the sheet it opens in.
+  // A task or event the box made, in place of the line above the box.
   onMade?: (made: Landed) => void;
   // Turns the box to answering a question: its words go to `send`, which
   // resolves false to keep them in the box.
@@ -355,7 +355,8 @@ export function DayTray(props: {
     box().text[1]((text) => addLine(text, left));
   });
   const landed = () => { const l = box().landed[0](); return l?.tray === me ? l.made : null; };
-  const closeLanded = () => box().landed[1]((l) => (l?.tray === me ? null : l));
+  // Named, only that record's line closes: an undo can end after a newer one came.
+  const closeLanded = (made = landed()) => box().landed[1]((l) => (l?.tray === me && l.made === made ? null : l));
   // `to`: the draft the record was made from, read before any wait.
   const land = (to: TrayDraft, made: Landed) => {
     if (props.onMade) return props.onMade(made);
@@ -479,6 +480,8 @@ export function DayTray(props: {
       return written;
     }
     if (id.startsWith("ext:")) return runReading(id, text);
+    // A new entry takes the place of the last record's line.
+    closeLanded();
     if (!today) {
       const written = writeTo(date, text, files, addresses);
       props.onSent?.(written);
@@ -557,7 +560,7 @@ export function DayTray(props: {
     }
     const sent = await props.store.ai.ask(text, context, props.store.ai.thread.id, undefined, line);
     // Ask mode holds while the answer shows, so the next words reply to it.
-    // The answer takes the place of a saved record's sheet, which would cover it.
+    // The answer takes the place of a saved record's line.
     if (sent) {
       from.landed[1](null);
       from.answerIn[1](trayFor(from, me));
@@ -635,6 +638,8 @@ export function DayTray(props: {
           <AnswerCard store={props.store} nav={props.nav} route={props.route ?? (() => "today")} onClose={() => { hideAnswer(); setAskMode(false); }} onOpen={(id) => { hideAnswer(); setAskMode(false); props.nav.aiThread?.(id); }} focusBox={() => input?.focus()} line={!!sealedText() && !boxAsks()} said={!!sealedText()} typed={!!draft().trim()} />
         </Show>
         <TextSent id={sentId} shown={boxLine()} />
+        {/* Its own Suspense, or the screen and the box's focus go while the line's code loads. */}
+        <Suspense><Show when={landed()}>{(made) => <LandedLine store={props.store} nav={props.nav} landed={made()} onClose={closeLanded} focusBox={() => input.focus()} ref={watchHeight} />}</Show></Suspense>
         <Composer describedby={sentId} voice={personKey(store()) ?? ""} placeholder={answering()?.placeholder ?? (asking() ? askPlaceholder() : placeholder())} label={answering()?.label ?? (isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`)}
           ref={(el) => { input = el; watchHeight(el); el.dataset.untyped = ""; el.addEventListener("input", () => { delete el.dataset.untyped; }); el.addEventListener("focus", () => setFocused(true)); el.addEventListener("blur", () => setFocused(false)); }}
           onStart={() => { said = boxLine(); }} onSend={(text) => { input.dataset.untyped = ""; return answering()?.send(text) ?? run(text); }} text={answering() ? box().answer : box().text} onChange={change} onTab={cycle}
@@ -651,7 +656,7 @@ export function DayTray(props: {
               )}</Show>
             </div>
           )}</Show>}
-          onEscape={landed() ? closeLanded : asking() || answerShown() ? () => { setAskMode(false); hideAnswer(); } : answering()?.cancel}
+          onEscape={landed() ? () => closeLanded() : asking() || answerShown() ? () => { setAskMode(false); hideAnswer(); } : answering()?.cancel}
           pieces={pieces()} onAdd={answering() ? undefined : addPieces} onRemove={removePiece}
           links={links()} onLink={answering() ? undefined : addLink} savedOn={(url) => import("../saved").then((m) => m.savedBefore(props.store, url))}
           context={answering() && (<>
@@ -665,9 +670,6 @@ export function DayTray(props: {
               <IconButton label="Ask AI" title={withKeys("Ask AI", "ask")} class="composer-tool" pressed={asking()} onClick={() => { setAskMode(!asking()); input.focus(); }}><MessageSquare size={18} aria-hidden="true" /></IconButton>
             </Show>
           </>} />
-      </Show>
-      <Show when={landed()}>
-        <LandedSheet store={props.store} nav={props.nav} landed={landed()} onClose={closeLanded} avoid={() => input?.closest(".composer") ?? undefined} />
       </Show>
     </section>
   );

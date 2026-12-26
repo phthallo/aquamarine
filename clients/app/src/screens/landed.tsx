@@ -1,122 +1,86 @@
-import { createEffect, createSignal, For, Match, Show, Switch } from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
+import { X } from "lucide-solid";
 import type { Store } from "../store";
 import type { CalendarEvent, Task } from "../types";
 import type { Nav } from "./shell";
 import { useStore } from "../solid";
-import { fmtDay, fmtMinutes } from "../format";
+import { dayLabel, fmtMinutes } from "../format";
 import { repeatLabel } from "../repeat";
 import { dayOf } from "../zone";
 import { Button } from "../ui/button";
-import { Sheet } from "../ui/sheet";
+import { IconButton } from "../ui/icon-button";
 
 import "../styles/landed.css";
 
-// What the composer just made, shown in a sheet beside the screen with
-// "Saved · Undo" while focus stays in the box (plan U4). Loaded with the
-// first record made, so the startup bundle stays as it was.
+// What the composer just made, as a line above its box with Undo, while focus
+// stays in the box (plan U4). Loaded with the first record made, so the
+// startup bundle stays as it was.
 export type Landed =
   | { kind: "task"; ids: string[]; undo: () => Promise<boolean> }
   | { kind: "event"; id: string; attrs: Partial<CalendarEvent>; undo: () => Promise<boolean> };
 
-const dayAt = (store: Store, at: string) => dayOf(new Date(at), store.timezone);
-
-export function LandedSheet(props: { store: Store; nav: Pick<Nav, "go" | "task">; landed: Landed | null; onClose: () => void; avoid?: () => Element | undefined }) {
+export function LandedLine(props: { store: Store; nav: Pick<Nav, "go" | "task">; landed: Landed; onClose: (made: Landed) => void; focusBox: () => void; ref: (el: HTMLElement) => void }) {
   const store = useStore(props.store);
-  const today = () => store().today?.date || undefined;
+  let line!: HTMLElement;
   const task = (id: string): Task | undefined => (store(), props.store.knownTask(props.store.serverId(id)) ?? props.store.knownTask(id));
   // The tasks that are still there.
-  const ids = (l: Landed) => (l.kind === "task" ? l.ids.filter(task) : []);
-  const many = (l: Landed) => ids(l).length > 1;
-  createEffect(() => { if (props.landed?.kind === "task" && !ids(props.landed).length) props.onClose(); });
+  const tasks = () => (props.landed.kind === "task" ? props.landed.ids.flatMap((id) => task(id) ?? []) : []);
+  const many = () => tasks().length > 1;
+  const event = () => (props.landed.kind === "event" ? props.landed.attrs : null);
+  createEffect(() => { if (!event() && !tasks().length) props.onClose(props.landed); });
+  // A key pressed on a button here goes on in the box, as the button goes.
+  const toBox = () => { if (line.contains(document.activeElement)) props.focusBox(); };
+  const close = () => { toBox(); props.onClose(props.landed); };
   const [undoing, setUndoing] = createSignal(false);
-  async function undo(l: Landed) {
+  async function undo() {
+    const { landed } = props;
     if (undoing()) return;
+    toBox();
     setUndoing(true);
-    try { if (await l.undo()) props.onClose(); } finally { setUndoing(false); }
+    try { if (await landed.undo()) props.onClose(landed); } finally { setUndoing(false); }
   }
-  const day = (l: Landed) => {
-    if (l.kind === "event") return l.attrs.starts_at ? dayAt(props.store, l.attrs.starts_at) : null;
-    const t = many(l) ? undefined : task(ids(l)[0]);
-    return t?.scheduled_at ? dayAt(props.store, t.scheduled_at) : t?.due_on ?? null;
+  const open = () => {
+    if (event()) props.nav.go("calendar");
+    else props.nav.task(tasks()[0]!.id);
+    props.onClose(props.landed);
   };
-  const title = (l: Landed) => (l.kind === "event" ? l.attrs.title || "Event" : many(l) ? `${ids(l).length} tasks` : task(ids(l)[0])?.title || "Task");
-  const kind = (l: Landed) => (l.kind === "event" ? "Event" : many(l) ? "Tasks" : "Task");
-  return (
-    <Show when={props.landed}>{(l) => (
-      <Sheet open onClose={props.onClose} title={title(l())} class="landed" avoid={props.avoid}
-        head={<div class="landed-head">
-          <h2 class="landed-title"><span class="landed-kind">{kind(l())}</span> {title(l())}</h2>
-          <p class="landed-saved" role="status">
-            <span>{day(l()) ? `Saved to ${fmtDay(day(l())!, today())}` : "Saved"}</span>
-            <span aria-hidden="true">·</span>
-            <Button variant="link" size="sm" class="landed-undo" disabled={undoing()} onClick={() => void undo(l())}>{many(l()) ? "Undo all" : "Undo"}</Button>
-          </p>
-        </div>}
-        actions={<>
-          <Show when={ids(l()).length === 1}>
-            <Button onClick={() => { props.nav.task(props.store.serverId(ids(l())[0])); props.onClose(); }}>Open task</Button>
-          </Show>
-          <Show when={l().kind === "event"}>
-            <Button onClick={() => { props.nav.go("calendar"); props.onClose(); }}>Open calendar</Button>
-          </Show>
-        </>}>
-        <Switch>
-          <Match when={l().kind === "event" && l()}>{(e) => <EventFields store={props.store} attrs={(e() as Extract<Landed, { kind: "event" }>).attrs} />}</Match>
-          <Match when={many(l())}>
-            <ul class="landed-list">
-              <For each={ids(l())}>{(id) => <li classList={{ sub: !!task(id)?.parent_id }}>{task(id)?.title}<Show when={task(id)?.due_on}>{(d) => <span class="muted"> · {fmtDay(d(), today())}</span>}</Show></li>}</For>
-            </ul>
-          </Match>
-          <Match when={task(ids(l())[0])}>{(t) => <TaskFields store={props.store} task={t()} />}</Match>
-        </Switch>
-      </Sheet>
-    )}</Show>
-  );
-}
-
-function Fields(props: { rows: [string, string | null | undefined][] }) {
-  return (
-    <dl class="landed-fields">
-      <For each={props.rows.filter(([, v]) => v)}>{([label, value]) => <><dt>{label}</dt><dd>{value}</dd></>}</For>
-    </dl>
-  );
-}
-
-function TaskFields(props: { store: Store; task: Task }) {
-  const today = () => props.store.today?.date || undefined;
+  const today = () => store().today?.date || undefined;
+  const day = (at: string) => dayLabel(dayOf(new Date(at), props.store.timezone), today());
+  const title = () => event() ? event()!.title || "Event" : many() ? `${tasks().length} tasks` : tasks()[0]?.title || "Task";
   const when = () => {
-    const t = props.task;
-    if (t.scheduled_at) return `${fmtDay(dayAt(props.store, t.scheduled_at), today())}, ${props.store.clock(t.scheduled_at)}`;
-    return t.due_on ? fmtDay(t.due_on, today()) : null;
+    const e = event();
+    if (e) return !e.starts_at ? null : e.all_day ? day(e.starts_at) : `${day(e.starts_at)}, ${props.store.clock(e.starts_at)}–${props.store.clock(e.ends_at)}`;
+    const t = many() ? undefined : tasks()[0];
+    if (t?.scheduled_at) return `${day(t.scheduled_at)}, ${props.store.clock(t.scheduled_at)}`;
+    return t?.due_on ? dayLabel(t.due_on, today()) : null;
   };
-  const project = () => (props.task.project_id ? props.store.projects.get(props.task.project_id)?.name : null);
-  const repeat = () => (props.task.recurrence ? repeatLabel(props.task.recurrence, today() || "") : null);
-  return (
-    <Fields rows={[
-      ["When", when()],
-      ["Length", fmtMinutes(props.task.duration_minutes) || null],
-      ["Repeats", repeat()],
-      ["Project", project()],
-      ["Tags", props.task.tags?.length ? props.task.tags.map((t) => `#${t}`).join(" ") : null],
-      ["Where", props.task.location],
-      ["For", props.store.memberName(props.task.assignee_id)]
-    ]} />
-  );
-}
-
-function EventFields(props: { store: Store; attrs: Partial<CalendarEvent> }) {
-  const today = () => props.store.today?.date || undefined;
-  const when = () => {
-    const a = props.attrs;
-    if (!a.starts_at) return null;
-    const day = fmtDay(dayAt(props.store, a.starts_at), today());
-    return a.all_day ? day : `${day}, ${props.store.clock(a.starts_at)}–${props.store.clock(a.ends_at)}`;
+  const details = () => {
+    const t = many() ? undefined : tasks()[0];
+    const of = event() ?? t;
+    const assignee = props.store.memberName(t?.assignee_id);
+    return [
+      t?.project_id && props.store.projects.get(t.project_id)?.name,
+      ...(of?.tags ?? []).map((tag) => `#${tag}`),
+      t?.recurrence && repeatLabel(t.recurrence, today() || ""),
+      t && fmtMinutes(t.duration_minutes),
+      of?.location,
+      assignee && `For ${assignee}`
+    ].filter((text): text is string => !!text);
   };
   return (
-    <Fields rows={[
-      ["When", when()],
-      ["Where", props.attrs.location],
-      ["Tags", props.attrs.tags?.length ? props.attrs.tags.map((t) => `#${t}`).join(" ") : null]
-    ]} />
+    <div class="landed" role="status" ref={(el) => { line = el; props.ref(el); }}
+      onMouseDown={(e) => e.preventDefault()}
+      onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } }}>
+      <div class="landed-row">
+        <span class="landed-title" title={title()}><span class="sr-only">Saved: </span>{title()}</span>
+        <Show when={when()}><span class="landed-when">{when()}</span></Show>
+        <Show when={details().length}><span class="landed-more"><For each={details()}>{(text) => <span>{text}</span>}</For></span></Show>
+        <span class="landed-actions">
+          <Button variant="link" tone="quiet" size="sm" disabled={undoing()} onClick={() => void undo()}>{many() ? "Undo all" : "Undo"}</Button>
+          <Show when={!many()}><Button variant="link" tone="quiet" size="sm" aria-label={event() ? "Open calendar" : "Open task"} onClick={open}>Open</Button></Show>
+          <IconButton label="Close" size="sm" onClick={close}><X size={14} aria-hidden="true" /></IconButton>
+        </span>
+      </div>
+    </div>
   );
 }

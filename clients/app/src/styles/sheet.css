@@ -1,13 +1,12 @@
 /* A sheet beside the screen (ui/sheet.tsx). A theme or an extension may set
    --uc-sheet-width, --uc-sheet-bg, --uc-sheet-line and --uc-sheet-pad; each
-   falls back to the app's tokens. --uc-sheet-lift is set by the sheet. */
+   falls back to the app's tokens. */
 .uc-sheet-panel { position: fixed; z-index: var(--z-drawer); display: flex; flex-direction: column; gap: 12px; min-height: 0; padding: var(--uc-sheet-pad, 20px); background: var(--uc-sheet-bg, var(--bg)); color: var(--ink); box-shadow: var(--shadow); }
-/* A sheet that lifts over a box is already clear of the system's bar under it. */
-.uc-sheet-panel { padding-right: calc(var(--uc-sheet-pad, 20px) + var(--safe-right)); padding-bottom: calc(var(--uc-sheet-pad, 20px) + max(0px, var(--safe-bottom) - var(--uc-sheet-lift, 0px))); }
+.uc-sheet-panel { padding-right: calc(var(--uc-sheet-pad, 20px) + var(--safe-right)); padding-bottom: calc(var(--uc-sheet-pad, 20px) + var(--safe-bottom)); }
 .uc-sheet-panel[data-side="bottom"] { padding-left: calc(var(--uc-sheet-pad, 20px) + var(--safe-left)); }
-/* As tall as its content, above the box it lifts over, below the top bar. */
-.uc-sheet-panel[data-side="right"] { right: 0; bottom: var(--uc-sheet-lift, 0px); width: min(var(--uc-sheet-width, 420px), 100vw); max-height: calc(100dvh - var(--uc-sheet-lift, 0px) - 48px); border: 1px solid var(--uc-sheet-line, transparent); border-right: 0; border-radius: var(--radius-xl) 0 0 var(--radius-xl); }
-.uc-sheet-panel[data-side="bottom"] { left: 0; right: 0; bottom: var(--uc-sheet-lift, 0px); max-height: min(60dvh, calc(100dvh - var(--uc-sheet-lift, 0px) - 48px)); border-top: 1px solid var(--uc-sheet-line, transparent); border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
+/* As tall as its content, below the top bar. */
+.uc-sheet-panel[data-side="right"] { right: 0; bottom: 0; width: min(var(--uc-sheet-width, 420px), 100vw); max-height: calc(100dvh - 48px); border: 1px solid var(--uc-sheet-line, transparent); border-right: 0; border-radius: var(--radius-xl) 0 0 var(--radius-xl); }
+.uc-sheet-panel[data-side="bottom"] { left: 0; right: 0; bottom: 0; max-height: min(60dvh, calc(100dvh - 48px)); border-top: 1px solid var(--uc-sheet-line, transparent); border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
 /* The grab handle. */
 .uc-sheet-panel[data-side="bottom"]::before { content: ""; align-self: center; flex: none; width: 36px; height: 4px; margin: -8px 0 -4px; border-radius: 2px; background: var(--line-strong); }
 .uc-sheet-panel[data-side="bottom"] .uc-sheet-title { font-size: 17px; }
