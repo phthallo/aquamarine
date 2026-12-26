@@ -31,7 +31,7 @@ async function open(results: Partial<SearchResults>, ask_settings: AskSettings =
   document.body.append(screen.el);
   const box = screen.el.querySelector<HTMLInputElement>(".search-box")!;
   const type = (text: string) => { box.value = text; box.dispatchEvent(new InputEvent("input", { bubbles: true })); };
-  const enter = () => box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  const enter = (repeat = false) => box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, repeat }));
   return { screen, store, nav, ask, search, type, enter };
 }
 
@@ -143,15 +143,50 @@ describe("search", () => {
     screen.dispose!();
   });
 
-  it("does nothing on Enter when nothing matches", async () => {
-    const empty = await open({});
-    empty.type("when is the review?");
-    await vi.waitFor(() => expect(empty.screen.el.querySelector("button[type=submit]")).not.toBeNull());
-    empty.enter();
-    await new Promise((r) => setTimeout(r, 300));
-    expect(empty.ask).not.toHaveBeenCalled();
-    expect(empty.nav.page).not.toHaveBeenCalled();
-    empty.screen.dispose!();
+  it.each([["once the search is done", false], ["before the results", true]])("asks once on Enter when nothing matches: %s", async (_, early) => {
+    const { screen, search, ask, nav, type, enter } = await open({});
+    onTestFinished(() => screen.dispose!());
+    let found!: (r: SearchResults) => void;
+    search.mockReturnValue(new Promise((done) => (found = done)));
+    let answer!: (a: Answer) => void;
+    ask.mockReturnValue(new Promise((done) => (answer = done)));
+    type("when is the review?");
+    await vi.waitFor(() => expect(search).toHaveBeenCalled());
+    if (early) { enter(); enter(true); }
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ask).not.toHaveBeenCalled();
+    found({ ...none, query: "when is the review?" });
+    await vi.waitFor(() => expect(screen.el.querySelector(".search-results")).not.toBeNull());
+    if (!early) enter();
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledWith("when is the review?"));
+    enter(true);
+    enter();
+    answer({ answer: "Thursday.", sources: [], unanswered: false });
+    await vi.waitFor(() => expect(screen.el.querySelector(".ask-answer")?.textContent).toContain("Thursday."));
+    enter();
+    enter(true);
+    expect(screen.el.querySelector(".ask-answer")?.textContent).toContain("Thursday.");
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(nav.page).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, AskSettings, (s: Awaited<ReturnType<typeof open>>) => void, boolean]>([
+    ["Use AI is off", { ai_enabled: false, answering: MODEL }, () => {}, false],
+    ["there is no model", { ai_enabled: true, answering: null }, () => {}, false],
+    ["the device is offline", { ai_enabled: true, answering: MODEL }, ({ store }) => { store.offline = true; store.changed(); }, false],
+    ["the search failed", { ai_enabled: true, answering: MODEL }, ({ search }) => { search.mockRejectedValue(new ApiError(500, "The server had a problem.")); }, false],
+    ["the key was held since before the box had focus", { ai_enabled: true, answering: MODEL }, () => {}, true]
+  ])("doesn't ask on Enter when nothing matches and %s", async (_, settings, set, held) => {
+    const s = await open({}, settings);
+    onTestFinished(() => s.screen.dispose!());
+    await new Promise((r) => setTimeout(r, 20));
+    set(s);
+    s.type("when is the review?");
+    s.enter(held);
+    await vi.waitFor(() => expect(s.screen.el.querySelector(".search-results")).not.toBeNull());
+    s.enter(held);
+    expect(s.ask).not.toHaveBeenCalled();
+    expect(s.nav.page).not.toHaveBeenCalled();
   });
 
   it("offers Ask only on a model of the member's own, and says where to add one while Use AI is on", async () => {
