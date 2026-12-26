@@ -528,6 +528,34 @@ pub(super) async fn task_differences(
     Ok((from.beside(into, zone), into.beside(from, zone)))
 }
 
+/// Why `from` can't be merged into `into`: its subtasks would go under a
+/// subtask (`tasks::depth_problem`), or `into` would be deleted with it.
+pub(super) async fn depth_problem(
+    conn: &mut PgConnection,
+    account: Uuid,
+    into: Uuid,
+    from: Uuid,
+) -> Result<Option<&'static str>, sqlx::Error> {
+    let deeper: Option<bool> = sqlx::query_scalar(
+        "SELECT i.parent_id IS NOT NULL AND EXISTS (SELECT 1 FROM tasks s WHERE s.parent_id = f.id) \
+         FROM tasks i JOIN tasks f ON f.id = $3 AND f.account_id = $1 \
+         WHERE i.id = $2 AND i.account_id = $1",
+    )
+    .bind(account)
+    .bind(into)
+    .bind(from)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if deeper != Some(true) {
+        return Ok(None);
+    }
+    Ok(Some(if tasks::inside(conn, into, from).await? {
+        "A task can't be merged into its own subtask. Merge the subtask into it"
+    } else {
+        "A task that has subtasks can't be merged into a subtask. Merge the subtask into it"
+    }))
+}
+
 async fn merge_tasks(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -552,18 +580,20 @@ async fn merge_tasks(
     .bind(account)
     .execute(&mut *conn)
     .await?;
+    if let Some(problem) = depth_problem(conn, account, into, from).await? {
+        return Err(refused(problem));
+    }
     let into = tasks::find_for_update(conn, ws, &into.to_string()).await?;
     let from = tasks::find_for_update(conn, ws, &from.to_string()).await?;
     let into_attrs = super::executor::task_attrs(conn, &into).await?;
     let from_attrs = super::executor::task_attrs(conn, &from).await?;
     let mut steps = vec![json!({ "kind": "task", "id": into.id.to_string(), "attrs": into_attrs })];
     let subtasks: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM tasks WHERE account_id = $1 AND parent_id = $2 AND id <> $3 \
+        "SELECT id FROM tasks WHERE account_id = $1 AND parent_id = $2 \
          ORDER BY position, created_at",
     )
     .bind(account)
     .bind(from.id)
-    .bind(into.id)
     .fetch_all(&mut *conn)
     .await?;
     for id in &subtasks {
@@ -674,9 +704,6 @@ async fn merge_tasks(
         .await?;
     }
     task.f.blocked_by.retain(|b| *b != from.id);
-    if task.f.parent_id == Some(from.id) {
-        task.f.parent_id = from.f.parent_id;
-    }
     let not_kept = fill_task(conn, ws, (into.id, &mut task.f), &from.f).await?;
     let names = tags::split(&union(
         steps[0]["attrs"]["tag_names"].as_str().unwrap_or_default(),
@@ -839,6 +866,19 @@ fn uuid(value: &Value) -> Result<Uuid, Failure> {
         .ok_or_else(|| Failure::Refused("This change cannot be undone.".into()))
 }
 
+/// The parent the task that undoing `undo` makes again had, and the tasks
+/// that waited on it.
+pub(super) fn recreates(undo: &Value) -> Option<(Option<Uuid>, Vec<Uuid>)> {
+    let id = |value: &Value| value.as_str().and_then(|s| Uuid::parse_str(s).ok());
+    (undo["kind"] == RECREATE_TASK).then(|| {
+        let waiting = undo["blocked"].as_array().into_iter().flatten();
+        (
+            id(&undo["row"]["parent_id"]),
+            waiting.filter_map(|w| id(&w["id"])).collect(),
+        )
+    })
+}
+
 /// Reverts an undo kind made here: true when `undo` was one.
 pub(super) async fn revert(
     conn: &mut PgConnection,
@@ -865,13 +905,16 @@ async fn recreate_task(
     changes: &mut Changes,
     undo: &Value,
 ) -> Result<(), Failure> {
-    let row = &undo["row"];
+    let mut row = undo["row"].clone();
     let id = uuid(&row["id"])?;
     let into = uuid(&undo["into"])?;
     if row["account_id"].as_str() != Some(account.to_string().as_str()) {
         return Err(Failure::Refused("This change cannot be undone.".into()));
     }
-    // The parent or project it had may be gone since. A row stored before
+    if let Ok(parent) = uuid(&row["parent_id"]) {
+        row["parent_id"] = json!(tasks::parent_after_undo(conn, account, id, parent).await?);
+    }
+    // The project it had may be gone since. A row stored before
     // `tasks` had `reminded_for` lacks it, and the column takes no NULL.
     sqlx::query(
         "INSERT INTO tasks SELECT * FROM \
