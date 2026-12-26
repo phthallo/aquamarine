@@ -243,5 +243,4 @@
 .vfilter-toggle.on { color: var(--accent-text); }
 .vfilter-toggle .chev { transition: transform var(--t-state) var(--ease-out); }
 .vfilter-toggle[aria-expanded="false"] .chev { transform: rotate(-90deg); }
-.compact-views .vfilter input[type="date"] { display: none; }
 

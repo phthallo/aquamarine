@@ -2,13 +2,13 @@
 
 ## Summary
 
-A filter decides which tasks a task view shows. It has eight parts: a text search, a status, a tag, a project, a lowest priority, a first and last day, and who made the task. The filter bar sits above the views and is closed until the user opens it with the filter button. The tabs "All", "Unscheduled" and each project's ([projects](projects.md)) edit the same filter. A [saved view](saved-views.md) has a filter of its own, and the global filter is back when the user leaves it.
+A filter decides which tasks a task view shows. It has eight parts: a text search, a status, a tag, a project, a lowest priority, a day and who made the task, and, once a day is chosen, whether it means the task's day or the due date. The filter bar sits above the views and is closed until the user opens it with the filter button. The tabs "All", "Unscheduled" and each project's ([projects](projects.md)) edit the same filter. A [saved view](saved-views.md) has a filter of its own, and the global filter is back when the user leaves it.
 
 There are two kinds of filter. The main Tasks tab uses the workspace's global filter, which is saved as a preference (it has no control in Settings) and follows the user to other devices. Any other task list (a pane widget, or a tab opened from a link such as Today's counts) keeps its own filter on that tab or widget and does not touch the global one. Text typed in the bar of Lists is not saved, so it is empty after a reload. In the main Tasks tab it stays while the user moves between screens. In another tab or a pane it stays while that list is open, also when another window opens, closes or moves other tabs and panes. The default filter shows every task that is not done.
 
 ## The simple case
 
-The user opens Tasks and presses the filter button at the end of the row of tabs. The bar opens with a "Search" field, drop-downs for status, tag, project and priority, and two date fields. They choose "High" in the priority drop-down. The list at once shows only high priority tasks, and the filter button turns on. Half a second later the filter is saved to the workspace. Next time Tasks opens, on this or another device, it still shows only high priority tasks. They press "Clear" and every open task shows again.
+The user opens Tasks and presses the filter button at the end of the row of tabs. The bar opens with a "Search" field, drop-downs for status, tag, project, priority, who made the task and the day. They choose "High" in the priority drop-down. The list at once shows only high priority tasks, and the filter button turns on. Half a second later the filter is saved to the workspace. Next time Tasks opens, on this or another device, it still shows only high priority tasks. They press "Clear" and every open task shows again.
 
 ## The interaction, event by event
 
@@ -26,7 +26,7 @@ stateDiagram-v2
 
 ### Starting
 
-- **The filter button** at the end of Lists' row of tabs ("Filter") opens and closes the bar. In a pane widget the toggle reads "Filters", or "Filters · 2" when two parts differ from the default. A Task list widget whose filter has text also shows that text above its tasks, as a pressed chip; pressing it opens and closes the bar and keeps the text. When the screen opens, the bar is open if text applies and closed otherwise, even when another part is set; the button shows as on while a filter applies. Closing the bar clears the text and keeps the other parts.
+- **The filter button** at the end of Lists' row of tabs ("Filter") opens and closes the bar. In a pane widget the toggle reads "Filters", or "Filters · 2" when two parts differ from the default; the day and what it means count as one part. A Task list widget whose filter has text also shows that text above its tasks, as a pressed chip; pressing it opens and closes the bar and keeps the text. When the screen opens, the bar is open if text applies and closed otherwise, even when another part is set; the button shows as on while a filter applies. Closing the bar clears the text and keeps the other parts.
 - **The / key** in Lists opens the bar if it is closed and selects the text in "Search".
 - **The tabs** above the views: "All", "Unscheduled" and each project's tab set the status and project parts at once ([projects](projects.md)).
 - **A link** that opens the task list with a filter: a tag or project chip, the Unscheduled count (Today, Counts widget), the palette's "Unscheduled" and project rows, a project in search results, "New project", and Today's "Left today" and "Overdue" counts. These open a task list tab with that filter ([unscheduled tasks](inbox.md), [navigation](../foundations/navigation.md)).
@@ -48,10 +48,21 @@ The parts and their choices:
 | Tag | "Tag" | "Any tag" and every tag on any task, shown as `#name` | The task has exactly that tag |
 | Project | "Project" | "Any project" and each active project | The task is in that project |
 | Priority | "Priority" | "Any priority", "Low and up", "Medium and up", "High" | The task's priority is at least the choice |
-| Day range | "From" and "To" date fields | Any dates | The task's day (the day it is scheduled on, else its due date) is on or after "From" and on or before "To". A task with no day is left out whenever either date is set |
+| Day | "Day" | "Any day", "Overdue", "Today", "Tomorrow", "This week", "Next week", "This month", "Next month", "Dates" | The task's day (the day it is scheduled on, else its due date) is in the chosen days ([days that move](#days-that-move)). "Dates" shows the "From" and "To" date fields, and matches from the first to the last day, both included; either can be empty. A task with no day is left out once days are chosen |
+| Which day | "Which day", shown once a day is chosen | "Planned or due", "Due date" | "Due date" compares the due date with the chosen days in place of the task's day, so a task scheduled this week and due later is not in "This week". A task with no due date is left out |
 | Made by | "Made by" | "Made by anyone", "Made by agents" | "Made by agents" keeps only tasks an agent token made |
 
-All the parts must match. "Clear" appears once any part differs from the default and resets all eight.
+All the parts must match. "Clear" appears once any part differs from the default and resets them all.
+
+### Days that move
+
+The filter keeps the choice ("This week"), not its dates. The days are worked out each time tasks are matched, in the workspace's time zone, so the filter is right again next Monday. A week starts on the member's "Week starts" day (Monday or Sunday); a month runs from its first to its last day.
+
+"Overdue" is a day before today on a task that is not closed. A done or won't-do task is never overdue, so "Overdue" with the status "Done" shows nothing, and with "All" it shows only open tasks.
+
+An open Lists screen looks at the clock every minute, so its rows change soon after midnight and when a snoozed task wakes. A saved view and the Simple format of a Task list widget follow at the next sync.
+
+Choosing "Dates" with both fields empty changes nothing yet, and is not kept: the bar shows "Any day" when it opens again. Going from a day that moves to "Dates" starts with empty fields. A filter saved with a first or last day opens as "Dates".
 
 ### While extended
 
@@ -66,7 +77,7 @@ For the global filter, 400 ms after the last change the filter, without its text
 
 For a local filter, nothing is written to the preference. The tab or widget keeps the filter, and the layout saves it with the tab or widget 400 ms later ([navigation](../foundations/navigation.md)). For Lists, in a tab or a pane, the text is left out of what is saved. A Task list widget keeps its text, as a [saved view](saved-views.md) does. Opening a task list with a filter, when an open tab has the same route and a filter with the same keys, retargets that tab to the new filter and switches to it ([tabs](../shell/tabs.md)).
 
-A stored filter with an unknown status, a missing part or a non-text value is repaired when it is read: an unknown status becomes "Open", and a missing part becomes empty. Text that an older version saved for Lists is ignored. The server keeps only the eight known parts, each cut to 200 characters.
+A stored filter with an unknown status, a missing part or a non-text value is repaired when it is read: an unknown status becomes "Open", an unknown day "Any day" and an unknown "Which day" "Planned or due", dates kept beside a day that moves are ignored, and a missing part becomes empty. Text that an older version saved for Lists is ignored. The server keeps only the ten known keys (`status`, `tag`, `project_id`, `when`, `from`, `to`, `by`, `priority`, `text`, `made_by`), each cut to 200 characters.
 
 ## Modifiers
 
@@ -77,7 +88,7 @@ A stored filter with an unknown status, a missing part or a non-text value is re
 | A project's tab clicked | Sets the project and keeps the other parts, the status included; an "Unscheduled" status becomes "Open". | A later change in the bar replaces it. |
 | "Unscheduled" tab clicked | Sets status to "Unscheduled", clears the project, keeps the other parts. | Same. |
 | "All" tab clicked, also while it is chosen | Resets status to "Open" and clears the project. | Same. |
-| Narrow window | Same; the bar wraps. | No effect. |
+| Narrow window | Same; the bar has two columns, and one in a pane under 280 px. | No effect. |
 | Offline | Same; the preference write waits ([records and sync](../foundations/records-and-sync.md)). | Same. |
 | Encrypted workspace | Same; tasks and preferences are not encrypted. | No effect. |
 | Member (not owner) | Same as owner. The saved global filter is a per-member preference, so members do not share one. | No effect. |
@@ -138,6 +149,6 @@ A stored filter with an unknown status, a missing part or a non-text value is re
 ## Open questions and verification
 
 - **Whether members share one global filter** or each has their own is not confirmed.
-- Kept tests in `clients/app/test/task_filters.test.tsx`: "hides done tasks by default and shows them on request"; "filters by tag, project, priority and date range"; "searches title, notes and tags"; "normalizes unknown values"; "reports every change with the whole filter and clears". In `clients/app/test/views_screen.test.tsx`: "saves the global filter as a preference and applies it to the main tab"; "keeps typed text between screens, with the bar open, and drops it on a reload, which keeps the other parts"; "does not bring back text that an older version saved"; "does not carry typed text into the workspace switched to"; "clears the text and keeps the other parts when the bar of a … filter closes"; "opens the bar of a list opened with text"; "keeps a local filter to its own screen"; "saves a global filter change made just before the screen closes"; "does not carry a filter change into the workspace switched to"; "keeps the … status when a project chip is picked, except the inbox's"; "shows the search field on / and puts the letters typed next in it". In `clients/app/test/layout.test.js`: "opens … with its saved tag, and text only in the widget". In `clients/app/test/widgets.test.tsx`: "shows its filter's typed text, which opens and closes the filters, in the … format". In `clients/app/test/workspace.test.js`: "keeps text typed in a local tab through a sync, and saves the layout without it". No kept test covers the location and category matches or the 200 character limit.
+- Kept tests in `clients/app/test/task_filters.test.tsx`: "hides done tasks by default and shows them on request"; "filters by tag, project, priority and date range"; "reads the days that move in the workspace's zone"; "picks days that move, and dates only under Dates"; "opens a filter with dates as Dates, and keeps the fields while a date is retyped"; "reports nothing when Dates is picked with no dates, and Clear closes it"; "searches title, notes and tags"; "normalizes unknown values"; "reports every change with the whole filter and clears". In `clients/app/test/views_screen.test.tsx`: "saves the global filter as a preference and applies it to the main tab"; "keeps typed text between screens, with the bar open, and drops it on a reload, which keeps the other parts"; "moves the days of an open screen on at the workspace's midnight, by its week start"; "does not bring back text that an older version saved"; "does not carry typed text into the workspace switched to"; "clears the text and keeps the other parts when the bar of a … filter closes"; "opens the bar of a list opened with text"; "keeps a local filter to its own screen"; "saves a global filter change made just before the screen closes"; "does not carry a filter change into the workspace switched to"; "keeps the … status when a project chip is picked, except the inbox's"; "shows the search field on / and puts the letters typed next in it". In `clients/app/test/layout.test.js`: "opens … with its saved tag, and text only in the widget". In `clients/app/test/widgets.test.tsx`: "shows its filter's typed text, which opens and closes the filters, in the … format"; "filters Simple by days that move, less the snoozed tasks". In `clients/app/test/workspace.test.js`: "keeps text typed in a local tab through a sync, and saves the layout without it". No kept test covers the location and category matches or the 200 character limit.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

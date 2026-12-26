@@ -71,6 +71,22 @@ describe("views screen filters", () => {
     expect([reloaded.filter.tag, reloaded.filter.text, bar(reloaded.el)]).toEqual(["home", "", null]);
   });
 
+  it("moves the days of an open screen on at the workspace's midnight, by its week start", async () => {
+    const at = (zoned: string) => vi.setSystemTime(new Date(zoned));
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: new Date("2026-12-26T23:59:30+11:00") });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const due = (id: string, due_on: string) => ({ id, title: due_on, status: "inbox", position: 1, tags: [], due_on });
+    const server = fakeServer({ tasks: [due("t1", "2026-12-26"), due("t2", "2026-12-27")], preferences: { timezone: "Australia/Sydney", week_start: "sunday" } });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const { el, dispose } = viewsScreen(store, nav, "list", { scope: "local", filter: { when: "this_week" } });
+    expect(titles(el)).toEqual(["2026-12-26"]);
+    at("2026-12-26T23:59:31+11:00");
+    vi.advanceTimersByTime(60_000);
+    expect(titles(el)).toEqual(["2026-12-27"]);
+    dispose!();
+  });
+
   it("does not bring back text that an older version saved", async () => {
     const server = fakeServer({ tasks: structuredClone(tasks), preferences: { task_filter: { status: "open", text: "report" } } });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });

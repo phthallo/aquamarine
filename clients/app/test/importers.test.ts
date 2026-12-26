@@ -205,7 +205,7 @@ describe("importers", () => {
     const records = { kind: "records", collection: "subs" };
     const cases: [string, Record<string, unknown>, string | null][] = [
       ["calendar of records", { source: records, kind: "calendar", date: "renews", sort: { field: "renews" } }, null],
-      ["tasks board with a filter", { source: { kind: "tasks" }, kind: "board", group: "column", filter: { status: "open" } }, null],
+      ["tasks board with a filter", { source: { kind: "tasks" }, kind: "board", group: "column", filter: { status: "open", when: "this_week", by: "due" } }, null],
       ["events with a tag", { source: { kind: "events" }, tag: "work" }, null],
       ["missing collection", { source: { kind: "records", collection: "gone" } }, "no collection “gone”"],
       ["another extension's", { source: { kind: "records", extension: "people", collection: "subs" } }, "“people” is another extension"],

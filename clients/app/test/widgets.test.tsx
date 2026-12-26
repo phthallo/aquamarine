@@ -503,6 +503,15 @@ describe("task list widget", () => {
     vi.unstubAllGlobals();
   });
 
+  it("filters Simple by days that move, less the snoozed tasks", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
+    const task = (id: string, due_on: string, extra = {}) => ({ id, title: id, status: "inbox", due_on, tags: [], ...extra });
+    const tasks = [task("Sunday", "2026-11-08"), task("Monday", "2026-11-09"), task("Asleep", "2026-11-05", { snoozed_until: "2026-11-05T00:00:00Z" })];
+    const { container, done } = await mountWidget("tasks", { tasks }, { filter: { when: "this_week" } });
+    expect([...container.querySelectorAll(".open-task")].map((el) => el.textContent)).toEqual(["Sunday"]);
+    done();
+  });
+
   it("marks List in use in a tile too small for the board picked, names the board as needing more room, and keeps List when picked", async () => {
     const tasks = [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }];
     const { container, head, saved, done } = await mountWidget("tasks", { tasks }, { detailed: true, view: "planner" }, "medium");

@@ -668,6 +668,9 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
   .vfilter input[type="search"] { grid-column: 1 / -1; max-width: none; }
   .vfilter input[type="date"] { width: 100%; }
 }
+@container (max-width: 279.98px) {
+  .vfilter { grid-template-columns: minmax(0, 1fr); }
+}
 /* A card is a tint on the module; inside a tinted column it takes the
    module's ground instead, so it never sits as a tint in a tint. */
 .vcard { display: flex; gap: calc(var(--space) + 2px); align-items: flex-start; padding: var(--space) calc(var(--space) + 2px); background: var(--surface); border: 1px solid transparent; border-radius: var(--radius-lg); cursor: pointer; }

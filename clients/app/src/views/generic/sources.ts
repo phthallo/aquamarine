@@ -7,7 +7,7 @@ import { attempt, errorText, finishTask, saveWithUndo, skipTask, undoNote } from
 import { isClosed } from "../../task_status";
 import { ARRIVING_MS, hostFor } from "../../extensions/hosts";
 import { openEvent, openRecord } from "../../screens/open_reference";
-import { filterTasks, ownedTasks, tagNames } from "../task_filters";
+import { filterClock, filterTasks, ownedTasks, tagNames } from "../task_filters";
 import { taskDay } from "../task_day";
 import { applyMove, type Patch } from "../task_views";
 import { isoDate, noteTitle } from "../../format";
@@ -84,7 +84,7 @@ function taskSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<S
   const items = createMemo(() => {
     const tz = s().timezone;
     const all = ownedTasks(s(), [...s().tasks.values()] as Task[]).filter((t) => !t.parent_id);
-    const shown = filterTasks(all, view().filter, tz);
+    const shown = filterTasks(all, view().filter, filterClock(s()));
     // A table with no sort chosen lists by day and time, then as the Tasks
     // list orders them, tasks with no day last. A board or gallery keeps
     // position order, which dragging sets.

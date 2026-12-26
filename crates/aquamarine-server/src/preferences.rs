@@ -136,8 +136,10 @@ const HASHES: &[(&str, Option<&[&str]>)] = &[
             "status",
             "tag",
             "project_id",
+            "when",
             "from",
             "to",
+            "by",
             "priority",
             "text",
             "made_by",
@@ -631,7 +633,8 @@ mod tests {
             "weekly_report_email": "0",
             "daily_report_email": "yes",
             "work_days": ["monday", "", null, 3],
-            "task_filter": { "status": "open", "text": "x".repeat(250), "colour": "red" },
+            "task_filter": { "status": "open", "text": "x".repeat(250), "colour": "red",
+                "when": "this_week", "by": "due" },
             "layout": { "panes": [["today"]] },
             "custom_css": null
         });
@@ -651,6 +654,8 @@ mod tests {
         assert_eq!(prefs["task_filter"]["status"], "open");
         assert_eq!(prefs["task_filter"]["text"].as_str().unwrap().len(), 200);
         assert!(prefs["task_filter"].get("colour").is_none());
+        assert_eq!(prefs["task_filter"]["when"], "this_week");
+        assert_eq!(prefs["task_filter"]["by"], "due");
         assert_eq!(prefs["layout"], json!({ "panes": [["today"]] }));
         assert_eq!(prefs["custom_css"], "");
         assert_eq!(get(&json!({}), "timezone"), "UTC");

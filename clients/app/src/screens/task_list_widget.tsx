@@ -9,7 +9,7 @@ import { draggable } from "../dnd";
 import { fmtMonth, fmtWeekday } from "../format";
 import { todayOf } from "../needs";
 import { byDue, DraftNotice } from "./tasks";
-import { FilterBar, filterActive, filterCount, filterTasks, normalizeFilter, ownedTasks, tagNames, taskOwner, type TaskFilter, type TaskOwner } from "../views/task_filters";
+import { FilterBar, filterActive, filterClock, filterCount, filterTasks, normalizeFilter, ownedTasks, tagNames, taskOwner, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { taskDay } from "../views/task_day";
 import { isViewId } from "../views/task_views";
 import { WidgetBody, WidgetEmpty, WidgetHeading } from "~/ui/widget";
@@ -107,7 +107,7 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; owner?: 
   const rows = createMemo(() => {
     const tz = store().pref("timezone");
     const open = (store().tasks.values() as unknown as Task[]);
-    return filterTasks(ownedTasks(store(), [...open].filter((t) => !isClosed(t) && !t.parent_id), props.owner), props.filter, tz)
+    return filterTasks(ownedTasks(store(), [...open].filter((t) => !isClosed(t) && !t.parent_id), props.owner), props.filter, filterClock(store()))
       .map((t) => ({ task: t, day: taskDay(t, tz) }))
       .sort((a, b) => (a.day || "9999").localeCompare(b.day || "9999") || byDue(a.task, b.task));
   });
