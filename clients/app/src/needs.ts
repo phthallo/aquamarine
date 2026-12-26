@@ -355,13 +355,13 @@ export function workflowsToStart(store: Store): ToStart[] {
 
 // What AI runs chose not to propose. It waits for nothing, so it is not in
 // the count. The server can't compare a sealed title with what the member
-// has, so that is done here.
+// has, so that is done here, without subtasks, as the server does it.
 export function leftOffItems(store: Store): LeftOffItem[] {
   const { generation, leftOff } = remote();
   if (store.stale(generation)) return [];
   const key = (title: unknown) => String(title ?? "").trim().toLowerCase();
   const had = new Set([
-    ...[...store.tasks.values()].filter((t) => t.status !== "done" && t.status !== "wont_do").map((t) => key(t.title)),
+    ...[...store.tasks.values()].filter((t) => !t.parent_id && t.status !== "done" && t.status !== "wont_do").map((t) => key(t.title)),
     ...store.ai.proposals.filter((a) => a.tool === "tasks_create" || a.tool === "events_create").map((a) => key(a.arguments?.title))
   ]);
   return leftOff.filter((item) => item.data && !had.has(key(item.data.title)));

@@ -1279,15 +1279,18 @@ function GroupRow(props: { card: string; label: string; detail: string; open?: (
   );
 }
 
+// The left-off items with a request running, which goes on when the tab is left.
+const [busy, setBusy] = createSignal<ReadonlySet<string>>(new Set());
+
 // What AI runs read and chose not to propose. One added here stays in its
 // place, with Undo, until the tab is left.
 function LeftOff(props: { store: Store }) {
   const store = useStore(props.store);
   const [open, setOpen] = createSignal(false);
   // `action` is null while the task is being made. `height`: the row's before
-  // Add, which it keeps so that the next Add stays where it is.
+  // Add, which it keeps so that the next Add stays where it is, until the
+  // pane's width changes.
   const [added, setAdded] = createSignal<ReadonlyMap<string, { item: LeftOffItem; action: AiAction | null; height: number }>>(new Map());
-  const [busy, setBusy] = createSignal<ReadonlySet<string>>(new Set());
   const listed = createMemo(() => (store(), leftOffItems(props.store)));
   // One that is listed again was undone on another device.
   createEffect(() => {
@@ -1302,19 +1305,52 @@ function LeftOff(props: { store: Store }) {
     return [...all.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
   });
   let section: HTMLElement | undefined;
+  const watchWidth = (el: HTMLElement) => {
+    section = el;
+    if (typeof ResizeObserver !== "function") return;
+    let last = 0;
+    let frame = 0;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width } = entry!.contentRect;
+      // 0 while hidden.
+      if (!width || width === last) return;
+      // In the next frame: a new height in this one would resize `el` again,
+      // which the browser reports as an error.
+      if (last) {
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => setAdded(new Map([...added()].map(([id, a]) => [id, { ...a, height: 0 }]))));
+      }
+      last = width;
+    });
+    observer.observe(el);
+    onCleanup(() => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    });
+  };
   let head!: HTMLButtonElement;
   const [blurred, setBlurred] = createSignal(0);
+  // A press takes the focus at its start, and its click is lost if the page
+  // moves before it ends.
+  const [pressing, setPressing] = createSignal(false);
+  const down = () => setPressing(true);
+  const up = () => nextTask(() => setPressing(false));
+  document.addEventListener("mousedown", down, true);
+  document.addEventListener("mouseup", up, true);
+  onCleanup(() => {
+    document.removeEventListener("mousedown", down, true);
+    document.removeEventListener("mouseup", up, true);
+  });
   // With nothing left in it the row stays while it has the focus, which would
   // else go to where A acts on the first card. A memo, so that it is read
   // before the last item's button leaves the page.
-  const holds = createMemo(() => (blurred(), !rows().length && !!section?.contains(document.activeElement)));
+  const holds = createMemo<boolean>((held) => (blurred(), !rows().length && ((pressing() && held) || !!section?.contains(document.activeElement))), false);
   createEffect(() => { if (holds()) head.focus({ preventScroll: true }); });
   const row = (id: string) => {
     const find = () => rows().find((i) => i.id === id);
     const item = createMemo((last: LeftOffItem) => find() ?? last, untrack(find)!);
     const action = () => added().get(id)?.action;
-    let height = 0;
-    const put = (action?: AiAction | null) => {
+    const put = (action?: AiAction | null, height = added().get(id)?.height ?? 0) => {
       const next = new Map(added());
       if (action === undefined) next.delete(id);
       else next.set(id, { item: item(), action, height });
@@ -1330,8 +1366,7 @@ function LeftOff(props: { store: Store }) {
     };
     let card!: HTMLDivElement;
     const add = () => run(async () => {
-      height = card.getBoundingClientRect().height;
-      put(null);
+      put(null, card.getBoundingClientRect().height);
       try { put(await addLeftOff(props.store, item())); } catch (e) { put(); throw e; }
     });
     const undo = (made: AiAction) => run(async () => {
@@ -1368,7 +1403,7 @@ function LeftOff(props: { store: Store }) {
   const shows = () => (store(), props.store.aiEnabled && (rows().length > 0 || holds()));
   return (
     <Show when={shows()}>
-      <section class="needs-group" aria-label="Left off" data-left-off ref={section}>
+      <section class="needs-group" aria-label="Left off" data-left-off ref={watchWidth}>
         <div class="needs-agent-head" data-focus-key="left-off">
           <button ref={head} type="button" class="needs-agent" data-group aria-expanded={open()} onClick={() => setOpen(!open())} onBlur={() => nextTask(() => setBlurred(blurred() + 1))}>
             <ChevronRight class="needs-chevron" size={14} aria-hidden="true" />
