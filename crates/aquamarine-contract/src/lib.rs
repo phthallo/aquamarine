@@ -210,24 +210,35 @@ impl Env {
     /// `tx` holds. Unrelated waits are common: Postgres runs the commits
     /// that send a NOTIFY one at a time, across all its databases.
     pub fn wait_for_lock_of(&self, tx: &mut sqlx::Transaction<'static, Postgres>) -> Outcome {
-        let holder: i32 = self
-            .rt
-            .block_on(sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut **tx))
-            .map_err(|e| e.to_string())?;
         for _ in 0..200 {
-            let waiting: bool = self.scalar(
-                sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' \
-                     AND datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)))",
-                )
-                .bind(holder),
-            )?;
-            if waiting {
+            if self.waiting_behind(tx)? > 0 {
                 return Ok(());
             }
             std::thread::sleep(Duration::from_millis(50));
         }
         Err("nothing waited on the transaction's locks".into())
+    }
+
+    /// How many connections wait for a lock that `tx` holds, or for one that
+    /// waits for it.
+    pub fn waiting_behind(
+        &self,
+        tx: &mut sqlx::Transaction<'static, Postgres>,
+    ) -> Result<i64, String> {
+        let holder: i32 = self
+            .rt
+            .block_on(sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut **tx))
+            .map_err(|e| e.to_string())?;
+        self.scalar(
+            sqlx::query_scalar(
+                "WITH RECURSIVE behind(pid) AS (SELECT $1 UNION \
+                   SELECT a.pid FROM behind b JOIN pg_stat_activity a \
+                   ON a.wait_event_type = 'Lock' AND a.datname = current_database() \
+                     AND b.pid = ANY(pg_blocking_pids(a.pid))) \
+                 SELECT count(*) - 1 FROM behind",
+            )
+            .bind(holder),
+        )
     }
 
     /// Runs `query`, which must return one row with a uuid `id`.

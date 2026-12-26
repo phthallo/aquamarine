@@ -972,68 +972,129 @@ pub(crate) async fn find_for_update(
     find_with(conn, ws, id, " FOR UPDATE").await
 }
 
-/// Locks task `id` and the `parent_id` a change sends for it, before anything
-/// else locks the task.
+/// Locks task `id`, the `parent_id` a change sends for it and, when it
+/// `toggles` the task, what [`Locks::toggled`] names, before anything else
+/// locks the task.
 pub(crate) async fn lock_for_move(
     conn: &mut PgConnection,
     ws: &Ws,
     id: &str,
     parent: Option<&Value>,
+    toggles: bool,
 ) -> Result<(), sqlx::Error> {
-    let parent = parent.and_then(|p| Uuid::parse_str(params::to_s(p).trim()).ok());
-    let (Ok(id), Some(parent)) = (Uuid::parse_str(id), parent) else {
+    let Ok(id) = Uuid::parse_str(id) else {
         return Ok(());
     };
-    let moves: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM tasks WHERE id = $1 AND parent_id IS DISTINCT FROM $2)",
-    )
-    .bind(id)
-    .bind(parent)
-    .fetch_one(&mut *conn)
-    .await?;
-    if moves {
-        lock_with_parents(conn, ws.account_id, &[id], &[parent]).await?;
+    let mut parent = parent.and_then(|p| Uuid::parse_str(params::to_s(p).trim()).ok());
+    if parent.is_some() {
+        let moves: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM tasks WHERE id = $1 AND parent_id IS DISTINCT FROM $2)",
+        )
+        .bind(id)
+        .bind(parent)
+        .fetch_one(&mut *conn)
+        .await?;
+        parent = parent.filter(|_| moves);
     }
-    Ok(())
+    if parent.is_none() && !toggles {
+        return Ok(());
+    }
+    let locks = Locks {
+        changed: &[id],
+        parents: parent.as_slice(),
+        toggled: if toggles { &[id] } else { &[] },
+        ..Locks::default()
+    };
+    lock_with_parents(conn, ws.account_id, locks).await
 }
 
-/// Locks `tasks` to change them, and `parents` with every task above them to
-/// keep them where they are. In the order of their ids, as `reorder`, a merge
-/// and a delete lock, so that none of these can deadlock with another.
+/// The tasks that a change names, for [`lock_with_parents`].
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Locks<'a> {
+    pub(crate) changed: &'a [Uuid],
+    /// Kept where they are, with every task above them.
+    pub(crate) parents: &'a [Uuid],
+    /// Locked with every task that [`destroy_task`] changes.
+    pub(crate) removed: &'a [Uuid],
+    /// Closed or reopened by hand: locked with their subtasks, which the next
+    /// occurrence copies, and with what taking that occurrence back changes.
+    pub(crate) toggled: &'a [Uuid],
+}
+
+/// Locks every task that a change writes or relies on, in the order of their
+/// ids. Everything that waits for more than one task takes them in that order,
+/// so that no two can deadlock.
 pub(crate) async fn lock_with_parents(
     conn: &mut PgConnection,
     account: Uuid,
-    tasks: &[Uuid],
-    parents: &[Uuid],
+    named: Locks<'_>,
 ) -> Result<(), sqlx::Error> {
-    let mut above = with_above(conn, account, parents).await?;
+    let mut above = with_above(conn, account, named.parents).await?;
+    let mut linked = with_linked(conn, account, named).await?;
     loop {
         let mut locks: BTreeMap<Uuid, &str> = above.iter().map(|id| (*id, "SHARE")).collect();
-        locks.extend(tasks.iter().map(|id| (*id, "UPDATE")));
+        locks.extend(
+            named
+                .changed
+                .iter()
+                .chain(&linked)
+                .map(|id| (*id, "UPDATE")),
+        );
+        let locks: Vec<(Uuid, &str)> = locks.into_iter().collect();
         sqlx::query("SAVEPOINT parents").execute(&mut *conn).await?;
-        for (id, lock) in locks {
+        for run in locks.chunk_by(|a, b| a.1 == b.1) {
+            let ids: Vec<Uuid> = run.iter().map(|(id, _)| *id).collect();
             sqlx::query(&format!(
-                "SELECT 1 FROM tasks WHERE account_id = $1 AND id = $2 FOR {lock}"
+                "SELECT 1 FROM tasks WHERE account_id = $1 AND id = ANY($2) ORDER BY id FOR {}",
+                run[0].1
             ))
             .bind(account)
-            .bind(id)
+            .bind(ids)
             .execute(&mut *conn)
             .await?;
         }
-        let now = with_above(conn, account, parents).await?;
-        if now == above {
+        let now = (
+            with_above(conn, account, named.parents).await?,
+            with_linked(conn, account, named).await?,
+        );
+        if now == (above, linked) {
             sqlx::query("RELEASE SAVEPOINT parents")
                 .execute(&mut *conn)
                 .await?;
             return Ok(());
         }
-        // A parent moved while this waited. This gives the locks back, as the
-        // parent it has now can come before them.
+        // A task moved or was added while this waited. This gives the locks
+        // back, as one it needs now can come before them.
         sqlx::query("ROLLBACK TO SAVEPOINT parents")
             .execute(&mut *conn)
             .await?;
-        above = now;
+        (above, linked) = now;
     }
+}
+
+/// The tasks to lock for `removed` and `toggled`, in the order of their ids.
+async fn with_linked(
+    conn: &mut PgConnection,
+    account: Uuid,
+    named: Locks<'_>,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    if named.removed.is_empty() && named.toggled.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Deleting a task clears `spawned_from_id` in its copies.
+    sqlx::query_scalar(
+        "WITH RECURSIVE down(id) AS ( \
+           SELECT id FROM tasks WHERE account_id = $1 AND (id = ANY($2) OR spawned_from_id = ANY($3)) \
+           UNION SELECT t.id FROM tasks t JOIN down ON t.parent_id = down.id) \
+         SELECT id FROM tasks WHERE account_id = $1 AND (id IN (SELECT id FROM down) \
+           OR spawned_from_id IN (SELECT id FROM down) \
+           OR blocked_by && ARRAY(SELECT id FROM down) OR parent_id = ANY($3)) ORDER BY id",
+    )
+    .bind(account)
+    .bind(named.removed)
+    .bind(named.toggled)
+    .fetch_all(conn)
+    .await
 }
 
 /// `ids` and every task above them, in the order of their ids.
@@ -1501,21 +1562,14 @@ async fn reopen_by_hand(
 
 /// Deletes the occurrence completing `id` made, while nobody has touched it
 /// or its subtasks since and no subtask was added to it. Anything else
-/// keeps it, so reopening never loses work.
+/// keeps it, so reopening never loses work. The caller holds
+/// `lock_with_parents` for `id` as toggled: a subtask being added holds its
+/// parent, so the check sees it.
 async fn take_back_occurrence(
     conn: &mut PgConnection,
     changes: &mut Changes,
     id: Uuid,
 ) -> Result<(), sqlx::Error> {
-    // A subtask being added holds its parent, so the check below sees it.
-    sqlx::query(
-        "SELECT 1 FROM tasks WHERE spawned_from_id = $1 \
-         OR parent_id IN (SELECT id FROM tasks WHERE spawned_from_id = $1) \
-         ORDER BY id FOR UPDATE",
-    )
-    .bind(id)
-    .execute(&mut *conn)
-    .await?;
     let untouched: Vec<Uuid> = sqlx::query_scalar(
         "SELECT t.id FROM tasks t WHERE t.spawned_from_id = $1 \
          AND t.status NOT IN ('done', 'wont_do') \
@@ -1689,17 +1743,18 @@ fn next_occurrence_date(recurrence: Option<&str>, from: NaiveDate, day: u32) -> 
     }
 }
 
-/// Locks every task that destroying `id` changes, in the order
-/// `lock_with_parents` takes.
-async fn lock_to_destroy(conn: &mut PgConnection, id: Uuid) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "SELECT 1 FROM tasks WHERE id = $1 OR parent_id = $1 OR $1 = ANY(blocked_by) \
-         ORDER BY id FOR UPDATE",
-    )
-    .bind(id)
-    .execute(conn)
-    .await?;
-    Ok(())
+/// Locks every task that destroying `id` changes, before anything else locks
+/// one of them.
+pub(crate) async fn lock_to_destroy(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+) -> Result<(), sqlx::Error> {
+    let locks = Locks {
+        removed: &[id],
+        ..Locks::default()
+    };
+    lock_with_parents(conn, account, locks).await
 }
 
 /// Destroys a task the way `dependent:` options do: its taggings and
@@ -1710,7 +1765,7 @@ pub(crate) async fn destroy_task(
     changes: &mut Changes,
     id: Uuid,
 ) -> Result<(), sqlx::Error> {
-    lock_to_destroy(conn, id).await?;
+    lock_to_destroy(conn, changes.account(), id).await?;
     let below: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "WITH RECURSIVE down(id, parent_id, position, created_at) AS ( \
            SELECT id, parent_id, position, created_at FROM tasks WHERE parent_id = $1 \
@@ -1979,7 +2034,11 @@ async fn create(
         && let Some(parent) = params.get("parent_id").filter(|p| params::present(p))
     {
         let parent = find(&mut tx, &ws, &params::to_s(parent)).await?.id;
-        lock_with_parents(&mut tx, ws.account_id, &[], &[parent]).await?;
+        let locks = Locks {
+            parents: &[parent],
+            ..Locks::default()
+        };
+        lock_with_parents(&mut tx, ws.account_id, locks).await?;
         let top = top_of(&mut tx, ws.account_id, parent).await?;
         let top = top.unwrap_or(parent);
         params.0.insert("parent_id".into(), json!(top));
@@ -2013,7 +2072,8 @@ async fn update(
     let base = base_updated_at(&params, ws.zone)?;
     let mut tx = state.pool.begin().await?;
     let mut changes = Changes::new(ws.account_id);
-    lock_for_move(&mut tx, &ws, &id, params.get("parent_id")).await?;
+    let closes = closes(params.get("status"));
+    lock_for_move(&mut tx, &ws, &id, params.get("parent_id"), closes).await?;
     let before = find_for_update(&mut tx, &ws, &id).await?;
     if params.has("notes") && base.is_some_and(|base| changed_since(before.updated_at, base)) {
         let current = one(&mut tx, &ws, &before).await?;
@@ -2057,7 +2117,7 @@ async fn destroy(
     }
     if params.get("if_no_subtasks").and_then(params::boolean) == Some(true) {
         // A subtask being added holds its parent, so the check below sees it.
-        lock_to_destroy(&mut tx, task.id).await?;
+        lock_to_destroy(&mut tx, ws.account_id, task.id).await?;
         if !below(&mut tx, ws.account_id, &[task.id]).await?.is_empty() {
             return Err(ApiError::new(StatusCode::CONFLICT, EDITED_SINCE));
         }
@@ -2070,6 +2130,11 @@ async fn destroy(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Whether an update with this `status` closes the task.
+pub(crate) fn closes(status: Option<&Value>) -> bool {
+    status.and_then(Value::as_str) == Some(Status::WontDo.as_str())
+}
+
 /// An update's `status`: `wont_do` closes the task as won't do, the way
 /// `POST /tasks/:id/wont_do` does. Other values are left to complete and
 /// reopen, and ignored here.
@@ -2080,7 +2145,7 @@ pub(crate) async fn close_if_sent(
     params: &Params,
     task: Stored,
 ) -> Result<Stored, ApiError> {
-    if params.get("status").and_then(Value::as_str) == Some(Status::WontDo.as_str()) {
+    if closes(params.get("status")) {
         close_task(conn, changes, ws, &task, Status::WontDo).await
     } else {
         Ok(task)
@@ -2107,6 +2172,8 @@ async fn act(
     let ws = Ws::of(&ctx);
     let mut tx = state.pool.begin().await?;
     let mut changes = Changes::new(ws.account_id);
+    let toggles = matches!(action, Action::Complete | Action::WontDo | Action::Reopen);
+    lock_for_move(&mut tx, &ws, &id, None, toggles).await?;
     let before = find_for_update(&mut tx, &ws, &id).await?;
     let task = match action {
         Action::Complete => complete_task(&mut tx, &mut changes, &ws, &before).await?,
@@ -2234,6 +2301,14 @@ async fn reorder(
         .filter_map(|id| Uuid::parse_str(id).ok())
         .collect();
     let mut tx = state.pool.begin().await?;
+    if column.is_some() {
+        let locks = Locks {
+            changed: &uuids,
+            toggled: &uuids,
+            ..Locks::default()
+        };
+        lock_with_parents(&mut tx, ws.account_id, locks).await?;
+    }
     let found = find_all_for_update(&mut tx, &ws, &uuids).await?;
     let column = match column {
         Some(None) if !found.is_empty() => {

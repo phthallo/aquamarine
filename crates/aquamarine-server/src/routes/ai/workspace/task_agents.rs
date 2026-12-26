@@ -197,7 +197,7 @@ async fn find_stuck(
             AND c.record_type = 'Task' AND c.action = 'updated' \
             AND c.fields && ARRAY['due_on', 'scheduled_at']::text[]) AS moves, \
            (t.due_on IS NOT NULL AND t.due_on <= $4 AND t.updated_at <= $5) AS idle \
-         FROM tasks t WHERE {OPEN_TASKS}"
+         FROM tasks t WHERE {OPEN_TASKS} ORDER BY t.id"
     ))
     .bind(account)
     .bind(user)
@@ -227,6 +227,7 @@ async fn find_stuck(
     .execute(&mut *tx)
     .await?;
     let mut flagged = 0;
+    // In id order: each insert locks its task through the foreign key.
     for (task, reason, moves) in &stuck {
         // A kept task waits for 3 more moves, or for 14 more idle days.
         let shown: Option<bool> = sqlx::query_scalar(

@@ -568,18 +568,14 @@ async fn merge_tasks(
     if into == from {
         return Err(refused("a task can't be merged into itself"));
     }
-    // Every task the merge changes, in one order, as in `merge_notes`:
     // `from`'s subtasks and the tasks that wait on it can be another merge's
     // pair.
-    sqlx::query(
-        "SELECT 1 FROM tasks WHERE account_id = $3 \
-         AND (id IN ($1, $2) OR parent_id = $2 OR $2 = ANY(blocked_by)) ORDER BY id FOR UPDATE",
-    )
-    .bind(into)
-    .bind(from)
-    .bind(account)
-    .execute(&mut *conn)
-    .await?;
+    let locks = tasks::Locks {
+        changed: &[into],
+        removed: &[from],
+        ..Default::default()
+    };
+    tasks::lock_with_parents(conn, account, locks).await?;
     if let Some(problem) = depth_problem(conn, account, into, from).await? {
         return Err(refused(problem));
     }

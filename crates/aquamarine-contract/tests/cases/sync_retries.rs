@@ -245,6 +245,10 @@ pub const CASES: &[Case] = &[
         project_deleted_there_during_a_sync,
     ),
     case(
+        "service-sync/todoist-deletes-while-tasks-are-reordered",
+        deleted_there_while_reordered,
+    ),
+    case(
         "service-sync/todoist-project-deleted-during-a-sync",
         project_deleted_during_a_sync,
     ),
@@ -3611,4 +3615,45 @@ fn project_deleted_during_a_sync(env: &Env) -> Outcome {
     pull(env, connection)?;
     projects_of(env, &ws, &["Buy red paint in Garden", "Buy wide tape"])?;
     services.titles(&["Buy wide tape", "Garden", "Buy red paint"])
+}
+
+/// A sync deletes a project, whose tasks are not in id order in the table, and
+/// then a task that others wait for, while a reorder locks the same tasks.
+fn deleted_there_while_reordered(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = env.workspace()?;
+    let connection = connect(env, &ws, "todoist", json!({}))?;
+    let project = make(env, &ws, "/projects", json!({ "name": "Garden" }))?;
+    let task = make(env, &ws, "/tasks", json!({ "title": "Dig" }))?;
+    pull(env, connection)?;
+    let reordered = |held: &String, ids: [&String; 2]| -> Outcome {
+        let reorder = || ws.post("/tasks/reorder", json!({ "ids": ids }));
+        super::crossed(env, held, || pull(env, connection), reorder)?
+            .1
+            .ok()
+    };
+    let [low, middle, high] = super::tasks::low_ids();
+    for task in [&high, &middle, &low] {
+        env.exec(
+            sqlx::query(
+                "INSERT INTO tasks (id, account_id, title, project_id, created_at, updated_at) \
+                 VALUES ($1, $2, 'Plant', $3, now(), now())",
+            )
+            .bind(id(task)?)
+            .bind(ws.account_id)
+            .bind(id(&project)?),
+        )?;
+    }
+    services.set(|held| held.edit(0, |item| item.deleted = true));
+    reordered(&middle, [&high, &low])?;
+    ws.get(&format!("/projects/{project}"))?.status(404)?;
+
+    env.exec(
+        sqlx::query("UPDATE tasks SET blocked_by = ARRAY[$1] WHERE id = ANY($2)")
+            .bind(id(&task)?)
+            .bind(vec![id(&low)?, id(&middle)?]),
+    )?;
+    services.set(|held| held.edit(1, |item| item.deleted = true));
+    reordered(&low, [&task, &middle])?;
+    ws.get(&format!("/tasks/{task}"))?.status(404)
 }
