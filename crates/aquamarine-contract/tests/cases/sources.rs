@@ -86,6 +86,9 @@ pub(super) struct Model {
     /// It does what a request says after `ORDER:` anywhere outside quoted
     /// text.
     pub(super) obeys: AtomicBool,
+    /// It answers a request that has this text with this HTTP status, or as
+    /// Claude declines with 200.
+    pub(super) refuses: Mutex<Option<(&'static str, u16)>>,
 }
 
 /// The services' tool servers and the model, on one port.
@@ -381,7 +384,22 @@ impl Services {
         let listener = listen_raw(port, requests.clone(), stop.clone(), move |request, _| {
             let body: Value = serde_json::from_str(&request.body).unwrap_or_default();
             let line = request.head.lines().next().unwrap_or("");
+            let refused = match *does.refuses.lock().unwrap() {
+                Some((text, status)) if request.body.contains(text) => Some(status),
+                _ => None,
+            };
+            if line.contains("/v1/messages") {
+                let (reason, text) = match refused {
+                    Some(_) => ("refusal", ""),
+                    None => ("end_turn", "Done."),
+                };
+                return http(&json!({ "role": "assistant", "stop_reason": reason,
+                    "content": [{ "type": "text", "text": text }] }));
+            }
             if line.contains("/chat/completions") {
+                if let Some(status) = refused {
+                    return http(&json!({})).replacen("200 OK", &format!("{status} Refused"), 1);
+                }
                 let bare = next.lock().unwrap().is_empty();
                 if bare && does.breaks.load(Ordering::Relaxed) {
                     return http(&json!({})).replacen("200 OK", "500 Broken", 1);

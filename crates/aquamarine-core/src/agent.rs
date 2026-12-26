@@ -222,11 +222,14 @@ pub fn drop_thinking(transcript: &mut Vec<Value>) -> bool {
     dropped
 }
 
+/// The error of an answer in which Claude declines.
+pub const DECLINED: &str = "The model declined to do that.";
+
 /// `Ai::AnthropicClient#turn`, from the parsed message.
 pub fn anthropic_turn(message: Value) -> Result<Turn, String> {
     let stop = message.get("stop_reason").and_then(Value::as_str);
     if stop == Some("refusal") {
-        return Err("The model declined to do that.".into());
+        return Err(DECLINED.into());
     }
     let content: Vec<Value> = message
         .get("content")

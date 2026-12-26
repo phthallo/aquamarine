@@ -322,8 +322,8 @@ fn read_with<'a>(reads: &'a [Read], url: &str, source: &str) -> Result<&'a Read,
         })
 }
 
-/// Words from a page or the model as plain text in Markdown.
-fn plain(text: &str) -> String {
+/// Words from outside or the model as plain text in Markdown.
+pub(in crate::routes::ai) fn plain(text: &str) -> String {
     let text = untrusted::clean(text)
         .split_whitespace()
         .collect::<Vec<_>>()

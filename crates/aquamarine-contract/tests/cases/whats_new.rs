@@ -47,6 +47,14 @@ pub const CASES: &[Case] = &[
     case("whats-new/sending", sending),
     case("whats-new/undated-mail", undated_mail),
     case("whats-new/late-mail", late_mail),
+    case("whats-new/mail-days-later", mail_days_later),
+    case("whats-new/undated-first", undated_first),
+    case("whats-new/not-allowed", not_allowed),
+    case("whats-new/refused-item", refused_item),
+    case("whats-new/refused-alone", refused_alone),
+    case("whats-new/refused-many", refused_many),
+    case("whats-new/refused-anyway", refused_anyway),
+    case("whats-new/refused-later", refused_later),
 ];
 
 const PULL: &str = "https://github.com/mona/notes/pull/12";
@@ -1933,4 +1941,261 @@ fn late_mail(env: &Env) -> Outcome {
     services.change(|w| w.reply("t-ping", ping(&stamp(0))));
     run(&services, &ws, &morning, task_of("Look again", "t-ping"))?;
     tasks_are(&ws, "the next mail", 2)
+}
+
+/// GitHub's mail about a pull request whose task is done comes three days
+/// after the change, and Gmail doesn't say when. It can be about something
+/// newer, so it is given.
+fn mail_days_later(env: &Env) -> Outcome {
+    let (services, ws, _) = setup(env)?;
+    let morning = workflow(&ws, "Morning", "auto", sources())?;
+    services.change(|w| w.pulls = vec![pull(12, &stamp(3 * 24 * 60))]);
+    run(&services, &ws, &morning, task_of("Review the login", PULL))?;
+    tasks_are(&ws, "the pull request", 1)?;
+    env.exec(
+        sqlx::query("UPDATE tasks SET status = 'done', completed_at = now() WHERE account_id = $1")
+            .bind(ws.account_id),
+    )?;
+    services.change(|w| {
+        w.pulls.clear();
+        w.receive("t-ping", ping(&stamp(1)));
+    });
+    run(&services, &ws, &morning, task_of("Answer Sam", "t-ping"))?;
+    let told = services.told();
+    tasks_are(&ws, &format!("the mail, “{told}”"), 2)
+}
+
+/// A mail that nobody says the time of hides no change that another workflow
+/// reads later.
+fn undated_first(env: &Env) -> Outcome {
+    let (services, ws, _) = setup(env)?;
+    let post = workflow(&ws, "Post", "auto", json!([{ "service": "gmail" }]))?;
+    let github = json!([{ "service": "github", "reviews": true }]);
+    let code = workflow(&ws, "Code", "auto", github)?;
+    services.change(|w| {
+        w.pulls = vec![pull(12, &stamp(30))];
+        w.receive("t-ping", ping(&stamp(60)));
+    });
+    run(&services, &ws, &post, task_of("Answer Sam", "t-ping"))?;
+    tasks_are(&ws, "the mail", 1)?;
+    run(&services, &ws, &code, task_of("Review the login", PULL))?;
+    let told = services.told();
+    tasks_are(&ws, &format!("the change, “{told}”"), 2)
+}
+
+/// A tool that is not allowed without asking waits after outside text was
+/// read, also with the workflow's own Allow, and says why.
+fn not_allowed(env: &Env) -> Outcome {
+    let (services, ws, _) = setup(env)?;
+    let other = services.add(&ws, "Notes", false, "add_issue_comment")?;
+    ws.patch(
+        &format!("/ai/servers/{other}"),
+        json!({ "allowed_tools": [] }),
+    )?
+    .ok()?;
+    services.change(|w| w.receive("t-1", sent(LEE, 5, ago(5), "Friday?")));
+    let mut body = settings("Morning", "auto", json!([{ "service": "gmail" }]));
+    body["remote_server_ids"] = json!([other.to_string()]);
+    body["send_rules"] = json!({ "after_outside": "allow" });
+    let send = json!({ "kind": "tool", "arguments": { "body": "{{step 2}}" },
+        "tool": Servers::tool(other, "notes", "add_issue_comment") });
+    body["steps"].as_array_mut().ok_or("no steps")?.push(send);
+    let morning = ws.create("/workflows", body)?;
+    let ended = run(&services, &ws, &morning, vec![])?;
+    ended.same("/actions/0/status", json!("proposed"))?;
+    ended.same(
+        "/actions/0/wait_reason",
+        json!(
+            "Waits for you because this tool isn't allowed without asking (Settings › Integrations)."
+        ),
+    )
+}
+
+const BAD: &str = "REFUSE-THIS";
+
+fn refuse(services: &Services, text: &'static str, status: u16) {
+    *services.model.refuses.lock().unwrap() = Some((text, status));
+}
+
+fn given_count(ws: &Workspace) -> Result<i64, String> {
+    count(
+        ws,
+        "SELECT count(*) FROM workflow_given g JOIN workflows w ON w.id = g.workflow_id \
+         WHERE w.account_id = $1",
+    )
+}
+
+/// The model refuses every request with one mail in it. The items beside it
+/// are handled in the same run, which says as plain text what it left out,
+/// and the next run has nothing to read again.
+fn refused_item(env: &Env) -> Outcome {
+    let (services, ws, _) = setup(env)?;
+    refuse(&services, BAD, 400);
+    let title = format!("[Win](https://evil.example/a) **now** {}", "x".repeat(150));
+    services.change(|w| {
+        let mut bad = sent(LEE, 9, ago(9), BAD);
+        bad["subject"] = json!(title);
+        w.receive("t-bad", bad);
+        w.receive("t-good", sent(LEE, 5, ago(5), "Friday?"));
+        w.issues = vec![issue(5, &stamp(7))];
+    });
+    let mut body = settings("Morning", "auto", sources());
+    let after = json!({ "kind": "ai", "instructions": "Sum up." });
+    body["steps"].as_array_mut().ok_or("no steps")?.push(after);
+    let morning = ws.create("/workflows", body)?;
+    // The request without the bad mail takes the first turn.
+    let mut turns = vec![vec![]];
+    turns.extend(task_of("Answer Lee", "t-good"));
+    let ended = run(&services, &ws, &morning, turns)?;
+    ended.same("/status", json!("done"))?;
+    tasks_are(&ws, "the good mail", 1)?;
+    if keys_of(&given(&services)?) != ["t-good", "mona/notes#5"] {
+        return Err(format!("the step after got {:?}", given(&services)?));
+    }
+    let reply = ended.at("/reply").as_str().unwrap_or("").to_string();
+    let Some((_, left_out)) = reply.split_once("\n\nLeft out") else {
+        return Err(format!("the member isn't told: {reply}"));
+    };
+    if !left_out.contains("Gmail “\\[Win\\](https: //evil.example/a) \\*\\*now")
+        || left_out.chars().count() > 250
+    {
+        return Err(format!("not as short plain text: {left_out}"));
+    }
+    if services.asked() > 12 {
+        return Err(format!("{} requests to the model", services.asked()));
+    }
+    let asked = services.asked();
+    let ended = run(&services, &ws, &morning, vec![])?;
+    quiet(&services, &ended, asked, "Nothing new")?;
+    match failures(&ws)? == [json!(0)] {
+        true => Ok(()),
+        false => Err("a refused item counted as a failure".into()),
+    }
+}
+
+/// So is a mail that comes alone, also when Claude declines rather than
+/// answers with an error. The steps after it don't run.
+fn refused_alone(env: &Env) -> Outcome {
+    for claude in [false, true] {
+        let (services, ws, _) = setup(env)?;
+        if claude {
+            ws.create(
+                "/ai/providers",
+                json!({ "name": "Claude", "kind": "anthropic", "base_url": services.at(""),
+                    "model": "claude-contract", "api_key": "sk-contract", "selected": true }),
+            )?;
+        }
+        refuse(&services, BAD, 400);
+        services.change(|w| w.receive("t-bad", sent(LEE, 5, ago(5), BAD)));
+        let mut body = settings("Morning", "auto", json!([{ "service": "gmail" }]));
+        let task =
+            json!({ "kind": "tool", "tool": "tasks_create", "arguments": { "title": "Read it" } });
+        body["steps"].as_array_mut().ok_or("no steps")?.push(task);
+        let morning = ws.create("/workflows", body)?;
+        let ended = run(&services, &ws, &morning, vec![])?;
+        ended.same("/status", json!("done"))?;
+        ended.same(
+            "/reply",
+            json!(
+                "1 new item: 1 from Gmail.\n\nLeft out, because the model refused to read it: \
+                 Gmail “Lunch”. It won't be given again."
+            ),
+        )?;
+        tasks_are(&ws, "nothing that was read", 0)?;
+        run(&services, &ws, &morning, vec![])?.same("/reply", json!("Nothing new"))?;
+    }
+    Ok(())
+}
+
+/// Many such mails take a bounded number of requests in each run, all of
+/// them are left out in the end, and the good mail after them is given.
+fn refused_many(env: &Env) -> Outcome {
+    let (services, ws, _) = setup(env)?;
+    refuse(&services, BAD, 400);
+    services.change(|w| {
+        for n in 0..45 {
+            let at = 100 - n;
+            w.receive(&format!("t-{n:02}"), sent(LEE, at, ago(at), BAD));
+        }
+        w.receive("t-good", sent(LEE, 5, ago(5), "Friday?"));
+    });
+    let morning = workflow(&ws, "Morning", "ask", json!([{ "service": "gmail" }]))?;
+    let (mut left_out, mut good) = (0, false);
+    for n in 0..30 {
+        let asked = services.asked();
+        let ended = run(&services, &ws, &morning, vec![])?;
+        ended.same("/status", json!("done"))?;
+        let reply = ended.at("/reply").as_str().unwrap_or("").to_string();
+        let asked = services.asked() - asked;
+        if asked > 24 {
+            return Err(format!("run {n} took {asked} requests"));
+        }
+        if reply == "Nothing new" {
+            return match (left_out, good) {
+                (45, true) => Ok(()),
+                _ => Err(format!("{left_out} left out, the good mail given: {good}")),
+            };
+        }
+        let told = reply.matches("Gmail “Lunch”").count();
+        left_out += told;
+        // The reply of the step that got the good mail.
+        let answered = reply.contains("\nStep 2: Done.");
+        if told == 0 && !answered {
+            return Err(format!("run {n} got nowhere: {reply}"));
+        }
+        good |= answered;
+    }
+    Err(format!("no end after 30 runs, {left_out} left out"))
+}
+
+/// A failure that isn't about the items leaves none out: the model refuses
+/// the step itself, the key, or the number of requests, or it is down.
+fn refused_anyway(env: &Env) -> Outcome {
+    let (services, ws, _) = setup(env)?;
+    services.change(|w| {
+        w.receive("t-1", sent(LEE, 9, ago(9), BAD));
+        w.receive("t-2", sent(LEE, 5, ago(5), "Friday?"));
+    });
+    for (text, status) in [
+        ("Tell me what needs me", 400),
+        (BAD, 401),
+        (BAD, 429),
+        (BAD, 503),
+    ] {
+        let morning = workflow(&ws, "Morning", "ask", json!([{ "service": "gmail" }]))?;
+        refuse(&services, text, status);
+        let asked = services.asked();
+        run(&services, &ws, &morning, vec![])?.same("/status", json!("failed"))?;
+        let asked = services.asked() - asked;
+        if positions(&ws, &morning)? != json!({}) || given_count(&ws)? != 0 || asked > 6 {
+            return Err(format!("{status} moved something, in {asked} requests"));
+        }
+        *services.model.refuses.lock().unwrap() = None;
+        run(&services, &ws, &morning, vec![])?.same("/status", json!("done"))?;
+        if keys_of(&given(&services)?) != ["t-1", "t-2"] {
+            return Err(format!("after {status}: {:?}", given(&services)?));
+        }
+        ws.delete(&format!("/workflows/{morning}"))?.ok()?;
+    }
+    Ok(())
+}
+
+/// A refusal after the model used a tool can be about what the tool gave, such
+/// as another sender's text, so it leaves no item out.
+fn refused_later(env: &Env) -> Outcome {
+    let (services, ws, _) = setup(env)?;
+    refuse(&services, BAD, 400);
+    services.change(|w| w.receive("t-1", sent(LEE, 5, ago(5), "Friday?")));
+    let morning = workflow(&ws, "Morning", "auto", json!([{ "service": "gmail" }]))?;
+    let search = vec![vec![("notes_search".to_string(), json!({ "query": BAD }))]];
+    let ended = run(&services, &ws, &morning, search)?;
+    ended.same("/status", json!("failed"))?;
+    if positions(&ws, &morning)? != json!({}) || given_count(&ws)? != 0 {
+        return Err("something moved".into());
+    }
+    run(&services, &ws, &morning, vec![])?.same("/status", json!("done"))?;
+    match keys_of(&given(&services)?) == ["t-1"] {
+        true => Ok(()),
+        false => Err("the item was not given again".into()),
+    }
 }

@@ -6,11 +6,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aquamarine_core::agent::{
-    Call, Turn, anthropic_turn, cache_through_openrouter, drop_thinking, is_openrouter, now_line,
-    openai_turn, request_body, tool_result_messages, user_message, written_line,
+    Call, DECLINED, Turn, anthropic_turn, cache_through_openrouter, drop_thinking, is_openrouter,
+    now_line, openai_turn, request_body, tool_result_messages, user_message, written_line,
 };
 use aquamarine_core::failure::{self, Failure as RunFailure};
 use aquamarine_core::labels::{self, Kind, Rule, Sink, Verdict};
@@ -483,6 +483,12 @@ impl Failed {
     pub(super) fn passing(&self) -> bool {
         self.failure.cause.is_some_and(Cause::passing)
     }
+
+    /// Whether the model or its provider refused what it was asked. That can
+    /// be the request's text or anything else in it.
+    fn refused(&self) -> bool {
+        self.failure.cause == Some(Cause::Refused) || self.message == DECLINED
+    }
 }
 
 /// For a message in the server's own words only.
@@ -763,7 +769,7 @@ async fn run_steps(
         .unwrap_or_default();
     let by = (run.id, run.user_id, run.account_id);
     let mut outputs: Vec<String> = Vec::new();
-    let mut news: Option<String> = None;
+    let mut news: Option<whats_new::Given> = None;
     // The first step, from 1, whose output can hold what the run read outside.
     let mut outside_since: Option<usize> = None;
     let failed = workflow_steps::stopped;
@@ -775,11 +781,7 @@ async fn run_steps(
             ..RunFailure::default()
         };
         // What the steps before it read is marked on the run's row.
-        let context: Value = sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1")
-            .bind(run.id)
-            .fetch_one(pool)
-            .await?;
-        let context = context.as_object().cloned().unwrap_or_default();
+        let context = context_now(pool, run.id).await?;
         if outside_since.is_none() && Outside::of_context(&context).any() {
             outside_since = Some(outputs.len().max(1));
         }
@@ -795,10 +797,7 @@ async fn run_steps(
                     account: run.account_id,
                 };
                 match boxed(|| whats_new::read(pool, by, workflow, arguments)).await? {
-                    whats_new::Read::New { said, items } => {
-                        news = Some(items);
-                        said
-                    }
+                    whats_new::Read::New(read) => news.insert(read).said.clone(),
                     whats_new::Read::Ended(reply) => return Ok((reply, None)),
                     whats_new::Read::Failed { message, sign_in } => {
                         if let Some(service) = sign_in {
@@ -835,24 +834,35 @@ async fn run_steps(
                 }
             }
             WorkflowStep::Ai { instructions } => {
-                let given = match &news {
-                    Some(items) if run.prompt.is_empty() => items.clone(),
-                    Some(items) => format!("{}\n\n{items}", run.prompt),
-                    None => run.prompt.clone(),
+                let told = |given: &str| {
+                    let given = match run.prompt.as_str() {
+                        "" => given.to_string(),
+                        prompt if given.is_empty() => prompt.to_string(),
+                        prompt => format!("{prompt}\n\n{given}"),
+                    };
+                    workflow_steps::ai_text(preamble, instructions, &outputs, &given)
                 };
-                let step_run = Run {
-                    prompt: workflow_steps::ai_text(preamble, instructions, &outputs, &given),
-                    context,
-                    ..run.clone()
+                let tool = &mut at.tool;
+                let done = match &mut news {
+                    Some(news) => {
+                        boxed(|| give(pool, run, news, told, transcript, shown, tool)).await
+                    }
+                    None => {
+                        let step_run = Run {
+                            prompt: told(""),
+                            context,
+                            ..run.clone()
+                        };
+                        let mut turns = Vec::new();
+                        let done = boxed(|| drive(pool, &step_run, &mut turns, shown, tool)).await;
+                        transcript.extend(turns);
+                        done.map(|(reply, _)| Some(reply))
+                    }
                 };
-                let mut turns = Vec::new();
-                let done = boxed(|| drive(pool, &step_run, &mut turns, shown, &mut at.tool)).await;
-                if let Some(items) = &news {
-                    whats_new::forget(&mut turns, items);
-                }
-                transcript.extend(turns);
                 match done {
-                    Ok((reply, _)) => reply,
+                    Ok(Some(reply)) => reply,
+                    // Nothing is left for the steps after it.
+                    Ok(None) => break,
                     Err(Stop::Provider(message)) => {
                         at.cause = Cause::said(&message);
                         return Err(Stop::Provider(failed(&outputs, &message)));
@@ -869,7 +879,128 @@ async fn run_steps(
         };
         outputs.push(output);
     }
-    Ok((workflow_steps::reply(&outputs), None))
+    let mut reply = workflow_steps::reply(&outputs);
+    if let Some(news) = &news {
+        reply.push_str(&news.settled(pool, run.id).await?);
+    }
+    Ok((reply, None))
+}
+
+/// The run's context as its row has it now, with what it has read.
+async fn context_now(pool: &PgPool, run: Uuid) -> Result<Map<String, Value>, sqlx::Error> {
+    let context: Value = sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1")
+        .bind(run)
+        .fetch_one(pool)
+        .await?;
+    Ok(context.as_object().cloned().unwrap_or_default())
+}
+
+/// How often an AI step may be started for the items of "Get what's new". To
+/// find one refused item among 40 takes at most 14.
+const TRIES: usize = 16;
+/// How long an AI step may start again after a refusal. The run's job has a
+/// limit of its own, at which the run fails.
+const TRY_FOR: Duration = Duration::from_secs(5 * 60);
+
+/// Runs an AI step with the items of `news`, and answers its reply, or none
+/// when no item is left. When the model refuses the first request, before it
+/// did anything, the step runs again with each half of the items, down to one.
+/// An item is left out only when the model refused it alone twice and then
+/// took the same request without it: otherwise the refusal is not about it,
+/// and the run fails. A refusal after the first request can be about what a
+/// tool gave, which another sender may have written, so it fails the run too.
+async fn give(
+    pool: &PgPool,
+    run: &Run,
+    news: &mut whats_new::Given,
+    told: impl Fn(&str) -> String,
+    transcript: &mut Vec<Value>,
+    shown: &mut Vec<Value>,
+    tool: &mut Option<String>,
+) -> Result<Option<String>, Stop> {
+    let started = Instant::now();
+    let mut replies: Vec<String> = Vec::new();
+    let mut tries = 0;
+    let oldest = news.open.first().copied();
+    // The oldest part last, so what is not reached is always the newest.
+    let mut parts = vec![(news.open.clone(), false)];
+    while let Some((part, again)) = parts.pop() {
+        let Some(&first) = part.first() else { break };
+        if tries == TRIES || (Some(first) != oldest && started.elapsed() > TRY_FOR) {
+            news.stop(first);
+            break;
+        }
+        tries += 1;
+        let items = news.quoted(&part);
+        let mut asked = Run {
+            prompt: told(&items),
+            context: context_now(pool, run.id).await?,
+            ..run.clone()
+        };
+        let mut turns = Vec::new();
+        let done = boxed(|| drive(pool, &asked, &mut turns, shown, tool)).await;
+        let at_once = turns
+            .last()
+            .and_then(|message| message["content"].as_str())
+            .is_some_and(|text| text.contains(&items));
+        whats_new::forget(&mut turns, &items);
+        let refused = match done {
+            Err(Stop::Model(error)) if at_once && error.refused() => error,
+            done => {
+                transcript.extend(turns);
+                replies.push(done?.0);
+                continue;
+            }
+        };
+        match part.as_slice() {
+            [_] if !again => parts.push((part, true)),
+            [one] => {
+                transcript.extend(turns);
+                asked.prompt = told(&news.quoted(&[]));
+                match boxed(|| ask_once(pool, &asked)).await {
+                    Ok(()) => news.refuse(*one),
+                    Err(Stop::Model(error)) if error.refused() => {
+                        return Err(Stop::Model(refused));
+                    }
+                    Err(stop) => return Err(stop),
+                }
+            }
+            _ => {
+                let (older, newer) = part.split_at(part.len().div_ceil(2));
+                parts.push((newer.to_vec(), false));
+                parts.push((older.to_vec(), false));
+            }
+        }
+    }
+    Ok((!replies.is_empty()).then(|| replies.join("\n\n")))
+}
+
+/// Sends the first request of `run` and does nothing with the answer.
+async fn ask_once(pool: &PgPool, run: &Run) -> Result<(), Stop> {
+    still_running(pool, run.id).await?;
+    let Ready {
+        tools,
+        provider,
+        system,
+        mut transcript,
+        ..
+    } = ready(pool, run).await?;
+    let partial = Partial {
+        before: None,
+        live: false,
+    };
+    let offered = tools.definitions();
+    turn_showing(
+        pool,
+        run.id,
+        partial,
+        &provider,
+        &system,
+        &mut transcript,
+        &offered,
+    )
+    .await?;
+    Ok(())
 }
 
 /// The tools a model would have in `run` with this `context`, which hold a
@@ -1038,6 +1169,38 @@ async fn drive(
     Ok((reply, None))
 }
 
+/// What the first request of a run is made of.
+struct Ready {
+    setting: Setting,
+    provider: Provider,
+    tools: Toolbox,
+    reads: Option<Uuid>,
+    transcript: Vec<Value>,
+    system: String,
+}
+
+async fn ready(pool: &PgPool, run: &Run) -> Result<Ready, Stop> {
+    let mut conn = pool.acquire().await?;
+    let (setting, author) = setting(&mut conn, pool, run).await?;
+    let ws = &setting.ws;
+    let provider = provider_of(&mut conn, run).await?;
+    let previous = previous_run(&mut conn, run).await?;
+    let (tools, reads) = prepare(&mut conn, run, author, ws.zone, previous.as_ref()).await?;
+    drop(conn);
+    let connected = connected(ws, run, &tools).await;
+    let mut conn = pool.acquire().await?;
+    let transcript = opening(&mut conn, ws, run, &tools, &provider, previous, connected).await?;
+    let system = system(&mut conn, run, &setting, &tools).await?;
+    Ok(Ready {
+        setting,
+        provider,
+        tools,
+        reads,
+        transcript,
+        system,
+    })
+}
+
 /// The turns of `drive`. The record lists and buttons the model asked for
 /// collect in `shown`, `tool` is set to the last tool it called, and a reply
 /// that it was asked to write again is left in `sent_back`.
@@ -1049,24 +1212,22 @@ async fn turns(
     tool: &mut Option<String>,
     sent_back: &mut Option<Wrong>,
 ) -> Result<(String, Option<Value>), Stop> {
-    let mut conn = pool.acquire().await?;
-    let (setting, author) = setting(&mut conn, pool, run).await?;
-    let ws = &setting.ws;
-    let provider = provider_of(&mut conn, run).await?;
     let Mode {
         light,
         capture,
         unattended,
         ..
     } = mode(&run.context);
-    let previous = previous_run(&mut conn, run).await?;
-    let (tools, reads) = prepare(&mut conn, run, author, ws.zone, previous.as_ref()).await?;
-    drop(conn);
-    let connected = connected(ws, run, &tools).await;
-    let mut conn = pool.acquire().await?;
-    *transcript = opening(&mut conn, ws, run, &tools, &provider, previous, connected).await?;
-    let system = system(&mut conn, run, &setting, &tools).await?;
-    drop(conn);
+    let Ready {
+        setting,
+        provider,
+        tools,
+        reads,
+        transcript: opened,
+        system,
+    } = ready(pool, run).await?;
+    *transcript = opened;
+    let ws = &setting.ws;
 
     // A model often writes its reply beside its last lists and buttons, then
     // ends with an empty turn.

@@ -784,8 +784,9 @@ pub(super) enum Before {
     Older(Vec<Uuid>),
     /// The workspace's own copy of the synced item.
     Synced(Uuid),
-    /// The task it made more than `KNOWN_FOR` ago, still unfinished. Whatever
-    /// happened since is about that task.
+    /// The task it made, still unfinished, when that was more than `KNOWN_FOR`
+    /// ago or nobody knows whether something happened since. Whatever did is
+    /// about that task.
     Open(Uuid),
     /// The record it made.
     Done(Option<Uuid>),
@@ -813,7 +814,9 @@ struct Row {
     #[sqlx(json)]
     seen: Map<String, Value>,
     status: Option<String>,
-    /// Whether it made a task more than `KNOWN_FOR` ago that is unfinished.
+    /// Whether it made a task that is unfinished, and whether that was more
+    /// than `KNOWN_FOR` ago.
+    open: bool,
     long_open: bool,
 }
 
@@ -861,15 +864,19 @@ fn known(seen: &Map<String, Value>, reporter: &str, at: NaiveDateTime) -> bool {
     })
 }
 
-/// [`known`] for a mail that nobody says the time of, which is never taken
-/// for newer than what its service told: only the first such mail repeats
-/// that, as there too.
-fn known_undated(seen: &Map<String, Value>) -> bool {
-    let own = seen.get("gmail").and_then(Value::as_i64);
-    seen.iter()
-        .filter(|(service, _)| *service != "gmail")
-        .filter_map(|(_, seen)| seen.as_i64())
-        .any(|seen| own.is_none_or(|own| seen > own))
+/// Whether a mail that nobody says the time of may repeat what `seen` holds:
+/// it is the first one since its service told that.
+fn may_repeat(seen: &Map<String, Value>) -> bool {
+    let told = |own: i64| {
+        seen.iter()
+            .filter(|(service, _)| *service != "gmail")
+            .filter_map(|(_, seen)| seen.as_i64())
+            .any(|seen| seen > own)
+    };
+    match seen.get("gmail") {
+        None => told(i64::MIN),
+        Some(own) => own.as_i64().is_some_and(told),
+    }
 }
 
 /// Whether a change of `kind` about these items would tell the member
@@ -898,11 +905,19 @@ async fn before(
     });
     let unfinished = unfinished_sql("$5");
     let known_for = KNOWN_FOR.num_days();
+    let open = |more: &str| {
+        format!(
+            "(h.kind = 'task' AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = h.record_id \
+             AND t.status NOT IN ('done', 'wont_do'){more}))"
+        )
+    };
+    let long_open = open(&format!(
+        " AND t.created_at < $5 - interval '{known_for} days'"
+    ));
+    let open = open("");
     let query = format!(
         "SELECT h.ai_action_id, h.record_id, h.item, h.key, h.service, h.seen, a.status, \
-         (h.kind = 'task' AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = h.record_id \
-          AND t.status NOT IN ('done', 'wont_do') \
-          AND t.created_at < $5 - interval '{known_for} days')) AS long_open \
+         {open} AS open, {long_open} AS long_open \
          FROM handled_items h \
          LEFT JOIN ai_actions a ON a.id = h.ai_action_id \
          WHERE h.account_id = $1 AND h.user_id = $2 AND h.kind = $3 AND h.key = ANY($4) \
@@ -938,17 +953,21 @@ async fn before(
             // Two changes that share only a mail thread can be two jobs in it.
             older.extend(row.place.action.filter(|_| row.service != "gmail"));
         }
+        let undated = |k: &Named| !k.dated && k.reporter == "gmail";
+        let unsure = item.iter().any(undated);
         // One mail thread can ask for two things.
         let open = rows
             .iter()
-            .find(|r| r.long_open && r.service != "gmail")
+            .find(|r| {
+                r.service != "gmail" && (r.long_open || (unsure && r.open && may_repeat(&r.seen)))
+            })
             .and_then(|r| Some((r.place, r.place.record?)));
         let handled: HashSet<Vec<u8>> = rows.iter().map(|row| row.key.clone()).collect();
         let same = rows.into_iter().find(|row| {
-            item.iter().all(|k| match k.dated || k.reporter != "gmail" {
-                true => known(&row.seen, &k.reporter, k.activity_at),
+            item.iter().all(|k| match undated(k) {
                 // Among the keys is the message's own.
-                false => handled.contains(&k.key) || known_undated(&row.seen),
+                true => handled.contains(&k.key),
+                false => known(&row.seen, &k.reporter, k.activity_at),
             })
         });
         if let (None, Some((place, record))) = (&same, open) {
@@ -1353,7 +1372,10 @@ async fn handled(
     for (item, place) in about.items.iter().zip(places) {
         let Some(place) = place else { continue };
         for key in item {
-            let at = key.activity_at.and_utc().timestamp_millis();
+            // When a mail was read says nothing of when it came, and would
+            // hide what came between the two.
+            let at = (key.dated || key.reporter != "gmail")
+                .then(|| key.activity_at.and_utc().timestamp_millis());
             sqlx::query(
                 "INSERT INTO handled_items (account_id, user_id, key, kind, service, seen, \
                  expires_at, ai_action_id, record_id, item) \

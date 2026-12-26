@@ -35,6 +35,9 @@ const WAITS: &[&str] = &[
     super::merges::TAGS_MERGE,
 ];
 
+const NOT_ALLOWED: &str =
+    "Waits for you because this tool isn't allowed without asking (Settings › Integrations).";
+
 /// Whether a fixed step's change waits for the member although its
 /// workflow saves at once. Another service's tool does only when it may
 /// message people: the server cannot tell what the others change, and the
@@ -686,7 +689,11 @@ pub(super) async fn run(
                 held = why;
             }
             // A model calls a tool that needs no approval at once.
-            Rule::Allow => saves &= !tool.write || agent::saves_at_once(&tool),
+            Rule::Allow if step.saves && tool.write && !agent::saves_at_once(&tool) => {
+                saves = false;
+                held = tool.server.is_some().then(|| NOT_ALLOWED.to_string());
+            }
+            Rule::Allow => {}
         }
     }
     super::step::store_one(&mut conn, by.0, &tool).await;
