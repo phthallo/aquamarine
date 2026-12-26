@@ -663,16 +663,21 @@ impl Outside {
     /// What a call of `tool` reads.
     pub(super) fn of(tool: &Tool) -> Self {
         match tool.kind() {
-            Kind::ServiceRead(id) => Self {
-                services: BTreeSet::from([Uuid::from_u128(id)]),
-                ..Self::default()
-            },
+            Kind::ServiceRead(id) => Self::service(Uuid::from_u128(id)),
             Kind::Remote => Self {
                 server: true,
                 servers: tool.server.iter().map(|server| server.id).collect(),
                 ..Self::elsewhere()
             },
             _ => Self::elsewhere(),
+        }
+    }
+
+    /// What the listed reads of the connection `id` answer.
+    pub(super) fn service(id: Uuid) -> Self {
+        Self {
+            services: BTreeSet::from([id]),
+            ..Self::default()
         }
     }
 

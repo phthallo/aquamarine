@@ -60,11 +60,29 @@ pub(super) struct OwnTool {
     pub(super) description: &'static str,
     /// What the model may send, as JSON.
     pub(super) input_schema: &'static str,
-    /// The arguments a call may carry to the service.
+    /// The arguments a call may carry to the service, besides `PAGING`.
     pub(super) takes: &'static [&'static str],
-    /// The arguments every call adds, as JSON.
+    /// The arguments every call has unless it carries them itself, as JSON.
     pub(super) adds: &'static str,
 }
+
+/// A fixed read of what changed in a service, for a workflow's step "Get
+/// what's new" (`whats_new`). The model writes none of it.
+pub(super) struct News {
+    /// Names its position, with the service's key before it.
+    pub(super) key: &'static str,
+    /// The choice of the step's source that turns it on.
+    pub(super) choice: &'static str,
+    /// One of `reads`.
+    pub(super) tool: &'static str,
+    /// The fixed words of a search. The times, and what the member chose,
+    /// are added to them.
+    pub(super) query: &'static str,
+}
+
+/// What code sends to a read for a longer or sorted page. No schema has
+/// these, so no model does.
+const PAGING: &[&str] = &["pageSize", "perPage", "sort", "order"];
 
 /// Why a call of a service with its own tool list is refused.
 pub(super) const NOT_LISTED: &str = "Aquamarine doesn’t use this tool.";
@@ -84,6 +102,8 @@ pub(super) struct Service {
     pub(super) reads: &'static [Reads],
     /// Those of `reads` whose results the service forbids storing.
     pub(super) unstored: &'static [&'static str],
+    /// Empty for a service that "Get what's new" can't read.
+    pub(super) news: &'static [News],
     /// What always asks, named for the member.
     pub(super) asks: &'static [&'static str],
     /// Set for a service that messages people.
@@ -131,6 +151,7 @@ const fn registered(
         client: ClientKind::Registered,
         reads: &[],
         unstored: &[],
+        news: &[],
         asks: &[],
         sends: None,
         own: &[],
@@ -184,6 +205,7 @@ const SERVICES: &[Service] = &[
             "slack_search_channels",
             "slack_search_users",
         ],
+        news: &[],
         asks: &["Send messages"],
         sends: Some(&Sends {
             tool: "slack_send_message",
@@ -226,6 +248,12 @@ const SERVICES: &[Service] = &[
             },
         ],
         unstored: &["gmail_search_threads"],
+        news: &[News {
+            key: "inbox",
+            choice: "inbox",
+            tool: "gmail_search_threads",
+            query: "in:inbox",
+        }],
         asks: &["Save drafts"],
         sends: Some(&Sends {
             tool: "gmail_create_draft",
@@ -300,6 +328,35 @@ const SERVICES: &[Service] = &[
             },
         ],
         unstored: &[],
+        // Searches, because GitHub's notifications can't be read. One search
+        // finds issues or pull requests, not both, so with every choice on
+        // these are all the requests a run may make.
+        news: &[
+            News {
+                key: "reviews",
+                choice: "reviews",
+                tool: "github_search_pull_requests",
+                query: "is:open review-requested:@me",
+            },
+            News {
+                key: "mentions-issues",
+                choice: "mentions",
+                tool: "github_search_issues",
+                query: "mentions:@me",
+            },
+            News {
+                key: "mentions-pulls",
+                choice: "mentions",
+                tool: "github_search_pull_requests",
+                query: "mentions:@me",
+            },
+            News {
+                key: "assigned",
+                choice: "assigned",
+                tool: "github_search_issues",
+                query: "is:open assignee:@me",
+            },
+        ],
         asks: &["Comment", "Open and edit issues"],
         sends: None,
         // GitHub's server also has tools that merge, delete and push, so
@@ -641,14 +698,16 @@ impl Service {
         let (Some(own), Value::Object(mut arguments)) = (own, arguments) else {
             return Err(NOT_LISTED.into());
         };
-        if !arguments
-            .keys()
-            .all(|key| own.takes.contains(&key.as_str()))
-        {
+        if !arguments.keys().all(|key| {
+            own.takes.contains(&key.as_str())
+                || (self.only_reads(tool) && PAGING.contains(&key.as_str()))
+        }) {
             return Err(NOT_LISTED.into());
         }
         if let Ok(Value::Object(adds)) = serde_json::from_str(own.adds) {
-            arguments.extend(adds);
+            for (key, value) in adds {
+                arguments.entry(key).or_insert(value);
+            }
         }
         Ok((own.remote.to_string(), Value::Object(arguments)))
     }
@@ -855,6 +914,24 @@ mod tests {
             }
             for tool in service.reads.iter().flat_map(|r| r.tools) {
                 assert!(service.own.iter().any(|own| own.name == *tool), "{tool}");
+            }
+        }
+    }
+
+    #[test]
+    fn whats_new_reads_only_with_tools_that_need_no_answer() {
+        for service in SERVICES {
+            for news in service.news {
+                assert!(service.only_reads(news.tool), "{}", news.tool);
+            }
+        }
+        for own in SERVICES.iter().flat_map(|s| s.own) {
+            for extra in PAGING {
+                assert!(
+                    !own.input_schema.contains(&format!("\"{extra}\"")),
+                    "{}",
+                    own.name
+                );
             }
         }
     }
