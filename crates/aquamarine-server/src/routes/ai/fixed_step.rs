@@ -3,14 +3,15 @@
 //! in "Save at once" the step runs tools an AI run would leave waiting.
 //! The tools listed for the form, the check when a workflow is saved and the
 //! run all resolve a tool here, so they agree on what may be chosen.
+use aquamarine_core::labels::Rule;
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::executor::{self, Failure};
-use super::toolbox::{self, Tool, Wrong};
+use super::toolbox::{self, Tool, Toolbox, Wrong};
 use super::workspace::versions;
-use super::{actions, agent, servers};
+use super::{actions, agent, servers, whats_new};
 use crate::queue::boxed;
 use crate::routes::tasks::Ws;
 use crate::webhooks::Events;
@@ -365,13 +366,23 @@ pub(super) fn passes() -> Vec<Tool> {
 }
 
 /// `GET /workflows/tools`: the tools the member may choose for a fixed step
-/// in this workspace.
+/// in this workspace. "Get what's new" has no form yet, so only a member with
+/// a workflow that has it is shown it: that workflow's form then keeps it.
 pub(crate) async fn listed(
     conn: &mut PgConnection,
     account: Uuid,
     user: Uuid,
 ) -> Result<Vec<Value>, ApiError> {
-    Ok(tools(conn, account, user)
+    let whats_new: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM workflows WHERE account_id = $1 AND user_id = $2 \
+         AND steps @> jsonb_build_array(jsonb_build_object('tool', $3::text)))",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(whats_new::TOOL)
+    .fetch_one(&mut *conn)
+    .await?;
+    let mut listed: Vec<Value> = tools(conn, account, user)
         .await?
         .iter()
         .map(|tool| {
@@ -385,7 +396,11 @@ pub(crate) async fn listed(
                 "server_id": tool.server.as_ref().map(|server| server.id.to_string()),
             })
         })
-        .collect())
+        .collect();
+    if whats_new {
+        listed.push(whats_new::listed());
+    }
+    Ok(listed)
 }
 
 /// The tool a fixed step names, when `user` may run it now in `account`
@@ -496,6 +511,9 @@ pub(crate) async fn problem(
     if let Some(problem) = shape_problem(arguments) {
         return Ok(Some(problem));
     }
+    if tool == whats_new::TOOL {
+        return Ok(whats_new::problem(arguments));
+    }
     let Value::Object(arguments) = arguments else {
         return Ok(None);
     };
@@ -567,16 +585,26 @@ pub(super) struct Step {
     arguments: Value,
     saves: bool,
     servers: Vec<Uuid>,
+    /// For arguments that can hold outside text the run read, or what a model
+    /// made of it: the rules for a model's own call then.
+    rules: Option<Toolbox>,
 }
 
 impl Step {
     /// One of a workflow's tool steps, its arguments filled in.
-    pub(super) fn new(tool: String, arguments: Value, saves: bool, servers: Vec<Uuid>) -> Self {
+    pub(super) fn new(
+        tool: String,
+        arguments: Value,
+        saves: bool,
+        servers: Vec<Uuid>,
+        rules: Option<Toolbox>,
+    ) -> Self {
         Self {
             tool,
             arguments,
             saves,
             servers,
+            rules,
         }
     }
 }
@@ -615,6 +643,7 @@ pub(super) async fn of_run(
             .unwrap_or_else(|| json!({})),
         saves: row.try_get("saves")?,
         servers: row.try_get("remote_server_ids")?,
+        rules: None,
     })))
 }
 
@@ -622,9 +651,9 @@ pub(super) async fn of_run(
 /// answers the run's reply, or the error it failed with. The tool and its
 /// arguments are checked again first: the tool may be gone or take other
 /// arguments since the workflow was saved. The step then leaves one change.
-/// It stays proposed in "Ask me first", for a tool that [`waits`], and where
-/// only the app can save it; otherwise it is applied now, and the run fails
-/// when the tool does.
+/// It stays proposed in "Ask me first", for a tool that [`waits`], where the
+/// step's `rules` hold it, and where only the app can save it; otherwise it
+/// is applied now, and the run fails when the tool does.
 pub(super) async fn run(
     pool: &PgPool,
     by: (Uuid, Uuid, Uuid),
@@ -642,8 +671,26 @@ pub(super) async fn run(
             "{problem}. The tool changed since this step was saved."
         )));
     }
+    let mut saves = step.saves;
+    let mut held = None;
+    if let Some(rules) = &step.rules {
+        let verdict = rules.verdict(&tool, false);
+        let why = rules.reason(verdict);
+        match verdict.rule {
+            Rule::Block => {
+                let why = why.unwrap_or_else(|| "This run can't send anything out.".into());
+                return Ok(Err(format!("Not done. {why}")));
+            }
+            Rule::Ask => {
+                saves = false;
+                held = why;
+            }
+            // A model calls a tool that needs no approval at once.
+            Rule::Allow => saves &= !tool.write || agent::saves_at_once(&tool),
+        }
+    }
     super::step::store_one(&mut conn, by.0, &tool).await;
-    let (name, saves) = (tool.name.as_str(), step.saves);
+    let name = tool.name.as_str();
     if super::rule_passes::is_pass(name) {
         drop(conn);
         return boxed(|| super::rule_passes::run(pool, by, name, saves)).await;
@@ -692,7 +739,7 @@ pub(super) async fn run(
     } else {
         Vec::new()
     };
-    let done = boxed(|| record(pool, conn, by, &tool, args, saves, &ws)).await?;
+    let done = boxed(|| record_held(pool, conn, by, &tool, args, saves, &ws, None, held)).await?;
     // Only now, so that the older change still waits when this one fails.
     if done.is_ok() && !older.is_empty() {
         replace(pool, account, name, &older).await?;
@@ -741,6 +788,21 @@ pub(super) async fn record(
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn record_as(
     pool: &PgPool,
+    conn: sqlx::pool::PoolConnection<sqlx::Postgres>,
+    by: (Uuid, Uuid, Uuid),
+    tool: &Tool,
+    args: Map<String, Value>,
+    saves: bool,
+    ws: &Ws,
+    summary: Option<String>,
+) -> Result<Result<String, String>, ApiError> {
+    record_held(pool, conn, by, tool, args, saves, ws, summary, None).await
+}
+
+/// [`record_as`], for a change that waits because of `held`, if anything.
+#[allow(clippy::too_many_arguments)]
+async fn record_held(
+    pool: &PgPool,
     mut conn: sqlx::pool::PoolConnection<sqlx::Postgres>,
     by: (Uuid, Uuid, Uuid),
     tool: &Tool,
@@ -748,6 +810,7 @@ pub(super) async fn record_as(
     saves: bool,
     ws: &Ws,
     summary: Option<String>,
+    held: Option<String>,
 ) -> Result<Result<String, String>, ApiError> {
     let (_, user, account) = by;
     let tool = tool.clone();
@@ -782,6 +845,14 @@ pub(super) async fn record_as(
         tool.server.is_none() && toolbox::seals_note(&mut conn, account, &tool.name).await?;
     let args = Value::Object(args);
     let action = agent::propose(&mut conn, by, &tool, args, &summary, time::now(), None).await?;
+    if let Some(why) = held {
+        sqlx::query("UPDATE ai_actions SET wait_reason = $2 WHERE id = $1")
+            .bind(action)
+            .bind(&why)
+            .execute(&mut *conn)
+            .await?;
+        return Ok(Ok(format!("Waiting: {summary}. {why}")));
+    }
     if !saves || waits(&tool) {
         return Ok(Ok(format!("Waiting for you: {summary}.")));
     }

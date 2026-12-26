@@ -49,7 +49,7 @@ use super::workspace::versions::{self, Overwrite};
 use super::written::Written;
 use super::{
     actions, ask, executor, existing_records, extension_tools, fixed_step, left_off, mail,
-    meeting_notes, same_section, servers, sign_in_offer, step, workspace,
+    meeting_notes, same_section, servers, sign_in_offer, step, whats_new, workspace,
 };
 use crate::auth::Account;
 use crate::params;
@@ -383,7 +383,7 @@ fn drafts(context: &Map<String, Value>) -> bool {
 
 /// Changes a capture run saves at once. The rest can't be undone, or lose
 /// something, so they wait for the user.
-fn saves_at_once(tool: &toolbox::Tool) -> bool {
+pub(super) fn saves_at_once(tool: &toolbox::Tool) -> bool {
     tool.server.is_none() && !tool.deletes() && !WAITS.contains(&tool.name.as_str())
 }
 
@@ -734,7 +734,9 @@ async fn blame_sign_in(pool: &PgPool, user: Uuid, tool: &str, error: &str, at: &
 /// make one change set. A later step gets the earlier outputs through
 /// `{{step N}}`: a tool step's output is its line of the reply, an AI step's
 /// its reply. The first step that fails stops the run, with the outputs
-/// before it in the error, and `at` says which step that is.
+/// before it in the error, and `at` says which step that is. What "Get what's
+/// new" read goes to every AI step after it, after the step's own words, and
+/// never into a tool's arguments: only its count does.
 async fn run_steps(
     pool: &PgPool,
     run: &Run,
@@ -761,6 +763,9 @@ async fn run_steps(
         .unwrap_or_default();
     let by = (run.id, run.user_id, run.account_id);
     let mut outputs: Vec<String> = Vec::new();
+    let mut news: Option<String> = None;
+    // The first step, from 1, whose output can hold what the run read outside.
+    let mut outside_since: Option<usize> = None;
     let failed = workflow_steps::stopped;
     for step in steps {
         still_running(pool, run.id).await?;
@@ -769,12 +774,53 @@ async fn run_steps(
             steps: Some(steps.len()),
             ..RunFailure::default()
         };
+        // What the steps before it read is marked on the run's row.
+        let context: Value = sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1")
+            .bind(run.id)
+            .fetch_one(pool)
+            .await?;
+        let context = context.as_object().cloned().unwrap_or_default();
+        if outside_since.is_none() && Outside::of_context(&context).any() {
+            outside_since = Some(outputs.len().max(1));
+        }
         let output = match step {
+            WorkflowStep::Tool { tool, arguments } if tool == whats_new::TOOL => {
+                at.tool = failure::name(tool);
+                let workflow = run
+                    .workflow_id
+                    .ok_or(Stop::Broken("the step has no workflow"))?;
+                let by = sources::By {
+                    run: run.id,
+                    user: run.user_id,
+                    account: run.account_id,
+                };
+                match boxed(|| whats_new::read(pool, by, workflow, arguments)).await? {
+                    whats_new::Read::New { said, items } => {
+                        news = Some(items);
+                        said
+                    }
+                    whats_new::Read::Ended(reply) => return Ok((reply, None)),
+                    whats_new::Read::Failed { message, sign_in } => {
+                        if let Some(service) = sign_in {
+                            at.cause = Some(Cause::SignIn);
+                            at.service = Some(service.to_string());
+                        }
+                        return Err(Stop::Provider(failed(&outputs, &message)));
+                    }
+                }
+            }
             WorkflowStep::Tool { tool, arguments } => {
                 at.tool = failure::name(tool);
+                let steered = outside_since
+                    .is_some_and(|first| workflow_steps::uses_output_since(arguments, first));
+                let rules = match steered {
+                    true => Some(boxed(|| step_rules(pool, run, context)).await?),
+                    false => None,
+                };
                 let arguments = workflow_steps::fill(arguments, &outputs);
                 let saves = saves || notifies_now(&run.context, tool);
-                let step = fixed_step::Step::new(tool.clone(), arguments, saves, servers.clone());
+                let step =
+                    fixed_step::Step::new(tool.clone(), arguments, saves, servers.clone(), rules);
                 match boxed(|| fixed_step::run(pool, by, step)).await {
                     Ok(Ok(reply)) => reply,
                     Ok(Err(message)) => {
@@ -789,19 +835,21 @@ async fn run_steps(
                 }
             }
             WorkflowStep::Ai { instructions } => {
-                // What the steps before it read is marked on the run's row.
-                let context: Value =
-                    sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1")
-                        .bind(run.id)
-                        .fetch_one(pool)
-                        .await?;
+                let given = match &news {
+                    Some(items) if run.prompt.is_empty() => items.clone(),
+                    Some(items) => format!("{}\n\n{items}", run.prompt),
+                    None => run.prompt.clone(),
+                };
                 let step_run = Run {
-                    prompt: workflow_steps::ai_text(preamble, instructions, &outputs, &run.prompt),
-                    context: context.as_object().cloned().unwrap_or_default(),
+                    prompt: workflow_steps::ai_text(preamble, instructions, &outputs, &given),
+                    context,
                     ..run.clone()
                 };
                 let mut turns = Vec::new();
                 let done = boxed(|| drive(pool, &step_run, &mut turns, shown, &mut at.tool)).await;
+                if let Some(items) = &news {
+                    whats_new::forget(&mut turns, items);
+                }
                 transcript.extend(turns);
                 match done {
                     Ok((reply, _)) => reply,
@@ -822,6 +870,23 @@ async fn run_steps(
         outputs.push(output);
     }
     Ok((workflow_steps::reply(&outputs), None))
+}
+
+/// The tools a model would have in `run` with this `context`, which hold a
+/// tool step to the rules for its calls.
+async fn step_rules(
+    pool: &PgPool,
+    run: &Run,
+    context: Map<String, Value>,
+) -> Result<Toolbox, Stop> {
+    let mut conn = pool.acquire().await?;
+    let run = Run {
+        context,
+        ..run.clone()
+    };
+    let (setting, author) = setting(&mut conn, pool, &run).await?;
+    let (tools, _) = prepare(&mut conn, &run, author, setting.ws.zone, None).await?;
+    Ok(tools)
 }
 
 /// The error a stopped run is saved with; none for a run the user stopped.
@@ -885,7 +950,8 @@ async fn end(
     let finished = sqlx::query(
         "UPDATE ai_runs SET transcript = $2, status = $3, reply = COALESCE($4, reply), \
          question = COALESCE($5, question), error = $6, updated_at = $7, \
-         blocks = $8, context = context - 'device_note_reads', read_service = $9, \
+         blocks = $8, context = context - 'device_note_reads', \
+         read_service = $9 OR context ? 'whats_new', \
          failure = $10 WHERE id = $1 AND status = 'running'",
     )
     .bind(id)
@@ -907,6 +973,7 @@ async fn end(
             workflows::retry_later(&mut tx, id).await?;
         }
         workflows::ended(&mut tx, id).await?;
+        whats_new::ended(&mut tx, id).await?;
     }
     let followed = if finished && status == RunStatus::Done {
         journal_runs::ended(&mut tx, id).await?
@@ -2253,7 +2320,7 @@ async fn keyed_reads(
 }
 
 /// Stops the run when the user cancelled it.
-async fn still_running(pool: &PgPool, id: Uuid) -> Result<(), Stop> {
+pub(super) async fn still_running(pool: &PgPool, id: Uuid) -> Result<(), Stop> {
     let status: Option<RunStatus> = sqlx::query_scalar("SELECT status FROM ai_runs WHERE id = $1")
         .bind(id)
         .fetch_optional(pool)

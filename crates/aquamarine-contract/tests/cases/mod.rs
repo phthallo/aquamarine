@@ -63,6 +63,7 @@ mod tasks;
 mod thinking;
 mod view_feeds;
 mod web;
+mod whats_new;
 mod workflow_notices;
 mod workflow_requests;
 mod workflow_versions;
@@ -150,6 +151,7 @@ pub fn all() -> Vec<Case> {
         services::CASES,
         sync_retries::CASES,
         thinking::CASES,
+        whats_new::CASES,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().copied())

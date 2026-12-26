@@ -123,6 +123,15 @@ pub fn model_output_reaches_tool(steps: &[Step]) -> bool {
     false
 }
 
+/// Whether `arguments` use the output of step `first`, counted from 1, or of
+/// a later one.
+pub fn uses_output_since(arguments: &Value, first: usize) -> bool {
+    strings(arguments)
+        .into_iter()
+        .flat_map(references)
+        .any(|step| step >= first)
+}
+
 /// The step numbers `text` refers to with `{{step N}}`, counted from 1.
 pub fn references(text: &str) -> Vec<usize> {
     tokens(text).into_iter().map(|(_, _, n)| n).collect()
@@ -330,6 +339,14 @@ mod tests {
         assert!(model_output_reaches_tool(&read(
             json!([tool_first, ai, { "kind": "tool", "tool": "tasks_create", "arguments": { "title": "{{step 1}}" } }])
         )));
+    }
+
+    #[test]
+    fn an_argument_at_any_depth_uses_an_output_since_a_step() {
+        let arguments = json!({ "title": "{{step 1}}", "tags": ["x", { "name": "{{ step 3 }}" }] });
+        assert!(uses_output_since(&arguments, 3));
+        assert!(!uses_output_since(&arguments, 4));
+        assert!(!uses_output_since(&json!({ "title": "Step 3" }), 1));
     }
 
     #[test]

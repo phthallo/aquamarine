@@ -397,6 +397,12 @@ impl Stored {
         tokens.get("user_id")?.as_str().map(str::to_string)
     }
 
+    /// Which sign-in the connection has, so that a run can tell that the
+    /// member signed in again, maybe with another account.
+    pub(super) fn signed_in_at(&self) -> Option<&str> {
+        self.account.as_ref()?["signed_in_at"].as_str()
+    }
+
     /// `oauth_provider` over the stored tokens and client information.
     fn oauth_provider(&self) -> oauth::Provider {
         let read = |stored: &Option<String>| {

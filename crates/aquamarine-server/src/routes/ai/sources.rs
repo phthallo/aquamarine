@@ -1,6 +1,6 @@
 //! Which thing in a connected service a link or a mail is about, so that a
 //! GitHub mention and GitHub's mail about it count as one.
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use base64::Engine;
@@ -110,7 +110,7 @@ impl Key {
                 ["app", "task", task, ..] => task.rsplit('-').next()?.to_string(),
                 _ => return None,
             };
-            return plain(&id).then(|| Self::new("todoist", id));
+            return plain(&id, ID).then(|| Self::new("todoist", id));
         }
         if host == "calendar.google.com"
             || (host == "google.com" && path.first() == Some(&"calendar"))
@@ -129,7 +129,7 @@ impl Key {
         }
         if host == "mail.google.com" {
             let thread = url.fragment()?.rsplit('/').next()?;
-            return (thread.len() >= 16 && plain(thread)).then(|| Self::mail(thread));
+            return (thread.len() >= 16 && plain(thread, ID)).then(|| Self::mail(thread));
         }
         None
     }
@@ -137,34 +137,44 @@ impl Key {
     /// A message's thread, or the message itself when it started none.
     pub(super) fn slack(channel: &str, thread: &str) -> Option<Self> {
         let (seconds, rest) = thread.split_once('.')?;
-        (plain(channel) && number(seconds) && number(rest))
+        (plain(channel, ID) && number(seconds) && number(rest))
             .then(|| Self::new("slack", format!("{channel}:{thread}")))
     }
 
     /// One occurrence of a repeating event has an id of its own, which ends
     /// in its first start.
     pub(super) fn event(id: &str) -> Option<Self> {
-        plain(id).then(|| Self::new("google_calendar", id))
+        plain(id, EVENT).then(|| Self::new("google_calendar", id))
     }
 }
 
+/// The most characters of a GitHub owner and repository, of a label in a
+/// host name, which a Jira site is, and of a Google Calendar event's id.
+const OWNER: usize = 39;
+const REPOSITORY: usize = 100;
+const SITE: usize = 63;
+const EVENT: usize = 1_024;
+/// More than any other id or number of these services has.
+const ID: usize = 64;
+const DIGITS: usize = 20;
+
 fn number(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+    (1..=DIGITS).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn plain(id: &str) -> bool {
-    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+fn plain(id: &str, most: usize) -> bool {
+    (1..=most).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn named(name: &str) -> bool {
-    !name.is_empty()
+fn named(name: &str, most: usize) -> bool {
+    (1..=most).contains(&name.len())
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
 fn github(owner: &str, repo: &str, issue: &str) -> Option<Key> {
-    (named(owner) && named(repo) && number(issue)).then(|| {
+    (named(owner, OWNER) && named(repo, REPOSITORY) && number(issue)).then(|| {
         Key::new(
             "github",
             format!("{owner}/{repo}#{issue}").to_ascii_lowercase(),
@@ -175,7 +185,7 @@ fn github(owner: &str, repo: &str, issue: &str) -> Option<Key> {
 /// An issue such as ENG-12 of one Linear workspace or Jira site.
 fn tracked(service: &'static str, site: &str, issue: &str) -> Option<Key> {
     let (team, count) = issue.rsplit_once('-')?;
-    (named(site) && plain(team) && number(count))
+    (named(site, SITE) && plain(team, ID) && number(count))
         .then(|| Key::new(service, format!("{site}/{issue}").to_ascii_lowercase()))
 }
 
@@ -261,6 +271,21 @@ pub(super) struct Report {
     reporter: &'static str,
     /// When something last happened to it, if the answer says.
     at: Option<NaiveDateTime>,
+}
+
+impl Report {
+    pub(super) fn new(reporter: &'static str, keys: Vec<Key>, at: Option<NaiveDateTime>) -> Self {
+        Self {
+            keys,
+            invited: None,
+            reporter,
+            at,
+        }
+    }
+
+    pub(super) fn keys(&self) -> &[Key] {
+        &self.keys
+    }
 }
 
 /// The most items kept of one answer.
@@ -396,7 +421,7 @@ fn items(service: &'static str, answer: &Value, found: &mut Vec<Report>) {
 
 /// A mail thread, which is also about the item that its newest message names
 /// when a service sent it.
-fn of_thread(thread: &Value) -> Option<Report> {
+pub(super) fn of_thread(thread: &Value) -> Option<Report> {
     let newest = mail::newest(thread)?;
     let mut keys = vec![Key::mail(&newest.thread)];
     keys.extend(of_message(&newest.address, &newest.subject, &newest.body));
@@ -502,6 +527,33 @@ async fn keep(conn: &mut PgConnection, by: By, report: Report) -> Result<(), sql
     Ok(())
 }
 
+/// Which of `keys` "Get what's new" gave earlier runs of `workflow`, by hash:
+/// `true` for a run that ended well. Of a run that broke that is only what it
+/// made a change about, as the change is still there.
+pub(super) async fn given(
+    conn: &mut PgConnection,
+    by: By,
+    workflow: Uuid,
+    keys: &[&Key],
+) -> Result<HashMap<Vec<u8>, bool>, sqlx::Error> {
+    let hashes: Vec<Vec<u8>> = keys.iter().map(|key| hashed(by.user, key)).collect();
+    let given: Vec<(Vec<u8>, bool)> = sqlx::query_as(
+        "SELECT key, bool_or(well) FROM (\
+          SELECT key, true AS well FROM workflow_given WHERE workflow_id = $1 \
+          UNION ALL SELECT h.key, false FROM handled_items h \
+          JOIN ai_actions a ON a.id = h.ai_action_id JOIN ai_runs r ON r.id = a.ai_run_id \
+          WHERE r.workflow_id = $1 AND r.id <> $2 AND r.status <> 'done' \
+          AND NOT r.context ? 'replay' AND a.status NOT IN ('failed', 'replaced')) AS known \
+         WHERE key = ANY($3) GROUP BY key",
+    )
+    .bind(workflow)
+    .bind(by.run)
+    .bind(&hashes)
+    .fetch_all(conn)
+    .await?;
+    Ok(given.into_iter().collect())
+}
+
 /// What a change makes: a task and a notification about one item are not
 /// repeats of each other.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -587,7 +639,10 @@ struct Named {
     key: Vec<u8>,
     service: String,
     reporter: String,
+    /// When it was read, if no answer said when something happened.
     activity_at: NaiveDateTime,
+    /// Whether an answer said so.
+    dated: bool,
     record_type: Option<String>,
     record_id: Option<Uuid>,
 }
@@ -675,6 +730,7 @@ pub(super) async fn about(
         let found: Vec<Named> = sqlx::query_as(
             "SELECT s.key, s.service, s.reporter, \
              COALESCE(MAX(s.activity_at), MAX(s.read_at)) AS activity_at, \
+             COUNT(s.activity_at) > 0 AS dated, \
              MAX(s.record_type) AS record_type, (array_agg(s.record_id) \
               FILTER (WHERE s.record_id IS NOT NULL))[1] AS record_id \
              FROM ai_run_sources s WHERE s.named = $2 AND s.ai_run_id IN (\
@@ -728,6 +784,9 @@ pub(super) enum Before {
     Older(Vec<Uuid>),
     /// The workspace's own copy of the synced item.
     Synced(Uuid),
+    /// The task it made more than `KNOWN_FOR` ago, still unfinished. Whatever
+    /// happened since is about that task.
+    Open(Uuid),
     /// The record it made.
     Done(Option<Uuid>),
     Dismissed,
@@ -749,10 +808,24 @@ struct Place {
 struct Row {
     #[sqlx(flatten)]
     place: Place,
+    key: Vec<u8>,
     service: String,
     #[sqlx(json)]
     seen: Map<String, Value>,
     status: Option<String>,
+    /// Whether it made a task more than `KNOWN_FOR` ago that is unfinished.
+    long_open: bool,
+}
+
+/// SQL for whether what the row `h` of `handled_items` made still exists and
+/// is unfinished at `now`.
+fn unfinished_sql(now: &str) -> String {
+    format!(
+        "((h.kind = 'task' AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = h.record_id \
+          AND t.status NOT IN ('done', 'wont_do'))) \
+         OR (h.kind = 'event' AND EXISTS (SELECT 1 FROM calendar_events e \
+          WHERE e.id = h.record_id AND (e.ends_at > {now} OR e.recurrence IS NOT NULL))))"
+    )
 }
 
 /// What [`before`] found.
@@ -788,6 +861,17 @@ fn known(seen: &Map<String, Value>, reporter: &str, at: NaiveDateTime) -> bool {
     })
 }
 
+/// [`known`] for a mail that nobody says the time of, which is never taken
+/// for newer than what its service told: only the first such mail repeats
+/// that, as there too.
+fn known_undated(seen: &Map<String, Value>) -> bool {
+    let own = seen.get("gmail").and_then(Value::as_i64);
+    seen.iter()
+        .filter(|(service, _)| *service != "gmail")
+        .filter_map(|(_, seen)| seen.as_i64())
+        .any(|seen| own.is_none_or(|own| seen > own))
+}
+
 /// Whether a change of `kind` about these items would tell the member
 /// something twice. One item with something new is enough to go on.
 async fn before(
@@ -812,12 +896,17 @@ async fn before(
     let made = kind.table().map_or("false".to_string(), |table| {
         format!("EXISTS (SELECT 1 FROM {table} t WHERE t.id = h.record_id)")
     });
+    let unfinished = unfinished_sql("$5");
+    let known_for = KNOWN_FOR.num_days();
     let query = format!(
-        "SELECT h.ai_action_id, h.record_id, h.item, h.service, h.seen, a.status \
+        "SELECT h.ai_action_id, h.record_id, h.item, h.key, h.service, h.seen, a.status, \
+         (h.kind = 'task' AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = h.record_id \
+          AND t.status NOT IN ('done', 'wont_do') \
+          AND t.created_at < $5 - interval '{known_for} days')) AS long_open \
          FROM handled_items h \
          LEFT JOIN ai_actions a ON a.id = h.ai_action_id \
          WHERE h.account_id = $1 AND h.user_id = $2 AND h.kind = $3 AND h.key = ANY($4) \
-         AND h.expires_at > $5 AND (a.status NOT IN ('failed', 'replaced') \
+         AND (h.expires_at > $5 OR {unfinished}) AND (a.status NOT IN ('failed', 'replaced') \
           OR (h.ai_action_id IS NULL AND {made})) \
          ORDER BY h.expires_at DESC"
     );
@@ -849,10 +938,24 @@ async fn before(
             // Two changes that share only a mail thread can be two jobs in it.
             older.extend(row.place.action.filter(|_| row.service != "gmail"));
         }
+        // One mail thread can ask for two things.
+        let open = rows
+            .iter()
+            .find(|r| r.long_open && r.service != "gmail")
+            .and_then(|r| Some((r.place, r.place.record?)));
+        let handled: HashSet<Vec<u8>> = rows.iter().map(|row| row.key.clone()).collect();
         let same = rows.into_iter().find(|row| {
-            item.iter()
-                .all(|k| known(&row.seen, &k.reporter, k.activity_at))
+            item.iter().all(|k| match k.dated || k.reporter != "gmail" {
+                true => known(&row.seen, &k.reporter, k.activity_at),
+                // Among the keys is the message's own.
+                false => handled.contains(&k.key) || known_undated(&row.seen),
+            })
         });
+        if let (None, Some((place, record))) = (&same, open) {
+            places.push(Some(place));
+            quiet = Before::Open(record);
+            continue;
+        }
         places.push(same.as_ref().map(|row| row.place));
         match same {
             None => news = true,
@@ -1066,6 +1169,10 @@ async fn checked(
         )),
         Before::Synced(id) => Some(format!(
             "This item is already in the workspace as record {id}."
+        )),
+        Before::Open(id) => Some(format!(
+            "The person already has this item as task {id}, which is still open. If what happened \
+             since matters, change that task."
         )),
         Before::Done(_) if kind == Kind::Notice => {
             Some("The person was already told about this item, and nothing new happened.".into())
@@ -1319,10 +1426,14 @@ pub(crate) async fn forget(
 
 pub(crate) async fn clean_up(pool: &PgPool) -> Result<(), sqlx::Error> {
     let now = time::now();
-    sqlx::query("DELETE FROM handled_items WHERE expires_at < $1")
-        .bind(now)
-        .execute(pool)
-        .await?;
+    // Something can still happen to an item whose task is open, however old.
+    let unfinished = unfinished_sql("$1");
+    sqlx::query(&format!(
+        "DELETE FROM handled_items h WHERE h.expires_at < $1 AND NOT {unfinished}"
+    ))
+    .bind(now)
+    .execute(pool)
+    .await?;
     sqlx::query(
         "DELETE FROM ai_run_sources s USING ai_runs r WHERE r.id = s.ai_run_id \
          AND r.updated_at < $1",
@@ -1415,6 +1526,36 @@ mod tests {
             for address in addresses {
                 assert_eq!(Key::of_link(&address), Some(Key::new(service, id)), "{address}");
             }
+        }
+    }
+
+    #[test]
+    fn a_name_longer_than_its_service_allows_gives_no_key() {
+        let of = |owner: usize, repo: usize, number: usize| {
+            let (owner, repo) = ("a".repeat(owner), "b".repeat(repo));
+            let number = "1".repeat(number);
+            let subject = format!("[{owner}/{repo}] x (PR #{number})");
+            let link = format!("https://github.com/{owner}/{repo}/pull/{number}");
+            let mailed = of_message("sam@github.com", &subject, "");
+            assert_eq!(mailed, Key::of_link(&link));
+            mailed.is_some()
+        };
+        assert!(of(39, 100, 20));
+        assert!(!of(40, 1, 1) && !of(1, 101, 1) && !of(1, 1, 21));
+        let long = "a".repeat(18_000);
+        for link in [
+            format!("https://linear.app/{long}/issue/ENG-1"),
+            format!("https://linear.app/studio/issue/{long}-1"),
+            format!("https://studio.atlassian.net/browse/{long}-1"),
+            format!("https://studio.slack.com/archives/{long}/p1766350000000100"),
+            format!("https://app.todoist.com/app/task/{long}"),
+            format!("https://mail.google.com/mail/u/0/#inbox/{long}"),
+            format!(
+                "https://www.google.com/calendar/event?eid={}",
+                URL_SAFE_NO_PAD.encode(&long)
+            ),
+        ] {
+            assert_eq!(Key::of_link(&link), None, "{}", &link[..60]);
         }
     }
 

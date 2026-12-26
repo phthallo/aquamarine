@@ -1793,7 +1793,7 @@ fn stub_documents(port: u16) -> (&'static str, &'static str) {
     (prm.leak(), auth.leak())
 }
 
-fn oauth_stub(
+pub(super) fn oauth_stub(
     port: u16,
 ) -> impl Fn(&super::settings::Delivery, usize) -> (u16, &'static str) + Send + 'static {
     let (prm, auth) = stub_documents(port);
@@ -2005,7 +2005,7 @@ fn expiring_stub(
 }
 
 /// Signs the member in to server `id`, whose address is an [`oauth_stub`].
-fn sign_in_to(ws: &Workspace, id: &str) -> Outcome {
+pub(super) fn sign_in_to(ws: &Workspace, id: &str) -> Outcome {
     use super::integrations::{Jar, browse, location, query_param, redirects_to_path};
 
     let url = ws.post(&format!("/ai/servers/{id}/sign_in"), json!({}))?;

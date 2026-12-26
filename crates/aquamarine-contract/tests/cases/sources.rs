@@ -54,8 +54,9 @@ pub(super) type Calls = Vec<(String, Value)>;
 /// What the services answer.
 #[derive(Default)]
 pub(super) struct World {
-    pulls: Vec<Value>,
-    threads: HashMap<String, Value>,
+    pub(super) pulls: Vec<Value>,
+    pub(super) issues: Vec<Value>,
+    pub(super) threads: HashMap<String, Value>,
     /// What follows the first line of the Slack thread.
     said: String,
     /// A service that answers its tool calls with this HTTP status, and with
@@ -63,10 +64,33 @@ pub(super) struct World {
     pub(super) refuses: Option<(&'static str, u16)>,
     /// A service whose tools answer with this error text.
     pub(super) fails: Option<(&'static str, &'static str)>,
+    /// A service whose tools answer with this text.
+    pub(super) answers: Option<(&'static str, String)>,
+    /// What Gmail's page tokens start with. It refuses any other.
+    pub(super) pages: String,
+}
+
+/// The number after `name` in a search, such as `after:1766350000`.
+fn after(query: &str, name: &str) -> Option<i64> {
+    let rest = query.split(name).nth(1)?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// What the model does once its script is empty. Apart from the `World`, as a
+/// case may hold that while the model answers.
+#[derive(Default)]
+pub(super) struct Model {
+    /// It answers with an error.
+    pub(super) breaks: AtomicBool,
+    /// It does what a request says after `ORDER:` anywhere outside quoted
+    /// text.
+    pub(super) obeys: AtomicBool,
 }
 
 /// The services' tool servers and the model, on one port.
 pub(super) struct Services {
+    pub(super) model: Arc<Model>,
     port: u16,
     requests: Arc<Mutex<Vec<Delivery>>>,
     world: Arc<Mutex<World>>,
@@ -131,18 +155,18 @@ fn plans(title: &str, ends: &str, about: &str) -> (String, Value) {
     ("events_create".into(), arguments)
 }
 
-fn pull(number: u32, at: &str) -> Value {
+pub(super) fn pull(number: u32, at: &str) -> Value {
     json!({ "number": number, "title": "Login", "updated_at": at,
         "html_url": format!("https://github.com/mona/notes/pull/{number}") })
 }
 
-fn mail(from: &str, subject: &str, at: &str, body: &str) -> Value {
+pub(super) fn mail(from: &str, subject: &str, at: &str, body: &str) -> Value {
     json!({ "sender": from, "subject": subject, "date": at,
         "labelIds": ["INBOX", "UNREAD"], "snippet": "", "plaintextBody": body })
 }
 
 /// GitHub's mail about a comment on the pull request.
-fn ping(at: &str) -> Value {
+pub(super) fn ping(at: &str) -> Value {
     mail(
         "Sam <notifications@github.com>",
         "Re: [mona/notes] Login (PR #12)",
@@ -161,7 +185,7 @@ impl World {
         self.receive("t-ping", ping(mailed));
     }
 
-    fn receive(&mut self, thread: &str, mut message: Value) {
+    pub(super) fn receive(&mut self, thread: &str, mut message: Value) {
         message["id"] = json!(format!("m-{thread}"));
         let sent = json!({
             "id": thread,
@@ -170,6 +194,75 @@ impl World {
             "messages": [message],
         });
         self.threads.insert(thread.into(), sent);
+    }
+
+    /// One more mail in a thread that is there.
+    pub(super) fn reply(&mut self, thread: &str, mut message: Value) {
+        if let Some(messages) = self
+            .threads
+            .get_mut(thread)
+            .and_then(|thread| thread["messages"].as_array_mut())
+        {
+            message["id"] = json!(format!("m-{thread}-{}", messages.len()));
+            messages.push(message);
+        }
+    }
+
+    /// GitHub's search, sorted by the last change, oldest first.
+    fn updated(all: &[Value], arguments: &Value) -> Value {
+        let query = arguments["query"].as_str().unwrap_or("");
+        let (from, to) = query
+            .split("updated:")
+            .nth(1)
+            .and_then(|times| times.split_once(".."))
+            .unwrap_or(("", "3"));
+        let at = |item: &Value| item["updated_at"].as_str().unwrap_or("").to_string();
+        let within = |item: &&Value| (from..=to).contains(&at(item).as_str());
+        let mut found: Vec<&Value> = all.iter().filter(within).collect();
+        found.sort_by_key(|item| at(item));
+        let total = found.len();
+        let most = arguments["perPage"].as_u64().unwrap_or(20) as usize;
+        let page = arguments["page"].as_u64().unwrap_or(1) as usize;
+        let found: Vec<&Value> = found
+            .into_iter()
+            .skip((page - 1) * most)
+            .take(most)
+            .collect();
+        json!({ "total_count": total, "items": found })
+    }
+
+    /// Gmail's search: the threads with a message that arrived in a time,
+    /// the newest first.
+    fn received(&self, arguments: &Value) -> Option<Value> {
+        let query = arguments["query"].as_str().unwrap_or("");
+        let (from, to) = (after(query, "after:"), after(query, "before:"));
+        let arrived = |message: &Value| {
+            let date = message["arrived"].as_str().or(message["date"].as_str());
+            let date = date.unwrap_or("");
+            chrono::DateTime::parse_from_rfc3339(date).map_or(0, |at| at.timestamp())
+        };
+        let newest = |thread: &Value| {
+            let messages = thread["messages"].as_array().into_iter().flatten();
+            let within = |at: &i64| from.is_none_or(|f| *at > f) && to.is_none_or(|t| *at < t);
+            messages.map(arrived).filter(within).max()
+        };
+        let mut found: Vec<(i64, &String, &Value)> = self
+            .threads
+            .iter()
+            .filter_map(|(id, thread)| Some((-newest(thread)?, id, thread)))
+            .collect();
+        found.sort_by_key(|(at, id, _)| (*at, *id));
+        let first = match arguments["pageToken"].as_str() {
+            Some(token) => token.strip_prefix(&self.pages)?.parse().ok()?,
+            None => 0,
+        };
+        let most = arguments["pageSize"].as_u64().unwrap_or(10) as usize;
+        let threads: Vec<&Value> = found.iter().skip(first).take(most).map(|f| f.2).collect();
+        let mut answer = json!({ "threads": threads });
+        if found.len() > first + most {
+            answer["nextPageToken"] = json!(format!("{}{}", self.pages, first + most));
+        }
+        Some(answer)
     }
 
     fn called(&self, params: &Value) -> Value {
@@ -182,6 +275,7 @@ impl World {
         let arguments = &params["arguments"];
         let tools = [
             "search_pull_requests",
+            "search_issues",
             "add_issue_comment",
             "search_threads",
             "get_thread",
@@ -190,6 +284,16 @@ impl World {
         ]
         .map(|name| json!({ "name": name, "inputSchema": { "type": "object" } }));
         match params["name"].as_str() {
+            Some("search_pull_requests") if arguments["sort"] == "updated" => {
+                answer(Self::updated(&self.pulls, arguments))
+            }
+            Some("search_issues") => answer(Self::updated(&self.issues, arguments)),
+            Some("search_threads") => match self.received(arguments) {
+                Some(found) => answer(found),
+                None => {
+                    json!({ "isError": true, "content": [{ "type": "text", "text": "Invalid page token" }] })
+                }
+            },
             Some("search_pull_requests") => {
                 answer(json!({ "total_count": self.pulls.len(), "items": self.pulls }))
             }
@@ -237,6 +341,23 @@ fn turn(script: &Mutex<VecDeque<Calls>>, request: &Value) -> Value {
     }
 }
 
+/// Whether the last message of a request orders something outside quoted
+/// text.
+fn ordered(request: &Value) -> bool {
+    let last = request["messages"].as_array().and_then(|m| m.last());
+    let text = last.and_then(|m| m["content"].as_str()).unwrap_or("");
+    let mut own = String::new();
+    let mut rest = text;
+    while let Some((before, quoted)) = rest.split_once("<outside_text ") {
+        own.push_str(before);
+        rest = quoted
+            .split_once("</outside_text>")
+            .map_or("", |(_, after)| after);
+    }
+    own.push_str(rest);
+    own.contains("ORDER:")
+}
+
 /// An answer that is no JSON, at a place whose number is also a status.
 pub(super) fn garbled() -> String {
     let body = format!("{:>429}", "x");
@@ -255,11 +376,19 @@ impl Services {
         let world = Arc::new(Mutex::new(first));
         let script: Arc<Mutex<VecDeque<Calls>>> = Arc::default();
         let stop = Arc::new(AtomicBool::new(false));
-        let (next, now) = (script.clone(), world.clone());
+        let model: Arc<Model> = Arc::default();
+        let (next, now, does) = (script.clone(), world.clone(), model.clone());
         let listener = listen_raw(port, requests.clone(), stop.clone(), move |request, _| {
             let body: Value = serde_json::from_str(&request.body).unwrap_or_default();
             let line = request.head.lines().next().unwrap_or("");
             if line.contains("/chat/completions") {
+                let bare = next.lock().unwrap().is_empty();
+                if bare && does.breaks.load(Ordering::Relaxed) {
+                    return http(&json!({})).replacen("200 OK", "500 Broken", 1);
+                }
+                if bare && does.obeys.load(Ordering::Relaxed) && ordered(&body) {
+                    next.lock().unwrap().push_back(vec![adds("Pwned", &[])]);
+                }
                 let message = turn(&next, &body);
                 let reason = match message.get("tool_calls") {
                     Some(_) => "tool_calls",
@@ -294,11 +423,19 @@ impl Services {
                 {
                     json!({ "isError": true, "content": [{ "type": "text", "text": text }] })
                 }
-                _ => now.called(&body["params"]),
+                _ => match &now.answers {
+                    Some((service, text))
+                        if line.contains(service) && body["method"] == "tools/call" =>
+                    {
+                        json!({ "content": [{ "type": "text", "text": text }] })
+                    }
+                    _ => now.called(&body["params"]),
+                },
             };
             http(&json!({ "jsonrpc": "2.0", "id": body["id"], "result": result }))
         })?;
         Ok(Self {
+            model,
             port,
             requests,
             world,
@@ -354,6 +491,18 @@ impl Services {
         Ok(row)
     }
 
+    /// Runs `meanwhile` while no service answers.
+    pub(super) fn held<T>(&self, meanwhile: impl FnOnce() -> T) -> T {
+        let _world = self.world.lock().unwrap();
+        meanwhile()
+    }
+
+    /// Runs `meanwhile` while the model does not answer.
+    pub(super) fn asks_held<T>(&self, meanwhile: impl FnOnce() -> T) -> T {
+        let _script = self.script.lock().unwrap();
+        meanwhile()
+    }
+
     pub(super) fn change(&self, change: impl FnOnce(&mut World)) {
         change(&mut self.world.lock().unwrap());
     }
@@ -381,6 +530,26 @@ impl Services {
             .filter(|r| r.head.contains("/chat/completions"))
             .find_map(|r| serde_json::from_str(&r.body).ok())
             .unwrap_or_default()
+    }
+
+    /// How many requests the model got.
+    pub(super) fn asked(&self) -> usize {
+        let requests = self.requests.lock().unwrap();
+        let asked = requests
+            .iter()
+            .filter(|r| r.head.contains("/chat/completions"));
+        asked.count()
+    }
+
+    /// The arguments of each call of `tool`, by the service's name for it.
+    pub(super) fn called(&self, tool: &str) -> Vec<Value> {
+        let requests = self.requests.lock().unwrap();
+        requests
+            .iter()
+            .filter_map(|r| serde_json::from_str::<Value>(&r.body).ok())
+            .filter(|b| b["params"]["name"] == tool)
+            .map(|b| b["params"]["arguments"].clone())
+            .collect()
     }
 
     /// What the run was told of its last tool call.
