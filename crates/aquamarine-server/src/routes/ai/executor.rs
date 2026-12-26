@@ -1847,7 +1847,7 @@ pub(super) async fn undo(
             return Err(gone());
         };
         if expected.as_str() != Some(current.as_str()) {
-            return Err(refused(EDITED_SINCE));
+            return Err(refused(tasks::EDITED_SINCE));
         }
     }
     let mut changes = Changes::new(ws.account_id);
@@ -1892,8 +1892,6 @@ pub(super) async fn undo(
 fn gone() -> Failure {
     refused("What this change touched no longer exists.")
 }
-
-const EDITED_SINCE: &str = "This was edited after the change, so undo would lose that edit.";
 
 fn field(undo: &Value, key: &str) -> String {
     undo.get(key).map(params::to_s).unwrap_or_default()
@@ -1956,7 +1954,7 @@ async fn revert(
         Some(SEALED_PAGE_UNDO) => {
             // `forget_page_undo_text` deleted it when a device saved the note.
             if undo.get("ciphertext").is_none() {
-                return Err(refused(EDITED_SINCE));
+                return Err(refused(tasks::EDITED_SINCE));
             }
             let kept = (
                 Uuid::parse_str(&id).ok(),
@@ -1989,7 +1987,7 @@ async fn revert(
             let restored = restore_sealed(conn, account, changes, page, saved_at, earlier).await?;
             match restored {
                 Restored::Done => {}
-                Restored::Edited => return Err(refused(EDITED_SINCE)),
+                Restored::Edited => return Err(refused(tasks::EDITED_SINCE)),
                 Restored::Rekeyed => {
                     return Err(refused(
                         "The notes moved to a new key after the change, so it can no longer be undone.",
@@ -2037,7 +2035,7 @@ async fn revert(
             let made = removed(undo);
             let below = tasks::below(conn, account, &made).await?;
             if below.iter().any(|id| !made.contains(id)) {
-                return Err(refused(EDITED_SINCE));
+                return Err(refused(tasks::EDITED_SINCE));
             }
             let kept: Vec<Uuid> =
                 sqlx::query_scalar("SELECT id FROM tasks WHERE account_id = $1 AND id = ANY($2)")

@@ -611,7 +611,7 @@ export abstract class StoreOutbox extends StoreSync {
         break;
       }
       case "task.delete":
-        await api.deleteTask(entry.id);
+        await api.deleteTask(entry.id, entry.alone);
         break;
       case "task.reorder":
         await api.reorderTasks(entry.ids);

@@ -1687,6 +1687,16 @@ fn show_destroy(env: &Env) -> Outcome {
     env.expect(&resp, "tasks_show")?;
     resp.same("/location", json!("Allotment"))?;
     resp.same("/subtasks/0/id", json!(child))?;
+    let alone = |id: &str| ws.delete(&format!("/tasks/{id}?if_no_subtasks=true"));
+    let since = "This was edited after the change, so undo would lose that edit.";
+    alone(&id)?.refused(409, since)?;
+    ws.post(&format!("/tasks/{child}/complete"), json!({}))?
+        .ok()?;
+    alone(&id)?.refused(409, since)?;
+    alone(&child)?.status(204)?;
+    let add = super::ai::add_subtask(&ws);
+    meanwhile(env, "tasks", &id, &add, || alone(&id))?.refused(409, since)?;
+    let child = aquamarine_contract::id_of(ws.get(&format!("/tasks/{id}"))?.at("/subtasks/0"))?;
     // Subtasks go with their task.
     let deleted = ws.delete(&format!("/tasks/{id}"))?;
     env.expect(&deleted, "tasks_destroy")?;

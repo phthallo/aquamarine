@@ -267,7 +267,9 @@ export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?
   // `made_from`: the tasks and events whose text the new record takes over.
   | { kind: "task.create"; id: string; uid: string; attrs: Partial<Task>; made_from?: string[] }
   | ({ kind: "task.update"; id: string; attrs: Partial<Task> } & NotesEdit)
-  | { kind: "task.complete" | "task.wont_do" | "task.reopen" | "task.delete" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
+  | { kind: "task.complete" | "task.wont_do" | "task.reopen" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
+  // `alone`: only while it has no subtasks.
+  | { kind: "task.delete"; id: string; alone?: true }
   | { kind: "task.reorder"; ids: string[] }
   // `more`: the local tasks shown for the second and later lines, in order.
   | { kind: "capture"; id: string; uid: string; text: string; from?: JournalSource; more?: string[] }

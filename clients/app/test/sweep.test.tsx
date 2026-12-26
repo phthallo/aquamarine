@@ -2,10 +2,12 @@
 import { describe, it, expect, afterEach, onTestFinished, vi } from "vitest";
 import { render, cleanup, fireEvent, screen, within } from "@solidjs/testing-library";
 import { Store } from "../src/store";
+import { ApiError } from "../src/api";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { DayTray } from "../src/screens/today_tray";
 import NeedsYou from "../src/screens/needs_you";
 import type { Nav } from "../src/screens/shell";
+import { notice } from "../src/notify";
 import { sweepDay } from "../src/sweep";
 import { journalEntries } from "../src/journal";
 import { saveAiSuggestions, saveAutonomy } from "../src/suggest_setting";
@@ -149,6 +151,82 @@ describe("journal sweep in today's tray", () => {
     expect(asked[2].paragraphs.map((p) => p.text)).toEqual(["Must ring the dentist."]);
     await vi.waitFor(() => expect(server.me.account.preferences.journal_swept_on).toBe("2026-11-03 19:00"));
     store.stop();
+  });
+
+  describe("Undo of an added task that has a subtask", () => {
+    const EDITED = "This was edited after the change, so undo would lose that edit.";
+    async function added(body = BODY, open = async () => {}) {
+      document.getElementById("note")?.replaceChildren();
+      const { server, fetch } = sweepServer();
+      server.state.pages[0].body = body;
+      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+      store.addEventListener("refused", (e) => notice({ kind: "failed", text: (e as CustomEvent<string>).detail }));
+      onTestFinished(() => store.stop());
+      await store.refresh();
+      await openChat(store);
+      const add = "Add Email the plumber";
+      await screen.findByRole("button", { name: add });
+      await open();
+      fireEvent.click(await screen.findByRole("button", { name: add }));
+      await screen.findByText("Added “Email the plumber”");
+      await store.flush();
+      const id = server.state.tasks.find((t: any) => t.title === "Email the plumber").id as string;
+      return {
+        store, server, id,
+        line: () => [...document.querySelectorAll(".needs-done")].map((l) => l.textContent),
+        // `detail: 0` is a key press, which the run ignores for half a second.
+        undo: () => fireEvent.click(screen.getByRole("button", { name: "Undo" }), { detail: 1 }),
+        elsewhere: () => { server.state.tasks.push({ id: "s1", title: "Mine", status: "inbox", parent_id: id }); },
+        left: () => server.state.tasks.filter((t: any) => t.id === id || t.parent_id === id).map((t: any) => t.title),
+        dismissed: () => server.state.decisions.filter((d: any) => d.data?.key === "ai|task|email the plumber").length,
+        note: () => document.getElementById("note")?.textContent ?? ""
+      };
+    }
+    const DONE = ["Added “Email the plumber”Undo"];
+
+    it("keeps both tasks and its line, in the list", async () => {
+      const f = await added();
+      await f.store.createTask({ title: "Mine", parent_id: f.id });
+      f.undo();
+      await vi.waitFor(() => expect(f.note()).toContain(EDITED));
+      await f.store.flush();
+      expect(f.left()).toEqual(["Email the plumber", "Mine"]);
+      expect(f.line()).toEqual(DONE);
+      expect(f.dismissed()).toBe(0);
+    });
+
+    it("keeps its line in the ten-minute run", async () => {
+      const f = await added(BODY.replace("book the vet", "email Tim").replace("12:30", "12:31"), async () => {
+        fireEvent.click(screen.getByRole("button", { name: "10 minutes" }));
+        // The run takes no press in its first half second.
+        await new Promise((r) => setTimeout(r, 600));
+      });
+      expect(document.querySelector(".needs-run")).toBeTruthy();
+      f.elsewhere();
+      f.undo();
+      await vi.waitFor(() => expect(f.note()).toContain(EDITED));
+      await vi.waitFor(() => expect(f.line()).toEqual(DONE));
+      expect(document.querySelector(".needs-run")).toBeTruthy();
+      expect(f.left()).toEqual(["Email the plumber", "Mine"]);
+    });
+
+    it("brings the task and its line back when the server refuses an Undo made offline", async () => {
+      const f = await added();
+      const unreachable = vi.spyOn(f.store.api, "deleteTask").mockRejectedValue(new ApiError(0, "Offline"));
+      f.undo();
+      await vi.waitFor(() => expect(f.line()).toEqual([]));
+      await vi.waitFor(() => expect(f.dismissed()).toBe(1));
+      f.elsewhere();
+      // The try made offline may still be ending.
+      await f.store.flush();
+      unreachable.mockRestore();
+      await f.store.flush();
+      expect(f.note()).toContain(EDITED);
+      expect(f.line()).toEqual(DONE);
+      expect(f.store.tasks.has(f.id)).toBe(true);
+      expect(f.left()).toEqual(["Email the plumber", "Mine"]);
+      await vi.waitFor(() => expect(f.dismissed()).toBe(0));
+    });
   });
 
   it("sends nothing when AI suggestions are off for notes, and leaves the day for other devices", async () => {

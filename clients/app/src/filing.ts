@@ -129,17 +129,13 @@ export function fileAsNote(store: Store, entry: FiledEntry, title: string, paren
 }
 
 // Takes a filing back. Answers false, changing nothing, when the block
-// added to a note was edited since.
-export async function unfile(store: Store, filed: Filed): Promise<boolean> {
+// added to a note was edited since, or the task made has subtasks.
+// `whenRefused` runs if the server refuses it later, after a true.
+export async function unfile(store: Store, filed: Filed, whenRefused?: () => void): Promise<boolean> {
   if (filed.task) {
     const id = filed.task.id;
-    if (filed.task.made) {
-      // A create still being sent would otherwise be saved on the server anyway.
-      if (isLocal(store.serverId(id))) await store.flush();
-      await store.deleteTask(store.serverId(id));
-    } else {
-      await store.updateTask(id, { project_id: filed.task.before });
-    }
+    if (filed.task.made) return store.deleteTaskAlone(id, whenRefused);
+    await store.updateTask(id, { project_id: filed.task.before });
     return true;
   }
   if (filed.recipe) {

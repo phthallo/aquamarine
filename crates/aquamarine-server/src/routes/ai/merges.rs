@@ -848,8 +848,6 @@ async fn merge_tags(
     Ok((result, undo))
 }
 
-const EDITED_SINCE: &str = "This was edited after the change, so undo would lose that edit.";
-
 fn ids(value: &Value) -> Vec<Uuid> {
     value
         .as_array()
@@ -1102,7 +1100,7 @@ async fn unmerge_tag(
             .fetch_one(&mut *conn)
             .await?;
             if exists {
-                return Err(Failure::Refused(EDITED_SINCE.into()));
+                return Err(Failure::Refused(tasks::EDITED_SINCE.into()));
             }
             continue;
         }
