@@ -25,7 +25,9 @@ use super::extension_tools;
 use super::toolbox::{RESULT_LIMIT, Tool, adds_to_note, seals_note, workspace_tool};
 use super::workspace::versions::Overwrite;
 use super::workspace::{self, SealedEvent, Writes};
-use super::{existing_records, internal, mail, meeting_notes, merges, servers, sources};
+use super::{
+    existing_records, internal, mail, meeting_notes, merges, moved_dates, servers, sources,
+};
 use crate::auth::Session;
 use crate::changes::Changes;
 use crate::key_ring::KeySource;
@@ -137,6 +139,8 @@ pub(super) async fn apply_now(
     overwrite: Overwrite,
 ) -> Result<(Events, Option<workspace::Reply>), Failure> {
     refuse_twin(conn, action, ws).await?;
+    // An edit of another change can have paired it since it was proposed.
+    moved_dates::part(conn, &[action.id]).await?;
     apply_workspace(conn, action, ws, None, None, overwrite).await
 }
 
@@ -371,6 +375,17 @@ async fn apply_workspace(
         && let Some(zone) = action.arguments.get("timezone")
     {
         args.insert("timezone".into(), zone.clone());
+    }
+    // The event may skip other dates by now than when the run read it.
+    if let Some(create) = action.moved_with {
+        let Some(skips) = moved_dates::skips(conn, ws, create).await? else {
+            return Err(refused(moved_dates::DATE_GONE));
+        };
+        args.insert("excluded_dates".into(), skips);
+    } else if name == "events_update"
+        && let Some(run) = action.ai_run_id
+    {
+        moved_dates::keep_accepted(conn, ws, run, &mut args).await?;
     }
     let sealed_write = tool
         .extension

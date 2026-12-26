@@ -32,6 +32,7 @@ mod mail;
 mod marks;
 mod mcp;
 mod meetings;
+mod moved_dates;
 mod notes_agents;
 mod notifications;
 mod pages;
@@ -111,6 +112,7 @@ pub fn all() -> Vec<Case> {
         ai::CASES,
         ai_honest_reply::CASES,
         ai_records::CASES,
+        moved_dates::CASES,
         capture_requests::CASES,
         capture_token::CASES,
         journal::CASES,

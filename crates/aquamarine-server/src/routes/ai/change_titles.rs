@@ -26,6 +26,8 @@ pub(crate) struct Change<'a> {
     pub(crate) remote: bool,
     /// The service a remote change is for.
     pub(crate) server: Option<&'a str>,
+    /// For a moved date of a repeating event, what moves (`moved_dates.rs`).
+    pub(crate) moves: Option<&'a Value>,
 }
 
 /// The event a change moves, as it is now.
@@ -44,6 +46,8 @@ struct Look<'a> {
     preferences: &'a Value,
     zone: Tz,
     now: NaiveDateTime,
+    /// The title is read as soon as it is written, so it can say "today".
+    fresh: bool,
 }
 
 pub(crate) async fn title(
@@ -51,6 +55,7 @@ pub(crate) async fn title(
     account: Uuid,
     preferences: &Value,
     change: &Change<'_>,
+    fresh: bool,
 ) -> Result<String, sqlx::Error> {
     let id = change.arguments.get("id").map(params::to_s);
     let before = match id.and_then(|id| Uuid::parse_str(id.trim()).ok()) {
@@ -70,8 +75,71 @@ pub(crate) async fn title(
         preferences,
         zone: time::zone_of(preferences),
         now: time::now(),
+        fresh,
     };
     Ok(words(change, before.as_ref(), &look))
+}
+
+/// "Move “Toy library swap” from today to Sun 27 Dec", with the times where
+/// they change. A date that keeps its day and times is not moved but changed.
+/// `moveTitle` in clients/app/src/ai_session.ts is the same.
+fn move_title(moves: &Value, args: &Value, look: &Look) -> String {
+    let text = |value: &Value| value.as_str().filter(|t| !t.is_empty()).map(String::from);
+    let new = text(&args["title"]);
+    let name = text(&moves["title"]).or_else(|| new.clone());
+    let subject = name
+        .as_ref()
+        .map_or_else(|| "an event".into(), |name| format!("“{name}”"));
+    let today = time::date_in(look.now, look.zone);
+    let day = |key: &str| {
+        let day = time::parse_date(moves[key].as_str()?)?;
+        let is_today = look.fresh && day == today;
+        Some(if is_today {
+            "today".into()
+        } else {
+            day_text(day, look)
+        })
+    };
+    let from = day("from").unwrap_or_default();
+    let clock = |at: &Value| {
+        let at = chrono::NaiveTime::parse_from_str(at.as_str()?, "%H:%M").ok()?;
+        Some(at.format(clock_format(look)).to_string())
+    };
+    let times = clock(&moves["at"][0]).zip(clock(&moves["at"][1]));
+    let times = match times {
+        Some((start, end)) => Some(format!("{start}–{end}")),
+        None if moves["all_day"] == json!(true) => Some("all day".into()),
+        None => None,
+    };
+    let until = day("until")
+        .map(|day| format!(" until {day}"))
+        .unwrap_or_default();
+    let to = if moves["from"] == moves["to"] {
+        let on = if from == "today" {
+            from
+        } else {
+            format!("on {from}")
+        };
+        match times {
+            Some(times) => format!("Move {subject} {on} to {times}{until}"),
+            None => format!("Change {subject} {on}{until}"),
+        }
+    } else {
+        let to = day("to").unwrap_or_default();
+        let times = times.map(|times| format!(", {times}")).unwrap_or_default();
+        format!("Move {subject} from {from} to {to}{times}{until}")
+    };
+    match new.filter(|new| Some(new) != name.as_ref()) {
+        Some(new) => format!("{to}, title to “{new}”"),
+        None => to,
+    }
+}
+
+fn clock_format(look: &Look) -> &'static str {
+    match preferences::get(look.preferences, "time_format") == json!("12h") {
+        true => "%-I:%M %P",
+        false => "%H:%M",
+    }
 }
 
 fn regex(pattern: &str) -> Regex {
@@ -81,6 +149,9 @@ fn regex(pattern: &str) -> Regex {
 fn words(change: &Change, before: Option<&Before>, look: &Look) -> String {
     static TUNED: LazyLock<Regex> =
         LazyLock::new(|| regex(r"^(.+) · dismissed \d+ times in \d+ days$"));
+    if let Some(moves) = change.moves.filter(|moves| moves.is_object()) {
+        return move_title(moves, change.arguments, look);
+    }
     if change.remote {
         let named = change.server.and_then(|server| {
             let text = change.summary.strip_prefix(server)?.strip_prefix(": ")?;
@@ -456,13 +527,11 @@ impl Moved {
             };
             return Some(format!("{word} {}", day_text(day, look)));
         }
-        let twelve = preferences::get(look.preferences, "time_format") == json!("12h");
-        let clock = if twelve { "%-I:%M %P" } else { "%H:%M" };
         let wall = time::wall(at, zone);
         Some(format!(
             "{word} {} {}",
             day_text(wall.date(), look),
-            wall.format(clock)
+            wall.format(clock_format(look))
         ))
     }
 }
@@ -508,11 +577,13 @@ mod tests {
                 arguments: &case["arguments"],
                 remote: case["server"].is_string(),
                 server: case["server"].as_str(),
+                moves: case.get("moves"),
             };
             let look = Look {
                 preferences: case,
                 zone,
                 now: at(case.get("now").unwrap_or(&table["now"])),
+                fresh: true,
             };
             let title = words(&change, before.as_ref(), &look);
             if case["title"] != title.as_str() {

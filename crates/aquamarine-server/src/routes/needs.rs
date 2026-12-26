@@ -433,9 +433,11 @@ async fn index(
                     arguments: &action["arguments"],
                     remote: action["remote"] == json!(true),
                     server: text("server"),
+                    moves: action.get("moves"),
                 };
                 let preferences = &ctx.account.preferences;
-                let title = change_titles::title(&mut conn, ctx.account.id, preferences, &change);
+                let title =
+                    change_titles::title(&mut conn, ctx.account.id, preferences, &change, true);
                 item["title"] = json!(title.await?);
             }
             item["actions"] = Value::Array(actions);
