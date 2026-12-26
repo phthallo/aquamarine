@@ -1,3 +1,4 @@
+import { instructsAgents } from "./agent_note";
 import { createSignal } from "solid-js";
 import { CORE, keysFor } from "./collection_keys";
 import type { Store } from "./store";
@@ -381,8 +382,9 @@ export function saveNoteSuggestMode(store: Store, pageId: string, mode: NoteSugg
 // The person's choice for `kind` in one note.
 export function autonomyIn(store: Store, pageId: string | null): Record<PolicyKind, Autonomy> {
   const all = savedAutonomy(store);
-  if (noteSuggestMode(store, pageId) !== "off") return all;
-  return Object.fromEntries(POLICY_KINDS.map((k) => [k, "off"])) as Record<PolicyKind, Autonomy>;
+  const tiers = (of: (tier: Autonomy) => Autonomy) => Object.fromEntries(POLICY_KINDS.map((k) => [k, of(all[k])])) as Record<PolicyKind, Autonomy>;
+  if (noteSuggestMode(store, pageId) === "off") return tiers(() => "off");
+  return instructsAgents(store, pageId) ? tiers((tier) => (tier === "auto" ? "suggest" : tier)) : all;
 }
 
 const COUNTS_KEY = "aquamarine.suggest-counts";

@@ -539,7 +539,7 @@ export abstract class StoreState extends EventTarget {
   protected abstract patchTask(id: string, attrs: Partial<Task>): Task;
   abstract loadPage(id: string): Promise<Page>;
   abstract createPage(title: string, body: string, parentId?: string | null, kind?: PageKind, id?: string): Page;
-  abstract updatePage(id: string, attrs: Partial<Page>, options?: { base?: string | undefined; keepVersion?: boolean }): Promise<Page>;
+  abstract updatePage(id: string, attrs: Partial<Page>, options?: { base?: string | undefined; keepVersion?: boolean; typed?: boolean }): Promise<Page>;
   abstract deleteProject(id: string, unless?: string[]): Promise<void>;
   abstract deleteRoutine(id: string): Promise<void>;
   protected abstract patchProject(id: string, attrs: Partial<Project>): Project;

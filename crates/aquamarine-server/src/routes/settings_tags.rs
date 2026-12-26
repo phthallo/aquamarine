@@ -9,6 +9,7 @@ use serde::Deserialize;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::agent_note;
 use super::pages::{like_escape, text};
 use super::projects::COLORS;
 use crate::auth::{Controller, Ctx, Rule};
@@ -291,6 +292,14 @@ pub(crate) async fn retag_logged(
     .bind(format!("%{}%", like_escape(old)))
     .fetch_all(&mut *conn)
     .await?;
+    let ids: Vec<Uuid> = pages.iter().map(|(id, _)| *id).collect();
+    let mut chosen = agent_note::chosen(conn, account, &ids).await?;
+    chosen.retain(|note| {
+        let body = pages.iter().find(|(id, _)| id == note);
+        let body = body.and_then(|(_, body)| body.as_deref());
+        text::retag_body(body.unwrap_or_default(), old, new).is_some()
+    });
+    agent_note::guard(conn, account, &chosen).await?;
     let tasks: Vec<(Uuid, Option<String>)> = sqlx::query_as(
         "SELECT id, title FROM tasks WHERE account_id = $1 AND title ILIKE $2 ORDER BY id",
     )
@@ -307,6 +316,9 @@ pub(crate) async fn retag_logged(
     for (id, body) in pages {
         let edit = |b: &str| text::retag_body(b, old, new);
         if let Some((before, after)) = rewrite(conn, &note, id, body, now, edit).await? {
+            if chosen.contains(&id) {
+                agent_note::approve(conn, account, id, before.as_deref(), &after).await?;
+            }
             changes.updated("Page", id);
             log.push(Rewritten {
                 table: note.table,

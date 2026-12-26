@@ -275,8 +275,23 @@ An MCP client whose level in an area is Suggest ([API tokens](../external/api-to
 - **Accept** applies it, marked as the client's, with the member as the person who accepted it. A workflow that it starts is [limited to what the client reaches](../workflows.md), however it was accepted and also after the member edited it. When its record was saved after the change was suggested, accepting is refused once with "This record changed since the change was suggested. Check the change again." and the change stays; accepting it again applies it to the record as it is now. Text that is only added to a note (`notes_append`, `notes_upsert`) isn't checked. For `meetings_tasks` the record is the note, and the refused card lists the tasks of the note as it is now. Accepting one of a client's changes to a record leaves its other changes to that record good, except one that replaces a note's text.
 - **Dismiss** and **Undo** work as for the assistant's proposals. An accepted suggestion also shows under "Changes they made".
 - Deciding one needs no "Use AI": no model of the app had a part in it.
-- Only the member whose token it was sees or decides it, and only in its workspace. A token with a level can't decide one, also not its own; a token with full access acts as the member and can.
+- Only the member whose token it was sees or decides it, and only in its workspace. A token with a level can't decide one, also not its own; a token with full access acts as the member and can, except for a [change to agent instructions](#changes-to-agent-instructions).
 - Nothing waits for an end-to-end encrypted collection: the suggestion is refused. So is a task whose title is already open, which accepting would refuse, and one past the [limits](../external/mcp-server.md).
+
+## Changes to agent instructions
+
+The note that a member chose as "Agent instructions" ([passkeys and devices](../settings/passkeys-and-devices.md#agent-instructions)) tells their other agents what to do. So a change to its title, text, place, existence or publication that a person did not make in the app always waits, whoever in the workspace chose the note:
+
+- An MCP client's write waits as a suggestion does, also on Change and with full access. The one who accepts is the member whose client it is.
+- A run's change waits, also in a capture, on Auto and in a workflow that runs one tool. A device never saves it for an encrypted workspace without asking.
+- A REST write by any token, an extension's included, is refused with 403 and the code `agent_instructions`. So is a token's edit or Undo of such a change, and a token can't accept one.
+- A token can't rename or delete a tag that is in the note's text, or undo a merge of one: 403 with the same code. A run's `tags_merge` waits.
+- An extension's own code can't change or archive the note through the app.
+- The app's own Auto leaves the text alone in a note that this member chose: it links no words, files no journal entry there without asking, and links no line to a task made from it.
+
+The card in Needs you says "This changes your agent instructions." For a note that only another member chose it says "Agents in this workspace follow this note." instead. A restore that puts the note back on the web adds "It is published again." The card shows all the text that goes and all that comes, also for a run's change, in a long set and past the height at which other cards scroll. Characters that show nothing or change the reading order are left out, as they are of what agents get. Accepting checks again: the note as it is now, and that the app sends the accept. A merge of notes or tags, or another change whose card can't show the text it writes, can't be accepted for this note: "This change can't show all it would do to your agent instructions, so it can't be accepted."
+
+What a member does in the app is saved at once, as in any note, and accepting a change saves it too. Whether agents then get the text depends on [who approved it](../settings/passkeys-and-devices.md#agent-instructions). An edit to the note's file in the workspace folder is saved like the member's own, as the app can't tell who made it. It keeps a text approved that was approved before.
 
 ## Left-off items
 

@@ -281,7 +281,8 @@ export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?
   // `base_updated_at` the server's updated_at for it, when known.
   // `copy_uid`: the id of the conflict copy being made.
   // `keep_version`: the server keeps the replaced text in the history.
-  | { kind: "page.update"; id: string; attrs: Partial<Page>; base_body?: string; base_updated_at?: string | undefined; copy_uid?: string; keep_version?: true }
+  // `typed`: approves the text as the member's agent instructions.
+  | { kind: "page.update"; id: string; attrs: Partial<Page>; base_body?: string; base_updated_at?: string | undefined; copy_uid?: string; keep_version?: true; typed?: true }
   | { kind: "page.archive"; id: string; confirm_takedown?: boolean }
   // `publish`: whether its public page comes back online; without it, it does
   // unless a restore with `false` left it offline. `unless` as for task.delete.

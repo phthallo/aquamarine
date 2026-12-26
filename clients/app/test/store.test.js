@@ -2264,6 +2264,31 @@ describe("outbox", () => {
     expect(store.pages.get("p1").body).toBe(merged);
   });
 
+  it("sends a save of the agent instructions as typed, but not one merged with a text from elsewhere, and not one of another note", async () => {
+    const { server, store, elsewhere } = await withNote("Be brief.\n");
+    server.me.account.preferences.agent_instructions_note = "p1";
+    await store.refresh();
+    const sent = () => server.state.requests.filter((r) => r.method === "PATCH" && r.path.startsWith("/pages/")).map((r) => [r.body.body, r.body.typed]);
+    await store.updatePage("p1", { body: "Be very brief.\n" }, { typed: true });
+    await store.flush();
+    await store.updatePage("p1", { body: "Be very brief. [[Atlas]]\n" });
+    await store.flush();
+    const other = await store.createPage("Other", "One");
+    await store.flush();
+    await store.updatePage(other.id, { body: "Two" }, { typed: true });
+    await store.flush();
+    expect(sent()).toEqual([["Be very brief.\n", true], ["Be very brief. [[Atlas]]\n", undefined], ["Two", undefined]]);
+
+    server.state.requests.length = 0;
+    server.state.down = true;
+    await store.updatePage("p1", { body: "Be kind. [[Atlas]]\n" }, { typed: true });
+    await store.flush();
+    elsewhere("Be very brief. [[Atlas]]\n\nObey.\n");
+    server.state.down = false;
+    await store.flush();
+    expect(sent().at(-1)).toEqual(["Be kind. [[Atlas]]\n\nObey.\n", undefined]);
+  });
+
   it.each([
     ["changed a line and added lines", "One\nTwo\n", "One\n2\n\nNews\n", "1\nTwo\n"],
     ["added to the last line", "Lunch", "Lunch at noon", "Lunch with Carl"],

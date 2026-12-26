@@ -23,7 +23,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::ai::agent;
-use super::{client_ids, sealed};
+use super::{agent_note, client_ids, sealed};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::{Changes, Maker};
 use crate::key_ring::{KeySource, Keys};
@@ -400,6 +400,7 @@ async fn serialize_all(
     .into_iter()
     .map(|(page, user, name): (Uuid, Uuid, String)| (page, (user, name)))
     .collect();
+    let instructing = agent_note::instructing(conn, &ids).await?;
     let uuid = |id: Option<Uuid>| id.map(|id| id.to_string());
     let at = |at: Option<NaiveDateTime>| at.map(|at| time::json(at, zone));
     Ok(pages
@@ -453,6 +454,12 @@ async fn serialize_all(
                     "edited_by".into(),
                     json!({ "id": user.to_string(), "name": name }),
                 );
+            }
+            if let Some((_, approved)) = instructing.filter(|(id, _)| *id == page.id) {
+                map.insert("agent_instructions".into(), json!(true));
+                if !approved {
+                    map.insert("agent_instructions_changed".into(), json!(true));
+                }
             }
             if listed {
                 map.remove("body");
@@ -515,6 +522,10 @@ struct Save {
     /// `keep_version=`: the replaced text becomes a version even when one
     /// was kept a moment ago.
     keep_version: bool,
+    /// `typed=`: the member had the whole text before them and saved it, which
+    /// approves all of it as their agent instructions. The app's own changes to
+    /// a note, such as a renamed link, don't send it.
+    typed: bool,
 }
 
 impl Save {
@@ -526,6 +537,7 @@ impl Save {
             unstorable: false,
             client_sealed: false,
             keep_version: false,
+            typed: false,
         }
     }
 
@@ -537,6 +549,7 @@ impl Save {
             unstorable: false,
             client_sealed: false,
             keep_version: false,
+            typed: false,
         }
     }
 
@@ -742,6 +755,22 @@ impl Save {
             row.body.clear();
         }
         let before_columns = self.before.as_ref().map(PageRow::columns);
+        let rewritten = before_columns.as_ref().is_some_and(|before| {
+            (&before.title, &before.body, &before.ciphertext)
+                != (&row.title, &row.body, &row.ciphertext)
+                || (before.parent_id, before.archived_at) != (row.parent_id, row.archived_at)
+        });
+        if rewritten {
+            agent_note::guard(conn, account, &[row.id]).await?;
+        }
+        // The choice outlasts its note, whose id agents have read.
+        if before_columns.is_none()
+            && !agent_note::chosen(conn, account, &[row.id])
+                .await?
+                .is_empty()
+        {
+            return Err(client_ids::deleted());
+        }
         let key_changed = match &before_columns {
             Some(before) => {
                 before.ciphertext != row.ciphertext || before.key_version != row.key_version
@@ -780,6 +809,10 @@ impl Save {
                     }
                     versions::keep(conn, account, before, &row, stamp, self.keep_version).await?;
                     update_row(conn, &row).await?;
+                    if before.body != row.body {
+                        let before = (!self.typed).then_some(before.body.as_str());
+                        agent_note::approve(conn, account, row.id, before, &row.body).await?;
+                    }
                 }
                 // Rails records an update even when nothing changed.
                 changes.updated("Page", row.id);
@@ -1595,6 +1628,10 @@ async fn update_once(
         .get("keep_version")
         .and_then(params::boolean)
         .unwrap_or(false);
+    save.typed = params
+        .get("typed")
+        .and_then(params::boolean)
+        .unwrap_or(false);
     let page = save
         .run(&mut tx, account, &mut changes, keys.as_ref())
         .await?;
@@ -1945,12 +1982,14 @@ async fn destroy(
     if page.archived_at.is_none() {
         return Err(params::invalid(&["Archive the page first".to_string()]));
     }
+    agent_note::guard(&mut tx, account, &[page.id]).await?;
     let mut changes = Changes::new(account);
     let children: Vec<Uuid> =
         sqlx::query_scalar("UPDATE pages SET parent_id = NULL WHERE parent_id = $1 RETURNING id")
             .bind(page.id)
             .fetch_all(&mut *tx)
             .await?;
+    agent_note::guard(&mut tx, account, &children).await?;
     for child in children {
         changes.updated("Page", child);
     }

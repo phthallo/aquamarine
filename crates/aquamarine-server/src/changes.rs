@@ -4,6 +4,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::integrations::google;
+use crate::queue::Boxed;
 use crate::time;
 use crate::webhooks::{self, Events};
 
@@ -45,6 +46,9 @@ pub struct Writer {
     pub id: Uuid,
     pub identity: Uuid,
     pub scopes: Option<Vec<String>>,
+    /// Whether the member's own app sent it (`Session::app`), and what is
+    /// being saved is what they did or accepted there.
+    pub app: bool,
 }
 
 tokio::task_local! {
@@ -93,6 +97,48 @@ pub fn set_writer(writer: Writer) {
 
 pub(crate) fn current_writer() -> Option<Writer> {
     WRITER.try_with(|slot| slot.borrow().clone()).ok().flatten()
+}
+
+/// Whether what is being saved is a person's own change, made or accepted in
+/// the app: not a token's, an extension's, an AI run's or a job's.
+pub(crate) fn by_member() -> bool {
+    current_writer().is_some_and(|writer| writer.app) && current_made_for().is_none()
+}
+
+/// Runs `work` as something no person decided, though a person's request may
+/// be what runs it: a device sends its AI run's steps with the app's session.
+pub(crate) async fn undecided<T>(work: Boxed<'_, T>) -> T {
+    match current_writer() {
+        Some(writer) => {
+            as_writer(
+                Writer {
+                    app: false,
+                    ..writer
+                },
+                work,
+            )
+            .await
+        }
+        None => work.await,
+    }
+}
+
+/// Runs `work` as what the member would accept, to see whether it could be
+/// saved. The caller rolls it back.
+pub(crate) async fn as_accepted<T>(work: Boxed<'_, T>) -> T {
+    match current_writer() {
+        Some(writer) => {
+            as_writer(
+                Writer {
+                    app: true,
+                    ..writer
+                },
+                work,
+            )
+            .await
+        }
+        None => work.await,
+    }
 }
 
 /// Who makes a change, as `changes.origin` and `changes.client` keep it. The

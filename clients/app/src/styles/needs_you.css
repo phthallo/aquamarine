@@ -60,7 +60,7 @@
 .needs-change-text > .wait-reason { display: block; }
 /* What a suggestion would write scrolls in itself, so its buttons stay near. */
 .needs-change-text > .ai-args > :is(p, .ai-diff) { margin: 0 0 6px; }
-.needs-change-text > .ai-args > .ai-diff { max-height: 30vh; overflow-y: auto; }
+.needs-change-text > .ai-args > .ai-diff:not(.whole) { max-height: 30vh; overflow-y: auto; }
 .wait-reason + .needs-message { margin-top: 8px; }
 .needs-message-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .needs-message-text[data-open] { display: block; }

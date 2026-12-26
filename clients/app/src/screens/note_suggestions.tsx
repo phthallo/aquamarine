@@ -1,3 +1,4 @@
+import { instructsAgents } from "../agent_note";
 import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, untrack, For, Show, type Accessor } from "solid-js";
 import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown, referenceOver } from "../references";
@@ -305,7 +306,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
   let asked = 0;
   // Tiers changed on another device, or by the trust ladder, arrive with the
   // member's preferences.
-  const tiers = createMemo(() => JSON.stringify(watched().preferences.suggest_tiers ?? null));
+  const tiers = createMemo(() => JSON.stringify([watched().preferences.suggest_tiers ?? null, instructsAgents(store, page.pageId())]));
   createEffect(on([suggestionSaves, page.pageId, () => watched().aiEnabled, tiers], () => {
     const current = ++asked;
     if (moved()) return;

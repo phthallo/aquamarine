@@ -100,7 +100,7 @@ export function ChangeSet(props: ChangeSetProps) {
   const applied = () => props.actions.filter((a) => a.status === "applied")
   const undoable = () => applied().filter((a) => a.undoable)
   const ticked = () => proposed().filter((a) => !unticked().has(a.id))
-  const long = () => !props.inDialog && props.actions.length > LONG_SET && !props.actions.some((a) => a.remote)
+  const long = () => !props.inDialog && props.actions.length > LONG_SET && !props.actions.some((a) => a.remote || a.agent_instructions)
   const foot = () => props.layout === "foot"
   const settled = () => !proposed().length && applied().length === props.actions.length
   const title = createMemo(() => {

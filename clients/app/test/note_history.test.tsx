@@ -38,7 +38,7 @@ describe("note history", () => {
     const { server } = await open({ p1: [
       { id: "v2", saved_at: "2026-12-11T09:40:00.000Z", title: "Plan", body: "Beans" },
       { id: "v1", saved_at: "2026-12-10T08:05:00.000Z", title: "Garden", body: "Grow beans" }
-    ] });
+    ] }, { agent_instructions_note: "p1" });
     expect([...document.querySelectorAll(".note-history-list button")].map((b) => b.textContent)).toEqual(["Current", "Today 09:40", "Yesterday 08:05"]);
     button("Yesterday 08:05").click();
     await wait(10);
@@ -48,7 +48,8 @@ describe("note history", () => {
     button("Restore this version").click();
     await wait(20);
     const patch = server.state.requests.find((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/pages/p1");
-    expect(patch?.body).toMatchObject({ title: "Garden", body: "Grow beans", keep_version: true });
+    // `typed` approves the text as the member's agent instructions.
+    expect(patch?.body).toMatchObject({ title: "Garden", body: "Grow beans", keep_version: true, typed: true });
     expect(document.querySelector(".note-history")).toBeNull();
   });
 

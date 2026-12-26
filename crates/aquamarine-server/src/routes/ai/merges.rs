@@ -21,6 +21,7 @@ use crate::key_ring::Keys;
 use crate::params::{self, Params};
 use crate::recurrence::Rule;
 use crate::reminders::Sent;
+use crate::routes::agent_note;
 use crate::routes::pages::{archive_page, save_page};
 use crate::routes::settings_tags::retag_logged;
 use crate::routes::tasks::{self, Ws};
@@ -1069,6 +1070,12 @@ async fn unmerge_tag(
         }
     }
     changes.updated("Tag", into);
+    let texts = undo["texts"].as_array().into_iter().flatten();
+    let pages: Vec<Uuid> = texts
+        .filter(|text| text["table"] == "pages")
+        .filter_map(|text| uuid(&text["id"]).ok())
+        .collect();
+    agent_note::guard(conn, account, &pages).await?;
     for text in undo["texts"].as_array().into_iter().flatten() {
         let (table, column, record_type) = match (text["table"].as_str(), text["column"].as_str()) {
             (Some("pages"), Some("body")) => ("pages", "body", "Page"),
@@ -1099,6 +1106,11 @@ async fn unmerge_tag(
                 return Err(Failure::Refused(tasks::EDITED_SINCE.into()));
             }
             continue;
+        }
+        if table == "pages"
+            && let (Some(after), Some(before)) = (text["after"].as_str(), text["before"].as_str())
+        {
+            agent_note::approve(conn, account, record, Some(after), before).await?;
         }
         changes.updated(record_type, record);
     }

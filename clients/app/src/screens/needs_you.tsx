@@ -1037,11 +1037,12 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
     } finally { setBusy(false); }
   };
   // An outside agent's suggestion says all it would write: the member has no
-  // conversation that it follows from.
-  const told = () => !first().run_id && !!first().client && (hasDetails(actions()[0], props.store) || !!heldReason(actions()[0]));
+  // conversation that it follows from. So does any change to agent instructions.
+  const suggested = () => !first().run_id && !!first().client && (hasDetails(actions()[0], props.store) || !!heldReason(actions()[0]));
+  const told = (a: AiAction) => !!a.agent_instructions || suggested();
   // One plain change is its own title; a booking's message or a tuning's
   // instructions still show under it.
-  const rows = () => props.actions.length > 1 || !!first().booking || first().tool === "workflows_tune" || first().tool === "notes_add_results" || told() || timePassed(props.store, actions()[0], now());
+  const rows = () => props.actions.length > 1 || !!first().booking || first().tool === "workflows_tune" || first().tool === "notes_add_results" || actions().some(told) || timePassed(props.store, actions()[0], now());
   const whyLink = () => (
     <Show when={explains()}>
       <Show when={first().run_id}>
@@ -1062,7 +1063,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
           <li class="needs-change" data-status={a.status}>{tick}
             <span class="needs-change-text">{props.actions.length > 1 ? changeLine(props.store, a) : null}
               <TimePassed store={props.store} action={a} />
-              <Show when={told()}>
+              <Show when={told(a)}>
                 <Show when={heldReason(a)}>{(reason) => <span class="wait-reason">{reason()}</span>}</Show>
                 <div class="ai-args"><ActionArgs store={props.store} action={a} /></div>
               </Show>

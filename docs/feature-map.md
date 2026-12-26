@@ -333,8 +333,8 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Sign-in and devices
 - **Route:** `go settings/sign-in-and-devices`
-- **Contains:** sign out, passkeys, devices, runners, delete account; subpage MCP clients.
-- **Proof:** `devices_screen.test.tsx`, `settings_sections.test.tsx`; `node script/drive.mjs go settings/sign-in-and-devices screenshot /tmp/x.png`
+- **Contains:** sign out, passkeys, devices, the note with agent instructions, runners, delete account; subpage MCP clients.
+- **Proof:** `devices_screen.test.tsx`, `settings_sections.test.tsx`; contract cases `agent-instructions/*`; `node script/drive.mjs go settings/sign-in-and-devices screenshot /tmp/x.png`
 
 ### Encryption
 - **Route:** `go settings/encryption`

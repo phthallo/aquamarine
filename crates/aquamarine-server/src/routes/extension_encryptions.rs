@@ -1173,6 +1173,13 @@ async fn redact_ai_history(
         .bind(account)
         .execute(&mut *tx)
         .await?;
+        // A digest of a note's text would confirm a guess of the text.
+        sqlx::query(
+            "UPDATE memberships SET agent_instructions_digest = NULL WHERE account_id = $1",
+        )
+        .bind(account)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query(
             "UPDATE pages SET meeting_record = NULL \
              WHERE account_id = $1 AND meeting_record IS NOT NULL",

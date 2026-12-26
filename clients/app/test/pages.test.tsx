@@ -424,6 +424,17 @@ describe("page uploads", () => {
 });
 
 describe("page", () => {
+  it("saves what is typed in the agent instructions as typed", async () => {
+    const { server, store, screen, el } = await open([{ id: "p1", title: "Rules", body: "Be brief.\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    server.me.account.preferences.agent_instructions_note = "p1";
+    await store.refresh();
+    await showMode(screen, "Source");
+    typeSource(el, "Be kind.\n");
+    screen.dispose!();
+    await wait(20);
+    expect(server.state.requests.find((r) => r.method === "PATCH" && r.path === "/pages/p1")?.body).toMatchObject({ body: "Be kind.\n", typed: true });
+  });
+
   it("adds tags, category and date from Add property, writes them into the frontmatter and reads them back from typed frontmatter", async () => {
     const { server, screen, el } = await open([{ id: "p1", title: "Trip", body: "# Trip\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
     await showMode(screen, "Source");

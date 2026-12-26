@@ -103,12 +103,14 @@ pub(crate) async fn keep_outside_from(
     Ok(())
 }
 
+/// 410, for a create with the id of a record that was deleted.
+pub(crate) fn deleted() -> ApiError {
+    ApiError::new(StatusCode::GONE, "the record with that id was deleted")
+}
+
 fn repeat(owner: Option<Uuid>, deleted: bool, account: Uuid) -> Result<bool, ApiError> {
     match owner {
-        None if deleted => Err(ApiError::new(
-            StatusCode::GONE,
-            "the record with that id was deleted",
-        )),
+        None if deleted => Err(self::deleted()),
         None => Ok(false),
         Some(owner) if owner == account => Ok(true),
         Some(_) => Err(ApiError::new(

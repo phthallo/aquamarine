@@ -1,4 +1,6 @@
 import { createSignal, onMount, For, Show } from "solid-js";
+import { AGENT_NOTE } from "../../agent_note";
+import { useStore } from "../../solid";
 import type { Store } from "../../store";
 import type { AccessEdit, AgentAccess, AiAction, Device } from "../../types";
 import { AddRow } from "~/ui/add-row";
@@ -14,6 +16,7 @@ import { hostFor } from "../../extensions/hosts";
 import { confirm } from "../confirm";
 import { openExternal } from "../../platform";
 import { AccessFields, accessWords, edited, LevelControl, reachesNothing } from "./agent_access";
+import { AgentInstructions } from "./agent_instructions";
 import { removeItem, Row, Secret, SettingsList, SwitchRow, undoAdd, useLoad, usePaging } from "./row";
 
 const SHARES = "Lets an MCP client with this token see the screen you are on, your Now task and what changed since you were last here";
@@ -160,6 +163,9 @@ export function Devices(props: { store: Store }) {
   const accessOf = (d: Device) => changesOf(d).reduce((access, c) => (c.access ? edited(access, c.access) : access), d.access!);
   // Full access has none, so a change of level can bring it or take it.
   const idleDays = (d: Device) => changesOf(d).reduce((days, c) => c.idleDays ?? days, d.idle_days);
+  // A token that can't read notes isn't given the note's text.
+  const store = useStore(props.store);
+  const withoutInstructions = (d: Device) => !!store().preferences[AGENT_NOTE] && !!d.scopes && (unsaved(), !d.scopes.includes("read:notes"));
   // One at a time, so the last choice is the one that stays.
   let saving: Promise<unknown> = Promise.resolve();
   function change(change: Change) {
@@ -168,8 +174,8 @@ export function Devices(props: { store: Store }) {
     saving = saving.then(async () => {
       if (devices().includes(d)) await attempt(() => whileSignedIn(d, async () => {
         if (change.access) {
-          const { access, idle_days } = await api().changeAccess(d.id, change.access);
-          Object.assign(d, { access, idle_days });
+          const { access, idle_days, scopes } = await api().changeAccess(d.id, change.access);
+          Object.assign(d, { access, idle_days, scopes });
         } else {
           await api().setIdleDays(d.id, change.idleDays!);
           d.idle_days = change.idleDays;
@@ -250,12 +256,13 @@ export function Devices(props: { store: Store }) {
     <>
       <div class="group">
         <h2>Apps and tokens</h2>
+        <AgentInstructions store={props.store} />
         <SettingsList items={list() && apps()} error={error()} retry={load} empty="No device tokens" label="Apps and tokens">{(d) => d.access ? (
           <details class="agent">
             <summary ref={own(d)}>
               <span class="agent-name">
                 <span class="agent-label">{label(d)}</span>
-                <span class="hint">{d.last_used_at ? `used ${fmtRelative(d.last_used_at)}` : "never used"}</span>
+                <span class="hint">{d.last_used_at ? `used ${fmtRelative(d.last_used_at)}` : "never used"}{withoutInstructions(d) ? ", no agent instructions" : ""}</span>
               </span>
               <span class="hint">{accessWords(accessOf(d))}</span>
             </summary>

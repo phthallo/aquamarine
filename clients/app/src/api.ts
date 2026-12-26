@@ -545,8 +545,9 @@ export class Api {
   // `baseUpdatedAt`: the updated_at the edit started from; the server
   // answers 409 with the current page when the page has changed since.
   // `keepVersion`: keep the replaced text as a version, however recent the last one is.
-  async updatePage(id: string, attrs: Partial<Page> & { tag_names?: string }, tags: string[] = [], baseUpdatedAt?: string, keepVersion?: true) {
-    const keep = keepVersion && { keep_version: true };
+  // `typed`: approve the text as the member's agent instructions.
+  async updatePage(id: string, attrs: Partial<Page> & { tag_names?: string }, tags: string[] = [], baseUpdatedAt?: string, keepVersion?: true, typed?: true) {
+    const keep = { ...(keepVersion && { keep_version: true }), ...(typed && { typed: true }) };
     const base = baseUpdatedAt ? { base_updated_at: baseUpdatedAt } : {};
     if (!this.sealing || !("title" in attrs || "body" in attrs) || !(await this.sealing.encrypts("pages"))) return this.patch<Page>(`/pages/${id}`, { ...attrs, ...base, ...keep });
     // An encrypted title and body are sent together, so the one this write

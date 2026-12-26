@@ -204,6 +204,8 @@
 .settings .row > .edge:only-child { margin-left: calc(-1 * var(--btn-pad-sm)); }
 .settings .row.empty { color: var(--ink-3); font-size: var(--text-base); }
 .settings .row .more { padding: 0 6px; }
+/* settings/agent_instructions.tsx: a long note title wraps. */
+.settings .agent-note > .link { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: right; }
 /* Several yes/no choices on one settings line. */
 .settings .row:has(> .check-list) { align-items: flex-start; padding-block: 10px; }
 .settings .row .row { gap: 8px; }

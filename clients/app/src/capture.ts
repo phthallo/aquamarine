@@ -1,3 +1,4 @@
+import { instructsAgents } from "./agent_note";
 import { isLocal, type Store } from "./store";
 import { ApiError, staysQueued, Superseded, type TakenEntry } from "./api";
 import { isoDate } from "./format";
@@ -2087,9 +2088,9 @@ export class CaptureChat {
     const oneCheckbox = message.quick.length === 1 && !message.text.trim().includes("\n");
     // Undo of the task leaves its line in the note.
     const undone = oneCheckbox && !store.knownTask(store.serverId(message.quick[0]));
-    if (noted || (server && request)) {
+    if (noted || (server && request) || instructsAgents(store, message.pageId)) {
       // The entry has this run's links, was edited since, or is a request that
-      // the server decided about.
+      // the server decided about, or its note instructs agents.
     } else if (!undone && (oneCheckbox || request)) {
       const held = !!message.written;
       await this.unjournal(message.id);
@@ -2233,17 +2234,17 @@ export class CaptureChat {
     return out;
   }
 
-  // Files each entry on this device, or with filing set to Suggest, holds
-  // it for the sweep. A note copy or append needs the entry still in the
-  // daily note, for its link back. `again`: they may have been filed before
-  // the app closed, so they are only held.
+  // Files each entry on this device, or with filing set to Suggest, or in a
+  // note that instructs agents, holds it for the sweep. A note copy or append
+  // needs the entry still in the daily note, for its link back. `again`: they
+  // may have been filed before the app closed, so they are only held.
   private async file(filings: Awaited<ReturnType<CaptureChat["filings"]>>, again = false) {
     const store = this.store;
     const tier = savedAutonomy(store).file;
     const suggest = tier === "suggest" || tier === "ask";
     for (const { block, target, entry } of filings) {
       const key = `file|${entry.dailyId}|${entry.anchor}`;
-      if (suggest) {
+      if (suggest || (block.kind === "append" && instructsAgents(store, block.destination_id))) {
         if (again && this.toFileGone.has(key)) continue;
         if (!this.toFile.some((f) => f.key === key && f.entry.dailyId === entry.dailyId)) this.toFile = [...this.toFile, { key, block, entry, filed: null, day: target?.day ?? store.today?.date ?? null }];
         store.changed();

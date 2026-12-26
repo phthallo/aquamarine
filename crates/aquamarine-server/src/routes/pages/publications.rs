@@ -23,7 +23,7 @@ use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use super::yaml::Yaml;
-use super::{PageRow, canvas, json_response, locked, text};
+use super::{PageRow, agent_note, canvas, json_response, locked, text};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::Maker;
 use crate::params::{self, Params, boolean};
@@ -351,6 +351,7 @@ impl Publication {
     /// `save!`: validates, then inserts, or updates when anything changed.
     async fn save(&mut self, conn: &mut PgConnection) -> Result<(), ApiError> {
         self.validate()?;
+        agent_note::guard(conn, self.row.account_id, self.row.page_id.as_slice()).await?;
         Ok(self.write(conn).await?)
     }
 

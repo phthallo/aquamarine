@@ -114,7 +114,7 @@ After any of these the user is left on the Tags tab, with the list as the last a
 
 **Extensions.** An extension with `read:tags` can read the list.
 
-**AI and MCP.** An MCP client with `write:tags` can rename and delete tags.
+**AI and MCP.** An MCP client with `write:tags` can rename and delete tags, except a tag in the text of a note that holds a member's [agent instructions](passkeys-and-devices.md#agent-instructions): the server refuses that with 403.
 
 **Notifications and webhooks.** None. Tag changes do not fire a webhook.
 

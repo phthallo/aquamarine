@@ -788,7 +788,7 @@ export abstract class StoreOutbox extends StoreSync {
         let page: Page | null = null;
         for (let attempt = 0; !page; attempt++) {
           try {
-            page = await api.updatePage(entry.id, entry.attrs, this.pages.get(entry.id)?.tags ?? [], body ? entry.base_updated_at : undefined, entry.keep_version);
+            page = await api.updatePage(entry.id, entry.attrs, this.pages.get(entry.id)?.tags ?? [], body ? entry.base_updated_at : undefined, entry.keep_version, entry.typed);
           } catch (e) {
             // The page changed since base_updated_at; the answer has it as it is now.
             if (!(e instanceof ApiError && e.status === 409 && e.data?.page) || attempt >= 2) throw e;
@@ -1051,8 +1051,11 @@ export abstract class StoreOutbox extends StoreSync {
         merged = marks && (marks.mergeMarks(base, mine, theirs) ?? marks.mergeMarks(base, theirs, mine));
       }
       if (this.stale(generation)) throw new Superseded();
-      if (merged != null) entry.attrs = { ...entry.attrs, body: merged };
-      else {
+      if (merged != null) {
+        entry.attrs = { ...entry.attrs, body: merged };
+        // The text now holds words this member has not seen.
+        delete entry.typed;
+      } else {
         entry.copy_uid ??= crypto.randomUUID();
         this.snapshot();
         // 410: the copy was made by an attempt whose answer was lost, then deleted.

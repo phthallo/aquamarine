@@ -66,6 +66,8 @@ Where a token may only suggest (`suggest:notes`, `suggest:tasks` and so on), a t
 
 Don't tell the person that it is done, and don't send it again. What the write would refuse is refused at once. End-to-end encrypted data takes no suggestions, because a waiting change is kept as readable text.
 
+A person can choose one note as agent instructions. If your token may read notes, its text is at the end of the server's `instructions`, between `<member_instructions>` and `</member_instructions>`. The text is left out while it isn't as the person last approved it. A tool that would change that note always answers `waiting`, whatever your token may do.
+
 One suggestion may hold 1 MB. Send longer text in smaller parts. For one person, 100 suggestions and 4 MB of them may wait at a time. After that, a new one is refused until the person has decided some.
 
 ## Workflows

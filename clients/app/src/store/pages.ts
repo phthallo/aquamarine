@@ -1,3 +1,4 @@
+import { AGENT_NOTE } from "../agent_note";
 import { ApiError, Superseded } from "../api";
 import type { Page, PageKind, PageVersion } from "../types";
 import type { PagePublication, Publication, PublicationSettings } from "../types";
@@ -92,7 +93,9 @@ export abstract class StorePages extends StoreTasks {
   // body is kept as a conflict copy when it differs from both that and
   // the body sent. `keepVersion`: the text this replaces goes into the
   // note's history even when a version was kept in the last 10 minutes.
-  async updatePage(id: string, attrs: Partial<Page>, { base, keepVersion }: { base?: string | undefined; keepVersion?: boolean } = {}) {
+  // `typed`: the person had this whole text before them, so as their agent
+  // instructions it is approved. Leave it out where the app edits a note.
+  async updatePage(id: string, attrs: Partial<Page>, { base, keepVersion, typed }: { base?: string | undefined; keepVersion?: boolean; typed?: boolean } = {}) {
     id = this.serverId(id);
     const known = this.pages.get(id);
     const now = new Date().toISOString();
@@ -106,7 +109,7 @@ export abstract class StorePages extends StoreTasks {
     const waiting = [...this.outbox].reverse().find((e) => e.kind.startsWith("page.") && "id" in e && e.id === id);
     const stamp = base != null && base !== known?.body ? undefined
       : waiting ? (waiting.kind === "page.update" ? waiting.base_updated_at : undefined) : known?.updated_at;
-    this.enqueue({ kind: "page.update", id, attrs, ...(baseBody != null ? { base_body: baseBody, ...(stamp ? { base_updated_at: stamp } : {}) } : {}), ...(keepVersion && { keep_version: true }) });
+    this.enqueue({ kind: "page.update", id, attrs, ...(baseBody != null ? { base_body: baseBody, ...(stamp ? { base_updated_at: stamp } : {}) } : {}), ...(keepVersion && { keep_version: true }), ...(typed && attrs.body != null && this.preferences[AGENT_NOTE] === id && { typed: true }) });
     if (attrs.title != null && attrs.title !== known?.title) this.savedNoteChanged(id, page.parent_id);
     return page;
   }

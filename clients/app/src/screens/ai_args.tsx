@@ -7,10 +7,28 @@ import { CORE } from "../ai_session";
 import { changeClock, labelOf, moment, taskDetail } from "../change_detail";
 import { changeTime } from "../event_times";
 import { addedNow } from "../note_log";
+import { withSection } from "../note_section";
 import { asText, SentArgs } from "./sent_args";
 
 // The text a note tool writes, under the argument that holds it.
 const NOTE_TEXT: Record<string, string> = { notes_create: "body", notes_update: "body", notes_append: "text", notes_upsert: "entries", notes_replace_section: "text" };
+
+// The tools that replace text the note has.
+const REPLACES = new Set(["notes_update", "notes_replace_section"]);
+
+// The note a change names, by the id as this device keeps it. The server also
+// takes an id in upper case, without hyphens, in braces or after "urn:uuid:".
+function noteId(action: AiAction): string | null {
+  const { id } = action.arguments;
+  if (typeof id !== "string") return null;
+  const hex = id.toLowerCase().replace(/^urn:uuid:|[{}-]/g, "");
+  return /^[0-9a-f]{32}$/.test(hex) ? hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-") : id;
+}
+
+// What agents are not sent of their instructions: characters that show nothing
+// or change the order of what is shown (`invisible` in
+// crates/aquamarine-core/src/untrusted.rs).
+export const UNSENT = /[\0-\x08\x0b-\x1f\x7f-\x9f\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0e\ufeff\uffa0\ufff9-\ufffb\u{1d173}-\u{1d17a}\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/gu;
 
 // The note as it would read after the change, next to how it reads now.
 // Only a waiting change is compared with the note: once applied, the note
@@ -21,7 +39,7 @@ function noteChange(action: AiAction, store: Store | undefined): { before: strin
   const entries = Array.isArray(args.entries) ? args.entries.filter((e): e is string => typeof e === "string") : [];
   const text = action.tool === "notes_upsert" ? entries.map((e) => `- ${e}`).join("\n") : key ? args[key] : undefined;
   if (action.remote || typeof text !== "string") return null;
-  const id = typeof args.id === "string" ? args.id : null;
+  const id = noteId(action);
   const page = action.status === "proposed" && id ? store?.pages.get(id) : undefined;
   const now = page?.body ?? "";
   if (page?.body != null && store && (action.tool === "notes_upsert" || action.tool === "notes_append")) {
@@ -30,6 +48,10 @@ function noteChange(action: AiAction, store: Store | undefined): { before: strin
   }
   if (action.tool === "notes_upsert") return { before: "", after: `## ${typeof args.section === "string" ? args.section : ""}\n${text}` };
   if (action.tool === "notes_update") return { before: now, after: text };
+  if (action.tool === "notes_replace_section" && page?.body != null) {
+    const after = withSection(now, typeof args.heading === "string" ? args.heading : "", text);
+    if (after != null) return { before: now, after };
+  }
   if (action.tool === "notes_append") return { before: now, after: now ? `${now.replace(/\n*$/, "")}\n${text}` : text };
   return { before: "", after: text };
 }
@@ -37,8 +59,8 @@ function noteChange(action: AiAction, store: Store | undefined): { before: strin
 // The note whose text a waiting change replaces, while this device doesn't
 // have that text to show what goes.
 function unread(action: AiAction, store: Store | undefined): string | null {
-  const { id, body } = action.arguments;
-  if (action.remote || action.tool !== "notes_update" || action.status !== "proposed" || typeof id !== "string" || typeof body !== "string") return null;
+  const id = noteId(action);
+  if (action.remote || !REPLACES.has(action.tool) || action.status !== "proposed" || !id || typeof action.arguments[NOTE_TEXT[action.tool]] !== "string") return null;
   return store?.pages.get(id)?.body == null ? id : null;
 }
 
@@ -128,9 +150,10 @@ function OwnArgs(props: { action: AiAction; store?: Store | undefined; class?: s
     if (id) props.store?.loadPage(id).then(() => setLoaded((n) => n + 1), () => {});
   });
   const change = () => (loaded(), noteChange(props.action, props.store));
+  const asSent = (text: string) => (props.action.agent_instructions ? text.replace(UNSENT, "") : text);
   const parts = createMemo(() => {
     const c = change();
-    return c ? diffText(c.before, c.after) : [];
+    return c ? diffText(asSent(c.before), asSent(c.after)) : [];
   });
   const rest = () => listed(props.action, !!change());
   // `tasks` of a meeting's note, each as the change that would make it.
@@ -138,7 +161,7 @@ function OwnArgs(props: { action: AiAction; store?: Store | undefined; class?: s
   const shown = (key: string, value: unknown) => {
     if (props.action.tool === "meetings_tasks" && key === "tasks" && Array.isArray(value) && value.length) return value.map(taskRow).join("\n");
     if (typeof value !== "string" || !value) return asText(value);
-    return (key.endsWith("_id") && recordName(props.store, value)) || readable(value, props.action, props.store);
+    return (key.endsWith("_id") && recordName(props.store, value)) || readable(asSent(value), props.action, props.store);
   };
   return (
     <Show when={!isTask(props.action)} fallback={
@@ -152,7 +175,7 @@ function OwnArgs(props: { action: AiAction; store?: Store | undefined; class?: s
     }>
       <Show when={(loaded(), unread(props.action, props.store))}><p class={props.class}>Replaces the note's text</p></Show>
       <Show when={parts().length}>
-        <div class="ai-diff">
+        <div class="ai-diff" classList={{ whole: props.action.agent_instructions }}>
           <For each={parts()}>{(p, i) =>
             p.op === "eq" ? around(p.text, i() === 0, i() === parts().length - 1) : p.op === "del" ? <del>{p.text}</del> : <ins>{p.text}</ins>}</For>
         </div>

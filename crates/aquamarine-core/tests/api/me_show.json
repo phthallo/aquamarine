@@ -91,7 +91,8 @@
         },
         "trust_after": 10,
         "focus_floor_hours": 6,
-        "ask_task_actuals": true
+        "ask_task_actuals": true,
+        "agent_instructions_note": ""
       }
     },
     "accounts": [

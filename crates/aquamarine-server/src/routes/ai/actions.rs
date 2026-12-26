@@ -26,6 +26,7 @@ use super::{agent, fixed_step, merges, require_ai_enabled, toolbox};
 use crate::auth::{self, Controller, Ctx, Rule};
 use crate::changes::{Maker, Writer};
 use crate::params::{self, Params};
+use crate::routes::agent_note;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::{self, Ws};
@@ -67,11 +68,14 @@ pub fn router() -> Router<AppState> {
         .merge(reply::router())
 }
 
-fn columns() -> String {
+/// The columns of [`Action`] and the tables they come from.
+fn columns_from() -> String {
     format!(
         "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
          a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
-         a.page_updated_at, a.suggested, a.read_on_device, a.wait_reason, a.depends_on, \
+         a.page_updated_at, a.suggested, a.read_on_device, \
+         NULLIF(concat_ws(' ', a.wait_reason, CASE WHEN a.status = 'proposed' \
+         THEN instructs.reason END), '') AS wait_reason, a.depends_on, \
          a.send_started_at, a.moved_with, {} AS moves, s.name AS server_name, s.preset AS server_preset, \
          s.url AS server_url, (SELECT w.name FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
@@ -84,13 +88,14 @@ fn columns() -> String {
          (SELECT jsonb_build_object('kind', h.kind, 'reason', h.reason, 'held', h.held, \
             'merged_into', h.merged_into, 'receipt_id', h.receipt_id) \
           FROM review_holds h WHERE h.ai_run_id = a.ai_run_id) AS review, \
-         {} AS auto_apply",
+         {} AS auto_apply, instructs.reason IS NOT NULL AS agent_instructions \
+         FROM ai_actions a LEFT JOIN remote_mcp_servers s ON s.id = a.remote_mcp_server_id {}",
         moved_dates::MOVES,
         crate::public_form::booking::RUN_KEY,
-        agent::auto_apply_sql()
+        agent::auto_apply_sql(),
+        agent_note::reason_join()
     )
 }
-const FROM: &str = "ai_actions a LEFT JOIN remote_mcp_servers s ON s.id = a.remote_mcp_server_id";
 
 /// The `kind` of the undo record that holds a note's earlier ciphertext.
 pub(crate) const SEALED_PAGE_UNDO: &str = "sealed_page";
@@ -154,6 +159,8 @@ pub(super) struct Action {
     auto_apply: bool,
     /// Why a workflow's change waits although the workflow saves at once.
     wait_reason: Option<String>,
+    /// It changes a note that instructs a member's agents (`agent_note`).
+    agent_instructions: bool,
     /// The earlier changes whose records this one uses (`new:<id>`).
     pub(super) depends_on: Vec<Uuid>,
     /// On the half of a move that skips the date: the one that stands for
@@ -251,6 +258,9 @@ impl Action {
             "depends_on": self.depends_on.iter().map(Uuid::to_string).collect::<Vec<_>>(),
             "created_id": self.created_id(),
         });
+        if self.agent_instructions {
+            out["agent_instructions"] = json!(true);
+        }
         if let Some(name) = &self.workflow_name {
             out["workflow_name"] = json!(name);
         }
@@ -319,8 +329,8 @@ pub(super) async fn of_runs(
     runs: &[Uuid],
 ) -> Result<Vec<(Uuid, Action)>, sqlx::Error> {
     let rows = sqlx::query(&format!(
-        "SELECT {} FROM {FROM} WHERE a.ai_run_id = ANY($1) AND {SHOWN} ORDER BY a.created_at, a.id",
-        columns()
+        "SELECT {} WHERE a.ai_run_id = ANY($1) AND {SHOWN} ORDER BY a.created_at, a.id",
+        columns_from()
     ))
     .bind(runs)
     .fetch_all(&mut *conn)
@@ -339,9 +349,9 @@ pub(crate) async fn json_of(
     zone: Tz,
 ) -> Result<Vec<Value>, sqlx::Error> {
     let actions = sqlx::query_as::<_, Action>(&format!(
-        "SELECT {} FROM {FROM} WHERE a.id = ANY($1) AND a.user_id = $2 \
+        "SELECT {} WHERE a.id = ANY($1) AND a.user_id = $2 \
          ORDER BY a.created_at, a.id",
-        columns()
+        columns_from()
     ))
     .bind(ids)
     .bind(user)
@@ -403,9 +413,9 @@ pub(super) async fn locked(
     .execute(&mut *conn)
     .await?;
     sqlx::query_as(&format!(
-        "SELECT {} FROM {FROM} WHERE a.id = $1 AND a.user_id = $2 AND a.account_id = $3 \
+        "SELECT {} WHERE a.id = $1 AND a.user_id = $2 AND a.account_id = $3 \
          FOR UPDATE OF a",
-        columns()
+        columns_from()
     ))
     .bind(id)
     .bind(user)
@@ -438,7 +448,7 @@ pub(crate) async fn lock_all_of(conn: &mut PgConnection, of: &[Uuid]) -> Result<
 
 pub(super) async fn reload(conn: &mut PgConnection, id: Uuid) -> Result<Action, ApiError> {
     Ok(
-        sqlx::query_as(&format!("SELECT {} FROM {FROM} WHERE a.id = $1", columns()))
+        sqlx::query_as(&format!("SELECT {} WHERE a.id = $1", columns_from()))
             .bind(id)
             .fetch_one(&mut *conn)
             .await?,
@@ -517,10 +527,10 @@ pub(super) async fn named(
     named: Uuid,
 ) -> Result<Result<Named, String>, ApiError> {
     let found = sqlx::query_as::<_, Action>(&format!(
-        "SELECT {} FROM {FROM} JOIN ai_runs n ON n.id = a.ai_run_id \
+        "SELECT {} JOIN ai_runs n ON n.id = a.ai_run_id \
          JOIN ai_runs r ON r.conversation_id = n.conversation_id AND r.user_id = n.user_id \
          AND r.account_id = n.account_id WHERE a.id = $1 AND r.id = $2",
-        columns()
+        columns_from()
     ))
     .bind(named)
     .bind(run)
@@ -565,8 +575,8 @@ async fn resolve_dependencies(
         return Ok(None);
     }
     let earlier = sqlx::query_as::<_, Action>(&format!(
-        "SELECT {} FROM {FROM} WHERE a.id = ANY($1) AND a.user_id = $2",
-        columns()
+        "SELECT {} WHERE a.id = ANY($1) AND a.user_id = $2",
+        columns_from()
     ))
     .bind(&action.depends_on)
     .bind(action.user_id)
@@ -714,9 +724,9 @@ async fn index(
     };
     let status = status.filter(|_| !waiting);
     let sql = format!(
-        "SELECT {} FROM {FROM} WHERE a.user_id = $1 AND a.account_id = $2 \
+        "SELECT {} WHERE a.user_id = $1 AND a.account_id = $2 \
          AND {SHOWN} AND {filter} ORDER BY {order} LIMIT 100",
-        columns()
+        columns_from()
     );
     let mut query = sqlx::query_as::<_, Action>(&sql)
         .bind(ctx.user.id)
@@ -1243,11 +1253,16 @@ async fn suggester(
         Some(session) => auth::writer_of(conn, session).await?,
         None => None,
     };
-    Ok(writer.unwrap_or(Writer {
-        id: Uuid::nil(),
-        identity,
-        scopes: Some(Vec::new()),
-    }))
+    Ok(Writer {
+        // The one who accepts it decides, not the agent.
+        app: crate::changes::by_member(),
+        ..writer.unwrap_or(Writer {
+            id: Uuid::nil(),
+            identity,
+            scopes: Some(Vec::new()),
+            app: false,
+        })
+    })
 }
 
 /// Changes' summaries with each quoted daily note's title, an ISO day, in
@@ -1393,9 +1408,9 @@ pub(super) async fn suggestion_base(
 async fn lock_records(conn: &mut PgConnection, ws: &Ws, ids: &[Uuid]) -> Result<(), ApiError> {
     // With the changes that they use: one accepted before has its record.
     let mut found = sqlx::query_as::<_, Action>(&format!(
-        "SELECT {} FROM {FROM} WHERE a.id = ANY($1) \
+        "SELECT {} WHERE a.id = ANY($1) \
          OR a.id IN (SELECT unnest(depends_on) FROM ai_actions WHERE id = ANY($1))",
-        columns()
+        columns_from()
     ))
     .bind(ids)
     .fetch_all(&mut *conn)
@@ -2055,6 +2070,9 @@ async fn edit(
         )
             .into_response());
     }
+    if action.agent_instructions {
+        agent_note::guard_waiting()?;
+    }
     if let Some((service, sends)) = action.sends() {
         let refused = match action.claim() {
             reply::Claim::None => None,
@@ -2231,8 +2249,8 @@ async fn skip(conn: &mut PgConnection, action: Uuid, account: Uuid) -> Result<()
     skipped.extend(waiting_dependents(conn, action).await?);
     for id in skipped {
         let skip: Action = sqlx::query_as(&format!(
-            "SELECT {} FROM {FROM} WHERE a.id = $1 FOR UPDATE OF a",
-            columns()
+            "SELECT {} WHERE a.id = $1 FOR UPDATE OF a",
+            columns_from()
         ))
         .bind(id)
         .fetch_one(&mut *conn)

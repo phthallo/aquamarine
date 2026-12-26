@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use sqlx::{PgConnection, Row};
 
 use crate::auth::{Controller, Ctx, Rule};
-use crate::changes::Changes;
+use crate::changes::{Changes, by_member};
 use crate::params::Params;
 use crate::preferences::{self, Shape};
 use crate::{ApiError, AppState};
@@ -19,6 +19,7 @@ pub mod access_requests;
 pub mod accounts;
 pub mod activity;
 pub mod admin;
+pub(crate) mod agent_note;
 pub mod agent_report;
 pub mod agents;
 pub mod ai;
@@ -179,6 +180,7 @@ pub async fn update_me(
     let mut tx = state.pool.begin().await?;
     let before = onboarding::load(&mut tx, account, ctx.user.id).await?;
     let mut after = before.clone();
+    let mut chose = false;
     for (key, shape) in preferences::shapes() {
         if key == "extensions" {
             continue;
@@ -191,7 +193,14 @@ pub async fn update_me(
                 .is_some_and(|items| items.iter().all(onboarding::scalar)),
             Shape::Hash => value.is_object(),
         };
-        if permitted {
+        if key == agent_note::KEY {
+            // Sent again by the app, it approves the note's present text.
+            chose = by_member() || *value != preferences::get(&before.preferences, key);
+            if chose {
+                let note = agent_note::picked(&mut tx, account, value).await?;
+                preferences::write(&mut after.preferences, key, Value::String(note));
+            }
+        } else if permitted {
             preferences::write(&mut after.preferences, key, value.clone());
         }
     }
@@ -218,6 +227,22 @@ pub async fn update_me(
     }
     let mut changes = Changes::new(account);
     onboarding::save(&mut tx, &mut changes, account, &before, &after, true).await?;
+    // Devices read again whether a note instructs agents (`agent_instructions`).
+    let note = |stored: &onboarding::Stored| {
+        uuid::Uuid::parse_str(&preferences::text(&preferences::get(
+            &stored.preferences,
+            agent_note::KEY,
+        )))
+        .ok()
+    };
+    if chose {
+        if let Some(note) = note(&after) {
+            agent_note::approve_present(&mut tx, account, note).await?;
+        }
+        for note in [note(&before), note(&after)].into_iter().flatten() {
+            changes.updated("Page", note);
+        }
+    }
     let events = changes.save(&mut tx).await?;
     let body = me_payload(&mut tx, ctx, &after.preferences).await?;
     tx.commit().await?;

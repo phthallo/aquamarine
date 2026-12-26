@@ -21,7 +21,7 @@ const LINK_CHARS: usize = 500;
 /// characters, bidirectional controls, the soft hyphen, the word joiner
 /// family, Unicode tag characters and the variation selectors outside the
 /// emoji one. Line breaks and tabs stay.
-fn invisible(c: char) -> bool {
+pub fn invisible(c: char) -> bool {
     matches!(c,
         '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
         | '\u{180B}'..='\u{180F}'

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 
 import { Store } from "../src/store";
 import { ApiError } from "../src/api";
 import { keysFor } from "../src/collection_keys";
-import { saveAutonomy, suggestionCounts } from "../src/suggest_setting";
+import { autonomyIn, saveAutonomy, suggestionCounts } from "../src/suggest_setting";
 import { fileEntry, unfile } from "../src/filing";
 import { CaptureChat } from "../src/capture";
 import { clearUndo, notice, redoLast, undoLast } from "../src/notify";
@@ -193,6 +193,16 @@ describe("capture chat entries whose words the AI links", () => {
     await store.captureChat.send(text);
     await store.flush();
     expect(body()).not.toContain("aquamarine");
+    store.stop();
+  });
+
+  it("leaves an entry as typed in a note that instructs agents", async () => {
+    const { store, body, server } = await chat([{ type: "journal", links: [link("aquamarine", "aquamarine/note-aq")] }], [], { pages: [AQ] });
+    server.me.account.preferences.agent_instructions_note = "p1";
+    await store.refresh();
+    await store.captureChat.send("worked on aquamarine");
+    await store.flush();
+    expect(body()).toMatch(/worked on aquamarine\n$/);
     store.stop();
   });
 
@@ -1018,6 +1028,24 @@ describe("capture chat filing", () => {
     await store.flush();
     const stamp = stampOf(store.captureChat.messages[0].sent);
     expect(server.state.pages.find((p: any) => p.id === "n1").body).toBe(`# Ideas\n\nA lighthouse keeper\n\na heist with a dragon\n\n[[2026-11-03#${stamp}]]\n`);
+    store.stop();
+  });
+
+  it("holds an entry for a note that instructs agents until the person files it", async () => {
+    localStorage.clear();
+    const { store, server } = await chat([filing("append", "n1")], [], { pages: [FOLDER, IDEAS] });
+    server.me.account.preferences.agent_instructions_note = "n1";
+    await store.refresh();
+    await store.captureChat.send("a heist with a dragon");
+    await store.flush();
+    const body = () => server.state.pages.find((p: any) => p.id === "n1").body;
+    expect(body()).toBe(IDEAS.body);
+    // Nor does Auto change its text while the person writes in it.
+    expect([autonomyIn(store, "n1").task, autonomyIn(store, "p1").task]).toEqual(["suggest", "auto"]);
+    const [held] = store.captureChat.toFile;
+    await store.captureChat.addFiling(held.key);
+    await store.flush();
+    expect(body()).toContain("a heist with a dragon");
     store.stop();
   });
 

@@ -57,7 +57,7 @@ use crate::preferences;
 use crate::queue::{self, Failure, Job, boxed};
 use crate::routes::tasks::Ws;
 use crate::routes::web_read::marked_untrusted;
-use crate::routes::{about, journal_runs, workflow_keys, workflows};
+use crate::routes::{about, agent_note, journal_runs, workflow_keys, workflows};
 use crate::{ApiError, encryption, jobs, time};
 
 pub(super) const MAX_TURNS: usize = aquamarine_core::agent::MAX_STEPS;
@@ -442,13 +442,13 @@ pub(crate) fn auto_apply_sql() -> String {
          AND r.context @> '{{\"unattended\": true, \"saves\": true}}'::jsonb) \
          OR (a.tool = 'notes_create' AND a.arguments @> '{{\"{DRAFT}\": true}}'::jsonb)) AND {} \
          AND NOT (a.read_on_device AND EXISTS (SELECT 1 FROM pages p \
-         WHERE p.account_id = a.account_id AND p.id = (CASE WHEN a.arguments->>'id' \
-         ~* '^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$' \
-         THEN (a.arguments->>'id')::uuid END) \
+         WHERE p.account_id = a.account_id AND p.id = {} \
          AND date_trunc('milliseconds', p.updated_at) \
-         <> date_trunc('milliseconds', a.page_updated_at))))",
+         <> date_trunc('milliseconds', a.page_updated_at))) AND NOT {})",
         tools.join(", "),
-        sealed_notes_sql("a.account_id")
+        sealed_notes_sql("a.account_id"),
+        agent_note::id_sql("id"),
+        agent_note::changes_it_sql()
     )
 }
 

@@ -139,7 +139,7 @@ export function openNoteHistory(store: Store, pageId: string) {
           showLatest();
           throw new ApiError(409, "Not restored: this note changed on another device. Check the comparison, then restore again.");
         }
-        await store.updatePage(pageId, version, { keepVersion: true });
+        await store.updatePage(pageId, version, { keepVersion: true, typed: true });
         close();
         let saved: Partial<Page> = version;
         const back = (verb: "undo" | "redo", next: Partial<Page>) => async () => {

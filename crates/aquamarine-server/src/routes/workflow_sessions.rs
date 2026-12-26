@@ -14,10 +14,12 @@ use uuid::Uuid;
 
 use aquamarine_core::untrusted;
 
+use super::agent_note;
 use super::ai::agent;
 use super::members::{notes_sealed, system_note};
 use crate::changes::Changes;
 use crate::params::Params;
+use crate::queue::boxed;
 use crate::webhooks::Events;
 use crate::{ApiError, time};
 
@@ -236,15 +238,17 @@ pub(crate) async fn keep_plan(
     };
     let mut attrs = Map::new();
     attrs.insert("body".into(), json!(plan));
-    super::pages::save_page(
-        conn,
-        account,
-        &mut changes,
-        None,
-        Some(&note.to_string()),
-        &Params(attrs),
-    )
-    .await?;
+    let note_id = note.to_string();
+    let params = Params(attrs);
+    let saving = boxed(|| {
+        super::pages::save_page(conn, account, &mut changes, None, Some(&note_id), &params)
+    });
+    match crate::changes::undecided(saving).await {
+        Err(error) if agent_note::refused(&error) => {
+            return Ok((agent_note::HELD.into(), true, None));
+        }
+        saved => saved?,
+    };
     sqlx::query("UPDATE ai_runs SET session_id = $2, context = context || $3 WHERE id = $1")
         .bind(run)
         .bind(session)

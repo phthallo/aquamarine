@@ -565,7 +565,7 @@ function PageEditor(props: PageViewProps) {
         // Text typed since the save began was typed on the body handed over here.
         const handed = (text: string) => { shown = text; if (base) base = { body: text }; };
         if (id) {
-          await props.store.updatePage(id, changes, { base: started });
+          await props.store.updatePage(id, changes, { base: started, typed: true });
           if (changes.title) savedTitle = changes.title;
           if (changes.body != null) handed(changes.body);
         } else {

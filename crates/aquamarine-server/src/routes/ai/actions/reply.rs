@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use super::{Action, ActionStatus, ActionsController, FROM, columns, require_ai};
+use super::{Action, ActionStatus, ActionsController, columns_from, require_ai};
 use crate::auth::Ctx;
 use crate::params::{self, Params};
 use crate::routes::ai::catalog::{self, Chat, Sends, Service};
@@ -555,8 +555,8 @@ async fn find(
 ) -> Result<(Action, &'static Service, &'static Sends), ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
     let action: Action = sqlx::query_as(&format!(
-        "SELECT {} FROM {FROM} WHERE a.id = $1 AND a.user_id = $2 AND a.account_id = $3",
-        columns()
+        "SELECT {} WHERE a.id = $1 AND a.user_id = $2 AND a.account_id = $3",
+        columns_from()
     ))
     .bind(id)
     .bind(ctx.user.id)
