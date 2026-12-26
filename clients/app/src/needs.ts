@@ -358,6 +358,8 @@ export function leftOffItems(store: Store): LeftOffItem[] {
   return leftOff.filter((item) => item.data && !had.has(key(item.data.title)));
 }
 
+export const TITLE_OPEN = "You already have an open task with this title.";
+
 // Makes the task of a left-off item. Not queued while offline: the outbox
 // would keep the title of a sealed one on this device in plain text.
 export async function addLeftOff(store: Store, item: LeftOffItem): Promise<AiAction> {
@@ -375,8 +377,7 @@ export async function addLeftOff(store: Store, item: LeftOffItem): Promise<AiAct
     void store.sync();
     void refreshNeeds(store);
     if (e.status === 404) throw new Error("This is no longer in the list.");
-    // The server's words name the task by its id.
-    if (/^Task \S+ with this title is already open\.$/.test(e.message)) throw new Error("You already have an open task with this title.");
+    if (e.data?.code === "title_open") throw new Error(TITLE_OPEN);
     throw e;
   }
 }
@@ -395,6 +396,8 @@ export async function undoLeftOff(store: Store, item: LeftOffItem, action: AiAct
   // the title of an open one.
   await store.refresh();
   if (store.stale(generation)) throw new Superseded();
+  // Still here when the refresh failed.
+  if (action.result?.id && store.tasks.delete(action.result.id)) store.changed();
   change((all) => ({ ...all, leftOff: [...all.leftOff.filter((i) => i.id !== item.id), item] }));
   void refreshNeeds(store);
 }

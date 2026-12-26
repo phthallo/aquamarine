@@ -28,7 +28,7 @@ use crate::changes::{Changes, Maker};
 use crate::params::{self, Params};
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
-use crate::routes::tasks::Ws;
+use crate::routes::tasks::{self, Ws};
 use crate::{ApiError, AppState, time};
 
 pub(super) const TOOL: &str = "left_off";
@@ -562,6 +562,8 @@ struct Row {
     services: Vec<String>,
     /// Null once the record is gone.
     record_type: Option<String>,
+    /// As saved, also once the record is gone.
+    named_type: Option<String>,
     record_id: Option<Uuid>,
     ai_action_id: Option<Uuid>,
     added_at: Option<NaiveDateTime>,
@@ -573,7 +575,8 @@ struct Row {
 fn row_sql() -> String {
     format!(
         "SELECT i.id, i.ai_run_id, i.reason, i.data, i.ciphertext, i.key_version, i.source_type, \
-         i.source_id, i.service_item, i.services, {} AS record_type, i.record_id, i.ai_action_id, \
+         i.source_id, i.service_item, i.services, {} AS record_type, \
+         i.record_type AS named_type, i.record_id, i.ai_action_id, \
          i.added_at, i.created_at, w.name AS workflow, r.context ? 'untrusted_read' AS outside \
          FROM left_off_items i JOIN ai_runs r ON r.id = i.ai_run_id \
          LEFT JOIN workflows w ON w.id = r.workflow_id \
@@ -600,6 +603,7 @@ impl Row {
             "source": record(&self.source_type, self.source_id),
             "service": self.services.first(),
             "record": record(&self.record_type, self.record_id),
+            "deleted_record": self.named_type.as_ref().filter(|_| self.record_type.is_none()),
             "outside": self.outside,
             "added_at": self.added_at.map(|at| time::json(at, zone)),
             "at": time::json(self.created_at, zone),
@@ -761,6 +765,17 @@ async fn add(
         maker: Maker::agent(),
     };
     let proposed = actions::reload(&mut tx, action).await?;
+    let apart = sources::tasks_apart(&mut tx, ctx.account.id, &proposed).await?;
+    if let Some(args) = proposed.arguments.as_object()
+        && tasks::open_twin(&mut tx, ctx.account.id, args, &apart)
+            .await?
+            .is_some()
+    {
+        return Err(ApiError::with(
+            StatusCode::CONFLICT,
+            json!({ "error": "You already have an open task with this title.", "code": "title_open" }),
+        ));
+    }
     let mut events = match executor::apply(&mut tx, &proposed, &ws, None, &publisher).await {
         Ok(events) => events,
         Err(Failure::Api(error)) => return Err(error),

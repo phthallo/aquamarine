@@ -1952,7 +1952,7 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
       if (item) {
         const title = item.data?.title ?? JSON.parse(init.body).title;
         const twin = state.tasks.find((/** @type {any} */ t) => t.status !== "done" && t.title.toLowerCase() === title.toLowerCase());
-        if (twin) return json({ error: `Task ${twin.id} with this title is already open.` }, 409);
+        if (twin) return json({ error: "You already have an open task with this title.", code: "title_open" }, 409);
         propose({ id, run_id: item.run_id, tool: "tasks_create", summary: `Add task “${title}”`, arguments: { title } });
         decide(id, "apply");
         state.leftOff = state.leftOff.filter((/** @type {any} */ i) => i !== item);

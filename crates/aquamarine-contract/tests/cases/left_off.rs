@@ -14,6 +14,7 @@ use super::{Case, case, keys, run_job};
 pub const CASES: &[Case] = &[
     case("left-off/listed-and-added-once", listed_and_added),
     case("left-off/only-what-is-new", only_new),
+    case("left-off/title-open-and-record-deleted", title_open),
     case("left-off/bad-reports", bad_reports),
     case("left-off/who-is-offered-it", who_is_offered),
     case("left-off/from-a-service", from_a_service),
@@ -218,6 +219,34 @@ fn listed_and_added(env: &Env) -> Outcome {
     third.status(200)?;
     if third.at("/action/id") == first.at("/action/id") {
         return Err("an undone change was answered as the added one".into());
+    }
+    Ok(())
+}
+
+/// An open task made since with the item's title refuses the add with a code,
+/// and an item whose record was deleted says what it was.
+fn title_open(env: &Env) -> Outcome {
+    let (ws, workflow) = setup(env)?;
+    let task = ws.create("/tasks", json!({ "title": "Book the hall" }))?;
+    sweep(
+        &ws,
+        &workflow,
+        json!([{ "title": "Reserve the hall", "reason": "duplicate", "record": task }]),
+    )?;
+    let needs = ws.get("/needs")?;
+    needs.same("/left_off/0/record", json!({ "type": "Task", "id": task }))?;
+    needs.same("/left_off/0/deleted_record", json!(null))?;
+    ws.delete(&format!("/tasks/{task}"))?.ok()?;
+    let needs = ws.get("/needs")?;
+    needs.same("/left_off/0/record", json!(null))?;
+    needs.same("/left_off/0/deleted_record", json!("Task"))?;
+    let item = id_of(needs.at("/left_off/0"))?;
+    ws.create("/tasks", json!({ "title": "reserve the hall " }))?;
+    let refused = ws.post(&format!("/ai/left_off/{item}/add"), json!({}))?;
+    refused.refused(409, "You already have an open task with this title.")?;
+    refused.same("/code", json!("title_open"))?;
+    if ws.get("/tasks")?.pluck("", "title").len() != 1 {
+        return Err("a refused add made a task".into());
     }
     Ok(())
 }
