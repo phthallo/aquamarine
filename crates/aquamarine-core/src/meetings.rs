@@ -1,6 +1,8 @@
 //! Action items in meeting notes: unchecked checklist lines such as
 //! `- [ ] Ana: send the slides, by Friday`. And where in a note the words
 //! are that a decision or a task is suggested from.
+use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use chrono::NaiveDate;
@@ -224,27 +226,220 @@ fn same_line(a: &str, b: &str) -> bool {
     a == b && (number_a == number_b || number_a.is_empty() || number_b.is_empty())
 }
 
-/// Whether two quotes of one note are of the same words: a second reading of
-/// a sentence may take a little more or less of it at either end, so what
-/// both have is over half of the longer one.
-pub fn same_words(a: &str, b: &str) -> bool {
-    let [a, b] = [a, b].map(|text| {
-        text.split_whitespace()
-            .map(|word| {
-                word.trim_matches(|c: char| !c.is_alphanumeric())
-                    .to_lowercase()
+/// Words, for comparing quotes: a letter of a script written without spaces
+/// is one of its own.
+static WORD: LazyLock<Regex> = LazyLock::new(|| {
+    let apart = r"\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}";
+    let letter = r"\p{Alphabetic}\p{M}\p{N}";
+    Regex::new(&format!(
+        r"[[{letter}]&&[{apart}]]|[[{letter}]--[{apart}]]+"
+    ))
+    .expect("a valid pattern")
+});
+/// The end of a sentence inside a line.
+static STOP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"[.!?…]+["'”’»)\]*_]*\s+|[。！？｡]+[」』）”’]*"#).expect("a valid pattern")
+});
+
+/// The sentences of `text`. A heading, a list item, a table row and a
+/// paragraph each start one.
+fn sentences(text: &str) -> Vec<Range<usize>> {
+    let mut cuts = vec![0, text.len()];
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let start = line.trim_start();
+        let heading = start.starts_with('#');
+        let marked = MARKS
+            .find(line)
+            .is_some_and(|m| !m.as_str().trim().is_empty());
+        if start.is_empty() || heading || marked || start.starts_with('|') {
+            cuts.push(at);
+        }
+        at += line.len();
+        if heading {
+            cuts.push(at);
+        }
+    }
+    cuts.extend(STOP.find_iter(text).map(|stop| stop.end()));
+    cuts.sort_unstable();
+    cuts.windows(2)
+        .map(|cut| cut[0]..cut[1])
+        .filter(|sentence| WORD.is_match(unmarked(&text[sentence.clone()])))
+        .collect()
+}
+
+fn overlap(a: &Range<usize>, b: &Range<usize>) -> bool {
+    a.start.max(b.start) < a.end.min(b.end)
+}
+
+/// The sentences of `body` that `quote` is in, with the one before and the
+/// one after: [`Text::same_quote`] finds the quote again by them once the
+/// note has changed.
+pub fn around<'a>(body: &'a str, quote: &str) -> Option<&'a str> {
+    let quote = quote.trim();
+    let start = body.find(quote)?;
+    let all = sentences(body);
+    let on = |s: &Range<usize>| overlap(s, &(start..start + quote.len()));
+    let (first, last) = (all.iter().position(on)?, all.iter().rposition(on)?);
+    Some(&body[all[first.saturating_sub(1)].start..all[(last + 1).min(all.len() - 1)].end])
+}
+
+/// A quote of a note, and what was [`around`] it when it was made.
+#[derive(Clone, Copy)]
+pub struct Quote<'a> {
+    pub words: &'a str,
+    pub around: &'a str,
+}
+
+/// A text in words, to look for quotes in.
+pub struct Text {
+    words: Vec<String>,
+    /// Where each word is in the text.
+    at: Vec<Range<usize>>,
+    /// The words of each sentence.
+    sentences: Vec<Range<usize>>,
+}
+
+/// The part of a quote that is in one sentence of a [`Text`].
+struct Part {
+    sentence: usize,
+    words: Vec<String>,
+    /// Its words in the text; `None` when the sentence was edited.
+    at: Option<Range<usize>>,
+}
+
+impl Text {
+    pub fn new(text: &str) -> Self {
+        let (at, words) = WORD
+            .find_iter(text)
+            .map(|word| (word.range(), word.as_str().to_lowercase()))
+            .unzip();
+        let mut found = Self {
+            words,
+            at,
+            sentences: Vec::new(),
+        };
+        found.sentences = sentences(text).iter().map(|s| found.within(s)).collect();
+        found
+    }
+
+    /// The words that are at least partly in the bytes `range`.
+    fn within(&self, range: &Range<usize>) -> Range<usize> {
+        self.at.partition_point(|word| word.end <= range.start)
+            ..self.at.partition_point(|word| word.start < range.end)
+    }
+
+    /// Whether two quotes share a word of this text. In a sentence edited
+    /// since one of them was made, whether one runs on in the other.
+    pub fn same_quote(&self, a: Quote, b: Quote) -> bool {
+        let b = self.parts(b);
+        self.parts(a).iter().any(|a| {
+            b.iter().any(|b| {
+                a.sentence == b.sentence
+                    && match (&a.at, &b.at) {
+                        (Some(a), Some(b)) => overlap(a, b),
+                        _ => runs_on(&a.words, &b.words) || runs_on(&b.words, &a.words),
+                    }
             })
-            .filter(|word| !word.is_empty())
-            .collect::<Vec<_>>()
-    });
-    // `a` from its word `skip` on runs beside the start of `b`.
-    let meets = |a: &[String], b: &[String]| {
-        (0..a.len()).any(|skip| {
-            let both = b.len().min(a.len() - skip);
-            both * 2 > a.len().max(b.len()) && a[skip..skip + both] == b[..both]
         })
-    };
-    meets(&a, &b) || meets(&b, &a)
+    }
+
+    fn parts(&self, quote: Quote) -> Vec<Part> {
+        let words = quote.words.trim();
+        let Some(start) = quote.around.find(words) else {
+            return Vec::new();
+        };
+        let from = Text::new(quote.around);
+        let quoted = from.within(&(start..start + words.len()));
+        let mut parts = Vec::new();
+        for sentence in from.sentences.iter().filter(|s| overlap(s, &quoted)) {
+            let part = quoted.start.max(sentence.start)..quoted.end.min(sentence.end);
+            for found in self.find(&from, sentence) {
+                let now = &self.sentences[found];
+                let same = self.words[now.clone()] == from.words[sentence.clone()];
+                parts.push(Part {
+                    sentence: found,
+                    words: from.words[part.clone()].to_vec(),
+                    at: same.then(|| {
+                        let start = now.start + part.start - sentence.start;
+                        start..start + part.len()
+                    }),
+                });
+            }
+        }
+        parts
+    }
+
+    /// The sentences here that are `sentence` of `from`: with the same
+    /// words, else those with most of them and over half. Of several, those with
+    /// most of the same words before and after.
+    fn find(&self, from: &Text, sentence: &Range<usize>) -> Vec<usize> {
+        let words = &from.words[sentence.clone()];
+        let beside = |at: usize| {
+            let here = &self.sentences[at];
+            let before = from.words[..sentence.start].iter().rev();
+            let after = from.words[sentence.end..].iter();
+            let same = |(a, b): &(&String, &String)| a == b;
+            before
+                .zip(self.words[..here.start].iter().rev())
+                .take_while(same)
+                .count()
+                + after.zip(&self.words[here.end..]).take_while(same).count()
+        };
+        let here = |at: &usize| &self.words[self.sentences[*at].clone()];
+        let mut found: Vec<usize> = (0..self.sentences.len())
+            .filter(|at| here(at) == words)
+            .collect();
+        if found.is_empty() {
+            let alike = (0..self.sentences.len())
+                .filter(|at| in_both(here(at), words) * 2 > here(at).len().max(words.len()));
+            found = most(alike, |at| in_both(here(&at), words));
+        }
+        most(found, beside)
+    }
+}
+
+/// Those of `all` with the highest `score`.
+fn most(all: impl IntoIterator<Item = usize>, score: impl Fn(usize) -> usize) -> Vec<usize> {
+    let mut best = None;
+    let mut found = Vec::new();
+    for at in all {
+        let score = score(at);
+        if best.is_none_or(|best| score > best) {
+            best = Some(score);
+            found.clear();
+        }
+        if best == Some(score) {
+            found.push(at);
+        }
+    }
+    found
+}
+
+/// How many words two sentences have in common, in any order.
+fn in_both(a: &[String], b: &[String]) -> usize {
+    let mut left: HashMap<&String, usize> = HashMap::new();
+    for word in a {
+        *left.entry(word).or_default() += 1;
+    }
+    b.iter()
+        .filter(|word| match left.get_mut(word) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                true
+            }
+            _ => false,
+        })
+        .count()
+}
+
+/// Whether `a` from one of its words on runs beside the start of `b`, for
+/// over half of the shorter one.
+fn runs_on(a: &[String], b: &[String]) -> bool {
+    (0..a.len()).any(|skip| {
+        let both = b.len().min(a.len() - skip);
+        both * 2 > a.len().min(b.len()) && a[skip..skip + both] == b[..both]
+    })
 }
 
 #[cfg(test)]
@@ -417,7 +612,7 @@ mod tests {
     }
 
     #[test]
-    fn knows_a_meeting_note_and_two_quotes_of_one_sentence() {
+    fn knows_a_meeting_note() {
         for (body, wanted) in [
             ("---\nx: 1\n---\n# Meeting 2027-03-10\n", true),
             ("Hi\n\n## meetings\n", true),
@@ -426,21 +621,153 @@ mod tests {
         ] {
             assert_eq!(headed_meeting(body, &cx()), wanted, "{body:?}");
         }
-        for (a, b, wanted) in [
-            ("We take Hall B.", "we take  Hall B", true),
-            ("take Hall B", "We take\nHall B.", true),
-            ("Sam pays for Hall B", "pays for Hall B today.", true),
-            ("Hall B", "We take Hall B.", false),
+    }
+
+    /// Whether `old`, quoted from `before`, and `new`, quoted from `after`,
+    /// are the same quote for the note as it is `after`.
+    fn same(before: &str, old: &str, after: &str, new: &str) -> bool {
+        let [old, new] = [(before, old), (after, new)].map(|(body, words)| Quote {
+            words,
+            around: around(body, words).expect("the note has the quote"),
+        });
+        let text = Text::new(after);
+        let found = text.same_quote(old, new);
+        assert_eq!(text.same_quote(new, old), found, "the other way round");
+        found
+    }
+
+    #[test]
+    fn two_quotes_of_one_note_are_the_same_where_they_overlap() {
+        let long =
+            "We take Hall B because it is closer to the station and costs less than Hall C does.";
+        let note = format!("# Planning\n\nSam opens.\n{long} Ana takes notes.\n");
+        let list = "- We take Hall B, Sam books the bus—Lee pays\n- [ ] Sam asks\n  for a quote\n";
+        let japanese = "会場はホールBに決めました。予算は承認されました。\n";
+        for (body, a, b, wanted) in [
+            (&note[..], "We take Hall B", long, true),
+            (&note, "We take Hall B", "take Hall B because", true),
+            (&note, "We take Hall B", "costs less than Hall C", false),
+            (&note, long, "Ana takes notes.", false),
+            (&note, "Hall C does. Ana takes", "Ana takes notes.", true),
+            (list, "We take Hall B", "Sam books the bus", false),
+            (list, "Sam books the bus", "Lee pays", false),
+            (list, "Sam asks\n  for a quote", "for a quote", true),
             (
+                japanese,
+                "会場はホールBに決めました。",
+                "場はホールBに決めました",
+                true,
+            ),
+            (japanese, "会場はホールBに決めました", "会場はホール", true),
+            (japanese, "会場は", "ホールBに決めました", false),
+            (
+                japanese,
+                "会場はホールBに決めました。",
+                "予算は承認されました。",
+                false,
+            ),
+        ] {
+            assert_eq!(same(body, a, body, b), wanted, "{a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn finds_an_earlier_quote_in_an_edited_note() {
+        let fair = "We take Hall B for the fair in May.";
+        let once = "## Budget\n\nApproved.\n";
+        let twice = "## Budget\n\nApproved.\n\n## Venue\n\nApproved.\n";
+        for (before, old, after, new, wanted) in [
+            // Another part of the note, or the marks and the case.
+            (
+                fair,
+                "We take Hall B",
+                "Hi.\n\n- We take **Hall B** for the fair in may\n",
+                "Hall B** for the fair",
+                true,
+            ),
+            // The same sentence with other words outside the quotes.
+            (
+                fair,
+                fair,
+                "We take Hall B for the fair in June.",
+                "We take Hall B",
+                true,
+            ),
+            (
+                fair,
+                "We take Hall B",
+                "We take Hall B for the big fair in June.",
+                "We take Hall B for the big fair",
+                true,
+            ),
+            (
+                "会場はホールBに決めましたので予約します。",
+                "会場はホールBに決めました",
+                "会場はホールBに決めましたので来週予約します。",
+                "会場はホールBに決めましたので",
+                true,
+            ),
+            // Other words in the quote say something new.
+            (
+                fair,
+                fair,
+                "We take Hall C for the fair in May.",
+                "We take Hall C for the fair in May.",
+                false,
+            ),
+            (
+                fair,
+                fair,
+                "We don't take Hall B for the fair in May.",
+                "We don't take Hall B for the fair in May.",
+                false,
+            ),
+            // So does another sentence with the words of a short quote.
+            (
+                "Lee likes Hall B",
                 "Hall B",
+                "We pay the deposit for Hall B before June.",
                 "We pay the deposit for Hall B before June.",
                 false,
             ),
-            ("Tickets cost 5 euros", "Tickets cost 15 euros", false),
-            ("We take Hall B.", "We take Hall C.", false),
-            ("", "We take Hall B.", false),
+            (
+                "The budget is approved.",
+                "approved",
+                "The budget of 500 is approved. The venue is approved.",
+                "The venue is approved.",
+                false,
+            ),
+            (
+                "The budget is approved.",
+                "approved",
+                "The budget of 500 is approved. The venue is approved.",
+                "500 is approved.",
+                true,
+            ),
+            (
+                once,
+                "Approved.",
+                "The venue is approved.",
+                "venue is approved.",
+                false,
+            ),
+            // One of several places with the same words.
+            (once, "Approved.", twice, "Venue\n\nApproved.", false),
+            (once, "Approved.", twice, "Budget\n\nApproved.", true),
+            // Nothing tells the places apart any more.
+            (
+                once,
+                "Approved.",
+                "Rent: 5.\n\nApproved.\n\nFood: 6.\n\nApproved.\n",
+                "Food: 6.\n\nApproved.",
+                true,
+            ),
         ] {
-            assert_eq!(same_words(a, b), wanted, "{a:?} {b:?}");
+            assert_eq!(
+                same(before, old, after, new),
+                wanted,
+                "{old:?} {new:?} in {after:?}"
+            );
         }
     }
 }

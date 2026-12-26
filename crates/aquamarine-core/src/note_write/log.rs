@@ -856,12 +856,15 @@ fn items(text: &str) -> Vec<Vec<String>> {
 
 struct Note {
     lines: Vec<String>,
+    /// How its lines end.
+    end: &'static str,
 }
 
 impl Note {
     fn new(body: &str) -> Self {
         Self {
             lines: body.lines().map(str::to_string).collect(),
+            end: if body.contains("\r\n") { "\r\n" } else { "\n" },
         }
     }
 
@@ -874,7 +877,7 @@ impl Note {
         if self.lines.is_empty() {
             String::new()
         } else {
-            self.lines.join("\n") + "\n"
+            self.lines.join(self.end) + self.end
         }
     }
 
@@ -1438,5 +1441,16 @@ mod tests {
         let read = sections(&lines, &c);
         let years: Vec<_> = [0, 3, 5].map(|i| line_year(&read, i)).into();
         assert_eq!(years, [None, Some(2024), None]);
+    }
+
+    #[test]
+    fn a_note_keeps_how_its_lines_end() {
+        let body = "## Decisions\n\n- Hall B\n\n## Notes\n\nHi\n";
+        let wanted = "## Decisions\n\n- Hall B\n- Doors at nine\n\n## Notes\n\nHi\n";
+        for end in ["\n", "\r\n"] {
+            let [body, wanted] = [body, wanted].map(|text| text.replace('\n', end));
+            let done = insert(&body, "Decisions", &["Doors at nine".into()], &cx(""));
+            assert_eq!(done.body, wanted);
+        }
     }
 }

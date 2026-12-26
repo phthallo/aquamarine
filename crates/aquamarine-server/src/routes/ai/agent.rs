@@ -3741,11 +3741,11 @@ async fn handle(
             _ => Map::new(),
         };
     }
-    if let Some(refused) =
-        meeting_notes::refusal(conn, ws, reader, &run.context, tool, &args).await?
+    let around = match meeting_notes::check(conn, ws, reader, &run.context, tool, &mut args).await?
     {
-        return Ok(result(&call.id, refused, true));
-    }
+        Ok(around) => around,
+        Err(refused) => return Ok(result(&call.id, refused, true)),
+    };
     let mut tool = tool;
     if tool.action_tool() == "tasks_create" && tool.server.is_none() {
         if let Some(problem) = executor::source_problem(conn, ws.account_id, &args).await? {
@@ -4140,6 +4140,9 @@ async fn handle(
             .bind(&depends_on)
             .execute(&mut *tx)
             .await?;
+    }
+    if let Some(around) = &around {
+        meeting_notes::keep_around(&mut tx, action, around).await?;
     }
     let mut carried: Vec<(Uuid, Vec<Uuid>)> = Vec::new();
     for old in replaced_ids {

@@ -30,6 +30,9 @@ const DECISION: &str = "notes_upsert";
 const TASK: &str = "tasks_create";
 /// The argument with the note's words that a change is made from.
 pub(super) const SOURCE: &str = "source_text";
+/// What was around that quote, of the change `a`. An edit through the API
+/// that changes the quote takes it away.
+const AROUND: &str = "COALESCE(a.source_around, a.arguments ->> 'source_text')";
 
 pub(super) fn may_propose(tool: &str) -> bool {
     WRITES.iter().any(|(name, _)| *name == tool)
@@ -182,29 +185,32 @@ impl Note {
     }
 }
 
-/// Why a run for a meeting's notes may not propose this change, for the
-/// model; `None` for a change it may, and for any other run.
-pub(super) async fn refusal(
+/// Checks a change that a run for a meeting's notes proposes. `Err`: why it
+/// may not, for the model. `Ok`: what is around its quote in the note, for
+/// [`keep_around`]; `None` for any other run.
+pub(super) async fn check(
     conn: &mut PgConnection,
     ws: &Ws,
     by: sources::By,
     context: &Map<String, Value>,
     tool: &Tool,
-    args: &Map<String, Value>,
-) -> Result<Option<String>, ApiError> {
+    args: &mut Map<String, Value>,
+) -> Result<Result<Option<String>, String>, ApiError> {
     let Some(notes) = context.get(CONTEXT).and_then(Value::as_array) else {
-        return Ok(None);
+        return Ok(Ok(None));
     };
     let Some(key) = names_note(&tool.name) else {
-        return Ok(None);
+        return Ok(Ok(None));
     };
-    let said = |why: &str| Ok(Some(why.to_string()));
+    let said = |why: &str| Ok(Err(why.to_string()));
     let named = Uuid::parse_str(text(args, key).trim()).ok();
     let Some(id) = named.filter(|id| notes.contains(&json!(id.to_string()))) else {
-        return Ok(Some(format!(
+        return Ok(Err(format!(
             "Not done: {key} must be the id of a note this run is for."
         )));
     };
+    // Later runs look for the id as text.
+    args.insert(key.into(), json!(id.to_string()));
     let quote = text(args, SOURCE);
     if quote.trim().is_empty() {
         return said(
@@ -247,7 +253,7 @@ pub(super) async fn refusal(
             return said("Leave this: it is in the section Decisions already.");
         }
         if let Some(existing) = meetings::listed(&note.body, SECTION, entry, &cx) {
-            return Ok(Some(format!(
+            return Ok(Err(format!(
                 "Leave this: the section Decisions has it already, as {existing:?}."
             )));
         }
@@ -267,14 +273,15 @@ pub(super) async fn refusal(
             return said("Leave this: the note has a task with this title already.");
         }
     }
+    let around = meetings::around(&note.body, &quote).map(str::to_string);
     // A try acts as if there were no earlier runs.
     if context.contains_key("replay") {
-        return Ok(None);
+        return Ok(Ok(around));
     }
     // One this member dismissed or undid isn't suggested again; what another
     // member did with theirs only counts once it is in the note.
-    let earlier: Vec<String> = sqlx::query_scalar(&format!(
-        "SELECT a.arguments ->> '{SOURCE}' FROM ai_actions a WHERE a.account_id = $1 \
+    let earlier: Vec<(String, String)> = sqlx::query_as(&format!(
+        "SELECT a.arguments ->> '{SOURCE}', {AROUND} FROM ai_actions a WHERE a.account_id = $1 \
          AND a.tool = $2 AND lower(a.arguments ->> '{key}') = $3 AND a.arguments ? '{SOURCE}' \
          AND a.ai_run_id <> $4 AND (a.status = 'applied' \
            OR (a.user_id = $5 AND a.status IN ('proposed', 'rejected', 'undone')))"
@@ -286,10 +293,32 @@ pub(super) async fn refusal(
     .bind(by.user)
     .fetch_all(&mut *conn)
     .await?;
-    if earlier.iter().any(|old| meetings::same_words(old, &quote)) {
+    let body = meetings::Text::new(&note.body);
+    let new = meetings::Quote {
+        words: &quote,
+        around: around.as_deref().unwrap_or(&quote),
+    };
+    if earlier
+        .iter()
+        .any(|(words, around)| body.same_quote(meetings::Quote { words, around }, new))
+    {
         return said("Leave this: it was suggested from the same words before.");
     }
-    Ok(None)
+    Ok(Ok(around))
+}
+
+/// Keeps what [`check`] found around the quote of the change `action`.
+pub(super) async fn keep_around(
+    conn: &mut PgConnection,
+    action: Uuid,
+    around: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE ai_actions SET source_around = $2 WHERE id = $1")
+        .bind(action)
+        .bind(around)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// Whether someone's "Tasks from meeting notes" (`community/meetings`) is on.
@@ -386,8 +415,15 @@ pub(super) async fn taken(
             .then_some("The note already has this decision."));
     }
     let (quote, title) = (text(args, SOURCE), text(args, "title"));
-    let accepted: Vec<(Value, Option<String>)> = sqlx::query_as(&format!(
-        "SELECT a.arguments, a.result ->> 'id' FROM ai_actions a WHERE a.account_id = $1 \
+    let around: Option<String> = sqlx::query_scalar(&format!(
+        "SELECT {AROUND} FROM ai_actions a WHERE a.id = $1"
+    ))
+    .bind(action.id)
+    .fetch_one(&mut *conn)
+    .await?;
+    let around = around.unwrap_or_default();
+    let accepted: Vec<(Value, String, Option<String>)> = sqlx::query_as(&format!(
+        "SELECT a.arguments, {AROUND}, a.result ->> 'id' FROM ai_actions a WHERE a.account_id = $1 \
          AND a.tool = $2 AND lower(a.arguments ->> '{key}') = $3 AND a.arguments ? '{SOURCE}' \
          AND a.ai_run_id IS DISTINCT FROM $4 AND a.status = 'applied'"
     ))
@@ -399,13 +435,23 @@ pub(super) async fn taken(
     .await?;
     let made: Vec<String> = accepted
         .into_iter()
-        .filter(|(old, _)| {
+        .filter(|(old, old_around, _)| {
             old.as_object().is_some_and(|old| {
-                meetings::same_words(&text(old, SOURCE), &quote)
-                    && existing_records::similar_titles(&text(old, "title"), &title)
+                let words = &text(old, SOURCE);
+                // The note may have neither sentence any more.
+                meetings::Text::new(old_around).same_quote(
+                    meetings::Quote {
+                        words,
+                        around: old_around,
+                    },
+                    meetings::Quote {
+                        words: &quote,
+                        around: &around,
+                    },
+                ) && existing_records::similar_titles(&text(old, "title"), &title)
             })
         })
-        .filter_map(|(_, task)| task)
+        .filter_map(|(_, _, task)| task)
         .collect();
     let still: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM tasks WHERE account_id = $1 AND id::text = ANY($2))",

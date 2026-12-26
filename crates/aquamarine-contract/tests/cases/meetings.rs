@@ -15,6 +15,8 @@ pub const CASES: &[Case] = &[
     case("meetings/tasks-sealed-refused", sealed_refused),
     case("meetings/suggests-and-keeps-newer-text", keeps_newer_text),
     case("meetings/suggests-nothing-twice", nothing_twice),
+    case("meetings/dismissed-stays-dismissed", stays_dismissed),
+    case("meetings/keeps-line-endings", keeps_line_endings),
     case("meetings/no-note-no-model", no_note_no_model),
     case(
         "meetings/moved-cancelled-and-repeating",
@@ -657,6 +659,181 @@ fn nothing_twice(env: &Env) -> Outcome {
     kim.run_now(6)?;
     let left = kim.waiting()?.len();
     expect("with the longer sentence these wait", left, left == 4)
+}
+
+/// What was dismissed or undone stays away when a later run quotes more or
+/// less of the sentence, in the same words or others, also once the note was
+/// edited. Another part of the sentence, or the same words in another place,
+/// is something new.
+fn stays_dismissed(env: &Env) -> Outcome {
+    const HALL: &str =
+        "We take Hall B because it is closer to the station and costs less than Hall C.";
+    const BUS: &str =
+        "Sam books the bus for everyone from the north who said they would come on Friday.";
+    let model = Model::start()?;
+    let kim = Member::new(env.workspace()?, &model, "Meeting prep")?;
+    let body = format!(
+        "{HALL} {BUS}\n\nLee pays and Ana asks for a quote.\n\n会場はホールBに決めました。\n\n## Budget\n\nApproved.\n"
+    );
+    let note = kim.note("Planning", &body)?;
+    kim.event(8, &[&note])?;
+    let capitals = note.to_uppercase();
+    let plain = note.replace('-', "");
+    let mut hall = decision(&capitals, "Hall B is the venue", "We take Hall B");
+    hall.1["source_around"] = json!("Mine");
+    model.will_call(vec![
+        hall,
+        decision(&note, "The bus is booked", BUS),
+        task(&plain, "Pay for the hall", HALL),
+        task(&note, "Book the bus", "Sam books the bus"),
+        decision(&plain, "Lee pays", "Lee pays"),
+        decision(&note, "会場はホールB", "会場はホールBに決めました。"),
+        decision(&note, "The budget is approved", "Approved."),
+    ]);
+    kim.tick(1)?;
+    let waiting = kim.waiting()?;
+    expect("these wait", &waiting, waiting.len() == 7)?;
+    for (at, action) in waiting.iter().enumerate() {
+        let id = action["id"].as_str().unwrap_or_default();
+        let how = if at < 2 { "undo" } else { "reject" };
+        if how == "undo" {
+            kim.accept(action)?.same("/status", json!("applied"))?;
+        }
+        kim.ws
+            .post(&format!("/ai/actions/{id}/{how}"), json!({}))?
+            .ok()?;
+    }
+    let now = kim.body(&note)?;
+    expect("the note reads", &now, now == body)?;
+
+    let edited = body.replace("than Hall C.", "than Hall C does.") + "\n## Venue\n\nApproved.\n";
+    let runs = [
+        (
+            &body,
+            vec![
+                (decision(&note, "Hall B is the venue", HALL), false),
+                (
+                    decision(&note, "A bus is booked", "Sam books the bus"),
+                    false,
+                ),
+                (task(&note, "Pay for the hall", "We take Hall B"), false),
+                (task(&note, "Get a bus", BUS), false),
+                (
+                    decision(&note, "ホールBに決定", "場はホールBに決めました"),
+                    false,
+                ),
+                (decision(&note, "Lee pays", "Lee pays"), false),
+                (
+                    decision(&note, "Ana gets a quote", "Ana asks for a quote"),
+                    true,
+                ),
+            ],
+        ),
+        (
+            &edited,
+            vec![
+                (
+                    decision(&note, "The fair is in Hall B", "We take Hall B because"),
+                    false,
+                ),
+                (
+                    task(&note, "Pay for Hall B", "We take Hall B because"),
+                    false,
+                ),
+                (
+                    decision(&note, "The budget is fine", "Budget\n\nApproved."),
+                    false,
+                ),
+                (
+                    decision(&note, "The venue is approved", "Venue\n\nApproved."),
+                    true,
+                ),
+            ],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (run, (body, calls)) in runs.into_iter().enumerate() {
+        ws_body(&kim, &note, body)?;
+        let before = kim.waiting()?.len();
+        model.will_call(calls.iter().map(|(call, _)| call.clone()).collect());
+        kim.run_now(run + 2)?;
+        let answers = model.answers();
+        for (at, (call, new)) in calls.iter().enumerate() {
+            let refused = answers
+                .get(at)
+                .is_some_and(|a| a.contains("suggested from the same words before"));
+            if refused == *new {
+                wrong.push(call.1.clone());
+            }
+        }
+        let added = kim.waiting()?.len() - before;
+        if added != calls.iter().filter(|(_, new)| *new).count() {
+            wrong.push(json!(added));
+        }
+    }
+    expect("decided the wrong way", &wrong, wrong.is_empty())?;
+
+    // What is kept to know the sentence by is the server's own, and goes with
+    // the quote and when the notes are encrypted.
+    let id = Uuid::parse_str(waiting[0]["id"].as_str().unwrap_or_default())
+        .map_err(|e| e.to_string())?;
+    let around = || -> Result<Option<String>, String> {
+        env.scalar(
+            sqlx::query_scalar("SELECT source_around FROM ai_actions WHERE id = $1").bind(id),
+        )
+    };
+    let kept = around()?;
+    expect("kept", &kept, kept == Some(format!("{HALL} {BUS}\n")))?;
+    for shown in [
+        kim.ws.get("/ai/actions?status=proposed")?.body,
+        kim.ws.get(&format!("/records/page/{note}/marks"))?.body,
+        json!(waiting),
+    ] {
+        let shown = shown.to_string();
+        let leaks = [
+            "source_around",
+            "Mine",
+            "closer to the station and costs less than Hall C. Sam",
+        ];
+        expect(
+            "answered",
+            &shown,
+            !leaks.iter().any(|text| shown.contains(text)),
+        )?;
+    }
+    env.exec(
+        sqlx::query("UPDATE ai_actions SET arguments = arguments - 'source_text' WHERE id = $1")
+            .bind(id),
+    )?;
+    let kept = around()?;
+    expect("without its quote, kept", &kept, kept.is_none())?;
+    super::keys::encrypt_pages(env, &kim.ws)?;
+    let left: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT count(*) FROM ai_actions WHERE account_id = $1 AND source_around IS NOT NULL",
+        )
+        .bind(kim.ws.account_id),
+    )?;
+    expect("with the notes encrypted, kept", left, left == 0)
+}
+
+/// Accepting a decision leaves the line endings of a note from Windows.
+fn keeps_line_endings(env: &Env) -> Outcome {
+    let model = Model::start()?;
+    let kim = Member::new(env.workspace()?, &model, "Meeting prep")?;
+    let body = "## Decisions\r\n\r\n- Tickets are free.\r\n\r\n## Notes\r\n\r\nWe take Hall B.\r\n";
+    let note = kim.note("Planning", body)?;
+    kim.event(8, &[&note])?;
+    model.will_call(vec![decision(
+        &note,
+        "Hall B is the venue",
+        "We take Hall B.",
+    )]);
+    kim.tick(1)?;
+    kim.accept_all()?;
+    let now = kim.body(&note)?;
+    let wanted = body.replace("free.\r\n", "free.\r\n- Hall B is the venue\r\n");
+    expect("the note reads", &now, now == wanted)
 }
 
 /// An event with no note, or whose notes say nothing, starts no run and
