@@ -137,6 +137,7 @@ export class PreviewStore extends EventTarget {
   read(_key: string) { return null; }
   keptKey(_name: string) { return null; }
   draftError(_id: string) { return null; }
+  writeBlockedNow() { return null; }
   eventNotSent(_id: string) { return null; }
   daily: Page | null = null;
   dailyNoteOf(date: string) { return date === this.today?.date ? this.daily : null; }

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, Index, type JSX, lazy, on, onCleanup, onMount, Show, type Signal } from "solid-js";
+import { createEffect, createMemo, createRenderEffect, createResource, createSignal, createUniqueId, For, Index, type JSX, lazy, on, onCleanup, onMount, Show, type Signal } from "solid-js";
 import { Camera, Check, ChevronDown, ImagePlus, MessageSquare, Paperclip, Plus, X } from "lucide-solid";
 import { withKeys } from "../shortcuts";
 import { busyLine, groupActions, isSentNotification, sentText } from "../ai_session";
@@ -121,7 +121,7 @@ export function DayTray(props: {
   // note's own order can differ, since an entry can be put in late. Stamps are
   // local HH:MM or HH:MM:SS, as journalEntry writes them.
   const entries = createMemo(() => {
-    const rows: { anchor: string; written?: string | undefined; day: string; text: string; message: CaptureMessage | undefined }[] =
+    const rows: { anchor: string; written?: string | undefined; line?: number; day: string; text: string; message: CaptureMessage | undefined }[] =
       journalEntries(page()?.body || "").map((e) => ({ ...e, day: props.date, message: byAnchor().get(e.anchor) }));
     for (const m of unwritten()) {
       const anchor = m.sent.toTimeString().slice(0, 8), day = m.day || props.date;
@@ -560,6 +560,16 @@ export function DayTray(props: {
     }
     return sent;
   }
+  // Null while the note can't be changed. The note is read at the press, so a
+  // tick that waits its turn still means the line that was pressed.
+  const tick = createMemo((): Tick | null => (!page() || (store(), props.store.writeBlockedNow("pages")) ? null : (line, done) => {
+    const { id, body } = page()!;
+    const same = sameWorkspace();
+    return () => attempt(async () => {
+      const { tickLine } = await import("../tray_tick");
+      await tickLine(props.store, { id, body: body ?? "", line, done }, same);
+    });
+  }));
   const openNote = () => attempt(async () => {
     props.nav.page((isToday() ? await props.store.dailyPage() : await props.store.dailyPageFor(props.date)).id);
     if (props.sheet) props.onClose?.();
@@ -590,7 +600,7 @@ export function DayTray(props: {
         {/* Index keeps an opened entry open while the note changes around it. */}
         <Index each={entries()}>{(e) => (
           <Show when={e().message && replyOf(e().message)}
-            fallback={<Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} focusBox={() => input?.focus()} />}>
+            fallback={<Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} line={e().line} tick={tick()} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} focusBox={() => input?.focus()} />}>
             {(run) => {
               // Index can give this row a message with no reply before Show
               // removes it, so what is drawn until then is the last reply.
@@ -600,7 +610,7 @@ export function DayTray(props: {
               }, { message: e().message!, run: run() });
               const f = fold(() => had().message, () => had().run);
               return (
-                <Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} focusBox={() => input?.focus()} fold={f}>
+                <Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} line={e().line} tick={tick()} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} focusBox={() => input?.focus()} fold={f}>
                   <Show when={f.open()}>{replyFor(() => had().run, () => e().message === last())}</Show>
                 </Entry>
               );
@@ -755,22 +765,56 @@ function WorkflowLine(props: { store: Store; nav: Pick<Nav, "go">; id: string; a
 const BULLET = /^[-*+]\s+(?!\[[ xX]\](?:\s|$))/;
 // Not code that ends on its own line, such as ```ls```.
 const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/;
-const BOX_LINE = /^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\](?:\s+(.*))?$/;
-// The box is only drawn, as the note's own is ticked in its editor.
-function said(words: string) {
-  // Runs of text lines, and between them each box's mark and words.
-  const parts: (string[] | RegExpExecArray)[] = [[]];
-  let fence = "";
-  for (const line of words.replace(BULLET, "").split("\n")) {
-    const [, mark] = FENCE.exec(line) ?? [];
-    if (mark && (!fence || (mark.startsWith(fence) && line.trim() === mark))) fence = fence ? "" : mark;
-    const box = fence ? null : BOX_LINE.exec(line);
-    if (box) parts.push(box, []);
-    else (parts[parts.length - 1] as string[]).push(line);
-  }
-  return parts.map((part, i) => (i % 2
-    ? <label class="tray-box"><input type="checkbox" disabled checked={part[1] !== " "} />{linkWords(part[2] ?? "")}</label>
-    : linkWords(part.join("\n"))));
+const BOX_LINE = /^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\](?:\s+(.*?))?\r?$/;
+// Ticks, or clears, the box on a line of the note once the answer is called.
+type Tick = (line: number, done: boolean) => () => Promise<unknown>;
+// `line`: the note's line that the words start on, for an entry in the note.
+function Said(props: { words: string; line: number | undefined; tick: Tick | null }) {
+  // Runs of text lines, and between them each box: its line, mark and words.
+  const parts = createMemo(() => {
+    const parts: { text: string[]; at: number; done: boolean }[] = [{ text: [], at: 0, done: false }];
+    let fence = "";
+    for (const [at, line] of props.words.replace(BULLET, "").split("\n").entries()) {
+      const [, mark] = FENCE.exec(line) ?? [];
+      if (mark && (!fence || (mark.startsWith(fence) && line.trim() === mark))) fence = fence ? "" : mark;
+      const box = fence ? null : BOX_LINE.exec(line);
+      if (box) parts.push({ text: [box[2] ?? ""], at, done: box[1] !== " " }, { text: [], at, done: false });
+      else parts[parts.length - 1].text.push(line);
+    }
+    return parts;
+  });
+  // Index keeps each box while the note changes. A text drawn again would move
+  // the boxes beside it, which takes the focus off them, so it is one node too.
+  return <Index each={parts()}>{(part, i) => {
+    const words = () => linkWords(part().text.join("\n"));
+    if (i % 2) return <Box words={words()} done={part().done} press={props.tick && props.line != null ? (done) => props.tick!(props.line! + part().at, done) : null} />;
+    const text = document.createTextNode("");
+    createRenderEffect(() => { text.data = words(); });
+    return text;
+  }}</Index>;
+}
+
+function Box(props: { words: string; done: boolean; press: ((done: boolean) => () => Promise<unknown>) | null }) {
+  // What was pressed, until the note has it or refused it.
+  const [pressed, setPressed] = createSignal<boolean | null>(null);
+  let next: (() => Promise<unknown>) | null = null;
+  const press = async (done: boolean) => {
+    const busy = pressed() !== null;
+    setPressed(done);
+    next = props.press!(done);
+    if (busy) return;
+    while (next) {
+      const run: () => Promise<unknown> = next;
+      next = null;
+      await run();
+    }
+    setPressed(null);
+  };
+  return (
+    <label class="tray-box">
+      <input type="checkbox" aria-label={props.words ? undefined : "Done"} disabled={!props.press} checked={pressed() ?? props.done} onChange={(e) => void press(e.currentTarget.checked)} />{props.words}
+    </label>
+  );
 }
 
 // `step` is what a running reply shows in place of `text`. The log is a live
@@ -789,7 +833,7 @@ interface Fold {
 // One journal entry, its words in full. A message sent this session also
 // shows what became of it, with Undo, and a line under the words that
 // opens its reply.
-function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; anchor: string; written?: string | undefined; text: string; message?: CaptureMessage | undefined; tasks?: Task[] | undefined; focusBox: () => void; fold?: Fold; children?: JSX.Element }) {
+function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; anchor: string; written?: string | undefined; line: number | undefined; tick: Tick | null; text: string; message?: CaptureMessage | undefined; tasks?: Task[] | undefined; focusBox: () => void; fold?: Fold; children?: JSX.Element }) {
   const store = useStore(props.store);
   const tip = createHoverPopover();
   let check!: HTMLButtonElement;
@@ -837,7 +881,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
   return (
     <div class="tray-entry" classList={{ failed: !!m()?.failed, waiting: m()?.workflow?.state === "ask", earlier: !!dated() }}>
       <time>{dated() ? `${fmtDate(localDay(dated()!))}, ` : ""}{fmtTimeOfDay(props.anchor, store().timeFormat)}</time>
-      <Show when={parts().words} fallback={files()}>{(words) => <p class="tray-said">{said(words())}</p>}</Show>
+      <Show when={parts().words} fallback={files()}>{(words) => <p class="tray-said"><Said words={words()} line={props.line == null ? undefined : props.line + parts().files.length} tick={props.tick} /></p>}</Show>
       <span class="tray-meta">
         <Show when={made()}>
           <Show when={props.tasks?.length === 1 && made() === 1} fallback={<span>{madeLabel()}</span>}>

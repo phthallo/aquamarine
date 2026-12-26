@@ -31,7 +31,7 @@ describe("journal entries in the daily note", () => {
     expect(entry).toBe("**09:05 · Ben** saw sam");
     expect(entryAnchor(entry)).toBe("09:05");
     const body = withJournalEntry(`## Journal\n\n${E}\n`, entry);
-    expect(journalEntries(body)).toEqual([{ anchor: "09:05", text: "saw sam at the park" }, { anchor: "09:05", text: "saw sam" }]);
+    expect(journalEntries(body)).toEqual([{ anchor: "09:05", line: 2, text: "saw sam at the park" }, { anchor: "09:05", line: 4, text: "saw sam" }]);
     // The next entry that minute gets the seconds, whoever wrote the first.
     expect(journalEntry(new Date(2026, 10, 21, 9, 5, 7), "rain", body)).toBe("**09:05:07** rain");
   });
@@ -48,7 +48,7 @@ describe("journal entries in the daily note", () => {
   ])("stamps an entry written on %s", (_, day, author, expected, written) => {
     const entry = journalEntry(new Date("2026-11-21T09:05:00Z"), "rain", "", "UTC", author, day);
     expect(entry).toBe(expected);
-    expect(journalEntries(withJournalEntry("", entry))).toEqual([{ anchor: "09:05", written, text: "rain" }]);
+    expect(journalEntries(withJournalEntry("", entry))).toEqual([{ anchor: "09:05", written, line: 2, text: "rain" }]);
   });
 
   // Tasks link to an entry by its stamp, so no two entries share one.

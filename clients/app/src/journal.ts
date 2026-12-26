@@ -58,25 +58,27 @@ export function stampLength(entry: string) {
 
 // The entries in the Journal section: each one's stamp and words, up to a
 // blank line. What the AI added under an entry is left out. `written`: the
-// day it was written, when that isn't the note's.
-export function journalEntries(body: string): { anchor: string; written?: string | undefined; text: string }[] {
+// day it was written, when that isn't the note's. `line`: the line of `body`
+// that `text` starts on.
+export function journalEntries(body: string): { anchor: string; written?: string | undefined; line: number; text: string }[] {
   const lines = body.split("\n");
   const start = lines.findIndex((line) => SECTION.test(line));
   if (start < 0) return [];
-  const out: { anchor: string; written: string | undefined; lines: string[] }[] = [];
+  const out: { anchor: string; written: string | undefined; line: number; lines: string[] }[] = [];
   let current: (typeof out)[number] | null = null;
-  for (const line of lines.slice(start + 1)) {
+  for (const [i, line] of lines.entries()) {
+    if (i <= start) continue;
     if (HEADING.test(line)) break;
     const anchor = entryAnchor(line);
     if (anchor) {
-      out.push(current = { anchor, written: entryWritten(line), lines: [line.replace(STAMP, "")] });
+      out.push(current = { anchor, written: entryWritten(line), line: i, lines: [line.replace(STAMP, "")] });
     } else if (!line.trim() || line.startsWith(">")) {
       current = null;
     } else {
       current?.lines.push(line);
     }
   }
-  return out.map((e) => ({ anchor: e.anchor, written: e.written, text: e.lines.join("\n").trim() })).filter((e) => e.text);
+  return out.map((e) => ({ anchor: e.anchor, written: e.written, line: e.line + e.lines.findIndex((line) => line.trim()), text: e.lines.join("\n").trim() })).filter((e) => e.text);
 }
 
 // The entry stamped `anchor`, with its stamp: `length` characters of words, or

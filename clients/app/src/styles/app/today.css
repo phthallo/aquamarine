@@ -354,6 +354,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-said { margin: 0; color: var(--ink); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
 .tray-box { display: block; padding-inline-start: 22px; }
 .tray-box > input { width: 14px; height: 14px; margin: 0 8px 0 -22px; vertical-align: -2px; }
+.tray-box:has(> :enabled) { cursor: pointer; }
+@media (pointer: coarse) { .tray-box { padding-block: calc((44px - 1.5em) / 2); } }
 [data-tile-short] .tray-said { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .tray-meta { display: flex; align-items: center; gap: 10px; min-height: 21px; color: var(--ink-3); font-size: var(--text-sm); }
 /* A failed entry keeps its words on their own line, with the reason and actions below. */
