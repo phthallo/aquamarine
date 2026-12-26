@@ -1255,6 +1255,7 @@ export interface EventEditorOptions {
 
 // Answers the id of the event the writes made, if any.
 function applySeries(store: Store, id: string, writes: SeriesWrites) {
+  if (writes.skip) store.skipDay(id, writes.skip, true);
   if (writes.update) store.updateEvent(id, writes.update);
   if (writes.remove) store.deleteEvent(id);
   return writes.create ? store.createEvent(writes.create, undefined, [id]) : undefined;

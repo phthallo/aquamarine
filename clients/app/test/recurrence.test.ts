@@ -98,7 +98,7 @@ describe("changes to a repeating event", () => {
 
   it("changes one occurrence by skipping its day and making an event in its place", () => {
     expect(seriesChange(wednesday(), { ...moved, location: "Room 9" }, "one")).toEqual({
-      update: { excluded_dates: ["2026-03-04", "2026-03-11"] },
+      skip: "2026-03-11",
       create: {
         title: "CS101", all_day: false, timezone: "Australia/Sydney", location: "Room 9",
         ...moved, recurrence: null, series_id: "e1", original_date: "2026-03-11"
@@ -145,7 +145,7 @@ describe("changes to a repeating event", () => {
     expect(seriesChange(on11th, attrs, "all", tz).update).toEqual({ ...attrs, ...day("2026-03-04"), recurrence: "FREQ=WEEKLY;BYDAY=WE" });
     expect(seriesChange(on11th, attrs, "following", tz).create).toMatchObject({ ...day("2026-03-11"), recurrence: "FREQ=WEEKLY;BYDAY=WE", excluded_dates: ["2026-03-25"] });
     expect(seriesChange(on11th, day("2026-03-12"), "all", tz).update).toMatchObject({ ...day("2026-03-05"), recurrence: "FREQ=WEEKLY;BYDAY=TH", excluded_dates: ["2026-03-26"] });
-    expect(seriesDelete(on11th, "one", tz)).toEqual({ update: { excluded_dates: ["2026-03-11", "2026-03-25"] } });
+    expect(seriesDelete(on11th, "one", tz)).toEqual({ skip: "2026-03-11" });
   });
 
   it("moves the rule's weekdays and the skipped days with a whole event dragged to the next day", () => {
@@ -170,7 +170,7 @@ describe("changes to a repeating event", () => {
   });
 
   it.each([
-    ["one", { update: { excluded_dates: ["2026-03-04", "2026-03-11"] } }],
+    ["one", { skip: "2026-03-11" }],
     ["following", { update: { recurrence: "FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20260310" } }],
     ["all", { remove: true }]
   ] as const)("deletes %s", (scope, writes) => {

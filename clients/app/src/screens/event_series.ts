@@ -68,15 +68,19 @@ export async function deleteEvent(store: Store, event: CalendarEvent, moved = st
       changed = [];
     }
     const writes = seriesDelete(event, scope, store.timezone);
+    const { skip } = writes;
+    if (skip) {
+      store.skipDay(event.id, skip, true);
+      undoNote("Deleted this event", () => store.skipDay(store.serverId(event.id), skip, false));
+      return true;
+    }
     if (writes.update) {
       // The following events include the changed ones from this day on.
-      const later = scope === "following" ? changed.filter((e) => (e.original_date || "") >= occurrenceDate(event, store.timezone)) : [];
-      // Undo puts back what the write replaced.
-      const before = "recurrence" in writes.update ? { ...(event.recurrence !== undefined && { recurrence: event.recurrence }) } : { excluded_dates: event.excluded_dates || [] };
+      const later = changed.filter((e) => (e.original_date || "") >= occurrenceDate(event, store.timezone));
       store.updateEvent(event.id, writes.update);
       for (const one of later) store.deleteEvent(one.id);
-      undoNote(scope === "one" ? "Deleted this event" : "Deleted this and following events", () => {
-        store.updateEvent(event.id, before);
+      undoNote("Deleted this and following events", () => {
+        store.updateEvent(event.id, { recurrence: event.recurrence ?? null });
         for (const one of later.filter(readable)) store.createEvent(eventCopy(one), undefined, [one.id]);
       });
       return true;

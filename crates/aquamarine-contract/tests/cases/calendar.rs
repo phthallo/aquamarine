@@ -79,6 +79,19 @@ fn update(env: &Env) -> Outcome {
         json!({ "description": "Bring the **lease**" }),
     )?
     .same("/description", json!("Bring the **lease**"))?;
+    let path = format!("/calendar_events/{id}");
+    let refused = ws.patch(
+        &path,
+        json!({ "excluded_dates": ["2026-11-20"], "base_updated_at": "2000-01-01T00:00:00Z" }),
+    )?;
+    refused.status(409)?;
+    refused.same("/event/excluded_dates", json!([]))?;
+    let saved = ws.patch(
+        &path,
+        json!({ "excluded_dates": ["2026-11-20"], "base_updated_at": refused.at("/event/updated_at") }),
+    )?;
+    saved.status(200)?;
+    saved.same("/excluded_dates", json!(["2026-11-20"]))?;
     let shown = ws.get(&format!("/calendar_events/{id}"))?;
     env.expect_unsealed(&shown, "calendar_events_show_sealed")?;
     shown.same("/description", json!("Bring the **lease**"))?;

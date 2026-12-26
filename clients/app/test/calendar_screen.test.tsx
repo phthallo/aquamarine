@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { ApiError } from "../src/api";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { CalendarView, calendarScreen, eventEditor, type CalendarSettings } from "../src/screens/calendar";
@@ -798,18 +799,19 @@ describe("event sheet convert", () => {
 describe("repeating events", () => {
   // A class every Tuesday and Thursday from 3 November, and the one of
   // Thursday 5 November moved to the Friday.
-  const lecture = { id: "e1", title: "CS101", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine", recurrence: "FREQ=WEEKLY;BYDAY=TU,TH", excluded_dates: ["2026-11-05"] };
+  const lecture = { id: "e1", title: "CS101", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine", recurrence: "FREQ=WEEKLY;BYDAY=TU,TH", excluded_dates: ["2026-11-05"], updated_at: "2026-10-20T09:00:00.000Z" };
   const moved = { id: "e2", title: "CS101", starts_at: at(6, 14), ends_at: at(6, 15), all_day: false, source: "aquamarine", series_id: "e1", original_date: "2026-11-05" };
   const requests = (server: ReturnType<typeof fakeServer>, method: string) => server.state.requests
     .filter((r: { method: string; path: string }) => r.method === method && r.path.startsWith("/calendar_events"))
     .map((r: { path: string; body: unknown }) => [r.path, r.body]);
   const open = async (occurrence: Record<string, unknown>) => {
     const server = fakeServer({ events: [{ ...lecture }, { ...moved }] });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    const session = memoryStorage();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch, session });
     await store.refresh();
     const closed = eventEditor(store, { event: occurrence as never });
     await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
-    return { server, store, closed };
+    return { server, store, session, closed };
   };
   const button = (within: string, text: string) => [...document.querySelectorAll<HTMLButtonElement>(`${within} button`)].find((b) => b.textContent?.includes(text))!;
   const pick = async (label: string) => {
@@ -828,11 +830,132 @@ describe("repeating events", () => {
     expect(await closed).toBe(true);
     await store.flush();
     expect(requests(server, "DELETE")).toEqual([]);
-    expect(requests(server, "PATCH")).toEqual([["/calendar_events/e1", { excluded_dates: ["2026-11-05", "2026-11-10"] }]]);
+    expect(requests(server, "PATCH")).toEqual([["/calendar_events/e1", { excluded_dates: ["2026-11-05", "2026-11-10"], base_updated_at: lecture.updated_at }]]);
 
     document.querySelector<HTMLButtonElement>("#note button")!.click();
     await store.flush();
-    expect(requests(server, "PATCH").at(-1)).toEqual(["/calendar_events/e1", { excluded_dates: ["2026-11-05"] }]);
+    expect(server.state.events[0].excluded_dates).toEqual(["2026-11-05"]);
+    store.stop();
+  });
+
+  // Another device or the AI saves `days` as the skipped ones.
+  const skipElsewhere = (server: ReturnType<typeof fakeServer>, days: string[]) =>
+    Object.assign(server.state.events[0], { excluded_dates: days, updated_at: new Date(Date.parse(server.state.events[0].updated_at) + 1).toISOString() });
+  const remove = async () => {
+    button(".event-editor", "Delete").click();
+    await pick("This event");
+  };
+  const change = async () => {
+    button(".event-editor .te-add", "Location").click();
+    type("event-location", "Room 9");
+    button(".event-editor", "Save").click();
+    await pick("This event");
+  };
+
+  it.each([
+    ["deleted", remove, false, false, ["2026-11-05", "2026-11-10", "2026-11-17"]],
+    ["changed", change, false, false, ["2026-11-05", "2026-11-10", "2026-11-17"]],
+    ["deleted offline, sent after a reload", remove, true, false, ["2026-11-05", "2026-11-10", "2026-11-17"]],
+    ["changed offline, sent after a reload", change, true, false, ["2026-11-05", "2026-11-10", "2026-11-17"]],
+    ["deleted and brought back", remove, false, true, ["2026-11-05", "2026-11-17"]],
+    ["deleted and brought back offline, sent after a reload", remove, true, true, ["2026-11-05", "2026-11-17"]]
+  ])("keeps a day skipped on another device when one class is %s", async (_, act, offline, undo, left) => {
+    clearUndo();
+    const opened = await open(tenth);
+    const { server, session, closed } = opened;
+    let { store } = opened;
+    // This device last read the class before the other's change.
+    skipElsewhere(server, ["2026-11-05", "2026-11-17"]);
+    server.state.down = offline;
+    await act();
+    expect(await closed).toBe(true);
+    await store.flush();
+    if (undo) document.querySelector<HTMLButtonElement>("#note button")!.click();
+    await store.flush();
+    if (offline) {
+      await store.saveNow();
+      store.stop();
+      store = new Store(store.storage, { fetch: server.fetch, session });
+      store.restore();
+      server.state.down = false;
+      await store.flush();
+    }
+    expect(server.state.events[0].excluded_dates).toEqual(left);
+    expect(server.state.events.filter((e: { location?: string }) => e.location === "Room 9")).toHaveLength(act === change ? 1 : 0);
+    store.stop();
+  });
+
+  it("skips a day once that another device skipped too, and Undo brings it back", async () => {
+    clearUndo();
+    const { server, store, closed } = await open(tenth);
+    skipElsewhere(server, ["2026-11-05", "2026-11-10"]);
+    await remove();
+    await closed;
+    await store.flush();
+    expect(server.state.events[0].excluded_dates).toEqual(["2026-11-05", "2026-11-10"]);
+    document.querySelector<HTMLButtonElement>("#note button")!.click();
+    await store.flush();
+    expect(server.state.events[0].excluded_dates).toEqual(["2026-11-05"]);
+    store.stop();
+  });
+
+  it("skips both days of two classes changed offline in a row", async () => {
+    const { server, store, closed } = await open(tenth);
+    server.state.down = true;
+    await change();
+    await closed;
+    const next = eventEditor(store, { event: { ...tenth, starts_at: at(12, 10), ends_at: at(12, 11) } });
+    await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
+    await change();
+    await next;
+    await store.flush();
+    server.state.down = false;
+    await store.flush();
+    expect(server.state.events[0].excluded_dates).toEqual(["2026-11-05", "2026-11-10", "2026-11-12"]);
+    expect(server.state.events.slice(2).map((e: CalendarEvent) => e.original_date)).toEqual(["2026-11-10", "2026-11-12"]);
+    store.stop();
+  });
+
+  it.each([
+    ["once", 1, ["2026-11-05", "2026-11-10", "2026-11-17"]],
+    ["each time, until the next sync", 2, ["2026-11-05", "2026-11-10", "2026-11-17", "2026-11-19"]]
+  ])("skips a day of a class saved elsewhere between the read and the write %s", async (_, times, left) => {
+    const { server, store, closed } = await open(tenth);
+    const days = ["2026-11-17", "2026-11-19"].slice(0, times);
+    const send = store.api.updateEvent.bind(store.api);
+    vi.spyOn(store.api, "updateEvent").mockImplementation((...args) => {
+      const day = days.shift();
+      if (day) skipElsewhere(server, [...server.state.events[0].excluded_dates, day]);
+      return send(...args);
+    });
+    await change();
+    await closed;
+    await store.flush();
+    if (times === 2) {
+      // Neither goes without the other.
+      expect(store.pending).toBe(2);
+      await store.flush();
+    }
+    expect(server.state.events[0].excluded_dates).toEqual(left);
+    expect(server.state.events).toHaveLength(3);
+    store.stop();
+  });
+
+  it.each([
+    ["deleted on another device", 404],
+    ["that skips as many days as it can", 422]
+  ])("makes no event in place of a class of an event %s", async (_, status) => {
+    const { server, store, closed } = await open(tenth);
+    if (status === 404) server.state.events = [];
+    else vi.spyOn(store.api, "updateEvent").mockRejectedValue(new ApiError(422, "Excluded dates must be at most 500 YYYY-MM-DD dates"));
+    const refused: string[] = [];
+    store.addEventListener("refused", (e) => refused.push((e as CustomEvent).detail));
+    await change();
+    await closed;
+    await store.flush();
+    expect(refused).toHaveLength(1);
+    expect(requests(server, "POST")).toEqual([]);
+    expect(store.pending).toBe(0);
     store.stop();
   });
 
@@ -967,7 +1090,7 @@ describe("repeating events", () => {
     await pick("This event");
     expect(await closed).toBe(true);
     await store.flush();
-    expect(requests(server, "PATCH")).toEqual([["/calendar_events/e1", { excluded_dates: ["2026-11-05", "2026-11-10"] }]]);
+    expect(server.state.events[0].excluded_dates).toEqual(["2026-11-05", "2026-11-10"]);
     expect(requests(server, "POST")[0][1]).toMatchObject({ title: "CS101", location: "Room 9", starts_at: tenth.starts_at, recurrence: null, series_id: "e1", original_date: "2026-11-10" });
     store.stop();
   });

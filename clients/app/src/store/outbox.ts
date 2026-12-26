@@ -1,5 +1,5 @@
 import { Api, ApiError, staysQueued, Superseded } from "../api";
-import type { Page, Task } from "../types";
+import type { CalendarEvent, Page, Task } from "../types";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { mergeLines } from "../text_merge";
 import { holdsEdit, mergeKeepingBoth, mergeWords } from "../word_merge";
@@ -301,7 +301,9 @@ export abstract class StoreOutbox extends StoreSync {
         const refusal = e.status === 409 && entry.kind === "page.archive"
           ? new ApiError(409, "Not archived: this note was published from another device.")
           : e.status === 404 && entry.kind === "event.update" && entry.skip && !entry.skip.on ? new ApiError(404, ORIGINAL_GONE) : e;
-        if (staysQueued(e)) {
+        // A skipped day whose event kept changing goes with the next flush, and
+        // the writes behind it wait: one may be the event made in its place.
+        if (staysQueued(e) || (e.status === 409 && e.data?.event)) {
           this.fail(refusal);
           this.changed();
           return;
@@ -368,6 +370,14 @@ export abstract class StoreOutbox extends StoreSync {
         if (isCreate(entry)) this.dropCreate(entry);
         else this.dequeue(entry);
         this._whenRefused.get(entry)?.(refusal);
+        // The day still shows, so the event made in its place would be a second one.
+        const skipped = entry.kind === "event.update" && entry.skip?.on ? entry.skip.day : null;
+        const inPlace = skipped && this.outbox.find((o): o is Extract<Entry, { kind: "event.create" }> => o.kind === "event.create" && "id" in entry && o.attrs.series_id === entry.id && o.attrs.original_date === skipped);
+        if (inPlace) {
+          this.dropCreate(inPlace);
+          await this.revert(inPlace, generation);
+          if (this.stale(generation)) return;
+        }
         for (const other of this.outbox.filter((e) => "id" in entry && (e.kind === "task.delete" || (e.kind === "project.delete" && entry.kind === "task.delete") || (e.kind === "page.restore" && (entry.kind === "task.delete" || entry.kind === "page.restore"))) && e.unless?.includes(entry.id))) {
           // The write that `unless` is about is the last one before the delete.
           if ("id" in entry && this.outbox.slice(0, this.outbox.indexOf(other)).some((e) => "id" in e && e.id === entry.id)) continue;
@@ -881,8 +891,7 @@ export abstract class StoreOutbox extends StoreSync {
         break;
       }
       case "event.update": {
-        const attrs = entry.skip ? { excluded_dates: withSkip((await api.event(entry.id)).excluded_dates, entry.skip) } : entry.attrs;
-        this.settleEvent([entry.id], await api.updateEvent(entry.id, attrs, entry.external));
+        this.settleEvent([entry.id], await (entry.skip ? this.sendSkip(api, entry.id, entry.skip) : api.updateEvent(entry.id, entry.attrs, entry.external)));
         break;
       }
       case "event.delete":
@@ -910,6 +919,16 @@ export abstract class StoreOutbox extends StoreSync {
         break;
       }
     }
+  }
+
+  // Changes one skipped day in the list the server has, and once more when
+  // the event was saved between the read and the write.
+  private async sendSkip(api: Api, id: string, skip: { day: string; on: boolean }) {
+    const save = (event: CalendarEvent) => api.updateEvent(id, { excluded_dates: withSkip(event.excluded_dates, skip) }, false, event.updated_at);
+    return save(await api.event(id)).catch((e) => {
+      if (e instanceof ApiError && e.status === 409 && e.data?.event) return save(e.data.event);
+      throw e;
+    });
   }
 
   // The server refuses a preference write whole when it refuses one key in

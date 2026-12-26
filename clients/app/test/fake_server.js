@@ -688,12 +688,15 @@ export function fakeServer(options = {}) {
     if (eventMatch) {
       const event = state.events.find((e) => e.id === eventMatch[1]);
       if (!event) return json({ error: "Not found" }, 404);
+      if (method === "GET") return json(event);
       if (method === "DELETE") {
         // With a repeating event go the events that replace its occurrences.
         state.events = state.events.filter((e) => e !== event && e.series_id !== event.id);
         return json(null, 204);
       }
-      Object.assign(event, body, { updated_at: stamp() });
+      const { base_updated_at: base, ...fields } = body;
+      if (base && base !== event.updated_at) return json({ error: "This event changed since base_updated_at.", event }, 409);
+      Object.assign(event, fields, { updated_at: stamp() });
       return json(event);
     }
     if (path === "/tasks" && method === "GET") {

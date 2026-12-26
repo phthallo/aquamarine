@@ -20,7 +20,7 @@ use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 use super::extensions::routable;
-use super::pages::{like_escape, locked};
+use super::pages::{base_updated_at, changed_since, like_escape, locked};
 use super::records::EVENT_COLUMNS as COLUMNS;
 use super::tasks::{self, Ws};
 use super::{client_ids, sealed};
@@ -1105,7 +1105,8 @@ async fn create(
     Ok((StatusCode::CREATED, Json(body)))
 }
 
-/// `PATCH` and `PUT /calendar_events/:id`.
+/// `PATCH` and `PUT /calendar_events/:id`. With `base_updated_at`, an event
+/// saved since then is refused with 409 and the event as it is now.
 async fn update(
     ctx: EventCtx,
     State(state): State<AppState>,
@@ -1113,11 +1114,22 @@ async fn update(
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
     let account = ctx.account.id;
+    let base = base_updated_at(&params, ctx.zone)?;
     let mut tx = state.pool.begin().await?;
     let keys = ring(&mut tx, &ctx).await?;
     let mut before = find_for_update(&mut tx, &ctx, &id).await?;
     before.writable()?;
     before.open(keys.as_ref());
+    if base.is_some_and(|base| changed_since(before.updated_at, base)) {
+        let current = answer(&mut tx, &before, ctx.zone).await?;
+        return Err(ApiError::with(
+            StatusCode::CONFLICT,
+            json!({
+                "error": "This event changed since base_updated_at.",
+                "event": current,
+            }),
+        ));
+    }
     let mut event = before.clone();
     let tag_names = event.assign(&params, ctx.zone)?;
     let link: LinkParams = params.parse()?;

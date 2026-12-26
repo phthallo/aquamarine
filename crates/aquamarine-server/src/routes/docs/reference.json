@@ -1058,7 +1058,7 @@
           "scope": [
             "write:calendar"
           ],
-          "description": "Changes an event. Takes the same fields as create, except `extension_id`. An extension's own token changes only its own events. An event from a calendar feed (`read_only: true`) answers 403."
+          "description": "Changes an event. Takes the same fields as create, except `extension_id`. With `base_updated_at` (the `updated_at` the device last read), an event saved since then is refused with 409, and the body's `event` is the event as it is now. An extension's own token changes only its own events. An event from a calendar feed (`read_only: true`) answers 403."
         },
         {
           "verbs": [
