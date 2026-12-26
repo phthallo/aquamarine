@@ -928,7 +928,7 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] POST /api/v1/browser/tasks/:id/messages
 - [x] GET /api/v1/ai/actions (`status=proposed` lists waiting proposals;
   `auto_apply=1` lists the waiting changes of workflow runs that save at once)
-- [x] POST /api/v1/ai/actions/batch (Rust only; `decision` is accept, skip, undo or reopen; `again` maps the id of a change that its service didn't confirm to its `unconfirmed_at`, to call the service again)
+- [x] POST /api/v1/ai/actions/batch (Rust only; `decision` is accept, skip, undo or reopen; `again` maps the id of a change that its service didn't confirm to its `unconfirmed_at`, to call the service again; a change that others were using at the same moment on each of three tries is refused with 409; case `agent-access/sets-at-the-same-moment`)
 - [x] PATCH /api/v1/ai/actions/:id (Rust only)
 - [x] POST /api/v1/ai/actions/:id/apply (Rust only: `again`, a change's `unconfirmed_at`, calls again a service that didn't confirm the change; without it that is refused with 409; case `ai/unconfirmed-service-change`)
 - [x] POST /api/v1/ai/actions/:id/reject

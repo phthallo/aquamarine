@@ -522,27 +522,6 @@ pub(super) async fn is_for(
         .await
 }
 
-/// Locks the notes that meeting suggestions among `actions` name, in id
-/// order: two members can each accept a set for the same two notes.
-pub(super) async fn lock_notes(
-    conn: &mut PgConnection,
-    account: Uuid,
-    actions: &[Uuid],
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "SELECT 1 FROM pages WHERE account_id = $1 AND id::text IN \
-         (SELECT lower(COALESCE(a.arguments ->> 'page_id', a.arguments ->> 'id')) \
-          FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
-          WHERE a.id = ANY($2) AND r.context ? $3) ORDER BY id FOR UPDATE",
-    )
-    .bind(account)
-    .bind(actions)
-    .bind(CONTEXT)
-    .execute(conn)
-    .await?;
-    Ok(())
-}
-
 /// Why a waiting suggestion can't be accepted any more: the note got that
 /// decision or that task since, also from another member who was at the
 /// meeting and was suggested the task under a similar title.

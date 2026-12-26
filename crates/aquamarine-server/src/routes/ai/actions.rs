@@ -2,6 +2,8 @@
 //! accepting, rejecting and undoing what the assistant proposed, and
 //! listing what MCP clients changed. Only the user who ran the request sees
 //! its changes, and only in the workspace it ran in.
+use std::collections::HashMap;
+
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -20,7 +22,7 @@ use super::moved_dates::{self, SHOWN};
 use super::workspace::{
     self, SEALED_EVENT_FIELDS, SealedEvent, SealedFolder, SealedPage, versions,
 };
-use super::{agent, fixed_step, require_ai_enabled, toolbox};
+use super::{agent, fixed_step, merges, require_ai_enabled, toolbox};
 use crate::auth::{self, Controller, Ctx, Rule};
 use crate::changes::{Maker, Writer};
 use crate::params::{self, Params};
@@ -893,9 +895,9 @@ async fn apply(
     if ctx.session.runner() && sent.sealed.is_none() {
         return Err(ApiError::forbidden(RUNNER_ONLY));
     }
-    let step = Step::Apply {
+    let step = || Step::Apply {
         sealed: Box::new(sealed_event(sent.sealed.as_ref())),
-        again: sent.again,
+        again: sent.again.clone(),
     };
     decide(ctx, state, id, step).await
 }
@@ -907,7 +909,7 @@ async fn reject(
 ) -> Result<Response, ApiError> {
     require_ai(&ctx, &state, std::slice::from_ref(&id)).await?;
     runner_may_decide(&ctx, &state, &id).await?;
-    decide(ctx, state, id, Step::Reject).await
+    decide(ctx, state, id, || Step::Reject).await
 }
 
 async fn undo(
@@ -915,7 +917,7 @@ async fn undo(
     state: State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    decide(ctx, state, id, Step::Undo).await
+    decide(ctx, state, id, || Step::Undo).await
 }
 
 async fn reopen(
@@ -923,14 +925,14 @@ async fn reopen(
     state: State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    decide(ctx, state, id, Step::Reopen).await
+    decide(ctx, state, id, || Step::Reopen).await
 }
 
 async fn decide<C: Controller>(
     ctx: Ctx<C>,
     State(state): State<AppState>,
     id: String,
-    step: Step,
+    step: impl Fn() -> Step,
 ) -> Result<Response, ApiError> {
     Ok(match decide_one(&ctx, &state, &id, step).await? {
         Decided::Done(body) => Json(body).into_response(),
@@ -948,23 +950,43 @@ enum Decided {
     Refused(String, Value),
 }
 
-/// One decision in its own transaction, under the action's row lock. A
-/// refusal rolls back. An accepted change of another service is only marked
-/// there, and saved after it.
+/// How many transactions a decision gets when each ends in a deadlock, or in
+/// a wait that `together_once` cuts short. A change can lock rows that nobody
+/// can name before it runs: the changes that use its record or name the same
+/// one, the notes that link to a merged one, a daily note, a new tag. Only the
+/// transaction is repeated: webhooks and other services hear of it once it has
+/// committed.
+const TRIES: usize = 3;
+
+const MEANWHILE: &str = "Something this change uses was being changed. Try again.";
+
+/// One decision in its own transaction. An accepted change of another service
+/// is only marked there, and saved after it.
 async fn decide_one<C: Controller>(
     ctx: &Ctx<C>,
     state: &AppState,
     id: &str,
-    step: Step,
+    step: impl Fn() -> Step,
 ) -> Result<Decided, ApiError> {
-    let mut tx = state.pool.begin().await?;
-    let action = locked(&mut tx, ctx.user.id, ctx.account.id, id).await?;
-    match decide_in(&mut tx, ctx, &action, step).await? {
+    let mut tries = 1;
+    let (action, outcome) = loop {
+        match decide_once(ctx, state, id, step()).await {
+            Err(error) if error.deadlock() && tries < TRIES => tries += 1,
+            Err(error) if error.deadlock() => {
+                let named = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+                let mut conn = state.pool.acquire().await?;
+                let found = json_of(&mut conn, ctx.user.id, &[named], ctx.zone).await?;
+                let body = found.into_iter().next().ok_or_else(ApiError::not_found)?;
+                return Ok(Decided::Refused(MEANWHILE.into(), body));
+            }
+            done => break done?,
+        }
+    };
+    match outcome {
         Outcome::Claimed(claimed) => {
-            tx.commit().await?;
             executor::call_claimed(&state.pool, *claimed).await?;
             let mut conn = state.pool.acquire().await?;
-            let action = reload(&mut conn, action.id).await?;
+            let action = reload(&mut conn, action).await?;
             let body = action.json(ctx.zone);
             Ok(match action.error {
                 // Rejected: its service was disconnected meanwhile.
@@ -980,21 +1002,34 @@ async fn decide_one<C: Controller>(
             })
         }
         Outcome::Done(body, events) => {
-            tx.commit().await?;
             events.send(&state.pool);
             Ok(Decided::Done(body))
         }
-        Outcome::Kept(message, body) => {
-            tx.commit().await?;
-            Ok(Decided::Refused(message, body))
-        }
+        Outcome::Kept(message, body) => Ok(Decided::Refused(message, body)),
         Outcome::Refused(message) => {
-            tx.rollback().await?;
             let mut conn = state.pool.acquire().await?;
-            let body = reload(&mut conn, action.id).await?.json(ctx.zone);
+            let body = reload(&mut conn, action).await?.json(ctx.zone);
             Ok(Decided::Refused(message, body))
         }
     }
+}
+
+/// The transaction of [`decide_one`], under the action's row lock. A refusal
+/// rolls back.
+async fn decide_once<C: Controller>(
+    ctx: &Ctx<C>,
+    state: &AppState,
+    id: &str,
+    step: Step,
+) -> Result<(Uuid, Outcome), ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let action = locked(&mut tx, ctx.user.id, ctx.account.id, id).await?;
+    let outcome = decide_in(&mut tx, ctx, &action, step).await?;
+    match outcome {
+        Outcome::Refused(_) => tx.rollback().await?,
+        _ => tx.commit().await?,
+    }
+    Ok((action.id, outcome))
 }
 
 /// How one decision ended inside its transaction.
@@ -1350,6 +1385,81 @@ pub(super) async fn suggestion_base(
     .await?)
 }
 
+/// Locks the records that the waiting changes `ids` name, before the first of
+/// them is saved. Saving one takes the lock of the workspace's change log
+/// (`Changes::save`), which every other write takes after its rows, so a set
+/// that waits for a row after that can end in a deadlock. The tables come in
+/// the order that other writes lock them in, and the rows of each by id.
+async fn lock_records(conn: &mut PgConnection, ws: &Ws, ids: &[Uuid]) -> Result<(), ApiError> {
+    // With the changes that they use: one accepted before has its record.
+    let mut found = sqlx::query_as::<_, Action>(&format!(
+        "SELECT {} FROM {FROM} WHERE a.id = ANY($1) \
+         OR a.id IN (SELECT unnest(depends_on) FROM ai_actions WHERE id = ANY($1))",
+        columns()
+    ))
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let made: Vec<(Uuid, String)> = found
+        .iter()
+        .filter_map(|a| Some((a.id, a.created_id()?)))
+        .collect();
+    found.retain(|a| ids.contains(&a.id) && a.status == ActionStatus::Proposed && !a.remote());
+    let mut rows: HashMap<&str, Vec<Uuid>> = HashMap::new();
+    // The rows that go with these: a folder's notes, a repeating event's
+    // changed occurrences.
+    let mut emptied = Vec::new();
+    let (mut parents, mut removed, mut toggled) = (Vec::new(), Vec::new(), Vec::new());
+    for action in &mut found {
+        resolve(&mut action.arguments, &made);
+        let (tool, args) = (action.tool.as_str(), &action.arguments);
+        let named = |key: &str| Uuid::parse_str(params::to_s(args.get(key)?).trim()).ok();
+        let table = suggested_table(tool);
+        rows.entry("pages").or_default().extend(named("page_id"));
+        rows.entry(table).or_default().extend(named("id"));
+        match tool {
+            "notes_archive" | "events_delete" => emptied.extend(named("id")),
+            merges::NOTES_MERGE => rows.entry(table).or_default().extend(named("from")),
+            merges::TASKS_MERGE => removed.extend(named("from")),
+            "tasks_create" | "tasks_update" => parents.extend(named("parent_id")),
+            _ => {}
+        }
+        if tool == "tasks_complete" || tool == "tasks_update" && tasks::closes(args.get("status")) {
+            toggled.extend(named("id"));
+        }
+    }
+    for (table, inside) in [
+        ("pages", "parent_id"),
+        ("tasks", "id"),
+        ("projects", "id"),
+        ("calendar_events", "series_id"),
+        ("routines", "id"),
+        ("extension_records", "id"),
+    ] {
+        let named = rows.remove(table).unwrap_or_default();
+        if table == "tasks" {
+            let locks = tasks::Locks {
+                changed: &named,
+                parents: &parents,
+                removed: &removed,
+                toggled: &toggled,
+            };
+            tasks::lock_with_parents(conn, ws.account_id, locks).await?;
+        } else if !named.is_empty() {
+            sqlx::query(&format!(
+                "SELECT 1 FROM {table} WHERE account_id = $1 \
+                 AND (id = ANY($2) OR {inside} = ANY($3)) ORDER BY id FOR UPDATE"
+            ))
+            .bind(ws.account_id)
+            .bind(named)
+            .bind(&emptied)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
+    Ok(())
+}
+
 /// The `updated_at` of a suggested change's record when it isn't the one
 /// the change was suggested for.
 async fn suggestion_stale(
@@ -1640,18 +1750,23 @@ async fn batch(
         _ => Step::Undo,
     };
     if sent.together {
-        let results = together(&ctx, &state, &ids, decision == "undo", step, &[]).await?;
+        let results = together(&ctx, &state, &ids, decision, step).await?;
         return Ok(Json(json!({ "results": results })).into_response());
     }
     let mut results = Vec::with_capacity(ids.len());
     for id in ids {
-        results.push(result_of(&ctx, &state, &id, step(&id)).await);
+        results.push(result_of(&ctx, &state, &id, || step(&id)).await);
     }
     Ok(Json(json!({ "results": results })).into_response())
 }
 
 /// `decide_one` as one entry of a batch's results.
-async fn result_of(ctx: &Ctx<ActionsController>, state: &AppState, id: &str, step: Step) -> Value {
+async fn result_of(
+    ctx: &Ctx<ActionsController>,
+    state: &AppState,
+    id: &str,
+    step: impl Fn() -> Step,
+) -> Value {
     match decide_one(ctx, state, id, step).await {
         Ok(Decided::Done(action)) => json!({ "id": id, "status": 200, "action": action }),
         Ok(Decided::Refused(error, action)) => {
@@ -1666,22 +1781,83 @@ async fn result_of(ctx: &Ctx<ActionsController>, state: &AppState, id: &str, ste
 }
 
 /// A change set decided in one transaction: every named change is locked
-/// in id order, then decided oldest first (newest first for undo), so a
+/// in id order, then the records that accepting or undoing the set changes.
+/// The changes are decided oldest first (newest first for undo), so a
 /// change that uses an earlier one's record finds it made, and an undo
 /// removes what used a record before the record. Each decision has its own
 /// savepoint, so one refusal leaves the others decided. Accepted changes of
 /// other services follow one by one after the transaction, as nothing uses
 /// what they make. Answers each id's result in the order the ids were sent.
 /// A subtask stays with a task of the set whose undo is refused: the set is
-/// then decided anew with the subtask's undo refused as well, as `kept`.
+/// then decided anew with the subtask's undo refused as well.
 async fn together(
     ctx: &Ctx<ActionsController>,
     state: &AppState,
     ids: &[String],
-    newest_first: bool,
+    decision: &str,
+    step: impl Fn(&str) -> Step,
+) -> Result<Vec<Value>, ApiError> {
+    let mut tries = 1;
+    let mut kept = Vec::new();
+    let set = loop {
+        match together_once(ctx, state, ids, decision, &step, &kept, tries == TRIES).await {
+            Ok(Err(stay)) => kept.extend(stay),
+            Ok(Ok(set)) => break set,
+            Err(error) if error.deadlock() && tries < TRIES => tries += 1,
+            Err(error) if error.deadlock() => {
+                return Err(ApiError::new(StatusCode::CONFLICT, MEANWHILE));
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    let DecidedSet {
+        mut answers,
+        events,
+        remote,
+    } = set;
+    for sent in events {
+        sent.send(&state.pool);
+    }
+    for id in remote {
+        let named = id.to_string();
+        let answer = result_of(ctx, state, &named, || step(&named)).await;
+        answers.push((id, answer));
+    }
+    Ok(ids
+        .iter()
+        .map(|id| {
+            Uuid::parse_str(id)
+                .ok()
+                .and_then(|uuid| answers.iter().find(|(found, _)| *found == uuid))
+                .map(|(_, answer)| answer.clone())
+                .unwrap_or_else(|| {
+                    json!({ "id": id, "status": 404, "error": ApiError::not_found().body().get("error").cloned().unwrap_or(Value::Null) })
+                })
+        })
+        .collect())
+}
+
+/// What the committed transaction of a set leaves to do.
+struct DecidedSet {
+    answers: Vec<(Uuid, Value)>,
+    events: Vec<crate::webhooks::Events>,
+    /// The accepted changes of other services.
+    remote: Vec<Uuid>,
+}
+
+/// The transaction of [`together`], with the undo of the changes `kept`
+/// refused. On the `last` try a change in a deadlock is refused, so that the
+/// others are still decided. `Err` in `Ok`: rolled back, as these changes must
+/// be kept too.
+async fn together_once(
+    ctx: &Ctx<ActionsController>,
+    state: &AppState,
+    ids: &[String],
+    decision: &str,
     step: impl Fn(&str) -> Step,
     kept: &[Uuid],
-) -> Result<Vec<Value>, ApiError> {
+    last: bool,
+) -> Result<Result<DecidedSet, Vec<Uuid>>, ApiError> {
     let mut named: Vec<Uuid> = Vec::new();
     for id in ids {
         if let Ok(id) = Uuid::parse_str(id)
@@ -1703,7 +1879,20 @@ async fn together(
     .await?;
     found.retain(|(id, _)| named.contains(id));
     let ids_found: Vec<Uuid> = found.iter().map(|(id, _)| *id).collect();
-    super::meeting_notes::lock_notes(&mut tx, ctx.account.id, &ids_found).await?;
+    match decision {
+        "accept" => lock_records(&mut tx, &Ws::of(ctx), &ids_found).await?,
+        "undo" => {
+            let undos: Vec<Value> = sqlx::query_scalar(
+                "SELECT undo FROM ai_actions WHERE id = ANY($1) AND status = 'applied' \
+                 AND undo IS NOT NULL",
+            )
+            .bind(&ids_found)
+            .fetch_all(&mut *tx)
+            .await?;
+            executor::lock_undone(&mut tx, &Ws::of(ctx), &undos).await?;
+        }
+        _ => {}
+    }
     // The subtasks the set made, each with the change that made its task.
     let under: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT s.id, p.id FROM ai_actions s JOIN tasks t ON t.id::text = s.undo ->> 'id' \
@@ -1712,18 +1901,19 @@ async fn together(
          AND p.id = ANY($1) AND p.undo ->> 'kind' = 'destroy_task'",
     )
     .bind(&ids_found)
-    .bind(newest_first)
+    .bind(decision == "undo")
     .fetch_all(&mut *tx)
     .await?;
     let mut order = found;
     order.sort_by_key(|(id, at)| (*at, *id));
-    if newest_first {
+    if decision == "undo" {
         order.reverse();
     }
     let mut answers: Vec<(Uuid, Value)> = Vec::new();
     let mut events = Vec::new();
     let mut remote = Vec::new();
     let mut with_other_half = Vec::new();
+    let mut limited = false;
     for (id, _) in order {
         let action = locked(&mut tx, ctx.user.id, ctx.account.id, &id.to_string()).await?;
         // Its other half, named before it, was decided with it.
@@ -1746,7 +1936,7 @@ async fn together(
         }
         let step = step(&id.to_string());
         if action.remote() && matches!(step, Step::Apply { .. }) {
-            remote.push((id, step));
+            remote.push(id);
             continue;
         }
         sqlx::query("SAVEPOINT change_set")
@@ -1758,6 +1948,17 @@ async fn together(
                 sqlx::query("RELEASE SAVEPOINT change_set")
                     .execute(&mut *tx)
                     .await?;
+                if !limited && !sent.changed().is_empty() {
+                    // The set now holds the change log, which a direct write
+                    // waits for while it holds its rows. A wait for a row that
+                    // `lock_records` could not name gives up before Postgres
+                    // looks for a deadlock (`deadlock_timeout`, 1 s unless it
+                    // is set), which can end the other write.
+                    sqlx::query("SET LOCAL lock_timeout = '200ms'")
+                        .execute(&mut *tx)
+                        .await?;
+                    limited = true;
+                }
                 events.push(sent);
                 with_other_half.push(action.other_half());
                 json!({ "id": id.to_string(), "status": 200, "action": body })
@@ -1776,6 +1977,14 @@ async fn together(
                 let body = reload(&mut tx, id).await?.json(ctx.zone);
                 json!({ "id": id.to_string(), "status": 409, "error": error, "action": body })
             }
+            Err(error) if error.deadlock() && !last => return Err(error),
+            Err(error) if error.deadlock() => {
+                sqlx::query("ROLLBACK TO SAVEPOINT change_set")
+                    .execute(&mut *tx)
+                    .await?;
+                let body = reload(&mut tx, id).await?.json(ctx.zone);
+                json!({ "id": id.to_string(), "status": 409, "error": MEANWHILE, "action": body })
+            }
             Err(error) => {
                 sqlx::query("ROLLBACK TO SAVEPOINT change_set")
                     .execute(&mut *tx)
@@ -1792,36 +2001,25 @@ async fn together(
             .iter()
             .any(|(found, answer)| found == id && answer["status"] == 200)
     };
-    let mut stay: Vec<Uuid> = under
+    let stay: Vec<Uuid> = under
         .iter()
         .filter(|(sub, task)| undone(sub) && !undone(task))
         .map(|(sub, _)| *sub)
         .collect();
     if !stay.is_empty() {
         tx.rollback().await?;
-        stay.extend(kept);
-        return Box::pin(together(ctx, state, ids, newest_first, step, &stay)).await;
+        return Ok(Err(stay));
     }
+    // Commits wait for one another when they send a NOTIFY.
+    sqlx::query("SET LOCAL lock_timeout TO DEFAULT")
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
-    for sent in events {
-        sent.send(&state.pool);
-    }
-    for (id, step) in remote {
-        let answer = result_of(ctx, state, &id.to_string(), step).await;
-        answers.push((id, answer));
-    }
-    Ok(ids
-        .iter()
-        .map(|id| {
-            Uuid::parse_str(id)
-                .ok()
-                .and_then(|uuid| answers.iter().find(|(found, _)| *found == uuid))
-                .map(|(_, answer)| answer.clone())
-                .unwrap_or_else(|| {
-                    json!({ "id": id, "status": 404, "error": ApiError::not_found().body().get("error").cloned().unwrap_or(Value::Null) })
-                })
-        })
-        .collect())
+    Ok(Ok(DecidedSet {
+        answers,
+        events,
+        remote,
+    }))
 }
 
 /// `PATCH /ai/actions/:id {arguments}`: changes what a proposal will do
