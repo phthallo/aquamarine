@@ -538,6 +538,10 @@ async fn finish(
         );
         save(&mut tx, &mut changes, &before, &focus).await?;
     }
+    if let Some(id) = focus.task_id {
+        let closes = matches!(p.then.as_deref(), Some("done" | "done_now"));
+        tasks::lock_for_move(&mut tx, &ws, &id.to_string(), None, closes).await?;
+    }
     if let Some(task) = task_of(&mut tx, &ws, &focus).await? {
         match p.then.as_deref().unwrap_or_default() {
             "done" => {

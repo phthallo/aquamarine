@@ -793,8 +793,8 @@ async fn lock(conn: &mut PgConnection, connection: &Connection) -> Result<(), sq
 const GONE: &str = "gone";
 
 /// Notes on the tasks that Todoist had in a deleted project that they are gone
-/// there. They stay here, without a project, which is then no edit. The tasks are
-/// locked before their links, as [`apply_item`] does.
+/// there. They stay here, without a project, which is then no edit. They are locked
+/// with those the project has here, before their links, as [`apply_item`] does.
 async fn project_gone(
     conn: &mut PgConnection,
     connection: &Connection,
@@ -803,12 +803,13 @@ async fn project_gone(
 ) -> Result<(), Error> {
     let within = within(external_id)?;
     sqlx::query(
-        "SELECT 1 FROM sync_links l JOIN tasks t ON t.id = l.record_id \
-         WHERE l.connection_id = $1 AND l.record_type = 'Task' \
-         AND strpos(l.external_version, $2) > 0 ORDER BY t.id FOR UPDATE OF t",
+        "SELECT 1 FROM tasks WHERE project_id = $3 OR id IN (SELECT record_id FROM sync_links \
+         WHERE connection_id = $1 AND record_type = 'Task' AND strpos(external_version, $2) > 0) \
+         ORDER BY id FOR UPDATE",
     )
     .bind(connection.id)
     .bind(&within)
+    .bind(project)
     .execute(&mut *conn)
     .await?;
     sqlx::query(
@@ -932,11 +933,11 @@ async fn apply_project(
     }
     if deleted {
         if let Some(id) = existing {
+            project_gone(&mut tx, connection, &external_id, id).await?;
             sqlx::query("UPDATE tasks SET project_id = NULL WHERE project_id = $1")
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
-            project_gone(&mut tx, connection, &external_id, id).await?;
             sqlx::query("DELETE FROM projects WHERE id = $1")
                 .bind(id)
                 .execute(&mut *tx)
@@ -1071,6 +1072,9 @@ pub(super) async fn apply_item(
     let mut link = link_of(&mut tx, connection, &external_id).await?;
     let before = match &link {
         Some(link) if link.record_type == "Task" => {
+            if truthy(remote.get("is_deleted")) {
+                tasks::lock_to_destroy(&mut tx, ws.account_id, link.record_id).await?;
+            }
             tasks::find_for_update(&mut tx, ws, &link.record_id.to_string())
                 .await
                 .ok()

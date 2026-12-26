@@ -222,6 +222,39 @@ pub fn meanwhile<T: Send>(
     })
 }
 
+/// Sends `first`, which comes to wait for task `id`, and then `second`, and
+/// lets go of the task once `second` waits as well or has its answer: two
+/// requests that lock the same tasks in different orders end in a deadlock.
+pub fn crossed<A: Send, B: Send>(
+    env: &Env,
+    id: &str,
+    first: impl FnOnce() -> Result<A, String> + Send,
+    second: impl FnOnce() -> Result<B, String> + Send,
+) -> Result<(A, B), String> {
+    let id = uuid::Uuid::parse_str(id).map_err(|e| e.to_string())?;
+    let mut tx = env.begin()?;
+    env.exec_in(
+        &mut tx,
+        sqlx::query("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE").bind(id),
+    )?;
+    std::thread::scope(|scope| {
+        let first = scope.spawn(first);
+        let waits = env.wait_for_lock_of(&mut tx);
+        let second = scope.spawn(second);
+        // Dropping the transaction on a failure lets both go on.
+        let waits = waits.and_then(|()| {
+            while !second.is_finished() && env.waiting_behind(&mut tx)? < 2 {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            env.commit(tx)
+        });
+        let panicked = |_| "a request panicked".to_string();
+        let (first, second) = (first.join(), second.join());
+        waits?;
+        Ok((first.map_err(panicked)??, second.map_err(panicked)??))
+    })
+}
+
 /// Today in UTC, the seeded workspaces' time zone.
 pub fn today() -> chrono::NaiveDate {
     chrono::Utc::now().date_naive()

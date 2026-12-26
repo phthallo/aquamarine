@@ -456,7 +456,8 @@ pub(crate) async fn delete(
     id: Uuid,
 ) -> Result<(), sqlx::Error> {
     let tasks: Vec<Uuid> = sqlx::query_scalar(
-        "UPDATE tasks SET project_id = NULL, updated_at = $2 WHERE project_id = $1 RETURNING id",
+        "UPDATE tasks SET project_id = NULL, updated_at = $2 WHERE id IN \
+         (SELECT id FROM tasks WHERE project_id = $1 ORDER BY id FOR UPDATE) RETURNING id",
     )
     .bind(id)
     .bind(time::now())

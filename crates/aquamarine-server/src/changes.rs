@@ -204,6 +204,10 @@ impl Changes {
         }
     }
 
+    pub(crate) fn account(&self) -> Uuid {
+        self.account_id
+    }
+
     /// An empty log for the same workspace whose changes `maker` makes.
     pub fn by(account_id: Uuid, maker: &Maker) -> Self {
         Self {
