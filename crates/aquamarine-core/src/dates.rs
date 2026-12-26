@@ -11,6 +11,7 @@ use regex::{Captures, Regex};
 
 use crate::recurrence;
 
+mod asked;
 pub mod intent;
 mod lead;
 mod past;
@@ -18,6 +19,7 @@ mod phrases;
 pub mod run_line;
 mod search;
 
+pub use asked::{Asked, asked};
 pub(crate) use phrases::possessive;
 pub use phrases::{DateOrder, DatePhrase, DayKind, phrases};
 pub use search::{DayPattern, daily_title_matches, day_patterns};

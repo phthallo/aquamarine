@@ -25,7 +25,7 @@ import { recentRecords } from "../recent";
 import { dropUnanswered, noteSearched, noteUnanswered, searchedRecently, unansweredQuestions } from "../searches";
 import { linkedPeople, type LinkedPerson } from "../linked_people";
 import { viewRoute } from "./routes";
-import { openEvent, openFoundRecord, openRecord } from "./open_reference";
+import { openEvent, openFoundRecord, openSource } from "./open_reference";
 import { oneForSaved } from "../saved_search";
 
 const DEBOUNCE = 250;
@@ -279,7 +279,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
           dir="auto"
           value={query()}
           onInput={(e) => setQuery(e.currentTarget.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); enter(e.repeat); } }}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); enter(e.repeat); } }}
           ref={(el) => { box = el; queueMicrotask(() => el.focus()); }}
         />
         <Show when={canAsk()}>
@@ -348,7 +348,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
               <h2>{a().unanswered ? "Closest matches" : "Sources"}</h2>
               <For each={a().sources}>{(p) => (p.type === "note"
                 ? <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} title={noteTitle(p)} {...draggable({ type: "page", page_id: p.id }, noteTitle(p))} />
-                : <RecordRow onClick={() => openRecord(props.store, props.nav, "aquamarine", `${p.type}-${p.id}`)} icon={p.type === "event" ? CalendarDays : Circle} title={p.title} />
+                : <RecordRow onClick={() => openSource(props.store, props.nav, p)} icon={p.type === "event" ? CalendarDays : Circle} title={p.title} />
               )}</For>
             </section>
           </Show>

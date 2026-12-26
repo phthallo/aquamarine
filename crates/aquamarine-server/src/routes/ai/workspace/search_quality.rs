@@ -263,6 +263,7 @@ async fn measure(pool: PgPool) {
                     _ => ask::pick(&mut conn, &ws, ask, |_| true)
                         .await
                         .unwrap()
+                        .sources
                         .iter()
                         .map(|n| n.id)
                         .collect(),

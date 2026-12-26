@@ -48,7 +48,7 @@ pub fn daily_title_matches(title: &str, patterns: &[DayPattern]) -> bool {
 /// Words that are a month or a day as well as an ordinary word ("may",
 /// "sun"): on their own they search as words, and only read as a date next
 /// to a number or another date word.
-const ALSO_WORDS: [&str; 7] = ["may", "march", "mar", "sat", "sun", "wed", "mon"];
+pub(super) const ALSO_WORDS: [&str; 7] = ["may", "march", "mar", "sat", "sun", "wed", "mon"];
 
 /// The readings of `query` as part of a date, or none when a word of it is
 /// not part of one. A day and month written as numbers that could each be

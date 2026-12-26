@@ -68,12 +68,21 @@ export function focusOnOpen(e: Event, field: string | null) {
   (title ?? sheet).focus({ preventScroll: true });
 }
 
+// The task whose sheet shows task `id`: a subtask is not in the store's map,
+// and is edited in its parent's sheet.
+async function listedAs(store: Store, id: string) {
+  let at: string | null | undefined = id;
+  while (at && !store.tasks.has(at)) at = (store.knownTask(at) ?? await store.api.task(at).catch(() => null))?.parent_id;
+  return at || id;
+}
+
 // Edits one task, or makes one from `patch` (the fields a view gave it from
 // where the click was). Resolves true once the task was saved, completed or
 // deleted, null when the sheet was dismissed.
 export async function taskEditor(store: Store, { id = null, patch = {}, parseTitle = true, onCreated, signal }: TaskEditorOptions = {}): Promise<true | null> {
   // Its repeat rule is read and written by the WebAssembly.
   if (!wasmLoaded()) await wasmReady;
+  if (id && !store.tasks.has(id)) id = await listedAs(store, id);
   return openDialog<true | null>((close) => {
     signal?.addEventListener("abort", () => close(null), { once: true });
     // Subtasks save as they are made, so only the sheet's own fields count.

@@ -472,6 +472,11 @@ impl Query {
         }
     }
 
+    /// Whether it has no word to search for.
+    pub fn is_empty(&self) -> bool {
+        self.words.is_empty()
+    }
+
     /// The query's words that `seen` matches, by place, and how well.
     fn matches(&self, seen: &str) -> Vec<(u8, u8)> {
         let seen_stem = stem(seen);

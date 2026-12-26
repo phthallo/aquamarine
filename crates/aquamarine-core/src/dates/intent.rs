@@ -716,13 +716,13 @@ fn weekday_of(name: &str) -> Option<Weekday> {
 
 /// A word of the line: where it is, and its lowercase text without the
 /// punctuation around it.
-struct Word {
-    start: usize,
-    end: usize,
-    lower: String,
+pub(super) struct Word {
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) lower: String,
 }
 
-fn words(text: &str) -> Vec<Word> {
+pub(super) fn words(text: &str) -> Vec<Word> {
     let mut out = Vec::new();
     let mut at = 0;
     for piece in text.split_inclusive(char::is_whitespace) {
@@ -1451,7 +1451,7 @@ fn workflow_reading(value: u8, start: Start, instructions: String) -> Reading {
     }
 }
 
-fn record_of(word: &str) -> Option<&'static str> {
+pub(super) fn record_of(word: &str) -> Option<&'static str> {
     const TASKS: &[&str] = &["task", "tasks", "todo", "todos", "to-do", "to-dos"];
     const EVENTS: &[&str] = &[
         "event",
@@ -1714,7 +1714,7 @@ impl Selector {
     }
 }
 
-const FILLER: &[&str] = &[
+pub(super) const FILLER: &[&str] = &[
     "me",
     "my",
     "the",
@@ -1772,6 +1772,16 @@ const DATE_LEADS: &[&str] = &[
     "due", "by", "before", "until", "till", "after", "since", "from", "on",
 ];
 
+/// The first and last day of the week that `today` is in, or one `shift`
+/// weeks from it, where weeks start on `first`.
+pub(super) fn week_of(today: NaiveDate, shift: i64, first: Weekday) -> (NaiveDate, NaiveDate) {
+    let back = Days::new(today.weekday().days_since(first).into());
+    let start = (today - back)
+        .checked_add_signed(chrono::TimeDelta::weeks(shift))
+        .unwrap_or(today);
+    (start, start + Days::new(6))
+}
+
 /// Reads `words` of `text` as a selection of records.
 fn selector(text: &str, words: &[Word], s: &Settings) -> Selector {
     let mut sel = Selector::default();
@@ -1781,7 +1791,6 @@ fn selector(text: &str, words: &[Word], s: &Settings) -> Selector {
         sel.from = Some(from);
         sel.to = Some(to);
     };
-    let monday = |day: NaiveDate| day - Days::new(u64::from(day.weekday().num_days_from_monday()));
     let mut i = 0;
     while i < words.len() {
         let w = lower[i];
@@ -1805,10 +1814,8 @@ fn selector(text: &str, words: &[Word], s: &Settings) -> Selector {
                 let last = first + Months::new(1) - Days::new(1);
                 set(&mut sel, first, last);
             } else {
-                let start = monday(s.today)
-                    .checked_add_signed(chrono::TimeDelta::weeks(shift))
-                    .unwrap_or(s.today);
-                set(&mut sel, start, start + Days::new(6));
+                let (from, to) = week_of(s.today, shift, Weekday::Mon);
+                set(&mut sel, from, to);
             }
             used[i] = true;
             used[i + 1] = true;

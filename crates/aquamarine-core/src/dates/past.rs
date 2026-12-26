@@ -29,11 +29,11 @@ fn re(pattern: &str) -> Regex {
 }
 
 /// `word` is `target` or one edit from it. A plural is another word.
-fn near(word: &str, target: &str) -> bool {
+pub(super) fn near(word: &str, target: &str) -> bool {
     !word.ends_with('s') && word.starts_with(&target[..1]) && typo::distance(word, target, 1) <= 1
 }
 
-fn part_of_day(word: &str) -> Option<Part> {
+pub(super) fn part_of_day(word: &str) -> Option<Part> {
     if matches!(word, "nite" | "nght" | "nigth") || near(word, "night") {
         Some(Part::Night)
     } else if word == "eve" || near(word, "evening") {
@@ -219,13 +219,8 @@ pub(super) fn own_day(text: &str, today: NaiveDate, found: &[DatePhrase]) -> Opt
     }
 }
 
-/// Whether the line starts by telling what was done, with no past day in it:
-/// "finished my weekly review", "I finally booked the dentist". With a past
-/// day, `own_day` says more. `day` and `time` are whether the line names a
-/// day still ahead and a clock time, which make "booked the dentist" a plan.
-/// Left out are past forms that also start a plan ("read", "put", "cut",
-/// "left luggage", "got to call mum", "planned maintenance").
-pub(super) fn told(text: &str, today: NaiveDate, day: bool, time: bool) -> bool {
+/// Whether `word` tells what was done.
+pub(super) fn tells(word: &str) -> bool {
     const VERBS: &[&str] = &[
         "argued",
         "asked",
@@ -353,6 +348,18 @@ pub(super) fn told(text: &str, today: NaiveDate, day: bool, time: bool) -> bool 
         "watched",
         "wrapped",
     ];
+    VERBS.contains(&word)
+        // "Finish" is a plan.
+        || word.ends_with(['d', 't']) && LONG.iter().any(|long| near(word, long))
+}
+
+/// Whether the line starts by telling what was done, with no past day in it:
+/// "finished my weekly review", "I finally booked the dentist". With a past
+/// day, `own_day` says more. `day` and `time` are whether the line names a
+/// day still ahead and a clock time, which make "booked the dentist" a plan.
+/// Left out are past forms that also start a plan ("read", "put", "cut",
+/// "left luggage", "got to call mum", "planned maintenance").
+pub(super) fn told(text: &str, today: NaiveDate, day: bool, time: bool) -> bool {
     // What was said may be a plan: "told sam lunch friday 1pm".
     const SAID: &[&str] = &[
         "asked", "decided", "emailed", "messaged", "said", "texted", "told", "wrote",
@@ -361,10 +368,7 @@ pub(super) fn told(text: &str, today: NaiveDate, day: bool, time: bool) -> bool 
     let Some(verb) = first_verb(&words) else {
         return false;
     };
-    let done = VERBS.contains(&verb)
-        || verb == "sat" && was_seated(&words, time)
-        // "Finish" is a plan.
-        || verb.ends_with(['d', 't']) && LONG.iter().any(|long| near(verb, long));
+    let done = tells(verb) || verb == "sat" && was_seated(&words, time);
     let planned = arranges(verb) && (day || time) || SAID.contains(&verb) && day && time;
     done && !planned && past_days(text, &words, today).is_empty()
 }
@@ -410,7 +414,7 @@ fn first_verb(words: &[(Range<usize>, String)]) -> Option<&str> {
 }
 
 /// "booked", "rescheduled": what it arranges can still be ahead.
-fn arranges(word: &str) -> bool {
+pub(super) fn arranges(word: &str) -> bool {
     const LONG: &[&str] = &[
         "arranged",
         "booked",
