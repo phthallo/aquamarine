@@ -53,7 +53,9 @@ In a tab, a form submit, button click or field change runs the view's `action` i
 - `data-url`: asks "Open <host>?" with the whole address and the button "Open", then opens it in the system browser. Only `https:`, `http:`, `mailto:` and `tel:` addresses are accepted.
 - `data-key="n"`: clicks the element when the person presses that key while the app has the keyboard, no text field or dialog is active and the tab is on screen.
 
-In a form, a field that takes the focus from Tab, Shift+Tab, an added row or an error is scrolled into view whole, below the form's title row with Cancel and Save, however many lines the title takes. A field that is already in view stays where it is, and so does one the person clicks. One too tall for the view shows as much as fits.
+In a form, a field that takes the focus from Tab, Shift+Tab, an added row or an error is scrolled into view whole with its label, below the form's title row with Cancel and Save, however many lines the title takes. In the first row of a list, such as other names, the list's heading counts as the label. A field that is already in view with its label stays where it is, and so does one the person clicks. When the view has no room for both, the field comes into view without its label. One too tall for the view shows as much as fits.
+
+When the same page is drawn again and the focus stays on the same field, or the same button in a form, the page does not scroll, unless less of that field or button is in view than before, for example because the content above it got shorter or longer. It is then scrolled into view in the same way. One the person had scrolled out of view stays out of view. When the focus goes to another control in the form, as after the row with the pressed button is gone, or the view opens another page with the same field, the control with the focus is scrolled into view.
 
 ### While extended
 

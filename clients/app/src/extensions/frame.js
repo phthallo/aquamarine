@@ -1079,13 +1079,14 @@ export function runFrame(root, port, keys, own) {
     var same = [...root.querySelectorAll("[name]")].filter((f) => f.name === el.name && (f.form?.dataset.action ?? null) === form);
     return { el, tag: el.tagName, name: el.name, form, index: same.indexOf(el), value: el.value, edited: el.value !== el.defaultValue, start: el.selectionStart, end: el.selectionEnd };
   };
-  var restore = (was) => {
+  var restore = (was, samePage) => {
     if (!was) return;
     var same = [...root.querySelectorAll("[name]")].filter((f) => f.name === was.name && (f.form?.dataset.action ?? null) === was.form);
     var el = same[was.index];
     if (!el || el.tagName !== was.tag) return;
     if (refreshing === was.el) refreshing = el.matches("[data-refresh]") ? el : null;
-    el.focus();
+    if (samePage) putFocusBack(el, true);
+    else el.focus();
     if (was.edited) {
       // A value set by script may not count as an edit for `change`, which
       // the browser fires before blur; send it here if it did not come.
@@ -1127,8 +1128,9 @@ export function runFrame(root, port, keys, own) {
     if (!el && /^list:[^:]+:clear$/.test(was.action) && !doc.defaultView.matchMedia?.("(pointer: coarse)").matches) {
       el = [...root.querySelectorAll(".ext-search input")].find((i) => i.form?.dataset.action === was.action.replace(/clear$/, "search"));
     }
+    var now = el && controlOf(el);
     // Nothing inside a closed details can take focus.
-    (el?.closest("details:not([open])")?.querySelector("summary") || el)?.focus({ preventScroll: true });
+    putFocusBack(el?.closest("details:not([open])")?.querySelector("summary") || el, now?.kind === was.kind && now.id === was.id);
   };
   // The rows of the forms' lists (.ext-repeat), by the button that removes
   // each: its value says what it removes and which, such as "name_remove:0".
@@ -1172,7 +1174,7 @@ export function runFrame(root, port, keys, own) {
     var more = samePage && was.inMore && row?.querySelector(".tab-more:not([hidden])");
     if (more) more.open = was.open;
     var item = more && was.open && [...more.querySelectorAll("button")].find((b) => b.dataset.go === was.go);
-    (item || (more ? more.querySelector("summary") : row?.querySelector('[aria-selected="true"]')))?.focus({ preventScroll: true });
+    putFocusBack(item || (more ? more.querySelector("summary") : row?.querySelector('[aria-selected="true"]')), samePage);
   };
   // Outside the redrawn HTML, so a screen reader hears it change.
   var status = doc.createElement("div");
@@ -1416,16 +1418,37 @@ export function runFrame(root, port, keys, own) {
   }
 
   // Where a form's field is, with the height of the title row that covers the
-  // top of the page added above it.
+  // top of the page added above it, the field's own height, and how far above the
+  // field its label starts, or for the first row of a list the list's heading.
   function fieldBox(el) {
-    // A file input is hidden in its label.
-    var box = (el.type === "file" && el.labels?.[0] || el).getBoundingClientRect();
+    // A file input is hidden in its label, which can sit in a labelled field.
+    var hiddenIn = el.type === "file" && el.labels?.[0];
+    var box = (hiddenIn || el).getBoundingClientRect();
     var head = el.closest("form")?.querySelector(":scope > .ext-form-head");
-    return { top: box.top - (head ? head.getBoundingClientRect().height : 0), bottom: box.bottom };
+    var heading = el.closest(".ext-repeat")?.previousElementSibling;
+    while (heading?.matches("[type=hidden]")) heading = heading.previousElementSibling;
+    if (heading?.matches(".ext-repeat, :has(input, select, textarea, button)")) heading = null;
+    // The label over a list of rows is not that of a field in a later one.
+    var label = heading || (hiddenIn ? hiddenIn.parentElement : el).closest("label, .ext-field:not(:has(.ext-repeat))") || el.labels?.[0];
+    var around = label?.getBoundingClientRect();
+    // A checkbox's label can have more lines than the box beside it.
+    var beside = around && /^(checkbox|radio)$/.test(el.type);
+    var bottom = beside ? Math.max(box.bottom, around.bottom) : box.bottom;
+    return {
+      top: box.top - (head ? head.getBoundingClientRect().height : 0),
+      bottom,
+      height: bottom - box.top,
+      label: around?.height ? Math.max(0, box.top - around.top) : 0
+    };
   }
-  // A field that keeps the focus while the window loses it, which takes no new
-  // focus when the window gets it back.
+  // A field that keeps the focus while the window loses it, or that a redraw
+  // gives it back to: it takes no new focus, so `focusin` leaves the page still.
   var kept = null;
+  // `same`: `el` is the control that had the focus, drawn again.
+  function putFocusBack(el, same) {
+    if (same) kept = el;
+    el?.focus({ preventScroll: true });
+  }
   root.addEventListener("focusout", (e) => { kept = doc.activeElement === e.target ? e.target : null; });
   // A field that takes the focus comes into view below the title row. The
   // browser doesn't know what the row covers, and a scroll-margin is lost where
@@ -1435,9 +1458,16 @@ export function runFrame(root, port, keys, own) {
     if (el === kept || !el.closest("form") || el.closest(".ext-form-head")) return;
     // One that was pressed is in view, and must not move under the pointer.
     if (downOn && [el, ...(el.labels || [])].some((part) => part.contains(downOn))) return;
-    // After the browser's own scroll, and after a render has sent its height.
-    setTimeout(() => { if (doc.activeElement === el) port.post({ t: "show", ...fieldBox(el) }); });
+    showField(el);
   });
+  // After the browser's own scroll, and after a render has sent its height. The
+  // render can have replaced the field with the one in `kept`.
+  function showField(el) {
+    setTimeout(() => {
+      var now = doc.activeElement;
+      if (now === el || (now === kept && !el.isConnected)) port.post({ t: "show", ...fieldBox(now) });
+    });
+  }
 
   // A form-level message where the toolkit puts one: under a form page's
   // title row, which holds Save, or just above a short form's buttons.
@@ -1464,13 +1494,14 @@ export function runFrame(root, port, keys, own) {
     var was = fieldInUse();
     var tabbed = tabInUse();
     var control = samePage && !was && !submitted && !tabbed ? controlInUse() : null;
+    if (samePage && (was || control || tabbed)) port.post({ t: "redraw", ...fieldBox(doc.activeElement) });
     suggested.hold();
     for (var stop of tabRows) stop();
     root.innerHTML = html;
     // The answer to a save: what was sent is no longer an edit, unless the
     // view found an error or the person typed on.
     if (submitted && was && was.el === sentField?.el && was.value === sentField.value && !root.querySelector(".ext-field-error, .ext-error, .ext-field.invalid")) was.edited = false;
-    restore(was);
+    restore(was, samePage);
     var typed = was?.edited ? doc.activeElement : null;
     markChanged(typed?.form);
     var saved = submitted;
@@ -1481,6 +1512,8 @@ export function runFrame(root, port, keys, own) {
       submitted = false;
       var bad = root.querySelector(".ext-field.invalid, .ext-field-error");
       var wrong = bad && (bad.matches(".ext-field") ? bad : bad.closest(".ext-field, fieldset") || bad.parentElement)?.querySelector("input:not([type=hidden]), textarea, select, button");
+      // The redraw may have put the focus back on it already.
+      if (wrong && wrong === doc.activeElement) showField(wrong);
       wrong?.focus();
       if (wrong) wrong.scrollIntoView?.({ block: "center" });
       // Only the form's own message: it sits by Save, which may be off screen.
@@ -1521,6 +1554,8 @@ export function runFrame(root, port, keys, own) {
     port.post({ t: "keys", keys: [...root.querySelectorAll("[data-key]")].map((el) => el.dataset.key) });
     report();
     measure();
+    // After the height, which can move the page. The app compares it with "redraw".
+    if (kept && kept === doc.activeElement && (was || kept.closest("form")) && !kept.closest(".ext-form-head")) port.post({ t: "show", kept: true, ...fieldBox(kept) });
     // The app keeps the screen before this one on show until now.
     port.post({ t: "drawn" });
   };
