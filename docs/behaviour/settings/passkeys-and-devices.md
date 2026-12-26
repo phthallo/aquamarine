@@ -39,6 +39,10 @@ Opening the tab reads passkeys and devices. Each group shows "Loading" until its
 
 **Passkeys.** One row per passkey: a name field (at most 80 characters, labelled "Rename passkey <name>") with the hint "Added <time ago>", and "Remove". With none: "No passkeys". The last row is "Add a passkey" with the button "Add" in a web browser that supports passkeys, or "Open in browser" in the desktop app and in a browser without passkey support.
 
+<a id="agent-instructions"></a>**Agent instructions.** The first row under "Apps and tokens" names the note whose text goes to the member's outside agents ([MCP server](../external/mcp-server.md)). Its button shows the note's title, or "Choose note", and opens a list of "None" and the active notes by title, up to 100 at a time, with the field "Search notes" that narrows it. Enter chooses, Escape closes, and both put the keyboard back on the button. Under the row stands the text exactly as agents would get it, whole and as plain text: Markdown is not rendered, frontmatter, link addresses and comments show, and the text has no scroll of its own. Below it is the button "Approve". The row's hint is one of "Not approved", "Changed", "Approved", "Empty", "Archived" and "Encrypted notes are not sent". When the note is longer than 4,000 characters it adds ", cut to 4,000 characters", and the text shown is the part that is sent. An empty or archived note has no text and no "Approve". Where notes are end-to-end encrypted, the row has no button.
+
+Agents get nothing until the member presses "Approve", and then only that text. Any later change to the note's text stops it at once and shows "Changed", also the member's own edit, an accepted suggestion, a renamed tag, and archiving the note. The text stays stopped when the change is undone, an earlier version is restored or the note comes back from Archived. Only "Approve" sends it again. A change past the cut stops it too. A new name or place for the note does not. Choosing a note, also the same one again, starts at "Not approved".
+
 **Apps and tokens.** One row for each device token: an outside agent's row shows its name, when it was last used and its level, and opens to change them; the app's own sessions are plain rows with "added <time>", "used <time> from <address>" and "This device" for the session in use. Extension tokens are folded under "Extension tokens (<number>)", with what each is limited to. Rows other than the current one have "Sign out". With none: "No device tokens". The last row adds a token: a name field (at most 60 characters), "Add", and under it "Access" and "Add exception" once the field has text. [API tokens](../external/api-tokens.md) describes the levels, the rows and adding.
 
 **Browsers.** Shown only when there is at least one. Each row is the browser name (cut to 60 characters, or "Browser"), with the address first in the hint, then the same details as above, and "Sign out" on those other than this one.
@@ -58,6 +62,8 @@ The rest of the screen works. The lists do not refresh by themselves.
 ### Finishing
 
 **Rename a passkey.** Sends on Enter or when focus leaves. The server's name replaces the row.
+
+**Approve agent instructions.** Only the text on this screen can be approved. When the note's text changes while the member has it open here, the old text stays, "Approved" becomes "Changed", and a status note says "The text changed. Check it again." The same happens when the note is emptied or archived. The next press of "Approve" then approves nothing: it shows the note as it now is, with the same status note, and the member presses again to approve that text. A press in the first half second after a text appears does nothing, so a double click can't approve a text that has just come up. If the note reads as before again, "Approve" works at the first press. When the note is deleted, the text goes at once. A choice made in another window is not announced: the next press of "Approve" shows it in the same way and approves nothing. Otherwise the hint becomes "Approved" and the button is off, with the keyboard still on it. A screen reader hears the new hint.
 
 **Remove a passkey.** Asks `Remove <name>?` with the body "You can still sign in with an email code.", buttons "Remove" and "Cancel". The row disappears when the server accepts.
 
@@ -95,7 +101,7 @@ A refusal shows an error note with the server's message for 6 seconds and leaves
 | Server unreachable | Reading fails with "Failed to load" and "Try again". | The action fails with an error note; nothing is queued. |
 | Signed out | The app returns to sign-in. | Same. |
 | Key unavailable | The key controls show nothing. | Cannot happen for passkeys and plain tokens. |
-| Changed elsewhere | Shown when the tab is opened again. | An action on a row already removed elsewhere is refused as not found. |
+| Changed elsewhere | Shown when the tab is opened again. A change to the agent instructions note is announced at once, and shown at the next press of "Approve". | An action on a row already removed elsewhere is refused as not found. |
 | Deleted elsewhere | The row stays until the tab is reopened. | The action is refused as not found. |
 | Input changes | No effect. | No effect. |
 
@@ -103,11 +109,11 @@ After any of these the user is left on the Sign-in and devices tab, with the lis
 
 ## Interactions with other systems
 
-**Permissions.** Any member can create tokens and sign devices out; there is no role check. A token needs full access to use these groups, and cannot make a token with more scopes than its own.
+**Permissions.** Each member chooses and approves their own agent instructions, only in the signed-in app: no token, extension or run can read, choose or approve them. Any member can create tokens and sign devices out; there is no role check. A token needs full access to use these groups, and cannot make a token with more scopes than its own.
 
-**Encryption.** Passkeys and device tokens are not encrypted. Tokens that carry keys and "Revoke and re-key" belong to the encryption documents.
+**Encryption.** Turning on encryption of notes clears every member's agent instructions and their approval. Passkeys and device tokens are not encrypted. Tokens that carry keys and "Revoke and re-key" belong to the encryption documents.
 
-**Offline and sync.** Not queued. Offline, the groups show "Failed to load" or stay empty.
+**Offline and sync.** Not queued, "Approve" and the choice of a note included. The agent instructions are read again when this device gets a change to the note; a text already on screen stays until the member presses "Approve", chooses a note or opens the tab again. Offline, the groups show "Failed to load" or stay empty.
 
 **Other devices and members.** A device signed out here stops working at its next request and returns to sign-in. Other members do not see these lists.
 

@@ -70,6 +70,8 @@ A token that may change data has a limit too. After a client has made 20 changes
 
 If the answer to `tasks_create`, `notes_create` or `events_create` was lost, send the same call again within ten minutes. The answer is then the first item, with `already_made`, or the suggestion that waits, and nothing is added. To make a second one, add `separate: true`. The second call does make another item in an end-to-end encrypted collection, with a token that can't read that area, or when it has an argument that the tool doesn't list.
 
+A person can choose a note as agent instructions and approve its text. If your token may read notes, that text is at the end of the server's `instructions`, between `<member_instructions>` and `</member_instructions>`. A change to the note, also by your token, takes the text out until the person approves it again.
+
 One suggestion may hold 1 MB. Send longer text in smaller parts. For one person, 100 suggestions and 4 MB of them may wait at a time. After that, a new one is refused until the person has decided some.
 
 ## Workflows

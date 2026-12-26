@@ -210,6 +210,8 @@ export function fakeServer(options = {}) {
     events: options.events || [],
     // Tokens answered 401, as the server does once it signs them out.
     signedOut: /** @type {(string | null)[]} */ ([]),
+    /** @type {{ note: string | null; approved: string | null }} */
+    agentInstructions: { note: null, approved: null },
     devices: options.devices || [{ id: "d1", kind: "device", name: "This desktop", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: true }],
     /** @type {any[]} */
     runners: options.runners || [],
@@ -482,6 +484,18 @@ export function fakeServer(options = {}) {
       const found = state.connections.find((c) => c.provider === connectionMatch[1]);
       found.connection = { ...found.connection, settings: { ...found.connection.settings, ...body.settings } };
       return json(found);
+    }
+    if (path.startsWith("/settings/agent_instructions")) {
+      const kept = state.agentInstructions;
+      if (method === "PUT") Object.assign(kept, { note: body.note, approved: null });
+      const page = state.pages.find((p) => p.id === kept.note);
+      const text = page && !page.archived_at && page.body ? `<block>\n${page.body.slice(0, 4000)}\n</block>` : null;
+      const digest = text && `digest of ${text}`;
+      const refused = method === "POST" && (!digest || body.digest !== digest);
+      if (method === "POST" && !refused) kept.approved = digest;
+      const stated = !page ? "none" : page.archived_at ? "archived" : !text ? "empty" : kept.approved === digest ? "approved" : kept.approved !== null ? "changed" : "not_approved";
+      const panel = { note: page?.id ?? null, title: page?.title ?? null, state: stated, text, digest, cut: !!text && page.body.length > 4000 };
+      return refused ? json({ ...panel, error: "The text changed. Check it again." }, 409) : json(panel);
     }
     if (path === "/settings/devices" && method === "GET") return json(state.devices);
     if (path === "/settings/devices" && method === "POST") {

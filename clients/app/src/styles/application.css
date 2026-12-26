@@ -1151,7 +1151,7 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   :root .search-filters .chip { min-height: 44px; }
   :root .vfilter :is(input, select) { min-height: 44px; }
   :root .search-filters .chip button { align-self: stretch; }
-  :root .palette li { min-height: 44px; }
+  :root :is(.palette li, .tz-list li, .tz-search) { min-height: 44px; }
   :root :is(.task-editor, .event-editor) .te-add button { min-height: 44px; }
   :root :is(.vselect, .page > header .vselect) { min-height: 44px; }
   :root .segment button { min-width: 44px; }

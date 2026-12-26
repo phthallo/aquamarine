@@ -204,6 +204,13 @@
 .settings .row > .edge:only-child { margin-left: calc(-1 * var(--btn-pad-sm)); }
 .settings .row.empty { color: var(--ink-3); font-size: var(--text-base); }
 .settings .row .more { padding: 0 6px; }
+/* settings/agent_instructions.tsx: all of the text shows, without a scroll of
+   its own, as Approve is for the whole of it. */
+.settings .agent-instructions { padding-bottom: 12px; }
+.settings .agent-instructions + .row { border-top: 1px solid var(--line); }
+.settings .agent-instructions > .row > button { flex: 0 1 auto; min-width: 0; max-width: 60%; }
+.settings .agent-instructions .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.settings .agent-instructions > pre { margin: 4px 0 12px; padding: 12px; border-radius: var(--radius); background: var(--surface-2); color: var(--ink); font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.5; overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Several yes/no choices on one settings line. */
 .settings .row:has(> .check-list) { align-items: flex-start; padding-block: 10px; }
 .settings .row .row { gap: 8px; }

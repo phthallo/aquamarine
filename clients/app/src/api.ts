@@ -6,7 +6,7 @@ import type { PageVersion, PageVersionText, RunAgain } from "./types";
 import type { Access, AdminSignups, AdminStats, CrashGroup, LaunchList } from "./types";
 import type { DraftTask, Fact, FollowUp, MemberAnswers, Question, SetupState, SetupStep, SetupUpdate } from "./onboarding_plan";
 import type { WebSignInProvider, WebSignInStart, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiService, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, LeftOffItem, AiWebSearch, JournalSource, ReplyThread, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceFailure, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, RepeatedRun, Runner, WebWatch } from "./types";
+import type { AgentInstructionsPanel, AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiService, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, LeftOffItem, AiWebSearch, JournalSource, ReplyThread, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceFailure, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, RepeatedRun, Runner, WebWatch } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { WorkflowVersion } from "./workflow_export";
 import type { Sealing } from "./sealing";
@@ -827,6 +827,11 @@ export class Api {
   // it first; the answer is the same each time.
   takeJournalEntry(id: string) { return this.put<TakenEntry>(`/journal/${id}/taken`, {}); }
   // A token that only sends journal entries. It replaces the last one made here.
+  agentInstructions() { return this.get<AgentInstructionsPanel>("/settings/agent_instructions"); }
+  chooseAgentInstructions(note: string | null) { return this.put<AgentInstructionsPanel>("/settings/agent_instructions", { note }); }
+  // `digest`: that of the text on the screen. Answers 409 with the panel as it
+  // is now when agents would get another text.
+  approveAgentInstructions(digest: string) { return this.post<AgentInstructionsPanel>("/settings/agent_instructions/approval", { digest }); }
   captureToken() { return this.post<{ token: string }>("/settings/capture_token"); }
   // A task in the member's own browser: its run, which chooses the sites and
   // then waits for the member to open its tab.

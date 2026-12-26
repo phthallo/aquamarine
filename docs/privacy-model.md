@@ -105,6 +105,7 @@ None of these are sealed. The server reads them.
 | ExtensionInstall | `declaration`, `name`, `version` | plaintext | Manifest collections, schemas and tools (`extension_installs` in baseline). |
 | Account | `name`, `preferences` (JSON, workspace-wide keys only) | plaintext | `accounts` in baseline. Keys that belong to a member are stored on the membership (next row); `src/preferences.rs` (`MEMBER_KEYS`, `merge`, `split`) decides which side a key goes to. |
 | Membership | `preferences` (JSON) | plaintext | Per-member settings: look (`theme`, `accent`, `font`, `density`, `theme_tokens`, `theme_style`, `themes`), layout and click behaviour (`panels`, `widget_placement`, `start_page`, `task_view`, `task_filter`, `layout`, `today_dashboard`, `sidebar`, `double_click_new_tab`, `double_click_ms`), custom CSS (`custom_css`, `custom_css_in_extensions`), `journal_swept_on`, `idle_minutes` (minutes without use before the member counts as away), the report email switches (`daily_report_email`, `weekly_report_email`), `ask_model` (which of the member's own models answers on the Search page), `workflow_token_cap`, `ai_price_input` and `ai_price_output` (the monthly token limit for workflows and the prices the runs list estimates a cost from), and `workflow_fallback`, which holds `"<extension id>|<collection>": false` for each encrypted collection whose "Run workflows while my devices are off" switch the member turned off, and `extension_state`: by extension id, the small state each extension saved with `state.set` (Personal: which of its questions were shown and answered, never the answers) and the member's "Not now" and "Stop asking" on its Today tray rows. Where notes are end-to-end encrypted, the extension's state is sealed on the device with the notes' key under `sealed` ({ ciphertext, key_version }), with associated data binding the workspace, the extension id and the member's user id (record id `extension_state|<extension id>|<user id>` in the notes' record AAD), so an extension that reads notes cannot put their text on the server in plain. The tray counts stay plaintext: the app writes them, not the extension. Migration `20261203110000`; `MEMBER_KEYS` in `src/preferences.rs`. A page published with custom CSS copies the publishing member's CSS and theme tokens into `publications.look`. |
+| Membership | `agent_instructions_note`, `agent_instructions_digest` | plaintext | The id of the note whose text the member's outside agents get, and the SHA-256 digest of the note's id with the block the member approved: null until they approve, empty once the note changed. No copy of the text. Only the member's own app session gets either (`GET /settings/agent_instructions`); `GET` and `PATCH /me` have neither. Both are cleared for the whole workspace when notes become end-to-end encrypted, as a digest would confirm a guess of the text. Migration `20261226200000`; `src/routes/agent_instructions.rs`; section 4.3. |
 | Membership | `setup` (JSON) | plaintext | One member's onboarding answers: the question reached, the answers to the four questions as typed (each at most 2,000 characters), the model's follow-ups with the member's answers to them, and up to 40 short facts. Answered only to that member by `GET /onboarding`, which a token of theirs with `read:workspace` also reaches. When the member finishes or skips onboarding the free text is removed and only `{"done": true}` is kept; before that, the answers are written to the note titled "memory" (one-member workspace whose notes are not end-to-end encrypted) or else to the member's `ai_about_me`, which is plain text even where notes are encrypted, and not at all on skip. Deleted with the membership (migration `20261214180000`; `src/routes/onboarding.rs`, `write_member`, `remember`, `stored_setup`). |
 | User | `name`, `timezone`, `ai_enabled` | plaintext | `users` in baseline. |
 | User | `diagnostics_consent`, `diagnostics_consent_at`, `diagnostics_consent_version` | plaintext | `granted`, `declined` or null (not asked), when it was answered and which wording was shown. Set through `PATCH /me` by an app session only; a scoped token is refused (migration `20261214120000`; `src/routes.rs`, `set_diagnostics_consent`). The nightly job counts each value into `instance_daily_stats`. |
@@ -650,6 +651,36 @@ message reaches the tool (`src/routes/ai/endpoint.rs`, `create`, `sign_in`,
 | `search` | any `read:` scope |
 | `about` | any `read:` scope; each kind of record needs its own read scope to be listed, counted or named |
 | `activity_list` | any `read:` scope; lists only the record kinds the token can read |
+
+**Agent instructions.** The text of the note a member chose goes to each MCP
+client of that member whose token has `read:notes`, in `initialize` and
+`server/discover`, and so to the client's model provider. Whoever writes that
+text instructs those clients, so it goes out only as the member approved it.
+`src/routes/agent_instructions.rs` holds all of it:
+
+- `block` makes what is sent, in one place for Settings and MCP: the raw text
+  of the note, at most 4,000 characters, with `<` and `>` as ‹ and › and
+  without characters that show nothing or reorder text. Settings shows the
+  block whole, as plain text.
+- `approve` keeps the digest of the block that the member had on screen, and
+  only while the server's block still has that digest; otherwise it answers
+  409 with the block as it is now. No other write approves.
+- `approved` builds the block again for each client that connects and sends it
+  only if it has the approved digest.
+- The trigger `stop_agent_instructions` ends the approval with any write that
+  changes the note's text or archives it, so text that is put back is not sent
+  again.
+
+Reading, choosing and approving need an app session (`Session::app`): tokens
+of every kind, extensions, runs and other members are refused. An agent that
+may change notes can change this one, also while the member reads it in
+Settings. That stops the text, and the server can't tell a digest the member
+saw from one the panel only fetched, so the panel guards the rest
+(`clients/app/src/screens/settings/agent_instructions.tsx`): a refresh never
+puts another text or digest in place of the ones on screen. It says that the
+text changed, and the next "Approve" still sends the old digest, gets the 409
+and shows the new text. A press in the first 500 ms after a text appears sends
+nothing. An encrypted, archived, deleted or empty note sends nothing.
 
 The in-app assistant has more tools (`AI_TOOLS` in the same file:
 `projects_archive`, `tasks_pause`, `tasks_resume`, `tasks_unschedule`,
