@@ -1047,6 +1047,31 @@ fn tasks_blocked_snoozed(env: &Env) -> Outcome {
     if titles(json!({ "status": "wont_do" }))? != ["Book the venue"] {
         return Err("tasks_list status wont_do left the task out".into());
     }
+    // Subtasks are one level deep.
+    let lists = ws.create(
+        "/tasks",
+        json!({ "title": "Write lists", "parent_id": invites }),
+    )?;
+    let party = made("Plan the party")?;
+    for (tool, arguments, refusal) in [
+        (
+            "tasks_create",
+            json!({ "title": "Ask Lee", "parent_id": lists }),
+            super::tasks::UNDER_SUBTASK,
+        ),
+        (
+            "tasks_update",
+            json!({ "id": party, "parent_id": lists }),
+            super::tasks::UNDER_SUBTASK,
+        ),
+        (
+            "tasks_update",
+            json!({ "id": invites, "parent_id": party }),
+            super::tasks::HAS_SUBTASKS,
+        ),
+    ] {
+        tool_error(&call_tool(&ws, tool, arguments)?, refusal)?;
+    }
     Ok(())
 }
 

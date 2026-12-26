@@ -7,6 +7,7 @@ use super::{Case, case, meanwhile, today};
 pub const CASES: &[Case] = &[
     case("tasks/create", create),
     case("tasks/update", update),
+    case("tasks/subtasks-one-level", one_level),
     case("tasks/notes-stale-base", notes_stale_base),
     case("tasks/journal-source", journal_source),
     case("tasks/agent-creator", agent_creator),
@@ -57,6 +58,10 @@ pub const CASES: &[Case] = &[
     case("tasks/captures-bullets", capture_bullets),
     case("tasks/parse", parse),
 ];
+
+pub(super) const HAS_SUBTASKS: &str = "A task that has subtasks can't be put under another task";
+pub(super) const UNDER_SUBTASK: &str =
+    "Parent is itself a subtask, and a subtask can't have subtasks. Use its own parent, or none";
 
 fn plant(ws: &Workspace) -> Result<String, String> {
     let project = ws.create(
@@ -129,6 +134,93 @@ fn update(env: &Env) -> Outcome {
     .refused(422, "Priority has the wrong type")?;
     ws.get(&format!("/tasks/{id}"))?
         .same("/title", json!("Call the bank today"))
+}
+
+/// Subtasks stay one level deep, also when two changes come at once. The app's
+/// create goes to the top task, where another client's is refused, and a task
+/// that is deeper already can still be edited.
+fn one_level(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let make = |title: &str, parent: Option<&String>| {
+        ws.create("/tasks", json!({ "title": title, "parent_id": parent }))
+    };
+    let parent_of = |id: &String| -> Result<Value, String> {
+        Ok(ws.get(&format!("/tasks/{id}"))?.at("/parent_id").clone())
+    };
+    let put = |id: &String, parent: &String| {
+        ws.patch(&format!("/tasks/{id}"), json!({ "parent_id": parent }))
+    };
+    let corner = make("Set up the craft corner", None)?;
+    let ribbon = make("Sort the ribbon box", None)?;
+    let ends = make("Cut the frayed ends", Some(&ribbon))?;
+    put(&ribbon, &corner)?.refused(422, HAS_SUBTASKS)?;
+    let glue = make("Buy glue", None)?;
+    put(&glue, &ends)?.refused(422, UNDER_SUBTASK)?;
+    if parent_of(&make("Find the scissors", Some(&ends))?)? != json!(ribbon) {
+        return Err("the app's create did not go to the top task".into());
+    }
+    let client = ws.scoped(&["write:tasks"])?;
+    let body = json!({ "title": "Find the tape", "parent_id": ends });
+    let account = ws.account();
+    env.call(
+        "POST",
+        "/tasks",
+        Some(&client),
+        Some(&account),
+        Body::Json(&body),
+    )?
+    .refused(422, UNDER_SUBTASK)?;
+
+    // The parent, then the task itself, changes while the move waits for it.
+    let under_corner = format!("UPDATE tasks SET parent_id = '{corner}' WHERE id = $1");
+    let shelf = make("Clear the shelf", None)?;
+    meanwhile(env, "tasks", &shelf, &under_corner, || put(&glue, &shelf))?
+        .refused(422, UNDER_SUBTASK)?;
+    let drawer = make("Clear the drawer", None)?;
+    let made = meanwhile(env, "tasks", &drawer, &under_corner, || {
+        make("Wipe the drawer", Some(&drawer))
+    })?;
+    if parent_of(&made)? != json!(corner) {
+        return Err("a create did not see that its parent moved".into());
+    }
+    let label = format!(
+        "INSERT INTO tasks (account_id, title, parent_id, created_at, updated_at) \
+         VALUES ('{account}', 'Label the jars', $1, now(), now())"
+    );
+    let jars = make("Wash the jars", None)?;
+    meanwhile(env, "tasks", &jars, &label, || put(&jars, &corner))?.refused(422, HAS_SUBTASKS)?;
+    for _ in 0..8 {
+        let (one, two) = (make("Fold the felt", None)?, make("Roll the felt", None)?);
+        let (first, second) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| put(&one, &two));
+            let second = put(&two, &one);
+            (first.join(), second)
+        });
+        let first = first.map_err(|_| "the request panicked".to_string())??;
+        let mut both = [first.status, second?.status];
+        both.sort_unstable();
+        if both != [200, 422] {
+            return Err(format!("two tasks put under each other: {both:?}"));
+        }
+    }
+
+    env.exec(
+        sqlx::query("UPDATE tasks SET parent_id = $1::text::uuid WHERE id::text = $2")
+            .bind(corner.clone())
+            .bind(ribbon.clone()),
+    )?;
+    for id in [&ribbon, &ends] {
+        let parent = parent_of(id)?;
+        ws.patch(
+            &format!("/tasks/{id}"),
+            json!({ "title": "Sorted", "parent_id": parent }),
+        )?
+        .same("/title", json!("Sorted"))?;
+    }
+    if parent_of(&make("Iron the ribbons", Some(&ends))?)? != json!(corner) {
+        return Err("a create under a deeper task did not go to the top one".into());
+    }
+    Ok(())
 }
 
 /// Notes written on an older copy of the task are refused with the task as it

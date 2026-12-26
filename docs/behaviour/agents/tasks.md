@@ -31,7 +31,7 @@ Routes, for the member's own full session only:
 
 - `GET /stuck_tasks`: `{stuck: [{task_id, title, reason, moves, due_on, flagged_at, agent}]}`, oldest flag first, at most 50. `reason` is `moved` or `idle`; `agent` is `{id, name}` or null.
 - `POST /stuck_tasks/:task_id/keep`: 204, or 404 for a task not flagged.
-- `POST /stuck_tasks/:task_id/split`: `{run_id, count}`. 403 with AI off; 422 with the reason when the model gave no subtasks or there is no model.
+- `POST /stuck_tasks/:task_id/split`: `{run_id, count}`. 403 with AI off; 422 with the reason when the model gave no subtasks, there is no model or the task is itself a subtask.
 
 ## Close-out
 

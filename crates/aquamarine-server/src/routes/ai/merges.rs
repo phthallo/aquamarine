@@ -528,6 +528,31 @@ pub(super) async fn task_differences(
     Ok((from.beside(into, zone), into.beside(from, zone)))
 }
 
+/// Why `from` can't be merged into `into`: its subtasks would go under a
+/// subtask (`tasks::depth_problem`). `into` takes the place of a `from` it is
+/// under.
+pub(super) async fn depth_problem(
+    conn: &mut PgConnection,
+    account: Uuid,
+    into: Uuid,
+    from: Uuid,
+) -> Result<Option<&'static str>, sqlx::Error> {
+    let deeper: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM tasks i JOIN tasks f ON f.id = $3 AND f.account_id = $1 \
+         WHERE i.id = $2 AND i.account_id = $1 \
+         AND CASE WHEN i.parent_id = f.id THEN f.parent_id ELSE i.parent_id END IS NOT NULL \
+         AND EXISTS (SELECT 1 FROM tasks s WHERE s.parent_id = f.id AND s.id <> i.id))",
+    )
+    .bind(account)
+    .bind(into)
+    .bind(from)
+    .fetch_one(conn)
+    .await?;
+    Ok(deeper.then_some(
+        "A task that has subtasks can't be merged into a subtask. Merge the subtask into it",
+    ))
+}
+
 async fn merge_tasks(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -552,6 +577,9 @@ async fn merge_tasks(
     .bind(account)
     .execute(&mut *conn)
     .await?;
+    if let Some(problem) = depth_problem(conn, account, into, from).await? {
+        return Err(refused(problem));
+    }
     let into = tasks::find_for_update(conn, ws, &into.to_string()).await?;
     let from = tasks::find_for_update(conn, ws, &from.to_string()).await?;
     let into_attrs = super::executor::task_attrs(conn, &into).await?;

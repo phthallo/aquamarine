@@ -3155,6 +3155,8 @@ enum Quick {
     Update(Map<String, Value>),
     /// The line's saved task was removed.
     Gone,
+    /// The line's saved task can't go under the parent the model gave it.
+    Refused(&'static str),
 }
 
 /// A task the app saved from a checkbox line, as the model's reading is
@@ -3268,7 +3270,6 @@ async fn quick_task(
     if claimed.iter().any(|(line, _)| *line == at) {
         return Ok(Quick::Same(task.id));
     }
-    claimed.push((at, title));
     let mut changes = quick_changes(task, args, ws.zone);
     // `tasks_update` refuses all of a change that has a parent it can't take.
     let takes = match parent_id {
@@ -3290,7 +3291,13 @@ async fn quick_task(
     };
     if takes {
         changes.insert("parent_id".into(), json!(parent));
+        if let Some(problem) =
+            executor::depth_problem(conn, ws.account_id, "tasks_update", &changes).await?
+        {
+            return Ok(Quick::Refused(problem));
+        }
     }
+    claimed.push((at, title));
     Ok(if changes.len() > 1 {
         Quick::Update(changes)
     } else {
@@ -3751,6 +3758,7 @@ async fn handle(
         match quick_task(conn, ws, run, &mut seen.quick, line, &args, &seen.turn).await? {
             Quick::Create => {}
             Quick::Gone => return Ok(result(&call.id, QUICK_GONE, false)),
+            Quick::Refused(problem) => return Ok(result(&call.id, problem.to_string(), true)),
             Quick::Same(id) => {
                 return Ok(result(
                     &call.id,
@@ -3766,6 +3774,12 @@ async fn handle(
                 None => return Ok(result(&call.id, QUICK_GONE, true)),
             },
         }
+    }
+    if tool.server.is_none()
+        && let Some(problem) =
+            executor::depth_problem(conn, ws.account_id, &tool.action_tool(), &args).await?
+    {
+        return Ok(result(&call.id, problem.to_string(), true));
     }
     // Trying a workflow out must not hide an item from its next real run.
     let kind = sources::Kind::of(tool).filter(|_| !run.context.contains_key("replay"));

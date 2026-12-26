@@ -731,6 +731,9 @@ async fn run_workspace(
         "id"
     };
     let id = args.get(id_key).map(params::to_s).unwrap_or_default();
+    if name == "tasks_update" {
+        tasks::lock_for_move(conn, ws, &id, args.get("parent_id")).await?;
+    }
     let before = match &tool.extension {
         Some(declared) => {
             let keys_from = session.map(KeySource::Token);
@@ -1458,6 +1461,48 @@ pub(super) async fn source_problem(
             "source_text occurs more than once in the note. Quote more of the line so it occurs once, or leave it out.",
         ),
     })
+}
+
+/// Why the change `name` with `args` would nest tasks deeper than the app
+/// shows, checked when it is proposed so that the model can correct it.
+pub(super) async fn depth_problem(
+    conn: &mut PgConnection,
+    account: Uuid,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<Option<&'static str>, ApiError> {
+    let text = |key: &str| args.get(key).map(params::to_s).unwrap_or_default();
+    let id = |key: &str| Uuid::parse_str(text(key).trim()).ok();
+    let task = match name {
+        merges::TASKS_MERGE => {
+            return Ok(match (id("id"), id("from")) {
+                (Some(into), Some(from)) => {
+                    merges::depth_problem(conn, account, into, from).await?
+                }
+                _ => None,
+            });
+        }
+        "tasks_create" => None,
+        "tasks_update" => id("id"),
+        _ => return Ok(None),
+    };
+    let named = json!(text("parent_id"));
+    let Some(parent) = id("parent_id").or(super::actions::references(&named).pop()) else {
+        return Ok(None);
+    };
+    // The parent can be a change that has still to make its task.
+    let nested: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ai_actions WHERE id = $1 AND account_id = $2 \
+         AND btrim(arguments->>'parent_id') <> '')",
+    )
+    .bind(parent)
+    .bind(account)
+    .fetch_one(&mut *conn)
+    .await?;
+    if nested {
+        return Ok(Some(tasks::UNDER_SUBTASK));
+    }
+    Ok(tasks::depth_problem(conn, account, task, parent).await?)
 }
 
 /// Links the new task at `words` in the note `page_id` (see [`link_task`])

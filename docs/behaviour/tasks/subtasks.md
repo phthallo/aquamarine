@@ -100,7 +100,7 @@ Saving a new task creates the task first, then each pending line as a subtask of
 
 **Extensions.** No interaction.
 
-**AI and MCP.** The API's task show answer and the MCP tool "tasks_get" include the subtasks. The AI and MCP can create a subtask by giving a parent.
+**AI and MCP.** The API's task show answer and the MCP tool "tasks_get" include the subtasks. The AI and MCP can create a subtask by giving a parent, one level deep (see Depth below).
 
 **Notifications and webhooks.** A subtask fires the same events as any task, such as `task.created` and `task.completed`.
 
@@ -109,7 +109,7 @@ Saving a new task creates the task first, then each pending line as a subtask of
 ## Edge cases
 
 - **Count.** The server answers each parent with `subtasks_done` and `subtasks_total`. Rows and cards show "<done>/<total>" when the total is above zero.
-- **Depth.** The editor offers subtasks only for root tasks. The server accepts a parent that is itself a subtask; nothing shows such nesting.
+- **Depth.** Subtasks are one level deep. A task that has subtasks can't be put under another task, and a subtask can't get subtasks. The API, the AI and MCP clients are refused with the reason, both when the AI suggests such a change and when the suggestion is accepted. A new subtask from the app, which can have waited on the device while its parent went under another task, goes under the top task instead. A task that was nested deeper before stays where it is and can still be edited; nothing shows it. Undo of an AI change puts a task back where it was, even deeper. A task that has subtasks can't be merged into a subtask ([notes agents](../ai/notes-agents.md)).
 - **Recurring parent.** Completing it makes the next occurrence with a copy of each subtask (title, notes, priority, length, project and position), open again ([recurrence](recurrence.md)).
 - **Completing the parent** leaves its subtasks open.
 - **A subtask in another account's task** is refused by the server.
@@ -117,6 +117,6 @@ Saving a new task creates the task first, then each pending line as a subtask of
 
 ## Open questions and verification
 
-- Kept tests: `clients/app/test/task_editor.test.tsx` "edits an existing task with its subtasks", "keeps a subtask the server refuses in the list, marked, and sends it once renamed" and "shows the subtasks last loaded while the server is unreachable, and says so when there are none on this device". `clients/app/test/task_views.test.tsx` "renders every view with every root task and no subtasks" and "shows how many subtasks are done on a task that has them". Contract case `tasks/complete-and-reopen` (counts, and subtasks copied open onto the next occurrence). `clients/app/test/today.test.tsx` "saves indented task boxes as subtasks, lists all of them in the saved sheet, and Undo removes them all" and "sends indented boxes typed offline as subtasks once back online, and none of them after Undo". `clients/app/test/store.test.js` "keeps the subtasks of a refused task until it is sent again, and drops them with it when it is discarded". No kept test covers Focus subtasks or pending lines of a new task.
+- Kept tests: `clients/app/test/task_editor.test.tsx` "edits an existing task with its subtasks", "keeps a subtask the server refuses in the list, marked, and sends it once renamed" and "shows the subtasks last loaded while the server is unreachable, and says so when there are none on this device". `clients/app/test/task_views.test.tsx` "renders every view with every root task and no subtasks" and "shows how many subtasks are done on a task that has them". Contract cases `tasks/complete-and-reopen` (counts, and subtasks copied open onto the next occurrence) and `tasks/subtasks-one-level` (Depth). `clients/app/test/today.test.tsx` "saves indented task boxes as subtasks, lists all of them in the saved sheet, and Undo removes them all" and "sends indented boxes typed offline as subtasks once back online, and none of them after Undo". `clients/app/test/store.test.js` "keeps the subtasks of a refused task until it is sent again, and drops them with it when it is discarded". No kept test covers Focus subtasks or pending lines of a new task.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
