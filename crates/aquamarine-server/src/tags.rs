@@ -120,15 +120,15 @@ pub async fn set_names(
 }
 
 /// Sets a record's tags to `tag_ids`, keeping the taggings it already has
-/// for any of them. `tag_ids` must not repeat.
+/// for any of them. `tag_ids` must not repeat. Answers whether that changed any.
 pub async fn replace(
     conn: &mut PgConnection,
     account_id: Uuid,
     taggable_type: &str,
     taggable_id: Uuid,
     tag_ids: &[Uuid],
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
+) -> Result<bool, sqlx::Error> {
+    let removed = sqlx::query(
         "DELETE FROM taggings WHERE taggable_type = $1 AND taggable_id = $2 AND NOT (tag_id = ANY($3))",
     )
     .bind(taggable_type)
@@ -136,8 +136,9 @@ pub async fn replace(
     .bind(tag_ids)
     .execute(&mut *conn)
     .await?;
+    let mut changed = removed.rows_affected() > 0;
     for tag_id in tag_ids {
-        sqlx::query(
+        let added = sqlx::query(
             "INSERT INTO taggings (account_id, tag_id, taggable_type, taggable_id, created_at, updated_at) \
              VALUES ($1, $2, $3, $4, $5, $5) ON CONFLICT (tag_id, taggable_type, taggable_id) DO NOTHING",
         )
@@ -148,8 +149,9 @@ pub async fn replace(
         .bind(time::now())
         .execute(&mut *conn)
         .await?;
+        changed |= added.rows_affected() > 0;
     }
-    Ok(())
+    Ok(changed)
 }
 
 pub async fn remove_all(

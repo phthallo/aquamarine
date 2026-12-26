@@ -1146,7 +1146,17 @@ pub(super) async fn publication(
         let mut conn = pool.acquire().await?;
         return reply(publications::publication_state(&mut conn, by, &id).await);
     }
-    let mut tx = pool.begin().await?;
+    publication_in(pool, pool.begin().await?, by, name, args).await
+}
+
+/// The write of [`publication`] in `tx`, which this commits.
+pub(super) async fn publication_in(
+    pool: &sqlx::PgPool,
+    mut tx: sqlx::Transaction<'static, sqlx::Postgres>,
+    by: &Publisher<'_>,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<Reply, ApiError> {
     match change_publication(&mut tx, by, name, args).await {
         Ok((body, events)) => {
             tx.commit().await?;

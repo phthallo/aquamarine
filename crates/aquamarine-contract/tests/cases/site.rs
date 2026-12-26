@@ -668,7 +668,7 @@ fn web_app_boot_me(env: &Env) -> Outcome {
 const BOOT_SCRIPT: &str = r#"<head><base href="/client/"><script nonce=""#;
 
 /// The server, token, workspace and person the boot script hands the client.
-fn boot(resp: &Resp) -> Result<Value, String> {
+pub(super) fn boot(resp: &Resp) -> Result<Value, String> {
     let json = body(resp)
         .split_once(BOOT_SCRIPT)
         .and_then(|(_, rest)| rest.split_once("\n  var boot = "))
