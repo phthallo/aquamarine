@@ -260,7 +260,7 @@ async fn measure(pool: PgPool) {
                         .iter()
                         .map(|n| n.id)
                         .collect(),
-                    _ => ask::pick(&mut conn, ws.account_id, ask)
+                    _ => ask::pick(&mut conn, &ws, ask, |_| true)
                         .await
                         .unwrap()
                         .iter()
@@ -331,7 +331,7 @@ async fn measure(pool: PgPool) {
             ask::found(&mut conn, many.account_id, ask).await.unwrap();
             taken[1].push(from.elapsed());
             let from = Instant::now();
-            ask::pick(&mut conn, many.account_id, ask).await.unwrap();
+            ask::pick(&mut conn, &many, ask, |_| true).await.unwrap();
             taken[2].push(from.elapsed());
         }
         let middle = taken.map(|mut t| {

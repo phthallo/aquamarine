@@ -18,9 +18,9 @@ Features that other products hand to a model are done with plain rules:
 ## The one optional feature: Ask
 
 The Ask button on the Search page answers questions from the member's
-pages. It is off unless the member has switched on Use AI and set up a model
+pages, events and tasks. It is off unless the member has switched on Use AI and set up a model
 under Settings > Models and tools > Models. The key is the member's own and
 is never read anywhere else, and the only call to the model happens when
-someone submits a question on that page. The pages sent with the question
-are chosen by a word search on the server, not by the model. Nothing is
+someone submits a question on that page. What is sent with the question
+is chosen by a word search on the server, not by the model. Nothing is
 cached, logged or sent in the background.

@@ -33,7 +33,7 @@ const ANSWER_CHARS: usize = RESULT_LIMIT - 500;
 /// The most characters of one field in an answer that would be longer.
 const FIELD_CHARS: usize = 400;
 /// Kept on a cut clip, so its text still counts as outside text.
-const UNTRUSTED: &str = "---\nuntrusted: true\n---\n";
+pub(in crate::routes::ai) const UNTRUSTED: &str = "---\nuntrusted: true\n---\n";
 
 /// How many characters `record` takes in an answer, with its comma.
 fn size(record: &Value) -> usize {
@@ -180,6 +180,42 @@ pub(in crate::routes::ai) async fn notes(
         canvas::SEARCHED_BODY
     );
     ranked(conn, account, query, &sql, limit).await
+}
+
+/// The notes that `clause` allows, and the `events` and `tasks`, that share a
+/// word with `query`, ranked together. Of equal events those ahead come
+/// first, the soonest before the others. A changed date of a repeating event
+/// is found by itself only where its title or place is its own; a sealed
+/// event has no text here to match.
+pub(in crate::routes::ai) async fn with_records(
+    conn: &mut PgConnection,
+    account: Uuid,
+    query: Query,
+    clause: &str,
+    (events, tasks): (bool, bool),
+) -> Result<Notes, sqlx::Error> {
+    let mut sql = format!(
+        "SELECT id, title, {} AS text, kind = 'page' AS daily, 0 AS family, false AS later, \
+         -extract(epoch FROM updated_at) AS place FROM pages WHERE account_id = $1 AND {clause}",
+        canvas::SEARCHED_BODY
+    );
+    if events {
+        sql += " UNION ALL SELECT id, title, location, false, 1, \
+                recurrence IS NULL AND ends_at < now() AT TIME ZONE 'UTC', \
+                CASE WHEN recurrence IS NULL \
+                     THEN abs(extract(epoch FROM starts_at - now() AT TIME ZONE 'UTC')) ELSE 0 END \
+                FROM calendar_events e \
+                WHERE account_id = $1 AND (ciphertext IS NULL OR ciphertext = '') \
+                AND NOT EXISTS (SELECT 1 FROM calendar_events s WHERE s.id = e.series_id \
+                                AND s.title = e.title \
+                                AND coalesce(s.location, '') = coalesce(e.location, ''))";
+    }
+    if tasks {
+        sql += " UNION ALL SELECT id, title, notes, false, 2, status IN ('done', 'wont_do'), \
+                -extract(epoch FROM updated_at) FROM tasks WHERE account_id = $1";
+    }
+    sql += " ORDER BY family, later, place";
+    ranked(conn, account, query, &sql, usize::MAX).await
 }
 
 impl Notes {

@@ -482,8 +482,8 @@ export interface Report {
 // The model's answer to a question, in Markdown, with the pages it was given.
 export interface Answer {
   answer: string;
-  sources: Pick<Page, "id" | "title" | "icon">[];
-  // The notes don't cover the question.
+  sources: (Pick<Page, "id" | "title" | "icon"> & { type: "note" | "event" | "task" })[];
+  // The sources don't cover the question.
   unanswered: boolean;
 }
 

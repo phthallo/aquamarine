@@ -2,7 +2,7 @@
 
 ## Summary
 
-The "Search answers" subpage of the "Models and tools" tab of Settings says which of the member's own models answers questions typed on the Search page. It heads with the line "Questions typed on the Search page are answered from your notes by one of your own models." There is no workspace key: answers run on the models each member sets up under "Models" ([models and servers](../ai/models-and-servers.md)), Anthropic or any OpenAI-compatible endpoint. The one preference on the page, `ask_model`, is each member's own. Asking questions is in [ask](../search/ask.md).
+The "Search answers" subpage of the "Models and tools" tab of Settings says which of the member's own models answers questions typed on the Search page. It heads with the line "Answers Search questions from your notes, events and tasks." There is no workspace key: answers run on the models each member sets up under "Models" ([models and servers](../ai/models-and-servers.md)), Anthropic or any OpenAI-compatible endpoint. The one preference on the page, `ask_model`, is each member's own. Asking questions is in [ask](../search/ask.md).
 
 The subpage depends on two things the member has already set: the "Use AI" switch on the "Behaviour" tab, and at least one saved model.
 
@@ -53,7 +53,7 @@ The select shows the saved choice. "Same as Models" means the model chosen under
 | Models saved | The select. | Same. |
 | Narrow window | Same. | No effect. |
 | Web app or desktop app | Same. | No effect. |
-| Encrypted workspace | Same. Sealed notes add nothing to an answer ([ask](../search/ask.md)). | No effect. |
+| Encrypted workspace | Same. Sealed notes and events add nothing to an answer ([ask](../search/ask.md)). | No effect. |
 | Owner, admin or member | The same page; each member picks for themselves. | No effect. |
 | Token scope | `read:settings` reads `GET /settings/ask`; `write:settings` changes `ask_model`. | No effect. |
 

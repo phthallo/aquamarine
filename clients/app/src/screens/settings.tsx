@@ -253,7 +253,7 @@ function Notifications(props: { store: Store }) {
 function SearchAnswers(props: { store: Store }) {
   return (
     <div class="group">
-      <p class="group-hint">Answers Search questions from your notes.</p>
+      <p class="group-hint">Answers Search questions from your notes, events and tasks.</p>
       <AskModel store={props.store} />
     </div>
   );
