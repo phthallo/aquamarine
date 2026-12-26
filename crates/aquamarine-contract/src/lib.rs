@@ -206,6 +206,30 @@ impl Env {
         Err(format!("no `{prefix}` waited on a lock"))
     }
 
+    /// Waits up to 10 seconds for a statement to be waiting on a lock that
+    /// `tx` holds. Unrelated waits are common: Postgres runs the commits
+    /// that send a NOTIFY one at a time, across all its databases.
+    pub fn wait_for_lock_of(&self, tx: &mut sqlx::Transaction<'static, Postgres>) -> Outcome {
+        let holder: i32 = self
+            .rt
+            .block_on(sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut **tx))
+            .map_err(|e| e.to_string())?;
+        for _ in 0..200 {
+            let waiting: bool = self.scalar(
+                sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' \
+                     AND datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)))",
+                )
+                .bind(holder),
+            )?;
+            if waiting {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Err("nothing waited on the transaction's locks".into())
+    }
+
     /// Runs `query`, which must return one row with a uuid `id`.
     pub fn insert(&self, query: Query<'_, Postgres, PgArguments>) -> Result<Uuid, String> {
         let row = self

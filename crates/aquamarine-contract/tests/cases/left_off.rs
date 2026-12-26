@@ -730,7 +730,7 @@ fn disconnect_locks_first(env: &Env) -> Outcome {
         let (found, answered) = std::thread::scope(|scope| {
             let request = scope.spawn(|| ws.delete(&path));
             let found = env
-                .wait_for_lock("")
+                .wait_for_lock_of(&mut tx)
                 .and_then(|()| env.exec_in(&mut tx, sqlx::query(then).bind(on)));
             env.commit(tx)?;
             let answered = request.join();
@@ -957,7 +957,7 @@ fn add_locks_first(env: &Env) -> Outcome {
     )?;
     let added = std::thread::scope(|scope| {
         let request = scope.spawn(|| ws.post(&format!("/ai/left_off/{item}/add"), json!({})));
-        let item_is_free = env.wait_for_lock("").and_then(|()| {
+        let item_is_free = env.wait_for_lock_of(&mut tx).and_then(|()| {
             let query = "SELECT 1 FROM left_off_items WHERE account_id = $1 FOR UPDATE NOWAIT";
             env.exec_in(&mut tx, sqlx::query(query).bind(ws.account_id))
         });
