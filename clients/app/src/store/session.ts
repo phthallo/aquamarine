@@ -193,7 +193,7 @@ export abstract class StoreSession extends StoreSaved {
     const takeable = last != null && (!last.startsWith(`${UNKNOWN_PERSON}:`) || last === `${UNKNOWN_PERSON}:${this.read("session_mark")}`);
     return takeable ? held.count : 0;
   }
-  get leaving() { return this._leaving != null; }
+  get leaving() { return this._leaving; }
   get heldWorkspace() { return this.held?.workspace ?? ""; }
 
   // Every way off a workspace runs this, before anything of the next

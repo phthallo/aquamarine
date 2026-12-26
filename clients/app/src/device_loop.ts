@@ -6,14 +6,24 @@
 // `drop_thinking`), which the server and the runner use and this must keep
 // matching.
 import { ApiError, type Api } from "./api";
+import { nowLine } from "./device_time";
 import { inTauri } from "./platform";
 import { webLocks } from "./store/shared";
-import type { DeviceFailure, DeviceLoopOffer, DeviceTool, DeviceToolCall, DeviceToolResult, FailureCause, ProviderKey, WorkflowStep } from "./types";
+import type { AiContext, DeviceFailure, DeviceLoopOffer, DeviceTool, DeviceToolCall, DeviceToolResult, FailureCause, ProviderKey, WorkflowStep } from "./types";
 import { wasmReady } from "./wasm";
 import { provider_error, reader_body, reader_failed, reader_notes, steps_ai_text, steps_fill, steps_reply, steps_shorten, steps_stopped } from "./wasm/aquamarine_wasm.js";
 // Loaded with this module rather than on its own: alone, the build's chunk
 // merging puts it in a chunk loaded at startup.
 export { draftingApi } from "./drafts";
+
+// The first message of a run this device drives: the server's when it sends
+// one, else the prompt and the selection with the time, as the server's
+// loop starts.
+export function openingOf(offer: DeviceLoopOffer, context: AiContext, timeZone: string | undefined) {
+  if (offer.opening) return offer.opening;
+  const selection = typeof context.selection === "string" ? context.selection.trim() : "";
+  return [offer.instructions, selection && `Selected text:\n${selection}`].filter(Boolean).join("\n\n") + nowLine(timeZone);
+}
 
 // `agent::MAX_STEPS`: the server refuses tool calls after this many requests.
 const MAX_STEPS = 10;

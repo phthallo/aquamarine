@@ -213,7 +213,7 @@ Timings are owned by [actions and input](../foundations/actions-and-input.md).
 | Escape | Closes the popover. | Same. |
 | Click outside | Closes the popover. | Same. |
 | Navigate away | The popover and the drawer close when the address changes. | Same. |
-| Switch workspace | The list is replaced by the new workspace's. | Same. |
+| Switch workspace | The list is replaced by the new workspace's. | Same. An answer to a workflow's question about Auto that was sent completes in its workspace, with no notice in the other one. |
 | Window hidden or closed | The popover is not saved. Read marks are queued and kept on this device. | Same. |
 | Server unreachable | Marking read works offline: it is queued. | Same. |
 | Signed out | The list is cleared. | Same. |

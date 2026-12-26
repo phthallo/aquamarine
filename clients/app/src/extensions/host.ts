@@ -936,7 +936,7 @@ export class ExtensionHost extends EventTarget {
   }
 
   private async readIndex(url: string) {
-    const entries = validateIndex(await (await this.fetchOk(url)).json());
+    const entries = validateIndex(await (await this.fetchOk(url, AbortSignal.timeout(20000))).json());
     // The address may have changed while this was on its way.
     if (url === this.indexUrl) this.lastIndex = { url, entries };
     return entries;
@@ -1088,10 +1088,10 @@ export class ExtensionHost extends EventTarget {
   }
 
   // Index pages and extension files are fetched without the user's token.
-  private async fetchOk(url: string) {
+  private async fetchOk(url: string, signal: AbortSignal | null = null) {
     // Static hosts often send no Cache-Control, and the web view would then
     // keep offering a stale index and never show an update.
-    const response = await this.fetchFn(url, { cache: "no-cache", headers: { Accept: "application/json, text/javascript" } });
+    const response = await this.fetchFn(url, { cache: "no-cache", headers: { Accept: "application/json, text/javascript" }, signal });
     if (!response.ok) throw new Error(`${url} answered ${response.status}`);
     return response;
   }
@@ -2600,10 +2600,7 @@ export class ExtensionHost extends EventTarget {
   // `readAt`: for a device run's update, the record's updated_at as the
   // device sent it, which it must still have.
   async sealProposedRecord(tool: string, args: Record<string, unknown>, earlier: ProposedRecord[] = [], readAt?: string) {
-    const found = [...this.installed.values()].flatMap(({ manifest }) =>
-      manifest.tools
-        .filter((t) => (t.action === "create" || t.action === "update") && `${manifest.id.replace(/-/g, "_")}_${t.name}` === tool)
-        .map((t) => ({ manifest, collection: t.collection, action: t.action })))[0];
+    const found = this.writes(tool);
     if (!found) return null;
     const { manifest, collection, action } = found;
     const keys = keysFor(this.store);
@@ -2622,6 +2619,21 @@ export class ExtensionHost extends EventTarget {
     const record = await keys.seal(manifest.id, collection, crypto.randomUUID(), values);
     earlier.push({ extension: manifest.id, collection, values });
     return record;
+  }
+
+  // Whether `sealProposedRecord` encrypts for `tool`, by what this device
+  // knows now. True while it doesn't know.
+  sealsProposed(tool: string) {
+    const found = this.writes(tool);
+    const keys = keysFor(this.store);
+    return !!found && (keys.stateUnknown || keys.encrypted(found.manifest.id, found.collection));
+  }
+
+  private writes(tool: string) {
+    return [...this.installed.values()].flatMap(({ manifest }) =>
+      manifest.tools
+        .filter((t) => (t.action === "create" || t.action === "update") && `${manifest.id.replace(/-/g, "_")}_${t.name}` === tool)
+        .map((t) => ({ manifest, collection: t.collection, action: t.action })))[0];
   }
 
   // People's people as a device workflow run is sent them, decrypted here:

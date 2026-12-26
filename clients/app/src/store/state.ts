@@ -389,9 +389,11 @@ export abstract class StoreState extends EventTarget {
   protected _unopenable = new WeakSet<Entry>();
 
   get api(): Api {
+    const { token } = this;
     this._api ??= new Api({
-      server: this.server!, token: this.token, account: this.accountId, fetch: this.fetchFn,
-      onUnauthenticated: (e) => this.fail(e)
+      server: this.server!, token, account: this.accountId, fetch: this.fetchFn,
+      // A late 401 of an earlier sign-in says nothing about this one.
+      onUnauthenticated: (e) => { if (token === this.token) this.fail(e); }
     });
     this._api.sealing ??= new Sealing(this, (id) => this._sealedEvents.add(id), this._api.account);
     return this._api;

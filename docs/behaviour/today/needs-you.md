@@ -188,7 +188,7 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 | Escape | Stops a run. No effect on the list. | Not confirmed whether Escape cancels an answer to an extension question in the box; its Cancel does. |
 | Click outside | No effect. | No effect. |
 | Navigate away | The tab choice is kept; nothing is decided. A run ends. | A decision already sent completes. A dismiss still waiting is sent, and the Dismissed lines go. |
-| Switch workspace | The cards and the count are those of the new workspace; questions fetched earlier are dropped. A run ends. | A decision in flight completes on the server. A dismiss still waiting is sent first, and the Dismissed lines go. |
+| Switch workspace | The cards and the count are those of the new workspace; questions fetched earlier are dropped. A run ends. | A decision in flight completes on the server, as in [proposed actions](../ai/proposed-actions.md#cancel-and-interrupt). A dismiss still waiting is sent first, and the Dismissed lines go. |
 | Window hidden or closed | Nothing is lost; the cards come from the store and the server. | A dismiss still waiting is sent (see History and undo for what is lost). |
 | Server unreachable | Tomorrow is queued. The count stays, from what the device holds. Deciding a change set fails with an error. | Same. |
 | Signed out | The tab closes with the shell. | Same. |

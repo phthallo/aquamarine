@@ -774,6 +774,34 @@ describe("today timeline", () => {
     store.stop();
   });
 
+  it("says why a folded reply's Undo failed after a switch of workspace", async () => {
+    const server = fakeServer({ preferences: { timezone: "UTC" } });
+    server.me.accounts.push({ id: "a2", name: "Work" });
+    server.me.user.ai_enabled = true;
+    const ai = fakeAi(server, [{ id: "x1", tool: "tasks_create", summary: "Create task “Pack”", arguments: { title: "Pack" }, auto_apply: true }]);
+    await ai.fetch("https://s/api/v1/ai/actions/x1/apply", { method: "POST" });
+    let refuse: (() => void) | undefined;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(url).endsWith("/ai/actions/batch")) return ai.fetch(url, init);
+      return new Promise<Response>((done) => { refuse = () => done(Response.json({ error: "The server is busy" }, { status: 503 })); });
+    } });
+    await store.refresh();
+    const screen = todayScreen(store, { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), page: vi.fn() } as unknown as Nav);
+    document.body.append(screen.el);
+    onTestFinished(() => { screen.dispose!(); screen.el.remove(); store.stop(); });
+    await wait();
+    const box = screen.el.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
+    box.value = "Help pack";
+    box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(button(screen.el, "Undo change")).toBeDefined());
+    button(screen.el, "Undo change").click();
+    await vi.waitFor(() => expect(refuse).toBeDefined());
+    await store.switchWorkspace("a2");
+    refuse!();
+    await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("The server is busy"));
+  });
+
   it("folds a reply whose changes saved at once into one line that opens it and undoes them", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 10, 3, 10, 0));

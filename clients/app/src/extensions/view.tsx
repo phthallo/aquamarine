@@ -432,8 +432,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       const keeps = verb !== "reject" || canReopen(actions);
       // What failed last time goes when the next decision starts.
       if (!ai.bulks.get(key)?.running) ai.bulks.delete(key);
+      const here = ai.fromHere();
       if (actions.length === 1) await ai.decide(actions[0], verb);
       else await ai.bulk(key, actions, verb);
+      if (!here()) return;
       const done = actions.map((a) => ai.latest(a)).filter((a) => a.status === (verb === "reject" ? "rejected" : "applied"));
       // One accepted change has Undo on its row, and one refused has said why.
       const many = actions.length > 1;
@@ -463,8 +465,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     const actions = decided.map((a) => ai.latest(a)).filter((a) => a.status === from);
     const key = `${bulkKey()}:back`;
     ai.bulks.delete(bulkKey());
-    await ai.bulk(key, actions, verb);
-    const failed = ai.bulks.get(key)?.failed[0];
+    const [failed] = await ai.bulk(key, actions, verb);
     if (failed) throw new Error(failed.error);
   }
 

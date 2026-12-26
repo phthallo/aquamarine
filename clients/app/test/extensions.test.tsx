@@ -84,13 +84,13 @@ const MANIFEST = { id: "probe", name: "Probe", version: "1.0.0", minAppVersion: 
 
 // `ai` answers the requests under /ai/ in place of the fake server, with a
 // JSON body or a whole Response, or leaves one to it with undefined.
-async function workspace(ai?: (path: string, body: unknown) => unknown, options: Record<string, unknown> = {}) {
+async function workspace(ai?: (path: string, body: unknown, account: string | null) => unknown, options: Record<string, unknown> = {}) {
   const server = fakeServer(options);
   const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
   const fetch = (async (url: string, init: RequestInit = {}) => {
     const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
     if (!ai || !path.startsWith("/ai/")) return server.fetch(url, init);
-    const answer = ai(path, init.body ? JSON.parse(String(init.body)) : null);
+    const answer = await ai(path, init.body ? JSON.parse(String(init.body)) : null, new Headers(init.headers).get("X-Aquamarine-Account"));
     if (answer === undefined) return server.fetch(url, init);
     if (answer instanceof Response) return answer;
     return new Response(JSON.stringify(answer), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -2502,7 +2502,7 @@ describe("the aquamarine object", () => {
 
 // Installs one of the community extensions from the index, enabled with
 // what its manifest asks for.
-async function community(id: string, ai?: (path: string, body: unknown) => unknown, options: Record<string, unknown> = {}) {
+async function community(id: string, ai?: (path: string, body: unknown, account: string | null) => unknown, options: Record<string, unknown> = {}) {
   const ctx = await workspace(ai, options);
   await ctx.host.install((await ctx.host.index()).find((e) => e.id === id)!);
   await ctx.host.enable(id);
@@ -2795,15 +2795,22 @@ describe("end-to-end encrypted collections", () => {
     screen.el.remove();
   });
 
-  it("reads the index once for two missing tabs opened at once, and again after that request failed", async () => {
+  it.each(["failed", "stalled"])("reads the index once for two missing tabs opened at once, and again after that request %s", async (how) => {
     const { store, host } = await workspace();
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(limit.signal);
+    onTestFinished(() => timeout.mockRestore());
     const answers: ((r: Response) => void)[] = [];
-    host.fetchFn = (() => new Promise<Response>((done) => { answers.push(done); })) as typeof fetch;
+    host.fetchFn = ((_url: string, init?: RequestInit) => new Promise<Response>((done, fail) => {
+      answers.push(done);
+      init?.signal?.addEventListener("abort", () => fail(new DOMException("signal timed out", "TimeoutError")));
+    })) as typeof fetch;
     const open = (id: string) => { const screen = extensionViewScreen(store, { go: vi.fn() } as unknown as Nav, viewRoute(id, id)); document.body.append(screen.el); return screen; };
     const pair = [open("recipes"), open("people")];
     await settle();
     expect(answers).toHaveLength(1);
-    answers[0]!(new Response("down", { status: 503 }));
+    if (how === "failed") answers[0]!(new Response("down", { status: 503 }));
+    else limit.abort();
     await settle();
     pair.push(open("recipes"));
     await settle();
@@ -3140,6 +3147,88 @@ describe("end-to-end encrypted collections", () => {
     expect(JSON.stringify(applied[0].body)).not.toMatch(/Ortiz|Climbing|climbing/);
     // The server checks the proposal's declared fields against the schema; a field it drops is not sealed either.
     expect((await keysFor(store).open({ ...applied[0].body.sealed, extension_id: "people", collection: "people" })).data).toEqual({ name: "Ben Ortiz", how_met: "Climbing gym" });
+  });
+
+  it.each(["one", "a set", "a set whose changes use each other"])("sends nothing encrypted after a switch of workspace, accepting %s", async (what) => {
+    const sent: { account: string | null; path: string; body: any }[] = [];
+    const { server, store, host } = await community("people", (path, body: any, account) => {
+      if (!/\/(apply|batch)$/.test(path)) return [];
+      sent.push({ account, path, body });
+      return path.endsWith("/batch") ? { results: body.ids.map((id: string) => ({ id, status: 200 })) } : { id: path.split("/")[3], status: "applied" };
+    });
+    server.me.accounts = [{ id: "a1", name: "Home" }, { id: "a2", name: "Work" }];
+    await encryptedNotes(server, store, [{ name: "Anna" }], "people", "people");
+    const change = (id: string, tool: string, args: object, depends_on: string[] = []) =>
+      ({ id, tool, summary: "", status: "proposed", error: null, remote: false, server: null, undoable: false, client: null, created_at: "", arguments: args, depends_on }) as unknown as Parameters<typeof store.ai.decide>[0];
+    const uses = what === "a set whose changes use each other" ? ["p1"] : [];
+    const set = [change("e1", "events_create", { title: "Lunch" }), change("p1", "people_add", { name: "Ben" }), change("p2", "people_add", { name: "Cleo" }, uses), change("p3", "people_add", { name: "Dan" })];
+    // The switch comes while the last of `before` + 1 records is encrypted.
+    const before = what === "one" ? 0 : 2;
+    const seal = host.sealProposedRecord.bind(host);
+    let release = () => {};
+    const sealing = vi.spyOn(host, "sealProposedRecord").mockImplementation(async (...args) => {
+      if (sealing.mock.calls.length <= before) return seal(...args);
+      if (sealing.mock.calls.length === before + 1) await new Promise<void>((done) => { release = done; });
+      return { id: "x", ciphertext: "encrypted for a2", key_version: 1 };
+    });
+    const accepted = what === "one" ? store.ai.decide(set[1]!, "apply") : store.ai.bulk("k", set, "apply");
+    await vi.waitFor(() => expect(sealing).toHaveBeenCalledTimes(before + 1));
+    await store.switchWorkspace("a2");
+    release();
+    await accepted;
+    await settle();
+    const p1 = { ciphertext: expect.stringMatching(/^v1\./) };
+    // The calendar is not encrypted, so its event goes too.
+    expect(sent).toMatchObject(what === "one" ? [] : [{ account: "a1", body: { ids: ["e1", "p1"], sealed: { p1 } } }]);
+    expect(JSON.stringify(sent)).not.toContain("encrypted for a2");
+    expect(store.ai.actions.size).toBe(0);
+  });
+
+  it("sends every batch of a long accept to a collection that is not encrypted after a switch of workspace", async () => {
+    const sent: { account: string | null; body: any }[] = [];
+    let release = () => {};
+    const { server, store } = await community("people", (path, body: any, account) => {
+      if (!path.endsWith("/batch")) return [];
+      sent.push({ account, body });
+      return new Promise((done) => { release = () => done({ results: body.ids.map((id: string) => ({ id, status: 200 })) }); });
+    });
+    server.me.accounts = [{ id: "a1", name: "Home" }, { id: "a2", name: "Work" }];
+    const set = Array.from({ length: 150 }, (_, i) => ({ id: `p${i}`, tool: "people_add", summary: "", status: "proposed", error: null, remote: false, server: null, undoable: false, client: null, created_at: "", arguments: { name: `Ben ${i}` } }));
+    const accepted = store.ai.bulk("k", set as unknown as Parameters<typeof store.ai.bulk>[1], "apply");
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await store.switchWorkspace("a2");
+    release();
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    release();
+    expect(await accepted).toEqual([]);
+    expect(sent.map((s) => [s.account, s.body.ids.length, s.body.sealed])).toEqual([["a1", 100, undefined], ["a1", 50, undefined]]);
+  });
+
+  it("sends the plain changes of a set, without its event, when the switch comes while the event is encrypted", async () => {
+    const sent: { account: string | null; body: any }[] = [];
+    const { server, store } = await community("people", (path, body: any, account) => {
+      if (!path.endsWith("/batch")) return [];
+      sent.push({ account, body });
+      return { results: body.ids.map((id: string) => ({ id, status: 200 })) };
+    });
+    server.me.accounts = [{ id: "a1", name: "Home" }, { id: "a2", name: "Work" }];
+    await encryptedNotes(server, store, [], CORE, "calendar_events");
+    const change = (id: string, tool: string) => ({ id, tool, summary: "", status: "proposed", error: null, remote: false, server: null, undoable: false, client: null, created_at: "", arguments: { title: "Lunch" } }) as unknown as Parameters<typeof store.ai.decide>[0];
+    const keys = keysFor(store);
+    const seal = keys.seal.bind(keys);
+    let release = () => {};
+    const sealing = vi.spyOn(keys, "seal").mockImplementationOnce(async (...args) => {
+      const sealed = await seal(...args);
+      await new Promise<void>((done) => { release = done; });
+      return sealed;
+    });
+    const accepted = store.ai.bulk("k", [change("t1", "tasks_create"), change("e1", "events_create"), change("e2", "events_create")], "apply");
+    await vi.waitFor(() => expect(sealing).toHaveBeenCalledTimes(1));
+    await store.switchWorkspace("a2");
+    release();
+    expect(await accepted).toEqual([]);
+    expect(sent).toMatchObject([{ account: "a1", body: { ids: ["t1"] } }]);
+    expect(sent[0]!.body.sealed).toBeUndefined();
   });
 
   it("encrypts a proposed update into the record as this device reads it, against the time it read", async () => {
