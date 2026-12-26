@@ -606,7 +606,7 @@ nothing, although Rails' `event_name` would match them too.
 - [x] GET /api/v1/calendar_events
 - [x] GET /api/v1/calendar_events/:id
 - [x] POST /api/v1/calendar_events
-- [x] PATCH /api/v1/calendar_events/:id
+- [x] PATCH /api/v1/calendar_events/:id (Rust only: a `base_updated_at` that is no longer the event's answers 409 with the current `event`; case `calendar/events-update-and-show`)
 - [x] DELETE /api/v1/calendar_events/:id
 - [x] GET /api/v1/calendar_feeds (new in Rust, as are the four below:
   ICS and webcal subscriptions, fetched by `CalendarFeedSyncJob` every 15

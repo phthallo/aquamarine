@@ -432,8 +432,11 @@ export class Api {
     return this.post<CalendarEvent>("/calendar_events", { ...(await this.sealing!.event(sealedId, attrs)), id: sealedId, ...from });
   }
   // `external`: the event came from a connected calendar, whose text stays plain.
-  async updateEvent(id: string, attrs: Partial<CalendarEvent>, external = false) {
-    return this.patch<CalendarEvent>(`/calendar_events/${id}`, this.sealing ? await this.sealing.event(id, attrs, external) : attrs);
+  // `baseUpdatedAt`: its updated_at as last read. Saved since, it is refused
+  // with 409 and the event as it is now.
+  async updateEvent(id: string, attrs: Partial<CalendarEvent>, external = false, baseUpdatedAt?: string) {
+    const body = this.sealing ? await this.sealing.event(id, attrs, external) : attrs;
+    return this.patch<CalendarEvent>(`/calendar_events/${id}`, { ...body, ...(baseUpdatedAt && { base_updated_at: baseUpdatedAt }) });
   }
   deleteEvent(id: string) { return this.delete(`/calendar_events/${id}`); }
   calendarFeeds() { return this.get<CalendarFeed[]>("/calendar_feeds"); }

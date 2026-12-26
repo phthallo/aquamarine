@@ -199,8 +199,9 @@ export function withRule(attrs: Partial<CalendarEvent>, rule: Rule | null): Part
 export type Scope = "one" | "following" | "all";
 
 // The writes one change to a repeating event makes: an update of the event
-// itself, a new event, both or a delete.
+// itself or one more day it skips, a new event, both or a delete.
 export interface SeriesWrites {
+  skip?: string;
   update?: Partial<CalendarEvent>;
   create?: Partial<CalendarEvent>;
   remove?: boolean;
@@ -211,8 +212,6 @@ const COPIED = ["title", "timezone", "all_day", "location", "meeting_url", "desc
 function copied(occurrence: CalendarEvent): Partial<CalendarEvent> {
   return Object.fromEntries(COPIED.filter((f) => occurrence[f] != null).map((f) => [f, occurrence[f]]));
 }
-
-const withDate = (event: CalendarEvent, date: string) => [...new Set([...(event.excluded_dates || []), date])].sort();
 
 // The rule cut short so its last occurrence is before `date`.
 const endedBefore = (rule: Rule, date: string): string => recurrence_ended_before(...fields(rule), date);
@@ -239,7 +238,7 @@ export function seriesChange(occurrence: CalendarEvent, attrs: Partial<CalendarE
   const end = new Date(attrs.ends_at ?? occurrence.ends_at);
   if (scope === "one" || !old) {
     return {
-      update: { excluded_dates: withDate(occurrence, date) },
+      skip: date,
       create: { ...copied(occurrence), ...attrs, starts_at: start.toISOString(), ends_at: end.toISOString(), recurrence: null, series_id: occurrence.id, original_date: date }
     };
   }
@@ -285,6 +284,6 @@ export function seriesDelete(occurrence: CalendarEvent, scope: Scope, home?: str
   const rule = parseRule(occurrence.recurrence);
   const first = dayOf(new Date(seriesStart(occurrence)), zoneOf(occurrence, home));
   if (!rule || scope === "all" || (scope === "following" && !countBefore(rule, first, date))) return { remove: true };
-  if (scope === "one") return { update: { excluded_dates: withDate(occurrence, date) } };
+  if (scope === "one") return { skip: date };
   return { update: { recurrence: endedBefore(rule, date) } };
 }
