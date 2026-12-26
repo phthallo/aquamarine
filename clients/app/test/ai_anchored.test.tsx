@@ -10,6 +10,7 @@ import { App } from "../src/app";
 import { keysFor } from "../src/collection_keys";
 import { preload } from "./preload";
 import { isoDate } from "../src/format";
+import { setAskMode } from "../src/ask_mode";
 // The app loads its screens with a dynamic import.
 beforeAll(() => preload("screens/today", "screens/views", "screens/calendar", "screens/pages"));
 
@@ -63,6 +64,7 @@ function type(input: HTMLTextAreaElement, text: string) {
 afterEach(() => {
   vi.useRealTimers();
   cleanup();
+  setAskMode(false);
   localStorage.removeItem("aquamarine.capture-ai.u1.a1");
   document.body.replaceChildren();
   location.hash = "";
@@ -380,9 +382,26 @@ describe("the AI beside what it is about, on a wide window", () => {
     }
   });
 
-  it("after a card's change is added with the pointer the cursor is in the card's field, and Escape closes the card, also with nothing focused", async () => {
+  it("after a card's change is added with the pointer the cursor is in the card's field, and Escape closes the card, also with nothing focused or tasks proposed, whose changed title it keeps", async () => {
     const { store } = await open("settings");
     const pill = document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!;
+    const titleField = () => vi.waitFor(() => document.querySelector<HTMLTextAreaElement>(".ai-card .ai-title textarea") ?? Promise.reject(new Error("no title")));
+    type(pill, "call the dentist");
+    const title = await titleField();
+    // As a browser does; jsdom fires no change event as a field is left.
+    title.addEventListener("blur", () => fireEvent.change(title));
+    title.focus();
+    fireEvent.input(title, { target: { value: "Call the new dentist" } });
+    fireEvent.keyDown(title, { key: "Escape" });
+    await vi.waitFor(() => expect(document.querySelector(".ai-card")).toBeNull());
+    await vi.waitFor(() => expect(store.ai.actions.get("a1")!.arguments.title).toBe("Call the new dentist"));
+
+    type(pill, "call the dentist");
+    await titleField();
+    pill.blur();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await vi.waitFor(() => expect(document.querySelector(".ai-card")).toBeNull());
+
     type(pill, "call the dentist");
     const card = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-card") ?? Promise.reject(new Error("no card")));
     const add = await vi.waitFor(() => button(card, "Add task") ?? Promise.reject(new Error("no button")));
@@ -404,6 +423,94 @@ describe("the AI beside what it is about, on a wide window", () => {
     const box = document.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
     expect(document.activeElement).toBe(box);
     expect(box.placeholder.startsWith("Ask")).toBe(true);
+    store.stop();
+  });
+
+  it.each([["today's", 0], ["yesterday's", 1]])("Escape in %s write box leaves ask mode, then closes the open cards one by one and keeps the draft", async (_, back) => {
+    const { store } = await open("today");
+    if (back) fireEvent.click(button(content(), "Previous day"));
+    const box = await vi.waitFor(() => document.querySelector<HTMLTextAreaElement>(`.today-tray${back ? ":not([data-today])" : "[data-today]"} textarea`) ?? Promise.reject(new Error("no box")));
+    const cards = () => [...document.querySelectorAll<HTMLElement>(".ai-card")];
+    const escape = (init = {}) => fireEvent.keyDown(document.activeElement!, { key: "Escape", ...init });
+    for (const question of ["what is first", "and after that"]) {
+      const thread = store.ai.branch({ anchor: ".today-tray .composer", route: "today" });
+      await store.ai.ask(question, { screen: "today" }, thread.id);
+    }
+    await vi.waitFor(() => expect(cards()).toHaveLength(2));
+    await wait(50);
+    const [first] = cards();
+    box.focus();
+    fireEvent.click(button(box.closest(".today-tray")!, "Ask AI"));
+    fireEvent.input(box, { target: { value: "ring the venue" } });
+    expect(box.placeholder).toMatch(/^Ask/);
+    escape();
+    expect(box.placeholder).not.toMatch(/^Ask/);
+    expect(cards()).toHaveLength(2);
+
+    escape({ isComposing: true });
+    expect(cards()).toHaveLength(2);
+    escape();
+    await vi.waitFor(() => expect(cards()).toEqual([first]));
+
+    // A reply not sent yet is kept: its card takes the focus.
+    fireEvent.input(first!.querySelector("textarea")!, { target: { value: "and then" } });
+    escape();
+    expect(cards()).toEqual([first]);
+    expect(document.activeElement).toBe(first);
+    fireEvent.input(first!.querySelector("textarea")!, { target: { value: "" } });
+    box.focus();
+    escape();
+    await vi.waitFor(() => expect(cards()).toEqual([]));
+    expect(document.activeElement).toBe(box);
+    expect(box.value).toBe("ring the venue");
+    store.stop();
+  });
+
+  it("Escape in Today's write box leaves a folded card from another screen", async () => {
+    const { store } = await open("inbox");
+    type(document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!, "what's overdue?");
+    await vi.waitFor(() => expect(document.querySelector(".ai-card .ai-prompt")).not.toBeNull());
+    location.hash = "#/today";
+    await vi.waitFor(() => expect(document.querySelector(".today-tray textarea")).not.toBeNull());
+    await vi.waitFor(() => expect(document.querySelector(".ai-card")!.hasAttribute("data-folded")).toBe(true));
+    const box = document.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
+    box.focus();
+    fireEvent.keyDown(box, { key: "Escape" });
+    await wait(50);
+    expect(document.querySelector(".ai-card[data-folded]")).not.toBeNull();
+    store.stop();
+  });
+
+  it("Ctrl+J again leaves ask mode in an empty write box, and keeps it while the box has words", async () => {
+    const { store } = await open("today");
+    const box = document.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
+    const ctrlJ = async () => { fireEvent.keyDown(document.activeElement!, { key: "j", ctrlKey: true }); await wait(); };
+    await ctrlJ();
+    expect(box.placeholder).toMatch(/^Ask/);
+    await ctrlJ();
+    expect(box.placeholder).not.toMatch(/^Ask/);
+    expect(document.activeElement).toBe(box);
+    await ctrlJ();
+    fireEvent.input(box, { target: { value: "what is first" } });
+    await ctrlJ();
+    expect([box.value, /^Ask/.test(box.placeholder)]).toEqual(["what is first", true]);
+    store.stop();
+  });
+
+  it("Escape in the pill closes the card it opened, then gives the focus back to where it was", async () => {
+    const { store } = await open("inbox");
+    const from = button(document.querySelector(".app")!, "Full screen");
+    from.focus();
+    const pill = document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!;
+    pill.focus();
+    fireEvent.focus(pill, { relatedTarget: from });
+    type(pill, "what's overdue?");
+    await vi.waitFor(() => expect(document.querySelector(".ai-card .ai-prompt")).not.toBeNull());
+    fireEvent.keyDown(pill, { key: "Escape" });
+    await vi.waitFor(() => expect(document.querySelector(".ai-card")).toBeNull());
+    expect(document.activeElement).toBe(pill);
+    fireEvent.keyDown(pill, { key: "Escape" });
+    expect(document.activeElement).toBe(from);
     store.stop();
   });
 
