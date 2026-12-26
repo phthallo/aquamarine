@@ -1246,12 +1246,13 @@ describe("outbox", () => {
     server.state.down = true;
     const sub = await store.createTask({ title: "Glue", parent_id: "p" });
     await store.updateTask(sub.id, { title: "Glue sticks" });
+    await store.completeTask(sub.id);
     await store.flush();
     if (restart) await relaunch();
     server.state.tasks = [];
     server.state.down = false;
-    const shown = () => [[...store.tasks.values()].map((t) => [t.title, t.parent_id]), store.notSaved, store.draftError(sub.id)];
-    const draft = [[["Glue sticks", null]], [{ id: sub.id, kind: "task" }], "The task it was under was deleted"];
+    const shown = () => [[...store.tasks.values()].map((t) => [t.title, t.parent_id, t.status]), store.notSaved, store.draftError(sub.id)];
+    const draft = [[["Glue sticks", null, "done"]], [{ id: sub.id, kind: "task" }], "The task it was under was deleted"];
     await store.refresh();
     expect(shown()).toEqual(draft);
     await relaunch();
@@ -1260,6 +1261,7 @@ describe("outbox", () => {
 
     await store.retryDraft(sub.id);
     expect(server.state.tasks.map((t) => [t.title, t.parent_id ?? null])).toEqual([["Glue sticks", null]]);
+    expect(server.state.tasks[0].status).toBe("done");
     expect([store.pending, store.notSaved]).toEqual([0, []]);
     store.stop();
   });
@@ -1281,6 +1283,284 @@ describe("outbox", () => {
     expect([...store.tasks.values()].map((t) => t.title)).toEqual(["Glue p"]);
     expect([store.notSaved.length, store.pending]).toEqual([1, 1]);
     store.stop();
+  });
+
+  describe("a subtask not saved yet whose task was deleted elsewhere", () => {
+    const top = (id) => ({ id, title: `Task ${id}`, status: "inbox", position: 1, tags: [] });
+    const GONE = "The task it was under was deleted";
+
+    // `answer(method, path, body)` plays the server for one request; undefined
+    // passes it on. `lose` saves the next create and loses its answer.
+    async function open(ids = ["p"], { encrypted = false } = {}) {
+      const server = fakeServer({ tasks: ids.map(top) });
+      if (encrypted) server.state.encrypted.core = { pages: 1 };
+      const session = memoryStorage();
+      const at = { server, store: /** @type {any} */ (null), told: /** @type {string[]} */ ([]), answer: /** @type {any} */ (null), lose: false };
+      const fetch = async (url, init = {}) => {
+        const method = init.method || "GET", path = new URL(url).pathname.replace(/^\/api\/v1/, "");
+        const given = await at.answer?.(method, path);
+        if (given) return given;
+        const answer = await server.fetch(url, init);
+        if (!at.lose || method !== "POST" || path !== "/tasks") return answer;
+        at.lose = false;
+        throw new TypeError("fetch failed");
+      };
+      const start = (storage) => {
+        at.store = new Store(storage, { fetch, session });
+        at.store.addEventListener("refused", (e) => at.told.push(e.detail));
+      };
+      start(memoryStorage({ server: "https://s", token: "tok", account: "a1" }));
+      onTestFinished(() => at.store.stop());
+      await at.store.refresh();
+      for (const id of ids) await at.store.loadSubtasks(id);
+      return Object.assign(at, {
+        relaunch: async () => {
+          await at.store.saveNow(true);
+          at.store.stop();
+          start(at.store.storage);
+          at.store.restore();
+          await at.store.loadOutbox();
+        },
+        // Another device's delete, in the feed unless a refresh is to find it.
+        gone: (id, feed = true) => {
+          for (const t of server.state.tasks.filter((t) => t.id === id || t.parent_id === id)) {
+            if (feed) server.state.changes.push({ id: ++server.state.cursor, type: "Task", record_id: t.id, action: "deleted", record: null });
+          }
+          server.state.tasks = server.state.tasks.filter((t) => t.id !== id && t.parent_id !== id);
+        },
+        refusedUnder: async (title, id) => {
+          server.state.refuse = true;
+          const sub = await at.store.createTask({ title, parent_id: id });
+          await at.store.flush();
+          server.state.refuse = false;
+          return sub.id;
+        },
+        saved: () => server.state.tasks.map((t) => [t.title, t.parent_id ?? null, t.status]),
+        drafts: () => [...at.store.tasks.values()].filter((t) => at.store.draftError(t.id)).map((t) => [t.title, t.parent_id, at.store.draftError(t.id)]),
+        everywhere: (title) => [...at.store.tasks.values(), ...[...at.store.subtasks.values()].flat()].filter((t) => t.title === title).length
+      });
+    }
+    const status = (code) => Response.json({ error: "No" }, { status: code });
+
+    it.each([
+      ["and the feed tells while the create is put off", true, false],
+      ["and the create is answered 410", false, false],
+      ["with a restart between each step", true, true]
+    ])("is saved by Try again when the server had a first copy, %s", async (_, putOff, restart) => {
+      const at = await open();
+      const step = async () => { if (restart) await at.relaunch(); };
+      at.lose = true;
+      const { id } = await at.store.createTask({ title: "Glue", parent_id: "p" });
+      await at.store.flush();
+      expect(at.saved()).toEqual([["Task p", null, "inbox"], ["Glue", "p", "inbox"]]);
+      at.server.state.down = true;
+      await at.store.updateTask(id, { title: "Glue sticks" });
+      await at.store.completeTask(id);
+      await at.store.flush();
+      await step();
+      at.server.state.down = false;
+      at.gone("p");
+      if (putOff) at.answer = (method, path) => (method === "POST" && path === "/tasks" ? status(429) : undefined);
+      await at.store.sync();
+      at.answer = null;
+      await step();
+      expect(at.drafts()).toEqual([["Glue sticks", null, GONE]]);
+      expect(at.store.tasks.get(id).status).toBe("done");
+      expect(at.store.notSaved).toEqual([{ id, kind: "task" }]);
+
+      at.lose = true;
+      await at.store.retryDraft(id);
+      await step();
+      await at.store.sync();
+      expect(at.saved()).toEqual([["Glue sticks", null, "done"]]);
+      expect([at.store.pending, at.store.notSaved, at.everywhere("Glue sticks"), at.told]).toEqual([0, [], 1, []]);
+    });
+
+    it.each([["in two syncs", true], ["in one sync", false]])("is saved under its task when Undo of a merge brought that back, %s", async (_, between) => {
+      const at = await open(["p", "q"]);
+      const task = at.server.state.tasks.find((t) => t.id === "p");
+      if (!between) await at.refusedUnder("Glue", "p");
+      at.told.length = 0;
+      at.gone("p");
+      if (between) await at.store.sync();
+      at.server.state.tasks.push(task);
+      at.server.state.changes.push({ id: ++at.server.state.cursor, type: "Task", record_id: "p", action: "created", record: task });
+      await at.store.sync();
+      if (between) await at.store.createTask({ title: "Glue", parent_id: "p" });
+      else await at.store.retryDraft(at.store.notSaved[0].id);
+      await at.store.sync();
+      expect(at.saved()).toEqual([["Task q", null, "inbox"], ["Task p", null, "inbox"], ["Glue", "p", "inbox"]]);
+      expect([[...at.store.tasks.keys()].sort(), at.store.pending, at.store.notSaved, at.told]).toEqual([["p", "q"], 0, [], []]);
+    });
+
+    it("is saved once when the first copy was moved before the delete", async () => {
+      const at = await open(["p", "q"]);
+      at.lose = true;
+      await at.store.createTask({ title: "Glue", parent_id: "p" });
+      await at.store.flush();
+      at.server.state.tasks.find((t) => t.title === "Glue").parent_id = "q";
+      at.gone("p");
+      let posts = 0;
+      at.answer = (method, path) => (method === "POST" && path === "/tasks" && !posts++ ? status(429) : undefined);
+      await at.store.sync();
+      expect(at.saved()).toEqual([["Task q", null, "inbox"], ["Glue", "q", "inbox"]]);
+      expect([at.store.pending, at.drafts()]).toEqual([0, []]);
+      expect((await at.store.loadSubtasks("q")).map((t) => t.title)).toEqual(["Glue"]);
+    });
+
+    it("shows once while the feed has the first copy and its create still waits", async () => {
+      const at = await open();
+      at.lose = true;
+      await at.store.createTask({ title: "Glue", parent_id: "p" });
+      await at.store.flush();
+      const copy = at.server.state.tasks.find((t) => t.title === "Glue");
+      at.server.state.changes.push({ id: ++at.server.state.cursor, type: "Task", record_id: copy.id, action: "created", record: copy });
+      at.answer = (method, path) => (method === "POST" && path === "/tasks" ? status(429) : undefined);
+      await at.store.sync();
+      expect(at.everywhere("Glue")).toBe(1);
+      expect(await at.store.loadSubtasks("p")).toHaveLength(1);
+      at.answer = null;
+      await at.store.sync();
+      expect([at.everywhere("Glue"), at.store.pending]).toEqual([1, 0]);
+    });
+
+    it.each([
+      ["the subtask", "sub", "queued"], ["its task", "p", "queued"],
+      ["the subtask", "sub", "held"], ["its task", "p", "held"],
+      ["the subtask", "sub", "undone"], ["its task", "p", "undone"]
+    ])("stays deleted when %s (%s) is deleted here during the lookup, %s", async (_, which, how) => {
+      const at = await open();
+      at.server.state.down = true;
+      const { id } = await at.store.createTask({ title: "Glue", parent_id: "p" });
+      await at.store.flush();
+      at.server.state.down = false;
+      at.gone("p", false);
+      let end, held;
+      const wait = new Promise((done) => { end = done; });
+      at.answer = async (method, path) => {
+        if (method !== "GET" || path !== "/tasks/p" || held) return;
+        const target = which === "p" ? "p" : id;
+        if (how === "queued") { held = true; void at.store.deleteTask(target); }
+        else held = at.store.holdDelete("task", target, wait);
+      };
+      await at.store.flush();
+      expect(at.everywhere("Glue")).toBe(0);
+      if (how === "undone") held.undo();
+      else end();
+      await tick();
+      await at.store.flush();
+      await at.store.flush();
+      const back = how === "undone";
+      expect(at.drafts()).toEqual(back ? [["Glue", null, GONE]] : []);
+      expect([at.everywhere("Glue"), at.store.pending, at.store.tasks.has("p")]).toEqual([back ? 1 : 0, back ? 1 : 0, false]);
+      expect(at.told).toEqual([]);
+    });
+
+    it.each([[false, false], [true, false], [false, true], [true, true]])("follows a delete of its task still held when the connection is back: undone %s, refused before %s", async (undone, refused) => {
+      const at = await open();
+      if (refused) await at.refusedUnder("Glue", "p");
+      at.server.state.down = true;
+      if (!refused) await at.store.createTask({ title: "Glue", parent_id: "p" });
+      await at.store.flush();
+      let end;
+      const held = at.store.holdDelete("task", "p", new Promise((done) => { end = done; }));
+      at.server.state.down = false;
+      at.gone("p");
+      await at.store.sync();
+      await at.store.sync();
+      expect([at.everywhere("Glue"), at.store.pending]).toEqual([0, 1]);
+      if (undone) held.undo();
+      else end();
+      await tick();
+      await at.store.sync();
+      expect(at.drafts()).toEqual(undone ? [["Glue", null, refused ? "Title is too long" : GONE]] : []);
+      expect([at.everywhere("Glue"), at.store.pending, at.store.tasks.has("p"), at.told]).toEqual([undone ? 1 : 0, undone ? 1 : 0, false, []]);
+    });
+
+    it.each(["a day later", "after a reset", "after signing in again"])("becomes a draft with its reason once a full refresh runs %s, for each subtask of each deleted task", async (when) => {
+      const at = await open(["p", "q", "kept"], { encrypted: when === "a day later" });
+      for (const [title, id] of [["One", "p"], ["Two", "p"], ["Three", "p"], ["Four", "q"], ["Five", "kept"]]) await at.refusedUnder(title, id);
+      at.gone("p", false);
+      at.gone("q", false);
+      // The list stops at 5000 tasks, so a task it lacks can still be there.
+      at.answer = (method, path) => {
+        if (method === "GET" && path === "/tasks") return Response.json([]);
+        if (/^\/tasks\/(p|q|kept)$/.test(path)) return status(503);
+      };
+      const next = async () => { await at.store.idle(); await at.store.sync(); await at.store.idle(); };
+      if (when === "a day later") {
+        await at.relaunch();
+        at.store.writeCopy("refreshed_at", Date.now() - 25 * 3600_000);
+        at.store.start();
+      } else if (when === "after a reset") {
+        at.server.state.cursor += 10;
+        at.server.state.prunedBelow = at.server.state.cursor;
+        await at.store.sync();
+      } else {
+        at.server.state.unauthorized = true;
+        await at.store.sync();
+        expect(at.store.signedIn).toBe(false);
+        at.server.state.unauthorized = false;
+        await signIn(at.store, "ada@example.com");
+        await tick();
+      }
+      await next();
+      expect([at.drafts(), at.store.pending]).toEqual([[], 5]);
+
+      const lookup = at.answer;
+      at.answer = (method, path) => (path === "/tasks" ? lookup(method, path) : undefined);
+      await next();
+      const reason = "Title is too long";
+      const drafts = [["One", null, reason], ["Two", null, reason], ["Three", null, reason], ["Four", null, reason]];
+      expect(at.drafts()).toEqual(drafts);
+      await at.relaunch();
+      at.answer = null;
+      await at.store.refresh();
+      expect(at.drafts()).toEqual(drafts);
+      const asked = at.server.state.requests.length;
+      await at.store.sync();
+      expect(at.server.state.requests.slice(asked).filter((r) => r.path.startsWith("/tasks"))).toEqual([]);
+
+      const [one, two] = [...at.store.tasks.values()].filter((t) => t.title === "One" || t.title === "Two");
+      await at.store.retryDraft(one.id);
+      await at.store.deleteTask(two.id);
+      expect(at.saved()).toEqual([["Task kept", null, "inbox"], ["One", null, "inbox"]]);
+      expect(at.store.pending).toBe(3);
+    });
+
+    it("stays as a draft when the task was made here, its answer was lost and it was deleted", async () => {
+      const at = await open();
+      at.lose = true;
+      const box = await at.store.createTask({ title: "Box" });
+      await at.store.flush();
+      at.server.state.down = true;
+      const glue = await at.store.createTask({ title: "Glue", parent_id: box.id });
+      await at.store.completeTask(glue.id);
+      await at.store.flush();
+      at.server.state.tasks = [top("p")];
+      at.server.state.down = false;
+      await at.store.flush();
+      expect(at.drafts()).toEqual([["Glue", null, GONE]]);
+      expect([at.store.tasks.has(box.id), at.store.tasks.get(glue.id).status]).toEqual([false, "done"]);
+    });
+
+    it("stays queued for its workspace when the workspace is left during the lookup", async () => {
+      const at = await open();
+      at.server.me.accounts.push({ id: "a2", name: "Other" });
+      const id = await at.refusedUnder("Glue", "p");
+      at.gone("p");
+      let left;
+      at.answer = async (method, path) => {
+        if (path !== "/tasks/p" || left) return;
+        left = at.store.leave("token");
+        await left;
+      };
+      await at.store.refresh();
+      expect(left).toBeTruthy();
+      expect([at.store.tasks.size, at.store.outbox]).toEqual([0, []]);
+      const kept = [...Array(at.store.storage.length).keys()].map((i) => at.store.storage.getItem(at.store.storage.key(i))).find((text) => text?.includes('"outbox":['));
+      expect(JSON.parse(kept).outbox).toMatchObject([{ id, attrs: { parent_id: "p" }, refused: "Title is too long" }]);
+    });
   });
 
   it("keeps a refused task as a draft until a fixed title is sent, and sends nothing for a discarded one", async () => {

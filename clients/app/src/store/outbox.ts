@@ -12,6 +12,8 @@ const editsNotes = (e: Entry): e is QueuedNotes => (e.kind === "task.update" || 
 const taskOf = (e: QueuedNotes) => (e.kind === "task.update" ? e.id : e.record);
 const ownNotes = (e: QueuedNotes) => e.own_notes ?? ((e.kind === "task.update" ? e.attrs.notes : e.body?.notes) as string | null | undefined) ?? "";
 
+type TaskCreate = Extract<Entry, { kind: "task.create" }>;
+
 const RECORDS_SETTLE = 200;
 
 export abstract class StoreOutbox extends StoreSync {
@@ -222,8 +224,15 @@ export abstract class StoreOutbox extends StoreSync {
       for (const e of this.outbox) if (e.sealed?.device) this._unopenable.add(e);
     }
     if (this.outbox.some((e) => e.refused === KEY_WAIT)) await this.releaseKeyWaits();
+    const asked = new Set<Entry>();
     while (!this.stale(generation) && !this._flushHalted) {
-      const drafts = new Set([...this.draftIds(), ...this.keyWaitIds()]);
+      const stray = this.strays().find((e) => !asked.has(e));
+      if (stray) {
+        asked.add(stray);
+        await this.settleStray(stray, generation);
+        continue;
+      }
+      const drafts = new Set([...this.draftIds(), ...this.keyWaitIds(), ...this.heldStrays()]);
       // A record's writes wait out a retry it was told to wait for.
       const now = Date.now();
       const waiting = this.outbox.filter((e) => e.retryAt != null && e.retryAt > now);
@@ -269,10 +278,21 @@ export abstract class StoreOutbox extends StoreSync {
           await this.api.sealing?.reload().catch(() => {});
           continue;
         }
+        if ((e.status === 404 || e.status === 410) && entry.kind === "task.create" && entry.attrs.parent_id) {
+          const settled = await this.settleStray(entry, generation, true);
+          if (this.stale(generation)) return;
+          if (settled instanceof ApiError) {
+            this.fail(settled);
+            this.changed();
+            return;
+          }
+          if (settled) continue;
+        }
         // Another device deleted the record this create made, after an
         // attempt whose answer was lost.
         if (e.status === 410 && isCreate(entry)) {
-          this.dropCreate(entry);
+          const deleted = this.outbox.some((o) => o.kind === "task.delete" && o.id === entry.id);
+          this.dropCreate(entry, deleted ? undefined : []);
           await this.revert(entry, generation);
           continue;
         }
@@ -318,21 +338,6 @@ export abstract class StoreOutbox extends StoreSync {
           this.dispatchEvent(new CustomEvent("refused", { detail: entry.kind === "ext_record" ? e.message : "This task was deleted, so your change wasn't saved." }));
           await this.revert(entry, generation);
           continue;
-        }
-        if (e.status === 404 && entry.kind === "task.create" && entry.attrs.parent_id && !this.deletedHere(entry.id, entry.attrs.parent_id)) {
-          const parent = await this.api.task(entry.attrs.parent_id).catch((why) => why);
-          if (this.stale(generation)) return;
-          if (parent instanceof ApiError && staysQueued(parent)) {
-            this.fail(parent);
-            this.changed();
-            return;
-          }
-          if (parent instanceof ApiError && parent.status === 404) {
-            this.outliveParent(entry);
-            this.snapshot();
-            this.changed();
-            continue;
-          }
         }
         // Note or event text this device has no key to seal stays queued,
         // held until the key arrives (releaseKeyWaits), never reverted.
@@ -422,27 +427,95 @@ export abstract class StoreOutbox extends StoreSync {
     if (at >= 0) this.outbox.splice(at, 1);
   }
 
-  private deletedHere(id: string, parent: string) {
-    return this.heldBack(id) || this.outbox.some((e) => e.kind === "task.delete" && (e.id === id || e.id === parent));
+  // Subtasks not saved yet whose parent the server no longer has, or may not
+  // have: only an unrefused one finds out by being sent.
+  protected strays() {
+    return this.outbox.filter((e): e is TaskCreate => {
+      if (e.kind !== "task.create" || !e.attrs.parent_id) return false;
+      const there = this.parentThere.get(e.attrs.parent_id);
+      return (there === false || (there == null && e.refused != null)) && !this.deleteHeld(e);
+    });
   }
 
-  // A subtask not sent yet whose task is gone stays as a draft of a task of
-  // its own, as no list shows the subtasks of a task that is gone.
-  private outliveParent(create: Extract<Entry, { kind: "task.create" }>) {
+  // A delete of the subtask or its parent waits out its Undo window.
+  private deleteHeld(create: TaskCreate) {
+    return [create.id, create.uid, create.attrs.parent_id!].some((id) => this.heldBack(id));
+  }
+
+  // Subtasks of a task that is gone wait for the end of the Undo window of a
+  // delete made here.
+  private heldStrays() {
+    return this.outbox.flatMap((e) => (e.kind === "task.create" && e.attrs.parent_id && this.parentThere.get(e.attrs.parent_id) === false && this.deleteHeld(e) ? [e.id] : []));
+  }
+
+  // The one place that decides about a subtask not saved yet whose parent may
+  // be gone. If it is, and so is any copy the server had, a delete made here
+  // drops the subtask, and else it stays as a draft of a task of its own.
+  // `refused`: the server just refused the create, so it has no copy. Answers
+  // false when the parent is there, and the error when that can't be told now.
+  private async settleStray(create: TaskCreate, generation: number, refused = false): Promise<boolean | ApiError> {
+    const parent = create.attrs.parent_id!;
+    const has = (id: string) => this.api.task(id).then(() => true, (e) => {
+      if (e instanceof ApiError && e.status === 404) return false;
+      throw e;
+    });
+    let copy = false;
+    try {
+      if (this.parentThere.get(parent) !== false) {
+        const there = await has(parent);
+        if (this.stale(generation)) return true;
+        if (this.parentThere.get(parent) !== false) this.parentThere.set(parent, there);
+      }
+      if (this.parentThere.get(parent)) return false;
+      if (!refused) copy = await has(create.uid);
+    } catch (e) {
+      if (!(e instanceof ApiError)) throw e;
+      if (this.stale(generation)) return true;
+      return staysQueued(e) && e;
+    }
+    // Deleted or discarded here meanwhile.
+    if (this.stale(generation) || !this.outbox.includes(create) || this.deleteHeld(create)) return true;
+    // Sent again, it is answered with the copy.
+    if (copy) delete create.refused;
+    else {
+      // The server never takes a deleted id again. The feed may have shown
+      // the copy here, so writes can name it.
+      relink(this.outbox, create.uid, create.id);
+      create.uid = crypto.randomUUID();
+      if (this.outbox.some((e) => e.kind === "task.delete" && (e.id === create.id || e.id === parent))) this.dropCreate(create);
+      else this.outliveParent(create);
+      this.dropGoneTask(parent);
+    }
+    this.snapshot();
+    this.changed();
+    return true;
+  }
+
+  private outliveParent(create: TaskCreate) {
     const { parent_id: _, ...attrs } = create.attrs;
     const known = [...this.subtasks.values()].flat().find((t) => t.id === create.id);
-    const edits = this.outbox.flatMap((e) => (e.kind === "task.update" && e.id === create.id ? [e.attrs] : []));
+    // With no list of the parent's here, only the queue has the subtask's state.
+    const edits = this.outbox.flatMap((e): Partial<Task>[] => {
+      if (!("id" in e) || e.id !== create.id) return [];
+      if (e.kind === "task.update") return [{ ...(!known && e.attrs.scheduled_at !== undefined && { status: e.attrs.scheduled_at ? "planned" : "inbox" }), ...e.attrs }];
+      const status = e.kind === "task.complete" ? "done" : e.kind === "task.wont_do" ? "wont_do" : e.kind === "task.reopen" ? "inbox" : null;
+      return status && !known ? [{ status }] : [];
+    });
     create.attrs = attrs;
     create.refused ??= "The task it was under was deleted";
     this.dropSubtask(create.id);
     this.tasks.set(create.id, Object.assign({ status: "inbox", position: 1e9, tags: [], ...attrs, ...known }, ...edits, { id: create.id, parent_id: null }));
   }
 
-  // Forgets a task that the server no longer has.
+  // Forgets a task that the server no longer has. Its unsent subtasks stay in
+  // its list until settleStray decides about them.
   protected dropGoneTask(id: string) {
-    for (const e of this.outbox) if (e !== this._sending && e.kind === "task.create" && e.attrs.parent_id === id && !this.deletedHere(e.id, id)) this.outliveParent(e);
+    this.parentThere.set(id, false);
+    const unsent = this.unsentUnder([id]);
+    const left = this.subtasks.get(id)?.filter((t) => unsent.includes(t.id));
     this.tasks.delete(id);
     this.dropSubtask(id);
+    if (left?.length) this.subtasks.set(id, left);
   }
 
   // The subtasks of `ids` that the server doesn't have yet.
@@ -452,9 +525,8 @@ export abstract class StoreOutbox extends StoreSync {
 
   // A create the server will not take: the writes queued for the record
   // would name a local id it never had, so they go with it.
-  protected dropCreate(create: Extract<Entry, { uid: string }>) {
-    const ids = madeIds(create);
-    ids.push(...this.unsentUnder(ids));
+  protected dropCreate(create: Extract<Entry, { uid: string }>, subtasks = this.unsentUnder(madeIds(create))) {
+    const ids = [...madeIds(create), ...subtasks];
     this.outbox = this.outbox.filter((e) => e !== create && !("id" in e && ids.includes(e.id)));
     for (const entry of this.outbox) if ("ids" in entry) entry.ids = entry.ids.filter((i) => !ids.includes(i));
   }
@@ -479,8 +551,7 @@ export abstract class StoreOutbox extends StoreSync {
       if ("id" in entry && isLocal(entry.id)) {
         if (this.pages.has(entry.id)) this.dropNote(entry.id);
         this.placeOnToday(entry.id, null);
-        this.tasks.delete(entry.id);
-        this.dropSubtask(entry.id);
+        this.dropGoneTask(entry.id);
         this.pages.delete(entry.id);
         this.projects.delete(entry.id);
         this.routines.delete(entry.id);
@@ -599,10 +670,18 @@ export abstract class StoreOutbox extends StoreSync {
   // again: its new parent's may not be here, and Undo has to see an edit.
   protected keepSubtask(task: Task) {
     if (this.heldBack(task.id)) return;
+    const own = this.unansweredId(task.id);
     for (const [parent, list] of this.subtasks) {
       if (list.some((t) => t.id === task.id)) this.subtasks.set(parent, list.map((t) => (t.id === task.id ? task : t)));
-      else if (parent === task.parent_id) this.subtasks.set(parent, [...list, task]);
+      else if (parent === task.parent_id && !list.some((t) => t.id === own)) this.subtasks.set(parent, [...list, task]);
     }
+  }
+
+  // The id here of the record that the server has as `id`, while the answer to
+  // its create is still out.
+  private unansweredId(id: string) {
+    const create = this.outbox.find((e): e is TaskCreate => e.kind === "task.create" && e.uid === id && e.id !== id);
+    return create?.id;
   }
 
   // Forgets a deleted task as a subtask, and as a parent.
@@ -619,8 +698,8 @@ export abstract class StoreOutbox extends StoreSync {
         const { subtasks } = await this.api.task(parentId);
         // One with a write still waiting keeps the local version.
         const waiting = (this.subtasks.get(parentId) ?? []).filter((t) => this.outbox.some((e) => "id" in e && e.id === t.id));
-        const held = new Set(waiting.map((t) => t.id));
-        this.subtasks.set(parentId, [...subtasks.filter((t) => !held.has(t.id) && !this.heldBack(t.id)), ...waiting]);
+        const held = new Set<string | undefined>(waiting.map((t) => t.id));
+        this.subtasks.set(parentId, [...subtasks.filter((t) => !held.has(t.id) && !held.has(this.unansweredId(t.id)) && !this.heldBack(t.id)), ...waiting]);
         this.snapshot();
       } catch (e) {
         if (!(e instanceof ApiError && e.unreachable)) throw e;

@@ -151,6 +151,8 @@ export abstract class StoreSync extends StoreSession {
     if (this.stale(generation)) return;
     if (this.syncing) return this.refreshLater();
     this.syncing = true;
+    // The lists below don't say that a task was deleted.
+    this.parentThere.clear();
     this.error = null;
     this.changed();
     try {
@@ -372,6 +374,8 @@ export abstract class StoreSync extends StoreSession {
         this._cursor = feed.cursor;
         more = feed.more === true;
       }
+      if (this.strays().length) await this.flush();
+      if (this.stale(generation)) return;
       // The list is not kept between runs, and a restart resumes from the
       // feed, which no longer holds the files added before.
       if (resume || !this.attachments.loaded) void this.attachments.load().catch(() => {});
@@ -481,6 +485,11 @@ export abstract class StoreSync extends StoreSession {
     // edit still asks every few minutes, for what the feed doesn't bring.
     const touchesToday = type !== "FocusSession" && type !== "Notification"
       && (type !== "Page" || change.action === "deleted" || Date.now() - this.todayAt >= TODAY_EVERY);
+    if (type === "Task") {
+      if (record == null || change.action === "deleted") this.parentThere.set(id, false);
+      // Undo of a merge brings a deleted task back under its id.
+      else this.parentThere.delete(id);
+    }
     // A record with a write still waiting keeps the local version; the
     // flush brings the server's answer.
     if (this.heldBack(id) || this.outbox.some((e) => "id" in e && e.id === id)) return false;
