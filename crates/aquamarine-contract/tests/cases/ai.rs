@@ -3070,15 +3070,75 @@ fn task_edit_meanwhile(env: &Env) -> Outcome {
         json!("A task that has subtasks can't be merged into a subtask. Merge the subtask into it"),
     )?;
     apply(without)?.same("/status", json!("applied"))?;
+    let refused = apply(propose(
+        "tasks_merge",
+        json!({ "id": ends, "from": ribbon }),
+    )?)?;
+    refused.same("/status", json!("failed"))?;
+    refused.same(
+        "/error",
+        json!("A task can't be merged into its own subtask. Merge the subtask into it"),
+    )?;
 
-    // A task that was deeper already moves out, and Undo puts it back.
+    // A task that was deeper already moves out, and Undo puts it under the
+    // top task.
     let out = propose("tasks_update", json!({ "id": ends, "parent_id": corner }))?;
     let path = format!("/tasks/{ends}");
     apply(out)?.same("/status", json!("applied"))?;
     ws.get(&path)?.same("/parent_id", json!(corner))?;
-    ws.post(&format!("/ai/actions/{out}/undo"), json!({}))?
-        .same("/status", json!("undone"))?;
-    ws.get(&path)?.same("/parent_id", json!(ribbon))
+    let undo = |id: Uuid| ws.post(&format!("/ai/actions/{id}/undo"), json!({}));
+    undo(out)?.same("/status", json!("undone"))?;
+    ws.get(&path)?.same("/parent_id", json!(corner))?;
+
+    // Undo after the old parent went under another task or was deleted, or the
+    // task got a subtask, leaves no task where no list shows it.
+    let delete = |id: &String| ws.delete(&format!("/tasks/{id}"))?.status(204);
+    for merges in [false, true] {
+        for since in ["nested", "deleted", "subtask"] {
+            let (old, new) = (make("Old", None)?, make("New", None)?);
+            let task = make("Moved", Some(&old))?;
+            let change = if merges {
+                propose("tasks_merge", json!({ "id": new, "from": task }))?
+            } else {
+                propose("tasks_update", json!({ "id": task, "parent_id": new }))?
+            };
+            apply(change)?.same("/status", json!("applied"))?;
+            let want = match since {
+                "nested" => {
+                    let nest = propose("tasks_update", json!({ "id": old, "parent_id": corner }))?;
+                    apply(nest)?.same("/status", json!("applied"))?;
+                    json!(corner)
+                }
+                "deleted" => {
+                    delete(&old)?;
+                    Value::Null
+                }
+                // The merge deleted the task, so nothing can go under it.
+                _ if merges => continue,
+                _ => {
+                    put_under(&make("Late", None)?, &task)?;
+                    Value::Null
+                }
+            };
+            undo(change)?.same("/status", json!("undone"))?;
+            ws.get(&format!("/tasks/{task}"))?
+                .same("/parent_id", want)
+                .map_err(|e| format!("merges {merges}, {since}: {e}"))?;
+        }
+    }
+
+    // Undo locks the old parent and the task in a reorder's order, and sees
+    // that the parent moved while it waited.
+    let (old, task) = super::tasks::ordered(&ws)?;
+    let change = propose(
+        "tasks_update",
+        json!({ "id": task, "parent_id": make("New", None)? }),
+    )?;
+    apply(change)?.same("/status", json!("applied"))?;
+    let nest = super::tasks::lock_then_nest(&task, &corner);
+    meanwhile(env, "tasks", &old, &nest, || undo(change))?.same("/status", json!("undone"))?;
+    ws.get(&format!("/tasks/{task}"))?
+        .same("/parent_id", json!(corner))
 }
 
 /// Undoing a project the assistant made deletes it, unless tasks were put

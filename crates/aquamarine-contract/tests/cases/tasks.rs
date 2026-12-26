@@ -60,8 +60,7 @@ pub const CASES: &[Case] = &[
 ];
 
 pub(super) const HAS_SUBTASKS: &str = "A task that has subtasks can't be put under another task";
-pub(super) const UNDER_SUBTASK: &str =
-    "Parent is itself a subtask, and a subtask can't have subtasks. Use its own parent, or none";
+pub(super) const UNDER_SUBTASK: &str = "Parent is itself a subtask, and a subtask can't have subtasks. Use its own parent, or leave parent_id out";
 
 fn plant(ws: &Workspace) -> Result<String, String> {
     let project = ws.create(
@@ -136,9 +135,31 @@ fn update(env: &Env) -> Outcome {
         .same("/title", json!("Call the bank today"))
 }
 
+/// A task and its subtask, which has the higher id.
+pub(super) fn ordered(ws: &Workspace) -> Result<(String, String), String> {
+    let mut ids = [(); 2].map(|()| uuid::Uuid::new_v4().to_string());
+    ids.sort();
+    let [low, high] = ids;
+    ws.create("/tasks", json!({ "id": low, "title": "Low" }))?;
+    ws.create(
+        "/tasks",
+        json!({ "id": high, "title": "High", "parent_id": low }),
+    )?;
+    Ok((low, high))
+}
+
+/// For `meanwhile`: locks task `next` as well, as a reorder of both would,
+/// and puts the one it holds under `parent`.
+pub(super) fn lock_then_nest(next: &str, parent: &str) -> String {
+    format!(
+        "WITH next AS (SELECT 1 FROM tasks WHERE id = '{next}' FOR UPDATE) \
+         UPDATE tasks SET parent_id = '{parent}' FROM next WHERE id = $1"
+    )
+}
+
 /// Subtasks stay one level deep, also when two changes come at once. The app's
-/// create goes to the top task, where another client's is refused, and a task
-/// that is deeper already can still be edited.
+/// and an extension's create goes to the top task, where another client's is
+/// refused, and a task that is deeper already can still be edited.
 fn one_level(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let make = |title: &str, parent: Option<&String>| {
@@ -162,6 +183,15 @@ fn one_level(env: &Env) -> Outcome {
     let client = ws.scoped(&["write:tasks"])?;
     let body = json!({ "title": "Find the tape", "parent_id": ends });
     let account = ws.account();
+    let extension = super::calendar::extension_session(&ws, "people", &["write:tasks"])?;
+    env.call(
+        "POST",
+        "/tasks",
+        Some(&extension),
+        Some(&account),
+        Body::Json(&body),
+    )?
+    .same("/parent_id", json!(ribbon))?;
     env.call(
         "POST",
         "/tasks",
@@ -183,6 +213,19 @@ fn one_level(env: &Env) -> Outcome {
     if parent_of(&made)? != json!(corner) {
         return Err("a create did not see that its parent moved".into());
     }
+    // A create and a delete lock a task and its subtask in a reorder's order.
+    let (low, high) = ordered(&ws)?;
+    let made = meanwhile(env, "tasks", &low, &lock_then_nest(&high, &corner), || {
+        make("Dust the drawer", Some(&high))
+    })?;
+    if parent_of(&made)? != json!(corner) {
+        return Err("a create did not see that the top task moved".into());
+    }
+    let (low, high) = ordered(&ws)?;
+    meanwhile(env, "tasks", &low, &lock_then_nest(&high, &corner), || {
+        ws.delete(&format!("/tasks/{low}"))
+    })?
+    .status(204)?;
     let label = format!(
         "INSERT INTO tasks (account_id, title, parent_id, created_at, updated_at) \
          VALUES ('{account}', 'Label the jars', $1, now(), now())"
