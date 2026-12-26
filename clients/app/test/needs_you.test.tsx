@@ -2082,6 +2082,25 @@ describe("What AI runs left off", () => {
     expect(undo(at).getAttribute("aria-disabled")).toBeNull();
   });
 
+  it("greys Add while its request runs, also after the tab was left, and sends one request", async () => {
+    let answer!: () => void;
+    const { sent, wrap } = adds(async (send) => {
+      await new Promise<void>((done) => { answer = done; });
+      return send();
+    });
+    const at = await start([left("Call the venue"), left("Print the maps")], {}, wrap);
+    button(at, "Add Call the venue").click();
+    at.remount();
+    heading(at).click();
+    expect(["Add Call the venue", "Add Print the maps"].map((name) => button(at, name).getAttribute("aria-disabled"))).toEqual(["true", null]);
+    button(at, "Add Call the venue").click();
+    await new Promise((done) => setTimeout(done, 20));
+    expect(sent).toHaveLength(1);
+    answer();
+    await vi.waitFor(() => expect(rows(at)).toEqual(["Print the maps Might not be for you Add"]));
+    await vi.waitFor(() => expect(titles(at)).toEqual(["Call the venue"]));
+  });
+
   it("keeps the height of an added row, so the next Add stays where it is", async () => {
     const at = await start([left(LONG), left("Print the maps")]);
     const card = button(at, `Add ${LONG}`).closest<HTMLElement>(".needs-card")!;
@@ -2089,6 +2108,40 @@ describe("What AI runs left off", () => {
     button(at, `Add ${LONG}`).click();
     await vi.waitFor(() => expect(undo(at)).toBeTruthy());
     expect(undo(at).closest<HTMLElement>(".needs-done")!.style.minHeight).toContain("116px");
+  });
+
+  it.each(["after", "during"])("lets go of that height when the pane's width changes %s the Add", async (when) => {
+    const widths: ((width: number) => void)[] = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private read: (entries: object[]) => void) {}
+      observe(el: Element) { if (el.matches("[data-left-off]")) widths.push((width) => this.read([{ contentRect: { width } }])); }
+      unobserve() {}
+      disconnect() {}
+    });
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    let answer!: () => void;
+    const at = await start([left(LONG)], {}, adds(async (send) => {
+      await new Promise<void>((done) => { answer = done; });
+      return send();
+    }).wrap);
+    const resize = (width: number) => widths.forEach((to) => to(width));
+    const height = () => undo(at).closest<HTMLElement>(".needs-done")!.style.minHeight;
+    resize(320);
+    button(at, `Add ${LONG}`).closest<HTMLElement>(".needs-card")!.getBoundingClientRect = () => ({ height: 115 }) as DOMRect;
+    button(at, `Add ${LONG}`).click();
+    if (when === "during") resize(1100);
+    answer();
+    await vi.waitFor(() => expect(undo(at)).toBeTruthy());
+    if (when === "after") {
+      // Its height alone changed, or the pane was hidden.
+      for (const width of [320, 0, 320]) resize(width);
+      await new Promise((done) => requestAnimationFrame(done));
+      expect(height()).toContain("115px");
+      resize(1100);
+      // A change during the callback makes the browser report a resize loop.
+      expect(height()).toContain("115px");
+    }
+    await vi.waitFor(() => expect(height()).not.toContain("115px"));
   });
 
   it("goes by the code of a refusal, and shows the server's words for one without that code", async () => {
@@ -2144,6 +2197,37 @@ describe("What AI runs left off", () => {
     expect(text(section(at))).toBe("Left off");
     at.tab.focus();
     await vi.waitFor(() => expect(section(at)).toBeNull());
+  });
+
+  it("keeps the empty heading through a press elsewhere, so the page moves after the click", async () => {
+    const at = await start([left("Call the venue")]);
+    at.server.state.tasks.push({ id: "t9", title: "Call the venue", status: "inbox", position: 1, tags: [] });
+    button(at, "Add Call the venue").focus();
+    button(at, "Add Call the venue").click();
+    await at.store.refresh();
+    await vi.waitFor(() => expect(document.activeElement).toBe(heading(at)));
+    const settled = () => new Promise((done) => setTimeout(done, 20));
+    fireEvent.mouseDown(at.tab);
+    at.tab.focus();
+    await settled();
+    expect(text(section(at))).toBe("Left off");
+    fireEvent.mouseUp(at.tab);
+    expect(section(at)).toBeTruthy();
+    fireEvent.click(at.tab);
+    await vi.waitFor(() => expect(section(at)).toBeNull());
+    expect(document.activeElement).toBe(at.tab);
+  });
+
+  it("lists an item whose title only a subtask has, also after Undo", async () => {
+    const at = await start([left("Call the venue"), left("Print the maps")]);
+    button(at, "Add Call the venue").click();
+    await vi.waitFor(() => expect(titles(at)).toEqual(["Call the venue"]));
+    at.server.state.tasks.push({ id: "t9", parent_id: "t1", title: "Call the venue", status: "inbox", position: 1, tags: [] });
+    await at.store.refresh();
+    undo(at).click();
+    await vi.waitFor(() => expect(at.server.state.tasks.map((t: { id: string }) => t.id)).not.toContain("t-left-i1"));
+    await vi.waitFor(() => expect(rows(at)).toEqual(["Call the venue Might not be for you Add", "Print the maps Might not be for you Add"]));
+    expect(noted()).toBeNull();
   });
 
   it("keeps the task when it was edited after the add, and says why", async () => {
