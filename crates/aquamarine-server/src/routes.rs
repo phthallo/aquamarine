@@ -222,6 +222,7 @@ pub async fn update_me(
     let mut changes = Changes::new(account);
     onboarding::save(&mut tx, &mut changes, account, &before, &after, true).await?;
     let events = changes.save(&mut tx).await?;
+    ai::member_questions::switched(&mut tx, account, ctx.user.id, &after.preferences).await?;
     let body = me_payload(&mut tx, ctx, &after.preferences).await?;
     tx.commit().await?;
     events.send(&state.pool);

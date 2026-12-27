@@ -6,7 +6,8 @@
 //! journal entry asked for that wait for the member's Run, and the browser
 //! tasks that wait for an answer, which only their Task tab takes. The first
 //! page also has `left_off`, what AI runs chose not to propose, which waits
-//! for nothing and is not counted, and `snoozed`, the cards put off.
+//! for nothing and is not counted, `snoozed`, the cards put off, and
+//! `asked_today`, whether the member's question of the day is taken.
 //! `PUT /needs/snoozes/:key` puts a card off until the next day in the
 //! workspace's timezone, and `DELETE` takes that back. A card put off is in
 //! no list and no count, here and in `/stuck_tasks` and `/follow_ups`.
@@ -25,7 +26,7 @@ use uuid::Uuid;
 
 use super::activity::limit_of;
 use super::ai::change_titles::{self, Change};
-use super::ai::{actions, browser, left_off};
+use super::ai::{actions, browser, left_off, member_questions};
 use super::{live, workflow_notices, workflows};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
@@ -82,6 +83,12 @@ pub(super) fn waiting_sql() -> String {
     )
 }
 
+/// A run `r` whose question is not too old. One whose answer had no room
+/// keeps that answer, so it stays.
+pub(super) fn fresh_sql() -> String {
+    format!("(r.created_at > now() - interval '{QUESTION_DAYS} days' OR r.question ? 'unsaved')")
+}
+
 /// The AI's questions to the member nobody answered or dismissed, by
 /// `ai_runs` row `r`. An answer whose run failed was not read, and a reply
 /// that names another run (`context.answers`) answers that one.
@@ -90,10 +97,11 @@ pub(super) fn question_sql() -> String {
         "r.account_id = $1 AND r.user_id = $2 AND r.status = 'done' \
          AND r.question IS NOT NULL AND r.question <> 'null'::jsonb AND NOT r.context ? 'replay' \
          AND NOT r.question ?| array['dismissed', 'off'] \
-         AND r.created_at > now() - interval '{QUESTION_DAYS} days' \
+         AND {} \
          AND NOT EXISTS (SELECT 1 FROM ai_runs later WHERE later.conversation_id = r.conversation_id \
            AND later.created_at > r.created_at AND later.status <> 'failed' \
-           AND COALESCE(later.context ->> 'answers', r.id::text) = r.id::text)"
+           AND COALESCE(later.context ->> 'answers', r.id::text) = r.id::text)",
+        fresh_sql()
     )
 }
 
@@ -354,6 +362,7 @@ async fn index(
     if after.is_none() {
         tidy(&mut conn, ctx.account.id, ctx.user.id, ctx.zone).await?;
     }
+    let of_member = member_questions::waiting(&mut conn, ctx.account.id, ctx.user.id).await?;
     let count = count(&mut conn, ctx.account.id, ctx.user.id, ctx.zone).await?;
     let today = time::today(ctx.zone);
     let changes_awake = awake_sql("changes", "COALESCE(a.ai_run_id, a.burst_id, a.id)", today);
@@ -472,6 +481,10 @@ async fn index(
                 .try_get::<Option<Value>, _>("question")?
                 .unwrap_or_default();
             item["question"] = json!({ "text": asked.get("text"), "options": asked.get("options"), "goal_id": asked.get("goal") });
+            if let Some((_, about)) = of_member.as_ref().filter(|(run, _)| *run == id) {
+                item["question"]["about"] = about.clone();
+                item["question"]["unsaved"] = json!(asked.get("unsaved"));
+            }
             // One the capture box's run asked, which that box answers.
             item["capture"] = json!(asked.get("capture"));
             item["conversation_id"] = json!(
@@ -488,6 +501,8 @@ async fn index(
     if after.is_none() {
         page["left_off"] =
             Value::Array(left_off::list(&mut conn, ctx.account.id, ctx.user.id, ctx.zone).await?);
+        page["asked_today"] =
+            json!(member_questions::asked_today(&mut conn, ctx.user.id, ctx.zone).await?);
         page["snoozed"] = Value::Array(snoozed(&mut conn, ctx.account.id, ctx.user.id).await?);
     }
     Ok(Json(page))

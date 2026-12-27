@@ -322,7 +322,12 @@ export function openQuestions(store: Store): AiRun[] {
 
 // A question a workflow or agent run asked, which no thread on this device
 // holds; from `GET /needs`. `capture`: the capture box's run asked it.
-export interface RemoteQuestion { id: string; at: string; workflow_name: string | null; capture?: boolean; question: { text: string; options: string[]; goal_id?: string | null }; conversation_id: string }
+export interface RemoteQuestion { id: string; at: string; workflow_name: string | null; capture?: boolean; question: { text: string; options: string[]; goal_id?: string | null; about?: AskedAbout; unsaved?: Unsaved | null }; conversation_id: string }
+
+// The record a question about the member is about, by its link, as others see
+// it too when `shared`. `unsaved`: an answer there was no room for.
+export interface AskedAbout { ref: string; title: string; shared: boolean }
+export interface Unsaved { text: string; why: string; page: string | null }
 
 // A workflow the server paused after 3 failed runs in a row, with its last
 // run's error; `id` is the workflow's, `agent` the agent's that owns it.
@@ -339,7 +344,7 @@ export interface ToStart { id: string; at: string; workflow_id: string; workflow
 // With the store generation they were fetched in, so another workspace's
 // questions never show. `capped`: workflows the member's monthly token or
 // daily run limit stopped, shaped as paused ones, with the limit's message.
-interface Remote { generation: number; items: RemoteQuestion[]; paused: PausedWorkflow[]; capped: PausedWorkflow[]; browser: BrowserNeed[]; toStart: ToStart[]; leftOff: LeftOffItem[] }
+interface Remote { generation: number; items: RemoteQuestion[]; paused: PausedWorkflow[]; capped: PausedWorkflow[]; browser: BrowserNeed[]; toStart: ToStart[]; leftOff: LeftOffItem[]; askedToday?: boolean | undefined }
 const [remote, setRemote] = createSignal<Remote>({ generation: -1, items: [], paused: [], capped: [], browser: [], toStart: [], leftOff: [] });
 
 // An answer older than the one shown is dropped. One asked for before a
@@ -441,6 +446,13 @@ export function remoteQuestions(store: Store): RemoteQuestion[] {
   return items.filter((q) => !local.has(q.id) && awake(store, laterKey.question(q.id)));
 }
 
+// Whether the AI's question about the member took the one that a day has, so
+// that no extension asks. Undefined until the server has said.
+export function askedToday(store: Store): boolean | undefined {
+  const { generation, askedToday } = remote();
+  return store.stale(generation) ? undefined : !!askedToday;
+}
+
 // Browser tasks that wait for the member's approval or answer.
 export function browserNeeds(store: Store): BrowserNeed[] {
   const { generation, browser } = remote();
@@ -452,13 +464,14 @@ export async function refreshNeeds(store: Store) {
   const generation = store.generation;
   const mine = ++asked;
   try {
-    const page = await store.api.get<{ items: ({ kind: "question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | { kind: "to_start" } & ToStart | { kind: "changes" })[]; left_off?: LeftOffItem[]; snoozed?: { key: string; back_on: string }[] }>("/needs", { limit: "50" });
+    const page = await store.api.get<{ items: ({ kind: "question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | { kind: "to_start" } & ToStart | { kind: "changes" })[]; left_off?: LeftOffItem[]; asked_today?: boolean; snoozed?: { key: string; back_on: string }[] }>("/needs", { limit: "50" });
     if (store.stale(generation) || mine < shown) return;
     shown = mine;
     changes = changes.filter((c) => c.asked >= mine);
     setRemote(changes.reduce<Remote>((all, c) => c.make(all), {
       generation,
       leftOff: page.left_off ?? [],
+      askedToday: page.asked_today,
       browser: page.items.filter((i): i is { kind: "browser" } & BrowserNeed => i.kind === "browser"),
       toStart: page.items.filter((i): i is { kind: "to_start" } & ToStart => i.kind === "to_start"),
       items: page.items.filter((i): i is { kind: "question" } & RemoteQuestion => i.kind === "question"),
@@ -466,6 +479,7 @@ export async function refreshNeeds(store: Store) {
       capped: page.items.filter((i): i is { kind: "capped" } & PausedWorkflow => i.kind === "capped")
     }));
     if (page.snoozed) store.takeSnoozed(page.snoozed);
+    hostFor(store)?.countTray(todayOf(store));
     void store.captureChat.takeAnswers(new Set(remote().items.map((q) => q.id)));
   } catch {
     // Offline or a scoped session: the count leaves these out.

@@ -622,6 +622,12 @@ pub(crate) fn recurring(environment: &str) -> Vec<Recurring> {
             jobs::BROWSER_DUE,
             Every::Minutes(1),
         ),
+        (
+            "member_questions",
+            "Search for questions about members",
+            jobs::MEMBER_QUESTIONS_DUE,
+            Every::HourAt(20),
+        ),
     ];
     let count = match environment {
         "production" => all.len(),

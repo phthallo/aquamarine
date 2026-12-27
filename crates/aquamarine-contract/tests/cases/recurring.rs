@@ -215,7 +215,7 @@ fn told_once(main: &Env) -> Outcome {
     let ws = operator(&env)?;
     env.workspace()?;
     let (jobs, daily) = job(&ws, &env, NAME)?;
-    expect("the jobs of a new server", jobs, 11)?;
+    expect("the jobs of a new server", jobs, 12)?;
     expect("a new job is stopped", &daily["stopped"], &json!(false))?;
     expect(
         "a new job's success",

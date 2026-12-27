@@ -843,6 +843,8 @@ export class Api {
   goalKeeper(goal: string) { return this.get<GoalKeeper>(`/goals/${goal}/keeper`); }
   switchGoalKeeper(goal: string, on: boolean) { return this.put<GoalKeeper>(`/goals/${goal}/keeper`, { on }); }
   answerGoal(goal: string, run_id: string, text: string) { return this.post<null>(`/goals/${goal}/keeper/answers`, { run_id, text }); }
+  answerMemberQuestion(id: string, text: string) { return this.post<{ saved_to: string }>(`/member_questions/${id}/answer`, { text }); }
+  undoMemberAnswer(id: string) { return this.delete<null>(`/member_questions/${id}/answer`); }
   dismissAiQuestion(id: string) { return this.send<null>("POST", `/ai/runs/${id}/dismiss_question`, { keepalive: true }); }
   // A watch for the same url answers the one already there.
   webWatches() { return this.get<WebWatch[]>("/web/watches"); }

@@ -31,6 +31,7 @@ use super::providers::{self, Stored as Provider, anthropic_messages, openai_chat
 use super::references::{
     self, Candidate, Grouped, NEW, ProposedReferences, RECORD, Reference, ReferenceResolver,
 };
+use super::usage::Tokens;
 use super::values::{self, LineValue, Spec};
 use super::{internal, require_ai_enabled};
 use crate::auth::{Controller, Ctx, Rule};
@@ -1553,59 +1554,79 @@ pub(super) fn structured(
     max_tokens: u32,
     cheap: bool,
 ) -> Result<Value, String> {
-    let unreadable = || format!("{} sent an answer that could not be read.", provider.name());
-    if provider.kind() == "anthropic" {
-        let mut output = json!({ "format": { "type": "json_schema", "schema": schema } });
-        if cheap {
-            output["effort"] = json!("low");
+    structured_counted(provider, system, user, name, schema, max_tokens, cheap).0
+}
+
+/// [`structured`], with the tokens that the provider reported.
+pub(super) fn structured_counted(
+    provider: &Provider,
+    system: &str,
+    user: String,
+    name: &str,
+    schema: Value,
+    max_tokens: u32,
+    cheap: bool,
+) -> (Result<Value, String>, Option<Tokens>) {
+    let mut tokens = None;
+    let mut count = |answer: &Value| tokens = Tokens::of(answer);
+    let answer = (|| {
+        let unreadable = || format!("{} sent an answer that could not be read.", provider.name());
+        if provider.kind() == "anthropic" {
+            let mut output = json!({ "format": { "type": "json_schema", "schema": schema } });
+            if cheap {
+                output["effort"] = json!("low");
+            }
+            let body = json!({
+                "model": provider.model(),
+                "max_tokens": max_tokens,
+                // Cached once it is long enough; the extract prompt is.
+                "system": [{ "type": "text", "text": system, "cache_control": { "type": "ephemeral" } }],
+                "messages": [{ "role": "user", "content": user }],
+                "output_config": output,
+            });
+            let message = anthropic_messages(provider, &body)?;
+            count(&message);
+            match message.get("stop_reason").and_then(Value::as_str) {
+                Some("refusal") => return Err("The model declined to do that.".into()),
+                Some("max_tokens") => return Err(unreadable()),
+                _ => {}
+            }
+            let text = message
+                .get("content")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .find(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+                .and_then(|b| b.get("text"))
+                .map(params::to_s)
+                .unwrap_or_default();
+            serde_json::from_str(&text).map_err(|_| unreadable())
+        } else {
+            let body = json!({
+                "model": provider.model(),
+                "max_tokens": max_tokens,
+                "messages": [
+                    { "role": "system", "content": system },
+                    { "role": "user", "content": user },
+                ],
+                "tools": [{ "type": "function", "function": {
+                    "name": name, "description": "Give the answer.", "parameters": schema,
+                } }],
+                "tool_choice": { "type": "function", "function": { "name": name } },
+            });
+            let answer = openai_chat(provider, &body)?;
+            count(&answer);
+            let arguments = answer
+                .pointer("/choices/0/message/tool_calls/0/function/arguments")
+                .ok_or_else(unreadable)?;
+            match arguments {
+                Value::String(text) => serde_json::from_str(text).map_err(|_| unreadable()),
+                Value::Object(_) => Ok(arguments.clone()),
+                _ => Err(unreadable()),
+            }
         }
-        let body = json!({
-            "model": provider.model(),
-            "max_tokens": max_tokens,
-            // Cached once it is long enough; the extract prompt is.
-            "system": [{ "type": "text", "text": system, "cache_control": { "type": "ephemeral" } }],
-            "messages": [{ "role": "user", "content": user }],
-            "output_config": output,
-        });
-        let message = anthropic_messages(provider, &body)?;
-        match message.get("stop_reason").and_then(Value::as_str) {
-            Some("refusal") => return Err("The model declined to do that.".into()),
-            Some("max_tokens") => return Err(unreadable()),
-            _ => {}
-        }
-        let text = message
-            .get("content")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .find(|b| b.get("type").and_then(Value::as_str) == Some("text"))
-            .and_then(|b| b.get("text"))
-            .map(params::to_s)
-            .unwrap_or_default();
-        serde_json::from_str(&text).map_err(|_| unreadable())
-    } else {
-        let body = json!({
-            "model": provider.model(),
-            "max_tokens": max_tokens,
-            "messages": [
-                { "role": "system", "content": system },
-                { "role": "user", "content": user },
-            ],
-            "tools": [{ "type": "function", "function": {
-                "name": name, "description": "Give the answer.", "parameters": schema,
-            } }],
-            "tool_choice": { "type": "function", "function": { "name": name } },
-        });
-        let answer = openai_chat(provider, &body)?;
-        let arguments = answer
-            .pointer("/choices/0/message/tool_calls/0/function/arguments")
-            .ok_or_else(unreadable)?;
-        match arguments {
-            Value::String(text) => serde_json::from_str(text).map_err(|_| unreadable()),
-            Value::Object(_) => Ok(arguments.clone()),
-            _ => Err(unreadable()),
-        }
-    }
+    })();
+    (answer, tokens)
 }
 
 /// A suggestion as the model gave it, checked against its paragraph:

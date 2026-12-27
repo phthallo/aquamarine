@@ -142,6 +142,11 @@ export function fakeServer(options = {}) {
   const state = {
     /** @type {Record<string, any>} */
     keepers: {},
+    // Answers to questions about the member, by question, as routes/ai/member_questions.rs keeps them.
+    memberAnswers: /** @type {Record<string, string>} */ ({}),
+    answeredNeeds: /** @type {Record<string, any>} */ ({}),
+    memoryFull: options.memoryFull === true,
+    askedToday: false,
     signIn: { github: true, email: true, ...(options.signIn || {}) },
     // GET /settings/sign_in_methods.
     signInMethods: options.signInMethods || null,
@@ -1106,7 +1111,24 @@ export function fakeServer(options = {}) {
     const needKind = { question: "question", to_start: "start", browser: "browser" };
     if (path === "/needs" && method === "GET") {
       const items = state.needs.filter((n) => !putOff(`${needKind[/** @type {keyof typeof needKind} */ (n.kind)]}:${n.id}`));
-      return json({ count: items.length, items, next: null, snoozed: Object.entries(state.snoozed).map(([key, back_on]) => ({ key, back_on })), ...(state.leftOff && { left_off: state.leftOff }) });
+      return json({ count: items.length, items, next: null, snoozed: Object.entries(state.snoozed).map(([key, back_on]) => ({ key, back_on })), asked_today: !!state.askedToday, ...(state.leftOff && { left_off: state.leftOff }) });
+    }
+    const aboutOf = path.match(/^\/member_questions\/([^/]+)\/answer$/);
+    if (aboutOf) {
+      const [, id] = aboutOf;
+      if (method === "DELETE") {
+        delete state.memberAnswers[id];
+        state.needs.push(state.answeredNeeds[id]);
+        return json(null, 204);
+      }
+      const why = "Your Memory note is full.";
+      if (state.memoryFull) return json({ error: why, code: "no_room", page: "m1" }, 409);
+      const need = state.needs.find((/** @type {any} */ n) => n.id === id);
+      if (!need) return json({ error: "This question was already answered or dismissed." }, 409);
+      state.answeredNeeds[id] = need;
+      state.memberAnswers[id] = body.text;
+      state.needs = state.needs.filter((/** @type {any} */ n) => n.id !== id);
+      return json({ saved_to: /\/(task|event)-/.test(need.question.about.ref) ? "Memory" : need.question.about.title });
     }
     const snoozeOf = path.match(/^\/needs\/snoozes\/(.+)$/);
     if (snoozeOf) {
