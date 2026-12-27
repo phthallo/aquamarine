@@ -2261,6 +2261,11 @@ pub(super) async fn summary(
             page(conn, account, &arg("id")).await?,
             quoted(&arg("link"))
         ),
+        "notes_replace_line" if has(super::memory_tidy::REMOVE) => format!(
+            "Remove {} from {}",
+            quoted(&arg("line")),
+            page(conn, account, &arg("id")).await?
+        ),
         "notes_replace_line" => format!(
             "Edit {}: {}",
             page(conn, account, &arg("id")).await?,

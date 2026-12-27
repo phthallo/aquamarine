@@ -93,6 +93,7 @@
         "focus_floor_hours": 6,
         "ask_task_actuals": true,
         "questions_about_me": true,
+        "memory_tidy": false,
         "ai_off_start": "",
         "ai_off_end": ""
       }
