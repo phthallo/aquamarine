@@ -741,6 +741,13 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .vgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; align-items: start; }
 .vcol { background: var(--surface); border-radius: var(--radius-lg); padding: 8px 8px 10px; min-height: 120px; display: flex; flex-direction: column; min-width: 0; }
 .vcol > h2 { padding: 2px 4px 8px; }
+/* A proposed task in the box where it would go, lined up with the cards. */
+.vcards > .ai-pending-group { flex: none; margin: 0; }
+.vcards .task.ai-pending { flex-wrap: wrap; row-gap: 0; padding-inline: 10px; }
+/* Where the title would get less, the buttons go under it. */
+.vcards .ai-pending > .body { flex: 1 1 min(120px, 100% - 30px); }
+.vcards .ai-pending > .ai-decide { margin-left: auto; }
+.vcards .ai-pending .title { font-size: var(--text-base); white-space: normal; overflow-wrap: anywhere; }
 .vcol .vfold { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; border-radius: var(--radius-sm); }
 .vcol .vfold:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .vcol .vfold svg { color: var(--ink-3); align-self: center; }
@@ -830,6 +837,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
   .compact-views .view:is(.view-workload, .view-planner) > .vboard { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .compact-views .view.view-planner > .vboard { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .compact-views .view-planner > .vboard > .vcol:last-child:nth-child(odd) { grid-column: auto / span 2; }
+  .compact-views .view-planner > .vboard > .vcol:last-child:nth-child(9) { grid-column: 1 / -1; }
 }
 @container board (400px <= width < 760px) {
   .compact-views .view-skyline > .vboard { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
@@ -851,7 +859,9 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
   :is(.compact-views, .gview-widget) .vcard .vtitle { font-size: var(--text-sm); }
   :is(.compact-views, .gview-widget) .vcard .vtext { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   :is(.compact-views, .gview-widget) .vcard .check-btn { margin-top: 0; }
-  :is(.compact-views, .gview-widget) .vcol :is(.vmeta, .vextra, .vnone) { display: none; }
+  .compact-views .vcards .task.ai-pending { min-height: 0; padding: 2px 6px; }
+  .compact-views .vcards .ai-pending .title { font-size: var(--text-sm); }
+  :is(.compact-views, .gview-widget) .vcol :is(.vmeta, .vextra, .vnone, .ai-pending .meta) { display: none; }
 }
 /* A narrow box: wider cards with smaller titles, so a long word is not broken in two. */
 @container box (width < 180px) {

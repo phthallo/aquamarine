@@ -19,12 +19,15 @@ import { marks } from "./ai_marks";
 
 export { hovered, marks, setHovered } from "./ai_marks";
 
+// Whether `el` is drawn: a box in a tile that is too small hides its cards.
+export const isDrawn = (el: HTMLElement) => el.checkVisibility?.() !== false;
+
 // Scrolls to the action's marker, or its record's row, and flashes it.
 // Answers false when neither is on screen.
 export function revealOnScreen(action: AiAction, root: ParentNode = document) {
   const target = targetOf(action);
   // Not the answer card's own copy, which sits inside the page.
-  const onPage = (selector: string) => [...root.querySelectorAll<HTMLElement>(`.content ${selector}`)].find((el) => !el.closest("[data-ai-ui]")) ?? null;
+  const onPage = (selector: string) => [...root.querySelectorAll<HTMLElement>(`.content ${selector}`)].find((el) => !el.closest("[data-ai-ui]") && isDrawn(el)) ?? null;
   const el = onPage(`[data-ai-action="${action.id}"]`) || (target ? onPage(`[data-ref="${target.kind}:${target.id}"]`) : null);
   if (!el) return false;
   el.scrollIntoView?.({ block: "nearest" });

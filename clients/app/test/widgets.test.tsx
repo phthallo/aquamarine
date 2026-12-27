@@ -417,6 +417,14 @@ describe("task list widget", () => {
 
   // A workspace with no timezone preference reads it as "", which once threw
   // in the simple view and left the widget empty after the switch.
+  // The tile's CSS gives its height to a view that is a child of its box.
+  it.each(["list", "kanban", "grid", "planner", "skyline", "stream", "workload", "matrix", "calendar"])("gives the tile's height to %s", async (view) => {
+    const tasks = [{ id: "t1", title: "Dig", status: "inbox", position: 1, tags: [] }];
+    const { container, done } = await mountWidget("tasks", { tasks }, { detailed: true, view }, "full");
+    await vi.waitFor(() => expect(container.querySelector(".compact-views > .view")).not.toBeNull());
+    done();
+  });
+
   it("keeps its rows when switched to the detailed view and back, with no timezone set", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
     const { container, head, done } = await mountWidget("tasks", { tasks: [
