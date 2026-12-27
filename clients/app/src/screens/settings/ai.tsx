@@ -20,7 +20,7 @@ import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_poli
 import { saveSums, sumsOn } from "../../line_values/setting";
 import { refreshNeeds } from "../../needs";
 import { handwritingOn, saveHandwriting } from "../../ink/setting";
-import { costText, NOT_ALL_REPORTED } from "../../agents";
+import { aboutCost, NOT_ALL_REPORTED } from "../../agents";
 import { fitText } from "~/lib/fit_text";
 import { checkFields } from "~/ui/check_fields";
 
@@ -246,7 +246,7 @@ function QuestionsAboutYou(props: { store: Store; enabled: boolean }) {
 
 // The most that one pass uses (SENT_TOKENS and ANSWER_TOKENS in
 // routes/ai/memory_tidy.rs).
-const MEMORY_TIDY = { counted_tokens: 8000, output_tokens: 2000, unreported: false };
+const MEMORY_TIDY = { counted: 8000, output: 2000 };
 
 function MemoryTidyUps(props: { store: Store; enabled: boolean }) {
   const store = useStore(props.store);
@@ -257,11 +257,12 @@ function MemoryTidyUps(props: { store: Store; enabled: boolean }) {
   const hint = () => {
     if (sealed()) return "Off because your notes are encrypted.";
     if (alone() === false) return "Off because this workspace has other members.";
-    return `At most once a day, up to ${costText(MEMORY_TIDY, store().preferences)}.`;
+    const cost = aboutCost(MEMORY_TIDY.counted, MEMORY_TIDY.output, store().preferences);
+    return `Once a night at most${cost && `${cost} each time`}.`;
   };
   return (
     <SwitchRow id={`pref-${key}`} label={label} disabled={!usable()} checked={usable() && store().preferences[key] === true}
-      title={props.enabled ? "Suggests in Needs you which lines of your Memory note to remove or change." : NEEDS_AI} hint={hint()}
+      title={props.enabled ? "Sends lines of your Memory note and of your newer notes to your model, and suggests what to change." : NEEDS_AI} hint={hint()}
       onChange={(on) => attempt(() => props.store.updatePreferences({ [key]: on }))} />
   );
 }

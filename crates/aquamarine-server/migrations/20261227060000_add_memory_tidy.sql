@@ -9,6 +9,7 @@ ALTER TABLE memberships
   ADD COLUMN memory_dismissed text[] NOT NULL DEFAULT '{}';
 
 -- What a change to the note was suggested from: `key`, the digest of its line,
--- and for a newer note its id (`note`), `title` and the version read (`seen`).
+-- the headings (`path`) and the text and items (`under`) it stands under, and
+-- for a newer note its id (`note`), `title` and the version read (`seen`).
 ALTER TABLE ai_actions ADD COLUMN memory jsonb;
 CREATE INDEX index_ai_actions_on_memory ON ai_actions (account_id, user_id) WHERE memory IS NOT NULL;

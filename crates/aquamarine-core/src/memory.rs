@@ -536,8 +536,8 @@ fn always_of(sections: &[Section]) -> Always {
 }
 
 /// A line that can be taken out or reworded by itself: no heading, code,
-/// quote, table or checkbox, no part of a wrapped paragraph, and nothing under
-/// it that belongs to it.
+/// quote, table or checkbox, no part of a longer paragraph, nothing under it
+/// that belongs to it, and nothing around it that makes a rule of it.
 pub struct Line<'a> {
     /// As the note has it, without its line ending.
     pub text: &'a str,
@@ -551,10 +551,18 @@ pub struct Line<'a> {
     at: usize,
 }
 
-/// How long a line of a wrapped paragraph is at least.
-const WRAPPED: usize = 50;
-/// The words of a line that says the same under any heading.
-const FULL_WORDS: usize = 5;
+/// Whether `text`, above a line, can make a rule of it. The first word is
+/// enough, as a heading or a lead is often too short to state a rule.
+fn rules_below(text: &str) -> bool {
+    const STARTS: &[&str] = &["avoid", "dont", "must", "no", "not", "only"];
+    let said = plain(&[text]);
+    let words = words(&said);
+    let starts = |first: &String| STARTS.contains(&first.as_str());
+    words.first().is_some_and(starts)
+        || words.starts_with(&["do".into(), "not".into()])
+        || heading_rules(&said).is_some()
+        || states_rule(&said).is_some()
+}
 
 /// The lines of `note` that can be changed one by one, in its order.
 pub fn lines(note: &str) -> Vec<Line<'_>> {
@@ -570,24 +578,23 @@ pub fn lines(note: &str) -> Vec<Line<'_>> {
         |at: usize| !code[at] && !blank(at) && !head(at) && marker(lines[at]).is_none();
     // Whether the text of line `at` goes on in the next one.
     let goes_on = |at: usize| {
-        let text = lines[at].trim_end();
-        at + 1 < lines.len()
-            && !code[at]
-            && !blank(at)
-            && !head(at)
-            && plain_text(at + 1)
-            && (marker(lines[at]).is_some()
-                || length(text) >= WRAPPED && !text.ends_with(['.', '!', '?', ':', ';']))
+        at + 1 < lines.len() && !code[at] && !blank(at) && !head(at) && plain_text(at + 1)
     };
     let mut out = Vec::new();
     let mut above: Vec<(usize, &str)> = Vec::new();
     let mut lead = None;
     let mut items: Vec<(usize, &str)> = Vec::new();
+    // The paragraph or item before, and whether it or the text above the list
+    // makes a rule of what follows. Blank lines don't end that.
+    let mut before = String::new();
+    let (mut after_rule, mut lead_rules) = (false, false);
     for at in from..lines.len() {
         if let Some((_, level, title)) = heads.iter().find(|(line, ..)| *line == at) {
             above.retain(|(other, _)| other < level);
             above.push((*level, title));
             (lead, items) = (None, Vec::new());
+            (after_rule, lead_rules) = (false, false);
+            before.clear();
             continue;
         }
         if code[at] || blank(at) {
@@ -607,6 +614,18 @@ pub fn lines(note: &str) -> Vec<Line<'_>> {
             items.clear();
         }
         let said = plain(&[text]);
+        let ruled = after_rule
+            || lead_rules
+            || above.iter().any(|(_, title)| rules_below(title))
+            || under.iter().any(|text| rules_below(text));
+        before = match at > from && goes_on(at - 1) || !item && indent(at) > 0 {
+            true => format!("{before} {said}"),
+            false => said.clone(),
+        };
+        after_rule = rules_below(&before);
+        if !item || said.ends_with(':') {
+            lead_rules = after_rule || item && lead_rules;
+        }
         let start = text.trim_start();
         let boxes = ["[ ]", "[x]", "[X]"];
         let boxed = marker(text).is_some_and(|(_, end)| {
@@ -621,6 +640,7 @@ pub fn lines(note: &str) -> Vec<Line<'_>> {
             || !said.contains(char::is_alphanumeric)
             || said.ends_with(':')
             || owns
+            || ruled
             || goes_on(at)
             || at > from && goes_on(at - 1)
         {
@@ -637,44 +657,29 @@ pub fn lines(note: &str) -> Vec<Line<'_>> {
     out
 }
 
-/// A line that says again what an earlier one says.
-pub struct Repeat<'a> {
-    pub line: Line<'a>,
-    /// The heading that the earlier one is under.
-    pub heading: Option<&'a str>,
-}
-
-/// The last copy of each line that says the same as an earlier one, apart from
-/// case and list marks. A short line, or an item under a text or another item,
-/// can mean something else in another place, so it is compared only within its
-/// own. A copy that states a rule the rest of the note doesn't is none.
-pub fn repeats(note: &str) -> Vec<Repeat<'_>> {
+/// The last copy of each line that says the same as an earlier one in the same
+/// place, apart from case and list marks. A copy that states a rule the rest of
+/// the note doesn't is none.
+pub fn repeats(note: &str) -> Vec<Line<'_>> {
     let mut all = lines(note);
     let key = |line: &Line| {
         let words: Vec<&str> = line.said.split_whitespace().collect();
         words.join(" ").to_lowercase()
     };
-    let same = |a: &Line, b: &Line| {
-        a.path == b.path && a.under == b.under
-            || a.under.is_empty() && b.under.is_empty() && words(&a.said).len() >= FULL_WORDS
-    };
     let mut found = Vec::new();
     let mut seen = HashSet::new();
     while let Some(line) = all.pop() {
-        if seen.contains(&key(&line)) {
-            continue;
-        }
-        let first = all
-            .iter()
-            .find(|other| key(other) == key(&line) && same(other, &line));
+        let again = |other: &Line| {
+            other.path == line.path && other.under == line.under && key(other) == key(&line)
+        };
         let last = note.lines().enumerate().filter(|(_, l)| *l == line.text);
-        if let Some(first) = first
+        if !seen.contains(&key(&line))
+            && all.iter().any(again)
             && last.last().is_some_and(|(at, _)| at == line.at)
             && without_last(note, line.text).is_some_and(|rest| same_rules(note, &rest))
         {
-            let heading = first.path.last().copied();
             seen.insert(key(&line));
-            found.push(Repeat { line, heading });
+            found.push(line);
         }
     }
     found.reverse();

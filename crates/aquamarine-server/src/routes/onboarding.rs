@@ -691,10 +691,10 @@ async fn remember(
     if !notes_sealed && agent::alone(conn, account).await? {
         let keys = pages::ring(conn, ctx).await?;
         let (id, body) = match agent::memory_note(conn, account).await? {
-            Some((id, body)) if !params::blank(&body) => {
+            Some((id, body, _)) if !params::blank(&body) => {
                 (Some(id), format!("{}\n\n{text}\n", body.trim_end()))
             }
-            Some((id, _)) => (Some(id), format!("{text}\n")),
+            Some((id, ..)) => (Some(id), format!("{text}\n")),
             None => (None, format!("{text}\n")),
         };
         let mut attrs = Map::new();

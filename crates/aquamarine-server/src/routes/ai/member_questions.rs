@@ -448,7 +448,7 @@ async fn known(conn: &mut PgConnection, member: &Member) -> Result<Known, ApiErr
             .fetch_one(&mut *conn)
             .await?;
     Ok(Known {
-        memory: memory.map(|(_, body)| body).unwrap_or_default(),
+        memory: memory.map(|(_, body, _)| body).unwrap_or_default(),
         about_me: settings::about_me(conn, member.user).await?,
         instructions: instructions.unwrap_or_default(),
     })
@@ -513,8 +513,10 @@ struct NoteRow {
 
 /// Whether member `$2` made the row `x.id` themselves, and neither another
 /// member, a service, another app nor a run that read outside text changed it.
-pub(super) const OWN: &str = "EXISTS (SELECT 1 FROM changes c JOIN users me ON me.id = $2 \
-       WHERE c.account_id = $1 AND c.record_id = x.id AND c.origin IS NULL \
+/// The log forgets a change after 90 days (`jobs::session_cleanup`), so only
+/// one that still has the row's creation can tell.
+const OWN: &str = "EXISTS (SELECT 1 FROM changes c JOIN users me ON me.id = $2 \
+       WHERE c.account_id = $1 AND c.record_id = x.id AND c.action = 'created' AND c.origin IS NULL \
        AND c.writer_identity_id = me.identity_id) \
      AND NOT EXISTS (SELECT 1 FROM changes c JOIN users me ON me.id = $2 \
        LEFT JOIN ai_runs r ON r.id = c.run_id \
@@ -524,8 +526,19 @@ pub(super) const OWN: &str = "EXISTS (SELECT 1 FROM changes c JOIN users me ON m
 
 /// Whether the page `x` is no agent's memory note. These are read once, not
 /// once a page.
-pub(super) const NO_AGENTS_MEMORY: &str =
+const NO_AGENTS_MEMORY: &str =
     "x.id NOT IN (SELECT memory_page_id FROM users WHERE memory_page_id IS NOT NULL)";
+
+/// The notes `x` of member `$2` in workspace `$1` that were edited after `$3`:
+/// their own that no other app, service or outside text went into.
+pub(super) fn sources_sql() -> String {
+    format!(
+        "x.account_id = $1 AND x.archived_at IS NULL AND NOT x.template AND NOT x.draft \
+         AND x.kind = 'page' AND x.ciphertext IS NULL AND x.edited_at > $3 \
+         AND btrim(x.body) <> '' AND lower(btrim(x.title)) <> 'memory' \
+         AND {NO_AGENTS_MEMORY} AND {OWN}"
+    )
+}
 
 /// The member's own recent notes, newest first.
 async fn notes(
@@ -535,11 +548,8 @@ async fn notes(
 ) -> Result<Vec<Note>, sqlx::Error> {
     let rows: Vec<NoteRow> = sqlx::query_as(&format!(
         "SELECT left(x.body, {NOTE_CHARS}) AS body, x.title, x.link_titles, x.record_refs FROM pages x \
-         WHERE x.account_id = $1 AND x.archived_at IS NULL AND NOT x.template AND NOT x.draft \
-           AND x.kind = 'page' AND x.ciphertext IS NULL AND x.edited_at > $3 \
-           AND btrim(x.body) <> '' AND lower(btrim(x.title)) <> 'memory' \
-           AND {NO_AGENTS_MEMORY} \
-           AND {OWN} ORDER BY x.edited_at DESC, x.id LIMIT {NOTES}"
+         WHERE {} ORDER BY x.edited_at DESC, x.id LIMIT {NOTES}",
+        sources_sql()
     ))
     .bind(member.account)
     .bind(member.user)
@@ -1642,7 +1652,7 @@ async fn remember(
         }));
     }
     let to = "Memory".to_string();
-    let Some((page, body)) = agent::memory_note(conn, account).await? else {
+    let Some((page, body, _)) = agent::memory_note(conn, account).await? else {
         let folder = pages::system_folder(conn, account, None, changes).await?;
         let mut attrs = Map::new();
         attrs.insert("title".into(), json!("Memory"));

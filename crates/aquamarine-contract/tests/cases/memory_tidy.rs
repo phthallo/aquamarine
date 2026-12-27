@@ -13,8 +13,13 @@ pub const CASES: &[Case] = &[
     case("memory-tidy/sensitive-notes-stay", sensitive_notes),
 ];
 
-const MEMORY: &str = "Sam\r\n\r\n- Prefers trains over flights for work trips\r\n- Works at Acme as a designer\n\n\
-     ## Later\n- Never call before ten\n*  prefers trains over flights for work trips\n\n\n- Plays chess  \n\tlast";
+/// Its last sections have what no pass may send or take out: rules, and lines
+/// with a secret above them.
+const MEMORY: &str = "Sam\r\n\r\n- Prefers trains over flights for work trips\r\n- Works at Acme as a designer\n\
+     *  prefers trains over flights for work trips\n\n\n## Later\n- Never call before ten\n- Plays chess  \n\n\
+     ## Do\n- Ring Acme at the front desk\n\n## Do not\n- Ring Acme at the front desk\n\n\
+     ## Avoid\n- Lunch at Acme by the canal\n\n## Acme door code 4417\n- Acme has a roof garden\n\n\
+     ## Office\n- Acme key: 4417\n  - Acme has a back stair\n\tlast";
 
 /// A member at whose place it is night, with tidy-ups on and a Memory note
 /// that is `days` days old. Answers the note's id.
@@ -83,9 +88,24 @@ fn says_globex(model: &Model) {
 }
 
 /// Accepting takes out the repeated line, or rewords the one that a newer
-/// note contradicts, and every other byte of the note stays.
+/// note contradicts, and every other byte of the note stays. A line that
+/// became a rule since stays too.
 fn one_line(env: &Env) -> Outcome {
     let model = Model::start()?;
+    let (ruled, note) = sam(env, &model, 10)?;
+    ruled.note("Monday", "First week at Globex, I left Acme for good.")?;
+    says_globex(&model);
+    pass(&ruled)?;
+    let changes = waiting(&ruled)?;
+    expect("the changes", &changes, changes.len() == 2)?;
+    let never = MEMORY.replace("- Works at", "## Never\n- Works at");
+    ruled
+        .ws
+        .patch(&format!("/pages/{note}"), json!({ "body": never }))?
+        .status(200)?;
+    decide(&ruled, &changes[1], "apply")?.status(409)?;
+    expect("the rule", ruled.body(&note)?, ruled.body(&note)? == never)?;
+
     let (sam, note) = sam(env, &model, 10)?;
     // A line written today is left alone, and the others are still a week old.
     let fresh = json!({ "body": format!("- Acme painted its front door\n\n{MEMORY}") });
@@ -121,8 +141,9 @@ fn one_line(env: &Env) -> Outcome {
     )
 }
 
-/// No note that touches a sensitive subject anywhere, came from outside or is
-/// no longer the member's own page goes to the model, nor does a secret.
+/// No note that touches a sensitive subject anywhere, came from outside or
+/// can't be told to be the member's own goes to the model, nor does a rule or
+/// a secret.
 fn sensitive_notes(env: &Env) -> Outcome {
     let model = Model::start()?;
     let (sam, _) = sam(env, &model, 10)?;
@@ -137,9 +158,20 @@ fn sensitive_notes(env: &Env) -> Outcome {
     sam.ws
         .post(&format!("/pages/{gone}/archive"), json!({}))?
         .status(200)?;
+    sam.note("Acme wifi key 4417", "Acme has new wifi.")?;
+    let old = sam.note("Six", "Acme was quiet.")?;
+    sam.ws
+        .env
+        .exec(sqlx::query("DELETE FROM changes WHERE record_id::text = $1").bind(old.clone()))?;
+    sam.ws
+        .patch(&format!("/pages/{old}"), json!({ "body": "Acme rang." }))?
+        .status(200)?;
     pass(&sam)?;
     expect("a call", model.prompt(), model.times_asked() == 0)?;
-    sam.note("Five", "Acme moved to the pier.\nAcme door code\n4417")?;
+    sam.note(
+        "Five",
+        "Acme moved to the pier.\nAcme door code\n4417\nAcme lunch, garden, stair, canal",
+    )?;
     sam.ws.env.exec(
         sqlx::query(
             "UPDATE memberships SET memory_checked_on = memory_checked_on - 1 WHERE user_id = $1",
@@ -153,8 +185,19 @@ fn sensitive_notes(env: &Env) -> Outcome {
         "what was sent",
         &prompt,
         sent("Acme moved to the pier")
-            && !["loud", "called", "closes", "hunter2", "bin", "4417"]
-                .into_iter()
-                .any(sent),
+            && ![
+                "loud",
+                "called",
+                "closes",
+                "hunter2",
+                "bin",
+                "4417",
+                "wifi",
+                "rang",
+                "front desk",
+                "by the canal",
+            ]
+            .into_iter()
+            .any(sent),
     )
 }

@@ -1150,11 +1150,11 @@ async fn decide_half<C: Controller>(
     }
     if matches!(step, Step::Apply { .. })
         && proposed
-        && memory_tidy::taken_back(conn, ctx.account.id, action).await?
+        && let Some(why) = memory_tidy::refused(conn, ctx.account.id, action).await?
     {
         set_status(conn, action.id, ActionStatus::Replaced).await?;
         let body = reload(conn, action.id).await?.json(ctx.zone);
-        return Ok(Outcome::Kept(NOTE_READ_STALE.into(), body));
+        return Ok(Outcome::Kept(why.into(), body));
     }
     if matches!(step, Step::Apply { .. })
         && proposed
@@ -2392,7 +2392,7 @@ async fn reopen_action(
     if let Some(why) = goal_keeper::stays_dismissed(conn, whose, zone, goal).await? {
         return Err(Failure::Refused(why.into()));
     }
-    if let Some(why) = memory_tidy::stays_dismissed(conn, account, action).await? {
+    if let Some(why) = memory_tidy::refused(conn, account, action).await? {
         return Err(Failure::Refused(why.into()));
     }
     set_status(conn, action.id, ActionStatus::Proposed).await?;
