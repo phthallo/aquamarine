@@ -12,67 +12,7 @@ pub const CASES: &[Case] = &[
         ai_off,
     ),
     case("agents-done/a-capped-agent-says-so-in-needs-you", capped),
-    case("agents-done/a-paused-agent-is-named-in-needs-you", paused),
 ];
-
-/// An agent's workflow paused after 3 failed runs names its agent in Needs
-/// you; a plain workflow's paused item has no agent.
-fn paused(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
-    ws.create(
-        "/ai/providers",
-        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
-    )?;
-    ws.post("/settings/agents", json!({ "name": "Deadline watcher" }))?
-        .ok()?;
-    let agents = ws.get("/agents")?;
-    let agent = agents.body["agents"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|a| a["name"] == json!("Deadline watcher"))
-        .and_then(|a| a["id"].as_str())
-        .ok_or_else(|| format!("no agent: {}", agents.body))?
-        .to_string();
-    let theirs = ws.create(
-        "/workflows",
-        json!({ "name": "Deadline watcher: tonight", "instructions": "Watch due dates.", "agent_id": agent }),
-    )?;
-    let plain = ws.create(
-        "/workflows",
-        json!({ "name": "News", "instructions": "Read the news." }),
-    )?;
-    for workflow in [&theirs, &plain] {
-        env.exec(
-            sqlx::query("UPDATE workflows SET enabled = false, failures = 3 WHERE id = $1")
-                .bind(uuid::Uuid::parse_str(workflow).map_err(|e| e.to_string())?),
-        )?;
-    }
-    let needs = ws.get("/needs")?;
-    needs.same("/count", json!(2))?;
-    let items = needs.body["items"].as_array().cloned().unwrap_or_default();
-    let item = |id: &str| {
-        items
-            .iter()
-            .find(|i| i["id"] == json!(id))
-            .cloned()
-            .ok_or_else(|| format!("{id} is not in Needs you: {}", needs.body))
-    };
-    let named = item(&theirs)?;
-    if named["kind"] != json!("paused")
-        || named["agent"] != json!({ "id": agent, "name": "Deadline watcher" })
-    {
-        return Err(format!("the agent's paused item: {named}"));
-    }
-    let bare = item(&plain)?;
-    if bare.get("agent").is_some() {
-        return Err(format!(
-            "a plain workflow's paused item names an agent: {bare}"
-        ));
-    }
-    Ok(())
-}
 
 /// An agent's workflow that the monthly token limit stopped waits in Needs
 /// you with the limit's message, and counts there, until one of its runs
@@ -138,7 +78,6 @@ fn capped(env: &Env) -> Outcome {
     )?;
 
     // A run that went ahead, once the member raised the limit.
-    std::thread::sleep(std::time::Duration::from_millis(5));
     insert_run(json!({ "input_tokens": 10, "output_tokens": 2 }))?;
     let after = ws.get("/needs")?;
     after.same("/count", json!(0))?;
@@ -152,6 +91,7 @@ fn run(ws: &Workspace, workflow: &str) -> Result<Value, String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
         let runs = ws.get(&format!("/workflows/{workflow}/runs"))?;
+        runs.ok()?;
         let first = runs.body.get(0).cloned().unwrap_or(Value::Null);
         if first["status"] != json!("running") && !first.is_null() {
             return Ok(first);

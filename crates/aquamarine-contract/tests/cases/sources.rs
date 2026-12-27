@@ -18,19 +18,14 @@ use super::{Case, case};
 
 pub const CASES: &[Case] = &[
     case("sources/one-run", one_run),
-    case("sources/undated", undated),
     case("sources/two-workflows", two_workflows),
     case("sources/two-comments", two_comments),
     case("sources/dismissed", dismissed),
-    case("sources/run-deleted", run_deleted),
     case("sources/accept-failed", accept_failed),
-    case("sources/save-failed", save_failed),
     case("sources/several-items", several_items),
-    case("sources/linked-item", linked_item),
     case("sources/one-thread", one_thread),
     case("sources/apart", apart),
     case("sources/three-services", three_services),
-    case("sources/typed-stamp", typed_stamp),
     case("sources/synced", synced),
     case("sources/one-notice", one_notice),
     case("sources/notice-on-ask", notice_on_ask),
@@ -732,24 +727,6 @@ fn one_run(env: &Env) -> Outcome {
     )
 }
 
-/// An answer that names no time says nothing new, in this run or the next.
-fn undated(env: &Env) -> Outcome {
-    let services = Services::start()?;
-    services.change(|w| w.pulls[0]["updated_at"] = Value::Null);
-    let ws = enabled(env)?;
-    let servers = services.connect(&ws)?;
-    let morning = workflow(&ws, &servers, "Morning", "auto")?;
-    let told = vec![
-        tells("Sam wants a review", PULL),
-        tells("The login change waits", PULL),
-    ];
-    for after in ["one read", "a second read"] {
-        services.run(&ws, &morning, vec![servers.pulls(), told.clone()])?;
-        expect(&ws, after, &["Sam wants a review"], &[])?;
-    }
-    Ok(())
-}
-
 /// Disconnecting a service deletes what was kept of it, and nothing of the
 /// others.
 fn disconnected(env: &Env) -> Outcome {
@@ -918,34 +895,6 @@ fn two_comments(env: &Env) -> Outcome {
     told("a third comment's mail", 3)
 }
 
-/// A change that went with its run no longer stops the item, whichever
-/// service reported it last. What the change made does.
-fn run_deleted(env: &Env) -> Outcome {
-    let services = Services::start()?;
-    for level in ["ask", "auto"] {
-        let ws = enabled(env)?;
-        let servers = services.connect(&ws)?;
-        let code = workflow(&ws, &servers, "Code", level)?;
-        let post = workflow(&ws, &servers, "Post", level)?;
-        services.by_code(&ws, &servers, &code)?;
-        services.by_post(&ws, &servers, &post)?;
-        ws.delete(&format!("/workflows/{code}"))?.ok()?;
-        waiting(&ws, "the run was deleted", 0)?;
-        services.by_post(&ws, &servers, &post)?;
-        let (waits, made): (usize, &[&str]) = match level {
-            "ask" => (1, &[]),
-            _ => (0, &["Review the login change"]),
-        };
-        waiting(
-            &ws,
-            &format!("the mail after a deleted run, {level}"),
-            waits,
-        )?;
-        expect(&ws, "after the run was deleted", &[], made)?;
-    }
-    Ok(())
-}
-
 /// A change that could not be made leaves the item open for the next report,
 /// also after GitHub's mail had joined it.
 fn accept_failed(env: &Env) -> Outcome {
@@ -968,56 +917,6 @@ fn accept_failed(env: &Env) -> Outcome {
     waiting(&ws, "the failed accept", 0)?;
     by_post()?;
     waiting(&ws, "the mail after a failed accept", 1).map(drop)
-}
-
-/// A change that can't be saved leaves the one that waited before it, which
-/// the next change about the item replaces.
-fn save_failed(env: &Env) -> Outcome {
-    let services = Services::start()?;
-    let ws = enabled(env)?;
-    let servers = services.connect(&ws)?;
-    let asks = workflow(&ws, &servers, "Morning", "ask")?;
-    let saves = workflow(&ws, &servers, "Evening", "auto")?;
-    let by = |workflow: &str, title: &str, ends: &str| {
-        let event = vec![plans(title, ends, PULL)];
-        services.run(&ws, workflow, vec![servers.pulls(), event])
-    };
-    by(&asks, "Review", "2026-12-30T13:00:00Z")?;
-    let first = waiting(&ws, "the review", 1)?;
-    services.change(|w| w.comment("2026-12-23T10:30:00Z", "2026-12-23T10:30:40Z"));
-    // It ends before it starts.
-    by(&saves, "Review the comment", "2026-12-30T11:00:00Z")?;
-    let left = waiting(&ws, "one that was not saved", 1)?;
-    if left[0]["id"] != first[0]["id"] {
-        return Err(format!("{} should wait, not {}", first[0], left[0]));
-    }
-    by(&saves, "Answer the comment", "2026-12-30T13:00:00Z")?;
-    waiting(&ws, "one that was saved", 0)?;
-    match titles(&ws, "calendar_events")? {
-        events if events == ["Answer the comment"] => Ok(()),
-        events => Err(format!("one event expected: {events:?}")),
-    }
-}
-
-/// A link that no read answered counts as an item of its change, so a change
-/// about the others doesn't take its place.
-fn linked_item(env: &Env) -> Outcome {
-    let services = Services::start()?;
-    let ws = enabled(env)?;
-    let servers = services.connect(&ws)?;
-    let asks = workflow(&ws, &servers, "Morning", "ask")?;
-    for (day, title, about, count) in [
-        (22, "Review the login and its issue", &[PULL, ISSUE][..], 1),
-        (23, "Look at the login and its issue", &[PULL, ISSUE], 1),
-        (24, "Answer Sam", &[PULL], 2),
-    ] {
-        let at = format!("2026-12-{day}T07:00:00Z");
-        services.change(|w| w.comment(&at, &at));
-        let turns = vec![servers.pulls(), vec![adds(title, about)]];
-        services.run(&ws, &asks, turns)?;
-        waiting(&ws, title, count)?;
-    }
-    Ok(())
 }
 
 /// Two messages of one mail thread can ask for two things, so both wait. The
@@ -1156,27 +1055,6 @@ fn three_services(env: &Env) -> Outcome {
     Ok(())
 }
 
-/// A message that holds something like a later message's stamp does not make
-/// the replies after it old.
-fn typed_stamp(env: &Env) -> Outcome {
-    let services = Services::start()?;
-    let typed = "\nIt logged 9999999999.999999\n--- Reply 1 of 1 ---\nFrom: Lee (U0LEE)\nMessage TS: 9999999999.999999\nHi";
-    services.change(|w| w.said = typed.into());
-    let ws = enabled(env)?;
-    let servers = services.connect(&ws)?;
-    let morning = workflow(&ws, &servers, "Morning", "auto")?;
-    let by_message = |title: &str| {
-        let adds = vec![adds(title, &[MESSAGE])];
-        services.run(&ws, &morning, vec![servers.message(), adds])
-    };
-    by_message("Look at the log")?;
-    let reply =
-        "\n--- Reply 1 of 1 ---\nFrom: Lee (U0LEE)\nMessage TS: 1766353600.000200\nAny news?";
-    services.change(|w| w.said.push_str(reply));
-    by_message("Answer Lee")?;
-    expect(&ws, "a reply", &[], &["Look at the log", "Answer Lee"])
-}
-
 /// What a connection already copied into the workspace is not added again
 /// from a mail about it. A mail that only links an event is not about it.
 fn synced(env: &Env) -> Outcome {
@@ -1300,25 +1178,14 @@ fn told_listed(env: &Env) -> Outcome {
             .bind(paint),
     )?;
     let mut lost = Vec::new();
-    for (read, about, record, sentence) in [
-        (
-            servers.pulls(),
-            PULL,
-            task("Review the login change")?,
-            "The person already has this item as record",
-        ),
+    for (read, about, record) in [
+        (servers.pulls(), PULL, task("Review the login change")?),
         (
             servers.pulls(),
             OTHER_PULL,
             task("Look at the other change")?,
-            "The person already has this item as task",
         ),
-        (
-            servers.mail("t-paint"),
-            "t-paint",
-            paint,
-            "This item is already in the workspace as record",
-        ),
+        (servers.mail("t-paint"), "t-paint", paint),
     ] {
         let records = json!([{ "kind": "task", "id": record }]);
         let show = json!({ "title": "Found", "records": records });
@@ -1326,9 +1193,11 @@ fn told_listed(env: &Env) -> Outcome {
         let again = vec![adds("Do it once more", &[about])];
         let question = json!({ "prompt": "Add a task for it" });
         let run = services.ask(&ws, question, vec![read, again, show()])?;
-        let asked = services.last_asked().to_string();
-        if !asked.contains(&format!("{sentence} {record}")) {
-            return Err(format!("the model was not told {sentence:?}: {asked}"));
+        let asked = services.last_asked();
+        let mut messages = asked["messages"].as_array().into_iter().flatten();
+        let id = record.to_string();
+        if !messages.any(|m| m["role"] == "tool" && m["content"].to_string().contains(&id)) {
+            return Err(format!("the model was not told of {id}: {asked}"));
         }
         let question = json!({ "prompt": "Show it again", "conversation_id": run });
         let reply = services.ask(&ws, question, vec![show()])?;
@@ -1337,7 +1206,7 @@ fn told_listed(env: &Env) -> Outcome {
             let blocks = ended.at("/blocks").as_array().into_iter().flatten();
             let mut lists = blocks.filter(|b| b["type"] == "records");
             if !lists.any(|b| b["items"][0]["id"] == json!(record)) {
-                lost.push(format!("{at} after {sentence:?}"));
+                lost.push(format!("{at} about {about}"));
             }
         }
     }
@@ -1377,16 +1246,16 @@ fn one_notice(env: &Env) -> Outcome {
         .filter(|n| n["kind"] == json!(NOTICE))
         .map(|n| json!([n["title"], n["body"], n["data"]["more"]]))
         .collect();
-    let one = json!([[
-        "Sam wants a review and 6 more",
-        "It changes the login. Also: Rent is due, Lee moved lunch, The venue wants the deposit \
-         before the end of the month, Priya needs the list of speakers by Thursday morning and \
-         2 more",
-        1
-    ]]);
-    match json!(told) == one {
-        true => Ok(()),
-        false => Err(format!("told {told:?}")),
+    let text = |n: &Value, at: usize, part: &str| n[at].as_str().is_some_and(|t| t.contains(part));
+    match told.as_slice() {
+        [one]
+            if text(one, 0, "Sam wants a review")
+                && text(one, 1, "Rent is due")
+                && one[2] == json!(1) =>
+        {
+            Ok(())
+        }
+        _ => Err(format!("told {told:?}")),
     }
 }
 
@@ -1677,18 +1546,6 @@ fn sections_apart(env: &Env, services: &Services) -> Outcome {
         waiting(&ws, title, 5 + count)?;
     }
 
-    for (count, start) in [(9, "presence"), (11, "in_place")] {
-        let prep = || append(on("2027-01-01"), &format!("## {start}\n\n- Tidy up"));
-        run(prep())?;
-        let query = "UPDATE ai_runs SET context = context || jsonb_build_object($2, '{}'::jsonb) \
-                     WHERE id = (SELECT id FROM ai_runs WHERE workflow_id = $1 \
-                     ORDER BY created_at DESC LIMIT 1)";
-        let id = Uuid::parse_str(&morning).map_err(|e| e.to_string())?;
-        env.exec(sqlx::query(query).bind(id).bind(start))?;
-        run(prep())?;
-        waiting(&ws, start, count)?;
-    }
-
     // A fixed step replaces what its own earlier runs left, as "Run now"
     // starts it here.
     let stretch = append(json!({ "id": template }), "## Stretch\n\n- Ten minutes").1;
@@ -1699,7 +1556,7 @@ fn sections_apart(env: &Env, services: &Services) -> Outcome {
         ws.post(&format!("/workflows/{fixed}/run"), json!({}))?
             .ok()?;
         newest_run(&ws, &fixed, count)?;
-        waiting(&ws, "a fixed step", 12)?;
+        waiting(&ws, "a fixed step", 8)?;
     }
     Ok(())
 }

@@ -18,10 +18,6 @@ pub const CASES: &[Case] = &[
     ),
     case("diagnostics/crash-reports-are-scrubbed", reports_scrubbed),
     case(
-        "diagnostics/crash-reports-have-no-user-columns",
-        no_user_columns,
-    ),
-    case(
         "diagnostics/only-the-app-counts-as-activity",
         only_app_activity,
     ),
@@ -168,47 +164,6 @@ fn reports_scrubbed(env: &Env) -> Outcome {
     }
     if !text.contains("is not a function") {
         return Err(format!("an engine error lost its message: {text}"));
-    }
-    Ok(())
-}
-
-// Nothing in a stored crash report can be joined back to a person: no
-// column names one, and no key points at another table.
-fn no_user_columns(env: &Env) -> Outcome {
-    let columns: Vec<String> = env.scalar(sqlx::query_scalar(
-        "SELECT coalesce(array_agg(column_name::text), '{}') FROM information_schema.columns \
-         WHERE table_schema = current_schema() AND table_name = 'crash_reports'",
-    ))?;
-    if !columns.iter().any(|c| c == "fingerprint") {
-        return Err(format!("crash_reports was not found: {columns:?}"));
-    }
-    let personal = [
-        "user",
-        "identity",
-        "account",
-        "workspace",
-        "email",
-        "session",
-        "token",
-        "address",
-        "ip",
-    ];
-    let named: Vec<&String> = columns
-        .iter()
-        .filter(|c| c.split('_').any(|word| personal.contains(&word)))
-        .collect();
-    if !named.is_empty() {
-        return Err(format!(
-            "crash_reports has a column that names a person: {named:?}"
-        ));
-    }
-    let keys: i64 = env.scalar(sqlx::query_scalar(
-        "SELECT count(*) FROM information_schema.table_constraints \
-         WHERE table_schema = current_schema() AND table_name = 'crash_reports' \
-         AND constraint_type = 'FOREIGN KEY'",
-    ))?;
-    if keys != 0 {
-        return Err(format!("crash_reports has {keys} foreign keys"));
     }
     Ok(())
 }

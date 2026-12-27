@@ -344,14 +344,14 @@ fn failure(shown: &Resp) -> String {
 
 /// Whether a call reads or adds to the agent's own memory note, as the server
 /// tells every agent to. No check counts these.
-pub fn on_memory(tool: &str, arguments: &Value, memory: Option<&str>) -> bool {
+fn on_memory(tool: &str, arguments: &Value, memory: Option<&str>) -> bool {
     matches!(tool, "notes_get" | "notes_upsert")
         && memory.is_some_and(|memory| arguments["id"].as_str().map(str::trim) == Some(memory))
 }
 
 /// How many times the model answered, and the tools it called with their
 /// arguments, from a transcript in either provider's format.
-pub fn turns(transcript: &Value) -> (usize, Vec<(String, Value)>) {
+fn turns(transcript: &Value) -> (usize, Vec<(String, Value)>) {
     let mut steps = 0;
     let mut tools = Vec::new();
     let messages = transcript.as_array().into_iter().flatten();

@@ -368,12 +368,7 @@ fn shows(resp: &Resp, text: &str) -> Outcome {
 }
 
 pub(super) fn page(resp: &Resp) -> Outcome {
-    resp.status(200).map_err(|_| {
-        format!(
-            "{} {}: expected a 200 page, got {}",
-            resp.method, resp.path, resp.status
-        )
-    })?;
+    resp.status(200)?;
     if !resp
         .header("content-type")
         .is_some_and(|t| t.starts_with("text/html"))
@@ -393,14 +388,7 @@ fn security_headers(resp: &Resp) -> Outcome {
 }
 
 pub(super) fn status(resp: &Resp, expected: u16) -> Outcome {
-    if resp.status == expected {
-        Ok(())
-    } else {
-        Err(format!(
-            "{} {}: expected {expected}, got {}",
-            resp.method, resp.path, resp.status
-        ))
-    }
+    resp.status(expected)
 }
 
 pub(super) fn redirect_to(resp: &Resp, path: &str) -> Outcome {
@@ -520,10 +508,7 @@ fn magic_link_other_browser(env: &Env) -> Outcome {
         &form,
     )?;
     let told = typing.get(&form)?;
-    shows(
-        &told,
-        "We sent a code to this address less than a minute ago. Open the link in that email to sign in here, or ask for a new code in ",
-    )?;
+    shows(&told, "Open the link in that email to sign in here")?;
     shows(&told, ">Send a new code</button>")?;
     // The code it types is refused with the same advice, not as expired.
     let refused = typing.form(

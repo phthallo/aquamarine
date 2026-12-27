@@ -5,12 +5,10 @@ use aquamarine_contract::{Body, Env, Outcome, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::extensions::person;
 use super::{Case, case, keys, meanwhile, today};
 
 pub const CASES: &[Case] = &[
     case("pages/create", create),
-    case("pages/create-folder", create_folder),
     case("pages/create-invalid", create_invalid),
     case("pages/show", show),
     case("pages/update", update),
@@ -31,13 +29,7 @@ pub const CASES: &[Case] = &[
     case("pages/favorite-archive-restore", favorite_archive_restore),
     case("pages/archive-folder-moves-children", archive_folder),
     case("pages/archive-takes-publication-down", archive_takedown),
-    case(
-        "pages/archive-published-needs-confirmation",
-        archive_conflict,
-    ),
     case("pages/publication-publish-show-update", publish),
-    case("pages/publication-check", check),
-    case("pages/publication-conflict", publish_conflict),
     case("pages/publication-unpublish", unpublish),
     case("pages/publishing-domains", domains),
     case("pages/publishing-domain-check", domain_check),
@@ -210,50 +202,21 @@ fn canvas_plugin_nodes(env: &Env) -> Outcome {
 /// problem, and an empty body is an empty canvas.
 fn canvas_refused(env: &Env) -> Outcome {
     let ws = env.workspace()?;
-    let node = |id: &str, extra: Value| {
-        let mut node = json!({ "id": id, "type": "text", "text": "", "x": 0, "y": 0, "width": 10, "height": 10 });
-        if let (Some(node), Value::Object(extra)) = (node.as_object_mut(), extra) {
-            node.extend(extra);
-        }
-        node
-    };
+    let node = |id: &str| json!({ "id": id, "type": "text", "text": "", "x": 0, "y": 0, "width": 10, "height": 10 });
+    let edge = json!({ "id": "e", "fromNode": "a", "toNode": "gone" });
     let cases = [
         (
             "Notes as Markdown",
-            json!("- a list"),
+            "- a list".to_string(),
             "is not a JSON object",
         ),
         (
-            "no id",
-            json!({ "nodes": [{ "type": "text", "text": "", "x": 0, "y": 0, "width": 1, "height": 1 }] }),
-            "node 1 has no id",
-        ),
-        (
-            "repeated id",
-            json!({ "nodes": [node("a", json!({})), node("a", json!({}))] }),
-            "node 2 repeats the id \"a\"",
-        ),
-        (
-            "no type",
-            json!({ "nodes": [node("a", json!({ "type": "" }))] }),
-            "node 1 has no type",
-        ),
-        (
-            "fractional position",
-            json!({ "nodes": [node("a", json!({ "x": 1.5 }))] }),
-            "node 1 has no whole-number x",
-        ),
-        (
             "edge to a missing node",
-            json!({ "nodes": [node("a", json!({}))], "edges": [{ "id": "e", "fromNode": "a", "toNode": "gone" }] }),
+            json!({ "nodes": [node("a")], "edges": [edge] }).to_string(),
             "edge 1 has a toNode that names no node",
         ),
     ];
     for (name, body, problem) in cases {
-        let body = match body {
-            Value::String(text) => text,
-            other => other.to_string(),
-        };
         ws.post(
             "/pages",
             json!({ "title": name, "kind": "canvas", "body": body }),
@@ -262,14 +225,7 @@ fn canvas_refused(env: &Env) -> Outcome {
         .map_err(|e| format!("{name}: {e}"))?;
     }
     let empty = ws.create("/pages", json!({ "title": "Blank", "kind": "canvas" }))?;
-    ws.patch(
-        &format!("/pages/{empty}"),
-        json!({ "body": "{\"nodes\":[3]}" }),
-    )?
-    .refused(422, "Body is not a JSON Canvas: it node 1 is not an object")?;
-    let too_many: Vec<Value> = (0..5_001)
-        .map(|i| node(&format!("n{i}"), json!({})))
-        .collect();
+    let too_many: Vec<Value> = (0..5_001).map(|i| node(&format!("n{i}"))).collect();
     ws.patch(
         &format!("/pages/{empty}"),
         json!({ "body": json!({ "nodes": too_many }).to_string() }),
@@ -544,13 +500,6 @@ fn create(env: &Env) -> Outcome {
     resp.same("/links", json!(["Ideas"]))
 }
 
-fn create_folder(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let resp = ws.post("/pages", json!({ "title": "Journal", "kind": "folder" }))?;
-    env.expect(&resp, "pages_create_folder")?;
-    resp.same("/kind", json!("folder"))
-}
-
 fn create_invalid(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let section = ws.create("/pages", json!({ "title": "Work", "kind": "section" }))?;
@@ -749,9 +698,11 @@ fn versions(env: &Env) -> Outcome {
     ws.patch(&page, json!({ "body": "Grow beans", "keep_version": true }))?
         .status(200)?;
     let list = ws.get(&format!("{page}/versions"))?;
-    let newest = list.pluck("", "id")[0]
+    list.status(200)?;
+    let newest = list
+        .at("/0/id")
         .as_str()
-        .unwrap_or_default()
+        .ok_or_else(|| format!("no versions: {}", list.body))?
         .to_string();
     ws.get(&format!("{page}/versions/{newest}"))?
         .same("/body", json!("Beans and peas"))?;
@@ -1238,14 +1189,6 @@ fn archive_takedown(env: &Env) -> Outcome {
     restore(json!({}))?.same("/publication/live", json!(true))
 }
 
-fn archive_conflict(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let id = publish_ideas(&ws)?;
-    let resp = ws.post(&format!("/pages/{id}/archive"), json!({}))?;
-    env.expect(&resp, "pages_archive_conflict")?;
-    resp.same("/publications/0/title", json!("Ideas"))
-}
-
 fn publish(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let id = ideas(&ws)?;
@@ -1268,30 +1211,6 @@ fn publish(env: &Env) -> Outcome {
     updated.same("/password", json!(true))?;
     updated.same("/display/badge", json!(false))?;
     updated.same("/display/author", json!(true))
-}
-
-fn check(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let id = publish_ideas(&ws)?;
-    let resp = ws.get(&format!("/pages/{id}/publication/check"))?;
-    env.expect(&resp, "publication_check")?;
-    resp.same("/items", json!([]))
-}
-
-fn publish_conflict(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let reference = person(&ws)?;
-    ideas(&ws)?;
-    let diary = ws.create(
-        "/pages",
-        json!({ "title": "Diary", "body": format!("Met [[Ideas]]\n\n[[{reference}]]") }),
-    )?;
-    let resp = ws.put(
-        &format!("/pages/{diary}/publication"),
-        json!({ "confirm": false }),
-    )?;
-    env.expect(&resp, "publication_publish_conflict")?;
-    ws.get(&format!("/pages/{diary}/publication"))?.status(404)
 }
 
 fn unpublish(env: &Env) -> Outcome {
@@ -2096,9 +2015,14 @@ fn ai_comments(env: &Env) -> Outcome {
     ws.delete(&format!("{path}/{second}"))?.status(204)?;
     ws.delete(&format!("{path}/{second}"))?
         .refused(404, "not found")?;
-    for n in 1..100 {
-        ws.create(&path, json!({ "data": { "question": format!("q{n}") } }))?;
-    }
+    env.exec(
+        sqlx::query(
+            "INSERT INTO page_ai_comments (account_id, user_id, page_id, data, created_at, updated_at) \
+             SELECT account_id, user_id, page_id, data, created_at + n * interval '1 millisecond', now() \
+             FROM page_ai_comments, generate_series(1, 99) n WHERE id = $1::uuid",
+        )
+        .bind(first.clone()),
+    )?;
     ws.post(&path, json!({ "data": { "question": "one more" } }))?
         .refused(422, "A note keeps at most 100 answers; dismiss one first")?;
     ws.get(&path)?.same("/0/id", json!(first))

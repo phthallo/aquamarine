@@ -119,5 +119,5 @@ A year of daily values for one tracker would be 365 records, and a collection ho
 
 ## Open questions and verification
 
-- Kept tests: `clients/app/test/extensions/trackers.test.ts`. It covers one record per month with Undo, the check-in answer table, asking in turn, a weekly goal with its streak, and deleting with Undo. The contract case `extensions/trackers-entities-goals` checks that the manifests register, what the schemas refuse, and the MCP tools.
+- Kept tests: `clients/app/test/extensions/trackers.test.ts`. It covers one record per month with Undo, the check-in answer table, asking in turn, a weekly goal with its streak, and deleting with Undo.
 - Not verified: the check-in answered in the Today screen itself. The test reads the offered rows and answers them through the host.

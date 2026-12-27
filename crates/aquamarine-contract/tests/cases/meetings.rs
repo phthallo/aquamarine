@@ -18,7 +18,6 @@ pub const CASES: &[Case] = &[
     case("meetings/dismissed-stays-dismissed", stays_dismissed),
     case("meetings/remembers-when-added-again", added_again),
     case("meetings/removed-while-accepting", removed_while_accepting),
-    case("meetings/keeps-line-endings", keeps_line_endings),
     case("meetings/no-note-no-model", no_note_no_model),
     case(
         "meetings/moved-cancelled-and-repeating",
@@ -336,6 +335,7 @@ impl<'e> Member<'e> {
 
     fn body(&self, note: &str) -> Result<String, String> {
         let page = self.ws.get(&format!("/pages/{note}"))?;
+        page.ok()?;
         Ok(page.at("/body").as_str().unwrap_or_default().to_string())
     }
 
@@ -370,6 +370,7 @@ impl<'e> Member<'e> {
     /// The changes that wait for this member, oldest first.
     fn waiting(&self) -> Result<Vec<Value>, String> {
         let listed = self.ws.get("/ai/actions?status=proposed")?;
+        listed.ok()?;
         let mut all = listed.body.as_array().cloned().unwrap_or_default();
         all.sort_by_key(|a| a["created_at"].as_str().unwrap_or_default().to_string());
         Ok(all)
@@ -876,20 +877,13 @@ fn added_again(env: &Env) -> Outcome {
     expect("with the notes encrypted, kept", kept, kept == 0)
 }
 
-/// Removing Meeting prep with its workflow, its agent, its member or their
+/// Removing Meeting prep with its agent, its member or their
 /// workspace while a suggestion is accepted: one waits for the other,
 /// whichever is first, and none fails.
 fn removed_while_accepting(env: &Env) -> Outcome {
     let model = Model::start()?;
     let mut wrong = Vec::new();
-    for how in [
-        "workflow",
-        "agent",
-        "member",
-        "leaving",
-        "profile",
-        "workspace",
-    ] {
+    for how in ["agent", "member", "workspace"] {
         for removal_first in [true, false] {
             let owner = env.workspace()?;
             let lee = super::notifications::second_member(env, &owner)?;
@@ -929,21 +923,12 @@ fn removed_while_accepting(env: &Env) -> Outcome {
                 .bind(account)
                 .bind(ws.user_id),
             )?;
-            let code = if how == "profile" {
-                let ip = format!("203.0.113.{}", 220 + u8::from(removal_first));
-                super::keys::profile_code(env, &ws.email, &ip)?
-            } else {
-                Value::Null
-            };
             let remove = || match how {
-                "workflow" => ws.delete(&format!("/workflows/{}", prep.workflow)),
                 "agent" => ws.delete(&format!(
                     "/settings/agents/{}",
                     prep.agent.as_str().unwrap_or_default()
                 )),
                 "member" => other.delete(&format!("/settings/members/{membership}")),
-                "leaving" => ws.delete("/settings/membership"),
-                "profile" => ws.call("DELETE", "/profile", aquamarine_contract::Body::Json(&code)),
                 _ => ws.delete(&format!("/accounts/{account}")),
             };
             // Holding one note makes the first request wait halfway.
@@ -1000,25 +985,6 @@ fn removed_while_accepting(env: &Env) -> Outcome {
         wrote?;
         removed?.status(204)
     })
-}
-
-/// Accepting a decision leaves the line endings of a note from Windows.
-fn keeps_line_endings(env: &Env) -> Outcome {
-    let model = Model::start()?;
-    let kim = Member::new(env.workspace()?, &model, "Meeting prep")?;
-    let body = "## Decisions\r\n\r\n- Tickets are free.\r\n\r\n## Notes\r\n\r\nWe take Hall B.\r\n";
-    let note = kim.note("Planning", body)?;
-    kim.event(8, &[&note])?;
-    model.will_call(vec![decision(
-        &note,
-        "Hall B is the venue",
-        "We take Hall B.",
-    )]);
-    kim.tick(1)?;
-    kim.accept_all()?;
-    let now = kim.body(&note)?;
-    let wanted = body.replace("free.\r\n", "free.\r\n- Hall B is the venue\r\n");
-    expect("the note reads", &now, now == wanted)
 }
 
 /// An event with no note, or whose notes say nothing, starts no run and

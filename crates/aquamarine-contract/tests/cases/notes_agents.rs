@@ -699,6 +699,7 @@ fn run(ws: &Workspace, workflow: &str, count: usize) -> Result<Value, String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
         let runs = ws.get(&format!("/workflows/{workflow}/runs"))?;
+        runs.ok()?;
         let runs = runs.body.as_array().cloned().unwrap_or_default();
         if runs.len() == count && runs[0]["status"] != json!("running") {
             return Ok(runs[0].clone());

@@ -476,8 +476,13 @@ fn lost_connection(env: &Env) -> Outcome {
         // again: the model reads why.
         tab.say(json!({ "type": "result", "action": reading["id"], "ok": false, "error": "interrupted" }))?
             .status(204)?;
-        std::thread::sleep(Duration::from_millis(1500));
-        if requests.lock().unwrap().len() != 3 {
+        let thinking: bool = env.scalar(
+            sqlx::query_scalar(
+                "SELECT state ->> 'thinking' IS NOT NULL FROM browser_tasks WHERE run_id = $1::uuid",
+            )
+            .bind(task.clone()),
+        )?;
+        if thinking || requests.lock().unwrap().len() != 3 {
             return Err("the paused task went on".into());
         }
         tab.say(json!({ "type": "resume" }))?.status(204)?;

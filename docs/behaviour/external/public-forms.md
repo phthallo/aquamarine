@@ -132,6 +132,6 @@ Not applicable.
 ## Open questions and verification
 
 - Picking a subset of fields is possible through the API only.
-- Contract cases `published/form`, `published/form-refusals`, `published/form-schema-changes`, `published/form-changed-while-open`, `published/form-field-kinds-change`, `published/form-earlier-answers`, `published/form-full-of-fields`, `published/form-closed-by-encryption`, `published/form-answers-read-by-ai`, `published/visitor-posts-are-limited`; `cargo test -p aquamarine-server --lib form::`.
+- Contract cases `published/form`, `published/form-refusals`, `published/form-schema-changes`, `published/form-changed-while-open`, `published/form-field-kinds-change`, `published/form-closed-by-encryption`, `published/form-answers-read-by-ai`, `published/visitor-posts-are-limited`; `cargo test -p aquamarine-server --lib form::`.
 
 Verified against Aquamarine commit `6c3276edb` with branch `wp/4.3-public` on top.

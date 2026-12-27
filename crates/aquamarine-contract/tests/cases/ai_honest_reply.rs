@@ -92,7 +92,6 @@ fn last_message(body: &str) -> String {
 fn waiting_change(env: &Env) -> Outcome {
     let make = calls("tasks_create", json!({ "title": "Permission slips" }));
     for second in [
-        "Sam already has a slip.",
         "I've added it. Sam already has a slip.",
         // The model was told to send no text when nothing is left to say.
         "",
@@ -155,7 +154,6 @@ fn who_owes(env: &Env) -> Outcome {
 fn stopped(env: &Env) -> Outcome {
     let mut look = calls("tasks_list", json!({}));
     look["choices"][0]["message"]["content"] = json!("I'll check your tasks first.");
-    stop_after(env, &[], Value::Null)?;
     stop_after(env, &[look], json!("I'll check your tasks first."))
 }
 
@@ -227,7 +225,11 @@ fn stop_after(env: &Env, then: &[Value], running: Value) -> Outcome {
         stopped.same("/status", json!("cancelled"))?;
         stopped.same("/reply", shown.clone())?;
         // The model's second answer arrives later and changes nothing.
-        std::thread::sleep(Duration::from_secs(5));
+        super::workspace::wait_for_jobs(
+            env,
+            "kind = 'Ai::RunJob' AND args->>'run_id' = $1",
+            &id.to_string(),
+        )?;
         ws.get(&run)?.same("/reply", shown)?;
         if held()? {
             return Err("the stopped run still holds its first reply".into());

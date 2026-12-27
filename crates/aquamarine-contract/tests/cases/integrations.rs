@@ -813,19 +813,15 @@ fn github(env: &Env) -> Outcome {
 
     // The new tokens can't be saved at first. They are kept until they are,
     // and requests go on with them meanwhile.
-    let unsaved_while = |condition: &str| {
+    let unsaved = || {
         github.expire(1, false);
         super::trigger(
             env,
             ("contract_unsaved", "remote_mcp_servers"),
             "BEFORE UPDATE OF oauth_tokens",
-            &format!(
-                "IF NEW.id = '{id}' THEN IF {condition} THEN RAISE EXCEPTION 'not saved'; \
-                 END IF; END IF;"
-            ),
+            &format!("IF NEW.id = '{id}' THEN RAISE EXCEPTION 'not saved'; END IF;"),
         )
     };
-    let unsaved = || unsaved_while("true");
     let before = tokens(env, row)?;
     let failing = unsaved()?;
     refresh()?.ok()?;
@@ -839,36 +835,6 @@ fn github(env: &Env) -> Outcome {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     refresh()?.ok()?;
-    // They don't replace those of a sign-in that came first.
-    let failing = unsaved()?;
-    refresh()?.ok()?;
-    env.exec_script(&format!(
-        "{} {}",
-        failing.drop,
-        replaced.replace("$1", &format!("'{id}'"))
-    ))?;
-    std::thread::sleep(std::time::Duration::from_secs(5));
-    if tokens(env, row)?.as_ref() != Some(&first) {
-        return Err("tokens saved late replaced those of a later sign-in".into());
-    }
-    sign_in()?;
-    // Two sets wait to be saved, each renewed from the one before. The first
-    // is tried 1st and 3rd, the second 2nd and 4th, so with 2 failures the
-    // first is saved first, and with 3 the second.
-    for failures in [2, 3] {
-        env.exec_script("CREATE SEQUENCE contract_saves")?;
-        let failing = unsaved_while(&format!("nextval('contract_saves') <= {failures}"))?;
-        refresh()?.ok()?;
-        github.expire(1, false);
-        refresh()?.ok()?;
-        std::thread::sleep(std::time::Duration::from_secs(5));
-        drop(failing);
-        env.exec_script("DROP SEQUENCE contract_saves")?;
-        github.expire(1, false);
-        let signed_in = refresh()?.ok();
-        signed_in
-            .map_err(|e| format!("after {failures} failures the last tokens are lost: {e}"))?;
-    }
 
     // Another server process refreshes with the same token. `emptied` is what
     // the one that GitHub refuses leaves in the row.

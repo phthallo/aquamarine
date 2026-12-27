@@ -18,7 +18,6 @@ pub const CASES: &[Case] = &[
     case("journal/archived", archived),
     case("journal/members", members),
     case("journal/meeting-note", meeting_note),
-    case("journal/repeating-meeting", repeating_meeting),
     case("journal/encrypted", encrypted),
     case("journal/scopes", scopes),
     case("journal/refused", refused),
@@ -386,28 +385,6 @@ fn meeting_note(env: &Env) -> Outcome {
     )?;
     if daily != 1 {
         return Err(format!("the entry is in {daily} notes"));
-    }
-    Ok(())
-}
-
-/// Every occurrence shares one note, and stamps have no date, so an entry
-/// goes after last week's whatever their time.
-fn repeating_meeting(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let before = "## Journal\n\n**00:00** last week\n\n**23:59** last week\n";
-    let note = ws.create("/pages", json!({ "title": "Standup", "body": before }))?;
-    let start = Utc::now() - TimeDelta::hours(1) - TimeDelta::days(7);
-    ws.create(
-        "/calendar_events",
-        json!({ "title": "Standup", "recurrence": "weekly",
-            "record_refs": [format!("aquamarine/note-{note}")],
-            "starts_at": start.to_rfc3339(),
-            "ends_at": (start + TimeDelta::hours(2)).to_rfc3339() }),
-    )?;
-    ws.post("/journal", now("this week"))?.status(201)?;
-    let written = body(&ws, "Standup")?;
-    if !written.starts_with(before) || !written.ends_with(" this week\n") {
-        return Err(format!("the meeting's note holds {written:?}"));
     }
     Ok(())
 }

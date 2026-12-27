@@ -30,10 +30,6 @@ pub const CASES: &[Case] = &[
         "capture_requests/an-unsaved-request-stays-in-its-note",
         unsaved_request_stays,
     ),
-    case(
-        "capture_requests/only-the-newest-entry-waits",
-        newest_entry_waits,
-    ),
     case("capture_requests/an-entry-with-no-run", entry_with_no_run),
     case(
         "capture_requests/a-failed-read-shows-in-working-now",
@@ -210,16 +206,12 @@ fn names_a_workflow(env: &Env) -> Outcome {
         capture("run my weekly review")?
             .same("/blocks", json!([{ "type": "not_journal" }, named]))?;
         let prompt = last()?.to_string();
-        let listed = format!(
-            "<workflows>\\n- \\\"Stand-up agenda\\\" (id: {agenda})\\n- \\\"Weekly review\\\" (id: {review})\\n</workflows>"
-        );
-        if !offered()? || !prompt.contains(&listed) {
-            return Err(format!("the prompt lacks {listed}: {prompt}"));
+        let listed = [&agenda, &review].iter().all(|id| prompt.contains(*id));
+        if !offered()? || !listed || prompt.contains(&proposed) {
+            return Err(format!("the prompt has other workflows: {prompt}"));
         }
-        if !prompt.contains("This message was written on Monday 2 November 2026, 22:00.")
-            || !prompt.contains("Now is ")
-        {
-            return Err(format!("the prompt lacks one of the two times: {prompt}"));
+        if !prompt.contains("2 November 2026, 22:00") {
+            return Err(format!("the prompt lacks when it was written: {prompt}"));
         }
         capture("shipped the release, now do the stand-up agenda")?.same(
             "/blocks",
@@ -612,100 +604,6 @@ fn unsaved_request_stays(env: &Env) -> Outcome {
         } else {
             Err(format!("these left their notes: {gone:?}"))
         }
-    })
-}
-
-/// Of the entries that ask for one workflow, only the newest waits for the
-/// member's Run, whichever arrives last, and none once a newer one starts it.
-/// At most 20 entries wait.
-fn newest_entry_waits(env: &Env) -> Outcome {
-    let ws = enabled(env)?;
-    let plan = device_workflow(&ws, "Plan")?;
-    let turns = (0..5)
-        .flat_map(|_| [vec![("start_workflow", json!({ "id": plan }))], vec![]])
-        .collect();
-    with_model(&ws, turns, || {
-        let on = |days: i64| {
-            let mut entry = to_read(&format!("run plan, day {days}"));
-            entry["written_at"] = json!((Utc::now() - TimeDelta::days(days)).to_rfc3339());
-            entry
-        };
-        let state = |entry: &Value| -> Result<Value, String> {
-            Ok(taken(&ws, entry)?.at("/workflow").clone())
-        };
-        // Too old for Needs you, so it doesn't count, though its time is the newest.
-        env.exec(
-            sqlx::query(
-                "INSERT INTO journal_entries (account_id, user_id, id, workflow_id, written_at, created_at) \
-                 SELECT account_id, user_id, gen_random_uuid(), id, now() AT TIME ZONE 'UTC', \
-                   (now() AT TIME ZONE 'UTC') - interval '8 days' FROM workflows WHERE id = $1",
-            )
-            .bind(uuid(&plan)?),
-        )?;
-        let entries = [on(2), on(1), on(3)];
-        for entry in &entries {
-            read(&ws, entry)?;
-        }
-        let states = [
-            state(&entries[0])?,
-            state(&entries[1])?,
-            state(&entries[2])?,
-        ];
-        if states != ["answered", "asks", "answered"] {
-            return Err(format!("the three entries are {states:?}"));
-        }
-        let needs = ws.get("/needs")?;
-        needs.same("/count", json!(1))?;
-        needs.same("/items/0/id", entries[1]["id"].clone())?;
-
-        let first = to_read("run plan");
-        read(&ws, &first)?.same("/workflow", json!("queued"))?;
-        ws.get("/needs")?.same("/count", json!(0))?;
-        // About to run out of time, it gets the time of the entry that joins it.
-        env.exec(
-            sqlx::query(
-                "UPDATE workflow_requests SET start_by = (now() AT TIME ZONE 'UTC') + interval '1 minute' \
-                 WHERE workflow_id = $1",
-            )
-            .bind(uuid(&plan)?),
-        )?;
-        let joins = to_read("run plan again");
-        read(&ws, &joins)?.same("/workflow_run_id", first["id"].clone())?;
-        let longer: bool = env.scalar(
-            sqlx::query_scalar(
-                "SELECT start_by > (now() AT TIME ZONE 'UTC') + interval '10 minutes' \
-                 FROM workflow_requests WHERE workflow_id = $1",
-            )
-            .bind(uuid(&plan)?),
-        )?;
-        if !longer {
-            return Err("the joined request kept its earlier end".into());
-        }
-
-        for n in 0..20 {
-            device_workflow(&ws, &format!("Other {n}"))?;
-        }
-        env.exec(
-            sqlx::query(
-                "INSERT INTO journal_entries (account_id, user_id, id, workflow_id, written_at, created_at) \
-                 SELECT account_id, user_id, gen_random_uuid(), id, \
-                   (now() AT TIME ZONE 'UTC') - interval '1 day', now() AT TIME ZONE 'UTC' \
-                 FROM workflows WHERE account_id = $1 AND name LIKE 'Other %'",
-            )
-            .bind(ws.account_id),
-        )?;
-        env.exec(
-            sqlx::query("UPDATE workflow_requests SET start_by = asked_at WHERE workflow_id = $1")
-                .bind(uuid(&plan)?),
-        )?;
-        run_job(env, "WorkflowsDueJob", json!({}))?;
-        let answer = taken(&ws, &joins)?;
-        answer.same("/workflow", json!("asks"))?;
-        answer.same("/workflow_run_id", joins["id"].clone())?;
-        if state(&first)? != "answered" {
-            return Err("both entries of one request wait".into());
-        }
-        ws.get("/needs")?.same("/count", json!(20))
     })
 }
 

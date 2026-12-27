@@ -84,5 +84,5 @@ A new record opens its page with "Added <name>". An edit shows "Saved".
 
 ## Open questions and verification
 
-- Kept tests: `clients/app/test/extensions/entities.test.ts`. It covers the `&` and `entity:` reference, other names, saving with people and "part of", what those two fields list, the kind the form opens on, dropping a self reference, the error messages, what a row shows on the right, the page's facts and links, and deleting with Undo. The contract case `extensions/trackers-entities-goals` checks that the manifests register, what the schemas refuse, and the MCP tools.
+- Kept tests: `clients/app/test/extensions/entities.test.ts`. It covers the `&` and `entity:` reference, other names, saving with people and "part of", what those two fields list, the kind the form opens on, dropping a self reference, the error messages, what a row shows on the right, the page's facts and links, and deleting with Undo.
 - Not verified: the "Linked from" list. No kept test renders it, so what it shows for tasks and events comes from the manifest's description only.
