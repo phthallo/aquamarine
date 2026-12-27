@@ -15,6 +15,7 @@ use super::{MINE, Proposal, Run};
 use aquamarine_core::markdown::note_link;
 
 use crate::ApiError;
+use crate::routes::identity::TAGGING_SHOWN;
 
 /// The most notes or tasks a pass compares.
 const READ: i64 = 2000;
@@ -505,10 +506,10 @@ async fn tag_merges(
     now: NaiveDateTime,
 ) -> Result<Vec<Proposal>, ApiError> {
     let (member, account) = by;
-    let rows: Vec<(Uuid, String, i64)> = sqlx::query_as(
+    let rows: Vec<(Uuid, String, i64)> = sqlx::query_as(&format!(
         "SELECT t.id, t.name, count(g.id) FROM tags t LEFT JOIN taggings g ON g.tag_id = t.id \
-         WHERE t.account_id = $1 GROUP BY t.id ORDER BY t.created_at, t.id",
-    )
+         AND {TAGGING_SHOWN} WHERE t.account_id = $1 GROUP BY t.id ORDER BY t.created_at, t.id"
+    ))
     .bind(account)
     .fetch_all(&mut *conn)
     .await?;

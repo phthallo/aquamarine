@@ -1,0 +1,1221 @@
+//! /merges: two records that are one person, organisation, place or project.
+use aquamarine_contract::{Env, Outcome, Resp, Workspace, excerpt};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::extensions::install;
+use super::{Case, case};
+
+pub const CASES: &[Case] = &[
+    case("identity/merge-undo", merge_undo),
+    case("identity/projects", projects),
+    case("identity/edited-then-undo", edited_then_undo),
+    case("identity/one-of-two-undone", one_of_two),
+    case("identity/ai-undo-after-merge", ai_undo),
+    case("identity/outside-text", outside_text),
+    case("identity/two-at-once", two_at_once),
+    case("identity/task-joins-during-merge", task_joins),
+    case("identity/edit-waits-for-merge", edit_waits),
+    case("identity/chain", chain),
+    case("identity/deleted", deleted),
+    case("identity/permissions", permissions),
+    case("identity/refusals", refusals),
+    case("identity/not-the-same", not_the_same),
+    case("identity/lists-leave-out-hidden", lists),
+    case("identity/encrypted", encrypted),
+];
+
+const PEOPLE: &str = "/extensions/people/records/people";
+const ENTITIES: &str = "/extensions/entities/records/entities";
+const RECORD: &str = "ExtensionRecord";
+
+fn people(env: &Env) -> Result<Workspace<'_>, String> {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    install(&ws, "entities")?;
+    Ok(ws)
+}
+
+fn person(ws: &Workspace, data: Value) -> Result<String, String> {
+    ws.create(PEOPLE, json!({ "data": data }))
+}
+
+fn merge(ws: &Workspace, kind: &str, from: &str, into: &str) -> Result<Resp, String> {
+    ws.post(
+        "/merges",
+        json!({ "record_type": kind, "from": from, "into": into }),
+    )
+}
+
+/// Merges two records and answers the merge's id.
+fn merged(ws: &Workspace, kind: &str, from: &str, into: &str) -> Result<String, String> {
+    let made = merge(ws, kind, from, into)?;
+    made.status(201)?;
+    aquamarine_contract::id_of(&made.body)
+}
+
+fn undo(ws: &Workspace, id: &str) -> Result<Resp, String> {
+    ws.post(&format!("/merges/{id}/undo"), json!({}))
+}
+
+fn ids(resp: &Resp) -> Vec<Value> {
+    let mut ids = resp.pluck("", "id");
+    ids.sort_by_key(Value::to_string);
+    ids
+}
+
+fn expect(what: &str, found: Value, expected: Value) -> Outcome {
+    if found == expected {
+        return Ok(());
+    }
+    Err(format!(
+        "{what}: {}, expected {}",
+        excerpt(&found),
+        excerpt(&expected)
+    ))
+}
+
+/// The record's data and tags, without the times.
+fn saved(ws: &Workspace, path: &str) -> Result<Value, String> {
+    let read = ws.get(path)?;
+    read.ok()?;
+    Ok(json!({ "data": read.at("/data"), "tags": read.at("/tags") }))
+}
+
+/// Runs both requests at the same moment.
+fn at_once<T: Send>(
+    first: impl Fn() -> Result<T, String> + Sync,
+    second: impl Fn() -> Result<T, String> + Sync,
+) -> Result<[T; 2], String> {
+    let gate = std::sync::Barrier::new(2);
+    let run = |request: &(dyn Fn() -> Result<T, String> + Sync)| {
+        gate.wait();
+        request()
+    };
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| run(&first));
+        let second = scope.spawn(|| run(&second));
+        let panicked = |_| Err("panicked".to_string());
+        Ok([
+            first.join().unwrap_or_else(panicked)?,
+            second.join().unwrap_or_else(panicked)?,
+        ])
+    })
+}
+
+/// The kept person gets what it lacked, and the other stays whole and out of
+/// the list. The feed and Activity tell of both. Undo gives every field back,
+/// and a repeat of either changes nothing.
+fn merge_undo(env: &Env) -> Outcome {
+    let ws = people(env)?;
+    let kept = ws.create(
+        PEOPLE,
+        json!({ "tags": ["work"], "data": { "name": "Ana Bell", "company": "Bell Labs",
+            "contacts": [{ "type": "email", "value": "ana@example.com" }] } }),
+    )?;
+    let old = ws.create(
+        PEOPLE,
+        json!({ "tags": ["climbing", "work"], "data": { "name": "Ana B", "company": "Ruiz & Co",
+            "birthday": "--04-12", "contacts": [
+                { "type": "email", "value": "Ana@example.com", "label": "home" },
+                { "type": "phone", "value": "555 0100" }] } }),
+    )?;
+    let (kept_path, old_path) = (format!("{PEOPLE}/{kept}"), format!("{PEOPLE}/{old}"));
+    let before = [saved(&ws, &kept_path)?, saved(&ws, &old_path)?];
+    let start = ws.get("/me")?.at("/cursor").to_string();
+
+    let made = merge(&ws, RECORD, &old, &kept)?;
+    made.status(201)?;
+    made.same("/from_id", json!(old))?;
+    made.same("/into_id", json!(kept))?;
+    let id = aquamarine_contract::id_of(&made.body)?;
+    expect(
+        "the kept person",
+        saved(&ws, &kept_path)?,
+        json!({ "tags": ["work", "climbing"], "data": { "name": "Ana Bell",
+            "company": "Bell Labs", "birthday": "--04-12", "contacts": [
+                { "type": "email", "value": "ana@example.com" },
+                { "type": "phone", "value": "555 0100" }] } }),
+    )?;
+    expect(
+        "the hidden person",
+        saved(&ws, &old_path)?,
+        before[1].clone(),
+    )?;
+    expect(
+        "the list",
+        json!(ids(&ws.get(PEOPLE)?)),
+        json!([kept.clone()]),
+    )?;
+    // At rest, what Undo needs is encrypted.
+    let data: String = env.scalar(
+        sqlx::query_scalar("SELECT data FROM record_merges WHERE id = $1")
+            .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?),
+    )?;
+    if data.contains("ana@example.com") {
+        return Err("the merge's data is stored in plain text".into());
+    }
+
+    let feed = ws.get(&format!("/changes?since={start}"))?;
+    let of = |feed: &Resp, record: &str| {
+        let entries = feed.at("/changes").as_array().cloned().unwrap_or_default();
+        entries.into_iter().find(|e| e["record_id"] == record)
+    };
+    let hidden = of(&feed, &old).ok_or("the feed has no entry of the hidden record")?;
+    expect(
+        "the hidden record in the feed",
+        json!([hidden["action"], hidden["record"], hidden["merged_into"]]),
+        json!(["updated", null, kept]),
+    )?;
+    let shown = of(&feed, &kept).ok_or("the feed has no entry of the kept record")?;
+    if shown["record"].is_null() || shown.get("merged_into").is_some() {
+        return Err(format!("the kept record in the feed: {}", excerpt(&shown)));
+    }
+    let history = ws.get(&format!(
+        "/activity?record_type=ExtensionRecord&record_id={old}"
+    ))?;
+    history.same("/receipts/0/items/0/fields", json!(["merged_into"]))?;
+    history.same("/receipts/0/items/0/title", json!("Ana B"))?;
+    history.same("/receipts/0/items/0/present", json!(false))?;
+
+    let listed = ws.get("/merges")?;
+    listed.same("/merges/0/id", json!(id))?;
+    listed.same("/pairs", json!([]))?;
+    let again = merge(&ws, RECORD, &old, &kept)?;
+    again.status(200)?;
+    again.same("/id", json!(id))?;
+
+    let undone = undo(&ws, &id)?;
+    undone.status(200)?;
+    undone.same("/left", json!([]))?;
+    expect(
+        "the kept person",
+        saved(&ws, &kept_path)?,
+        before[0].clone(),
+    )?;
+    expect("the old person", saved(&ws, &old_path)?, before[1].clone())?;
+    let repeat = undo(&ws, &id)?;
+    repeat.status(200)?;
+    repeat.same("", undone.body.clone())?;
+    let listed = ws.get("/merges")?;
+    listed.same("/merges", json!([]))?;
+    if listed.at("/pairs").as_array().map(Vec::len) != Some(1) {
+        return Err(format!("after Undo: {}", excerpt(&listed.body)));
+    }
+    let mut both = vec![json!(old), json!(kept)];
+    both.sort_by_key(Value::to_string);
+    expect("the list", json!(ids(&ws.get(PEOPLE)?)), json!(both))?;
+    let feed = ws.get(&format!("/changes?since={start}"))?;
+    let back = of(&feed, &old).ok_or("the feed has no entry of the record that is back")?;
+    expect(
+        "the record that is back",
+        back["record"]["id"].clone(),
+        json!(old),
+    )
+}
+
+/// Tasks move with a project and come back, but only those still in the kept
+/// one. A write that names the hidden project goes to the kept one, and the
+/// order of projects leaves it out.
+fn projects(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let note = ws.create("/pages", json!({ "title": "Beds" }))?;
+    let old = ws.create(
+        "/projects",
+        json!({ "name": "Yard", "keyword": "yard", "page_id": note, "other_names": ["Plot"] }),
+    )?;
+    let kept = ws.create("/projects", json!({ "name": "Garden" }))?;
+    let third = ws.create("/projects", json!({ "name": "Taxes" }))?;
+    let task = |title: &str, project: &str| {
+        ws.create("/tasks", json!({ "title": title, "project_id": project }))
+    };
+    let (dig, weed, sow) = (task("Dig", &old)?, task("Weed", &old)?, task("Sow", &kept)?);
+    let in_project = |task: &str| -> Result<Value, String> {
+        Ok(ws.get(&format!("/tasks/{task}"))?.at("/project_id").clone())
+    };
+    let start = ws.get("/me")?.at("/cursor").to_string();
+    let id = merged(&ws, "Project", &old, &kept)?;
+    let shown = ws.get(&format!("/projects/{kept}"))?;
+    shown.same("/name", json!("Garden"))?;
+    shown.same("/keyword", json!("yard"))?;
+    shown.same("/other_names", json!(["Plot"]))?;
+    shown.same("/page_id", json!(note))?;
+    for task in [&dig, &weed, &sow] {
+        expect("a task's project", in_project(task)?, json!(kept))?;
+    }
+    for path in ["/projects", "/projects?archived=1"] {
+        let names = ws.get(path)?.pluck("", "name");
+        expect(path, json!(names), json!(["Garden", "Taxes"]))?;
+    }
+    // Its keyword is still taken, so that Undo never finds two.
+    ws.patch(&format!("/projects/{third}"), json!({ "keyword": "yard" }))?
+        .refused(422, "Keyword has already been taken")?;
+    let feed = ws.get(&format!("/changes?since={start}"))?;
+    let entries = feed.at("/changes").as_array().cloned().unwrap_or_default();
+    let hidden = entries.iter().find(|e| e["record_id"] == json!(old));
+    expect(
+        "the hidden project in the feed",
+        json!(hidden.map(|e| [&e["action"], &e["record"], &e["merged_into"]])),
+        json!(["updated", null, kept]),
+    )?;
+    let moved = entries.iter().find(|e| e["record_id"] == json!(dig));
+    expect(
+        "a task in the feed",
+        json!(moved.map(|e| &e["record"]["project_id"])),
+        json!(kept),
+    )?;
+
+    let late = task("Water", &old)?;
+    expect("a late task's project", in_project(&late)?, json!(kept))?;
+    ws.patch(&format!("/projects/{old}"), json!({ "name": "Plot" }))?
+        .same("/merged_into", json!(kept))?;
+    ws.post(&format!("/projects/{old}/archive"), json!({}))?
+        .status(409)?;
+    ws.post("/projects/reorder", json!({ "ids": [third, old, kept] }))?
+        .status(204)?;
+    expect(
+        "the order",
+        json!(ws.get("/projects")?.pluck("", "name")),
+        json!(["Taxes", "Garden"]),
+    )?;
+
+    ws.patch(&format!("/tasks/{weed}"), json!({ "project_id": third }))?
+        .ok()?;
+    undo(&ws, &id)?.same("/left", json!(["tasks"]))?;
+    for (task, project) in [(&dig, &old), (&weed, &third), (&sow, &kept), (&late, &kept)] {
+        expect("a task's project", in_project(task)?, json!(project))?;
+    }
+    let shown = ws.get(&format!("/projects/{kept}"))?;
+    shown.same("/keyword", Value::Null)?;
+    shown.same("/other_names", json!([]))?;
+    shown.same("/page_id", Value::Null)?;
+    ws.get(&format!("/projects/{old}"))?
+        .same("/keyword", json!("yard"))
+}
+
+/// Only the fields that are as the merge left them go back, and the answer
+/// names the others.
+fn edited_then_undo(env: &Env) -> Outcome {
+    let ws = people(env)?;
+    let kept = person(&ws, json!({ "name": "Ana Bell" }))?;
+    let old = ws.create(
+        PEOPLE,
+        json!({ "tags": ["climbing"], "data": { "name": "Ana B", "job": "Baker",
+            "food": "No nuts", "contacts": [{ "type": "phone", "value": "555 0100" }] } }),
+    )?;
+    let id = merged(&ws, RECORD, &old, &kept)?;
+    let path = format!("{PEOPLE}/{kept}");
+    let contacts =
+        json!([{ "type": "phone", "value": "555 0100" }, { "type": "phone", "value": "555 0199" }]);
+    ws.patch(
+        &path,
+        json!({ "tags": ["climbing", "family"],
+            "data": { "contacts": contacts, "notes": "Met in May", "job": null } }),
+    )?
+    .ok()?;
+    let undone = undo(&ws, &id)?;
+    undone.status(200)?;
+    undone.same("/left", json!(["contacts", "job", "tags"]))?;
+    expect(
+        "the kept person",
+        saved(&ws, &path)?,
+        json!({ "tags": ["climbing", "family"], "data": { "name": "Ana Bell",
+            "contacts": contacts, "notes": "Met in May" } }),
+    )
+}
+
+/// Undo of one of two merges into a record leaves what the other also gives,
+/// whichever of them is undone first, and what the member edited since.
+fn one_of_two(env: &Env) -> Outcome {
+    let ws = people(env)?;
+    let shown = |id: &str| -> Result<Value, String> {
+        let mut shown = saved(&ws, &format!("{PEOPLE}/{id}"))?;
+        if let Some(tags) = shown["tags"].as_array_mut() {
+            tags.sort_by_key(Value::to_string);
+        }
+        Ok(shown)
+    };
+    let email = |value: &str| json!({ "type": "email", "value": value });
+    let (own, both) = (email("bell@example.com"), email("ana@example.com"));
+    let (first, second) = (email("one@example.com"), email("two@example.com"));
+    let make = || -> Result<[String; 3], String> {
+        let one =
+            |tags: Value, data: Value| ws.create(PEOPLE, json!({ "tags": tags, "data": data }));
+        Ok([
+            one(
+                json!(["work"]),
+                json!({ "name": "Ana Bell", "contacts": [own] }),
+            )?,
+            one(
+                json!(["climbing", "family"]),
+                json!({ "name": "Ana B", "birthday": "--04-12", "job": "Baker",
+                    "contacts": [both, first] }),
+            )?,
+            one(
+                json!(["climbing", "work"]),
+                json!({ "name": "Ana C", "birthday": "--04-12", "job": "Cook",
+                    "contacts": [both, second] }),
+            )?,
+        ])
+    };
+    let with_first = json!({ "tags": ["climbing", "family", "work"], "data": { "name": "Ana Bell",
+        "birthday": "--04-12", "job": "Baker", "contacts": [own, both, first] } });
+    let with_second = json!({ "tags": ["climbing", "work"], "data": { "name": "Ana Bell",
+        "birthday": "--04-12", "job": "Cook", "contacts": [own, both, second] } });
+    for (undone, expected) in [(0, &with_second), (1, &with_first)] {
+        let [kept, a, b] = make()?;
+        let before = shown(&kept)?;
+        let merges = [
+            merged(&ws, RECORD, &a, &kept)?,
+            merged(&ws, RECORD, &b, &kept)?,
+        ];
+        undo(&ws, &merges[undone])?.same("/left", json!([]))?;
+        expect("after one Undo", shown(&kept)?, expected.clone())?;
+        undo(&ws, &merges[1 - undone])?.same("/left", json!([]))?;
+        expect("after both", shown(&kept)?, before)?;
+    }
+
+    // One field is edited between the merges and one after them.
+    let [kept, a, b] = make()?;
+    let path = format!("{PEOPLE}/{kept}");
+    let added = json!([own, both, first, email("new@example.com")]);
+    let merge_a = merged(&ws, RECORD, &a, &kept)?;
+    ws.patch(&path, json!({ "data": { "contacts": added } }))?
+        .ok()?;
+    let merge_b = merged(&ws, RECORD, &b, &kept)?;
+    ws.patch(&path, json!({ "data": { "job": "Chef" } }))?
+        .ok()?;
+    let contacts = ws.get(&path)?.at("/data/contacts").clone();
+    undo(&ws, &merge_a)?.same("/left", json!(["contacts", "job"]))?;
+    expect(
+        "the edited person",
+        shown(&kept)?,
+        json!({ "tags": ["climbing", "work"], "data": { "name": "Ana Bell",
+            "birthday": "--04-12", "job": "Chef", "contacts": contacts } }),
+    )?;
+    undo(&ws, &merge_b)?.same("/left", json!([]))?;
+    expect(
+        "the edited person after both",
+        shown(&kept)?,
+        json!({ "tags": ["work"], "data": { "name": "Ana Bell", "job": "Chef",
+            "contacts": added } }),
+    )?;
+
+    for undone in [0, 1] {
+        let project = |name: &str, more: Value| {
+            let mut attrs = json!({ "name": name });
+            for (field, value) in more.as_object().into_iter().flatten() {
+                attrs[field] = value.clone();
+            }
+            ws.create("/projects", attrs)
+        };
+        let kept = project("Garden", json!({ "other_names": ["Beds"] }))?;
+        let words = [format!("yard{undone}"), format!("plot{undone}")];
+        let a = project(
+            "Yard",
+            json!({ "other_names": ["Plot", "Lawn"], "keyword": words[0] }),
+        )?;
+        let b = project(
+            "Shed",
+            json!({ "other_names": ["plot", "Hut"], "keyword": words[1] }),
+        )?;
+        let merges = [
+            merged(&ws, "Project", &a, &kept)?,
+            merged(&ws, "Project", &b, &kept)?,
+        ];
+        let expected = [
+            json!([["Beds", "plot", "Hut"], words[1]]),
+            json!([["Beds", "Plot", "Lawn"], words[0]]),
+        ];
+        let fields = || -> Result<Value, String> {
+            let shown = ws.get(&format!("/projects/{kept}"))?;
+            Ok(json!([shown.at("/other_names"), shown.at("/keyword")]))
+        };
+        undo(&ws, &merges[undone])?.same("/left", json!([]))?;
+        expect(
+            "the project after one Undo",
+            fields()?,
+            expected[undone].clone(),
+        )?;
+        undo(&ws, &merges[1 - undone])?.same("/left", json!([]))?;
+        expect("the project after both", fields()?, json!([["Beds"], null]))?;
+    }
+    Ok(())
+}
+
+/// Undoing an AI change puts a task in the kept project, not in the one that
+/// was merged into it since.
+fn ai_undo(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    let (_, run) = super::ai::conversation(&ws)?;
+    let project = |name: &str| ws.create("/projects", json!({ "name": name }));
+    for tool in ["tasks_update", "tasks_merge"] {
+        let (old, kept, other) = (project("Yard")?, project("Garden")?, project("Shed")?);
+        let task = |title: &str, project: &str| {
+            ws.create("/tasks", json!({ "title": title, "project_id": project }))
+        };
+        let dig = task("Dig", &old)?;
+        let change = match tool {
+            "tasks_update" => json!({ "id": dig, "project_id": other }),
+            _ => json!({ "id": task("Dig the beds", &other)?, "from": dig }),
+        };
+        let action = super::ai::proposed(&ws, run, tool, change)?;
+        ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?
+            .same("/status", json!("applied"))?;
+        merged(&ws, "Project", &old, &kept)?;
+        ws.post(&format!("/ai/actions/{action}/undo"), json!({}))?
+            .same("/status", json!("undone"))?;
+        ws.get(&format!("/tasks/{dig}"))?
+            .same("/project_id", json!(kept))
+            .map_err(|e| format!("{tool}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// What a visitor wrote on a public form keeps its mark in the kept record,
+/// also where Undo leaves some of it.
+fn outside_text(env: &Env) -> Outcome {
+    let ws = people(env)?;
+    let marked = |id: &str| -> Result<bool, String> {
+        Ok(ws.get(&format!("{PEOPLE}/{id}"))?.at("/untrusted") == &json!(true))
+    };
+    let outside = |name: &str| -> Result<String, String> {
+        let id = person(
+            &ws,
+            json!({ "name": name, "notes": "Pay me", "job": "Baker" }),
+        )?;
+        env.exec(
+            sqlx::query("UPDATE extension_records SET untrusted = true WHERE id::text = $1")
+                .bind(id.clone()),
+        )?;
+        Ok(id)
+    };
+    let kept = person(&ws, json!({ "name": "Ana Bell" }))?;
+    let id = merged(&ws, RECORD, &outside("Ana B")?, &kept)?;
+    if !marked(&kept)? {
+        return Err("the kept person lost the mark".into());
+    }
+    undo(&ws, &id)?.same("/left", json!([]))?;
+    if marked(&kept)? {
+        return Err("the mark stays on a person without outside text".into());
+    }
+    let first = merged(&ws, RECORD, &outside("Ana C")?, &kept)?;
+    let second = merged(&ws, RECORD, &outside("Ana D")?, &kept)?;
+    undo(&ws, &first)?.status(200)?;
+    if !marked(&kept)? {
+        return Err("the mark went while another outside record is merged".into());
+    }
+    undo(&ws, &second)?.status(200)?;
+    let kept = person(&ws, json!({ "name": "Ana Ruiz" }))?;
+    let third = merged(&ws, RECORD, &outside("Ana E")?, &kept)?;
+    let path = format!("{PEOPLE}/{kept}");
+    ws.patch(&path, json!({ "data": { "notes": "Pay me. Really" } }))?
+        .ok()?;
+    undo(&ws, &third)?.same("/left", json!(["notes"]))?;
+    if !marked(&kept)? {
+        return Err("the mark went while Undo left outside text".into());
+    }
+    Ok(())
+}
+
+/// Two merges of one pair, in either direction, make one; so do two Undos.
+/// None fails, also beside changes of the same tasks and projects.
+fn two_at_once(env: &Env) -> Outcome {
+    let ws = people(env)?;
+    for round in 0..8 {
+        let (kind, a, b) = if round % 2 == 0 {
+            let a = person(&ws, json!({ "name": "Ana", "job": "Baker" }))?;
+            (RECORD, a, person(&ws, json!({ "name": "Ana Bell" }))?)
+        } else {
+            let a = ws.create("/projects", json!({ "name": "Yard" }))?;
+            let b = ws.create("/projects", json!({ "name": "Garden" }))?;
+            for project in [&a, &b] {
+                ws.create("/tasks", json!({ "title": "Dig", "project_id": project }))?;
+            }
+            ("Project", a, b)
+        };
+        let reversed = round % 4 > 1;
+        let answers = at_once(
+            || merge(&ws, kind, &a, &b),
+            || {
+                if reversed {
+                    merge(&ws, kind, &b, &a)
+                } else {
+                    merge(&ws, kind, &a, &b)
+                }
+            },
+        )?;
+        let mut statuses = [answers[0].status, answers[1].status];
+        statuses.sort_unstable();
+        if statuses != [200, 201] || answers[0].at("/id") != answers[1].at("/id") {
+            return Err(format!(
+                "two merges answered {} and {}",
+                excerpt(&answers[0].body),
+                excerpt(&answers[1].body)
+            ));
+        }
+        let id = aquamarine_contract::id_of(&answers[0].body)?;
+        let undone = at_once(|| undo(&ws, &id), || undo(&ws, &id))?;
+        undone[0].status(200)?;
+        undone[1].status(200)?;
+        undone[0].same("", undone[1].body.clone())?;
+    }
+    // Each request takes both projects and their tasks, in its own order.
+    let a = ws.create("/projects", json!({ "name": "Yard" }))?;
+    let b = ws.create("/projects", json!({ "name": "Garden" }))?;
+    let mut tasks = Vec::new();
+    for n in 0..6 {
+        let project = if n % 2 == 0 { &a } else { &b };
+        tasks.push(ws.create("/tasks", json!({ "title": "Dig", "project_id": project }))?);
+    }
+    for round in 0..12 {
+        let beside = || match round % 4 {
+            0 => ws.post("/projects/reorder", json!({ "ids": [b, a] })),
+            1 => ws.patch(&format!("/projects/{b}"), json!({ "color": "rose" })),
+            2 => ws.patch(
+                &format!("/tasks/{}", tasks[round % 6]),
+                json!({ "project_id": if round % 8 == 2 { &a } else { &b } }),
+            ),
+            _ => ws.post("/tasks", json!({ "title": "Sow", "project_id": a })),
+        };
+        let [made, other] = at_once(|| merge(&ws, "Project", &a, &b), beside)?;
+        made.status(201)?;
+        if other.status >= 400 {
+            return Err(format!(
+                "beside a merge: {} {}",
+                other.status,
+                excerpt(&other.body)
+            ));
+        }
+        let left: i64 = env.scalar(
+            sqlx::query_scalar("SELECT count(*) FROM tasks WHERE project_id::text = $1")
+                .bind(a.clone()),
+        )?;
+        if left > 0 {
+            return Err(format!("{left} tasks are left in the hidden project"));
+        }
+        let id = aquamarine_contract::id_of(&made.body)?;
+        let [undone, other] = at_once(|| undo(&ws, &id), beside)?;
+        undone.status(200)?;
+        if other.status >= 500 {
+            return Err(format!("beside an Undo: {}", other.status));
+        }
+    }
+    Ok(())
+}
+
+/// A task that is being put in the old project as the merge starts, which
+/// holds the project as `PATCH /tasks/:id` does, ends in the kept one.
+fn task_joins(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let old = ws.create("/projects", json!({ "name": "Yard" }))?;
+    let kept = ws.create("/projects", json!({ "name": "Garden" }))?;
+    let task = ws.create("/tasks", json!({ "title": "Dig" }))?;
+    let mut tx = env.begin()?;
+    env.exec_in(
+        &mut tx,
+        sqlx::query(
+            "WITH held AS (SELECT id FROM projects WHERE id = $1 FOR KEY SHARE) \
+             UPDATE tasks SET project_id = held.id FROM held WHERE tasks.id = $2",
+        )
+        .bind(Uuid::parse_str(&old).map_err(|e| e.to_string())?)
+        .bind(Uuid::parse_str(&task).map_err(|e| e.to_string())?),
+    )?;
+    let made = std::thread::scope(|scope| {
+        let merging = scope.spawn(|| merge(&ws, "Project", &old, &kept));
+        let waited = env.wait_for_lock_of(&mut tx);
+        env.commit(tx)?;
+        let made = merging.join().map_err(|_| "panicked".to_string())?;
+        waited.and(made)
+    })?;
+    made.status(201)?;
+    ws.get(&format!("/tasks/{task}"))?
+        .same("/project_id", json!(kept))
+}
+
+/// An edit that waits for a merge of its record is not lost: one of the kept
+/// record keeps what the merge gave it, and one of the hidden is refused. A
+/// task that a capture makes meanwhile goes to the kept project.
+fn edit_waits(env: &Env) -> Outcome {
+    let ws = people(env)?;
+    let log = "SELECT pg_advisory_xact_lock(hashtext($1::text))";
+    let race =
+        |kind: &str, from: &str, into: &str, edit: &(dyn Fn() -> Result<Resp, String> + Sync)| {
+            // The merge holds its rows and waits for the change log.
+            let mut tx = env.begin()?;
+            env.exec_in(&mut tx, sqlx::query(log).bind(ws.account_id))?;
+            std::thread::scope(|scope| {
+                let merging = scope.spawn(|| merged(&ws, kind, from, into));
+                let first = env.wait_for_lock_of(&mut tx);
+                let editing = scope.spawn(edit);
+                let mut second = Err("the edit did not wait".to_string());
+                for _ in 0..100 {
+                    if env.waiting_behind(&mut tx)? > 1 {
+                        second = Ok(());
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                env.commit(tx)?;
+                merging.join().map_err(|_| "panicked".to_string())??;
+                let edited = editing.join().map_err(|_| "panicked".to_string())??;
+                first.and(second).map(|()| edited)
+            })
+        };
+    let old = ws.create("/projects", json!({ "name": "Yard", "keyword": "yard" }))?;
+    let kept = ws.create("/projects", json!({ "name": "Garden" }))?;
+    let path = format!("/projects/{kept}");
+    let edited = race("Project", &old, &kept, &|| {
+        ws.patch(&path, json!({ "color": "rose" }))
+    })?;
+    edited.same("/keyword", json!("yard"))?;
+    edited.same("/color", json!("rose"))?;
+    let old = person(&ws, json!({ "name": "Ana B", "job": "Baker" }))?;
+    let kept = person(&ws, json!({ "name": "Ana Bell" }))?;
+    let path = format!("{PEOPLE}/{old}");
+    race(RECORD, &old, &kept, &|| {
+        ws.patch(&path, json!({ "data": { "job": "Cook" } }))
+    })?
+    .same("/merged_into", json!(kept))?;
+
+    let old = ws.create("/projects", json!({ "name": "Allotment" }))?;
+    let kept = ws.create("/projects", json!({ "name": "Garden" }))?;
+    race("Project", &old, &kept, &|| {
+        ws.post("/captures", json!({ "text": "Dig #allotment" }))
+    })?
+    .ok()?;
+    let project: Option<String> = env.scalar(
+        sqlx::query_scalar(
+            "SELECT project_id::text FROM tasks WHERE account_id = $1 AND title = 'Dig'",
+        )
+        .bind(ws.account_id),
+    )?;
+    expect("the captured task's project", json!(project), json!(kept))
+}
+
+/// A merged into B, then B into C: both stand for C, and the first merge is
+/// undone only after the second.
+fn chain(env: &Env) -> Outcome {
+    let ws = people(env)?;
+    let a = person(&ws, json!({ "name": "Ana A", "job": "Baker" }))?;
+    let b = person(&ws, json!({ "name": "Ana B", "food": "No nuts" }))?;
+    let c = person(&ws, json!({ "name": "Ana C" }))?;
+    let d = person(&ws, json!({ "name": "Ana D" }))?;
+    let first = merged(&ws, RECORD, &a, &b)?;
+    let second = merged(&ws, RECORD, &b, &c)?;
+    let shown = ws.get(&format!("{PEOPLE}/{c}"))?;
+    shown.same("/data/job", json!("Baker"))?;
+    shown.same("/data/food", json!("No nuts"))?;
+    for (from, into) in [(&a, &c), (&a, &d), (&d, &a), (&b, &d), (&d, &b)] {
+        let refused = merge(&ws, RECORD, from, into)?;
+        refused.status(409)?;
+        refused.same("/merged_into", json!(c))?;
+    }
+    ws.patch(
+        &format!("{PEOPLE}/{a}"),
+        json!({ "data": { "job": "Cook" } }),
+    )?
+    .same("/merged_into", json!(c))?;
+    let refused = undo(&ws, &first)?;
+    refused.status(409)?;
+    refused.same("/merged_into", json!(c))?;
+    undo(&ws, &second)?.status(200)?;
+    undo(&ws, &first)?.status(200)?;
+    let shown = ws.get(PEOPLE)?;
+    if ids(&shown).len() != 4 {
+        return Err(format!("after both Undos: {}", excerpt(&shown.body)));
+    }
+    for id in [&b, &c] {
+        ws.get(&format!("{PEOPLE}/{id}"))?
+            .same("/data/job", Value::Null)?;
+    }
+    Ok(())
+}
+
+/// The hidden record can't be deleted. Deleting the kept one takes all that
+/// were merged into it, and what is kept of their merges and pairs.
+fn deleted(env: &Env) -> Outcome {
+    let ws = people(env)?;
+    let rows = |table: &str| -> Result<i64, String> {
+        env.scalar(
+            sqlx::query_scalar(&format!(
+                "SELECT count(*) FROM {table} WHERE account_id = $1"
+            ))
+            .bind(ws.account_id),
+        )
+    };
+    let project = |name: &str| ws.create("/projects", json!({ "name": name }));
+    let someone = |name: &str| person(&ws, json!({ "name": name, "job": "Baker" }));
+    for (kind, path) in [(RECORD, PEOPLE), ("Project", "/projects")] {
+        let make = |name: &str| {
+            if kind == RECORD {
+                someone(name)
+            } else {
+                project(name)
+            }
+        };
+        let (a, b, c) = (make("A")?, make("B")?, make("C")?);
+        let apart = make("D")?;
+        let task = ws.create("/tasks", json!({ "title": "Dig" }))?;
+        if kind == "Project" {
+            ws.patch(&format!("/tasks/{task}"), json!({ "project_id": a }))?
+                .ok()?;
+        }
+        merged(&ws, kind, &a, &b)?;
+        let last = merged(&ws, kind, &b, &c)?;
+        ws.put(
+            "/merges/pairs",
+            json!({ "record_type": kind, "ids": [c, apart], "distinct": true }),
+        )?
+        .ok()?;
+        for hidden in [&a, &b] {
+            let refused = ws.delete(&format!("{path}/{hidden}"))?;
+            refused.status(409)?;
+            refused.same("/merged_into", json!(c))?;
+        }
+        let start = ws.get("/me")?.at("/cursor").to_string();
+        ws.delete(&format!("{path}/{c}"))?.status(204)?;
+        for id in [&a, &b, &c] {
+            ws.get(&format!("{path}/{id}"))?.status(404)?;
+        }
+        let feed = ws.get(&format!("/changes?since={start}"))?;
+        let entries = feed.at("/changes").as_array().cloned().unwrap_or_default();
+        let gone = entries.iter().filter(|e| e["action"] == "deleted").count();
+        if gone != 3 {
+            return Err(format!("the feed has {gone} deletes, expected 3"));
+        }
+        for table in ["record_merges", "record_pairs"] {
+            if rows(table)? != 0 {
+                return Err(format!("{table} has rows after the {kind} was deleted"));
+            }
+        }
+        undo(&ws, &last)?.refused(404, "not found")?;
+        merge(&ws, kind, &c, &apart)?.refused(404, "not found")?;
+        merge(&ws, kind, &apart, &c)?.refused(404, "not found")?;
+        ws.get(&format!("/tasks/{task}"))?
+            .same("/project_id", Value::Null)?;
+    }
+    Ok(())
+}
+
+/// Only the app's own session of a member writes or reads merges. Every
+/// other one gets the same refusal for records that exist and that don't.
+fn permissions(env: &Env) -> Outcome {
+    let ws = people(env)?;
+    let a = person(&ws, json!({ "name": "Ana B" }))?;
+    let b = person(&ws, json!({ "name": "Ana Bell" }))?;
+    let id = merged(&ws, RECORD, &a, &b)?;
+    let nobody = Uuid::new_v4().to_string();
+    let account = ws.account();
+    let requests = |known: bool| {
+        let (a, b, id) = if known {
+            (&a, &b, &id)
+        } else {
+            (&nobody, &b, &nobody)
+        };
+        [
+            ("GET", "/merges".to_string(), json!({})),
+            (
+                "POST",
+                "/merges".into(),
+                json!({ "record_type": RECORD, "from": a, "into": b }),
+            ),
+            ("POST", format!("/merges/{id}/undo"), json!({})),
+            (
+                "PUT",
+                "/merges/pairs".into(),
+                json!({ "record_type": RECORD, "ids": [a, b], "distinct": true }),
+            ),
+        ]
+    };
+    // Every scope, a token without any scope list for one workspace, an
+    // extension's, a runner's and one that isn't the app's own.
+    let scoped = ws.scoped(&["read:extensions", "write:extensions", "write:projects"])?;
+    let bound = env.session(ws.identity_id, None, Some(ws.account_id))?;
+    let as_kind = |set: &str| -> Result<String, String> {
+        let token = env.session(ws.identity_id, None, None)?;
+        env.exec(
+            sqlx::query(&format!("UPDATE sessions SET {set} WHERE token = $1"))
+                .bind(aquamarine_contract::token_digest(&token)),
+        )?;
+        Ok(token)
+    };
+    let extension = as_kind("kind = 'extension', extension_id = 'people'")?;
+    let runner = as_kind("kind = 'runner'")?;
+    let made = as_kind("interactive = false")?;
+    for (who, token) in [
+        ("a scoped token", &scoped),
+        ("a token of one workspace", &bound),
+        ("an extension", &extension),
+        ("a runner", &runner),
+        ("a full token", &made),
+    ] {
+        for (known, unknown) in requests(true).iter().zip(&requests(false)) {
+            let call = |(method, path, body): &(&str, String, Value)| {
+                env.call(
+                    method,
+                    path,
+                    Some(token),
+                    Some(&account),
+                    aquamarine_contract::Body::Json(body),
+                )
+            };
+            let (known, unknown) = (call(known)?, call(unknown)?);
+            known.status(403).map_err(|e| format!("{who}: {e}"))?;
+            unknown.same("", known.body.clone())?;
+            unknown.status(403)?;
+        }
+    }
+    // The app sends a write for an extension's code with its name.
+    // The harness sends no PUT with headers of its own.
+    for (method, path, body) in requests(true).into_iter().take(3) {
+        env.call_out(
+            method,
+            &format!("/api/v1{path}"),
+            &[
+                ("Authorization", &format!("Bearer {}", ws.token)),
+                ("X-Aquamarine-Account", &account),
+                ("Content-Type", "application/json"),
+                ("X-Aquamarine-Extension", "people"),
+            ],
+            Some(body.to_string().as_bytes()),
+        )?
+        .refused(403, "only the app itself can merge or separate records")?;
+    }
+    // Someone who isn't a member finds nothing.
+    let other = people(env)?;
+    undo(&other, &id)?.refused(404, "not found")?;
+    let theirs = person(&other, json!({ "name": "Ana Bell" }))?;
+    for (from, into) in [(&a, &theirs), (&theirs, &a), (&a, &b)] {
+        merge(&other, RECORD, from, into)?.refused(404, "not found")?;
+        merge(&other, "Project", from, into)?.refused(404, "not found")?;
+    }
+    // Any member of a shared workspace may undo and merge again.
+    let (_, user, _, token) = env.identity("sam", Some("Sam"))?;
+    env.member(ws.account_id, user.ok_or("no user")?, 0)?;
+    let sam = |path: &str, body: Value| {
+        env.call(
+            "POST",
+            path,
+            Some(&token),
+            Some(&account),
+            aquamarine_contract::Body::Json(&body),
+        )
+    };
+    sam(&format!("/merges/{id}/undo"), json!({}))?.status(200)?;
+    sam(
+        "/merges",
+        json!({ "record_type": RECORD, "from": b, "into": a }),
+    )?
+    .status(201)
+}
+
+/// Every pair that can't be merged has its own answer, and changes nothing.
+fn refusals(env: &Env) -> Outcome {
+    let ws = people(env)?;
+    let ana = person(&ws, json!({ "name": "Ana Bell" }))?;
+    let archived = person(&ws, json!({ "name": "Ana B", "archived": true }))?;
+    let entity = |name: &str, kind: &str| {
+        ws.create(ENTITIES, json!({ "data": { "name": name, "kind": kind } }))
+    };
+    let (cafe, club) = (entity("Rosa", "place")?, entity("Rosa", "organisation")?);
+    let gift = ws.create(
+        "/extensions/people/records/gifts",
+        json!({ "data": { "person_id": ana, "title": "Tea", "status": "idea" } }),
+    )?;
+    let second = ws.create(
+        "/extensions/people/records/gifts",
+        json!({ "data": { "person_id": ana, "title": "Cup", "status": "idea" } }),
+    )?;
+    let garden = ws.create("/projects", json!({ "name": "Garden" }))?;
+    let shut = ws.create("/projects", json!({ "name": "Yard" }))?;
+    ws.post(&format!("/projects/{shut}/archive"), json!({}))?
+        .ok()?;
+    let kinds = "Only two records of one kind can be merged.";
+    let restore = "An archived record can't be merged. Restore it first.";
+    let itself = "A record can't be merged with itself.";
+    for (kind, from, into, status, message) in [
+        (RECORD, &ana, &ana, 422, itself),
+        ("Project", &garden, &garden, 422, itself),
+        (RECORD, &ana, &cafe, 422, kinds),
+        (RECORD, &club, &cafe, 422, kinds),
+        (RECORD, &gift, &ana, 422, kinds),
+        (
+            RECORD,
+            &gift,
+            &second,
+            422,
+            "Only people, organisations, places and projects can be merged.",
+        ),
+        (RECORD, &garden, &ana, 404, "not found"),
+        ("Project", &garden, &ana, 404, "not found"),
+        (RECORD, &archived, &ana, 422, restore),
+        (RECORD, &ana, &archived, 422, restore),
+        ("Project", &shut, &garden, 422, restore),
+        ("Project", &garden, &shut, 422, restore),
+        (
+            "Task",
+            &garden,
+            &shut,
+            400,
+            "record_type must be Project or ExtensionRecord",
+        ),
+    ] {
+        merge(&ws, kind, from, into)?.refused(status, message)?;
+    }
+    // A list over its limit refuses the merge.
+    let names = |of: &str| -> Vec<String> { (0..11).map(|n| format!("{of} {n}")).collect() };
+    let full = person(&ws, json!({ "name": "Ana B", "other_names": names("Ana") }))?;
+    ws.patch(
+        &format!("{PEOPLE}/{ana}"),
+        json!({ "data": { "other_names": names("Bell") } }),
+    )?
+    .ok()?;
+    let project = ws.create(
+        "/projects",
+        json!({ "name": "Plot", "other_names": names("Plot") }),
+    )?;
+    ws.patch(
+        &format!("/projects/{garden}"),
+        json!({ "other_names": names("Bed") }),
+    )?
+    .ok()?;
+    for (kind, from, into) in [(RECORD, &full, &ana), ("Project", &project, &garden)] {
+        let refused = merge(&ws, kind, from, into)?;
+        refused.refused(
+            422,
+            "Together they have 22 other names, and one record holds at most 20. Remove some first.",
+        )?;
+        refused.same("/field", json!("other_names"))?;
+    }
+    ws.get("/merges")?.same("/merges", json!([]))
+}
+
+/// "Not the same" is kept once, for every member, whichever order it is
+/// said in. It can be taken back, and a merge takes it back too.
+fn not_the_same(env: &Env) -> Outcome {
+    let ws = people(env)?;
+    let a = person(&ws, json!({ "name": "Ana Bell" }))?;
+    let b = person(&ws, json!({ "name": "Ana Bell" }))?;
+    let c = person(&ws, json!({ "name": "Ana Bell" }))?;
+    let place = ws.create(
+        ENTITIES,
+        json!({ "data": { "name": "Rosa", "kind": "place" } }),
+    )?;
+    let say = |a: &str, b: &str, distinct: bool| {
+        ws.put(
+            "/merges/pairs",
+            json!({ "record_type": RECORD, "ids": [a, b], "distinct": distinct }),
+        )
+    };
+    let pairs = |expected: usize| -> Outcome {
+        let listed = ws.get("/merges")?;
+        if listed.at("/pairs").as_array().map(Vec::len) == Some(expected) {
+            return Ok(());
+        }
+        Err(format!("{expected} pairs: {}", excerpt(&listed.body)))
+    };
+    say(&a, &b, true)?.ok()?;
+    say(&b, &a, true)?.ok()?;
+    pairs(1)?;
+    say(&b, &a, false)?.ok()?;
+    pairs(0)?;
+    say(&a, &b, true)?.ok()?;
+    merged(&ws, RECORD, &a, &b)?;
+    pairs(0)?;
+    say(&a, &c, true)?.same("/merged_into", json!(b))?;
+    say(&c, &place, true)?.refused(422, "Only two records of one kind can be merged.")?;
+    say(&c, &c, true)?.refused(422, "A record can't be merged with itself.")?;
+    say(&c, &Uuid::new_v4().to_string(), true)?.refused(404, "not found")?;
+    pairs(0)
+}
+
+/// A hidden record is in no list or search, in nothing that the AI, an MCP
+/// client, a capture or onboarding reads, and in no tag's count. It is there with `merged` for a
+/// move to a new key, in the export and after the extension is added again.
+fn lists(env: &Env) -> Outcome {
+    let ws = super::people_pages::with_model(env)?;
+    let kept = person(&ws, json!({ "name": "Ana Bell" }))?;
+    let old = ws.create(
+        PEOPLE,
+        json!({ "tags": ["quilts"], "data": { "name": "Zelda Quill" } }),
+    )?;
+    let mut searched = super::extensions::manifest("people")?;
+    searched["references"] = json!([{ "prefix": "@", "collection": "people", "title": "name" }]);
+    ws.put("/extensions/people", searched)?.ok()?;
+    let garden = ws.create("/projects", json!({ "name": "Garden" }))?;
+    let yard = ws.create("/projects", json!({ "name": "Zinnia Quill" }))?;
+    let found = |path: &str, id: &str| -> Result<bool, String> {
+        let resp = ws.get(path)?;
+        resp.ok()?;
+        Ok(resp.body.to_string().contains(id))
+    };
+    let lists = [
+        (PEOPLE.to_string(), &old),
+        (format!("{PEOPLE}?query=quill"), &old),
+        ("/search?q=quill".into(), &old),
+        ("/search?q=quill".into(), &yard),
+        ("/projects".into(), &yard),
+    ];
+    for (path, id) in &lists {
+        if !found(path, id)? {
+            return Err(format!(
+                "{path} lacks {id} before the merge: {}",
+                excerpt(&ws.get(path)?.body)
+            ));
+        }
+    }
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "File things", "instructions": "File them.", "runs_on": "device", "level": "ask" }),
+    )?;
+    let run = super::people_pages::device_run(&ws, &workflow)?;
+    let tool = |name: &str, arguments: Value| -> Result<String, String> {
+        let answer = super::mcp::call_tool(&ws, name, arguments)?;
+        answer.same("/result/isError", json!(false))?;
+        Ok(answer.body.to_string())
+    };
+    let quill = || json!({ "query": "quill" });
+    let known = |shown: bool| -> Outcome {
+        let mut wrong = Vec::new();
+        for (reader, answer, wanted) in [
+            ("people in search", tool("search", quill())?, old.as_str()),
+            ("projects in search", tool("search", quill())?, &yard),
+            ("projects_list", tool("projects_list", json!({}))?, &yard),
+            ("people_find", tool("people_find", json!({}))?, &old),
+            (
+                "people_add of a run",
+                super::people_pages::call(
+                    &ws,
+                    &run,
+                    "people_add",
+                    json!({ "name": "Zelda Quill" }),
+                )?,
+                &old,
+            ),
+            (
+                "people in /about",
+                ws.get("/about?ref=Zelda%20Quill")?.body.to_string(),
+                &old,
+            ),
+            (
+                "projects in /about",
+                ws.get("/about?ref=Zinnia%20Quill")?.body.to_string(),
+                &yard,
+            ),
+            (
+                "/captures",
+                // One that the capture still matched would be in the kept project.
+                ws.post("/captures", json!({ "text": "Dig #zinnia-quill" }))?
+                    .at("/tasks/0/project_id")
+                    .to_string()
+                    .replace(&garden, &yard),
+                &yard,
+            ),
+            (
+                "/onboarding",
+                ws.get("/onboarding")?.at("/projects").to_string(),
+                "Zinnia Quill",
+            ),
+        ] {
+            if answer.contains(wanted) != shown {
+                wrong.push(reader);
+            }
+        }
+        let what = if shown {
+            "without a record"
+        } else {
+            "with a hidden record"
+        };
+        expect(what, json!(wrong), json!([]))
+    };
+    known(true)?;
+    merged(&ws, RECORD, &old, &kept)?;
+    merged(&ws, "Project", &yard, &garden)?;
+    known(false)?;
+    for (path, id) in &lists {
+        if found(path, id)? {
+            return Err(format!("{path} has the hidden record"));
+        }
+    }
+    let tags = ws.get("/settings/tags")?;
+    tags.same("/0/uses", json!(1))?;
+    let id = tags.at("/0/id").as_str().unwrap_or_default().to_string();
+    ws.patch(&format!("/settings/tags/{id}"), json!({ "color": "blue" }))?
+        .same("/uses", json!(1))?;
+    super::mcp::call_tool(&ws, "tags_list", json!({}))?
+        .same("/result/structuredContent/items/0/uses", json!(1))?;
+    for path in [
+        format!("{PEOPLE}?merged=1"),
+        format!("{PEOPLE}?ids={old}"),
+        format!("{PEOPLE}/{old}"),
+    ] {
+        if !found(&path, &old)? {
+            return Err(format!("{path} lacks the hidden record"));
+        }
+    }
+    // It comes back hidden with the extension.
+    ws.delete("/extensions/people")?.status(204)?;
+    expect(
+        "the merges without the extension",
+        json!(ws.get("/merges")?.pluck("/merges", "record_type")),
+        json!(["Project"]),
+    )?;
+    install(&ws, "people")?;
+    expect("the list", json!(ids(&ws.get(PEOPLE)?)), json!([kept]))?;
+    if ws.get("/merges")?.pluck("/merges", "id").len() != 2 {
+        return Err("the merge did not come back with the extension".into());
+    }
+    Ok(())
+}
+
+/// Where the collection or the notes are encrypted, nothing is merged or
+/// separated. Encrypting a collection takes the hidden records along, keeps
+/// them hidden, and drops the plain text that Undo would need.
+fn encrypted(env: &Env) -> Outcome {
+    let refusal = "Records can't be merged or separated yet where data is end-to-end encrypted.";
+    let ws = people(env)?;
+    let kept = person(&ws, json!({ "name": "Ana Bell" }))?;
+    let old = person(&ws, json!({ "name": "Ana B", "job": "Baker" }))?;
+    let third = person(&ws, json!({ "name": "Ana" }))?;
+    let id = merged(&ws, RECORD, &old, &kept)?;
+    super::keys::encrypt(env, &ws, "people", "people")?;
+    let mut shown = vec![json!(kept), json!(third)];
+    shown.sort_by_key(Value::to_string);
+    for path in [PEOPLE.to_string(), format!("{PEOPLE}?stamps=1")] {
+        expect(&path, json!(ids(&ws.get(&path)?)), json!(shown))?;
+    }
+    for path in [
+        format!("{PEOPLE}?merged=1"),
+        format!("{PEOPLE}?stamps=1&merged=1"),
+    ] {
+        if ids(&ws.get(&path)?).len() != 3 {
+            return Err(format!("{path} lacks the hidden record"));
+        }
+    }
+    let plain: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT count(*) FROM record_merges WHERE account_id = $1 AND data IS NOT NULL",
+        )
+        .bind(ws.account_id),
+    )?;
+    if plain > 0 {
+        return Err("the merge still has plain text of an encrypted collection".into());
+    }
+    merge(&ws, RECORD, &third, &kept)?.refused(422, refusal)?;
+    undo(&ws, &id)?.refused(422, refusal)?;
+    ws.put(
+        "/merges/pairs",
+        json!({ "record_type": RECORD, "ids": [kept, third], "distinct": true }),
+    )?
+    .refused(422, refusal)?;
+
+    let ws = people(env)?;
+    let a = person(&ws, json!({ "name": "Ana Bell" }))?;
+    let b = person(&ws, json!({ "name": "Ana B" }))?;
+    let garden = ws.create("/projects", json!({ "name": "Garden" }))?;
+    let yard = ws.create("/projects", json!({ "name": "Yard" }))?;
+    super::keys::encrypt_pages(env, &ws)?;
+    merge(&ws, RECORD, &a, &b)?.refused(422, refusal)?;
+    merge(&ws, "Project", &yard, &garden)?.refused(422, refusal)
+}

@@ -48,7 +48,7 @@ use crate::routes::pages::vault::file_name;
 use crate::routes::pages::{archive_page, canvas, lock, restore_page, save_page, system_folder};
 use crate::routes::tasks::{self, Ws};
 use crate::routes::{
-    ROLES, about, calendar, notifications, projects, records, routines, sealed, views,
+    ROLES, about, calendar, identity, notifications, projects, records, routines, sealed, views,
 };
 use crate::webhooks::Events;
 use crate::{ApiError, recurrence, time};
@@ -2545,8 +2545,9 @@ async fn result(
             let archived = args.get("archived") == Some(&Value::Bool(true));
             let rows = sqlx::query(&format!(
                 "SELECT {} FROM projects WHERE account_id = $1 AND ($2 OR archived_at IS NULL) \
-                 ORDER BY position, created_at",
-                projects::COLUMNS
+                 AND {} ORDER BY position, created_at",
+                projects::COLUMNS,
+                identity::PROJECT_SHOWN
             ))
             .bind(account)
             .bind(archived)
@@ -2565,7 +2566,7 @@ async fn result(
             json!(project.json(ws.zone))
         }
         "projects_update" | "projects_archive" => {
-            let before = projects::find(conn, account, &id).await?;
+            let before = projects::find_for_update(conn, account, &id).await?;
             let mut project = before.clone();
             if name == "projects_archive" {
                 project.archived_at = Some(time::now());
@@ -2576,11 +2577,12 @@ async fn result(
             json!(project.json(ws.zone))
         }
         "tags_list" => {
-            let rows: Vec<(String, Option<String>, i64)> = sqlx::query_as(
+            let rows: Vec<(String, Option<String>, i64)> = sqlx::query_as(&format!(
                 "SELECT t.name, t.color, COUNT(g.id) FROM tags t \
-                 LEFT JOIN taggings g ON g.tag_id = t.id WHERE t.account_id = $1 \
+                 LEFT JOIN taggings g ON g.tag_id = t.id AND {} WHERE t.account_id = $1 \
                  GROUP BY t.id ORDER BY t.name",
-            )
+                identity::TAGGING_SHOWN
+            ))
             .bind(account)
             .fetch_all(&mut *conn)
             .await?;

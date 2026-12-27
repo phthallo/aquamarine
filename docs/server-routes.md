@@ -2868,6 +2868,35 @@ both set. Unit tests in `src/push.rs`.
 - [x] PUT /api/v1/push/subscription (the app's own session only; a browser's `PushSubscription` as JSON; replaces the session's row and any other session's row for the same endpoint; 204; 422 when push is off, a key is malformed, or the endpoint is not https to a public address)
 - [x] DELETE /api/v1/push/subscription (the app's own session only; 204, also when there was none)
 
+### Unit 36: Merges (new in Rust)
+
+Cases: `identity/*`, `service-sync/todoist-projects-merged`,
+`service-sync/todoist-merged-project-deleted-there`. Two records of one
+person, organisation, place or project (`record_merges` and `record_pairs`,
+migration `20261226210000`; `src/routes/identity.rs`). `record_type` is
+`Project` or `ExtensionRecord`, the latter for People's `people` and
+`entities`' `entities` only. All four take the app's own session only; any
+other token, and a request with `X-Aquamarine-Extension`, answers 403 before
+anything is looked up. A record that is missing or of another workspace is 404.
+What can't be merged is 422, and a record that is merged into another is 409
+with `merged_into`, the last of a chain, as is any write to it on its own
+routes. Where People, `entities` or the notes are end-to-end encrypted, the
+writes answer 422.
+
+Locks: the tasks, then the projects or the extension records, each by id, then
+the change log, as `ai/actions.rs` (`lock_records`) does; the extension's
+install, which a re-key locks first, comes before the records. A deadlock is
+tried again twice and then answers 409.
+
+- [x] GET /api/v1/merges (`merges` that stand and `pairs` that are not the same, of projects and of installed extensions)
+- [x] POST /api/v1/merges (`record_type`, `from`, `into`; 201, or 200 with the merge when the two are merged already, in either direction; 422 with `field` when a list would be over its limit)
+- [x] POST /api/v1/merges/:id/undo (`left` names the fields that were edited since and stay, and `tasks` when some are no longer in the kept project; a repeat answers the same)
+- [x] PUT /api/v1/merges/pairs (`record_type`, `ids`, `distinct`)
+
+`GET /projects`, `/search`, `/about` by name and an extension's records leave
+out what a merge hides; `merged=1` on the records lists it, for a re-key.
+`GET /changes` answers a hidden record with `record` null and `merged_into`.
+
 ## Not yet covered by contract cases
 
 ### Crypto

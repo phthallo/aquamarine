@@ -16,6 +16,7 @@ use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 use super::client_ids;
+use super::identity::{self as merges, PROJECT, PROJECT_SHOWN};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params, Patch};
@@ -222,9 +223,28 @@ pub(crate) async fn find(
     account_id: Uuid,
     id: &str,
 ) -> Result<Stored, ApiError> {
+    find_with(conn, account_id, id, "").await
+}
+
+/// `find` for a change: `save` writes every column back, so a merge or
+/// another change waits instead of being overwritten with what was read here.
+pub(crate) async fn find_for_update(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    id: &str,
+) -> Result<Stored, ApiError> {
+    find_with(conn, account_id, id, " FOR NO KEY UPDATE").await
+}
+
+async fn find_with(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    id: &str,
+    lock: &str,
+) -> Result<Stored, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
     let row = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM projects WHERE account_id = $1 AND id = $2"
+        "SELECT {COLUMNS} FROM projects WHERE account_id = $1 AND id = $2{lock}"
     ))
     .bind(account_id)
     .bind(id)
@@ -242,6 +262,7 @@ pub(crate) async fn save(
     before: &Stored,
     project: Stored,
 ) -> Result<Stored, ApiError> {
+    merges::refuse_hidden(conn, changes.account(), PROJECT, project.id).await?;
     if project.keyword.is_some() && project.keyword != before.keyword {
         let account_id = sqlx::query_scalar("SELECT account_id FROM projects WHERE id = $1")
             .bind(project.id)
@@ -255,6 +276,16 @@ pub(crate) async fn save(
         changes.resaved("Project", project.id);
         return Ok(project);
     }
+    write(conn, changes, before, project).await
+}
+
+/// The write of [`save`], without its checks.
+pub(crate) async fn write(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    before: &Stored,
+    project: Stored,
+) -> Result<Stored, ApiError> {
     changes.updated("Project", project.id);
     let changed: Vec<&'static str> = [
         ("name", project.name != before.name),
@@ -306,7 +337,8 @@ async fn index(
         "AND archived_at IS NULL"
     };
     let rows = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM projects WHERE account_id = $1 {filter} ORDER BY position, created_at"
+        "SELECT {COLUMNS} FROM projects WHERE account_id = $1 {filter} AND {PROJECT_SHOWN} \
+         ORDER BY position, created_at"
     ))
     .bind(ctx.account.id)
     .fetch_all(&state.pool)
@@ -451,7 +483,7 @@ async fn update(
     params: Params,
 ) -> Result<Json<Project>, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let before = find(&mut tx, ctx.account.id, &id).await?;
+    let before = find_for_update(&mut tx, ctx.account.id, &id).await?;
     let mut project = before.clone();
     project.assign(&params, &mut tx, ctx.account.id).await?;
     let mut changes = Changes::new(ctx.account.id);
@@ -478,28 +510,33 @@ async fn destroy(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Deletes a project; its tasks stay, without a project.
+/// Deletes a project and those merged into it; their tasks stay, without a
+/// project.
 pub(crate) async fn delete(
     conn: &mut PgConnection,
     changes: &mut Changes,
     id: Uuid,
-) -> Result<(), sqlx::Error> {
+) -> Result<(), ApiError> {
+    let group = merges::group(conn, changes.account(), PROJECT, id).await?;
     let tasks: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE tasks SET project_id = NULL, updated_at = $2 WHERE id IN \
-         (SELECT id FROM tasks WHERE project_id = $1 ORDER BY id FOR UPDATE) RETURNING id",
+         (SELECT id FROM tasks WHERE project_id = ANY($1) ORDER BY id FOR UPDATE) RETURNING id",
     )
-    .bind(id)
+    .bind(&group)
     .bind(time::now())
     .fetch_all(&mut *conn)
     .await?;
     for task in tasks {
         changes.updated("Task", task);
     }
-    sqlx::query("DELETE FROM projects WHERE id = $1")
-        .bind(id)
+    merges::forget(conn, changes.account(), PROJECT, id, &group).await?;
+    sqlx::query("DELETE FROM projects WHERE id = ANY($1)")
+        .bind(&group)
         .execute(&mut *conn)
         .await?;
-    changes.deleted("Project", id);
+    for id in group {
+        changes.deleted("Project", id);
+    }
     Ok(())
 }
 
@@ -526,7 +563,7 @@ async fn set_archived(
     archived_at: Option<NaiveDateTime>,
 ) -> Result<Json<Project>, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let before = find(&mut tx, ctx.account.id, &id).await?;
+    let before = find_for_update(&mut tx, ctx.account.id, &id).await?;
     let mut project = before.clone();
     project.archived_at = archived_at;
     let mut changes = Changes::new(ctx.account.id);
@@ -550,8 +587,18 @@ async fn reorder(
         .filter_map(|id| Uuid::parse_str(id).ok())
         .collect();
     let mut tx = state.pool.begin().await?;
+    // On its own, as a query that waited for a merge wouldn't see it.
+    sqlx::query(
+        "SELECT 1 FROM projects WHERE account_id = $1 AND id = ANY($2) \
+         ORDER BY id FOR NO KEY UPDATE",
+    )
+    .bind(ctx.account.id)
+    .bind(&uuids)
+    .execute(&mut *tx)
+    .await?;
     let rows = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM projects WHERE account_id = $1 AND id = ANY($2)"
+        "SELECT {COLUMNS} FROM projects WHERE account_id = $1 AND id = ANY($2) \
+         AND {PROJECT_SHOWN}"
     ))
     .bind(ctx.account.id)
     .bind(&uuids)

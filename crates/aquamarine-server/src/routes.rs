@@ -42,6 +42,7 @@ pub mod extension_records;
 pub mod extensions;
 pub mod focus;
 pub mod home;
+pub mod identity;
 pub mod ink;
 pub mod integrations;
 pub mod journal;

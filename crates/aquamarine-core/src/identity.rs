@@ -1,8 +1,9 @@
-//! Whether two records may be one person, organisation or place. A match is
-//! only something to ask about: it never merges or picks a record.
+//! Whether two records may be one person, organisation or place, and what a
+//! merge gives the one that is kept. A match is only something to ask about:
+//! it never merges or picks a record.
 use std::collections::{HashMap, HashSet};
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use unicode_normalization::UnicodeNormalization;
 
 pub const MAX_OTHER_NAMES: usize = 20;
@@ -158,7 +159,7 @@ fn emails(data: &Value) -> HashSet<String> {
         .filter(|contact| contact["type"] == "email")
         .filter_map(|contact| contact["value"].as_str())
         .chain(data["email"].as_str())
-        .map(|email| email.trim().to_lowercase())
+        .map(email_key)
         .filter(|email| {
             email
                 .split_once('@')
@@ -171,15 +172,26 @@ fn github_names(data: &Value) -> HashSet<String> {
     items(data, "socials")
         .filter(|social| social["network"] == "github")
         .filter_map(|social| social["handle"].as_str())
-        .filter_map(|handle| {
-            let handle = handle.trim().to_lowercase();
-            let name = handle
-                .split_once("github.com/")
-                .map_or(handle.as_str(), |(_, path)| path);
-            let name = name.trim_start_matches('@').split(['/', '?', '#']).next()?;
-            (!name.is_empty()).then(|| name.to_string())
-        })
+        .map(github_name)
+        .filter(|name| !name.is_empty())
         .collect()
+}
+
+fn email_key(email: &str) -> String {
+    email.trim().to_lowercase()
+}
+
+/// The name in a GitHub handle or address; empty when it has none.
+fn github_name(handle: &str) -> String {
+    let handle = handle.trim().to_lowercase();
+    let name = handle
+        .split_once("github.com/")
+        .map_or(handle.as_str(), |(_, path)| path);
+    let name = name.trim_start_matches('@');
+    name.split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .into()
 }
 
 fn items<'a>(data: &'a Value, field: &str) -> impl Iterator<Item = &'a Value> {
@@ -202,15 +214,81 @@ fn birthdays_differ(a: &Value, b: &Value) -> bool {
 
 /// Whether `from` links `to`, by its id or `<extension>/<id>`.
 fn links(from: Record, to: Record) -> bool {
-    fn holds(value: &Value, id: &str) -> bool {
-        match value {
-            Value::String(text) => text.rsplit('/').next() == Some(id),
-            Value::Array(items) => items.iter().any(|item| holds(item, id)),
-            Value::Object(fields) => fields.values().any(|field| holds(field, id)),
-            _ => false,
-        }
-    }
     !to.id.is_empty() && holds(from.data, to.id)
+}
+
+fn holds(value: &Value, id: &str) -> bool {
+    match value {
+        Value::String(text) => text.rsplit('/').next() == Some(id),
+        Value::Array(items) => items.iter().any(|item| holds(item, id)),
+        Value::Object(fields) => fields.values().any(|field| holds(field, id)),
+        _ => false,
+    }
+}
+
+/// The new value of each field of `into` that merging `from` into it
+/// changes: an empty field is filled, and a list gets the items it lacks.
+/// Any other value stays on `from` alone, as does its link to `into`.
+pub fn merged(from: &Value, into: Record) -> Map<String, Value> {
+    let mut changed = Map::new();
+    for (field, theirs) in from.as_object().into_iter().flatten() {
+        let own = &into.data[field];
+        let joined = match (theirs, own) {
+            (Value::Array(theirs), Value::Null | Value::Array(_)) => {
+                let mut items = own.as_array().cloned().unwrap_or_default();
+                let before = items.len();
+                for item in theirs {
+                    let own_name = field == "other_names" && same(field, item, &into.data["name"]);
+                    if !own_name
+                        && !holds(item, into.id)
+                        && !items.iter().any(|kept| same(field, kept, item))
+                    {
+                        items.push(item.clone());
+                    }
+                }
+                (items.len() > before).then_some(Value::Array(items))
+            }
+            _ => (empty(own) && !empty(theirs) && !holds(theirs, into.id)).then(|| theirs.clone()),
+        };
+        changed.extend(joined.map(|value| (field.clone(), value)));
+    }
+    changed
+}
+
+fn empty(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::String(text) => text.trim().is_empty(),
+        Value::Array(items) => items.is_empty(),
+        Value::Object(fields) => fields.is_empty(),
+        _ => false,
+    }
+}
+
+/// Whether two items of the list `field` say the same. A contact's or an
+/// account's label doesn't count.
+fn same(field: &str, a: &Value, b: &Value) -> bool {
+    let by = |kind: &str, value: &str, key: fn(&Value, &str) -> String| {
+        a[kind] == b[kind]
+            && match (a[value].as_str(), b[value].as_str()) {
+                (Some(x), Some(y)) => key(&a[kind], x) == key(&b[kind], y),
+                _ => a == b,
+            }
+    };
+    match (field, a, b) {
+        ("other_names", Value::String(a), Value::String(b)) => name_key(a) == name_key(b),
+        ("contacts", ..) => by("type", "value", |kind, value| match kind.as_str() {
+            Some("email") => email_key(value),
+            _ => value.trim().into(),
+        }),
+        ("socials", ..) => by("network", "handle", |network, handle| {
+            match network.as_str() {
+                Some("github") => github_name(handle),
+                _ => handle.trim().into(),
+            }
+        }),
+        _ => a == b,
+    }
 }
 
 #[cfg(test)]
@@ -411,5 +489,63 @@ mod tests {
             let same = may_be_same(Kind::Entity, a, b, &HashSet::new());
             assert_eq!(same, expected, "{}", b.data);
         }
+    }
+
+    #[test]
+    fn a_merge_fills_empty_fields_and_joins_lists_without_repeats() {
+        let into = json!({
+            "name": "Ana Bell",
+            "job": " ",
+            "company": "Bell Labs",
+            "favorite": false,
+            "other_names": ["Ana Ruiz"],
+            "contacts": [{ "type": "email", "value": "ana@example.com" }],
+            "socials": [{ "network": "github", "handle": "anabell" }],
+        });
+        let from = json!({
+            "name": "Ana B",
+            "job": "Baker",
+            "company": "Ruiz & Co",
+            "favorite": true,
+            "nickname": "",
+            "birthday": "--04-12",
+            "introduced_by": "into",
+            "other_names": ["ANA  bell", "ana ruiz", "Annie Bell"],
+            "contacts": [
+                { "type": "email", "value": " Ana@Example.com", "label": "home" },
+                { "type": "phone", "value": "555 0100" },
+                { "type": "phone", "value": "555 0100", "label": "work" },
+            ],
+            "socials": [
+                { "network": "github", "handle": "https://github.com/AnaBell/" },
+                { "network": "x", "handle": "anabell" },
+            ],
+            "relationships": [
+                { "person_id": "into", "kind": "friend" },
+                { "person_id": "lee", "kind": "friend" },
+            ],
+            "pets": [],
+        });
+        let record = |data| Record { id: "into", data };
+        let changed = merged(&from, record(&into));
+        let expected = json!({
+            "job": "Baker",
+            "birthday": "--04-12",
+            "other_names": ["Ana Ruiz", "Annie Bell"],
+            "contacts": [
+                { "type": "email", "value": "ana@example.com" },
+                { "type": "phone", "value": "555 0100" },
+            ],
+            "socials": [
+                { "network": "github", "handle": "anabell" },
+                { "network": "x", "handle": "anabell" },
+            ],
+            "relationships": [{ "person_id": "lee", "kind": "friend" }],
+        });
+        assert_eq!(Value::Object(changed), expected);
+        assert!(merged(&into, record(&into)).is_empty());
+        // A list and a text under one name are no list to join.
+        let odd = json!({ "pets": "a cat" });
+        assert!(merged(&json!({ "pets": ["Rex"] }), record(&odd)).is_empty());
     }
 }

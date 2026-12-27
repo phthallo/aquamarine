@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::identity::{self, PROJECT, PROJECT_SHOWN};
 use super::pages::{canvas, like_escape};
 use super::records::{self, Event};
 use super::tasks::{self, Stored, Ws};
@@ -230,17 +231,26 @@ async fn changes(
         }
     }
     let mut found: HashMap<&str, HashMap<Uuid, Value>> = HashMap::new();
+    let mut merged: HashMap<Uuid, Uuid> = HashMap::new();
     for (record_type, list) in ids {
+        if matches!(record_type, PROJECT | crate::changes::EXTENSION_RECORD) {
+            let hidden =
+                identity::merged_into(&mut conn, ws.account_id, record_type, &list).await?;
+            merged.extend(hidden);
+        }
         // Rails' `constantize` raises for a type it has no class for.
         let records = records::by_ids(&mut conn, &ws, Some(ctx.user.id), record_type, &list)
             .await?
             .ok_or_else(ApiError::internal)?;
         found.insert(record_type, records);
     }
+    // A record that a merge hides has none either, so that a device drops it,
+    // and says which one was kept.
     let entries: Vec<Value> = visible
         .iter()
         .map(|e| {
-            let record = if wanted(e) {
+            let into = merged.get(&e.record_id).filter(|_| wanted(e));
+            let record = if wanted(e) && into.is_none() {
                 found
                     .get(e.record_type.as_str())
                     .and_then(|records| records.get(&e.record_id))
@@ -249,14 +259,18 @@ async fn changes(
             } else {
                 Value::Null
             };
-            json!({
+            let mut entry = json!({
                 "id": e.id,
                 "type": e.record_type,
                 "record_id": e.record_id.to_string(),
                 "action": e.action,
                 "at": time::json(e.at, ws.zone),
                 "record": record,
-            })
+            });
+            if let Some(into) = into {
+                entry["merged_into"] = json!(into);
+            }
+            entry
         })
         .collect();
     Ok(Json(json!({
@@ -1227,7 +1241,7 @@ async fn search(
     let mut found_projects = Vec::new();
     if can_read(&ctx, Some("projects")) && filter.wants("projects", false, false) {
         let rows = sqlx::query(&format!(
-            "SELECT {} FROM projects WHERE account_id = $1 AND {} AND {}{} \
+            "SELECT {} FROM projects WHERE account_id = $1 AND {} AND {}{} AND {PROJECT_SHOWN} \
              ORDER BY {}, position, created_at LIMIT $3",
             projects::COLUMNS,
             filter.archive_clause(),

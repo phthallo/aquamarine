@@ -777,7 +777,8 @@ pub(super) fn encrypt(
     let stored = if extension == EXTENSION {
         format!("{path}/records")
     } else {
-        format!("/extensions/{extension}/records/{collection}")
+        // As the app does: with the records that a merge hides.
+        format!("/extensions/{extension}/records/{collection}?merged=1")
     };
     let records = sealed(&ws.get(&stored)?)?;
     let attached = sealed(&ws.get(&format!("{path}/attached"))?)?;

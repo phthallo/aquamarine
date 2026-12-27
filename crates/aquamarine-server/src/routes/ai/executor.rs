@@ -2103,7 +2103,7 @@ async fn revert(
             }
         }
         Some("project") => {
-            let before = projects::find(conn, account, &id).await?;
+            let before = projects::find_for_update(conn, account, &id).await?;
             let mut project = before.clone();
             let text = |key: &str| attrs.get(key).and_then(Value::as_str).map(str::to_string);
             project.name = text("name");

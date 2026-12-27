@@ -141,6 +141,7 @@ The user is left on Activity, with the list as it was.
 ## Edge cases
 
 - A receipt lists at most 50 records or changes; the rest are counted ("N more").
+- A record that was [merged into another](../records/merge.md) keeps its name here, without a link, until the merge is undone.
 - A change made by the AI within 5 seconds of an applied change of the change list is shown by the change list's receipt, not twice.
 - A path `activity/task/<not an id>` is an error from the server ("record_id must be a record's id"), shown as the load error.
 - The "Aquamarine" writer is a change with no signed-in writer, such as a job.

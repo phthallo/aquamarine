@@ -13,6 +13,7 @@ use super::extension_tools::Declared;
 use super::toolbox::quoted;
 use super::workspace::people_pages;
 use crate::routes::extension_records::contains;
+use crate::routes::identity::RECORD_SHOWN;
 use crate::routes::tasks::fold;
 use crate::{ApiError, encryption, params};
 
@@ -357,7 +358,8 @@ fn likeness(declared: &Declared, a: &Value, b: &Value) -> Option<Likeness> {
     }
 }
 
-/// The records of a collection the server can read, oldest first; with
+/// The records of a collection the server can read and no merge hides, oldest
+/// first; with
 /// `since`, those saved from then on.
 pub(super) async fn readable(
     conn: &mut PgConnection,
@@ -365,11 +367,11 @@ pub(super) async fn readable(
     (extension, collection): (&str, &str),
     since: Option<NaiveDateTime>,
 ) -> Result<Vec<(Uuid, Value)>, ApiError> {
-    let rows: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+    let rows: Vec<(Uuid, Option<String>)> = sqlx::query_as(&format!(
         "SELECT id, data FROM extension_records WHERE account_id = $1 AND extension_id = $2 \
-         AND collection = $3 AND (ciphertext IS NULL OR ciphertext = '') \
-         AND ($4::timestamp IS NULL OR updated_at >= $4) ORDER BY created_at, id",
-    )
+         AND collection = $3 AND (ciphertext IS NULL OR ciphertext = '') AND {RECORD_SHOWN} \
+         AND ($4::timestamp IS NULL OR updated_at >= $4) ORDER BY created_at, id"
+    ))
     .bind(account)
     .bind(extension)
     .bind(collection)

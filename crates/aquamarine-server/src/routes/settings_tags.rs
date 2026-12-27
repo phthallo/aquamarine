@@ -9,6 +9,7 @@ use serde::Deserialize;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::identity::TAGGING_SHOWN;
 use super::pages::{like_escape, text};
 use super::projects::COLORS;
 use crate::auth::{Controller, Ctx, Rule};
@@ -37,10 +38,10 @@ async fn find(
     id: &str,
 ) -> Result<(Uuid, TagUse), ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
-    let row = sqlx::query(
-        "SELECT t.id, t.name, t.color, (SELECT COUNT(*) FROM taggings g WHERE g.tag_id = t.id) AS uses \
-         FROM tags t WHERE t.account_id = $1 AND t.id = $2",
-    )
+    let row = sqlx::query(&format!(
+        "SELECT t.id, t.name, t.color, (SELECT COUNT(*) FROM taggings g WHERE g.tag_id = t.id \
+         AND {TAGGING_SHOWN}) AS uses FROM tags t WHERE t.account_id = $1 AND t.id = $2"
+    ))
     .bind(account)
     .bind(id)
     .fetch_optional(&mut *conn)
@@ -62,11 +63,11 @@ async fn index(
     ctx: Ctx<TagsController>,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<TagUse>>, ApiError> {
-    let rows = sqlx::query(
+    let rows = sqlx::query(&format!(
         "SELECT t.id, t.name, t.color, COUNT(g.id) AS uses FROM tags t \
-         LEFT JOIN taggings g ON g.tag_id = t.id WHERE t.account_id = $1 \
-         GROUP BY t.id ORDER BY t.name",
-    )
+         LEFT JOIN taggings g ON g.tag_id = t.id AND {TAGGING_SHOWN} WHERE t.account_id = $1 \
+         GROUP BY t.id ORDER BY t.name"
+    ))
     .bind(ctx.account.id)
     .fetch_all(&state.pool)
     .await?;

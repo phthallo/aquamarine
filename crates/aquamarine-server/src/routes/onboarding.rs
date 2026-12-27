@@ -21,6 +21,7 @@ use uuid::Uuid;
 use super::accounts::account_errors;
 use super::ai::agent;
 use super::ai::settings::ABOUT_ME_LIMIT;
+use super::identity::PROJECT_SHOWN;
 use super::{calendar, pages, projects, routines, sealed, tasks};
 use crate::auth::{self, Controller, Ctx, Rule};
 use crate::changes::Changes;
@@ -812,9 +813,10 @@ async fn payload(
             )
         })
         .collect();
-    let projects: Vec<String> = sqlx::query_scalar(
-        "SELECT name FROM projects WHERE account_id = $1 ORDER BY position, created_at, id",
-    )
+    let projects: Vec<String> = sqlx::query_scalar(&format!(
+        "SELECT name FROM projects WHERE account_id = $1 AND {PROJECT_SHOWN} \
+         ORDER BY position, created_at, id"
+    ))
     .bind(account)
     .fetch_all(&mut *conn)
     .await?;

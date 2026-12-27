@@ -204,6 +204,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 ### Records
 
 - records/convert.md: converting or copying a task, event or note as one of the other kinds, what carries over, repeating events and Undo.
+- records/merge.md: merging two records of one person, organisation, place or project, Undo and "not the same" (server only).
 
 ### Today
 
@@ -432,6 +433,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | encryption/approve-a-device | drafted |
 | encryption/encrypt-a-collection | drafted |
 | encryption/locked-records | drafted |
+| records/merge | drafted |
 | extensions/manage-extensions | drafted |
 | extensions/extension-views-and-widgets | drafted |
 | extensions/extension-records | drafted |

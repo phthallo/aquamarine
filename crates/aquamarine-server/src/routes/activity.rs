@@ -14,6 +14,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::ai::actions;
+use super::identity::{PROJECT_SHOWN, RECORD_SHOWN};
 use super::views::family;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::EXTENSION_RECORD;
@@ -358,8 +359,8 @@ struct Item {
     collection: Option<String>,
 }
 
-/// What a record is called now, and whether it is still there. `None` for
-/// a record that is gone.
+/// What a record is called now, and whether it is still there and no merge
+/// hides it. `None` for a record that is gone.
 struct Named {
     title: Option<String>,
     sealed: bool,
@@ -538,10 +539,11 @@ async fn names<'a>(
                 "SELECT id, title, ciphertext IS NOT NULL AS sealed, true AS present \
                  FROM calendar_events WHERE account_id = $1 AND id = ANY($2)"
             }
-            "Project" => {
-                "SELECT id, name AS title, false AS sealed, archived_at IS NULL AS present \
-                 FROM projects WHERE account_id = $1 AND id = ANY($2)"
-            }
+            "Project" => &format!(
+                "SELECT id, name AS title, false AS sealed, \
+                     archived_at IS NULL AND {PROJECT_SHOWN} AS present \
+                     FROM projects WHERE account_id = $1 AND id = ANY($2)"
+            ),
             "Routine" => {
                 "SELECT id, name AS title, false AS sealed, archived_at IS NULL AS present \
                  FROM routines WHERE account_id = $1 AND id = ANY($2)"
@@ -550,11 +552,11 @@ async fn names<'a>(
                 "SELECT id, name AS title, ciphertext IS NOT NULL AS sealed, true AS present \
                  FROM attachments WHERE account_id = $1 AND id = ANY($2)"
             }
-            EXTENSION_RECORD => {
+            EXTENSION_RECORD => &format!(
                 "SELECT id, CASE WHEN ciphertext IS NULL THEN data END AS title, \
-                 ciphertext IS NOT NULL AS sealed, true AS present \
+                 ciphertext IS NOT NULL AS sealed, {RECORD_SHOWN} AS present \
                  FROM extension_records WHERE account_id = $1 AND id = ANY($2)"
-            }
+            ),
             _ => continue,
         };
         for row in sqlx::query(sql)
