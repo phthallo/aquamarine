@@ -6,6 +6,7 @@ import { WidgetBody, WidgetEmpty } from "~/ui/widget";
 import { draftOf } from "../ai_drafts";
 import { hasContent, mergeContext, type Thread } from "../ai_session";
 import { chatFocus, setChatFocus } from "../ask_mode";
+import { motionOff } from "../eink";
 import { followBottom } from "../follow_bottom";
 import { keepFocus } from "../keep_focus";
 import { screenContext } from "../screen_context";
@@ -92,7 +93,16 @@ function Chat(props: WidgetProps & { id: string }) {
 
   const follow = followBottom(() => list);
   const asked = createMemo(() => thread().runs.length + thread().queued.length);
-  createEffect(on(asked, () => follow.reveal(true)));
+  // Only a message sent here comes in from the box, not a conversation that opens.
+  let sending = false;
+  createEffect(on(asked, () => {
+    follow.reveal(true);
+    if (!sending) return;
+    sending = false;
+    if (motionOff()) return;
+    [...list.querySelectorAll<HTMLElement>(":scope > :is(.ai-run, .ai-queued)")].at(-1)
+      ?.animate?.([{ opacity: 0, transform: "translateY(16px)" }, { opacity: 1, transform: "none" }], { duration: 180, easing: "ease-out" });
+  }));
   const lastRun = createMemo(() => thread().runs.at(-1));
   createEffect(on(lastRun, () => follow.reveal(), { defer: true }));
   createEffect(() => {
@@ -109,6 +119,7 @@ function Chat(props: WidgetProps & { id: string }) {
   async function send(text: string, typed = false) {
     text = text.trim();
     if (!text) return false;
+    sending = true;
     const sent = await props.store.ai.ask(text, context(), props.id, parts.off(), typed ? said : !!line());
     if (sent) parts.reset();
     if (!typed) input.focus();
