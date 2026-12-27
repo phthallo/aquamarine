@@ -110,7 +110,8 @@ export async function removeViews(store: Store, ids: string[]) {
 export type ViewPatch = { [K in Exclude<keyof SavedView, "id" | "created_at">]?: SavedView[K] | undefined };
 
 // Changes a view's settings. Display changes (kind, grouping, columns)
-// pass no `text`: they show no notice, and Ctrl+Z still undoes them.
+// pass no `text`: they show no notice, and Ctrl+Z still undoes them, also
+// while the Display menu is open.
 export function updateView(store: Store, id: string, patch: ViewPatch, text?: string) {
   const before = savedView(store, id);
   if (!before) return;
@@ -118,7 +119,7 @@ export function updateView(store: Store, id: string, patch: ViewPatch, text?: st
   const set = (v: SavedView) => () => write(store, (map) => { if (Object.hasOwn(map, id)) map[id] = stored(v); });
   void attempt(set(after));
   if (text) undoNote(text, set(before), set(after));
-  else silentUndo(`Changed ${before.name}`, set(before), set(after));
+  else silentUndo(`Changed ${before.name}`, set(before), set(after), { within: () => document.querySelector(".gview-display") ?? document.body });
 }
 
 // A view without the keys a patch cleared.

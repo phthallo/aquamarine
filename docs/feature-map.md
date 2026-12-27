@@ -50,7 +50,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 ### Saved views
 - **Reach:** palette "New view", "Saved views" and each view by name; the tabs of Lists, a collection and a tag's page, with "+" ("Add a view"); Lists ⋯ › "Saved views"; the Saved view widget; an extension blueprint's change set ([templates from extensions](behaviour/notes/templates.md#templates-from-extensions)). Not in the sidebar.
 - **Route:** `go view` (the list), `go view/<id>`, `go tasks/view/<id>`, `go collections/<extension>/<collection>/<id>`, `go tag/<name>/view/<id>`
-- **Does:** tasks, notes, events or an extension collection as a table, board, gallery, timeline, calendar or chart; per member; a secret calendar feed for tasks and events views. Extensions get the same table, board and gallery in `ui.crud` (`views`).
+- **Does:** tasks, notes, events or an extension collection as a table, board, gallery, timeline, calendar, chart or custom view (list, shelf or days, from chosen parts); per member; a secret calendar feed for tasks and events views. Extensions get the same table, board and gallery in `ui.crud` (`views`).
 - **Behaviour:** [saved views](behaviour/tasks/saved-views.md)
 - **Proof:** `saved_views.test.tsx`, `view_model.test.ts`, `extension_crud_views.test.ts`, `task_filters.test.tsx`, `importers.test.ts` (blueprint views); `cargo test -p aquamarine-core views ics`; `cargo test -p aquamarine-server view_feed`; contract cases `view_feeds/*`
 

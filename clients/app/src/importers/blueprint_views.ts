@@ -7,11 +7,13 @@ import { fieldsOf } from "../views/generic/model.js";
 import { OWN_FIELDS } from "../views/generic/fields";
 import { dated, groupable } from "../views/generic/view_items";
 import { EMPTY_FILTER } from "../views/task_filters";
-import { VIEW_KINDS, type ViewField, type ViewKind, type ViewSource } from "../views/generic/types";
+import type { ViewField, ViewKind, ViewSource } from "../views/generic/types";
 import type { NewView, PlannedView } from "./types";
 
 const KEYS = new Set(["name", "source", "kind", "group", "date", "end", "columns", "image", "subtitle", "measure", "sort", "filter", "tag"]);
-const KIND_NAMES: Record<ViewKind, string> = { table: "Table", board: "Board", gallery: "Gallery", timeline: "Timeline", calendar: "Calendar", chart: "Chart" };
+// An app of version 0.1.11 or older refuses a Custom view, so no blueprint
+// offers one yet.
+const KIND_NAMES: Partial<Record<ViewKind, string>> = { table: "Table", board: "Board", gallery: "Gallery", timeline: "Timeline", calendar: "Calendar", chart: "Chart" };
 const MAX_NAME = 80;
 
 const quote = (text: string) => `“${text}”`;
@@ -51,7 +53,7 @@ function checkView(manifest: Pick<Manifest, "id" | "name" | "collections">, entr
 
   const { source, fields, sourceName } = sourceOf(manifest, v.source);
   const kind = v.kind ?? "table";
-  if (typeof kind !== "string" || !VIEW_KINDS.includes(kind as ViewKind)) throw new Refused(`unknown layout ${quote(String(kind))}`);
+  if (typeof kind !== "string" || !Object.hasOwn(KIND_NAMES, kind)) throw new Refused(`unknown layout ${quote(String(kind))}`);
   const view: NewView = { name, source, kind: kind as ViewKind };
 
   const ids = new Set(fields.map((f) => f.id));
