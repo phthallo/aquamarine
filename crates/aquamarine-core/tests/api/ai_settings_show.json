@@ -79,9 +79,9 @@
     "workflow_triggers": ["manual", "schedule", "interval", "change", "call"],
     "workflow_blocks": {
       "records": [
-        { "record": "Task", "label": "task", "actions": ["created", "updated", "deleted", "completed"], "sealed": false },
-        { "record": "CalendarEvent", "label": "calendar event", "actions": ["created", "updated", "deleted"], "sealed": false },
-        { "record": "Page", "label": "note", "actions": ["created", "updated", "deleted"], "sealed": false }
+        { "record": "Task", "label": "task", "actions": ["created", "updated", "deleted", "completed"], "tagged": true, "sealed": false },
+        { "record": "CalendarEvent", "label": "calendar event", "actions": ["created", "updated", "deleted"], "tagged": true, "sealed": false },
+        { "record": "Page", "label": "note", "actions": ["created", "updated", "deleted"], "tagged": true, "sealed": false }
       ],
       "conditions": []
     },
