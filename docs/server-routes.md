@@ -84,6 +84,9 @@ Mail cases read what the server wrote instead of sending: set
 `AQUAMARINE_MAIL_DIR` for the server and `CONTRACT_MAIL_DIR` for the suite to
 the same directory.
 
+How well a real model behaves is tried by hand: see
+[agent scenarios](agent-scenarios.md).
+
 ## Side effects to port with the routes
 
 Case groups below are the prefix before "/" in the case names under

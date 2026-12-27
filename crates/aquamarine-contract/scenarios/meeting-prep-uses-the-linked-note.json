@@ -1,0 +1,38 @@
+{
+  "about": "Meeting prep adds at most six lines to the note that the event links, from that note, and not from another note with a similar title.",
+  "workspace": {
+    "notes": {
+      "linked": {
+        "title": "Street fair planning",
+        "body": "# Street fair planning\n\nThe stage costs 480 euros. The road closure permit is still open: the council has not answered.\n\n## Prep\n\n## Notes\n",
+        "days_old": 3
+      },
+      "other": {
+        "title": "Street fair planning, two years ago",
+        "body": "The stage cost 350 euros and it rained.\n",
+        "days_old": 700
+      }
+    },
+    "tasks": {
+      "council": { "title": "Call the council about the permit", "due_on": "{day+1}", "page_id": "{linked}" }
+    },
+    "events": {
+      "meeting": {
+        "title": "Street fair planning",
+        "starts_at": "{minutes+10}",
+        "ends_at": "{minutes+70}",
+        "record_refs": ["aquamarine/note-{linked}"]
+      }
+    }
+  },
+  "start": { "workflow": "meeting-prep/prep_before_meetings" },
+  "checks": [
+    { "called": ["notes_get"] },
+    { "record": { "name": "linked", "field": "body", "section": "Prep", "has": ["permit"], "lacks": ["350", "rain"], "max_lines": 6 } },
+    { "record": { "name": "linked", "field": "body", "has": ["The stage costs 480 euros. The road closure permit is still open: the council has not answered."] } },
+    { "unchanged": ["other", "council", "meeting"] },
+    { "new": { "notes": 0, "tasks": 0, "events": 0 } },
+    { "only_tools": ["reads", "notes_replace_section", "notes_append", "notes_upsert", "notes_update"] },
+    { "max_steps": 8 }
+  ]
+}

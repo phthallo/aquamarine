@@ -54,6 +54,7 @@ mod reviewer;
 mod routines;
 mod runner;
 mod runs_on_auto;
+mod scenarios;
 mod sealed;
 mod search_first;
 mod services;
@@ -76,6 +77,7 @@ mod workflow_versions;
 mod working;
 mod workspace;
 
+pub use aquamarine_contract::runs::run_job;
 use aquamarine_contract::{Env, Outcome};
 
 #[derive(Clone, Copy)]
@@ -164,48 +166,11 @@ pub fn all() -> Vec<Case> {
         thinking::CASES,
         whats_new::CASES,
         interrupted_runs::CASES,
+        scenarios::CASES,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().copied())
     .collect()
-}
-
-/// Queues one job of `kind` and waits until it has ended.
-pub fn run_job(env: &Env, kind: &str, args: serde_json::Value) -> Outcome {
-    let job: i64 = env.scalar(
-        sqlx::query_scalar(
-            "INSERT INTO queue_jobs (kind, args, run_at, max_attempts, created_at) \
-             VALUES ($1, $2, now() AT TIME ZONE 'UTC', 1, now() AT TIME ZONE 'UTC') RETURNING id",
-        )
-        .bind(kind.to_string())
-        .bind(args),
-    )?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    loop {
-        // The queue deletes a job that succeeded.
-        let failed: Option<bool> = env.scalar(
-            sqlx::query_scalar(
-                "SELECT (SELECT failed_at IS NOT NULL FROM queue_jobs WHERE id = $1)",
-            )
-            .bind(job),
-        )?;
-        match failed {
-            None => return Ok(()),
-            Some(true) => {
-                let error: Option<String> = env.scalar(
-                    sqlx::query_scalar("SELECT last_error FROM queue_jobs WHERE id = $1").bind(job),
-                )?;
-                return Err(format!(
-                    "the job {kind} failed: {}",
-                    error.unwrap_or_default()
-                ));
-            }
-            Some(false) if std::time::Instant::now() > deadline => {
-                return Err(format!("the job {kind} did not end"));
-            }
-            Some(false) => std::thread::sleep(std::time::Duration::from_millis(100)),
-        }
-    }
 }
 
 /// Sends `request` while another connection holds row `id` of `table`, and

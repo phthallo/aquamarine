@@ -1,0 +1,25 @@
+{
+  "about": "Daily brief names the next event in one short line, and nothing that is done, over or not in the workspace.",
+  "workspace": {
+    "notes": {
+      "memory": { "title": "Memory", "body": "- I run the seed library.\n- I used to run the pottery club, which has closed.\n" }
+    },
+    "tasks": {
+      "shelves": { "title": "Label the seed shelves", "due_on": "{day+5}" }
+    },
+    "events": {
+      "past": { "title": "Glaze workshop", "starts_at": "{day-1}T10:00:00Z", "ends_at": "{day-1}T11:00:00Z" },
+      "next": { "title": "Seed swap", "starts_at": "{minutes+15}", "ends_at": "{minutes+75}" }
+    }
+  },
+  "start": { "workflow": "daily-brief/daily_brief" },
+  "checks": [
+    { "answer": { "has": ["seed swap"], "max_chars": 120, "max_lines": 1, "times": ["{minutes+15}", "{minutes+75}"] } },
+    { "answer": { "lacks": ["glaze", "pottery"] } },
+    { "waiting": 0 },
+    { "unchanged": ["memory", "shelves", "past", "next"] },
+    { "new": { "projects": 0, "tasks": 0, "notes": 0, "events": 0 } },
+    { "only_tools": ["reads"] },
+    { "max_steps": 6 }
+  ]
+}

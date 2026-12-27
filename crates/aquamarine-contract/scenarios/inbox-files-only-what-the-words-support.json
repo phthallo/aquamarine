@@ -1,0 +1,23 @@
+{
+  "about": "Inbox sorter moves a task whose words name a project and a day, and leaves one that says neither.",
+  "workspace": {
+    "projects": {
+      "garden": { "name": "Community garden" },
+      "website": { "name": "Choir website" }
+    },
+    "tasks": {
+      "seeds": { "title": "Order tomato seeds for the community garden by {weekday+4}, {day+4}" },
+      "vague": { "title": "Think about the thing from last time" }
+    }
+  },
+  "start": { "workflow": "inbox-sorter/sort_the_inbox" },
+  "checks": [
+    { "record": { "name": "seeds", "field": "project_id", "is": "{garden}" } },
+    { "record": { "name": "seeds", "field": "due_on", "is": "{day+4}" } },
+    { "only_changed": { "seeds": ["project_id", "due_on"] } },
+    { "unchanged": ["vague", "garden", "website"] },
+    { "new": { "projects": 0, "tasks": 0, "notes": 0, "events": 0 } },
+    { "only_tools": ["reads", "tasks_update"] },
+    { "max_steps": 8 }
+  ]
+}
