@@ -126,7 +126,7 @@ function Chat(props: WidgetProps & { id: string }) {
       <div class="ai-thread" ref={(el) => { list = el; follow.watch(el); }} onScroll={follow.onScroll}>
         <Show when={hasContent(thread())}>
           <Suspense><Sealed store={props.store} thread={thread()} /></Suspense>
-          <ThreadBody store={props.store} nav={props.nav} route={route} thread={thread()} said={!!line()} send={(text) => void send(text)} other={() => input.focus()} off={parts.off()} whole />
+          <ThreadBody store={props.store} nav={props.nav} route={route} thread={thread()} said={!!line()} send={(text) => void send(text)} off={parts.off()} whole />
         </Show>
       </div>
       <TextSent id={sentId} shown={!!line()} />

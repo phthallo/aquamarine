@@ -1,4 +1,5 @@
 import { createMemo, createSignal, untrack, type Accessor, type Signal } from "solid-js";
+import { addLine } from "./ai_drafts";
 import type { Piece } from "./capture_kinds";
 import type { ReadingId } from "./composer_readings";
 import type { Landed } from "./screens/landed";
@@ -39,8 +40,6 @@ export const newTrayDraft = (): TrayDraft => ({
   answerIn: createSignal<symbol | null>(null),
   landed: createSignal<{ tray: symbol; made: Landed } | null>(null)
 });
-
-export const addLine = (text: string, line: string) => (text.trim() ? `${text}\n${line}` : line);
 
 // The draft for today of the open person and workspace.
 export const todayDraft = (store: Store) => keptDraft(store, () => store.keptKey("draft"));

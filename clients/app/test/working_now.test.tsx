@@ -47,6 +47,32 @@ const finished = (id: string, title: string, more: object = {}) => ({
   id, writer: { kind: "ai", name: null }, title, status: "done", at: minutesAgo(5), workflow_id: null, runs: 1, made: 0, sent: 0, proposed: 0, waiting: 0, change: null, summary: "", ...more
 });
 
+describe("Conversations that wait for an answer", () => {
+  it("are listed, and a discarded draft has the list read again", async () => {
+    const page = { id: "p1", kind: "page", title: "Run of show", body: "", draft: true, tags: [], links: [], updated_at: minutesAgo(9) };
+    const server = fakeServer({ working: [], pages: [page] });
+    const list = [finished("f1", "Make a run of show", { made: 1 }), finished("f2", "Add a glaze test", { asks: true })];
+    let read = 0;
+    const fetch = (url: RequestInfo | URL, init?: RequestInit) => {
+      if (!new URL(String(url)).pathname.endsWith("/working")) return server.fetch(String(url), init);
+      read++;
+      return Promise.resolve(new Response(JSON.stringify({ count: 0, items: [], next: null, finished: list }), { headers: { "Content-Type": "application/json" } }));
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const el = document.body.appendChild(document.createElement("div"));
+    const props = { store, nav: {}, head: () => undefined, size: () => "full" } as unknown as WidgetProps;
+    const dispose = render(() => <WorkingWidget {...props} />, el);
+    onTestFinished(() => { dispose(); el.remove(); store.stop(); });
+    await vi.waitFor(() => expect(el.querySelectorAll(".uc-work-title")).toHaveLength(2));
+    for (const change of [() => store.archivePage("p1"), () => store.restorePage("p1")]) {
+      const before = read;
+      await change();
+      await vi.waitFor(() => expect(read).toBeGreaterThan(before), { timeout: 2000 });
+    }
+  });
+});
+
 const change = (summary: string) => ({ tool: "update_event", remote: null, summary });
 
 // The widget over a server whose `/working` answer the test sets, and whose

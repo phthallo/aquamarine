@@ -798,7 +798,7 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
       </header>
       <Sealed store={props.store} thread={t} />
       <div class="ai-card-body">
-        <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={t} said={!!sealed()} send={(text) => void send(text, !!sealed())} other={() => input.focus()} leave={() => props.store.ai.close(t.id)} history={[historyOpen, setHistoryOpen]} narrow />
+        <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={t} said={!!sealed()} send={(text) => void send(text, !!sealed())} leave={() => props.store.ai.close(t.id)} history={[historyOpen, setHistoryOpen]} narrow />
       </div>
       <TextSent id={sentId} shown={!!sealed()} />
       <AskField placeholder={(store(), t.runs.length) ? "Reply" : t.label ? "Ask about this" : "Ask, or describe a change"} text={text} describedby={sentId} line={!!sealed()} busy={(store(), t.busy)} send={send} onEscape={escape} ref={(el) => (input = el)} label="Reply" />

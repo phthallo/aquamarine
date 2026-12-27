@@ -3,6 +3,7 @@ import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { connectFrame, sandboxedFrame } from "../src/extensions/frame_host";
 import { runFrame } from "../src/extensions/frame.js";
 import { formPage, html, tabs } from "../src/extensions/ui.js";
+import { trackPointer } from "../src/point_context";
 import { sanitizeView } from "../src/extensions/view";
 
 const frameDoc = (kind: "view" | "widget") => {

@@ -90,6 +90,91 @@ describe("AI changes in place", () => {
     }
   });
 
+  it("leaves the changes that have a row on the screen to their rows, and keeps the buttons of the others in the answer", async () => {
+    const event = { id: "a3", tool: "events_create", summary: "Add event “Glaze test”", arguments: { title: "Glaze test", starts_at: "2026-12-01T10:00:00Z", ends_at: "2026-12-01T11:00:00Z" } };
+    const note = { id: "a4", tool: "notes_create", summary: "Create note “Run of show”", arguments: { title: "Run of show" } };
+    const { store } = await ask("inbox", [task("a1", { title: "Call the dentist" }), task("a2", { title: "Post the letter" }), event, note]);
+    const answer = () => document.querySelector<HTMLElement>(".ai-answer")!;
+    const listed = () => [...answer().querySelectorAll<HTMLElement>("li[data-ai-action]")].map((li) => li.dataset.aiAction);
+    const links = () => [...answer().querySelectorAll(".ai-to-rows")].map((b) => b.textContent);
+    await vi.waitFor(() => expect(links()).toEqual(["2 tasks below"]));
+    expect(listed()).toEqual(["a3", "a4"]);
+    expect(content().querySelectorAll(".ai-pending-group .accept")).toHaveLength(3);
+    expect(button(answer(), "Dismiss all")).toBeTruthy();
+
+    // A key press goes along to the row's buttons.
+    const link = answer().querySelector<HTMLElement>(".ai-to-rows")!;
+    fireEvent.click(link, { detail: 0 });
+    expect(document.activeElement!.closest(".ai-pending")!.textContent).toContain("Call the dentist");
+
+    // With their rows gone, the answer has all the buttons again.
+    location.hash = "#/settings";
+    await vi.waitFor(() => expect(listed()).toEqual(["a1", "a2", "a3", "a4"]));
+    expect(links()).toEqual([]);
+    location.hash = "#/inbox";
+    await vi.waitFor(() => expect(listed()).toEqual(["a3", "a4"]));
+    fireEvent.click(button(answer(), "Add 2"));
+    const waiting = () => store.ai.proposals.map((a) => a.id).sort();
+    await vi.waitFor(() => expect(waiting()).toEqual(["a1", "a2"]));
+    store.stop();
+  });
+
+  describe("on the calendar", () => {
+    const today = isoDate(new Date()), before = new Date(Date.now() - 1000).toISOString();
+    const event = (id: string, title: string, day: string, more: object = {}, args: object = {}) => ({ id, tool: "events_create", summary: `Add event “${title}”`, arguments: { title, starts_at: `${day}T10:00:00`, ends_at: `${day}T11:00:00`, ...args }, ...more });
+    const answer = () => document.querySelector<HTMLElement>(".ai-answer")!;
+    const listed = () => [...answer().querySelectorAll<HTMLElement>("li[data-ai-action]")].map((li) => li.dataset.aiAction);
+    const links = () => [...answer().querySelectorAll(".ai-to-rows")].map((b) => b.textContent);
+    const barRows = () => [...content().querySelectorAll(".calendar-proposals li .summary")].map((el) => el.textContent);
+    const bigBar = () => content().querySelector(".calendar-proposals .ai-proposal-bar > .ai-decide");
+    const server = { today, preferences: { timezone: "UTC" } };
+    const closeAnswer = async () => { fireEvent.keyDown(document.querySelector(".today-tray textarea")!, { key: "Escape" }); await wait(); };
+    afterEach(() => { delete (Element.prototype as any).checkVisibility; });
+
+    it("leaves an earlier change on a day not shown to the answer", async () => {
+      const far = isoDate(new Date(Date.now() + 40 * 864e5));
+      const { store } = await ask("calendar", [event("a1", "Far away", far, { run_id: "old", created_at: before }), event("a2", "Dentist", today)], { server });
+      await waitFor(() => expect(listed()).toEqual(["a1"]));
+      expect(button(answer(), "Add event")).toBeTruthy();
+      expect(links()).toEqual(["1 event below"]);
+      // The other is decided on its block, not on the bar as well.
+      expect(content().querySelectorAll(".col .ai-pending .accept")).toHaveLength(1);
+      expect(bigBar()).toBeNull();
+      expect(content().querySelector(".calendar-proposals .label")!.textContent!.trim()).toBe("1 more from earlier");
+      store.stop();
+    });
+
+    it("leaves the changes in a closed list to the answer, and gives them a row on the bar without it", async () => {
+      const whole = (n: number) => event(`a${n}`, `Whole ${n}`, today, { run_id: "old", created_at: before }, { all_day: true, starts_at: `${today}T00:00:00Z`, ends_at: `${today}T00:00:00Z` });
+      const { store } = await ask("calendar", [...[1, 2, 3, 4, 5].map(whole), event("a6", "Newer", today)], { server });
+      await waitFor(() => expect(content().querySelectorAll(".allday .ai-pending")).toHaveLength(3));
+      await waitFor(() => expect(listed()).toEqual(["a4", "a5"]));
+      expect(links()).toEqual(["4 events below"]);
+      expect(barRows()).toEqual([]);
+
+      await closeAnswer();
+      await waitFor(() => expect(barRows().map((t) => t!.slice(0, 19))).toEqual(["Add event “Whole 4”", "Add event “Whole 5”"]));
+      expect(content().querySelectorAll(".calendar-proposals li .accept")).toHaveLength(2);
+      store.stop();
+    });
+
+    it("counts no block that is too small for its buttons", async () => {
+      (Element.prototype as any).checkVisibility = function (this: Element) { return !this.matches(".col .ai-decide"); };
+      const { store } = await ask("calendar", [event("a1", "Dentist", today)], { server });
+      await waitFor(() => expect(listed()).toEqual(["a1"]));
+      expect(links()).toEqual([]);
+      await closeAnswer();
+      await waitFor(() => expect(barRows()).toHaveLength(1));
+      expect(content().querySelector(".calendar-proposals li .accept")).toBeTruthy();
+
+      // Opened from its block, it is decided there.
+      fireEvent.click(content().querySelector(".col .ai-pending .open")!);
+      await waitFor(() => expect(barRows()).toEqual([]));
+      expect(document.querySelector(".proposed-event .accept")).toBeTruthy();
+      store.stop();
+    });
+  });
+
   it("shows a proposed task in the inbox after the answer is closed, adds it on Add task and takes it back on Undo", async () => {
     const { server, store } = await ask("inbox", [task("a1", { title: "Call the dentist" })]);
 

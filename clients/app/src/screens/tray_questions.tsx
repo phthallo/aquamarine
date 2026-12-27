@@ -22,7 +22,7 @@ export const boxAnswers = (store: Store) => !!questionAnswered(store) || !!trayR
 
 // Today's tray. Needs you lists the questions extensions offer; Answer there
 // turns this box to the question.
-export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page" | "ai"> & Partial<Pick<Nav, "open">>; date: string; hidden?: boolean; asked?: readonly string[]; children?: JSX.Element }) {
+export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page" | "ai"> & Partial<Pick<Nav, "open">>; date: string; hidden?: boolean; children?: JSX.Element }) {
   const store = useStore(props.store);
   const offer = createMemo(() => questionAnswered(store()));
   const draft = todayDraft(props.store);
@@ -49,7 +49,7 @@ export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | 
     };
   });
   return (
-    <DayTray store={props.store} nav={props.nav} date={props.date} offset={0} draft={draft()} answer={answer()} hidden={props.hidden} asked={props.asked}>
+    <DayTray store={props.store} nav={props.nav} date={props.date} offset={0} draft={draft()} answer={answer()} hidden={props.hidden}>
       {props.children}
     </DayTray>
   );

@@ -200,8 +200,6 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
   const wide = createMemo(() => height() > 0);
   const room = createMemo(() => (height() < TWO_CARDS ? 1 : 2));
   const [undoing, setUndoing] = createSignal(false);
-  // The questions whose cards Needs you shows on this page.
-  const [asked, setAsked] = createSignal<readonly string[]>([], { equals: (a, b) => a.join() === b.join() });
   const beside = () => wide() && !full();
   const loaded = createMemo((was: boolean) => was || full() || (beside() && isToday() && count() > 0), false);
   const load = () => { if (loaded() && !needsYou()) void loadNeedsYou(); };
@@ -268,13 +266,13 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
             </Show>
             <Show when={loaded() && needsYou()}>{(NeedsYou) => (
               <div class="tl-needs-list" hidden={!full() && !(wide() && isToday())}>
-                <Suspense><Dynamic component={NeedsYou()} store={props.store} nav={props.nav} compact={beside() ? room() : undefined} hidden={!full() && !(wide() && isToday())} back={wide() ? back : undefined} undoing={setUndoing} asking={setAsked} /></Suspense>
+                <Suspense><Dynamic component={NeedsYou()} store={props.store} nav={props.nav} compact={beside() ? room() : undefined} hidden={!full() && !(wide() && isToday())} back={wide() ? back : undefined} undoing={setUndoing} /></Suspense>
               </div>
             )}</Show>
           </section>
           <Show when={date()} keyed>{(d) => (
             <Show when={isToday()} fallback={<DayTray store={props.store} nav={props.nav} date={d} offset={offset()} draft={draft()} />}>
-              <TodayTray store={props.store} nav={props.nav} date={d} hidden={full() && !answering()} asked={asked()}><LaterLine store={props.store} later={later} /></TodayTray>
+              <TodayTray store={props.store} nav={props.nav} date={d} hidden={full() && !answering()}><LaterLine store={props.store} later={later} /></TodayTray>
             </Show>
           )}</Show>
         </div>

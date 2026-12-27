@@ -4,12 +4,15 @@ import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import { noteOpened } from "../recent";
 import type { Nav, Screen } from "./shell";
-import type { AiAction, Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Page, Parsed, Project, Task } from "../types";
+import type { AiAction, AiContext, Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Page, Parsed, Project, Task } from "../types";
 import { movedEvent, pendingEvent, summaryText } from "../ai_session";
 import { eventWhen } from "../change_detail";
 import { TIME_PASSED, changeTime, eventTimes, timePassed } from "../event_times";
 import { TimePassed } from "~/ui/proposal-row";
 import { Decide, ProposalBar, marks } from "./ai_inline";
+import { createPlace, holderOf, LAST, PlaceProvider, ROW } from "../one_place";
+import "../styles/calendar_proposals.css";
+import { KIND_NAMES, pointSource } from "../point_context";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { Stepper } from "~/ui/stepper";
@@ -674,8 +677,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
       </Popover>
     );
   };
-  // A proposed event: Add and Dismiss show on it under the pointer or the
-  // focus, and a press on it opens them at full size with the whole title.
+  // A proposed event: Add and Dismiss show on it where it has room, and a
+  // press on it opens them at full size with the whole title.
   // The open one is kept by id and start, so it survives its block being drawn
   // again: a repeating event has one block a day.
   const [openBlock, setOpenBlock] = createSignal<string | null>(null);
@@ -857,7 +860,16 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     reload();
   });
   const columnTarget = (col: HTMLElement, ymd: string) => {
-    const startAt = (e: MouseEvent) => slotAt(ymd, Math.max(0, e.clientY - col.getBoundingClientRect().top), firstHour(), hourHeight(), zone());
+    const startAt = (e: { clientY: number }) => slotAt(ymd, Math.max(0, e.clientY - col.getBoundingClientRect().top), firstHour(), hourHeight(), zone());
+    // Ctrl+J over empty hours asks about that day and time.
+    let over: { clientY: number } | null = null;
+    col.addEventListener("pointermove", (e) => { over = { clientY: e.clientY }; }, { passive: true });
+    onCleanup(pointSource(col, (el) => {
+      if (!over || el.closest(".block, .block-more")) return null;
+      const time = toInput(startAt(over), zone()).slice(11, 16);
+      const context: AiContext = { screen: "calendar", ...(zone() && { timezone: zone() }), days: [ymd], selection: `The time ${ymd} ${time}` };
+      return [{ context, label: `${dayLabel(ymd)}, ${timeOf(startAt(over))}`, kind: KIND_NAMES.day, el: el.closest(".hour") ?? col, route: "calendar" }];
+    }));
     onCleanup(dropTarget(col, {
       accepts: (p) => p.type === "task" || p.type === "event",
       over: (p, e) => setDropAt({ date: ymd, start: startAt(e), minutes: dropMinutes(p) }),
@@ -947,8 +959,25 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     return `${h % 12 || 12}${h < 12 ? "am" : "pm"}`;
   };
 
+  // The changes with buttons on a block, in an open list or on the bar are
+  // decided here unless another place on the screen has them (one_place.ts).
+  const barShown = () => proposed().length > 1 || deciding();
+  // The only change of its answer has its buttons on its block or its row.
+  const set = () => answer().actions.length > 1 || deciding();
+  const [week, setWeek] = createSignal<HTMLElement>();
+  const place = createPlace(ROW, week);
+  // One on the days shown that no place has buttons for, such as one on a
+  // block too small for them, gets a row on the bar.
+  const last = createPlace(LAST, week, () => {
+    const drawn = new Set(dates().flatMap((date) => proposedOn(date).map((p) => p.action.id)));
+    return proposed().filter((a) => drawn.has(a.id) || (a.tool !== "events_create" && eventById(a.arguments.id))).map((a) => a.id);
+  });
+  const left = createMemo(() => {
+    const actions = proposed().filter((a) => { const holder = holderOf(a.id); return holder?.rank === LAST && holder.el === week(); });
+    return actions.length ? { actions, place: last } : undefined;
+  });
   return (
-    <>
+    <PlaceProvider value={place}>
       <header ref={measure} classList={{ compact: compact(), tight: tight() }}>
         <div class="title-group">
           <h1>{title()}</h1>
@@ -1028,7 +1057,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
       )}</Show>
       <Show when={data()} fallback={<LoadState error={error()} retry={reload} />}>
         <Show when={error()}><LoadState error={error()} retry={reload} /></Show>
-        <div class="week-wrap" style={fit() ? { "--hours-over": `${hoursOver()}px` } : undefined}>
+        <div class="week-wrap" ref={setWeek} style={fit() ? { "--hours-over": `${hoursOver()}px` } : undefined}>
           <div
             class="week"
             classList={{ fit: fit() }}
@@ -1216,9 +1245,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
           </Show>
         </div>
         {/* Outside the scroll area, which would cut the open list in a short pane. */}
-        <Show when={proposed().length > (eink() ? 0 : 1) || deciding()}>
+        <Show when={barShown() || left()}>
           <div class="calendar-proposals">
-            <ProposalBar store={props.store} bulkKey="calendar" actions={answer().actions} earlier={answer().others} among={store().ai.proposals} when={proposedWhen} list />
+            <ProposalBar store={props.store} bulkKey="calendar" actions={set() ? answer().actions : []} earlier={answer().others} left={left()} among={store().ai.proposals} when={proposedWhen} list />
           </div>
         </Show>
         <Show when={hourPages() > 1}>
@@ -1226,7 +1255,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
             previous="Earlier" next="Later" count={`${hourLabel(shownHours()[0] ?? 0)} to ${hourLabel(((shownHours().at(-1) ?? 0) + 1) % 24)}`} />
         </Show>
       </Show>
-    </>
+    </PlaceProvider>
   );
 }
 

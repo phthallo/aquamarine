@@ -206,8 +206,9 @@ describe("the AI beside what it is about, on a wide window", () => {
     fireEvent.click(button(document.querySelector(".main-leaf")!, "Full screen"));
     expect(document.querySelector(".main-leaf.full")).not.toBeNull();
     fireEvent.keyDown(document.activeElement!, { key: "j", ctrlKey: true });
-    await vi.waitFor(() => expect(document.activeElement).toBe(box));
+    await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(".ai-chat textarea")));
     expect(document.querySelector(".leaf.full")).toBeNull();
+    expect(document.querySelector(".ai-chat")!.textContent).not.toContain("split it up");
     store.stop();
   });
 
