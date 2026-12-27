@@ -23,7 +23,7 @@ use super::actions::{
 use super::browser::results::TOOL as RESULTS;
 use super::catalog::Service;
 use super::extension_tools;
-use super::memory_tidy::REMOVE;
+use super::line_changes::REMOVE;
 use super::toolbox::{RESULT_LIMIT, Tool, adds_to_note, seals_note, workspace_tool};
 use super::workspace::versions::Overwrite;
 use super::workspace::{self, SealedEvent, Writes};
@@ -426,7 +426,7 @@ async fn apply_workspace(
     {
         args.insert("timezone".into(), zone.clone());
     }
-    // Nor is a line's removal, which `memory_tidy` proposes.
+    // Nor is a line's removal, which `line_changes` proposes.
     if name == super::rule_passes::REPLACE_LINE
         && action.arguments.get(REMOVE) == Some(&Value::Bool(true))
     {
