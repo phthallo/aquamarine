@@ -1237,7 +1237,7 @@ pub(crate) async fn insert(
     .fetch_one(&mut *conn)
     .await?;
     let saved = Stored::from(&row)?;
-    tags::replace(conn, ws.account_id, "Task", saved.id, &tag_ids).await?;
+    tags::replace(conn, changes, ws.account_id, "Task", saved.id, &tag_ids).await?;
     changes.created("Task", saved.id);
     if let Some(parent) = saved.f.parent_id {
         changes.updated("Task", parent);
@@ -1420,7 +1420,7 @@ pub(crate) async fn save(
         if tags::repeats(&tag_ids) {
             return Err(params::invalid(&["Tag has already been taken".to_string()]));
         }
-        if tags::replace(conn, ws.account_id, "Task", task.id, &tag_ids).await? {
+        if tags::replace(conn, changes, ws.account_id, "Task", task.id, &tag_ids).await? {
             changes.updated("Task", task.id);
         }
     }
