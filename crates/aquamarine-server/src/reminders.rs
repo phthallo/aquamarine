@@ -532,7 +532,7 @@ const UNTITLED_EVENT: &str = "Event";
 
 /// A member's `event_reminder`: minutes before an event starts, or `None`
 /// when off.
-fn event_lead(stored: &Value) -> Option<i64> {
+pub(crate) fn event_lead(stored: &Value) -> Option<i64> {
     preferences::text(&preferences::get(stored, "event_reminder"))
         .parse()
         .ok()

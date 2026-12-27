@@ -26,6 +26,7 @@ use aquamarine_core::plan;
 use aquamarine_core::provider_error::{self, Endpoint};
 use aquamarine_core::record_links;
 use aquamarine_core::recurrence::{Freq, Rule};
+use aquamarine_core::task_words::{self, Words};
 use aquamarine_core::untrusted;
 use aquamarine_core::workflow_steps;
 use chrono::{NaiveDate, Weekday};
@@ -338,6 +339,19 @@ pub fn daily_notes_on(query: &str, order: &str, titles: &str) -> Vec<u32> {
         .zip(0..)
         .filter(|(title, _)| daily_title_matches(title, &patterns))
         .map(|(_, i)| i)
+        .collect()
+}
+
+/// The places in `open`, the titles of open tasks, one per line, of those that
+/// could be the task or event `title` (near_open.ts). All are folded, as
+/// `Words::of` needs them.
+#[wasm_bindgen]
+pub fn near_open(title: &str, open: &str) -> Vec<u32> {
+    let words = Words::of(title);
+    open.split('\n')
+        .enumerate()
+        .filter(|(_, open)| task_words::same(open, title) || words.surely_near(&Words::of(open)))
+        .filter_map(|(i, _)| u32::try_from(i).ok())
         .collect()
 }
 
