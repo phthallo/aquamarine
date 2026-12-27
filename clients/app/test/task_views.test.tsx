@@ -347,6 +347,20 @@ describe("rendering", () => {
     expect([...matrix.querySelectorAll(".vcol > h2")].map((n) => n.textContent)).toEqual(["Urgent and important1", "Important1", "Urgent2", "Neither1"]);
   });
 
+  it("draws a proposed task in the box where the view would put it, without counting it", () => {
+    const proposed = [task({ id: "ai-x", title: "Borrow an urn", due_on: "2026-11-04", priority: 2, duration_minutes: 30, project_id: "p1" })];
+    const drawProposed = (id: string) => <p class="drawn">{id}</p>;
+    const box = { matrix: "Urgent and important1", kanban: "Backlog4", grid: "Work1", planner: "Wed 40", skyline: "This week1", workload: "S20 min1" };
+    for (const [view, head] of Object.entries(box)) {
+      const node = renderTaskView(view, tasks, { today, projects, proposed, drawProposed });
+      const drawn = node.querySelectorAll(".drawn");
+      expect([...drawn].map((d) => d.textContent), view).toEqual(["ai-x"]);
+      expect(drawn[0].closest(".vcol")!.querySelector("h2")!.textContent, view).toBe(head);
+    }
+    // The others leave it to the row above them.
+    for (const view of ["list", "stream", "calendar"]) expect(renderTaskView(view, tasks, { today, projects, proposed, drawProposed }).querySelector(".drawn"), view).toBeNull();
+  });
+
   it("puts open tasks from before the week shown in an Overdue column, with their dates", () => {
     const planner = renderTaskView("planner", tasks, { today, projects, timezone: "UTC" });
     const first = planner.querySelector(".vcol")!;
