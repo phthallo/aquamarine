@@ -33,6 +33,7 @@ use crate::auth::Session;
 use crate::changes::Changes;
 use crate::key_ring::KeySource;
 use crate::params::{self, Params};
+use crate::routes::goal_keeper;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::pages::{
     Earlier, Restored, announce, archive_page, canvas, create_sealed, find_or_create_daily, lock,
@@ -145,6 +146,10 @@ pub(super) async fn refuse_twin(
         return Err(Failure::Refused(existing.refusal()));
     }
     if let Some(why) = meeting_notes::taken(conn, ws, action).await? {
+        return Err(Failure::Refused(why.into()));
+    }
+    let goal = (action.goal.as_ref(), &action.arguments);
+    if let Some(why) = goal_keeper::taken(conn, ws.account_id, ws.zone, goal).await? {
         return Err(Failure::Refused(why.into()));
     }
     let Some(args) = action

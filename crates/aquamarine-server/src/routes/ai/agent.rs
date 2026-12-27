@@ -58,7 +58,7 @@ use crate::queue::{self, Failure, GaveUp, Job, boxed};
 use crate::routes::identity::{PROJECT_SHOWN, kept_id, standing};
 use crate::routes::tasks::Ws;
 use crate::routes::web_read::marked_untrusted;
-use crate::routes::{about, journal_runs, workflow_keys, workflows};
+use crate::routes::{about, goal_keeper, journal_runs, workflow_keys, workflows};
 use crate::{ApiError, encryption, jobs, time};
 
 pub(super) const MAX_TURNS: usize = aquamarine_core::agent::MAX_STEPS;
@@ -1782,6 +1782,10 @@ async fn prepare(
     if from_meeting {
         tools.suggesting_from_notes();
     }
+    let for_goals = run.context.contains_key(goal_keeper::CONTEXT);
+    if for_goals {
+        tools.suggesting_steps();
+    }
     // Last, so that nothing above adds a tool that sends data out, and
     // before `opening`, which reads the run's row.
     let reads = match (keyed, run.workflow_id) {
@@ -1835,6 +1839,7 @@ async fn prepare(
         tools.numbering_lines();
     }
     if !from_meeting
+        && !for_goals
         && tools.find("tasks_create").is_some()
         && left_off::offered(conn, run.account_id, &run.context).await?
     {
@@ -3905,6 +3910,11 @@ async fn handle(
             }
         };
     }
+    if tool.server.is_none() && tool.name == toolbox::GOALS_ASK {
+        let by = (run.id, run.account_id, run.user_id);
+        let (text, error) = goal_keeper::ask(conn, by, ws.zone, &run.context, &input).await?;
+        return Ok(result(&call.id, text, error));
+    }
     // What the run has read decides whether a call that sends out goes, by
     // the member's two send settings. Limited and keyed runs, and saves
     // after an encrypted read, keep their own refusals further on.
@@ -4090,6 +4100,12 @@ async fn handle(
     let around = match meeting_notes::check(conn, ws, reader, &run.context, tool, &mut args).await?
     {
         Ok(around) => around,
+        Err(refused) => return Ok(result(&call.id, refused, true)),
+    };
+    let by = (run.id, run.account_id, run.user_id);
+    let goal = goal_keeper::check(conn, by, ws.zone, &run.context, &tool.name, &mut args).await?;
+    let goal = match goal {
+        Ok(goal) => goal,
         Err(refused) => return Ok(result(&call.id, refused, true)),
     };
     let mut tool = tool;
@@ -4524,6 +4540,9 @@ async fn handle(
     if let Some(around) = &around {
         meeting_notes::keep_around(&mut tx, action, around).await?;
     }
+    if let Some(goal) = &goal {
+        goal_keeper::keep(&mut tx, action, goal).await?;
+    }
     let mut carried: Vec<(Uuid, Vec<Uuid>)> = Vec::new();
     for old in replaced_ids {
         let dependents = actions::carry_dependents(&mut tx, old, action, None).await?;
@@ -4699,6 +4718,9 @@ async fn handle(
                 // The owner is told in the transaction that saves it.
                 let status = actions::reload(&mut tx, action).await?.status;
                 let applied = status == ActionStatus::Applied;
+                if goal.is_some() {
+                    goal_keeper::saved_itself(&mut tx, action).await?;
+                }
                 if status == ActionStatus::Failed {
                     for (old, dependents) in &carried {
                         if actions::restore(&mut tx, *old).await? {
@@ -5821,6 +5843,21 @@ pub(crate) async fn handed_on(
         .map(Outside::of_context)
         .unwrap_or_default();
     outside.add(Outside::synced(conn, account, &[task]).await?);
+    Ok(outside.any().then(|| outside.to_context()))
+}
+
+/// The context of a run whose prompt quotes `tasks`, when one of them, or
+/// another record it quotes (`untrusted`), has text from outside.
+pub(crate) async fn reads_outside(
+    conn: &mut PgConnection,
+    account: Uuid,
+    tasks: &[Uuid],
+    untrusted: bool,
+) -> sqlx::Result<Option<Value>> {
+    let mut outside = Outside::synced(conn, account, tasks).await?;
+    if untrusted {
+        outside.add(Outside::elsewhere());
+    }
     Ok(outside.any().then(|| outside.to_context()))
 }
 

@@ -702,6 +702,9 @@ struct AgentPatch {
     /// The standing agent (`community/agents/`) it is installed from. Only
     /// on create.
     slug: Option<String>,
+    /// When the name or its first word is taken, add it under a free one
+    /// ([`other_names`]) instead of refusing. Only on create.
+    free_name: bool,
 }
 
 const AGENT_SLUG_LIMIT: usize = 40;
@@ -727,7 +730,18 @@ async fn create_agent(
     lock_account(&mut tx, account).await?;
     let mut errors = Vec::new();
     let name = sent.name.unwrap_or_default();
-    let name = params::strip(&name).to_string();
+    let mut name = params::strip(&name).to_string();
+    if sent.free_name && agent_name_taken(&mut tx, account, None, &name).await? {
+        for other in other_names(&name, &ctx.user.name) {
+            if agent_name_problem(&mut tx, account, None, &other)
+                .await?
+                .is_none()
+            {
+                name = other;
+                break;
+            }
+        }
+    }
     errors.extend(agent_name_problem(&mut tx, account, None, &name).await?);
     let instructions = agent_instructions(sent.instructions.sent().flatten(), &mut errors);
     let provider = match sent.provider_id.sent().flatten() {
@@ -1001,7 +1015,42 @@ async fn agent_name_problem(
     if name.eq_ignore_ascii_case("memory") {
         return Ok(Some("Name can't be Memory".to_string()));
     }
-    let taken: bool = sqlx::query_scalar(
+    let taken = agent_name_taken(conn, account, except, name).await?;
+    Ok(taken.then(|| {
+        "Someone in this workspace already goes by that name or its first word".to_string()
+    }))
+}
+
+/// Names for the agent `name` of the member `owner` where that one is taken,
+/// the best first: "Lee's goal keeper", and "Goal-keeper-Lee" when Lee has
+/// such an agent already, as "Lee's" is then a first word too.
+fn other_names(name: &str, owner: &str) -> Vec<String> {
+    let owner: String = owner.split_whitespace().next().unwrap_or_default().into();
+    let owner = owner.replace(['/', '\\', '[', ']', '|', '#'], "");
+    let room = AGENT_NAME_LIMIT.saturating_sub(name.chars().count() + 4);
+    let owner: String = owner.chars().take(room).collect();
+    let mut one_word = name.split_whitespace().collect::<Vec<_>>().join("-");
+    let mut names = Vec::new();
+    if !owner.is_empty() {
+        let mut letters = name.chars();
+        let first = letters.next().map(|c| c.to_lowercase().to_string());
+        let lower = first.unwrap_or_default() + letters.as_str();
+        names.push(format!("{owner}'s {lower}"));
+        one_word = format!("{one_word}-{owner}");
+        names.push(one_word.clone());
+    }
+    names.extend((2..=MAX_AGENTS + 1).map(|n| format!("{one_word}-{n}")));
+    names
+}
+
+/// Whether a member or another agent already answers to `name`.
+async fn agent_name_taken(
+    conn: &mut PgConnection,
+    account: Uuid,
+    except: Option<Uuid>,
+    name: &str,
+) -> Result<bool, ApiError> {
+    Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM users u WHERE u.id IS DISTINCT FROM $3 \
          AND (u.account_id = $1 AND u.is_agent \
          OR EXISTS (SELECT 1 FROM memberships m WHERE m.account_id = $1 AND m.user_id = u.id)) \
@@ -1012,10 +1061,7 @@ async fn agent_name_problem(
     .bind(name)
     .bind(except)
     .fetch_one(&mut *conn)
-    .await?;
-    Ok(taken.then(|| {
-        "Someone in this workspace already goes by that name or its first word".to_string()
-    }))
+    .await?)
 }
 
 /// Sent instructions, blank as none.
@@ -1168,14 +1214,22 @@ impl AgentRun {
     }
 
     /// What leads the run's prompt: who it is, its own instructions and its
-    /// memory note.
-    pub(crate) fn preamble(&self) -> String {
+    /// memory note. `keeps`: the run has the tools that read and write it.
+    pub(crate) fn preamble(&self, keeps: bool) -> String {
         let mut out = format!("You are {}, an agent in this workspace.", self.name);
         if let Some(instructions) = &self.instructions {
             out.push('\n');
             out.push_str(instructions);
         }
         match &self.memory {
+            Some((_, Some(body))) if !keeps && !body.trim().is_empty() => {
+                let body: String = body.chars().take(MEMORY_CHARS).collect();
+                out.push_str(&format!(
+                    "\n\nYour memory note holds:\n<memory>\n{}\n</memory>",
+                    body.trim()
+                ));
+            }
+            _ if !keeps => {}
             Some((id, Some(body))) if body.trim().is_empty() => out.push_str(&format!(
                 "\n\nYour memory note has the id {id} and is empty. Keep what you learn there \
                  with notes_upsert on that id."
@@ -1239,7 +1293,34 @@ mod tests {
                  notes_upsert on that id.\n\n",
             ),
         ] {
-            assert_eq!(run(memory).preamble(), format!("{head}{rest}"));
+            assert_eq!(run(memory).preamble(true), format!("{head}{rest}"));
+        }
+        // A run without the tools for it is told only what it holds.
+        for (memory, rest) in [
+            (None, ""),
+            (Some((id, None)), ""),
+            (Some((id, Some(" \n".into()))), ""),
+            (
+                Some((id, Some("Prefers aisle seats.\n".into()))),
+                "Your memory note holds:\n<memory>\nPrefers aisle seats.\n</memory>\n\n",
+            ),
+        ] {
+            assert_eq!(run(memory).preamble(false), format!("{head}{rest}"));
+        }
+    }
+
+    #[test]
+    fn another_name_for_an_agent_says_whose_it_is_and_fits() {
+        assert_eq!(
+            other_names("Goal keeper", "Lee Chen")[..3],
+            ["Lee's goal keeper", "Goal-keeper-Lee", "Goal-keeper-Lee-2"]
+        );
+        assert_eq!(other_names("Reviewer", " ")[..1], ["Reviewer-2"]);
+        let long = other_names("Meeting prep and recap", &"[é".repeat(60));
+        assert_eq!(long.len(), 12);
+        for name in long {
+            assert!(name.chars().count() <= AGENT_NAME_LIMIT, "{name}");
+            assert!(!name.contains('['), "{name}");
         }
     }
 }

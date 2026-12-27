@@ -140,6 +140,8 @@ export function fakeServer(options = {}) {
   // The server's today; the calendar opens on it once it has loaded.
   const today = options.today || "2026-11-03";
   const state = {
+    /** @type {Record<string, any>} */
+    keepers: {},
     signIn: { github: true, email: true, ...(options.signIn || {}) },
     // GET /settings/sign_in_methods.
     signInMethods: options.signInMethods || null,
@@ -559,6 +561,10 @@ export function fakeServer(options = {}) {
     // `members::create_agent` and the routes after it, as the owner u1.
     if (path === "/settings/agents" && method === "POST") {
       if (!String(body.name || "").trim()) return json({ error: "Name can't be blank" }, 422);
+      const first = (/** @type {string} */ name) => name.trim().split(" ")[0].toLowerCase();
+      const taken = [...state.members, ...state.agents].some((/** @type {any} */ who) => first(who.name) === first(body.name));
+      if (taken && !body.free_name) return json({ error: "Someone in this workspace already goes by that name or its first word" }, 422);
+      if (taken) body.name = `Ada's ${body.name[0].toLowerCase()}${body.name.slice(1)}`;
       const id = `agent-${state.agents.length + 1}`;
       // Both shapes: /settings/members' agent and /agents' row.
       state.agents.push({ user_id: id, id, name: body.name.trim(), owner_id: "u1", owner_name: "Ada", yours: true, memory_page_id: null, created_at: "2026-12-18T10:00:00Z", provider_id: body.provider_id ?? null, instructions: body.instructions ?? null,
@@ -1124,6 +1130,16 @@ export function fakeServer(options = {}) {
       const notes = state.related[u.searchParams.get("ref") || ""];
       return json({ on: !!notes, notes: notes || [] });
     }
+    // A goal's keeper, as routes/goal_keeper.rs answers it.
+    const keeper = path.match(/^\/goals\/([^/]+)\/keeper(\/answers)?$/);
+    if (keeper) {
+      const agent = state.agents.find((/** @type {any} */ a) => a.slug === "goal-keeper");
+      const workflow = state.workflows.find((/** @type {any} */ w) => agent && w.agent_id === agent.id);
+      const kept = (state.keepers[keeper[1]] ??= { on: false, checked_at: null, failed: false, earlier: [] });
+      if (keeper[2]) return (kept.earlier.unshift({ text: body.text, due_on: null, outcome: "answered" }), json(null, 204));
+      if (method === "PUT") kept.on = body.on;
+      return json({ state: !workflow ? "removed" : workflow.enabled ? "ready" : "paused", agent_id: agent?.id ?? null, workflow_id: workflow?.id ?? null, ...kept });
+    }
     if (path === "/stuck_tasks" && method === "GET") return json({ stuck: state.stuck.filter((/** @type {any} */ s) => !putOff(`stuck:${s.task_id}`)) });
     const stuckAction = path.match(/^\/stuck_tasks\/([^/]+)\/(keep|split)$/);
     if (stuckAction && method === "POST") {
@@ -1307,6 +1323,8 @@ export function fakeServer(options = {}) {
       if (typeof blocks === "string") return json({ error: blocks }, 422);
       const refusal = stepRefusal(body);
       if (refusal) return json({ error: refusal }, 422);
+      const keeps = state.agents.some((/** @type {any} */ a) => a.id === body.agent_id && a.slug === "goal-keeper");
+      if (keeps && state.workflows.some((/** @type {any} */ w) => w.agent_id === body.agent_id)) return json({ error: "This agent has its workflow already.", code: "has_workflow" }, 409);
       const workflow = { id: `w${state.workflows.length + 1}`, enabled: true, failures: 0, last_run: null, next_run_at: null, level: "ask", ...leveled(body), starts: [], conditions: null, ...blocks };
       state.workflows.push(workflow);
       return json(answer(workflow), 201);

@@ -434,20 +434,34 @@ async fn destroy(
 ) -> Result<StatusCode, ApiError> {
     super::require_manager(&mut *state.pool.acquire().await?, &ctx).await?;
     refuse_core(&extension_id)?;
+    match destroy_once(&ctx, &state, &extension_id).await {
+        Err(error) if error.deadlock() => {
+            super::goal_keeper::again(destroy_once(&ctx, &state, &extension_id).await)
+        }
+        done => done,
+    }
+}
+
+async fn destroy_once(
+    ctx: &Ctx<ExtensionsController>,
+    state: &AppState,
+    extension_id: &str,
+) -> Result<StatusCode, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let closed = form::closed_over(&mut tx, ctx.account.id, &extension_id).await?;
+    let closed = form::closed_over(&mut tx, ctx.account.id, extension_id).await?;
+    super::goal_keeper::extension_removed(&mut tx, ctx.account.id, extension_id).await?;
     let deleted =
         sqlx::query("DELETE FROM extension_installs WHERE account_id = $1 AND extension_id = $2")
             .bind(ctx.account.id)
-            .bind(&extension_id)
+            .bind(extension_id)
             .execute(&mut *tx)
             .await?;
     if deleted.rows_affected() == 0 {
         return Err(ApiError::not_found());
     }
-    super::workflows::delete_of_extension(&mut tx, ctx.account.id, &extension_id).await?;
+    super::workflows::delete_of_extension(&mut tx, ctx.account.id, extension_id).await?;
     super::workflows::resolve_auto(&mut tx, &state.pool, ctx.account.id).await?;
-    let events = announce_closed(&mut tx, ctx.account.id, &extension_id, &closed).await?;
+    let events = announce_closed(&mut tx, ctx.account.id, extension_id, &closed).await?;
     tx.commit().await?;
     events.send(&state.pool);
     Ok(StatusCode::NO_CONTENT)

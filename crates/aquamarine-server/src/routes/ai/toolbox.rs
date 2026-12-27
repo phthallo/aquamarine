@@ -49,6 +49,7 @@ use call_tool::CALL_TOOL;
 
 pub(super) const ASK: &str = "ask_user";
 pub(super) const FIND_TOOLS: &str = "find_tools";
+pub(super) const GOALS_ASK: &str = "goals_ask";
 pub(super) const WEB_SEARCH: &str = "web_search";
 pub(super) const WEB_FETCH: &str = "web_fetch";
 /// Names the assistant's own tools take, which no other tool may use.
@@ -1513,6 +1514,62 @@ impl Toolbox {
                 required.push(json!(meeting_notes::SOURCE));
             }
         }
+    }
+
+    /// For a run of the Goal keeper (`goal_keeper.rs`): its prompt has all it
+    /// may read, so it can't look up a goal whose switch is off, and it has
+    /// only the calls that suggest a step or ask.
+    pub(super) fn suggesting_steps(&mut self) {
+        self.no_outbound();
+        let goal = json!({ "type": "string", "description": "The goal_id this is for" });
+        let why = json!({ "type": "string", "description": "In a few words, in the language of the goal, why this is useful now" });
+        let tool = |name: &str, description: &str, properties: Value, required: &[&str], write| {
+            Tool {
+                name: name.into(),
+                description: description.into(),
+                input_schema: json!({ "type": "object", "properties": properties, "required": required }),
+                write,
+                server: None,
+                remote_name: None,
+                extension: None,
+            }
+        };
+        self.tools = vec![
+            tool(
+                "tasks_create",
+                "Suggest a next task for a goal, or a smaller first step of a task that has waited.",
+                json!({
+                    "goal_id": goal,
+                    "title": { "type": "string", "maxLength": 200 },
+                    "step_of": { "type": "string", "description": "The id of the task with waited_days that this is a first step of" },
+                    "why": why,
+                }),
+                &["goal_id", "title"],
+                true,
+            ),
+            tool(
+                "tasks_update",
+                "Suggest a due date for an open task of a goal that has none.",
+                json!({
+                    "goal_id": goal,
+                    "id": { "type": "string", "description": "The task's id" },
+                    "due_on": { "type": "string", "description": "YYYY-MM-DD" },
+                    "why": why,
+                }),
+                &["goal_id", "id", "due_on", "why"],
+                true,
+            ),
+            tool(
+                GOALS_ASK,
+                "Ask the member what comes next for a goal with may_ask, when no step is clear. The app words the question.",
+                json!({
+                    "goal_id": goal,
+                    "options": { "type": "array", "maxItems": 3, "items": { "type": "string", "maxLength": 60 }, "description": "Two or three answers the member can pick, in the language of the goal" },
+                }),
+                &["goal_id", "options"],
+                false,
+            ),
+        ];
     }
 
     pub(super) fn leaving_off(&mut self) {

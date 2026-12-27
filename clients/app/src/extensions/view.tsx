@@ -57,7 +57,7 @@ const DATA_ATTR = [
   "data-confirm", "data-confirm-body", "data-confirm-label", "data-confirm-danger", "data-picker", "data-reorder", "data-chart", "data-points", "data-axis",
   "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-history", "data-marks", "data-marks-kind", "data-empty", "data-note-action", "data-note-action-label", "data-image", "data-image-size", "data-alt", "data-image-input", "data-image-original", "data-ref", "data-tag",
   "data-record", "data-ask", "data-guard", "data-save", "data-autosave", "data-refresh", "data-date", "data-relative", "data-ink-key",
-  "data-suggestions", "data-entry", "data-entry-date", "data-group", "data-results"
+  "data-suggestions", "data-app-part", "data-entry", "data-entry-date", "data-group", "data-results"
 ];
 const PURIFY = {
   FORBID_TAGS: ["img", "picture", "source", "video", "audio", "iframe", "object", "embed", "svg", "math", "link", "style", "meta", "base"],
@@ -371,6 +371,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         },
         placed: rowsPlaced,
         decide: (ids, verb) => void decideRows(ids, verb),
+        part: (press) => void parts?.press(press),
         ink: (m) => inkLink()?.message(m)
       });
     }
@@ -501,6 +502,20 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     const [failed] = await ai.bulk(key, actions, verb);
     if (failed) throw new Error(failed.error);
   }
+
+  // The parts of the page that the app draws whole (app_parts.ts).
+  let parts: ReturnType<typeof import("./app_parts").appParts> | null = null;
+  let left = false;
+  createEffect(on([slots, () => store()], async ([at], before) => {
+    if (at === before?.[0]) return parts?.changed();
+    const markup = html() ?? "";
+    if (!parts && !markup.includes("data-app-part")) return;
+    const m = await import("./app_parts");
+    if (left) return;
+    parts ??= m.appParts(props.store, props.nav, props.extensionId, (message) => frame?.post(message), () => load(formWaits));
+    parts.show(html() ?? "", slots()?.path ?? props.path);
+  }));
+  onCleanup(() => { left = true; parts?.end(); });
 
   // Handwriting, in a view registered with `ink: true`: a pen writes on
   // the records it shows, and a mouse with the Pen tool pressed.

@@ -10,9 +10,9 @@
 // The app's values for these reach a shadow root by inheritance, which the
 // extension's CSS could change on the way, so they are set on each row.
 var ROW_TOKENS = [
-  "--accent", "--accent-text", "--bg", "--btn-h", "--btn-h-sm", "--btn-pad", "--btn-pad-sm", "--btn-text", "--btn-text-sm", "--btn-weight",
-  "--ease-out", "--focus", "--font", "--font-sans", "--ink", "--ink-2", "--ink-3", "--key", "--key-pressed", "--key-pressed-ink", "--line",
-  "--line-strong", "--radius-key", "--radius-sm", "--state-hover", "--surface", "--t-state", "--text-base", "--text-sm"
+  "--accent", "--accent-ink", "--accent-text", "--background", "--bg", "--btn-h", "--btn-h-sm", "--btn-pad", "--btn-pad-sm", "--btn-text", "--btn-text-sm", "--btn-weight",
+  "--ease-out", "--check-size", "--focus", "--font", "--font-sans", "--ink", "--ink-2", "--ink-3", "--key", "--key-pressed", "--key-pressed-ink", "--line",
+  "--input", "--line-strong", "--primary", "--radius", "--radius-key", "--radius-lg", "--radius-sm", "--state-hover", "--surface", "--t-state", "--text-base", "--text-md", "--text-sm"
 ];
 
 // `own`: the frame has its own document (not a test's). `show` scrolls the
@@ -279,7 +279,7 @@ export function suggestionRows(root, port, own, show) {
   }
 
   // Before the rows are replaced: replacing one drops its focus.
-  function hold() { held = held || focused; }
+  function hold() { held = held || focused; partHeld = partHeld || partPress; }
 
   var visible = (node) => {
     if (!own) return node.isConnected;
@@ -340,12 +340,69 @@ export function suggestionRows(root, port, own, show) {
     report(path);
   }
 
+  // The parts of the page that the app draws whole (app_parts.ts): a tree of
+  // elements for each `data-app-part`, whose presses go back by name.
+  var parts = null;
+  var partHosts = [];
+  var partPress = null;
+  var partHeld = null;
+
+  function build(node) {
+    var made = el(node.tag, node.cls, node.text);
+    for (var [name, value] of Object.entries(node.attrs || {})) made.setAttribute(name, value);
+    if (node.svg) made.innerHTML = node.svg;
+    if (node.press) {
+      made.type = "button";
+      made.dataset.part = node.press;
+      made.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (made.getAttribute("aria-disabled") === "true") return;
+        for (var other of partButtons()) other.setAttribute("aria-disabled", "true");
+        port.post({ t: "part", press: node.press });
+      });
+      made.addEventListener("focus", () => { partPress = node.press; });
+      made.addEventListener("blur", () => { partPress = null; });
+    }
+    for (var kid of node.kids || []) made.append(build(kid));
+    return made;
+  }
+  var partButtons = () => partHosts.flatMap((h) => [...h.host.shadowRoot.querySelectorAll("[data-part]")]);
+
+  function drawParts(path, press) {
+    var open = partHosts.some((h) => h.host.shadowRoot.querySelector("details[open]"));
+    added = added.filter((a) => !partHosts.some((h) => h.host === a));
+    for (var old of partHosts) old.host.remove();
+    partHosts = [];
+    if (!parts || parts.path !== path) return;
+    [...root.querySelectorAll("[data-app-part]")].forEach((slot, i) => {
+      var tree = parts.trees[i];
+      slot.hidden = !tree;
+      if (!tree) return;
+      var made = box("div", "app-part", "block");
+      made.wrap.append(...tree.map(build));
+      if (open) for (var d of made.wrap.querySelectorAll("details")) d.open = true;
+      slot.replaceChildren(made.host);
+      partHosts.push(made);
+    });
+    // `focus`: where a press leaves the keyboard, first what is on the page.
+    if (press == null) return;
+    var names = partButtons();
+    var next = [press, ...(parts.focus || [])].map((name) => names.find((b) => b.dataset.part === name)).find(Boolean) || names[0];
+    next?.focus({ preventScroll: true });
+  }
+
   return {
-    draw,
+    draw(path, fresh) {
+      var press = partHeld || partPress;
+      partHeld = null;
+      draw(path, fresh);
+      if (fresh) drawParts(path, press);
+    },
     hold,
     measure: report,
     message(m, path) {
       if (m.t === "suggested-rows") { last = m; draw(path, false); }
+      else if (m.t === "parts") { var press = partPress; parts = m; drawParts(path, press); }
       else if (m.t === "decided") {
         deciding = false;
         for (var b of decisions()) b.removeAttribute("aria-disabled");
