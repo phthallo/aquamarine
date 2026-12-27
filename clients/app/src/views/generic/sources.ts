@@ -63,12 +63,15 @@ export function sourceChoices(store: Store): { source: ViewSource; name: string 
 // calendar or timeline shows; other views read from today.
 export function useSource(store: Store, nav: Nav, view: Accessor<SavedView>, from: Accessor<string | null>): Accessor<Source> {
   const s = useStore(store);
-  const kind = () => view().source.kind;
+  // Any other change to the view keeps the source, which would read its
+  // records again.
+  const of = createMemo(() => view().source, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  const kind = () => of().kind;
   const tasks = createMemo(() => (kind() === "tasks" ? taskSource(store, nav, s, view) : null));
   const notes = createMemo(() => (kind() === "notes" ? noteSource(nav, s, view) : null));
   const events = createMemo(() => (kind() === "events" ? eventSource(store, nav, view, from) : null));
   const records = createMemo(() => {
-    const v = view().source;
+    const v = of();
     return v.kind === "records" ? recordSource(store, nav, s, view, v.extension, v.collection) : null;
   });
   return () => (tasks() || notes() || events() || records())!;
