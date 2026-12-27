@@ -17,7 +17,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{FromRow, PgConnection, Row};
 use uuid::Uuid;
 
-use super::agent::{self, AGREED_HOST, SELECTION_LIMIT};
+use super::agent::{self, AGREED_HOST, ANSWERS, SELECTION_LIMIT};
 use super::toolbox::Outside;
 use super::{
     actions, blocks, browser, fixed_step, left_off, providers, require_ai_enabled, sign_in_offer,
@@ -59,7 +59,8 @@ pub fn router() -> Router<AppState> {
         .route("/ai/runs/{id}/finish", post(finish))
 }
 
-const MAX_PER_CONVERSATION: i64 = 30;
+/// The runs that one answer of `conversation` holds.
+const CONVERSATION_PAGE: i64 = 30;
 /// Above the pace of a person chatting or capturing, one run per message.
 const RATE: u32 = 30;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
@@ -78,9 +79,11 @@ const JOB_MARGIN: TimeDelta = TimeDelta::minutes(5);
 // makes link to. `memory`: the text of the workspace's memory note, which the
 // app sends when the note is end-to-end encrypted. `written_at`: when a
 // capture message was written, which `written_at` checks. `agreed_host`: the
-// only provider host that may get the message.
+// only provider host that may get the message. `answers`: the run of the
+// conversation that this message replies to, which can be an earlier one.
 const CONTEXT_SCALARS: &[&str] = &[
     AGREED_HOST,
+    ANSWERS,
     "memory",
     "written_at",
     "selection",
@@ -179,6 +182,9 @@ impl AiRun {
             "conversation_id".into(),
             json!(self.conversation_id.to_string()),
         );
+        if let Some(answers) = self.context.get(ANSWERS) {
+            out.insert(ANSWERS.into(), answers.clone());
+        }
         out.insert("prompt".into(), json!(self.prompt));
         out.insert("reply".into(), json!(self.reply));
         out.insert("status".into(), json!(self.status.as_str()));
@@ -871,25 +877,56 @@ async fn dismiss_question(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `GET /ai/runs/:id/conversation`: every run of the conversation, oldest
-/// first.
+/// `GET /ai/runs/:id/conversation`: the latest runs of the conversation,
+/// oldest first, or with `before` those before that run. The first has
+/// `earlier`, how many runs come before it, unless there are none.
 async fn conversation(
     ctx: Ctx<RunsController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
+    params: Params,
 ) -> Result<Json<Vec<Value>>, ApiError> {
     let mut conn = state.pool.acquire().await?;
     let run = find_conversation(&mut conn, ctx.user.id, ctx.account.id, &id).await?;
-    let runs: Vec<AiRun> = sqlx::query_as(&format!(
+    let before = match params.get("before").filter(|b| params::present(b)) {
+        Some(id) => {
+            let id = params::to_s(id);
+            let before = find_conversation(&mut conn, ctx.user.id, ctx.account.id, &id).await?;
+            Some((before.created_at, before.id))
+        }
+        None => None,
+    };
+    let mut runs: Vec<AiRun> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM ai_runs WHERE user_id = $1 AND account_id = $2 \
-         AND conversation_id = $3 ORDER BY created_at, id"
+         AND conversation_id = $3 AND ($4::timestamp IS NULL OR (created_at, id) < ($4, $5)) \
+         ORDER BY created_at DESC, id DESC LIMIT {CONVERSATION_PAGE}"
     ))
     .bind(ctx.user.id)
     .bind(ctx.account.id)
     .bind(run.conversation_id)
+    .bind(before.map(|b| b.0))
+    .bind(before.map(|b| b.1))
     .fetch_all(&mut *conn)
     .await?;
-    Ok(Json(with_actions(&mut conn, &runs, ctx.zone).await?))
+    runs.reverse();
+    let mut out = with_actions(&mut conn, &runs, ctx.zone).await?;
+    if let (Some(first), Some(oldest)) = (out.first_mut(), runs.first()) {
+        let earlier: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM ai_runs WHERE user_id = $1 AND account_id = $2 \
+             AND conversation_id = $3 AND (created_at, id) < ($4, $5)",
+        )
+        .bind(ctx.user.id)
+        .bind(ctx.account.id)
+        .bind(run.conversation_id)
+        .bind(oldest.created_at)
+        .bind(oldest.id)
+        .fetch_one(&mut *conn)
+        .await?;
+        if earlier > 0 {
+            first["earlier"] = json!(earlier);
+        }
+    }
+    Ok(Json(out))
 }
 
 /// `params.fetch(:context, {}).permit(...)`.
@@ -1081,6 +1118,31 @@ async fn journal_entry(
         if let Some(anchor) = anchor {
             context.insert("journal_anchor".into(), json!(anchor));
         }
+    }
+    Ok(())
+}
+
+/// Drops `answers` unless it is a run of the conversation replied in.
+async fn answers(
+    conn: &mut PgConnection,
+    conversation: Option<&AiRun>,
+    context: &mut Map<String, Value>,
+) -> Result<(), ApiError> {
+    let sent = context
+        .remove(ANSWERS)
+        .and_then(|id| Uuid::parse_str(&params::to_s(&id)).ok());
+    let (Some(id), Some(conversation)) = (sent, conversation) else {
+        return Ok(());
+    };
+    let known: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ai_runs WHERE id = $1 AND conversation_id = $2)",
+    )
+    .bind(id)
+    .bind(conversation.conversation_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if known {
+        context.insert(ANSWERS.into(), json!(id.to_string()));
     }
     Ok(())
 }
@@ -1310,9 +1372,9 @@ async fn create(
     .await?;
     let mut context = permitted(context.as_ref());
     if let Some(conversation) = &conversation {
-        let (running, count): (bool, i64) = sqlx::query_as(
-            "SELECT COALESCE(bool_or(status = 'running'), false), COUNT(*) FROM ai_runs \
-             WHERE conversation_id = $1 AND user_id = $2",
+        let running: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM ai_runs \
+             WHERE conversation_id = $1 AND user_id = $2 AND status = 'running')",
         )
         .bind(conversation.conversation_id)
         .bind(ctx.user.id)
@@ -1321,17 +1383,13 @@ async fn create(
         if running {
             return Ok(refused("The last answer is still being written."));
         }
-        if count >= MAX_PER_CONVERSATION {
-            return Ok(refused(
-                "This conversation is long enough; start a new one.",
-            ));
-        }
         context = follow_up_context(&conversation.context, context);
     }
     if let Some(why) = stored.and_then(|p| agent::not_allowed(&context, &p.host())) {
         return Ok(refused(why));
     }
     journal_entry(&mut tx, ctx.account.id, &mut context).await?;
+    answers(&mut tx, conversation.as_ref(), &mut context).await?;
     quick_tasks(&mut tx, ctx.account.id, retry_of, &mut context).await?;
     if context.get("capture").and_then(params::boolean) != Some(true) {
         context.remove("destinations");

@@ -827,7 +827,7 @@ describe("today timeline", () => {
     document.body.append(screen.el);
     await wait();
 
-    await store.captureChat.answer("Weekly review", "c9");
+    await store.captureChat.answer("Weekly review", { id: "r8", conversation_id: "c9" });
     blocks.length = 0;
     await store.captureChat.send("had lunch");
     const log = screen.el.querySelector(".tray-log")!;

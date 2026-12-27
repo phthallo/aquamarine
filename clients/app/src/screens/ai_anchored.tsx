@@ -150,7 +150,7 @@ function pageBoxes(vh: number, pane: Element | null) {
   const pop = document.querySelector(".mark-pop")?.getBoundingClientRect();
   const heads = new Set(all(".content h1").filter((h) => !h.closest(".prose")).map((h) => h.closest(".content header") ?? h));
   const titles = [...heads, ...all(".content .tab-row, .content .ai-proposal-bar")].map((h) => boxOf(h.getBoundingClientRect())).filter((b) => b.w > 1 && b.h > 1 && b.y + b.h > 0 && b.y + b.h < vh / 2);
-  const composer = all(":is(.today-tray, .ai-chat) .composer, .calendar-proposals .ai-proposal-bar").map((c) => boxOf(c.getBoundingClientRect())).filter((b) => b.w && b.y < vh);
+  const composer = all(":is(.today-tray, .ai-chat) .composer, .today-tray > .ai-answer, .calendar-proposals .ai-proposal-bar").map((c) => boxOf(c.getBoundingClientRect())).filter((b) => b.w && b.y < vh);
   const days = all(".content .calendar-page .week").flatMap((week) => {
     const row = week.querySelector(":scope > .head")?.getBoundingClientRect();
     const { left, width } = week.getBoundingClientRect();
@@ -191,7 +191,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   // its own screen.
   const awayKey = (id: string) => `away:${id}`;
   const spotKey = (id: string) => (strayId() === id ? awayKey(id) : id);
-  const shown = () => ai().threads.filter((t) => hasContent(t) && t.id !== ai().chatId);
+  const shown = () => ai().threads.filter((t) => hasContent(t) && !t.closed && t.id !== ai().chatId && t.id !== ai().boxId);
   let pill: HTMLTextAreaElement | undefined;
   let wires!: SVGSVGElement;
   let ghost: SVGPathElement | null = null;

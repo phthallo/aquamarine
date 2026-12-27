@@ -169,7 +169,7 @@ function FinishedList(props: { store: Store; nav: Nav; items: FinishedItem[]; on
     }
     const thread = props.store.ai.threads.find((t) => t.runs.some((r) => r.id === item.id));
     if (thread && props.nav.aiThread) props.nav.aiThread(thread.id);
-    else props.nav.go(`settings/history${run && `?${run}`}`);
+    else props.nav.go(`settings/history?run=${item.id}`);
   };
   return (
     <WorkList class="uc-work-ended-list" items={rows()} after={() => props.after?.()}>

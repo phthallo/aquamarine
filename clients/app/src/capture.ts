@@ -3,6 +3,7 @@ import { ApiError, staysQueued, Superseded, type TakenEntry } from "./api";
 import { isoDate } from "./format";
 import { dayOf } from "./zone";
 import { taskLinesOf, trimEntry } from "./quick_parse";
+import type { ReplyDraft } from "./unsent_replies";
 import type { AiBlock, AiRun, JournalSource, SuggestionDecision, Task } from "./types";
 import { entryAnchor, entryAt, entryText, journalAuthor, journalEntries, journalEntry, stampLength, withEntryReplaced, withJournalEntry, withoutJournalEntry } from "./journal";
 import { entryLinks, LINK_LINE, linkEntry } from "./journal_links";
@@ -117,7 +118,19 @@ export interface CaptureMessage {
   workflow?: AskedWorkflow;
   // The run in which the server read it, when this app writes it.
   readBy?: string;
+  // The run it replies to, whose conversation it goes on with.
+  to?: Pick<AiRun, "id" | "conversation_id">;
 }
+
+export const UNREAD = "The AI couldn't read your answer. Try again.";
+
+// Whether a message of `all` answers the question that the run of `m` asked: a
+// reply to it, or the next entry in its conversation.
+export const isAnswered = (all: CaptureMessage[], m: CaptureMessage) => all.some((o, i) => {
+  if (o.run ? o.run.status === "failed" : o.failed || o.plain || o.error || o.workflow) return false;
+  if (o.to) return o.to.id === m.run!.id;
+  return i > all.indexOf(m) && (!o.run || o.run.conversation_id === m.run!.conversation_id);
+});
 
 // Text from the phone's capture box (android_capture.ts). `again`: the page
 // got it before and may have written it, but never said so. `sent`: the phone
@@ -264,9 +277,10 @@ export async function undoAll(filings: (Filing | null)[]) {
 
 const failed = (e: unknown) => { if (!(e instanceof Superseded)) notice({ kind: "failed", text: errorText(e) }); };
 
-// A conversation holds at most this many messages before the next starts a
-// new one; the server refuses the 31st.
-const RUNS_PER_CONVERSATION = 25;
+// The runs that read today's entries, so that each entry goes on with its
+// conversation after a reload. Ids only, as the entries can be encrypted.
+interface EntryRun { page: string; anchor: string; run: string; conversation: string; day: string }
+const ENTRY_RUNS = "capture_entry_runs";
 
 // The capture chat: the user writes about their day. Each message goes into
 // today's daily note word for word, on this device, so it works with
@@ -276,13 +290,21 @@ export class CaptureChat {
   // Copies for showing; `live` holds the ones the work changes.
   messages: CaptureMessage[] = [];
   private live = new Map<string, CaptureMessage>();
+  // Today's entries that were read before this page loaded, each with the
+  // replies after it. An entry has its note and stamp and no words.
+  restored: (CaptureMessage & { anchor?: string })[] = [];
   // Replies the person opened (true) or closed (false) under their
   // entries, by message id, for this session.
   readonly folds = new Map<string, boolean>();
+  // The replies typed in Today's box, and the run whose reply it is turned to
+  // (unsent_replies.ts).
+  replies: ReplyDraft[] = [];
+  replyOpen: string | null = null;
+  restoringReplies: Promise<void> | null = null;
+  keepingReplies = false;
   private conversation: string | undefined;
-  // The day the conversation started and the messages sent in it.
+  // The day the conversation started.
   private conversationDay: string | null = null;
-  private conversationRuns = 0;
 
   // The tasks the end-of-day sweep found and the day it looked through.
   found: SweepFound[] = [];
@@ -349,6 +371,14 @@ export class CaptureChat {
   clear() {
     this.messages = [];
     this.live.clear();
+    this.restored = [];
+    this.restoredEntries = null;
+    this.replies = [];
+    this.replyOpen = null;
+    this.restoringReplies = null;
+    this.keepingReplies = false;
+    this.starts.clear();
+    this.checked.clear();
     this.conversation = undefined;
     this.conversationDay = null;
     this.found = [];
@@ -885,8 +915,9 @@ export class CaptureChat {
   // Messages are handled one at a time, in order: each run continues the
   // conversation the one before started, and each journal write reads the
   // note the one before wrote. `chip`: an answer picked from the AI's
-  // buttons, which are its words, so it stays out of the journal.
-  send(text: string, { chip = false, prompt, links }: { chip?: boolean; prompt?: string; links?: number } = {}) {
+  // buttons, which are its words, or a reply, so it stays out of the journal.
+  // `to`: the run it replies to; without one it goes on with the latest.
+  send(text: string, { chip = false, prompt, links, to }: { chip?: boolean; prompt?: string; links?: number; to?: CaptureMessage["to"] } = {}) {
     text = trimEntry(text);
     if (!text) return this.queue;
     this.countKeptFilings();
@@ -894,7 +925,7 @@ export class CaptureChat {
     const message: CaptureMessage = {
       id: `c-${crypto.randomUUID()}`, text, chip, pageId: null, written: null, leftOut: false, sent: new Date(), run: null,
       plain: false, tasks: 0, quick: [], error: null, day: this.store.today?.date ?? null, failed: null, meeting: meetingNote(this.store, new Date()),
-      ...(prompt != null && { prompt }), ...(links && { links })
+      ...(prompt != null && { prompt }), ...(links && { links }), ...(to && { to: { id: to.id, conversation_id: to.conversation_id } })
     };
     this.live.set(message.id, message);
     this.messages = [...this.messages, { ...message }];
@@ -1474,6 +1505,12 @@ export class CaptureChat {
     const ready = await this.whileMaking(message, from, async () => {
       const agreed = store.aiEnabled && !store.offline ? await this.mayRun(!message.phone) : null;
       if (left()) return;
+      // A reply is no entry, so nothing of it is done without the AI.
+      if (!agreed && message.to) {
+        message.error = !store.aiEnabled ? "Use AI is off. Turn it on in Settings, Behaviour." : store.offline ? "You're offline."
+          : this.consent ? "This is encrypted, so the AI didn't read your answer. Choose Allow in Today, then answer again." : UNREAD;
+        return;
+      }
       if (!agreed) {
         // Made already when an earlier request was refused.
         const made = await this.quickMadeFor(message, from);
@@ -1488,7 +1525,7 @@ export class CaptureChat {
         return;
       }
       this.takeBackUndone(message);
-      const quick = await this.quickTasks(message, from, left);
+      const quick = message.to ? [] : await this.quickTasks(message, from, left);
       if (left()) return;
       // The run links tasks by the note's server id, which a note made on
       // this device has once its create is sent, and updates the checkbox
@@ -1520,18 +1557,21 @@ export class CaptureChat {
     };
     if (!(await this.startRun(message)) || store.stale(generation)) return;
     const day = isoDate(message.sent);
-    if (day !== this.conversationDay || this.conversationRuns >= RUNS_PER_CONVERSATION) {
-      this.conversation = undefined;
+    if (!message.to && day !== this.conversationDay) {
+      const kept = await this.keptConversation(day);
+      if (left()) return;
+      this.conversation = kept;
       this.conversationDay = day;
-      this.conversationRuns = 0;
     }
     // Where the phone's entry is listed as being.
     const place = message.phone && page && from?.anchor ? { pageId: page, anchor: from.anchor } : null;
     let run: AiRun;
     try {
-      run = await store.aiRun(text, { capture: true, screen: "capture", written_at: message.sent.toISOString(), timezone: store.pref("timezone") || Intl.DateTimeFormat().resolvedOptions().timeZone, file_autonomy: fileAutonomy, ...agreed, ...places, ...journal }, this.conversation);
-      this.conversation = run.conversation_id;
-      this.conversationRuns++;
+      const context = { capture: true, screen: "capture", written_at: message.sent.toISOString(), timezone: store.pref("timezone") || Intl.DateTimeFormat().resolvedOptions().timeZone, file_autonomy: fileAutonomy, ...agreed, ...places, ...journal, ...(message.to && { answers: message.to.id }) };
+      run = message.to ? await store.aiRun(text, context, message.to.conversation_id)
+        : await this.goOn((conversation) => store.aiRun(text, context, conversation), generation);
+      if (!message.to) this.conversation = run.conversation_id;
+      this.starts.get(message.id)?.(run);
     } catch (e) {
       if (store.stale(generation)) return;
       const refused = e instanceof ApiError && e.status >= 400 && e.status < 500;
@@ -1559,7 +1599,139 @@ export class CaptureChat {
       await this.changeToRun((list) => { list.running.push(item); });
     }
     if (!store.stale(generation)) await this.changeToStart(message.id, () => ({ id: message.id, run: run.id, runId: uuidOf(message), day: this.today }));
+    if (page && !isLocal(page) && from?.anchor) await this.keepEntryRun({ page, anchor: from.anchor, run: run.id, conversation: run.conversation_id, day });
     await this.follow(message, run, generation);
+  }
+
+  // Sends an entry in the day's conversation. That goes on after a reload and
+  // in every tab, so an answer in it can still be being written, for which the
+  // entry waits. It can also be deleted, and the entry then starts another.
+  private async goOn(start: (conversation: string | undefined) => Promise<AiRun>, generation: number): Promise<AiRun> {
+    const { conversation } = this;
+    for (;;) {
+      try {
+        return await start(conversation);
+      } catch (e) {
+        if (!conversation || !(e instanceof ApiError) || this.store.stale(generation)) throw e;
+        if (e.status === 404) return start(undefined);
+        if (e.status !== 409) throw e;
+        const last = (await this.store.api.aiConversation(conversation)).at(-1);
+        if (last?.status !== "running") throw e;
+        await this.endedRun(last.id, generation);
+        if (this.store.stale(generation)) throw e;
+      }
+    }
+  }
+
+  // The conversation of the day's entries before this page loaded.
+  private async keptConversation(day: string): Promise<string | undefined> {
+    const key = this.store.keptKey(ENTRY_RUNS);
+    const list = key == null ? [] : await this.readEntryRuns(key).catch(() => []);
+    return list.filter((k) => k.day === day).at(-1)?.conversation;
+  }
+
+  private async readEntryRuns(key: string): Promise<EntryRun[]> {
+    const text = await this.store.readKept(key);
+    return text ? JSON.parse(text) as EntryRun[] : [];
+  }
+
+  private async keepEntryRun(item: EntryRun) {
+    const key = this.store.keptKey(ENTRY_RUNS);
+    // One the phone kept from an earlier day must not take today's off the list.
+    if (key == null || item.day !== isoDate(new Date())) return;
+    try {
+      await underLock(key, async () => {
+        const list = (await this.readEntryRuns(key)).filter((k) => k.day === item.day && k.run !== item.run);
+        await this.store.writeKept(key, JSON.stringify([...list, item]));
+      });
+    } catch (e) {
+      console.warn("The conversation of an entry could not be kept", e);
+    }
+  }
+
+  // Once after the app opens: today's entries take up their conversations.
+  async restoreEntries() {
+    const store = this.store;
+    const generation = store.generation;
+    const key = store.keptKey(ENTRY_RUNS);
+    if (key == null || !store.aiEnabled || this.restoredEntries === generation) return;
+    this.restoredEntries = generation;
+    try {
+      const day = isoDate(new Date());
+      const list = (await this.readEntryRuns(key)).filter((k) => k.day === day);
+      for (const conversation of new Set(list.map((k) => k.conversation))) {
+        const runs = await this.runsFrom(conversation, list.filter((k) => k.conversation === conversation).map((k) => k.run));
+        if (store.stale(generation)) return;
+        this.takeRuns(runs, list, generation);
+      }
+      store.changed();
+    } catch {
+      if (!store.stale(generation)) this.restoredEntries = null;
+    }
+  }
+  private restoredEntries: number | null = null;
+
+  // The runs of a conversation, oldest first, back to the oldest of `ids`.
+  private async runsFrom(conversation: string, ids: string[]): Promise<AiRun[]> {
+    try {
+      let runs = await this.store.api.aiConversation(conversation);
+      while (runs[0]?.earlier && ids.some((id) => !runs.some((r) => r.id === id))) {
+        runs = [...await this.store.api.aiConversation(conversation, runs[0].id), ...runs];
+      }
+      return runs;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return [];
+      throw e;
+    }
+  }
+
+  // Shows the runs that no message has: those of the entries in `list`, and
+  // the replies. A reply that no run read is left out, as its question waits
+  // again and its words are with it (unsent_replies.ts).
+  private takeRuns(runs: AiRun[], list: EntryRun[], generation: number) {
+    const { store } = this;
+    for (const run of runs) {
+      const held = [...this.live.values(), ...this.restored].find((m) => m.run?.id === run.id)?.run;
+      if (held?.question && run.question?.dismissed) held.question.dismissed = true;
+      const item = list.find((k) => k.run === run.id);
+      if (held || (!item && (!run.answers || run.status === "failed"))) continue;
+      const { phone: _, ...message } = this.fromPhone(`r-${run.id}`, item ? "" : run.prompt, new Date(run.created_at));
+      store.ai.track(run);
+      this.restored = [...this.restored, { ...message, run, ...(item ? { pageId: item.page, anchor: item.anchor } : { chip: true, to: { id: run.answers!, conversation_id: run.conversation_id } }) }];
+      if (run.status === "running") void this.followRestored(run, generation);
+    }
+  }
+
+  // A question shown at an entry that Needs you, which lists those in
+  // `waiting`, no longer has: another device may have answered or dismissed
+  // it. Asked for once, as a card put off isn't listed either.
+  async takeAnswers(waiting: ReadonlySet<string>) {
+    if (!this.store.aiEnabled) return;
+    const generation = this.store.generation;
+    for (const id of waiting) this.checked.delete(id);
+    const all = [...this.restored, ...this.messages];
+    for (const m of all) {
+      const { run } = m;
+      if (!run?.question || run.question.dismissed || run.status !== "done" || waiting.has(run.id) || this.checked.has(run.id) || isAnswered(all, m)) continue;
+      this.checked.add(run.id);
+      try {
+        const runs = await this.runsFrom(run.conversation_id, [run.id]);
+        if (this.store.stale(generation)) return;
+        this.takeRuns(runs, [], generation);
+        this.store.changed();
+      } catch {
+        this.checked.delete(run.id);
+      }
+    }
+  }
+  private checked = new Set<string>();
+
+  private async followRestored(run: AiRun, generation: number) {
+    const ended = await this.endedRun(run.id, generation).catch(() => null);
+    if (!ended || this.store.stale(generation)) return;
+    this.restored = this.restored.map((m) => (m.run?.id === ended.id ? { ...m, run: ended } : m));
+    this.store.ai.track(ended);
+    this.store.changed();
   }
 
   private get today() { return dayOf(new Date(), this.store.timezone); }
@@ -1631,7 +1803,7 @@ export class CaptureChat {
   private restoredToStart: number | null = null;
 
   // The run once it has ended, or null when it is gone.
-  private async endedRun(id: string, generation: number): Promise<AiRun | null> {
+  async endedRun(id: string, generation: number): Promise<AiRun | null> {
     for (;;) {
       let run: AiRun;
       try {
@@ -1806,7 +1978,7 @@ export class CaptureChat {
   // Runs `work`, which makes the tasks of the message's checkbox lines. A
   // leave waits for it, and then makes them itself (abandonWrites).
   private async whileMaking<T>(message: CaptureMessage, from: JournalSource | undefined, work: () => Promise<T>) {
-    if (message.phone || !taskLines(message.text).length) return work();
+    if (message.phone || message.to || !taskLines(message.text).length) return work();
     let done!: () => void;
     this.making.set(message, { from, done: new Promise((resolve) => { done = resolve; }) });
     try {
@@ -2172,25 +2344,32 @@ export class CaptureChat {
     }
   }
 
-  // An answer picked outside the chat to a question it asked earlier, in
-  // that question's conversation. The next message starts a new one.
-  async answer(text: string, conversation: string) {
+  // Sends a reply to run `to` and waits for the end of the run that reads it.
+  // `started` hears of that run. When there is none, nothing of the reply
+  // stays here and this throws why.
+  async reply(text: string, to: NonNullable<CaptureMessage["to"]>, started?: (run: AiRun) => void): Promise<CaptureMessage> {
+    const { generation } = this.store;
     // Today asks for permission again, also after "Not now".
     this.declinedAt = null;
-    const resume = () => {
-      this.conversation = conversation;
-      this.conversationDay = isoDate(new Date());
-      this.conversationRuns = RUNS_PER_CONVERSATION - 1;
-    };
-    this.queue = this.queue.then(resume, resume);
-    const sent = this.send(text, { chip: true });
-    const id = this.messages.at(-1)?.id;
-    await sent;
-    const message = id ? this.live.get(id) : undefined;
-    if (!message?.run) {
-      throw new Error(message?.error ?? (this.consent ? "This is encrypted, so the AI didn't read your answer. Choose Allow in Today, then answer again." : "The AI couldn't read your answer. Try again."));
-    }
-    if (message.run.status === "failed") throw new Error(message.run.error ?? "The AI couldn't read your answer. Try again.");
+    // This one stands for one that failed.
+    for (const m of [...this.live.values()]) if (m.to?.id === to.id && m.run?.status === "failed") this.drop(m);
+    const sent = this.send(text, { chip: true, to });
+    const { id } = this.messages.at(-1)!;
+    if (started) this.starts.set(id, started);
+    const broke = await sent.then(() => null, errorText);
+    this.starts.delete(id);
+    if (this.store.stale(generation)) throw new Superseded();
+    const message = this.live.get(id)!;
+    if (message.run) return message;
+    this.drop(message);
+    throw new Error(message.error ?? broke ?? UNREAD);
+  }
+  private starts = new Map<string, (run: AiRun) => void>();
+
+  // An answer picked outside the chat to a question it asked earlier.
+  async answer(text: string, to: NonNullable<CaptureMessage["to"]>) {
+    const message = await this.reply(text, to);
+    if (message.run!.status === "failed") throw new Error(message.run!.error ?? UNREAD);
     this.offerRun(message);
   }
 
@@ -2356,6 +2535,8 @@ export class CaptureChat {
 
   private put(message: CaptureMessage, run: AiRun) {
     message.run = run;
+    // Another device's notice can have brought it first.
+    this.restored = this.restored.filter((m) => m.run?.id !== run.id);
     this.store.ai.track(run);
     this.update(message);
   }
