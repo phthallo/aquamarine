@@ -24,4 +24,4 @@ zeroize = "1.9.1"
 
 [dev-dependencies]
 aquamarine-contract = { path = "../aquamarine-contract" }
-sqlx = { version = "0.8", default-features = false, features = ["postgres"] }
+sqlx = { version = "0.9", default-features = false, features = ["postgres"] }
