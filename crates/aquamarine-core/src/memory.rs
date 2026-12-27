@@ -545,21 +545,38 @@ pub struct Line<'a> {
     pub said: String,
     /// The headings above it.
     pub path: Vec<&'a str>,
-    /// For a list item, the text its list stands under and the items it is
-    /// nested in.
+    /// The items it is nested in and the nearest text above it, or above its
+    /// list, in any form and also over blank lines. The closest comes last.
     pub under: Vec<&'a str>,
+    /// For a list item, the line that ended what was before its list, and the
+    /// item it is nested in.
+    list: Option<(Option<usize>, Option<usize>)>,
     at: usize,
 }
 
-/// Whether `text`, above a line, can make a rule of it. The first word is
-/// enough, as a heading or a lead is often too short to state a rule.
+/// Whether `text`, above a line, can make a rule of it. One word is enough,
+/// as a heading or a lead is often too short to state a rule.
 fn rules_below(text: &str) -> bool {
-    const STARTS: &[&str] = &["avoid", "dont", "must", "no", "not", "only"];
+    const WORDS: &[&str] = &[
+        "avoid",
+        "boundaries",
+        "dont",
+        "donts",
+        "limits",
+        "must",
+        "never",
+        "no",
+        "not",
+        "nots",
+        "only",
+        "rule",
+        "rules",
+    ];
     let said = plain(&[text]);
-    let words = words(&said);
-    let starts = |first: &String| STARTS.contains(&first.as_str());
-    words.first().is_some_and(starts)
-        || words.starts_with(&["do".into(), "not".into()])
+    words(&said)
+        .iter()
+        .flat_map(|word| word.split('-'))
+        .any(|word| WORDS.contains(&word))
         || heading_rules(&said).is_some()
         || states_rule(&said).is_some()
 }
@@ -582,8 +599,10 @@ pub fn lines(note: &str) -> Vec<Line<'_>> {
     };
     let mut out = Vec::new();
     let mut above: Vec<(usize, &str)> = Vec::new();
-    let mut lead = None;
-    let mut items: Vec<(usize, &str)> = Vec::new();
+    // The last text that is no list item, and the last of any kind.
+    let (mut lead, mut last) = (None, None);
+    let mut items: Vec<usize> = Vec::new();
+    let mut ended = None;
     // The paragraph or item before, and whether it or the text above the list
     // makes a rule of what follows. Blank lines don't end that.
     let mut before = String::new();
@@ -592,28 +611,29 @@ pub fn lines(note: &str) -> Vec<Line<'_>> {
         if let Some((_, level, title)) = heads.iter().find(|(line, ..)| *line == at) {
             above.retain(|(other, _)| other < level);
             above.push((*level, title));
-            (lead, items) = (None, Vec::new());
+            (lead, last, items, ended) = (None, None, Vec::new(), Some(at));
             (after_rule, lead_rules) = (false, false);
             before.clear();
             continue;
         }
-        if code[at] || blank(at) {
-            lead = lead.filter(|text: &&str| text.trim_end().ends_with(':'));
+        let text = lines[at];
+        let said = plain(&[text]);
+        if code[at] || !said.contains(char::is_alphanumeric) {
+            ended = Some(at);
             continue;
         }
-        let text = lines[at];
         let item = marker(text).is_some();
-        let mut under = Vec::new();
+        items.retain(|other| indent(*other) < indent(at));
+        let mut under: Vec<&str> = items.iter().map(|other| lines[*other]).collect();
+        let list = item.then(|| (ended, items.last().copied()));
         if item {
-            items.retain(|(other, _)| *other < indent(at));
-            under.extend(lead);
-            under.extend(items.iter().map(|(_, text)| *text));
-            items.push((indent(at), text));
+            under.splice(0..0, lead);
+            items.push(at);
         } else {
-            lead = Some(text);
-            items.clear();
+            under.extend(last.filter(|last| under.last() != Some(last)));
+            (lead, ended) = (Some(text), Some(at));
         }
-        let said = plain(&[text]);
+        last = Some(text);
         let ruled = after_rule
             || lead_rules
             || above.iter().any(|(_, title)| rules_below(title))
@@ -624,7 +644,7 @@ pub fn lines(note: &str) -> Vec<Line<'_>> {
         };
         after_rule = rules_below(&before);
         if !item || said.ends_with(':') {
-            lead_rules = after_rule || item && lead_rules;
+            lead_rules = after_rule || (item || indent(at) > 0) && lead_rules;
         }
         let start = text.trim_start();
         let boxes = ["[ ]", "[x]", "[X]"];
@@ -637,7 +657,6 @@ pub fn lines(note: &str) -> Vec<Line<'_>> {
         let owns = below.is_some_and(|n| !head(n) && indent(n) > indent(at));
         if start.starts_with(['>', '|', '<', '#'])
             || boxed
-            || !said.contains(char::is_alphanumeric)
             || said.ends_with(':')
             || owns
             || ruled
@@ -651,15 +670,16 @@ pub fn lines(note: &str) -> Vec<Line<'_>> {
             said,
             path: above.iter().map(|(_, title)| *title).collect(),
             under,
+            list,
             at,
         });
     }
     out
 }
 
-/// The last copy of each line that says the same as an earlier one in the same
-/// place, apart from case and list marks. A copy that states a rule the rest of
-/// the note doesn't is none.
+/// The last copy of each list item that says the same as an earlier one of the
+/// same unbroken list and parent, apart from case and list marks. A copy that
+/// states a rule the rest of the note doesn't is none.
 pub fn repeats(note: &str) -> Vec<Line<'_>> {
     let mut all = lines(note);
     let key = |line: &Line| {
@@ -670,7 +690,7 @@ pub fn repeats(note: &str) -> Vec<Line<'_>> {
     let mut seen = HashSet::new();
     while let Some(line) = all.pop() {
         let again = |other: &Line| {
-            other.path == line.path && other.under == line.under && key(other) == key(&line)
+            line.list.is_some() && other.list == line.list && key(other) == key(&line)
         };
         let last = note.lines().enumerate().filter(|(_, l)| *l == line.text);
         if !seen.contains(&key(&line))

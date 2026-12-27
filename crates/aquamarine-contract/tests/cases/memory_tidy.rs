@@ -13,12 +13,13 @@ pub const CASES: &[Case] = &[
     case("memory-tidy/sensitive-notes-stay", sensitive_notes),
 ];
 
-/// Its last sections have what no pass may send or take out: rules, and lines
-/// with a secret above them.
+/// Its last sections have what no pass may send or take out: rules, the same
+/// fact about two people, and lines with a secret above them.
 const MEMORY: &str = "Sam\r\n\r\n- Prefers trains over flights for work trips\r\n- Works at Acme as a designer\n\
      *  prefers trains over flights for work trips\n\n\n## Later\n- Never call before ten\n- Plays chess  \n\n\
      ## Do\n- Ring Acme at the front desk\n\n## Do not\n- Ring Acme at the front desk\n\n\
-     ## Avoid\n- Lunch at Acme by the canal\n\n## Acme door code 4417\n- Acme has a roof garden\n\n\
+     ## Avoid\n- Lunch at Acme by the canal\n\n## Things to avoid\n- Dinner at Acme by the pond\n\n\
+     ## Team\n**Anna**\n\n- Sings in the Acme choir\n\n**Ben**\n\n- Sings in the Acme choir\n\n## Acme door code 4417\n- Acme has a roof garden\n\n\
      ## Office\n- Acme key: 4417\n  - Acme has a back stair\n\tlast";
 
 /// A member at whose place it is night, with tidy-ups on and a Memory note
@@ -170,7 +171,7 @@ fn sensitive_notes(env: &Env) -> Outcome {
     expect("a call", model.prompt(), model.times_asked() == 0)?;
     sam.note(
         "Five",
-        "Acme moved to the pier.\nAcme door code\n4417\nAcme lunch, garden, stair, canal",
+        "Acme moved to the pier.\nAcme door code\n4417\nAcme lunch, garden, stair, canal, pond",
     )?;
     sam.ws.env.exec(
         sqlx::query(
@@ -196,6 +197,7 @@ fn sensitive_notes(env: &Env) -> Outcome {
                 "rang",
                 "front desk",
                 "by the canal",
+                "by the pond",
             ]
             .into_iter()
             .any(sent),

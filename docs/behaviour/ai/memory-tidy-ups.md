@@ -14,31 +14,31 @@ The "Memory" note has the line "- Works at Acme as a designer". On Monday the me
 
 **When.** Once a night at most, between 02:00 and 08:00 on the workspace's clock. Nothing starts, and no model is asked, when neither the "Memory" note nor any note that may be read changed since the last look, while five suggestions wait, while "Pause all" is on, or once an AI limit is used up.
 
-**Repeated lines** need no model. Lines are compared without case, list marks and spaces around them, and the last copy is suggested for removal. Copies count only within the same place: under the same headings, and for a list item under the same text and item. A copy that states a rule or a safety fact that the rest of the note doesn't state in the same way stays.
+**Repeated lines** need no model. Lines are compared without case, list marks and spaces around them, and the last copy is suggested for removal. Copies count only as items of one list under the same item, with nothing else between them, not even a blank line. So the same fact about two people stays, however their names are written. A copy that states a rule or a safety fact that the rest of the note doesn't state in the same way stays.
 
-**Contradicted lines** need the member's model, which is asked once, after the repeated lines are saved. The switch, "Use AI", encryption and the number of members are looked at again right before. The server searches the up to 200 newest notes that changed since the last look, or since the line was written when that is later, and sends each line with the passages that share words with it, at most two notes a line. A suggestion holds only when the server finds that the note was sent for that line, that the quoted words are in it, and that they were written after the line. A daily note of an earlier day than the line never counts. The suggestion rewords the line, or takes it out when nothing true is left of it.
+**Contradicted lines** need the member's model, which is asked once, after the repeated lines are saved. The switch, "Use AI", encryption and the number of members are looked at again right before. The server searches the up to 200 newest notes that changed since the last look, or since the line was written when that is later, and sends each line with its headings, the nearest text above it or its list, and the passages that share words with it, at most two notes a line. A suggestion holds only when the server finds that the note was sent for that line, that the quoted words are in it, and that they were written after the line. A daily note of an earlier day than the line never counts. The suggestion rewords the line, or takes it out when nothing true is left of it.
 
-**Never sent.** A note that anywhere, in its title or on any line, touches a sensitive subject, by the list of words that [questions about you](questions-about-you.md) use; one marked as text from outside, such as a clip; one that another app or service wrote in; one that the change log doesn't show the member to have made, which is every note older than the 90 days that the log goes back; one with a word such as "password", "code" or "key" in its title; an archived note, a template, a draft and an agent's memory note. Lines with such a word are left out too, and so are the "Memory" lines under such a heading, text or item. There is no mark that keeps a single note from AI.
+**Never sent.** A note that anywhere, in its title or on any line, touches a sensitive subject, by the list of words that [questions about you](questions-about-you.md) use; one marked as text from outside, such as a clip; one that another app, an extension or a service wrote in (a script with a full access token counts as the member); one that the change log doesn't show the member to have made, which is every note older than the 90 days that the log goes back; one with a word such as "password", "code" or "key" in its title; an archived note, a template, a draft and an agent's memory note. Lines with such a word are left out too, and so are the "Memory" lines under such a heading, text or item. There is no mark that keeps a single note from AI.
 
 **Left alone.**
 
 - A line that was edited in the last seven days. [Note history](../notes/note-history.md) keeps earlier texts of the note, not a date for each line. A line that those texts don't show to be a week old counts as new.
 - Headings, code, quotes, tables, checkboxes, lines of a paragraph that has more than one, and a line with others nested under it.
-- A line that states a rule or a safety fact, such as "Never" or an allergy. So is one that stands under a heading, text or item that does so or starts with "do not", "don't", "avoid", "no", "not", "never", "always", "must", "only" or "rules", and one right after such an item or text. The model is not shown it.
+- A line that states a rule or a safety fact, such as "Never" or an allergy. So is one that stands under a heading, text or item that does so, starts with "always", or has "avoid", "not", "no", "never", "don't", "must", "only", "rule", "limits" or "boundaries" anywhere, and one right after such an item or text. The model is not shown it.
 - A line whose suggestion was dismissed or undone, until the line changes, also when the run was deleted in [AI history](ai-history.md).
 
 At most five suggestions wait at once.
 
 ### The card
 
-All suggestions of one night are one card. A single one is titled "Edit “Memory”: “<the new line>”" or "Remove “<the line>” from “Memory”", with a line over 80 characters cut; more are titled "Check 2 changes to Memory", each with a checkbox. Under it is the whole line, with what goes struck through and what comes in marked, then the reason. For a repeated line that is "Same as an earlier line here". For a contradicted line it is what changed in one short sentence, with a link to the newer note. "Why?" says which setting it comes from. The margin of the open "Memory" note doesn't show them.
+All suggestions of one night are one card. A single one is titled "Edit “Memory”: “<the new line>”" or "Remove “<the line>” from “Memory”", with a line over 80 characters cut; more are titled "Check 2 changes to Memory", each with a checkbox. The title of a single one and each reason end with the nearest heading and the nearest text above the line, where it has them: "(under “House rules”)". That shows a rule that the words above miss. Under it is the whole line, with what goes struck through and what comes in marked, then the reason. For a repeated line that is "Same as an earlier line here". For a contradicted line it is what changed in one short sentence, with a link to the newer note. "Why?" says which setting it comes from. The margin of the open "Memory" note doesn't show them.
 
 ### Finishing
 
 - **Accept** changes that line or takes it out with its line break. Every other character of the note stays.
 - **Undo** puts the note back, as for any change to a note.
 - **Dismiss** leaves the line alone until it changes. Undo of a dismiss puts the suggestion back, unless five others wait: "Five changes to your Memory note already wait."
-- **Changed since.** When the line changed, stands in another place, has something nested under it or became part of a rule, or when anything in the newer note changed, the suggestion goes when Needs you is opened. One accepted from a window that still showed it is refused: "This note changed after the update read it." It can come again on another night.
+- **Changed since.** When the line changed, stands under another heading or text, has something nested under it or became part of a rule, or when anything in the newer note changed, the suggestion goes when Needs you is opened. One accepted from a window that still showed it is refused: "This note changed after the update read it." A repeated line can come again on another night. A contradicted one comes again only once the newer note changes again, as that note counts as read. The same holds when the "Memory" note was edited while the model was asked, or the switch was off in between.
 
 ## Modifiers
 
@@ -100,7 +100,7 @@ All suggestions of one night are one card. A single one is titled "Edit “Memor
 - A line that turns a week old is compared with the notes written since, at the next look.
 - A newer note that shares no word with a line is not found.
 - Rules and safety facts are known by English words only.
-- An app from before this feature shows a removal by its title only, which names the line.
+- An app from before this feature shows a removal by its title only, which names the line and what it stands under.
 
 ## Open questions and verification
 

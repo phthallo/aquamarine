@@ -837,6 +837,23 @@ async fn fitting(
     Ok(kept)
 }
 
+/// Where a line stands, for the words of its change: the nearest heading and
+/// the nearest text above it.
+fn place(memory: &Value) -> String {
+    let nearest = |key: &str| {
+        memory[key]
+            .as_array()?
+            .last()?
+            .as_str()
+            .map(toolbox::quoted)
+    };
+    let names: Vec<String> = ["path", "under"].into_iter().filter_map(nearest).collect();
+    match names.is_empty() {
+        true => String::new(),
+        false => format!(" (under {})", names.join(", ")),
+    }
+}
+
 async fn propose(
     conn: &mut PgConnection,
     member: &Member,
@@ -851,8 +868,14 @@ async fn propose(
     let tool = toolbox::workspace_tool(conn, account, REPLACE_LINE, false, true).await?;
     let tool = tool.ok_or_else(ApiError::internal)?;
     for (n, proposal) in (0..).zip(kept) {
-        let args = proposal.args.as_object().cloned().unwrap_or_default();
+        let mut args = proposal.args.as_object().cloned().unwrap_or_default();
         let summary = toolbox::summary(conn, &tool, &args, account, member.zone, None).await?;
+        // Both, as app 0.1.11 shows only the summary, and a card with several
+        // changes only the reason.
+        let place = place(&proposal.memory);
+        let summary = summary + &place;
+        let reason = args["reason"].as_str().unwrap_or_default().to_string() + &place;
+        args.insert("reason".into(), json!(reason));
         let by = (run, user, account);
         // They are listed by when they were made.
         let at = now + TimeDelta::microseconds(n);
