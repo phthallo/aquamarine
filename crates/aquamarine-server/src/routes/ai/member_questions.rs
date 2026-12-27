@@ -512,15 +512,18 @@ struct NoteRow {
 }
 
 /// Whether member `$2` made the row `x.id` themselves, and neither another
-/// member, a service, another app nor a run that read outside text changed it.
+/// member, a service, another app, an extension (a `client` with no origin) nor
+/// a run that read outside text changed it. The log forgets a change after 90
+/// days (`jobs::session_cleanup`), so only one that still has the row's
+/// creation can tell.
 const OWN: &str = "EXISTS (SELECT 1 FROM changes c JOIN users me ON me.id = $2 \
-       WHERE c.account_id = $1 AND c.record_id = x.id AND c.origin IS NULL \
+       WHERE c.account_id = $1 AND c.record_id = x.id AND c.action = 'created' AND c.origin IS NULL \
        AND c.writer_identity_id = me.identity_id) \
      AND NOT EXISTS (SELECT 1 FROM changes c JOIN users me ON me.id = $2 \
        LEFT JOIN ai_runs r ON r.id = c.run_id \
        WHERE c.account_id = $1 AND c.record_id = x.id \
        AND (c.writer_identity_id <> me.identity_id OR c.origin IN ('mcp', 'sync') \
-         OR r.context ? 'untrusted_read'))";
+         OR c.origin IS NULL AND c.client IS NOT NULL OR r.context ? 'untrusted_read'))";
 
 /// Whether the page `x` is no agent's memory note. These are read once, not
 /// once a page.
