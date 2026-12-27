@@ -78,7 +78,7 @@ One suggestion may hold 1 MB. Send longer text in smaller parts. For one person,
 
 A client can reach the member's workflows only through two scopes the member gives it, and never runs or changes one they have not reviewed:
 
-- `workflows_list` lists the workflows that writes may start: those with a change start, with what they watch, and those the member lets outside clients ask to run (`can_run`). Call it before writing in response to a change you saw.
+- `workflows_list` lists the workflows that writes may start: those with a change start, with what they watch (`tagged:ready` waits for a record to get the tag ready), and those the member lets outside clients ask to run (`can_run`). Call it before writing in response to a change you saw.
 - `workflows_run` (`run:workflows`) asks a workflow to run. Only a workflow the member gave the start "An outside client asks" can be asked; any other answers that it is not callable. `input` reaches only its AI steps, as data; a workflow whose steps are all tools, whose tool step uses an AI step's output, or that holds a key copy takes none.
 - `workflows_propose` (`propose:workflows`) proposes a workflow. It takes instructions, one tool, or up to 8 `steps`, and any start: schedule, interval, change, relative to an event or a task's due time, a change of the member's presence, or an outside ask. A proposal stays paused and never runs until the member reviews and saves it, with web pages off and "Auto" only shown as asked for. When the member changes it as they save, the proposal as sent is kept in the workflow's history.
 

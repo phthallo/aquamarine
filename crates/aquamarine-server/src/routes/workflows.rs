@@ -3343,6 +3343,8 @@ async fn ensure(
     let id = match made {
         Some(id) => {
             let starts = &mut workflow.starts;
+            // Makes the tag a start waits for; a deleted one shows on the start.
+            workflow_starts::problems(&mut tx, ctx.account.id, starts).await?;
             workflow_starts::save(&mut tx, id, &[], starts, &[], ctx.zone, now, false).await?;
             if !workflow_starts::watched(starts).is_empty() {
                 read_from_now(&mut tx, id).await?;
@@ -3557,6 +3559,7 @@ pub(crate) async fn redeclare(
         .execute(&mut *conn)
         .await?;
         let starts = &mut after.starts;
+        workflow_starts::problems(conn, account, starts).await?;
         workflow_starts::save(
             conn,
             after.id,
@@ -3839,7 +3842,7 @@ pub(crate) async fn replayed(
     .bind(since)
     .fetch_one(&mut *conn)
     .await?;
-    let mut rows = unhandled(conn, account, &watched, cursor).await?;
+    let mut rows = unhandled(conn, (workflow, account), &watched, cursor).await?;
     sift(conn, account, conditions.as_ref(), &mut rows, now, zone).await?;
     Ok(Some(batch(&rows).1.map(|b| b.records).unwrap_or_default()))
 }
@@ -5169,13 +5172,18 @@ pub(crate) async fn run_due(pool: &PgPool, args: &Value) -> Result<(), Failure> 
     // workspace's lock (`Changes::save`), so no change below it can commit
     // later. Rows another transaction holds (a run starting) are skipped
     // rather than waited for, so this takes no row locks out of order.
+    // A start on a tag probes `index_changes_on_added_tags` in the same way.
     let installed = installed();
+    let tag_matches = tag_matches("w.id");
     let changed: Vec<Uuid> = sqlx::query_scalar(&format!(
         "WITH probed AS (SELECT w.id, {OLDEST_CURSOR} AS cursor, {NEWEST_CHANGE} AS newest, EXISTS \
          (SELECT 1 FROM workflow_starts s JOIN changes c ON {MATCHES} WHERE s.workflow_id = w.id \
          AND s.kind = 'change' AND {installed} \
          AND c.account_id = w.account_id AND c.id > {OLDEST_CURSOR} \
-         AND c.origin IS DISTINCT FROM 'agent') AS hit FROM workflows w \
+         AND c.origin IS DISTINCT FROM 'agent') OR EXISTS \
+         (SELECT 1 FROM workflow_starts s JOIN changes c ON {tag_matches} \
+         WHERE s.workflow_id = w.id AND s.kind = 'change' AND {installed} \
+         AND c.account_id = w.account_id AND c.id > {OLDEST_CURSOR}) AS hit FROM workflows w \
          WHERE w.enabled AND w.proposed_by IS NULL AND NOT {ON_DEVICE} \
          AND w.last_change_id IS NOT NULL \
          AND EXISTS (SELECT 1 FROM workflow_starts s WHERE s.workflow_id = w.id AND s.kind = 'change')), \
@@ -5353,7 +5361,7 @@ async fn not_started(pool: &PgPool, workflow: Uuid, now: NaiveDateTime) -> Resul
         // Which cursor's run failed is not known, so both move on.
         let skipped = async {
             for (writers, cursor) in Writers::BOTH.into_iter().zip([own, others.unwrap_or(own)]) {
-                let rows = unhandled(&mut tx, account, &watched, cursor).await?;
+                let rows = unhandled(&mut tx, (workflow, account), &watched, cursor).await?;
                 if let Some(read_to) = batch(&rows).0 {
                     read_on(&mut tx, workflow, writers, read_to).await?;
                 }
@@ -5483,7 +5491,7 @@ async fn next_batch(
         if !open {
             continue;
         }
-        let mut rows = unhandled(conn, account, watched, cursor).await?;
+        let mut rows = unhandled(conn, (workflow, account), watched, cursor).await?;
         sift(conn, account, conditions, &mut rows, now, zone).await?;
         let trusted = match trusted {
             Some(ref trusted) => trusted,
@@ -5804,6 +5812,28 @@ const MATCHES: &str = "c.record_type = s.on_record \
     AND (s.extension_id IS NULL OR (c.extension_id = s.extension_id \
     AND c.collection = s.collection))";
 
+/// Whether the change row `c` gave its record the tag that the change start
+/// `s` of `workflow` waits for. The record must still have the tag, and only
+/// the newest change that gave it counts, so that one taken off and added
+/// again before it was read starts one run. An `agent` change counts when a
+/// run other than the workflow's own made it, unlike for [`MATCHES`].
+fn tag_matches(workflow: &str) -> String {
+    let tagged = workflow_starts::TAGGED;
+    format!(
+        "c.added_tags IS NOT NULL AND c.record_type = s.on_record \
+         AND (s.extension_id IS NULL OR (c.extension_id = s.extension_id \
+         AND c.collection = s.collection)) \
+         AND (c.origin IS DISTINCT FROM 'agent' OR EXISTS (SELECT 1 FROM ai_runs r \
+         WHERE r.id = c.run_id AND r.workflow_id IS DISTINCT FROM {workflow})) \
+         AND EXISTS (SELECT 1 FROM tags t JOIN taggings g ON g.tag_id = t.id \
+         AND g.taggable_type = c.record_type AND g.taggable_id = c.record_id \
+         WHERE t.account_id = c.account_id AND '{tagged}:' || t.name = s.on_action \
+         AND t.id = ANY(c.added_tags) AND NOT EXISTS (SELECT 1 FROM changes l \
+         WHERE l.account_id = c.account_id AND l.record_id = c.record_id \
+         AND l.record_type = c.record_type AND l.id > c.id AND t.id = ANY(l.added_tags)))"
+    )
+}
+
 /// Whether the change start `s` of the workflow `w` is on a collection that
 /// an installed extension declares, or on none. `extensions::CORE`'s
 /// collections are not extension records.
@@ -5823,9 +5853,11 @@ struct Change {
     kind: String,
     record: Uuid,
     /// As the change start that matched it names it: `completed` for a
-    /// task's update that finished it when the workflow watches for that.
+    /// task's update that finished it when the workflow watches for that, and
+    /// `tagged` when it waits for a tag the change added.
     action: String,
-    /// `sync` or `mcp`; `None` for a person or an API client.
+    /// `sync`, `mcp` or, for an added tag, `agent`; `None` for a person or an
+    /// API client.
     origin: Option<String>,
     /// The MCP client's name, or the provider of a `sync` change.
     client: Option<String>,
@@ -5842,7 +5874,8 @@ struct Change {
     tagged: bool,
     /// An extension record's extension and collection.
     collection: Option<(String, String)>,
-    /// The session that made it; `None` for the server's own changes.
+    /// The session that made it, or for a run's change its member with a nil
+    /// id; `None` for the server's own changes.
     writer: Option<crate::changes::Writer>,
     /// What a run it starts may reach; see [`reach_of`].
     reach: Reach,
@@ -5958,13 +5991,16 @@ impl Change {
 }
 
 /// The changes a workflow has not read, oldest first: those after `cursor`
-/// that one of its change starts, `watched`, watches for, and that the
-/// app's own AI did not make. At most `READ_LIMIT`. Each start is read on
-/// its own, so that each is one probe of `index_changes_on_trigger`; a row
-/// two starts match is read once, as `completed` when one of them is.
+/// that one of its change starts, `watched`, watches for: by [`MATCHES`] and
+/// not made by the app's own AI, or by [`tag_matches`]. At most `READ_LIMIT`.
+/// Each start is read on its own, so that each is one probe of
+/// `index_changes_on_trigger` or `index_changes_on_added_tags`; a row two
+/// starts match is read once, as `completed` when one of them is. A sync that
+/// adds a tag is no echo. A run's change has the run's member as its writer,
+/// with the scopes of the extension whose workflow it is, if any.
 async fn unhandled(
     conn: &mut PgConnection,
-    account: Uuid,
+    (workflow, account): (Uuid, Uuid),
     watched: &BTreeSet<Watch>,
     cursor: i64,
 ) -> Result<Vec<Change>, sqlx::Error> {
@@ -5975,13 +6011,16 @@ async fn unhandled(
         .collect();
     let extensions: Vec<Option<&str>> = watched.iter().map(|(.., e, _)| e.as_deref()).collect();
     let collections: Vec<Option<&str>> = watched.iter().map(|(.., c)| c.as_deref()).collect();
+    let tag_matches = tag_matches("$9");
+    let tagged = workflow_starts::TAGGED;
+    let nil = Uuid::nil();
     let rows = sqlx::query(&format!(
         "SELECT DISTINCT ON (c.id) c.id, c.record_type, c.record_id, c.action, c.origin, \
          c.client, c.created_at, c.echo, c.extension_id, c.collection, c.writer_id, \
          c.writer_identity_id, c.writer_scopes, c.assigned, c.tagged \
          FROM unnest($2::text[], $3::text[], $7::text[], $8::text[]) \
          AS s(on_record, on_action, extension_id, collection) \
-         CROSS JOIN LATERAL (SELECT c.id, c.record_type, c.record_id, \
+         CROSS JOIN LATERAL ((SELECT c.id, c.record_type, c.record_id, \
          CASE WHEN s.on_action = 'completed' THEN 'completed' ELSE c.action END AS action, \
          c.origin, c.client, c.created_at, c.extension_id, c.collection, c.writer_id, \
          c.writer_identity_id, c.writer_scopes, \
@@ -5992,8 +6031,22 @@ async fn unhandled(
          AND p.record_type = c.record_type AND p.id < c.id AND p.created_at >= c.created_at - $5 \
          AND p.origin IS DISTINCT FROM 'sync') AS echo \
          FROM changes c WHERE c.account_id = $1 AND {MATCHES} \
-         AND c.id > $4 AND c.origin IS DISTINCT FROM 'agent' ORDER BY c.id LIMIT $6) c \
-         ORDER BY c.id, c.action = 'completed' DESC LIMIT $6"
+         AND c.id > $4 AND c.origin IS DISTINCT FROM 'agent' ORDER BY c.id LIMIT $6) \
+         UNION ALL (SELECT c.id, c.record_type, c.record_id, '{tagged}', c.origin, c.client, \
+         c.created_at, c.extension_id, c.collection, \
+         CASE WHEN c.run_id IS NULL THEN c.writer_id ELSE '{nil}' END, \
+         CASE WHEN c.run_id IS NULL THEN c.writer_identity_id ELSE COALESCE(e.identity, '{nil}') END, \
+         CASE WHEN c.run_id IS NULL THEN c.writer_scopes ELSE e.scopes END, \
+         c.action = 'created' OR 'assignee_id' = ANY(c.fields), true, false \
+         FROM changes c LEFT JOIN LATERAL (SELECT u.identity_id AS identity, \
+         CASE WHEN x.extension_id IS NOT NULL THEN ARRAY(SELECT jsonb_array_elements_text(\
+         COALESCE(x.extension_scopes, i.declaration -> 'scopes', '[]'))) END AS scopes \
+         FROM ai_runs r JOIN users u ON u.id = r.user_id \
+         LEFT JOIN workflows x ON x.id = r.workflow_id LEFT JOIN extension_installs i \
+         ON i.account_id = x.account_id AND i.extension_id = x.extension_id \
+         WHERE r.id = c.run_id) e ON true \
+         WHERE c.account_id = $1 AND {tag_matches} AND c.id > $4 ORDER BY c.id LIMIT $6)) c \
+         ORDER BY c.id, c.echo, c.action = 'completed' DESC LIMIT $6"
     ))
     .bind(account)
     .bind(&records)
@@ -6003,6 +6056,7 @@ async fn unhandled(
     .bind(READ_LIMIT)
     .bind(&extensions)
     .bind(&collections)
+    .bind(workflow)
     .fetch_all(&mut *conn)
     .await?;
     rows.iter()
@@ -6666,7 +6720,10 @@ pub(crate) fn begun_with(instructions: &str, prompt: &str) -> bool {
             None if record == EXTENSION_RECORD => return false,
             None => record,
         };
-        if !workflow_starts::watchable(kind, action) && !workflow_starts::reached(kind, action) {
+        if action != workflow_starts::TAGGED
+            && !workflow_starts::watchable(kind, action)
+            && !workflow_starts::reached(kind, action)
+        {
             return false;
         }
         records.push((record, action, id));
@@ -6902,16 +6959,18 @@ pub(crate) async fn started_by_write(
     }
     let records: Vec<&str> = changed.iter().map(|(record, ..)| *record).collect();
     let actions: Vec<&str> = changed.iter().map(|(_, action, _)| *action).collect();
-    let candidates: Vec<(Uuid, String, bool, Option<Value>)> = sqlx::query_as(
+    let tagged = workflow_starts::TAGGED;
+    let candidates: Vec<(Uuid, String, bool, Option<Value>)> = sqlx::query_as(&format!(
         "SELECT w.id, w.name, COALESCE((SELECT r.status = 'running' \
          OR r.updated_at >= $3 FROM ai_runs r WHERE r.workflow_id = w.id \
          ORDER BY r.created_at DESC, r.id DESC LIMIT 1), false), w.conditions FROM workflows w \
          WHERE w.account_id = $1 AND w.user_id = $2 AND w.enabled \
          AND EXISTS (SELECT 1 FROM workflow_starts s WHERE s.workflow_id = w.id \
          AND s.kind = 'change' \
-         AND (s.on_record, s.on_action) IN (SELECT * FROM unnest($4::text[], $5::text[]))) \
-         ORDER BY w.created_at, w.id",
-    )
+         AND ((s.on_record, s.on_action) IN (SELECT * FROM unnest($4::text[], $5::text[])) \
+         OR s.on_record = ANY($4) AND s.on_action LIKE '{tagged}:%')) \
+         ORDER BY w.created_at, w.id"
+    ))
     .bind(account)
     .bind(user)
     .bind(time::now() - LOOP_WINDOW)
@@ -6949,6 +7008,19 @@ pub(crate) async fn started_by_write(
         .collect(),
         None => HashMap::new(),
     };
+    // The tags this write's rows, each record's newest, say that it added.
+    let ids: Vec<Uuid> = changed.iter().map(|(.., id)| *id).collect();
+    let added: HashSet<(Uuid, String)> = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT c.record_id, t.name FROM (SELECT DISTINCT ON (record_id) record_id, added_tags \
+         FROM changes WHERE account_id = $1 AND record_id = ANY($2) \
+         ORDER BY record_id, id DESC) c JOIN tags t ON t.id = ANY(c.added_tags)",
+    )
+    .bind(account)
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .collect();
     let mut loaded = HashMap::new();
     for (kind, ids) in written {
         for (id, record) in workflow_conditions::load(conn, account, kind, &ids).await? {
@@ -6975,7 +7047,10 @@ pub(crate) async fn started_by_write(
             let source = sources.get(record);
             let watches = watched.iter().any(|(on, at, extension, collection)| {
                 on == kind
-                    && at == action
+                    && match workflow_starts::tag_of(at) {
+                        Some(tag) => added.contains(&(*record, tag.to_string())),
+                        None => at == action,
+                    }
                     && match (extension, collection) {
                         (Some(extension), Some(collection)) => {
                             source.is_some_and(|(e, c)| e == extension && c == collection)

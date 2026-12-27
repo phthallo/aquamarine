@@ -616,7 +616,7 @@ async fn save(
         if tags::repeats(ids) {
             return Err(params::invalid(&["Tag has already been taken".to_string()]));
         }
-        if tags::replace(conn, account, "CalendarEvent", before.id, ids).await? {
+        if tags::replace(conn, changes, account, "CalendarEvent", before.id, ids).await? {
             changes.updated("CalendarEvent", before.id);
         }
     }
@@ -755,6 +755,7 @@ async fn write(
             let saved = Event::from_row(&row)?;
             tags::replace(
                 conn,
+                changes,
                 account,
                 "CalendarEvent",
                 saved.id,

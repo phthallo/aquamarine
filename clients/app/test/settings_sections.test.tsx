@@ -610,6 +610,69 @@ describe("settings sections", () => {
     }
   });
 
+  it("starts when a record gets a tag: offered in Change with the tag menu beside it, named in the list and saved", async () => {
+    vi.useFakeTimers();
+    try {
+      const { server, el, wait, form, field, card, inCard, choose, formButton, hint } = await workflows({ tasks: [{ id: "t1", title: "Pack", status: "inbox", tags: ["ready", "work"] }], workflowWriters: { Task: ["Claude"] } });
+      button(el, "New workflow").click();
+      await wait();
+      formButton("Add start")[0].click();
+      await wait();
+      for (const kind of ["change:CalendarEvent", "change:Page", "change:Task"]) {
+        choose(inCard("Start 1", "Start"), kind);
+        await wait();
+        expect([...inCard("Start 1", "Change").options].at(-1)!.textContent).toBe("gets a tag");
+      }
+      choose(inCard("Start 1", "Change"), "tagged");
+      await wait();
+      const tag = () => inCard("Start 1", "Tag");
+      expect([...tag().options].map((o) => o.textContent)).toEqual(["Choose a tag", "ready", "work"]);
+      expect(form().textContent).toContain("Claude can also tag tasks");
+      type(field("Name"), "Pick up");
+      type(field("Instructions"), "Do it");
+      submit(form());
+      await wait();
+      expect(card("Start 1").querySelector(".form-error")?.textContent).toBe("Choose a tag.");
+      expect(document.activeElement).toBe(tag());
+      choose(tag(), "ready");
+      await wait();
+      // A start on another kind of record keeps the tag.
+      choose(inCard("Start 1", "Start"), "change:Page");
+      await wait();
+      expect(card("Start 1").querySelector('[aria-label="Remove start: A note gets the tag ready"]')).not.toBeNull();
+      choose(inCard("Start 1", "Start"), "change:Task");
+      await wait();
+      submit(form());
+      await wait();
+      expect(server.state.requests.find((r) => r.method === "POST" && r.path === "/workflows")!.body.starts).toEqual([start("change", { on_record: "Task", on_action: "tagged:ready" })]);
+      expect(hint("Pick up")).toContain("When a task gets the tag ready");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says that a start's tag was deleted, and takes another tag in its place", async () => {
+    vi.useFakeTimers();
+    try {
+      const gone = { id: "st9", ...start("change", { on_record: "Task", on_action: "tagged:old" }), missing: true };
+      const { server, wait, form, pick, hint, inCard, hints, choose } = await workflows({ tasks: [{ id: "t1", title: "Pack", status: "inbox", tags: ["ready"] }], workflows: [{ ...saved, id: "x1", name: "Leftovers", starts: [gone] }] });
+      expect(hint("Leftovers")).toBe("A start's tag was deleted · when a task gets the tag old");
+      await pick("Leftovers", "Edit");
+      expect(hints()).toContain("This tag no longer exists.");
+      const tag = inCard("Start 1", "Tag");
+      expect(tag.value).toBe("old");
+      choose(tag, "ready");
+      await wait();
+      expect(inCard("Start 1", "Tag")).toBe(tag);
+      expect(hints()).not.toContain("This tag no longer exists.");
+      submit(form());
+      await wait();
+      expect(server.state.requests.find((r) => r.method === "PATCH")!.body.starts).toEqual([start("change", { on_record: "Task", on_action: "tagged:ready" })]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("marks a start on an uninstalled extension and lets it be removed", async () => {
     vi.useFakeTimers();
     try {

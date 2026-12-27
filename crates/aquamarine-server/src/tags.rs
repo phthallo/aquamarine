@@ -102,7 +102,7 @@ pub async fn set_names(
     conn: &mut PgConnection,
     changes: &mut Changes,
     account_id: Uuid,
-    taggable_type: &str,
+    taggable_type: &'static str,
     taggable_id: Uuid,
     names: &[String],
 ) -> Result<Vec<String>, ApiError> {
@@ -112,7 +112,7 @@ pub async fn set_names(
             ids.push(id);
         }
     }
-    replace(conn, account_id, taggable_type, taggable_id, &ids).await?;
+    replace(conn, changes, account_id, taggable_type, taggable_id, &ids).await?;
     Ok(self::names(conn, taggable_type, &[taggable_id])
         .await?
         .remove(&taggable_id)
@@ -120,11 +120,13 @@ pub async fn set_names(
 }
 
 /// Sets a record's tags to `tag_ids`, keeping the taggings it already has
-/// for any of them. `tag_ids` must not repeat. Answers whether that changed any.
+/// for any of them, and notes the added ones in `changes`. `tag_ids` must not
+/// repeat. Answers whether that changed any.
 pub async fn replace(
     conn: &mut PgConnection,
+    changes: &mut Changes,
     account_id: Uuid,
-    taggable_type: &str,
+    taggable_type: &'static str,
     taggable_id: Uuid,
     tag_ids: &[Uuid],
 ) -> Result<bool, sqlx::Error> {
@@ -149,7 +151,10 @@ pub async fn replace(
         .bind(time::now())
         .execute(&mut *conn)
         .await?;
-        changed |= added.rows_affected() > 0;
+        if added.rows_affected() > 0 {
+            changes.tag_added(taggable_type, taggable_id, *tag_id);
+            changed = true;
+        }
     }
     Ok(changed)
 }

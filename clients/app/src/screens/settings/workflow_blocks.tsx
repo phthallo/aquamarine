@@ -28,8 +28,15 @@ const RECORDS: WorkflowBlocks["records"] = [
 ];
 // Each action as a start names it, and as a verb for the outside-client warning.
 const ACTIONS: Record<string, [string, string]> = {
-  created: ["is added", "add"], updated: ["is changed", "change"], deleted: ["is deleted", "delete"], completed: ["is completed", "complete"]
+  created: ["is added", "add"], updated: ["is changed", "change"], deleted: ["is deleted", "delete"], completed: ["is completed", "complete"], tagged: ["gets a tag", "tag"]
 };
+// The tag a change start waits for; "" while none is chosen.
+const TAGGED = "tagged:";
+const tagOf = (s: WorkflowStart) => (s.on_action?.startsWith(TAGGED) ? s.on_action.slice(TAGGED.length) : undefined);
+const actionOf = (s: WorkflowStart) => (tagOf(s) === undefined ? s.on_action ?? "" : "tagged");
+// A missing start whose tag, not its extension's collection, is gone.
+export const tagGone = (s: WorkflowStart, records: WorkflowRecordKind[] | undefined) =>
+  !!s.missing && tagOf(s) !== undefined && (s.on_record !== EXTENSION || !!records?.some((r) => kindKey(r) === watchKey(s)));
 const START_LABELS: Record<string, string> = {
   schedule: "On days at a time", interval: "Every few hours", before_event: "Before each event", relative: "Before or after a date",
   presence: "You come or go", call: "An outside client asks"
@@ -233,7 +240,8 @@ function startPhrase(s: WorkflowStart, timeFormat?: string, records = RECORDS) {
     return n === 0 ? `When ${anchor}` : `${minutesText(Math.abs(n))} ${n < 0 ? "before" : "after"} ${anchor}`;
   }
   if (s.kind !== "change") return "a start this app version doesn't show";
-  const action = ACTIONS[s.on_action ?? ""]?.[0] ?? "changes";
+  const tag = tagOf(s);
+  const action = tag ? `gets the tag ${tag}` : ACTIONS[actionOf(s)]?.[0] ?? "changes";
   if (s.on_record === EXTENSION) {
     const entry = records.find((r) => kindKey(r) === watchKey(s));
     return `${article(`${entry ? titleAndExtension(entry)[0] : s.collection ?? "extension"} record`)} ${action}`;
@@ -359,6 +367,7 @@ const conditionsIn = (draft: BlocksDraft) => draft.items.flatMap((item) => (isGr
 
 const GONE: Record<string, string> = { tag: "tag", task_project: "project", note_folder: "folder" };
 const GONE_START = "This start's collection no longer exists. Remove it to save other changes.";
+const TAG_GONE = "This tag no longer exists.";
 // Said on the card; the refused save adds what to do.
 const goneNote = (c: WorkflowCondition) => (c.kind === "task_assignee" ? "This person is no longer in this workspace." : `This ${GONE[c.kind] ?? "record"} no longer exists.`);
 
@@ -369,19 +378,20 @@ const goneNote = (c: WorkflowCondition) => (c.kind === "task_assignee" ? "This p
 // control and changes only its times, so it passes none.
 // `card`: the key of the card at fault; `at`: its control to mark, when not its last field.
 export interface BlocksProblem { text: string; card: number; at?: "days" | "remove" | undefined }
-export function blocksProblem(draft: BlocksDraft, before?: Pick<Workflow, "starts" | "conditions" | "conditions_gone"> | null): BlocksProblem | null {
+export function blocksProblem(draft: BlocksDraft, before?: Pick<Workflow, "starts" | "conditions" | "conditions_gone"> | null, records?: WorkflowRecordKind[]): BlocksProblem | null {
   const gone = conditionsIn(draft).find((x) => x.gone);
   const goneStart = draft.starts.find((s) => s.start.missing);
   if ((gone || goneStart) && before) {
     const was = draftOf(before);
     const same = (a: BlocksDraft, b: BlocksDraft) => JSON.stringify([startsOf(a), conditionsOf(a)]) === JSON.stringify([startsOf(b), conditionsOf(b)]);
-    if (!same(draft, was)) return gone ? { text: `${goneNote(gone.c)} Remove it to save other changes.`, card: gone.key, at: "remove" } : { text: GONE_START, card: goneStart!.key, at: "remove" };
+    if (!same(draft, was)) return gone ? { text: `${goneNote(gone.c)} Remove it to save other changes.`, card: gone.key, at: "remove" } : { text: tagGone(goneStart!.start, records) ? `${TAG_GONE} Remove it to save other changes.` : GONE_START, card: goneStart!.key, at: "remove" };
   }
   const starts = draft.starts;
   const at = (text: string, card: { key: number } | undefined, control?: BlocksProblem["at"]): BlocksProblem | null => (card ? { text, card: card.key, at: control } : null);
   const problem = at("Choose at least one day.", starts.find(({ start: s }) => s.kind === "schedule" && !s.days), "days")
     ?? at("Hours must be a whole number from 1 to 168.", starts.find(({ start: s }) => s.kind === "interval" && !(Number.isInteger(s.every_hours) && s.every_hours! >= 1 && s.every_hours! <= 168)))
     ?? at("Choose up to 7 days, in whole minutes.", starts.find(({ start: s }) => s.kind === "relative" && !(Number.isInteger(s.offset_minutes) && Math.abs(s.offset_minutes!) <= MAX_OFFSET_MINUTES)))
+    ?? at("Choose a tag.", starts.find(({ start: s }) => tagOf(s) === ""))
     ?? at("The same start can't be added twice.", starts.find((s, i) => starts.findIndex((t) => sameStart(s.start, t.start)) !== i))
     ?? at("Choose two different times.", draft.clock.find(({ c }) => c.kind === "time_between" && c.from === c.to))
     ?? at("Choose at least one day.", draft.clock.find(({ c }) => c.kind === "day_in" && !(c.days as unknown[] | undefined)?.length), "days");
@@ -454,6 +464,7 @@ export function WorkflowBlocksForm(props: Props) {
   const timed = (s: WorkflowStart) => s.kind === "schedule" || s.kind === "interval";
   const changeRecords = createMemo(() => [...new Set(draft().starts.filter((s) => s.start.kind === "change").map((s) => s.start.on_record!))]);
   const entryOf = (s: WorkflowStart) => records().find((r) => kindKey(r) === watchKey(s));
+  const actionsOf = (s: WorkflowStart) => { const r = entryOf(s); return r ? [...r.actions, ...(r.tagged ? ["tagged"] : [])] : [actionOf(s)]; };
   // The menu entry a relative start's card shows: "Before each event" when
   // it opens as one, and after that the entry chosen, so editing the time
   // does not switch the fields under it.
@@ -522,6 +533,8 @@ export function WorkflowBlocksForm(props: Props) {
     touch(key);
     const before = draft().starts[startAt(key)].start;
     if (before.kind === "relative" && !startModes[key]) setStartModes(key, startValue(before));
+    // Another tag in place of a deleted one.
+    if (field === "on_action") set("starts", startAt(key), "start", "missing", false);
     set("starts", startAt(key), "start", field, value);
   };
   function chooseStart(key: number, value: string) {
@@ -531,7 +544,7 @@ export function WorkflowBlocksForm(props: Props) {
     const before = draft().starts[at].start;
     const next = fresh(value);
     // A start on another kind of record keeps its action where it can.
-    if (before.kind === "change" && next.kind === "change" && entryOf(next)?.actions.includes(before.on_action!)) next.on_action = before.on_action;
+    if (before.kind === "change" && next.kind === "change" && actionsOf(next).includes(actionOf(before))) next.on_action = before.on_action;
     // Replaced, not merged, so no field of the old kind (or its id) stays.
     set(produce((d) => { d.starts[at].start = next; }));
   }
@@ -703,6 +716,21 @@ export function WorkflowBlocksForm(props: Props) {
     return parts.length ? `Not checked for ${either(parts)}.` : null;
   };
 
+  // ---- Menus of values ----
+  // `blank`: it starts on this prompt, to be chosen. A saved choice missing
+  // from the options (a tag still loading, a deleted project) stays chosen
+  // under `missing`. Accessors, so a choice made or a list that arrives
+  // keeps the select in place.
+  const menu = (named: string, v: () => unknown, choose: (value: string) => void, options: () => [string, string][], blank?: string, missing?: () => string, disabled?: () => boolean) => (
+    <select required={!!blank} aria-label={named} disabled={disabled?.()} value={String(v() ?? "")} onChange={(e) => choose(e.currentTarget.value)}>
+      <Show when={blank}><option value="" disabled>{blank}</option></Show>
+      <For each={options()}>{([value, label]) => <option value={value} selected={value === String(v() ?? "")}>{label}</option>}</For>
+      <Show when={v() && !options().some(([value]) => value === v())}><option value={String(v())} selected>{missing?.() ?? String(v())}</option></Show>
+    </select>
+  );
+  const tagMenu = (named: string, v: () => unknown, choose: (tag: string) => void, disabled?: () => boolean) =>
+    menu(named, v, choose, () => tags().map((t) => [t.name, t.name]), "Choose a tag", undefined, disabled);
+
   // ---- Cards ----
   // Each remove button names what it removes: "Remove condition: Tagged work".
   const removeLabel = (x: ConditionCard) => `Remove condition: ${capital(conditionPhrase(x.c, names(), props.store.timeFormat))}`;
@@ -728,11 +756,13 @@ export function WorkflowBlocksForm(props: Props) {
     control.focus();
   }));
 
+  // Its collection is gone, so nothing on the card but Remove works.
+  const dead = (s: WorkflowStart) => !!s.missing && !tagGone(s, records());
   const startCard = (s: StartCard, i: () => number) => (
     <div class="wf-card" data-card={s.key} role="group" aria-label={`Start ${i() + 1}`}>
       <div class="wf-fields wf-start">
         <Field label="Start">
-          <select value={startValue(s.start, s.key)} disabled={s.start.missing} onChange={(e) => chooseStart(s.key, e.currentTarget.value)}>
+          <select value={startValue(s.start, s.key)} disabled={dead(s.start)} onChange={(e) => chooseStart(s.key, e.currentTarget.value)}>
             <For each={startOptions(s.start).filter(([, , ext]) => !ext)}>{([value, label]) => <option value={value} selected={value === startValue(s.start, s.key)}>{label}</option>}</For>
             {/* An extension's collections under the extension's name. */}
             <For each={[...new Set(startOptions(s.start).map(([, , ext]) => ext).filter((ext): ext is string => !!ext))]}>{(ext) => (
@@ -744,10 +774,13 @@ export function WorkflowBlocksForm(props: Props) {
         </Field>
         <Show when={s.start.kind === "change"}>
           <Field label="Change">
-            <select value={s.start.on_action ?? ""} disabled={s.start.missing} onChange={(e) => setStart(s.key, "on_action", e.currentTarget.value)}>
-              <For each={entryOf(s.start)?.actions ?? [s.start.on_action ?? ""]}>{(a) => <option value={a} selected={a === s.start.on_action}>{ACTIONS[a]?.[0] ?? a}</option>}</For>
+            <select value={actionOf(s.start)} disabled={dead(s.start)} onChange={(e) => setStart(s.key, "on_action", e.currentTarget.value === "tagged" ? TAGGED : e.currentTarget.value)}>
+              <For each={actionsOf(s.start)}>{(a) => <option value={a} selected={a === actionOf(s.start)}>{ACTIONS[a]?.[0] ?? a}</option>}</For>
             </select>
           </Field>
+        </Show>
+        <Show when={tagOf(s.start) !== undefined}>
+          <Field label="Tag">{tagMenu("Tag", () => tagOf(s.start), (tag) => setStart(s.key, "on_action", TAGGED + tag), () => dead(s.start))}</Field>
         </Show>
         <Show when={s.start.kind === "schedule"}>
           <Field label="Days">
@@ -795,7 +828,7 @@ export function WorkflowBlocksForm(props: Props) {
         <div class="hint">At most once every 5 minutes.</div>
       </Show>
       <Show when={s.start.missing && props.invalid?.card !== s.key}>
-        <div class="hint">{records().some((r) => r.extension_id && r.extension_id === s.start.extension_id) ? "Collection removed" : "Extension removed"}, so this never starts.</div>
+        <div class="hint">{tagGone(s.start, records()) ? TAG_GONE : `${records().some((r) => r.extension_id && r.extension_id === s.start.extension_id) ? "Collection removed" : "Extension removed"}, so this never starts.`}</div>
       </Show>
       <Show when={s.start.on_record === EXTENSION && entryOf(s.start)?.sealed}>
         <div class="hint">Encrypted: conditions see only tags and author.</div>
@@ -863,17 +896,8 @@ export function WorkflowBlocksForm(props: Props) {
     const v = () => x.c[key];
     // The visible label is only the comparison ("Is"); the name adds the field ("Tag is").
     const named = `${k.label} ${(k.compare ?? "").toLowerCase()}`;
-    // `blank`: it starts on this prompt, to be chosen. A saved choice missing
-    // from the options (a tag still loading, a deleted project) stays chosen
-    // under `missing`. Accessors, so a choice made or a list that arrives
-    // keeps the select in place.
-    const pick = (options: () => [string, string][], blank?: string, missing?: () => string) => (
-      <select required={!!blank} aria-label={named} value={String(v() ?? "")} onChange={(e) => patch(x.key, { [key]: e.currentTarget.value })}>
-        <Show when={blank}><option value="" disabled>{blank}</option></Show>
-        <For each={options()}>{([value, label]) => <option value={value} selected={value === String(v() ?? "")}>{label}</option>}</For>
-        <Show when={v() && !options().some(([value]) => value === v())}><option value={String(v())} selected>{missing?.() ?? String(v())}</option></Show>
-      </select>
-    );
+    const pick = (options: () => [string, string][], blank?: string, missing?: () => string) =>
+      menu(named, v, (value) => patch(x.key, { [key]: value }), options, blank, missing);
     switch (k.value) {
       case "maker": return (
         <>
@@ -889,7 +913,7 @@ export function WorkflowBlocksForm(props: Props) {
           </Show>
         </>
       );
-      case "tag": return <Field label={k.compare!}>{pick(() => tags().map((t) => [t.name, t.name]), "Choose a tag")}</Field>;
+      case "tag": return <Field label={k.compare!}>{tagMenu(named, v, (tag) => patch(x.key, { [key]: tag }))}</Field>;
       case "project": return <Field label={k.compare!}>{pick(() => projects().map((p) => [p.id, p.name]), "Choose a project",() => names().project(String(v())) ?? "Deleted project")}</Field>;
       case "member": return <Field label={k.compare!}>{pick(() => props.store.assignable.map((m) => [m.user_id, m.name]), "Choose someone", () => names().member?.(String(v())) ?? "Former member")}</Field>;
       case "note": return <Field label={k.compare!}>{pick(() => folders().map((p) => [p.id, p.title || "Untitled"]), "Choose a folder",() => names().note(String(v())) ?? "Deleted folder")}</Field>;
@@ -1093,7 +1117,7 @@ export function WorkflowBlocksForm(props: Props) {
           </div>
         </Show>
         <For each={changeRecords().filter((r) => writers()[r]?.length)}>{(record) => (
-          <div class="hint">{writersHint(writers()[record], record, draft().starts.filter((s) => s.start.kind === "change" && s.start.on_record === record).map((s) => s.start.on_action!))}</div>
+          <div class="hint">{writersHint(writers()[record], record, draft().starts.filter((s) => s.start.kind === "change" && s.start.on_record === record).map((s) => actionOf(s.start)))}</div>
         )}</For>
       </div>
       <Show when={hasConditions()}>
