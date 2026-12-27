@@ -73,13 +73,14 @@ Time is written as "45m", "2h" or "2h 15m".
 
 ### The goal's page
 
-The page has two columns. In a tile narrower than 720 px, and on a phone, they are one, the right one below the left. It follows the tile's width, not the window's. A part that has nothing to show is left out.
+The page has two columns. In a tile narrower than 720 px, and on a phone, they are one, the right one below the left. It follows the tile's width, not the window's. A part that has nothing to show is left out, and with nothing on the right the left column has the whole width.
 
 Left:
 
 - **Header:** the title, "Done" or "Dropped" for a finished goal, "Mark done" (or "Make active" for a finished goal), and a menu with "Edit" (key `e`), "Drop goal" (only while active) and "Delete goal".
 - **The next step** that the [Goal keeper](../agents/standing.md#goal-keeper) suggests, below.
 - **Open tasks:** a row for each open task, up to 50, with the full count when there are more. The app draws the rows: its own tick, the title, which opens the task, and the due date. Ticking is the app's own, with its Undo, the question about a blocked task, and offline, so the extension has no `write:tasks`. On a touch screen the tick and the switch below take a tap on 44 px, and the titles stand further from the ticks to make room. A goal whose tasks are all done, or that has none, has no list.
+- **No project and no tag:** "Link a project or a tag to count its tasks and time" with "Edit", where the open tasks would be.
 
 Right:
 
@@ -117,7 +118,7 @@ A finished goal, and one with no project and no tag, has neither the step nor th
 
 ### The goal form
 
-The form has "Goal" (required, up to 200 characters), Project, Tag ("Used when there is no project"), "Hours a week", Due and "Why it matters" (up to 2,000). The pickers send their choices joined by commas, and the form keeps the first project reference and the first tag, without a leading `#`. An empty "Goal" shows "Write the goal." An "Hours a week" of 0 or less shows "More than 0, or leave it empty". Either keeps the form. A new goal opens its page with "Added <title>", an edit shows "Saved". An emptied field is removed.
+The form has "Goal" (required, up to 200 characters), Project, Tag ("Used when there is no project"), "Hours a week", Due and "Why it matters" (up to 2,000). Project lists only projects. The pickers send their choices joined by commas, and the form keeps the first project reference and the first tag, without a leading `#`. A record of another kind in Project, which an app of version 0.1.11 or older still lists, shows "Only a project can be chosen here." An empty "Goal" shows "Write the goal." An "Hours a week" of 0 or less shows "More than 0, or leave it empty". Each keeps the form with what was typed. A new goal opens its page with "Added <title>", an edit shows "Saved". An emptied field is removed.
 
 ### Done, dropped and deleted
 
@@ -189,5 +190,5 @@ Options were drawn in [the trackers and goals options](../../design/trackers-goa
 
 ## Open questions and verification
 
-- Kept tests: `clients/app/test/extensions/goals.test.ts`. It covers the next step, the switch and its states, a name or a workflow that is there already, the task rows, the page in an app without `ui.part`, progress from a project or a tag, the review note written once with its body, the offline case, saving and refusing a goal, done with Undo, the four Time ranges and the dates sent. The contract cases `reports/time-by-project-and-tag`, `reports/time-refused` and `reports/time-mcp-tool` check the report, its refusals and the `reports_time` tool. `extensions/trackers-entities-goals` checks that the manifests register, what the schemas refuse, and the MCP tools.
+- Kept tests: `clients/app/test/extensions/goals.test.ts`. It covers the next step, the switch and its states, a name or a workflow that is there already, the task rows, the page in an app without `ui.part`, progress from a project or a tag, the review note written once with its body, the offline case, what Project lists, saving and refusing a goal, the line on a goal with no project and no tag, done with Undo, the four Time ranges and the dates sent. The contract cases `reports/time-by-project-and-tag`, `reports/time-refused` and `reports/time-mcp-tool` check the report, its refusals and the `reports_time` tool. `extensions/trackers-entities-goals` checks that the manifests register, what the schemas refuse, and the MCP tools.
 - Not verified: a "Weekly goals review" run against a real model.

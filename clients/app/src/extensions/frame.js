@@ -637,7 +637,7 @@ function recordPicker(input, suggest) {
   var chosen = [];
   try { chosen = JSON.parse(input.dataset.chosen || "[]"); } catch { chosen = []; }
   chosen = (Array.isArray(chosen) ? chosen : []).filter((o) => o && typeof o.value === "string" && typeof o.label === "string");
-  chipChooser(input, `${input.name}[]`, input.placeholder || "Link a record", chosen, (text, taken) => suggest("record", text, taken));
+  chipChooser(input, `${input.name}[]`, input.placeholder || "Link a record", chosen, (text, taken) => suggest("record", text, taken, input.dataset.kinds?.split(",")));
 }
 
 function enhancePickers(root, suggest) {
@@ -1040,10 +1040,10 @@ export function runFrame(root, port, keys, own) {
   var asked = 0;
   var waiting = new Map();
   var observer = null;
-  var suggest = (kind, text, exclude) => new Promise((resolve) => {
+  var suggest = (kind, text, exclude, kinds) => new Promise((resolve) => {
     var id = ++asked;
     waiting.set(id, resolve);
-    port.post({ t: "suggest", id, kind, text, exclude });
+    port.post({ t: "suggest", id, kind, text, exclude, kinds });
   });
   var lastHeight = -1;
   var measure = () => {

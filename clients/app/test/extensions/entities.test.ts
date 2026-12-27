@@ -10,6 +10,8 @@ import { Store } from "../../src/store";
 import { fakeServer, memoryStorage } from "../fake_server.js";
 import { ExtensionHost } from "../../src/extensions/host";
 import { inlineSandbox } from "../../src/extensions/sandbox";
+import { recordSuggestions } from "../../src/extensions/enhance";
+import { sanitizeView } from "../../src/extensions/view";
 
 vi.mock("../../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false, clientKind: () => "web" }));
 
@@ -36,7 +38,7 @@ async function entities() {
   await settle();
   const records = () => server.state.records.filter((r: any) => r.extension_id === "entities");
   const act = (name: string, data: Record<string, unknown>, path = "") => host.viewAction("entities", "entities", name, data, path);
-  return { server, host, records, act, data: (id: string) => records().find((r: any) => r.id === id)!.data };
+  return { server, store, host, records, act, data: (id: string) => records().find((r: any) => r.id === id)!.data };
 }
 
 describe("organisations and places extension", () => {
@@ -47,7 +49,7 @@ describe("organisations and places extension", () => {
 
   it("saves an organisation and a place that is part of it, with the people there", async () => {
     const s = await entities();
-    const made = await s.act("save", { "f.kind": "organisation", "f.name": " Riverside High ", "f.category": "school", "f.website": "riverside.example", "f.people": "people/p1,aquamarine/note-x,people/p2" }, "new");
+    const made = await s.act("save", { "f.kind": "organisation", "f.name": " Riverside High ", "f.category": "school", "f.website": "riverside.example", "f.people": "people/p1,people/p2" }, "new");
     const org = made.path as string;
     expect(s.data(org)).toEqual({ name: "Riverside High", kind: "organisation", category: "school", website: "https://riverside.example", people: ["people/p1", "people/p2"] });
 
@@ -81,6 +83,38 @@ describe("organisations and places extension", () => {
     const div = document.createElement("div");
     div.innerHTML = await s.host.renderView("entities", "entities", "new");
     expect([...div.querySelectorAll(".field-error, [role=alert]")].map((e) => e.textContent)).toEqual(["Give it a name.", "Write an email address such as name@example.com."]);
+  });
+
+  it.each([
+    ["f.people", "people/p1,aquamarine/note-x", "Only people can be chosen here."],
+    ["f.part_of", "people/p1", "Only an organisation or a place can be chosen here."]
+  ])("says so when another record is chosen in %s, and keeps it in the form", async (name, value, message) => {
+    const s = await entities();
+    expect((await s.act("save", { "f.kind": "place", "f.name": "Gym hall", [name]: value }, "new")).path).toBe("new");
+    expect(s.records()).toEqual([]);
+    const form = document.createElement("div");
+    form.innerHTML = await s.host.renderView("entities", "entities", "new");
+    const box = form.querySelector<HTMLInputElement>(`[name='${name}']`)!;
+    expect(box.value).toBe(value);
+    expect([...form.querySelectorAll("[role=alert]")].map((el) => el.textContent)).toEqual([message]);
+    expect(box.closest(".ext-field")!.querySelector("[role=alert]")).toBeTruthy();
+  });
+
+  it("offers people as people and organisations and places as Part of, and nothing else", async () => {
+    const s = await entities();
+    await s.host.install((await s.host.index()).find((x) => x.id === "people")!);
+    await s.host.enable("people");
+    const record = (extension: string, collection: string, id: string, name: string) => s.server.state.records.push({ id, extension_id: extension, collection, data: { name }, tags: [] });
+    for (let i = 0; i < 9; i++) record("entities", "entities", `e${i}`, `Ann ${i}`);
+    record("people", "people", "p1", "Ann");
+    const form = document.createElement("div");
+    form.innerHTML = sanitizeView(await s.host.renderView("entities", "entities", "new"));
+    const offered = async (name: string) => {
+      const kinds = form.querySelector<HTMLElement>(`[name='${name}']`)!.dataset.kinds!.split(",");
+      return (await recordSuggestions(s.store, "ann", [], kinds)).map((o) => o.value);
+    };
+    expect(await offered("f.people")).toEqual(["people/p1"]);
+    expect(await offered("f.part_of")).toEqual(Array.from({ length: 8 }, (_, i) => `entities/e${i}`));
   });
 
   it("keeps other names once, 20 at most, shows them, and finds the record by one in the list and after &", async () => {
