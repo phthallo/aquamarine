@@ -450,11 +450,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
    next to the box, so the preview above them can come and go without moving
    them. */
 .tray-reading { position: relative; z-index: 1; order: -1; display: flex; flex-direction: column-reverse; background: var(--pane-bg, var(--bg)); }
-/* One line, which scrolls sideways when it runs out of room. The padding
-   keeps the chips' focus outline inside the scroller. */
-.composer-chips { display: flex; align-items: center; gap: 6px; padding: 4px 4px 8px; overflow-x: auto; scrollbar-width: none; }
-.composer-chips > * { flex: none; }
-.composer-chips > .reading-chips { flex-wrap: nowrap; }
+.composer-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 4px 8px; }
 @media (pointer: coarse) { .tray-reading > .composer-chips > .chip { min-height: 44px; padding-inline: 12px; } }
 /* A short tile shows the strip only while in use, and has room for the
    chips' preview or the last entry, not both. */
