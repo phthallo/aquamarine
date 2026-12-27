@@ -9,6 +9,7 @@ mod agents_done;
 mod ai;
 mod ai_honest_reply;
 mod ai_records;
+mod asked_twice;
 mod attachments;
 mod audience_agents;
 mod auth;
@@ -125,6 +126,7 @@ pub fn all() -> Vec<Case> {
         ai::CASES,
         ai_honest_reply::CASES,
         ai_records::CASES,
+        asked_twice::CASES,
         moved_dates::CASES,
         capture_requests::CASES,
         capture_token::CASES,

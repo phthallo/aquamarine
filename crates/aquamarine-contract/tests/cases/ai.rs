@@ -6106,6 +6106,11 @@ fn streamed_reply(env: &Env) -> Outcome {
             }
         }
 
+        // The same change is not proposed again while it waits.
+        let weed = done.at("/actions/0/id").as_str().unwrap_or_default();
+        ws.post(&format!("/ai/actions/{weed}/reject"), json!({}))?
+            .ok()?;
+
         let mut live = env.events("/live", &ws.token, &ws.account())?;
         live.next_named("ready")?;
         let started = ws.post("/ai/runs", json!({ "prompt": "Add weeding again" }))?;
