@@ -2036,13 +2036,37 @@ async fn show(
 }
 
 /// `POST /tasks`. A repeat of a create with the same client `id` answers
-/// the task it made with 200.
+/// the task it made with 200. Tried once more after a deadlock with an Undo
+/// or a delete, which lock both projects of a write that names a hidden one.
 async fn create(
     ctx: Ctx<TasksController>,
     State(state): State<AppState>,
-    mut params: Params,
+    params: Params,
 ) -> Result<(StatusCode, Json<Task>), ApiError> {
-    let ws = Ws::of(&ctx);
+    match create_once(&ctx, &state, &params).await {
+        Err(error) if error.deadlock() => once_more(create_once(&ctx, &state, &params).await),
+        done => done,
+    }
+}
+
+/// The second try after a deadlock: a deadlock again answers 409.
+fn once_more<T>(done: Result<T, ApiError>) -> Result<T, ApiError> {
+    match done {
+        Err(error) if error.deadlock() => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "The task or its project changed meanwhile. Try again.",
+        )),
+        done => done,
+    }
+}
+
+async fn create_once(
+    ctx: &Ctx<TasksController>,
+    state: &AppState,
+    params: &Params,
+) -> Result<(StatusCode, Json<Task>), ApiError> {
+    let ws = Ws::of(ctx);
+    let mut params = Params(params.0.clone());
     let id = super::client_ids::requested(&params)?;
     let mut tx = state.pool.begin().await?;
     if let Some(id) = id
@@ -2085,20 +2109,32 @@ async fn create(
 
 /// `PATCH` and `PUT /tasks/:id`. When the notes change and `base_updated_at`
 /// is sent, a task saved since then is refused with 409 and the task as it is
-/// now.
+/// now. Tried once more after a deadlock, as `create` is.
 async fn update(
     ctx: Ctx<TasksController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
     params: Params,
 ) -> Result<Json<Task>, ApiError> {
-    let ws = Ws::of(&ctx);
-    let base = base_updated_at(&params, ws.zone)?;
+    match update_once(&ctx, &state, &id, &params).await {
+        Err(error) if error.deadlock() => once_more(update_once(&ctx, &state, &id, &params).await),
+        done => done,
+    }
+}
+
+async fn update_once(
+    ctx: &Ctx<TasksController>,
+    state: &AppState,
+    id: &str,
+    params: &Params,
+) -> Result<Json<Task>, ApiError> {
+    let ws = Ws::of(ctx);
+    let base = base_updated_at(params, ws.zone)?;
     let mut tx = state.pool.begin().await?;
     let mut changes = Changes::new(ws.account_id);
     let closes = closes(params.get("status"));
-    lock_for_move(&mut tx, &ws, &id, params.get("parent_id"), closes).await?;
-    let before = find_for_update(&mut tx, &ws, &id).await?;
+    lock_for_move(&mut tx, &ws, id, params.get("parent_id"), closes).await?;
+    let before = find_for_update(&mut tx, &ws, id).await?;
     if params.has("notes") && base.is_some_and(|base| changed_since(before.updated_at, base)) {
         let current = one(&mut tx, &ws, &before).await?;
         return Err(ApiError::with(
@@ -2110,10 +2146,10 @@ async fn update(
         ));
     }
     let mut task = before.clone();
-    let tag_names = task.assign(&params, &mut tx, &ws).await?;
+    let tag_names = task.assign(params, &mut tx, &ws).await?;
     task.remind(ctx.user.id, Some(&before.f));
     let task = save(&mut tx, &mut changes, &ws, &before, task, tag_names).await?;
-    let task = close_if_sent(&mut tx, &mut changes, &ws, &params, task).await?;
+    let task = close_if_sent(&mut tx, &mut changes, &ws, params, task).await?;
     let body = one(&mut tx, &ws, &task).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;

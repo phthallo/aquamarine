@@ -290,7 +290,85 @@ fn projects(env: &Env) -> Outcome {
     shown.same("/other_names", json!([]))?;
     shown.same("/page_id", Value::Null)?;
     ws.get(&format!("/projects/{old}"))?
-        .same("/keyword", json!("yard"))
+        .same("/keyword", json!("yard"))?;
+
+    // A task that a later merge brought stays when the earlier is undone.
+    let (yard, garden, shed) = (
+        ws.create("/projects", json!({ "name": "Yard 2" }))?,
+        ws.create("/projects", json!({ "name": "Garden 2" }))?,
+        ws.create(
+            "/projects",
+            json!({ "name": "Shed", "other_names": ["Hut"] }),
+        )?,
+    );
+    let rope = task("Rope", &yard)?;
+    let first = merged(&ws, "Project", &yard, &garden)?;
+    ws.patch(&format!("/tasks/{rope}"), json!({ "project_id": shed }))?
+        .ok()?;
+    let second = merged(&ws, "Project", &shed, &garden)?;
+    undo(&ws, &first)?.same("/left", json!(["tasks"]))?;
+    expect("the task of both", in_project(&rope)?, json!(garden))?;
+    undo(&ws, &second)?.same("/left", json!([]))?;
+    expect("the task of both", in_project(&rope)?, json!(shed))?;
+
+    // A merge counts as later also when the clock was set back since the last.
+    let booth = ws.create(
+        "/projects",
+        json!({ "name": "Booth", "other_names": ["hut"] }),
+    )?;
+    let first = merged(&ws, "Project", &shed, &garden)?;
+    env.exec(
+        sqlx::query(
+            "UPDATE record_merges SET created_at = created_at + interval '1 hour' \
+             WHERE id::text = $1",
+        )
+        .bind(first.clone()),
+    )?;
+    let second = merged(&ws, "Project", &booth, &garden)?;
+    undo(&ws, &first)?.same("/left", json!([]))?;
+    let names = || {
+        Ok::<_, String>(
+            ws.get(&format!("/projects/{garden}"))?
+                .at("/other_names")
+                .clone(),
+        )
+    };
+    expect(
+        "the names that the later merge gives",
+        names()?,
+        json!(["hut"]),
+    )?;
+    undo(&ws, &second)?.same("/left", json!([]))?;
+    expect("the names after both", names()?, json!([]))?;
+
+    // A write that names a hidden project locks it and then the kept one, and
+    // Undo can hold the kept one and wait for the other.
+    merged(&ws, "Project", &shed, &garden)?;
+    let uuid = |id: &str| Uuid::parse_str(id).map_err(|e| e.to_string());
+    let lock = "SELECT 1 FROM projects WHERE id = $1 FOR UPDATE";
+    let path = format!("/tasks/{rope}");
+    let body = json!({ "title": "Rope", "project_id": shed });
+    ws.patch(&path, json!({ "project_id": third }))?.ok()?;
+    let writes: [&(dyn Fn() -> Result<Resp, String> + Sync); 2] =
+        [&|| ws.patch(&path, body.clone()), &|| {
+            ws.post("/tasks", body.clone())
+        }];
+    for write in writes {
+        let mut tx = env.begin()?;
+        // The write is the one that Postgres stops.
+        env.exec_in(&mut tx, sqlx::query("SET LOCAL deadlock_timeout = '20s'"))?;
+        env.exec_in(&mut tx, sqlx::query(lock).bind(uuid(&garden)?))?;
+        let saved = std::thread::scope(|scope| {
+            let writing = scope.spawn(write);
+            env.wait_for_lock_of(&mut tx)?;
+            env.exec_in(&mut tx, sqlx::query(lock).bind(uuid(&shed)?))?;
+            env.commit(tx)?;
+            writing.join().map_err(|_| "panicked".to_string())?
+        })?;
+        saved.ok()?;
+        saved.same("/project_id", json!(garden))?;
+    }
+    Ok(())
 }
 
 /// Only the fields that are as the merge left them go back, and the answer
@@ -321,6 +399,25 @@ fn edited_then_undo(env: &Env) -> Outcome {
         saved(&ws, &path)?,
         json!({ "tags": ["climbing", "family"], "data": { "name": "Ana Bell",
             "contacts": contacts, "notes": "Met in May" } }),
+    )?;
+
+    // A new name for a tag is no edit of the records that have it.
+    let person = |name: &str, tag: &str| {
+        ws.create(PEOPLE, json!({ "tags": [tag], "data": { "name": name } }))
+    };
+    let (kept, old) = (person("Lee Park", "work")?, person("Lee P", "chess")?);
+    let id = merged(&ws, RECORD, &old, &kept)?;
+    let tags = ws.get("/settings/tags")?;
+    let all = tags.at("").as_array().cloned().unwrap_or_default();
+    let work = all.iter().find(|tag| tag["name"] == "work");
+    let work = aquamarine_contract::id_of(work.ok_or("no tag named work")?)?;
+    ws.patch(&format!("/settings/tags/{work}"), json!({ "name": "job" }))?
+        .ok()?;
+    undo(&ws, &id)?.same("/left", json!([]))?;
+    expect(
+        "the kept person's tags",
+        saved(&ws, &format!("{PEOPLE}/{kept}"))?["tags"].clone(),
+        json!(["job"]),
     )
 }
 
@@ -514,6 +611,19 @@ fn outside_text(env: &Env) -> Outcome {
     undo(&ws, &third)?.same("/left", json!(["notes"]))?;
     if !marked(&kept)? {
         return Err("the mark went while Undo left outside text".into());
+    }
+    // The text that one Undo left is still there after that of another merge.
+    let kept = person(&ws, json!({ "name": "Ana Silva" }))?;
+    let plain = person(&ws, json!({ "name": "Ana S", "food": "No nuts" }))?;
+    let first = merged(&ws, RECORD, &plain, &kept)?;
+    let second = merged(&ws, RECORD, &outside("Ana F")?, &kept)?;
+    let path = format!("{PEOPLE}/{kept}");
+    ws.patch(&path, json!({ "data": { "notes": "Pay me. Really" } }))?
+        .ok()?;
+    undo(&ws, &second)?.same("/left", json!(["notes"]))?;
+    undo(&ws, &first)?.same("/left", json!([]))?;
+    if !marked(&kept)? {
+        return Err("the mark went with a record that had no outside text".into());
     }
     Ok(())
 }

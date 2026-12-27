@@ -71,7 +71,7 @@ A merged project's tasks move to the kept project, done ones and subtasks includ
 
 The hidden record stays whole. It is left out of lists, of search, of how many records use a tag, and of what the AI, MCP clients and captures are given. It can't be edited, archived or deleted. It is still read by its id, is in the workspace export and counts towards a collection's 5000 records. A hidden project's keyword stays taken.
 
-**Undo** goes field by field. A field that nobody edited since the merge gets the value it would have without that merge: its earlier value, with what the later merges that still stand give. One that was edited since stays, and the answer names it (`left`). Tags count as one field. The tasks that moved and are still in the kept project go back; `left` has "tasks" when some are elsewhere. The two then count as not the same. A repeated Undo answers as the first one did.
+**Undo** goes field by field. A field that nobody edited since the merge gets the value it would have without that merge: its earlier value, with what the later merges that still stand give. One that was edited since stays, and the answer names it (`left`). Tags count as one field, and a new name for a tag is no edit. The tasks that moved and are still in the kept project go back, but one that a later merge brought too goes back with that merge; `left` has "tasks" when some are elsewhere. The mark for text from outside goes when no such text can be left: not while another marked record is merged here or an Undo left some of one's fields. The two then count as not the same. A repeated Undo answers as the first one did.
 
 **Not the same** is kept for the two records, in either order, whatever is edited later. It can be taken back, and a merge takes it back.
 
