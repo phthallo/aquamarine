@@ -171,8 +171,7 @@ fn repeat(env: &Env) -> Outcome {
     };
     for (days, left) in [(89, 1), (91, 0)] {
         age(days)?;
-        // The job fails later on, in `signups::clean_up`.
-        let _ = run_job(env, "SessionCleanupJob", json!({}));
+        run_job(env, "SessionCleanupJob", json!({}))?;
         if rows(&ws, "journal_entries")? != left {
             return Err(format!("not {left} rows after {days} days"));
         }

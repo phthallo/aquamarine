@@ -3,8 +3,8 @@
 //! the server takes addresses, only while an operator has it turned on.
 //! Nothing is mailed from here; operators export the list from the server
 //! stats page.
-use chrono::{NaiveDateTime, TimeDelta};
-use sqlx::{PgConnection, PgPool};
+use chrono::NaiveDateTime;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::routes::sessions::valid_email;
@@ -14,8 +14,6 @@ use crate::time;
 /// Addresses kept at once; past this, new ones are answered as usual and
 /// not stored.
 pub(crate) const MAX: i64 = 10_000;
-/// An address is deleted this long after it was left.
-pub(crate) const LIFETIME: TimeDelta = TimeDelta::days(365);
 
 const SETTING: &str = "launch_signups";
 
@@ -110,15 +108,6 @@ fn cell(value: &str) -> String {
     } else {
         value
     }
-}
-
-/// The clean-up job's part: addresses older than [`LIFETIME`].
-pub(crate) async fn clean_up(pool: &PgPool) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM launch_signups WHERE created_at < $1")
-        .bind(time::now() - LIFETIME)
-        .execute(pool)
-        .await?;
-    Ok(())
 }
 
 #[cfg(test)]

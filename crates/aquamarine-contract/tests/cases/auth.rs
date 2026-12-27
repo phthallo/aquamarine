@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::{Case, case};
+use super::{Case, case, run_job};
 
 pub const CASES: &[Case] = &[
     case("auth/health", health),
@@ -47,7 +47,41 @@ pub const CASES: &[Case] = &[
     case("auth/profile-checks-and-invitations", profile_rules),
     case("auth/accounts-guard-live-publications", accounts_guard),
     case("auth/accounts-rename-managers-only", accounts_rename),
+    case("auth/clean-up-keeps-addresses", clean_up),
 ];
+
+/// The daily clean-up keeps an address that signed in without making an
+/// account, and one on the launch list, however old they are.
+fn clean_up(env: &Env) -> Outcome {
+    let email = format!("old-{}@contract.test", Uuid::new_v4().simple());
+    env.exec(
+        sqlx::query(
+            "INSERT INTO identities (email_address, created_at, updated_at) \
+             VALUES ($1, now() - interval '800 days', now())",
+        )
+        .bind(&email),
+    )?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO launch_signups (email_address, created_at) \
+             VALUES ($1, now() - interval '800 days')",
+        )
+        .bind(&email),
+    )?;
+    run_job(env, "SessionCleanupJob", json!({}))?;
+    let kept: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM identities WHERE email_address = $1) \
+             + (SELECT count(*) FROM launch_signups WHERE email_address = $1)",
+        )
+        .bind(&email),
+    )?;
+    env.exec(sqlx::query("DELETE FROM launch_signups WHERE email_address = $1").bind(&email))?;
+    if kept != 2 {
+        return Err(format!("{kept} of the 2 addresses were kept"));
+    }
+    Ok(())
+}
 
 fn health(env: &Env) -> Outcome {
     env.call_raw("GET", "/up")?.status(200)

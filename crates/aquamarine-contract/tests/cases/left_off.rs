@@ -1115,14 +1115,13 @@ fn goes(env: &Env) -> Outcome {
                 .bind(days),
         )
     };
-    // The job fails later on, in `signups::clean_up`.
-    let clean = || drop(run_job(env, "SessionCleanupJob", json!({})));
+    let clean = || run_job(env, "SessionCleanupJob", json!({}));
     age(13)?;
-    clean();
+    clean()?;
     expect(&ws, "after 13 days", &["Call the venue"])?;
     age(15)?;
     expect(&ws, "after 15 days", &[])?;
-    clean();
+    clean()?;
     if rows(&ws)? != 0 {
         return Err("the clean-up kept an item of 15 days".into());
     }
