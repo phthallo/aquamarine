@@ -152,7 +152,7 @@ pub(super) async fn sources(
             Some(sent) => Some(sent.to_string()),
             None => agent::memory_note(conn, account)
                 .await?
-                .map(|(_, body)| body)
+                .map(|(_, body, _)| body)
                 // A clip's words are someone else's.
                 .filter(|body| !marked_untrusted(body))
                 .and_then(|body| match whole {

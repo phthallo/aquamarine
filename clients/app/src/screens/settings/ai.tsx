@@ -20,7 +20,7 @@ import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_poli
 import { saveSums, sumsOn } from "../../line_values/setting";
 import { refreshNeeds } from "../../needs";
 import { handwritingOn, saveHandwriting } from "../../ink/setting";
-import { NOT_ALL_REPORTED } from "../../agents";
+import { aboutCost, NOT_ALL_REPORTED } from "../../agents";
 import { fitText } from "~/lib/fit_text";
 import { checkFields } from "~/ui/check_fields";
 
@@ -102,6 +102,7 @@ export function AiSettingsPanel(props: { store: Store }) {
             <Button size="sm" variant="link" class="memory-link" onClick={openMemory}>{live().pageByTitle("Memory") ? "Open the Memory note" : "Make the Memory note"}</Button>
           </Row>
           <QuestionsAboutYou store={props.store} enabled={s().ai_enabled} />
+          <MemoryTidyUps store={props.store} enabled={s().ai_enabled} />
         </div>
         <div class="group">
           <h2>While writing</h2>
@@ -239,6 +240,29 @@ function QuestionsAboutYou(props: { store: Store; enabled: boolean }) {
   return (
     <SwitchRow id={`pref-${key}`} label={label} disabled={!props.enabled || sealed() !== false} checked={props.enabled && sealed() === false && store().preferences[key] !== false}
       title={props.enabled ? undefined : NEEDS_AI} hint={sealed() ? "Off because your notes are encrypted." : null}
+      onChange={(on) => attempt(() => props.store.updatePreferences({ [key]: on }))} />
+  );
+}
+
+// The most that one pass uses (SENT_TOKENS and ANSWER_TOKENS in
+// routes/ai/memory_tidy.rs).
+const MEMORY_TIDY = { counted: 8000, output: 2000 };
+
+function MemoryTidyUps(props: { store: Store; enabled: boolean }) {
+  const store = useStore(props.store);
+  const [sealed] = createResource(() => notesSealed(props.store));
+  const [alone] = createResource(() => props.store.api.members().then((m) => m.members.length === 1, () => undefined));
+  const { key, label } = prefField("memory_tidy");
+  const usable = () => props.enabled && sealed() === false && alone() === true;
+  const hint = () => {
+    if (sealed()) return "Off because your notes are encrypted.";
+    if (alone() === false) return "Off because this workspace has other members.";
+    const cost = aboutCost(MEMORY_TIDY.counted, MEMORY_TIDY.output, store().preferences);
+    return `Once a night at most${cost && `${cost} each time`}.`;
+  };
+  return (
+    <SwitchRow id={`pref-${key}`} label={label} disabled={!usable()} checked={usable() && store().preferences[key] === true}
+      title={props.enabled ? "Sends lines of your Memory note and of your newer notes to your model, and suggests what to change." : NEEDS_AI} hint={hint()}
       onChange={(on) => attempt(() => props.store.updatePreferences({ [key]: on }))} />
   );
 }

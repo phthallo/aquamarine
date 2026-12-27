@@ -40,6 +40,7 @@ mod mcp;
 mod meetings;
 mod member_questions;
 mod memory;
+mod memory_tidy;
 mod moved_dates;
 mod near_tasks;
 mod notes_agents;
@@ -111,6 +112,7 @@ pub fn all() -> Vec<Case> {
         meetings::CASES,
         member_questions::CASES,
         memory::CASES,
+        memory_tidy::CASES,
         goal_keeper::CASES,
         ink::CASES,
         attachments::CASES,

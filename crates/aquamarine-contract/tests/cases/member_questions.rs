@@ -21,7 +21,7 @@ pub const CASES: &[Case] = &[
 ];
 
 /// A zone without summer time where it is now between these hours.
-fn zone_at(hours: std::ops::Range<u32>) -> Result<&'static str, String> {
+pub(super) fn zone_at(hours: std::ops::Range<u32>) -> Result<&'static str, String> {
     [
         ("Pacific/Pago_Pago", -11),
         ("Pacific/Honolulu", -10),
@@ -43,8 +43,8 @@ fn zone_at(hours: std::ops::Range<u32>) -> Result<&'static str, String> {
     .ok_or_else(|| format!("no zone has {hours:?} now"))
 }
 
-struct Member<'e> {
-    ws: Workspace<'e>,
+pub(super) struct Member<'e> {
+    pub(super) ws: Workspace<'e>,
 }
 
 impl<'e> Member<'e> {
@@ -55,7 +55,7 @@ impl<'e> Member<'e> {
         Ok(kim)
     }
 
-    fn of(ws: Workspace<'e>, model: &Model) -> Result<Self, String> {
+    pub(super) fn of(ws: Workspace<'e>, model: &Model) -> Result<Self, String> {
         ws.env.exec(
             sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id),
         )?;
@@ -70,13 +70,13 @@ impl<'e> Member<'e> {
         Ok(Self { ws })
     }
 
-    fn set(&self, key: &str, value: Value) -> Outcome {
+    pub(super) fn set(&self, key: &str, value: Value) -> Outcome {
         self.ws
             .patch("/me", json!({ "preferences": { key: value } }))?
             .status(200)
     }
 
-    fn note(&self, title: &str, body: &str) -> Result<String, String> {
+    pub(super) fn note(&self, title: &str, body: &str) -> Result<String, String> {
         self.ws
             .create("/pages", json!({ "title": title, "body": body }))
     }
@@ -180,7 +180,7 @@ impl<'e> Member<'e> {
             .status(204)
     }
 
-    fn body(&self, page: &str) -> Result<String, String> {
+    pub(super) fn body(&self, page: &str) -> Result<String, String> {
         let page = self.ws.get(&format!("/pages/{page}"))?;
         page.status(200)?;
         Ok(page.at("/body").as_str().unwrap_or_default().to_string())

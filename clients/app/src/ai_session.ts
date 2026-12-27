@@ -1456,7 +1456,7 @@ function verbOf(action: Named): [string, string, string] | null {
   // The Reviewer either held another agent's set back or showed it with the
   // set it overlaps (ai/reviewer.rs); its summary starts with which.
   if (action.tool === "needs_hold") return [action.summary.startsWith("Showed") ? "Show" : "Hold back", "change set", "change sets"];
-  const core = action.moves ? [moveVerb(action.moves), "event"] : CORE[action.tool];
+  const core = action.moves ? [moveVerb(action.moves), "event"] : action.tool === "notes_replace_line" && action.arguments?.remove ? ["Remove", "line"] : CORE[action.tool];
   if (core) return [core[0], core[1], plural(core[1])];
   if (action.remote) return null;
   const match = action.summary.match(/^([^:“]+):\s*([^“(]*)/);

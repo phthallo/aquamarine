@@ -58,6 +58,11 @@ pub(crate) const BROWSER_DUE: &str = "BrowserDueJob";
 pub(crate) const MEMBER_QUESTIONS_DUE: &str = "MemberQuestionsDueJob";
 /// Not from Rails: looks for one question about a member.
 pub(crate) const MEMBER_QUESTION: &str = "MemberQuestionJob";
+/// Not from Rails: queues a pass over the Memory note of each member who has
+/// tidy-ups on.
+pub(crate) const MEMORY_TIDY_DUE: &str = "MemoryTidyDueJob";
+/// Not from Rails: looks for lines of one Memory note to tidy up.
+pub(crate) const MEMORY_TIDY: &str = "MemoryTidyJob";
 /// `deliver_later` of each mailer method.
 pub(crate) const MAGIC_LINK_MAIL: &str = "MagicLinkMailer#sign_in";
 pub(crate) const INVITATION_MAIL: &str = "InvitationMailer#invite";
@@ -112,6 +117,8 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         BROWSER_DUE => boxed(|| ai::browser::sweep(pool)),
         MEMBER_QUESTIONS_DUE => boxed(|| ai::member_questions::queue_due(pool)),
         MEMBER_QUESTION => boxed(|| ai::member_questions::ask(pool, args)),
+        MEMORY_TIDY_DUE => boxed(|| ai::memory_tidy::queue_due(pool)),
+        MEMORY_TIDY => boxed(|| ai::memory_tidy::tidy(pool, args)),
         MAGIC_LINK_MAIL | INVITATION_MAIL | DAILY_REPORT_MAIL | WEEKLY_REPORT_MAIL => {
             boxed(|| mailer::deliver(pool, kind, args))
         }

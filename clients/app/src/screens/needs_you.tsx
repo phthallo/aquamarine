@@ -1111,7 +1111,8 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
   };
   // An outside agent's suggestion says all it would write: the member has no
   // conversation that it follows from.
-  const told = (a: AiAction) => !a.run_id && !!a.client && (hasDetails(a, props.store) || !!heldReason(a));
+  // Nor has a tidy-up of the Memory note, which no one asked for.
+  const told = (a: AiAction) => !!a.memory || !a.run_id && !!a.client && (hasDetails(a, props.store) || !!heldReason(a));
   const refused = (a: AiAction) => (store(), props.store.ai.bulks.get(bulkKey)?.failed.find((f) => f.action.id === a.id)?.error);
   // One plain change is its own title; a booking's message or a tuning's
   // instructions still show under it.
@@ -1134,7 +1135,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
         </Show>}
         item={(a, tick) => (
           <li class="needs-change" data-status={a.status}>{tick}
-            <span class="needs-change-text">{props.actions.length > 1 || burst() ? changeLine(props.store, a) : null}
+            <span class="needs-change-text">{(props.actions.length > 1 || burst()) && !a.memory ? changeLine(props.store, a) : null}
               <Show when={refused(a)}>{(why) => <span class="wait-reason">{why()}</span>}</Show>
               <TimePassed store={props.store} action={a} />
               <Show when={told(a)}>
