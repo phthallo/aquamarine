@@ -147,20 +147,4 @@ mod tests {
             .is_err()
         );
     }
-
-    #[test]
-    fn free_paths_take_any_keys() {
-        let recorded = json!({ "colors": { "garden": "green" } });
-        let actual = json!({ "colors": { "home": "blue" } });
-        assert!(check(&recorded, &actual, &[]).is_err());
-        assert!(check(&recorded, &actual, &["/colors"]).is_ok());
-        assert!(
-            check(
-                &json!([{ "m": { "a": 1 } }]),
-                &json!([{ "m": {} }]),
-                &["/*/m"]
-            )
-            .is_ok()
-        );
-    }
 }

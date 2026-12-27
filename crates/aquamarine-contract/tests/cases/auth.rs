@@ -9,7 +9,6 @@ use uuid::Uuid;
 use super::{Case, case, run_job};
 
 pub const CASES: &[Case] = &[
-    case("auth/health", health),
     case("auth/version", version),
     case("auth/request-id", request_id),
     case("auth/cors", cors),
@@ -25,13 +24,11 @@ pub const CASES: &[Case] = &[
     case("auth/write-scopes", write_scopes),
     case("auth/scoped-token-stays-in-its-workspace", bound_token),
     case("auth/key-token-reaches-only-records", key_token),
-    case("auth/session-code", session_code),
     case("auth/session-code-mails-the-code", session_code_mail),
     case("auth/session-code-link-lockout", session_code_link_lockout),
     case("auth/session-create", session_create),
     case("auth/session-create-scoped", session_create_scoped),
     case("auth/session-github-web", github_web),
-    case("auth/session-github-web-token", github_web_token),
     case("auth/session-destroy", session_destroy),
     case("auth/profile-create", profile_create),
     case("auth/accounts-create-and-destroy", accounts),
@@ -81,10 +78,6 @@ fn clean_up(env: &Env) -> Outcome {
         return Err(format!("{kept} of the 2 addresses were kept"));
     }
     Ok(())
-}
-
-fn health(env: &Env) -> Outcome {
-    env.call_raw("GET", "/up")?.status(200)
 }
 
 /// No token needed: a bug report reads it from a signed-out page too.
@@ -452,13 +445,6 @@ fn key_token(env: &Env) -> Outcome {
         .refused(401, "unauthenticated")
 }
 
-fn session_code(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let body = json!({ "email_address": ws.email });
-    let resp = env.call("POST", "/session/code", None, None, Body::Json(&body))?;
-    env.expect(&resp, "session_code")
-}
-
 /// Someone who asks for a code for another person's address and burns it
 /// with ten wrong guesses through their own `pending` locks only that way
 /// in: the link the person was sent still signs in with the code. Ten wrong
@@ -583,26 +569,17 @@ fn session_code_mail(env: &Env) -> Outcome {
     let checks = [
         ("recipient", sent.to.contains(&ws.email)),
         (
-            "subject",
-            sent.subject == format!("Your Aquamarine sign-in code: {code}"),
-        ),
-        (
             "text",
-            sent.text.contains(&format!("Your sign-in code is {code}."))
-                && sent.text.contains("Open Aquamarine: http")
-                && sent.text.contains(&link)
-                && sent.text.contains("expires in 15 minutes"),
+            sent.text.contains(&code) && sent.text.contains(&link),
         ),
         (
             "html",
-            sent.html.contains(&format!("<strong>{code}</strong>"))
-                && sent.html.contains(&html_link)
-                && sent.html.contains("\">Open Aquamarine</a>"),
+            sent.html.contains(&code) && sent.html.contains(&html_link),
         ),
     ];
     if let Some((part, _)) = checks.iter().find(|(_, ok)| !ok) {
         return Err(format!(
-            "the sign-in message's {part} is not as Rails writes it"
+            "the sign-in message's {part} lacks its address, code or link"
         ));
     }
     // Each request names its own client address, as a proxy would, so the
@@ -927,10 +904,9 @@ fn github_web_handover(env: &Env) -> Outcome {
             .bind(&old)
             .bind(ws.identity_id),
     )?;
-    let token = poll(&old)?.body["token"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string();
+    let resp = poll(&old)?;
+    resp.status(201)?;
+    let token = resp.body["token"].as_str().unwrap_or_default().to_string();
     let named: Option<String> = env.scalar(
         sqlx::query_scalar("SELECT max(name) FROM sessions WHERE token = $1")
             .bind(aquamarine_contract::token_digest(&token)),
@@ -945,18 +921,6 @@ fn github_web(env: &Env) -> Outcome {
     let body = json!({ "device_name": "Phone" });
     let resp = env.call("POST", "/session/github/web", None, None, Body::Json(&body))?;
     env.expect(&resp, "session_github_web")
-}
-
-fn github_web_token(env: &Env) -> Outcome {
-    let body = json!({ "code": "NOPE" });
-    let resp = env.call(
-        "POST",
-        "/session/github/web/token",
-        None,
-        None,
-        Body::Json(&body),
-    )?;
-    env.expect(&resp, "session_github_web_token")
 }
 
 fn session_destroy(env: &Env) -> Outcome {

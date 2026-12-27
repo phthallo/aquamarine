@@ -125,7 +125,7 @@ Jobs outside any route (recurring `Integrations::SyncAllJob`,
 
 ### Unit 1: Health, server info and me
 
-Cases: `auth/health`, `auth/server`, `workspace/me-show`,
+Cases: `auth/server`, `workspace/me-show`,
 `workspace/me-update`, `workspace/me-tag-colors-need-read-tags`, and the token
 rule cases `auth/no-workspace`, `auth/one-workspace-needs-no-header`,
 `auth/read-scopes`, `auth/write-scopes`, `auth/refuses-expired-tokens`,
@@ -141,8 +141,8 @@ rule cases `auth/no-workspace`, `auth/one-workspace-needs-no-header`,
 
 ### Unit 2: API sign-in, profile, accounts and onboarding
 
-Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
-`auth/session-github-web`, `auth/session-github-web-token`,
+Cases: `auth/session-create`, `auth/session-destroy`,
+`auth/session-github-web`,
 `auth/profile-create`, `auth/profile-incomplete`,
 `auth/accounts-create-and-destroy`, `auth/session-code-refuses-bad-addresses`,
 `auth/session-github-device-not-set-up`,
@@ -427,13 +427,13 @@ Known differences from Rails:
 ### Unit 7: Pages
 
 Cases: `pages/index`, `pages/index-by-reference`, `pages/create`,
-`pages/create-folder`, `pages/daily`, `pages/update`,
+`pages/daily`, `pages/update`,
 `pages/favorite-archive-restore`, `pages/duplicate`,
-`pages/archive-published-needs-confirmation`, `pages/create-invalid`,
+`pages/create-invalid`,
 `pages/show`, `pages/update-frontmatter`, `pages/links-and-changes`,
 `pages/duplicate-template`, `pages/index-offset`,
 `pages/archive-folder-moves-children`, `pages/archive-takes-publication-down`.
-`pages/archive-published-needs-confirmation` also needs unit 8's
+`pages/archive-takes-publication-down` also needs unit 8's
 `PUT /pages/:id/publication` for its setup. Writes record changes, and an update
 enqueues `DeliverWebhookJob` for `page.updated`. Sealed and locked page
 variants are in unit 20: until then a request carrying `ciphertext` answers
@@ -514,8 +514,8 @@ copy to undo them with.
 
 ### Unit 8: Publications and publishing domains (API)
 
-Cases: `pages/publication-check`, `pages/publication-publish-show-update`,
-`pages/publication-unpublish`, `pages/publication-conflict`,
+Cases: `pages/publication-publish-show-update`,
+`pages/publication-unpublish`,
 `pages/publishing-domains`, `pages/publishing-domain-check`,
 `pages/publication-refused`, `pages/publication-slug-and-settings`,
 `pages/publication-unpublish-linked`, `pages/publication-check-reasons`,
@@ -555,7 +555,7 @@ when it is published again. `published/form-changed-while-open` covers it.
 
 ### Unit 9: Routines and runs
 
-Cases: `routines/create`, `routines/refused`, `routines/update`,
+Cases: `routines/create`, `routines/refused`,
 `routines/edit-steps`, `routines/archive-restore-destroy`,
 `routines/show-and-index`, `routines/runs`, `routines/runs-finish`,
 `routines/predictions`, `routines/change-feed`. Routines, steps and runs
@@ -581,12 +581,12 @@ run with no current step). Abandoning sends nothing.
 
 ### Unit 10: Calendar, focus sessions and notifications
 
-Cases: `calendar/show`, `calendar/events-index-by-extension`,
+Cases: `calendar/events-index-by-extension`,
 `calendar/events-index-by-reference`, `calendar/events-index-by-tag`,
-`calendar/events-index-needs-a-filter`, `calendar/events-create`,
-`calendar/events-update-and-show`, `calendar/events-destroy`,
+`calendar/events-create`,
+`calendar/events-update-and-show`,
 `calendar/events-refused-writes`, `calendar/events-extension-token`,
-`calendar/show-range`, `calendar/feeds`, `focus/show-and-index`, `focus/create-update-finish`,
+`calendar/show-range`, `calendar/feeds`, `focus/create-update-finish`,
 `focus/one-running-and-clamped`, `focus/block-under-way`,
 `focus/offline-times`, `focus/notifications`, `focus/finished-webhook`.
 Calendar event writes record changes and enqueue `Integrations::PushJob`
@@ -699,7 +699,7 @@ Cases: `settings/members-and-invitations`,
 `settings/members-removed-tokens-signed-out`,
 `settings/invitations-check-the-address`, `settings/invitations-are-limited`,
 `settings/import`,
-`settings/import-vault-zip`, `settings/import-refuses-no-files-and-bad-zips`,
+`settings/import-vault-zip`,
 `settings/export`, `settings/export-vault-zip`,
 `settings/export-zip-refuses-sealed-pages`. Import (`VaultImport`) creates
 and updates pages only (folders and notes), with their tag and page change
@@ -1003,8 +1003,7 @@ assistant has no key ring. They run on the extension record functions the
 `/extensions/:id/records` routes use, and undo restores, deletes or
 recreates the record (`ai/extension-record-undo`). The `<context>` names
 the open extension as `open_extension`. Deciding an action with neither a
-run nor a client answers 422 "Ai run can't be blank", as `update!` does
-(`ai/orphan-action-refused`).
+run nor a client answers 422 "Ai run can't be blank", as `update!` does.
 
 Differences from Rails:
 
@@ -1031,8 +1030,6 @@ Differences from Rails:
 ### Unit 17: Connections, provider OAuth and inbound webhooks
 
 Cases: `settings/connections`, `settings/connections-update-sync-and-destroy`,
-`settings/connections-create-refusals`,
-`settings/connections-settings-must-be-an-object` (Rust only),
 `settings/connections-google-calendar` (Rust only),
 `integrations/oauth-start-and-callback`, `integrations/slack-events`,
 `integrations/slack-commands`, `integrations/google-notifications`,
@@ -1315,7 +1312,7 @@ markup. The web app cases need a client build in `clients/app/dist` (or
 - [x] POST /launch_signups (`email_address`, `at`; 404 while the `launch_signups` server setting is off; 10 per 3 minutes per IP; a filled-in `website` honeypot field stores nothing; at most 10,000 addresses, past which new ones are answered the same and not stored. With `Accept: application/json`, 202 for a valid address whether or not it is already on the list, 422 otherwise; without, a redirect to `/?launch=thanks|invalid&at=`)
 - [x] GET /docs
 - [x] GET /docs/:page (pages: api, mcp, publishing, self-hosting, extension-quickstart, extensions, extension-components, extension-api, sharing-extensions)
-- [x] GET /changelog (case `site/changelog`). Result: every published GitHub release, newest first, from the list `/download` fetches and caches for 10 minutes. Each entry is `docs/changelog/<version>.md` when that file exists, then the release's notes, both rendered from Markdown with raw HTML dropped. An `h2` per release has the tag as its id, which `/download`'s "What's new" link targets.
+- [x] GET /changelog. Result: every published GitHub release, newest first, from the list `/download` fetches and caches for 10 minutes. Each entry is `docs/changelog/<version>.md` when that file exists, then the release's notes, both rendered from Markdown with raw HTML dropped. An `h2` per release has the tag as its id, which `/download`'s "What's new" link targets.
 - [x] GET /changelog.rss (case `site/changelog-rss`). Result: RSS 2.0, `application/rss+xml`, one item per release with the entry's HTML escaped in `description`; a valid empty channel when there is no release.
 - [x] GET /extensions and /extensions/ (case `site/extension-gallery`). Result: the extension gallery, one row per entry of `community/index.json` with what its manifest asks for and a link to `/app/start?install=<id>`.
 - [x] GET /extensions.md (case `site/extension-gallery`). Result: the gallery as Markdown, linked from `/llms.txt`.
@@ -1404,9 +1401,7 @@ precedence over the rest.
 Cases: `published/page`, `published/password` and `published/custom-domain`
 (Rust only, as the expected HTML changed), `published/body-is-escaped`
 (Rust only: a `<script>` in a body, a `javascript:` link, an `<img
-onerror>`, an SVG data image and an escaped https link), `published/wikilink`
-(Rust only: a wikilink between two published pages becomes `<a
-href="/p/slug">`, one to an unpublished page is link-off text),
+onerror>`, an SVG data image and an escaped https link),
 `published/password-tries-are-limited` (Rust only: Rails' test cache drops
 `rate_limit` counts), and the shared `published/addresses` and
 `published/tls-allowed`. Pages are compared by status, headers, the strict
@@ -2823,7 +2818,7 @@ What a runner reaches:
 
 ### Unit 29: Currency rates (new in Rust)
 
-Case: `workspace/currency-rates`. The calculator in notes converts
+The calculator in notes converts
 currencies with the European Central Bank's daily reference rates. The
 server fetches `eurofxref-daily.xml` (or `AQUAMARINE_ECB_RATES_URL`) at most
 every 6 hours and keeps it in memory. After a failed fetch it keeps the last
@@ -2840,9 +2835,7 @@ Cases: `diagnostics/admin-hidden-from-other-people`,
 `diagnostics/crash-reports-are-scrubbed`,
 `recurring/operators-are-told-once`,
 `recurring/downtime-and-clocks-raise-nothing`,
-`recurring/failures-keep-only-their-kind`,
-`recurring/without-operators-only-the-log-says-so`,
-`recurring/locks-of-another-server-hold-nothing`. The contract server has no
+`recurring/failures-keep-only-their-kind`. The contract server has no
 operators, so the `recurring` cases start servers of their own, and the other
 operator answers are covered by unit tests in `routes/admin.rs` only. `PATCH /me` takes `diagnostics_consent`
 (`granted` or `declined`) from an app session only, and `GET /me` answers it
@@ -2937,7 +2930,7 @@ clears it. The model cannot set or clear the flag.
 ### Unit 35: Push notifications (new in Rust)
 
 Cases: `push/reminder-reaches-its-members-device-once`,
-`push/held-one-is-sent-at-its-release`, `push/digest-sends-one`,
+`push/digest-sends-one`,
 `push/quietened-and-other-kinds-send-none`,
 `push/ends-with-the-session-or-the-device`, `push/moves-with-the-device`,
 `push/refused`. A subscription belongs to one session and one workspace

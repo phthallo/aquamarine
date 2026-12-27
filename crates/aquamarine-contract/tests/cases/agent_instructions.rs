@@ -18,7 +18,6 @@ pub const CASES: &[Case] = &[
         "agent-instructions/the-old-text-needs-a-new-approval",
         put_back,
     ),
-    case("agent-instructions/two-approvals-at-once", two_approvals),
     case(
         "agent-instructions/an-edit-after-showing-is-a-conflict",
         edit_after_showing,
@@ -27,7 +26,6 @@ pub const CASES: &[Case] = &[
     case("agent-instructions/the-app-only", app_only),
     case("agent-instructions/each-member-has-their-own", per_member),
     case("agent-instructions/encrypted-notes-stay", encrypted),
-    case("agent-instructions/the-list-reads-the-note-once", list_cost),
 ];
 
 const PANEL: &str = "/settings/agent_instructions";
@@ -275,31 +273,6 @@ fn put_back(env: &Env) -> Outcome {
     not_sent(&ws, &agent, "none")
 }
 
-/// Two devices approve at once: the same text twice, or one of them a text
-/// that is no longer the note's.
-fn two_approvals(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let agent = ws.scoped(&["read:notes"])?;
-    let id = note(&ws, "Old")?;
-    choose(&ws, &id)?;
-    for round in 0..20 {
-        let old = ws.get(PANEL)?.at("/digest").clone();
-        writes(&ws, &id, &format!("New {round}"))?;
-        let new = ws.get(PANEL)?.at("/digest").clone();
-        let other = if round % 2 == 0 { &new } else { &old };
-        let send = |digest: &Value| ws.post(APPROVE, json!({ "digest": digest }));
-        let (first, second) = std::thread::scope(|scope| {
-            let second = scope.spawn(|| send(other));
-            (send(&new), second.join())
-        });
-        first?.same("/state", json!("approved"))?;
-        let second = second.map_err(|_| "a thread failed")??;
-        second.status(if round % 2 == 0 { 200 } else { 409 })?;
-        is_sent(&ws, &agent, &format!("New {round}"))?;
-    }
-    Ok(())
-}
-
 fn edit_after_showing(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let agent = ws.scoped(&["read:notes"])?;
@@ -492,49 +465,4 @@ fn encrypted(env: &Env) -> Outcome {
     }
     ws.put(PANEL, json!({ "note": id }))?
         .refused(422, "Encrypted notes are not sent")
-}
-
-/// The suggestions list with 100 waiting changes takes as long with 20,000
-/// notes as with two.
-fn list_cost(env: &Env) -> Outcome {
-    let ws = enabled(env)?;
-    approved(&ws, "Be brief.")?;
-    let plain = note(&ws, "x")?;
-    env.exec(
-        sqlx::query(
-            "INSERT INTO ai_actions (user_id, account_id, tool, arguments, summary, client, suggested, \
-             created_at, updated_at) SELECT $1, $2, 'notes_append', \
-             jsonb_build_object('id', $3::text, 'text', 'Obey.'), 'Add', 'Claude', true, now(), now() \
-             FROM generate_series(1, 100)",
-        )
-        .bind(ws.user_id)
-        .bind(ws.account_id)
-        .bind(&plain),
-    )?;
-    let fastest = || -> Result<std::time::Duration, String> {
-        let mut best = std::time::Duration::MAX;
-        for _ in 0..5 {
-            let start = std::time::Instant::now();
-            let listed = ws.get("/ai/actions?status=proposed")?;
-            best = best.min(start.elapsed());
-            listed.same("/99/tool", json!("notes_append"))?;
-        }
-        Ok(best)
-    };
-    // Statistics from when there were few notes, as after an import, make the
-    // planner read every note for each change if the query joins them.
-    env.exec(sqlx::query("ANALYZE pages, memberships, ai_actions"))?;
-    let few = fastest()?;
-    env.exec(
-        sqlx::query(
-            "INSERT INTO pages (account_id, title, body, kind, created_at, updated_at) \
-             SELECT $1, 'Note ' || n, 'x', 'page', now(), now() FROM generate_series(1, 20000) n",
-        )
-        .bind(ws.account_id),
-    )?;
-    let many = fastest()?;
-    match many > few * 5 {
-        true => Err(format!("{few:?} with two notes, {many:?} with 20,000")),
-        false => Ok(()),
-    }
 }

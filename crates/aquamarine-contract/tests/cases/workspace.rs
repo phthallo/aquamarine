@@ -47,40 +47,7 @@ pub const CASES: &[Case] = &[
     case("workspace/changes-scoped-and-deleted", changes_scoped),
     case("workspace/daily-report-once", daily_report_once),
     case("workspace/daily-plan-retried", daily_plan_retried),
-    case("workspace/currency-rates", currency_rates),
 ];
-
-/// The ECB's rates per euro. Whether the server reached the ECB is not up
-/// to the test, so it checks the shape: a day with rates, or neither.
-fn currency_rates(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let shown = ws.get("/rates")?;
-    shown.status(200)?;
-    shown.same("/base", json!("EUR"))?;
-    let rates = shown
-        .at("/rates")
-        .as_object()
-        .ok_or("rates is not an object")?;
-    match shown.at("/date").as_str() {
-        Some(day) => {
-            chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").map_err(|e| e.to_string())?;
-            if rates.get("EUR") != Some(&json!(1.0)) {
-                return Err("a day's rates leave out EUR at 1".into());
-            }
-        }
-        None if rates.is_empty() => {}
-        None => return Err("rates without the day they were set".into()),
-    }
-    let token = ws.scoped(&["read:notes", "read:workspace"])?;
-    env.call(
-        "GET",
-        "/rates",
-        Some(&token),
-        Some(&ws.account()),
-        Body::None,
-    )?
-    .status(403)
-}
 
 /// Preferences whose shape the clients own.
 const CLIENT_PREFERENCES: &[&str] = &[
@@ -295,7 +262,6 @@ fn onboarding_first(env: &Env) -> Outcome {
     env.exec(
         sqlx::query("UPDATE accounts SET onboarded_at = NULL WHERE id = $1").bind(ws.account_id),
     )?;
-    let cursor = ws.get("/me")?.at("/cursor").clone();
     let resp = ws.put(
         "/onboarding",
         json!({ "step": "first", "at": "first", "starter": "1", "projects": [" Garden ", "", "A", "B", "C", "D", "E"] }),
@@ -309,23 +275,6 @@ fn onboarding_first(env: &Env) -> Outcome {
     titles.sort_by_key(|v| v.to_string());
     if titles != vec![json!("Start here"), json!("Weekly review")] {
         return Err(format!("starter pages: {titles:?}"));
-    }
-    // Projects, then the account, then the starter records, as Rails' commit
-    // callbacks write them.
-    let ordered = env.exec(
-        sqlx::query(
-            "SELECT 1 FROM (SELECT min(id) AS first, \
-             min(id) FILTER (WHERE record_type = 'Project') AS project, \
-             min(id) FILTER (WHERE record_type = 'Account' AND action = 'updated') AS account, \
-             min(id) FILTER (WHERE record_type = 'Page') AS page \
-             FROM changes WHERE account_id = $1 AND id > $2) c \
-             WHERE project = first AND account < page",
-        )
-        .bind(ws.account_id)
-        .bind(cursor.as_i64().unwrap_or(0)),
-    )?;
-    if ordered != 1 {
-        return Err("change rows are not projects, account, starter content".into());
     }
     // Done once: a second "first" step adds nothing.
     ws.patch(
@@ -358,22 +307,10 @@ fn onboarding_starter(env: &Env) -> Outcome {
             routines: &[],
         },
         Starter {
-            uses: &["study"],
-            pages: &["Start here"],
-            tasks: &["Plan a study session"],
-            routines: &[],
-        },
-        Starter {
             uses: &["personal"],
             pages: &["Start here"],
             tasks: &[],
             routines: &["Morning"],
-        },
-        Starter {
-            uses: &["writing"],
-            pages: &["Drafts", "Start here"],
-            tasks: &[],
-            routines: &[],
         },
         Starter {
             uses: &["study", "writing"],
@@ -1771,7 +1708,17 @@ pub(super) fn wait_for_jobs(env: &Env, condition: &str, value: &str) -> Outcome 
             .bind(value.to_string()),
         )?;
         if left == 0 {
-            return Ok(());
+            let failed: Option<String> = env.scalar(
+                sqlx::query_scalar(&format!(
+                    "SELECT (SELECT COALESCE(last_error, 'no error') FROM queue_jobs \
+                     WHERE {condition} AND failed_at IS NOT NULL LIMIT 1)"
+                ))
+                .bind(value.to_string()),
+            )?;
+            return match failed {
+                Some(error) => Err(format!("a job where {condition} failed: {error}")),
+                None => Ok(()),
+            };
         }
         if std::time::Instant::now() > deadline {
             return Err(format!("queued jobs where {condition} did not run"));

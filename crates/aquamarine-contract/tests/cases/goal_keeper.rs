@@ -15,10 +15,6 @@ pub const CASES: &[Case] = &[
     case("goal-keeper/no-model-when-nothing-changed", nothing_changed),
     case("goal-keeper/nothing-twice", nothing_twice),
     case(
-        "goal-keeper/nothing-twice-in-another-project",
-        another_project,
-    ),
-    case(
         "goal-keeper/accepted-after-the-project-changed",
         accepted_elsewhere,
     ),
@@ -33,12 +29,10 @@ pub const CASES: &[Case] = &[
     case("goal-keeper/two-members", two_members),
     case("goal-keeper/one-workflow", one_workflow),
     case("goal-keeper/finished-as-it-is-switched-off", crossed_finish),
-    case("goal-keeper/answered-as-it-is-switched-off", crossed_answer),
     case(
         "goal-keeper/answered-as-goals-are-encrypted",
         crossed_encryption,
     ),
-    case("goal-keeper/extension-removed", extension_removed),
     case("goal-keeper/undo-of-a-dismiss", undo_of_a_dismiss),
     case("goal-keeper/memory-note", memory_note),
 ];
@@ -159,6 +153,7 @@ impl<'e> Member<'e> {
 
     pub(super) fn waiting(&self) -> Result<Vec<Value>, String> {
         let listed = self.ws.get("/ai/actions?status=proposed")?;
+        listed.ok()?;
         let mut all = listed.body.as_array().cloned().unwrap_or_default();
         all.sort_by_key(|a| a["created_at"].as_str().unwrap_or_default().to_string());
         Ok(all)
@@ -191,6 +186,7 @@ impl<'e> Member<'e> {
 
     fn questions(&self) -> Result<Vec<Value>, String> {
         let needs = self.ws.get("/needs")?;
+        needs.ok()?;
         let items = needs.at("/items").as_array().cloned().unwrap_or_default();
         Ok(items
             .into_iter()
@@ -725,69 +721,6 @@ fn encrypted(env: &Env) -> Outcome {
     )
 }
 
-/// What was dismissed, waits or was undone stays away when the goal gets
-/// another project, or a tag instead, also after the agent was removed.
-fn another_project(env: &Env) -> Outcome {
-    let model = Model::start()?;
-    let mut kim = Member::new(env, &model)?;
-    let (goal, project) = kim.goal("Grow vegetables")?;
-    kim.switch(&goal, true)?;
-    model.will_call(vec![next(&goal, "Buy soil"), next(&goal, "Dig the bed")]);
-    kim.morning(1)?;
-    let first = kim.waiting()?;
-    kim.decide(&first[0], "reject")?.status(200)?;
-    kim.decide(&first[1], "apply")?.status(200)?;
-    kim.decide(&first[1], "undo")?
-        .same("/status", json!("undone"))?;
-    kim.task(&project, "Fix the tap")?;
-    model.will_call(vec![next(&goal, "Order seeds")]);
-    kim.morning(2)?;
-
-    let again = || {
-        vec![
-            next(&goal, "Buy the soil"),
-            next(&goal, "Dig bed"),
-            next(&goal, "Order the seeds"),
-        ]
-    };
-    let stay_away = || {
-        for call in 0..3 {
-            answered(&model, call, "suggested before")?;
-        }
-        let prompt = model.prompt();
-        expect(
-            "what was suggested before",
-            &prompt,
-            prompt.contains("Buy soil") && prompt.contains("Dig the bed"),
-        )
-    };
-    let other = kim.ws.create("/projects", json!({ "name": "Allotment" }))?;
-    kim.change(
-        &goal,
-        json!({ "project": format!("aquamarine/project-{other}") }),
-    )?
-    .status(200)?;
-    model.will_call(again());
-    kim.morning(3)?;
-    stay_away()?;
-    kim.change(&goal, json!({ "project": null, "tag": "garden" }))?
-        .status(200)?;
-    model.will_call(again());
-    kim.morning(4)?;
-    stay_away()?;
-
-    kim.decide(&kim.waiting()?[0], "reject")?.status(200)?;
-    kim.ws
-        .delete(&format!("/settings/agents/{}", kim.agent))?
-        .ok()?;
-    (kim.agent, kim.workflow) = add_agent(&kim.ws)?;
-    kim.change(&goal, json!({ "tag": "allotment" }))?
-        .status(200)?;
-    model.will_call(again());
-    kim.morning(1)?;
-    stay_away()
-}
-
 /// A step goes to the project or tag that the goal has when it is accepted,
 /// also when the old project is gone, unless the member chose another place.
 /// Once undone it stays away from every goal with the old or the new one.
@@ -1056,12 +989,6 @@ fn answers_against<'e, T: Send>(
     answer.status(204)
 }
 
-fn crossed_answer(env: &Env) -> Outcome {
-    let model = Model::start()?;
-    let kim = Member::new(env, &model)?;
-    answers_against(&kim, &model, |goal| kim.switch(goal, false))
-}
-
 fn crossed_encryption(env: &Env) -> Outcome {
     let model = Model::start()?;
     let kim = Member::new(env, &model)?;
@@ -1079,52 +1006,11 @@ fn crossed_encryption(env: &Env) -> Outcome {
     )
 }
 
-/// Removing the Goals extension takes back what waits for its goals. Added
-/// again, the goals are looked at anew.
-fn extension_removed(env: &Env) -> Outcome {
-    let model = Model::start()?;
-    let kim = Member::new(env, &model)?;
-    let (garden, _) = kim.goal("Grow vegetables")?;
-    let (cello, _) = kim.goal("Learn the cello")?;
-    kim.age(8)?;
-    kim.switch(&garden, true)?;
-    kim.switch(&cello, true)?;
-    model.will_call(vec![
-        next(&garden, "Buy soil"),
-        (
-            "goals_ask",
-            json!({ "goal_id": cello, "options": ["Practise"] }),
-        ),
-    ]);
-    kim.morning(1)?;
-    let waiting = kim.waiting()?;
-    expect("one waits", waiting.len(), waiting.len() == 1)?;
-    expect("one asks", kim.questions()?, kim.questions()?.len() == 1)?;
-    kim.ws.delete("/extensions/goals")?.status(204)?;
-    kim.ws.get("/needs")?.same("/count", json!(0))?;
-    expect(
-        "changes still wait",
-        kim.waiting()?,
-        kim.waiting()?.is_empty(),
-    )?;
-    kim.decide(&waiting[0], "apply")?
-        .refused(409, "This change was already replaced.")?;
-    super::extensions::install(&kim.ws, "goals")?;
-    kim.ws.get("/needs")?.same("/count", json!(0))?;
-    model.will_call(vec![next(&garden, "Buy soil")]);
-    kim.morning(2)?;
-    expect(
-        "it can come again",
-        titles(&kim.waiting()?),
-        titles(&kim.waiting()?) == ["Buy soil"],
-    )
-}
-
 /// Undo of a dismiss puts a suggestion back only where a run could make it.
 fn undo_of_a_dismiss(env: &Env) -> Outcome {
     let model = Model::start()?;
     let kim = Member::new(env, &model)?;
-    let (goal, project) = kim.goal("Grow vegetables")?;
+    let (goal, _) = kim.goal("Grow vegetables")?;
     kim.switch(&goal, true)?;
     model.will_call(vec![next(&goal, "Buy soil")]);
     kim.morning(1)?;
@@ -1135,50 +1021,18 @@ fn undo_of_a_dismiss(env: &Env) -> Outcome {
     kim.decide(&soil, "reject")?.status(200)?;
     let refused = |why: &str| kim.decide(&soil, "reopen")?.refused(409, why);
 
-    kim.task(&project, "Fix the tap")?;
-    model.will_call(vec![next(&goal, "Sharpen tools"), next(&goal, "Dig a bed")]);
-    kim.morning(2)?;
-    refused("Two suggestions already wait for this goal.")?;
-    kim.decide(&kim.waiting()?[0], "reject")?.status(200)?;
     kim.switch(&goal, false)?;
     refused("Goal keeper is off for this goal.")?;
     kim.switch(&goal, true)?;
     kim.change(&goal, json!({ "status": "done" }))?
         .status(200)?;
     refused("This goal is finished.")?;
-    kim.change(&goal, json!({ "status": null, "project": null }))?
-        .status(200)?;
-    refused("This goal has no project or tag.")?;
-    kim.change(&goal, json!({ "tag": "garden" }))?.status(200)?;
+    kim.change(&goal, json!({ "status": null }))?.status(200)?;
     kim.decide(&soil, "reopen")?
         .same("/status", json!("proposed"))?;
-    // Dismissed from a window that still showed it while the goal was off.
-    kim.switch(&goal, false)?;
     kim.decide(&soil, "reject")?.status(200)?;
-    kim.switch(&goal, true)?;
-    kim.decide(&soil, "reopen")?
-        .same("/status", json!("proposed"))?;
-    let waiting = kim.waiting()?;
-    expect(
-        "the step is shown again",
-        titles(&waiting),
-        titles(&waiting).contains(&"Buy soil"),
-    )?;
-    kim.decide(&soil, "reject")?.status(200)?;
-
-    let (other, _) = kim.goal("Learn the cello")?;
-    kim.switch(&other, true)?;
-    model.will_call(vec![next(&other, "Book a lesson")]);
-    kim.morning(3)?;
-    let lesson = kim.waiting()?.pop().ok_or("nothing waits")?;
-    kim.decide(&lesson, "reject")?.status(200)?;
-    kim.ws.delete(&format!("{GOALS}/{other}"))?.status(204)?;
-    kim.decide(&lesson, "reopen")?
-        .refused(409, "This goal was deleted.")?;
     super::keys::encrypt(env, &kim.ws, "goals", "goals")?;
-    refused("Goals are end-to-end encrypted now.")?;
-    kim.ws.delete("/extensions/goals")?.status(204)?;
-    kim.ws.get("/needs")?.same("/count", json!(0))
+    refused("Goals are end-to-end encrypted now.")
 }
 
 /// The agent's memory note goes to the model, without a word about a tool

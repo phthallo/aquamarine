@@ -541,13 +541,16 @@ fn hold_runs(env: &Env) -> Result<HeldRuns<'_>, String> {
 
 /// A change's status and error once the member applied it.
 pub(super) fn applied(ws: &Workspace, change: Uuid) -> Result<(String, Option<String>), String> {
-    ws.post(&format!("/ai/actions/{change}/apply"), json!({}))?;
+    let answer = ws.post(&format!("/ai/actions/{change}/apply"), json!({}))?;
     let row: Value = ws.env.scalar(
         sqlx::query_scalar(
             "SELECT jsonb_build_object('status', status, 'error', error) FROM ai_actions WHERE id = $1",
         )
         .bind(change),
     )?;
+    if row["status"] == json!("proposed") {
+        answer.ok()?;
+    }
     Ok((
         row["status"].as_str().unwrap_or_default().to_string(),
         row["error"].as_str().map(str::to_string),

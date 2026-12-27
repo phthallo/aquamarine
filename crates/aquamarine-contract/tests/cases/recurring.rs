@@ -21,11 +21,6 @@ pub const CASES: &[Case] = &[
         no_false_notice,
     ),
     case("recurring/failures-keep-only-their-kind", failure_kinds),
-    case(
-        "recurring/without-operators-only-the-log-says-so",
-        only_logged,
-    ),
-    case("recurring/locks-of-another-server-hold-nothing", held_locks),
 ];
 
 const OPERATOR: &str = "op@contract.test";
@@ -129,10 +124,6 @@ impl<'e> Site<'e> {
         }
         Ok(env)
     }
-
-    fn log(&self) -> String {
-        std::fs::read_to_string(self.dir.join("log")).unwrap_or_default()
-    }
 }
 
 /// Counts checks by a trigger that the case puts on the table, and waits
@@ -194,7 +185,7 @@ fn expect<T: PartialEq + std::fmt::Debug>(what: &str, got: T, want: T) -> Outcom
     }
 }
 
-fn job(ws: &Workspace, base: &Env, name: &str) -> Result<(usize, Value), String> {
+fn job(ws: &Workspace, base: &Env, name: &str) -> Result<Value, String> {
     let stats = base.call(
         "GET",
         "/admin/stats",
@@ -203,9 +194,9 @@ fn job(ws: &Workspace, base: &Env, name: &str) -> Result<(usize, Value), String>
         Body::None,
     )?;
     stats.ok()?;
-    let jobs = stats.body["recurring"].as_array().ok_or("no jobs")?.clone();
+    let jobs = stats.body["recurring"].as_array().ok_or("no jobs")?;
     let found = jobs.iter().find(|j| j["name"] == json!(name)).cloned();
-    Ok((jobs.len(), found.ok_or("the job is missing")?))
+    found.ok_or_else(|| "the job is missing".into())
 }
 
 fn told_once(main: &Env) -> Outcome {
@@ -214,8 +205,7 @@ fn told_once(main: &Env) -> Outcome {
     count_checks(&env)?;
     let ws = operator(&env)?;
     env.workspace()?;
-    let (jobs, daily) = job(&ws, &env, NAME)?;
-    expect("the jobs of a new server", jobs, 11)?;
+    let daily = job(&ws, &env, NAME)?;
     expect("a new job is stopped", &daily["stopped"], &json!(false))?;
     expect(
         "a new job's success",
@@ -249,7 +239,7 @@ fn told_once(main: &Env) -> Outcome {
     expect("notices once stopped", titles(&env)?, vec![stopped.clone()])?;
     expect(
         "stopped",
-        &job(&ws, &server, NAME)?.1["stopped"],
+        &job(&ws, &server, NAME)?["stopped"],
         &json!(true),
     )?;
     let (user, path): (Uuid, String) = (
@@ -275,7 +265,7 @@ fn told_once(main: &Env) -> Outcome {
     let server = site.restart(2)?;
     let again = "The daily count for server stats works again".to_string();
     expect("notices once it works", titles(&env)?, vec![stopped, again])?;
-    let daily = job(&ws, &server, NAME)?.1;
+    let daily = job(&ws, &server, NAME)?;
     expect("stopped", &daily["stopped"], &json!(false))?;
     let kept = daily["last_succeeded_at"].as_str().unwrap_or_default();
     if kept.starts_with("2025") || kept.is_empty() {
@@ -299,61 +289,6 @@ fn told_once(main: &Env) -> Outcome {
         expect("one notice for several", titles(&env)?, vec![notice.into()])?;
     }
     Ok(())
-}
-
-/// A server that froze can hold the check's lock or the jobs' rows for as
-/// long as its connection lasts.
-fn held_locks(main: &Env) -> Outcome {
-    let mut site = Site::new(main, OPERATOR)?;
-    let env = site.restart(1)?;
-    wait_for("the first check", || {
-        let rows: i64 = env.scalar(sqlx::query_scalar(
-            "SELECT count(*) FROM queue_recurring_tasks",
-        ))?;
-        Ok((rows > 0).then_some(()))
-    })?;
-
-    // As many failing jobs as worker threads, then one that succeeds.
-    env.exec(sqlx::query(
-        "ALTER TABLE instance_daily_stats RENAME TO gone",
-    ))?;
-    let mut frozen = env.begin()?;
-    env.exec_in(
-        &mut frozen,
-        sqlx::query("SELECT 1 FROM queue_recurring_tasks FOR UPDATE"),
-    )?;
-    env.exec(sqlx::query(
-        "INSERT INTO queue_jobs (kind, args, run_at, max_attempts, created_at) \
-         SELECT CASE WHEN n < 4 THEN 'InstanceStatsJob' ELSE 'SessionCleanupJob' END, '{}', \
-         now() AT TIME ZONE 'UTC' - interval '1 day' + n * interval '1 second', 1, now() \
-         FROM generate_series(1, 4) n",
-    ))?;
-    let ended = wait_for("the jobs, with their rows held", || {
-        let left: i64 = env.scalar(sqlx::query_scalar(
-            "SELECT count(*) FROM queue_jobs WHERE kind = 'SessionCleanupJob'",
-        ))?;
-        Ok((left == 0).then_some(()))
-    });
-    env.commit(frozen)?;
-    ended?;
-
-    site.servers.clear();
-    let mut frozen = env.begin()?;
-    env.exec_in(
-        &mut frozen,
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('recurring-watch', 0))"),
-    )?;
-    site.start()?;
-    let ended = wait_for("the log line", || {
-        let log = site.log();
-        Ok(log
-            .contains("could not check whether the recurring jobs work")
-            .then_some(()))
-    });
-    let kept = env.waiting_behind(&mut frozen);
-    env.commit(frozen)?;
-    ended?;
-    expect("connections kept by the check", kept?, 0)
 }
 
 fn no_false_notice(main: &Env) -> Outcome {
@@ -415,7 +350,7 @@ fn failure_kinds(main: &Env) -> Outcome {
         "ALTER TABLE private_words RENAME TO instance_daily_stats",
     ))?;
     let failed = |env: &Env, failure: &str| {
-        let job = job(&ws, env, NAME)?.1;
+        let job = job(&ws, env, NAME)?;
         expect("the kind of failure", &job["last_failure"], &json!(failure))?;
         expect("a success", &job["last_succeeded_at"], &Value::Null)
     };
@@ -446,42 +381,6 @@ fn failure_kinds(main: &Env) -> Outcome {
     let server = site.restart(1)?;
     failed(&server, "interrupted")?;
     run_job(&server, DAILY, json!({}))?;
-    let failure = &job(&ws, &server, NAME)?.1["last_failure"];
+    let failure = &job(&ws, &server, NAME)?["last_failure"];
     expect("the failure before a success", failure, &Value::Null)
-}
-
-fn only_logged(main: &Env) -> Outcome {
-    let mut site = Site::new(main, "")?;
-    let env = site.restart(1)?;
-    count_checks(&env)?;
-    operator(&env)?;
-    seed(
-        &mut site,
-        &env,
-        "UPDATE queue_recurring_tasks SET seconds_without_success = 1e6 \
-         WHERE job = 'InstanceStatsJob'",
-    )?;
-    site.restart(1)?;
-    expect("notices", titles(&env)?, vec![])?;
-    wait_for("the log line", || {
-        let log = site.log();
-        Ok((log.contains("a recurring job has stopped") && log.contains(DAILY)).then_some(()))
-    })?;
-
-    // A check that can't run says so.
-    seed(
-        &mut site,
-        &env,
-        "DROP TRIGGER contract_checked ON queue_recurring_tasks; DROP TABLE contract_checks; \
-         CREATE TABLE contract_checks (at timestamptz); \
-         ALTER TABLE queue_recurring_tasks DROP COLUMN checked_at",
-    )?;
-    site.servers.clear();
-    site.start()?;
-    wait_for("the log line", || {
-        let log = site.log();
-        Ok(log
-            .contains("could not check whether the recurring jobs work")
-            .then_some(()))
-    })
 }

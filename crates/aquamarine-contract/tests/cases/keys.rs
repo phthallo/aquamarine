@@ -731,7 +731,7 @@ pub(super) fn rekey_pages(env: &Env, ws: &Workspace, held: &PagesKey) -> Outcome
 
 /// What `DELETE /profile` is sent: the code mailed to `email`, asked for from
 /// the address `ip`, as codes are limited by it.
-pub(super) fn profile_code(env: &Env, email: &str, ip: &str) -> Result<Value, String> {
+fn profile_code(env: &Env, email: &str, ip: &str) -> Result<Value, String> {
     let asked = env.call_out(
         "POST",
         "/api/v1/session/code",

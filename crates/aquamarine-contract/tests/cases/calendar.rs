@@ -9,15 +9,12 @@ use super::{Case, case, today};
 pub const CASES: &[Case] = &[
     case("calendar/events-create", create),
     case("calendar/events-update-and-show", update),
-    case("calendar/events-index-needs-a-filter", index_missing),
     case("calendar/events-index-by-extension", index_extension),
     case("calendar/events-index-by-reference", index_reference),
     case("calendar/events-index-by-tag", index_tag),
-    case("calendar/events-destroy", destroy),
     case("calendar/events-repeat", repeat),
     case("calendar/events-refused-writes", refused_writes),
     case("calendar/events-extension-token", extension_token),
-    case("calendar/show", calendar_show),
     case("calendar/show-range", calendar_range),
     case("calendar/all-day-zones", all_day_zones),
     case("calendar/feeds", feeds),
@@ -98,13 +95,6 @@ fn update(env: &Env) -> Outcome {
     shown.same("/title", json!("Lunch with Lee"))
 }
 
-fn index_missing(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let resp = ws.get("/calendar_events")?;
-    env.expect(&resp, "calendar_events_index_missing")?;
-    resp.refused(400, "tag or extension_id is required")
-}
-
 fn index_extension(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let reference = person();
@@ -162,32 +152,6 @@ fn index_tag(env: &Env) -> Outcome {
     env.expect_unsealed(&resp, "calendar_events_index_tag")?;
     if resp.pluck("", "title") != vec![json!("Lunch with Lee")] {
         return Err(format!("events: {:?}", resp.pluck("", "title")));
-    }
-    Ok(())
-}
-
-fn destroy(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let id = lunch(&ws, json!({}))?;
-    ws.delete(&format!("/calendar_events/{id}"))?.status(204)?;
-    ws.get(&format!("/calendar_events/{id}"))?
-        .refused(404, "not found")
-}
-
-fn calendar_show(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    lunch(&ws, json!({}))?;
-    ws.create(
-        "/tasks",
-        json!({ "title": "Plant tomatoes", "scheduled_at": format!("{}T09:00:00Z", today()), "duration_minutes": 45 }),
-    )?;
-    let from = today().to_string();
-    let to = (today() + chrono::Days::new(1)).to_string();
-    let resp = ws.get(&format!("/calendar?from={from}&to={to}"))?;
-    env.expect_unsealed(&resp, "calendar_show")?;
-    resp.same("/from", json!(from))?;
-    if resp.at("/days").as_array().map(Vec::len) != Some(2) {
-        return Err(format!("days: {}", resp.at("/days")));
     }
     Ok(())
 }

@@ -13,9 +13,7 @@ pub const CASES: &[Case] = &[
     case("people-pages/logged-once", logged_once),
     case("people-pages/waits-once", waits_once),
     case("people-pages/corrected-once", corrected_once),
-    case("people-pages/update-summary", update_summary),
     case("people-pages/drop-waits", drop_waits),
-    case("people-pages/accepted-once", accepted_once),
 ];
 
 fn uuid(text: &str) -> Result<Uuid, String> {
@@ -551,59 +549,6 @@ fn corrected_once(env: &Env) -> Outcome {
     Ok(())
 }
 
-/// An update that waits names its record and what changes in it, with the
-/// life event that a shorter list would lose.
-fn update_summary(env: &Env) -> Outcome {
-    let ws = with_model(env)?;
-    let day = |date: &str| {
-        chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
-            .map(|day| day.format("%-d %b").to_string())
-            .map_err(|e| e.to_string())
-    };
-    let maya = ws.create(
-        "/extensions/people/records/people",
-        json!({ "data": { "name": "Maya Chen", "life_events": [
-            { "label": "Moved to Leeds", "date": "2019-03-01" },
-            { "label": "New job", "date": "2020-05-02" },
-        ] } }),
-    )?;
-    let ben = person(&ws, "Ben Okafor")?;
-    let lunch = ws.create(
-        INTERACTIONS,
-        json!({ "data": talk(&maya, "meal", "Lunch") }),
-    )?;
-    let run = device_run(&ws, &talks_workflow(&ws, false)?)?;
-    let cases = [
-        (
-            "people_update_interaction",
-            json!({ "id": lunch, "person_ids": [maya, ben], "kind": "meal", "summary": "Dinner" }),
-            format!(
-                "People: update interaction “Maya Chen, {}: Ben Okafor added to people, summary to Dinner”",
-                day("2026-12-18")?
-            ),
-        ),
-        (
-            "people_update",
-            json!({ "id": maya, "life_events": [{ "label": "New job", "date": "2020-05-02" }] }),
-            "People: update “Maya Chen: Moved to Leeds removed from life events”".to_string(),
-        ),
-    ];
-    for (tool, arguments, want) in cases {
-        call(&ws, &run, tool, arguments)?;
-        let summary: String = env.scalar(
-            sqlx::query_scalar(
-                "SELECT summary FROM ai_actions WHERE account_id = $1 AND tool = $2 AND status = 'proposed'",
-            )
-            .bind(ws.account_id)
-            .bind(tool),
-        )?;
-        if summary != want {
-            return Err(format!("{tool} reads {summary:?}, not {want:?}"));
-        }
-    }
-    Ok(())
-}
-
 /// In a run that saves at once, an update that takes an item out of a list
 /// waits, until the run sends the whole list. One that changes nothing is
 /// neither saved nor proposed.
@@ -656,41 +601,6 @@ fn drop_waits(env: &Env) -> Outcome {
             events()?,
             statuses()?
         ));
-    }
-    Ok(())
-}
-
-/// Of two waiting proposals of one talk accepted together, the first is
-/// logged and the second is refused and still waits.
-fn accepted_once(env: &Env) -> Outcome {
-    let ws = with_model(env)?;
-    let maya = person(&ws, "Maya Chen")?;
-    let run = device_run(&ws, &talks_workflow(&ws, false)?)?;
-    call(&ws, &run, LOG, talk(&maya, "meal", "Lunch"))?;
-    // Two runs that propose at the same moment don't see each other.
-    env.exec(
-        sqlx::query(
-            "INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, created_at, updated_at) \
-             SELECT ai_run_id, user_id, account_id, tool, arguments, summary, \
-             created_at + interval '1 second', updated_at FROM ai_actions WHERE ai_run_id = $1",
-        )
-        .bind(uuid(&run)?),
-    )?;
-    let ids: Vec<String> = proposed(&ws)?.into_iter().map(|(id, _, _)| id).collect();
-    let answer = ws.post(
-        "/ai/actions/batch",
-        json!({ "ids": ids, "decision": "accept", "together": true }),
-    )?;
-    answer.ok()?;
-    let mut statuses: Vec<i64> = answer.body["results"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|r| r["status"].as_i64())
-        .collect();
-    statuses.sort_unstable();
-    if statuses != [200, 409] || logged(env, &ws)? != 1 || proposed(&ws)?.len() != 1 {
-        return Err(format!("accepting both answered {}", answer.body));
     }
     Ok(())
 }

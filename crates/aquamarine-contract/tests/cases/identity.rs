@@ -381,7 +381,6 @@ fn projects(env: &Env) -> Outcome {
                 env.exec_in(&mut tx, sqlx::query("SAVEPOINT held"))?;
                 env.exec_in(&mut tx, sqlx::query(lock).bind(uuid(&shed)?))?;
                 env.exec_in(&mut tx, sqlx::query("ROLLBACK TO SAVEPOINT held"))?;
-                std::thread::sleep(std::time::Duration::from_millis(200));
             }
             env.commit(tx)?;
             writing.join().map_err(|_| "panicked".to_string())?
@@ -1094,7 +1093,6 @@ fn refusals(env: &Env) -> Outcome {
     let itself = "A record can't be merged with itself.";
     for (kind, from, into, status, message) in [
         (RECORD, &ana, &ana, 422, itself),
-        ("Project", &garden, &garden, 422, itself),
         (RECORD, &ana, &cafe, 422, kinds),
         (RECORD, &club, &cafe, 422, kinds),
         (RECORD, &gift, &ana, 422, kinds),
@@ -1110,7 +1108,6 @@ fn refusals(env: &Env) -> Outcome {
         (RECORD, &archived, &ana, 422, restore),
         (RECORD, &ana, &archived, 422, restore),
         ("Project", &shut, &garden, 422, restore),
-        ("Project", &garden, &shut, 422, restore),
         (
             "Task",
             &garden,

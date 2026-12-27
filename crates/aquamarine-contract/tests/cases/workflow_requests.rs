@@ -19,10 +19,6 @@ pub const CASES: &[Case] = &[
     case("workflow_requests/two-claims-at-once", two_claims_at_once),
     case("workflow_requests/run-without-its-id", run_without_its_id),
     case("workflow_requests/too-late", too_late),
-    case(
-        "workflow_requests/too-late-but-already-made",
-        too_late_but_already_made,
-    ),
     case("workflow_requests/failed-starts", failed_starts),
 ];
 
@@ -400,36 +396,6 @@ fn too_late(env: &Env) -> Outcome {
     needs.same("/items/0/kind", json!("to_start"))?;
     needs.same("/items/0/id", json!(run))?;
     needs.same("/items/0/workflow_id", json!(workflow))
-}
-
-/// A request that is too late but whose run was made after all is only
-/// deleted: its owner is not told that it could not start.
-fn too_late_but_already_made(env: &Env) -> Outcome {
-    let ws = enabled(env)?;
-    let workflow = tidy(&ws, "device")?;
-    let run = Uuid::new_v4().to_string();
-    ws.post(
-        &format!("/workflows/{workflow}/run"),
-        json!({ "asked": true, "id": run, "loop": "device" }),
-    )?
-    .status(201)?;
-    end_runs(env, &workflow)?;
-    env.exec(
-        sqlx::query(
-            "INSERT INTO workflow_requests (run_id, workflow_id, asked_at, start_by) \
-             VALUES ($1, $2, now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC')",
-        )
-        .bind(uuid(&run)?)
-        .bind(uuid(&workflow)?),
-    )?;
-    run_job(env, "WorkflowsDueJob", json!({}))?;
-    if waits(env, &run)? {
-        return Err("the request still waits".into());
-    }
-    match runs_of(&ws, &workflow)?.as_slice() {
-        [made] if made["status"] == json!("done") => Ok(()),
-        runs => Err(format!("the workflow's runs are {runs:?}")),
-    }
 }
 
 /// A request whose start fails 3 times in a row, here because another

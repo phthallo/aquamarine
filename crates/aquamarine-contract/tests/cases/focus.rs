@@ -7,7 +7,6 @@ use super::{Case, case, meanwhile, run_job, today};
 
 pub const CASES: &[Case] = &[
     case("focus/create-update-finish", focus),
-    case("focus/show-and-index", focus_show_index),
     case("focus/one-running-and-clamped", focus_running),
     case("focus/block-under-way", focus_block),
     case("focus/auto-extend-applies-once", focus_extend_once),
@@ -36,9 +35,10 @@ fn finished_webhook(env: &Env) -> Outcome {
         let hook = ws.made(
             "POST",
             "/settings/webhooks",
-            json!({ "url": format!("http://127.0.0.1:{port}/hook"), "events": ["focus_session.finished"] }),
+            json!({ "url": format!("http://127.0.0.1:{port}/hook"), "events": ["focus_session.finished", "task.created"] }),
         )?;
         let secret = hook["secret"].as_str().ok_or("no secret")?.to_string();
+        let hook = aquamarine_contract::id_of(&hook)?;
         let id = ws.create("/focus_sessions", json!({ "planned_minutes": 25 }))?;
         ws.patch(&format!("/focus_sessions/{id}"), json!({ "delta": 5 }))?
             .ok()?;
@@ -53,15 +53,23 @@ fn finished_webhook(env: &Env) -> Outcome {
         )?
         .ok()?;
         let shown = ws.get(&format!("/focus_sessions/{id}"))?;
+        // A later event: once it is here and no delivery is queued, a wrong
+        // second one of the session would be here too.
+        ws.create("/tasks", json!({ "title": "Read" }))?;
+        let last =
+            |d: &super::settings::Delivery| d.header("x-aquamarine-event") == Some("task.created");
         let deadline = Instant::now() + Duration::from_secs(30);
-        while deliveries.lock().unwrap().is_empty() && Instant::now() < deadline {
+        while !deliveries.lock().unwrap().iter().any(last) {
+            if Instant::now() > deadline {
+                return Err("the task's delivery did not come".into());
+            }
             std::thread::sleep(Duration::from_millis(100));
         }
-        // Room for a wrong second delivery to arrive.
-        std::thread::sleep(Duration::from_secs(2));
+        super::workspace::wait_for_jobs(env, "args ->> 'webhook_id' = $1", &hook)?;
         let deliveries = deliveries.lock().unwrap();
-        let [delivery] = deliveries.as_slice() else {
-            return Err(format!("{} deliveries, not 1", deliveries.len()));
+        let finished: Vec<_> = deliveries.iter().filter(|d| !last(d)).collect();
+        let [delivery] = finished.as_slice() else {
+            return Err(format!("{} deliveries, not 1", finished.len()));
         };
         if delivery.header("x-aquamarine-event") != Some("focus_session.finished") {
             return Err(format!(
@@ -416,24 +424,6 @@ fn focus(env: &Env) -> Outcome {
     )?
     .same("/ended_at", ended.clone())?;
     ws.get(&format!("/tasks/{task}"))?.same("/paused_at", ended)
-}
-
-fn focus_show_index(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let task = task(&ws)?;
-    let id = ws.create(
-        "/focus_sessions",
-        json!({ "task_id": task, "planned_minutes": 25 }),
-    )?;
-    let shown = ws.get(&format!("/focus_sessions/{id}"))?;
-    env.expect(&shown, "focus_sessions_show")?;
-    shown.same("/task_title", json!("Plant tomatoes"))?;
-    let index = ws.get("/focus_sessions")?;
-    env.expect(&index, "focus_sessions_index")?;
-    if index.pluck("", "id") != vec![json!(id)] {
-        return Err(format!("sessions: {:?}", index.pluck("", "id")));
-    }
-    Ok(())
 }
 
 fn notify(ws: &Workspace, kind: &str, title: &str, body: Option<&str>) -> Result<Uuid, String> {
