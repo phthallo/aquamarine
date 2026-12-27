@@ -81,15 +81,36 @@ impl Next {
     }
 }
 
-/// The session whose next run is due for the workflow `row`, read under its
-/// lock: none when no session waits, or when its plan note is gone or the
-/// server can no longer read it.
-pub(crate) async fn next(
+/// The last run of the session whose next run is due.
+pub(crate) struct Last {
+    session: Uuid,
+    /// Null when the member deleted the session's runs.
+    context: Value,
+    runs: i64,
+}
+
+impl Last {
+    /// Whether the run had `key`, `saves` or `fetches`, on.
+    pub(crate) fn on(&self, key: &str) -> bool {
+        self.context[key] == json!(true)
+    }
+
+    /// Why the next run's changes wait when this one's did.
+    pub(crate) fn wait_reason(&self) -> String {
+        self.context["wait_reason"]
+            .as_str()
+            .unwrap_or("Waits for you because the session's last run asked first.")
+            .to_string()
+    }
+}
+
+/// The last run of the session that is due for the workflow `row`, read
+/// under its lock: none when no session waits.
+pub(crate) async fn last(
     conn: &mut PgConnection,
-    account: Uuid,
     row: &PgRow,
     now: NaiveDateTime,
-) -> Result<Option<Next>, ApiError> {
+) -> Result<Option<Last>, sqlx::Error> {
     let (Some(id), Some(at)) = (
         row.try_get::<Option<Uuid>, _>("session_id")?,
         row.try_get::<Option<NaiveDateTime>, _>("session_next_at")?,
@@ -99,20 +120,32 @@ pub(crate) async fn next(
     if at > now {
         return Ok(None);
     }
-    let last: Option<(Value, i64)> = sqlx::query_as(
+    let found: Option<(Value, i64)> = sqlx::query_as(
         "SELECT context, (SELECT count(*) FROM ai_runs WHERE session_id = $1) FROM ai_runs \
          WHERE session_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1",
     )
     .bind(id)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((context, runs)) = last else {
+    let (context, runs) = found.unwrap_or_default();
+    Ok(Some(Last {
+        session: id,
+        context,
+        runs,
+    }))
+}
+
+/// The next run of the session that `last` left due: none when its plan note
+/// is gone or the server can no longer read it.
+pub(crate) async fn next(
+    conn: &mut PgConnection,
+    account: Uuid,
+    last: &Last,
+) -> Result<Option<Next>, ApiError> {
+    let Some(plan_id) = plan_of(&last.context) else {
         return Ok(None);
     };
-    let Some(plan_id) = plan_of(&context) else {
-        return Ok(None);
-    };
-    if runs >= MAX_RUNS || notes_sealed(conn, account).await? {
+    if last.runs >= MAX_RUNS || notes_sealed(conn, account).await? {
         return Ok(None);
     }
     let plan: Option<Option<String>> = sqlx::query_scalar(
@@ -126,11 +159,11 @@ pub(crate) async fn next(
         return Ok(None);
     };
     Ok(Some(Next {
-        id,
-        number: runs + 1,
+        id: last.session,
+        number: last.runs + 1,
         plan_id,
         plan: plan.unwrap_or_default().chars().take(PLAN_CHARS).collect(),
-        outside: agent::passed_on(&context),
+        outside: agent::passed_on(&last.context),
     }))
 }
 
@@ -144,8 +177,9 @@ fn plan_of(context: &Value) -> Option<Uuid> {
 /// Why a run may not call `session_continue`, from its context; none when
 /// it may. The note is plain text the server keeps, so a run that read
 /// what the server cannot (a keyed run, or a device's where notes or People
-/// are end-to-end encrypted) never writes one, and the next run gets the
-/// workflow's own reach, so a run with limited access starts none.
+/// are end-to-end encrypted) never writes one, and the next run is not
+/// limited, so a run with limited access starts none. One that is only held
+/// from saving or fetching may: `workflows::begin` holds the next one too.
 pub(crate) fn refusal(context: &Map<String, Value>, read_sealed: bool) -> Option<&'static str> {
     let on = |key: &str| context.get(key) == Some(&Value::Bool(true));
     if on("keyed") || read_sealed {

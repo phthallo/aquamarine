@@ -25,6 +25,7 @@ use crate::routes::identity;
 use crate::routes::pages::{archive_page, save_page};
 use crate::routes::settings_tags::retag_logged;
 use crate::routes::tasks::{self, Ws};
+use crate::routes::workflow_starts;
 use crate::{ApiError, reminders, tags, time};
 
 pub(crate) const NOTES_MERGE: &str = "notes_merge";
@@ -806,6 +807,7 @@ async fn merge_tags(
         .bind(from_id)
         .execute(&mut *conn)
         .await?;
+    let starts = workflow_starts::retag(conn, account, &from_name, &into_name, None).await?;
     changes.deleted("Tag", from_id);
     changes.updated("Tag", into_id);
     for (kind, id) in &tagged {
@@ -826,6 +828,7 @@ async fn merge_tags(
             "color": from.try_get::<String, _>("color")?,
         },
         "into": into_id.to_string(),
+        "starts": starts.iter().map(Uuid::to_string).collect::<Vec<_>>(),
         "taggings": pairs(&tagged),
         "added": pairs(&added),
         "texts": texts.iter().map(|t| json!({
@@ -1073,6 +1076,14 @@ async fn unmerge_tag(
         }
     }
     changes.updated("Tag", into);
+    let into_name: Option<String> = sqlx::query_scalar("SELECT name FROM tags WHERE id = $1")
+        .bind(into)
+        .fetch_optional(&mut *conn)
+        .await?;
+    if let Some(into_name) = into_name {
+        let starts = ids(&undo["starts"]);
+        workflow_starts::retag(conn, account, &into_name, name, Some(&starts)).await?;
+    }
     for text in undo["texts"].as_array().into_iter().flatten() {
         let (table, column, record_type) = match (text["table"].as_str(), text["column"].as_str()) {
             (Some("pages"), Some("body")) => ("pages", "body", "Page"),

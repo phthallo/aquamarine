@@ -234,6 +234,9 @@ pub struct WorkflowRecord {
     /// What may happen to it: `created`, `updated`, `deleted`, and
     /// `completed` for a task.
     pub actions: Vec<String>,
+    /// It has tags, so an action may also be `tagged:` and a tag's name.
+    #[serde(default)]
+    pub tagged: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extension_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

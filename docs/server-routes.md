@@ -1594,7 +1594,8 @@ extensions. Tools reuse unit 16's `workspace.rs` and `executor.rs`:
   paused as a possible loop, and those with a `call` start, each as `{id,
   name, starts: [{on_record, on_action}], may_loop, can_run}`: `starts`
   lists the change starts only, with `extension_id` and `collection` for
-  one on an extension's collection, `may_loop` is a boolean, and `can_run` is
+  one on an extension's collection and `tagged:` without the tag's name for a
+  token without `read:tags` (case `ai/workflows-tag-listed`), `may_loop` is a boolean, and `can_run` is
   true for an enabled workflow with a `call` start that is neither an
   extension's nor a device workflow. It never answers instructions. The
   app's own AI is not offered it, nor `workflows_run`, and no saved action
@@ -1825,15 +1826,16 @@ owner presses "Run now", which `GET /ai/settings` names `manual` in
 `weekdays` or day codes such as `MO,WE`, and `run_at` is `HH:MM` on the
 workspace's clock), `interval` (`every_hours`, 1 to 168), `change`
 (`on_record` is `Task`, `CalendarEvent`, `Page` or `ExtensionRecord`, and
-`on_action` is `created`, `updated` or `deleted`, or `completed` for a
-task) or `call`, which lets an outside client ask it to run (below). A
+`on_action` is `created`, `updated` or `deleted`, `completed` for a task, or
+`tagged:` and a tag's name, below) or `call`, which lets an outside client ask it to run (below). A
 change start on `ExtensionRecord` also names `extension_id` and
 `collection` (migration `20261208230000`), which a save checks an installed
 extension declares ("A start on ExtensionRecord needs the extension_id and
 collection of an installed extension"); the app's own extension is not one.
 Once the extension is uninstalled or no longer declares the collection, the
 start answers `missing: true`, starts nothing and reads no changes, and works
-again if the collection comes back; every start answers `missing`. The fields a kind
+again if the collection comes back; every start answers `missing`, and one
+on a deleted tag answers true too. The fields a kind
 does not use are saved as null, and the same start twice is refused.
 `POST` and `PATCH` take `starts` as a whole list; the former fields
 `trigger`, `days`, `run_at`, `every_hours`, `on_record` and `on_action` are
@@ -1854,7 +1856,8 @@ declares a workflow's one start with `trigger` and that kind's fields
 (`trigger: "call"` is refused: only the member opens a workflow to outside
 clients), and its member may change only a schedule start's `run_at`. `GET
 /ai/settings` also answers `workflow_blocks`: `records`, each `{record,
-label, actions, sealed}`, then one `ExtensionRecord` entry per collection
+label, actions, tagged, sealed}`, where `tagged` says that `tagged:<tag>` is
+an action too, then one `ExtensionRecord` entry per collection
 of each installed extension (by extension name, then collection name) with
 `extension_id`, `collection`, a `label` of the schema's `title` or the
 collection's name followed by the extension's name in brackets, and, unless
@@ -1994,7 +1997,30 @@ extension record (REST, MCP, the app's AI and its undo) goes through
 of a collection to end-to-end encryption, which update a live row. `finished` is true for an update that finished the
 record, such as a task's status moving to done; such a row is what a
 `completed` start reads, and its `action` stays `updated`. No save path
-calls the workflows: the job reads the table. A workflow keeps the id of the
+calls the workflows: the job reads the table. `added_tags` (migration
+`20261227030000`) holds the ids of the tags a change put on a record that did
+not have them, which `tags::replace` notes, and for an `agent` row with such
+tags `run_id` is the AI run that made it. A start on `tagged:<tag>`
+(`tag_matches`) reads the created and updated rows that added its tag, when
+the record still has the tag and no later row added it again. It is one
+string, not a field of its own, so that an older app sends it back whole. It
+reads `agent` rows too, unlike the other starts, except those of the
+workflow's own runs. An undo, which has no run, logs no added tag. Such a row is
+read as written by the run's member, with the scopes the run was held to
+(`context.held_scopes`, which every limited run and every run of an
+extension's workflow keeps: the limit's within the extension's), so another
+member's, an extension's and a limited run start a limited run. A run of a
+workflow also passes on its `fetches` and `saves`: the run its tag starts has
+either only when both had it (`Allows`; cases `ai/workflows-tag-reach`,
+`ai/workflows-tag-allows`). A session's next run likewise has either only when
+its last run had (`workflow_sessions::Last`; case `ai/workflows-tag-session`). A sync's row that adds the tag is no echo. A rename of the tag
+and a merge into another change the starts on it (`workflow_starts::retag`)
+and add no tag, and the undo of a merge puts them back; a proposal's start
+stays as its client sent it (case `ai/workflows-tag-proposal`). A new
+workflow makes a tag that does not exist yet, as for the `tag` condition; a
+save of an existing one answers 422 for it, so that a form or a version from
+before a rename does not make the old tag again (cases
+`ai/workflows-tag-starts`, `ai/workflows-tag-old-save`). A workflow keeps the id of the
 newest change it has read in two cursors for all its change starts
 (`Writers`): `last_change_id` for the changes of the owner's own full
 sessions and of the server, and `last_client_change_id` (migration
@@ -2013,16 +2039,18 @@ not waited for), so each minute's probe scans only what is new.
 Each minute, after the due workflows, the job finds with one query the
 enabled workflows that have an unread change matching one of their change
 starts whose origin is not `agent` (the partial index
-`index_changes_on_trigger` holds no `agent` rows). A change the app's own AI
-made therefore never starts a workflow, which is why two workflows cannot
-start each other. For each workflow found it reads up to 500 such rows,
+`index_changes_on_trigger` holds no `agent` rows), or that added a tag one of
+them waits for (`index_changes_on_added_tags`). A change the app's own AI
+made therefore starts a workflow only by a tag it adds, and only so can two
+workflows start each other. For each workflow found it reads up to 500 such rows,
 oldest first, until they name 50 different records, and starts one run for
 them. The run's prompt is the instructions followed by a note and a
 `<changed_records>` block with one line per record, `<kind> <id> <action>`,
 where an extension record's kind is `ExtensionRecord:<extension>/<collection>`,
 each record once with its last action, `deleted` once it was deleted. A
 task's completion reads `completed` when the workflow has that start, and
-`updated` otherwise. A `sync` row is left out when any change that is not a
+`updated` otherwise, and a record that got the tag `tagged`, without the
+tag's name. A `sync` row is left out when any change that is not a
 `sync` row was made to the same record no more than 10 minutes before it: a
 task or event changed here, by anyone, is pushed to the provider and pulled
 back, sometimes more than once (case `ai/workflows-sync-echo`). A change really made at the
@@ -2302,7 +2330,8 @@ Change starts limited to the writer's reach (`reach_of`, `batch`, `begin`,
   gets `context.saves` false and `context.wait_reason` "Waits for
   you because <client> started this run with limited access.", where
   <client> is the asking client's name, the limited writer's shown name
-  ("A client" for an MCP change with no writer) or the provider's name.
+  ("A client" for an MCP change with no writer, "a tag from another AI run"
+  for a run's tag) or the provider's name.
   `agent::propose` copies it into each change's `ai_actions.wait_reason`,
   so the agent loop, a fixed step, a resumed run and `auto_apply_sql`,
   which all read `context.saves`, ask first (case
@@ -2360,7 +2389,10 @@ MCP for a full token too. `GET /workflows` still refuses the token, and
   the answer one naming a tag that does gets. The answers to the proposer
   carry `missing: false` on every start and `conditions_gone: []`. The
   member's review save looks everything up and refuses with the usual
-  sentence, e.g. "There is no tag named <tag> in this workspace". A
+  sentence, except that it makes a tag that is not there, as a new workflow
+  does. So the member too is answered `missing: false` and no
+  `conditions_gone` for a proposal's tag, and a waiting proposal is no saved
+  workflow that names it (case `ai/workflows-tag-proposal`). A
   `propose:workflows` token reads nothing else: `GET /ai/settings`,
   `/settings/tags` and `/extensions` answer 403.
 - Saved with `enabled` false, `proposed_by` the token's name (as
@@ -2597,7 +2629,7 @@ or `notes_append` where notes are end-to-end encrypted waits for a device with
 whose tool failed ends `failed` with the tool's error; every other run ends
 `done`, with a reply that says whether the change was made or waits. An AI
 run's rule for what it saves at once is unchanged. What a fixed step saves is
-logged with origin `agent`, so it starts no workflow.
+logged with origin `agent`, so it starts no workflow but by a tag it adds.
 
 - [x] GET /api/v1/workflows (an extension's workflow carries `device_context`: `{ extension, notes, people, collections }`, where `collections` lists the `[extension_id, collection]` pairs its tools reach, the only collections a key copy for it wraps)
 - [x] GET /api/v1/workflows/tools

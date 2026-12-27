@@ -12,6 +12,7 @@ use uuid::Uuid;
 use super::identity::TAGGING_SHOWN;
 use super::pages::{like_escape, text};
 use super::projects::COLORS;
+use super::workflow_starts;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params, Patch};
@@ -192,6 +193,7 @@ async fn update_once(
             }
             Err(e) => return Err(e.into()),
         }
+        workflow_starts::retag(&mut tx, ctx.account.id, &before.name, &name, None).await?;
     }
     changes.updated("Tag", tag_id);
     let events = changes.save(&mut tx).await?;

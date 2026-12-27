@@ -153,6 +153,15 @@ fn merge_undo(env: &Env) -> Outcome {
         json!(ids(&ws.get(PEOPLE)?)),
         json!([kept.clone()]),
     )?;
+    // A workflow that starts on "climbing" has seen it on the hidden person.
+    let started: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT count(*) FROM changes WHERE record_id = $1 AND action = 'updated' \
+             AND added_tags IS NOT NULL",
+        )
+        .bind(Uuid::parse_str(&kept).map_err(|e| e.to_string())?),
+    )?;
+    expect("changes that add a tag", json!(started), json!(0))?;
     // At rest, what Undo needs is encrypted.
     let data: String = env.scalar(
         sqlx::query_scalar("SELECT data FROM record_merges WHERE id = $1")
