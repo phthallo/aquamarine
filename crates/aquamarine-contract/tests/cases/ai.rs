@@ -21392,11 +21392,11 @@ fn workflow_key_after_read(env: &Env) -> Outcome {
         let answers: Vec<&'static str> = [
             // One turn after another: a search and a save before the read
             // go ahead, the same after it do not.
-            calls(vec![search("s1", "MARK-BEFORE"), task("t1", "MARK-EARLY")]),
+            calls(vec![search("s1", "MARK-BEFORE"), task("t1", "MARKEARLY")]),
             calls(vec![read("r1")]),
             calls(vec![
                 search("s2", "MARK-AFTER"),
-                task("t2", "MARK-LATE"),
+                task("t2", "MARKLATE"),
                 call(
                     "a1",
                     "notes_append",
@@ -21408,7 +21408,7 @@ fn workflow_key_after_read(env: &Env) -> Outcome {
             // The search and the save come before the read in one turn.
             calls(vec![
                 search("s3", "MARK-SAME"),
-                task("t3", "MARK-SAME-TASK"),
+                task("t3", "MARKSAMETASK"),
                 read("r2"),
             ]),
             done.clone(),
@@ -21416,8 +21416,8 @@ fn workflow_key_after_read(env: &Env) -> Outcome {
             calls(vec![read("r3")]),
             calls(vec![
                 search("s4", "MARK-PERMITTED"),
-                task("t4", "MARK-ALLOWED"),
-                task("t5", "MARK-ALLOWED-TOO"),
+                task("t4", "MARKALLOWED"),
+                task("t5", "MARKALLOWEDTOO"),
                 call(
                     "a2",
                     "notes_append",
@@ -21519,7 +21519,7 @@ fn workflow_key_after_read(env: &Env) -> Outcome {
         if !notified(ws, &ws.token, "workflow_notice")?.is_empty() {
             return Err("a notification was sent after the read, without the permission".into());
         }
-        first.same("/actions/1/arguments/title", json!("MARK-LATE"))?;
+        first.same("/actions/1/arguments/title", json!("MARKLATE"))?;
         let lines = searched()?;
         if lines.len() != 1 || !lines[0].contains("MARK-BEFORE") {
             return Err(format!("the search host was sent {lines:?}"));

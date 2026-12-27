@@ -37,6 +37,7 @@ pub(crate) mod meeting_notes;
 pub(crate) mod member_questions;
 pub(crate) mod merges;
 pub(crate) mod moved_dates;
+mod near_tasks;
 pub(crate) mod oauth;
 pub mod onboarding;
 pub mod people;

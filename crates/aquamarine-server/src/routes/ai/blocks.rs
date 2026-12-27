@@ -24,6 +24,8 @@ pub(super) const SUGGEST_ACTIONS: &str = "suggest_actions";
 pub(super) const JOURNAL_NOTE: &str = "journal_note";
 pub(super) const NOT_JOURNAL: &str = "not_journal";
 pub(super) const SUGGEST_FILING: &str = "suggest_filing";
+/// The open tasks that covered what an entry asked for.
+pub(super) const COVERED: &str = "covered";
 pub(super) const START_WORKFLOW: &str = "start_workflow";
 const WORKFLOW: &str = "workflow";
 const WORKFLOW_NAME_LIMIT: usize = 100;
@@ -892,7 +894,7 @@ async fn store(
 
 /// The answer in order: the reply, the follow-up buttons, so that a long list
 /// doesn't push them out of view, a search-first answer's sources, the record
-/// lists, a capture run's journal, workflow, filing and link blocks, the
+/// lists, a capture run's journal, covered tasks, workflow, filing and link blocks, the
 /// proposed changes (shown from the run's actions) and a suggested browser
 /// task. The buttons come last when there are changes or a question to decide
 /// on first. `searched_first`: a finished search-first run, whose reply says
@@ -942,6 +944,7 @@ pub(super) fn answer(
     }
     out.extend(of("records"));
     out.extend(of("journal"));
+    out.extend(of(COVERED));
     out.extend(of(NOT_JOURNAL));
     out.extend(of(WORKFLOW));
     out.extend(of("filing"));
