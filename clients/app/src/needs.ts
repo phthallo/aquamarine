@@ -348,7 +348,7 @@ const [remote, setRemote] = createSignal<Remote>({ generation: -1, items: [], pa
 let asked = 0;
 let shown = 0;
 let changes: { asked: number; make: (all: Remote) => Remote }[] = [];
-function change(make: (all: Remote) => Remote) {
+export function change(make: (all: Remote) => Remote) {
   changes.push({ asked, make });
   setRemote(make);
 }

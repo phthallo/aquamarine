@@ -16,7 +16,7 @@ beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "exte
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null }));
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
-const button = (root: ParentNode, text: string) => [...root.querySelectorAll("button")].find((b) => b.textContent === text)!;
+const button = (root: ParentNode, text: string) => [...root.querySelectorAll("button")].find((b) => b.textContent === text || b.getAttribute("aria-label") === text)!;
 
 async function openTab(store: Store, tab: string) {
   const el = settingsScreen(store, tab).el;

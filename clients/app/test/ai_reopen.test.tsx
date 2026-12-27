@@ -941,6 +941,47 @@ describe("Today's write box", () => {
     await vi.waitFor(() => expect(document.querySelector(".tray-entry .tray-reply")?.textContent).toContain("AssamNice."));
   });
 
+  it("shows a question in the box's conversation with its answers and not in Needs you, until the conversation is closed", async () => {
+    const style = document.createElement("style");
+    style.textContent = "[hidden] { display: none; } .today-timeline { display: grid; }";
+    document.head.append(style);
+    onTestFinished(() => style.remove());
+    const w = start();
+    // A workflow's question, which no conversation here has.
+    w.server.state.needs.push({ kind: "question", id: "q1", at: new Date().toISOString(), workflow_name: "Garden", question: { text: "Which bed?", options: ["Front"] }, conversation_id: "q1" });
+    await w.load("today");
+    await found("[data-question=q1]");
+    await press("Ask AI");
+    type(box(), "ask me something");
+    await vi.waitFor(() => expect(w.asked).toHaveLength(1));
+    const question = { text: "Tea or coffee?", options: ["Tea", "Coffee"] };
+    w.finish("r1", "Tea or coffee?", question);
+    w.server.state.needs.unshift({ kind: "question", id: "r1", at: new Date().toISOString(), workflow_name: null, question, conversation_id: "r1" });
+    await vi.waitFor(() => expect(labelled("Tea", answer()!)).toBeDefined());
+    const count = () => document.querySelector("#today-needs-title .count")?.textContent;
+    const held = () => [...document.querySelectorAll<HTMLElement>("[data-question]")].map((c) => c.dataset.question);
+    await vi.waitFor(() => expect(count()).toBe("1"));
+    expect(held()).toEqual(["q1"]);
+    expect(document.querySelector(".ai-answer .ai-to-rows")).toBeNull();
+    expect(document.activeElement).toBe(box());
+
+    await press("Close", () => answer()!);
+    await vi.waitFor(() => expect(held()).toEqual(["r1", "q1"]));
+    expect(count()).toBe("2");
+
+    // Its Reply opens the conversation, which has the question again.
+    vi.setSystemTime(Date.now() + 2000);
+    fireEvent.click(labelled("Reply", document.querySelector<HTMLElement>("[data-question=r1]")!)!);
+    const chat = await found(".ai-chat");
+    await vi.waitFor(() => expect(labelled("Tea", chat)).toBeDefined());
+    await vi.waitFor(() => expect(held()).toEqual(["q1"]));
+    await vi.waitFor(() => expect(document.activeElement).toBe(chat.querySelector("textarea")));
+    // The reply goes to the question above the field, not to the other one.
+    type(chat.querySelector("textarea")!, "Neither");
+    await vi.waitFor(() => expect(said(w)[1]).toEqual(["Neither", "r1"]));
+    expect(held()).toEqual(["q1"]);
+  });
+
   it("shows a long conversation by its latest messages, with the earlier ones a click away", async () => {
     const w = start();
     await w.load("today");

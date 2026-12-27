@@ -162,7 +162,7 @@ describe("the AI beside what it is about, on a wide window", () => {
     const prompts = () => [...document.querySelectorAll(".ai-chat .ai-prompt")].map((p) => p.textContent);
     type(pill, "split it up");
     await vi.waitFor(() => expect(cards()[0]?.querySelector(".ai-stop")).toBeNull());
-    fireEvent.click(await vi.waitFor(() => button(cards()[0]!, "Open in AI") ?? Promise.reject(new Error("no Open in AI"))));
+    fireEvent.click(button(cards()[0]!, "Open in AI"));
     await vi.waitFor(() => expect(prompts()).toEqual(["split it up"]));
     expect(cards()).toEqual([]);
     await vi.waitFor(() => expect(document.activeElement).toBe(chats()[0]!.querySelector("textarea")));
