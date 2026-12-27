@@ -6778,6 +6778,11 @@ pub(super) fn cut_memory(text: &str) -> Option<String> {
     })
 }
 
+/// Whether a run is sent all of a memory note with this text.
+pub(super) fn memory_holds(text: &str) -> bool {
+    RECORD_LINK.replace_all(text, "$1").chars().count() <= MEMORY_LIMIT
+}
+
 /// Whether `account` has one member. Pages record no author, so a
 /// workspace with more than one has no memory note: any of them could
 /// write it.

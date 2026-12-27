@@ -142,6 +142,9 @@ export function fakeServer(options = {}) {
   const state = {
     /** @type {Record<string, any>} */
     keepers: {},
+    // Answers to questions about the member, by question, as routes/ai/member_questions.rs keeps them.
+    memberAnswers: /** @type {Record<string, string>} */ ({}),
+    memoryFull: options.memoryFull === true,
     signIn: { github: true, email: true, ...(options.signIn || {}) },
     // GET /settings/sign_in_methods.
     signInMethods: options.signInMethods || null,
@@ -1107,6 +1110,14 @@ export function fakeServer(options = {}) {
     if (path === "/needs" && method === "GET") {
       const items = state.needs.filter((n) => !putOff(`${needKind[/** @type {keyof typeof needKind} */ (n.kind)]}:${n.id}`));
       return json({ count: items.length, items, next: null, snoozed: Object.entries(state.snoozed).map(([key, back_on]) => ({ key, back_on })), ...(state.leftOff && { left_off: state.leftOff }) });
+    }
+    const aboutOf = path.match(/^\/member_questions\/([^/]+)\/answer$/);
+    if (aboutOf) {
+      const [, id] = aboutOf;
+      if (state.memoryFull) return json({ error: "Your Memory note is full.", code: "no_room", page: "m1" }, 409);
+      state.memberAnswers[id] = body.text;
+      state.needs = state.needs.filter((/** @type {any} */ n) => n.id !== id);
+      return json({ saved_to: "Memory" });
     }
     const snoozeOf = path.match(/^\/needs\/snoozes\/(.+)$/);
     if (snoozeOf) {

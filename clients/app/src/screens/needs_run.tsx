@@ -133,7 +133,7 @@ export function canPutOff(store: Store, key: string): boolean {
       const end = action.booking ? eventTimes(store, action).end : null;
       return !end || end.getTime() > start;
     }
-    case "question": return lasts(remoteQuestions(store).find((q) => laterKey.question(q.id) === key)?.at
+    case "question": return !remoteQuestions(store).some((q) => q.gone && laterKey.question(q.id) === key) && lasts(remoteQuestions(store).find((q) => laterKey.question(q.id) === key)?.at
       ?? openQuestions(store).find((run) => laterKey.question(run.id) === key)?.created_at);
     case "start": return lasts(workflowsToStart(store).find((w) => laterKey.start(w) === key)?.at);
     case "ask": return !onlyHere(store);

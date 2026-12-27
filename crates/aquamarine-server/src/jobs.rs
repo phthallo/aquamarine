@@ -54,6 +54,10 @@ pub(crate) const INSTANCE_STATS: &str = "InstanceStatsJob";
 pub(crate) const BROWSER_TURN: &str = "BrowserTurnJob";
 /// Not from Rails: ends the browser tasks whose time is up.
 pub(crate) const BROWSER_DUE: &str = "BrowserDueJob";
+/// Not from Rails: queues a look for a question about each member who is due.
+pub(crate) const MEMBER_QUESTIONS_DUE: &str = "MemberQuestionsDueJob";
+/// Not from Rails: looks for one question about a member.
+pub(crate) const MEMBER_QUESTION: &str = "MemberQuestionJob";
 /// `deliver_later` of each mailer method.
 pub(crate) const MAGIC_LINK_MAIL: &str = "MagicLinkMailer#sign_in";
 pub(crate) const INVITATION_MAIL: &str = "InvitationMailer#invite";
@@ -106,6 +110,8 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         INSTANCE_STATS => boxed(|| crate::instance_stats::nightly(pool)),
         BROWSER_TURN => boxed(|| ai::browser::perform(pool, args)),
         BROWSER_DUE => boxed(|| ai::browser::sweep(pool)),
+        MEMBER_QUESTIONS_DUE => boxed(|| ai::member_questions::queue_due(pool)),
+        MEMBER_QUESTION => boxed(|| ai::member_questions::ask(pool, args)),
         MAGIC_LINK_MAIL | INVITATION_MAIL | DAILY_REPORT_MAIL | WEEKLY_REPORT_MAIL => {
             boxed(|| mailer::deliver(pool, kind, args))
         }

@@ -34,6 +34,7 @@ pub(crate) mod left_off;
 mod mail;
 mod mcp;
 pub(crate) mod meeting_notes;
+pub(crate) mod member_questions;
 pub(crate) mod merges;
 pub(crate) mod moved_dates;
 pub(crate) mod oauth;
@@ -86,6 +87,7 @@ pub fn router() -> Router<AppState> {
         .merge(runs::router())
         .merge(actions::router())
         .merge(left_off::router())
+        .merge(member_questions::router())
         .merge(browser::router())
         .merge(ask::router())
         .merge(suggestions::router())
