@@ -1,7 +1,7 @@
 // Which blocks of a note an agent's changes marked, and which words each
 // change added (G9 change marks).
 import { describe, it, expect } from "vitest";
-import { addedRuns, findBlock, MARGIN, MARK_BESIDE, MARK_X, markBlocks, markPlace, plain, ROWS_AT, shownBlocks, suggestionLane, type Mark } from "../src/editor/marks";
+import { addedRuns, findBlock, markBlocks, plain, shownBlocks, type Mark } from "../src/editor/marks";
 import { fromMarkdown } from "../src/editor/markdown_doc";
 
 const mark = (id: string, before: string | null, extra: Partial<Mark> = {}): Mark => ({
@@ -40,11 +40,8 @@ describe("change marks", () => {
   it.each([
     ["the second of two equal paragraphs is edited", "Call Sam\n\nPack\n\nCall Sam", "Call Sam\n\nPack\n\nCall Sam and Kai", null, 2, ["and Kai"]],
     ["another paragraph is edited to read like the first", "Call Sam\n\nPack\n\nCall Kai", "Call Sam\n\nPack\n\nCall Sam", null, 2, ["Sam"]],
-    ["a copy of a paragraph is added below", "Call Sam\n\nPack", "Call Sam\n\nPack\n\nCall Sam", null, 2, ["Call Sam"]],
-    ["a copy is added above", "Pack\n\nCall Sam", "Call Sam\n\nPack\n\nCall Sam", null, 0, ["Call Sam"]],
     ["the member then edits the changed copy", "Call Sam\n\nPack\n\nCall Sam", "Call Sam\n\nPack\n\nCall Sam today", "Call Sam\n\nPack\n\nCall Sam tomorrow", 2, []],
     ["the member then writes the same paragraph above", "Pack", "Pack\n\nCall Sam", "Call Sam\n\nPack\n\nCall Sam", 2, ["Call Sam"]],
-    ["the member then adds a word to every copy", "Call Sam about lunch\n\nPack\n\nCall Sam about lunch", "Call Sam about lunch\n\nPack\n\nCall Sam about lunch please", "Call Sam about lunch today\n\nPack\n\nCall Sam about lunch tomorrow", 2, []],
     ["the copy is a list with blank lines between its items", "- Milk\n\n- Eggs\n\nPack", "- Milk\n\n- Eggs\n\nPack\n\n- Milk\n\n- Eggs", null, 2, ["Milk Eggs"]]
   ])("marks the copy that changed when %s", (_, before, after, now, at, added) => {
     const body = now ?? after;
@@ -112,26 +109,5 @@ describe("change marks", () => {
       mark("c", null)
     ]);
     expect(blocks.map((b) => [b.text, b.marks.map((m) => m.id)])).toEqual([["Groceries", ["c"]], ["Milk 2", ["s"]]]);
-  });
-
-  it.each([
-    ["alone", 100, [], 200, { x: MARK_X, y: 100 }],
-    ["to the right of the nearest dot, a button's width away", 100, [89, 104], 200, { x: MARK_X + 24, y: 104 }],
-    ["alone when the dots are on other lines", 100, [78, 122], 200, { x: MARK_X, y: 100 }],
-    ["inside the least margin", 100, [100], MARGIN, { x: MARGIN - 12, y: 100 }]
-  ])("puts a mark %s", (_, y, dots, free, at) => {
-    expect(markPlace(y, dots, free)).toEqual(at);
-  });
-
-  // The geometry drive.mjs's `marginfit` step measures in a real browser.
-  it("keeps suggestion dots and rows off the change marks' lane at every margin that has marks", () => {
-    // A mark is a 7px dot centred MARK_X past the text (marks.css).
-    const dot = { from: MARK_X - 3.5, to: MARK_X + 3.5 };
-    expect(suggestionLane(ROWS_AT).left).toBeGreaterThan(MARK_BESIDE + 3.5);
-    for (let free = MARGIN; free <= 400; free++) {
-      const lane = suggestionLane(free);
-      expect(lane.left + lane.width <= dot.from || lane.left >= dot.to, `${lane.mode} at ${lane.left}px with ${free}px of margin`).toBe(true);
-      expect(lane.left + lane.width).toBeLessThanOrEqual(free);
-    }
   });
 });

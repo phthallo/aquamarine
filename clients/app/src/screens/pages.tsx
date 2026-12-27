@@ -297,7 +297,7 @@ export function PageView(props: PageViewProps) {
 // state written out only while a save is held back or has failed. Editing
 // and saving happen on every pause in typing, so they stay in the tooltip.
 // `by`: the other member who made that edit, in a shared workspace.
-export function NoteStatus(props: { edited: string | null | undefined; by?: string | null | undefined; state: string }) {
+function NoteStatus(props: { edited: string | null | undefined; by?: string | null | undefined; state: string }) {
   const showsState = () => !["", "Saved", "Editing", "Saving"].includes(props.state);
   const by = () => (props.by ? ` by ${props.by}` : "");
   const detail = () => [props.edited && `Edited ${fmtRelative(props.edited, "long")}${by()}`, props.state].filter(Boolean).join(" · ");

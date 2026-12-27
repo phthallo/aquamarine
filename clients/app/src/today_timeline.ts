@@ -217,7 +217,7 @@ export function pastDay(input: { events: CalendarEvent[]; scheduled: Task[]; don
 export function questions(overdue: Task[], unscheduled: Task[], now: number, dismissed: ReadonlySet<string>, took: Task[] = []): Question[] {
   const out: Question[] = overdue.filter((t) => !dismissed.has(t.id)).map((task) => ({ kind: "overdue", task }));
   for (const task of took) if (!dismissed.has(task.id)) out.push({ kind: "took", task, planned: task.estimated_minutes! });
-  const stale = nextQuestion([], unscheduled, now, dismissed);
+  const stale = nextQuestion(unscheduled, now, dismissed);
   if (stale) out.push(stale);
   return out;
 }
@@ -245,11 +245,8 @@ export type Question =
   | { kind: "took"; task: Task; planned: number }
   | { kind: "stale"; task: Task; weeks: number };
 
-// One thing to ask at a time: an overdue task, else the task with no
-// deadline that has waited longest past the stale limit.
-export function nextQuestion(overdue: Task[], unscheduled: Task[], now: number, dismissed: ReadonlySet<string>): Question | null {
-  const late = overdue.find((t) => !dismissed.has(t.id));
-  if (late) return { kind: "overdue", task: late };
+// The task with no deadline that has waited longest past the stale limit.
+export function nextQuestion(unscheduled: Task[], now: number, dismissed: ReadonlySet<string>): Question | null {
   const waited = (t: Task) => now - Date.parse(t.updated_at || t.created_at || "");
   const stale = unscheduled
     .filter((t) => !t.due_on && !dismissed.has(t.id) && waited(t) >= STALE_DAYS * 24 * 60 * MINUTE)

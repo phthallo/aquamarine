@@ -137,17 +137,12 @@ describe("today timeline", () => {
 
 describe("today question", () => {
   const now = Date.parse("2026-11-03T12:00:00Z");
-  it("asks about an overdue task before a stale one, skipping answered ones", () => {
-    const stale = task("stale", { created_at: "2026-09-01T00:00:00Z" });
-    expect(nextQuestion([task("late")], [stale], now, new Set())).toMatchObject({ kind: "overdue", task: { id: "late" } });
-    expect(nextQuestion([task("late")], [stale], now, new Set(["late"]))).toMatchObject({ kind: "stale", task: { id: "stale" }, weeks: 9 });
-  });
 
   it("asks only about tasks without a due date untouched for four weeks", () => {
     const recent = task("recent", { created_at: "2026-10-20T00:00:00Z" });
     const dated = task("dated", { created_at: "2026-01-01T00:00:00Z", due_on: "2026-12-20" });
     const touched = task("touched", { created_at: "2026-01-01T00:00:00Z", updated_at: "2026-11-01T00:00:00Z" });
-    expect(nextQuestion([], [recent, dated, touched], now, new Set())).toBeNull();
+    expect(nextQuestion([recent, dated, touched], now, new Set())).toBeNull();
   });
 
   it("pages every overdue task, then the stale one, leaving out answered ones", () => {

@@ -43,22 +43,6 @@ async function mount(readOnly = false) {
 const row = (host: HTMLElement, id: string) => host.querySelector<HTMLElement>(`[data-node="${id}"]`)!;
 
 describe("canvas card list", () => {
-  it("lists the cards in reading order, with a group as a heading before its cards", async () => {
-    const { host } = await mount();
-    const rows = [...host.querySelectorAll<HTMLElement>(".canvas-list-item")];
-    expect(rows.map((r) => r.dataset.node)).toEqual(["first", "note", "group", "site", "task", "bad", "gone"]);
-    expect(host.querySelector("h3")?.textContent).toBe("Later");
-  });
-
-  it("draws each card as the surface does: Markdown rendered, a task with its checkbox", async () => {
-    const { host } = await mount();
-    expect(row(host, "first").querySelector(".card-prose h1")?.textContent).toBe("Paint");
-    expect(row(host, "first").textContent).not.toContain("#");
-    expect(row(host, "task").querySelector(".card-check")?.getAttribute("aria-label")).toBe("Mark ‘Buy milk’ done");
-    expect(row(host, "task").textContent).not.toContain("aquamarine:");
-    expect(host.querySelector("textarea")).toBeNull();
-  });
-
   it("edits a text card on a tap with the surface's editor, saving without moving cards or dropping connections", async () => {
     // jsdom has no layout; the editor measures the caret after a paste.
     const range = Range.prototype as unknown as { getClientRects?: () => DOMRect[]; getBoundingClientRect?: () => DOMRect };

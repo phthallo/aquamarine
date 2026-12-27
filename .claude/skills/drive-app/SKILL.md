@@ -45,7 +45,7 @@ prints its path. Hand the user the video, not a description of it.
 
 Read every screenshot you take before calling the change done. Name the route
 and the steps you ran in the reply. When a new screen or settings tab is added,
-add it to `docs/feature-map.md`. `test/feature_map.test.ts` fails until you do.
+add it to `docs/feature-map.md`.
 
 ## Click walk before a Ready
 

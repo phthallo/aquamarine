@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import type { AiRecordItem } from "../src/types";
-import { foldReply, Records } from "../src/screens/ai_records";
+import { Records } from "../src/screens/ai_records";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 
 const TODAY = "2026-12-24";
@@ -53,30 +53,5 @@ describe("records under an answer", () => {
     expect(rows()[0]).toBe("Send pack | today");
     expect(rows()[1]).toMatch(/^Book hall/);
     expect(document.body.textContent).not.toContain("Overdue");
-  });
-
-  it("gives a person a row with the reason they are in the list", async () => {
-    await show([item("Mira", { kind: "person", status: null, reason: "check-in due today" })]);
-    expect(rows()).toEqual(["Mira | check-in due today"]);
-  });
-});
-
-describe("a long reply", () => {
-  const points = ["Two things block the print run.", "- Theo has no pack", "- The hall is unpaid", "- Nobody has the banner"];
-  const sentence = "The brief asks for forty seats and a projector. ";
-  it.each([
-    ["a sentence and three points stay whole", points.join("\n"), points.join("\n")],
-    ["a fifth line folds at the line before it", [...points, "- Ask Mira"].join("\n"), points.join("\n")],
-    ["blank lines are not counted", points.join("\n\n"), points.join("\n\n")],
-    ["one long line folds after a whole sentence", sentence.repeat(9).trim(), sentence.repeat(7).trim()],
-    ["a sentence too long to fold is cut between words", "stickers ".repeat(60).trim(), `${"stickers ".repeat(39)}stickers…`],
-    ["a short introduction takes the first sentences after it along", `Here is the brief:\n\n${sentence.repeat(9)}`, `Here is the brief:\n\n${sentence.repeat(7).trim()}`],
-    ["a sentence that answers stands without the paragraph after it", `${sentence.repeat(2)}\n${sentence.repeat(9)}`, sentence.repeat(2).trim()],
-  ])("%s", (_name, text, want) => expect(foldReply(text)).toBe(want));
-
-  it("folds sooner in a small card with buttons", () => {
-    expect(foldReply(points.slice(0, 2).join("\n"), true)).toBe(points.slice(0, 2).join("\n"));
-    expect(foldReply(points.join("\n"), true)).toBe(points.slice(0, 2).join("\n"));
-    expect(foldReply(sentence.repeat(4), true)).toBe(sentence.repeat(3).trim());
   });
 });

@@ -219,7 +219,7 @@ function wrapRuns(lines: Run[][], width: number, max: number, measure: (s: strin
 const hostOf = (url: string) => { try { return new URL(url).host || url; } catch { return url; } };
 const isTaskRecord = (record: string) => /^aquamarine\/task-/.test(record);
 
-export interface ExportOptions {
+interface ExportOptions {
   // True for a file card whose note or file is gone, drawn dashed and muted.
   missing?: (node: FileNode) => boolean;
 }

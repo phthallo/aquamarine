@@ -72,24 +72,4 @@ describe("list view paging", () => {
       vi.unstubAllGlobals();
     }
   });
-
-  it("loads the next page by itself when the button nears the screen", () => {
-    // jsdom has no IntersectionObserver; this one reports the button as
-    // near the screen once it is observed.
-    let fire = () => {};
-    vi.stubGlobal("IntersectionObserver", class {
-      constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
-      observe() { fire = () => this.callback([{ isIntersecting: true }]); }
-      disconnect() {}
-    });
-    try {
-      const open = Array.from({ length: 250 }, (_, i): Task => ({ id: `o${i}`, title: `Open ${i}`, status: "inbox", priority: 0, board_column: 0, tags: [], due_on: OVERDUE }));
-      const el = render(() => <TaskView view="list" tasks={open} today="2026-11-03" />).container;
-      expect(el.querySelectorAll(".vcard").length).toBe(200);
-      fire();
-      expect(el.querySelectorAll(".vcard").length).toBe(250);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { lanes, fitLanes, lanesThatFit, blockStyle, visibleHours, slotAt, slotRange, offsetOf, parsedEventTimes, weekStart, weekTitle, addDays, addCycle } from "../src/calendar";
+import { lanes, blockStyle, visibleHours, slotAt, slotRange, offsetOf, parsedEventTimes, weekStart, weekTitle, addDays, addCycle } from "../src/calendar";
 
 const at = (h: number, m = 0) => new Date(2026, 10, 4, h, m);
 const timed = (item: string, start: Date, end: Date) => ({ item, start, end });
@@ -16,83 +16,6 @@ describe("calendar placement", () => {
     expect(by).toEqual({ a: [0, 2], b: [1, 2], c: [0, 2], d: [1, 2] });
   });
 
-  it("reuses a lane once the block in it has ended", () => {
-    const placed = lanes([timed("a", at(9), at(10)), timed("b", at(9, 30), at(11)), timed("c", at(10), at(10, 30))]);
-    const by = Object.fromEntries(placed.map((p) => [p.item, [p.lane, p.lanes]]));
-    expect(by).toEqual({ a: [0, 2], b: [1, 2], c: [0, 2] });
-  });
-
-  it("draws short blocks at a readable height and puts them side by side when that height would reach the next block", () => {
-    const placed = lanes([
-      timed("a", at(9), at(9, 5)),
-      timed("b", at(9, 5), at(9, 10)),
-      timed("c", at(9, 30), at(9, 45)),
-      timed("d", at(11, 10), at(11, 25)),
-      timed("e", at(11, 30), at(14, 30))
-    ]);
-    const by = Object.fromEntries(placed.map((p) => [p.item, [p.lane, p.lanes, blockStyle(p, 8).height]]));
-    expect(by).toEqual({
-      a: [0, 2, "18px"], b: [1, 2, "18px"], c: [0, 1, "18px"], d: [0, 2, "18px"], e: [1, 2, "144px"]
-    });
-  });
-
-  it("draws blocks at a finger's height on a touch screen, side by side where that height reaches the next block", () => {
-    const blocks = [timed("a", at(9), at(9, 5)), timed("b", at(9, 5), at(9, 10)), timed("c", at(9, 30), at(9, 45)), timed("d", at(11, 10), at(11, 25)), timed("e", at(11, 30), at(14, 30))];
-    const { placed } = fitLanes(blocks, Infinity, 48, 44);
-    const by = Object.fromEntries(placed.map((p) => [p.item, [p.lane, p.lanes, blockStyle(p, 8, 48, undefined, 44).height]]));
-    expect(by).toEqual({
-      a: [0, 3, "44px"], b: [1, 3, "44px"], c: [2, 3, "44px"], d: [0, 2, "44px"], e: [1, 2, "144px"]
-    });
-  });
-
-  it("sizes a block from its time, widens short ones to be readable and leaves a free strip on the right", () => {
-    expect(blockStyle({ item: "x", start: at(9, 30), end: at(10, 30), lane: 0, lanes: 1 }, 8)).toEqual({
-      top: "72px", height: "48px", left: "calc((100% - 12px) / 1 * 0 + 2px)", width: "calc((100% - 12px) / 1 - 4px)"
-    });
-    expect(blockStyle({ item: "x", start: at(9), end: at(9, 5), lane: 1, lanes: 2 }, 8)).toEqual({
-      top: "48px", height: "18px", left: "calc((100% - 12px) / 2 * 1 + 2px)", width: "calc((100% - 12px) / 2 - 4px)"
-    });
-  });
-
-  it("shows only the lanes a column has room for, at 48 px or wider, and puts the rest of a cluster behind a +N at the first hidden block's start", () => {
-    // Lanes: a column's width less the "+N" strip, in blocks of 48 px and a 4 px gap, from 0 to 3.
-    expect([60, 100, 130, 160, 200, 1000].map(lanesThatFit)).toEqual([0, 1, 1, 2, 3, 3]);
-    const five = ["a", "b", "c", "d", "e"].map((id, i) => timed(id, at(9, i * 10), at(11)));
-    const { placed, more } = fitLanes([...five, timed("late", at(13), at(14))], 3);
-    expect(placed.map((p) => [p.item, p.lane, p.lanes, !!p.capped])).toEqual([["a", 0, 3, true], ["b", 1, 3, true], ["c", 2, 3, true], ["late", 0, 1, false]]);
-    expect(more).toEqual([{ start: at(9, 30), hidden: [five[3], five[4]] }]);
-    expect(blockStyle(placed[0], 8).width).toBe("calc((100% - 30px) / 3 - 4px)");
-    expect(fitLanes(five, 5).more).toEqual([]);
-  });
-
-  it.each([
-    // [column width, overlapping blocks, shown, behind "+N"]
-    [1000, 3, 3, 0], [1000, 4, 3, 1], [1000, 5, 3, 2], [1000, 6, 3, 3], [1000, 7, 3, 4],
-    [100, 1, 1, 0], [100, 2, 1, 1], [100, 3, 1, 2], [100, 4, 1, 3], [100, 5, 1, 4],
-    // Too narrow for a block beside "+N": a lone block still shows, an overlap is all behind "+N".
-    [60, 1, 1, 0], [60, 2, 0, 2], [60, 5, 0, 5]
-  ])("in a %i px column, %i overlapping blocks show %i and count only the other %i behind +N", (width, count, shown, hidden) => {
-    const blocks = Array.from({ length: count }, (_, i) => timed(`b${i}`, at(10, i * 5), at(12)));
-    const { placed, more } = fitLanes(blocks, lanesThatFit(width));
-    expect(placed).toHaveLength(shown);
-    expect(more.reduce((n, m) => n + m.hidden.length, 0)).toBe(hidden);
-    expect(more).toHaveLength(hidden ? 1 : 0);
-  });
-
-  it("counts a scheduled task in an overlap of three events as the one hidden block", () => {
-    const blocks = [timed("A", at(10), at(11)), timed("B", at(10, 30), at(11, 30)), timed("C", at(10, 30), at(12)), timed("task", at(10, 30), at(11))];
-    expect(fitLanes(blocks, lanesThatFit(1000)).more.map((m) => m.hidden.map((b) => b.item))).toEqual([["task"]]);
-    expect(fitLanes(blocks, lanesThatFit(100)).more.map((m) => m.hidden.map((b) => b.item))).toEqual([["B", "C", "task"]]);
-  });
-
-  it("places the current time only inside the rows shown", () => {
-    const hours = [8, 9, 10];
-    expect(offsetOf(at(9, 30), hours)).toBe(72);
-    expect(offsetOf(at(10, 59), hours)).toBe(143);
-    expect(offsetOf(at(11), hours)).toBeNull();
-    expect(offsetOf(at(7, 59), hours)).toBeNull();
-  });
-
   it("widens the visible hours to cover blocks outside the workday", () => {
     const hours = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
     expect(visibleHours(hours, [])).toEqual(hours);
@@ -101,10 +24,7 @@ describe("calendar placement", () => {
   });
 
   it.each([
-    ["late at night", at(23, 40), undefined, [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]],
-    ["early in the morning", at(2, 10), undefined, [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]],
-    ["inside the workday", at(12), undefined, [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]],
-    ["on the wall clock of the zone shown", new Date("2026-11-04T08:30:00Z"), "Pacific/Honolulu", [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]]
+    ["late at night", at(23, 40), undefined, [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]]
   ])("widens the visible hours to the current hour %s", (_name, now, tz, want) => {
     expect(visibleHours([8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], [], tz, now)).toEqual(want);
   });

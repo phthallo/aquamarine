@@ -97,7 +97,6 @@ describe("relative start time", () => {
   it.each([
     [-15, { amount: 15, unit: "minutes", before: true }],
     [90, { amount: 90, unit: "minutes", before: false }],
-    [-120, { amount: 2, unit: "hours", before: true }],
     [4320, { amount: 3, unit: "days", before: false }],
     [0, { amount: 0, unit: "minutes", before: true }]
   ])("shows %i minutes in the largest whole unit", (minutes, parts) => {

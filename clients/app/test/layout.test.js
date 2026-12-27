@@ -61,14 +61,6 @@ describe("layout", () => {
     expect(layout.root.children[2]).toEqual({ type: "split", dir: "col", children: [right, { type: "leaf", widgets: [{ kind: "recent" }], active: 0 }], sizes: [0.5, 0.5] });
   });
 
-  it("halves the pane a leaf docks beside", () => {
-    const layout = normalizeLayout({ root: { type: "split", dir: "row", children: [{ type: "main" }, { type: "leaf", widgets: [{ kind: "tags" }] }], sizes: [0.8, 0.2] } });
-    dockWidget(layout, { kind: "links" }, layout.root.children[0], "left");
-    expect(layout.root.sizes.map((s) => Math.round(s * 100))).toEqual([40, 40, 20]);
-    dockWidget(layout, { kind: "counts" }, layout.root.children[2], "right");
-    expect(layout.root.sizes.map((s) => Math.round(s * 100))).toEqual([40, 40, 10, 10]);
-  });
-
   it("gives a closed pane's room back to the panes it was taken from", () => {
     const start = () => normalizeLayout({ root: { type: "split", dir: "row", children: [{ type: "main" }, { type: "split", dir: "col", children: [{ type: "leaf", widgets: [{ kind: "calendar" }] }, { type: "leaf", widgets: [{ kind: "tasks" }] }], sizes: [1, 1] }], sizes: [0.67, 0.33] } });
     const main = (layout) => layout.root.children[0];
@@ -109,7 +101,7 @@ describe("layout", () => {
     expect(layout.root.children[1].sizes).toEqual([0.5, 0.5]);
   });
 
-  it.each([["left", ["links", "main"]], ["right", ["main", "links"]], ["top", ["links", "main"]], ["bottom", ["main", "links"]]])("keeps the only pane when it is docked to the %s edge of the window", (side, order) => {
+  it.each([["left", ["links", "main"]], ["right", ["main", "links"]]])("keeps the only pane when it is docked to the %s edge of the window", (side, order) => {
     const layout = normalizeLayout(null);
     const only = dockWidget(layout, { kind: "links" }, layout.root, "right");
     moveWidget(layout, only, 0, { node: layout.root, side });

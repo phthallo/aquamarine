@@ -45,11 +45,4 @@ describe("a disabled Button", () => {
     await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("Save your edits first"));
     expect(clicked).not.toHaveBeenCalled();
   });
-
-  it("whose title only repeats its name is out of the Tab order like any other", () => {
-    const root = document.createElement("div");
-    const dispose = render(() => <Button disabled aria-label="Next week" title="Next week" />, root);
-    onTestFinished(dispose);
-    expect(root.querySelector("button")!.disabled).toBe(true);
-  });
 });

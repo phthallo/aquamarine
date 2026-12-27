@@ -63,12 +63,6 @@ describe("the list of services", () => {
       { method: "POST", path: "/ai/servers/s-linear/sign_in", body: {} }
     ]);
   });
-
-  it("gives the reason while Use AI is off", async () => {
-    const { button, group } = await open("integrations", { ai: false, services: [service("linear")] });
-    expect(button("Connect Linear")!.disabled).toBe(true);
-    expect(group("Available")!.textContent).toContain("Turn on Use AI first.");
-  });
 });
 
 describe("a service's page", () => {
@@ -97,17 +91,6 @@ describe("a service's page", () => {
     await settle();
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /ai/servers", "POST /ai/servers/s-slack/sign_in"]);
     expect(calls[0].body).toEqual({ preset: "slack", oauth_client_id: "12.34", oauth_client_secret: "shh" });
-  });
-
-  it.each([
-    ["gmail", "enable Gmail API and Gmail MCP API"],
-    ["github", "Register a GitHub App"]
-  ])("gives the steps for %s, with the redirect address to copy", async (key, step) => {
-    const redirect = "https://aq.test/integrations/mcp/callback";
-    const { el } = await open(`integrations/${key}`, { services: [service(key, { needs_app: true, manifest: redirect })] });
-    expect(el.querySelector(".token")!.textContent).toBe(redirect);
-    expect(el.querySelector("form .steps")!.textContent).toContain(step);
-    expect(el.textContent).not.toContain("Slack");
   });
 
   it("says that GitHub's app has no repository, and asks again on return", async () => {
@@ -140,13 +123,6 @@ describe("a service's page", () => {
     button("Open on GitHub")!.click();
     await settle();
     expect(opened.mock.calls.at(-1)![0]).toBe(url);
-  });
-
-  it("says where to ask for GitHub's app when the server doesn't know its page", async () => {
-    const github = service("github", { account: "mona", installed: false, server: server("github") });
-    const { el, button } = await open("integrations/github", { services: [github] });
-    expect(el.textContent).toContain("Ask the server's owner for its install page");
-    expect(button("Install on GitHub")).toBeUndefined();
   });
 
   it("allows one group of reading tools and keeps the others as they were", async () => {
@@ -238,12 +214,6 @@ describe("the Google Calendar page", () => {
     expect(rowOf(el, "Earlier events")!.textContent).toContain("Sending 12 events");
     expect(button("Send 12 events")).toBeUndefined();
     expect(fake.state.earlierEvents.ready).toBe(0);
-  });
-
-  it("offers nothing when no earlier event can be sent", async () => {
-    const { el } = await page({ push_events: true }, { googleCalendars: { calendars }, earlierEvents: { ready: 0, repeating: 3, encrypted: 0 } });
-    expect(picker(el).value).toBe("primary");
-    expect(rowOf(el, "Earlier events")).toBeUndefined();
   });
 
   it("asks Google nothing for a member who can't change the settings", async () => {

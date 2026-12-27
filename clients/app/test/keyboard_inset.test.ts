@@ -101,20 +101,4 @@ describe("watchKeyboardInset", () => {
     expect(asked).toEqual(["308px"]);
     stop();
   });
-
-  it("ignores a viewport shrunk by pinch zoom", () => {
-    const view = new FakeViewport();
-    vi.stubGlobal("visualViewport", view);
-    const stop = watchKeyboardInset();
-    view.resize(window.innerHeight / 2, 2);
-    expect(inset()).toBe("0px");
-    stop();
-  });
-
-  it("sets 0px when the browser has no visual viewport", () => {
-    vi.stubGlobal("visualViewport", undefined);
-    const stop = watchKeyboardInset();
-    expect(inset()).toBe("0px");
-    stop();
-  });
 });

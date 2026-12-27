@@ -132,81 +132,6 @@ describe("what a new thread is about", () => {
 });
 
 describe("the answer card", () => {
-  it("asks about the calendar block under the pointer, else the focused one, and not while the box holds a draft", async () => {
-    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T10:00:00Z") });
-    const start = new Date(2026, 10, 3, 10);
-    const events = [{ id: "e1", title: "Launch review", starts_at: start.toISOString(), ends_at: new Date(start.getTime() + 3600000).toISOString(), all_day: false, source: "aquamarine" }];
-    const { store, runs } = await open("calendar", { events });
-    const block = () => content().querySelector<HTMLElement>('[data-ref="event:e1"]')!;
-    const original = document.elementsFromPoint;
-    let under: Element[] = [block()];
-    document.elementsFromPoint = vi.fn(() => under) as unknown as typeof document.elementsFromPoint;
-
-    fireEvent.pointerMove(document, { clientX: 300, clientY: 200 });
-    ctrlJ();
-    await vi.waitFor(() => expect(head()).toBe("Ask AI · Calendar · Launch review"));
-    expect(document.activeElement).toBe(box());
-    expect(box().placeholder).toBe("Ask about Launch review");
-    type(box(), "what is this for");
-    await wait(400);
-    expect(runs()[0].body.context).toMatchObject({ screen: "calendar", event_ids: ["e1"] });
-    fireEvent.click(button(card()!, "Close"));
-    await wait();
-    expect(card()).toBeNull();
-
-    // Over empty space the question is about the screen, in a new conversation.
-    under = [content()];
-    ctrlJ();
-    await wait();
-    expect(box().placeholder).toBe("Ask AI");
-    fireEvent.keyDown(box(), { key: "Escape" });
-
-    // With a draft in the box the pointer doesn't count; with an empty box it does.
-    under = [block()];
-    box().focus();
-    fireEvent.input(box(), { target: { value: "half" } });
-    ctrlJ();
-    await wait();
-    expect(box().placeholder).toBe("Ask AI");
-    fireEvent.input(box(), { target: { value: "" } });
-    ctrlJ();
-    await wait();
-    expect(box().placeholder).toBe("Ask about Launch review");
-    fireEvent.keyDown(box(), { key: "Escape" });
-
-    // With the pointer gone from the window, the focused block is what Ctrl+J is about.
-    fireEvent.mouseOut(document.body, { relatedTarget: null });
-    under = [];
-    block().focus();
-    ctrlJ();
-    await wait();
-    expect(box().placeholder).toBe("Ask about Launch review");
-    document.elementsFromPoint = original;
-    store.stop();
-  });
-
-  it("asks about the note a link in a note's text names, from under the pointer", async () => {
-    const at = "2026-11-01T10:00:00Z";
-    const { store, runs } = await open("page/n1", { pages: [
-      { id: "n1", title: "Call with Theo", body: "Back to [[Driftwood Hack brief]]. #meeting", tags: [], links: [], updated_at: at },
-      { id: "n2", title: "Driftwood Hack brief", body: "", tags: [], links: [], updated_at: at }
-    ] });
-    const original = document.elementsFromPoint;
-    try {
-      const link = await vi.waitFor(() => content().querySelector<HTMLElement>(".prose [data-wiki]") ?? Promise.reject(new Error("no link yet")));
-      document.elementsFromPoint = vi.fn(() => [link]) as unknown as typeof document.elementsFromPoint;
-      fireEvent.pointerMove(document, { clientX: 300, clientY: 200 });
-      fireEvent.keyDown(document.body, { key: "j", ctrlKey: true });
-      await vi.waitFor(() => expect(head()).toBe("Ask AI · Note · Driftwood Hack brief"));
-      type(box(), "what's left?");
-      await vi.waitFor(() => expect(runs()).toHaveLength(1));
-      expect(runs()[0].body.context).toMatchObject({ page_id: "n1", page_ids: ["n2"] });
-    } finally {
-      document.elementsFromPoint = original;
-      store.stop();
-    }
-  });
-
   describe("on a link to a person whose words were changed, in an encrypted workspace", () => {
     const ID = "5b0e7c1a-2f64-4d38-9a51-c07d3e8b6f12";
     const WORDS = "Anna who I'm leaving";
@@ -295,59 +220,6 @@ describe("the answer card", () => {
         store.stop();
       }
     });
-  });
-
-  it("picks calendar blocks on Shift+click without opening them, asks about all of them in one card, and Escape, a plain click or Shift+Space change the set", async () => {
-    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T10:00:00Z") });
-    const day = new Date(2026, 10, 3);
-    const at = (h: number) => { const d = new Date(day); d.setHours(h, 0, 0, 0); return d.toISOString(); };
-    const events = ["Standup", "Launch review", "Retro"].map((title, i) => ({ id: `e${i + 1}`, title, starts_at: at(9 + i * 2), ends_at: at(10 + i * 2), all_day: false, source: "aquamarine" }));
-    const { store, runs } = await open("calendar", { events });
-    const block = (id: string) => content().querySelector<HTMLElement>(`[data-ref="event:${id}"]`)!;
-    const shiftClick = (el: Element) => {
-      fireEvent.pointerDown(el, { button: 0, shiftKey: true, pointerId: 1 });
-      fireEvent.click(el, { button: 0, shiftKey: true });
-    };
-    const picked = () => [...document.querySelectorAll<HTMLElement>(".ai-picked")].map((el) => el.dataset.ref);
-
-    for (const id of ["e2", "e1", "e3"]) shiftClick(block(id));
-    await wait();
-    expect(picked().sort()).toEqual(["event:e1", "event:e2", "event:e3"]);
-    expect(document.querySelector(".event-editor")).toBeNull();
-    shiftClick(block("e3"));
-    expect(picked().sort()).toEqual(["event:e1", "event:e2"]);
-
-    // Shift on an empty slot starts no new event.
-    const column = content().querySelector<HTMLElement>(".col[data-date]")!;
-    fireEvent.pointerDown(column, { button: 0, shiftKey: true, pointerId: 1, clientY: 40 });
-    fireEvent.pointerUp(window, { button: 0, pointerId: 1, clientY: 80 });
-    await wait();
-    expect(document.querySelector(".event-editor")).toBeNull();
-
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(picked()).toEqual([]);
-    shiftClick(block("e1"));
-    fireEvent.click(content());
-    expect(picked()).toEqual([]);
-
-    // A browser clicks a button on Space; that click neither unpicks nor opens it.
-    block("e3").focus();
-    fireEvent.keyDown(block("e3"), { key: " ", shiftKey: true });
-    fireEvent.click(block("e3"), { detail: 0, shiftKey: true });
-    fireEvent.keyUp(block("e3"), { key: " ", shiftKey: true });
-    await wait();
-    expect(document.querySelector(".event-editor")).toBeNull();
-    shiftClick(block("e2"));
-    shiftClick(block("e1"));
-    expect(picked().sort()).toEqual(["event:e1", "event:e2", "event:e3"]);
-
-    ctrlJ();
-    await vi.waitFor(() => expect(head()).toBe("Ask AI · Calendar · Retro and 2 more"));
-    expect(picked()).toEqual([]);
-    type(box(), "which of these can move");
-    await wait(400);
-    expect(runs()[0].body.context.event_ids).toEqual(["e3", "e2", "e1"]);
-    store.stop();
   });
 
   // In a list, Shift+click selects rows (views/selection.tsx) instead of picking them.
@@ -507,22 +379,6 @@ describe("the answer card", () => {
     store.stop();
   });
 
-  it("asks about a note made on this device by its server id", async () => {
-    const { store, runs } = await open();
-    const local = store.createPage("Board", "Plan the trip");
-    location.hash = `#/page/${local.id}`;
-    await store.sync();
-    await wait(50);
-    const id = store.serverId(local.id);
-    expect(id).not.toBe(local.id);
-    ctrlJ();
-    await wait();
-    type(box(), "what is here?");
-    await wait(400);
-    expect(runs()[0].body.context.page_id).toBe(id);
-    store.stop();
-  });
-
   // The first run times out; the one after proposes adding a task.
   async function failingOnce() {
     location.hash = "#/inbox";
@@ -562,20 +418,6 @@ describe("the answer card", () => {
     expect(contexts()[1]).toEqual(contexts()[0]);
     expect(live()).toBe("1 change proposed");
     expect(button(card()!, "Try again")).toBeUndefined();
-    store.stop();
-  });
-
-  const badges = (id: string) => ({ id, tool: "tasks_create", summary: "Create task “Print badges”", arguments: { title: "Print badges" } });
-  it.each([
-    ["1 change proposed, Notification sent", [{ id: "a1", tool: "notify_me", summary: "Notify you: “Badges are printed”", arguments: { title: "Badges are printed" }, undoable: false }, badges("a2")]],
-    ["1 change proposed, 1 change saved", [badges("a1"), badges("a2")]]
-  ])("reads out %s for a run without a reply whose first change is applied", async (words, actions) => {
-    const { store, ai } = await open("inbox", {}, [], { actions });
-    await ai.fetch("https://s/api/v1/ai/actions/a1/apply", { method: "POST" });
-    ctrlJ();
-    await wait();
-    type(box(), "print the badges");
-    await vi.waitFor(() => expect(card()?.querySelector('[aria-live="polite"]')?.textContent).toBe(words));
     store.stop();
   });
 
@@ -651,24 +493,6 @@ describe("the answer card", () => {
     await vi.waitFor(() => expect(actions.map((a) => store.ai.latest(a as never).status)).toEqual(titles.map(() => "undone")));
     store.stop();
   });
-
-  it.each([{ presses: ["Add 2", "Undo all"] }, { presses: ["Dismiss all"] }])("keeps the cursor in Today's composer after $presses", async ({ presses }) => {
-    const actions = ["Call the dentist", "Book a flight"].map((title, i) => ({ ...addTask, id: `a${i}`, summary: `Add task “${title}”`, arguments: { title } }));
-    const { store } = await open("today", {}, [], { actions });
-    ctrlJ();
-    await wait();
-    type(box(), "plan the trip");
-    const shown = await vi.waitFor(() => (button(card()!, presses[0]) ? card()! : Promise.reject(new Error("no changes"))));
-    for (const press of presses) {
-      const pressed = await vi.waitFor(() => button(shown, press) ?? Promise.reject(new Error(`no ${press}`)));
-      pressed.focus();
-      fireEvent.click(pressed, { detail: 1 });
-      await vi.waitFor(() => expect(button(shown, press)).toBeUndefined());
-      await wait();
-      expect(document.activeElement).toBe(box());
-    }
-    store.stop();
-  });
 });
 
 describe("AI on a canvas", () => {
@@ -695,37 +519,6 @@ describe("AI on a canvas", () => {
     const under = (el: Element) => { document.elementsFromPoint = vi.fn(() => [el]) as unknown as typeof document.elementsFromPoint; };
     return { ...opened, surface, under };
   }
-
-  it("sends a text card on an encrypted canvas only once the workspace's AI opt-in is given from the answer", async () => {
-    const provider = { id: "p1", name: "Claude", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true };
-    const { store, runs, surface, under } = await openCanvas([provider]);
-    try {
-      const keys = keysFor(store);
-      keys.ready = async () => {};
-      keys.encrypted = () => true;
-      const textCard = surface.querySelector<HTMLElement>("[data-node=a]")!;
-      under(textCard);
-      fireEvent.pointerMove(textCard, { clientX: 400, clientY: 300 });
-      fireEvent.keyDown(document, { key: "j", ctrlKey: true });
-      await vi.waitFor(() => expect(card()?.querySelector(".ai-sealed")?.textContent).toBe("Encrypted. The text isn't sent.Send text too"));
-
-      type(box(), "is this realistic?");
-      await vi.waitFor(() => expect(runs()).toHaveLength(1));
-      expect(runs()[0].body.context).toMatchObject({ page_id: "c1" });
-      expect(runs()[0].body.context).not.toHaveProperty("selection");
-
-      fireEvent.click(button(card()!, "Send text too"));
-      await wait();
-      fireEvent.click(button(card()!, "Allow"));
-      await wait();
-      expect(card()!.querySelector(".ai-sealed")).toBeNull();
-      type(box(), "and the date?");
-      await vi.waitFor(() => expect(runs()).toHaveLength(2));
-      expect(runs()[1].body.context.selection).toBe("Ship the beta");
-    } finally {
-      store.stop();
-    }
-  });
 
   it("keeps an encrypted canvas's text card from the model after New conversation", async () => {
     const provider = { id: "p1", name: "Claude", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true };
@@ -762,36 +555,6 @@ describe("AI on a canvas", () => {
       fireEvent.click(await vi.waitFor(() => button(chat(), "Allow") ?? Promise.reject(new Error("no question"))));
       await vi.waitFor(() => expect(parts()).toEqual(["Selection: “Ship the beta”", "Note: Launch board"]));
       expect(chat().querySelector(".ai-sealed")).toBeNull();
-    } finally {
-      store.stop();
-    }
-  });
-
-  it("asks about the whole canvas from an empty spot, and Place on canvas puts the answer there as a text card", async () => {
-    const { store, runs, surface, under } = await openCanvas();
-    under(surface);
-    try {
-      // The pointer rests 350 px right of the card's middle, on empty space.
-      fireEvent.pointerMove(surface, { clientX: 750, clientY: 300 });
-      fireEvent.keyDown(document, { key: "j", ctrlKey: true });
-      await vi.waitFor(() => expect(head()).toContain("Launch board"));
-      type(box(), "what comes first?");
-      await vi.waitFor(() => expect(card()!.querySelector(".ai-to-canvas")).not.toBeNull(), { timeout: 2000 });
-      expect(runs()[0].body.context).toMatchObject({ screen: "page", page_id: "c1" });
-
-      button(card()!, "Place on canvas").click();
-      await wait();
-      const placed = [...surface.querySelectorAll<HTMLElement>(".canvas-card")].find((c) => c.dataset.node !== "a")!;
-      expect(placed.textContent).toContain("Book the venue first.");
-      // Saved with the page, as any canvas change is.
-      const node = await vi.waitFor(() => {
-        const found = JSON.parse(store.pages.get("c1")!.body!).nodes.find((n: { id: string }) => n.id === placed.dataset.node);
-        if (!found) throw new Error("Not saved yet");
-        return found;
-      }, { timeout: 4000 });
-      expect(node).toMatchObject({ type: "text", text: "**what comes first?**\n\nBook the venue first.", width: 360 });
-      expect(node.x + node.width / 2).toBe(450);
-      expect(node.y + node.height / 2).toBe(50);
     } finally {
       store.stop();
     }

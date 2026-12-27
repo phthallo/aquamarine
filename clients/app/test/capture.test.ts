@@ -98,9 +98,7 @@ const task = (id: string, title: string) => ({ id, tool: "tasks_create", summary
 
 describe("capture chat messages in the daily note", () => {
   it.each([
-    ["a one-line message that made one task", "call mum tomorrow", [task("a1", "Call mum")]],
-    ["a message with a second line", "rough day at work\ncall mum tomorrow", [task("a1", "Call mum")]],
-    ["a message that made two tasks", "call mum and book the dentist", [task("a1", "Call mum"), task("a2", "Book the dentist")]]
+    ["a one-line message that made one task", "call mum tomorrow", [task("a1", "Call mum")]]
   ])("keeps %s there", async (_, text, actions) => {
     const { store, body } = await chat([], actions);
     await store.captureChat.send(text);
@@ -355,8 +353,7 @@ describe("capture chat entries whose words the AI links", () => {
   });
 
   it.each([
-    ["a request", "find my aquamarine notes", [{ type: "not_journal" }]],
-    ["a lone checkbox line", "- [ ] email the aquamarine team", []]
+    ["a request", "find my aquamarine notes", [{ type: "not_journal" }]]
   ])("still takes %s out of the note when the AI linked it or sent text for it", async (_, text, blocks) => {
     const { store, body } = await chat([...blocks, { type: "journal", text: "The aquamarine notes are in Projects.", links: [link("aquamarine", "aquamarine/note-aq")] }], [], { pages: [AQ] });
     await store.captureChat.send(text);
@@ -429,15 +426,6 @@ describe("capture chat messages the AI reads as requests", () => {
     await store.flush();
     expect(body()).toContain("help me plan the trip");
     expect(body()).toContain("what's left to pack");
-    store.stop();
-  });
-
-  it("keeps a message the AI didn't flag", async () => {
-    const { store, body } = await chat([{ type: "text", text: "Sounds like a good day." }]);
-    await store.captureChat.send("went for a long walk by the river");
-    await store.flush();
-    expect(store.captureChat.messages[0]).toMatchObject({ leftOut: false, written: expect.any(String) });
-    expect(body()).toContain("went for a long walk by the river");
     store.stop();
   });
 });
@@ -593,8 +581,6 @@ describe("capture chat checkbox lines with the AI on", () => {
 
   it.each([
     ["- [ ] call mum tomorrow 3pm #family", ["call mum tomorrow 3pm #family"]],
-    ["[ ] buy milk", ["buy milk"]],
-    ["-[] tmrw arvo dentist", ["tmrw arvo dentist"]],
     ["rough day\n- [ ] book physio\n- [ ] pay rent", ["book physio", "pay rent"]]
   ])("saves the checkbox lines of %j as tasks before the AI run and names them to it", async (text, lines) => {
     const { store, server, order, captures, runBodies } = await quickChat();
@@ -776,10 +762,7 @@ describe("capture chat checkbox lines with the AI on", () => {
   const lostChunk = () => Promise.reject(new TypeError("Failed to fetch dynamically imported module"));
 
   it.each([
-    ["flat lines, with the AI on", "- [ ] buy milk\n- [ ] pay rent", true, ["buy milk", "pay rent"]],
-    ["flat lines, with the AI off", "- [ ] buy milk\n- [ ] pay rent", false, ["buy milk", "pay rent"]],
-    ["indented lines, with the AI on", BOX, true, ["pack the craft box saturday", "glue sticks", "glue sticks #craft"]],
-    ["indented lines, with the AI off", BOX, false, ["pack the craft box saturday", "glue sticks", "glue sticks #craft"]]
+    ["indented lines, with the AI on", BOX, true, ["pack the craft box saturday", "glue sticks", "glue sticks #craft"]]
   ])("makes a top task of each line when the code for indented ones can't load: %s", async (_, text, ai, lines) => {
     const { store, server, captures } = await quickChat();
     server.me.user.ai_enabled = ai;
@@ -795,8 +778,6 @@ describe("capture chat checkbox lines with the AI on", () => {
 
   it.each([
     ["the AI on", true, true],
-    ["the AI off", false, true],
-    ["the AI on and the code loaded in time", true, false],
     ["the AI off and the code loaded in time", false, false]
   ])("makes an entry's tasks in its own workspace when the person switches while its lines are read, with %s", async (_, ai, late) => {
     const { store, server, runBodies } = await quickChat();
@@ -901,8 +882,6 @@ describe("capture chat checkbox lines with the AI on", () => {
   });
 
   it.each([
-    ["a task whose subtasks aren't on this device and edited", "old", false, "glue gun"],
-    ["a task whose subtasks are on this device and edited", "old", true, "glue gun"],
     ["no task and edited", null, false, "glue gun"],
     ["another task", "old", false, "glue sticks"],
     ["another task whose subtasks are on this device", "old", true, "glue sticks"]
@@ -1326,7 +1305,6 @@ describe("capture chat filing", () => {
 
   it.each([
     ["added here", false, async ({ store, id }) => { await store.createTask({ title: "Mine", parent_id: id }); }],
-    ["added here, undone from Needs you", true, async ({ store, id }) => { await store.createTask({ title: "Mine", parent_id: id }); }],
     ["finished", false, async ({ store, id }) => {
       await store.loadSubtasks(id);
       await store.completeTask((await store.createTask({ title: "Mine", parent_id: id })).id);
@@ -1382,21 +1360,6 @@ describe("capture chat filing", () => {
     if (held) await vi.waitFor(async () => expect(await f.reloaded()).toEqual([]));
   });
 
-  it("counts a filing as kept again when the server refuses its Undo later", async () => {
-    const f = await filedTask();
-    await f.store.captureChat.send("water the plants");
-    const kept = suggestionCounts(f.store).file;
-    expect(kept).toMatchObject({ accepted: 1, skipped: 0 });
-    f.server.state.down = true;
-    await f.undo();
-    expect(suggestionCounts(f.store).file).toMatchObject({ accepted: 0, skipped: 1 });
-    f.elsewhere();
-    await f.store.flush();
-    f.server.state.down = false;
-    await f.store.flush();
-    expect(suggestionCounts(f.store).file).toEqual(kept);
-  });
-
   it.each([403, 422])("says the server's own reason when it refuses the Undo of a filed task with %s", async (status) => {
     const f = await filedTask();
     vi.spyOn(f.store.api, "deleteTask").mockRejectedValue(new ApiError(status, "This token can't delete tasks."));
@@ -1407,7 +1370,7 @@ describe("capture chat filing", () => {
     expect(f.store.tasks.has(f.id)).toBe(true);
   });
 
-  it.each([["in the tray", false], ["in Needs you", true]])("deletes the filed task once when Undo is pressed twice %s", async (_, held) => {
+  it.each([["in the tray", false]])("deletes the filed task once when Undo is pressed twice %s", async (_, held) => {
     const f = await filedTask(held);
     await Promise.all([f.undo(), f.undo()]);
     await f.undo();

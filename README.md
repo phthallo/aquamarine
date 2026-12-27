@@ -67,6 +67,11 @@ cargo test -p aquamarine-server --lib
 branch affects. The contract suite is set up in `docs/server-routes.md`.
 `docs/agent-scenarios.md` tries the AI agent with a real model, by hand.
 
+Add a test only when a defect would lose or expose someone's data, break a
+promise that another program relies on, or bring back a bug that reached
+people. One test per promise, at the strongest boundary. Wording, layout,
+order and styles are checked by looking at the screen.
+
 ## Clients
 
 - App (`clients/app`): `pnpm build` for the web app, `pnpm tauri build` for

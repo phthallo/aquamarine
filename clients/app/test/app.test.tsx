@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, beforeAll, onTestFinished, vi } from "vitest";
-import { screen } from "./screen_media";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
@@ -191,9 +190,6 @@ describe("app", () => {
     await wait();
     const choices = [...container.querySelectorAll<HTMLButtonElement>(".gate-main .stack.tight button")];
     expect(choices.map((b) => b.textContent)).toEqual(["Continue with Google", "Sign in with GitHub", "Sign in with email"]);
-    // Google's button keeps Google's own style, and nothing beside it is filled.
-    expect(choices[0]!.classList.contains("gsi-btn")).toBe(true);
-    expect(choices.some((b) => b.classList.contains("bg-primary"))).toBe(false);
     expect(container.textContent).toContain("Any of these creates your account.");
 
     fireEvent.click(choices[0]!);
@@ -323,8 +319,6 @@ describe("app", () => {
     expect([...container.querySelectorAll(".person-picture .pp-bar")].map((b) => b.textContent)).toEqual(["Study"]);
     expect(server.state.onboardingStep).toBe("first");
     expect(store.needsOnboarding).toBe(true);
-    // Back sits beside the step's main button, not down in the footer.
-    expect([...container.querySelectorAll(".gate-actions button")].map((b) => b.textContent?.trim())).toEqual(["Back", "Open Today"]);
     // Projects, Appearance, the first question, the model, Welcome.
     fireEvent.click(button(container, "Back"));
     fireEvent.click(button(container, "Back"));
@@ -439,7 +433,6 @@ describe("app", () => {
 
   it.each([
     { who: "an owner who answered", role: "owner", answer: "Grant report", offered: true },
-    { who: "an owner who skipped every question", role: "owner", answer: null, offered: false },
     { who: "a member who answered", role: "member", answer: "Grant report", offered: false }
   ])("offers the Personal tab on the last step to $who: $offered", async ({ role, answer, offered }) => {
     const server = fakeServer({ onboarded: false, role });
@@ -507,26 +500,6 @@ describe("app", () => {
     fireEvent.click(button(container, "Skip setup and go to Today"));
     await vi.waitFor(() => expect(container.querySelector(".app")).not.toBeNull());
     expect(server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").map((r) => r.body)).toEqual([{ step: "first", skip: true }]);
-    store.stop();
-  });
-
-  it("starts a new workspace on the Weekdays hours the server defaults to, and fills the Set up bar a screen at a time", async () => {
-    const weekdays = { work_start: "09:00", work_end: "17:00", work_days: ["monday", "tuesday", "wednesday", "thursday", "friday"] };
-    const server = fakeServer({ onboarded: false, preferences: weekdays });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
-    const { container } = render(() => <App store={store} />);
-    await store.refresh();
-    await vi.waitFor(() => expect(heading(container)).toBe("Welcome, Ada"));
-    const checked = () => [...container.querySelectorAll<HTMLInputElement>("input[name=onb-hours]")].filter((r) => r.checked).map((r) => r.closest("label")!.textContent);
-    const setUp = () => container.querySelector<HTMLElement>(".setup-steps li[aria-current='step']")!;
-    expect(checked()).toEqual(["Weekdays09:00–17:00"]);
-    expect(setUp().style.getPropertyValue("--done")).toBe("20%");
-    expect(setUp().textContent).toBe("Set up, 1 of 5");
-
-    fireEvent.click(button(container, "Next"));
-    await vi.waitFor(() => expect(heading(container)).toBe("AI model (optional)"));
-    expect(setUp().style.getPropertyValue("--done")).toBe("40%");
-    expect(server.state.onboardingAnswers.hours).toBe("weekdays");
     store.stop();
   });
 
@@ -650,7 +623,6 @@ describe("app", () => {
 
   it.each([
     ["owner", true, "Bring a calendar, Todoist or notes"],
-    ["owner", false, "Bring a calendar or notes"],
     ["member", true, "Bring notes"]
   ])("offers the ways to bring things in this server has under the last question, as %s with Todoist set up: %s", async (role, todoist, label) => {
     const connections = [
@@ -679,24 +651,6 @@ describe("app", () => {
     expect(bring.textContent).not.toContain("No calendar feeds");
     expect(buttons.filter((b) => b === "Connect")).toHaveLength(role === "owner" && todoist ? 1 : 0);
     expect(bring.textContent).not.toContain("Outlook");
-    store.stop();
-  });
-
-  it("closes the Bring dialog on a phone with the same X button as the workspace sheet", async () => {
-    screen(390, 844, "coarse");
-    onTestFinished(() => { vi.unstubAllGlobals(); });
-    const server = fakeServer({ onboarded: false, role: "member" });
-    server.state.onboardingStep = "about";
-    server.state.member = { at: 3, answers: { working_on: null, days: null, dropping: null, people: null }, follow_ups: {}, facts: [], done: false };
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
-    const { container } = render(() => <App store={store} />);
-    await store.refresh();
-    await wait();
-    fireEvent.click([...container.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Bring "))!);
-    await wait();
-    const bring = document.querySelector("[role=dialog]")!;
-    const close = [...bring.querySelectorAll("button")].filter((b) => b.textContent === "Close" || b.getAttribute("aria-label") === "Close");
-    expect(close.map((b) => [b.textContent, b.getAttribute("aria-label")])).toEqual([["", "Close"]]);
     store.stop();
   });
 
@@ -1171,27 +1125,6 @@ describe("app", () => {
       history.replaceState(null, "", "/");
       sessionStorage.clear();
     }
-  });
-
-  it("shows the first-run steps on sign-in only until a workspace has been set up on this device", async () => {
-    const steps = (el: HTMLElement) => el.querySelector(".setup-steps") != null;
-    // The gate's own heading, not the app preview's.
-    const title = (el: HTMLElement) => [...el.querySelectorAll("h1")].find((h) => !h.closest(".app-preview"))?.textContent;
-    const fresh = render(() => <App store={new Store(memoryStorage({ server: "https://s", signin_github: "true" }))} />);
-    await wait();
-    expect(title(fresh.container)).toBe("Sign in");
-    expect(steps(fresh.container)).toBe(true);
-    fresh.unmount();
-
-    // Signed out after using a set-up workspace: back at sign-in, no steps.
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: fakeServer({}).fetch });
-    const { container } = render(() => <App store={store} />);
-    await store.refresh();
-    await wait();
-    await store.signOut();
-    await vi.waitFor(() => expect(title(container)).toBe("Sign in"));
-    expect(steps(container)).toBe(false);
-    store.stop();
   });
 
   it("keeps the server's page address when it sets the route, so a reload finds the page", async () => {

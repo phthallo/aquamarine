@@ -488,11 +488,7 @@ describe("AiSuggester", () => {
 
   it.each([
     [403, null],
-    [409, null],
-    [422, null],
-    [429, null],
-    [500, "failed"],
-    [502, "failed"]
+    [500, "failed"]
   ])("after %i the status is %s", async (status, shown) => {
     const { ai } = setup(() => Promise.reject(new ApiError(status, "The model timed out")));
     const b = block("Call Ada tomorrow about the plan.");

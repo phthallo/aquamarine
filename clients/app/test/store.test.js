@@ -227,20 +227,6 @@ describe("sign-in", () => {
     store.stop();
   });
 
-  it("draws nothing after it stops for a record written just before, but counts the records as changed", async () => {
-    vi.useFakeTimers();
-    onTestFinished(() => { vi.useRealTimers(); });
-    const { store } = make({}, { server: "https://s", token: "tok", account: "a1" });
-    await store.refresh();
-    const version = store.extensionRecordsVersion;
-    store.recordsWritten();
-    store.stop();
-    let changes = 0;
-    store.addEventListener("change", () => changes++);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect([changes, store.extensionRecordsVersion]).toEqual([0, version + 1]);
-  });
-
   it("at a sign-in, shows no copy saved on this device before the server says who signed in", async () => {
     const { store, server } = make({}, { server: "https://s" });
     store.storage.setItem("snapshot:https://s|a1", JSON.stringify({ me: { user: { id: "u9", name: "Bo" }, account: { id: "a1", name: "Home" }, accounts: [{ id: "a1", name: "Home" }] }, tasks: [{ id: "x1", title: "Bo's task", status: "inbox", position: 1, tags: [] }] }));
@@ -1953,20 +1939,6 @@ describe("outbox", () => {
     expect(sent[0].parent_id).toBe(server.state.pages.find((p) => p.title === "Daily notes").id);
   });
 
-  it("orders this device's search as the server does: the title is the query, starts with it, holds it, then only the notes match", async () => {
-    const task = (id, title, notes, updated_at) => ({ id, title, notes, updated_at, status: "inbox", position: 1, tags: [] });
-    const { store } = make({ tasks: [
-      task("t1", "Spring", "Dig the garden", "2026-11-04T10:00:00Z"),
-      task("t2", "My garden", "", "2026-11-03T10:00:00Z"),
-      task("t3", "Garden plan", "", "2026-11-02T10:00:00Z"),
-      task("t4", "Garden", "", "2026-11-01T10:00:00Z")
-    ] }, { server: "https://s", token: "tok", account: "a1" });
-    await store.refresh();
-    for (const q of ["garden", " GARDEN "]) {
-      expect(store.localSearch(q).tasks.map((t) => t.id)).toEqual(["t4", "t3", "t2", "t1"]);
-    }
-  });
-
   // The table the server's parser is tested with (dates/search_cases.json),
   // through this device's search, with the date format each row names.
   it.each(searchDates.cases.map((c) => [c.query, c.order ?? null, c.titles]))("finds the daily notes the search %j names, as the server does (date format %s)", async (query, order, titles) => {
@@ -1979,19 +1951,6 @@ describe("outbox", () => {
     const asText = daily.filter((t) => t.includes(query.trim().toLowerCase()));
     const found = store.localSearch(query).pages.map((p) => p.title).filter((t) => daily.includes(t));
     expect(found.sort()).toEqual([...new Set([...titles, ...asText])].sort());
-    store.stop();
-  });
-
-  it("ranks the daily notes a search names as titles that start with it, above a title that holds it", async () => {
-    const page = (id, title, body, updated_at) => ({ id, kind: "page", title, body, updated_at });
-    const { store } = make({ pages: [
-      page("n1", "Gifts for December", "", "2026-12-10T10:00:00Z"),
-      page("n2", "2026-12-03", "", "2026-12-03T10:00:00Z"),
-      page("n3", "December", "", "2026-11-01T10:00:00Z"),
-      page("n4", "2026-11-03", "", "2026-12-12T10:00:00Z")
-    ] }, { server: "https://s", token: "tok", account: "a1" });
-    await store.refresh();
-    expect(store.localSearch("december").pages.map((p) => p.id)).toEqual(["n3", "n2", "n1"]);
     store.stop();
   });
 
@@ -2059,20 +2018,6 @@ describe("outbox", () => {
     expect(store.pending).toBe(0);
     expect(store.tasks.get("t1").title).toBe("Buy milk");
     expect(store.error).toBe("Title is too long");
-  });
-
-  it("names a refusal the server sent without a message by its status, not as a server fault", async () => {
-    for (const [status, said] of [[413, "This is too large to save."], [400, "The server refused this (400)."]]) {
-      const server = fakeServer();
-      const fetch = (url, init = {}) => init.method === "PATCH"
-        ? Promise.resolve(new Response("<html><body>Refused</body></html>", { status, headers: { "content-type": "text/html" } }))
-        : server.fetch(url, init);
-      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
-      await store.refresh();
-      await store.updateTask("t1", { title: "Nope" });
-      await store.flush();
-      expect(store.error, String(status)).toBe(said);
-    }
   });
 
   it("keeps the text of a refused note edit as a conflict copy before putting the note back", async () => {

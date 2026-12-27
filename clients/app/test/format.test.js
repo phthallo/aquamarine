@@ -30,12 +30,8 @@ describe("format", () => {
 
   it.each([
     ["day_month", 5, 7, "5–7 Dec"],
-    ["dmy", 5, 7, "5–7 Dec"],
-    ["iso", 5, 7, "5–7 Dec"],
     ["month_day", 5, 7, "Dec 5–7"],
-    ["mdy", 5, 7, "Dec 5–7"],
-    ["day_month", 29, 35, "29 Dec–4 Jan"],
-    ["mdy", 29, 35, "Dec 29–Jan 4"]
+    ["day_month", 29, 35, "29 Dec–4 Jan"]
   ])("shortens a range for a narrow calendar header in %s order: Dec %i to day %i", (format, from, to, shown) => {
     expect(fmtShortRange(new Date(2026, 11, from), new Date(2026, 11, to), format)).toBe(shown);
   });
@@ -76,9 +72,6 @@ describe("format", () => {
   // isn't this year (2026 here).
   it.each([
     ["day_month", "21 Nov", "31 Dec 2025"],
-    ["month_day", "Nov 21", "Dec 31 2025"],
-    ["dmy", "21/11/2026", "31/12/2025"],
-    ["mdy", "11/21/2026", "12/31/2025"],
     ["iso", "2026-11-21", "2025-12-31"]
   ])("titles a daily note by its date in the %s format", (format, thisYear, lastYear) => {
     vi.useFakeTimers({ toFake: ["Date"] });

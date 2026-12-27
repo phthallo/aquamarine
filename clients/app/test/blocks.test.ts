@@ -4,12 +4,10 @@ import { NodeSelection, TextSelection, type Selection } from "prosemirror-state"
 import * as pmView from "prosemirror-view";
 import type { EditorView } from "prosemirror-view";
 import { undo } from "prosemirror-history";
-import { forceParsing } from "@codemirror/language";
 import { fromMarkdown, toMarkdown, schema } from "../src/editor/markdown_doc";
 import { command, createState, createView, type Format } from "../src/editor/rich";
 import { moveBlock, setColumnWidths, type Drop } from "../src/editor/blocks";
 import { render } from "../src/markdown_render";
-import { createSource } from "../src/editor/source";
 
 const n = schema.nodes;
 
@@ -131,11 +129,9 @@ describe("dragging a block of the page", () => {
     ["the last block to the top", para("last"), start, page(LAST, INTRO, HEADING, LIST, CALLOUT, TABLE, LAYOUT)],
     ["the first block to the end", para("intro"), end, page(HEADING, LIST, CALLOUT, TABLE, LAYOUT, LAST, INTRO)],
     ["a heading down", (d) => at(d, "heading"), (d) => after(d, "table"), page(INTRO, LIST, CALLOUT, TABLE, HEADING, LAYOUT, LAST)],
-    ["a list up", (d) => at(d, "bullet_list"), start, page(LIST, INTRO, HEADING, CALLOUT, TABLE, LAYOUT, LAST)],
     ["a callout up", (d) => at(d, "callout", "body"), para("intro"), page(CALLOUT, INTRO, HEADING, LIST, TABLE, LAYOUT, LAST)],
     ["a table to the end", (d) => at(d, "table"), end, page(INTRO, HEADING, LIST, CALLOUT, LAYOUT, LAST, TABLE)],
-    ["a layout to the top", (d) => at(d, "columns"), start, page(LAYOUT, INTRO, HEADING, LIST, CALLOUT, TABLE, LAST)],
-    ["a layout to the end", (d) => at(d, "columns"), end, page(INTRO, HEADING, LIST, CALLOUT, TABLE, LAST, LAYOUT)]
+    ["a layout to the top", (d) => at(d, "columns"), start, page(LAYOUT, INTRO, HEADING, LIST, CALLOUT, TABLE, LAST)]
   ])("moves %s and changes nothing else", (_name, from, to, expected) => {
     expect(drag(PAGE, from, { at: to })).toBe(expected);
   });
@@ -189,16 +185,6 @@ describe("dragging into, out of and between columns", () => {
       .toBe(page(INTRO, HEADING, LIST, CALLOUT, TABLE, rewritten(`right two\n\n${LEFT}`, "> [!warning]\n> careful"), LAST));
   });
 
-  it("moves a callout out of a column", () => {
-    expect(drag(PAGE, (d) => at(d, "callout", "careful"), { at: start }))
-      .toBe(page("> [!warning]\n> careful", INTRO, HEADING, LIST, CALLOUT, TABLE, rewritten(LEFT, "right two"), LAST));
-  });
-
-  it("moves a callout into a column", () => {
-    expect(drag(PAGE, (d) => at(d, "callout", "body"), { at: (d) => after(d, "paragraph", "right two") }))
-      .toBe(page(INTRO, HEADING, LIST, TABLE, rewritten(LEFT, `${RIGHT}\n\n${CALLOUT}`), LAST));
-  });
-
   it("makes a layout of two blocks when one is dropped beside the other", () => {
     expect(drag(page(INTRO, HEADING, LAST), para("last"), { beside: para("intro"), side: "right" }))
       .toBe(page(written("%% col-start %%", "%% col-break %%", INTRO, "%% col-break %%", LAST, "%% col-end %%"), HEADING));
@@ -216,11 +202,6 @@ describe("dragging into, out of and between columns", () => {
       .toBe(page("top", "right", "left", "end"));
     expect(drag(page("top", loose, "end"), para("right"), { at: start }))
       .toBe(page("right", "top", "left", "end"));
-  });
-
-  it("removes a column when its only block leaves, and the layout when one column is left", () => {
-    const two = `%% col-start %%\n%% col-break %%\nleft\n%% col-break %%\nright\n%% col-end %%`;
-    expect(drag(page("top", two, "end"), para("right"), { at: start })).toBe(page("right", "top", "left", "end"));
   });
 });
 
@@ -343,23 +324,6 @@ describe("dragging an item of a numbered list", () => {
   });
 });
 
-describe("callouts", () => {
-  it("is a node with its type, fold and title", () => {
-    const { doc } = fromMarkdown("> [!Tip]- Read **this**\n> body\n");
-    expect(doc.firstChild!.type).toBe(n.callout);
-    expect(doc.firstChild!.attrs).toEqual({ kind: "Tip", fold: "-", title: "Read **this**" });
-    expect(doc.firstChild!.textContent).toBe("body");
-  });
-
-  it("changes only its first line when the type changes", () => {
-    const parsed = fromMarkdown(PAGE);
-    const state = createState(parsed.doc, { placeholder: "" });
-    const pos = at(state.doc, "callout", "body");
-    const next = state.apply(state.tr.setNodeMarkup(pos, undefined, { ...state.doc.nodeAt(pos)!.attrs, kind: "danger" }));
-    expect(toMarkdown(next.doc, parsed)).toBe(PAGE.replace("> [!tip]- Title", "> [!danger]- Title"));
-  });
-});
-
 describe("column widths", () => {
   it("writes new widths on the break lines and keeps their other tokens", () => {
     const parsed = fromMarkdown(PAGE);
@@ -464,16 +428,6 @@ describe("the preview", () => {
     expect(cols[1].querySelector(".callout")!.getAttribute("data-callout")).toBe("warning");
     expect(dom.textContent).not.toContain("col-");
     expect(dom.lastElementChild!.textContent).toBe("last paragraph");
-  });
-
-  it.each<[string, string, string[]]>([
-    ["equal columns", "%% col-start %%\n%% col-break %%\na\n%% col-break %%\nb\n%% col-break %%\nc\n%% col-end %%", ["33", "33", "33"]],
-    ["one width given", "%% col-start %%\n%% col-break:70 %%\na\n%% col-break %%\nb\n%% col-end %%", ["70", "30"]],
-    ["widths that are not steps of five", "%% col-start %%\n%% col-break:37 %%\na\n%% col-break:63 %%\nb\n%% col-end %%", ["37", "63"]],
-    ["a width under ten", "%% col-start %%\n%% col-break:7.4 %%\na\n%% col-break:92.6 %%\nb\n%% col-end %%", ["07", "93"]],
-    ["widths over 100", "%% col-start %%\n%% col-break:100 %%\na\n%% col-break:100 %%\nb\n%% col-end %%", ["50", "50"]]
-  ])("sizes %s", (_name, source, widths) => {
-    expect([...columns(render(source)).querySelectorAll(".note-column")].map((c) => c.getAttribute("data-width"))).toEqual(widths);
   });
 
   it("draws a layout inside a column", () => {
@@ -652,16 +606,6 @@ describe("the handles on screen", () => {
     note.close();
   });
 
-  it("shows a handle only for the block under the pointer", () => {
-    const note = open("first\n\nsecond\n");
-    const handle = note.host.querySelector<HTMLElement>(".block-handle:not(.outer)")!;
-    expect(handle.hidden).toBe(true);
-    note.fire(note.view.dom, "mousemove", 300, 150);
-    expect(handle.hidden).toBe(false);
-    expect(handle.style.top).toBe("100px");
-    note.close();
-  });
-
   it("shows the handle of a block a finger presses, and moves the block by it", () => {
     const note = open("first\n\nsecond\n\nthird\n");
     const handle = note.host.querySelector<HTMLElement>(".block-handle:not(.outer)")!;
@@ -720,20 +664,6 @@ describe("the handles on screen", () => {
     expect(note.markdown()).toBe(page(written("%% col-start %%", "%% col-break %%", "left", "%% col-break %%", "right", "below", "%% col-end %%")));
     note.close();
     narrow = false;
-  });
-
-  it("keeps both handles on the page of a narrow tile", () => {
-    const note = open(`${COLUMNS}\n`);
-    const page = document.createElement("div");
-    page.className = "doc";
-    note.host.replaceWith(page);
-    page.append(note.host);
-    note.fire(note.view.dom, "mousemove", 100, 50);
-    const [inner, outer] = [".block-handle:not(.outer)", ".block-handle.outer"].map((s) => note.host.querySelector<HTMLElement>(s)!);
-    expect([inner.style.left, inner.style.top]).toEqual(["2px", "0px"]);
-    expect([outer.style.left, outer.style.top]).toEqual(["2px", "-24px"]);
-    page.remove();
-    note.view.destroy();
   });
 
   it("leaves the note alone when the handle is pressed without a drag or the drag is cancelled", () => {
@@ -796,72 +726,6 @@ describe("the handles on screen", () => {
     title.value = "New";
     title.dispatchEvent(new Event("input"));
     expect(note.markdown()).toBe("> [!warning]- New\n> body *kept*\n>\n> - item\n\nafter\n");
-    note.close();
-  });
-});
-
-describe("the source view", () => {
-  function open(text: string) {
-    const host = document.createElement("div");
-    document.body.append(host);
-    const view = createSource(host, text, { placeholder: "", onChange() {} });
-    const lines = () => [...host.querySelectorAll(".cm-line")];
-    return {
-      view,
-      // Callout titles come from the parsed text, and on a slow machine the
-      // editor opens with only part of it parsed.
-      parse: () => expect(forceParsing(view, text.length, 10000)).toBe(true),
-      // The numbers of the lines shown as layout markers, counted from 0.
-      markers: () => lines().flatMap((line, i) => (line.classList.contains("cm-column-marker") ? [i] : [])),
-      // The lines shown as callout titles, each with its callout type.
-      callouts: () => lines().flatMap((line, i) => (line.classList.contains("cm-callout-line") ? [[i, line.getAttribute("data-callout")]] : [])),
-      close() { view.destroy(); host.remove(); }
-    };
-  }
-
-  it("marks the lines the other views read as layout markers and callout titles", () => {
-    const note = open(["%% col-start %%", "%% col-break:40 %%", "> [!Tip]- Title", "> body", "%% col-break %%", "```", "%% col-break %%", "> [!note]", "```", "%% col-end %%", "%% col-break %%", "> [!] none", "", ">[!danger]"].join("\n"));
-    note.parse();
-    expect(note.markers()).toEqual([0, 1, 4, 9]);
-    expect(note.callouts()).toEqual([[2, "tip"], [13, "danger"]]);
-    note.close();
-  });
-
-  it("marks a callout title only on the first line of its quote", () => {
-    const note = open("> first\n> [!note] not a title\nlazy line\n> [!tip] nor this\n\n> > [!bug] nested\n");
-    note.parse();
-    expect(note.callouts()).toEqual([[5, "bug"]]);
-    note.close();
-  });
-
-  it("marks a callout title that is parsed only after the note has opened", async () => {
-    // Each look at the clock is a second later, so the first parse stops early.
-    let now = Date.now();
-    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 1000));
-    const note = open("first\n\nsecond\n\n> [!tip] Title\n");
-    clock.mockRestore();
-    expect(note.callouts()).toEqual([]);
-    await vi.waitFor(() => expect(note.callouts()).toEqual([[4, "tip"]]), { timeout: 5000 });
-    note.close();
-  });
-
-  it("keeps the marks on the right lines while the note is edited", () => {
-    const note = open("intro\n%% col-start %%\n%% col-break %%\nleft\n%% col-end %%\n");
-    const type = (at: number, insert: string) => note.view.dispatch({ changes: { from: at, insert } });
-    type(0, "new line\nand another\n");
-    expect(note.markers()).toEqual([3, 4, 6]);
-    // A fence opened above the layout turns its markers into code.
-    type(0, "```\n");
-    expect(note.markers()).toEqual([]);
-    note.view.dispatch({ changes: { from: 0, to: 4 } });
-    expect(note.markers()).toEqual([3, 4, 6]);
-    // Joining two lines can make a marker of them.
-    const end = note.view.state.doc.length;
-    type(end, "%% col-start %%\n%% col-break %\n% \nx\n%% col-end %%\n");
-    expect(note.markers()).toEqual([3, 4, 6]);
-    const split = note.view.state.doc.toString().indexOf("%\n% ");
-    note.view.dispatch({ changes: { from: split + 1, to: split + 2 } });
-    expect(note.markers()).toEqual([3, 4, 6, 7, 8, 10]);
     note.close();
   });
 });

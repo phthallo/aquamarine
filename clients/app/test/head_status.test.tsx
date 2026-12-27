@@ -27,8 +27,6 @@ describe("the next event in the header", () => {
   const cases: [string, "12h" | "24h", CalendarEvent[], string | null][] = [
     ["counts down the last hour", "24h", [event("Review", "2026-11-03T13:00:00Z"), standup], "Standup in 25 min"],
     ["gives a later time in the member's zone", "24h", [event("Review", "2026-11-03T13:00:00Z")], "Review at 22:00"],
-    ["and in the member's time format", "12h", [event("Review", "2026-11-03T13:00:00Z")], "Review at 10:00 pm"],
-    ["counts events that start together", "24h", [standup, event("Sponsor call", "2026-11-03T09:25:00Z")], "Standup and 1 more in 25 min"],
     ["keeps one that runs past midnight", "24h", [event("Night train", "2026-11-03T14:30:00Z", "2026-11-03T21:00:00Z")], "Night train at 23:30"],
     ["leaves out one that began before midnight yesterday", "24h", [event("Night train", "2026-11-02T14:30:00Z", "2026-11-03T21:00:00Z")], null],
     ["leaves out tomorrow in the member's zone", "24h", [event("Early call", "2026-11-03T16:00:00Z")], null],

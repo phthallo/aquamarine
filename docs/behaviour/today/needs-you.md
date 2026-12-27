@@ -286,7 +286,6 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
   - the "changes of a client over its limit" suite
   - "loads the waiting changes with AI off"
   - the "Needs you beside the timeline" suite, with `clients/app/test/today_preview.test.tsx` "the home page's Today has only the note beside the timeline, and loads no Needs you even when the app was left on it" and `clients/app/test/extensions.test.tsx` "shows the note under the Needs you tab only while its box answers a question"
-  - "shows one card per run's changes and per question, as many as the count says"
   - "dismisses a question with Undo, and tells the server as the tab is left"
   - "brings a question back when its dismiss fails"
   - the "The ten-minute run" suite, with `clients/app/test/reply_card.test.tsx` "goes on to the run's next card once it is sent, with the draft in full and no Tomorrow meanwhile"
@@ -296,11 +295,8 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
   - "opens at the question that was clicked, also one that this device has yet to load"
   - "opens at a question it holds when mounted outside the page, without waiting for the server"
   - "moves between cards with J and K from the tab just clicked, and accepts the card in focus with A"
-  - "names merges and line edits by their verb, not by the words their summaries quote"
-  - "groups a plain workflow's sets under its name, folds all but the first, and keeps booking requests and the AI's own sets ungrouped"
   - "shows the new values on a set's change lines, in the member's date format"
   - "shows a plain workflow paused after 3 failed runs as a status line, whose Resume turns it back on and Runs opens"
-  - "puts an agent's AI limit and pause beside its name, and an agent with nothing to decide in the status section"
   - "loads a run only on Why?, which tells what the member wrote when there is no reply, and loads it again after a failure"
   - "names a booking page's request by who sent it, with the visitor's message as outside text, no Why? and no conversation to open"
   - "says when a request's time went by while it waited, and fills Dismiss without moving it"
@@ -308,17 +304,13 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
   - "reads a proposed event's times as the server does"
   - "shows a quiet line for each watched page that can't be read, whose Stop watching stops it"
   - "groups agents' sets under their name, three and Show N more, keeps what the Reviewer held behind a status link, and leaves a Suggest agent's out"
-  - "starts the first agent with something to decide open and the rest folded to one line, and keeps each as this device left it"
   - the "keeps the groups as they first showed while the tab is open" suite, which covers `A` and `D` with every open group finished
-  - "gives the page one filled button, on the first card until another has focus"
   - "leaves a Dismissed line with Undo for a dismissed set, which puts its changes back"
   - "holds the dismiss of a device run's change until its line goes, so Undo needs no server"
   - "puts the tasks Stuck detector flagged first in its group, where Split asks the model, Keep clears one, and Split goes with AI off"
   - "shows Waiting-on's drafted follow-up in its group, where Copy copies the words and Mark sent clears it"
   - "shows each talk People pages found as its own row, where Add logs it and ✕ dismisses it with its own Undo"
   - the "Suggestions to answer" suite, whose "once notes are encrypted" cases cover the stored rows, with `clients/app/test/pages.test.tsx` "files what is left of an encrypted note under its own workspace when it closes after a switch to a plain one", "names the AI's suggestions kept for Needs you by what Add would do, and leaves out one that is only a date", "names %s for Needs you by its card's button" and "keeps one of two tasks on the same day when the other is dismissed in Needs you, also once its sentence is edited"
-  - "shows them as one closed row after everything else, in no count, whose list gives each title and why"
-  - "stays under Nothing needs you, and goes with nothing left off or with AI off"
   - "makes one task of two presses, says so in the row alone, and Undo takes it back, with the focus on what took the button's place"
   - "keeps the row and says why when the request fails, queues nothing, and makes one task when the answer was lost"
   - "says that an open task has the title, or that the item is gone, and drops the row"
@@ -329,15 +321,14 @@ Every dismiss leaves a "Dismissed “<title>”" line with "Undo" until the memb
   - "counts only what can still be added, and hides an added one too while AI is off"
   - "keeps the focus in the row when an open task has the title, also of the last one, so A decides no card"
   - "greys Add while its request runs, also after the tab was left, and sends one request"
-  - "lets go of that height when the pane's width changes %s the Add"
   - "keeps the empty heading through a press elsewhere, so the page moves after the click"
   - "lists an item whose title only a subtask has, also after Undo"
   - "keeps the task when it was edited after the add, and says why"
   - "shows nothing of it in the workspace switched to while the request ran"
   - "opens a sealed title here, sends it with the add, and keeps none of it on the device before that"
-  - the "the title of one change" suite, whose table (`clients/app/test/change_titles.json`) the server's titles are tested with too, and the `setTitle` and `countLabel` ("shows %i as %j") suites.
+  - the "the title of one change" suite, whose table (`clients/app/test/change_titles.json`) the server's titles are tested with too.
 
-  `clients/app/test/live.test.ts` "drops a question from the AI bar once another device dismissed it". `clients/app/test/phone_shell.test.tsx` "counts waiting changes once, on Today's Needs you tab, with no row above the bottom bar and no count on More". Contract cases (`crates/aquamarine-contract/tests/cases/activity.rs`): "needs/proposals-and-questions", "needs/tomorrow" and "needs/tomorrow-of-task-agents"; (`working.rs` beside it): "working/finished-with-a-dismissed-question"; (`crates/aquamarine-contract/tests/cases/ai.rs`): "ai/reopen-dismissed-change". The reply card: `clients/app/test/reply_card.test.tsx`, and the contract cases that start with "slack/reply" in `crates/aquamarine-contract/tests/cases/slack.rs` and with "mail/" in `mail.rs` beside it.
+  `clients/app/test/live.test.ts` "drops a question from the AI bar once another device dismissed it". Contract cases (`crates/aquamarine-contract/tests/cases/activity.rs`): "needs/proposals-and-questions", "needs/tomorrow" and "needs/tomorrow-of-task-agents"; (`working.rs` beside it): "working/finished-with-a-dismissed-question"; (`crates/aquamarine-contract/tests/cases/ai.rs`): "ai/reopen-dismissed-change". The reply card: `clients/app/test/reply_card.test.tsx`, and the contract cases that start with "slack/reply" in `crates/aquamarine-contract/tests/cases/slack.rs` and with "mail/" in `mail.rs` beside it.
 - **Not confirmed:** the reply card against the real Slack, including the form of its thread text, which the names, the messages and the link are read from. The same card against the real Gmail, including whether the saved draft's link opens the draft.
 
 Verified against Aquamarine commit: Not yet verified against a running build.

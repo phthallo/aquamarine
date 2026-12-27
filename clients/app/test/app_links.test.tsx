@@ -1,15 +1,13 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeAll, beforeEach } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
-import { Dynamic } from "solid-js/web";
 import { createSignal, type JSX } from "solid-js";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
 import { AiRunView } from "../src/screens/ai_bar";
-import { widgetByKind } from "../src/screens/widgets";
 import { CanvasCard, cardSlot } from "../src/canvas/cards";
-import { PAGE_FIELD, type CanvasNode } from "../src/canvas/model";
+import type { CanvasNode } from "../src/canvas/model";
 import type { AiRun } from "../src/types";
 import type { Nav } from "../src/screens/shell";
 import { setAskMode } from "../src/ask_mode";
@@ -30,7 +28,7 @@ const NOTES = [
 const base = document.createElement("base");
 base.href = "/client/";
 
-beforeAll(() => preload("screens/today", "screens/pages", "screens/search", "screens/record_widgets"));
+beforeAll(() => preload("screens/today", "screens/pages", "screens/search"));
 beforeEach(() => {
   narrowWindow();
   history.replaceState(null, "", "/a1/app?theme=dark#/tasks/list");
@@ -82,13 +80,7 @@ const PLACES: [string, (store: Store) => Promise<ParentNode> | ParentNode][] = [
     fireEvent.keyDown(input, { key: "Enter" });
     return document;
   }],
-  ["a finished run's reply", () => mount(() => <AiRunView run={{ id: "r1", prompt: "plan", reply: TEXT, status: "completed", actions: [] } as unknown as AiRun} />)],
-  ["a task widget's notes", (store) => mount(() => (
-    <Dynamic component={widgetByKind("task")!.component} store={store} nav={nav} config={{ kind: "task", task_id: "t1" }}
-      view={() => ({ route: "today", pageId: null })} tools={{ save() {} }} size={() => "full" as const} head={() => document.createElement("header")} />
-  ))],
-  ["a canvas text card", (store) => card(store, { id: "t", type: "text", text: TEXT, ...box })],
-  ["a canvas note card", (store) => card(store, { id: "n", type: "file", file: "Linking.md", [PAGE_FIELD]: "p3", ...box })]
+  ["a canvas text card", (store) => card(store, { id: "t", type: "text", text: TEXT, ...box })]
 ];
 
 const find = (root: ParentNode, selector: string) => vi.waitFor(() => root.querySelector<HTMLAnchorElement>(`.prose ${selector}`) ?? Promise.reject(new Error(`no ${selector}`)));
@@ -122,7 +114,7 @@ describe("a link inside rendered text", () => {
     store.stop();
   });
 
-  it.each([["note", "Nowhere"], ["note", "2026-12-20"], ["file", "report.pdf"]])("makes no note when no %s is named %s, and says so in the link's words", async (kind, name) => {
+  it.each([["note", "Nowhere"], ["file", "report.pdf"]])("makes no note when no %s is named %s, and says so in the link's words", async (kind, name) => {
     const { store, server } = await app();
     const root = mount(() => <AiRunView run={{ id: "r1", prompt: "plan", reply: `See [[${name}]].`, status: "completed", actions: [] } as unknown as AiRun} />);
     const link = await find(root, "a[data-wiki]");
@@ -137,8 +129,6 @@ describe("a link inside rendered text", () => {
 describe("a link the browser opens itself", () => {
   it.each([
     ["Ctrl+click", "click", { ctrlKey: true }],
-    ["Cmd+click", "click", { metaKey: true }],
-    ["Shift+click", "click", { shiftKey: true }],
     ["a middle click", "auxclick", { button: 1 }],
     ["Copy link address", "contextmenu", { button: 2 }]
   ])("has the screen's full address for %s", async (_name, type, init) => {
@@ -155,7 +145,7 @@ describe("a link the browser opens itself", () => {
     store.stop();
   });
 
-  it.each([["Ctrl", { ctrlKey: true }], ["Cmd", { metaKey: true }], ["Shift", { shiftKey: true }]])("has it for %s+click on a note link in read mode", async (_name, init) => {
+  it.each([["Ctrl", { ctrlKey: true }]])("has it for %s+click on a note link in read mode", async (_name, init) => {
     wideWindow(1200, 900, "fine");
     const { store } = await app();
     location.hash = "#/page/p3";

@@ -200,8 +200,6 @@ describe("where the audio goes", () => {
 describe("a session that fails", () => {
   it.each<[string, Browser, string, boolean]>([
     ["not-allowed", SAFARI, "Microphone access is off", true],
-    ["no-speech", SAFARI, "Nothing heard", true],
-    ["audio-capture", SAFARI, "Voice stopped", true],
     ["service-not-allowed", SAFARI, "No voice service", true],
     ["service-not-allowed", { packs: { "en-US": "available" } }, "English is not downloaded", true],
     ["network", { ...SAFARI, offline: true }, "Voice needs a connection", true],

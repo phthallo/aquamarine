@@ -113,7 +113,7 @@ const ADD = Symbol("Add extensions");
 
 // Which of `count` icons, by index, stay in a column with room for `slots`.
 // The More button takes one slot, and the current icon is always kept.
-export function keptIcons(slots: number, count: number, current: number): number[] {
+function keptIcons(slots: number, count: number, current: number): number[] {
   const all = Array.from({ length: count }, (_, i) => i);
   if (count <= slots) return all;
   const kept = all.slice(0, Math.max(1, slots - 1));

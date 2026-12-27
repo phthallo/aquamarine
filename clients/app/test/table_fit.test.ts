@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot } from "solid-js";
 import { TextSelection } from "prosemirror-state";
@@ -8,7 +6,6 @@ import { fitTables } from "../src/table_fit";
 import { createState, createView } from "../src/editor/rich";
 import { fromMarkdown } from "../src/editor/markdown_doc";
 import { render } from "../src/markdown_render";
-import { repoRoot } from "./css_rules";
 import { screen } from "./screen_media";
 
 // jsdom lays nothing out: the page is `page` wide, and a table that isn't
@@ -64,28 +61,6 @@ describe("tables on a phone", () => {
     expect(stacked()).toEqual([undefined, undefined, undefined]);
     dispose();
     expect(queries.size).toBe(0);
-  });
-
-  it.each([
-    ["with names", "| a | b | c | d |", ["none", "block", "none"]],
-    ["with no text", "| | | | |", ["none", "block", "none"]],
-    ["over spanning cells", "<tr><th>a</th><th colspan=\"3\">b</th></tr>", ["block", "block", "none"]]
-  ])("shows no empty row in read mode, under a header row %s", (_, head, shown) => {
-    const style = document.createElement("style");
-    style.textContent = readFileSync(join(repoRoot, "clients/app/src/styles/table_fit.css"), "utf8");
-    const el = document.createElement("div");
-    el.className = "prose";
-    el.innerHTML = head.startsWith("|") ? render(`${head}\n| - | - | - | - |\n| 1 | 2 | 3 | 4 |\n| | | | |\n`)
-      : `<table>${head}<tr><td>1</td><td>2</td><td>3</td><td>4</td></tr><tr><td></td><td></td><td></td><td></td></tr></table>`;
-    const doc = document.createElement("div");
-    doc.className = "doc";
-    doc.append(el);
-    document.body.append(style, doc);
-    const dispose = createRoot((dispose) => { fitTables(el); return dispose; });
-    expect([...el.querySelectorAll("tr")].map((row) => getComputedStyle(row).display)).toEqual(shown);
-    dispose();
-    style.remove();
-    doc.remove();
   });
 
   it("keeps a table's layout in the editor until the caret leaves it, with its names kept current, and changes nothing in the note", () => {

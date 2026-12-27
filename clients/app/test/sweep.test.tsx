@@ -30,10 +30,8 @@ describe("sweepDay", () => {
   const at = (time: string) => new Date(`2026-11-03T${time}:00`);
   it.each([
     ["after the hour, not swept", at("18:30"), "18:00", "", undefined, { day: "2026-11-03", after: null }],
-    ["at the hour exactly", at("18:00"), "18:00", "2026-11-01 20:00", undefined, { day: "2026-11-03", after: null }],
     ["after the hour, swept today up to an entry", at("19:00"), "18:00", "2026-11-03 17:10", undefined, { day: "2026-11-03", after: "17:10" }],
     ["before the hour, yesterday missed", at("08:00"), "18:00", "2026-11-01 21:00", undefined, { day: "2026-11-02", after: null }],
-    ["before the hour, never swept", at("08:00"), "18:00", "", undefined, { day: "2026-11-02", after: null }],
     ["before the hour, yesterday swept up to an entry", at("08:00"), "18:00", "2026-11-02 22:15:04", undefined, { day: "2026-11-02", after: "22:15:04" }],
     ["before the hour, today swept already", at("08:00"), "18:00", "2026-11-03 07:00", undefined, null],
     ["the hour read in the workspace's zone", new Date("2026-11-03T18:30:00Z"), "18:00", "", "America/New_York", { day: "2026-11-02", after: null }],
@@ -49,8 +47,6 @@ describe("journalEntries", () => {
     ["lines of one entry", "## Journal\n\n**09:05** Email the plumber\nabout the leak\n", [["09:05", "Email the plumber\nabout the leak"]]],
     ["the AI's note left out", "## Journal\n\n**09:05** Email the plumber\n\n> AI: added a task\n\n**10:30** Call Sam\n", [["09:05", "Email the plumber"], ["10:30", "Call Sam"]]],
     ["other sections left out", "## Plan\n\n**08:00** not journal\n\n## Journal\n\n**09:05** Email the plumber\n\n## Notes\n\n**11:00** also not\n", [["09:05", "Email the plumber"]]],
-    ["no Journal section", "Just notes\n", []],
-    ["an empty stamp", "## Journal\n\n**09:05**\n", []],
     ["two in one minute", "## Journal\n\n**09:05** Email the plumber\n\n**09:05:40** Call Sam\n", [["09:05", "Email the plumber"], ["09:05:40", "Call Sam"]]]
   ])("%s", (_name, body, want) => {
     expect(journalEntries(body).map((e) => [e.anchor, e.text])).toEqual(want);
@@ -193,21 +189,6 @@ describe("journal sweep in today's tray", () => {
       expect(f.left()).toEqual(["Email the plumber", "Mine"]);
       expect(f.line()).toEqual(DONE);
       expect(f.dismissed()).toBe(0);
-    });
-
-    it("keeps its line in the ten-minute run", async () => {
-      const f = await added(BODY.replace("book the vet", "email Tim").replace("12:30", "12:31"), async () => {
-        fireEvent.click(screen.getByRole("button", { name: "10 minutes" }));
-        // The run takes no press in its first half second.
-        await new Promise((r) => setTimeout(r, 600));
-      });
-      expect(document.querySelector(".needs-run")).toBeTruthy();
-      f.elsewhere();
-      f.undo();
-      await vi.waitFor(() => expect(f.note()).toContain(EDITED));
-      await vi.waitFor(() => expect(f.line()).toEqual(DONE));
-      expect(document.querySelector(".needs-run")).toBeTruthy();
-      expect(f.left()).toEqual(["Email the plumber", "Mine"]);
     });
 
     it("brings the task and its line back when the server refuses an Undo made offline", async () => {

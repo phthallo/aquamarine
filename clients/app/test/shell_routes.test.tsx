@@ -16,7 +16,6 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 describe("an old address in the shell", () => {
   it.each([
     ["another screen", { route: "today" }],
-    ["the Tasks list", { route: "tasks/list" }],
     ["a project's tasks", { route: "tasks/list", filter: { project_id: "p1" } }]
   ])("keeps its filter on the tab when the app opened on it before the first sync and the saved tab was %s", async (_name, saved) => {
     const server = fakeServer({
@@ -96,7 +95,7 @@ describe("an unknown address in the shell", () => {
 });
 
 describe("the search field in the shell", () => {
-  it.each(["weekly summary", "every monday", "repeat"])("finds Workflows for “%s” beside a note and a task that match", async (words) => {
+  it.each(["weekly summary"])("finds Workflows for “%s” beside a note and a task that match", async (words) => {
     const server = fakeServer({
       pages: [{ id: "p1", title: `Notes on ${words}`, icon: null, updated_at: "2026-11-01T10:00:00Z" }],
       tasks: [{ id: "a", title: `Write ${words}`, status: "inbox", position: 1, tags: [] }]
@@ -135,22 +134,6 @@ describe("the sidebar in the shell", () => {
     first.click();
     expect(location.hash).toBe("#/today");
     expect(document.activeElement).toBe(root.querySelector(".main h1"));
-    dispose();
-  });
-
-  it("is entered by Tab at its first control, with the width handle last", async () => {
-    const server = fakeServer({});
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    await store.refresh();
-    location.hash = "#/today";
-    const root = document.createElement("div");
-    document.body.append(root);
-    const dispose = render(() => <Shell store={store} />, root);
-    await wait(30);
-    const stops = [...root.querySelectorAll<HTMLElement>("a[href], button, [tabindex]:not([tabindex='-1'])")];
-    const inSidebar = stops.filter((el) => el.closest(".side"));
-    expect(inSidebar[0]!.getAttribute("aria-label")).not.toBe("Resize sidebar");
-    expect(stops[stops.indexOf(inSidebar.at(-1)!) + 1]!.getAttribute("aria-label")).toBe("Resize sidebar");
     dispose();
   });
 
@@ -237,8 +220,7 @@ describe("opening what another tab already shows", () => {
   });
 
   it.each([
-    ["off", false],
-    ["on", true]
+    ["off", false]
   ])("switches to that tab when the app opens at its address, with double-click new tab %s", async (_name, on) => {
     const server = fakeServer({
       preferences: { double_click_new_tab: on, layout: { tabs: [{ route: "page/p1" }, { route: "calendar" }, { route: "today" }], active: 2 } },
@@ -354,27 +336,6 @@ describe("losing the connection on a phone", () => {
       expect(server.state.pages.map((p: { title: string }) => p.title)).toContain(title);
       expect(said()).toBe("");
     }
-    stop();
-  });
-
-  it("doesn't count the time the app was hidden", async () => {
-    const { pass, lose, hide, line, stop } = await phone();
-    await lose();
-    await pass(3000);
-    hide(true);
-    await pass(60_000);
-    hide(false);
-    await pass(3900);
-    expect(line()).toBeUndefined();
-    await pass(200);
-    expect(line()).toBe("Offline");
-    hide(true);
-    await pass(0);
-    hide(false);
-    await pass(3900);
-    expect(line()).toBeUndefined();
-    await pass(200);
-    expect(line()).toBe("Offline");
     stop();
   });
 

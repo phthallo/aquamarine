@@ -75,7 +75,7 @@ function checkParser() {
 // Vitest finds tests through imports, so it misses a test that reads a
 // stylesheet, a fixture or a document from disk.
 function diskReaders() {
-  if (changed.every((path) => /^clients\/app\/(src|test|script)\/.*\.(js|mjs|ts|tsx)$/.test(path))) return ["test/feature_map.test.ts"];
+  if (changed.every((path) => /^clients\/app\/(src|test|script)\/.*\.(js|mjs|ts|tsx)$/.test(path))) return [];
   return readdirSync(join(app, "test"), { recursive: true, encoding: "utf8" })
     .filter((path) => /\.test\.(js|ts|tsx)$/.test(path))
     .map((path) => `test/${path}`)

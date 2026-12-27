@@ -91,17 +91,11 @@ describe("pen input", () => {
   });
 
   it.each([
-    ["pen with the select tool", ev("pen"), "select", "pass"],
     ["pen's eraser end with the select tool", ev("pen", { buttons: 32 }), "select", "erase"],
-    ["pen with the hand tool", ev("pen"), "hand", "pass"],
     ["mouse with the hand tool", ev("mouse"), "hand", "pass"],
-    ["mouse, primary button, pen tool", ev("mouse"), "pen", "draw"],
-    ["mouse, primary button, select tool", ev("mouse"), "select", "pass"],
     ["mouse, right button, pen tool", ev("mouse", { button: 2, buttons: 2 }), "pen", "pass"],
     ["pen with the eraser tool", ev("pen"), "eraser", "erase"],
     ["pen's eraser end", ev("pen", { buttons: 32 }), "pen", "erase"],
-    ["mouse with the eraser tool", ev("mouse"), "eraser", "erase"],
-    ["finger with the pen tool", ev("touch"), "pen", "pass"],
     ["finger with the eraser tool", ev("touch"), "eraser", "pass"],
     ["mouse with Shift, pen tool", ev("mouse", { shiftKey: true }), "pen", "pass"],
     ["pen with Ctrl, eraser tool", ev("pen", { ctrlKey: true }), "eraser", "pass"]
@@ -109,7 +103,7 @@ describe("pen input", () => {
     expect(input().down(e, tool)).toBe(wanted);
   });
 
-  it.each(["select", "hand", "pen", "eraser"] as const)("presses with Shift, Ctrl or Cmd act as Select with the %s tool", (tool) => {
+  it.each(["select", "pen"] as const)("presses with Shift, Ctrl or Cmd act as Select with the %s tool", (tool) => {
     expect([{}, { shiftKey: true }, { ctrlKey: true }, { metaKey: true }, { ctrlKey: true, shiftKey: true }].map((mods) => pressTool(tool, mods)))
       .toEqual([tool, "select", "select", "select", "select"]);
   });

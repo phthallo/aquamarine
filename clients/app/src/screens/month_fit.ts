@@ -1,7 +1,7 @@
 // How the Calendar widget draws a month in the room its tile leaves, so the
 // month always fits the tile and only the list of coming items scrolls.
 
-export interface MonthRoom {
+interface MonthRoom {
   // The room under the month's name, in pixels. 0 × 0 before it is measured.
   width: number;
   height: number;

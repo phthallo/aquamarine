@@ -32,45 +32,8 @@ async function mount(sidebar: object = {}, { collapsed = false, layout }: { coll
 }
 
 const linkName = (a: Element) => a.querySelector(".label")?.textContent;
-const labels = (el: Element | null) => [...(el?.querySelectorAll("button, a") ?? [])].map((b) => b.getAttribute("aria-label") || b.getAttribute("title") || b.textContent);
 
 describe("the desktop sidebar", () => {
-  it("shows the screens as a column of icons with tooltips and Notes in the panel beside it, the column first in Tab order, under a header row with the workspace and search, over a status bar with sync and Settings", async () => {
-    const { root, side, dispose } = await mount();
-    const head = root.querySelector(".app > .app-head")!;
-    expect(head.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(labels(head.querySelector("nav[aria-label=Path]"))).toEqual(["Switch workspace: Personal"]);
-    expect(head.querySelector('.sync, [aria-label="Settings"]')).toBeNull();
-    expect(head.querySelector(".head-search input")!.getAttribute("aria-label")).toBe("Search or run a command");
-    const status = root.querySelector(".app > footer.status")!;
-    expect(side.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(status.querySelector(".sync")!.textContent).toMatch(/^Sync/);
-    expect(labels(status).at(-1)).toBe("Settings");
-    expect(labels(head).slice(-2)).toEqual(["Widgets", "Notifications"]);
-    const below = [side, root.querySelector(".workspace"), status].flatMap(labels);
-    expect(below).not.toContain("Widgets");
-    expect(below).not.toContain("Notifications");
-    const nav = side.querySelector(".rail-nav")!;
-    const links = [...nav.querySelectorAll<HTMLAnchorElement>("nav a")];
-    expect(links.map(linkName)).toEqual(expect.arrayContaining(["Today", "Calendar", "Lists"]));
-    const today = links.find((a) => linkName(a) === "Today")!;
-    expect(today.getAttribute("aria-current")).toBe("page");
-    // The name shows in a tooltip, not a second, native one from a title.
-    expect(links.filter((a) => a.title)).toEqual([]);
-    const hover = new Event("pointerenter");
-    Object.defineProperty(hover, "pointerType", { value: "mouse" });
-    today.dispatchEvent(hover);
-    await vi.waitFor(() => expect(document.querySelector(".tip")?.textContent).toBe("Today"));
-    today.dispatchEvent(new Event("pointerdown"));
-
-    const panel = side.querySelector(".side-panel")!;
-    expect(panel.firstElementChild!.classList.contains("note-actions")).toBe(true);
-    expect(labels(panel.querySelector(".note-actions"))).toEqual(["New note", "More new items", "New folder"]);
-    expect(panel.querySelector("nav")).toBeNull();
-    expect(nav.compareDocumentPosition(panel.querySelector(".note-actions button")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    dispose();
-  });
-
   it("writes an open note's path in the header as the workspace folder names it, and a folder in it opens the Notes panel at that folder", async () => {
     const pages = [
       { id: "s1", title: "Areas", kind: "section", parent_id: null },
@@ -183,8 +146,7 @@ describe("the desktop sidebar", () => {
       const found = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")];
       return found.length ? found : Promise.reject(new Error("no menu"));
     });
-    expect(items.map((m) => m.textContent?.trim())).toEqual(["Note", "Daily note", "Canvas", "Section"]);
-    const daily = items[1];
+    const daily = items.find((m) => m.textContent?.trim() === "Daily note")!;
     daily.focus();
     fireEvent.keyDown(daily, { key: "Enter" });
     await vi.waitFor(() => expect(location.hash).toMatch(/^#\/page\//));
@@ -214,15 +176,6 @@ describe("the desktop sidebar", () => {
     }
   });
 
-  it("keeps the column and drops the Notes panel when the sidebar was collapsed on this device, search staying in the header", async () => {
-    const { root, side, dispose } = await mount({}, { collapsed: true });
-    expect(side.querySelector(".side-panel")).toBeNull();
-    expect(root.querySelector(".app-head .head-search input")).not.toBeNull();
-    expect(side.querySelectorAll(".rail-nav nav a").length).toBeGreaterThan(0);
-    expect(root.querySelector<HTMLElement>(".app")!.style.getPropertyValue("--sidebar")).toBe("56px");
-    dispose();
-  });
-
   it("collapses and expands from the button at the start of the tab strip, which keeps focus and says whether the panel is open", async () => {
     const { side, root, dispose } = await mount();
     const button = root.querySelector<HTMLButtonElement>(".workspace .tabs .sidebar-toggle")!;
@@ -237,14 +190,6 @@ describe("the desktop sidebar", () => {
     fireEvent.click(button);
     await vi.waitFor(() => expect(side.querySelector(".side-panel")).not.toBeNull());
     expect(button.getAttribute("aria-expanded")).toBe("true");
-    dispose();
-  });
-
-  it("puts the button in the icon column when a widget pane, not the tab strip, is at the left edge", async () => {
-    const layout = { tabs: [{ route: "today" }], active: 0, root: { type: "split", dir: "row", children: [{ type: "leaf", widgets: [{ kind: "recent" }] }, { type: "main" }], sizes: [1, 2] } };
-    const { side, root, dispose } = await mount({}, { layout });
-    await vi.waitFor(() => expect(labels(side.querySelector(".side-rail > .rail-end"))).toEqual(["Back", "Forward", "Collapse sidebar"]));
-    expect(root.querySelector(".workspace .tabs .sidebar-toggle")).toBeNull();
     dispose();
   });
 

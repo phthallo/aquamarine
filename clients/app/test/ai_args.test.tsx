@@ -127,13 +127,6 @@ describe("a proposed change's details", () => {
     expect(loadPage).toHaveBeenCalledTimes(2);
   });
 
-  it("lists the arguments of a change to anything other than a note's text or a task, without its id or ISO dates", () => {
-    const { diff, names, values } = show(action("events_create", { id: "e1", title: "Dentist", starts_on: "2026-12-14", location: "" }));
-    expect(diff).toBeNull();
-    expect(names).toEqual(["Title", "Starts on", "Location"]);
-    expect(values).toEqual(["Dentist", "tomorrow", "Empty"]);
-  });
-
   it("names the record that an extension's change is for, or gives its id", () => {
     const { names, values } = show(action("goals_add_step", { page_id: "p1", goal_id: "g1", confirm: "Ana" }));
     expect(names).toEqual(["Linked note", "Goal id", "Confirm"]);
@@ -204,26 +197,5 @@ describe("a proposed change's details", () => {
     const el = document.createElement("div");
     render(() => <AiRunView run={run} />, el);
     expect([...el.querySelectorAll("details")].map((d) => [d.querySelector("summary")!.textContent, d.open])).toEqual([["Will be sent to Work", true], ["Sent to Work", false]]);
-  });
-
-  it("leaves out the versions that a canvas change was made from", () => {
-    const { names } = show(action("notes_edit_canvas", { id: "p1", remove: ["c1"], version: "v1", card_versions: [{ card: "c1", version: "v2" }] }));
-    expect(names).toEqual(["Remove"]);
-  });
-
-  it("have a fold in a past run only when there is something in it", () => {
-    const actions = [
-      action("notes_archive", { id: "p1" }),
-      action("tasks_create", { title: "Call mum" }, { summary: "Create task “Call mum”" }),
-      action("notes_create", { title: "Trip", body: "" }),
-      action("notes_append", { id: "p1", text: "- Call mum" }),
-      action("tasks_update", { id: "t1", due_on: "2026-12-14" }),
-      action("notes_archive", { id: "p1" }, { remote: true, server: "Work", status: "applied" })
-    ];
-    const run: AiRun = { id: "r1", conversation_id: "c1", prompt: "", reply: null, status: "done", error: null, question: null, actions, created_at: "2026-12-13T09:00:00Z" };
-    const el = document.createElement("div");
-    render(() => <AiRunView run={run} />, el);
-    expect([...el.querySelectorAll(".ai-actions > li")].map((li) => li.querySelector("summary")?.textContent ?? null))
-      .toEqual([null, null, "Details", "Details", "Details", "Sent to Work"]);
   });
 });

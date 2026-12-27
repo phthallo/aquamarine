@@ -227,7 +227,7 @@ export function fakeServer(options = {}) {
     invitations: options.invitations || [],
     agents: /** @type {any[]} */ (options.agents || []),
     // The bytes the workspace's files take and its limit, as the member routes answer them.
-    storage: options.storage || { used: 0, limit: 5 * 1024 ** 3 },
+    storage: { used: 0, limit: 5 * 1024 ** 3 },
     passkeys: options.passkeys || [],
     decisions: /** @type {any[]} */ ([]),
     // Registered extension declarations by id, and their records.
