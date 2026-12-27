@@ -32,6 +32,7 @@ pub(crate) mod fixed_step;
 mod github;
 mod history;
 pub(crate) mod left_off;
+pub(crate) mod line_changes;
 mod mail;
 mod mcp;
 pub(crate) mod meeting_notes;

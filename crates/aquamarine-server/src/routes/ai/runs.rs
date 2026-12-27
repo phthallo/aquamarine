@@ -20,7 +20,7 @@ use uuid::Uuid;
 use super::agent::{self, AGREED_HOST, ANSWERS, SELECTION_LIMIT};
 use super::toolbox::Outside;
 use super::{
-    actions, blocks, browser, fixed_step, left_off, member_memory, member_questions, memory_tidy,
+    actions, blocks, browser, fixed_step, left_off, line_changes, member_memory, member_questions,
     providers, require_ai_enabled, sign_in_offer, whats_new,
 };
 use crate::auth::{Controller, Ctx, Rule, User};
@@ -1737,7 +1737,7 @@ async fn destroy(
         ));
     }
     browser::stop(&mut tx, &ctx, root.id).await?;
-    memory_tidy::keep_dismissed(&mut tx, root.id).await?;
+    line_changes::keep_dismissed(&mut tx, root.id).await?;
     sqlx::query("DELETE FROM ai_actions WHERE ai_run_id = $1")
         .bind(root.id)
         .execute(&mut *tx)
