@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
-use crate::dates::{DateOrder, DayPattern, daily_title_matches, day_patterns};
+use crate::dates::{DateOrder, DayPattern, daily_title_matches, day_patterns, quoted};
 use crate::note_write::{headings, section};
 use crate::typo;
 
@@ -21,6 +21,104 @@ const COMMON: &[&str] = &[
     "those", "to", "too", "up", "us", "very", "was", "we", "were", "what", "whats", "when",
     "where", "which", "while", "who", "whos", "why", "will", "with", "would", "you", "your",
 ];
+/// Words that join two questions.
+const JOINING: &[&str] = &[
+    "also", "and", "auch", "but", "e", "en", "et", "ook", "or", "ou", "plus", "then", "und", "y",
+    "а", "и",
+];
+/// Words a question starts with, in the languages of `JOINING`, folded.
+const ASKING: &[&str] = &[
+    "are",
+    "can",
+    "chi",
+    "combien",
+    "comment",
+    "como",
+    "cosa",
+    "could",
+    "cual",
+    "cuando",
+    "cuanto",
+    "did",
+    "do",
+    "does",
+    "donde",
+    "dove",
+    "has",
+    "have",
+    "hoe",
+    "how",
+    "is",
+    "onde",
+    "pourquoi",
+    "qual",
+    "quale",
+    "quand",
+    "quando",
+    "quanto",
+    "que",
+    "quel",
+    "quelle",
+    "qui",
+    "quien",
+    "should",
+    "waar",
+    "wann",
+    "wanneer",
+    "warum",
+    "was",
+    "wat",
+    "welche",
+    "welke",
+    "wer",
+    "were",
+    "what",
+    "whats",
+    "when",
+    "where",
+    "which",
+    "who",
+    "whos",
+    "whose",
+    "why",
+    "wie",
+    "will",
+    "wo",
+    "где",
+    "как",
+    "какой",
+    "когда",
+    "кто",
+    "почему",
+    "сколько",
+    "что",
+];
+/// Of `ASKING`, those that don't also start a clause about the word before, as
+/// "who" and "which" do.
+const OPENING: &[&str] = &["how", "what", "when", "where", "why"];
+/// Verbs that come before the subject only in a question: "where the key is",
+/// but "where is the key?"
+const VERBS: &[&str] = &[
+    "are", "can", "could", "did", "do", "does", "has", "have", "is", "should", "was", "were",
+    "will", "would",
+];
+/// Words that a named thing starts with, besides names.
+const NAMING: &[&str] = &["a", "an", "my", "our", "the"];
+/// Other words a subject starts with.
+const SUBJECT: &[&str] = &[
+    "he", "her", "his", "i", "it", "its", "she", "their", "there", "they", "this", "we", "you",
+    "your",
+];
+/// Words that stand for something in another question: "and how long is it?"
+const REFERRING: &[&str] = &[
+    "he", "her", "him", "his", "it", "its", "she", "their", "them", "they",
+];
+const GREETING: &[&str] = &[
+    "hello", "hey", "hi", "ok", "okay", "please", "thank", "thanks",
+];
+/// The least share of a part's words, by how rare they are, that a record
+/// must have to be found for it.
+const PART_SHARE: f64 = 1.0 / 3.0;
 /// How much of a query is searched for, and how many separate words of it.
 const QUERY_CHARS: usize = 2_000;
 const QUERY_WORDS: usize = 64;
@@ -381,6 +479,8 @@ pub struct Query {
     /// The days the query names, and whether it says nothing else.
     days: Vec<DayPattern>,
     only_days: bool,
+    /// The words of each part of a question, by place, when it has several.
+    parts: Vec<Vec<usize>>,
     /// Whether text that holds the query without a word of it matches.
     loose: bool,
 }
@@ -409,6 +509,132 @@ fn day_within(query: &str, order: Option<DateOrder>) -> Vec<DayPattern> {
         }
     }
     Vec::new()
+}
+
+/// The parts of a question, split only where both sides are clearly questions
+/// of their own: after a question mark when each starts with an asking word,
+/// and at a joining word, a semicolon or a line's end when each has its verb
+/// before its subject. A question that names nothing of its own ("Can you help
+/// me?") or refers to another one ("Is it urgent?") stays with that one. Text
+/// in quotation marks stays whole.
+pub fn parts(text: &str) -> Vec<&str> {
+    let end = text.char_indices().nth(QUERY_CHARS);
+    let text = end.map_or(text, |(end, _)| &text[..end]);
+    let quoted = quoted(text);
+    // Each word as written, without the marks around it.
+    let mut seen: Vec<(Range<usize>, &str)> = Vec::new();
+    let mut from = None;
+    for (at, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        let inside =
+            c.is_alphanumeric() || unspaced(c) || matches!(c, '\'' | '’' | '\u{300}'..='\u{36f}');
+        match from {
+            None if inside => from = Some(at),
+            Some(start) if !inside => {
+                seen.push((start..at, &text[start..at]));
+                from = None;
+            }
+            _ => {}
+        }
+    }
+    let lower: Vec<String> = seen
+        .iter()
+        .map(|(_, w)| folded(w).replace('\'', ""))
+        .collect();
+    let is = |n: usize, list: &[&str]| lower.get(n).is_some_and(|w| list.contains(&w.as_str()));
+    let capital = |n: usize| {
+        seen.get(n)
+            .is_some_and(|(_, w)| w.starts_with(char::is_uppercase))
+    };
+    let named = |n: usize| is(n, NAMING) || capital(n) && !is(n, SUBJECT);
+    let subject = |n: usize| is(n, SUBJECT) || named(n);
+    // "where is the", "what's the", "how many tablets does the".
+    let asks = |n: usize| {
+        let short = lower.get(n).and_then(|w| w.strip_suffix('s'));
+        if short.is_some_and(|w| OPENING.contains(&w)) {
+            return subject(n + 1);
+        }
+        let between = if is(n, &["how", "what"]) { 2 } else { 0 };
+        let verb =
+            (n + 1..=n + 1 + between).find(|n| is(*n, VERBS) || is(*n, JOINING) || subject(*n));
+        is(n, OPENING) && verb.is_some_and(|verb| is(verb, VERBS) && subject(verb + 1))
+    };
+    let first = |from: usize| {
+        let mut words = from..seen.len();
+        words.find(|n| !is(*n, JOINING) && !is(*n, GREETING))
+    };
+    let gap = |n: usize| &text[seen[n - 1].0.end..seen[n].0.start];
+    let ends = |n: usize| gap(n).contains(['?', '!', ';', ':', '\n']) || gap(n).contains(". ");
+    let refers = |mut words: Range<usize>| words.any(|n| is(n, REFERRING));
+    // Whether the question of these words says what it is about: with one word
+    // of a named thing, or with two words, or `least`.
+    let own = |words: Range<usize>, least: usize| {
+        let mut rest = words.start + 1..words.end;
+        if refers(words.clone()) || is(words.start, VERBS) && !named(words.start + 1) {
+            return false;
+        }
+        let skipped = [COMMON, JOINING, ASKING, GREETING];
+        let about = rest.clone().filter(|n| !skipped.iter().any(|l| is(*n, l)));
+        let about = about.count();
+        about >= least || about == 1 && rest.any(named)
+    };
+    let mut cuts = vec![0];
+    // The first word of the sentence, or of the question since the last cut.
+    let mut start = 0;
+    // Whether there was a question of its own since the last cut, and where a
+    // later one starts that belongs to the next.
+    let (mut asked, mut leads) = (false, None);
+    for n in 1..seen.len() {
+        let at = seen[n].0.start;
+        if quoted
+            .iter()
+            .any(|q| q.start < at && seen[n - 1].0.end < q.end)
+        {
+            continue;
+        }
+        let (Some(left), Some(right)) = (first(start), first(n)) else {
+            break;
+        };
+        let marked = gap(n).contains('?');
+        let (question, next) = if marked {
+            (is(left, ASKING), is(right, ASKING))
+        } else if gap(n).contains([';', '\n']) || is(n, JOINING) {
+            let begun = is(left, &["who"])
+                || is(left, ASKING) && is(left + 1, VERBS)
+                || is(left, VERBS) && subject(left + 1)
+                || asks(left);
+            // What follows "what did he say when ..." may still be what he
+            // said, and "and How Are You" may be a name.
+            let clause = |n| {
+                (is(n, OPENING) || is(n, &["which", "who", "whose"]))
+                    && !(gap(n).contains(',') && asks(n))
+            };
+            let title = right == n + 1 && !ends(n) && capital(right);
+            let clear = left + 1 < n && !(left + 1..n).any(clause) && !title;
+            (begun && clear, asks(right))
+        } else {
+            (false, false)
+        };
+        if question {
+            if own(left..n, if marked { 2 } else { 1 }) {
+                (asked, leads) = (true, None);
+            } else if asked && !refers(left..n) {
+                leads.get_or_insert(seen[start].0.start);
+            }
+            let end = (right + 1..seen.len()).find(|n| ends(*n));
+            if asked && next && own(right..end.unwrap_or(seen.len()), 2) {
+                cuts.push(leads.take().unwrap_or(at));
+                (asked, start) = (false, n);
+            }
+        }
+        if ends(n) {
+            start = n;
+        }
+    }
+    cuts.push(text.len());
+    cuts.windows(2)
+        .map(|cut| text[cut[0]..cut[1]].trim())
+        .filter(|part| !part.is_empty())
+        .collect()
 }
 
 impl Query {
@@ -459,6 +685,7 @@ impl Query {
             joined,
             days,
             only_days,
+            parts: Vec::new(),
             loose: true,
         }
     }
@@ -470,6 +697,30 @@ impl Query {
             loose: false,
             ..Self::new(text, order)
         }
+    }
+
+    /// Has a scan also find the best records for each of `parts`, texts from
+    /// this question. One without a word to search for is left out.
+    pub fn with_parts<'t>(mut self, parts: impl IntoIterator<Item = &'t str>) -> Self {
+        for part in parts {
+            let mut places = Vec::new();
+            words(&folded(part), |_, word| {
+                // They say nothing about the subject, and `COMMON` has only
+                // the English ones.
+                let skipped = [JOINING, ASKING, GREETING];
+                let place = self.words.iter().position(|w| w.text == word);
+                places.extend(place.filter(|_| !skipped.iter().any(|l| l.contains(&word))));
+            });
+            places.sort_unstable();
+            places.dedup();
+            if !places.is_empty() {
+                self.parts.push(places);
+            }
+        }
+        if self.parts.len() < 2 {
+            self.parts.clear();
+        }
+        self
     }
 
     /// Whether it has no word to search for.
@@ -662,14 +913,9 @@ impl<'q, T> Scan<'q, T> {
         });
     }
 
-    /// The notes that match, best first: the phrase as written, then titles
-    /// with every word, then by how many of the words a note has and how
-    /// rare those are, a word in the title counting twice and so does one
-    /// near the others. Equal ones stay in the order they were added.
-    pub fn ranked(self) -> (Vec<T>, Weights) {
-        let count = self.matcher.query.words.len();
+    fn weights(&self) -> Weights {
         let mut weights = Weights::default();
-        for word in 0..count {
+        for word in 0..self.matcher.query.words.len() {
             let qualities = || self.seen.iter().map(|note| note.best[word]);
             // A near spelling counts only when no note has the word itself.
             let least = qualities().max().unwrap_or(0).clamp(1, OTHER_FORM);
@@ -677,6 +923,64 @@ impl<'q, T> Scan<'q, T> {
             let rarity = (1.0 + (self.all as f64 - having + 0.5) / (having + 0.5)).ln();
             weights.0.push((least, rarity));
         }
+        weights
+    }
+
+    /// The records that have at least half as much of the query's words, by
+    /// how rare they are, as the one that has the most.
+    pub fn strong(&self) -> Vec<&T> {
+        let weights = self.weights();
+        let had = |note: &Seen<T>| -> f64 {
+            let each = note.best.iter().enumerate();
+            each.map(|(word, q)| weights.of(word, *q)).sum()
+        };
+        let most = self.seen.iter().map(had).fold(0.0, f64::max);
+        let strong = self.seen.iter().filter(|note| had(note) * 2.0 >= most);
+        strong.map(|note| &note.item).collect()
+    }
+
+    /// For each part of the query, the records that match it best, all of one
+    /// score, in the order they were added. None when even those have few of
+    /// its words.
+    pub fn best_of_parts(&self) -> Vec<Vec<&T>> {
+        let weights = self.weights();
+        let best = |words: &Vec<usize>| {
+            let sum = |qualities: &[u8]| -> f64 {
+                let each = words.iter().map(|word| weights.of(*word, qualities[*word]));
+                each.sum()
+            };
+            let (mut most, mut found) = (0.0, Vec::new());
+            for note in &self.seen {
+                let had = sum(&note.best);
+                if had == 0.0 {
+                    continue;
+                }
+                let hits = note.hits.iter().copied();
+                let hits: Vec<Hit> = hits
+                    .filter(|(_, word, _)| words.contains(&usize::from(*word)))
+                    .collect();
+                let score = had + sum(&note.title) + weights.nearest(&hits);
+                if score > most {
+                    (most, found) = (score, Vec::new());
+                }
+                if score == most {
+                    found.push((had, &note.item));
+                }
+            }
+            let all: f64 = words.iter().map(|word| weights.0[*word].1).sum();
+            found.retain(|(had, _)| *had >= all * PART_SHARE);
+            found.into_iter().map(|(_, item)| item).collect()
+        };
+        self.matcher.query.parts.iter().map(best).collect()
+    }
+
+    /// The notes that match, best first: the phrase as written, then titles
+    /// with every word, then by how many of the words a note has and how
+    /// rare those are, a word in the title counting twice and so does one
+    /// near the others. Equal ones stay in the order they were added.
+    pub fn ranked(self) -> (Vec<T>, Weights) {
+        let count = self.matcher.query.words.len();
+        let weights = self.weights();
         let mut order: Vec<(u8, f64, T)> = self
             .seen
             .into_iter()
@@ -1271,6 +1575,235 @@ mod tests {
         let notes = [("Paint", "quite dry"), ("Plumber", "his quote")];
         assert_eq!(found("quote", &notes), ["Plumber"]);
         assert_eq!(found("qoute", &notes), ["Plumber"]);
+    }
+
+    #[test]
+    fn a_question_is_split_only_where_each_side_asks_something() {
+        for (question, want) in [
+            (
+                "When is the dentist, and what did we decide about the garden fence?",
+                &[
+                    "When is the dentist,",
+                    "and what did we decide about the garden fence?",
+                ][..],
+            ),
+            (
+                "Is the dentist on Friday? Who has the key? Thanks.",
+                &["Is the dentist on Friday?", "Who has the key? Thanks."],
+            ),
+            (
+                "Who paid the plumber, and what is the wifi password?",
+                &["Who paid the plumber,", "and what is the wifi password?"],
+            ),
+            (
+                "Hi Bo. what is overdue and how many tablets does the cat take?",
+                &[
+                    "Hi Bo. what is overdue",
+                    "and how many tablets does the cat take?",
+                ],
+            ),
+            (
+                "- what is the wifi password\n- where's the boiler key",
+                &["- what is the wifi password\n-", "where's the boiler key"],
+            ),
+            (
+                "Wo ist der Schlüssel? Und wann kommt Ida?",
+                &["Wo ist der Schlüssel?", "Und wann kommt Ida?"],
+            ),
+            (
+                "Where is the spare key? When is the dentist?",
+                &["Where is the spare key?", "When is the dentist?"],
+            ),
+            (
+                "Which tasks are overdue? Who tunes the piano?",
+                &["Which tasks are overdue?", "Who tunes the piano?"],
+            ),
+            (
+                "Did Ada pay the rent? What is the wifi password?",
+                &["Did Ada pay the rent?", "What is the wifi password?"],
+            ),
+            (
+                "What did Oswin quote for the roof, and when does the choir sing?",
+                &[
+                    "What did Oswin quote for the roof,",
+                    "and when does the choir sing?",
+                ],
+            ),
+            (
+                "How much is the rent and where is my passport?",
+                &["How much is the rent", "and where is my passport?"],
+            ),
+            (
+                "What is overdue, where is the drill, and when is the quiz?",
+                &[
+                    "What is overdue, where is the drill,",
+                    "and when is the quiz?",
+                ],
+            ),
+            (
+                "Where is the drill; when is the quiz?",
+                &["Where is the drill;", "when is the quiz?"],
+            ),
+            (
+                "Who has the ladder, but where are the keys?",
+                &["Who has the ladder,", "but where are the keys?"],
+            ),
+            (
+                "What did Dr Vance say about Ilse? What did we decide about the fence? When is the quiz?",
+                &[
+                    "What did Dr Vance say about Ilse?",
+                    "What did we decide about the fence?",
+                    "When is the quiz?",
+                ],
+            ),
+            // A lead-in goes with the question after it, one that refers with
+            // the one before it.
+            (
+                "Can you help me? Where is the spare key? When is the dentist?",
+                &[
+                    "Can you help me? Where is the spare key?",
+                    "When is the dentist?",
+                ],
+            ),
+            (
+                "Where is the spare key? Can you look it up? When is the dentist?",
+                &[
+                    "Where is the spare key? Can you look it up?",
+                    "When is the dentist?",
+                ],
+            ),
+            (
+                "Where is the spare key? Do you remember? When is the dentist?",
+                &[
+                    "Where is the spare key?",
+                    "Do you remember? When is the dentist?",
+                ],
+            ),
+            (
+                "Where is the spare key? Is it urgent? When is the dentist? Do you know?",
+                &[
+                    "Where is the spare key? Is it urgent?",
+                    "When is the dentist? Do you know?",
+                ],
+            ),
+            (
+                "Could you check my notes? When is the dentist, and where is the spare key?",
+                &[
+                    "Could you check my notes? When is the dentist,",
+                    "and where is the spare key?",
+                ],
+            ),
+            ("", &[]),
+        ] {
+            assert_eq!(parts(question), want, "{question}");
+        }
+        for question in [
+            "When is the dentist?",
+            "What did Prof. Lee recommend for the thesis?",
+            "What did Prof. Will say?",
+            "How long is the walk between the river and the mill?",
+            "What did Ada say and do about the roof?",
+            "When did Ada, my sister, move to Ghent?",
+            "Where can I watch harry potter and the goblet of fire?",
+            "Did the plumber and the electrician agree on the date?",
+            "What are the pros and the cons of the heat pump?",
+            "Is Ada, who is the best cook, at home?",
+            "Did Ada say what Ben paid and when he gets the key?",
+            "When Ada has the car, where is the key?",
+            "How and why did the pump break?",
+            "When did Ada and Will move?",
+            "Where is the key? The blue one?",
+            "Who sang in What's Up, Doc? with Ada?",
+            "Do you know\nwhere the key is",
+            "What did Prof. Will say? Will he call?",
+            "Can you help me? Where is the spare key?",
+            "Could you check my notes? Where is the spare key?",
+            "Do you remember? Where is the spare key?",
+            "Can you look it up? Where is the spare key?",
+            "Did you know? Where is the spare key?",
+            "Is it urgent? Where is the spare key?",
+            "What was the reason, why did the pump break?",
+            "Where is the spare key? Do you remember?",
+            "Where is the spare key? Can you check my notes?",
+            "Where is the spare key? Is it urgent?",
+            "Where is the spare key? Who knows?",
+            "Where is the spare key and do you remember?",
+            "Did Ada ask, where is the key?",
+            "Who wrote the book, What Is the What?",
+            "Who sang Hello, How Are You?",
+            "Who sang Hello and How Are You?",
+            "What did Ada answer when Ben asked her where and when is the party?",
+            "What did Ada say when Ben asked who paid and when is the party?",
+            "Do you know where and when is the party?",
+            "Hi! Can you help? Do you remember? Where is the spare key?",
+            "Can you help me, and where is the spare key?",
+            "Can you help me\nwhere is the spare key",
+            "Would you mind having a look? When is the dentist?",
+            "Have you seen my notes? When is the dentist?",
+            "Will you look for me? Who has the ladder?",
+            "How are you? Where is the spare key?",
+            "What do you think? Where is the spare key?",
+            "Can I ask something? Where is the spare key?",
+            "Did I tell you? Where is the spare key?",
+            "Is there news? When is the dentist?",
+            "Is that right? When is the dentist?",
+            "Is anyone there? When is the dentist?",
+            "What happened? Why did the pump break?",
+            "What is wrong? Why did the pump break?",
+            "What colour is it? Where is the spare key?",
+            "Where did she put it? Where is the spare key?",
+            "¿Cómo estás? ¿Dónde está la llave?",
+            "When is Ada, my sister, back from Ghent?",
+            "Where is the drill, the big one?",
+            "In May, when is the dentist?",
+            "Before the trip, what is there to pack?",
+            "What did Ada, Ben and Cy bring to the picnic?",
+            "When does Will, the plumber, come?",
+            "Who is Ada, and who is Ben?",
+            "What did Ben say, is the roof done?",
+            "Ben, where is the ladder?",
+            "What is the plan if Ada is late, or if the train is?",
+            "Is Ada, or is Ben, the owner of the drill?",
+            "Who sang What's Up and Where Is the Love?",
+            "Is there jam, bread and oil?",
+            "Florence and the Machine",
+            "What did Mr. Lee pay on Friday, 5 March?",
+            "Who sang \"When is it? And what is the plan\" and “Who; what”",
+        ] {
+            assert_eq!(parts(question), [question]);
+        }
+    }
+
+    #[test]
+    fn a_part_finds_its_own_best_records() {
+        let notes = [
+            ("Dentist", "A visit for Ilse."),
+            ("Dentist again", "The dentist saw Ilse."),
+            ("Fence", "Cedar."),
+            ("Fence", "Pine."),
+            ("Milk", "Two pints."),
+        ];
+        let found = |ask: &str| {
+            let query = Query::question(ask, None).with_parts(parts(ask));
+            let mut scan = Scan::new(&query);
+            for (at, (title, text)) in notes.iter().enumerate() {
+                scan.add(at, title, text, true);
+            }
+            let found = scan.best_of_parts();
+            found
+                .iter()
+                .map(|part| part.iter().map(|at| **at).collect::<Vec<_>>())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            found("When does Ilse see the dentist and where is the fence? What about a submarine?"),
+            [vec![1], vec![2, 3], vec![]]
+        );
+        // One part, however many sentences.
+        for ask in ["When is the dentist?", "Hi! When is the dentist? Thanks."] {
+            assert!(found(ask).is_empty(), "{ask}");
+        }
+        assert!(found("Where is the dentist and how do I pay Ilse for it?").is_empty());
     }
 
     #[test]
