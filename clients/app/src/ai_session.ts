@@ -983,6 +983,7 @@ export class AiSession {
     if (this.loaded && !again) return;
     this.loaded = true;
     const generation = this.store.generation;
+    const before = this.actions;
     let saved: AiAction[];
     try {
       saved = await this.store.api.aiProposals();
@@ -991,16 +992,26 @@ export class AiSession {
       return;
     }
     // Undo is a convenience; a reload without it still shows the proposals.
-    const undoable = await this.store.api.aiUndoable().catch(() => [] as AiAction[]);
-    saved = [...saved, ...undoable];
+    const undoable = await this.store.api.aiUndoable().catch(() => null);
+    saved = [...saved, ...undoable ?? []];
     if (this.store.stale(generation)) return;
-    const known = this.actions;
+    // A change for a goal shows on the goal too, on every device, so what was
+    // decided on another one counts, unless this one decided it meanwhile.
+    const now = new Map(saved.map((a) => [a.id, a]));
+    const known = new Map([...this.actions].flatMap(([id, a]) => {
+      if (!a.goal || !undoable || before.get(id) !== a) return [[id, a] as const];
+      const newer = now.get(id);
+      return newer ? [[id, withArguments(newer)] as const] : [];
+    }));
+    this.goalReads++;
     this.actions = new Map([...saved.reverse().filter((a) => !known.has(a.id)).map((a) => [a.id, withArguments(a)] as const), ...known]);
     this.store.changed();
     // Which of them the member put off on another device, for the counts.
     if (!again && this.proposals.length + this.replies.length) void import("./needs").then((m) => m.refreshNeeds(this.store));
   }
   private loaded = false;
+  // How often the server's list was read, for what is asked for with it.
+  goalReads = 0;
 
   // Decides a group of changes in batches the server runs in order. A
   // failure does not stop the rest; `bulks` holds the progress and what

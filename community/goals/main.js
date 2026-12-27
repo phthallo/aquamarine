@@ -12,7 +12,7 @@ const REVIEWS = "reviews";
 const PAGE = 500;
 const PROJECT_REF = /^aquamarine\/project-([0-9a-f-]{36})$/;
 const CHART_WEEKS = 8;
-const OPEN_TASKS = 10;
+const OPEN_TASKS = 50;
 const WORKFLOW = "weekly_review";
 
 const { html } = aquamarine.ui;
@@ -173,16 +173,23 @@ async function goalPage(g) {
   const mine = tasksOf(g, tasks);
   const done = mine.filter((t) => t.status === "done").length;
   const open = mine.filter((t) => t.status !== "done");
-  const stats = [];
-  if (mine.length) stats.push({ label: "Tasks done", value: `${done} of ${mine.length}` });
-  if (weeks) stats.push({ label: "This week", value: g.data.hours ? `${hours(minutesOf(g, weeks.at(-1)))} of ${hours(g.data.hours * 60)}` : hours(minutesOf(g, weeks.at(-1))) });
-  if (g.data.due_on) {
-    const left = g.data.status ? "" : dueText(g.data.due_on, now);
-    stats.push({ label: "Due", value: shortDay(g.data.due_on), hint: left === `Due ${shortDay(g.data.due_on)}` ? "" : left });
-  }
   const status = g.data.status;
-  const where = [g.data.project ? aquamarine.ui.recordLink(g.data.project) : "", !g.data.project && g.data.tag ? aquamarine.ui.tag(g.data.tag) : ""].filter(Boolean).join("");
-  return aquamarine.ui.recordHeader({
+  const { ui } = aquamarine;
+  const due = g.data.due_on ? (status ? `Due ${shortDay(g.data.due_on)}` : dueText(g.data.due_on, now)) : "";
+  const spent = weeks ? weeks.map((w) => minutesOf(g, w)) : [];
+  const spentNow = hours(spent.at(-1) ?? 0);
+  // An older app draws no parts: it gets the page without the Goal keeper,
+  // and its tasks as links.
+  const keeper = ui.part && counted && !status;
+  const where = g.data.project ? ui.recordLink(g.data.project) : g.data.tag ? ui.tag(g.data.tag) : "";
+  const facts = (left, right) => html`<div class="goal-facts">${left}${right ? html`<span>${right}</span>` : ""}</div>`;
+  const side = [
+    mine.length || due ? html`<div class="goal-progress">${facts(mine.length ? html`<strong>${done} of ${mine.length} tasks</strong>` : "", due)}${mine.length ? html`<progress value="${done}" max="${mine.length}" aria-label="Tasks done"></progress>` : ""}</div>` : "",
+    g.data.hours && spent.length || spent.some(Boolean) ? html`<section class="goal-time">${facts(html`<h2>Time</h2>`, g.data.hours ? `${spentNow} of ${hours(g.data.hours * 60)} this week` : `${spentNow} this week`)}${ui.chart({ type: "bar", data: spent.map((value, i) => ({ label: shortDay(starts[i]), value })), format: hours })}</section>` : "",
+    keeper ? ui.part("goal-keeper", g.id) : "",
+    g.data.why || where ? html`<div class="goal-why">${g.data.why ? html`<p>${g.data.why}</p>` : ""}${where}</div>` : ""
+  ].filter(Boolean);
+  return html`<div class="goal-page"><div class="goal-main">${ui.recordHeader({
     back: { label: "Goals", go: "" },
     title: g.data.title,
     subtitle: status === "done" ? "Done" : status === "dropped" ? "Dropped" : "",
@@ -193,17 +200,7 @@ async function goalPage(g) {
       ...(status ? [] : [{ label: "Drop goal", action: "status", value: "dropped" }]),
       { label: "Delete goal", action: "delete", value: g.id, danger: true }
     ]
-  }) +
-    (where ? html`<p class="goal-where">${aquamarine.ui.raw(where)}</p>` : "") +
-    (stats.length ? aquamarine.ui.stats(stats) : "") +
-    (mine.length ? aquamarine.ui.progress(done, mine.length, { label: "Tasks", text: `${Math.round((done / mine.length) * 100)}%` }) : "") +
-    (weeks ? aquamarine.ui.chart({ type: "bar", data: weeks.map((w, i) => ({ label: shortDay(starts[i]), value: minutesOf(g, w) })), label: `Time, last ${CHART_WEEKS} weeks`, format: hours }) : "") +
-    (g.data.why ? aquamarine.ui.section("Why it matters", html`<p class="ext-lede">${g.data.why}</p>`) : "") +
-    (counted
-      ? aquamarine.ui.section("Open tasks", open.length
-        ? html`<ul class="goal-tasks">${open.slice(0, OPEN_TASKS).map((t) => html`<li>${aquamarine.ui.raw(aquamarine.ui.recordLink(`aquamarine/task-${t.id}`))}</li>`)}</ul>`
-        : aquamarine.ui.empty(mine.length ? "Every task is done" : "No tasks yet"), { count: open.length })
-      : aquamarine.ui.empty("Link a project or a tag to count its tasks and time", { label: "Edit", go: `${g.id}/edit` }));
+  })}${keeper ? ui.part("goal-step", g.id) : ""}${open.length ? html`<section class="goal-tasks"><h2>Open tasks${open.length > OPEN_TASKS ? html` <span class="count">${open.length}</span>` : ""}</h2>${ui.part ? ui.part("tasks", open.slice(0, OPEN_TASKS).map((t) => t.id)) : html`<ul>${open.slice(0, OPEN_TASKS).map((t) => html`<li>${ui.recordLink(`aquamarine/task-${t.id}`)}</li>`)}</ul>`}</section>` : ""}</div>${side.length ? html`<aside class="goal-side">${side}</aside>` : ""}</div>`;
 }
 
 function goalForm(g, path) {
@@ -398,8 +395,28 @@ async function timeWidget() {
 }
 
 aquamarine.ui.style(`
-.goal-where { margin: 0 0 var(--space-3, 12px); }
-.goal-tasks { margin: 0; padding-inline-start: 1.25em; display: grid; gap: var(--space-1, 4px); }
+.goal-page { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 48px; }
+.goal-page h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+.goal-page h1 { font-size: var(--text-page-title); line-height: 1.25; }
+.goal-main { min-width: 0; }
+.goal-main > .ext-record-head { position: static; display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.goal-page .goal-main > .ext-back + .ext-record-head > .actions { position: static; flex: none; margin-inline-start: auto; }
+.goal-tasks { margin-top: 28px; }
+.goal-side { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 28px; min-width: 0; padding-top: 34px; overflow-wrap: anywhere; }
+.goal-facts { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: var(--text-sm); color: var(--ink-2); }
+.goal-facts > strong { font-size: var(--text-base); font-weight: 600; color: var(--ink); }
+.goal-facts > span { margin-inline-start: auto; }
+.goal-progress > progress { display: block; appearance: none; width: 100%; height: 6px; margin-top: 8px; border: 0; border-radius: var(--radius-sm); overflow: hidden; background: var(--line); }
+.goal-progress > progress::-webkit-progress-bar { background: var(--line); }
+.goal-progress > progress::-webkit-progress-value { border-radius: 0; background: var(--ink-2); }
+.goal-progress > progress::-moz-progress-bar { border-radius: 0; background: var(--ink-2); }
+.goal-time > .ext-chart { margin: 4px 0 0; }
+.goal-time .ext-chart-svg .mark { fill: var(--line-strong); }
+.goal-why > p { margin: 0 0 10px; font-size: var(--text-base); color: var(--ink-2); white-space: pre-line; }
+@container ext-view (width < 720px) {
+  .goal-page { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .goal-side { padding-top: 0; }
+}
 .goal-total { margin: 0 0 var(--space-2, 8px); }
 .goal-total strong { font-size: var(--text-lg); }
 `);

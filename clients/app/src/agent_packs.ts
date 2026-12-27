@@ -1,6 +1,6 @@
 // Standing agents (community/agents): the packs built into the app, and
 // installing one as an agent user with its workflows, on its pack's tier.
-import type { Api } from "./api";
+import type { Api, ApiError } from "./api";
 import type { Members } from "./types";
 import { importFile } from "./workflow_export";
 import type { Level } from "./workflow_levels";
@@ -28,17 +28,43 @@ export function packWorkflows(pack: AgentPack) {
   return importFile(JSON.stringify({ workflows: pack.workflows }));
 }
 
+// Another window may have added the one daily workflow of an agent that
+// takes no second, which the server refuses here: that one counts.
+async function addWorkflows(api: Api, pack: AgentPack, agent_id: string) {
+  for (const w of packWorkflows(pack)) {
+    try {
+      await api.createWorkflow({ ...w, agent_id, level: pack.tier });
+    } catch (e) {
+      if ((e as ApiError).data?.code !== "has_workflow") throw e;
+    }
+  }
+}
+
+// Adds a pack's agent, or only its workflows to the member's agent `agent`
+// that lost them. Another device may have added it a moment ago, which the
+// server refuses here: that agent counts.
+export async function ensurePack(api: Api, slug: string, agent: string | null) {
+  const pack = PACKS.find((p) => p.slug === slug)!;
+  if (agent) return addWorkflows(api, pack, agent);
+  try {
+    await installPack(api, pack);
+  } catch (e) {
+    const { fetchAgents } = await import("./agents");
+    if (!(await fetchAgents(api)).some((a) => a.slug === slug)) throw e;
+  }
+}
+
 // Adds the agent, then its workflows on the pack's tier
-// (community/agents/README.md). A step that fails removes the agent, and
-// with it the workflows already added.
+// (community/agents/README.md). Where another member has an agent of that
+// name, the server gives this one a free name. A step that fails removes the
+// agent, and with it the workflows already added.
 export async function installPack(api: Api, pack: AgentPack): Promise<string> {
-  const workflows = packWorkflows(pack);
-  const members: Members = await api.createAgent({ name: pack.name, slug: pack.slug });
-  // The list is oldest first, so the last of that name is the one just added.
-  const id = [...(members.agents ?? [])].reverse().find((a) => a.yours && a.name === pack.name)?.user_id;
+  const members: Members = await api.createAgent({ name: pack.name, slug: pack.slug, free_name: true });
+  // The list is oldest first, so the member's last is the one just added.
+  const id = [...(members.agents ?? [])].reverse().find((a) => a.yours)?.user_id;
   if (!id) throw new Error(`${pack.name} wasn't added.`);
   try {
-    for (const w of workflows) await api.createWorkflow({ ...w, agent_id: id, level: pack.tier });
+    await addWorkflows(api, pack, id);
   } catch (e) {
     await api.deleteAgent(id).catch(() => {});
     throw e;

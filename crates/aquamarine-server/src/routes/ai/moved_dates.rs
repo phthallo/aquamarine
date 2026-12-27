@@ -20,8 +20,9 @@ use crate::recurrence::{self, Rule};
 use crate::routes::tasks::Ws;
 use crate::{params, time};
 
-/// Leaves out the `ai_actions` rows `a` that another change stands for.
-pub(crate) const SHOWN: &str = "a.moved_with IS NULL";
+/// Leaves out the `ai_actions` rows `a` that another change stands for, and
+/// those suggested for a goal whose switch is off (`goal_keeper.rs`).
+pub(crate) const SHOWN: &str = "a.moved_with IS NULL AND (a.goal ? 'off') IS NOT TRUE";
 
 /// What the change `a` moves, with the repeating event's title as it is now.
 pub(crate) const MOVES: &str = "(a.moves || jsonb_build_object('title', \

@@ -719,6 +719,11 @@ body of up to 256 MB (Rails sets no limit) and answers 413 above that.
 - [x] DELETE /api/v1/settings/invitations/:id
 - [x] GET /api/v1/settings/export (also `.json`, `.zip` and `?format=zip`)
 - [x] POST /api/v1/settings/import
+- [x] POST /api/v1/settings/agents (`name`, `slug`, `instructions`, `provider_id`;
+  a name that someone in the workspace has, or whose first word they have, is
+  refused with 422. With `free_name: true`, as the "Ready-made" tab sends it,
+  the agent gets a free name instead, such as "Lee's goal keeper". Case:
+  `goal-keeper/two-members`)
 - [x] GET /api/v1/agents (new in Rust: the member's own agents, paged with
   `after`. Every page has `workspace_count`, the agents of every member,
   which `POST /api/v1/settings/agents` limits to 10, and
@@ -940,7 +945,7 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] POST /api/v1/ai/actions/:id/apply (Rust only: `again`, a change's `unconfirmed_at`, calls again a service that didn't confirm the change; without it that is refused with 409; case `ai/unconfirmed-service-change`)
 - [x] POST /api/v1/ai/actions/:id/reject
 - [x] POST /api/v1/ai/actions/:id/undo
-- [x] POST /api/v1/ai/actions/:id/reopen (Rust only: puts a dismissed change back to waiting within 24 hours; refused with 409 for a keyed or device run's change and a write to an end-to-end encrypted collection, whose dismiss stripped it; case `ai/reopen-dismissed-change`)
+- [x] POST /api/v1/ai/actions/:id/reopen (Rust only: puts a dismissed change back to waiting within 24 hours; refused with 409 for a keyed or device run's change and a write to an end-to-end encrypted collection, whose dismiss stripped it, and, with the reason, for a Goal keeper suggestion that a run could not make now; cases `ai/reopen-dismissed-change`, `goal-keeper/undo-of-a-dismiss`)
 - [x] GET /api/v1/ai/actions/:id/thread (Rust only: the conversation that a held message to another person answers, read from its service now and not stored; 409 with a `code` when it can't be read; case `slack/reply-sent-once`)
 - [x] POST /api/v1/ai/actions/:id/send (Rust only: `{ text, seen, again }` sends that message, or saves that mail draft, once; 409 with `code: "newer"` and the conversation when a message came since `seen`; cases `slack/reply-sent-once`, `slack/reply-newer-message`, `slack/reply-not-confirmed`, `mail/draft-saved-once`, `mail/draft-not-confirmed`)
 - [x] POST /api/v1/ask (calls Anthropic through `NoteQuery`)
@@ -2597,7 +2602,7 @@ logged with origin `agent`, so it starts no workflow.
 - [x] GET /api/v1/workflows (an extension's workflow carries `device_context`: `{ extension, notes, people, collections }`, where `collections` lists the `[extension_id, collection]` pairs its tools reach, the only collections a key copy for it wraps)
 - [x] GET /api/v1/workflows/tools
 - [x] GET /api/v1/workflows/writers
-- [x] POST /api/v1/workflows (`save_after_read`, false when absent: where notes are end-to-end encrypted, the changes outside encrypted collections that a run makes when a device drives it or sends it notes wait for the member, also on "Auto"; with `save_after_read` on they are saved at once, and the owner gets one `workflow_key_saved` per run that does; an extension's manifest cannot set it)
+- [x] POST /api/v1/workflows (a second workflow with instructions for the member's Goal keeper answers 409 with the code `has_workflow`, as does a PATCH that would make one, case `goal-keeper/one-workflow`; `save_after_read`, false when absent: where notes are end-to-end encrypted, the changes outside encrypted collections that a run makes when a device drives it or sends it notes wait for the member, also on "Auto"; with `save_after_read` on they are saved at once, and the owner gets one `workflow_key_saved` per run that does; an extension's manifest cannot set it)
 - [x] PATCH /api/v1/workflows/:id (`save_after_read` as for `POST`; only the member sets it, also on an extension's workflow)
 - [x] DELETE /api/v1/workflows/:id
 - [x] POST /api/v1/workflows/:id/run (with `{ loop: "device", asked, id, memory_notes, through, more, context, driver }` the device runs the loop itself and is answered `run_id` with the run's instructions, system prompt, provider id and tools, the member's `time_zone`, and `alone` (true in a one-member workspace, where the device may send the memory note's text to the provider); `context` is `{ notes: [{ id, cut, updated_at }], people: [{ id, updated_at }] }` for the records in the device's own `<device_context>`, and a title, body, name or `close` in it answers 422; case `ai/workflows-device-loop`)
@@ -2878,6 +2883,9 @@ members' AI changes are left out.
 - [x] GET /api/v1/needs (full session; proposed changes grouped by run, or by `burst_id` for those of an outside client over its limit, run questions from the last 7 days that no later run in the conversation answered and the member has not dismissed (`capture: true` for one the capture box's run asked), workflows failures paused (`paused`, with the last failed run's `error` and `failure`), workflows whose newest run a token or run limit stopped (`capped`), workflows that a journal entry of the last 7 days asked for and that wait for the member (`to_start`, with the entry's `id`, `at` when it was written, and the `page_id` of the note that still has its line, or null), and browser tasks with a question that waits in the Task tab (`browser`); a paused or capped agent's workflow carries `agent: {id, name}`; the first page also has `left_off`, what AI runs chose not to propose, which `count` leaves out, and `snoozed`, the cards the member put off, which `items` and `count` leave out)
 - [x] PUT /api/v1/needs/snoozes/:key (full session; `back_on`, the next day in the workspace's timezone; 204, 422 for a key that is no card's id; sends the live event `needs` to the member's full sessions; cases `needs/tomorrow`, `needs/tomorrow-of-task-agents`)
 - [x] DELETE /api/v1/needs/snoozes/:key (full session; 204 always)
+- [x] GET /api/v1/goals/:id/keeper (full session; Rust only: the member's Goal keeper on a goal of the Goals extension: `{on, state, checked_at, failed, agent_id, workflow_id, earlier}`; `state` is `ready`, `removed`, `paused`, `all_paused`, `no_model` or `encrypted`; `earlier` has at most five `{text, due_on, outcome}`, `outcome` being `applied`, `rejected` or `answered`; 404 for a record that is no goal; cases `goal-keeper/*`)
+- [x] PUT /api/v1/goals/:id/keeper (full session; `on`; answers as GET; sends the live event `needs`)
+- [x] POST /api/v1/goals/:id/keeper/answers (full session; `run_id` of the run that asked and `text`, at most 2,000 characters; 204, or 409 when the question was answered or dismissed)
 - [x] POST /api/v1/ai/left_off/:id/add (Rust only: makes the task of a left-off item once and marks the item; a device sends the `title` of one it sealed; the change it answers is undone with `POST /ai/actions/:id/undo`; 409 with the code `title_open` when an open task has the title; cases `left-off/*`)
 - [x] MCP `activity_list` and resource `aquamarine://activity`; every MCP write answers `receipt_id`
 - [x] `context_now` in every AI run, and over MCP with `read:workspace` and the token's `share_context` (contract cases `context/now-in-a-workflow-run`, `context/mcp-needs-share-context`, `context/sealed-note-gives-no-title`)

@@ -454,7 +454,7 @@ fn alike(saved: &Value, new: &Value) -> Option<Likeness> {
 }
 
 /// Whether one title holds every word of the other, but for small words.
-pub(super) fn similar_titles(a: &str, b: &str) -> bool {
+pub(crate) fn similar_titles(a: &str, b: &str) -> bool {
     let (a, b) = (words(a), words(b));
     within(&a, &b) || within(&b, &a)
 }

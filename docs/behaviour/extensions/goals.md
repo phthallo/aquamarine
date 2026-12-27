@@ -16,7 +16,7 @@ Goals has no `read:notes`, so it can write a review note but never reads one bac
 
 ## The simple case
 
-The person opens Goals and presses "New goal". They save "Finish the thesis" with Project "Thesis", 5 hours a week and Due 13 Mar. On Wednesday 10 Mar the list shows "Finish the thesis" with "1 of 2 tasks · 2h of 5h this week · Due in 3 days". The goal's page shows the stats "Tasks done 1 of 2", "This week 2h of 5h" and "Due 13 Mar", a progress bar, a bar chart of the last 8 weeks and the open tasks. In Time, "This week" shows 2h 45m in total, 55m a day on average, and each project and tag with its hours.
+The person opens Goals and presses "New goal". They save "Finish the thesis" with Project "Thesis", 5 hours a week and Due 13 Mar. On Wednesday 10 Mar the list shows "Finish the thesis" with "1 of 2 tasks · 2h of 5h this week · Due in 3 days". The goal's page shows the open tasks, and beside them "1 of 2 tasks" with a bar and "Due in 3 days", and "2h of 5h this week" over a bar chart of the last 8 weeks. In Time, "This week" shows 2h 45m in total, 55m a day on average, and each project and tag with its hours.
 
 ## The interaction, event by event
 
@@ -73,16 +73,47 @@ Time is written as "45m", "2h" or "2h 15m".
 
 ### The goal's page
 
-The header shows the title, "Done" or "Dropped" for a finished goal, and these actions: "Mark done" (or "Make active" for a finished goal), "Edit" (key `e`), "Drop goal" (only while active) and "Delete goal". Under it:
+The page has two columns. In a tile narrower than 720 px, and on a phone, they are one, the right one below the left. It follows the tile's width, not the window's. A part that has nothing to show is left out.
 
-- the project link, or with no project the tag;
-- stats: "Tasks done", when there are tasks; "This week", with a project or tag; and "Due", with the days left as its hint while the goal is active;
-- a progress bar of the tasks with its percentage;
-- a bar chart of the last 8 weeks of time, the current week to date;
-- "Why it matters", when written;
-- "Open tasks", up to 10 links, with the full count. It reads "Every task is done" or "No tasks yet" when there are none.
+Left:
 
-A goal with no project and no tag shows "Link a project or a tag to count its tasks and time" with "Edit". If any of the 8 weekly reports can't be fetched, the "This week" stat and the chart are left out.
+- **Header:** the title, "Done" or "Dropped" for a finished goal, "Mark done" (or "Make active" for a finished goal), and a menu with "Edit" (key `e`), "Drop goal" (only while active) and "Delete goal".
+- **The next step** that the [Goal keeper](../agents/standing.md#goal-keeper) suggests, below.
+- **Open tasks:** a row for each open task, up to 50, with the full count when there are more. The app draws the rows: its own tick, the title, which opens the task, and the due date. Ticking is the app's own, with its Undo, the question about a blocked task, and offline, so the extension has no `write:tasks`. On a touch screen the tick and the switch below take a tap on 44 px, and the titles stand further from the ticks to make room. A goal whose tasks are all done, or that has none, has no list.
+
+Right:
+
+- **Progress:** "3 of 7 tasks" with a bar, and the due date as the list words it. A finished goal's reads "Due 13 Mar".
+- **Time:** "1h of 3h this week", or "1h this week" with no hours, over a bar chart of the last 8 weeks, the current week to date. It is left out when no time was logged in them and the goal has no hours, and when any of the 8 weekly reports can't be fetched.
+- **Goal keeper:** its switch, below.
+- Why it matters, and the project's link, or with no project the tag.
+
+#### The next step
+
+While the switch is on and a suggestion waits, a card shows one: what to do as its title ("Mark out the corners of the raised bed", "Order the seeds by 8 Jan"), why, "Add task" or "Set due date" (the page's one filled button), "Dismiss", and "1 more" when another waits. They come in the order they were made. After a choice one line says "Task added", "Due date set" or "Dismissed", with "Undo", which has the focus, and the next step takes the card's place. Undo of a dismiss puts the step back, unless a run could not suggest it now: the goal is finished, deleted, encrypted or has no project or tag, its switch is off, its task is finished or has a due date, or two others wait. A note then says why, such as "Two suggestions already wait for this goal." Undo of an added one takes the task or the day back and reads "Undone": that step doesn't come again.
+
+They are the same changes as in [Needs you](../today/needs-you.md), accepted and undone the same way. A decision in one place shows in the other, on every device. One accepted in both at once is made once, and the other press says "This change was already applied." A step whose task was finished, deleted or given a due date meanwhile can't be accepted, with the reason in a note.
+
+#### The switch
+
+"Goal keeper" is off for every goal at first. The switch is the member's own: another member doesn't see it. Turning it on the first time adds the agent, as "Add" does in [Ready-made](../workflows.md#the-ready-made-tab). A second goal, or a second device at the same moment, adds no second agent and no second workflow. Where another member has it already, this member's gets another name, such as "Lee's goal keeper". Turning it on also starts a paused workflow again, and adds an agent that was removed. Off hides what waits for the goal, here and in Needs you, and on shows it again.
+
+Under the switch one line says how it stands:
+
+| Line | When |
+|---|---|
+| "Suggests next steps once a day, with your AI model" | Off |
+| "Checked today at 07:00", "Checked 24 Dec at 07:00" | On, with its last check, also one that asked no model because nothing had changed |
+| "Not checked yet" | On, before the first check |
+| "Couldn't check today at 07:00" | The last check failed |
+| "Paused in Workflows", "Goal keeper was removed", "All background work is paused" | The member paused or removed it elsewhere. The switch shows off. |
+| "AI is off" with "Open settings", "No AI model" with "Add a model" | The switch shows off |
+| "Can't read end-to-end encrypted goals" | No switch |
+| "Needs a connection" | Offline. The switch and the step's buttons don't work, and tasks can still be ticked. |
+
+"Earlier suggestions" opens a list of at most five, newest first, each with "Added", "Dismissed" or "Your answer".
+
+A finished goal, and one with no project and no tag, has neither the step nor the switch.
 
 ### The goal form
 
@@ -90,7 +121,7 @@ The form has "Goal" (required, up to 200 characters), Project, Tag ("Used when t
 
 ### Done, dropped and deleted
 
-"Mark done" and "Drop goal" set the status, and "Make active" clears it. The status note reads "Done: <title>", "Dropped <title>" or "<title> is active again", and has Undo, which sets the status it had. "Delete goal" deletes at once, without asking, and shows "Deleted <title>" with Undo, which brings the goal back with its id and tags.
+"Mark done" and "Drop goal" set the status, and "Make active" clears it. What the Goal keeper had waiting for the goal is withdrawn when it is finished or deleted; making it active again doesn't bring that back, but the next check can suggest it again. Removing the extension withdraws it for every goal. The goals and their switches stay, and are looked at again once the extension is back. Undo of "Delete goal" brings the goal back with the Goal keeper off. The status note reads "Done: <title>", "Dropped <title>" or "<title> is active again", and has Undo, which sets the status it had. "Delete goal" deletes at once, without asking, and shows "Deleted <title>" with Undo, which brings the goal back with its id and tags.
 
 ### The weekly review note
 
@@ -128,7 +159,7 @@ With no minutes it reads "No focus sessions or done tasks this week", or "... in
 
 ### Offline
 
-The goal list and the goal pages show the tasks alone, with no time and no "This week" stat. The review note is written without its time lines. The Time tab and the Time widget show the connection message.
+The goal list and the goal pages show the tasks alone, with no time. The review note is written without its time lines. The Time tab and the Time widget show the connection message.
 
 ### The widgets
 
@@ -146,6 +177,7 @@ Options were drawn in [the trackers and goals options](../../design/trackers-goa
   - An MCP client with `write:extensions` or `write:extensions:goals` adds and changes goals with `goals_add` and `goals_update`. `goals_update` with `status` done or dropped finishes a goal, and null makes it active.
   - A client with `read:tasks` and `read:focus` reads the same report with the `reports_time` tool, with `from` and `to` dates, and gets the last 7 days with none.
   - Capture sends a goal the person states to `goals_add`.
+- **Goal keeper:** the app draws its parts of the page (`ui.part`), so the extension never sees a suggestion and can't accept one. An app without `ui.part`, such as 0.1.11, shows the open tasks as links, and neither the next step nor the switch.
 - **Projects:** a project reference has the form `aquamarine/project-<id>`, from `projects_list`.
 
 ## Edge cases
@@ -157,5 +189,5 @@ Options were drawn in [the trackers and goals options](../../design/trackers-goa
 
 ## Open questions and verification
 
-- Kept tests: `clients/app/test/extensions/goals.test.ts`. It covers progress from a project or a tag, the review note written once with its body, the offline case, saving and refusing a goal, done with Undo, the four Time ranges and the dates sent. The contract cases `reports/time-by-project-and-tag`, `reports/time-refused` and `reports/time-mcp-tool` check the report, its refusals and the `reports_time` tool. `extensions/trackers-entities-goals` checks that the manifests register, what the schemas refuse, and the MCP tools.
+- Kept tests: `clients/app/test/extensions/goals.test.ts`. It covers the next step, the switch and its states, a name or a workflow that is there already, the task rows, the page in an app without `ui.part`, progress from a project or a tag, the review note written once with its body, the offline case, saving and refusing a goal, done with Undo, the four Time ranges and the dates sent. The contract cases `reports/time-by-project-and-tag`, `reports/time-refused` and `reports/time-mcp-tool` check the report, its refusals and the `reports_time` tool. `extensions/trackers-entities-goals` checks that the manifests register, what the schemas refuse, and the MCP tools.
 - Not verified: a "Weekly goals review" run against a real model.

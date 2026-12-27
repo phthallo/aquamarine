@@ -207,6 +207,27 @@ describe("Needs you", () => {
     expect(run).toMatchObject({ prompt: "Home", conversation_id: "c9", context: { capture: true } });
   });
 
+  it("keeps a typed reply to a goal's question with the goal, and starts no run", async () => {
+    const posts: [string, unknown][] = [];
+    const goal = { ...question, id: "r11", workflow_name: "Goal keeper", question: { text: "What comes next?", options: ["Book a lesson"], goal_id: "g1" } };
+    const { server, cards } = await open([], { needs: [goal] }, (fetch) => async (url, init) => {
+      if (init?.method === "POST") posts.push([new URL(String(url)).pathname.replace("/api/v1", ""), JSON.parse(String(init.body || "null"))]);
+      return fetch(url, init);
+    });
+    const asked = () => cards().find((c) => c.textContent!.includes("What comes next?"));
+    await vi.waitFor(() => expect(text(asked()?.querySelector(".needs-from"))).toBe("Goal keeper asks"));
+    buttonIn(asked()!, "Reply").click();
+    const field = asked()!.querySelector<HTMLInputElement>("input")!;
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(document.activeElement).toBe(buttonIn(asked()!, "Reply"));
+    buttonIn(asked()!, "Reply").click();
+    fireEvent.input(asked()!.querySelector("input")!, { target: { value: " Scales first " } });
+    fireEvent.submit(asked()!.querySelector("form")!);
+    await vi.waitFor(() => expect(asked()).toBeUndefined());
+    expect(posts).toEqual([["/goals/g1/keeper/answers", { run_id: "r11", text: "Scales first" }]]);
+    expect(server.state.keepers.g1.earlier[0].text).toBe("Scales first");
+  });
+
   it("moves between cards with J and K from the tab just clicked, and accepts the card in focus with A", async () => {
     const { server, store, tab, cards } = await open();
     await vi.waitFor(() => expect(cards()).toHaveLength(3));

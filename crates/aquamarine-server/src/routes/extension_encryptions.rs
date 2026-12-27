@@ -445,6 +445,20 @@ async fn update(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
+    match update_once(&target, &ctx, &state, &params).await {
+        Err(error) if error.deadlock() => {
+            super::goal_keeper::again(update_once(&target, &ctx, &state, &params).await)
+        }
+        done => done,
+    }
+}
+
+async fn update_once(
+    target: &Target,
+    ctx: &Ctx<ExtensionEncryptionsController>,
+    state: &AppState,
+    params: &Params,
+) -> Result<Json<Value>, ApiError> {
     let Target {
         extension_id,
         collection,
@@ -454,11 +468,11 @@ async fn update(
         core_for(&state.pool, account).await?
     } else {
         let mut conn = state.pool.acquire().await?;
-        extensions::find(&mut conn, account, &extension_id)
+        extensions::find(&mut conn, account, extension_id)
             .await?
             .ok_or_else(ApiError::not_found)?
     };
-    if !install.collection(&collection) {
+    if !install.collection(collection) {
         return Err(ApiError::not_found());
     }
 
@@ -470,11 +484,11 @@ async fn update(
         .bind(install.id)
         .execute(&mut *tx)
         .await?;
-    let install = extensions::find(&mut tx, account, &extension_id)
+    let install = extensions::find(&mut tx, account, extension_id)
         .await?
         .ok_or_else(ApiError::not_found)?;
     let current = install
-        .key_version(&collection)
+        .key_version(collection)
         .filter(|v| !v.is_null())
         .map(preferences::integer);
 
@@ -501,8 +515,8 @@ async fn update(
             ctx.session.id,
             identity,
             account,
-            &extension_id,
-            &collection,
+            extension_id,
+            collection,
             current,
         )
         .await?
@@ -512,19 +526,19 @@ async fn update(
         ));
     }
 
-    let revoked = keys::revoked(&mut tx, &ctx, &params).await?;
+    let revoked = keys::revoked(&mut tx, ctx, params).await?;
     // Turning encryption on gives every member the key; a re-key keeps
     // everyone who held the old one, except revoked tokens.
     let (people, tokens) = match current {
         Some(current) => {
             let current = i32::try_from(current).unwrap_or(i32::MAX);
             (
-                previous_people(&mut tx, account, &extension_id, &collection, current).await?,
+                previous_people(&mut tx, account, extension_id, collection, current).await?,
                 previous_tokens(
                     &mut tx,
                     account,
-                    &extension_id,
-                    &collection,
+                    extension_id,
+                    collection,
                     current,
                     &revoked,
                 )
@@ -534,13 +548,13 @@ async fn update(
         None => (everyone(&mut tx, account).await?, Vec::new()),
     };
 
-    let closed = form::closed_over(&mut tx, account, &extension_id).await?;
+    let closed = form::closed_over(&mut tx, account, extension_id).await?;
     sqlx::query(
         "UPDATE extension_installs SET encrypted_collections = encrypted_collections || \
          jsonb_build_object($2::text, $3::integer), updated_at = $4 WHERE id = $1",
     )
     .bind(install.id)
-    .bind(&collection)
+    .bind(collection)
     .bind(version_column)
     .bind(time::now())
     .execute(&mut *tx)
@@ -580,14 +594,14 @@ async fn update(
     }
 
     let mut changes = Changes::new(account);
-    form::note_closed(&mut tx, account, &extension_id, &closed, &mut changes).await?;
+    form::note_closed(&mut tx, account, extension_id, &closed, &mut changes).await?;
     rewrite_records(
         &mut tx,
         account,
         &install,
-        &collection,
+        collection,
         version_column,
-        &params,
+        params,
         &mut changes,
     )
     .await?;
@@ -595,7 +609,7 @@ async fn update(
         ai::left_off::forget_account(&mut tx, account, &mut changes).await?;
     }
     if version == 1 {
-        redact_ai_history(&mut tx, account, &install, &collection).await?;
+        redact_ai_history(&mut tx, account, &install, collection).await?;
         // What Undo of a merge would put back is plain. The merge stands.
         sqlx::query(
             "UPDATE record_merges SET data = NULL WHERE account_id = $1 AND record_type = $4 \
@@ -603,19 +617,21 @@ async fn update(
              AND extension_id = $2 AND collection = $3)",
         )
         .bind(account)
-        .bind(&extension_id)
-        .bind(&collection)
+        .bind(extension_id)
+        .bind(collection)
         .bind(crate::changes::EXTENSION_RECORD)
         .execute(&mut *tx)
         .await?;
+        super::goal_keeper::collection_encrypted(&mut tx, account, (extension_id, collection))
+            .await?;
     }
     rewrite_attached(
         &mut tx,
         account,
-        &extension_id,
-        &collection,
+        extension_id,
+        collection,
         version_column,
-        &params,
+        params,
     )
     .await?;
     if install.core() && collection == PAGES.table {
@@ -628,14 +644,14 @@ async fn update(
         .bind(super::ai::actions::SEALED_PAGE_UNDO)
         .execute(&mut *tx)
         .await?;
-        rewrite_named_versions(&mut tx, account, version_column, &params).await?;
+        rewrite_named_versions(&mut tx, account, version_column, params).await?;
         // Other earlier text of a page is plain, or sealed under the key
         // this move drops.
         sqlx::query("DELETE FROM page_versions WHERE account_id = $1 AND named_at IS NULL")
             .bind(account)
             .execute(&mut *tx)
             .await?;
-        rewrite_attachments(&mut tx, account, version_column, &params).await?;
+        rewrite_attachments(&mut tx, account, version_column, params).await?;
         // Earlier versions of a file are plain, or sealed under the key
         // this move drops; their bytes go in the next file sweep.
         sqlx::query("DELETE FROM attachment_versions WHERE account_id = $1")
@@ -646,8 +662,8 @@ async fn update(
     super::workflow_keys::delete_of_collection(
         &mut tx,
         account,
-        &extension_id,
-        &collection,
+        extension_id,
+        collection,
         &install.name,
     )
     .await?;
@@ -656,8 +672,8 @@ async fn update(
          AND collection = $3 AND key_version < $4",
     )
     .bind(account)
-    .bind(&extension_id)
-    .bind(&collection)
+    .bind(extension_id)
+    .bind(collection)
     .bind(version_column)
     .execute(&mut *tx)
     .await?;
@@ -687,7 +703,7 @@ async fn update(
         .bind(Value::Array(rekey))
         .execute(&mut *tx)
         .await?;
-    let install = extensions::find(&mut tx, account, &extension_id)
+    let install = extensions::find(&mut tx, account, extension_id)
         .await?
         .ok_or_else(ApiError::not_found)?;
     super::workflows::resolve_auto(&mut tx, &state.pool, account).await?;

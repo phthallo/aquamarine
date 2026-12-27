@@ -16,6 +16,7 @@ use super::actions::{self, ActionStatus};
 use super::workspace::versions::{Overwrite, VERSION};
 use super::{agent, executor};
 use crate::queue::Failure;
+use crate::routes::goal_keeper;
 use crate::routes::tasks::Ws;
 use crate::time;
 
@@ -313,6 +314,7 @@ async fn save_one(pool: &PgPool, id: Uuid, since: NaiveDateTime) -> Result<(), F
             release_alone(pool, id).await?;
         }
         Ok((events, _)) => {
+            goal_keeper::saved_itself(&mut tx, id).await?;
             tx.commit().await?;
             events.send(pool);
         }
