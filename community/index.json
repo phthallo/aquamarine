@@ -40,9 +40,9 @@
     "name": "Subscriptions",
     "description": "A Subscriptions tab with what you pay for, what it comes to a month and a year in each currency, each renewal on your calendar, and a task to cancel or keep it a few days before it renews.",
     "author": "Aquamarine",
-    "version": "1.9.5",
+    "version": "1.9.6",
     "url": "subscriptions/",
-    "sha256": "80ffc248d4057029e5aa57db1c2e2c2eb80217804ffe4a199cb6bc9ea3be1c38"
+    "sha256": "8be96bb50d5a88911d97f1680c5eccf277d1ecfc48f428a36e3b6589cfb83882"
   },
   {
     "id": "highlights",
@@ -103,18 +103,18 @@
     "name": "Organisations and places",
     "description": "A tab for the organisations and places in your life, such as employers, schools, clubs, cafés and venues: how to reach them, the people there, and every note, task and event that mentions them with & or entity:.",
     "author": "Aquamarine",
-    "version": "0.4.0",
+    "version": "0.4.1",
     "url": "entities/",
-    "sha256": "7d07a84c1c0a8bc79fcca838391a9a300c8299a835948df65b835bb65a5bb14f"
+    "sha256": "4e58b7313ab739372f550118d4664c77d8fe1bbca9942013e497c05a6295c66a"
   },
   {
     "id": "goals",
     "name": "Goals",
     "description": "A Goals tab: goals tied to a project or tag, with progress from their tasks, hours this week against a target, where your time went by project and tag, and a weekly review note.",
     "author": "Aquamarine",
-    "version": "0.1.6",
+    "version": "0.1.7",
     "url": "goals/",
-    "sha256": "2d1f22d1ac266ca59b46f70c43cb864d0e38b2447d544e535f54a4ee297e31a8"
+    "sha256": "434d63c3c6e01b65fa8fc2c31a1461e07125e3d31e26517daa13b2bb51732377"
   },
   {
     "id": "meetings",

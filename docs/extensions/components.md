@@ -942,6 +942,16 @@ then the app's own notes, tasks, events, projects and routines. It sends
 `"aquamarine/project-<id>"` for a project. The app fills in the titles. An
 extension can link another's records without being able to read them.
 
+```js
+aquamarine.ui.recordPicker("project", entry.data.project ? [entry.data.project] : [], { placeholder: "Add a project", kinds: ["project"] })
+```
+
+`kinds` limits what it offers, for a field that takes only some kinds of
+record. It names them as `x-ref` does: `"note"`, `"task"`, `"event"`,
+`"project"`, `"routine"` or `"<extension>/<collection>"`. An app of version
+0.1.11 or older ignores it and offers every kind, so check the refs when you
+save and show a message beside the field.
+
 ## ui.recordLink
 
 ```js

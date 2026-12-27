@@ -363,6 +363,20 @@ describe("subscriptions extension", () => {
     expect(new DOMParser().parseFromString(await s.list(), "text/html").querySelector(".ext-figures [data-go]")).toBeNull();
   });
 
+  it("shares with people only: the form offers no other record, and says so when one is chosen", async () => {
+    const s = await subscriptions();
+    const typed = { sub_name: "Cloud disk", amount: "10", currency: "EUR", cycle: "monthly", next_renewal: "2027-04-01", active: "1", shared_with: ["people/p1", "aquamarine/note-x"] };
+    await s.act("save", typed, "new");
+    expect(s.records()).toEqual([]);
+    const form = document.createElement("div");
+    form.innerHTML = await s.view("new");
+    const box = form.querySelector<HTMLInputElement>("[name=shared_with]")!;
+    expect([box.value, box.dataset.kinds]).toEqual(["people/p1,aquamarine/note-x", "people/people"]);
+    expect(box.closest(".ext-field")!.querySelector("[role=alert]")!.textContent).toBe("Only people can be chosen here.");
+    await s.act("save", { ...typed, shared_with: ["people/p1"] }, "new");
+    expect(s.records()[0].data.shared_with).toEqual(["people/p1"]);
+  });
+
   it("groups active subscriptions by when they renew, or by category once switched, with paused ones last", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     today("2026-03-10");
