@@ -35,6 +35,7 @@ pub mod record_links;
 #[cfg(feature = "dates")]
 pub mod recurrence;
 pub mod schedule;
+pub mod task_words;
 pub mod trust;
 mod types;
 pub mod typo;
