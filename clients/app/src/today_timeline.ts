@@ -43,6 +43,9 @@ export interface TimelineInput {
   doneToday: Task[];
   // Open top-level tasks with no time, overdue ones left out.
   unscheduled: Task[];
+  // Open top-level tasks due or planned on an earlier day, with no time today
+  // or later. One leads the day only when nothing else can.
+  late?: Task[];
   // Tasks the user moved out of the Now row this session; they can still
   // be suggested for free time.
   skipped: ReadonlySet<string>;
@@ -71,6 +74,12 @@ function byUrgency(a: Task, b: Task) {
   const due = (t: Task) => t.due_on || "9999";
   const made = (t: Task) => t.created_at || "9999";
   return due(a).localeCompare(due(b)) || (b.priority || 0) - (a.priority || 0) || made(a).localeCompare(made(b));
+}
+
+// The highest priority first, then the one that is late the longest.
+function byLateness(a: Task, b: Task) {
+  const since = (t: Task) => Math.min(...[t.due_on, t.scheduled_at].map((day) => Date.parse(day || "9999")));
+  return (b.priority || 0) - (a.priority || 0) || since(a) - since(b);
 }
 
 // Minutes until midnight, unrounded so a capped block ends on it. Past
@@ -143,7 +152,8 @@ export function buildTimeline(input: TimelineInput): Timeline {
 
   // The Now row: a task the user picked, else the scheduled task running
   // now, else the earliest one whose time has passed, else an unscheduled
-  // task that fits before the next fixed thing.
+  // task that fits before the next fixed thing, else the first of those, cut
+  // there, else a late one.
   const live = open.filter((t) => !input.skipped.has(t.id));
   let current: Task | undefined = (input.picked ? pool.find((t) => t.id === input.picked) : undefined)
     || live.find((t) => startOf(t) <= now && startOf(t) + minutesOf(t, defaultMinutes) * MINUTE > now)
@@ -165,14 +175,18 @@ export function buildTimeline(input: TimelineInput): Timeline {
   const first = gaps[0];
   const startsNow = first && first.at - now < MIN_GAP * MINUTE;
   if (first) first.begun = first.at === now;
+  let span = current && nowSpan(current, now, dayLeft, defaultMinutes);
   if (!current) {
-    const fits = startsNow ? first.minutes : end == null ? dayLeft : 0;
-    current = pool.find((t) => !input.skipped.has(t.id) && minutesOf(t, defaultMinutes) <= fits);
+    const free = startsNow ? first.minutes : end == null ? dayLeft : 0;
+    const [ready, late] = [pool, (input.late || []).sort(byLateness)].map((tasks) => tasks.filter((t) => !input.skipped.has(t.id)));
+    const fits = (t: Task) => minutesOf(t, defaultMinutes) <= free;
+    current = ready.find(fits) || (startsNow ? ready[0] || late[0] : late.find(fits));
+    // Its old time says nothing of now.
+    if (current) span = { at: now, minutes: Math.min(minutesOf(current, defaultMinutes), startsNow ? (first.until - now) / MINUTE : dayLeft) };
   }
   // A picked task gets only the time left in the day.
-  const span = current && nowSpan(current, now, dayLeft, defaultMinutes);
   const nowMinutes = span?.minutes;
-  if (current && !current.scheduled_at && startsNow) {
+  if (current && !live.includes(current) && startsNow) {
     first.at += nowMinutes! * MINUTE;
     first.minutes -= nowMinutes!;
     if (first.minutes < MIN_GAP) gaps.shift();

@@ -3,7 +3,7 @@ import { Dynamic } from "solid-js/web";
 import { MOVED_MS, SETTLE_MS, taskDay } from "../views/task_day";
 import { blockedMeta, isSnoozed, openBlockers, workingMeta } from "../views/task_meta";
 import { isClosed } from "../task_status";
-import { ArrowLeft, ArrowRight, Bell, CalendarPlus, ChevronRight, Flag, Sun, ZoomIn, ZoomOut } from "lucide-solid";
+import { ArrowLeft, ArrowRight, Bell, CalendarPlus, ChevronRight, Flag, Sun } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -38,21 +38,21 @@ import { Progress } from "../ui/progress";
 import { Stepper } from "../ui/stepper";
 import { Tabs } from "../ui/tabs";
 import { RelatedStrip } from "./related_strip";
-import { buildTimeline, endOfWeek, minutesOf as lengthOf, pastDay, questions, roomIn, startIn, tookTasks, tooLateForLater, type Gap, type PastRow, type Question, type Row } from "../today_timeline";
+import { buildTimeline, endOfWeek, minutesOf as lengthOf, questions, roomIn, startIn, tookTasks, tooLateForLater, type Gap, type Question, type Row } from "../today_timeline";
 import { nearestDuration } from "../task_choices";
 import { isTyping, overlayOpen } from "../keys";
 import { fetchBestHours, type BestHours } from "../best_hours";
 import { slippedTasks } from "../views/slipped";
 
-const HOUR = 3_600_000;
-// Hours between the times of an empty day, by how far it is zoomed in.
-const EMPTY_STEPS = [2, 1, 0.5];
+export const HOUR = 3_600_000;
 
 // Loaded once something waits beside the timeline or the full list opens. A
 // file that can't be loaded (chunks.ts tells) leaves the rest of Today, and is
 // asked for again, which `lazy` can't do.
 const [needsYou, setNeedsYou] = createSignal<typeof import("./needs_you").default>();
 const loadNeedsYou = () => import("./needs_you").then((m) => { setNeedsYou(() => m.default); }, () => {});
+
+const OtherDay = lazy(() => import("./other_day"));
 
 // Desktop app only; shows nothing while the activity log is off.
 const TodayActivity = lazy(() => import("../activity_log_view").then((m) => ({ default: m.TodayActivity })));
@@ -62,7 +62,7 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 const SHOWN = 5;
 
 // A day's work window as instants, or nulls when it isn't a work day.
-function workWindow(store: Store, date: string, tz: string | undefined) {
+export function workWindow(store: Store, date: string, tz: string | undefined) {
   const days = store.preferences.work_days;
   const weekday = WEEKDAYS[localDay(date).getDay()].toLowerCase();
   if (Array.isArray(days) && !days.includes(weekday)) return { start: null, end: null };
@@ -73,7 +73,7 @@ function workWindow(store: Store, date: string, tz: string | undefined) {
   return { start: at(store.pref("work_start")), end: at(store.pref("work_end")) };
 }
 
-const clock = (ms: number, format: string, tz: string | undefined) => fmtTime(new Date(ms).toISOString(), format, tz);
+export const clock = (ms: number, format: string, tz: string | undefined) => fmtTime(new Date(ms).toISOString(), format, tz);
 
 type LaterState = { date: string; ids: string[]; last: string | null };
 type Later = ReturnType<typeof laterToday>;
@@ -97,13 +97,13 @@ function laterToday(store: Store, today: () => string | undefined) {
 }
 
 // The key of the "Without a time" row; a stretch of free time has its end.
-const LEFT = 0;
+export const LEFT = 0;
 
 // Which of those rows is open, one at a time. `shape` lists what the timeline
 // shows while `open` is, so a press that comes right after it changed, meant
 // for what was under the pointer before, is ignored. Keys have no pointer.
 type OpenRow = ReturnType<typeof createOpenRow>;
-function createOpenRow(day: () => string, shape: (open: number | null) => (string | number)[]) {
+export function createOpenRow(day: () => string, shape: (open: number | null) => (string | number)[]) {
   const [open, setOpen] = createSignal<number | null>(null);
   const [all, setAll] = createSignal(false);
   const show = (key: number | null) => batch(() => { setAll(false); setOpen(key); });
@@ -126,7 +126,7 @@ function createOpenRow(day: () => string, shape: (open: number | null) => (strin
 // stretch while its end stays. <For> then leaves their elements in place: a
 // moved one loses the focus and a menu open in it.
 interface FreeRow { kind: "free"; at: number; until: number }
-function keepRows<T extends { kind: string; at: number }>(rows: () => (T | Gap)[]) {
+export function keepRows<T extends { kind: string; at: number }>(rows: () => (T | Gap)[]) {
   let kept = new Map<string, Exclude<T, Gap> | FreeRow>();
   return createMemo(() => {
     const next: typeof kept = new Map();
@@ -253,8 +253,8 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
               <Match when={isToday()}>
                 <TodayTimeline store={props.store} nav={props.nav} dismissed={dismissed()} later={later} at={props.at} best={props.best} />
               </Match>
-              <Match when={offset() < 0}><OtherDay store={props.store} nav={props.nav} date={date()} past /></Match>
-              <Match when={offset() > 0}><OtherDay store={props.store} nav={props.nav} date={date()} past={false} /></Match>
+              <Match when={offset() < 0}><Suspense><OtherDay store={props.store} nav={props.nav} date={date()} past /></Suspense></Match>
+              <Match when={offset() > 0}><Suspense><OtherDay store={props.store} nav={props.nav} date={date()} past={false} /></Suspense></Match>
             </Switch>
           </section>
           <section class="tl-needs" id="today-needs" hidden={!full() && !(wide() && (count() || (isToday() && undoing())))} {...(wide() ? { "aria-labelledby": "today-needs-title" } : { role: "tabpanel", "aria-labelledby": "today-tab-needs" })}>
@@ -454,14 +454,14 @@ const DUE_AHEAD_DAYS = 3;
 
 // Open top-level tasks with no time and no pause, due from `date` to
 // `ahead` days after it, or undated. With `undated` false, only dated ones.
-function unscheduledTasks(s: Store, date: string, undated = true, ahead = 0, now = Date.now()) {
+export function unscheduledTasks(s: Store, date: string, undated = true, ahead = 0, now = Date.now()) {
   const last = ahead ? addDays(date, ahead) : date;
   return dayTasks(s, now).filter((t) => !isClosed(t) && !t.scheduled_at && !t.paused_at && (t.due_on ? t.due_on >= date && t.due_on <= last : undated));
 }
 
 // The top-level tasks a day shows: the member's own and those assigned to
 // nobody, less the open ones snoozed at `now`.
-function dayTasks(s: Store, now = Date.now()) {
+export function dayTasks(s: Store, now = Date.now()) {
   return ([...s.tasks.values()] as Task[]).filter((t) => !t.parent_id && s.mine(t) && (isClosed(t) || !isSnoozed(t, now)));
 }
 
@@ -504,27 +504,31 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   const sorted = createMemo(() => {
     const s = store();
     const onToday = (iso: string | null | undefined) => !!iso && dayOf(new Date(iso), tz()) === today();
-    const scheduled: Task[] = [], doneToday: Task[] = [];
+    const scheduled: Task[] = [], doneToday: Task[] = [], late: Task[] = [];
     // Read every minute, so a snoozed task comes back when it wakes.
     const at = now();
     for (const t of dayTasks(s, at)) {
       if (onToday(t.scheduled_at)) scheduled.push(t);
       else if (t.status === "done" && onToday(t.completed_at)) doneToday.push(t);
+      else if (!isClosed(t) && !t.paused_at && (t.scheduled_at ? Date.parse(t.scheduled_at) < at : t.due_on && t.due_on < today())) late.push(t);
     }
-    return { scheduled, doneToday, unscheduled: unscheduledTasks(s, today(), true, DUE_AHEAD_DAYS, at) };
+    return { scheduled, doneToday, late, unscheduled: unscheduledTasks(s, today(), true, DUE_AHEAD_DAYS, at) };
   });
   // The stale task being asked about stays out of the free time until answered.
   const asking = createMemo(() => questions([], sorted().unscheduled, now(), props.dismissed).map((q) => q.task.id));
   const timeline = createMemo(() => {
     const s = store();
     const window = workWindow(s, today(), tz());
-    const { scheduled, doneToday, unscheduled } = sorted();
+    const { scheduled, doneToday, unscheduled, late } = sorted();
+    // As in autoplan, a task waiting for an open task is not suggested.
+    const ready = (t: Task) => !openBlockers(t, (id) => s.tasks.get(id)).length;
     return buildTimeline({
       now: now(), workStart: window.start, workEnd: window.end, dayStart: instant(today(), 0, 0, tz()).getTime(), dayEnd: dayEnd(),
       events: day().events || [], scheduled, doneToday,
-      // As in autoplan, a task waiting for an open task is not suggested.
-      unscheduled: unscheduled.filter((t) => !asking().includes(t.id) && !openBlockers(t, (id) => s.tasks.get(id)).length),
-      skipped: props.later.ids(), picked: picked(),
+      unscheduled: unscheduled.filter((t) => !asking().includes(t.id) && ready(t)),
+      late: late.filter((t) => !props.dismissed.has(t.id) && ready(t)),
+      // One answered with a later day in the header's questions doesn't lead today.
+      skipped: new Set([...props.later.ids(), ...[...props.dismissed].filter((id) => (s.tasks.get(id)?.due_on ?? "") > today())]), picked: picked(),
       defaultMinutes: defaultMinutes(s)
     });
   });
@@ -612,9 +616,10 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   });
 
   const skip = (id: string) => { props.later.skip(id); if (picked() === id) setPicked(null); };
-  // startFocus runs it to the Now row's end, as from every entry point.
-  async function focus(row: { task: Task }) {
-    if (await attempt(() => props.store.startFocus(row.task.id))) props.nav.go("focus");
+  // To the Now row's end. A missed task's is over, so startFocus takes its length.
+  async function focus(row: { task: Task; at: number; minutes: number }) {
+    const left = Math.ceil((row.at - Date.now()) / 60_000 + row.minutes);
+    if (await attempt(() => props.store.startFocus(row.task.id, left > 0 ? left : undefined))) props.nav.go("focus");
   }
   const tf = () => store().timeFormat;
   const left = () => timeline().left;
@@ -709,7 +714,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   );
 }
 
-const defaultMinutes = (s: Store) => Number(s.pref("default_task_minutes")) || 30;
+export const defaultMinutes = (s: Store) => Number(s.pref("default_task_minutes")) || 30;
 const minutesOf = (t: Task, s: Store) => lengthOf(t, defaultMinutes(s));
 function rowEnd(r: Row) {
   if (r.kind === "event") return Date.parse(r.event.ends_at || r.event.starts_at || "") || r.at;
@@ -733,7 +738,7 @@ function lengthAndBlockers(store: Store, task: Task, minutes: number) {
 }
 
 // A done, planned or event row, the same on every day.
-function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "missed"; at: number; task: Task }; band?: string | undefined }) {
+export function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "missed"; at: number; task: Task }; band?: string | undefined }) {
   const store = useStore(props.store);
   const tz = () => store().pref("timezone") || undefined;
   const time = () => clock(props.row.at, store().timeFormat, tz());
@@ -788,7 +793,7 @@ function eventLength(e: CalendarEvent) {
 
 // A stretch of free time or "Without a time", closed until it is pressed; or,
 // without a label, a routine that has its own time.
-function QuietRow(props: {
+export function QuietRow(props: {
   store: Store; nav: Nav; date: string; at?: number; band?: string | undefined; label?: string; count?: boolean; id?: number; free?: OpenRow;
   tasks?: Task[]; routines?: Routine[]; gaps?: Gap[]; now?: number; tick?: () => number; doNow?: (id: string) => void;
 }) {
@@ -907,114 +912,6 @@ function ScheduleMenu(props: { store: Store; task: Task; date: string; gaps: Gap
         </form>
       </PopoverContent>
     </Popover>
-  );
-}
-
-// Another day: what happened on a past one, what is planned on a later one.
-function OtherDay(props: { store: Store; nav: Nav; date: string; past: boolean }) {
-  const store = useStore(props.store);
-  const tz = () => store().pref("timezone") || undefined;
-  const [events] = createResource(() => props.date, async (date) => {
-    try { return (await props.store.calendar(date, date, tz())).days.find((d) => d.date === date)?.events || []; } catch { return []; }
-  });
-  const tasks = createMemo(() => {
-    const onDay = (iso: string | null | undefined) => !!iso && dayOf(new Date(iso), tz()) === props.date;
-    const scheduled: Task[] = [], doneThatDay: Task[] = [];
-    for (const t of dayTasks(store())) {
-      if (onDay(t.scheduled_at)) scheduled.push(t);
-      else if (t.status === "done" && onDay(t.completed_at)) doneThatDay.push(t);
-    }
-    return { scheduled, doneThatDay, due: props.past ? [] : unscheduledTasks(store(), props.date, false) };
-  });
-  const plan = createMemo(() => {
-    const { scheduled, doneThatDay, due } = tasks();
-    if (props.past) return { rows: pastDay({ events: events() || [], scheduled, doneThatDay }), left: [] as Task[] };
-    const window = workWindow(store(), props.date, tz());
-    // A task at midnight counts as running at the start of the day; it is
-    // only planned here. A task with no time never leads the day.
-    const built = buildTimeline({
-      now: instant(props.date, 0, 0, tz()).getTime(), workStart: window.start, workEnd: window.end,
-      events: events() || [], scheduled, doneToday: [], unscheduled: due, skipped: new Set(due.map((t) => t.id)), defaultMinutes: defaultMinutes(store())
-    });
-    return {
-      rows: built.rows.map((r): Row => r.kind === "now" ? { ...r, kind: "task" } : r),
-      left: built.left
-    };
-  });
-  const rows = keepRows((): (Row | PastRow)[] => plan().rows);
-  const gaps = () => plan().rows.filter((r) => r.kind === "gap");
-  const free = createOpenRow(() => `${store().accountId} ${props.date}`, (open) => [
-    ...rows().map((r) => "task" in r ? r.task.id : r.kind === "event" ? r.event.id : r.until),
-    ...(open === LEFT ? plan().left : gaps().find((g) => g.until === open)?.tasks ?? []).map((t) => t.id)
-  ]);
-  const done = () => rows().filter((r) => r.kind === "done").length;
-  const total = () => rows().filter((r) => r.kind === "done" || r.kind === "missed").length;
-  // A past day with nothing on it draws its work hours, empty; a day off
-  // draws 9 to 5.
-  const [zoom, setZoom] = createSignal(0);
-  const zoomBy = (by: -1 | 1) => setZoom((z) => Math.min(Math.max(z + by, 0), EMPTY_STEPS.length - 1));
-  // A trackpad pinch arrives as a wheel with Ctrl held, in many small moves.
-  let pinched = 0;
-  const onWheel = (e: WheelEvent) => {
-    if (!e.ctrlKey || !e.deltaY) return;
-    e.preventDefault();
-    if (Math.sign(e.deltaY) !== Math.sign(pinched)) pinched = 0;
-    pinched += e.deltaY;
-    if (Math.abs(pinched) < 20) return;
-    zoomBy(pinched < 0 ? 1 : -1);
-    pinched = 0;
-  };
-  const emptyHours = createMemo(() => {
-    const window = workWindow(store(), props.date, tz());
-    let start = window.start, end = window.end;
-    if (start == null || end == null || end <= start) { start = instant(props.date, 9, 0, tz()).getTime(); end = start + 8 * HOUR; }
-    // On the hour in the day's own time, which may be offset by a half hour.
-    const first = start + (HOUR - ((start - instant(props.date, 0, 0, tz()).getTime()) % HOUR)) % HOUR;
-    const last = first + Math.floor((end - first) / HOUR) * HOUR;
-    const step = EMPTY_STEPS[zoom()]! * HOUR;
-    const marks = [first];
-    // The last hour always shows, and no mark is closer to it than a step.
-    while (marks.at(-1)! + 2 * step <= last) marks.push(marks.at(-1)! + step);
-    if (last > first) marks.push(last);
-    return marks.map((at, i) => ({ at, hours: ((marks[i + 1] ?? at) - at) / HOUR }));
-  });
-  const empty = () => props.past && !events.loading && !rows().length;
-  return (
-    <>
-      <Show when={empty()}>
-        <div class="tl-zoom" role="group" aria-label="Zoom">
-          <IconButton size="sm" label="Zoom out" aria-disabled={zoom() === 0} onClick={() => zoomBy(-1)}><ZoomOut size={16} /></IconButton>
-          <IconButton size="sm" label="Zoom in" aria-disabled={zoom() === EMPTY_STEPS.length - 1} onClick={() => zoomBy(1)}><ZoomIn size={16} /></IconButton>
-        </div>
-      </Show>
-      <ol class="tl" data-clock={store().timeFormat} data-zoom={empty() && zoom() ? zoom() : undefined} ref={(el) => { free.settle(el); el.addEventListener("wheel", (e) => { if (empty()) onWheel(e); }, { passive: false }); }}>
-        <For each={rows()} fallback={events.loading ? <li class="tl-empty" /> : props.past ? (<>
-          <li class="sr-only">Nothing was planned this day.</li>
-          <For each={emptyHours()}>{(mark) => <li class="tl-row tl-hour" style={{ "--hours": mark.hours }} aria-hidden="true"><time>{clock(mark.at, store().timeFormat, tz())}</time></li>}</For>
-        </>) : (
-          <Show when={!plan().left.length}><li class="tl-empty">
-            <EmptyState title="Nothing planned" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: props.date })}>Add a task</Button>} />
-          </li></Show>
-        )}>{(row) => (
-          row.kind !== "free" ? <PlainRow store={props.store} nav={props.nav} row={row} /> : (
-            <Show when={gaps().find((g) => g.until === row.until)}>{(g) => (
-              <QuietRow store={props.store} nav={props.nav} date={props.date} at={g().at} label={`${fmtMinutes(g().minutes)} free`}
-                id={row.until} free={free} tasks={g().tasks} gaps={gaps()} now={Date.now()} tick={Date.now} />
-            )}</Show>
-          )
-        )}</For>
-        <Show when={plan().left.length}>
-          <QuietRow store={props.store} nav={props.nav} date={props.date} label="Without a time" count
-            id={LEFT} free={free} tasks={plan().left} gaps={gaps()} now={Date.now()} tick={Date.now} />
-        </Show>
-      </ol>
-      <Show when={props.past && total()}>
-        <div class="tl-progress">
-          <Progress label="Tasks done that day" value={done()} max={total()} tone="ok" />
-          {done()} of {total()} done
-        </div>
-      </Show>
-    </>
   );
 }
 
