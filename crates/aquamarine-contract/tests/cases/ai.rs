@@ -6330,6 +6330,11 @@ fn streamed_reply(env: &Env) -> Outcome {
             }
         }
 
+        // The same change is not proposed again while it waits.
+        let weed = done.at("/actions/0/id").as_str().unwrap_or_default();
+        ws.post(&format!("/ai/actions/{weed}/reject"), json!({}))?
+            .ok()?;
+
         let mut live = env.events("/live", &ws.token, &ws.account())?;
         live.next_named("ready")?;
         let started = ws.post("/ai/runs", json!({ "prompt": "Add weeding again" }))?;
@@ -9490,6 +9495,10 @@ fn device_proposal_without_text(env: &Env) -> Outcome {
     done.same("/status", json!("done"))?;
     done.same("/reply", json!(""))?;
     done.same("/actions/0/status", json!("proposed"))?;
+    // The same change is not proposed again while it waits.
+    let weed = done.at("/actions/0/id").as_str().unwrap_or_default();
+    ws.post(&format!("/ai/actions/{weed}/reject"), json!({}))?
+        .ok()?;
 
     let (silent, _) = ask("What's on today?", None)?;
     finish(&silent)?.same("/reply", json!("The model sent an empty answer."))?;

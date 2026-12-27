@@ -217,6 +217,11 @@ fn checks(_: &Env) -> Outcome {
             called(&["context_now"]),
         ),
         (
+            json!({ "not_called": ["ask_user"] }),
+            called(&["search"]),
+            called(&["search", "ask_user"]),
+        ),
+        (
             json!({ "only_changed": { "a": ["title"] } }),
             since("title"),
             since("due_on"),

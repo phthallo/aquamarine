@@ -18,6 +18,11 @@ pub const CASES: &[Case] = &[
     case("working/finished-with-a-failed-change", failed_change),
     case("working/finished-same-failures-in-one-row", same_failures),
     case("working/finished-dismissed-or-undone", decided),
+    case("working/finished-with-a-discarded-draft", discarded_draft),
+    case(
+        "working/finished-keeps-what-waits-for-an-answer",
+        old_question,
+    ),
     case("working/finished-waiting-for-a-device", saving),
     case(
         "working/finished-without-a-workflows-start",
@@ -137,6 +142,71 @@ fn decided(env: &Env) -> Outcome {
             json!([ids[6], 1, 1, 1, 0]),
         ],
     )
+}
+
+/// A draft note that the member discards is a dismissed change, and a made one
+/// again once they undo that. One they kept and archived later stays made.
+fn discarded_draft(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let asked = ended(&ws, "Make a run of show", json!({}), None, "done", 1)?;
+    let page = ws.create(
+        "/pages",
+        json!({ "title": "Run of show", "body": "09:00 Doors" }),
+    )?;
+    let path = format!("/pages/{page}");
+    ws.patch(&path, json!({ "draft": true }))?.ok()?;
+    env.exec(
+        sqlx::query("INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, result, summary, status, created_at, updated_at) VALUES ($1, $2, $3, 'notes_create', '{\"title\": \"Run of show\", \"draft\": true}', $4, 'Create note “Run of show”', 'applied', now(), now())")
+            .bind(asked)
+            .bind(ws.user_id)
+            .bind(ws.account_id)
+            .bind(json!({ "id": page })),
+    )?;
+    let is = |made: i64, dismissed: i64, change: Value| {
+        expect(
+            rows(&ws, &["made", "dismissed", "change"])?,
+            vec![json!([made, dismissed, change])],
+        )
+    };
+    let change =
+        json!({ "tool": "notes_create", "remote": false, "summary": "Create note “Run of show”" });
+    is(1, 0, change.clone())?;
+    ws.post(&format!("{path}/archive"), json!({}))?.ok()?;
+    is(0, 1, Value::Null)?;
+    ws.post(&format!("{path}/restore"), json!({}))?.ok()?;
+    is(1, 0, change.clone())?;
+    ws.patch(&path, json!({ "draft": false }))?.ok()?;
+    ws.post(&format!("{path}/archive"), json!({}))?.ok()?;
+    is(1, 0, change)
+}
+
+/// A conversation that waits for an answer is listed also when ten others
+/// ended after it, and has its first message as its title once answered.
+fn old_question(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let asked = ended(&ws, "Add a glaze test", json!({}), None, "done", 90)?;
+    env.exec(
+        sqlx::query("UPDATE ai_runs SET question = '{\"text\": \"Which day?\"}' WHERE id = $1")
+            .bind(asked),
+    )?;
+    for minutes in 1..=10 {
+        ended(&ws, "Plan", json!({}), None, "done", minutes)?;
+    }
+    let listed = rows(&ws, &["title", "asks"])?;
+    if !listed.contains(&json!(["Add a glaze test", true])) {
+        return Err(format!("the question is not listed: {listed:?}"));
+    }
+    let answer = ended(&ws, "Yes, tomorrow", json!({}), None, "done", 0)?;
+    env.exec(
+        sqlx::query("UPDATE ai_runs SET conversation_id = $2, created_at = now() AT TIME ZONE 'UTC' WHERE id = $1")
+            .bind(answer)
+            .bind(asked),
+    )?;
+    let first = rows(&ws, &["title", "asks"])?.into_iter().next();
+    if first != Some(json!(["Add a glaze test", false])) {
+        return Err(format!("the answered row is {first:?}"));
+    }
+    Ok(())
 }
 
 /// A note that a workflow may save, where notes are end-to-end encrypted, is
