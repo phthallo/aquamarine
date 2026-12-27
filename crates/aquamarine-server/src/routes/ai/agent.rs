@@ -37,6 +37,7 @@ use super::browser::suggest;
 use super::clock_words;
 use super::existing_records::Waiting;
 use super::moved_dates;
+use super::near_tasks::Near;
 use super::providers::{
     self, Stored as Provider, anthropic_messages_streamed, openai_chat_streamed,
 };
@@ -51,8 +52,8 @@ use super::workspace::versions::{self, Overwrite};
 use super::written::Written;
 use super::{
     actions, ask, executor, existing_records, extension_tools, fixed_step, left_off, mail,
-    meeting_notes, member_memory, member_rules, relied, same_section, servers, sign_in_offer, step,
-    whats_new, workspace,
+    meeting_notes, member_memory, member_rules, near_tasks, relied, same_section, servers,
+    sign_in_offer, step, whats_new, workspace,
 };
 use crate::ai_hours::Hours;
 use crate::auth::Account;
@@ -295,8 +296,9 @@ pub(crate) fn is_light(context: &Value) -> bool {
 /// Any run that ended loses the memory note text that the app sent, also from
 /// its transcript ([`member_memory::forget`]), and the destination
 /// titles and record labels the app sent, and the titles it showed or was
-/// told of records that are encrypted by now. One that a device drove loses
-/// the ids of the records it read ([`relied::KEY`]). A run that stopped or failed
+/// told of records that are encrypted by now. It loses the calls that waited
+/// for an answer about open tasks ([`near_tasks::KEY`]). One that a device drove
+/// loses the ids of the records it read ([`relied::KEY`]). A run that stopped or failed
 /// while the model wrote its reply again gets the first reply back
 /// ([`HELD_REPLY`]), in place of what the model said on the way to the second.
 pub(crate) async fn forget_sealed_text(
@@ -313,6 +315,14 @@ pub(crate) async fn forget_sealed_text(
     )
     .bind(run)
     .bind(relied::KEY)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE ai_runs SET context = context - $2::text \
+         WHERE id = $1 AND status <> 'running' AND context ? $2",
+    )
+    .bind(run)
+    .bind(near_tasks::KEY)
     .execute(&mut *conn)
     .await?;
     let context: Option<Value> = sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1")
@@ -678,6 +688,9 @@ pub(crate) async fn discarded(pool: &PgPool, args: &Value, why: GaveUp) {
     else {
         return;
     };
+    if let Err(error) = settle_dead(pool, run, why).await {
+        tracing::error!(%run, %error, "the tasks an interrupted AI run left could not be made");
+    }
     let failed = async {
         let mut tx = pool.begin().await?;
         let now = time::now();
@@ -1271,12 +1284,6 @@ async fn turns(
     tool: &mut Option<String>,
     sent_back: &mut Option<Wrong>,
 ) -> Result<(String, Option<Value>), Stop> {
-    let Mode {
-        light,
-        capture,
-        unattended,
-        ..
-    } = mode(&run.context);
     let Ready {
         setting,
         provider,
@@ -1286,21 +1293,40 @@ async fn turns(
         system,
     } = ready(pool, run).await?;
     *transcript = opened;
-    let ws = &setting.ws;
+    let mut calls = Calls {
+        pool,
+        ws: &setting.ws,
+        run,
+        tools,
+        reads,
+        seen: Seen::of(run),
+        shown,
+    };
+    let outcome = rounds(&mut calls, &provider, &system, transcript, tool, sent_back).await;
+    calls.settled(outcome).await
+}
 
+/// The model's turns and the answers to its calls, up to its reply, its
+/// question or what stopped it.
+async fn rounds(
+    calls: &mut Calls<'_>,
+    provider: &Provider,
+    system: &str,
+    transcript: &mut Vec<Value>,
+    tool: &mut Option<String>,
+    sent_back: &mut Option<Wrong>,
+) -> Result<(String, Option<Value>), Stop> {
+    let (pool, ws, run, reads) = (calls.pool, calls.ws, calls.run, calls.reads);
+    let Mode {
+        light,
+        capture,
+        unattended,
+        ..
+    } = mode(&run.context);
     // A model often writes its reply beside its last lists and buttons, then
     // ends with an empty turn.
     let mut said = String::new();
     let mut stored: Option<String> = None;
-    let mut calls = Calls {
-        pool,
-        ws,
-        run,
-        tools,
-        reads,
-        seen: Seen::default(),
-        shown,
-    };
     let mut definitions = calls.tools.definitions();
     let steps = if light { LIGHT_TURNS } else { MAX_TURNS };
     // Only a reply that someone reads beside its waiting changes is checked.
@@ -1330,8 +1356,8 @@ async fn turns(
             pool,
             run.id,
             partial,
-            &provider,
-            &system,
+            provider,
+            system,
             transcript,
             &definitions,
         )
@@ -1402,7 +1428,7 @@ async fn turns(
         }
         let mut results = calls.answer(made).await?;
         for answer in &mut results {
-            read_into_notes(pool, run.id, &provider, answer).await?;
+            read_into_notes(pool, run.id, provider, answer).await?;
         }
         for ask in asks.iter().skip(1) {
             results.push(result(&ask.id, "Ask one question at a time.", true));
@@ -1898,6 +1924,87 @@ struct Calls<'a> {
 }
 
 impl Calls<'_> {
+    /// What `outcome`, the end of the run or of one of its AI steps, is once
+    /// the tasks that still wait are settled. After Stop nothing more changes,
+    /// and a run that is started again makes its tasks then.
+    async fn settled(
+        &mut self,
+        mut outcome: Result<(String, Option<Value>), Stop>,
+    ) -> Result<(String, Option<Value>), Stop> {
+        let again = match &outcome {
+            Err(Stop::Cancelled) => return outcome,
+            Err(Stop::Model(error)) if error.passing() => {
+                workflows::may_retry(&mut *self.pool.acquire().await?, self.run.id).await?
+            }
+            _ => false,
+        };
+        if again {
+            return outcome;
+        }
+        let held = self.seen.held_after_read;
+        match self.settle().await {
+            Ok(made) => {
+                if let Ok((reply, question)) = &mut outcome {
+                    let results = question.as_mut().and_then(|q| q["results"].as_array_mut());
+                    // The model reads these when the member answers.
+                    for result in results.into_iter().flatten() {
+                        if let Some(now) = made.iter().find(|now| now["id"] == result["id"]) {
+                            *result = now.clone();
+                        }
+                    }
+                    if question.is_none() && !held && self.seen.held_after_read {
+                        reply.push_str(HELD_AFTER_READ);
+                    }
+                }
+                outcome
+            }
+            Err(stop) if outcome.is_ok() => Err(stop),
+            Err(_) => {
+                tracing::error!(id = %self.run.id, "the tasks a failed AI run left could not be made");
+                outcome
+            }
+        }
+    }
+
+    /// Deals with every task that waits for the model's word, when no model
+    /// comes back to it: makes it, or gives the open task of its title what
+    /// that lacks. Answers the results. Every way a run can end or hand over
+    /// comes here, except Stop. In a chat the person is there to ask again.
+    async fn settle(&mut self) -> Result<Vec<Value>, Stop> {
+        let Mode {
+            capture,
+            unattended,
+            ..
+        } = mode(&self.run.context);
+        let mut settled = Vec::new();
+        if !capture && !unattended {
+            return Ok(settled);
+        }
+        self.seen.settling = true;
+        while let Some(left) = self.seen.near.take_left() {
+            self.seen.fetched |= left.fetched;
+            let mut call = Call {
+                id: left.call,
+                name: "tasks_create".into(),
+                input: left.input,
+            };
+            let mut results = self.answer(vec![&call]).await?;
+            if results.iter().any(|result| result["error"] == json!(true)) {
+                // One wrong detail must not lose the task.
+                if let Some(input) = call.input.as_object_mut() {
+                    input.retain(|key, _| near_tasks::BARE.contains(&key.as_str()));
+                }
+                results = self.answer(vec![&call]).await?;
+                if results.iter().any(|result| result["error"] == json!(true)) {
+                    return Err(Stop::Broken("a task that waited could not be made"));
+                }
+            }
+            settled.extend(results);
+        }
+        self.seen.settling = false;
+        Ok(settled)
+    }
+
     /// Answers the calls of one turn, in the order they were made. An
     /// attended run's `ask_user` is left to the caller.
     async fn answer(&mut self, made: Vec<&Call>) -> Result<Vec<Value>, Stop> {
@@ -1910,6 +2017,7 @@ impl Calls<'_> {
         let (pool, ws, run, reads) = (self.pool, self.ws, self.run, self.reads);
         // From here on, a `call_tool` is the call of the tool it names.
         let made: Vec<Call> = made.into_iter().map(|c| self.tools.meant(c)).collect();
+        self.seen.near.next_turn();
         self.seen.turn = made
             .iter()
             .filter(|call| call.name == "tasks_create")
@@ -2050,6 +2158,14 @@ impl Calls<'_> {
                     self.tools
                         .relied()
                         .add_result(&call.name, &call.input, content);
+                }
+                self.seen
+                    .near
+                    .store(&mut *pool.acquire().await?, run.id)
+                    .await?;
+                if capture || unattended {
+                    self.shown.retain(|b| b["type"] != blocks::COVERED);
+                    self.shown.extend(self.seen.near.block());
                 }
                 if capture && call.name == toolbox::WEB_FETCH && answer["error"] == json!(false) {
                     let url = call.input.get("url").map(params::to_s).unwrap_or_default();
@@ -2386,44 +2502,35 @@ pub(crate) async fn device_calls(
             run: &run,
             tools,
             reads,
-            seen: Seen::default(),
+            seen: Seen::of(&run),
             shown: &mut shown,
         };
-        calls.seen.step = sent
-            .iter()
-            .any(|call| call.get("step").is_some_and(|step| !step.is_null()));
-        calls.seen.notes = NoteReads::stored(run.context.get("device_note_reads"));
-        calls.seen.quick = run
-            .context
-            .get("device_quick_lines")
-            .and_then(|lines| serde_json::from_value(lines.clone()).ok())
-            .unwrap_or_default();
-        calls.seen.off_hours = run
-            .context
-            .get("device_off_hours")
-            .and_then(|refused| serde_json::from_value(refused.clone()).ok())
-            .unwrap_or_default();
-        calls.seen.typed_step = typed_step;
-        // Each request answers its calls afresh, and the owner is told of
-        // saves after reading once per run, so the notice carries over.
-        let saved = run.context.get("device_saved_after_read");
-        calls.seen.saved_after_read = saved
-            .and_then(|s| s["count"].as_u64())
-            .and_then(|n| usize::try_from(n).ok())
-            .unwrap_or(0);
-        calls.seen.saved_notice = saved
-            .and_then(|s| s["notice"].as_str())
-            .and_then(|n| Uuid::parse_str(n).ok());
         // `answer` takes its own.
         drop(conn);
+        let step = sent
+            .iter()
+            .any(|call| call.get("step").is_some_and(|step| !step.is_null()));
+        if step {
+            // The AI step before it is over.
+            calls.settle().await?;
+        }
+        calls.seen.step = step;
+        calls.seen.typed_step = typed_step;
         let results = calls.answer(made.iter().collect()).await?;
+        let Mode {
+            capture,
+            unattended,
+            ..
+        } = mode(&run.context);
+        let covered = calls.seen.near.block().filter(|_| capture || unattended);
         let saved = json!({
             "count": calls.seen.saved_after_read,
             "notice": calls.seen.saved_notice.map(|n| n.to_string()),
         });
         sqlx::query(
             "UPDATE ai_runs SET context = jsonb_set(jsonb_set(jsonb_set(jsonb_set(context, '{device_note_reads}', $2), \
-             '{device_saved_after_read}', $4), '{device_quick_lines}', $5), '{device_off_hours}', $6), step = NULL, updated_at = $3 \
+             '{device_saved_after_read}', $4), '{device_quick_lines}', $5), '{device_off_hours}', $6), \
+             blocks = $7, step = NULL, updated_at = $3 \
              WHERE id = $1 AND status = 'running'",
         )
         .bind(id)
@@ -2432,6 +2539,7 @@ pub(crate) async fn device_calls(
         .bind(saved)
         .bind(json!(calls.seen.quick))
         .bind(json!(calls.seen.off_hours))
+        .bind(Value::from_iter(covered))
         .execute(pool)
         .await?;
         store_relied(&mut *pool.acquire().await?, &run, &calls.tools).await?;
@@ -2485,7 +2593,16 @@ pub(crate) async fn device_finish(
         }
     }
     drop(conn);
-    let outcome = if failed {
+    let (shown, lost) = match settle_row(pool, &run).await {
+        Ok(shown) => (shown, None),
+        Err(stop) => {
+            tracing::error!(%id, "the tasks a device's run left could not be made");
+            (Vec::new(), Some(stop))
+        }
+    };
+    let outcome = if let Some(stop) = lost.filter(|_| !failed) {
+        Err(stop)
+    } else if failed {
         Err(Stop::Provider(match error.filter(|e| !params::blank(e)) {
             Some(error) => workflow_steps::shorten(error, DEVICE_ERROR_CHARS),
             None => "The run stopped on the device.".into(),
@@ -2502,8 +2619,7 @@ pub(crate) async fn device_finish(
         }
         let reply = match reply {
             Some(reply) => reply.trim().chars().take(DEVICE_REPLY_CHARS).collect(),
-            // A device's run stores no blocks, so none count as shown.
-            None => reply_without_text(pool, &run, run.workflow_id.is_some(), &[])
+            None => reply_without_text(pool, &run, run.workflow_id.is_some(), &shown)
                 .await?
                 .into(),
         };
@@ -2513,8 +2629,75 @@ pub(crate) async fn device_finish(
     if run.ai_provider_id.is_some() {
         let _ = usage::unreported(pool, id).await;
     }
-    if !end(pool, id, false, outcome, Vec::new(), Vec::new(), at).await? {
+    if !end(pool, id, false, outcome, Vec::new(), shown, at).await? {
         return Err(ApiError::new(StatusCode::CONFLICT, RUN_ENDED));
+    }
+    Ok(())
+}
+
+/// [`Calls::settle`] for a run that no loop of this process drives, from what
+/// its row has. Answers the run's blocks.
+async fn settle_row(pool: &PgPool, run: &Run) -> Result<Vec<Value>, Stop> {
+    let mut conn = pool.acquire().await?;
+    let blocks: Value = sqlx::query_scalar("SELECT blocks FROM ai_runs WHERE id = $1")
+        .bind(run.id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let mut shown = workspace::array(Some(&blocks));
+    let mut seen = Seen::of(run);
+    if !seen.near.waits() {
+        return Ok(shown);
+    }
+    seen.outside_stored = Outside::of_context(&run.context);
+    let (Setting { ws, .. }, author) = setting(&mut conn, pool, run).await?;
+    let (tools, reads) = prepare(&mut conn, run, author, ws.zone, None).await?;
+    drop(conn);
+    let mut calls = Calls {
+        pool,
+        ws: &ws,
+        run,
+        tools,
+        reads,
+        seen,
+        shown: &mut shown,
+    };
+    calls.settle().await?;
+    sqlx::query("UPDATE ai_runs SET blocks = $2 WHERE id = $1 AND status = 'running'")
+        .bind(run.id)
+        .bind(json!(shown))
+        .execute(pool)
+        .await?;
+    Ok(shown)
+}
+
+/// Settles the run `id`, whose process is gone, unless it is started again.
+async fn settle_dead(pool: &PgPool, id: Uuid, why: GaveUp) -> Result<(), sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    if why == GaveUp::ServerStopped && workflows::may_retry(&mut conn, id).await? {
+        return Ok(());
+    }
+    let run = running(&mut conn, id).await;
+    drop(conn);
+    if let Ok(run) = run
+        && let Err(stop) = settle_row(pool, &run).await
+    {
+        let _ = run_error(id, false, stop);
+    }
+    Ok(())
+}
+
+/// Settles the runs whose device sent nothing for `runs::STALE_AFTER_MINUTES`,
+/// before `runs::fail_stale` fails them.
+pub(crate) async fn settle_stale(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let gone: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "SELECT id FROM ai_runs WHERE status = 'running' AND updated_at < $1 AND {}",
+        near_tasks::WAITS
+    ))
+    .bind(time::now() - chrono::TimeDelta::minutes(super::runs::STALE_AFTER_MINUTES))
+    .fetch_all(pool)
+    .await?;
+    for id in gone {
+        settle_dead(pool, id, GaveUp::Failed).await?;
     }
     Ok(())
 }
@@ -4513,7 +4696,12 @@ async fn handle(
         }
         from_journal(&run.context, &mut args);
         let line = args.remove(toolbox::LINE).as_ref().and_then(line_number);
-        match quick_task(conn, ws, run, &mut seen.quick, line, &args, &seen.turn).await? {
+        let quick = match seen.settling {
+            // It was matched with the lines when the model made it.
+            true => Quick::Create,
+            false => quick_task(conn, ws, run, &mut seen.quick, line, &args, &seen.turn).await?,
+        };
+        match quick {
             Quick::Create => {}
             Quick::Gone => return Ok(result(&call.id, QUICK_GONE, false)),
             Quick::Refused(problem) => return Ok(result(&call.id, problem.to_string(), true)),
@@ -4541,7 +4729,7 @@ async fn handle(
     }
     // Trying a workflow out must not hide an item from its next real run.
     let kind = sources::Kind::of(tool).filter(|_| !run.context.contains_key("replay"));
-    let (about, older, apart) = match kind {
+    let (about, older, mut apart) = match kind {
         Some(kind) => {
             let attended = !mode(&run.context).unattended;
             match sources::check(conn, reader, (tool, kind), &input, &seen.made, attended).await {
@@ -4560,11 +4748,53 @@ async fn handle(
         }
         None => (None, Vec::new(), sources::Apart::default()),
     };
+    if seen.settling {
+        // Two of one title can be for two days, and no model is there to say.
+        let (changes, records) = near_tasks::made(conn, run.id, &args).await?;
+        apart.changes.extend(changes);
+        apart.records.extend(records);
+    }
+    let mut covers = None;
+    // The title of a workflow's own step is the member's choice.
+    if tool.action_tool() == "tasks_create" && tool.server.is_none() && !seen.step {
+        let mut others: Vec<Uuid> = quick_ids(run).into_iter().flatten().collect();
+        others.extend(&apart.records);
+        let shown = capture(&run.context);
+        let title = title_words(&args.get("title").map(params::to_s).unwrap_or_default());
+        let typed = |line: &Line| title_words(line.text) == title;
+        let making = near_tasks::Making {
+            run: run.id,
+            user: run.user_id,
+            ws,
+            tools,
+            apart: &others,
+            typed: shown && checkbox_lines(&run.prompt).iter().any(typed),
+            shown,
+            fetched: seen.fetched,
+            last: seen.settling,
+        };
+        let from = (&call.id, &input);
+        match near_tasks::check(conn, &making, &mut seen.near, from, &mut args).await? {
+            // The executor refuses a title that is open unless the change names it.
+            Near::Make if seen.settling => near_tasks::differ(&mut args, &apart.records),
+            Near::Make => {}
+            Near::Answer(told, Some(id)) => return Ok(names_record(&call.id, id, &told)),
+            Near::Answer(told, None) => return Ok(result(&call.id, told, false)),
+            Near::Update(update) => {
+                if let Some(update_tool) = tools.find("tasks_update") {
+                    tool = update_tool;
+                    args = tool.sent_args(&Value::Object(update));
+                    covers = record_id(&args);
+                }
+            }
+        }
+    }
     if tool.action_tool() == "tasks_create"
         && tool.server.is_none()
         && let Some(id) =
             crate::routes::tasks::open_twin(conn, run.account_id, &args, &apart.records).await?
     {
+        near_tasks::refused(conn, (run.id, ws, tools), &mut seen.near, id, &args).await?;
         return Ok(names_record(
             &call.id,
             id,
@@ -4584,6 +4814,9 @@ async fn handle(
         Err(refused) => {
             // The same call again is for the same checkbox line.
             seen.quick.truncate(claimed);
+            if let Some(id) = covers {
+                seen.near.time_left_out(id);
+            }
             return Ok(result(&call.id, refused, true));
         }
     };
@@ -5306,6 +5539,10 @@ async fn rule_to_weigh(
     if tool.server.is_some() || tool.extension.is_some() || seen.step || !personal(run, tools) {
         return Ok(None);
     }
+    // The model weighed the rules when it first made the call.
+    if seen.settling {
+        return Ok(None);
+    }
     if !member_rules::concern(&tool.name) {
         return Ok(None);
     }
@@ -5506,6 +5743,9 @@ async fn in_off_hours(
     let (at, end) = placed.named;
     if typed.any(|text| clock_words::names(text, ws, at, end)) {
         return Ok(Ok(false));
+    }
+    if seen.settling {
+        return Ok(Ok(true));
     }
     let shared = capture(&run.context) && Outside::of_context(&run.context).any();
     if run.workflow_id.is_some() || unattended(&run.context) || shared {
@@ -5829,7 +6069,7 @@ struct Waits {
 fn beyond(from: &Map<String, Value>, other: &Map<String, Value>) -> Vec<String> {
     from.iter()
         .filter(|(key, value)| {
-            key.as_str() != "title"
+            !["title", crate::routes::tasks::DIFFERS_FROM].contains(&key.as_str())
                 && params::present(value)
                 && other
                     .get(*key)
@@ -6402,6 +6642,9 @@ struct Seen {
     off_hours: Vec<(Vec<u8>, NaiveDateTime)>,
     /// The call is a workflow's tool step that its owner filled in.
     typed_step: bool,
+    near: near_tasks::Seen,
+    /// The calls are those that the model never came back to ([`Calls::settle`]).
+    settling: bool,
     /// The input of each `tasks_create` of the turn being answered.
     turn: Vec<Value>,
     /// The member's rules, once a call needed them.
@@ -6427,6 +6670,35 @@ struct Seen {
     /// Where the row says outside text came from, as this process last
     /// wrote it.
     outside_stored: Outside,
+}
+
+impl Seen {
+    /// What the row of `run` keeps of its earlier calls. Only a device's run
+    /// has more there than `near`.
+    fn of(run: &Run) -> Self {
+        fn kept<T: serde::de::DeserializeOwned + Default>(run: &Run, key: &str) -> T {
+            let kept = run.context.get(key).cloned();
+            kept.and_then(|kept| serde_json::from_value(kept).ok())
+                .unwrap_or_default()
+        }
+        // Each request of a device answers its calls afresh, and the owner is
+        // told of saves after reading once per run, so the notice carries over.
+        let saved = run.context.get("device_saved_after_read");
+        Self {
+            notes: NoteReads::stored(run.context.get("device_note_reads")),
+            quick: kept(run, "device_quick_lines"),
+            off_hours: kept(run, "device_off_hours"),
+            near: near_tasks::Seen::of_context(&run.context),
+            saved_after_read: saved
+                .and_then(|s| s["count"].as_u64())
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0),
+            saved_notice: saved
+                .and_then(|s| s["notice"].as_str())
+                .and_then(|n| Uuid::parse_str(n).ok()),
+            ..Self::default()
+        }
+    }
 }
 
 /// Writes on the run's row where the outside text it has read came from.
