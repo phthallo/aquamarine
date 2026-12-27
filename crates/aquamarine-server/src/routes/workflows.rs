@@ -2329,6 +2329,7 @@ pub(crate) async fn delete_of_member(
             .await?;
     delete(conn, &ids).await?;
     goal_keeper::forget_member(conn, account, user).await?;
+    super::ai::member_questions::forget_member(conn, account, user).await?;
     meeting_notes::forget_member(conn, account, user).await
 }
 
@@ -6536,10 +6537,14 @@ fn start_of_day(now: NaiveDateTime, zone: Tz) -> NaiveDateTime {
     )
 }
 
+/// The runs, of `ai_runs`, whose tokens the monthly limit counts.
+const LIMITED: &str = "(workflow_id IS NOT NULL OR context ? 'member_question')";
+
 /// The runs the daily run limit counts, of `ai_runs`: workflow runs that
 /// reached a model and that the member did not start ("Run now", a try). One
-/// that "What's new" ended reached none.
-const COUNTED_RUN: &str = "workflow_id IS NOT NULL AND ai_provider_id IS NOT NULL \
+/// that "What's new" ended reached none. A look for a question about the
+/// member (`ai/member_questions.rs`) counts like one of them.
+const COUNTED_RUN: &str = "(workflow_id IS NOT NULL OR context ? 'member_question') AND ai_provider_id IS NOT NULL \
      AND NOT context ?| array['asked', 'replay'] AND NOT context @? '$.whats_new.ended'";
 
 /// Whether the member's workflows have started their daily limit of runs
@@ -6581,7 +6586,7 @@ pub(crate) async fn used_today(
     sqlx::query_as(&format!(
         "SELECT count(*) FILTER (WHERE {COUNTED_RUN}), \
          COALESCE(sum({COUNTED_TOKENS}), 0)::bigint, {ANY_UNREPORTED} FROM ai_runs \
-         WHERE account_id = $1 AND user_id = $2 AND workflow_id IS NOT NULL \
+         WHERE account_id = $1 AND user_id = $2 AND {LIMITED} \
          AND created_at >= $3"
     ))
     .bind(account)
@@ -6589,6 +6594,18 @@ pub(crate) async fn used_today(
     .bind(start_of_day(now, zone))
     .fetch_one(&mut *conn)
     .await
+}
+
+/// Whether the member's daily or monthly limit is used up.
+pub(super) async fn over_limits(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    now: NaiveDateTime,
+    zone: Tz,
+) -> Result<bool, sqlx::Error> {
+    Ok(over_token_cap(conn, account, user, now, zone).await?
+        || over_daily_runs(conn, account, user, now, zone).await?)
 }
 
 /// Whether the member's workflow runs have used their monthly token limit
@@ -6610,7 +6627,7 @@ async fn over_token_cap(
     let since = time::local(zone, first.and_time(chrono::NaiveTime::MIN));
     let used: i64 = sqlx::query_scalar(&format!(
         "SELECT COALESCE(sum({COUNTED_TOKENS}), 0)::bigint FROM ai_runs \
-         WHERE account_id = $1 AND user_id = $2 AND workflow_id IS NOT NULL \
+         WHERE account_id = $1 AND user_id = $2 AND {LIMITED} \
          AND created_at >= $3 AND usage IS NOT NULL"
     ))
     .bind(account)

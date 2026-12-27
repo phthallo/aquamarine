@@ -254,6 +254,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - ai/about.md: the `about` tool and `GET /about`: what is connected to one record, for the assistant, workflows, MCP clients and the app's lists.
 - ai/context-now.md: the `context_now` tool (presence, the screen on show, Now and next, focus, what changed since the member was last around, the Needs-you count) and the "Share context" switch for MCP tokens.
 - ai/models-and-servers.md: choosing a provider and model, adding MCP servers for the AI.
+- ai/questions-about-you.md: the one question a day at most that the AI asks about the member, and where the answer is saved.
 - ai/ai-history.md: past conversations and their records.
 - ai/note-suggestions.md: records the AI proposes from note paragraphs, with blanks for what the text does not say.
 - ai/coding-on-runners.md: a runner making the code change a task asks for in an allowlisted GitHub repository, as a pull request.
@@ -416,6 +417,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | ai/about | drafted |
 | ai/context-now | drafted |
 | ai/models-and-servers | drafted |
+| ai/questions-about-you | drafted |
 | ai/ai-history | drafted |
 | ai/coding-on-runners | drafted |
 | workflows | drafted |

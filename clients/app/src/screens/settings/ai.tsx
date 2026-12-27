@@ -18,6 +18,7 @@ import { ConsentRows } from "./consent_rows";
 import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, savedSuggestions, saveSuggestions, mistakeChecksOn, saveMistakeChecks, suggestionSaves, aiSuggestionsOn } from "../../suggest_setting";
 import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
 import { saveSums, sumsOn } from "../../line_values/setting";
+import { refreshNeeds } from "../../needs";
 import { handwritingOn, saveHandwriting } from "../../ink/setting";
 import { NOT_ALL_REPORTED } from "../../agents";
 import { fitText } from "~/lib/fit_text";
@@ -62,7 +63,10 @@ export function AiSettingsPanel(props: { store: Store }) {
   const [moving, setMoving] = createSignal<boolean | null>(null);
   async function toggle(on: boolean) {
     setMoving(on);
-    if (await attempt(async () => setState(await api().updateAiSettings({ ai_enabled: on })))) props.store.setAiEnabled(on);
+    if (await attempt(async () => setState(await api().updateAiSettings({ ai_enabled: on })))) {
+      props.store.setAiEnabled(on);
+      void refreshNeeds(props.store);
+    }
     setMoving(null);
   }
   async function saveInstructions(text: string) {
@@ -97,6 +101,7 @@ export function AiSettingsPanel(props: { store: Store }) {
               onInput={(e) => fitText(e.currentTarget)} onChange={(e) => saveAboutMe(e.currentTarget.value)} />
             <Button size="sm" variant="link" class="memory-link" onClick={openMemory}>{live().pageByTitle("Memory") ? "Open the Memory note" : "Make the Memory note"}</Button>
           </Row>
+          <QuestionsAboutYou store={props.store} enabled={s().ai_enabled} />
         </div>
         <div class="group">
           <h2>While writing</h2>
@@ -222,6 +227,19 @@ function AiWritingSuggestions(props: { store: Store; enabled: boolean; settings:
     <SwitchRow label="Check with AI" disabled={!props.enabled} checked={props.enabled && on() && !changed()} hint={hint()}
       title={props.enabled ? "Sends paragraphs you change to your model to suggest tasks, events, notes, people and links." : NEEDS_AI}
       onChange={toggle} />
+  );
+}
+
+// The server can't tell what encrypted notes say already, so it asks nothing
+// there.
+function QuestionsAboutYou(props: { store: Store; enabled: boolean }) {
+  const store = useStore(props.store);
+  const [sealed] = createResource(() => notesSealed(props.store));
+  const { key, label } = prefField("questions_about_me");
+  return (
+    <SwitchRow id={`pref-${key}`} label={label} disabled={!props.enabled || sealed() !== false} checked={props.enabled && sealed() === false && store().preferences[key] !== false}
+      title={props.enabled ? undefined : NEEDS_AI} hint={sealed() ? "Off because your notes are encrypted." : null}
+      onChange={(on) => attempt(() => props.store.updatePreferences({ [key]: on }))} />
   );
 }
 

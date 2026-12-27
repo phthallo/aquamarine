@@ -322,7 +322,19 @@ export function openQuestions(store: Store): AiRun[] {
 
 // A question a workflow or agent run asked, which no thread on this device
 // holds; from `GET /needs`. `capture`: the capture box's run asked it.
-export interface RemoteQuestion { id: string; at: string; workflow_name: string | null; capture?: boolean; question: { text: string; options: string[]; goal_id?: string | null }; conversation_id: string }
+export interface RemoteQuestion { id: string; at: string; workflow_name: string | null; capture?: boolean; question: { text: string; options: string[]; goal_id?: string | null; about?: AskedAbout; unsaved?: Unsaved | null }; conversation_id: string; gone?: string }
+
+// The record a question about the member is about, by its link, as others see
+// it too when `shared`. `unsaved`: an answer there was no room for.
+export interface AskedAbout { ref: string; title: string; shared: boolean }
+export interface Unsaved { text: string; why: string; page: string | null }
+export interface Saved { text: string; undo: () => Promise<unknown> }
+
+// What is typed in the Reply field of a question's card, by the question's id,
+// until the answer is saved. A card with words stays when its question goes,
+// with the reason in `gone`. `owner`: the workspace and person it is of.
+export const typedReplies = new Map<string, { owner: string | null; question: RemoteQuestion; text: string; why?: string }>();
+export const replyOwner = (store: Store) => store.keptKey("replies");
 
 // A workflow the server paused after 3 failed runs in a row, with its last
 // run's error; `id` is the workflow's, `agent` the agent's that owns it.
@@ -438,7 +450,9 @@ export function remoteQuestions(store: Store): RemoteQuestion[] {
   const { generation, items } = remote();
   if (store.stale(generation)) return [];
   const local = new Set(store.ai.threads.flatMap((t) => t.runs.map((r) => r.id)));
-  return items.filter((q) => !local.has(q.id) && awake(store, laterKey.question(q.id)));
+  const kept = [...typedReplies.values()].filter((t) => t.owner === replyOwner(store) && !items.some((q) => q.id === t.question.id))
+    .map((t) => ({ ...t.question, gone: t.why ?? "This question no longer waits for an answer." }));
+  return [...items, ...kept].filter((q) => !local.has(q.id) && awake(store, laterKey.question(q.id)));
 }
 
 // Browser tasks that wait for the member's approval or answer.
@@ -478,6 +492,7 @@ export function refreshWaiting(store: Store) {
 }
 
 export function dropRemoteQuestion(id: string) {
+  typedReplies.delete(id);
   change((all) => ({ ...all, items: all.items.filter((q) => q.id !== id) }));
 }
 
