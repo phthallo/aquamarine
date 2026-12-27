@@ -448,24 +448,24 @@ describe("an agent's note writes in an encrypted workspace", () => {
 });
 
 describe("the memory note", () => {
-  const sentMemory = (ai: { requests: { method: string; path: string; body: any }[] }) =>
-    ai.requests.filter((r) => r.method === "POST" && r.path === "/ai/runs").map((r) => r.body.context.memory);
+  type Asked = { requests: { method: string; path: string; body: any }[] };
+  const sentRuns = (ai: Asked) => ai.requests.filter((r) => r.method === "POST" && r.path === "/ai/runs").map((r) => r.body);
+  const sentMemory = (ai: Asked) => sentRuns(ai).map((body) => body.context.memory);
 
-  it("goes with each request when it is encrypted, cut to 2,000 characters", async () => {
+  const longNote = `I run a nursery 🌱.\n${Array.from({ length: 60 }, (_, n) => `\n## Bed ${n}\n- Rows ${n} and their plain wooden labels, planted in the spring\n`).join("")}\n## Dentist\nDr Okafor on Mill Street\n\n## Later\n- Never book anything on a Sunday\n`;
+
+  it("sends of a long encrypted note only its opening, rules, matching sections and headings", async () => {
     const { server, store, ai, seal } = await workspace();
     onTestFinished(() => store.stop());
     const id = crypto.randomUUID();
-    const body = `Likes tea 🍵${"é".repeat(2_100)}`;
-    // In the "System" folder, whose title the server can't read either.
-    const folder = crypto.randomUUID();
-    server.state.pages.push({ id: folder, kind: "folder", title: null, ciphertext: await seal(folder, { title: "System", body: "" }), key_version: 1, tags: [], links: [], updated_at: "2026-11-02T10:00:00Z" });
-    server.state.pages.push({ id, parent_id: folder, title: null, ciphertext: await seal(id, { title: " Memory ", body }), key_version: 1, tags: [], links: [], updated_at: "2026-11-02T10:00:00Z" });
+    server.state.pages.push({ id, title: null, ciphertext: await seal(id, { title: "Memory", body: longNote }), key_version: 1, tags: [], links: [], updated_at: "2026-11-02T10:00:00Z" });
     await store.refresh();
 
-    expect(await store.ai.ask("Hi", {})).toBe(true);
-    const [memory] = sentMemory(ai);
-    expect([...memory]).toHaveLength(2_000);
-    expect(memory.startsWith("Likes tea 🍵é")).toBe(true);
+    expect(await store.ai.ask("When do I see the dentist?", {})).toBe(true);
+    const [{ context }] = sentRuns(ai);
+    expect(context.memory).toBe("I run a nursery 🌱.\n\nRules and safety facts from the rest of the note:\n- Later: Never book anything on a Sunday");
+    expect(context.memory_picked.sections).toEqual(["## Dentist\nDr Okafor on Mill Street"]);
+    expect(JSON.stringify(sentRuns(ai))).not.toContain("wooden labels");
   });
 
   it("is not sent from a shared workspace, where the server would not use it", async () => {

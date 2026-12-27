@@ -1723,8 +1723,10 @@ export interface AiContext {
   // capture run may file an entry to.
   destinations?: { id: string; title: string; parent_id: string | null }[];
   // The memory note's text, sent when it is end-to-end encrypted, since the
-  // server can't read it.
+  // server can't read it. Of a long note, the part that goes with every
+  // request; `memory_picked` has the sections that fit this one.
   memory?: string;
+  memory_picked?: { sections: string[]; left_out: string[]; more: number; unnamed: boolean };
   // Answer from the notes first, then the web or the model's own knowledge.
   search_first?: boolean;
   // Where notes are end-to-end encrypted: the notes this device found for

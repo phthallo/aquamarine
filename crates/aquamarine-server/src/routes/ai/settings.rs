@@ -111,7 +111,7 @@ async fn payload(
     })
 }
 
-async fn saved_instructions(
+pub(super) async fn saved_instructions(
     conn: &mut PgConnection,
     user: Uuid,
 ) -> Result<Option<String>, sqlx::Error> {

@@ -41,6 +41,8 @@ pub struct Row {
     pub tokens: u64,
     /// How many tries failed each check.
     pub failed: BTreeMap<String, u64>,
+    /// In how many tries each rule of the member's was followed.
+    pub rules: BTreeMap<String, u64>,
     /// The hash of the scenario's file.
     pub file: String,
 }
@@ -83,6 +85,9 @@ impl Report {
         for failed in &done.failed {
             *row.failed.entry(failed.check.clone()).or_default() += 1;
         }
+        for (rule, followed) in &done.rules {
+            *row.rules.entry(rule.clone()).or_default() += u64::from(*followed);
+        }
     }
 
     pub fn table(&self) -> String {
@@ -109,6 +114,15 @@ impl Report {
                 let _ = writeln!(out, "{:indent$}{check}", "", indent = width + 34);
             }
         }
+        for (name, row) in &self.rows {
+            for (rule, followed) in &row.rules {
+                let _ = writeln!(
+                    out,
+                    "rule followed {followed}/{}  {name}: {rule}",
+                    row.tries
+                );
+            }
+        }
         let _ = writeln!(
             out,
             "{} runs. Steps and tokens are the mean of a scenario's tries.",
@@ -128,7 +142,7 @@ impl Report {
             .iter()
             .map(|(name, row)| {
                 let row = json!({ "tries": row.tries, "passed": row.passed, "errors": row.errors,
-                    "steps": row.steps, "tokens": row.tokens, "failed": row.failed, "file": row.file });
+                    "steps": row.steps, "tokens": row.tokens, "failed": row.failed, "rules": row.rules, "file": row.file });
                 (name.as_str(), row)
             })
             .collect();
@@ -148,6 +162,8 @@ impl Report {
         };
         for (name, row) in saved["scenarios"].as_object().ok_or("no scenarios")? {
             let failed = row["failed"].as_object().ok_or("no failed checks")?;
+            // A report from before rules were counted has none.
+            let rules = row["rules"].as_object().into_iter().flatten();
             let row = Row {
                 tries: count(row, "tries")?,
                 passed: count(row, "passed")?,
@@ -157,6 +173,9 @@ impl Report {
                 failed: failed
                     .keys()
                     .map(|check| Ok((check.clone(), count(&row["failed"], check)?)))
+                    .collect::<Result<_, String>>()?,
+                rules: rules
+                    .map(|(rule, _)| Ok((rule.clone(), count(&row["rules"], rule)?)))
                     .collect::<Result<_, String>>()?,
                 file: row["file"].as_str().ok_or("no hash of a file")?.into(),
             };
@@ -212,6 +231,14 @@ impl Report {
             };
             line += &only_in(now, before, "fails now");
             line += &only_in(before, now, "no longer fails");
+            for (rule, followed) in &now.rules {
+                if let Some(earlier) = before.rules.get(rule) {
+                    line += &format!(
+                        "\n          rule followed {earlier}/{} -> {followed}/{}: {rule}",
+                        before.tries, now.tries
+                    );
+                }
+            }
             lines.push((order, line));
         }
         for name in earlier.rows.keys() {
