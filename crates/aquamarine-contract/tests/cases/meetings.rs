@@ -166,8 +166,8 @@ fn sealed_refused(env: &Env) -> Outcome {
 }
 
 /// A model that makes the calls it is given in one turn, then stops.
-struct Model {
-    port: u16,
+pub(super) struct Model {
+    pub(super) port: u16,
     calls: Arc<Mutex<Vec<(String, Value)>>>,
     asked: Arc<Mutex<Vec<super::settings::Delivery>>>,
     stop: Arc<AtomicBool>,
@@ -175,7 +175,7 @@ struct Model {
 }
 
 impl Model {
-    fn start() -> Result<Self, String> {
+    pub(super) fn start() -> Result<Self, String> {
         let port = super::ai::free_port()?;
         let calls: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
         let asked: Arc<Mutex<Vec<super::settings::Delivery>>> = Arc::default();
@@ -228,19 +228,29 @@ impl Model {
         })
     }
 
-    fn will_call(&self, calls: Vec<(&str, Value)>) {
+    pub(super) fn will_call(&self, calls: Vec<(&str, Value)>) {
         *self.calls.lock().unwrap() = calls
             .into_iter()
             .map(|(name, arguments)| (name.to_string(), arguments))
             .collect();
     }
 
-    fn times_asked(&self) -> usize {
+    pub(super) fn times_asked(&self) -> usize {
         self.asked.lock().unwrap().len()
     }
 
+    /// The first message of the newest run.
+    pub(super) fn prompt(&self) -> String {
+        let asked = self.asked.lock().unwrap();
+        let sent: Value = asked
+            .last()
+            .and_then(|request| serde_json::from_str(&request.body).ok())
+            .unwrap_or_default();
+        sent["messages"][1].to_string()
+    }
+
     /// What the calls of the newest run were answered, in order.
-    fn answers(&self) -> Vec<String> {
+    pub(super) fn answers(&self) -> Vec<String> {
         let asked = self.asked.lock().unwrap();
         let sent: Value = asked
             .last()
@@ -439,7 +449,7 @@ fn task(note: &str, title: &str, quote: &str) -> (&'static str, Value) {
     )
 }
 
-fn expect(what: &str, found: impl std::fmt::Debug, wanted: bool) -> Outcome {
+pub(super) fn expect(what: &str, found: impl std::fmt::Debug, wanted: bool) -> Outcome {
     if wanted {
         Ok(())
     } else {
@@ -448,7 +458,7 @@ fn expect(what: &str, found: impl std::fmt::Debug, wanted: bool) -> Outcome {
 }
 
 /// Whether the newest run's call `at` was answered with `text`.
-fn answered(model: &Model, at: usize, text: &str) -> Outcome {
+pub(super) fn answered(model: &Model, at: usize, text: &str) -> Outcome {
     let answers = model.answers();
     match answers.get(at) {
         Some(answer) if answer.contains(text) => Ok(()),

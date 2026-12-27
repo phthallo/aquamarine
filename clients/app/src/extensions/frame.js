@@ -1653,7 +1653,7 @@ export function runFrame(root, port, keys, own) {
       if (m.screen === true) data.inScreen = ""; else delete data.inScreen;
       suggested.look();
     }
-    else if (m.t === "suggested-rows" || m.t === "decided" || m.t === "show-row") suggested.message(m, shownPath);
+    else if (m.t === "suggested-rows" || m.t === "decided" || m.t === "show-row" || m.t === "parts") suggested.message(m, shownPath);
     else if (m.t === "suggested") { var done = waiting.get(m.id); waiting.delete(m.id); done?.(Array.isArray(m.options) ? m.options : []); }
     else if (m.t === "key") press(shortcutTarget(root, String(m.key), !!m.shift));
     else if (m.t === "scrolled") root.style.setProperty("--scrolled", `${Number(m.top) || 0}px`);

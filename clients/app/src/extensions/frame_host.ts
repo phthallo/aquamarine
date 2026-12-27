@@ -154,6 +154,7 @@ export function sandboxedFrame(kind: FrameKind, ownCss: () => string = () => "")
   let lastInk: unknown = null;
   let lastPaths: unknown = null;
   let lastRows: unknown = null;
+  let lastParts: unknown = null;
   let fresh = true;
   iframe.srcdoc = doc;
   const send = (m: unknown) => channel?.port1.postMessage(m);
@@ -185,6 +186,7 @@ export function sandboxedFrame(kind: FrameKind, ownCss: () => string = () => "")
     if (lastInk) send(lastInk);
     if (lastPaths) send(lastPaths);
     if (lastRows) send(lastRows);
+    if (lastParts) send(lastParts);
   });
   document.addEventListener("tilechange", retile);
   phoneQuery?.addEventListener("change", retile);
@@ -197,6 +199,7 @@ export function sandboxedFrame(kind: FrameKind, ownCss: () => string = () => "")
       else if (message.t === "ink") lastInk = m;
       else if (message.t === "ink-paths") lastPaths = m;
       else if (message.t === "suggested-rows") lastRows = m;
+      else if (message.t === "parts") lastParts = m;
       send(m);
     },
     onMessage: (fn) => { toHost = fn; },
@@ -280,6 +283,8 @@ export interface FrameHandlers {
   placed?(n: number, rows: string[], tabs: string[]): void;
   // A press on the buttons of one suggestion, or of all of them.
   decide?(ids: string[], verb: "apply" | "reject" | "undo"): void;
+  // A button in a part that the app drew (app_parts.ts), by its name there.
+  part?(press: string): void;
 }
 
 export interface FrameInkBox { key: string; x: number; y: number; w: number; h: number; em: number; text: string }
@@ -510,6 +515,11 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
         const ids = strings(m.ids, 500, 64);
         if (ids.length && (m.verb === "apply" || m.verb === "reject" || m.verb === "undo") && activated()) handlers.decide?.(ids, m.verb);
         else frame.post({ t: "decided" });
+        break;
+      }
+      case "part": {
+        const press = str(m.press, 100);
+        if (press && activated()) handlers.part?.(press);
         break;
       }
       case "keys": keys = strings(m.keys, 200, 20); break;

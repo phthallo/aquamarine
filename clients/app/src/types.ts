@@ -946,6 +946,18 @@ export interface WorkflowRecordKind {
 
 export interface Moves { id: string; series: string; on: string; from: string; to: string; title: string | null; at?: [string, string]; all_day?: boolean; until?: string }
 
+// A goal's Goal keeper, as routes/goal_keeper.rs answers it. `state`: why it
+// can't run, whatever the switch says.
+export interface GoalKeeper {
+  on: boolean;
+  state: "ready" | "removed" | "paused" | "all_paused" | "no_model" | "encrypted";
+  checked_at: string | null;
+  failed: boolean;
+  agent_id: string | null;
+  workflow_id: string | null;
+  earlier: { text: string; due_on: string | null; outcome: "applied" | "rejected" | "answered" }[];
+}
+
 export interface AiAction {
   id: string;
   tool: string;
@@ -997,6 +1009,8 @@ export interface AiAction {
   // A device run's change made from a note or record its device sent: that
   // one's updated_at as it was read. Accepting it after it changed is refused.
   read_updated_at?: string;
+  // The goal the Goal keeper suggests it for, and why (routes/goal_keeper.rs).
+  goal?: { id: string; reason?: string | null };
   // The agent whose workflow's run made it.
   agent?: { id: string; name: string };
   // Its workflow is on Suggest: it shows only where it applies.

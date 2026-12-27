@@ -88,7 +88,7 @@ pub(super) fn question_sql() -> String {
     format!(
         "r.account_id = $1 AND r.user_id = $2 AND r.status = 'done' \
          AND r.question IS NOT NULL AND r.question <> 'null'::jsonb AND NOT r.context ? 'replay' \
-         AND NOT r.question ? 'dismissed' \
+         AND NOT r.question ?| array['dismissed', 'off'] \
          AND r.created_at > now() - interval '{QUESTION_DAYS} days' \
          AND NOT EXISTS (SELECT 1 FROM ai_runs later WHERE later.conversation_id = r.conversation_id \
            AND later.created_at > r.created_at AND later.status <> 'failed')"
@@ -469,8 +469,7 @@ async fn index(
             let asked: Value = row
                 .try_get::<Option<Value>, _>("question")?
                 .unwrap_or_default();
-            item["question"] =
-                json!({ "text": asked.get("text"), "options": asked.get("options") });
+            item["question"] = json!({ "text": asked.get("text"), "options": asked.get("options"), "goal_id": asked.get("goal") });
             // One the capture box's run asked, which that box answers.
             item["capture"] = json!(asked.get("capture"));
             item["conversation_id"] = json!(

@@ -18,6 +18,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::ai::etiquette::VIEW_LEASE;
+use super::ai::moved_dates::SHOWN;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::Params;
 use crate::{ApiError, AppState, preferences, time};
@@ -130,7 +131,7 @@ async fn index(
                AND a.arguments->>'page_id' = $4::text AND a.arguments ? 'source_text')) \
          AND ((a.status = 'applied' AND ($5::timestamp IS NULL OR a.applied_at > $5 \
            OR ($7 AND a.applied_at > $8 AND a.undo IS NOT NULL AND a.undo <> 'null'::jsonb))) \
-         OR (a.status = 'proposed' AND a.agent_pending IS NULL))) \
+         OR (a.status = 'proposed' AND a.agent_pending IS NULL AND {SHOWN}))) \
          SELECT m.*, (SELECT t.body FROM ( \
            SELECT p.body, p.edited_at AS saved_at FROM pages p \
              WHERE p.id = $4 AND p.account_id = $1 AND p.ciphertext IS NULL \

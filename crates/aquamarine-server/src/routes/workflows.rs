@@ -31,6 +31,7 @@ use super::ai::{
 };
 use super::client_ids;
 use super::extensions;
+use super::goal_keeper;
 use super::notifications::{self, ForMember};
 use super::workflow_conditions::{self, Conditions};
 use super::workflow_keys::{self, Definition};
@@ -160,7 +161,7 @@ const COLUMNS: &str = "w.id, w.name, w.instructions, w.saves, w.enabled, w.remot
 
 /// Whether the owner of the workflow `w` turned on "Pause all background
 /// work" (`background_paused`).
-const PAUSED_ALL: &str = "COALESCE((SELECT (m.preferences ->> 'background_paused')::boolean \
+pub(super) const PAUSED_ALL: &str = "COALESCE((SELECT (m.preferences ->> 'background_paused')::boolean \
      FROM memberships m WHERE m.account_id = w.account_id AND m.user_id = w.user_id), false)";
 const PAUSED_ALL_ERROR: &str = "Its owner paused all background work.";
 /// Only apps up to 0.1.11 show it, whose "Run now" does not send `asked`.
@@ -2243,6 +2244,7 @@ async fn delete(conn: &mut PgConnection, workflows: &[Uuid]) -> Result<(), sqlx:
     }
     actions::lock_all_of(conn, workflows).await?;
     let known = meeting_notes::known(conn, workflows).await?;
+    goal_keeper::keep_decided(conn, workflows).await?;
     sqlx::query("DELETE FROM ai_runs WHERE workflow_id = ANY($1)")
         .bind(workflows)
         .execute(&mut *conn)
@@ -2296,6 +2298,7 @@ pub(crate) async fn delete_of_member(
             .fetch_all(&mut *conn)
             .await?;
     delete(conn, &ids).await?;
+    goal_keeper::forget_member(conn, account, user).await?;
     meeting_notes::forget_member(conn, account, user).await
 }
 
@@ -4602,6 +4605,29 @@ async fn begin(
         };
         reach = batch.reach;
     }
+    // The Goal keeper looks only at the goals that changed since its last
+    // check. With none, the run ends here, before any model is asked.
+    let goals = match trigger {
+        Trigger::HandedOff(_) | Trigger::AskedInPlace(_) => None,
+        _ if goal_keeper::checks(conn, workflow_id).await? => {
+            let look = goal_keeper::look(conn, (account, user), zone, now, tried).await?;
+            if look.is_none() {
+                return match trigger {
+                    Trigger::Due | Trigger::Fallback => {
+                        workflow_starts::move_on(conn, workflow_id, now, minute(now)).await?;
+                        Ok(None)
+                    }
+                    Trigger::Changed | Trigger::Reached(_) | Trigger::Presence(_) => Ok(None),
+                    _ => Err(ApiError::new(
+                        StatusCode::CONFLICT,
+                        goal_keeper::NOTHING_CHANGED,
+                    )),
+                };
+            }
+            look
+        }
+        _ => None,
+    };
     let servers: Vec<String> = row
         .try_get::<Vec<Uuid>, _>("remote_server_ids")?
         .iter()
@@ -4657,6 +4683,10 @@ async fn begin(
                 prompt.push_str("\n\n");
                 prompt.push_str(&extra);
             }
+            if let Some(goals) = &goals {
+                prompt.push_str("\n\n");
+                prompt.push_str(&goals.prompt);
+            }
             if let Some(notes) = notes {
                 prompt.push_str(&notes.prompt());
             }
@@ -4698,6 +4728,13 @@ async fn begin(
             .flat_map(|(_, notes)| notes.iter().map(Uuid::to_string))
             .collect();
         context[meeting_notes::CONTEXT] = json!(notes);
+    }
+    if let Some(goals) = &goals {
+        context[goal_keeper::CONTEXT] = goals.context.clone();
+        let read = agent::reads_outside(conn, account, &goals.tasks, goals.untrusted).await?;
+        if let (Some(context), Some(Value::Object(outside))) = (context.as_object_mut(), read) {
+            context.extend(outside);
+        }
     }
     // The member's own "Run now", which the daily run limit leaves out.
     if matches!(trigger, Trigger::Asked(_) | Trigger::Requested(_)) {
@@ -7190,6 +7227,7 @@ pub(crate) async fn ended(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
     let followed = async {
         super::ai::reviewer::review(&mut *conn, run).await?;
         count_and_notify(&mut *conn, run).await?;
+        goal_keeper::ended(&mut *conn, run).await?;
         sessions::after(&mut *conn, run).await
     };
     if let Err(error) = followed.await {

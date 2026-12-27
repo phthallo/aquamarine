@@ -72,7 +72,7 @@ fn columns() -> String {
         "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
          a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
          a.page_updated_at, a.suggested, a.burst_id, a.read_on_device, a.wait_reason, a.depends_on, \
-         a.send_started_at, a.moved_with, {} AS moves, s.name AS server_name, s.preset AS server_preset, \
+         a.send_started_at, a.moved_with, a.goal, {} AS moves, s.name AS server_name, s.preset AS server_preset, \
          s.url AS server_url, (SELECT w.name FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
          (SELECT r.prompt FROM ai_runs r WHERE r.id = a.ai_run_id AND r.context ? '{}') AS booking, \
@@ -162,6 +162,8 @@ pub(super) struct Action {
     /// both, which has `moves` (`moved_dates.rs`).
     pub(super) moved_with: Option<Uuid>,
     moves: Option<Value>,
+    /// The goal it is suggested for (`goal_keeper.rs`).
+    pub(super) goal: Option<Value>,
 }
 
 impl Action {
@@ -270,6 +272,9 @@ impl Action {
         }
         if let Some(moves) = &self.moves {
             out["moves"] = moves.clone();
+        }
+        if let Some(goal) = &self.goal {
+            out["goal"] = json!({ "id": goal["id"], "reason": goal["reason"] });
         }
         if let Some(at) = self.page_updated_at.filter(|_| self.read_on_device) {
             out["read_updated_at"] = json!(time::json(at, zone));

@@ -41,6 +41,7 @@ pub mod extension_files;
 pub mod extension_records;
 pub mod extensions;
 pub mod focus;
+pub mod goal_keeper;
 pub mod home;
 pub mod identity;
 pub mod ink;

@@ -28,6 +28,23 @@ export function packWorkflows(pack: AgentPack) {
   return importFile(JSON.stringify({ workflows: pack.workflows }));
 }
 
+// Adds a pack's agent, or only its workflows to the member's agent `agent`
+// that lost them. Another device may have added it a moment ago, which the
+// server refuses here: that agent counts.
+export async function ensurePack(api: Api, slug: string, agent: string | null) {
+  const pack = PACKS.find((p) => p.slug === slug)!;
+  if (agent) {
+    for (const w of packWorkflows(pack)) await api.createWorkflow({ ...w, agent_id: agent, level: pack.tier });
+    return;
+  }
+  try {
+    await installPack(api, pack);
+  } catch (e) {
+    const { fetchAgents } = await import("./agents");
+    if (!(await fetchAgents(api)).some((a) => a.slug === slug)) throw e;
+  }
+}
+
 // Adds the agent, then its workflows on the pack's tier
 // (community/agents/README.md). A step that fails removes the agent, and
 // with it the workflows already added.

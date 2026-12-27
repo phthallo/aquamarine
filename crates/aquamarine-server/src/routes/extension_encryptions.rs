@@ -608,6 +608,8 @@ async fn update(
         .bind(crate::changes::EXTENSION_RECORD)
         .execute(&mut *tx)
         .await?;
+        super::goal_keeper::collection_encrypted(&mut tx, account, (&extension_id, &collection))
+            .await?;
     }
     rewrite_attached(
         &mut tx,

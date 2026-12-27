@@ -31,3 +31,35 @@
 [data-phone="on"] .suggested-actions > button { flex: 1; min-height: 44px; }
 [data-eink="on"].suggested:not([data-mode="done"], [data-mode="deleted"]) { background: var(--bg); border: 1px solid var(--ink); }
 [data-eink="on"].suggested-dot { background: var(--ink); }
+
+/* The parts that the app draws whole (app_parts.ts). */
+.app-part { font-family: var(--font); font-size: var(--text-base); line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; }
+.app-part :is(h2, p, ul) { margin: 0; padding: 0; }
+.app-part h2 { font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+.app-part p, .app-part details { font-size: var(--text-sm); color: var(--ink-2); }
+.app-part li { list-style: none; }
+.part-step { padding: 20px 24px; border-radius: var(--radius-lg); background: var(--surface); }
+.app-part .part-step > h2 { font-size: 20px; line-height: 1.3; color: var(--ink); }
+.app-part .part-step > p { margin-top: 4px; font-size: var(--text-md); }
+.part-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 16px; }
+.part-more { flex: none; font-size: var(--text-sm); color: var(--ink-2); }
+.part-actions > .part-more { margin-inline-start: auto; }
+.app-part .part-said { display: flex; align-items: center; gap: 8px; min-height: var(--btn-h-sm); }
+.part-step + .part-said { margin-top: 8px; }
+.part-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 20px; }
+.part-link { padding: 0; border: 0; background: none; font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.app-part p > .part-link { margin-inline-start: 6px; }
+.app-part p > .part-link:first-child { margin-inline-start: 0; }
+.app-part details { margin-top: 6px; }
+.app-part summary { min-height: 28px; line-height: 28px; cursor: pointer; }
+.app-part details li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
+.part-tasks > li { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.part-tasks > li + li { border-top: 1px solid var(--line); }
+.part-title { flex: 1; min-width: 0; min-height: 40px; padding: 4px 0; border: 0; background: none; font: inherit; font-size: var(--text-md); text-align: start; color: var(--ink); cursor: pointer; }
+.app-part [aria-disabled="true"] { cursor: default; opacity: 0.6; }
+.app-part :is(button, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.app-part .ext-switch:focus-visible { outline-offset: 0; }
+.app-part[data-phone="on"] .part-step { padding: 16px; }
+.app-part[data-phone="on"] :is(.part-actions > button, .part-said > button, .part-title) { min-height: 44px; }
+.app-part[data-phone="on"] :is(summary, .part-link) { min-height: 44px; line-height: 44px; }
+[data-eink="on"].app-part .part-step { background: var(--bg); border: 1px solid var(--ink); }

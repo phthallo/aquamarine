@@ -1066,7 +1066,7 @@ pub(crate) async fn replace(
     payload: &Value,
 ) -> Result<Record, ApiError> {
     match_current_key(conn, records, None).await?;
-    let saved = sqlx::query_as(&format!(
+    let saved: Record = sqlx::query_as(&format!(
         "UPDATE extension_records SET data = $2, updated_at = $3 WHERE id = $1 \
          RETURNING {COLUMNS}"
     ))
@@ -1076,6 +1076,8 @@ pub(crate) async fn replace(
     .fetch_one(&mut *conn)
     .await?;
     changes.updated(RECORD, id);
+    let kind = (saved.extension_id.as_str(), saved.collection.as_str());
+    super::goal_keeper::saved(conn, kind, id, Some(payload)).await?;
     Ok(saved)
 }
 
@@ -1132,6 +1134,7 @@ pub(crate) async fn destroy(
         match gone {
             Some((extension_id, collection)) => {
                 changes.deleted_extension_record(id, &extension_id, &collection);
+                super::goal_keeper::saved(conn, (&extension_id, &collection), id, None).await?;
             }
             None => changes.deleted(RECORD, id),
         }

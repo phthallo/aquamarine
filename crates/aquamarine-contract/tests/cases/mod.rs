@@ -24,6 +24,7 @@ mod diagnostics;
 mod existing_records;
 mod extensions;
 mod focus;
+mod goal_keeper;
 mod identity;
 mod ink;
 mod integrations;
@@ -100,6 +101,7 @@ pub fn all() -> Vec<Case> {
         notes_agents::CASES,
         reports::CASES,
         meetings::CASES,
+        goal_keeper::CASES,
         ink::CASES,
         attachments::CASES,
         calendar::CASES,

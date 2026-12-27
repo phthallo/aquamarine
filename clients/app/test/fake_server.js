@@ -140,6 +140,8 @@ export function fakeServer(options = {}) {
   // The server's today; the calendar opens on it once it has loaded.
   const today = options.today || "2026-11-03";
   const state = {
+    /** @type {Record<string, any>} */
+    keepers: {},
     signIn: { github: true, email: true, ...(options.signIn || {}) },
     // GET /settings/sign_in_methods.
     signInMethods: options.signInMethods || null,
@@ -1123,6 +1125,16 @@ export function fakeServer(options = {}) {
     if (path === "/related" && method === "GET") {
       const notes = state.related[u.searchParams.get("ref") || ""];
       return json({ on: !!notes, notes: notes || [] });
+    }
+    // A goal's keeper, as routes/goal_keeper.rs answers it.
+    const keeper = path.match(/^\/goals\/([^/]+)\/keeper(\/answers)?$/);
+    if (keeper) {
+      const agent = state.agents.find((/** @type {any} */ a) => a.slug === "goal-keeper");
+      const workflow = state.workflows.find((/** @type {any} */ w) => agent && w.agent_id === agent.id);
+      const kept = (state.keepers[keeper[1]] ??= { on: false, checked_at: null, failed: false, earlier: [] });
+      if (keeper[2]) return (kept.earlier.unshift({ text: body.text, due_on: null, outcome: "answered" }), json(null, 204));
+      if (method === "PUT") kept.on = body.on;
+      return json({ state: !workflow ? "removed" : workflow.enabled ? "ready" : "paused", agent_id: agent?.id ?? null, workflow_id: workflow?.id ?? null, ...kept });
     }
     if (path === "/stuck_tasks" && method === "GET") return json({ stuck: state.stuck.filter((/** @type {any} */ s) => !putOff(`stuck:${s.task_id}`)) });
     const stuckAction = path.match(/^\/stuck_tasks\/([^/]+)\/(keep|split)$/);
