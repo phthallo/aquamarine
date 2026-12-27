@@ -18,7 +18,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Json, Router};
-use chrono::{Datelike, NaiveDate, NaiveDateTime};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -33,9 +33,11 @@ use super::references::{
 };
 use super::usage::Tokens;
 use super::values::{self, LineValue, Spec};
-use super::{internal, require_ai_enabled};
+use super::{clock_words, internal, require_ai_enabled};
+use crate::ai_hours::Hours;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
+use crate::routes::tasks::Ws;
 use crate::routes::{captures, sealed};
 use crate::{ApiError, AppState, time};
 
@@ -139,6 +141,39 @@ impl Found {
             out["group"] = json!(group);
         }
         out
+    }
+
+    /// Takes out a time in the hours without AI that the note's words don't
+    /// give. An event's becomes a blank, and a task keeps the day.
+    fn leave_out_hours(&mut self, hours: &Hours, ws: &Ws, p: &Paragraph) {
+        let (field, minutes) = match self.kind {
+            "event" => ("starts_at", 60),
+            _ => ("scheduled_at", ws.default_minutes),
+        };
+        let read = |key: &str| {
+            let text = self.fields.get(key)?.as_str()?;
+            let at = NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M").ok()?;
+            Some((at, time::local(ws.zone, at)))
+        };
+        let Some((wall, start)) = read(field) else {
+            return;
+        };
+        let end = read("ends_at").map_or(start + TimeDelta::minutes(minutes), |(_, end)| end);
+        let said = [&p.text, &p.context]
+            .iter()
+            .any(|text| clock_words::names(text, ws, start, false));
+        if said || hours.within((start, end)).is_empty() {
+            return;
+        }
+        self.fields.remove(field);
+        if self.kind == "event" {
+            self.fields.remove("ends_at");
+            self.blanks.push(field.into());
+        } else if !self.fields.contains_key("due_on") {
+            self.fields
+                .insert("due_on".into(), json!(wall.date().to_string()));
+            self.blanks.retain(|blank| blank != "due_on");
+        }
     }
 
     /// What grouping reads: its title or name, and its day.
@@ -678,6 +713,15 @@ async fn create(
         .iter()
         .flatten()
         .find_map(|each| each.note_kind.clone());
+
+    if let Some(hours) = Hours::of(&ctx.account.preferences) {
+        let ws = Ws::of(&ctx);
+        for (p, read) in paragraphs.iter().zip(&mut found) {
+            for each in read.iter_mut().flat_map(|r| r.found.iter_mut()) {
+                each.leave_out_hours(&hours, &ws, p);
+            }
+        }
+    }
 
     let only = paragraphs.len() == 1;
     let kept: Vec<(&str, Found)> = paragraphs

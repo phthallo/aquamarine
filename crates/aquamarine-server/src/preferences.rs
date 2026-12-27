@@ -6,6 +6,8 @@ use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::ai_hours;
+
 /// The stored preferences of workspace `account`, which must exist.
 pub(crate) async fn of_account(
     conn: &mut PgConnection,
@@ -15,6 +17,24 @@ pub(crate) async fn of_account(
         .bind(account)
         .fetch_one(conn)
         .await
+}
+
+/// The preferences of member `user` of workspace `account`: the workspace's
+/// with their own.
+pub(crate) async fn of_member(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<Value, sqlx::Error> {
+    let workspace = of_account(conn, account).await?;
+    let member: Option<Value> = sqlx::query_scalar(
+        "SELECT preferences FROM memberships WHERE account_id = $1 AND user_id = $2",
+    )
+    .bind(account)
+    .bind(user)
+    .fetch_optional(conn)
+    .await?;
+    Ok(merge(&workspace, &member.unwrap_or(Value::Null)))
 }
 
 /// The keys each member sets for themselves.
@@ -68,6 +88,8 @@ const MEMBER_KEYS: &[&str] = &[
     "focus_floor_hours",
     "ask_task_actuals",
     "questions_about_me",
+    ai_hours::START,
+    ai_hours::END,
 ];
 
 pub(crate) fn member_key(key: &str) -> bool {
@@ -182,7 +204,7 @@ const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:
 pub(crate) const EVENT_REMINDER: &[&str] = &["off", "0", "5", "10", "15", "30", "60"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 61] {
+fn defaults() -> [(&'static str, Value); 63] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -299,6 +321,10 @@ fn defaults() -> [(&'static str, Value); 61] {
         ("ask_task_actuals", json!(true)),
         // Whether the AI asks about the member, at most once a day.
         ("questions_about_me", json!(true)),
+        // Between these AI schedules nothing (`ai_hours.rs`); off while one
+        // is empty.
+        (ai_hours::START, json!("")),
+        (ai_hours::END, json!("")),
     ]
 }
 
@@ -470,6 +496,12 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
             add(key, "is invalid");
         }
     }
+    let off = [ai_hours::START, ai_hours::END].map(|key| (key, text(key)));
+    for (key, at) in &off {
+        if !at.is_empty() && ai_hours::clock(at).is_none() {
+            add(key, "is invalid");
+        }
+    }
     let swept = text("journal_swept_on");
     let entry = swept.split_once(' ').is_some_and(|(day, anchor)| {
         chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok()
@@ -537,6 +569,9 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
         if prefs.get(key).map_or(0, json_bytes) > max {
             add(key, "is too large");
         }
+    }
+    if !off[0].1.is_empty() && off[0].1 == off[1].1 {
+        errors.push("Choose two different times".into());
     }
     errors
 }
@@ -643,7 +678,7 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 61);
+        assert_eq!(prefs.len(), 63);
         assert_eq!(prefs["saved_views"], json!({}));
         assert_eq!(prefs["ai_after_sealed_send"], "block");
         assert_eq!(prefs["link_style"], "wikilink");

@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::executor::{self, Failure};
 use super::toolbox::{self, Tool, Toolbox, Wrong};
 use super::workspace::versions;
-use super::{actions, agent, servers, whats_new};
+use super::{actions, agent, clock_words, servers, whats_new};
 use crate::queue::boxed;
 use crate::routes::tasks::Ws;
 use crate::webhooks::Events;
@@ -578,6 +578,8 @@ pub(super) struct Step {
     /// For arguments that can hold outside text the run read, or what a model
     /// made of it: the rules for a model's own call then.
     rules: Option<Toolbox>,
+    /// The arguments hold an earlier step's output.
+    pub(super) filled: bool,
 }
 
 impl Step {
@@ -595,6 +597,7 @@ impl Step {
             saves,
             servers,
             rules,
+            filled: false,
         }
     }
 }
@@ -634,6 +637,7 @@ pub(super) async fn of_run(
         saves: row.try_get("saves")?,
         servers: row.try_get("remote_server_ids")?,
         rules: None,
+        filled: false,
     })))
 }
 
@@ -721,6 +725,12 @@ pub(super) async fn run(
     if let Err(message) = agent::keep_day(&tool, &mut args, ws.zone) {
         return Ok(Err(format!("The step could not be run: {message}.")));
     }
+    if step.filled {
+        toolbox::whole_days(&tool, &mut args, ws.zone);
+        if let Some(refused) = clock_words::refused(&mut conn, &ws, user, &tool, &args).await? {
+            return Ok(Err(refused));
+        }
+    }
     let older = if tool.server.is_none() {
         let workflow: Option<Uuid> = sqlx::query_scalar(
             "SELECT workflow_id FROM ai_runs WHERE id = $1 AND NOT context ? 'replay'",
@@ -783,7 +793,7 @@ pub(super) async fn record(
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn record_as(
     pool: &PgPool,
-    conn: sqlx::pool::PoolConnection<sqlx::Postgres>,
+    mut conn: sqlx::pool::PoolConnection<sqlx::Postgres>,
     by: (Uuid, Uuid, Uuid),
     tool: &Tool,
     args: Map<String, Value>,
@@ -791,6 +801,10 @@ pub(super) async fn record_as(
     ws: &Ws,
     summary: Option<String>,
 ) -> Result<Result<String, String>, ApiError> {
+    // The pass chose the time, unlike a step whose owner wrote it in the form.
+    if let Some(refused) = clock_words::refused(&mut conn, ws, by.1, tool, &args).await? {
+        return Ok(Err(refused));
+    }
     record_held(pool, conn, by, tool, args, saves, ws, summary, None, true).await
 }
 

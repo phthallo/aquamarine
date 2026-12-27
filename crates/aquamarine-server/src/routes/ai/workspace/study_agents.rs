@@ -759,7 +759,7 @@ async fn book_sessions(
     let Some(update) = own_tool(&mut conn, account, "tasks_update").await? else {
         return Ok(Err("Tasks can't be changed here.".to_string()));
     };
-    let stored = preferences::of_account(&mut conn, account).await?;
+    let stored = preferences::of_member(&mut conn, account, user).await?;
     let ids: Vec<Uuid> = candidates
         .iter()
         .copied()
