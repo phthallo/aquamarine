@@ -92,7 +92,9 @@
         "trust_after": 10,
         "focus_floor_hours": 6,
         "ask_task_actuals": true,
-        "questions_about_me": true
+        "questions_about_me": true,
+        "ai_off_start": "",
+        "ai_off_end": ""
       }
     },
     "accounts": [

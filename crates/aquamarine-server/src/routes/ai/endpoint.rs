@@ -40,7 +40,7 @@ use super::actions::{self, ActionStatus};
 use super::executor::{self, Failure};
 use super::extension_tools::{self, Declared};
 use super::workspace::{self, AI_TOOLS, ANY_READ, ANY_WRITE, Reply, Writes};
-use super::{context, existing_records, runs, toolbox};
+use super::{clock_words, context, existing_records, runs, toolbox};
 use crate::auth::{self, ALL_SCOPES, Account, Grant, READ_SCOPES, Session, User};
 use crate::changes::{self, Maker};
 use crate::key_ring::KeySource;
@@ -1342,6 +1342,9 @@ async fn call(
         .await?
         .ok_or_else(ApiError::not_found)?;
     toolbox::whole_days(&tool, &mut args, ws.zone);
+    if let Some(refused) = clock_words::refused(&mut tx, &ws, caller.user.id, &tool, &args).await? {
+        return Ok(alone(workspace::failure(&refused, Map::new())));
+    }
     if let Some(waits) = waits {
         let args = tool.sent_args(&Value::Object(args));
         return suggest(caller, tx, &tool, args, waits).await.map(alone);

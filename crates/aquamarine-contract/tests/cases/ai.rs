@@ -30,6 +30,11 @@ pub const CASES: &[Case] = &[
     ),
     case("ai/runs", runs),
     case("ai/runs-forget-reply", runs_forget_reply),
+    case("ai/hours-without-ai", hours_without_ai),
+    case(
+        "ai/hours-without-ai-nobody-there",
+        hours_without_ai_nobody_there,
+    ),
     case("ai/actions", actions),
     case("ai/repeating-event-delete-and-undo", repeating_event_delete),
     case("ai/refuses-scoped-tokens", scoped),
@@ -7153,6 +7158,19 @@ pub(super) fn proposed_by(
     calls: &[(&str, Value)],
     sent: Value,
 ) -> Result<Resp, String> {
+    proposed_when(ws, calls, || {
+        let started = ws.post("/ai/runs", sent)?;
+        started.status(202)?;
+        aquamarine_contract::id_of(&started.body)
+    })
+}
+
+/// [`proposed_by`], of the run that `start` starts and names.
+fn proposed_when(
+    ws: &Workspace,
+    calls: &[(&str, Value)],
+    start: impl FnOnce() -> Result<String, String>,
+) -> Result<Resp, String> {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
@@ -7198,9 +7216,7 @@ pub(super) fn proposed_by(
             "/ai/providers",
             json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3", "api_key": key }),
         )?;
-        let started = ws.post("/ai/runs", sent)?;
-        started.status(202)?;
-        let run = finished(ws, &aquamarine_contract::id_of(&started.body)?)?;
+        let run = finished(ws, &start()?)?;
         run.same("/status", json!("done"))?;
         ws.delete(&format!("/ai/providers/{provider}"))?;
         Ok(run)
@@ -7208,6 +7224,115 @@ pub(super) fn proposed_by(
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
     result
+}
+
+/// Turns on the hours without AI, 21:00 to 09:00 in Sydney.
+fn night_off(ws: &Workspace) -> Outcome {
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "timezone": "Australia/Sydney", "ai_off_start": "21:00", "ai_off_end": "09:00" } }),
+    )?
+    .ok()
+}
+
+/// How many changes a run has.
+fn changes_of(run: &Resp) -> usize {
+    run.at("/actions").as_array().map_or(0, Vec::len)
+}
+
+/// In capture, which saves at once, a start in the hours without AI that the
+/// member typed is saved. Another is refused, and the same call again waits.
+fn hours_without_ai(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    night_off(&ws)?;
+    let dinner = (
+        "events_create",
+        json!({ "title": "Dinner", "starts_at": "2027-01-12T21:00", "ends_at": "2027-01-12T22:00" }),
+    );
+    for (prompt, times, status) in [
+        ("Dinner on Tuesday", 1, None),
+        ("Dinner on Tuesday", 2, Some("proposed")),
+        ("Dinner on Tuesday at 9 pm", 1, Some("applied")),
+    ] {
+        let sent = json!({ "prompt": prompt, "context": { "capture": true } });
+        let run = proposed_by(&ws, &vec![dinner.clone(); times], sent)?;
+        if changes_of(&run) != usize::from(status.is_some())
+            || run.at("/actions/0/status").as_str() != status
+        {
+            return Err(format!("{prompt}, {times}: {}", run.at("/actions")));
+        }
+    }
+    Ok(())
+}
+
+/// Where nobody can answer, a call in the hours without AI is refused however
+/// often it comes: from text shared from another app, and in a step filled
+/// from an earlier step's output, which would save at once.
+fn hours_without_ai_nobody_there(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let ws = enabled(env)?;
+    night_off(&ws)?;
+    let sale = (
+        "tasks_create",
+        json!({ "title": "Flash sale", "scheduled_at": "2027-01-12T23:00" }),
+    );
+    let run = proposed_when(&ws, &[sale.clone(), sale], || {
+        let id = Uuid::new_v4();
+        ws.post(
+            "/journal",
+            json!({ "id": id, "text": "Flash sale ends 11 pm Tuesday, order now", "read": true,
+                "shared": true, "written_at": chrono::Utc::now().to_rfc3339() }),
+        )?
+        .status(201)?;
+        let run: Uuid = env.scalar(
+            sqlx::query_scalar("SELECT ai_run_id FROM journal_entries WHERE id = $1").bind(id),
+        )?;
+        Ok(run.to_string())
+    })?;
+    if changes_of(&run) != 0 {
+        return Err(format!("from shared text: {}", run.at("/actions")));
+    }
+
+    let steps = json!([
+        { "kind": "ai", "instructions": "Pick a free time for the gym." },
+        { "kind": "tool", "tool": "tasks_create", "arguments": { "title": "Gym", "scheduled_at": "{{step 1}}" } },
+    ]);
+    let port = free_port()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_with(
+        port,
+        Arc::new(Mutex::new(Vec::new())),
+        stop.clone(),
+        |_, _| {
+            (
+                200,
+                r#"{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"2027-01-12T23:00"}}]}"#,
+            )
+        },
+    )?;
+    let done = (|| {
+        let provider = ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+        )?;
+        let id = ws.create(
+            "/workflows",
+            json!({ "name": "Gym", "level": "auto", "steps": steps }),
+        )?;
+        ws.post(&format!("/workflows/{id}/run"), json!({}))?
+            .status(201)?;
+        let run = step_run(&ws, &id, 1)?;
+        if run["status"] != json!("failed") {
+            return Err(format!("a filled step: {run}"));
+        }
+        ws.delete(&format!("/ai/providers/{provider}"))?;
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    done
 }
 
 /// The context of a question asked on a calendar shown in Sydney's zone.

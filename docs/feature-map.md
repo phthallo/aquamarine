@@ -266,7 +266,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Workday
 - **Route:** `go settings/workday`
-- **Contains:** work hours and days, focus length, default task length, focus time a week (Week defender's, each member's own), the activity log (desktop app only), notifications (event reminders, quiet hours, daily digest), email.
+- **Contains:** work hours and days, focus length, default task length, the hours in which AI schedules nothing (each member's own), focus time a week (Week defender's, each member's own), the activity log (desktop app only), notifications (event reminders, quiet hours, daily digest), email.
 - **Proof:** `settings.test.tsx`, `reminder_alerts.test.ts`, contract `notifications/*`; `node script/drive.mjs go settings/workday screenshot /tmp/x.png`
 
 ### Behaviour

@@ -34,6 +34,7 @@ use super::blocks::{
     self, JOURNAL_NOTE, NOT_JOURNAL, SHOW_RECORDS, START_WORKFLOW, SUGGEST_ACTIONS, SUGGEST_FILING,
 };
 use super::browser::suggest;
+use super::clock_words;
 use super::existing_records::Waiting;
 use super::moved_dates;
 use super::providers::{
@@ -53,6 +54,7 @@ use super::{
     meeting_notes, member_memory, member_rules, relied, same_section, servers, sign_in_offer, step,
     whats_new, workspace,
 };
+use crate::ai_hours::Hours;
 use crate::auth::Account;
 use crate::params;
 use crate::preferences;
@@ -871,10 +873,12 @@ async fn run_steps(
                     true => Some(boxed(|| step_rules(pool, run, context)).await?),
                     false => None,
                 };
+                let filled = workflow_steps::uses_output_since(arguments, 1);
                 let arguments = workflow_steps::fill(arguments, &outputs);
                 let saves = saves || notifies_now(&run.context, tool);
-                let step =
+                let mut step =
                     fixed_step::Step::new(tool.clone(), arguments, saves, servers.clone(), rules);
+                step.filled = filled;
                 match boxed(|| fixed_step::run(pool, by, step)).await {
                     Ok(Ok(reply)) => reply,
                     Ok(Err(message)) => {
@@ -1136,7 +1140,7 @@ async fn end(
     let finished = sqlx::query(
         "UPDATE ai_runs SET transcript = $2, status = $3, reply = COALESCE($4, reply), \
          question = COALESCE($5, question), error = $6, updated_at = $7, \
-         blocks = $8, context = context - 'device_note_reads', \
+         blocks = $8, context = context - ARRAY['device_note_reads', 'device_off_hours'], \
          read_service = $9 OR context ? 'whats_new', \
          failure = $10 WHERE id = $1 AND status = 'running'",
     )
@@ -2176,7 +2180,8 @@ impl StepCall {
 /// records it as the run's last applied step, so that no step is run twice
 /// or after a later one. A run of steps takes a tool step's call alone, and
 /// a call with no step only while it has an AI step, whose model makes it.
-async fn check_steps(conn: &mut PgConnection, run: &Run, sent: &[Value]) -> Result<(), ApiError> {
+/// Answers whether the call is a tool step with no earlier step's output.
+async fn check_steps(conn: &mut PgConnection, run: &Run, sent: &[Value]) -> Result<bool, ApiError> {
     let refused = |message: String| params::invalid(&[message]);
     let steps = steps_of(&run.context);
     let mut stepped = Vec::new();
@@ -2187,13 +2192,13 @@ async fn check_steps(conn: &mut PgConnection, run: &Run, sent: &[Value]) -> Resu
     }
     let Some(steps) = steps else {
         return match stepped.is_empty() {
-            true => Ok(()),
+            true => Ok(false),
             false => Err(refused("This run has no steps".into())),
         };
     };
     let [(step, call)] = stepped.as_slice() else {
         if stepped.is_empty() && workflow_steps::needs_model(&steps) {
-            return Ok(());
+            return Ok(false);
         }
         return Err(refused(
             "Send each tool step of this run alone, with its step and outputs".into(),
@@ -2241,7 +2246,10 @@ async fn check_steps(conn: &mut PgConnection, run: &Run, sent: &[Value]) -> Resu
             step.index + 1
         )));
     }
-    Ok(())
+    Ok(matches!(
+        &steps[step.index],
+        WorkflowStep::Tool { arguments, .. } if !workflow_steps::uses_output_since(arguments, 1)
+    ))
 }
 
 /// What a device that drives the run `id` is told when it starts it, or
@@ -2367,7 +2375,7 @@ pub(crate) async fn device_calls(
             )));
         }
     };
-    check_steps(&mut conn, &run, sent).await?;
+    let typed_step = check_steps(&mut conn, &run, sent).await?;
     let answered = async {
         let (Setting { ws, .. }, author) = setting(&mut conn, pool, &run).await?;
         let (tools, reads) = prepare(&mut conn, &run, author, ws.zone, None).await?;
@@ -2390,6 +2398,12 @@ pub(crate) async fn device_calls(
             .get("device_quick_lines")
             .and_then(|lines| serde_json::from_value(lines.clone()).ok())
             .unwrap_or_default();
+        calls.seen.off_hours = run
+            .context
+            .get("device_off_hours")
+            .and_then(|refused| serde_json::from_value(refused.clone()).ok())
+            .unwrap_or_default();
+        calls.seen.typed_step = typed_step;
         // Each request answers its calls afresh, and the owner is told of
         // saves after reading once per run, so the notice carries over.
         let saved = run.context.get("device_saved_after_read");
@@ -2408,8 +2422,8 @@ pub(crate) async fn device_calls(
             "notice": calls.seen.saved_notice.map(|n| n.to_string()),
         });
         sqlx::query(
-            "UPDATE ai_runs SET context = jsonb_set(jsonb_set(jsonb_set(context, '{device_note_reads}', $2), \
-             '{device_saved_after_read}', $4), '{device_quick_lines}', $5), step = NULL, updated_at = $3 \
+            "UPDATE ai_runs SET context = jsonb_set(jsonb_set(jsonb_set(jsonb_set(context, '{device_note_reads}', $2), \
+             '{device_saved_after_read}', $4), '{device_quick_lines}', $5), '{device_off_hours}', $6), step = NULL, updated_at = $3 \
              WHERE id = $1 AND status = 'running'",
         )
         .bind(id)
@@ -2417,6 +2431,7 @@ pub(crate) async fn device_calls(
         .bind(time::now())
         .bind(saved)
         .bind(json!(calls.seen.quick))
+        .bind(json!(calls.seen.off_hours))
         .execute(pool)
         .await?;
         store_relied(&mut *pool.acquire().await?, &run, &calls.tools).await?;
@@ -4491,6 +4506,7 @@ async fn handle(
         return Ok(result(&call.id, told, true));
     }
     let mut tool = tool;
+    let claimed = seen.quick.len();
     if tool.action_tool() == "tasks_create" && tool.server.is_none() {
         if let Some(problem) = executor::source_problem(conn, ws.account_id, &args).await? {
             return Ok(result(&call.id, problem.to_string(), true));
@@ -4563,6 +4579,14 @@ async fn handle(
     let shown = run.context.contains_key("timezone");
     toolbox::whole_days(tool, &mut args, ws.zone);
     keep_zone(conn, ws, shown, tool, &mut args).await?;
+    let off_hours = match in_off_hours(conn, ws, run, seen, tool, &args).await? {
+        Ok(waits) => waits,
+        Err(refused) => {
+            // The same call again is for the same checkbox line.
+            seen.quick.truncate(claimed);
+            return Ok(result(&call.id, refused, true));
+        }
+    };
     // Every model's tool call, on the server or sent by a device or runner,
     // passes here. A workflow's fixed step does not: its text is the
     // owner's own.
@@ -4662,7 +4686,7 @@ async fn handle(
         let title = toolbox::quoted(&args.get("title").map(params::to_s).unwrap_or_default());
         // What the user writes in a capture is saved, and the change goes
         // unless it holds more.
-        if save.is_some() && saves_at_once(tool) {
+        if save.is_some() && saves_at_once(tool) && !off_hours {
             crossing.extend(covered.then_some(id));
         } else if adds.is_empty() {
             return Ok(result(
@@ -4795,7 +4819,7 @@ async fn handle(
             false,
         ));
     }
-    if effect != Effect::Unknown {
+    if effect != Effect::Unknown || off_hours {
         twins.extend(superseded(conn, run.id, &action_tool, &args).await?);
     }
     if own_tool {
@@ -4844,7 +4868,13 @@ async fn handle(
     // A device run's change to a sealed record needs a device to seal it.
     let sealed_record = on_device && tool.extension.is_some();
     let save = save.filter(|_| {
-        !waits && !held && !after_fetch && !drops && !sealed_record && !waits_on_earlier
+        !waits
+            && !held
+            && !after_fetch
+            && !drops
+            && !sealed_record
+            && !waits_on_earlier
+            && !off_hours
     });
     let saves = save.is_some() && saves_at_once(tool);
     // Only a draft that saves now is one: a new note that has to wait is
@@ -5039,7 +5069,12 @@ async fn handle(
             .execute(&mut *conn)
             .await?;
     }
-    let waits_because = if after_fetch {
+    let waits_because = if off_hours {
+        Some((
+            OFF_HOURS_WAIT_REASON,
+            "it is in the hours in which their own setting lets AI schedule nothing.",
+        ))
+    } else if after_fetch {
         Some((
             FETCH_WAIT_REASON,
             "this run read a web page, so its changes are not saved at once.",
@@ -5441,6 +5476,64 @@ pub(super) async fn keep_zone(
         _ => {}
     }
     Ok(())
+}
+
+/// What the member's "AI doesn't schedule between" does to a call. `Ok` when
+/// it goes on, with whether it then waits for the member, and `Err` with what
+/// a refused one is told. A time that the member's words name goes on. Where
+/// the member can answer, a call is refused once for each time, and twice for
+/// each item, so that a model can't use up the run's steps on it.
+async fn in_off_hours(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    run: &Run,
+    seen: &mut Seen,
+    tool: &toolbox::Tool,
+    args: &Map<String, Value>,
+) -> Result<Result<bool, String>, sqlx::Error> {
+    if seen.typed_step || !clock_words::places(tool) {
+        return Ok(Ok(false));
+    }
+    let Some(hours) = Hours::of_member(conn, run.account_id, run.user_id).await? else {
+        return Ok(Ok(false));
+    };
+    let Some((times, placed)) = clock_words::inside(conn, ws, &hours, tool, args).await? else {
+        return Ok(Ok(false));
+    };
+    let ask = run.context.get("in_place").and_then(|p| p["ask"].as_str());
+    let from = (run.conversation_id, run.workflow_id);
+    let typed = Written::typed(conn, run.user_id, from, run.created_at, ask).await?;
+    let (at, end) = placed.named;
+    if typed.any(|text| clock_words::names(text, ws, at, end)) {
+        return Ok(Ok(false));
+    }
+    let shared = capture(&run.context) && Outside::of_context(&run.context).any();
+    if run.workflow_id.is_some() || unattended(&run.context) || shared {
+        return Ok(Err(hours.refusal(
+            times,
+            "Choose a time outside it. If this is a real appointment, leave it out and give its \
+             name and time in your answer.",
+        )));
+    }
+    let of = |key: &str| args.get(key).map(params::to_s).unwrap_or_default();
+    let title = of("title").trim().to_lowercase();
+    let item = match args.contains_key("id") {
+        true => json!([tool.name, of("id")]),
+        false => json!([tool.name, of("series_id"), of("original_date"), title]),
+    };
+    let item = sources::hashed(run.user_id, &sources::Key::new("", item.to_string()));
+    let refused = seen.off_hours.iter().filter(|(of, _)| *of == item);
+    let starts: Vec<NaiveDateTime> = refused.map(|(_, start)| *start).collect();
+    let start = placed.times[0].0;
+    if starts.len() == 2 || starts.contains(&start) {
+        return Ok(Ok(true));
+    }
+    seen.off_hours.push((item, start));
+    Ok(Err(hours.refusal(
+        times,
+        "Choose a time outside it, unless the person asked for this time: then make the same call \
+         again.",
+    )))
 }
 
 /// Writes the times of an `events_update` as days when the event is all day
@@ -6304,6 +6397,11 @@ struct Seen {
     made: sources::Made,
     /// Each with the title of that call's task.
     quick: Vec<(usize, String)>,
+    /// The items and starts refused in the member's hours without AI, each
+    /// item as [`sources::hashed`] makes it.
+    off_hours: Vec<(Vec<u8>, NaiveDateTime)>,
+    /// The call is a workflow's tool step that its owner filled in.
+    typed_step: bool,
     /// The input of each `tasks_create` of the turn being answered.
     turn: Vec<Value>,
     /// The member's rules, once a call needed them.
@@ -6368,7 +6466,10 @@ async fn store_relied(conn: &mut PgConnection, run: &Run, tools: &Toolbox) -> sq
 async fn written_by(conn: &mut PgConnection, run: &Run) -> Result<Written, sqlx::Error> {
     match run.workflow_id {
         Some(workflow) => Written::by_workflow(conn, workflow).await,
-        None => Written::by_person(conn, run.user_id, run.conversation_id, run.created_at).await,
+        None => {
+            let (user, until) = (run.user_id, run.created_at);
+            Written::by_person(conn, user, run.conversation_id, until, false).await
+        }
     }
 }
 
@@ -6435,6 +6536,10 @@ pub(crate) async fn reads_outside(
 /// What the run with tools is given in place of outside text until the
 /// reader step has turned it into notes.
 const QUARANTINED: &str = "This text from outside the workspace is being read into notes.";
+
+/// Why a change in the member's hours without AI waits, when their words
+/// don't name its time.
+pub(super) const OFF_HOURS_WAIT_REASON: &str = "In your hours without AI scheduling";
 
 /// Why a capture run's change waits once it has read a web page.
 const FETCH_WAIT_REASON: &str = "This change waits for you because the AI read a web page first.";

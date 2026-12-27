@@ -15,6 +15,7 @@ mod text_column;
 
 mod access;
 mod activity;
+mod ai_hours;
 pub mod at_rest;
 pub mod auth;
 mod browser;
