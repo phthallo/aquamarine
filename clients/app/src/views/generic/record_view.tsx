@@ -13,7 +13,7 @@ import { LoadState } from "../../screens/load_state";
 import { OWN_FIELDS } from "./fields";
 import { dayField, layoutOf } from "./layout";
 import { VIEW_NONE, groupItems } from "./model.js";
-import { chartRows, dayOfValue, itemsByDay, sortItems } from "./view_items";
+import { chartRows, dated, dayOfValue, itemsByDay, sortItems } from "./view_items";
 import { KIND_ICONS } from "./kinds";
 import { EVENT_DAYS, type Source } from "./sources";
 import { Bar } from "./parts/bar";
@@ -240,6 +240,9 @@ function Custom(props: Drawn) {
   );
 }
 
+const noDate = (source: Drawn["source"]) =>
+  dated(source.fields).length ? "Pick a date field" : source.loading() ? "Loading" : `No dates in ${source.name}`;
+
 // A heading per day with its items in time order, and last those with no date.
 function Days(props: Omit<Drawn, "size"> & { size: Layout["size"]; card: (item: ViewItem, day?: string) => JSX.Element }) {
   const field = () => dayField(props.view, props.source.fields);
@@ -261,7 +264,7 @@ function Days(props: Omit<Drawn, "size"> & { size: Layout["size"]; card: (item: 
       <Show when={props.view.source.kind === "events"}>
         <Nav unit={`${EVENT_DAYS} days`} label={fmtSpan(localDay(props.anchor), localDay(last()), props.today)} back={addDays(props.anchor, -EVENT_DAYS)} forward={addDays(props.anchor, EVENT_DAYS)} today={props.today} widget={props.widget} onAnchor={props.onAnchor} />
       </Show>
-      <Show when={field()} fallback={<EmptyState title="Pick a date field" />}>
+      <Show when={field()} fallback={<EmptyState title={noDate(props.source)} />}>
         <Show when={days().length || props.source.loading()} fallback={<p class="gview-none">Nothing in these days</p>}>
           <div class="vlist">
             <Paged items={days()}>{(d) => (
@@ -350,7 +353,7 @@ function Timeline(props: Drawn) {
   return (
     <>
       <Nav unit={weeks() === 1 ? "week" : `${weeks()} weeks`} label={label()} back={addDays(first(), -7 * weeks())} forward={addDays(first(), 7 * weeks())} today={props.today} widget={props.widget} onAnchor={props.onAnchor} />
-      <Show when={start()} fallback={<EmptyState title="Pick a date field" />}>
+      <Show when={start()} fallback={<EmptyState title={noDate(props.source)} />}>
         <div class="gview-scroll">
           <div class="gview-lanes" style={{ "--days": String(days().length) }} role="list">
             <div class="gview-lane-head" aria-hidden="true" ref={setHead}>
@@ -406,7 +409,7 @@ function MonthGrid(props: Drawn) {
   return (
     <>
       <Nav unit="month" label={label()} back={shift(-1)} forward={shift(1)} today={props.today} widget={props.widget} onAnchor={props.onAnchor} />
-      <Show when={field()} fallback={<EmptyState title="Pick a date field" />}>
+      <Show when={field()} fallback={<EmptyState title={noDate(props.source)} />}>
         <Show when={!compact()} fallback={
           <Show when={agenda().length} fallback={<p class="gview-none">Nothing this month</p>}>
             <div class="vlist">

@@ -806,7 +806,8 @@ export function Shell(props: { store: Store }) {
     const key = appShortcut(e);
     // A sheet leaves the page usable, so the app's keys still work beside it.
     // Tab can't leave a modal dialog, so the Undo of the note on screen keeps its key.
-    const typing = isTyping(e.target) || inFrameField.has(e);
+    // A select has no typing to undo, and keeps focus after a choice.
+    const typing = (isTyping(e.target) && !(e.target instanceof HTMLSelectElement)) || inFrameField.has(e);
     const dialog = [...document.querySelectorAll("dialog[open], [role=dialog]:not([data-nonmodal])")].at(-1);
     if (dialog) {
       if (key === "undo" && !e.repeat && !typing && undoIn(dialog)) e.preventDefault();

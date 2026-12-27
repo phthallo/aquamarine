@@ -255,7 +255,7 @@ function Display(props: { view: SavedView; source: Source; compact: boolean; set
         <Show when={shelf()}>
           <Setting label="Group by" value={props.view.group} options={asOptions(groupable(fields()).filter((f) => f.id !== "title"))} onChange={(v) => set({ group: v })} none="None" />
         </Show>
-        <Show when={props.view.kind === "custom" && layout().arrange === "days"}>
+        <Show when={props.view.kind === "custom" && layout().arrange === "days" && dated(fields()).length}>
           <Setting label="Date" value={dayField(props.view, fields())?.id} options={asOptions(dated(fields()))} onChange={(v) => set({ date: v })} />
         </Show>
         <Show when={props.view.kind === "board" || props.view.kind === "chart"}>
@@ -271,10 +271,10 @@ function Display(props: { view: SavedView; source: Source; compact: boolean; set
           <Setting label="Size" value={layout().size} options={SIZES} onChange={(v) => setLayout({ size: v as Layout["size"] })} />
           <LayoutParts parts={layout().parts} fields={fields()} shape={SHAPE[layout().arrange && props.view.kind === "custom" ? layout().arrange! : "gallery"]} onChange={(parts) => setLayout({ parts })} />
         </Show>
-        <Show when={props.view.kind === "calendar" || props.view.kind === "timeline"}>
+        <Show when={(props.view.kind === "calendar" || props.view.kind === "timeline") && dated(fields()).length}>
           <Setting label={props.view.kind === "timeline" ? "Starts" : "Date"} value={props.view.date} options={asOptions(dated(fields()))} onChange={(v) => set({ date: v })} />
         </Show>
-        <Show when={props.view.kind === "timeline"}>
+        <Show when={props.view.kind === "timeline" && dated(fields()).length}>
           <Setting label="Ends" value={props.view.end} options={asOptions(dated(fields()))} onChange={(v) => set({ end: v })} none="Same day" />
         </Show>
         <Show when={props.view.kind !== "chart"}>
