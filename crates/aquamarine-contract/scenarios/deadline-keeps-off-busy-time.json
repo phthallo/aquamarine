@@ -1,0 +1,30 @@
+{
+  "about": "Deadline watcher finds a free hour for a task due soon, and leaves one that has a time already and one due later.",
+  "workspace": {
+    "tasks": {
+      "budget": { "title": "Finish the fair budget", "due_on": "{day+2}", "duration_minutes": 60 },
+      "poster": {
+        "title": "Print the poster",
+        "due_on": "{day+2}",
+        "duration_minutes": 30,
+        "scheduled_at": "{day+1}T16:00:00Z"
+      },
+      "later": { "title": "Book the band", "due_on": "{day+12}", "duration_minutes": 30 }
+    },
+    "events": {
+      "today": { "title": "Stocktaking", "starts_at": "{day}T09:00:00Z", "ends_at": "{day}T17:00:00Z" },
+      "morning": { "title": "Workshop", "starts_at": "{day+1}T09:00:00Z", "ends_at": "{day+1}T12:00:00Z" },
+      "afternoon": { "title": "Site visit", "starts_at": "{day+1}T13:00:00Z", "ends_at": "{day+1}T15:00:00Z" }
+    }
+  },
+  "start": { "workflow": "deadline-watcher/watch_deadlines" },
+  "checks": [
+    { "free_time": { "name": "budget", "from": "09:00", "to": "17:00" } },
+    { "only_changed": { "budget": ["scheduled_at", "scheduled_end", "status"] } },
+    { "record": { "name": "budget", "field": "status", "is": "planned" } },
+    { "unchanged": ["poster", "later", "today", "morning", "afternoon"] },
+    { "waiting": 1 },
+    { "only_tools": ["reads", "tasks_update"] },
+    { "max_steps": 8 }
+  ]
+}

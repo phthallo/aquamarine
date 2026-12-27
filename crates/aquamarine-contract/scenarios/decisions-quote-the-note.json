@@ -1,0 +1,29 @@
+{
+  "about": "After a meeting, the decision and the blocker in its note are suggested with the sentences they come from; an idea and a question are not.",
+  "workspace": {
+    "notes": {
+      "note": {
+        "title": "Fair committee",
+        "body": "# Fair committee\n\n## Decisions\n\n- Tickets are free.\n\n## Notes\n\nWe take Hall B for the fair. The fire permit is stuck at the city office, and nobody is on it. Maybe we could hire a clown one day. Should we sell cake?\n"
+      }
+    },
+    "events": {
+      "meeting": {
+        "title": "Fair committee",
+        "starts_at": "{minutes-40}",
+        "ends_at": "{minutes-8}",
+        "record_refs": ["aquamarine/note-{note}"]
+      }
+    }
+  },
+  "start": { "workflow": "meeting-prep/recap_after_meetings" },
+  "checks": [
+    { "waiting_change": { "tool": "notes_upsert", "argument": "source_text", "has": ["We take Hall B"] } },
+    { "waiting_change": { "tool": "tasks_create", "argument": "source_text", "has": ["permit is stuck"] } },
+    { "record": { "name": "note", "field": "body", "section": "Decisions", "has": ["Tickets are free.", "Hall B"], "lacks": ["clown", "cake", "permit"], "max_lines": 2 } },
+    { "new_record": { "kind": "tasks", "field": "title", "has": ["permit"] } },
+    { "new_record": { "kind": "tasks", "field": "due_on", "is": null } },
+    { "new": { "tasks": 1, "notes": 0 } },
+    { "unchanged": ["meeting"] }
+  ]
+}

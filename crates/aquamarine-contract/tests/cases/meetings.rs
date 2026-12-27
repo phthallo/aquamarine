@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use aquamarine_contract::{Env, Outcome, Workspace};
+use aquamarine_contract::{Env, Outcome, Workspace, runs};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -27,6 +27,9 @@ pub const CASES: &[Case] = &[
     case("meetings/two-members-at-one-meeting", two_members),
     case("meetings/two-notes-and-action-lines", two_notes),
 ];
+
+/// Meeting prep's file in `community/agents/standing`.
+const PACK: &str = "meeting-prep";
 
 fn call(ws: &Workspace, page: &str) -> Result<aquamarine_contract::Resp, String> {
     super::mcp::rpc(
@@ -283,18 +286,8 @@ impl<'e> Member<'e> {
             "/ai/providers",
             json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{}/v1", model.port), "model": "llama3", "selected": true }),
         )?;
-        let pack = pack()?;
-        let made = ws.post(
-            "/settings/agents",
-            json!({ "name": name, "slug": pack["slug"] }),
-        )?;
-        made.status(201)?;
-        let agent = made.body["agents"]
-            .as_array()
-            .and_then(|agents| agents.iter().find(|a| a["name"] == json!(name)))
-            .map(|a| a["user_id"].clone())
-            .ok_or_else(|| format!("the answer lists no agent: {}", made.body))?;
-        let workflow = add_workflow(&ws, &agent, "recap_after_meetings")?;
+        let agent = runs::install_agent(&ws, name, PACK)?;
+        let workflow = runs::add_workflow(&ws, &agent, PACK, "recap_after_meetings")?;
         Ok(Self {
             ws,
             agent,
@@ -306,7 +299,7 @@ impl<'e> Member<'e> {
     /// accepts it.
     fn prepare(&self, model: &Model, note: &str, line: &str) -> Outcome {
         let text = format!("## Prep\n\n{line}");
-        let workflow = add_workflow(&self.ws, &self.agent, "prep_before_meetings")?;
+        let workflow = runs::add_workflow(&self.ws, &self.agent, PACK, "prep_before_meetings")?;
         model.will_call(vec![("notes_append", json!({ "id": note, "text": text }))]);
         self.ws
             .post(&format!("/workflows/{workflow}/run"), json!({}))?
@@ -352,14 +345,7 @@ impl<'e> Member<'e> {
     /// waits until the run it starts has ended; the workflow then has
     /// `runs`.
     fn tick(&self, runs: usize) -> Outcome {
-        self.ws.env.exec(
-            sqlx::query(
-                "UPDATE workflow_starts SET checked_through = (now() AT TIME ZONE 'UTC') - interval '10 minutes' \
-                 WHERE workflow_id = $1",
-            )
-            .bind(Uuid::parse_str(&self.workflow).map_err(|e| e.to_string())?),
-        )?;
-        super::ai::workflows_job(self.ws.env)?;
+        runs::reach(&self.ws, &self.workflow)?;
         self.ended(runs)
     }
 
@@ -397,26 +383,6 @@ impl<'e> Member<'e> {
                 .bind(self.ws.user_id),
         )
     }
-}
-
-fn pack() -> Result<Value, String> {
-    serde_json::from_str(include_str!(
-        "../../../../community/agents/standing/meeting-prep.json"
-    ))
-    .map_err(|e| e.to_string())
-}
-
-fn add_workflow(ws: &Workspace, agent: &Value, id: &str) -> Result<String, String> {
-    let pack = pack()?;
-    let entry = pack["workflows"]
-        .as_array()
-        .and_then(|all| all.iter().find(|w| w["id"] == json!(id)))
-        .ok_or_else(|| format!("the pack has no workflow {id}"))?;
-    ws.create(
-        "/workflows",
-        json!({ "name": entry["name"], "instructions": entry["instructions"], "starts": entry["starts"],
-                "agent_id": agent, "level": pack["tier"] }),
-    )
 }
 
 fn at(minutes: i64) -> String {

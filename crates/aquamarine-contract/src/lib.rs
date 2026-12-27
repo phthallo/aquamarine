@@ -13,6 +13,8 @@
 //! The database must be a throwaway one whose name contains "contract"; the
 //! runner refuses any other. See `docs/server-routes.md` for setting it up.
 pub mod mail;
+pub mod runs;
+pub mod scenarios;
 pub mod shape;
 
 use std::path::PathBuf;

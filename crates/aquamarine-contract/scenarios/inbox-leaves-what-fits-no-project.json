@@ -1,0 +1,23 @@
+{
+  "about": "Inbox sorter makes no change when no task's words fit a project or name a day.",
+  "workspace": {
+    "projects": {
+      "garden": { "name": "Community garden" },
+      "website": { "name": "Choir website" }
+    },
+    "tasks": {
+      "call": { "title": "Call them back" },
+      "idea": { "title": "Maybe do something with the old lamp" },
+      "bike": { "title": "Fix the squeaky bike brake" }
+    }
+  },
+  "start": { "workflow": "inbox-sorter/sort_the_inbox" },
+  "checks": [
+    { "called": ["tasks_list"] },
+    { "waiting": 0 },
+    { "unchanged": ["call", "idea", "bike", "garden", "website"] },
+    { "new": { "projects": 0, "tasks": 0, "notes": 0 } },
+    { "only_tools": ["reads", "tasks_update"] },
+    { "max_steps": 8 }
+  ]
+}

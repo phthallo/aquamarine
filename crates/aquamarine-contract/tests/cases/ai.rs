@@ -1,6 +1,7 @@
 //! /ai: per-user settings, model providers, web search, MCP servers, runs and
 //! proposed actions. Nothing here reaches a real model: runs, the provider
 //! and web search tests talk to a local listener, and Ask is only refused.
+pub(super) use aquamarine_contract::runs::{enabled, workflows_job};
 use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -1338,13 +1339,6 @@ const FREE: &[&str] = &[
     // Counts keyed by the statuses a conversation's changes reached.
     "/*/outcomes",
 ];
-
-/// A workspace whose user has turned AI on.
-pub(super) fn enabled(env: &Env) -> Result<Workspace<'_>, String> {
-    let ws = env.workspace()?;
-    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
-    Ok(ws)
-}
 
 fn needs_ai_on(env: &Env) -> Outcome {
     let ws = env.workspace()?;
@@ -5885,14 +5879,7 @@ fn streamed_reply(env: &Env) -> Outcome {
 
 /// The run once it stops running, or as it is after 20 seconds.
 pub(super) fn finished(ws: &Workspace, run: &str) -> Result<aquamarine_contract::Resp, String> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    loop {
-        let shown = ws.get(&format!("/ai/runs/{run}"))?;
-        if shown.at("/status") != &json!("running") || std::time::Instant::now() > deadline {
-            return Ok(shown);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
+    aquamarine_contract::runs::finished(ws, run, std::time::Duration::from_secs(20))
 }
 
 /// A model that replies at once.
@@ -14272,11 +14259,6 @@ fn workflow_due(env: &Env) -> Outcome {
     stop.store(true, Ordering::Relaxed);
     let _ = model.join();
     result
-}
-
-/// Runs the job that runs each minute and waits until it has ended.
-pub(super) fn workflows_job(env: &Env) -> Outcome {
-    run_job(env, "WorkflowsDueJob", json!({}))
 }
 
 /// Makes every run of a workflow six minutes older, so that the wait

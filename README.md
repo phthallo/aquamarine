@@ -65,6 +65,7 @@ cargo test -p aquamarine-server --lib
 
 `pnpm test:changed` in `clients/app` runs only the client tests that your
 branch affects. The contract suite is set up in `docs/server-routes.md`.
+`docs/agent-scenarios.md` tries the AI agent with a real model, by hand.
 
 ## Clients
 
