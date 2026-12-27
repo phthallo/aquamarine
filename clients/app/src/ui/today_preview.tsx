@@ -130,7 +130,7 @@ export class PreviewStore extends EventTarget {
   stale(_generation: number) { return false; }
   snoozed = {};
   aiEnabled = false;
-  captureChat = { messages: [], found: [], toFile: [], consent: null, restore: async () => {}, restoreToFile: async () => {}, sweep: async () => {} };
+  captureChat = { messages: [], restored: [], replies: [], replyOpen: null, found: [], toFile: [], consent: null, restore: async () => {}, restoreToFile: async () => {}, restoreEntries: async () => {}, sweep: async () => {} };
   get preferences() { return preferencesOf(this.me?.account?.preferences); }
   pref(key: string) { return prefOf(this.preferences, key); }
   get timeFormat() { return this.pref("time_format"); }

@@ -926,7 +926,7 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] GET /api/v1/ai/runs/:id (Rust only: `step`, what a running run is doing now, left out when there is none)
 - [x] POST /api/v1/ai/runs (enqueues `Ai::RunJob`. Rust only: `after_sign_in`, with the run's `conversation_id`, asks the question of an ended run again whose `sign_in` block names a service that the member has signed in to since. 409 when that run changed or proposed something, already ran again, offered no sign-in, or its service is still signed out; 404 for a run that isn't the member's own; case `ai/sign-in-offered-in-an-answer`)
 - [x] DELETE /api/v1/ai/runs/:id
-- [x] GET /api/v1/ai/runs/:id/conversation
+- [x] GET /api/v1/ai/runs/:id/conversation (Rust only: `answers`, the run that a reply sent with `context.answers` replies to; case `ai/a-reply-names-what-it-answers`)
 - [x] POST /api/v1/ai/runs/:id/forget_reply (Rust only: clears the reply of an ended "Ask about this" run; case `ai/runs-forget-reply`)
 - [x] POST /api/v1/ai/runs/:id/dismiss_question (Rust only: takes the run's question out of `GET /needs`, unanswered; case `working/finished-with-a-dismissed-question`)
 - [x] POST /api/v1/ai/runs/:id/tool_calls (Rust only: `{ calls: [{ id, name, arguments, step?, outputs? }] }`, 1 to 20, of a run a device drives, answered `{ results: [{ id, content, is_error }] }`. A run of steps takes a tool step's call alone, with `step` and `outputs`, checked against the saved step; cases `ai/workflows-device-loop`, `device/steps-run-on-device`)

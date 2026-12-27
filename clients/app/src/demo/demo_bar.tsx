@@ -128,7 +128,7 @@ export function DemoShell(props: { store: Store; backend: DemoBackend; session: 
         <Show when={answer()}>
           <div class="demo-answer" ref={(el) => { box = el; fit(el) }}>
             <Suspense>
-              <AnswerCard store={props.store} nav={nav} route={route} onClose={closeAnswer} focusBox={() => {}} />
+              <AnswerCard store={props.store} thread={store().ai.thread} nav={nav} route={route} onNew={closeAnswer} onClose={closeAnswer} focusBox={() => {}} />
             </Suspense>
           </div>
         </Show>

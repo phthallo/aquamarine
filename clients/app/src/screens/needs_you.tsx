@@ -29,6 +29,7 @@ import { openTwin } from "../task_twin";
 import { listShortcut } from "../shortcuts";
 import { askText, resultCards, stateLine } from "../browser_task";
 import { addLeftOff, agentGroups, asksToAnswer, burstTitle, browserNeeds, cappedWorkflows, cardKey, changeLine, decides, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, inOrder, isTalk, laterDismissed, laterKey, leftOffItems, openQuestions, ownerOf, pausedWorkflows, proposalSets, putBack, putOff, putOffCount, questionToShow, refreshNeeds, PEOPLE, remoteQuestions, setQuestionToShow, setTitle, setTrayAnswering, takeBack, TITLE_OPEN, todayOf, tuning, undoLeftOff, unlessGone, waitingCards, workflowsToStart, type AgentGroup, type AgentRef, type BrowserNeed, type PausedWorkflow, type ToStart } from "../needs";
+import { replyInTray } from "../unsent_replies";
 import { tip } from "~/ui/tip";
 import { failingWatches, refreshWatches } from "../web_watches";
 import { FailingWatches } from "./failing_watch";
@@ -149,6 +150,8 @@ interface NeedsProps {
   back?: (() => void) | undefined;
   // Told whether an Undo line shows beside the timeline.
   undoing?: (on: boolean) => void;
+  // Hears of the questions whose cards show.
+  asking?: (ids: string[]) => void;
 }
 
 function Waiting(props: NeedsProps) {
@@ -463,6 +466,10 @@ function Waiting(props: NeedsProps) {
   const watched = new WeakSet<Element>();
   const watchSize = (el: Element) => { if (!watched.has(el)) { watched.add(el); sizes?.observe(el); } };
   const fit = () => {
+    place();
+    props.asking?.(props.hidden ? [] : [...list.querySelectorAll<HTMLElement>("[data-question]:not([inert])")].map((c) => c.dataset.question!));
+  };
+  const place = () => {
     const columns = list.closest<HTMLElement>(".today-timeline");
     const all = [...list.querySelectorAll<HTMLElement>("[data-need]")];
     const height = compact() && !props.hidden && list.getClientRects().length ? columns!.clientHeight : 0;
@@ -605,6 +612,7 @@ function Waiting(props: NeedsProps) {
       props.store.removeEventListener("save-drafts", sendBeforeLeaving);
       watch.disconnect();
       sizes?.disconnect();
+      props.asking?.([]);
       list.closest(".today-timeline")?.removeAttribute("data-note");
       if (!props.store.stale(generation)) sendAll();
     });
@@ -652,7 +660,13 @@ function Waiting(props: NeedsProps) {
     const run = untrack(asked).find((r) => r.id === id)!;
     return <Asked store={props.store} id={id} title={run.question!.text} from="AI" options={run.question!.options}
       answer={(text) => props.store.ai.ask(text, {} as AiContext, threadOf(run)?.id)}
-      open={() => { const thread = threadOf(run); if (thread) props.nav.aiThread?.(thread.id); }} />;
+      open={() => {
+        const thread = threadOf(run);
+        // The write box is the reply field of its own conversation.
+        const box = thread?.id === props.store.ai.boxId && list.closest(".today-timeline")?.querySelector<HTMLElement>(":scope > .today-tray:not([hidden]) .composer textarea");
+        if (box) box.focus();
+        else if (thread) props.nav.aiThread?.(thread.id);
+      }} />;
   };
   const remoteCard = (id: string) => {
     const q = untrack(remote).find((r) => r.id === id)!;
@@ -668,7 +682,7 @@ function Waiting(props: NeedsProps) {
         // Only the capture box acts on what its run answers, such as
         // a workflow to start.
         if (q.capture) {
-          await props.store.captureChat.answer(text, q.conversation_id);
+          await props.store.captureChat.answer(text, q);
           dropRemoteQuestion(id);
           return true;
         }
@@ -676,7 +690,8 @@ function Waiting(props: NeedsProps) {
         dropRemoteQuestion(id);
         props.store.ai.track(run);
         return true;
-      }} />;
+      }}
+      open={q.capture ? () => replyInTray(props.store, q, q.question.text) : undefined} />;
   };
   const browserCard = (id: string) => (
     <Show when={browsing().find((b) => b.id === id)}>{(item) => <BrowserAsk store={props.store} nav={props.nav} item={item()} />}</Show>
@@ -1188,7 +1203,7 @@ function VisitorMessage(props: { text: string }) {
 
 // A question the AI asked, with its suggested answers as buttons. `id`: the
 // run's that asked it. `types`: Reply opens a field here.
-function Asked(props: { store: Store; id: string; title: string; from: string; options: string[]; answer: (text: string) => Promise<boolean>; open?: () => void; types?: boolean }) {
+function Asked(props: { store: Store; id: string; title: string; from: string; options: string[]; answer: (text: string) => Promise<boolean>; open?: (() => void) | undefined; types?: boolean }) {
   const needs = useNeeds();
   const [ref, primary] = usePrimary(laterKey.question(props.id));
   const [busy, setBusy] = createSignal(false);

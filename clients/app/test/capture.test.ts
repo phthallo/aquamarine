@@ -7,6 +7,7 @@ import { fileEntry, unfile } from "../src/filing";
 import { CaptureChat } from "../src/capture";
 import { clearUndo, notice, redoLast, undoLast } from "../src/notify";
 import { pageScreen } from "../src/screens/pages";
+import { replyInTray, restoreReplies, sendReply, trayReplying } from "../src/unsent_replies";
 import type { Nav } from "../src/screens/shell";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
@@ -42,7 +43,7 @@ describe("capture chat in a workspace whose notes are encrypted", () => {
     expect(store.captureChat.messages[0]).toMatchObject({ plain: true, run: null });
     expect(store.captureChat.consent).toEqual({ name: "Claude", host: "api.anthropic.com" });
     store.captureChat.declineAi();
-    await expect(store.captureChat.answer("Home", "c9")).rejects.toThrow("Choose Allow in Today");
+    await expect(store.captureChat.answer("Home", { id: "r8", conversation_id: "c9" })).rejects.toThrow("Choose Allow in Today");
     expect(runs()).toHaveLength(0);
 
     store.captureChat.allowAi();
@@ -50,12 +51,12 @@ describe("capture chat in a workspace whose notes are encrypted", () => {
     expect(runs()).toHaveLength(1);
 
     provider.endpoint = "https://api.example.com";
-    await expect(store.captureChat.answer("Home", "c9")).rejects.toThrow("Choose Allow in Today");
+    await expect(store.captureChat.answer("Home", { id: "r8", conversation_id: "c9" })).rejects.toThrow("Choose Allow in Today");
     store.captureChat.allowAi();
-    await store.captureChat.answer("Home", "c9");
+    await store.captureChat.answer("Home", { id: "r8", conversation_id: "c9" });
     expect(runs()[1].body).toMatchObject({ conversation_id: "c9", context: { agreed_host: "api.example.com" } });
     vi.spyOn(store.api, "aiRunStatus").mockResolvedValue({ id: "r9", conversation_id: "c9", prompt: "Home", reply: null, status: "failed", error: "Could not reach Claude.", question: null, blocks: [], actions: [] } as never);
-    await expect(store.captureChat.answer("Home", "c9")).rejects.toThrow("Could not reach Claude.");
+    await expect(store.captureChat.answer("Home", { id: "r8", conversation_id: "c9" })).rejects.toThrow("Could not reach Claude.");
     store.stop();
   });
 
@@ -147,11 +148,60 @@ describe("capture chat during a meeting", () => {
 });
 
 describe("capture chat conversations", () => {
-  it("starts a new conversation after 25 messages", async () => {
+  it("adds the unsent words of a question to those typed before they were read back, and leaves another tab's alone", async () => {
+    const server = fakeServer({ today: "2026-11-03", aiEnabled: true });
+    const disk = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const tab = async () => {
+      const store = new Store(disk, { fetch: server.fetch });
+      onTestFinished(() => store.stop());
+      await store.refresh();
+      replyInTray(store, { id: "r8", conversation_id: "c9" }, "Which tea?");
+      return { store, words: trayReplying(store)!.words };
+    };
+    const first = await tab();
+    first.words[1]("Oolong");
+    await first.store.captureChat.keeping;
+
+    // It opens the same reply and types nothing.
+    const second = await tab();
+    await second.store.captureChat.keeping;
+    expect(second.words[0]()).toBe("Oolong");
+    const third = await tab();
+    third.words[1]("with milk");
+    await third.store.captureChat.keeping;
+    expect(third.words[0]()).toBe("Oolong\nwith milk");
+  });
+
+  it("keeps an unsent reply sealed while notes are encrypted, makes no task of it, and reads it back", async () => {
+    const { store, server, ai } = await chat([]);
+    await encryptPages(server, store, "Lunch with Anna");
+    vi.spyOn(store.api, "aiSettings").mockResolvedValue({ ai_enabled: true, servers: [], providers: [{ id: "p1", name: "Claude", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true }] } as never);
+    const kept = vi.spyOn(store, "writeKept");
+    replyInTray(store, { id: "r8", conversation_id: "c9" }, "Which tea?");
+    await sendReply(store, trayReplying(store)!, "- [ ] buy oolong");
+    expect(trayReplying(store)!.error[0]()).toContain("Choose Allow in Today");
+    expect(ai.requests.filter((r: { method: string; path: string }) => r.method === "POST" && r.path === "/ai/runs")).toEqual([]);
+    expect([...store.tasks.values()].map((t) => t.title)).not.toContain("buy oolong");
+    await store.captureChat.keeping;
+    const texts = kept.mock.calls.filter(([key]) => key.endsWith("|capture_replies")).map(([, text]) => text);
+    expect(texts.at(-1)).toContain("sealed");
+    expect(texts.join()).not.toMatch(/oolong|tea/);
+
+    store.captureChat.allowAi();
+    store.captureChat.clear();
+    await restoreReplies(store, () => true);
+    expect(trayReplying(store)).toMatchObject({ to: { id: "r8", conversation_id: "c9", text: "Which tea?" } });
+    expect(trayReplying(store)!.words[0]()).toBe("- [ ] buy oolong");
+    await sendReply(store, trayReplying(store)!, "- [ ] buy oolong");
+    expect(ai.requests.find((r: { method: string; path: string }) => r.method === "POST" && r.path === "/ai/runs").body.context).toMatchObject({ answers: "r8" });
+    store.stop();
+  });
+
+  it("keeps one conversation through a day of many messages", async () => {
     const { store, ai } = await chat([]);
-    for (let n = 1; n <= 26; n++) await store.captureChat.send(`note ${n}`);
+    for (let n = 1; n <= 31; n++) await store.captureChat.send(`note ${n}`);
     const runs = ai.requests.filter((r: { method: string; path: string }) => r.method === "POST" && r.path === "/ai/runs");
-    expect(runs.map((r: { body: { conversation_id?: string } }) => r.body.conversation_id)).toEqual([undefined, ...Array(24).fill("r1"), undefined]);
+    expect(runs.map((r: { body: { conversation_id?: string } }) => r.body.conversation_id)).toEqual([undefined, ...Array(30).fill("r1")]);
     store.stop();
   }, 20_000);
 });
@@ -348,7 +398,7 @@ describe("capture chat messages that ask for a workflow", () => {
 
   it("says why an answer given outside Today started nothing, with Run", async () => {
     const { store, message } = await asking([asks], [() => said({ error: "This workflow is already running." }, 422), made]);
-    await store.captureChat.answer("Weekly review", "c9");
+    await store.captureChat.answer("Weekly review", { id: "r8", conversation_id: "c9" });
     const note = () => document.getElementById("note")!;
     expect(note().textContent).toContain("Not started: Weekly review. This workflow is already running.");
 

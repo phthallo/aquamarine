@@ -7,7 +7,7 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiBlock, AiRun, Page, Task, Workflow } from "../types";
 import { Superseded } from "../api";
-import { changeTaskNotes, waitsForServer, type AskedWorkflow, type CaptureMessage, type SentAddress } from "../capture";
+import { changeTaskNotes, isAnswered, UNREAD, waitsForServer, type AskedWorkflow, type CaptureMessage, type SentAddress } from "../capture";
 import type { Filed } from "../filing";
 import { replaceLink, splitFiles, type NoteEdit, type Upload } from "../attachments";
 import { kindOf, newPiece, overLimit } from "../capture_kinds";
@@ -38,10 +38,9 @@ import { screenContext } from "../screen_context";
 import { sealedNotes, TextSent } from "./text_sent";
 import { foundNotes } from "../found_notes";
 import { personKey } from "../suggest_setting";
+import { laterDismissed, laterKey, setQuestionToShow, trayAnswering } from "../needs";
+import { replyInTray, restoreReplies, sendAnswer, sendReply, stopReplying, trayReplying } from "../unsent_replies";
 import { addLine, joinDraft, newTrayDraft, trayFor, type TrayDraft } from "../tray_draft";
-
-// What a card asked from the box points at on a wide window.
-const BESIDE_BOX = ".today-tray .composer";
 
 // Imported when an answer shows: the home page draws this tray, and must not
 // load the AI bar with it.
@@ -54,7 +53,9 @@ const AnswerCard = lazy(() => import("./ai_answer").then((m) => ({ default: m.An
 
 const readingId = (r: ExtensionReading) => `ext:${r.extensionId}:${r.keyword}` as const;
 
-export interface TrayAnswer { question: string; label: string; placeholder: string; send: (text: string) => Promise<boolean>; cancel: () => void }
+// `text`: the words typed so far, where the box's own signal doesn't hold
+// them. `error`: why they weren't sent.
+export interface TrayAnswer { question: string; label: string; placeholder: string; text?: Signal<string>; error?: () => string | null; send: (text: string) => Promise<boolean>; cancel: () => void }
 
 // Whether today's tray is open as a phone's sheet. Another day's tray on the
 // page is hidden while it is, so only one write box shows.
@@ -79,6 +80,8 @@ export function DayTray(props: {
   // Turns the box to answering a question: its words go to `send`, which
   // resolves false to keep them in the box.
   answer?: TrayAnswer | null | undefined;
+  // The questions whose cards Needs you shows beside this tray.
+  asked?: readonly string[] | undefined;
   // The day's draft, shared by the trays of the same person and workspace.
   // Without one the box keeps its words only while it is on screen.
   draft?: TrayDraft;
@@ -119,12 +122,13 @@ export function DayTray(props: {
     }
     return out;
   });
+  const restoredAt = (anchor: string) => chat().restored.find((m) => m.anchor === anchor && props.store.serverId(m.pageId!) === props.store.serverId(page()?.id ?? ""));
   // In the order they were written, one kept from an earlier day first. The
   // note's own order can differ, since an entry can be put in late. Stamps are
   // local HH:MM or HH:MM:SS, as journalEntry writes them.
   const entries = createMemo(() => {
     const rows: { anchor: string; written?: string | undefined; line?: number; day: string; text: string; message: CaptureMessage | undefined }[] =
-      journalEntries(page()?.body || "").map((e) => ({ ...e, day: props.date, message: byAnchor().get(e.anchor) }));
+      journalEntries(page()?.body || "").map((e) => ({ ...e, day: props.date, message: byAnchor().get(e.anchor) ?? (isToday() ? restoredAt(e.anchor) : undefined) }));
     for (const m of unwritten()) {
       const anchor = m.sent.toTimeString().slice(0, 8), day = m.day || props.date;
       rows.push({ anchor, day, text: m.text, message: m });
@@ -133,6 +137,17 @@ export function DayTray(props: {
     return rows.sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0));
   });
   const last = () => live()[live().length - 1];
+  const all = createMemo((): CaptureMessage[] => (isToday() ? [...chat().restored, ...live()] : []));
+  // The entry whose conversation a reply goes on with.
+  const entryOf = (m: CaptureMessage | undefined): CaptureMessage | undefined => {
+    while (m?.chip) {
+      const { to } = m;
+      m = to && all().find((o) => o.run?.id === to.id);
+    }
+    return m;
+  };
+  const repliesTo = (m: CaptureMessage) => all().filter((o) => o.chip && entryOf(o)?.id === m.id);
+  const passed = (m: CaptureMessage) => isAnswered(all(), m);
   // Workflows asked for by a button press, which has no entry.
   const requested = () => live().filter((m) => m.chip && m.workflow);
   // A message's run answers it; one with nothing to show takes no room.
@@ -144,33 +159,59 @@ export function DayTray(props: {
     return shown ? run : null;
   };
   const reply = () => replyOf(last());
-  const replyFor = (run: () => AiRun, latest: () => boolean) => (
-    <div class="tray-reply">
-      <Show when={run().status === "running"}><span aria-label="Working">…</span></Show>
-      <Show when={run().status === "failed"}><span class="error">{run().error || "The AI couldn't finish. Your words are in today's note."}</span></Show>
-      <Answer store={props.store} nav={props.nav} route={props.route || (() => "today")} run={run()} latest={latest() && run().status !== "running"}
-        send={(value) => void props.store.captureChat.send(value, { chip: true })} other={() => input.focus()} brief whole />
-    </div>
+  // A question whose card shows beside the note is answered there.
+  const leadOf = (run: AiRun): (() => void) | undefined => (run.question && props.asked?.includes(run.id) ? () => { setQuestionToShow(run.id); } : undefined);
+  // `m`: the message that `run` answers.
+  const replyFor = (m: () => CaptureMessage, run: () => AiRun) => (
+    <>
+      <Show when={run().status === "running" && !m().error}><span aria-label="Working">…</span></Show>
+      <Show when={run().status === "failed"}><span class="error">{run().error || (m().chip ? UNREAD : "The AI couldn't finish. Your words are in today's note.")}</span></Show>
+      <Answer store={props.store} nav={props.nav} route={props.route || (() => "today")} run={run()} latest={!passed(m()) && run().status !== "running"}
+        send={(value) => void attempt(() => sendAnswer(props.store, run(), value))} other={() => replyInTray(props.store, run(), run().question!.text)} brief whole lead={leadOf(run())} />
+    </>
+  );
+  // Each reply after an entry's first answer, and what the AI said to it.
+  const repliesFor = (replies: () => CaptureMessage[]) => (
+    <Index each={replies()}>{(m) => (
+      <>
+        <Show when={m().text}>{(text) => <p class="tray-replied">{text()}</p>}</Show>
+        <Show when={m().run} fallback={<Show when={!m().error}><span aria-label="Working">…</span></Show>}>{(run) => replyFor(m, run)}</Show>
+        <Show when={m().error}>{(error) => <span class="error">{error()}</span>}</Show>
+      </>
+    )}</Index>
   );
   // Replies fold under their entries behind one summary line. Only one that
   // waits for an answer or a decision starts open. What the person opens or
   // closes holds for the session.
   // A question waits until the next message answers it or it is dismissed.
-  const waiting = (m: CaptureMessage, run: AiRun) => (!!run.question && !run.question.dismissed && m === last()) || run.actions.some((a) => {
+  const asks = (m: CaptureMessage, run: AiRun) => !!run.question && !run.question.dismissed && !laterDismissed().has(laterKey.question(run.id)) && !passed(m);
+  const waiting = (m: CaptureMessage, run: AiRun) => asks(m, run) || run.actions.some((a) => {
     const now = store().ai.latest(a);
     return now.status === "proposed" && !now.auto_apply;
   });
   const [folded, setFolded] = createSignal(0);
-  const isOpen = (m: CaptureMessage, run: AiRun) => (folded(), chat().folds.get(m.id)) ?? waiting(m, run);
+  // The latest message of an entry's conversation that has a run.
+  const latestOf = (m: CaptureMessage) => [m, ...repliesTo(m)].filter((o) => o.run).at(-1);
+  // The message that a further reply is to: one whose run failed was never read.
+  const answeredBy = (m: CaptureMessage) => [m, ...repliesTo(m).filter((o) => o.run?.status !== "failed")].filter((o) => o.run).at(-1);
+  // An entry's reply is open while something in it waits, and after a reply
+  // sent this session, whose answer shows there.
+  const isOpen = (m: CaptureMessage) => {
+    const now = latestOf(m);
+    if (now?.run && leadOf(now.run)) return false;
+    return (folded(), chat().folds.get(m.id)) ?? ((!!now?.run && waiting(now, now.run)) || repliesTo(m).some((o) => o === last()));
+  };
   const setOpen = (m: CaptureMessage, open: boolean) => { props.store.captureChat.folds.set(m.id, open); setFolded((n) => n + 1); };
   // Loaded with the first folded reply, so one opened draws at once and can
   // be scrolled into view.
   const fold = (m: () => CaptureMessage, run: () => AiRun): Fold => (void Answer.preload(), {
-    open: () => isOpen(m(), run()),
-    toggle: () => setOpen(m(), !isOpen(m(), run())),
-    summary: () => summaryOf(run()),
+    open: () => isOpen(m()),
+    lead: () => { const now = latestOf(m())?.run; return now ? leadOf(now) : undefined; },
+    toggle: () => setOpen(m(), !isOpen(m())),
+    summary: () => summaryOf(latestOf(m())?.run ?? run()),
     undo: () => {
-      const groups = groupActions(run()).map((g) => ({ key: g.key, list: g.actions.map((a) => store().ai.latest(a)).filter((a) => a.status === "applied" && a.undoable) }))
+      const runs = [run(), ...repliesTo(m()).flatMap((o) => o.run ?? [])];
+      const groups = runs.flatMap(groupActions).map((g) => ({ key: g.key, list: g.actions.map((a) => store().ai.latest(a)).filter((a) => a.status === "applied" && a.undoable) }))
         .filter((g) => g.list.length);
       if (!groups.length) return null;
       const n = groups.reduce((sum, g) => sum + g.list.length, 0);
@@ -209,13 +250,22 @@ export function DayTray(props: {
     : `Add to ${props.offset === 1 ? "tomorrow's" : "this day's"} note`;
   // A thread started about a record says which.
   const askPlaceholder = () => {
-    const t = store().ai.thread;
+    const t = boxThread();
+    if (!t) return "Ask AI";
     if (answerShown() && t.runs.length) return t.busy ? "Queue a message" : "Reply";
     return t.label ? `Ask about ${t.label}` : "Ask AI";
   };
   let input!: HTMLTextAreaElement;
   let log!: HTMLDivElement;
-  const answering = () => props.answer ?? null;
+  const replying = createMemo((): TrayAnswer | null => {
+    const r = isToday() && trayReplying(store());
+    return r ? {
+      question: r.to.text, label: `Reply: ${r.to.text}`, placeholder: "Reply", text: r.words, error: r.error[0],
+      send: async (text) => { await sendReply(props.store, r, text); return true; },
+      cancel: () => stopReplying(props.store)
+    } : null;
+  });
+  const answering = () => props.answer ?? replying();
   // How the box's words will be read: the person's pick, else the one
   // composerReadings picks. A pick holds until the box is emptied.
   const own = newTrayDraft();
@@ -255,12 +305,25 @@ export function DayTray(props: {
   createEffect(() => onCleanup(joinDraft(box(), me)));
   const aiOn = () => store().aiEnabled && !!props.nav.ai;
   // Ctrl+J's ask mode. Only one tray is open to type in at a time.
-  const asking = () => askMode() && aiOn() && !answering() && !hasPieces();
+  // While a conversation shows, the box is its reply field.
+  const asking = () => (askMode() || answerShown()) && aiOn() && !answering() && !hasPieces();
+  // The conversation that a question goes on with.
+  const boxThread = () => { const { ai } = store(); return anchoredAsk() ? ai.find(ai.boxId) : ai.thread; };
   // The answer to the last question asked here, above the box.
-  const answerShown = () => box().answerIn[0]() === me;
+  const answerShown = () => box().answerIn[0]() === me && !!boxThread();
   const hideAnswer = () => box().answerIn[1]((shown) => (shown === me ? null : shown));
   // Asking about a record shows what it is, and what is sent of it, before the first answer.
-  const cardShown = createMemo(() => aiOn() && !anchoredAsk() && (answerShown() || (asking() && !!store().ai.thread.label)));
+  const cardShown = createMemo(() => aiOn() && (answerShown() || (!anchoredAsk() && asking() && !!store().ai.thread.label)));
+  // Closes the conversation, so the next question starts another. A narrow
+  // window's box always has a thread, so it gets a new one.
+  const leaveAsk = () => {
+    const thread = answerShown() ? boxThread() : undefined;
+    hideAnswer();
+    setAskMode(false);
+    if (!thread) return;
+    if (anchoredAsk()) props.store.ai.close(thread.id);
+    else props.store.ai.branch();
+  };
   createEffect(() => props.store.ai.cardIn(me, anchoredAsk() ? null : cardShown()));
   onCleanup(() => props.store.ai.cardIn(me, false));
   const restoring = props.store.ai.cardWaiting;
@@ -270,6 +333,20 @@ export function DayTray(props: {
     box().answerIn[1](me);
     ai.cardWaiting = false;
   });
+  // The box's conversation shows again after a reload or another screen.
+  createEffect(() => {
+    const { ai } = store();
+    if (!anchoredAsk() || props.docked || !isToday() || !ai.boxId || box().answerIn[0]()) return;
+    box().answerIn[1](me);
+  });
+  // It stays above the box as the window gets wide or narrow.
+  createEffect(on(anchoredAsk, (wide) => {
+    const { ai } = props.store;
+    if (box().answerIn[0]() !== me) return;
+    if (wide) ai.boxId = ai.active;
+    else if (ai.boxId) { ai.active = ai.boxId; ai.boxId = undefined; }
+    props.store.changed();
+  }, { defer: true }));
   const [wasm, setWasm] = createSignal(wasmLoaded());
   if (!wasm()) void wasmReady.then(() => setWasm(true), () => {});
   // Extension readings whose keyword starts the box; only then does the
@@ -313,7 +390,7 @@ export function DayTray(props: {
   const sentId = createUniqueId();
   // The buttons of the answer above the box send highlighted text too. The
   // line is said once, by the box when both would send.
-  const sealedText = sealedNotes(props.store, () => (boxAsks() || (cardShown() && store().ai.sendsScreen(store().ai.thread))) && !!screenContext(props.route?.() ?? "today").selection);
+  const sealedText = sealedNotes(props.store, () => (boxAsks() || (cardShown() && !!boxThread() && store().ai.sendsScreen(boxThread()!))) && !!screenContext(props.route?.() ?? "today").selection);
   const boxLine = () => !!sealedText() && boxAsks();
   let said = false;
   const shown = () => read()?.list.find((r) => r.id === reading()) ?? null;
@@ -346,12 +423,12 @@ export function DayTray(props: {
   };
   // Focus moves within the Answer press, or a phone keeps its keyboard closed.
   createEffect(on(answering, (a) => { if (a) input?.focus(); }, { defer: true }));
-  // Words left when the question ends without them join the draft. Only the
-  // tray that answers questions has an `answer` that is null.
+  // Words left when the question ends without them join the draft. A tray that
+  // gets no extension's question has an undefined `answer`.
   createEffect(() => {
     const [answer, setAnswer] = box().answer;
     const left = answer();
-    if (props.answer !== null || !left.trim()) return;
+    if (answering() || (props.answer === undefined && trayAnswering()) || !isToday() || !left.trim()) return;
     setAnswer("");
     box().text[1]((text) => addLine(text, left));
   });
@@ -390,6 +467,8 @@ export function DayTray(props: {
     if (!ready) return;
     void props.store.captureChat.restore();
     void props.store.captureChat.restoreToFile();
+    void props.store.captureChat.restoreEntries();
+    void restoreReplies(props.store, () => !answering() && !draft().trim() && !hasPieces());
   }));
   onCleanup(() => {
     const now = document.activeElement;
@@ -544,25 +623,19 @@ export function DayTray(props: {
     land(to, made);
     return true;
   }
-  // Asked in the AI's current conversation, with what was selected on the
-  // screen before the box took focus. The answer shows above the box; on a
-  // wide window it shows in a card beside the box instead, whose own field
-  // takes the replies, so the box goes back to writing to the note.
+  // Asked in the conversation above the box, with what was selected on the
+  // screen before the box took focus.
   async function ask(text: string) {
     const from = box();
     const line = said;
     const context = { ...screenContext(props.route?.() ?? "today"), search_first: true, ...(await foundNotes(props.store, text)) };
-    if (anchoredAsk()) {
-      const current = props.store.ai.thread;
-      const thread = current.anchor === BESIDE_BOX && !current.label ? current : props.store.ai.branch({ anchor: BESIDE_BOX, route: props.route?.() ?? "today" });
-      const sent = await props.store.ai.ask(text, context, thread.id, undefined, line);
-      if (sent) setAskMode(false);
-      return sent;
-    }
-    const sent = await props.store.ai.ask(text, context, props.store.ai.thread.id, undefined, line);
+    const { ai } = props.store;
+    if (anchoredAsk() && !boxThread()) ai.boxId = ai.branch({ route: props.route?.() ?? "today" }).id;
+    const thread = boxThread()!;
+    const sent = await ai.ask(text, context, thread.id, undefined, line);
     // Ask mode holds while the answer shows, so the next words reply to it.
     // The answer takes the place of a saved record's line.
-    if (sent) {
+    if (sent || (anchoredAsk() && ai.find(thread.id)?.error)) {
       from.landed[1](null);
       from.answerIn[1](trayFor(from, me));
     }
@@ -637,14 +710,24 @@ export function DayTray(props: {
               const f = fold(() => had().message, () => had().run);
               return (
                 <Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} line={e().line} tick={tick()} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} focusBox={() => input?.focus()} fold={f}>
-                  <Show when={f.open()}>{replyFor(() => had().run, () => e().message === last())}</Show>
+                  <Show when={f.open()}>
+                    <div class="tray-reply">
+                      {replyFor(() => had().message, () => had().run)}
+                      {repliesFor(() => repliesTo(had().message))}
+                      <Show when={answeredBy(had().message)}>{(m) => (
+                        <Show when={m().run!.status !== "running" && !asks(m(), m().run!)}>
+                          <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => replyInTray(props.store, m().run!, m().run!.question?.text || e().text || m().text)}>Reply</Button>
+                        </Show>
+                      )}</Show>
+                    </div>
+                  </Show>
                 </Entry>
               );
             }}
           </Show>
         )}</Index>
         {/* A reply to a button press has no entry of its own. */}
-        <Show when={last()?.chip && reply()}>{(run) => replyFor(run, () => true)}</Show>
+        <Show when={last()?.chip && !entryOf(last()) && reply()}>{(run) => <div class="tray-entry"><div class="tray-reply">{replyFor(() => last()!, run)}</div></div>}</Show>
         <Index each={requested()}>{(m) => <Show when={m().workflow}>{(asked) => <WorkflowLine store={props.store} nav={props.nav} id={m().id} asked={asked()} />}</Show>}</Index>
       </div>
       <Show when={!phone() && linesOutsideJournal(page()?.body || "")}>{(n) => (
@@ -654,14 +737,14 @@ export function DayTray(props: {
       <Show when={isToday()}><CaptureConsent store={props.store} focusBox={() => input?.focus()} /><LinksConsent store={props.store} focusBox={() => input?.focus()} /></Show>
       <Show when={!archived()} fallback={<p class="tray-archived muted">This note is archived.</p>}>
         <Show when={cardShown()}>
-          <AnswerCard store={props.store} nav={props.nav} route={props.route ?? (() => "today")} onClose={() => { hideAnswer(); setAskMode(false); }} onOpen={(id) => { hideAnswer(); setAskMode(false); props.nav.aiThread?.(id); }} focusBox={() => input?.focus()} line={!!sealedText() && !boxAsks()} said={!!sealedText()} typed={!!draft().trim()} />
+          <AnswerCard store={props.store} nav={props.nav} route={props.route ?? (() => "today")} thread={boxThread() ?? props.store.ai.thread} lead={leadOf} onNew={() => { hideAnswer(); setAskMode(true); }} onClose={leaveAsk} onOpen={(id) => { hideAnswer(); setAskMode(false); props.nav.aiThread?.(id); }} focusBox={() => input?.focus()} line={!!sealedText() && !boxAsks()} said={!!sealedText()} typed={!!draft().trim()} />
         </Show>
         <TextSent id={sentId} shown={boxLine()} />
         {/* Its own Suspense, or the screen and the box's focus go while the line's code loads. */}
         <Suspense><Show when={landed()}>{(made) => <LandedLine store={props.store} nav={props.nav} landed={made()} onClose={closeLanded} focusBox={() => input.focus()} ref={watchHeight} />}</Show></Suspense>
         <Composer describedby={sentId} voice={personKey(store()) ?? ""} placeholder={answering()?.placeholder ?? (asking() ? askPlaceholder() : placeholder())} label={answering()?.label ?? (isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`)}
           ref={(el) => { input = el; watchHeight(el); el.dataset.untyped = ""; el.addEventListener("input", () => { delete el.dataset.untyped; }); el.addEventListener("focus", () => setFocused(true)); el.addEventListener("blur", () => setFocused(false)); }}
-          onStart={() => { said = boxLine(); }} onSend={(text) => { input.dataset.untyped = ""; return answering()?.send(text) ?? run(text); }} text={answering() ? box().answer : box().text} onChange={change} onTab={cycle}
+          onStart={() => { said = boxLine(); }} onSend={(text) => { input.dataset.untyped = ""; return answering()?.send(text) ?? run(text); }} text={answering() ? answering()!.text ?? box().answer : box().text} onChange={change} onTab={cycle}
           reading={<Show when={read()}>{(r) => (
             <div class="tray-reading" ref={(el) => { keepHeight(el, picked); watchHeight(el); }}>
               <div class="composer-chips">
@@ -675,18 +758,18 @@ export function DayTray(props: {
               )}</Show>
             </div>
           )}</Show>}
-          onEscape={landed() ? () => closeLanded() : asking() || answerShown() ? () => { setAskMode(false); hideAnswer(); } : answering()?.cancel}
+          onEscape={landed() ? () => closeLanded() : asking() || answerShown() ? leaveAsk : answering()?.cancel}
           pieces={pieces()} onAdd={answering() ? undefined : addPieces} onRemove={removePiece}
           links={links()} onLink={answering() ? undefined : addLink} savedOn={(url) => import("../saved").then((m) => m.savedBefore(props.store, url))}
           context={answering() && (<>
-            <p>{answering()!.question}</p>
+            <p>{answering()!.question}<Show when={answering()!.error?.()}>{(error) => <span class="tray-unsent" role="alert">{error()}</span>}</Show></p>
             <IconButton label="Stop answering" size="sm" onClick={() => { answering()?.cancel(); input.focus(); }}><X size={16} /></IconButton>
           </>)}
           tools={<>
             <Show when={!answering()}><FileTools attach={(files) => { if (files.length) addPieces(files); input.focus(); }} /></Show>
             {/* The ask entry, in place of the round button that floated over the box. */}
             <Show when={aiOn() && !answering() && !hasPieces()}>
-              <IconButton label="Ask AI" title={withKeys("Ask AI", "ask")} class="composer-tool" pressed={asking()} onClick={() => { setAskMode(!asking()); input.focus(); }}><MessageSquare size={18} aria-hidden="true" /></IconButton>
+              <IconButton label="Ask AI" title={withKeys("Ask AI", "ask")} class="composer-tool" pressed={asking()} onClick={() => { if (asking()) leaveAsk(); else setAskMode(true); input.focus(); }}><MessageSquare size={18} aria-hidden="true" /></IconButton>
             </Show>
           </>} />
       </Show>
@@ -838,6 +921,8 @@ type Summary = { text: string; step?: string; error?: boolean };
 // while folded.
 interface Fold {
   open: () => boolean;
+  // To the card in Needs you that shows its question in its place.
+  lead: () => (() => void) | undefined;
   toggle: () => void;
   summary: () => Summary;
   undo: () => { label: string; run: () => Promise<void> } | null;
@@ -950,20 +1035,22 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
       <Show when={m()?.workflow}>{(asked) => <WorkflowLine store={props.store} nav={props.nav} id={m()!.id} asked={asked()} />}</Show>
       <Show when={props.fold}>{(f) => (
         <p class="tray-ai">
-          <button type="button" class="tray-ai-toggle" classList={{ error: !!f().summary().error }} aria-expanded={f().open()} onClick={(e) => {
+          <button type="button" class="tray-ai-toggle" classList={{ error: !!f().summary().error }} aria-expanded={f().lead() ? undefined : f().open()} onClick={(e) => {
+            const lead = f().lead();
+            if (lead) return lead();
             f().toggle();
             // The log scrolls in its own box; an opened reply below its edge comes into view.
             const entry = e.currentTarget.closest(".tray-entry");
             if (f().open()) requestAnimationFrame(() => entry?.scrollIntoView?.({ block: "nearest" }));
           }}>
             <Show when={f().open()} fallback={<><span class="sr-only">Reply to {fmtTimeOfDay(props.anchor, store().timeFormat)}: </span>
-              <Show when={f().summary().step} fallback={f().summary().text}>{(step) => (
+              <Show when={f().summary().step} fallback={f().lead() ? "Question in Needs you" : f().summary().text}>{(step) => (
                 <><span class="sr-only">{f().summary().text}</span><span class="tray-ai-step" aria-hidden="true" title={step()}>{step()}</span></>
               )}</Show>
             </>}>
               Hide<span class="sr-only"> reply to {fmtTimeOfDay(props.anchor, store().timeFormat)}</span>
             </Show>
-            <ChevronDown size={14} aria-hidden="true" />
+            <Show when={!f().lead()} fallback={<ArrowRight size={14} aria-hidden="true" />}><ChevronDown size={14} aria-hidden="true" /></Show>
           </button>
           <Show when={!f().open() && f().undo()}>{(undo) => (
             <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => void undo().run()}>{undo().label}</Button>
