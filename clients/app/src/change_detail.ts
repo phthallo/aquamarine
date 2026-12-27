@@ -109,7 +109,7 @@ function fieldChange(store: Store | undefined, before: Task | CalendarEvent | un
 }
 
 // Where a change came from, and what the app never shows.
-const UNSHOWN = new Set(["id", "source_anchor", "confirm", "anyway", "series_id"]);
+const UNSHOWN = new Set(["id", "source_anchor", "differs_from", "confirm", "anyway", "series_id"]);
 
 const shownFields = (args: Record<string, unknown>) => Object.entries(args).filter(([key]) => !UNSHOWN.has(key));
 

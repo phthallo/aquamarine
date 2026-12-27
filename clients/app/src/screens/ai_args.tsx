@@ -75,7 +75,7 @@ function taskLine(action: AiAction, store: Store | undefined) {
 // the summary names, where a change came from, and the versions of the note
 // and cards it was made from. What `confirm` skips is the change's wait
 // reason. The words a line is suggested from are under the change's name.
-const UNLISTED = new Set(["parent_id", "page_id", "note_id", "source_anchor", "source_text", "confirm", "confirm_takedown", "version", "card_versions"]);
+const UNLISTED = new Set(["differs_from", "parent_id", "page_id", "note_id", "source_anchor", "source_text", "confirm", "confirm_takedown", "version", "card_versions"]);
 // The summary names the record, and the domain that a note goes to.
 const hidden = (key: string, value: unknown, tool: string) => key === "id" || (tool in CORE && (UNLISTED.has(key) || (key === "domain_id" && !!value)));
 
