@@ -1169,8 +1169,7 @@ fn late_comment(env: &Env) -> Outcome {
     let made =
         "UPDATE tasks SET created_at = created_at - interval '40 days' WHERE account_id = $1";
     env.exec(sqlx::query(made).bind(ws.account_id))?;
-    // The job fails later on, in `signups::clean_up`.
-    let _ = run_job(env, "SessionCleanupJob", json!({}));
+    run_job(env, "SessionCleanupJob", json!({}))?;
     services.change(|w| w.issues = vec![issue(5, &stamp(0))]);
     run(&services, &ws, &morning, adds("Answer the comment"))?;
     if tasks()? != 1 || !services.told().contains("which is still open") {
@@ -1179,7 +1178,7 @@ fn late_comment(env: &Env) -> Outcome {
     let done = "UPDATE tasks SET status = 'done', completed_at = now() WHERE account_id = $1";
     env.exec(sqlx::query(done).bind(ws.account_id))?;
     env.exec(sqlx::query(later).bind(ws.account_id))?;
-    let _ = run_job(env, "SessionCleanupJob", json!({}));
+    run_job(env, "SessionCleanupJob", json!({}))?;
     match count(
         &ws,
         "SELECT count(*) FROM handled_items WHERE account_id = $1",

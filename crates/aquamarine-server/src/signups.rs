@@ -17,8 +17,6 @@ pub(crate) const NOTE_MAX: usize = 500;
 const PENDING_MAX: i64 = 200;
 pub(crate) const PENDING_LIFETIME: TimeDelta = TimeDelta::days(90);
 pub(crate) const APPROVED_LIFETIME: TimeDelta = TimeDelta::days(30);
-/// Identities with no user and nothing else are deleted after this.
-pub(crate) const USERLESS_LIFETIME: TimeDelta = TimeDelta::days(30);
 
 const SETTING: &str = "signups";
 
@@ -248,8 +246,7 @@ pub(crate) async fn forget(conn: &mut PgConnection, email: &str) -> Result<(), s
     Ok(())
 }
 
-/// The clean-up job's part: old requests, and identities that never made
-/// an account and hold nothing else.
+/// The clean-up job's part: old requests.
 pub(crate) async fn clean_up(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> {
     let now = time::now();
     sqlx::query("DELETE FROM access_requests WHERE approved_at IS NULL AND created_at < $1")
@@ -260,19 +257,6 @@ pub(crate) async fn clean_up(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> {
         .bind(now - APPROVED_LIFETIME)
         .execute(pool)
         .await?;
-    sqlx::query(
-        "DELETE FROM identities i WHERE i.created_at < $1 \
-         AND NOT EXISTS (SELECT 1 FROM users WHERE identity_id = i.id) \
-         AND NOT EXISTS (SELECT 1 FROM sessions WHERE identity_id = i.id) \
-         AND NOT EXISTS (SELECT 1 FROM magic_links WHERE identity_id = i.id) \
-         AND NOT EXISTS (SELECT 1 FROM pending_sign_ins WHERE identity_id = i.id) \
-         AND NOT EXISTS (SELECT 1 FROM passkeys WHERE identity_id = i.id) \
-         AND NOT EXISTS (SELECT 1 FROM identity_keys WHERE identity_id = i.id) \
-         AND NOT EXISTS (SELECT 1 FROM identity_key_signatures WHERE identity_id = i.id)",
-    )
-    .bind(now - USERLESS_LIFETIME)
-    .execute(pool)
-    .await?;
     Ok(())
 }
 
