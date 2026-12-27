@@ -554,6 +554,16 @@ export interface AdminStats {
   retention_week_4: { cohort: number; retained: number } | null;
   sealed_workspaces: number;
   consent: { granted: number; declined: number; unasked: number };
+  // Missing from a server older than the app.
+  recurring?: RecurringJob[];
+}
+
+export interface RecurringJob {
+  name: string;
+  last_succeeded_at: string | null;
+  // How the last try failed, or null when it worked.
+  last_failure: "error" | "timeout" | "panic" | "interrupted" | null;
+  stopped: boolean;
 }
 
 // GET /admin/signups: requests waiting come first.

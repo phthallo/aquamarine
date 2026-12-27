@@ -72,8 +72,9 @@ or run to write this update.
 - Operators (the addresses in `AQUAMARINE_OPERATOR_EMAILS`) get a Server
   stats page (`/admin`, from the palette and Settings, About) with nightly
   counts, scrubbed crash reports from people who agreed to send them,
-  access requests, and the homepage's "Notify me" list. Everyone else gets
-  a 404 for those routes.
+  access requests, the homepage's "Notify me" list, and the server's
+  recurring jobs. A notification tells them when one of those stops working
+  and when it works again. Everyone else gets a 404 for those routes.
 - Onboarding in the client: "Welcome" (what the workspace is for and the
   usual hours), an optional AI model, four questions about the person (one
   per screen), "Appearance" and "Projects", through `/api/v1/onboarding`. A

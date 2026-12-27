@@ -71,6 +71,10 @@ pub(crate) const WORKFLOW_NOTICE: &str = "workflow_notice";
 /// A workflow was paused because its runs kept failing (`workflows`).
 pub(crate) const WORKFLOW_PAUSED: &str = "workflow_paused";
 
+/// A recurring job of the server stopped or works again; sent to the
+/// operators (`crate::recurring_watch`).
+pub(crate) const RECURRING_JOB: &str = "recurring_job";
+
 /// What a notification for one member says.
 pub(crate) struct ForMember<'a> {
     pub(crate) account: Uuid,

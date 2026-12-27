@@ -255,24 +255,29 @@ fn runner_bin() -> Result<PathBuf, String> {
     if let Ok(bin) = std::env::var("CONTRACT_RUNNER_BIN") {
         return Ok(bin.into());
     }
+    built("aquamarine-runner")
+}
+
+/// The program `name` in this suite's target directory.
+pub(super) fn built(name: &str) -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let bin = exe
         .parent()
         .and_then(|deps| deps.parent())
-        .map(|dir| dir.join("aquamarine-runner"))
+        .map(|dir| dir.join(name))
         .ok_or("no target directory")?;
     if bin.exists() {
         Ok(bin)
     } else {
         Err(format!(
-            "{} is missing: run `cargo build -p aquamarine-runner` first",
+            "{} is missing: run `cargo build -p {name}` first",
             bin.display()
         ))
     }
 }
 
 /// Kills the process when the case ends, however it ends.
-struct Process(Child);
+pub(super) struct Process(pub(super) Child);
 
 impl Drop for Process {
     fn drop(&mut self) {
@@ -281,7 +286,7 @@ impl Drop for Process {
     }
 }
 
-fn wait_for<T>(
+pub(super) fn wait_for<T>(
     what: &str,
     mut found: impl FnMut() -> Result<Option<T>, String>,
 ) -> Result<T, String> {

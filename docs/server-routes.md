@@ -1672,6 +1672,38 @@ The queue:
   processes (`queue_recurring_runs`), and a slot missed while the server was
   down is not run later. Production runs all four tasks; development runs
   `SyncAllJob` every 5 minutes; other environments run none.
+- Each recurring job has a row in `queue_recurring_tasks`: when it last
+  succeeded and last failed, and the kind of failure (`error`, `timeout`,
+  `panic`, or `interrupted` when its process died). The error's text stays in
+  `queue_jobs.last_error`.
+- A recurring job has stopped when a server has run for two of its intervals
+  plus its time limit, and at least an hour, without it succeeding
+  (`recurring_watch.rs`): AI runs can hold every worker thread for a while,
+  which makes the jobs late, not broken. A job with no success stored yet counts from when it was first seen. Each check
+  adds the time since the last one by Postgres's clock, at most 2 minutes, so
+  time with no server running and a clock that was set don't count, and a
+  restart doesn't start the count over. A retry counts by how it ends. A job
+  that the environment doesn't run has no row.
+- The check runs at start and each minute in every server process, as a loop
+  of its own and not a job. Processes take turns by an advisory lock, and the
+  notices are sent in the transaction that records them, so each is sent
+  once. The operators (`auth::operator`) get one when a job stops and one
+  when it works again, in the workspace they joined first. Jobs that stop in
+  the same check share one notice, which counts them, as do jobs that work
+  again. Each job is logged too, and only logged when no operator has an
+  account.
+- Postgres ends each wait for a lock after 5 seconds (`lock_timeout`), in the
+  check and where a job's end is recorded, so a server that froze with a lock
+  can't use up the connections or worker threads of another. A check that
+  gave up runs again a minute later; a job's end that wasn't recorded is
+  logged and lost.
+- Limit of the check: it tells nobody while no server runs or the database
+  can't be reached. A check that fails, or runs longer than 30 seconds, is
+  logged as "could not check whether the recurring jobs work". Watch `/up`
+  from another machine to hear of a server that is down. A job that catches
+  an error and carries on, as `DailyReportJob` does for one workspace, counts
+  as a success. `SyncAllJob` and the two report jobs only queue the syncs and
+  the mails, so their success doesn't mean that those worked. The daily file sweep (`sweep_files`) isn't a job.
 
 Mail:
 
@@ -2762,13 +2794,18 @@ Unit tests in `routes/rates.rs` read the ECB file.
 Cases: `diagnostics/admin-hidden-from-other-people`,
 `diagnostics/consent-set-by-the-app-only`,
 `diagnostics/crash-reports-need-consent`,
-`diagnostics/crash-reports-are-scrubbed`. The contract server has no
-operators, so the operator answers are covered by unit tests in
-`routes/admin.rs` only. `PATCH /me` takes `diagnostics_consent`
+`diagnostics/crash-reports-are-scrubbed`,
+`recurring/operators-are-told-once`,
+`recurring/downtime-and-clocks-raise-nothing`,
+`recurring/failures-keep-only-their-kind`,
+`recurring/without-operators-only-the-log-says-so`,
+`recurring/locks-of-another-server-hold-nothing`. The contract server has no
+operators, so the `recurring` cases start servers of their own, and the other
+operator answers are covered by unit tests in `routes/admin.rs` only. `PATCH /me` takes `diagnostics_consent`
 (`granted` or `declined`) from an app session only, and `GET /me` answers it
 with `operator`. See `docs/privacy-model.md`, section 5.
 
-- [x] GET /api/v1/admin/stats?days= (operators only, 404 otherwise; scoped tokens get 403; `no-store`)
+- [x] GET /api/v1/admin/stats?days= (operators only, 404 otherwise; scoped tokens get 403; `no-store`; `recurring` lists the recurring jobs with `name`, `last_succeeded_at`, `last_failure` (how the last try failed, null when it worked) and `stopped`)
 - [x] GET /api/v1/admin/crashes (crash groups of the last 30 days, by fingerprint)
 - [x] GET /api/v1/admin/crashes/:fingerprint (the newest report of a group)
 - [x] GET /api/v1/admin/signups (whether sign-ups are open, and the requests for an account; operators only)

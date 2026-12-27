@@ -4,12 +4,13 @@ import { mountScreen } from "../solid";
 import "../styles/server_stats.css";
 import { Segmented } from "~/ui/segmented";
 import { Button } from "~/ui/button";
-import { fmtDay } from "../format";
+import { fmtDay, fmtRelative } from "../format";
 import { ApiError } from "../api";
 import { LaunchListGroup } from "./server_stats_launch";
 import { AccessRequests, SignupsSwitch, useSignups } from "./server_stats_requests";
 import { Crashes } from "./server_stats_crashes";
-import type { AdminStats } from "../types";
+import { Row } from "./settings/row";
+import type { AdminStats, RecurringJob } from "../types";
 
 // Server stats, for the people who run this server
 // (AQUAMARINE_OPERATOR_EMAILS): counts and scrubbed crash reports only. A
@@ -89,6 +90,34 @@ function Platforms(props: { stats: AdminStats }) {
   );
 }
 
+const LAST_TRY = {
+  error: "last try ended with an error",
+  timeout: "last try took too long",
+  panic: "last try crashed",
+  interrupted: "last try was cut off when the server stopped",
+};
+
+function jobHint(job: RecurringJob) {
+  const worked = job.last_succeeded_at ? `Last worked ${fmtRelative(job.last_succeeded_at)}` : "No success recorded yet";
+  return job.stopped && job.last_failure ? `${worked}, ${LAST_TRY[job.last_failure]}` : worked;
+}
+
+function RecurringJobs(props: { jobs: RecurringJob[] }) {
+  const stopped = () => props.jobs.filter((j) => j.stopped);
+  return (
+    <Show when={props.jobs.length}>
+      <div class="group">
+        <h2>Recurring jobs</h2>
+        <For each={[...stopped(), ...props.jobs.filter((j) => !j.stopped)]}>{(job) => (
+          <Row label={job.name} hint={jobHint(job)}>
+            <Show when={job.stopped}><span class="chip danger">Stopped</span></Show>
+          </Row>
+        )}</For>
+      </div>
+    </Show>
+  );
+}
+
 // Requests to act on first, then the numbers, then the settings.
 function ServerStats(props: { store: Store }) {
   const [range, setRange] = createSignal<Range>("30");
@@ -120,6 +149,7 @@ function ServerStats(props: { store: Store }) {
             </Show>
           </div>
           <Crashes store={props.store} consent={stats.error ? undefined : stats()?.consent} />
+          <Show when={!stats.error && stats()}>{(s) => <RecurringJobs jobs={s().recurring ?? []} />}</Show>
           <SignupsSwitch signups={signups} />
           <LaunchListGroup store={props.store} />
         </div>

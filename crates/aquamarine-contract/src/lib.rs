@@ -144,6 +144,30 @@ impl Env {
         }))
     }
 
+    /// The server at `base` with its own database `name` on this one's
+    /// Postgres, for a case that starts servers itself.
+    pub fn beside(&self, base: &str, name: &str) -> Result<Env, String> {
+        let options = (*self.pool.connect_options()).clone().database(name);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
+        let pool = rt
+            .block_on(
+                PgPoolOptions::new()
+                    .max_connections(2)
+                    .connect_with(options),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(Env {
+            base: base.to_string(),
+            pool,
+            rt,
+            agent: self.agent.clone(),
+            fixtures: self.fixtures.clone(),
+        })
+    }
+
     pub fn exec(&self, query: Query<'_, Postgres, PgArguments>) -> Result<u64, String> {
         self.rt
             .block_on(query.execute(&self.pool))

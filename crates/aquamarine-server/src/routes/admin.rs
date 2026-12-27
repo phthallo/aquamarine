@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use crate::auth::{Controller, Rule, Signed};
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, instance_stats, launch_signups, signups};
+use crate::{ApiError, AppState, instance_stats, launch_signups, recurring_watch, signups};
 
 pub struct AdminController;
 
@@ -72,7 +72,8 @@ struct Range {
 }
 
 /// `GET /admin/stats?days=30`: one entry per day, oldest first, plus
-/// totals over the range. `days` is 1 to 3650; leave it out for 30.
+/// totals over the range, and how the recurring jobs do now. `days` is 1 to
+/// 3650; leave it out for 30.
 async fn stats(
     ctx: Signed<AdminController>,
     State(state): State<AppState>,
@@ -139,6 +140,7 @@ async fn stats(
             "declined": latest_n("consent_declined")?,
             "unasked": latest_n("consent_unasked")?,
         },
+        "recurring": recurring_watch::list(&mut conn).await?,
     })))
 }
 

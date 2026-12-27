@@ -44,6 +44,7 @@ mod presence;
 mod projects;
 mod published;
 mod push;
+mod recurring;
 mod repeated_creates;
 mod reports;
 mod research;
@@ -131,6 +132,7 @@ pub fn all() -> Vec<Case> {
         mcp::CASES,
         sync::CASES,
         diagnostics::CASES,
+        recurring::CASES,
         notifications::CASES,
         push::CASES,
         web::CASES,

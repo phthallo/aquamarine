@@ -162,6 +162,8 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Project.** A named group of tasks with a colour, other names and an optional capture keyword. See [projects](tasks/projects.md).
 
+**Recurring job.** Work the server does by itself at fixed times, such as the daily clean-up. The people who run the server are told when one stops ([notices for operators](shell/notifications.md#notices-for-operators)).
+
 **Routine, routine run.** A routine is an ordered list of steps for a recurring part of the day; a run is one pass through its steps. See [routines](routines/routines.md) and [routine runs](routines/routine-runs.md).
 
 **Workflow, workflow run.** A workflow is a job a member sets up for themselves on the "Workflows and agents" screen. It starts only when the member runs it, at a time on chosen days, every few hours, or when a record changes, and it either follows written instructions with the AI or runs one tool with no AI. A workflow run is one pass of it. Runs happen on the server with nobody watching. See [workflows](workflows.md).
