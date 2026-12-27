@@ -6245,10 +6245,10 @@ fn instructions_and_memory(env: &Env) -> Outcome {
         };
         let first = sent(0)?;
         let system = first["messages"][0]["content"].as_str().unwrap_or_default();
-        let kept: String = remembered.chars().take(2_000).collect();
+        let kept: String = remembered.chars().take(1_500).collect();
         if !system.contains("Answer in French.")
             || !system.contains("<about_me>\nI live in Sydney.\n</about_me>")
-            || !system.contains(&format!("<memory>\n{kept}\n</memory>"))
+            || !system.contains(&format!("<memory>\n{kept}\n"))
         {
             return Err(format!(
                 "system prompt: {}",
@@ -6309,6 +6309,7 @@ fn instructions_and_memory(env: &Env) -> Outcome {
         if !system.contains("Answer in French.")
             || !system.contains("I live in Sydney.")
             || system.contains("</memory>")
+            || shared["messages"].to_string().contains("likes tea")
         {
             return Err(format!(
                 "shared workspace prompt: {}",

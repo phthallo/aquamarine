@@ -42,7 +42,7 @@ It is the card of a question that a workflow asked, with "Reply", which opens a 
 
 - **An answer** is added at the end, as the member wrote it: as a paragraph, or in the "Memory" note as "- Evening swim: The quiet". Nothing that is there is changed or cut. "Saved to <place>" with "Undo" shows until Today is left. No other question follows it.
 - **Undo** takes the line out again, and a note that was made for it, and the question waits as before. When the line was edited meanwhile: "The answer was edited since, so change it where it is."
-- **No room.** When the "Memory" note would pass the 2,000 characters that the AI reads, or "About me" its limit, the card says "Not saved. Your Memory note is full." with "Open it", and keeps the answer in its field, on every device, until the question goes.
+- **No room.** When the "Memory" note would pass 2,000 characters, the most that goes whole with every request, or "About me" its limit, the card says "Not saved. Your Memory note is full." with "Open it", and keeps the answer in its field, on every device, until the question goes.
 - **The question went meanwhile.** When what is typed in the field was not saved and the question goes, the card stays with the words and the reason, "This question no longer waits for an answer." or what the server said to "Send", and has "Discard" in place of "Send" and "Cancel". It counts in Needs you on this device only.
 - **Dismiss** is as for any question. One left for seven days goes and counts as dismissed, also one whose answer had no room.
 

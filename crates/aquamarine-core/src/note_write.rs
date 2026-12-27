@@ -68,7 +68,7 @@ fn fence_closes(line: &str, mark: char, length: usize) -> bool {
 
 /// Which lines are inside code fences. A fence that never closes hides
 /// nothing, as `headings` reads it.
-fn code_lines(lines: &[&str]) -> Vec<bool> {
+pub(crate) fn code_lines(lines: &[&str]) -> Vec<bool> {
     let mut code = vec![false; lines.len()];
     let mut i = 0;
     while i < lines.len() {

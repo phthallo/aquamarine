@@ -22,7 +22,7 @@ export CONTRACT_DATABASE_URL=postgres://aquamarine:aquamarine@127.0.0.1:54329/aq
 export AQUAMARINE_SCENARIO_KIND=anthropic   # or openai
 export AQUAMARINE_SCENARIO_MODEL=...
 read -rs AQUAMARINE_SCENARIO_KEY && export AQUAMARINE_SCENARIO_KEY
-cargo run -p aquamarine-contract --bin scenarios -- --limit 40 --times 3 --save before.json
+cargo run -p aquamarine-contract --bin scenarios -- --limit 60 --times 3 --save before.json
 ```
 
 `AQUAMARINE_SCENARIO_URL` is the address of another provider with the same
@@ -32,8 +32,8 @@ address is used.
 - `--limit` is the most runs to start and is required. A run is one message
   or one start of a workflow, of at most 10 model turns. The runner stops
   before the try that would pass the limit.
-- `--times` is how often each scenario is tried, 3 without it. All 13
-  scenarios once are 14 runs, because one of them runs twice.
+- `--times` is how often each scenario is tried, 3 without it. All 19
+  scenarios once are 20 runs, because one of them runs twice.
 - `--save` writes the report to a new file, again after each try, so a runner
   that is stopped keeps the results it has. `--compare before.json` shows what
   got better or worse since that report, the errors, and which scenario's
@@ -43,6 +43,8 @@ address is used.
 
 The table has the passes of each scenario's tries, the mean steps (answers of
 the model) and tokens (cached ones included), and how often each check failed.
+Below it, each rule that a scenario's checks name has how many tries followed
+it, and `--compare` shows that count for both reports.
 A try that the provider or the server ended, such as one with a refused key,
 counts under `errors` and not as a try. The exit status says only whether the
 scenarios ran, not whether they passed.
@@ -131,6 +133,11 @@ adds to it with `notes_upsert`, but `max_steps` counts the turns it takes.
 | `"not_called": ["ask_user"]` | None of these tools was called |
 | `"max_steps": 8` | The model answered at most that often |
 | `"free_time": { "name", "from", "to" }` | The task has a time before its due day, between those hours and during no event or other planned task |
+
+A check can also name the rule it is about, as in
+`{ "rule": "No meetings before 10:00", "new_record": { … } }`. A try followed the
+rule when every check with that name passed. The `memory-…` scenarios use it: each
+has a note titled "Memory" that is too long to be sent whole.
 
 `…` is one or more of `is` (the exact value), `has` (all of these texts),
 `has_any` (one of them), `lacks` (none of them), `max_chars`, `max_lines`

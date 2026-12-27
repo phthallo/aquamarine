@@ -4,6 +4,8 @@ import { CORE, keysFor } from "../collection_keys";
 import { anyFilter, passes, typedFilters, type SearchFilters } from "../search_filters";
 import { isNote } from "../page_kind";
 import { isClosed } from "../task_status";
+import { memory_pick } from "../wasm/aquamarine_wasm.js";
+import { wasmLoaded, wasmReady } from "../wasm";
 import { MEMORY_LIMIT, byMatch, byPosition, byRecent, holdsWords } from "./shared";
 import { StoreNotifications } from "./notifications";
 
@@ -13,11 +15,12 @@ const openFirst = (a: Task, b: Task) => Number(isClosed(a)) - Number(isClosed(b)
 
 export abstract class StoreSearch extends StoreNotifications {
   // Asks the AI. Where notes are end-to-end encrypted the server can't read
-  // the note titled "memory", so its text goes with the request; the server
-  // reads it only in a one-member workspace and keeps it until the run ends.
+  // the note titled "memory", so what fits the request goes with it; the
+  // server reads it only in a one-member workspace and keeps it until the run
+  // ends.
   async aiRun(prompt: string, context: AiContext, conversationId?: string, again?: RunAgain) {
-    const memory = await this.sealedMemory().catch(() => undefined);
-    return this.api.aiRun(prompt, memory ? { ...context, memory } : context, conversationId, again);
+    const memory = await this.memoryFor(prompt, context).catch(() => undefined);
+    return this.api.aiRun(prompt, { ...context, ...memory }, conversationId, again);
   }
   get shared() { return this.members.length > 1; }
   // Whether a task is for the signed-in member: theirs, or nobody's. Without
@@ -48,15 +51,39 @@ export abstract class StoreSearch extends StoreNotifications {
     return this.aloneIn.alone;
   }
 
-  // The memory note's text, only where the server can't read it itself.
+  // Picked here with the server's rules, so that no more of a long note than
+  // this leaves the device.
+  private async memoryFor(prompt: string, context: AiContext): Promise<Pick<AiContext, "memory" | "memory_picked"> | undefined> {
+    const body = await this.memoryBody();
+    if (body == null) return undefined;
+    if ([...body].length <= MEMORY_LIMIT) return { memory: body };
+    if (!wasmLoaded()) await wasmReady;
+    const { always, picked } = JSON.parse(memory_pick(body, `${this.titlesIn(context).join("\n")}\n${prompt}`));
+    return { memory: always, ...(picked && { memory_picked: picked }) };
+  }
+  // The titles of the records that a request is about.
+  private titlesIn(context: AiContext) {
+    const { page_id, page_ids = [], task_ids = [], event_ids = [], project_ids = [] } = context;
+    const pages = [...(page_id ? [page_id] : []), ...page_ids].map((id) => this.pages.get(id)?.title);
+    const tasks = task_ids.map((id) => this.tasks.get(id)?.title);
+    const events = event_ids.map((id) => this.eventNow(id)?.title);
+    const projects = project_ids.map((id) => this.projects.get(id)?.name);
+    return [...pages, ...tasks, ...events, ...projects, ...Object.values(context.labels ?? {})].filter(Boolean);
+  }
+  // The start of the memory note for a workflow's run, as the server gives it
+  // one where it can read the note.
   async sealedMemory() {
+    const body = await this.memoryBody();
+    return body == null ? undefined : [...body].slice(0, MEMORY_LIMIT).join("");
+  }
+  // The memory note's text, only where the server can't read it itself.
+  private async memoryBody() {
     if (!(await this.encryptsPages()) || !(await this.alone())) return undefined;
     // A sealed page not opened yet has no title.
     let page = this.pageList.find((p) => (p.title || "").trim().toLowerCase() === "memory");
     if (page && page.body == null && !page.locked) page = await this.loadPage(page.id);
     const body = page?.locked ? null : page?.body;
-    if (!body?.trim()) return undefined;
-    return [...body].slice(0, MEMORY_LIMIT).join("");
+    return body?.trim() ? body : undefined;
   }
 
   // The server's search, with the encrypted bodies it cannot read searched

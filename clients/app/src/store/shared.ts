@@ -55,7 +55,7 @@ const FOLDED = ["workflow_review", "workflow_failed", "workflow_paused"];
 export const notificationRow = (n: Notification) => (FOLDED.includes(n.kind) && n.path ? `${n.kind} ${n.path.replace(/&run=[^&]*/, "")}` : n.id);
 // A scheduled task without a length, as the calendar draws it.
 const BLOCK_MINUTES = 30;
-// The server's `MEMORY_LIMIT`, in code points.
+// `memory::ALWAYS_LIMIT` on the server, in code points.
 export const MEMORY_LIMIT = 2000;
 
 // Without its own length a task takes the workspace default, which the

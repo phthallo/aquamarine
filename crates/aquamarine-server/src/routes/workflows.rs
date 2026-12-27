@@ -4716,14 +4716,16 @@ async fn begin(
         // (`agent::perform`); the prompt keeps what started the run.
         (None, Some(_)) => extra_prompt.clone().unwrap_or_default(),
         (None, None) => {
+            let instructions = row
+                .try_get::<Option<String>, _>("instructions")?
+                .unwrap_or_default();
+            // What started the run comes first: only the start is matched.
+            let request = format!("{}\n{instructions}", extra_prompt.as_deref().unwrap_or(""));
             let mut prompt = agent
                 .as_ref()
-                .map(|a| a.preamble(goals.is_none()))
+                .map(|a| a.preamble(goals.is_none(), &request))
                 .unwrap_or_default();
-            prompt.push_str(
-                &row.try_get::<Option<String>, _>("instructions")?
-                    .unwrap_or_default(),
-            );
+            prompt.push_str(&instructions);
             if let Some(extra) = extra_prompt {
                 prompt.push_str("\n\n");
                 prompt.push_str(&extra);
@@ -4914,7 +4916,7 @@ async fn begin(
     if let Some(steps) = &steps {
         context["steps"] = json!(steps);
         if let Some(agent) = &agent {
-            context["preamble"] = json!(agent.preamble(true));
+            context["preamble"] = json!(agent.preamble(true, &prompt));
         }
     }
     // A run sent outside input reaches only what the token that sent it can,
