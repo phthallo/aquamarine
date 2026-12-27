@@ -948,6 +948,8 @@ export interface WorkflowRecordKind {
   // An extension's collection: its title, then the extension's name in brackets.
   label: string;
   actions: string[];
+  // It has tags to start on. An older server leaves it out.
+  tagged?: boolean;
   sealed: boolean;
   extension_id?: string;
   collection?: string;
@@ -1380,13 +1382,14 @@ export interface WorkflowStart {
   every_hours: number | null;
   // change: "Task", "CalendarEvent", "Page" or "ExtensionRecord".
   on_record: string | null;
-  // change: "created", "updated", "deleted", or "completed" for a task.
+  // change: "created", "updated", "deleted", "completed" for a task, or
+  // "tagged:" and the name of the tag that a record gets.
   on_action: string | null;
   // change on "ExtensionRecord": the extension and its collection.
   extension_id?: string | null;
   collection?: string | null;
-  // Read only: no installed extension declares the collection any more, so
-  // the start starts nothing.
+  // Read only: no installed extension declares the collection any more, or
+  // the tag was deleted, so the start starts nothing.
   missing?: boolean;
 }
 

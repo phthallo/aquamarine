@@ -196,7 +196,8 @@ function startText(store: Store, s: WorkflowReading["start"] | WorkflowStart) {
   if (s.kind === "interval") return s.every_hours === 1 ? "Every hour" : `Every ${s.every_hours} hours`;
   if (s.kind === "change") {
     const record = RECORD_NAMES[s.on_record as keyof typeof RECORD_NAMES];
-    return record ? `When ${record} is ${ACTION_NAMES[s.on_action as keyof typeof ACTION_NAMES]}` : "";
+    const does = s.on_action?.startsWith("tagged:") ? `gets the tag ${s.on_action.slice(7)}` : `is ${ACTION_NAMES[s.on_action as keyof typeof ACTION_NAMES]}`;
+    return record ? `When ${record} ${does}` : "";
   }
   if (s.kind !== "schedule" || !s.days) return "";
   const days = s.days === "daily" ? "Every day" : s.days === "weekdays" ? "Weekdays" : s.days.split(",").map((d) => DAY_NAMES[d] ?? d).join(", ");
