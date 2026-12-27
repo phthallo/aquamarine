@@ -50,6 +50,7 @@
 .needs-question { margin: 0; font-size: var(--text-md); font-weight: 600; overflow-wrap: anywhere; }
 .needs-why { margin: 0; font-size: var(--text-sm); color: var(--ink-2); white-space: pre-wrap; }
 .needs-why.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.needs-card :is(.needs-question, .needs-why) > .link { display: inline; font: inherit; white-space: normal; text-align: start; }
 .needs-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .needs-reply { align-items: center; }
 .needs-reply > .needs-reply-field { flex: 1 1 160px; min-width: 0; }

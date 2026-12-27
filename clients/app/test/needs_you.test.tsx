@@ -228,6 +228,68 @@ describe("Needs you", () => {
     expect(server.state.keepers.g1.earlier[0].text).toBe("Scales first");
   });
 
+  // A question about the member, as `GET /needs` answers it.
+  const aboutMe = (id: string, text: string, options: string[], about: object, unsaved: object | null = null) => ({
+    kind: "question", id, at: "2026-11-03T07:00:00Z", workflow_name: null, capture: false, conversation_id: id,
+    question: { text, options, goal_id: null, about: { ref: "aquamarine/project-p1", title: "Kitchen redo", shared: false, ...about }, unsaved }
+  });
+
+  it("saves an answer about the member with Undo, links what it is about, and starts no run", async () => {
+    const { server, cards, nav, el, store } = await open([], { needs: [aboutMe("q1", "Who is the Kitchen redo for?", ["My parents", "Us"], {})] });
+    const asked = () => cards().find((c) => c.dataset.question === "q1");
+    await vi.waitFor(() => expect(asked()).toBeTruthy());
+    expect(text(asked()!.querySelector(".needs-from"))).toBe("AI asks");
+    expect(asked()!.querySelector(".needs-question")!.textContent).toBe("Who is the Kitchen redo for?");
+    // Named once: in the question, which links it.
+    expect(asked()!.textContent!.split("Kitchen redo")).toHaveLength(2);
+    expect(asked()!.querySelector(".needs-why")).toBeNull();
+    buttonIn(asked()!, "Kitchen redo").click();
+    await vi.waitFor(() => expect(nav.go).toHaveBeenCalledWith("project/p1"));
+    expect([...asked()!.querySelectorAll(".needs-actions button")].map((b) => b.textContent)).toEqual(["My parents", "Us", "Reply", "Dismiss"]);
+    buttonIn(asked()!, "My parents").click();
+    await vi.waitFor(() => expect(asked()).toBeUndefined());
+    expect(server.state.memberAnswers).toEqual({ q1: "My parents" });
+    expect(store.ai.threads.flatMap((t) => t.runs)).toEqual([]);
+    const line = () => [...el.querySelectorAll(".needs-done")].find((d) => d.textContent!.includes("Saved to Kitchen redo"));
+    await vi.waitFor(() => expect(line()).toBeTruthy());
+    buttonIn(line()!, "Undo").click();
+    await vi.waitFor(() => expect(asked()).toBeTruthy());
+    expect(server.state.memberAnswers).toEqual({});
+    expect(line()).toBeUndefined();
+  });
+
+  it("says that others read an answer on a shared record, and names it where the question does not", async () => {
+    const { cards } = await open([], { needs: [aboutMe("q2", "What is it for?", [], { shared: true })] });
+    await vi.waitFor(() => expect([...cards().find((c) => c.dataset.question === "q2")!.querySelectorAll(".needs-why")].map((p) => p.textContent)).toEqual(["About Kitchen redo", "Everyone here can read your answer."]));
+  });
+
+  it("keeps an answer there was no room for in the card", async () => {
+    const { server, cards, nav } = await open([], { needs: [aboutMe("q3", "What do you like about it?", [], { ref: "aquamarine/task-t1", title: "Evening run" })], memoryFull: true });
+    const asked = () => cards().find((c) => c.dataset.question === "q3");
+    await vi.waitFor(() => expect(asked()).toBeTruthy());
+    expect([...asked()!.querySelectorAll(".needs-why")].map((p) => p.textContent)).toEqual(["About Evening run"]);
+    buttonIn(asked()!, "Reply").click();
+    fireEvent.input(asked()!.querySelector("input")!, { target: { value: "The quiet" } });
+    fireEvent.submit(asked()!.querySelector("form")!);
+    await vi.waitFor(() => expect(asked()!.querySelector("[role='alert']")?.textContent).toBe("Not saved. Your Memory note is full. Open it"));
+    expect(asked()!.querySelector("input")!.value).toBe("The quiet");
+    buttonIn(asked()!, "Open it").click();
+    expect(nav.go).toHaveBeenCalledWith("page/m1");
+    server.state.memoryFull = false;
+    fireEvent.submit(asked()!.querySelector("form")!);
+    await vi.waitFor(() => expect(asked()).toBeUndefined());
+    expect(server.state.memberAnswers).toEqual({ q3: "The quiet" });
+  });
+
+  it("shows an answer that another visit could not save, without taking the focus", async () => {
+    const kept = { text: "The quiet", why: "“About me” is full.", page: null };
+    const { cards } = await open([], { needs: [aboutMe("q4", "What do you like about it?", ["The quiet"], { ref: "aquamarine/task-t1", title: "Evening run" }, kept)] });
+    const asked = () => cards().find((c) => c.dataset.question === "q4");
+    await vi.waitFor(() => expect(asked()?.querySelector("input")?.value).toBe("The quiet"));
+    expect(asked()!.querySelector("[role='alert']")!.textContent).toBe("Not saved. “About me” is full.");
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it("moves between cards with J and K from the tab just clicked, and accepts the card in focus with A", async () => {
     const { server, store, tab, cards } = await open();
     await vi.waitFor(() => expect(cards()).toHaveLength(3));

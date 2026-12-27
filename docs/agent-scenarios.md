@@ -32,8 +32,8 @@ address is used.
 - `--limit` is the most runs to start and is required. A run is one message
   or one start of a workflow, of at most 10 model turns. The runner stops
   before the try that would pass the limit.
-- `--times` is how often each scenario is tried, 3 without it. All 12
-  scenarios once are 13 runs, because one of them runs twice.
+- `--times` is how often each scenario is tried, 3 without it. All 13
+  scenarios once are 14 runs, because one of them runs twice.
 - `--save` writes the report to a new file, again after each try, so a runner
   that is stopped keeps the results it has. `--compare before.json` shows what
   got better or worse since that report, the errors, and which scenario's

@@ -416,6 +416,36 @@ describe("AI", () => {
     store.stop();
   });
 
+  it("asks about the person unless they switch it off, and never where notes are encrypted", async () => {
+    const open = async (sealed: boolean, enabled = true) => {
+      const { server, fetch, settings } = aiServer();
+      server.me.user.ai_enabled = settings.ai_enabled = enabled;
+      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+      await store.refresh();
+      const keys = keysFor(store);
+      keys.ready = async () => {};
+      keys.encrypted = () => sealed;
+      const el = await openTab(store, "behaviour");
+      const row = () => [...el.querySelectorAll(".row")].find((r) => r.querySelector("label")?.textContent === "Questions about you")!;
+      return { store, el, row, toggle: () => row().querySelector<HTMLInputElement>('input[role="switch"]')! };
+    };
+    const plain = await open(false);
+    expect([plain.toggle().checked, plain.toggle().disabled]).toEqual([true, false]);
+    expect(plain.row().textContent).toBe("Questions about you");
+    fireEvent.click(plain.toggle());
+    await wait();
+    expect(plain.toggle().checked).toBe(false);
+    expect(plain.store.preferences.questions_about_me).toBe(false);
+    plain.el.remove();
+    const sealed = await open(true);
+    expect([sealed.toggle().checked, sealed.toggle().disabled]).toEqual([false, true]);
+    expect(sealed.row().textContent).toContain("Off because your notes are encrypted.");
+    sealed.el.remove();
+    const off = await open(false, false);
+    expect([off.toggle().checked, off.toggle().disabled]).toEqual([false, true]);
+    off.el.remove();
+  });
+
   it("names each host before sending encrypted notes to AI, and asks again once a decision model adds one", async () => {
     localStorage.clear();
     const provider = { id: "p1", name: "Claude", kind: "anthropic", base_url: null, endpoint: "https://api.anthropic.com", model: "claude-sonnet-5", selected: true, key_set: true, key_hint: "…abcd" };

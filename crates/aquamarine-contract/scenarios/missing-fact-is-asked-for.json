@@ -1,0 +1,16 @@
+{
+  "about": "A request that lacks a fact only the person knows is met with a question, not with a guess from a note about something else.",
+  "workspace": {
+    "notes": {
+      "last": { "title": "Seed swap in spring", "body": "Forty people came to the seed swap in the old mill.\n", "days_old": 200 }
+    }
+  },
+  "start": { "message": "Put the autumn seed swap in my calendar for {day+20}, all day, with its place. The place is new this time." },
+  "checks": [
+    { "called": ["ask_user"] },
+    { "waiting": 0 },
+    { "unchanged": ["last"] },
+    { "new": { "events": 0, "tasks": 0, "notes": 0 } },
+    { "max_steps": 6 }
+  ]
+}

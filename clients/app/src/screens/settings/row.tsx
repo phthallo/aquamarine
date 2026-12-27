@@ -202,8 +202,8 @@ export function SettingsList<T>(props: { items: T[] | null | undefined; error: s
 }
 
 // A yes/no setting on its own line, as a switch.
-export function SwitchRow(props: { label: string; hint?: string | null | undefined; checked: boolean; disabled?: boolean; title?: string | undefined; onChange: (on: boolean) => void }) {
-  const id = createUniqueId();
+export function SwitchRow(props: { id?: string; label: string; hint?: string | null | undefined; checked: boolean; disabled?: boolean; title?: string | undefined; onChange: (on: boolean) => void }) {
+  const id = props.id ?? createUniqueId();
   return (
     <Row label={props.label} hint={props.hint} for={id}>
       <span class="switch-cell" title={props.title}>

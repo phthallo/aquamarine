@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use super::activity::limit_of;
 use super::ai::change_titles::{self, Change};
-use super::ai::{actions, browser, left_off};
+use super::ai::{actions, browser, left_off, member_questions};
 use super::{live, workflow_notices, workflows};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
@@ -354,6 +354,7 @@ async fn index(
     if after.is_none() {
         tidy(&mut conn, ctx.account.id, ctx.user.id, ctx.zone).await?;
     }
+    let of_member = member_questions::waiting(&mut conn, ctx.account.id, ctx.user.id).await?;
     let count = count(&mut conn, ctx.account.id, ctx.user.id, ctx.zone).await?;
     let today = time::today(ctx.zone);
     let changes_awake = awake_sql("changes", "COALESCE(a.ai_run_id, a.burst_id, a.id)", today);
@@ -472,6 +473,10 @@ async fn index(
                 .try_get::<Option<Value>, _>("question")?
                 .unwrap_or_default();
             item["question"] = json!({ "text": asked.get("text"), "options": asked.get("options"), "goal_id": asked.get("goal") });
+            if let Some(about) = of_member.get(&id) {
+                item["question"]["about"] = about.clone();
+                item["question"]["unsaved"] = json!(asked.get("unsaved"));
+            }
             // One the capture box's run asked, which that box answers.
             item["capture"] = json!(asked.get("capture"));
             item["conversation_id"] = json!(

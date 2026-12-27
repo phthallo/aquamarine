@@ -28,7 +28,7 @@ import { nextTask } from "../next_task";
 import { openTwin } from "../task_twin";
 import { listShortcut } from "../shortcuts";
 import { askText, resultCards, stateLine } from "../browser_task";
-import { addLeftOff, agentGroups, asksToAnswer, burstTitle, browserNeeds, cappedWorkflows, cardKey, changeLine, decides, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, inOrder, isTalk, laterDismissed, laterKey, leftOffItems, openQuestions, ownerOf, pausedWorkflows, proposalSets, putBack, putOff, putOffCount, questionToShow, refreshNeeds, PEOPLE, remoteQuestions, setQuestionToShow, setTitle, setTrayAnswering, takeBack, TITLE_OPEN, todayOf, tuning, undoLeftOff, unlessGone, waitingCards, workflowsToStart, type AgentGroup, type AgentRef, type BrowserNeed, type PausedWorkflow, type ToStart } from "../needs";
+import { addLeftOff, agentGroups, asksToAnswer, burstTitle, browserNeeds, cappedWorkflows, cardKey, changeLine, decides, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, inOrder, isTalk, laterDismissed, laterKey, leftOffItems, openQuestions, ownerOf, pausedWorkflows, proposalSets, putBack, putOff, putOffCount, questionToShow, refreshNeeds, PEOPLE, remoteQuestions, setQuestionToShow, setTitle, setTrayAnswering, takeBack, TITLE_OPEN, todayOf, tuning, undoLeftOff, unlessGone, waitingCards, workflowsToStart, type AgentGroup, type AgentRef, type AskedAbout, type BrowserNeed, type PausedWorkflow, type Saved, type ToStart, type Unsaved } from "../needs";
 import { replyInTray } from "../unsent_replies";
 import { tip } from "~/ui/tip";
 import { failingWatches, refreshWatches } from "../web_watches";
@@ -671,8 +671,11 @@ function Waiting(props: NeedsProps) {
   const remoteCard = (id: string) => {
     const q = untrack(remote).find((r) => r.id === id)!;
     const goal = q.question.goal_id;
-    return <Asked store={props.store} id={id} title={q.question.text} from={q.workflow_name ?? "AI"} options={q.question.options} types={!!goal}
+    return <Asked store={props.store} id={id} title={q.question.text} from={q.workflow_name ?? "AI"} options={q.question.options} types={!!goal || !!q.question.about}
+      about={q.question.about} unsaved={q.question.unsaved} go={props.nav}
       answer={async (text) => {
+        // Saved on the record or in the member's memory: it starts no run.
+        if (q.question.about) return (await import("../about_you")).answerAbout(props.store, id, text);
         // Kept with the goal for the next daily check: it starts no run.
         if (goal) {
           await props.store.api.answerGoal(goal, id, text);
@@ -1201,19 +1204,39 @@ function VisitorMessage(props: { text: string }) {
   );
 }
 
+// What an answer did: sent, saved with its Undo, or not saved for want of room.
+type Answered = boolean | Saved | Unsaved;
+
+const openAbout = (store: Store, nav: Pick<Nav, "go">, about: AskedAbout) => attempt(async () => (await import("../about_you")).openAbout(store, nav, about));
+
+// The text with the first `name` in it as a link.
+function Named(props: { text: string; name: string; open: () => void }) {
+  const at = () => props.text.indexOf(props.name);
+  return <Show when={at() >= 0} fallback={props.text}>{props.text.slice(0, at())}<Button variant="link" onClick={props.open}>{props.name}</Button>{props.text.slice(at() + props.name.length)}</Show>;
+}
+
 // A question the AI asked, with its suggested answers as buttons. `id`: the
 // run's that asked it. `types`: Reply opens a field here.
-function Asked(props: { store: Store; id: string; title: string; from: string; options: string[]; answer: (text: string) => Promise<boolean>; open?: (() => void) | undefined; types?: boolean }) {
+function Asked(props: { store: Store; id: string; title: string; from: string; options: string[]; answer: (text: string) => Promise<Answered>; open?: (() => void) | undefined; types?: boolean; about?: AskedAbout | undefined; unsaved?: Unsaved | null | undefined; go?: Pick<Nav, "go"> }) {
   const needs = useNeeds();
   const [ref, primary] = usePrimary(laterKey.question(props.id));
   const [busy, setBusy] = createSignal(false);
-  const [typing, setTyping] = createSignal(false);
+  const [unsaved, setUnsaved] = createSignal(untrack(() => props.unsaved) ?? null);
+  const [typing, setTyping] = createSignal(!!unsaved());
   const questionId = createUniqueId();
   const send = async (text: string) => {
     setBusy(true);
     const said = needs.decided();
-    const { title } = props;
-    try { if (await attempt(() => props.answer(text))) said(`Answered ${quoteTitle(title)}`); } finally { setBusy(false); }
+    const { title, id } = props;
+    const of = needs.card() ?? (needs.compact() ? "compact" : null);
+    try {
+      let done: Answered = false;
+      if (!await attempt(async () => { done = await props.answer(text); })) return;
+      const answered = done as Answered;
+      if (typeof answered === "boolean") return said(`Answered ${quoteTitle(title)}`);
+      if ("why" in answered) return batch(() => { setUnsaved(answered); setTyping(true); });
+      needs.addLine({ key: laterKey.question(id), agent: null, ...answered }, of);
+    } finally { setBusy(false); }
   };
   const dismiss = () => {
     const { store, id, title } = props;
@@ -1224,11 +1247,14 @@ function Asked(props: { store: Store; id: string; title: string; from: string; o
   return (
     <section class="needs-card" data-need data-question={props.id} tabindex="-1" aria-busy={busy()} aria-labelledby={questionId} ref={(el) => { card = el; ref(el); }}>
       <p class="needs-from">{props.from} asks</p>
-      <p class="needs-question" id={questionId}>{props.title}</p>
+      <p class="needs-question" id={questionId}><Show when={props.about} fallback={props.title}>{(about) => <Named text={props.title} name={about().title} open={() => openAbout(props.store, props.go!, about())} />}</Show></p>
+      <Show when={props.about && !props.title.includes(props.about.title)}><p class="needs-why">About <Button variant="link" onClick={() => openAbout(props.store, props.go!, props.about!)}>{props.about!.title}</Button></p></Show>
+      <Show when={props.about?.shared}><p class="needs-why">Everyone here can read your answer.</p></Show>
+      <Show when={unsaved()}>{(full) => <p class="needs-why" role="alert">Not saved. {full().why}<Show when={full().page}>{(page) => <>{" "}<Button variant="link" onClick={() => props.go!.go(`page/${page()}`)}>Open it</Button></>}</Show></p>}</Show>
       <Show when={!typing()} fallback={
         <form class="needs-actions needs-reply" onSubmit={(e) => { e.preventDefault(); const text = String(new FormData(e.currentTarget).get("reply")).trim(); if (text && !busy()) void send(text); }}
           onKeyDown={(e) => { if (e.key !== "Escape") return; e.preventDefault(); e.stopPropagation(); untype(); }}>
-          <TextField class="needs-reply-field"><TextFieldInput name="reply" maxlength="2000" autocomplete="off" aria-label="Reply" ref={(el: HTMLInputElement) => queueMicrotask(() => el.focus())} /></TextField>
+          <TextField class="needs-reply-field"><TextFieldInput name="reply" maxlength="2000" autocomplete="off" aria-label="Reply" value={unsaved()?.text ?? ""} ref={(el: HTMLInputElement) => { if (!props.unsaved) queueMicrotask(() => el.focus()); }} /></TextField>
           <Button type="submit" size="sm" variant="outline" disabled={busy()}>Send</Button>
           <Button variant="ghost" size="sm" onClick={untype}>Cancel</Button>
         </form>
