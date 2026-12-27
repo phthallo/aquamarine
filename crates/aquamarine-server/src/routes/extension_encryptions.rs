@@ -625,6 +625,9 @@ async fn update_once(
         ai::member_questions::forget_text(&mut tx, account).await?;
         super::goal_keeper::collection_encrypted(&mut tx, account, (extension_id, collection))
             .await?;
+        if install.core() && collection == PAGES.table {
+            ai::memory_tidy::forget(&mut tx, account).await?;
+        }
     }
     rewrite_attached(
         &mut tx,

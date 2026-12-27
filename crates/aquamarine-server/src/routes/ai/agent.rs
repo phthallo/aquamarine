@@ -7256,22 +7256,22 @@ pub(crate) async fn alone(conn: &mut PgConnection, account: Uuid) -> Result<bool
         .await
 }
 
-/// The id and body of the active note titled "memory", the newest when
-/// there are several. A sealed note has no readable title, so it is never
+/// The id, body and `edited_at` of the active note titled "memory", the newest
+/// when there are several. A sealed note has no readable title, so it is never
 /// found here.
 pub(crate) async fn memory_note(
     conn: &mut PgConnection,
     account: Uuid,
-) -> Result<Option<(Uuid, String)>, sqlx::Error> {
-    let note: Option<(Uuid, Option<String>)> = sqlx::query_as(
-        "SELECT id, body FROM pages WHERE account_id = $1 AND archived_at IS NULL \
+) -> Result<Option<(Uuid, String, NaiveDateTime)>, sqlx::Error> {
+    let note: Option<(Uuid, Option<String>, NaiveDateTime)> = sqlx::query_as(
+        "SELECT id, body, edited_at FROM pages WHERE account_id = $1 AND archived_at IS NULL \
          AND lower(btrim(title)) = 'memory' \
          ORDER BY updated_at DESC, id LIMIT 1",
     )
     .bind(account)
     .fetch_optional(&mut *conn)
     .await?;
-    Ok(note.map(|(id, body)| (id, body.unwrap_or_default())))
+    Ok(note.map(|(id, body, edited_at)| (id, body.unwrap_or_default(), edited_at)))
 }
 
 /// `user_text`: the prompt, the selection and the records in context.

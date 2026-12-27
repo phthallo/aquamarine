@@ -48,7 +48,7 @@ pub(super) async fn kept(
         let more = context.contains_key(PICKED);
         return Ok(start(sent).map(|kept| Kept { more, ..kept }));
     }
-    let Some((_, body)) = agent::memory_note(conn, account).await? else {
+    let Some((_, body, _)) = agent::memory_note(conn, account).await? else {
         return Ok(None);
     };
     if !picks || params::blank(&body) {
@@ -85,8 +85,8 @@ pub(super) async fn long(
     }
     let note = agent::memory_note(conn, account).await?;
     Ok(note
-        .filter(|(_, body)| memory::is_long(body))
-        .map(|(id, body)| Long::Note(id, body)))
+        .filter(|(_, body, _)| memory::is_long(body))
+        .map(|(id, body, _)| Long::Note(id, body)))
 }
 
 /// The `<memory_sections>` block for a request of `words`. `transcript` is
