@@ -538,7 +538,7 @@ describe("AI on a canvas", () => {
       fireEvent.keyDown(document, { key: "j", ctrlKey: true });
       await vi.waitFor(() => expect(card()?.querySelector(".ai-sealed")).toBeTruthy());
       type(box(), "is this realistic?");
-      await vi.waitFor(() => expect(card()!.querySelector<HTMLElement>(".ai-answer-foot")!.hidden).toBe(false));
+      await vi.waitFor(() => expect(button(card()!, "Open in AI")).toBeTruthy());
       fireEvent.click(button(card()!, "Open in AI"));
       const chat = () => document.querySelector<HTMLElement>(".ai-chat")!;
       await vi.waitFor(() => expect(chat()?.querySelector(".ai-sealed")?.textContent).toBe("Encrypted. The text isn't sent.Send text too"));

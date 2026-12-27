@@ -44,7 +44,7 @@ import { IconButton } from "~/ui/icon-button";
 import { InstructionsDiff } from "~/ui/instructions-diff";
 import { timePassed } from "../event_times";
 import { heldReason, TimePassed } from "~/ui/proposal-row";
-import { CARD, createPlace, flash, placesMoved, questionKey } from "../one_place";
+import { CARD, createPlace, flash, holderOf, isDrawn, placesMoved, questionKey, TALK, talkCards } from "../one_place";
 import { Leads } from "../one_place_links";
 import { ActionArgs, hasDetails } from "./ai_args";
 import { MoreMenu } from "./settings/row";
@@ -162,7 +162,8 @@ function Waiting(props: NeedsProps) {
   const [last, setLast] = createSignal<{ of: string; line: Dismissed; skip?: true; placed?: boolean } | null>(null);
   const host = () => (store(), hostFor(props.store));
   const today = () => (store(), todayOf(props.store));
-  const sets = createMemo(() => (store(), laterDismissed(), proposalSets(props.store)));
+  const inTalk = createMemo(() => new Set(talkCards()(store())));
+  const sets = createMemo(() => (store(), laterDismissed(), proposalSets(props.store).filter((set) => !inTalk().has(cardKey.changes(set)))));
   const held = createMemo(() => (store(), heldSets(props.store)));
   const stuck = () => (store(), stuckTasks(props.store));
   const drafts = () => (store(), followUps(props.store));
@@ -184,7 +185,7 @@ function Waiting(props: NeedsProps) {
     return [...kept, ...now.filter((id) => !kept.includes(id))];
   }, []);
   const deciding = createMemo(() => inOrder(waiting(), order()));
-  const cardKeys = createMemo(() => (store(), waitingCards(props.store, order())));
+  const cardKeys = createMemo(() => (store(), waitingCards(props.store, order()).filter((key) => !inTalk().has(key))));
   const run = createRun(cardKeys);
   const compact = () => !!props.compact;
   const top = createMemo((was: string[]) => (props.compact ? firstCards(cardKeys(), was, props.compact, (key) => holds(key)) : []), [], { equals: (a, b) => a.join("\n") === b.join("\n") });
@@ -194,7 +195,7 @@ function Waiting(props: NeedsProps) {
   // Beside the timeline, a decision has its line as in a run.
   const decidedOn = () => run.card() ?? (compact() ? "compact" : null);
   const statusOnly = createMemo(() => groups().filter((g) => g.agent && !decides(g) && !lined(g)));
-  const asked = () => (store(), openQuestions(props.store));
+  const asked = () => (store(), openQuestions(props.store).filter((run) => !inTalk().has(laterKey.question(run.id))));
   const remote = () => (store(), remoteQuestions(props.store));
   const browsing = () => (store(), browserNeeds(props.store));
   // Those started here stay, as a line that says so, until the tab is left.
@@ -617,10 +618,19 @@ function Waiting(props: NeedsProps) {
     });
   });
 
-  // The question opened from a widget: in view and focused once its card
-  // shows, or the Undo of the line that took its place. One that this device
-  // doesn't hold yet is asked for first.
+  // The question opened from a widget: in view and focused in the open
+  // conversation that has it, or once its card shows, or the Undo of the line
+  // that took its place. One that this device doesn't hold yet is asked for
+  // first.
   const showQuestion = (id: string) => {
+    const talk = holderOf(questionKey(id));
+    if (talk?.rank === TALK && isDrawn(talk.el)) {
+      setQuestionToShow(null);
+      talk.el.scrollIntoView?.({ block: "nearest" });
+      flash(talk.el);
+      (talk.el.querySelector<HTMLElement>("button") ?? talk.el.closest("[data-ai-ui], .today-tray")?.querySelector("textarea"))?.focus({ preventScroll: true });
+      return true;
+    }
     const at = [...list.querySelectorAll<HTMLElement>("[data-question], [data-line]")]
       .find((el) => el.dataset.question === id || el.dataset.line === laterKey.question(id));
     const target = at?.dataset.line ? at.querySelector("button") : at;
@@ -690,7 +700,9 @@ function Waiting(props: NeedsProps) {
         props.store.ai.track(run);
         return true;
       }}
-      open={q.capture ? () => replyInTray(props.store, q, q.question.text) : undefined} />;
+      open={q.capture ? () => replyInTray(props.store, q, q.question.text) : goal || q.workflow_name ? undefined : () => void attempt(async () => {
+        if (await props.store.ai.resumeChat(q.conversation_id)) props.nav.aiThread?.(props.store.ai.chatId!);
+      })} />;
   };
   const browserCard = (id: string) => (
     <Show when={browsing().find((b) => b.id === id)}>{(item) => <BrowserAsk store={props.store} nav={props.nav} item={item()} />}</Show>

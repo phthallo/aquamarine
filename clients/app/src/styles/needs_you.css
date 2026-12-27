@@ -51,6 +51,10 @@
 .needs-why { margin: 0; font-size: var(--text-sm); color: var(--ink-2); white-space: pre-wrap; }
 .needs-why.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
 .needs-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+/* The words of a quiet button that starts a row line up with the text above.
+   The button before one keeps their gap. 1px is the button's border. */
+.needs-card :is(.needs-actions, .uc-foot, .uc-decide, .reply-foot, .tray-question-actions) > [data-variant="ghost"], .needs-run-card .needs-small > [data-variant="ghost"] { margin-inline-start: calc(-1px - var(--btn-pad-sm)); }
+.needs-card :is(.needs-actions, .uc-foot, .uc-decide, .reply-foot, .tray-question-actions) > :has(+ [data-variant="ghost"]), .needs-run-card .needs-small > :has(+ [data-variant="ghost"]) { margin-inline-end: calc(1px + var(--btn-pad-sm)); }
 .needs-reply { align-items: center; }
 .needs-reply > .needs-reply-field { flex: 1 1 160px; min-width: 0; }
 .needs-actions > button { max-width: 100%; height: auto; min-height: var(--btn-h-sm); padding-block: 4px; white-space: normal; overflow-wrap: anywhere; text-align: start; }

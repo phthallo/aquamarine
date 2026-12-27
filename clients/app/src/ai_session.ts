@@ -75,7 +75,8 @@ export interface Thread {
   spot?: CanvasSpot | undefined;
   // The thread's selection was read from a note (Pointed.noteText).
   noteText?: boolean | undefined;
-  // It left the AI chat widget with unsent text, so a card shows it.
+  // It left the AI chat widget, or started anew, with unsent text, so a card
+  // shows it.
   kept?: boolean;
   // Where the text it is about was drawn, for a thread without an anchor.
   place?: Place | undefined;
@@ -656,11 +657,12 @@ export class AiSession {
     this.store.changed();
   }
 
-  // Sends the oldest queued message. One the server would not take goes
-  // back to the front, so the queue waits for the next send.
+  // Sends the oldest queued message, also once the thread is closed. One the
+  // server would not take goes back to the front, so the queue waits for the
+  // next send.
   private async next(thread: Thread) {
     const item = thread.queued.shift();
-    if (!item || !this.threads.includes(thread)) return;
+    if (!item) return;
     if (!(await this.start(thread, item.prompt, item.sent, false))) {
       thread.queued.unshift(item);
       this.store.changed();
@@ -760,6 +762,8 @@ export class AiSession {
         thread.busy = false;
         this.store.changed();
         void this.next(thread);
+        // Its question shows in Needs you, as no conversation here has it.
+        if (!this.threads.includes(thread)) void import("./needs").then((m) => m.refreshNeeds(this.store));
       }
     }
   }
@@ -1221,7 +1225,8 @@ export class AiSession {
     // noteText goes with the context: without it an encrypted note's text is
     // sent without the opt-in.
     const { id, context, noteText, label, kind, also, others: labels, anchor, route, parent, spot, place, hung, unnamed } = thread;
-    const fresh: Thread = { id, runs: [], busy: false, queued: [], error: null, context, noteText, label, kind, also, others: labels, anchor, route, parent, spot, place, hung, unnamed };
+    const fresh: Thread = { id, runs: [], busy: false, queued: [], error: null, context, noteText, label, kind, also, others: labels, anchor, route, parent, spot, place, hung, unnamed, kept: hasDraft(id) };
+    thread.queued = [];
     this.threads = this.threads.map((t) => (t === thread ? fresh : t));
     this.keep();
     this.store.changed();
