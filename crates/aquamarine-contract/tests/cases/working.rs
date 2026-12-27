@@ -196,8 +196,9 @@ fn whole_session(env: &Env) -> Outcome {
     )
 }
 
-/// A conversation's row is titled with its last question, so an earlier
-/// question's change is on it only while the member has yet to decide it.
+/// A conversation's row is titled with its first message and says how its
+/// last run ended, so an earlier run's change is on it only while the member
+/// has yet to decide it.
 fn follow_up(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let earlier = ["rejected", "applied", "failed", "undone", "proposed"];
@@ -217,9 +218,19 @@ fn follow_up(env: &Env) -> Outcome {
             _ => (0, Value::Null),
         };
         let [next, asked] = [next, asked].map(|id| id.to_string());
-        wanted.push(json!([next, asked, 0, 0, 0, 0, proposed, change]));
+        wanted.push(json!([
+            next,
+            asked,
+            "Add a task",
+            0,
+            0,
+            0,
+            0,
+            proposed,
+            change
+        ]));
     }
-    let fields = "id group_id made undone dismissed failed proposed change";
+    let fields = "id group_id title made undone dismissed failed proposed change";
     let fields: Vec<&str> = fields.split(' ').collect();
     expect(rows(&ws, &fields)?, wanted)
 }
