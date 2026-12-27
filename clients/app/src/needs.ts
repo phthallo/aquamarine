@@ -322,7 +322,13 @@ export function openQuestions(store: Store): AiRun[] {
 
 // A question a workflow or agent run asked, which no thread on this device
 // holds; from `GET /needs`. `capture`: the capture box's run asked it.
-export interface RemoteQuestion { id: string; at: string; workflow_name: string | null; capture?: boolean; question: { text: string; options: string[]; goal_id?: string | null }; conversation_id: string }
+export interface RemoteQuestion { id: string; at: string; workflow_name: string | null; capture?: boolean; question: { text: string; options: string[]; goal_id?: string | null; about?: AskedAbout; unsaved?: Unsaved | null }; conversation_id: string }
+
+// The record a question about the member is about, by its link, as others see
+// it too when `shared`. `unsaved`: an answer there was no room for.
+export interface AskedAbout { ref: string; title: string; shared: boolean }
+export interface Unsaved { text: string; why: string; page: string | null }
+export interface Saved { text: string; undo: () => Promise<unknown> }
 
 // A workflow the server paused after 3 failed runs in a row, with its last
 // run's error; `id` is the workflow's, `agent` the agent's that owns it.
@@ -466,6 +472,7 @@ export async function refreshNeeds(store: Store) {
       capped: page.items.filter((i): i is { kind: "capped" } & PausedWorkflow => i.kind === "capped")
     }));
     if (page.snoozed) store.takeSnoozed(page.snoozed);
+    hostFor(store)?.countTray(todayOf(store));
     void store.captureChat.takeAnswers(new Set(remote().items.map((q) => q.id)));
   } catch {
     // Offline or a scoped session: the count leaves these out.

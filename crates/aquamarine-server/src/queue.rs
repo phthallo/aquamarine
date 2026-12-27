@@ -30,6 +30,10 @@ use crate::{jobs, recurring_watch, site, time};
 
 /// Solid Queue's worker `threads: 3` (config/queue.yml).
 const THREADS: usize = 3;
+/// How many of them may look for a question about a member at once. Each hour
+/// queues those together, and each waits for a model, so the rest is kept for
+/// other jobs.
+const LOOKS: i64 = 2;
 /// The first wait of a worker that found no job. Each further one is twice as
 /// long, up to `IDLE_POLL`: the longest a due job waits for a free worker.
 const POLL: Duration = Duration::from_secs(1);
@@ -332,11 +336,15 @@ async fn claim(pool: &PgPool, me: Uuid) -> Result<Option<Claimed>, sqlx::Error> 
         "UPDATE queue_jobs SET claimed_by = $1, claimed_at = $2, heartbeat_at = $2, \
          attempts = attempts + 1 \
          WHERE id = (SELECT id FROM queue_jobs WHERE claimed_at IS NULL AND failed_at IS NULL \
-         AND run_at <= $2 ORDER BY run_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) \
+         AND run_at <= $2 AND (kind <> $3 OR $4 > (SELECT count(*) FROM queue_jobs l \
+           WHERE l.kind = $3 AND l.claimed_at IS NOT NULL)) \
+         ORDER BY run_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) \
          RETURNING id, kind, args, attempts, max_attempts",
     )
     .bind(me)
     .bind(now)
+    .bind(jobs::MEMBER_QUESTION)
+    .bind(LOOKS)
     .fetch_optional(pool)
     .await?;
     row.map(|row| {
@@ -621,6 +629,12 @@ pub(crate) fn recurring(environment: &str) -> Vec<Recurring> {
             "Time limit for browser tasks",
             jobs::BROWSER_DUE,
             Every::Minutes(1),
+        ),
+        (
+            "member_questions",
+            "Search for questions about members",
+            jobs::MEMBER_QUESTIONS_DUE,
+            Every::HourAt(20),
         ),
     ];
     let count = match environment {

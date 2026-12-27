@@ -42,6 +42,7 @@ import { changeRows, noteWords } from "../note_words";
 import { keepText, openText, unstored } from "../stored_text";
 import * as cc from "../collection_crypto";
 import { hostFor, registerHost } from "./hosts";
+import { todayOf } from "../needs";
 import { parseExtRoute } from "../ext_routes";
 import { leaves, normalizeLayout } from "../layout";
 import { keptView, keptViews, keptViewsKey } from "./kept_views";
@@ -216,7 +217,7 @@ export interface PeopleProposal { extensionId: string; id: string; question: str
 // What the person said to an extension's tray rows in this workspace, kept
 // by the host so the extension can't ask past it: `notNow` counts "Not now"
 // in a row, and the row stays hidden for the day it was pressed.
-interface TrayAnswers { notNow: number; stopped: boolean; hidden: { id: string; on: string } | null }
+interface TrayAnswers { notNow: number; stopped: boolean; hidden: { id: string; on: string } | null; days: string[] }
 const TRAY_NOT_NOW_LIMIT = 2;
 type StatePart = "state" | "sealed" | "tray";
 
@@ -1529,14 +1530,14 @@ export class ExtensionHost extends EventTarget {
       text: str(d.text, "tray row text").slice(0, 200),
       placeholder: typeof d.placeholder === "string" ? d.placeholder.slice(0, 80) : ""
     };
-    if (d.solo !== true) {
-      ext.tray = offer;
-      return this.changed();
-    }
-    void this.store.alone().then((alone) => {
-      if (!alone || this.running.get(ext.manifest.id) !== ext) return;
+    const show = () => {
       ext.tray = offer;
       this.changed();
+      this.countTray(todayOf(this.store));
+    };
+    if (d.solo !== true) return show();
+    void this.store.alone().then((alone) => {
+      if (alone && this.running.get(ext.manifest.id) === ext) show();
     });
   }
 
@@ -1549,7 +1550,8 @@ export class ExtensionHost extends EventTarget {
     return {
       notNow: Number(saved.notNow) || 0,
       stopped: saved.stopped === true,
-      hidden: typeof hidden?.id === "string" && typeof hidden.on === "string" ? { id: hidden.id, on: hidden.on } : null
+      hidden: typeof hidden?.id === "string" && typeof hidden.on === "string" ? { id: hidden.id, on: hidden.on } : null,
+      days: Array.isArray(saved.days) ? saved.days.filter((d) => typeof d === "string") : []
     };
   }
 
@@ -1569,6 +1571,14 @@ export class ExtensionHost extends EventTarget {
       if (answers.hidden?.id === offer.id && answers.hidden.on === today) return [];
       return [offer];
     });
+  }
+
+  // Keeps the last days on which an extension's row showed, which the server
+  // counts before the AI asks something (routes/ai/member_questions.rs).
+  countTray(today: string) {
+    for (const { extensionId } of this.trayRows(today)) {
+      if (!this.trayAnswers(extensionId)!.days.includes(today)) this.saveTrayAnswers(extensionId, (a) => ({ ...a, days: [...a.days, today].slice(-7) }));
+    }
   }
 
   async answerTray(extensionId: string, rowId: string, text: string) {

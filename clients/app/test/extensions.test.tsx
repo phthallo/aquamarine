@@ -1739,8 +1739,16 @@ describe("the aquamarine object", () => {
     });
 
     it("hides a question for the day after Not now, and for good after two in a row or Stop asking", async () => {
-      const { store, host } = await personal();
+      const { server, store, host } = await personal();
       await vi.waitFor(() => expect(asked(store, host)).toHaveLength(1));
+      // A question about the person hides none, and the day is counted for
+      // the server, which then asks nothing itself.
+      const { refreshNeeds } = await import("../src/needs");
+      server.state.needs.push({ kind: "question", id: "q1", at: "2026-11-03T07:00:00Z", workflow_name: null, capture: false, conversation_id: "q1",
+        question: { text: "What is the Boat for?", options: [], goal_id: null, about: { ref: "aquamarine/project-p1", title: "Boat", shared: false }, unsaved: null } });
+      await refreshNeeds(store);
+      expect(host.trayRows(store.today!.date).map((r) => r.id)).toEqual(["people"]);
+      expect((store.preferences.extension_state as any).personal.tray.days).toEqual([store.today!.date]);
       host.trayNotNow("personal", "people", store.today!.date);
       expect(asked(store, host)).toEqual([]);
       vi.setSystemTime(day(4));
