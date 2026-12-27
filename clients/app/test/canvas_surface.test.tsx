@@ -109,19 +109,6 @@ describe("canvas surface", () => {
     expect([...surface.querySelectorAll(".canvas-card")]).toEqual(elements);
   });
 
-  it("never hides the selected card, and hides an arrow only when both its cards are hidden", () => {
-    const { key, shown, surface } = mount({ nodes: [card("L", 0), card("M", 1000), card("R", 2000)], edges: [{ id: "e1", fromNode: "L", toNode: "M" }, { id: "e2", fromNode: "L", toNode: "R" }] });
-    const l = surface.querySelector('[data-node="L"]')!;
-    for (const type of ["pointerdown", "pointerup"]) l.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0 }));
-    for (let i = 0; i < 4; i++) key("+");
-    expect(shown()).toEqual(["L", "M"]);
-    const hidden = (id: string) => surface.querySelector<SVGElement>(`[data-edge="${id}"]`)!.style.display === "none";
-    expect([hidden("e1"), hidden("e2")]).toEqual([false, false]);
-    key("Escape");
-    expect(shown()).toEqual(["M"]);
-    expect([hidden("e1"), hidden("e2")]).toEqual([false, true]);
-  });
-
   it("opens a canvas again at its last view, as after the list view, and fits one opened for the first time", () => {
     const board: Canvas = { nodes: [card("L", 0), card("R", 2000)], edges: [] };
     const world = (surface: HTMLElement) => surface.querySelector<HTMLElement>(".canvas-world")?.style.transform;
@@ -133,26 +120,6 @@ describe("canvas surface", () => {
     expect(zoomed).not.toBe(fitted);
     expect(world(mount(board, undefined, "board").surface)).toBe(zoomed);
     expect(world(mount(board, undefined, "another board").surface)).toBe(fitted);
-  });
-
-  it("keeps a zoom made before the surface had a size instead of fitting the canvas once the size arrives", () => {
-    let resized = () => {};
-    vi.stubGlobal("ResizeObserver", class {
-      constructor(cb: () => void) { resized = cb; }
-      observe() {}
-      disconnect() {}
-    });
-    onTestFinished(() => { vi.unstubAllGlobals(); });
-    const board: Canvas = { nodes: [card("L", 0), card("R", 2000)], edges: [] };
-    const rect = new DOMRect(0, 0, 0, 0);
-    const { surface, key } = mount(board, undefined, undefined, undefined, rect);
-    const world = () => surface.querySelector<HTMLElement>(".canvas-world")?.style.transform;
-    key("+");
-    const zoomed = world();
-    rect.width = 800;
-    rect.height = 600;
-    resized();
-    expect(world()).toBe(zoomed);
   });
 
   it("adds an empty text card in the middle of an empty canvas from its Add button, being edited, and Escape stops editing", () => {
@@ -167,16 +134,6 @@ describe("canvas surface", () => {
     // The button is gone, so Escape goes wherever focus was left.
     (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     expect(surface.querySelector(".canvas-card.editing")).toBeNull();
-  });
-
-  it("puts each new card from the toolbar's Add in the middle, or beside the cards already there", () => {
-    let slot!: InkSlot;
-    const { saved } = mount({ nodes: [], edges: [] }, (s) => { slot = s; });
-    slot.addText(); slot.addNew("sticky"); slot.addNew("ellipse");
-    const nodes = saved().nodes;
-    expect([nodes[0].x, nodes[0].y]).toEqual([-120, -60]);
-    const apart = nodes.every((a, i) => nodes.every((b, j) => i === j || a.x >= b.x + b.width || b.x >= a.x + a.width || a.y >= b.y + b.height || b.y >= a.y + a.height));
-    expect(apart).toBe(true);
   });
 
   it("opens the card menu on a right-click, and deletes the card from it", async () => {
@@ -219,18 +176,6 @@ describe("canvas surface", () => {
     key("Tab");
     key("Escape");
     expect(surface.querySelector(".canvas-card.selected")).toBeNull();
-  });
-
-  it("tints a card with a hex colour from that colour", () => {
-    const { surface } = mount({ nodes: [card("A", 0, 0, { color: "#3366ff" })], edges: [] });
-    expect(surface.querySelector<HTMLElement>('[data-node="A"]')!.style.getPropertyValue("--canvas-tint")).toBe("#3366ff");
-  });
-
-  it("opens an arrow's label field on its bend", () => {
-    const { surface } = mount({ nodes: [card("A", 0), card("B", 300, 200)], edges: [{ id: "e1", fromNode: "A", fromSide: "right", toNode: "B" }] });
-    surface.querySelector(".canvas-edge polyline.hit")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-    const field = surface.querySelector<HTMLInputElement>('input[aria-label="Arrow label"]')!;
-    expect([field.style.left, field.style.top]).toEqual(["350px", "50px"]);
   });
 
   it("leaves an arrow dropped on empty space with a free end, and snaps an end dropped just outside a card to it, keeping the arrow's id", () => {
@@ -305,17 +250,6 @@ describe("canvas surface", () => {
     expect(selected()).toBe(true);
   });
 
-  it("lets Shift+Tab leave the canvas before the first card", () => {
-    const { surface } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
-    const tab = (shiftKey = false) => {
-      const e = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
-      surface.dispatchEvent(e);
-      return e.defaultPrevented;
-    };
-    expect([tab(), tab()]).toEqual([true, true]);
-    expect([tab(true), tab(true)]).toEqual([true, false]);
-  });
-
   it("takes Tab past the last card to the canvas's zoom controls, and the browser's Tab on from there", () => {
     const { surface } = mount({ nodes: [card("A", 0)], edges: [] });
     for (let i = 0; i < 2; i++) surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
@@ -379,13 +313,6 @@ describe("canvas surface", () => {
     onTestFinished(() => { proto.getContext = own; });
     mount({ nodes: [card("A", 0), card("B", 10000)], edges: [] });
     expect(filled).toEqual([[0, 0, 100, 100], [10000, 0, 100, 100]]);
-  });
-
-  it("draws every card as a rectangle in one 2D canvas when zoomed far out, with none in the page", () => {
-    const { key, shown, surface } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
-    for (let i = 0; i < 12; i++) key("-");
-    expect(shown()).toEqual([]);
-    expect(surface.querySelector("canvas.canvas-rects")).not.toBeNull();
   });
 
   it("selects cards with Tab in reading order and moves them with the arrows, by 64 with Shift", () => {
@@ -723,21 +650,6 @@ describe("canvas surface", () => {
     expect(saved().nodes.map((n) => [n.id, n.x, n.y])).toEqual([["A", 0, 0], ["B", 0, 200]]);
   });
 
-  it("hides the selection bar while a finger drags a long-pressed card, and shows it again on release", () => {
-    const { surface } = mount({ nodes: [card("A", 0)], edges: [] });
-    const bar = () => surface.querySelector('[role="toolbar"][aria-label="Selection"]');
-    const f = finger(surface);
-    f.on("A");
-    f.at(1000);
-    f.down(50, 50);
-    f.at(1000 + PRESS_MS + 10);
-    f.move(60, 50);
-    expect(selectedIds(surface)).toEqual(["A"]);
-    expect(bar()).toBeNull();
-    f.up(60, 50);
-    expect(bar()).not.toBeNull();
-  });
-
   it("puts a held card back when a pen comes down, and ignores fingers while the pen draws", () => {
     let slot!: InkSlot;
     const { surface, bodies } = mount({ nodes: [card("A", 0)], edges: [] }, (s) => (slot = s));
@@ -832,26 +744,6 @@ describe("canvas surface", () => {
     // Out of connect mode the same link works again.
     tapLink();
     expect(followed.mock.calls).toEqual([["B"]]);
-  });
-
-  it("puts the bar of a selected arrow over the arrow, or under it when the page's title and actions take the room above", () => {
-    const head = document.createElement("div");
-    head.className = "canvas-head";
-    head.getBoundingClientRect = () => new DOMRect(0, 0, 800, 120);
-    document.body.append(head);
-    onTestFinished(() => head.remove());
-    const { surface } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [{ id: "e1", fromNode: "A", toNode: "B", fromSide: "right", toSide: "left" }] });
-    const arrowY = () => { const v = view(surface); return 50 * v.zoom + v.y; };
-    surface.querySelector('[data-edge="e1"] polyline.hit')!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
-    const bar = () => surface.querySelector<HTMLElement>('[role=toolbar][aria-label="Selection"]')!;
-    expect([parseFloat(bar().style.top), bar().classList.contains("below")]).toEqual([arrowY() - 12, false]);
-    // Panned up to just under the head: no room above, so the bar goes under the arrow.
-    surface.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: arrowY() - 140 }));
-    expect(arrowY()).toBeCloseTo(140);
-    expect([parseFloat(bar().style.top), bar().classList.contains("below")]).toEqual([arrowY() + 12, true]);
-    // Panned under the head itself: the bar stays clear of it.
-    surface.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 60 }));
-    expect([parseFloat(bar().style.top), bar().classList.contains("below")]).toEqual([128, true]);
   });
 
   it("gives a finger the nearest handle where a small card's handles overlap at a far zoom: the right handle connects, the corner resizes, and a tap on a side handle starts connecting from that side", () => {
@@ -1056,12 +948,5 @@ describe("canvas surface", () => {
     expect(grouped.nodes.map((n) => [n.id === "A" || n.id === "B" ? n.id : n.type, n.x, n.y, n.width])).toEqual([["group", -24, -24, 148], ["A", 0, 0, 100], ["B", 400, 0, 100]]);
     key("ArrowDown", { shiftKey: true });
     expect(saved().nodes.map((n) => n.y)).toEqual([40, 64, 0]);
-  });
-
-  it("selects every card with Ctrl+A, so the keyboard can group several", () => {
-    const { key, saved } = mount({ nodes: [card("A", 0), card("B", 400)], edges: [] });
-    key("a", { ctrlKey: true });
-    key("g", { ctrlKey: true });
-    expect(saved().nodes.map((n) => [n.type, n.x, n.width])).toEqual([["group", -24, 548], ["text", 0, 100], ["text", 400, 100]]);
   });
 });

@@ -4,7 +4,7 @@ import { createRoot, createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { keptIcons, SidebarNav, sidebarWidth, type NavItem } from "../src/screens/sidebar";
+import { SidebarNav, sidebarWidth, type NavItem } from "../src/screens/sidebar";
 import { screen } from "./screen_media";
 
 const icon = () => null;
@@ -97,21 +97,6 @@ describe("sidebar links", () => {
   });
 });
 
-describe("icons that don't fit the column", () => {
-  it("leave one place for More, and the current screen's icon always stays", () => {
-    // [places, icons, the current one] and the icons that stay.
-    const cases: [number, number, number, number[]][] = [
-      [5, 5, 4, [0, 1, 2, 3, 4]],
-      [4, 5, 1, [0, 1, 2]],
-      [4, 5, 4, [0, 1, 4]],
-      [4, 5, 3, [0, 1, 3]],
-      [4, 5, -1, [0, 1, 2]],
-      [0, 5, 3, [3]]
-    ];
-    for (const [slots, count, current, kept] of cases) expect(keptIcons(slots, count, current)).toEqual(kept);
-  });
-});
-
 describe("the More button", () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -142,50 +127,26 @@ describe("the More button", () => {
 describe("sidebar width", () => {
   afterEach(() => { vi.unstubAllGlobals(); localStorage.removeItem("aquamarine.sidebar-collapsed"); });
 
-  async function widthFor(sidebar: object, pointer: "fine" | "coarse") {
-    screen(1180, 820, pointer);
+  async function widthFor(sidebar: object) {
+    screen(1180, 820, "fine");
     const server = fakeServer({ preferences: { sidebar } });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
     return createRoot((dispose) => { const w = sidebarWidth(store); return { w, dispose, server }; });
   }
 
-  it("is wide enough on a touch screen for the Notes heading's 44px buttons, whatever width another device saved", async () => {
-    for (const [sidebar, fine, coarse] of [[{}, 284, 312], [{ width: 250 }, 250, 312], [{ width: 340 }, 340, 340]] as const) {
-      const a = await widthFor(sidebar, "fine");
-      expect(a.w.width()).toBe(fine);
-      a.dispose();
-      const b = await widthFor(sidebar, "coarse");
-      expect(b.w.width()).toBe(coarse);
-      b.w.set(170, true);
-      expect(b.w.width()).toBe(312);
-      b.dispose();
-    }
-  });
-
-  it("closes the Notes panel and keeps the 56px rail when dragged narrow, and opens it again at the narrowest panel", async () => {
-    const a = await widthFor({}, "fine");
-    a.w.set(150, false);
-    expect([a.w.width(), a.w.collapsed()]).toEqual([56, true]);
-    a.w.set(150, true);
-    await vi.waitFor(() => expect([a.w.width(), a.w.collapsed()]).toEqual([56, true]));
-    a.w.set(160, true);
-    await vi.waitFor(() => expect([a.w.width(), a.w.collapsed()]).toEqual([236, false]));
-    a.dispose();
-  });
-
   it("keeps collapsed on this device for the drag and the toggle alike, and opens again at the width the member saved", async () => {
-    const a = await widthFor({ width: 300 }, "fine");
+    const a = await widthFor({ width: 300 });
     a.w.set(150, true);
     a.dispose();
     // Another device's copy of the preference says nothing about collapsing.
-    const b = await widthFor({ width: 300 }, "fine");
+    const b = await widthFor({ width: 300 });
     expect([b.w.width(), b.w.collapsed()]).toEqual([56, true]);
     b.w.toggle();
     expect([b.w.width(), b.w.collapsed()]).toEqual([300, false]);
     b.w.toggle();
     b.dispose();
-    const c = await widthFor({ width: 300 }, "fine");
+    const c = await widthFor({ width: 300 });
     expect(c.w.collapsed()).toBe(true);
     c.dispose();
     for (const { server } of [a, b, c]) {

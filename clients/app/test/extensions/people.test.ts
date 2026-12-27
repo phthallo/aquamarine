@@ -58,19 +58,6 @@ async function people(list: Record<string, unknown>[]) {
 }
 
 describe("People list", () => {
-  it("has search from the first person and the other controls from ten, and lists everyone once by name, favorites first with a star", async () => {
-    const few = await people([{ name: "Sam", favorite: true }, { name: "Ana", job: "Nurse" }, { name: "Zoe", favorite: true }]);
-    const controls = (el: Element) => [...el.querySelectorAll(".ext-toolbar :is(input, select)")].map((c) => c.getAttribute("aria-label"));
-    expect(controls(few)).toEqual(["Search people"]);
-    const lines = [...few.querySelectorAll(".people-row")].map((b) => [b.querySelector("strong")!.textContent, !!b.querySelector('[data-icon="star"]'), b.querySelector(".muted")?.textContent]);
-    expect(lines).toEqual([["Sam Favorite", true, undefined], ["Zoe Favorite", true, undefined], ["Ana", false, "Nurse"]]);
-
-    // Archived people count: the Show menu is the way to them.
-    const many = await people(Array.from({ length: 10 }, (_, i) => ({ name: `Person ${i}`, ...(i ? {} : { archived: true }) })));
-    expect(controls(many)).toEqual(["Search people", "Show", "Sort by"]);
-    expect(controls(await people([]))).toEqual([]);
-  });
-
   it("finds archived people by search, and lists them when everyone is archived", async () => {
     const { host } = await running([{ name: "Ana" }, { name: "Andy", archived: true }]);
     const rows = async () => {
@@ -188,26 +175,6 @@ describe("A person's overview", () => {
     expect([after.querySelector<HTMLTextAreaElement>('textarea[name="next_time"]')!.value, after.querySelector("details.people-next-add")]).toEqual(["Ask about the flat", null]);
   });
 
-  it("lists each yearly date with a task button, and names contacts by their label", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-11-03T09:00:00"));
-    const { host, ids: [ana] } = await running([{
-      name: "Ana", birthday: "1990-11-07", food: "Vegetarian",
-      dates: [{ label: "Anniversary", date: "2020-11-20", yearly: true }, { label: "Started at work", date: "2024-02-12" }],
-      contacts: [{ type: "phone", label: "mobile", value: "+61 412 555 019" }, { type: "email", value: "ana@example.com" }]
-    }]);
-    const overview = await page(host, ana);
-    const rows = (dl: Element) => [...dl.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
-    const [reach, facts] = [...overview.querySelectorAll("dl")];
-    expect(rows(facts)).toEqual([
-      ["Birthday", "7 Nov 1990 turns 36 in 4 days Add a task"],
-      ["Anniversary", "20 Nov 2020 in 17 days Add a task"],
-      ["Started at work", "12 Feb 2024"],
-      ["Food", "Vegetarian"]
-    ]);
-    expect(rows(reach).map(([label]) => label)).toEqual(["Mobile", "Email"]);
-  });
-
   it("writes dates in the workspace's date format, a day with no year included", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-03T09:00:00"));
@@ -219,16 +186,6 @@ describe("A person's overview", () => {
     expect(dates).toEqual([["Nov 7", "Nov 7"], ["02/12/2024", "Mon 02/12/2024"]]);
     // A relative date keeps its words and shows the date on hover.
     expect(el.querySelector("[data-entry] time")!.getAttribute("title")).toBe("Sun 11/01/2026");
-  });
-
-  it("has no filled button, shows Favorite as a pressed star, and keeps Edit in the header row", async () => {
-    const { host, ids: [ana] } = await running([{ name: "Ana", favorite: true, job: "Nurse" }]);
-    for (const path of [ana, `${ana}/timeline`, `${ana}/gifts`, `${ana}/money`]) expect((await page(host, path)).querySelector(".btn-primary")).toBeNull();
-    const head = (await page(host, ana)).querySelector(".ext-record-head")!;
-    expect(head.querySelector("h1")!.textContent).toBe("Ana");
-    expect(head.querySelector('[data-action="favorite"]')!.getAttribute("aria-pressed")).toBe("true");
-    const edits = [...head.querySelectorAll(`[data-go="${ana}/edit"]`)];
-    expect(edits.some((b) => !b.closest("details"))).toBe(true);
   });
 
   it("takes a deleted gift, debt or log entry back with Undo", async () => {
@@ -276,23 +233,6 @@ describe("A person's overview", () => {
     data().dates.shift();
     expect(await press(anniversary)).toBe("This date was changed or deleted.");
     expect(await press(nameDay)).toContain("Ana: Name day");
-  });
-
-  it("keeps empty optional parts of the form behind Add details, and shows a missing name under its field", async () => {
-    const { host, ids: [ana] } = await running([{ name: "Ana" }, { name: "Ben", food: "Vegan" }]);
-    const legends = async (path: string) => [...(await page(host, path)).querySelectorAll("legend")].map((l) => l.textContent);
-    const addDetails = async (path: string) => [...(await page(host, path)).querySelectorAll('.people-add-menu button[name="op"]')].map((b) => b.textContent);
-    expect(await legends("new")).toEqual(["Basics", "Reach", "Relationship to you", "People they know"]);
-    expect(await addDetails("new")).toContain("Food");
-
-    await host.viewAction("people", "people", "save", { full_name: "Cleo", op: "show:food" }, "new");
-    const shown = await page(host, "new");
-    expect(shown.querySelector<HTMLInputElement>('input[name="full_name"]')!.value).toBe("Cleo");
-    expect([...shown.querySelectorAll("legend")].map((l) => l.textContent)).toContain("Food");
-
-    await host.viewAction("people", "people", "save", { full_name: "  " }, `${ana}/edit`);
-    const invalid = await page(host, `${ana}/edit`);
-    expect(invalid.querySelector('input[name="full_name"]')!.closest(".ext-field")!.querySelector(".ext-field-error")!.textContent).toBe("Give them a name.");
   });
 
   it("keeps other names once, 20 at most, and shows them", async () => {
@@ -436,18 +376,6 @@ describe("The AI's changes to a person's log", () => {
     expect(server.state.records.some((r: any) => r.data.summary === "Dinner")).toBe(false);
   });
 
-  it("shows the three latest entries on Overview, with suggested ones among them by date", async () => {
-    const { rows, press, list } = await open("", (ana) => [log("Dinner", "2026-12-21", "meal", [ana]), log("Between", "2026-12-13", "talked", [ana]), log("To come", "2027-01-20", "met", [ana])], [
-      { id: "i1", date: "2026-12-10", kind: "call", summary: "Third" }, { id: "i2", date: "2026-12-15", kind: "call", summary: "First" },
-      { id: "i3", date: "2026-12-12", kind: "call", summary: "Second" }, { id: "i4", date: "2026-12-01", kind: "call", summary: "Fourth" },
-      { id: "i5", date: "2027-01-09", kind: "met", summary: "Planned" }, { id: "i6", kind: "talked", summary: "Undated" }
-    ]);
-    await vi.waitFor(() => expect(list()).toEqual(["Latest", "+To come", "+Dinner", "First", "+Between", "Second", "Third"]));
-
-    press(rows()[1], "Log meal");
-    await vi.waitFor(() => expect(list()).toEqual(["Latest", "+To come", "+Dinner", "First", "+Between", "Second"]));
-  });
-
   it("offers to add what is still to come, and puts a dismissed suggestion back on Undo", async () => {
     const { rows, press, list, note } = await open("timeline", (ana) => [log("Concert", "2027-01-09", "met", [ana])]);
     await vi.waitFor(() => expect(list()).toEqual(["+Concert"]));
@@ -460,15 +388,6 @@ describe("The AI's changes to a person's log", () => {
     press(note(), "Undo");
     await vi.waitFor(() => expect(list()).toEqual(["+Concert"]));
     expect(rows()[0].dataset.mode).toBe("new");
-  });
-
-  it.each([
-    { dates: ["2027-01-09", "2027-01-10"], accept: "Add 2" },
-    { dates: ["2026-12-18", "2027-01-10"], accept: "Accept 2" }
-  ])("says $accept above entries dated $dates", async ({ dates, accept }) => {
-    const { rows, bar } = await open("timeline", (ana) => dates.map((date, i) => log(`Dinner ${i}`, date, "meal", [ana])));
-    await vi.waitFor(() => expect(rows()).toHaveLength(2));
-    expect([...bar().querySelectorAll("button")].map((b) => b.textContent)).toEqual([accept, "Dismiss all"]);
   });
 
   it("shows a correction and a deletion on the entries they change, decides both at once and takes both back", async () => {

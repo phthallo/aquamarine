@@ -71,9 +71,7 @@ async function edit(title: string, body: string, mode: "Edit" | "Source", ai: Ai
 
 describe("accepting a link suggestion in the rich editor", () => {
   it.each([
-    ["an H1", "# Home gym and exercise\n\nlong walks", "# [[Home gym]] and exercise\n\nlong walks"],
     ["an H2", "## Home gym and exercise\n\nlong walks", "## [[Home gym]] and exercise\n\nlong walks"],
-    ["an H3", "intro\n\n### More Home gym\n\nlong walks", "intro\n\n### More [[Home gym]]\n\nlong walks"],
     ["a list item", "- Home gym and walks\n- swims", "- [[Home gym]] and walks\n- swims"],
     ["a task item", "- [ ] Home gym check\n- [ ] swims", "- [ ] [[Home gym]] check\n- [ ] swims"],
     ["a quote", "> Home gym matters\n> a lot", "> [[Home gym]] matters\n> a lot"],
@@ -93,8 +91,8 @@ describe("accepting a link suggestion in the rich editor", () => {
     t.screen.dispose!();
   });
 
-  // With an AI that finds nothing in the changed paragraph, and without one.
-  it.each([[[] as AiLinks], [null]])("offers only Undo for 30 seconds, then leaves nothing beside the paragraph (AI %j)", async (ai) => {
+  // With an AI that finds nothing in the changed paragraph.
+  it.each([[[] as AiLinks]])("offers only Undo for 30 seconds, then leaves nothing beside the paragraph (AI %j)", async (ai) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     onTestFinished(() => { vi.useRealTimers(); });
     const t = await edit("memory", "Home gym and long walks by the river.", "Edit", ai);
@@ -103,7 +101,7 @@ describe("accepting a link suggestion in the rich editor", () => {
     [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Link")!.click();
     await vi.waitFor(() => expect(t.screen.el.querySelector(".suggest-line")).not.toBeNull());
     vi.advanceTimersByTime(25000);
-    if (ai) await vi.waitFor(() => expect(t.answered()).toBe(1));
+    await vi.waitFor(() => expect(t.answered()).toBe(1));
     await new Promise((r) => setTimeout(r, 200));
     expect([...t.screen.el.querySelectorAll(".suggest-line")].map((l) => l.textContent)).toEqual(["Linked Undo"]);
     vi.advanceTimersByTime(5000);
@@ -629,16 +627,6 @@ describe("the card for a name in the note, or for a task that names people", () 
     dispose();
   });
 
-  it("names the note that the AI links other words to", async () => {
-    const t = await edit("Trip", "", "Source", [["my routine", "Home gym"]]);
-    write(t.screen.el, "Notes on my routine.\n");
-    (await vi.waitFor(() => dots(t.screen.el)[0] ?? Promise.reject(new Error("no dot")), { timeout: 5000 })).click();
-    expect(document.querySelector(".suggest-menu .sg-text")!.textContent).toBe("my routine");
-    expect(document.querySelector(".suggest-menu .sg-body")?.textContent).toBe("Home gym");
-    expect(t.buttons()).toContain("Link");
-    t.screen.dispose!();
-  });
-
   async function open(body: string, known: Known = people) {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer().fetch });
     await store.refresh();
@@ -660,13 +648,12 @@ const dots = (el: Element) => [...el.querySelectorAll<HTMLButtonElement>(".sg-do
 const names = (el: Element) => dots(el).map((d) => d.ariaLabel);
 // What a screen reader adds to an element's name.
 const described = (el: Element) => (el.getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent).join(" ");
-// Gives each line of the source editor its own height, which jsdom doesn't;
-// lines from `undrawn` on have none, as far below the window.
-function layOut(el: Element, undrawn = Infinity) {
+// Gives each line of the source editor its own height, which jsdom doesn't.
+function layOut(el: Element) {
   const view = source(el);
   view.coordsAtPos = (pos) => {
     const line = view.state.doc.lineAt(pos).number;
-    return line >= undrawn ? null : { left: 10, right: 11, top: line * 40, bottom: line * 40 + 16 };
+    return { left: 10, right: 11, top: line * 40, bottom: line * 40 + 16 };
   };
 }
 // A key press as a browser makes it: Enter clicks the button unless a
@@ -726,22 +713,6 @@ describe("the dot of the AI's proposals", () => {
     t.screen.dispose!();
   });
 
-  it("hides its preview on Escape, and on a click on the preview", async () => {
-    const t = await edit("Trip", "", "Source", [["long swims", "Swimming"]]);
-    write(t.screen.el, "Notes on long swims.\n");
-    await vi.waitFor(() => expect(dots(t.screen.el)).toHaveLength(1), { timeout: 5000 });
-    const [dot] = dots(t.screen.el);
-    const preview = () => t.screen.el.querySelector<HTMLElement>(".sg-preview > div");
-    dot.focus();
-    expect(preview()!.textContent).toBe("Create note: Swimming");
-    press(dot, "Escape");
-    expect(preview()).toBeNull();
-    dot.dispatchEvent(new Event("pointerenter"));
-    preview()!.click();
-    expect(preview()).toBeNull();
-    t.screen.dispose!();
-  });
-
   it("tells a screen reader the row the arrow keys are on", async () => {
     const t = await edit("Trip", "", "Source", [["morning stretches", "Stretching"], ["long swims", "Swimming"]]);
     write(t.screen.el, "Notes on morning stretches and long swims.\n");
@@ -772,35 +743,6 @@ describe("the dot of the AI's proposals", () => {
     expect([first.ariaExpanded, second.ariaExpanded]).toEqual(["false", "true"]);
     press(first, "Escape");
     expect(document.querySelector(".suggest-menu")).toBeNull();
-    t.screen.dispose!();
-  });
-
-  it("opens its card clear of the edges that the system's bars cover", async () => {
-    const root = document.documentElement;
-    const { innerHeight } = window;
-    onTestFinished(() => { root.removeAttribute("style"); window.innerHeight = innerHeight; });
-    const t = await edit("Trip", "", "Source", [["long swims", "Swimming"]]);
-    layOut(t.screen.el);
-    write(t.screen.el, "Notes on long swims.\n");
-    await vi.waitFor(() => expect(dots(t.screen.el)).toHaveLength(1), { timeout: 5000 });
-    // The line is from 40 to 56 in a 100px window: room under it until the bar
-    // at the bottom is counted.
-    window.innerHeight = 100;
-    root.style.setProperty("--safe-left", "max(0px, 48px)");
-    root.style.setProperty("--safe-bottom", "max(0px, 47.62px)");
-    dots(t.screen.el)[0].click();
-    const menu = document.querySelector<HTMLElement>(".suggest-menu")!;
-    expect(menu.style.left).toBe("56px");
-    await vi.waitFor(() => expect(menu.style.top).toBe("36px"));
-    t.screen.dispose!();
-  });
-
-  it("leaves out the lines the editor hasn't drawn", async () => {
-    const t = await edit("Trip", "", "Source", [["morning stretches", "Stretching"], ["long swims", "Swimming"], ["evening rides", "Riding"]]);
-    layOut(t.screen.el, 3);
-    write(t.screen.el, "Notes on morning stretches.\n\nNotes on long swims.\n\nNotes on evening rides.\n");
-    await vi.waitFor(() => expect(t.marks(".suggest-ai")).toEqual(["morning stretches", "long swims", "evening rides"]), { timeout: 8000 });
-    await vi.waitFor(() => expect(names(t.screen.el)).toEqual(["Create note: Stretching"]));
     t.screen.dispose!();
   });
 

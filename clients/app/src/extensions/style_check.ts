@@ -8,7 +8,7 @@ const GROUPS = /^@(media|supports|container)\b/;
 
 // The class prefixes an extension owns: its id, and its id without a final
 // "s", so recipes owns recipe-*.
-export function stylePrefixes(id: string) {
+function stylePrefixes(id: string) {
   return [...new Set([id, id.replace(/s$/, "")])].map((p) => `${p}-`);
 }
 

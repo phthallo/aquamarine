@@ -266,7 +266,7 @@ export const LABEL_ZOOM = 0.7;
 const LABEL_CHARS = 24;
 const FORCED_CHARS = 48;
 
-export interface LabelCandidate {
+interface LabelCandidate {
   id: string;
   // The node's middle and radius on screen.
   x: number;

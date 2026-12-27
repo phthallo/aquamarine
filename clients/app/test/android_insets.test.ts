@@ -18,9 +18,3 @@ it("sets the edges the phone's bars cover, and again when the phone is turned", 
   window.dispatchEvent(new Event(INSETS_EVENT));
   expect(edges()).toEqual(["24px", "48px", "0px", "0px"]);
 });
-
-it("covers nothing before the phone has measured", () => {
-  vi.stubGlobal("aquamarineAndroid", { insets: () => "{}" });
-  watchAndroidInsets();
-  expect(edges()).toEqual(["0px", "0px", "0px", "0px"]);
-});

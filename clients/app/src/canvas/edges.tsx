@@ -34,7 +34,7 @@ const horizontal = (side: Side) => side === "left" || side === "right";
 // round) and the corner lies outside both sides; otherwise straight.
 // An edge drawn from a side handle keeps that side and has no target side,
 // so the target side across from it is tried first.
-export function edgePoints(edge: CanvasEdge, from: CanvasNode, to: CanvasNode): Point[] {
+function edgePoints(edge: CanvasEdge, from: CanvasNode, to: CanvasNode): Point[] {
   const [fs, ts] = facingSides(from, to);
   const a = edge.fromSide ?? fs;
   const start = anchor(from, a);

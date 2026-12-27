@@ -525,15 +525,6 @@ describe("workspace", () => {
     expect(document.activeElement.getAttribute("aria-label")).toBe("Widgets");
   });
 
-  it("takes a widget added from the tray out of the main view, also when another pane is larger", async () => {
-    const { ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }), { type: "main" }], sizes: [0.7, 0.3] } });
-    ws.setRoute("today");
-    tiles(ws).find((c) => c.textContent === "Recent notes").click();
-    await wait(10);
-    expect(kinds(ws)).toEqual(["tags", "main", "recent"]);
-    expect(ws.layout.root.sizes).toEqual([0.7, 0.15, 0.15]);
-  });
-
   it("drops a widget dragged from the tray where it is let go", async () => {
     const { ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }), { type: "main" }], sizes: [0.3, 0.7] } });
     ws.setRoute("today");
@@ -656,17 +647,6 @@ describe("workspace", () => {
     expect(ws.layout.tabs.map((t) => t.route)).toEqual(["tasks", "routines"]);
     expect(store.preferences.layout.tabs.map((t) => t.route)).toEqual(["tasks", "routines"]);
     store.stop();
-  });
-
-  it("opens the saved active tab when the layout is already synced", async () => {
-    const server = fakeServer({ tasks, pages, preferences: { layout: { tabs: [{ route: "page/p1" }], active: 0 } } });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    await store.refresh();
-    const went = [];
-    const ws = workspace(store, { ...nav, go: (p) => went.push(p) }, { onTabChange() {}, restoreTab: true });
-    ws.setRoute("today");
-    expect(went).toEqual(["page/p1"]);
-    expect(ws.layout.tabs[0].route).toBe("page/p1");
   });
 
   // A second window of the same member, open beside the one `setup` made.

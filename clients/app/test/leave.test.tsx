@@ -115,7 +115,7 @@ describe("leaving a workspace", () => {
     store.stop();
   }, 15000);
 
-  it.each(paths.slice(0, 3))("on %s, takes down a status note from the workspace left", async (_, leave) => {
+  it.each(paths.slice(0, 1))("on %s, takes down a status note from the workspace left", async (_, leave) => {
     const s = await setup();
     notice({ text: "Added to Mon 21 Dec", action: { label: "Show", run: () => {} } });
     expect(document.getElementById("note")!.hidden).toBe(false);

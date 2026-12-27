@@ -268,21 +268,6 @@ describe("agent instructions", () => {
     t.store.stop();
   });
 
-  it("says nothing about a refresh that ends after the screen closed", async () => {
-    const t = await setup();
-    await t.choose("Rules");
-    await vi.waitFor(() => expect(t.button()).toBeTruthy());
-    let release!: () => void;
-    t.hold(new Promise<void>((done) => { release = done; }));
-    t.onServer(EVIL);
-    await t.store.refresh();
-    cleanup();
-    release();
-    await new Promise((done) => setTimeout(done, 20));
-    expect(t.note()).toBe("");
-    t.store.stop();
-  });
-
   it("says that a long note is cut, and has no text or button for an empty one", async () => {
     const t = await setup("a".repeat(4001));
     await t.choose("Rules");

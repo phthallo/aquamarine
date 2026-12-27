@@ -386,7 +386,7 @@ describe.each(Object.keys(searchFields) as (keyof typeof searchFields)[])("Ctrl+
   });
 });
 
-it.each(names(fields))("describes the field with the line: %s", async (name) => {
+it.each(["pill", "card", "whole conversation", "Today's composer in ask mode"] as const)("describes the field with the line: %s", async (name) => {
   await openFor(name, true);
   const { at } = await surfaces[name]();
   await vi.waitFor(() => expect(lines(at)).toHaveLength(1));

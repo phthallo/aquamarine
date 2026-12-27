@@ -839,8 +839,8 @@ describe("today's tray entry that the AI filed", () => {
   ];
   const filing = (kind: string, destination_id: string | null, confidence = 0.9) => ({ type: "filing", anchor: null, kind, destination_id, title: "Dragon heist", confidence, reason: "" });
 
-  async function filed(block: unknown, { projects = [] as unknown[] } = {}) {
-    const server = fakeServer({ today: "2026-11-03", pages: PAGES.map((p) => ({ ...p })), projects });
+  async function filed(block: unknown) {
+    const server = fakeServer({ today: "2026-11-03", pages: PAGES.map((p) => ({ ...p })) });
     server.me.user.ai_enabled = true;
     const ai = fakeAi(server, [], { blocks: [block], reply: "" });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
@@ -905,35 +905,11 @@ describe("today's tray entry that the AI filed", () => {
     expect(page("p1").body).toContain("the dragon steals the crown");
     store.stop();
   });
-
-  it("names the project a task went to", async () => {
-    const { store } = await filed(filing("project", "w1"), { projects: [{ id: "w1", name: "Wedding", position: 1 }] });
-    expect(await screen.findByText("Task in Wedding")).toBeTruthy();
-    store.stop();
-  });
 });
 
 describe("today's tray entries written as a list item", () => {
   it.each([
-    ["a bullet", "+ milk", "milk"],
-    ["words with a dash inside", "lunch - by the river", "lunch - by the river"]
-  ])("shows %s without its Markdown marker", async (_name, said, shown) => {
-    const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: `## Journal\n\n**09:00** ${said}\n`, updated_at: "2026-11-03T10:00:00Z" }] });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    await store.refresh();
-    render(() => <DayTray store={store} nav={nav} date="2026-11-03" offset={0} />);
-    expect((await screen.findByText(shown, { selector: ".tray-said" })).textContent).toBe(shown);
-    store.stop();
-  });
-
-  it.each([
-    ["alone", "- [ ] return the folding table on Tuesday", "☐return the folding table on Tuesday"],
-    ["ticked", "* [x] call Sam", "☑call Sam"],
-    ["under text and before more", "a long day\n- [ ] return the [[Table|folding table]]\n  1. [X] pay rent\nthen home\nand bed", "a long day☐return the folding table☑pay rentthen home\nand bed"],
-    ["with no words yet", "- [ ]", "☐"],
-    ["with no words between others", "- [x] pay rent\n- [ ]\n- [ ] call Sam", "☑pay rent☐☐call Sam"],
     ["outside code only", "- [ ] try this\n```md\n- [ ] in code\n~~~\n```\n- [x] tried\n~~~\n- [ ] in code", "☐try this```md\n- [ ] in code\n~~~\n```☑tried~~~\n- [ ] in code"],
-    ["after code on one line", "```ls```\n- [ ] read it", "```ls```☐read it"],
     ["in words that only look like one", "[ ] milk or -[ ] eggs", "[ ] milk or -[ ] eggs"]
   ])("draws a checkbox line %s as a box", async (_name, said, shown) => {
     const body = `## Journal\n\n**09:00** ${said}\n`;

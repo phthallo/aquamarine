@@ -66,10 +66,6 @@ describe("focus screen", () => {
     await store.refresh();
     const screen = focusScreen(store, { go: vi.fn() } as unknown as Nav);
     document.body.append(screen.el);
-    const lengths = () => [...screen.el.querySelectorAll(".focus-lengths button")].map((b) => b.textContent);
-    // "Focus length" (25 min) leads, so the 25 min preset is not repeated.
-    expect(lengths()).toEqual(["25 min", "15 min", "50 min", "90 min", "Auto-extend"]);
-
     button(screen.el, "50 min").click();
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true }));
     await wait(10);

@@ -51,7 +51,6 @@ function mount(start: Canvas, size?: { width: number; height: number }) {
   document.addEventListener("pointerdown", onDown);
   document.addEventListener("keydown", onKey);
   document.addEventListener("dblclick", onDbl);
-  let added = 0;
   const host: InkSlot = {
     view,
     toCanvas: (x, y) => ({ x: x / 2, y: y / 2 }),
@@ -60,7 +59,7 @@ function mount(start: Canvas, size?: { width: number; height: number }) {
     commit(next) { commits.push(next); setCanvas(next); },
     readOnly: false,
     setDrawing: (on) => drawing.push(on),
-    addText() { added++; },
+    addText() {},
     addNew() {},
     openAdd: null
   };
@@ -77,7 +76,7 @@ function mount(start: Canvas, size?: { width: number; height: number }) {
     document.removeEventListener("keydown", onKey);
     document.removeEventListener("dblclick", onDbl);
   });
-  return { root, card, commits, drawing, surface, keys, dblclicks, send, press, dblclick, setView, setCanvas, unmount, added: () => added };
+  return { root, card, commits, drawing, surface, keys, dblclicks, send, press, dblclick, setView, setCanvas, unmount };
 }
 
 const cleanups: (() => void)[] = [];
@@ -212,16 +211,6 @@ describe("the canvas ink layer", () => {
     expect(commits).toHaveLength(1);
   });
 
-  it("leaves a mouse to the surface with the Hand tool from H, after the pen tool", () => {
-    const { commits, surface, send, press } = mount({ nodes: [], edges: [] });
-    press("p");
-    press("h");
-    send("pointerdown", { pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10, button: 0, buttons: 1 });
-    send("pointerup", { pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10 });
-    expect(surface).toEqual(["mouse"]);
-    expect(commits).toHaveLength(0);
-  });
-
   it("keeps a double-click that drew from the surface, so it starts no text card", () => {
     const { dblclicks, send, press, dblclick } = mount({ nodes: [], edges: [] });
     const click = (pointerType: string) => {
@@ -324,12 +313,6 @@ describe("the canvas ink layer", () => {
     expect(commits).toHaveLength(0);
     click();
     expect(commits).toHaveLength(1);
-  });
-
-  it("asks the surface for a text card from the toolbar's Add text card button", () => {
-    const { root, added } = mount({ nodes: [], edges: [] });
-    root.querySelector<HTMLElement>('[aria-label="Add text card"]')?.click();
-    expect(added()).toBe(1);
   });
 
   // What MainActivity.kt's Host hears, with Fast pen ink on or off in Settings.

@@ -809,7 +809,7 @@ export function skylineBucket(task: Task, today: string, weekStart = "monday", t
 }
 
 // 0 XS (15 min or less), 1 S, 2 M, 3 L, 4 XL, 5 unsized.
-export function workloadBucket(task: Task) {
+function workloadBucket(task: Task) {
   const m = task.duration_minutes;
   if (!m) return 5;
   return WORKLOAD.findIndex(([, max]) => m <= max);

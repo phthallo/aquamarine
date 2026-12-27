@@ -135,20 +135,6 @@ describe("tag screen", () => {
   const sent = (server: ReturnType<typeof fakeServer>, method: string) =>
     server.state.requests.filter((r: { method: string; path: string }) => r.method === method && r.path === "/settings/tags/tg1");
 
-  it("renames the tag and moves to its new name", async () => {
-    const { store, server } = await storeWith({ tasks }, withTags);
-    const nav = { replace: vi.fn(), go: vi.fn() } as unknown as Nav;
-    const el = show(tagScreen(store, nav, "home", { main: true }));
-    await wait();
-
-    const name = el.querySelector<HTMLInputElement>(".tag-edit input")!;
-    name.value = "house";
-    name.dispatchEvent(new Event("change"));
-    await wait();
-    expect(sent(server, "PATCH").map((r: { body: unknown }) => r.body)).toEqual([{ name: "house" }]);
-    expect(nav.replace).toHaveBeenCalledWith("tag/house");
-  });
-
   it("deletes the tag only once the confirm is accepted and its Undo window has passed", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true });
     try {

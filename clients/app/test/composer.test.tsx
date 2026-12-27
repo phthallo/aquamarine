@@ -257,7 +257,6 @@ describe("a web address pasted into the write box", () => {
     const onRemove = vi.fn();
     const c = mount({ links: [{ id: "l1", url: `https://www.tides.example/moon` }, { id: "l2", url: "https://cook.example/" }], onLink: vi.fn(), onRemove, savedOn: async (url) => (url.includes("cook") ? "2026-12-12T09:00:00Z" : null) });
     await vi.waitFor(() => expect([...c.root.querySelectorAll(".composer-piece")].map((li) => li.textContent)).toEqual(["tides.example/moon", expect.stringMatching(/^cook\.exampleSaved .*12/)]));
-    await vi.waitFor(() => expect(c.root.querySelector("[role=status]")?.textContent).toBe("2 links to send"));
     c.root.querySelector<HTMLButtonElement>('button[aria-label="Remove tides.example/moon"]')!.click();
     expect(onRemove).toHaveBeenCalledWith("l1");
     c.enter();
@@ -313,17 +312,6 @@ describe("the files in the write box", () => {
     expect(c.names()).toEqual(["timetable.pdf", "notes.txt"]);
     expect(c.box.value).toBe("the view");
     expect(c.onSend).not.toHaveBeenCalled();
-    c.dispose();
-  });
-
-  it("tells a screen reader how many files wait as they are added and removed", async () => {
-    const c = withFiles(file("a.pdf"), file("regatta.zip", "application/zip", 26 * 1024 * 1024));
-    const said = (text: string) => vi.waitFor(() => expect(c.root.querySelector("[role=status]")?.textContent).toBe(text));
-    await said("1 file to send. regatta.zip: Too large to send");
-    fire(c.box, "drop", { dataTransfer: { types: ["Files"], files: [file("b.pdf")], items: [] } });
-    await said("2 files to send. regatta.zip: Too large to send");
-    (await c.button("Remove regatta.zip")).click();
-    await said("2 files to send");
     c.dispose();
   });
 

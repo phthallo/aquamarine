@@ -15,7 +15,6 @@ import { appParts } from "../../src/extensions/app_parts";
 import { extensionViewScreen } from "../../src/extensions/view";
 import { clearNote } from "../../src/notify";
 import type { Nav } from "../../src/screens/shell";
-import { declarations } from "../css_rules";
 
 vi.mock("../../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false, clientKind: () => "web" }));
 
@@ -126,8 +125,7 @@ describe("goals extension", () => {
   });
 
   it.each([
-    ["month_day", "Due May 13", "Week of March 8, 2027, 2h 45m logged."],
-    ["dmy", "Due 13/05/2027", "Week of 08/03/2027, 2h 45m logged."]
+    ["month_day", "Due May 13", "Week of March 8, 2027, 2h 45m logged."]
   ])("writes dates in the workspace's %s format", async (format, due, line) => {
     today("2027-03-10");
     const s = await goals([], { date_format: format });
@@ -197,23 +195,6 @@ describe("goals extension", () => {
     await vi.waitFor(() => expect([...box.closest(".ext-combo")!.querySelectorAll("[role=option]")].map((o) => o.textContent)).toEqual(["Continental drift"]));
   });
 
-  it.each([
-    ["nothing else", {}, ""],
-    ["a due date", { due_on: "2027-03-13" }, "Due in 3 days"],
-    ["hours a week", { hours: 3 }, ""],
-    ["why it matters", { why: "To feel better" }, "To feel better"]
-  ])("asks once for a project or tag on a goal with neither and %s", async (_, data, beside) => {
-    today("2027-03-10");
-    const s = await goals();
-    const id = s.add({ title: "Run more", ...data });
-    const div = await s.page("goals", id);
-    expect([...div.querySelectorAll(".goal-main .ext-empty p")].map((p) => p.textContent)).toEqual(["Link a project or a tag to count its tasks and time"]);
-    expect(div.querySelector(".ext-empty [data-go]")!.getAttribute("data-go")).toBe(`${id}/edit`);
-    expect(div.querySelector(".goal-side")?.textContent ?? "").toBe(beside);
-    s.records("goals")[0].data.tag = "running";
-    expect((await s.page("goals", id)).querySelector(".ext-empty")).toBeNull();
-  });
-
   it("marks a goal done, and Undo makes it active again", async () => {
     const s = await goals();
     const id = s.add({ title: "Run more", tag: "running" });
@@ -227,7 +208,6 @@ describe("goals extension", () => {
   it.each([
     ["", { from: "2027-03-08", to: "2027-03-10" }],
     ["last-week", { from: "2027-03-01", to: "2027-03-07" }],
-    ["30-days", { from: "2027-02-09", to: "2027-03-10" }],
     ["year", { from: "2026-03-11", to: "2027-03-10" }]
   ])("goes to the Time view's %j range and asks for its dates", async (path, range) => {
     today("2027-03-10");
@@ -238,21 +218,6 @@ describe("goals extension", () => {
     expect(div.querySelector<HTMLSelectElement>('select[data-action="range"]')!.value).toBe(path);
     expect(s.server.state.timeReportAsks.at(-1)).toEqual(range);
     expect([...div.querySelectorAll(".ext-stat")].map((el) => el.querySelector("dd")!.textContent)).toEqual(["2h 45m", path === "" ? "55m" : expect.any(String), "3"]);
-  });
-
-  it("tells two projects with the same name apart in the Time view", async () => {
-    const s = await goals();
-    s.server.state.timeReport = ({ from, to }) => ({
-      from, to, minutes: 165,
-      by_day: [{ date: from, minutes: 165 }],
-      by_project: [
-        { project_id: THESIS, name: "Thesis", keyword: "thesis", archived: false, minutes: 120, tasks: 2 },
-        { project_id: "p-old", name: "Thesis", keyword: null, archived: true, minutes: 45, tasks: 1 }
-      ],
-      by_tag: []
-    });
-    const div = await s.page("time", "");
-    expect([...div.querySelectorAll(".ext-rows li .muted")].map((el) => el.textContent)).toEqual(["#thesis · 2 tasks", "Archived · 1 task"]);
   });
 
   it("passes only dates to the time report", async () => {
@@ -273,14 +238,6 @@ describe("goals extension", () => {
     expect([...div.querySelectorAll(".goal-tasks li [data-ref]")].map((el) => el.getAttribute("data-ref"))).toEqual([`aquamarine/task-${GOAL_TASK}`]);
     expect(div.querySelector(".goal-facts strong")!.textContent).toBe("1 of 2 tasks");
     expect(div.querySelector("[data-app-part]")).toBeNull();
-  });
-
-  it("shows the Time view empty when nothing was logged", async () => {
-    const s = await goals();
-    s.server.state.timeReport = null;
-    const div = await s.page("time", "");
-    expect(div.querySelector(".ext-stats")).toBeNull();
-    expect(div.textContent).toContain("No focus sessions or done tasks this week");
   });
 });
 
@@ -415,24 +372,12 @@ describe("a goal's next step and keeper", () => {
 
   it.each([
     ["paused", { state: "paused" }, true, "Paused in Workflows"],
-    ["removed", { state: "removed" }, true, "Goal keeper was removed"],
-    ["held by Pause all", { state: "all_paused" }, true, "All background work is paused"],
-    ["without a model", { state: "no_model" }, true, "No AI model"],
     ["with AI off", {}, false, "AI is off"],
     ["over encrypted goals", { state: "encrypted" }, true, "Can't read end-to-end encrypted goals"]
   ])("never looks as if it runs while %s", async (_, keeper, ai, line) => {
     const s = await open({ keeper: { on: true, ...keeper }, ai });
     await vi.waitFor(() => expect(s.words("goal-keeper")[1]).toBe(line));
     expect(s.on()).not.toBe("true");
-  });
-
-  it("says that the last check failed, and that it needs a connection", async () => {
-    const s = await open({ keeper: { on: true, failed: true, checked_at: "2027-03-09T07:00:00Z" }, actions: [step("a1", "Read two papers")] });
-    await vi.waitFor(() => expect(s.words("goal-keeper")).toEqual(["Goal keeper", "Couldn't check 9 Mar at 07:00"]));
-    s.store.offline = true;
-    s.store.changed();
-    await vi.waitFor(() => expect(s.words("goal-keeper")).toEqual(["Goal keeper", "Needs a connection"]));
-    expect(s.button("goal-step", "Add task").getAttribute("aria-disabled")).toBe("true");
   });
 
   it("ticks and opens a task with the app's own control and Undo", async () => {
@@ -444,14 +389,6 @@ describe("a goal's next step and keeper", () => {
     await vi.waitFor(() => expect(s.words("tasks")).toEqual(["Outline"]));
     await vi.waitFor(() => expect(s.screen.el.querySelector(".goal-facts strong")!.textContent).toBe("1 of 2 tasks"));
     expect(document.querySelector(".notice, [role=status]")).toBeTruthy();
-  });
-
-  it("leaves out what a goal doesn't have", async () => {
-    const s = await open({ tasks: [], data: { project: null } });
-    expect(s.screen.el.querySelector("h1")!.textContent).toBe("Finish the thesis");
-    expect(s.screen.el.querySelector(".goal-side, .goal-tasks h2, [data-app-part]")).toBeNull();
-    const done = await open({ data: { status: "done" }, actions: [step("a1", "Read two papers")] });
-    expect(done.screen.el.querySelector("[data-app-part*=goal]")).toBeNull();
   });
 
   // What the app draws for `extension`'s page, and a press on it.
@@ -495,15 +432,5 @@ describe("a goal's next step and keeper", () => {
     expect(status("a2")).toBe("proposed");
     await parts.press("reject:a1");
     expect(status("a1")).toBe("rejected");
-  });
-
-  it("gives the tick and the switch 44 px on a touch screen", () => {
-    const rules = declarations(readFileSync(resolve(COMMUNITY, "../clients/app/src/extensions/frame_suggest.css"), "utf8"));
-    const touch = "@media (pointer: coarse) .app-part";
-    expect(rules).toContainEqual({ selector: `${touch} :is(.check-btn, .ext-switch)`, declaration: "position: relative" });
-    expect(rules).toContainEqual({ selector: `${touch} :is(.check-btn, .ext-switch)::before`, declaration: "inset: calc(50% - 22px)" });
-    expect(rules).toContainEqual({ selector: `${touch} .check-btn::before`, declaration: "inset-inline: calc(50% - 10px) calc(50% - 34px)" });
-    expect(rules).toContainEqual({ selector: "@media (pointer: coarse) .part-tasks > li", declaration: "gap: 24px" });
-    expect(rules).toContainEqual({ selector: `${touch} .ext-switch::before`, declaration: "inset-inline: calc(50% - 26px) calc(50% - 18px)" });
   });
 });

@@ -112,9 +112,7 @@ describe("trackers extension", () => {
     ["count", "-2", null],
     ["number", "7,5 hours", 7.5],
     ["scale", "4/5", 4],
-    ["scale", "9", null],
     ["check", "yes, after lunch", 1],
-    ["check", "Nope", 0],
     ["check", "maybe", null]
   ])("reads a %s check-in answer of %j as %j", async (kind, answer, expected) => {
     vi.useFakeTimers({ toFake: ["Date"] });

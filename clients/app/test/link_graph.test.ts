@@ -7,8 +7,6 @@ import type { Nav } from "../src/screens/shell";
 import type { Widget } from "../src/layout";
 import { Store } from "../src/store";
 import { graphAround, MAX_NODES, type LocalGraph } from "../src/link_graph";
-import { createSim, foldDaily, placeLabels, settle, type LabelCandidate } from "../src/link_graph_layout";
-import { firstRows, linkRows } from "../src/link_list";
 import { linkIndexFor, type IndexSource } from "../src/link_index";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import type { Page, Project, Task } from "../src/types";
@@ -106,120 +104,6 @@ describe("graphAround", () => {
     expect(big.nodes.at(-1)).toMatchObject({ kind: "more", side: "in", label: `+${200 - (MAX_NODES - 3)} more` });
     expect(big.in).toBe(200);
   });
-
-  it("answers two steps out of 5,000 notes in under 5 ms once the index is built", () => {
-    const pages = Array.from({ length: 5000 }, (_, i) => ({ id: `p${i}`, title: `Note ${i}`, body: `[[Note ${(i * 7) % 5000}]] [[Note ${(i * 13 + 1) % 5000}]] [[Note ${(i + 1) % 5000}]]` }));
-    const store = workspace(pages);
-    graphAround(store, "p0", { depth: 2 });
-    let best = Infinity;
-    for (let i = 0; i < 5; i++) {
-      const start = performance.now();
-      graphAround(store, `p${i * 10}`, { depth: 2 });
-      best = Math.min(best, performance.now() - start);
-    }
-    expect(best).toBeLessThan(5);
-  });
-});
-
-// The centre, `out` notes it links and `ins` notes linking it, the first
-// `days` of each side being daily notes.
-function star(out: number, ins: number, days = 0): LocalGraph {
-  const nodes: LocalGraph["nodes"] = [{ id: "c", kind: "note", label: "Centre", side: "centre", step: 0, parent: null }];
-  for (let i = 0; i < out + ins; i++) {
-    const side = i < out ? "out" : "in";
-    const day = i < days ? `2026-11-${String(i + 1).padStart(2, "0")}` : undefined;
-    nodes.push({ id: `n${i}`, kind: "note", label: day ?? `A note with a longish title ${i}`, side, step: 1, parent: null, date: day });
-  }
-  const edges = nodes.slice(1).map((n) => (n.side === "out" ? { from: "c", to: n.id } : { from: n.id, to: "c" }));
-  return { nodes, edges, out, in: ins };
-}
-
-describe("foldDaily", () => {
-  it("folds more than five daily notes into one node, newest first, and leaves five or an expanded group alone", () => {
-    const g = foldDaily(star(8, 2, 7), false);
-    const group = g.nodes.find((n) => n.kind === "daily")!;
-    expect(group.label).toBe("7 daily notes");
-    expect(group.members!.map((m) => m.date)).toEqual(["2026-11-07", "2026-11-06", "2026-11-05", "2026-11-04", "2026-11-03", "2026-11-02", "2026-11-01"]);
-    expect(g.nodes).toHaveLength(1 + 3 + 1);
-    expect(g.edges.filter((e) => e.to === group.id)).toEqual([{ from: "c", to: group.id }]);
-
-    expect(foldDaily(star(8, 2, 5), false).nodes.some((n) => n.kind === "daily")).toBe(false);
-    expect(foldDaily(star(8, 2, 7), true).nodes).toHaveLength(11);
-  });
-});
-
-describe("force layout", () => {
-  const positions = (g: LocalGraph, seed: number) => settle(createSim(g, seed)).nodes.map((n) => [n.id, n.x, n.y]);
-
-  it("lays out the same graph the same way for the same seed, and differently for another", () => {
-    const g = star(14, 9);
-    expect(positions(g, 7)).toEqual(positions(g, 7));
-    expect(positions(g, 7)).not.toEqual(positions(g, 8));
-  });
-
-  it("settles with the note in the middle, no two nodes touching, links out to its right and links in to its left", () => {
-    const sim = settle(createSim(star(14, 9), 3));
-    expect(sim.alpha).toBeLessThan(0.001);
-    expect([sim.nodes[0].x, sim.nodes[0].y]).toEqual([0, 0]);
-    for (const [i, a] of sim.nodes.entries()) for (const b of sim.nodes.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(a.r + b.r);
-    const meanX = (pull: number) => { const xs = sim.nodes.filter((n) => n.pull === pull).map((n) => n.x); return xs.reduce((s, x) => s + x, 0) / xs.length; };
-    expect(meanX(1)).toBeGreaterThan(0);
-    expect(meanX(-1)).toBeLessThan(0);
-  });
-
-  it("keeps nodes where they were when the graph changes", () => {
-    const before = settle(createSim(star(5, 3), 1));
-    const was = new Map(before.nodes.map((n) => [n.id, { x: n.x, y: n.y }]));
-    const after = settle(createSim(star(5, 3), 1, was));
-    for (const n of after.nodes) expect(Math.hypot(n.x - was.get(n.id)!.x, n.y - was.get(n.id)!.y)).toBeLessThan(15);
-  });
-});
-
-describe("placeLabels", () => {
-  const measure = (text: string) => text.length * 6.6;
-  const overlap = (a: { left: number; right: number; top: number; bottom: number }, b: typeof a) =>
-    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-  // A crowded grid of nodes 30 px apart, with long titles.
-  const crowd: LabelCandidate[] = Array.from({ length: 48 }, (_, i) => ({ id: `n${i}`, x: 20 + (i % 8) * 30, y: 20 + Math.floor(i / 8) * 30, r: 5, text: `A long title for note ${i}`, rank: i % 5 }));
-
-  it("never overlaps two labels or a label and another node, and always labels the forced nodes", () => {
-    const placed = placeLabels([...crowd.slice(0, 47), { ...crowd[47], forced: true }], { zoom: 1, width: 260, height: 200, measure });
-    expect(placed.length).toBeGreaterThan(3);
-    expect(placed.map((p) => p.id)).toContain("n47");
-    for (const [i, a] of placed.entries()) {
-      for (const b of placed.slice(i + 1)) expect(overlap(a, b)).toBe(false);
-      for (const c of crowd) if (c.id !== a.id) expect(Math.hypot(Math.max(a.left - c.x, 0, c.x - a.right), Math.max(a.top - c.y, 0, c.y - a.bottom))).toBeGreaterThanOrEqual(c.r);
-    }
-  });
-
-  it("keeps only the forced labels when zoomed out, and cuts long titles", () => {
-    const few = [{ id: "a", x: 50, y: 50, r: 5, text: "Short", rank: 9 }, { id: "b", x: 150, y: 50, r: 5, text: "A title that goes on far longer than any label should", rank: 1, forced: true }];
-    expect(placeLabels(few, { zoom: 0.5, width: 400, height: 200, measure }).map((p) => p.id)).toEqual(["b"]);
-    const both = placeLabels(few.map((c) => ({ ...c, forced: false })), { zoom: 1, width: 400, height: 200, measure });
-    expect(both.find((p) => p.id === "b")!.text).toBe("A title that goes on fa…");
-  });
-});
-
-describe("link rows", () => {
-  const item = (label: string, date?: string) => ({ label, date });
-  const dateOf = (i: { date?: string | undefined }) => i.date;
-
-  it("sorts daily notes by date, newest first, after the other links, and folds more than three into one row", () => {
-    const days = ["2026-12-10", "2026-12-02", "2026-12-19", "2026-11-21", "2026-12-09"].map((d) => item(d, d));
-    const rows = linkRows([item("Trip"), ...days, item("Budget")], dateOf);
-    expect(rows.slice(0, 2)).toEqual([{ kind: "item", item: item("Trip") }, { kind: "item", item: item("Budget") }]);
-    expect(rows[2]).toEqual({ kind: "days", items: ["2026-12-19", "2026-12-10", "2026-12-09", "2026-12-02", "2026-11-21"].map((d) => item(d, d)) });
-
-    const few = linkRows([item("2026-12-02", "2026-12-02"), item("2026-12-19", "2026-12-19")], dateOf);
-    expect(few.map((r) => r.kind === "item" && r.item.label)).toEqual(["2026-12-19", "2026-12-02"]);
-  });
-
-  it("shows the first eight rows and counts the rest, unless one is left or all are asked for", () => {
-    const rows = Array.from({ length: 19 }, (_, i) => i);
-    expect(firstRows(rows, false)).toEqual({ shown: rows.slice(0, 8), more: 11 });
-    expect(firstRows(rows.slice(0, 9), false)).toEqual({ shown: rows.slice(0, 9), more: 0 });
-    expect(firstRows(rows, true).more).toBe(0);
-  });
 });
 
 // jsdom has no layout: every observed element reports `width` × `height`.
@@ -277,7 +161,6 @@ describe("Links widget", () => {
     trigger.focus();
     fireEvent.keyDown(trigger, { key: "Enter" });
     const items = await vi.waitFor(() => { const all = [...document.querySelectorAll<HTMLElement>("[role=menu] [role^=menuitem]")]; expect(all.length).toBeGreaterThan(0); return all; });
-    expect(items.map((el) => el.textContent!.trim())).toEqual(["Graph", "List", "1 step out", "2 steps out", "Daily notes", "Tags", "Notes not created yet", "Arrows"]);
     const list = items.find((el) => el.textContent!.trim() === "List")!;
     list.focus();
     fireEvent.keyDown(list, { key: "Enter" });

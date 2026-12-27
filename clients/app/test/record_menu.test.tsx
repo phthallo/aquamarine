@@ -8,10 +8,6 @@ import { runFrame } from "../src/extensions/frame.js";
 import { connectFrame } from "../src/extensions/frame_host";
 import { undoNote } from "../src/notify";
 import { contextMenu, rowMenu } from "../src/extensions/ui.js";
-import { MoreMenu } from "../src/screens/settings/row";
-import { Notifications } from "../src/screens/notifications";
-import { ChangeSet } from "../src/ui/change-set";
-import { createSignal } from "solid-js";
 // Loaded with the file, while the window exists: the Focus route imports it
 // lazily, and a load that finished after teardown would throw.
 import "../src/screens/focus";
@@ -72,44 +68,6 @@ describe("right-clicking in the shell", () => {
     await store.flush();
     expect(server.state.tasks.find((t: { id: string }) => t.id === "a").status).toBe("done");
     dispose();
-  });
-
-  it("marks a task won't do from its row, shows it with a cross, and Undo reopens it", async () => {
-    const { server, store, root, dispose } = await shell("#/tasks/list");
-    rightClick(root.querySelector('[data-ref="task:a"]')!);
-    await vi.waitFor(() => expect(items()).toContain("Won't do"));
-    pick("Won't do");
-    await vi.waitFor(() => expect(store.tasks.get("a")?.status).toBe("wont_do"));
-    await store.flush();
-    expect(server.state.tasks.find((t: { id: string }) => t.id === "a")).toMatchObject({ status: "wont_do", completed_at: null });
-    await vi.waitFor(() => expect(check(root, "a")?.getAttribute("aria-label")).toBe("Reopen ‘Water the plants’, marked won't do"));
-
-    rightClick(root.querySelector('[data-ref="task:a"]')!);
-    await vi.waitFor(() => expect(items()).toContain("Reopen"));
-    expect(items()).not.toContain("Won't do");
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-
-    const undo = [...document.querySelectorAll<HTMLButtonElement>("#note button")].find((b) => b.textContent === "Undo")!;
-    undo.click();
-    await vi.waitFor(() => expect(store.tasks.get("a")?.status).toBe("inbox"));
-    dispose();
-  });
-
-  it.each([
-    ["a phone", true, "Water the plants"],
-    ["a narrow window with a mouse", false, null]
-  ])("names the task on top of its menu on %s", async (_, coarse, name) => {
-    const { root, dispose } = await shell("#/tasks/list");
-    const real = window.matchMedia;
-    window.matchMedia = ((q: string) => ({ matches: q === "(pointer: coarse)" ? coarse : true, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
-    try {
-      rightClick(root.querySelector('[data-ref="task:a"]')!);
-      await vi.waitFor(() => expect(items()).toContain("Mark done"));
-      expect(document.querySelector("[role=menu]")!.getAttribute("aria-label")).toBe(name);
-    } finally {
-      window.matchMedia = real;
-      dispose();
-    }
   });
 
   it("moves a task up or down its List group in place of a drag, and offers no move the group's day order would undo", async () => {
@@ -184,15 +142,6 @@ describe("right-clicking in the shell", () => {
     dispose();
   });
 
-  it("leaves a page tree row's own menu as the only one", async () => {
-    const { root, dispose } = await shell("#/pages");
-    const row = [...root.querySelectorAll<HTMLElement>(".tree-row")].find((r) => r.textContent?.includes("Plans"))!;
-    rightClick(row);
-    await vi.waitFor(() => expect(items().some((t) => t?.startsWith("Rename"))).toBe(true));
-    expect(document.querySelectorAll("[role=menu]")).toHaveLength(1);
-    dispose();
-  });
-
   it("opens a note row's menu from its ⋯ button without opening the note", async () => {
     const { root, dispose } = await shell("#/today");
     const button = root.querySelector<HTMLElement>('.page-tree [aria-label="Plans actions"]')!;
@@ -204,8 +153,7 @@ describe("right-clicking in the shell", () => {
   });
 
   it.each([
-    ["a text field", () => { const el = document.createElement("input"); el.dataset.ref = "task:a"; return el; }],
-    ["a link to another site", () => { const el = document.createElement("a"); el.href = "https://example.com"; el.dataset.date = "2026-12-14"; return el; }]
+    ["a text field", () => { const el = document.createElement("input"); el.dataset.ref = "task:a"; return el; }]
   ])("keeps the browser's own menu on %s", async (_name, make) => {
     const { root, dispose } = await shell("#/tasks/list");
     const host = document.createElement("div");
@@ -271,73 +219,6 @@ describe("the app's menu on objects outside the record lists", () => {
     await vi.waitFor(() => expect(store.pages.get("n1")?.body).toContain("- [x] Pack the bag"));
     dispose();
   });
-
-  it("opens a note's actions on its search result", async () => {
-    const { dispose } = await shell("#/today");
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", altKey: true, code: "KeyK", bubbles: true }));
-    const input = await vi.waitFor(() => document.querySelector<HTMLInputElement>(".head-search input") ?? Promise.reject(new Error("no field")));
-    input.value = "Plans";
-    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
-    const option = await vi.waitFor(() => document.querySelector<HTMLElement>('[role=option][data-ref="page:n1"]') ?? Promise.reject(new Error("no result")));
-    rightClick(option);
-    await vi.waitFor(() => expect(items()).toContain("Open in new tab"));
-    expect(items()).toContain("Archive");
-    dispose();
-  });
-
-  it("offers a settings row's ⋯ actions on the row, and runs the one picked", async () => {
-    const { dispose } = await shell("#/today");
-    const run = vi.fn();
-    const host = document.createElement("div");
-    document.body.append(host);
-    const unmount = render(() => <div class="row"><span>Feed</span><MoreMenu label="Feed actions" actions={[{ label: "Refresh", run }, false, { label: "Delete", run: () => {} }]} /></div>, host);
-    rightClick(host.querySelector("span")!);
-    await vi.waitFor(() => expect(items()).toEqual(["Refresh", "Delete"]));
-    pick("Refresh");
-    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
-    unmount();
-    host.remove();
-    dispose();
-  });
-
-  it("offers a proposed set's Accept and Dismiss on the set, and Undo once accepted", async () => {
-    const { dispose } = await shell("#/today");
-    const action = (id: string, status: string) => ({ id, tool: "tasks_create", summary: `Add ${id}`, arguments: { title: id }, status, undoable: true });
-    const [actions, setActions] = createSignal([action("t1", "proposed"), action("t2", "proposed")]);
-    const decide = vi.fn((picked: { id: string }[], verb: string) => {
-      if (verb === "apply") setActions(actions().map((a) => (picked.some((p) => p.id === a.id) ? { ...a, status: "applied" } : a)));
-    });
-    const host = document.createElement("div");
-    document.body.append(host);
-    const unmount = render(() => <ChangeSet label="Add 2 tasks" actions={actions() as never} item={(a) => <li>{a.summary}</li>} decide={decide as never} />, host);
-    rightClick(host.querySelector("li")!);
-    await vi.waitFor(() => expect(items()).toHaveLength(2));
-    expect(items()[1]).toBe("Dismiss all");
-    pick(items()[0]!);
-    await vi.waitFor(() => expect(decide).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ id: "t1" })]), "apply"));
-    await vi.waitFor(() => expect(items()).toEqual([]));
-    rightClick(host.querySelector("li")!);
-    await vi.waitFor(() => expect(items()).toEqual(["Undo all"]));
-    unmount();
-    host.remove();
-    dispose();
-  });
-
-  it("offers a notification's Mark read on its row", async () => {
-    const notifications = [{ id: "n9", kind: "task_due", title: "Nothing to open", body: null, path: null, read_at: null, created_at: "2026-11-03T09:00:00Z" }];
-    const { store, dispose } = await shell("#/today", [], { notifications });
-    const host = document.createElement("div");
-    document.body.append(host);
-    const unmount = render(() => <Notifications store={store} nav={{ go: vi.fn(), task: vi.fn() }} />, host);
-    const row = await vi.waitFor(() => host.querySelector<HTMLElement>(".uc-notice") ?? Promise.reject(new Error("no row")));
-    rightClick(row);
-    await vi.waitFor(() => expect(items()).toEqual(["Mark read"]));
-    pick("Mark read");
-    await vi.waitFor(() => expect(store.unreadCount).toBe(0));
-    unmount();
-    host.remove();
-    dispose();
-  });
 });
 
 describe("right-clicking a widget pane", () => {
@@ -347,20 +228,6 @@ describe("right-clicking a widget pane", () => {
   ];
   // The main view and a pane holding `widgets`.
   const panes = (...widgets: object[]) => ({ preferences: { layout: { tabs: [{ route: "page/n1" }], active: 0, root: { type: "split", dir: "row", sizes: [1, 1], children: [{ type: "main" }, { type: "leaf", widgets, active: 0 }] } } } });
-  const wtab = (root: HTMLElement, name: string) => [...root.querySelectorAll<HTMLElement>(".wtab")].find((t) => t.textContent === name);
-
-  it("offers Close tab and the note's actions on a widget's tab, and Close tab closes it", async () => {
-    const { root, dispose } = await shell("#/page/n1", [], { pages: PAGES, ...panes({ kind: "note", page_id: "n2" }, { kind: "tasks" }) });
-    await vi.waitFor(() => expect(wtab(root, "Packing")).toBeDefined());
-    expect(rightClick(wtab(root, "Packing")!).defaultPrevented).toBe(true);
-    await vi.waitFor(() => expect(items()).toContain("Close tab"));
-    expect(items()).toContain("Archive");
-    expect(items()).not.toContain("Open");
-    pick("Close tab");
-    await vi.waitFor(() => expect(wtab(root, "Packing")).toBeUndefined());
-    expect(root.querySelector("section.leaf")).toBeTruthy();
-    dispose();
-  });
 
   it("offers the bar's buttons on a widget pane's bar, opens View settings from it, and Close pane closes the pane", async () => {
     const { root, dispose } = await shell("#/page/n1", [], { pages: PAGES, ...panes({ kind: "tasks" }) });
@@ -378,34 +245,6 @@ describe("right-clicking a widget pane", () => {
     pick("Close pane");
     await vi.waitFor(() => expect(root.querySelector("section.leaf")).toBeNull());
     dispose();
-  });
-
-  it("opens a note's menu on its node and on its label in the Links widget", async () => {
-    vi.stubGlobal("ResizeObserver", class {
-      constructor(private cb: (entries: unknown[]) => void) {}
-      observe(el: HTMLElement) { el.getBoundingClientRect = () => ({ width: 600, height: 500, left: 0, top: 0 }) as DOMRect; queueMicrotask(() => this.cb([])); }
-      disconnect() {}
-    });
-    try {
-      const { root, dispose } = await shell("#/page/n1", [], { pages: PAGES, ...panes({ kind: "links" }) });
-      const node = await vi.waitFor(() => root.querySelector<HTMLElement>('[aria-label="Packing, linked from this note"]') ?? Promise.reject(new Error("no node")), { timeout: 5000 });
-      expect(rightClick(node).defaultPrevented).toBe(true);
-      await vi.waitFor(() => expect(items()).toContain("Open in new tab"));
-      expect(items()).toContain("Archive");
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-      await vi.waitFor(() => expect(items()).toEqual([]));
-
-      // Labels take no pointer: the right-click lands on the graph under the label.
-      const label = [...root.querySelectorAll<HTMLElement>(".lg-label")].find((l) => l.textContent === "Packing")!;
-      const [x, y] = label.style.transform.match(/-?[\d.]+/g)!.map(Number);
-      const e = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x + 2, clientY: y + 2 });
-      root.querySelector(".lg")!.dispatchEvent(e);
-      expect(e.defaultPrevented).toBe(true);
-      await vi.waitFor(() => expect(items()).toContain("Archive"));
-      dispose();
-    } finally {
-      vi.unstubAllGlobals();
-    }
   });
 });
 

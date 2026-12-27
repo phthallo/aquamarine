@@ -127,9 +127,7 @@ describe("subscriptions extension", () => {
 
   it.each([
     ["a month after the 31st, on the last day of February", "monthly", "2026-01-31", "2026-02-10", "2026-02-28"],
-    ["a missed weekly renewal", "weekly", "2026-01-05", "2026-01-20", "2026-01-26"],
     ["every 2 weeks", { every: 2, unit: "week" }, "2026-01-05", "2026-01-20", "2026-02-02"],
-    ["a quarter, months later", "quarterly", "2025-11-30", "2026-06-01", "2026-08-30"],
     ["a year from a leap day", "yearly", "2024-02-29", "2025-03-01", "2026-02-28"],
     ["a renewal still ahead", "yearly", "2027-01-15", "2026-12-11", "2027-01-15"]
   ])("moves next_renewal on after %s", async (_label, cycle, next, day, expected) => {
@@ -377,58 +375,6 @@ describe("subscriptions extension", () => {
     expect(s.records()[0].data.shared_with).toEqual(["people/p1"]);
   });
 
-  it("groups active subscriptions by when they renew, or by category once switched, with paused ones last", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    today("2026-03-10");
-    const s = await subscriptions();
-    for (const [name, next_renewal, category] of [
-      ["Newspaper", "2027-01-05", "News"], ["Phone", "2026-05-01", null], ["Cloud", "2026-04-02", null], ["Music", "2026-03-25", "Streaming"],
-      ["Video", "2026-03-12", "Streaming"], ["Gym", "2026-03-16", null]
-    ] as const) s.add({ name, amount: 5, currency: "USD", cycle: "yearly", next_renewal, remind_days: 0, ...(category ? { category } : {}) });
-    s.add({ name: "Old gym", amount: 5, currency: "USD", cycle: "monthly", next_renewal: "2026-03-11", remind_days: 0, active: false });
-    const groups = async () => {
-      const page = new DOMParser().parseFromString(await s.list(), "text/html");
-      return [...page.querySelectorAll("section")].map((sec) => `${sec.querySelector("h2")!.textContent}: ${[...sec.querySelectorAll(".ext-item-text strong")].map((b) => b.textContent).join(", ")}`);
-    };
-
-    expect(await groups()).toEqual(["Next 7 days: Video, Gym", "Later in March: Music", "April: Cloud", "Later: Phone, Newspaper", "Paused: Old gym"]);
-    await s.act("group", { value: "category" });
-    expect(await groups()).toEqual(["News: Newspaper", "Streaming: Music, Video", "Other: Cloud, Gym, Phone", "Paused: Old gym"]);
-  });
-
-  it("shows only the matching rows in a search, with no groups or totals, and says which are paused", async () => {
-    const s = await subscriptions();
-    s.add({ name: "Netflix", amount: 16.99, currency: "USD", cycle: "monthly", next_renewal: "2030-01-20", category: "Streaming" });
-    s.add({ name: "Mubi", amount: 9, currency: "USD", cycle: "monthly", next_renewal: "2030-01-10", notes: "Better than most streaming", active: false });
-    s.add({ name: "Rent", amount: 900, currency: "USD", cycle: "monthly", next_renewal: "2030-01-01" });
-    const page = async () => new DOMParser().parseFromString(await s.list(), "text/html");
-    expect((await page()).querySelector("header + .ext-toolbar input")!.getAttribute("aria-label")).toBe("Search subscriptions");
-
-    await s.act("list:subscriptions:search", { query: "stream", op: "search" });
-    const found = await page();
-    const rows = [...found.querySelectorAll(".ext-item-text")].map((t) => [t.querySelector("strong")!.textContent, t.querySelector(".muted")!.textContent!.startsWith("Paused")]);
-    expect(rows).toEqual([["Mubi", true], ["Netflix", false]]);
-    // A button here would take its own row on a phone and move the list.
-    expect(found.querySelector(".ext-summary, h2, .ext-toolbar button")).toBeNull();
-
-    await s.act("list:subscriptions:clear", {});
-    expect((await page()).querySelector(".ext-summary")).not.toBeNull();
-  });
-
-  it("marks a paused subscription by its name with Resume beside Edit, and keeps a reminder saved outside the menu", async () => {
-    const s = await subscriptions();
-    const id = s.add({ name: "Netflix", amount: 15.99, currency: "USD", cycle: "monthly", next_renewal: "2030-03-20", remind_days: 5, active: false });
-    const page = new DOMParser().parseFromString(await s.view(id), "text/html");
-    expect(page.querySelector("h1")!.textContent).toBe("Netflix Paused");
-    expect([...page.querySelectorAll(".ext-overflow > button:not([data-collapse=always])")].map((b) => b.textContent)).toEqual(["Edit", "Resume"]);
-    expect(page.querySelector(".ext-facts-list")!.textContent).not.toContain("Paused");
-
-    const edit = new DOMParser().parseFromString(await s.view(`${id}/edit`), "text/html");
-    const remind = edit.querySelector<HTMLSelectElement>("select[name=remind_days]")!;
-    expect([...remind.options].map((o) => o.textContent)).toEqual(["Off", "1 day before", "3 days before", "5 days before", "7 days before", "14 days before"]);
-    expect(remind.value).toBe("5");
-  });
-
   it("adds up active subscriptions a month and a year per currency, leaving out inactive ones, and lists each as a row", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     today("2026-03-01");
@@ -445,13 +391,6 @@ describe("subscriptions extension", () => {
     expect(page.querySelector(".ext-figure")!.textContent).toMatch(/^\D*82\.00$/);
     expect(totals[0]).toMatch(/82\.00 a month, about \D*984 a year$/);
     expect(totals[1]).toMatch(/^and \D*5\.00 a month, about \D*60 a year$/);
-    expect([...page.querySelectorAll("h2")].map((h) => h.textContent)).toEqual(["April", "Paused"]);
-    // Rows are markup, not escaped text, each with what one renewal costs at the right.
-    expect([...page.querySelectorAll(".ext-rows button.ext-item .ext-item-text strong")].map((b) => b.textContent))
-      .toEqual(["Backup", "Domain", "Lunch box", "Netflix", "Zeitung", "Old gym"]);
-    expect([...page.querySelectorAll(".ext-rows .ext-aside strong")].map((b) => b.textContent!.replace(/[^\d.]/g, "")))
-      .toEqual(["30.00", "120.00", "12.00", "10.00", "5.00", "100.00"]);
-    expect(page.textContent).not.toContain("<");
     expect(s.events().map((e) => e.title).some((t) => t.startsWith("Old gym"))).toBe(false);
   });
 

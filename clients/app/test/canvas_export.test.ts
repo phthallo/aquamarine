@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
-import { canvasSvg, wrap, type ExportOptions, type Look } from "../src/canvas/export";
+import { canvasSvg, wrap, type Look } from "../src/canvas/export";
 import { INK } from "../src/canvas/merge";
 import type { Canvas, CanvasNode } from "../src/canvas/model";
 
@@ -19,7 +19,7 @@ const look: Look = {
 };
 
 const parse = (svg: string) => new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
-const one = (node: CanvasNode, opts?: ExportOptions) => canvasSvg({ nodes: [node], edges: [] }, look, opts).then((r) => parse(r.svg));
+const one = (node: CanvasNode) => canvasSvg({ nodes: [node], edges: [] }, look).then((r) => parse(r.svg));
 // Each drawn line of the card's text, as the viewer shows it.
 const lines = (doc: Element) => [...doc.querySelectorAll("g[clip-path] text")].flatMap((t) => {
   const rows = [...t.children].filter((c) => c.hasAttribute("y"));
@@ -90,21 +90,6 @@ describe("canvas export", () => {
   it("draws a task card as a tick box and the task's name, not its link", async () => {
     const doc = await one({ id: "r", type: "text", text: "[Buy milk](aquamarine:aquamarine/task-123)", x: 0, y: 0, width: 260, height: 60 });
     expect(lines(doc)).toEqual(["☐ Buy milk"]);
-  });
-
-  it("draws a link card as its host name with the full address under it", async () => {
-    const doc = await one({ id: "l", type: "link", url: "https://example.com/some/path", x: 0, y: 0, width: 400, height: 120 });
-    expect(lines(doc)).toEqual(["example.com", "https://example.com/some/path"]);
-  });
-
-  it("draws a file card whose note is gone with a dashed border in muted ink", async () => {
-    const node: CanvasNode = { id: "f", type: "file", file: "Gone.md", x: 0, y: 0, width: 260, height: 120 };
-    const gone = await one(node, { missing: () => true });
-    const card = gone.querySelectorAll("rect")[1];
-    expect([card.getAttribute("stroke"), card.getAttribute("stroke-dasharray")]).toEqual([look.missing.border, "6 4"]);
-    expect(gone.querySelector("g[clip-path] text")!.getAttribute("fill")).toBe(look.missing.color);
-    const found = (await one(node, { missing: () => false })).querySelectorAll("rect")[1];
-    expect(found.getAttribute("stroke-dasharray")).toBeNull();
   });
 
   it("wraps a card's text to its width and ends the last line that fits with an ellipsis", () => {

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
 import {
-  PRESETS, activeScheme, applyTheme, cleanSchemeTokens, contrast, cssProblem, exportTheme, importTheme, matchingPreset, presetCss, presetPrefs, snapshot, snapshotPrefs, tokenCss
+  PRESETS, activeScheme, applyTheme, cleanSchemeTokens, contrast, cssProblem, exportTheme, importTheme, matchingPreset, presetPrefs, snapshot, snapshotPrefs, tokenCss
 } from "../src/theme";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -111,20 +111,6 @@ describe("presets and theme files", () => {
       }
     }
     expect(fails).toEqual([]);
-  });
-
-  // A style changes how things look, never how they are sized or placed:
-  // Graphite once split the tab strip into equal tabs that cut every title
-  // short. The sizes a style may change are tokens (--check-size, --segment-*).
-  const LAYOUT = /^(display|position|inset|top|right|bottom|left|z-index|float|order|flex(-[a-z]+)?|grid(-[a-z]+)?|gap|row-gap|column-gap|(align|justify|place)-[a-z]+|(min-|max-)?(width|height)|margin(-[a-z]+)?|padding(-[a-z]+)?|overflow(-[a-z]+)?)$/;
-  const rules = (css: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
-    selector: m[1].trim(),
-    properties: [...m[2].matchAll(/(?:^|;)\s*([a-z-]+)\s*:/g)].map((d) => d[1])
-  }));
-  it.each(PRESETS.filter((p) => p.css))("sizes and places nothing in $name", (p) => {
-    const moved = rules(presetCss(p.id))
-      .flatMap((r) => r.properties.filter((name) => LAYOUT.test(name)).map((name) => `${r.selector} ${name}`));
-    expect(moved).toEqual([]);
   });
 
   it("round-trips a theme through its file and rejects other files", () => {

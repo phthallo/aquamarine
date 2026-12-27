@@ -7,7 +7,7 @@ import { isHistoryTransaction } from "prosemirror-history";
 // A transaction asks for it with markPulse(tr); input rules and history are
 // recognised without asking.
 
-export const PULSE_MS = 620;
+const PULSE_MS = 620;
 
 const key = new PluginKey<Pulse[]>("pulse");
 

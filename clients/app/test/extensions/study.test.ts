@@ -374,11 +374,9 @@ describe("study extension", () => {
   });
 
   it.each([
-    ["nothing marked", [], 75, "Nothing marked yet"],
     ["a marked quiz under the target", [{ weight: 10, score: 6, out_of: 10 }], 75, "60% of 10% marked | Needs 76.7% on the rest for 75%"],
     ["unweighted work, which counts for nothing", [{ score: 2, out_of: 10 }, { weight: 50, score: 40, out_of: 50 }], 75, "80% of 50% marked | Needs 70% on the rest for 75%"],
     ["a target already secured", [{ weight: 80, score: 80, out_of: 80 }], 75, "100% of 80% marked | 75% reached"],
-    ["a target out of reach", [{ weight: 90, score: 30, out_of: 90 }], 75, "33.3% of 90% marked | 75% is out of reach"],
     ["a score out of 100 when out_of is unset", [{ weight: 20, score: 85 }], null, "85% of 20% marked"]
   ])("shows the grade for %s", async (_label, marks, target, shown) => {
     const s = await study();

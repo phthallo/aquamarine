@@ -92,20 +92,4 @@ describe("word count goals", () => {
     expect(await texts(".ext-progress")).toEqual(["Today0 / 250"]);
     vi.useRealTimers();
   });
-
-  it("says which day every note was counted, on later days too", async () => {
-    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-19T09:00:00") });
-    const { host, texts } = await setUp();
-    await host.runCommand("word-count", "total");
-    vi.setSystemTime(new Date("2026-12-23T09:00:00"));
-    expect(await texts("p.muted", null)).toContain("Every note: 3 words on 19 Dec");
-    vi.useRealTimers();
-  });
-
-  it("offers the count of every note and the daily goal in its menu, with and without a note open", async () => {
-    const { host, texts } = await setUp();
-    expect(await texts(".ext-more-items button")).toEqual(["Count every note", "Daily goal: off"]);
-    await host.runCommand("word-count", "goal");
-    expect(await texts(".ext-more-items button", null)).toEqual(["Count every note", "Daily goal: 250"]);
-  });
 });

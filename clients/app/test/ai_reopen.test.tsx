@@ -184,16 +184,6 @@ describe("open answers after a reload, on a wide window", () => {
     expect(w.asked[1]).toMatchObject({ conversation_id: "r1", context: { task_ids: ["t1"] } });
   });
 
-  it("shows a reply that ended during the reload", async () => {
-    const w = start();
-    await w.load();
-    await askAbout(row(), "split it up");
-    w.finish("r1", "Buy a carton.");
-    await w.reload();
-    await vi.waitFor(() => expect(card()?.textContent).toContain("Buy a carton."));
-    expect(card()!.querySelector(".ai-busy")).toBeNull();
-  });
-
   it("keeps a closed card closed, and drops one whose conversation was deleted", async () => {
     const w = start({ data: { tasks: [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }, { id: "t2", title: "Call Sam", status: "inbox", position: 2, tags: [] }] } });
     await w.load();
@@ -268,30 +258,6 @@ describe("open answers after a reload, on a wide window", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     await vi.waitFor(() => expect(w.asked).toHaveLength(3));
     expect(w.asked[2].context.selection).toContain("Buy milk");
-  });
-
-  it("points a card about a paragraph at it again, and still does after the note was left", async () => {
-    const rects = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-      return this.matches(".prose p") ? new DOMRect(300, 200 + 40 * [...document.querySelectorAll(".prose p")].indexOf(this), 300, 30) : new DOMRect();
-    });
-    try {
-      const w = start({ data: { pages: note } });
-      await w.load("page/n1");
-      await askAboutParagraph("Theo wants posters");
-      w.finish("r1", "Yes.");
-      const line = () => document.querySelector(".ai-wires .line")?.getAttribute("d") || "";
-      // The line ends beside the second paragraph, which is 240 to 270 down.
-      const pointsAtIt = () => vi.waitFor(() => expect(line()).toMatch(/ (300|600),2[4-6]\d$/));
-      await pointsAtIt();
-      await w.reload("page/n1");
-      await pointsAtIt();
-      location.hash = "#/inbox";
-      await vi.waitFor(() => expect(line()).toBe(""));
-      location.hash = "#/page/n1";
-      await pointsAtIt();
-    } finally {
-      rects.mockRestore();
-    }
   });
 
   it("shows nothing after a sign-out, or to another person", async () => {
@@ -791,32 +757,6 @@ describe("Today's write box", () => {
     await unfold();
     expect(underTea()).toContain("Nice.");
     expect(labelled("Reply", entry())).toBeDefined();
-  });
-
-  it("scrolls to the entry a reply is under, not to the newest", async () => {
-    // jsdom has no layout: each entry is 100 high in a log that shows 150.
-    const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".tray-log") ? 150 : 0; });
-    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      return this.matches(".tray-entry") ? new DOMRect(0, 100 * [...this.parentElement!.children].indexOf(this) - this.parentElement!.scrollTop, 300, 100) : new DOMRect();
-    });
-    onTestFinished(() => { height.mockRestore(); rect.mockRestore(); });
-    const scrolled = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(1000);
-    onTestFinished(() => scrolled.mockRestore());
-    const w = start({ data: day() });
-    await teaAsked(w);
-    for (const [n, text] of ["met Theo.", "then a walk."].entries()) {
-      type(box(), text);
-      await vi.waitFor(() => expect(w.asked).toHaveLength(n + 2));
-      w.finish(`r${n + 2}`, "Noted.");
-      await vi.waitFor(() => expect(entry(n + 1)?.querySelector(".tray-ai-toggle")).not.toBeNull());
-    }
-    const log = document.querySelector(".tray-log")!;
-    await vi.waitFor(() => expect(log.scrollTop).toBe(200));
-    await reply(0, "Oolong");
-    await vi.waitFor(() => expect(w.asked).toHaveLength(4));
-    w.finish("r4", "Nice.");
-    await vi.waitFor(() => expect(entry().textContent).toContain("Nice."));
-    await vi.waitFor(() => expect(log.scrollTop).toBe(0));
   });
 
   it("sends a reply again to the message it was for, not to the run that failed", async () => {

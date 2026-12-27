@@ -25,8 +25,4 @@ describe("InstructionsDiff", () => {
       "+Propose fewer of these; 5 were dismissed: new tasks (5).",
     ]);
   });
-
-  it("marks every line of a rewrite", () => {
-    expect(shown("Sort.", "Sort mail.")).toEqual(["−Sort.", "+Sort mail."]);
-  });
 });

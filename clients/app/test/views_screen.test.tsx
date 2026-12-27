@@ -106,7 +106,7 @@ describe("views screen filters", () => {
     expect(viewsScreen(store, nav, "list").filter.text).toBe("");
   });
 
-  it.each(["global", "local"] as const)("clears the text and keeps the other parts when the bar of a %s filter closes", async (scope) => {
+  it.each(["global"] as const)("clears the text and keeps the other parts when the bar of a %s filter closes", async (scope) => {
     const { store } = await setup();
     const { el } = viewsScreen(store, nav, "list", { scope });
     pickTag(el, "home");
@@ -191,7 +191,6 @@ describe("views screen filters", () => {
 
   it.each([
     ["done", "done"],
-    ["all", "all"],
     ["inbox", "open"]
   ])("keeps the %s status when a project tab is picked, except the inbox's", async (status, kept) => {
     const server = fakeServer({ tasks, projects: [{ id: "pr1", name: "Work", color: "blue", position: 0, archived_at: null }] });

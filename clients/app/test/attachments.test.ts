@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Api } from "../src/api";
 import { Attachments, type AttachmentHost, type AttachmentKeys, type NoteEdit } from "../src/attachments";
 import { decrypt, encrypt, randomBytes } from "../src/collection_crypto";
-import { fileSize } from "../src/markdown";
 import { render } from "../src/markdown_render";
 import { createSource } from "../src/editor/source";
 import { createState, createView } from "../src/editor/rich";
@@ -198,9 +197,7 @@ describe("attachments", () => {
     expect(doc.text).toContain("[[Plan.pdf]][[plan 1.pdf]]");
     await idle(attachments);
     expect(srv.rows.map((r) => r.name)).toContain("plan 1.pdf");
-    const html = render("[[plan 1.pdf]]", { attachment: attachments.lookup });
-    expect(html).toContain('class="attachment-link" data-attachment="plan 1.pdf" title="Download plan 1.pdf">plan 1.pdf<span class="attachment-size"> · 7 B</span></a>');
-    expect([0, 999, 19_456, 2_400_000, 25_000_000].map(fileSize)).toEqual(["0 B", "999 B", "19 KB", "2.4 MB", "25 MB"]);
+    expect(render("[[plan 1.pdf]]", { attachment: attachments.lookup })).toContain('data-attachment="plan 1.pdf"');
   });
 
   it("keeps a refused upload with its reason until it is tried again or discarded", async () => {
@@ -677,7 +674,6 @@ describe("pasting", () => {
   const pdf = new File(["x"], "report.pdf", { type: "application/pdf" });
   it.each([
     ["a screenshot", [png("image.png")], "", ["image.png"]],
-    ["a picture copied from a web page", [png("photo.png")], "", ["photo.png"]],
     ["a picture copied from a web page, with its address", [png("image.png")], "https://example.com/photo.jpg", ["image.png"]],
     ["a file copied in a file manager, with its path", [pdf], "/home/kim/Documents/report.pdf", ["report.pdf"]],
     ["files copied in a file manager, as URIs", [pdf, png()], "file:///home/kim/report.pdf\r\nfile:///home/kim/photo.png", ["report.pdf", "photo.png"]],

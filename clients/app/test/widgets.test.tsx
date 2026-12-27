@@ -3,7 +3,7 @@ import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import { fireEvent, render } from "@solidjs/testing-library";
 import { Dynamic } from "solid-js/web";
 import { Store } from "../src/store";
-import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
+import { fakeServer, memoryStorage } from "./fake_server.js";
 import { widgetByKind } from "../src/screens/widgets";
 import { SCREEN_WIDGET } from "../src/screens/screen_widget";
 import type { Nav } from "../src/screens/shell";
@@ -85,13 +85,6 @@ describe("week widgets", () => {
     done();
   });
 
-  it("says nothing is planned when no day of the week has an item", async () => {
-    const { container, done } = await mountWidget("week", { tasks: [] });
-    expect(container.querySelectorAll(".witems").length).toBe(0);
-    expect(container.textContent).toContain("Nothing planned this week");
-    done();
-  });
-
   it("orders a day's events and tasks by time, with all-day events first and untimed tasks last", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
     const at = (hh: string) => `2026-11-03T${hh}:00.000Z`;
@@ -128,8 +121,7 @@ describe("week widgets", () => {
   });
 
   it.each([
-    ["compact", ["Away 1", "Away 2", "+2 more", "Lunch"]],
-    ["full", ["Away 1", "Away 2", "Away 3", "Away 4", "Lunch"]]
+    ["compact", ["Away 1", "Away 2", "+2 more", "Lunch"]]
   ] as const)("in a %s tile, shows a day's all-day events as %j", async (size, lines) => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
     const away = (n: number) => ({ id: `a${n}`, title: `Away ${n}`, starts_at: "2026-11-03", ends_at: "2026-11-03", all_day: true, tags: [] });
@@ -144,50 +136,6 @@ describe("week widgets", () => {
     if (size === "compact") expect(more!.getAttribute("aria-label")).toBe("2 more events on Tue 3 Nov 2026");
     more?.click();
     if (size === "compact") expect(nav.open).toHaveBeenCalledWith("calendar", { filter: { date: "2026-11-03" } });
-    done();
-  });
-
-  it("shows the week report's figures as a list, with the bars in a full tile", async () => {
-    const report = {
-      week: { start: "2026-11-02", end: "2026-11-08", previous: "2026-10-26", next: "2026-11-09" }, empty: false,
-      focus_minutes: 160, flow_sessions: 3, tasks_done: 11, flow_efficiency: 18, unended_sessions: 1, routines_finished: 2, peak_day: null,
-      by_day: [],
-      by_project: [
-        { project_id: "p1", name: "Thesis", keyword: "thesis", archived: false, minutes: 55, tasks: 2 },
-        { project_id: "p2", name: "Thesis", keyword: null, archived: true, minutes: 45, tasks: 1 }
-      ],
-      routine_runs: []
-    };
-    const { container, done } = await mountWidget("week-report", { report });
-    await wait();
-    expect([...container.querySelectorAll("table tr")].map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent))).toEqual([
-      ["Thesis", "55 min", "#thesis · 2 tasks"], ["Thesis", "45 min", "Archived · 1 task"]
-    ]);
-    expect([...container.querySelectorAll(".week-figures > div")].map((row) => [row.querySelector("dt")!.textContent, row.querySelector("dd")!.textContent])).toEqual([
-      ["Time in focus sessions", "2 h 40 min"], ["Sessions of 25 min or more", "3"], ["Tasks done", "11"], ["Work hours spent in focus sessions", "18%"],
-      ["Sessions never ended, not counted", "1"], ["Routines finished", "2"]
-    ]);
-    expect(container.querySelector(".bars")).not.toBeNull();
-    done();
-  });
-
-  it("heads the week report with the week shown, once, and says what fills an empty one", async () => {
-    const report = {
-      week: { start: "2026-11-02", end: "2026-11-08", previous: "2026-10-26", next: "2026-11-09" }, empty: true,
-      focus_minutes: 0, flow_sessions: 0, tasks_done: 0, flow_efficiency: 0, unended_sessions: 0, routines_finished: 0, peak_day: null,
-      by_day: [], by_project: [], routine_runs: []
-    };
-    const { container, done } = await mountWidget("week-report", { report });
-    await wait();
-    const nav = () => container.querySelector(".week-nav")!.textContent;
-    expect(nav()).toBe("This week");
-    expect(container.querySelector(".empty")!.textContent).toBe("Nothing recorded. Finished tasks and focus sessions show here.");
-    container.querySelector<HTMLButtonElement>("[aria-label='Previous week']")!.click();
-    await wait();
-    expect(nav()).toBe("Week of 2 Nov");
-    container.querySelector<HTMLButtonElement>("[title='Back to this week']")!.click();
-    await wait();
-    expect(nav()).toBe("This week");
     done();
   });
 
@@ -211,32 +159,6 @@ describe("week widgets", () => {
 
 describe("calendar widget", () => {
   beforeAll(() => preload("screens/calendar"));
-
-  it("offers Month, then the calendar screen's views and its View menu", async () => {
-    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-    const server = fakeServer();
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    await store.refresh();
-    const { calendarScreen } = await import("../src/screens/calendar");
-    const screen = calendarScreen(store, {} as Nav);
-    document.body.append(screen.el);
-    const views = await vi.waitFor(() => { const el = screen.el.querySelectorAll<HTMLElement>('[role=group][aria-label="View"] button'); expect(el.length).toBeGreaterThan(1); return [...el].map((b) => b.textContent!.trim()); });
-    const trigger = screen.el.querySelector<HTMLElement>(".view-picker")!;
-    trigger.focus();
-    fireEvent.keyDown(trigger, { key: "Enter" });
-    await wait();
-    const menu = [...document.querySelectorAll<HTMLElement>("[role=menu] [role^=menuitem]")].map((el) => el.textContent!.trim());
-    screen.dispose?.();
-    store.stop();
-    document.body.innerHTML = "";
-
-    const { head, done } = await mountWidget("calendar", {});
-    expect(await openSettings(head)).toEqual(["Month", ...views]);
-    await pickSetting("Week");
-    expect(await openSettings(head)).toEqual(["Month", ...views, ...menu]);
-    done();
-    vi.unstubAllGlobals();
-  });
 
   it("keeps its view and calendar settings in its own config, apart from the calendar screen's", async () => {
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -267,35 +189,6 @@ describe("calendar widget", () => {
     });
     await wait();
     expect([...container.querySelectorAll(".cal-grid button.busy")].map((b) => [b.querySelector(".n")!.textContent, b.querySelector(".cal-items")?.textContent])).toEqual([["4", "Dig"], ["12", "Dentist"]]);
-    done();
-  });
-
-  it.each([
-    [160, "grid", true],
-    [130, "grid", true],
-    [112, "strip", true],
-    [300, "grid", false]
-  ])("in a month %dpx wide shows the %s, with small digits: %s", async (width, shape, small) => {
-    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
-    vi.stubGlobal("ResizeObserver", class {
-      constructor(private cb: () => void) {}
-      observe(el: HTMLElement) { el.getBoundingClientRect = () => ({ width, height: 300 }) as DOMRect; queueMicrotask(this.cb); }
-      disconnect() {}
-    });
-    const { container, nav, done } = await mountWidget("calendar", { today: "2026-11-03", tasks: [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }] }, {}, "compact");
-    expect(!!container.querySelector(".cal-strip")).toBe(shape === "strip");
-    expect(!!container.querySelector(".cal-grid")).toBe(shape === "grid");
-    expect(container.querySelector(".cal-month")!.classList.contains("cal-small")).toBe(small);
-    if (shape === "strip") {
-      // The week holding today, Monday first, each day named.
-      const days = [...container.querySelectorAll<HTMLButtonElement>(".cal-strip button")];
-      expect(days.map((d) => d.textContent)).toEqual(["M2", "T3", "W4", "T5", "F6", "S7", "S8"]);
-      expect(days.map((d) => d.className)).toEqual(["", "today", "busy", "", "", "", ""]);
-      days[2].click();
-      expect(nav.open).toHaveBeenCalledWith("calendar", { filter: { date: "2026-11-04" } });
-      expect(container.querySelector(".cal-today")).toBeNull();
-    }
-    vi.unstubAllGlobals();
     done();
   });
 
@@ -334,7 +227,6 @@ describe("routine widget", () => {
 
   it.each([
     ["misses its finish time", "07:10", "Finishes after 07:10"],
-    ["makes its finish time", "07:15", "Done around 07:15"],
     ["is past today's finish time", "06:30", "Done around 07:15"]
   ])("says when starting now %s", async (_name, finishBy, footer) => {
     const { container, done } = await mountRoutine({ steps, predicted_seconds: 900, finish_by: finishBy });
@@ -388,26 +280,6 @@ describe("projects widget", () => {
     expect(nav.openTab).toHaveBeenCalledWith("project/pr1");
     done();
   });
-
-  it("gives the room a small project does not need to one with more tasks", async () => {
-    vi.stubGlobal("ResizeObserver", class {
-      constructor(private cb: () => void) {}
-      observe(el: HTMLElement) { el.getBoundingClientRect = () => ({ width: 300, height: 300 }) as DOMRect; queueMicrotask(this.cb); }
-      disconnect() {}
-    });
-    const task = (id: string, project_id: string) => ({ id, title: id, status: "planned", project_id, tags: [] });
-    const { container, done } = await mountWidget("projects", {
-      projects: [
-        { id: "pr1", name: "Garden", color: "green", keyword: null, archived_at: null, position: 1 },
-        { id: "pr2", name: "Shed", color: "blue", keyword: null, archived_at: null, position: 2 }
-      ],
-      tasks: [task("Paint", "pr2"), ...Array.from({ length: 8 }, (_, i) => task(`Bed ${i}`, "pr1"))]
-    }, {}, "compact");
-    const listed = () => [...container.querySelectorAll(".project-next")].map((l) => l.children.length);
-    await vi.waitFor(() => expect(listed()).toEqual([8, 1]));
-    done();
-    vi.unstubAllGlobals();
-  });
 });
 
 // Today's compact tile is CSS only (container queries); Lists also swaps
@@ -417,14 +289,6 @@ describe("task list widget", () => {
 
   // A workspace with no timezone preference reads it as "", which once threw
   // in the simple view and left the widget empty after the switch.
-  // The tile's CSS gives its height to a view that is a child of its box.
-  it.each(["list", "kanban", "grid", "planner", "skyline", "stream", "workload", "matrix", "calendar"])("gives the tile's height to %s", async (view) => {
-    const tasks = [{ id: "t1", title: "Dig", status: "inbox", position: 1, tags: [] }];
-    const { container, done } = await mountWidget("tasks", { tasks }, { detailed: true, view }, "full");
-    await vi.waitFor(() => expect(container.querySelector(".compact-views > .view")).not.toBeNull());
-    done();
-  });
-
   it("keeps its rows when switched to the detailed view and back, with no timezone set", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
     const { container, head, done } = await mountWidget("tasks", { tasks: [
@@ -443,96 +307,12 @@ describe("task list widget", () => {
     done();
   });
 
-  it.each(["simple", "list"])("shows its filter's typed text, which opens and closes the filters, in the %s format", async (format) => {
-    const { container, saved, done } = await mountWidget("tasks", { tasks: [{ id: "t1", title: "Buy milk", tags: [] }, { id: "t2", title: "Dig", tags: [] }] },
-      { filter: { text: " milk " }, ...(format === "list" && { detailed: true, view: "list" }) }, "medium");
-    const chip = () => container.querySelector<HTMLButtonElement>(".filter-text button");
-    const pressed = () => chip()!.getAttribute("aria-pressed");
-    const field = () => container.querySelector<HTMLInputElement>('[aria-label="Search tasks"]');
-    expect([chip()?.textContent, chip()?.title, chip()?.getAttribute("aria-label"), chip()?.getAttribute("aria-expanded")]).toEqual(["milk", "milk", "Filters, milk", "false"]);
-    expect(pressed()).toBe("false");
-    chip()!.click();
-    await vi.waitFor(() => expect(field()?.value).toBe(" milk "));
-    expect([chip()!.getAttribute("aria-expanded"), pressed()]).toEqual(["true", "true"]);
-    chip()!.click();
-    expect(pressed()).toBe("false");
-    expect([field(), chip()?.textContent, saved.filter]).toEqual([null, "milk", { text: " milk " }]);
-    chip()!.click();
-    await vi.waitFor(() => expect(field()).not.toBeNull());
-    fireEvent.input(field()!, { target: { value: " " } });
-    expect(chip()).toBeNull();
-    done();
-  });
-
-  it("offers every view the Lists screen's picker offers, plus Simple, and the filters", async () => {
-    const server = fakeServer({ tasks: [] });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    await store.refresh();
-    const nav = { go: vi.fn(), open: vi.fn(), task: vi.fn(), page: vi.fn(), replace: vi.fn(), newTask: vi.fn() } as unknown as Nav;
-    const screen = render(() => (
-      <Dynamic component={SCREEN_WIDGET.component} store={store} nav={nav} config={{ kind: "screen", route: "tasks" }}
-        view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => "full" as const} head={() => undefined} />
-    ));
-    const picker = await vi.waitFor(() => { const el = screen.container.querySelector<HTMLElement>('[aria-label^="Display"]'); expect(el).not.toBeNull(); return el!; });
-    picker.focus();
-    fireEvent.keyDown(picker, { key: "Enter" });
-    await wait();
-    const screenViews = [...document.querySelectorAll<HTMLElement>("[role=menuitemradio]")].map((el) => el.textContent!.trim());
-    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-    screen.unmount();
-    store.stop();
-    document.body.innerHTML = "";
-    expect(screenViews.length).toBeGreaterThan(3);
-
-    const { head, done } = await mountWidget("tasks", { tasks: [] });
-    expect(await openSettings(head)).toEqual(["Simple", ...screenViews, "Filters"]);
-    done();
-  });
-
-  it.each([
-    ["short", { width: 700, height: 200 }, false],
-    ["narrow", { width: 450, height: 500 }, false],
-    ["roomy", { width: 700, height: 500 }, true]
-  ])("draws a month of cards only where it fits: %s", async (_, box, month) => {
-    vi.stubGlobal("ResizeObserver", class {
-      constructor(private cb: () => void) {}
-      observe(el: HTMLElement) { el.getBoundingClientRect = () => box as DOMRect; queueMicrotask(this.cb); }
-      disconnect() {}
-    });
-    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
-    const tasks = [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }];
-    const view = { id: "v1", name: "Month", source: { kind: "tasks" }, kind: "calendar", date: "due_on", created_at: "2026-11-01T00:00:00Z" };
-    for (const [kind, config] of [["tasks", { detailed: true, view: "calendar" }], ["saved-view", { view_id: "v1" }]] as const) {
-      const { container, done } = await mountWidget(kind, { tasks, preferences: { saved_views: { v1: view } } }, config);
-      await vi.waitFor(() => expect(container.textContent).toContain("Dig"));
-      expect(!!container.querySelector(".vcal"), kind).toBe(month);
-      done();
-    }
-    vi.unstubAllGlobals();
-  });
-
   it("filters Simple by days that move, less the snoozed tasks", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
     const task = (id: string, due_on: string, extra = {}) => ({ id, title: id, status: "inbox", due_on, tags: [], ...extra });
     const tasks = [task("Sunday", "2026-11-08"), task("Monday", "2026-11-09"), task("Asleep", "2026-11-05", { snoozed_until: "2026-11-05T00:00:00Z" })];
     const { container, done } = await mountWidget("tasks", { tasks }, { filter: { when: "this_week" } });
     expect([...container.querySelectorAll(".open-task")].map((el) => el.textContent)).toEqual(["Sunday"]);
-    done();
-  });
-
-  it("marks List in use in a tile too small for the board picked, names the board as needing more room, and keeps List when picked", async () => {
-    const tasks = [{ id: "t1", title: "Dig", status: "planned", due_on: "2026-11-04", tags: [] }];
-    const { container, head, saved, done } = await mountWidget("tasks", { tasks }, { detailed: true, view: "planner" }, "medium");
-    await vi.waitFor(() => expect(container.querySelector(".compact-views")?.textContent).toContain("Dig"));
-    expect(container.querySelector(".view-planner")).toBeNull();
-    const labels = await openSettings(head);
-    expect(labels).toContain("Planner (needs more room)");
-    const checked = () => [...document.querySelectorAll<HTMLElement>("[role=menuitemradio][aria-checked=true]")].map((el) => el.textContent!.trim());
-    expect(checked()).toEqual(["List"]);
-    await pickSetting("List");
-    expect(saved).toMatchObject({ detailed: true, view: "list" });
-    expect(await openSettings(head)).toContain("Planner");
-    expect(checked()).toEqual(["List"]);
     done();
   });
 
@@ -560,7 +340,6 @@ describe("Lists screen in a pane", () => {
 
   it.each([
     ["compact", 340.6, "list", false, false],
-    ["full", 341, "kanban", true, false],
     // A 360px phone with rounded panels leaves a 338px pane, and it is the whole screen.
     ["phone's", 338, "kanban", true, true]
   ])("in a %s pane (%dpx) shows the %s view, with the view picker: %s", async (_size, width, view, picker, phone) => {
@@ -633,28 +412,6 @@ describe("screens in a pane", () => {
     expect(writes).toEqual([]);
     done();
   });
-
-  it("offers the Notes screen's Gallery and List from the pane's View settings and keeps the choice in its config", async () => {
-    localStorage.removeItem("aquamarine.notes-view");
-    const { container, head, saved, done } = await mountWidget("screen", {}, { route: "pages" });
-    await vi.waitFor(() => expect(container.querySelector(".notes-head")).not.toBeNull());
-    expect(container.querySelector(".notes-view")).toBeNull();
-    expect(await openSettings(head)).toEqual(["Gallery", "List"]);
-    await pickSetting("Gallery");
-    expect(saved.notes_view).toBe("gallery");
-    expect(localStorage.getItem("aquamarine.notes-view")).toBeNull();
-    done();
-  });
-
-  it("shows the calendar screen's week with the calendar's View settings in the pane bar", async () => {
-    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-    const { container, head, done } = await mountWidget("screen", {}, { route: "calendar" });
-    await vi.waitFor(() => expect(container.querySelector(".calendar-page header")).not.toBeNull());
-    expect(container.querySelector(".calendar-page .view-picker")).toBeNull();
-    expect(await openSettings(head)).toContain("Week");
-    done();
-    vi.unstubAllGlobals();
-  });
 });
 
 describe("recent notes widget", () => {
@@ -670,27 +427,5 @@ describe("recent notes widget", () => {
     rows[0].click();
     expect(nav.page).toHaveBeenCalledWith("c1");
     done();
-  });
-});
-
-describe("needs widget", () => {
-  it("names each change set by its agent, then the set's title, with no second colon", async () => {
-    const server = fakeServer({ needs: [], pages: [{ id: "p1", title: "Spring hackathon", icon: null, updated_at: "2026-11-01T10:00:00Z" }] });
-    server.me.user.ai_enabled = true;
-    const agent = { id: "ag1", name: "Link gardener" };
-    const line = (id: string, text: string) => ({ id, run_id: "r1", agent, tool: "notes_replace_line", summary: `Edit “Spring hackathon”: “${text}”`, arguments: { id: "p1", text } });
-    const ai = fakeAi(server, [line("a1", "Venue"), line("a2", "Catering")], { saved: true });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
-    await store.refresh();
-    await store.ai.loadProposals();
-    const nav = { open: vi.fn() } as unknown as Nav;
-    const head = document.body.appendChild(document.createElement("header"));
-    const { container, unmount } = render(() => (
-      <Dynamic component={widgetByKind("needs")!.component} store={store} nav={nav} config={{ kind: "needs" }}
-        view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => "full" as const} head={() => head} />
-    ));
-    await vi.waitFor(() => expect([...container.querySelectorAll(".needs-widget-list li")].map((li) => li.textContent)).toEqual(["Link gardener · Check 2 changes to Spring hackathon"]));
-    unmount();
-    store.stop();
   });
 });

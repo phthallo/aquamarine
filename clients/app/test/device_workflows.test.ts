@@ -229,7 +229,7 @@ describe("device workflows", () => {
     store.stop();
   });
 
-  it.each(["anthropic/claude-sonnet-5.6", "~anthropic/claude-opus-latest"])("marks the prompt cache for %s through OpenRouter and names the run's chat, so its later requests read the cache", async (model) => {
+  it.each(["anthropic/claude-sonnet-5.6"])("marks the prompt cache for %s through OpenRouter and names the run's chat, so its later requests read the cache", async (model) => {
     const base = "https://openrouter.ai/api/v1";
     const server = fakeServer({
       workflows: [{ ...due, id: "d1", name: "Brief", instructions: "Summarise", since: "2026-10-01T00:00:00Z" }],

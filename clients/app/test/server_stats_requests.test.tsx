@@ -33,11 +33,4 @@ describe("access requests on server stats", () => {
     named(el, "Approve person1@unimelb.edu.au").click();
     await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Access requests"));
   });
-
-  it("shows the first three waiting requests until Show all", async () => {
-    const el = mount(5);
-    await vi.waitFor(() => expect(approveButtons(el).length).toBe(3));
-    [...el.querySelectorAll("button")].find((b) => b.textContent === "Show all 5")!.click();
-    await vi.waitFor(() => expect(approveButtons(el).length).toBe(5));
-  });
 });

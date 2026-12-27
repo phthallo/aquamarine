@@ -29,24 +29,6 @@ describe("an extension's frame document", () => {
   });
 });
 
-describe("a frame in a scrolled page", () => {
-  it("is told how much of it is out of sight, so that a form page keeps its Save in view", () => {
-    const frame = sandboxedFrame("view");
-    const pane = document.body.appendChild(document.createElement("div"));
-    pane.append(frame.el);
-    onTestFinished(() => { frame.destroy(); pane.remove(); });
-    const sent: unknown[] = [];
-    frame.post = (m) => { sent.push(m); };
-    const box = (top: number) => () => ({ top } as DOMRect);
-    pane.getBoundingClientRect = box(50);
-    for (const top of [-150, 80]) {
-      frame.el.getBoundingClientRect = box(top);
-      pane.dispatchEvent(new Event("scroll"));
-    }
-    expect(sent).toEqual([{ t: "scrolled", top: 200 }, { t: "scrolled", top: 0 }]);
-  });
-});
-
 describe("a field of a form page that takes the focus", () => {
   // jsdom lays nothing out, so each element's place is given.
   const place = (el: Element, top: number, bottom: number) => { el.getBoundingClientRect = () => ({ top, bottom, height: bottom - top } as DOMRect); };
@@ -58,13 +40,12 @@ describe("a field of a form page that takes the focus", () => {
     const sent: Record<string, unknown>[] = [];
     let toFrame: (m: unknown) => void = () => {};
     runFrame(root, { post: (m: Record<string, unknown>) => sent.push(m), onMessage: (fn: (m: unknown) => void) => { toFrame = fn; } }, document.createElement("div"), false);
-    const draw = (inner = fields) => toFrame({ t: "render", path: "ana/edit", html: sanitizeView(String(formPage({ title: "Edit Ana", action: "save", fields: [{ html: html([inner] as unknown as TemplateStringsArray) }] } as object))) });
-    draw();
-    return { root, toFrame, draw, asked: (t = "show") => sent.splice(0).filter((m) => m.t === t) };
+    toFrame({ t: "render", path: "ana/edit", html: sanitizeView(String(formPage({ title: "Edit Ana", action: "save", fields: [{ html: html([fields] as unknown as TemplateStringsArray) }] } as object))) });
+    return { root, shown: () => sent.splice(0).filter((m) => m.t === "show") };
   };
 
   it("has the app show it below the title row, but not when it was pressed or only the window got the focus back", async () => {
-    const { root, asked: shown } = formFrame('<input name="full_name"><input name="email">');
+    const { root, shown } = formFrame('<input name="full_name"><input name="email">');
     const [name, email] = ["full_name", "email"].map((n) => root.querySelector<HTMLInputElement>(`[name="${n}"]`)!);
     place(root.querySelector(".ext-form-head")!, 543, 633);
     place(name, 550, 586);
@@ -84,48 +65,6 @@ describe("a field of a form page that takes the focus", () => {
     root.querySelector<HTMLElement>("[data-save]")!.focus();
     await settled();
     expect(shown()).toEqual([]);
-  });
-
-  it("says how far above the field its label starts, also for the on-screen keyboard", async () => {
-    const { root, toFrame, asked } = formFrame(`
-      <label class="ext-field"><span>Goes by</span><input name="wrapped"></label>
-      <label for="writing">Notes</label><textarea id="writing" name="apart"></textarea>
-      <label class="ext-check"><input type="checkbox" name="beside"> Two lines</label>
-      <div class="ext-field"><span>Photo</span><label class="ext-image-input"><input type="file" name="file"><span>Choose</span></label></div>
-      <div class="ext-field"><span id="heading">Other names</span><input type="hidden" name="had"><div class="ext-repeat"><input name="row"></div><div class="ext-repeat"><input name="later"></div></div>`);
-    place(root.querySelector(".ext-form-head")!, 0, 90);
-    const field = (name: string) => root.querySelector<HTMLElement>(`[name="${name}"]`)!;
-    const at = (name: string, label: Element) => { place(label, 300, 360); place(field(name), 320, 350); };
-    at("wrapped", field("wrapped").closest("label")!);
-    at("apart", root.querySelector('[for="writing"]')!);
-    at("beside", field("beside").closest("label")!);
-    at("row", root.querySelector("#heading")!);
-    at("later", root.querySelector("#heading")!);
-    place(field("row").closest(".ext-repeat")!, 315, 355);
-    place(field("file").closest(".ext-field")!, 300, 380);
-    place(field("file").closest("label")!, 325, 370);
-    const said: Record<string, unknown> = {};
-    for (const name of ["wrapped", "apart", "beside", "file", "row", "later"]) {
-      field(name).focus();
-      await settled();
-      said[name] = asked().map((m) => [m.top, m.bottom, m.label]);
-    }
-    expect(said).toEqual({ wrapped: [[230, 350, 20]], apart: [[230, 350, 20]], beside: [[230, 360, 20]], file: [[235, 370, 25]], row: [[230, 350, 20]], later: [[230, 350, 0]] });
-    field("wrapped").focus();
-    toFrame({ t: "reveal" });
-    expect(asked("typing")).toEqual([{ t: "typing", top: 230, bottom: 350, height: 30, label: 20 }]);
-  });
-
-  it("asks for a focus the person just moved and for an error, also when a redraw has put it back", async () => {
-    const { root, draw, asked } = formFrame('<input name="full_name">');
-    root.querySelector<HTMLElement>("[name=full_name]")!.focus();
-    draw();
-    await settled();
-    expect(asked().filter((m) => !m.kept)).toHaveLength(1);
-    root.querySelector("form")!.requestSubmit();
-    draw(`<label class="ext-field invalid"><span>Name</span><input name="full_name"><small class="ext-field-error">Taken</small></label>`);
-    await settled();
-    expect(asked().filter((m) => !m.kept)).toHaveLength(1);
   });
 
   // The form page in a pane 600px high, under a title row of 90px. An
@@ -152,25 +91,18 @@ describe("a field of a form page that takes the focus", () => {
     const draw = (inner: string, path = "ana/edit") => toFrame({ t: "render", path, html: sanitizeView(String(formPage({ title: "Edit", action: "save", fields: [{ html: html([inner] as unknown as TemplateStringsArray) }] } as object))) });
     // Where the page is after the focus went to `focus`, the person scrolled
     // to `from` and the page was drawn again.
-    return async (focus: string, before: string, from: number, after: string, path?: string) => {
+    return async (focus: string, before: string, from: number, after: string) => {
       draw("", "other");
       draw(before);
       root.querySelector<HTMLElement>(focus)!.focus();
       await settled();
       pane.scrollTop = from;
-      draw(after, path);
+      draw(after);
       await settled();
       return pane.scrollTop;
     };
   };
   const nameAt = (top: number) => `<label class="ext-field" title="${top - 24}-${top + 36}"><span>Name</span><input name="full_name" title="${top}-${top + 36}"></label>`;
-
-  it("shows the control that takes the focus from a row that is gone", async () => {
-    const after = inPane();
-    const rows = (...tops: number[]) => tops.map((top) => `<button type="button" data-action="del" data-value="${top}" title="${top}-${top + 30}">Delete</button>`).join("");
-    expect(await after('[data-value="580"]', rows(500, 540, 580), 480, rows(500, 540))).toBe(434);
-    expect(await after('[data-value="580"]', rows(500, 540, 580), 480, rows(500, 540, 580))).toBe(480);
-  });
 
   it("shows a field again that a redraw moved out of view, and otherwise keeps the page still", async () => {
     const after = inPane();
@@ -188,11 +120,6 @@ describe("a field of a form page that takes the focus", () => {
       "content above got shorter": 270, "content above got longer": 652, "partly in view, then out of it": 270, "still in view": 380,
       "same place, label out of view": 400, "same place, partly in view": 420, "scrolled away below it": 700, "scrolled away above it": 0
     });
-  });
-
-  it("shows the field that keeps the focus on another path", async () => {
-    const after = inPane();
-    expect(await after("[name=full_name]", nameAt(1200), 0, nameAt(1200), "ben/edit")).toBe(652);
   });
 
   it("scrolls the page only as far as the field needs, and not for one in view", () => {

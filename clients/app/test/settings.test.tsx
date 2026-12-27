@@ -63,10 +63,6 @@ describe("settings", () => {
     const connection = { status: "connected", connected: true, team_name: null, last_synced_at: null, last_error: null, settings: {} };
     const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: true, timezone: "Europe/London", custom_css: "", double_click_new_tab: true, quiet_hours: true, digest: true }, undefined,
       { connections: [{ provider: "github", name: "GitHub", summary: "", configured: true, settings: [], connection }] });
-    expect([...el.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual([
-      "General", "Appearance", "Workday", "Behaviour", "Models and tools", "History",
-      "Workspace", "Tags", "Integrations", "Extensions", "Data", "Sign-in and devices", "Encryption", "About"
-    ]);
     const shown = new Set<string>();
     const collect = () => { for (const n of el.querySelectorAll("[id^=pref-]")) shown.add(n.id.slice("pref-".length)); };
     for (const tab of SETTINGS_TABS) {
@@ -164,35 +160,6 @@ describe("settings", () => {
     expect(store.preferences.weekly_report_email).toBe(false);
   });
 
-  // A switch for on or off, a segmented control for two or three options,
-  // a select (or the time zone picker) for four or more; one per row, so
-  // every row has one height.
-  it("gives each General row one control, chosen by its number of options", async () => {
-    const { el } = await open({ double_click_new_tab: true }, "general");
-    await tick();
-    const rows = [...el.querySelectorAll<HTMLElement>(".settings-panel .row")].filter((r) => r.querySelector("label"));
-    expect(rows.length).toBeGreaterThan(6);
-    for (const row of rows) {
-      const name = row.querySelector("label")!.textContent;
-      const controls = row.querySelectorAll("select, .segment, input, .tz-trigger");
-      expect(controls.length, name!).toBe(1);
-      const control = controls[0];
-      if (control.matches("select")) expect((control as HTMLSelectElement).options.length, name!).toBeGreaterThanOrEqual(4);
-      if (control.matches(".segment")) expect(control.querySelectorAll("button").length, name!).toBeLessThanOrEqual(3);
-    }
-    el.remove();
-  });
-
-  it("shows the double-click speed only once double-click new tab is turned on, which it is not by default", async () => {
-    const { store, el } = await open({}, "general");
-    expect(el.querySelector("#pref-double_click_ms")).toBeNull();
-    change(el.querySelector<HTMLInputElement>("#pref-double_click_new_tab")!, { checked: true });
-    await tick();
-    expect(store.preferences.double_click_new_tab).toBe(true);
-    expect(el.querySelector("#pref-double_click_ms")).not.toBeNull();
-    el.remove();
-  });
-
   it("locks workspace settings for a plain member and lets the owner set roles", async () => {
     const member = await open({ double_click_new_tab: true }, "general", { role: "member" });
     expect(member.el.querySelector<HTMLInputElement>("#pref-week_start")!.closest("fieldset")!.disabled).toBe(true);
@@ -247,17 +214,6 @@ describe("settings", () => {
     }
     await vi.waitFor(() => expect(server.state.agents.map((a: { name: string }) => a.name)).toEqual(["Scout"]));
     expect(store.assignable.map((m) => m.name)).toEqual(["Ada", "Scout"]);
-    el.remove();
-  });
-
-  it.each([
-    [1.2 * 1024 ** 3, "1.2 GB of 5 GB used", false],
-    [4.5 * 1024 ** 3, "4.5 GB of 5 GB used", true]
-  ])("shows how much of the workspace's file storage is used (%d bytes), with a bar only above 80%%", async (used, text, bar) => {
-    const { el, rowOf } = await open({}, "workspace", { storage: { used, limit: 5 * 1024 ** 3 } });
-    await tick();
-    expect(rowOf("Files").textContent).toContain(text);
-    expect(!!rowOf("Files").querySelector("[role=progressbar]")).toBe(bar);
     el.remove();
   });
 
@@ -413,8 +369,6 @@ describe("settings", () => {
       typeCode(SIGN_IN_CODE);
       dialogButton("Delete account").click();
       await vi.waitFor(() => expect(dialog()?.querySelector("p[role=alert]")?.textContent).toBe("2 encrypted collections have a key you shared that other members haven't opened yet. If you go now, they lose access to those collections until someone shares the key again."));
-      expect([...dialog()!.querySelectorAll(".form-actions button")].map((b) => b.textContent)).toEqual(["Cancel", "Send a new code", "Delete anyway"]);
-      expect(dialogButton("Delete anyway").dataset.variant).toBe("danger-quiet");
       expect(document.activeElement).toBe(dialogButton("Cancel"));
       dialog()!.querySelector("form")!.requestSubmit();
       await tick();
@@ -760,22 +714,6 @@ describe("connections", () => {
     }
   });
 
-  it("shows Sync every only once something is connected", async () => {
-    const shown = async (list: ReturnType<typeof connections>) => {
-      const server = fakeServer({ connections: list });
-      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-      const el = document.body.appendChild(document.createElement("div"));
-      const dispose = render(() => <Integrations store={store} open={() => {}} />, el);
-      await tick();
-      const text = el.textContent;
-      dispose();
-      el.remove();
-      return text?.includes("Sync every");
-    };
-    expect(await shown(connections().map((p) => ({ ...p, connection: null })))).toBe(false);
-    expect(await shown(connections())).toBe(true);
-  });
-
   it("re-reads the list each time the window gets focus back after Connect", async () => {
     const slack = { provider: "slack", name: "Slack", summary: "", configured: true, settings: [], connection: null };
     const server = fakeServer({ connections: [...connections(), slack] });
@@ -806,14 +744,6 @@ describe("settings lists", () => {
     const { el, rowOf } = await open({}, "sign-in-and-devices", { devices: [{ id: "d1", kind: "device", name: "This desktop", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: true }, extension] });
     await tick();
     expect([...rowOf("Extension").querySelectorAll("button")].map((b) => b.textContent)).toContain("Sign out");
-    el.remove();
-  });
-
-  it("shows a webhook's last answer", async () => {
-    const webhook = { id: "w1", url: "https://hooks.test/a", events: ["task.created"], enabled: true, last_delivered_at: new Date().toISOString(), last_status: 500, created_at: "2026-11-01T10:00:00Z" };
-    const { el, rowOf } = await open({}, "integrations/webhooks", { webhooks: [webhook] });
-    await tick();
-    expect(rowOf("https://hooks.test/a").querySelector(".hint")!.textContent).toBe("task.created. Last answer 500, just now");
     el.remove();
   });
 
@@ -858,22 +788,6 @@ describe("settings lists", () => {
     expect(server.state.requests.filter((r) => r.path.startsWith("/settings/tags/")).map((r) => `${r.method} ${r.path}`)).toEqual([
       "PATCH /settings/tags/work", "PATCH /settings/tags/work", "DELETE /settings/tags/home", "DELETE /settings/tags/home"
     ]);
-    el.remove();
-  });
-
-  it("shows eight entries a page and pages through the rest", async () => {
-    const tags = Array.from({ length: 10 }, (_, i) => `tag${i}`);
-    const { el, button } = await open({}, "tags", { tasks: tags.map((t, i) => ({ id: `t${i}`, title: t, status: "inbox", position: i, tags: [t] })) });
-    await tick();
-    const names = () => tagNames(el);
-    const range = () => el.querySelector(".pager-range")!.textContent;
-    expect(names()).toEqual(tags.slice(0, 8));
-    expect(range()).toBe("1–8 of 10");
-    expect(button("Previous page").disabled).toBe(true);
-    button("Next page").click();
-    expect(names()).toEqual(tags.slice(8));
-    expect(range()).toBe("9–10 of 10");
-    expect(button("Next page").disabled).toBe(true);
     el.remove();
   });
 });

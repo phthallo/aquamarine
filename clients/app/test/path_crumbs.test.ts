@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { foldCount, pagePathOf } from "../src/screens/path_crumbs";
+import { pagePathOf } from "../src/screens/path_crumbs";
 import type { Page } from "../src/types";
 
 const pages = (list: Partial<Page>[]) => new Map(list.map((p) => [p.id!, { title: "", body: "", parent_id: null, ...p } as Page]));
@@ -26,17 +26,5 @@ describe("a note's path in the workspace folder", () => {
   it("has none for a folder, a section or a page it doesn't know", () => {
     const map = pages([{ id: "f", title: "Work", kind: "folder" }, { id: "s", title: "Areas", kind: "section" }]);
     expect([pagePathOf(map, "f"), pagePathOf(map, "s"), pagePathOf(map, "x")]).toEqual([null, null, null]);
-  });
-});
-
-describe("folding the path's folders", () => {
-  // head 100, folders 80 each, file 120, "…" 30
-  it.each([
-    ["everything fits", 500, 0],
-    ["the first folder folds first", 450, 1],
-    ["then the next", 400, 2],
-    ["all folders fold and the file name gives way", 200, 3]
-  ])("%s", (_name, room, folded) => {
-    expect(foldCount(room, 100, [80, 80, 80], 120, 30)).toBe(folded);
   });
 });

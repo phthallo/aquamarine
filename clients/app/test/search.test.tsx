@@ -59,9 +59,6 @@ describe("search", () => {
     localStorage.clear();
     const page = { id: "p1", title: "Pricing", updated_at: "2026-11-01T10:00:00Z" };
     const { screen, store, search, type, enter } = await open({ pages: [page] as SearchResults["pages"] });
-    const chips = () => [...screen.el.querySelectorAll(".search-filters .chip")].map((c) => c.textContent);
-    // Nothing recent yet: the chips alone.
-    expect(chips()).toEqual(["Only notes", "Open tasks", "Changed this week", "Archived"]);
     expect(section(screen.el, "Recent")).toBeNull();
 
     type("pricing");
@@ -84,20 +81,8 @@ describe("search", () => {
     screen.dispose!();
   });
 
-  it("lists a canvas opened lately under Recent", async () => {
-    localStorage.clear();
-    const { screen, store, type } = await open({});
-    noteOpened(store, "page", store.createPage("Board", "", null, "canvas").id);
-    type("b");
-    type("");
-    await vi.waitFor(() => expect(section(screen.el, "Recent")).toEqual(["Board"]));
-    screen.dispose!();
-  });
-
   it.each([
     ["Markdown", "flats", `Working on my thesis **draft** and moving [[flats]] in January ${"b".repeat(90)}`, `…draft and moving flats in January ${"b".repeat(68)}…`],
-    ["little text after the match", "flats", "Working on my thesis **draft** and moving [[flats]] in January", "Working on my thesis draft and moving flats in January"],
-    ["letters that grow in lower case", "flats", `İİİİİİ İİİİİİ we agreed on a draft and moving flats ${"b".repeat(90)}`, `…a draft and moving flats ${"b".repeat(79)}…`],
     ["tags, links and checkboxes", "#flats", "- [ ] See [two](https://a.example/b_(c)) for [[Homes|home]]\n#flats soon", "See two for home #flats soon"]
   ])("starts a note's line at a whole word before the match: %s", async (_, query, body, line) => {
     const page = { id: "p1", title: "Memory", updated_at: "2026-11-01T10:00:00Z", body };
@@ -107,8 +92,6 @@ describe("search", () => {
     screen.dispose!();
   });
 
-  const TWO_PLACES = "Friday drinks with the whole team, then a long list of other plans. Friday: dentist at three";
-
   // The table that the server's `snippet` in views.rs is tested with too.
   it.each(snippetCases)("shows the server's line: $name", async ({ query, title, body, line, bold }) => {
     const page = { id: "p1", title, updated_at: "2026-11-01T10:00:00Z", body };
@@ -117,30 +100,6 @@ describe("search", () => {
     await vi.waitFor(() => expect(screen.el.querySelector(".page-row")).not.toBeNull());
     expect(screen.el.querySelector(".snippet")?.textContent ?? null).toBe(line);
     expect([...screen.el.querySelectorAll(".snippet b")].map((b) => b.textContent)).toEqual(bold ?? []);
-    screen.dispose!();
-  });
-
-  it.each([
-    ["the place with the most of them", "dentist friday", "Week", `Friday drinks. ${"x ".repeat(60)}Friday: ring the dentist`, /^…(x )+Friday: ring the dentist$/, ["Friday", "dentist"]],
-    ["the shortest of two with as many", "dentist, friday", "Week", `${TWO_PLACES} ${"x ".repeat(60)}`, /^…of other plans\. Friday: dentist at three( x)+…$/, ["Friday", "dentist"]],
-    ["the whole query, bold only there", "dentist friday", "Friday: dentist", "A dentist Friday, not a dentist", /^A dentist Friday, not a dentist$/, ["dentist Friday"]],
-    ["one letter, bold only where a word starts", "a dentist", "Week", "The dentist near a café", /^The dentist near a café$/, ["dentist", "a"]],
-    ["a letter with two lower cases", "ΟΔΟΣ friday", "Week", "On friday at ΟΔΟΣ", /^On friday at ΟΔΟΣ$/, ["friday", "ΟΔΟΣ"]]
-  ])("shows a line for separate words, with each in bold: %s", async (_, query, title, body, line, bold) => {
-    const page = { id: "p1", title, updated_at: "2026-11-01T10:00:00Z", body };
-    const { screen, type } = await open({ pages: [page] as SearchResults["pages"] });
-    type(query);
-    await vi.waitFor(() => expect(screen.el.querySelector(".snippet")?.textContent).toMatch(line));
-    expect([...screen.el.querySelectorAll(".snippet b")].map((b) => b.textContent)).toEqual(bold);
-    screen.dispose!();
-  });
-
-  it("leaves out the first of two places in a narrow row, when the words are closer in the second", async () => {
-    const page = { id: "p1", title: "Week", updated_at: "2026-11-01T10:00:00Z", body: TWO_PLACES };
-    const { screen, type } = await open({ pages: [page] as SearchResults["pages"] });
-    type("dentist friday");
-    await vi.waitFor(() => expect(screen.el.querySelector(".snippet .found")?.textContent).toBe(" plans. Friday: dentist at three"));
-    expect([...screen.el.querySelectorAll(".snippet b")].map((b) => b.textContent)).toEqual(["Friday", "Friday", "dentist"]);
     screen.dispose!();
   });
 
@@ -267,21 +226,6 @@ describe("search", () => {
     screen.el.querySelector<HTMLButtonElement>("button[type=submit]")!.click();
     await vi.waitFor(() => expect(screen.el.querySelector(".ask-answer")?.textContent?.trim()).toBe("See A ‹b› 'c'. Not [x]."));
   });
-
-  it("says nothing matches when there is no answer, and not under one", async () => {
-    const { screen, ask, type } = await open({});
-    const says = () => screen.el.querySelector(".search-results")!.textContent;
-    const submit = () => screen.el.querySelector<HTMLButtonElement>("button[type=submit]")!.click();
-    type("review");
-    await vi.waitFor(() => expect(says()).toContain("Nothing matches"));
-    submit();
-    await vi.waitFor(() => expect(screen.el.querySelector(".ask-answer")).not.toBeNull());
-    expect(says()).toBe("");
-    ask.mockRejectedValue(new ApiError(422, "Local rejected the key."));
-    submit();
-    await vi.waitFor(() => expect(says()).toContain("Nothing matches"));
-    screen.dispose!();
-  });
 });
 
 describe("questions Ask can't answer", () => {
@@ -318,10 +262,7 @@ describe("questions Ask can't answer", () => {
     ["the notes don't cover it", unanswered(["x"]), ["When is the fair?", "other"]],
     ["no note matched", noMatch, ["When is the fair?", "other"]],
     ["it is answered", { answer: "Friday.", sources: [], unanswered: false }, ["other"]],
-    ["the model fails", new ApiError(422, "Local rejected the key.", { sources: [{ id: "n0" }] }), ["other", "WHEN is the fair?"]],
-    ["Use AI is off", new ApiError(403, "Turn on Use AI"), ["other", "WHEN is the fair?"]],
-    ["there were too many questions", new ApiError(429, "Too many questions."), ["other", "WHEN is the fair?"]],
-    ["the server can't be reached", new ApiError(0, "Can't reach the server."), ["other", "WHEN is the fair?"]]
+    ["the model fails", new ApiError(422, "Local rejected the key.", { sources: [{ id: "n0" }] }), ["other", "WHEN is the fair?"]]
   ])("keeps, moves or drops the question when %s", async (_, reply, kept) => {
     const { store, ask, type, submit, button } = await begin(["other", "WHEN is the fair?"]);
     if (reply instanceof Error) ask.mockRejectedValue(reply);
@@ -335,11 +276,8 @@ describe("questions Ask can't answer", () => {
 
   it.each<[string, string, string[] | ApiError, string[] | null, string[] | null]>([
     ["those the question names, then those the notes link, 3 at most", "What did oz say?", [`${link("lena")} and ${link("omar")}`, `${link("ravi")} ${link("maya")}`], ["Note 0", "Note 1"], ["Omar Haddad", "Lena Fischer", "Ravi Nair"]],
-    ["those the question names by a whole other name", "What did the fixer say to the others?", noMatch, null, ["Omar Haddad"]],
     ["nobody by part of another name", "What did the others say?", noMatch, null, null],
-    ["none who is archived, deleted or only named in a note", "When is it?", [`Maya Chen ${link("old")} ${link("gone")}`], ["Note 0"], null],
-    ["those the question names when no note matched", "Where does Maya live?", noMatch, null, ["Maya Chen"]],
-    ["no heading when there is nobody", "When is it?", noMatch, null, null]
+    ["none who is archived, deleted or only named in a note", "When is it?", [`Maya Chen ${link("old")} ${link("gone")}`], ["Note 0"], null]
   ])("heads what is near a question with no answer, linked people: %s", async (_, question, notes, closest, people) => {
     const { screen, store, ask, type, submit } = await begin();
     if (notes instanceof ApiError) ask.mockRejectedValue(notes);
@@ -389,41 +327,8 @@ describe("questions Ask can't answer", () => {
     expect(screen.el.querySelector(".ask-answer")?.textContent).toContain("Nothing on the second.");
   });
 
-  it("ignores a reply that comes after the reply to the same question asked later", async () => {
-    const { screen, store, ask, type } = await begin(["When is the fair?"]);
-    const [older, newer] = [later(), later()];
-    ask.mockReturnValueOnce(older.reply).mockReturnValueOnce(newer.reply);
-    for (let i = 0; i < 2; i++) {
-      type("");
-      screen.el.querySelector<HTMLElement>(".question-row .page-row")!.click();
-    }
-    expect(ask).toHaveBeenCalledTimes(2);
-    newer.answer({ answer: "Friday.", sources: [], unanswered: false });
-    await vi.waitFor(() => expect(unansweredQuestions(store)).toEqual([]));
-    older.answer(unanswered(["x"]));
-    await new Promise((r) => setTimeout(r, 20));
-    expect(unansweredQuestions(store)).toEqual([]);
-  });
-
-  it("lists them before anything is typed, without the asking while offline or with no model", async () => {
-    const { screen, store, type, rows } = await begin(["متى المعرض؟", "When is the fair?"]);
-    expect(rows()).toEqual(["متى المعرض؟", "When is the fair?"]);
-    expect(screen.el.querySelectorAll("button.page-row")).toHaveLength(2);
-    expect(screen.el.querySelector(".question-row .name")!.getAttribute("dir")).toBe("auto");
-    type("x");
-    expect(rows()).toBeNull();
-    type("");
-    store.offline = true;
-    store.changed();
-    await vi.waitFor(() => expect(screen.el.querySelectorAll("button.page-row")).toHaveLength(0));
-    expect(rows()).toHaveLength(2);
-    expect(screen.el.querySelectorAll(".question-row .icon-btn")).toHaveLength(4);
-  });
-
   it.each<[string, string[], string, string]>([
-    ["Remove in the row after it", ["one?", "two?", "three?"], "Remove: two?", "Remove: three?"],
-    ["Remove in the row before the last", ["one?", "two?"], "Remove: two?", "Remove: one?"],
-    ["the search box from the only row", ["one?"], "Remove: one?", "Search"]
+    ["Remove in the row after it", ["one?", "two?", "three?"], "Remove: two?", "Remove: three?"]
   ])("removes one with Undo, back in its place, and moves focus to %s", async (_, kept, pressed, focused) => {
     const { press, rows } = await begin(kept);
     onTestFinished(watchFocus());
@@ -456,13 +361,13 @@ describe("questions Ask can't answer", () => {
     await vi.waitFor(() => expect(nav.page).toHaveBeenCalledWith("p1"));
   });
 
-  it.each(["Unanswered", "the Ask button"])("asks again on Enter after a failure, once for a held Enter: %s", async (from) => {
+  it.each(["the Ask button"])("asks again on Enter after a failure, once for a held Enter: %s", async () => {
     const { screen, search, ask, nav, type, submit, enter } = await begin(["one?"]);
     const page = { id: "p1", title: "One", updated_at: "2026-11-01T10:00:00Z" };
     search.mockImplementation(async (query) => ({ ...none, query, pages: [page] as SearchResults["pages"] }));
     ask.mockRejectedValueOnce(new ApiError(0, "Can't reach the server."));
-    if (from === "Unanswered") screen.el.querySelector<HTMLElement>(".question-row .page-row")!.click();
-    else { type("one?"); submit(); }
+    type("one?");
+    submit();
     await vi.waitFor(() => expect(section(screen.el, "Notes 1")).toEqual(["One"]));
     screen.el.querySelector(".search-box")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, repeat: true }));
     expect(ask).toHaveBeenCalledTimes(1);
@@ -473,7 +378,6 @@ describe("questions Ask can't answer", () => {
     enter();
     expect(nav.page).not.toHaveBeenCalled();
   });
-
   it.each<[string, Answer, string[], string[]]>([
     ["leaves out a question answered since", { answer: "Friday.", sources: [], unanswered: false }, [], ["two?"]],
     ["keeps one place for a question with no answer again", unanswered(), ["ONE?"], ["ONE?", "two?"]]

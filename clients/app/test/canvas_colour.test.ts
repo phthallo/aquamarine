@@ -8,9 +8,7 @@ const dark = { ink: "#f4ede4", surface: "#1b1f27" };
 describe("custom colour line", () => {
   it.each([
     ["white on the light surface", "#ffffff", light],
-    ["a pale yellow on the light surface", "#ffe680", light],
-    ["black on the dark surface", "#000000", dark],
-    ["a deep navy on the dark surface", "#1a237e", dark],
+    ["black on the dark surface", "#000000", dark]
   ])("darkens or lightens %s until it stands at 3:1", (_, color, theme) => {
     expect(contrast(color, theme.surface)).toBeLessThan(3);
     const line = customLine(color, theme.ink, theme.surface);

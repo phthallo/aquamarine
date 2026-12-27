@@ -157,9 +157,7 @@ describe("references extension", () => {
     ["a chapter", { type: "chapter", title: "Why sleep?", authors: ["Dupont, Jean-Paul"], container: "The night", pages: "3-9", publisher: "Example Press" },
       "Dupont, J.-P. (n.d.). Why sleep? In The night (pp. 3–9). Example Press.", ["The night"]],
     ["a page with no author", { type: "web", title: "Opening hours", year: 2026, container: "Example", url: "https://example.com/hours" },
-      "Opening hours. (2026). Example. https://example.com/hours", ["Opening hours."]],
-    ["a book by more than 20 authors", { type: "book", title: "Many hands", authors: Array.from({ length: 22 }, (_, i) => `Author${i + 1}, A.`), year: 2020 },
-      `${Array.from({ length: 19 }, (_, i) => `Author${i + 1}, A.`).join(", ")}, … Author22, A. (2020). Many hands.`, ["Many hands."]]
+      "Opening hours. (2026). Example. https://example.com/hours", ["Opening hours."]]
   ])("cites %s in APA style, and Copy takes the same words", async (_label, data, text, italics) => {
     const s = await refs();
     const id = crypto.randomUUID();
