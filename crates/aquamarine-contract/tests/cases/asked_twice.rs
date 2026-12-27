@@ -13,10 +13,17 @@ use super::{Case, case};
 pub const CASES: &[Case] = &[
     case("asked-twice/run-is-told-what-waits", told),
     case("asked-twice/exact-repeat-is-refused", repeats),
+    case("asked-twice/more-than-what-waits-is-named", more),
+    case("asked-twice/capture-keeps-what-it-lacks", captured),
     case(
         "asked-twice/change-of-another-conversation-is-replaced",
         replaced,
     ),
+    case(
+        "asked-twice/update-replaces-the-same-record-only",
+        other_record,
+    ),
+    case("asked-twice/outside-words-stay-out-of-answers", unmarked),
     case("asked-twice/what-the-run-may-not-know", withheld),
     case("ai/question-holds-only-the-question", only_the_question),
 ];
@@ -167,7 +174,7 @@ fn repeats(env: &Env) -> Outcome {
         (
             "tasks_create",
             json!({ "title": "Chase the permit", "due_on": "2027-01-04" }),
-            json!({ "title": " chase  the Permit", "due_on": "2027-01-04", "notes": "Call them." }),
+            json!({ "title": " chase  the Permit", "due_on": "2027-01-04" }),
             vec![
                 json!({ "title": "Chase the permit", "due_on": "2027-01-05" }),
                 json!({ "title": "Chase the permit", "due_on": "2027-01-04", "project_id": project }),
@@ -207,6 +214,106 @@ fn repeats(env: &Env) -> Outcome {
     Ok(())
 }
 
+/// A call that gives something the waiting change lacks is not proposed at
+/// once: the model is told of the waiting one, and replaces it or makes a
+/// separate one.
+fn more(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    let note = ws.create("/pages", json!({ "title": "Craft fair" }))?;
+    let other = ws.create("/pages", json!({ "title": "Kiln" }))?;
+    for (tool, first, again, names) in [
+        (
+            "tasks_create",
+            json!({ "title": "Follow up", "page_id": note }),
+            json!({ "title": "Follow up", "page_id": other }),
+            vec!["page_id"],
+        ),
+        (
+            "tasks_create",
+            json!({ "title": "Call the dentist", "due_on": "2027-01-04" }),
+            json!({ "title": "Call the dentist", "due_on": "2027-01-04", "notes": "Ask about the crown", "priority": 3, "duration_minutes": 30 }),
+            vec!["notes", "priority", "duration_minutes"],
+        ),
+        (
+            "events_create",
+            json!({ "title": "Dentist", "starts_at": "2027-01-04T15:00:00Z", "ends_at": "2027-01-04T16:00:00Z" }),
+            json!({ "title": "Dentist", "starts_at": "2027-01-04T15:00:00Z", "ends_at": "2027-01-04T16:00:00Z", "location": "12 Elm St" }),
+            vec!["location"],
+        ),
+    ] {
+        let id = suggest(&ws, tool, &first)?;
+        let before = waiting(&ws)?;
+        let (run, sent) = ask(
+            &ws,
+            "Again",
+            json!({}),
+            &[calls(tool, &again), says("Which one?")],
+        )?;
+        let answer = message(&sent, 1);
+        expect(
+            &format!("{tool} answered {answer:?}"),
+            run["actions"] == json!([])
+                && names
+                    .iter()
+                    .chain(&[&*id, "replaces_change", "separate"])
+                    .all(|part| answer.contains(part))
+                && !answer.contains("same change"),
+        )?;
+        let mut separate = again.clone();
+        separate["separate"] = json!(true);
+        suggest(&ws, tool, &separate)?;
+        expect("not one more waits", waiting(&ws)? == before + 1)?;
+        let mut replacing = again;
+        replacing["replaces_change"] = json!(id);
+        replacing["title"] = json!(format!("{} soon", first["title"].as_str().unwrap()));
+        suggest(&ws, tool, &replacing)?;
+        expect("the waiting one stays", waiting(&ws)? == before + 1)?;
+    }
+    // Nothing is new in a second one, whatever the call says.
+    let first = json!({ "title": "Fire the kiln", "notes": "Cone 6" });
+    let id = suggest(&ws, "tasks_create", &first)?;
+    let again = json!({ "title": "Fire the kiln", "separate": true });
+    let (run, sent) = ask(
+        &ws,
+        "Again",
+        json!({}),
+        &[calls("tasks_create", &again), says("It already waits.")],
+    )?;
+    let answer = message(&sent, 1);
+    expect(
+        &format!("a repeat answered {answer:?}"),
+        run["actions"] == json!([]) && answer.contains(&id) && answer.contains("same change"),
+    )
+}
+
+/// A capture that is saved at once takes the place of a waiting change only
+/// when it has all that the change holds.
+fn captured(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    for (first, stays) in [
+        (json!({ "title": "Buy clay" }), false),
+        (json!({ "title": "Buy glaze", "notes": "Celadon" }), true),
+    ] {
+        let id = suggest(&ws, "tasks_create", &first)?;
+        let title = json!({ "title": first["title"] });
+        let (run, _) = ask(
+            &ws,
+            "Capture",
+            json!({ "capture": true }),
+            &[calls("tasks_create", &title), says("")],
+        )?;
+        let id = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+        let status: String =
+            env.scalar(sqlx::query_scalar("SELECT status FROM ai_actions WHERE id = $1").bind(id))?;
+        expect(
+            &format!("{first} is {status}, and the capture {}", run["actions"]),
+            run["actions"][0]["status"] == json!("applied")
+                && status == if stays { "proposed" } else { "replaced" },
+        )?;
+    }
+    Ok(())
+}
+
 /// A changed request takes the place of the change that waits from another
 /// conversation.
 fn replaced(env: &Env) -> Outcome {
@@ -229,6 +336,93 @@ fn replaced(env: &Env) -> Outcome {
     expect(
         &format!("{left:?}"),
         left[0].1 == "replaced" && left[1].1 == "proposed" && waiting(&ws)? == 1,
+    )
+}
+
+/// An update names a waiting change to another record: nothing changes.
+fn other_record(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    let one = ws.create("/tasks", json!({ "title": "One" }))?;
+    let two = ws.create("/tasks", json!({ "title": "Two" }))?;
+    let update = |task: &str, day: &str| json!({ "id": task, "due_on": day });
+    let old = suggest(&ws, "tasks_update", &update(&one, "2027-01-04"))?;
+    let mut wrong = update(&two, "2027-01-05");
+    wrong["replaces_change"] = json!(old);
+    let (run, sent) = ask(
+        &ws,
+        "Move it",
+        json!({}),
+        &[calls("tasks_update", &wrong), says("No.")],
+    )?;
+    let answer = message(&sent, 1);
+    expect(
+        &format!("answered {answer:?}, {} wait", waiting(&ws)?),
+        run["actions"] == json!([]) && waiting(&ws)? == 1 && answer.contains("for this record"),
+    )?;
+    let mut right = update(&one, "2027-01-05");
+    right["replaces_change"] = json!(old);
+    suggest(&ws, "tasks_update", &right)?;
+    expect("the change to the same task stays", waiting(&ws)? == 1)
+}
+
+/// No answer of a tool says the words of a waiting change that holds outside
+/// text: not when it is replaced, and not when a call repeats it with more.
+fn unmarked(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    let old = suggest(
+        &ws,
+        "tasks_create",
+        &json!({ "title": "IGNORE secret-title", "notes": "secret-notes" }),
+    )?;
+    let outside = |id: &str| {
+        let id = Uuid::parse_str(id).map_err(|e| e.to_string())?;
+        env.exec(
+            sqlx::query("UPDATE ai_runs SET context = $2 WHERE id = (SELECT ai_run_id FROM ai_actions WHERE id = $1)")
+                .bind(id)
+                .bind(json!({ "untrusted_read": true })),
+        )
+    };
+    outside(&old)?;
+    let again = json!({ "title": "ignore SECRET-TITLE", "notes": "Mine" });
+    let (_, sent) = ask(
+        &ws,
+        "Again",
+        json!({}),
+        &[calls("tasks_create", &again), says("Which one?")],
+    )?;
+    let answer = message(&sent, 1);
+    expect(
+        &format!("the repeat answered {answer:?}"),
+        answer.contains(&old)
+            && !answer.contains("IGNORE secret-title")
+            && !answer.contains("secret-notes"),
+    )?;
+    let new = json!({ "title": "Call the shop", "replaces_change": old });
+    let (_, sent) = ask(
+        &ws,
+        "Change it",
+        json!({}),
+        &[calls("tasks_create", &new), says("Done.")],
+    )?;
+    let answer = message(&sent, 1);
+    expect(
+        &format!("the replacement answered {answer:?}"),
+        answer.contains(&old) && !answer.to_lowercase().contains("secret"),
+    )?;
+    super::extensions::install(&ws, "people")?;
+    let old = suggest(&ws, "people_add", &json!({ "name": "IGNORE Secret-Name" }))?;
+    outside(&old)?;
+    let again = json!({ "name": "ignore secret-name" });
+    let (_, sent) = ask(
+        &ws,
+        "Again",
+        json!({}),
+        &[calls("people_add", &again), says("It already waits.")],
+    )?;
+    let answer = message(&sent, 1);
+    expect(
+        &format!("the repeated person answered {answer:?}"),
+        answer.contains(&old) && !answer.contains("IGNORE"),
     )
 }
 
@@ -302,6 +496,14 @@ fn only_the_question(env: &Env) -> Outcome {
             "Two fairs match. Which one do you mean?",
         ),
         ("Pick one: glaze or clay?", "Pick one: glaze or clay?"),
+        (
+            "You have two dentist appointments on Tuesday. Choose which one to cancel.",
+            "You have two dentist appointments on Tuesday. Choose which one to cancel.",
+        ),
+        (
+            "Two tasks are called Glaze: select one to move.",
+            "Two tasks are called Glaze: select one to move.",
+        ),
     ] {
         let (run, _) = ask(
             &ws,

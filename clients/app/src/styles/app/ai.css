@@ -67,7 +67,8 @@
    "shown in" part wraps out of view before the label is ellipsized. */
 .ai-group-head .toggle { display: inline-flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 0 4px; height: 1.5em; line-height: 1.5em; overflow: hidden; flex: 0 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 500; cursor: pointer; text-align: left; }
 .ai-group-head .toggle .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ai-group-head .ai-to-rows { margin-left: calc(-1 * var(--btn-pad-sm)); }
+.ai-to-rows { max-width: 100%; }
+:is(.ai-group-head, .ai-question, .uc-foot) > .ai-to-rows { margin-left: calc(-1 * var(--btn-pad-sm)); }
 .ai-group-head .chev { flex: none; color: var(--ink-3); transition: transform var(--t-state) var(--ease-out); }
 .ai-group-head .toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .ai-applied { display: inline-flex; align-items: center; gap: 8px; flex: none; color: var(--ink-3); white-space: nowrap; }
@@ -209,38 +210,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 .task.ai-pending { margin: 0; border: 0 !important; border-radius: 0; background: none !important; cursor: default; }
 @media (hover: hover) and (pointer: fine) { .task.ai-pending:hover { background: var(--state-hover) !important; } }
 .task.ai-pending .title { color: var(--ink); }
-.task.ai-pending .ai-decide { opacity: 0; }
-.task.ai-pending:is(:hover, :focus-within) .ai-decide { opacity: 1; }
-@media (hover: none), (max-width: 767.98px) { .task.ai-pending .ai-decide { opacity: 1; } }
 .check-btn.ai-ghost { border-style: dashed; pointer-events: none; }
-/* A timed block: the title makes room for the buttons while they show. The
-   rest of the block opens the same two at full size. */
-.col .block.ai-pending .open::before { content: ""; position: absolute; inset: 0; }
-.col .block.ai-pending .ai-decide { position: absolute; right: 2px; top: 2px; z-index: 1; opacity: 0; }
-.col .block.short.ai-pending .ai-decide { top: 0; bottom: 0; }
-.col .block.short.ai-pending .ai-decide .icon-btn { height: 100%; min-height: 0; }
-.col .block.ai-pending .ai-decide .icon-btn:focus-visible { outline-offset: -2px; }
-.col .block.ai-pending:is(:hover, :focus-within) .ai-decide { opacity: 1; }
-.col .block.short.ai-pending:is(:hover, :focus-within) .t { visibility: hidden; width: 0; }
-@media (hover: hover) { @container (min-width: 61px) { .col .block.ai-pending:is(:hover, :focus-within) .n { margin-right: 48px; } } }
-@media (hover: none) {
-  .col .block.ai-pending .ai-decide { opacity: 1; }
-  @container (min-width: 111px) { .col .block.ai-pending .n { margin-right: 48px; } }
-  @container (max-width: 110px) { .col .block.ai-pending .ai-decide { display: none; } }
-}
-/* No room for the buttons beside the title on a narrow block, nor on e-ink,
-   where they are 56px: a press on the block opens them. */
-@container (max-width: 60px) { .col .block.ai-pending .ai-decide { display: none; } }
-:root[data-eink="on"] .col .block.ai-pending .ai-decide { display: none; }
-:root[data-eink="on"] .col .block.ai-pending .n { margin-right: 0; }
-:root[data-eink="on"] .col .block.ai-pending .t { visibility: visible; width: auto; }
-.proposed-event { display: grid; gap: 4px; width: max-content; max-width: 18rem; padding: 12px; font-size: var(--text-sm); }
-.proposed-event p { margin: 0; overflow-wrap: anywhere; }
-.proposed-event .n { font-weight: 500; }
-.proposed-event .t { color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.proposed-event .ai-decide { margin-top: 4px; }
-:is(.allday, .allday-list) .block.ai-pending { position: relative; flex-direction: row; align-items: center; gap: 4px; }
-:is(.allday, .allday-list) .block.ai-pending .ai-decide { margin-left: auto; }
 /* A one-change group and its row are both marked: tint only the group. */
 .ai-hot .ai-hot { background-color: transparent !important; }
 .ai-convo .ai-group.ai-hot { border-style: solid; border-color: var(--accent); }
@@ -290,35 +260,6 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-proposal-list .when { color: var(--ink-3); }
 .ai-proposal-list .heading { padding-top: 8px; font-size: var(--text-xs); color: var(--ink-3); }
 .ai-proposal-bar .label .earlier { margin-left: 6px; color: var(--ink-3); }
-/* The calendar's bar floats over the end of the grid, with no height of its
-   own, so the hours never move. The grid keeps its size, and the space after
-   it lets the last hours scroll out from under the bar. The pen's tools,
-   which stay at the bottom, come after that space. The list opens upwards,
-   over the day names and the header where the pane is short. */
-.calendar-proposals { position: relative; flex: none; height: 0; z-index: calc(var(--z-sticky) + 1); }
-.week-wrap:has(+ .calendar-proposals > *)::after { content: ""; flex: none; height: var(--bar-space); }
-/* The bar's row, and a line for the notice that is kept while there is none,
-   so the hours don't move when it comes or goes. */
-.week-wrap:has(+ .calendar-proposals > *) { --bar-space: calc(72px + 1.5 * var(--text-xs) + 4px); }
-:root[data-eink="on"] .week-wrap:has(+ .calendar-proposals > *) { --bar-space: calc(88px + 1.5 * var(--text-xs) + 4px); }
-.week-wrap:has(+ .calendar-proposals > *) > .week.fit { flex: 0 0 100%; margin-bottom: var(--hours-over, 0px); }
-.week-wrap > .calendar-ink-corner { order: 1; }
-/* Only the list, in the first row, gives way when the bar would run past the
-   top of the pane (cqh). 52px: the space around the bar and its padding. */
-.calendar-proposals .ai-proposal-bar { position: absolute; left: 60px; bottom: 12px; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto; grid-auto-flow: dense; width: min(30rem, calc(100% - 72px)); max-height: calc(100cqh - 52px - var(--page-bar, 0px)); margin: 0; padding: 6px 6px 6px 12px; border: 0; background: var(--popover); box-shadow: var(--shadow); }
-/* Long names of events don't make the bar taller than two lines of notice. */
-.calendar-proposals > * > .wait-reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.calendar-proposals:has(+ .page-bar) { --page-bar: 80px; }
-.calendar-proposals :is(.wait-reason, .ai-proposal-list, .ai-bulk[data-failed]) { grid-column: 1 / -1; }
-.calendar-proposals .ai-proposal-bar > .ai-decide { grid-column: 2; }
-.calendar-proposals .ai-proposal-list { order: -1; align-self: stretch; max-height: min(40vh, 260px); overflow-y: auto; }
-.calendar-proposals .label { white-space: normal; }
-:root[data-phone="on"] .calendar-proposals .ai-proposal-bar { left: 0; width: 100%; box-sizing: border-box; }
-:root[data-phone="on"] .calendar-proposals .earlier { display: block; margin: 0; font-size: var(--text-xs); }
-/* The pen's tools go above the bar where the pane is too narrow for both. */
-:root[data-phone="on"] .week-wrap:has(+ .calendar-proposals > *) > .calendar-ink-corner .ink-tools { bottom: calc(var(--bar-space) + 12px); }
-@container (max-width: 720px) { .week-wrap:has(+ .calendar-proposals > *) > .calendar-ink-corner .ink-tools { bottom: calc(var(--bar-space) + 12px); } }
-:root[data-eink="on"] .calendar-proposals .ai-proposal-bar { border: 1px solid var(--ink); box-shadow: none; }
 .ai-proposal-bar.applied { border-color: transparent; color: var(--ink-3); }
 .ai-bulk { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; font-size: var(--text-xs); color: var(--ink-3); overflow-wrap: anywhere; }
 .ai-hunk .ai-decide { margin: 0 4px; vertical-align: 1px; opacity: 0; font-family: var(--font-sans, inherit); }

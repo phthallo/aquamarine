@@ -3,7 +3,7 @@
 //! every write becomes a proposed action and the model is told it waits for
 //! the user. A reply continues the conversation's last finished transcript.
 //! The prompt, the transcript and the provider key are never logged.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -3143,10 +3143,11 @@ fn typed_answer(option: &str) -> bool {
 }
 
 /// A last sentence that only says how to answer, such as "Pick the one that
-/// fits best, or type your own.", which the buttons and the field show.
+/// fits best, or type your own.", which the buttons and the field show. Only
+/// after a question mark: before that, it can be the question.
 static HOW_TO_ANSWER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new(
-        r"(?i)([.?!:])\s+(?:please\s+)?(?:pick|choose|select|tap|click|type)\b[^.?!]*\b(?:one|option|options|below|your own|answer)\b[^.?!]*[.!]?$",
+        r"(?i)(\?)\s+(?:please\s+)?(?:pick|choose|select|tap|click|type)\b[^.?!]*\b(?:one|option|options|below|your own|answer)\b[^.?!]*[.!]?$",
     )
     .unwrap()
 });
@@ -3258,15 +3259,7 @@ async fn waiting_elsewhere(
                 .filter(|v| params::present(v))
                 .map(params::to_s)
         };
-        let records: Vec<Uuid> = ["id", "page_id", "project_id", "parent_id"]
-            .iter()
-            .filter_map(|key| Uuid::parse_str(&arg(key)?).ok())
-            .collect();
-        let outside = context
-            .as_object()
-            .is_some_and(|context| Outside::of_context(context).any())
-            || Outside::synced(conn, run.account_id, &records).await?.any();
-        let mut line = if outside {
+        let mut line = if holds_outside(conn, run.account_id, &args, &context).await? {
             format!("{tool} (words from outside text, left out)")
         } else {
             data_text(&summary)
@@ -3296,6 +3289,57 @@ async fn waiting_elsewhere(
         toolbox::REPLACES,
         lines.join("\n")
     ))
+}
+
+/// Whether a change holds text from outside: the run that made it read some,
+/// or it names a record with some.
+async fn holds_outside(
+    conn: &mut PgConnection,
+    account: Uuid,
+    args: &Value,
+    context: &Value,
+) -> Result<bool, sqlx::Error> {
+    if context
+        .as_object()
+        .is_some_and(|context| Outside::of_context(context).any())
+    {
+        return Ok(true);
+    }
+    let records: Vec<Uuid> = ["id", "page_id", "project_id", "parent_id"]
+        .iter()
+        .filter_map(|key| Uuid::parse_str(params::to_s(args.get(key)?).trim()).ok())
+        .collect();
+    Ok(Outside::synced(conn, account, &records).await?.any())
+}
+
+/// The changes among `ids`, made by another run, whose words a tool answer
+/// must leave out: this run isn't marked as having read what they came from.
+pub(super) async fn withheld_words(
+    conn: &mut PgConnection,
+    account: Uuid,
+    (run, conversation): (Uuid, Uuid),
+    ids: &[Uuid],
+) -> Result<BTreeSet<Uuid>, sqlx::Error> {
+    let rows: Vec<(Uuid, Value, Option<Value>, bool)> = sqlx::query_as(
+        "SELECT a.id, a.arguments, r.context, r.id IS NULL OR r.context ? $5 \
+             OR (r.conversation_id <> $4 AND (a.read_on_device OR r.context ? 'read_encrypted')) \
+         FROM ai_actions a LEFT JOIN ai_runs r ON r.id = a.ai_run_id \
+         WHERE a.account_id = $1 AND a.id = ANY($2) AND a.ai_run_id IS DISTINCT FROM $3",
+    )
+    .bind(account)
+    .bind(ids)
+    .bind(run)
+    .bind(conversation)
+    .bind(crate::public_form::booking::RUN_KEY)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut withheld = BTreeSet::new();
+    for (id, args, context, never) in rows {
+        if never || holds_outside(conn, account, &args, &context.unwrap_or_default()).await? {
+            withheld.insert(id);
+        }
+    }
+    Ok(withheld)
 }
 
 /// The most tasks [`earlier_results`] lists.
@@ -4537,13 +4581,19 @@ async fn handle(
     {
         Some(named) => {
             let named = params::to_s(named);
-            let Some(id) = own_waiting(conn, run, &action_tool, &named).await? else {
+            let Some(id) = own_waiting(conn, run, &action_tool, args.get("id"), &named).await?
+            else {
                 return Ok(result(
                     &call.id,
                     format!(
-                        "No change {named} of yours waits that {} proposed. Nothing changed. \
+                        "No change {named} of yours waits that {} proposed{}. Nothing changed. \
                          Leave out {} to propose this as a new one.",
                         tool.name,
+                        if args.contains_key("id") {
+                            " for this record"
+                        } else {
+                            ""
+                        },
                         toolbox::REPLACES
                     ),
                     true,
@@ -4558,18 +4608,35 @@ async fn handle(
     if tool.server.is_none()
         && tool.extension.is_none()
         && corrected.is_none()
-        && let Some(id) = repeats_waiting(conn, run, &action_tool, &args).await?
+        && let Some(repeat) = repeats_waiting(conn, run, &action_tool, &args, &input).await?
     {
-        // What the user writes in a capture is saved, and the change goes.
+        let Waits { id, adds, covered } = repeat;
+        let title = toolbox::quoted(&args.get("title").map(params::to_s).unwrap_or_default());
+        // What the user writes in a capture is saved, and the change goes
+        // unless it holds more.
         if save.is_some() && saves_at_once(tool) {
-            crossing.push(id);
-        } else {
-            let title = toolbox::quoted(&args.get("title").map(params::to_s).unwrap_or_default());
+            crossing.extend(covered.then_some(id));
+        } else if adds.is_empty() {
             return Ok(result(
                 &call.id,
                 format!(
                     "The same change, {title}, already waits for the user as change {id}. Nothing changed; \
                      don't make it again. Say in one short sentence that it already waits."
+                ),
+                false,
+            ));
+        } else if !existing_records::says_separate(input.get(existing_records::SEPARATE)) {
+            // Only the names of the arguments: the waiting change can hold
+            // text from outside.
+            return Ok(result(
+                &call.id,
+                format!(
+                    "Nothing changed yet: {title} already waits for the user as change {id}, with \
+                     another or no {}. If this is the same thing, call again with `{}` {id}, and the \
+                     new one takes its place. If it is another thing, call again with `{}` true.",
+                    adds.join(", "),
+                    toolbox::REPLACES,
+                    existing_records::SEPARATE
                 ),
                 false,
             ));
@@ -4820,7 +4887,15 @@ async fn handle(
         moved_dates::part(&mut tx, &ids).await?;
         // What used a replaced new event can't use an update in its place.
         replaced_ids = rows.iter().filter(|row| row.2).map(|row| row.0).collect();
-        replaced = rows.into_iter().map(|(_, summary, _)| summary).collect();
+        let of = (run.id, run.conversation_id);
+        let withheld = withheld_words(&mut tx, run.account_id, of, &ids).await?;
+        replaced = rows
+            .into_iter()
+            .map(|(id, summary, _)| match withheld.contains(&id) {
+                true => id.to_string(),
+                false => summary,
+            })
+            .collect();
     }
     let replaced = if replaced.is_empty() {
         String::new()
@@ -5516,11 +5591,12 @@ async fn same_in_run(
 
 /// The change `id` that `tool` proposed in this conversation or workflow, or
 /// in another conversation whose changes this run is told of, when it still
-/// waits.
+/// waits. An update takes the place only of one to the same `record`.
 async fn own_waiting(
     conn: &mut PgConnection,
     run: &Run,
     tool: &str,
+    record: Option<&Value>,
     id: &str,
 ) -> Result<Option<Uuid>, sqlx::Error> {
     let Ok(id) = Uuid::parse_str(id.trim()) else {
@@ -5529,7 +5605,8 @@ async fn own_waiting(
     sqlx::query_scalar(
         "SELECT a.id FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
          WHERE a.id = $1 AND a.user_id = $2 AND a.tool = $3 AND a.status = 'proposed' \
-         AND a.account_id = $6 AND (r.conversation_id = $4 OR r.workflow_id = $5 OR $7)",
+         AND a.account_id = $6 AND (r.conversation_id = $4 OR r.workflow_id = $5 OR $7) \
+         AND ($8::text IS NULL OR lower(btrim(a.arguments ->> 'id')) = $8)",
     )
     .bind(id)
     .bind(run.user_id)
@@ -5538,24 +5615,51 @@ async fn own_waiting(
     .bind(run.workflow_id)
     .bind(run.account_id)
     .bind(told_of_waiting(run))
+    .bind(record.map(|id| params::to_s(id).trim().to_lowercase()))
     .fetch_optional(conn)
     .await
 }
 
-/// The change of another conversation that waits and makes the same thing as
-/// `args`: the same title but for case and spaces, on the same day and in the
-/// same project. A note's text counts too, as it has no day.
+/// A change of another conversation that waits, for the same title, day and
+/// project as a new one.
+struct Waits {
+    id: Uuid,
+    /// The arguments that the new one gives and the waiting one lacks or has
+    /// otherwise.
+    adds: Vec<String>,
+    /// The new one has all that the waiting one holds.
+    covered: bool,
+}
+
+/// The arguments of `from` that `other` lacks or has otherwise.
+fn beyond(from: &Map<String, Value>, other: &Map<String, Value>) -> Vec<String> {
+    from.iter()
+        .filter(|(key, value)| {
+            key.as_str() != "title"
+                && params::present(value)
+                && other
+                    .get(*key)
+                    .is_none_or(|v| v != *value && params::to_s(v) != params::to_s(value))
+        })
+        .map(|(key, _)| key.clone())
+        .collect()
+}
+
+/// The [`Waits`] of `args`, one that has everything first: the same title but
+/// for case and spaces, on the same day and in the same project. A note's text
+/// counts too, as it has no day. `input` is what the model gave of `args`.
 async fn repeats_waiting(
     conn: &mut PgConnection,
     run: &Run,
     tool: &str,
     args: &Map<String, Value>,
-) -> Result<Option<Uuid>, sqlx::Error> {
+    input: &Value,
+) -> Result<Option<Waits>, sqlx::Error> {
     if !told_of_waiting(run) || !["tasks_create", "events_create", "notes_create"].contains(&tool) {
         return Ok(None);
     }
-    sqlx::query_scalar(&format!(
-        "SELECT a.id FROM ai_actions a LEFT JOIN ai_runs r ON r.id = a.ai_run_id \
+    let rows: Vec<(Uuid, Value)> = sqlx::query_as(&format!(
+        "SELECT a.id, a.arguments FROM ai_actions a LEFT JOIN ai_runs r ON r.id = a.ai_run_id \
          CROSS JOIN LATERAL (SELECT lower(regexp_replace(btrim(a.arguments ->> 'title'), '\\s+', ' ', 'g')) AS old, \
            lower(regexp_replace(btrim($5::jsonb ->> 'title'), '\\s+', ' ', 'g')) AS new) title \
          WHERE {} AND a.tool = $3 AND r.conversation_id IS DISTINCT FROM $4 \
@@ -5563,7 +5667,7 @@ async fn repeats_waiting(
          AND NOT EXISTS (SELECT 1 FROM unnest(array['due_on', 'scheduled_at', 'starts_at', 'ends_at', \
              'project_id', 'parent_id', 'recurrence', 'body']) key \
            WHERE COALESCE(a.arguments ->> key, '') <> COALESCE($5::jsonb ->> key, '')) \
-         ORDER BY a.created_at DESC, a.id DESC LIMIT 1",
+         ORDER BY a.created_at DESC, a.id DESC",
         needs::waiting_sql()
     ))
     .bind(run.account_id)
@@ -5571,8 +5675,21 @@ async fn repeats_waiting(
     .bind(tool)
     .bind(run.conversation_id)
     .bind(Value::Object(args.clone()))
-    .fetch_optional(conn)
-    .await
+    .fetch_all(conn)
+    .await?;
+    let mut given = args.clone();
+    given.retain(|key, _| input.get(key).is_some());
+    Ok(rows
+        .into_iter()
+        .map(|(id, waiting)| {
+            let waiting = waiting.as_object().cloned().unwrap_or_default();
+            Waits {
+                id,
+                adds: beyond(&given, &waiting),
+                covered: beyond(&waiting, args).is_empty(),
+            }
+        })
+        .min_by_key(|repeat| !repeat.adds.is_empty()))
 }
 
 /// Whether a change of `tool` to the record `id` waits from this conversation

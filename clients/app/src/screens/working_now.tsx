@@ -129,6 +129,10 @@ function List(props: { store: Store; nav: Nav; items: WorkItem[]; steps?: number
 
 const resultOf = (item: FinishedItem) => runResult({ saving: 0, undone: 0, dismissed: 0, ...item, failed: item.failed ?? 0 });
 
+// The conversations that wait for an answer, which have not finished.
+const waits = (items: FinishedItem[]) => items.filter((item) => item.asks);
+const over = (items: FinishedItem[]) => items.filter((item) => !item.asks);
+
 // What came of a run that ended, with the change or the error for a second
 // line. What else came of it follows an error and stands before a change.
 function outcomeOf(item: FinishedItem): { result: string; tone?: RunResult["tone"]; detail?: string | undefined; also?: string; more?: number } {
@@ -211,10 +215,11 @@ function AllSheet(props: { store: Store; nav: Nav; open: boolean; onClose: () =>
       <Show when={all().next}>
         <Button variant="ghost" size="sm" disabled={loading()} onClick={() => void more()}>Show more</Button>
       </Show>
-      <Show when={all().finished.length}>
+      <FinishedList store={props.store} nav={props.nav} items={waits(all().finished)} onOpen={props.onClose} />
+      <Show when={over(all().finished).length}>
         <section>
           <WidgetHeading>Recently finished</WidgetHeading>
-          <FinishedList store={props.store} nav={props.nav} items={all().finished} onOpen={props.onClose} />
+          <FinishedList store={props.store} nav={props.nav} items={over(all().finished)} onOpen={props.onClose} />
         </section>
       </Show>
     </Sheet>
@@ -238,7 +243,7 @@ export function WorkingWidget(props: WidgetProps) {
   const box = useBox(root);
   const [running, setRunning] = createSignal<HTMLDivElement>();
   const used = useBox(running);
-  const all = () => (store(), working(props.store));
+  const all = createMemo(() => { const now = (store(), working(props.store)); return { ...now, finished: over(now.finished), asks: waits(now.finished) }; });
   const [open, setOpen] = createSignal(false);
   // The tallest row drawn since the list or the width last changed. It only
   // grows until then, so a tall row that is dropped for its height stays out.
@@ -254,22 +259,33 @@ export function WorkingWidget(props: WidgetProps) {
   // The heading line and "+N more" are each as tall as a small button.
   const line = () => px("--btn-h-sm");
   const endedRow = (item: FinishedItem) => px(outcomeOf(item).detail ? "--uc-ended-two" : "--uc-ended-one");
+  // At least one, under the running rows, and no more than leave room for one.
+  const asks = () => {
+    const { items, asks } = all();
+    if (!box().height) return asks.slice(0, 3);
+    let room = box().height - PAD - (items.length ? (row() || ROW) + GAP : 0);
+    const cut = asks.findIndex((item) => (room -= endedRow(item)) < 0);
+    return cut < 0 ? asks : asks.slice(0, Math.max(1, cut));
+  };
+  const hidden = () => all().count - shown().length + all().asks.length - asks().length;
   const shown = () => {
     const { count, items, finished } = all();
     if (!box().height) return items.slice(0, 2);
     const rows = (room: number) => Math.max(1, Math.floor((room + GAP) / ((row() || ROW) + GAP)));
-    const room = box().height - PAD - (finished.length && box().height >= TALL ? GAP + line() + endedRow(finished[0]!) : 0);
+    const waiting = asks().reduce((sum, item) => sum + endedRow(item), 0);
+    const room = box().height - PAD - (waiting && waiting + GAP) - (finished.length && box().height >= TALL ? GAP + line() + endedRow(finished[0]!) : 0);
     const fit = rows(room);
     return items.slice(0, count > fit ? rows(room - GAP - line()) : fit);
   };
   // The room under the running rows, none until they are measured. useBox rounds down, so the
   // running rows can be up to 1px taller.
   const left = () => {
-    if (!all().items.length) return box().height - PAD;
+    if (!all().items.length && !all().asks.length) return box().height - PAD;
     return used().height ? box().height - PAD - (used().height + 1) - GAP : 0;
   };
   const ended = createMemo<FinishedItem[]>((before) => {
-    const { items, finished } = all();
+    const { finished } = all();
+    const items = [...all().items, ...all().asks];
     if (!box().height) return finished.slice(0, 3);
     // The first running row is not measured yet: as many rows as before, so
     // the focused one stays.
@@ -281,10 +297,11 @@ export function WorkingWidget(props: WidgetProps) {
   return (
     <WidgetBody class="working-widget" ref={setRoot}>
       <OpenButton head={props.head} label="Open Today" onOpen={() => props.nav.open("today")} />
-      <div class="working-widget-running" ref={setRunning} hidden={!all().items.length}>
+      <div class="working-widget-running" ref={setRunning} hidden={!all().items.length && !all().asks.length}>
         <List store={props.store} nav={props.nav} items={shown()} steps={1} after={() => root()?.querySelector<HTMLElement>(".uc-work-ended-list > li") ?? root()} />
-        <Show when={all().count > shown().length}>
-          <Button variant="ghost" size="sm" class="working-now-more" onClick={() => setOpen(true)}>+{all().count - shown().length} more</Button>
+        <FinishedList store={props.store} nav={props.nav} items={asks()} after={() => root()?.querySelector<HTMLElement>(".uc-work, .uc-work-ended-list > li") ?? root()} />
+        <Show when={hidden()}>
+          <Button variant="ghost" size="sm" class="working-now-more" onClick={() => setOpen(true)}>+{hidden()} more</Button>
         </Show>
       </div>
       {/* Where no row fits, the heading line alone still leads to them. Hidden
@@ -300,7 +317,7 @@ export function WorkingWidget(props: WidgetProps) {
           <FinishedList store={props.store} nav={props.nav} items={ended()} after={() => root()?.querySelector<HTMLElement>(".uc-work") ?? root()} />
         </section>
       </Show>
-      <Show when={!all().items.length && !all().finished.length && all().status !== "waiting"}>
+      <Show when={!all().items.length && !all().asks.length && !all().finished.length && all().status !== "waiting"}>
         <WidgetEmpty text={all().status === "failed" ? "Working now didn't load" : "Nothing running"} />
       </Show>
       <AllSheet store={props.store} nav={props.nav} open={open()} onClose={() => setOpen(false)} />

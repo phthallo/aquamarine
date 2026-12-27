@@ -10,6 +10,7 @@ import { saveEink } from "../src/eink";
 import { moveTask } from "../src/task_drop";
 import { clearUndo, notice, undoLast } from "../src/notify";
 import { mountScreen } from "../src/solid";
+import { pointTargets } from "../src/point_context";
 import { addDays } from "../src/calendar";
 import { convertRecord } from "../src/convert";
 import { instant } from "../src/zone";
@@ -50,6 +51,26 @@ describe("calendar screen", () => {
     await store.flush();
     await vi.waitFor(() => expect(block()?.classList.contains("not-sent")).toBe(false));
     expect(block()?.textContent).not.toContain("Not saved yet");
+  });
+
+  it("has Ctrl+J over empty hours ask about that day and time, and over an event about the event", async () => {
+    const server = fakeServer({ preferences: { timezone: "UTC" } });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    store.createEvent({ title: "Physio", starts_at: "2026-11-04T15:00:00Z", ends_at: "2026-11-04T16:00:00Z", all_day: false });
+    await store.flush();
+    screen = calendarScreen(store, {} as Nav);
+    document.body.append(screen.el);
+    const col = await vi.waitFor(() => screen!.el.querySelector<HTMLElement>('.col[data-date="2026-11-04"]') ?? Promise.reject(new Error("no day")));
+    const at = (under: Element) => pointTargets({ picked: [], under, focused: null, route: "calendar" })[0];
+    col.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientY: 0 }));
+    const first = at(col.querySelector(".hour")!)!;
+    const hour = screen.el.querySelector(".gutter .hour")!.textContent!;
+    expect(first.context).toMatchObject({ days: ["2026-11-04"], selection: `The time 2026-11-04 ${hour}:00` });
+    expect(first.label).toContain(`${hour}:00`);
+    const event = await vi.waitFor(() => col.querySelector(".block.event") ?? Promise.reject(new Error("no event")));
+    expect(at(event)!.context.event_ids).toHaveLength(1);
+    screen.el.remove();
   });
 
   it("shows as many overlapping events side by side as fit a day column, and the rest from a +N list that a sync leaves open", async () => {

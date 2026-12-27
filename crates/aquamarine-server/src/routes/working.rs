@@ -307,18 +307,18 @@ async fn index(
 }
 
 /// The member's last conversations and sessions with a run that ended, the
-/// latest first and those that wait for an answer before any is left out, each as its newest such run. A workflow's session has the
-/// changes of all its runs. A conversation is titled with its first message
-/// and has the state and the changes of its last run, with earlier changes
-/// still to review. A
-/// workflow's that left nothing are one row, those whose changes were all
-/// dismissed or undone two more, and those that failed with the same error
-/// and left nothing another. Left out are tries, booking requests, failed
-/// runs that a second run took over, rows that only record changes (those of
-/// the Reviewer, tuning and task splits), which are made `done` and never
-/// ran, and captures that only started a workflow and are not in the daily
-/// note, once the workflow has a later run. Which run a capture started is
-/// not stored, so any later one counts.
+/// latest first and those that wait for an answer before any is left out,
+/// each as its newest such run. A workflow's session has the changes of all
+/// its runs. A conversation is titled with its first message and has the
+/// state and the changes of its last run, with earlier changes still to
+/// review. A workflow's that left nothing are one row, those whose changes
+/// were all dismissed or undone two more, and those that failed with the same
+/// error and left nothing another. Left out are tries, booking requests,
+/// failed runs that a second run took over, rows that only record changes
+/// (those of the Reviewer, tuning and task splits), which are made `done` and
+/// never ran, and captures that only started a workflow and are not in the
+/// daily note, once the workflow has a later run. Which run a capture started
+/// is not stored, so any later one counts.
 async fn finished(
     conn: &mut PgConnection,
     ctx: &Ctx<WorkingController>,
@@ -346,7 +346,7 @@ async fn finished(
         "(CASE WHEN a.status = 'applied' AND a.tool = 'notes_create' \
            AND a.arguments @> '{{\"{}\": true}}'::jsonb \
            AND EXISTS (SELECT 1 FROM pages p WHERE p.account_id = a.account_id \
-             AND p.id::text = a.result ->> 'id' AND p.draft AND p.archived_at IS NOT NULL) \
+             AND p.id = (a.result ->> 'id')::uuid AND p.draft AND p.archived_at IS NOT NULL) \
            THEN 'rejected' ELSE a.status END)",
         agent::DRAFT
     );

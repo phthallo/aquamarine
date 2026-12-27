@@ -1310,8 +1310,15 @@ impl Toolbox {
             if let Some(declared) = declared {
                 existing_records::offer_separate(declared, &mut schema);
             }
-            let own = t.server.is_none() && t.extension.is_none();
-            if declared.is_some() || (own && !self.bare && REPLACING.contains(&t.name.as_str())) {
+            let own = t.server.is_none()
+                && t.extension.is_none()
+                && !self.bare
+                && REPLACING.contains(&t.name.as_str());
+            if own && t.name.ends_with("_create") {
+                schema["properties"][existing_records::SEPARATE] =
+                    existing_records::separate_schema();
+            }
+            if declared.is_some() || own {
                 schema["properties"][REPLACES] = json!({ "type": "string", "description": "Only when this corrects a change you proposed that still waits for the user, such as its day or its words: that change's id. This one takes its place." });
             }
             json!({ "name": t.name, "description": t.description, "input_schema": schema })

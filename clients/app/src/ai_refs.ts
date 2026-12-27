@@ -18,6 +18,9 @@ export function parseRef(ref: string | undefined): { kind: string; id: string; k
   return Object.hasOwn(REF_KEYS, kind) && id ? { kind, id, key: REF_KEYS[kind] } : null;
 }
 
+// Whether the selection is only the words that stand for the day asked about.
+export const saysDay = (context: AiContext) => !!context.days?.length && /^The (day|time) [^\n]*$/.test(context.selection ?? "");
+
 // Rows and blocks that stand for a record carry `data-ref="task:<id>"`
 // (or event:, page:, project:, day:<date>, record:<extension>/<collection>/<id>).
 // A record is selected when the text selection runs through its element,
@@ -44,7 +47,8 @@ export function collectContext(route: string, withSelection: boolean, doc: Docum
   }
   for (const ref of refs) {
     const parsed = parseRef(ref);
-    if (!parsed) continue;
+    // The open note goes as `page_id`.
+    if (!parsed || (parsed.kind === "page" && parsed.id === context.page_id)) continue;
     const list = (context[parsed.key] ||= []);
     if (list.length < REFS_LIMIT) list.push(parsed.id);
   }
