@@ -43,6 +43,7 @@ pub(crate) mod memory_tidy;
 pub(crate) mod merges;
 pub(crate) mod moved_dates;
 mod near_tasks;
+pub(crate) mod note_conflicts;
 pub(crate) mod oauth;
 pub mod onboarding;
 pub mod people;

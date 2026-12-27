@@ -33,7 +33,7 @@ fn sam<'e>(env: &'e Env, model: &Model, days: i32) -> Result<(Member<'e>, String
     Ok((sam, note))
 }
 
-fn age(sam: &Member, note: &str, days: i32) -> Outcome {
+pub(super) fn age(sam: &Member, note: &str, days: i32) -> Outcome {
     sam.ws.env.exec(
         sqlx::query(
             "UPDATE pages SET created_at = created_at - make_interval(days => $2), \
@@ -46,16 +46,21 @@ fn age(sam: &Member, note: &str, days: i32) -> Outcome {
     Ok(())
 }
 
-/// Runs the hourly job and waits until the passes it queued have ended.
 fn pass(sam: &Member) -> Outcome {
-    run_job(sam.ws.env, "MemoryTidyDueJob", json!({}))?;
+    look(sam, "MemoryTidyDueJob", "MemoryTidyJob")
+}
+
+/// Runs the hourly job `due` and waits until each `job` it queued has ended.
+pub(super) fn look(sam: &Member, due: &str, job: &str) -> Outcome {
+    run_job(sam.ws.env, due, json!({}))?;
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let left: i64 = sam.ws.env.scalar(
             sqlx::query_scalar(
-                "SELECT count(*) FROM queue_jobs WHERE kind = 'MemoryTidyJob' AND args ->> 'account' = $1",
+                "SELECT count(*) FROM queue_jobs WHERE kind = $2 AND args ->> 'account' = $1",
             )
-            .bind(sam.ws.account_id.to_string()),
+            .bind(sam.ws.account_id.to_string())
+            .bind(job.to_string()),
         )?;
         if left == 0 {
             return Ok(());
@@ -68,7 +73,7 @@ fn pass(sam: &Member) -> Outcome {
 }
 
 /// The changes that wait, from the one card they are in.
-fn waiting(sam: &Member) -> Result<Vec<Value>, String> {
+pub(super) fn waiting(sam: &Member) -> Result<Vec<Value>, String> {
     let needs = sam.ws.get("/needs")?;
     needs.status(200)?;
     let items = needs.at("/items").as_array().cloned().unwrap_or_default();
@@ -77,7 +82,11 @@ fn waiting(sam: &Member) -> Result<Vec<Value>, String> {
     Ok(card.and_then(|a| a.as_array().cloned()).unwrap_or_default())
 }
 
-fn decide(sam: &Member, change: &Value, how: &str) -> Result<aquamarine_contract::Resp, String> {
+pub(super) fn decide(
+    sam: &Member,
+    change: &Value,
+    how: &str,
+) -> Result<aquamarine_contract::Resp, String> {
     let id = change["id"].as_str().unwrap_or_default();
     sam.ws.post(&format!("/ai/actions/{id}/{how}"), json!({}))
 }

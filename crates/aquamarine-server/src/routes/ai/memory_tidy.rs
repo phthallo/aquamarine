@@ -35,7 +35,7 @@ pub(super) static PASS: Pass = Pass {
     nothing: "Nothing to change in your Memory note.",
     most: 5,
     full: "Five changes to your Memory note already wait.",
-    rows: "memory IS NOT NULL",
+    rows: "memory IS NOT NULL AND NOT memory ? 'older'",
     key: "key",
     checked_on: "memory_checked_on",
     read_to: "memory_read_to",
@@ -155,6 +155,8 @@ async fn gather(
         let place = line.path.iter().chain(&line.under).copied();
         lines.push((
             Item {
+                title: None,
+                date: None,
                 line: line.text.to_string(),
                 said: line.said.clone(),
                 place: place.collect::<Vec<_>>().join(" > "),
@@ -218,6 +220,7 @@ fn pick(
                 };
                 let written = time::date_in(source.edited_at, zone).to_string();
                 let passage = Passage {
+                    under: None,
                     note: n + 1,
                     id: source.id,
                     title: source.title.clone(),
@@ -254,7 +257,7 @@ async fn checked(
             continue;
         };
         if done.contains(&reply.at)
-            || !line_changes::newer(conn, reply.note, reply.quote, reply.item.since).await?
+            || !line_changes::newer(conn, reply.note.id, reply.quote, reply.item.since).await?
         {
             continue;
         }

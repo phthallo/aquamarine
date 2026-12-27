@@ -551,7 +551,8 @@ pub struct Line<'a> {
     /// For a list item, the line that ended what was before its list, and the
     /// item it is nested in.
     list: Option<(Option<usize>, Option<usize>)>,
-    at: usize,
+    /// Its place among the note's lines, from 0.
+    pub at: usize,
 }
 
 /// Whether `text`, above a line, can make a rule of it. One word is enough,
@@ -583,6 +584,22 @@ fn rules_below(text: &str) -> bool {
 
 /// The lines of `note` that can be changed one by one, in its order.
 pub fn lines(note: &str) -> Vec<Line<'_>> {
+    let placed = placed(note).into_iter();
+    let free = placed.filter_map(|(line, free)| free.then_some(line));
+    free.collect()
+}
+
+/// The lines of `note` that say something in its own words, with where they
+/// stand: no heading, code, quote, table or HTML.
+pub fn said(note: &str) -> Vec<Line<'_>> {
+    let mut lines: Vec<Line> = placed(note).into_iter().map(|(line, _)| line).collect();
+    lines.retain(|line| !line.text.trim_start().starts_with(['>', '|', '<', '#']));
+    lines
+}
+
+/// Each line of `note` with text that is no heading or code, and whether it
+/// can be changed by itself.
+fn placed(note: &str) -> Vec<(Line<'_>, bool)> {
     let lines: Vec<&str> = note.lines().collect();
     let code = code_lines(&lines);
     let heads = headings(&lines);
@@ -655,24 +672,22 @@ pub fn lines(note: &str) -> Vec<Line<'_>> {
         });
         let below = (at + 1..lines.len()).find(|n| code[*n] || !blank(*n));
         let owns = below.is_some_and(|n| !head(n) && indent(n) > indent(at));
-        if start.starts_with(['>', '|', '<', '#'])
+        let free = !(start.starts_with(['>', '|', '<', '#'])
             || boxed
             || said.ends_with(':')
             || owns
             || ruled
             || goes_on(at)
-            || at > from && goes_on(at - 1)
-        {
-            continue;
-        }
-        out.push(Line {
+            || at > from && goes_on(at - 1));
+        let line = Line {
             text,
             said,
             path: above.iter().map(|(_, title)| *title).collect(),
             under,
             list,
             at,
-        });
+        };
+        out.push((line, free));
     }
     out
 }
