@@ -659,7 +659,7 @@ function editFields(d, { currency, used, home }) {
     html`</div>` +
     field("Category", html`<input name="category" value="${d.category ?? ""}" maxlength="60" placeholder="e.g. Streaming">`) +
     field("Website", html`<input type="url" name="website" value="${d.website ?? ""}" maxlength="2000">`) +
-    html`<div class="ext-field"><span>Shared with</span>${aquamarine.ui.recordPicker("shared_with", d.shared_with || [], { placeholder: "Add a person" })}</div>` +
+    html`<div class="ext-field${problem?.field === "shared_with" ? " invalid" : ""}"><span>Shared with</span>${aquamarine.ui.recordPicker("shared_with", d.shared_with || [], { placeholder: "Add a person", kinds: ["people/people"] })}${problem?.field === "shared_with" ? html`<small class="ext-field-error" role="alert">${problem.text}</small>` : ""}</div>` +
     field("Notes", html`<textarea name="notes" rows="3" maxlength="5000">${d.notes ?? ""}</textarea>`) +
     html`<label class="ext-check"><input type="checkbox" name="active" value="1"${isActive(d) ? aquamarine.ui.raw(" checked") : ""}><span>Active</span></label>`;
 }
@@ -681,7 +681,7 @@ function formToData(fields) {
     category: text("category", 60) || null,
     website: text("website", 2000) || null,
     notes: String(fields.notes ?? "").trim().slice(0, 5000) || null,
-    shared_with: list(fields.shared_with).filter((ref) => /^people\/[\w-]{1,64}$/.test(ref)).slice(0, 20),
+    shared_with: list(fields.shared_with).slice(0, 20),
     active: fields.active ? null : false
   };
   if (!data.shared_with.length) data.shared_with = null;
@@ -690,7 +690,9 @@ function formToData(fields) {
       : !isCode(data.currency) ? { field: "currency", text: "Choose a currency from the list." }
         : !data.cycle ? { field: "cycle", text: "Choose how often it renews." }
           : !DAY.test(data.next_renewal) ? { field: "next_renewal", text: "Choose the date it next renews." }
-            : null;
+            // An app older than the picker's `kinds` offers every record.
+            : !list(data.shared_with).every((ref) => /^people\/[\w-]{1,64}$/.test(ref)) ? { field: "shared_with", text: "Only people can be chosen here." }
+              : null;
   return { data, error };
 }
 

@@ -105,6 +105,7 @@ function form(r, path) {
   const problem = problems.get(path) || {};
   problems.delete(path);
   const input = (name, label, attrs = "") => aquamarine.ui.field(label, html`<input name="f.${name}" value="${d[name] || ""}"${aquamarine.ui.raw(attrs)}>`, { error: problem[name] });
+  const picker = (name, label, options) => html`<div class="ext-field${problem[name] ? " invalid" : ""}"><span>${label}</span>${aquamarine.ui.recordPicker(`f.${name}`, [d[name] ?? []].flat(), options)}${problem[name] ? html`<small class="ext-field-error" role="alert">${problem[name]}</small>` : ""}</div>`;
   const names = d.other_names || [];
   const hadNames = html`<input type="hidden" name="had_names" value="${draft ? draft.had_names : JSON.stringify(names)}">`;
   const nameRows = names.map((name, i) => aquamarine.ui.repeatRow(html`<input type="text" name="f.other_names[]" value="${name}" maxlength="120" aria-label="Other name"><button class="btn-quiet small" name="op" value="name_remove:${i}" aria-label="Remove this name" title="Remove this name"><span class="ext-icon" data-icon="x"></span></button>`));
@@ -122,8 +123,8 @@ function form(r, path) {
       { html: input("address", "Address", ' maxlength="500"') },
       { html: input("website", "Website", ' inputmode="url" maxlength="2000" placeholder="example.com"') },
       { html: aquamarine.ui.fieldRow(input("email", "Email", ' type="email" maxlength="254"'), input("phone", "Phone", ' type="tel" maxlength="40"')) },
-      { html: html`<div class="ext-field"><span>Part of</span>${aquamarine.ui.recordPicker("f.part_of", d.part_of ? [d.part_of] : [], { placeholder: "Add an organisation" })}</div>` },
-      { html: html`<div class="ext-field"><span>People</span>${aquamarine.ui.recordPicker("f.people", d.people || [], { placeholder: "Add a person" })}</div>` },
+      { html: picker("part_of", "Part of", { placeholder: "Add an organisation", kinds: ["entities/entities"] }) },
+      { html: picker("people", "People", { placeholder: "Add a person", kinds: ["people/people"] }) },
       { html: aquamarine.ui.field("Notes", html`<textarea name="f.notes" rows="4" maxlength="5000">${d.notes || ""}</textarea>`) }
     ]
   });
@@ -143,11 +144,11 @@ async function render({ path, size }) {
 // Actions ------------------------------------------------------------------
 
 // A record picker posts its refs joined with commas.
-const refs = (value, pattern) => String(value ?? "").split(",").map((v) => v.trim()).filter((v) => pattern.test(v));
+const refs = (value) => String(value ?? "").split(",").map((v) => v.trim()).filter(Boolean);
+const ENTITY_REF = /^entities\/[\w-]{1,64}$/;
+const PERSON_REF = /^people\/[\w-]{1,64}$/;
 
 const kindOf = (form) => (form["f.kind"] === "place" ? "place" : "organisation");
-const partOf = (form) => refs(form["f.part_of"], /^entities\/[\w-]{1,64}$/)[0] ?? null;
-const peopleOf = (form) => refs(form["f.people"], /^people\/[\w-]{1,64}$/).slice(0, 50);
 
 const namesOf = (form) => [form["f.other_names"] ?? []].flat().map(String);
 
@@ -164,8 +165,8 @@ const typed = (form) => ({
   kind: kindOf(form),
   other_names: namesOf(form),
   had_names: String(form.had_names ?? ""),
-  part_of: partOf(form),
-  people: peopleOf(form)
+  part_of: refs(form["f.part_of"]),
+  people: refs(form["f.people"])
 });
 
 function read(form) {
@@ -180,8 +181,8 @@ function read(form) {
     website: website || null,
     email: text("email", 254) || null,
     phone: text("phone", 40) || null,
-    part_of: partOf(form),
-    people: peopleOf(form),
+    part_of: refs(form["f.part_of"])[0] ?? null,
+    people: refs(form["f.people"]).slice(0, 50),
     notes: String(form["f.notes"] ?? "").trim().slice(0, 5000) || null
   };
   // Saved whole, so names not changed here would undo what another device
@@ -194,6 +195,9 @@ function read(form) {
   const errors = {};
   if (!data.name) errors.name = "Give it a name.";
   if (data.email && !/^[^@\s]+@[^@\s]+$/.test(data.email)) errors.email = "Write an email address such as name@example.com.";
+  // An app older than the picker's `kinds` offers every record.
+  if (!refs(form["f.part_of"]).every((ref) => ENTITY_REF.test(ref))) errors.part_of = "Only an organisation or a place can be chosen here.";
+  if (!refs(form["f.people"]).every((ref) => PERSON_REF.test(ref))) errors.people = "Only people can be chosen here.";
   return { data, errors };
 }
 

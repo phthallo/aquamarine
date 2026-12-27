@@ -152,7 +152,7 @@ describe("goals extension", () => {
 
   it("saves a goal with its project or tag, and refuses an empty title or zero hours", async () => {
     const s = await goals();
-    const made = await s.act("save", { "f.title": " Finish the thesis ", "f.project": `aquamarine/note-x,aquamarine/project-${THESIS}`, "f.tag": "#thesis, uni", "f.hours": "4.5", "f.due_on": "" }, "new");
+    const made = await s.act("save", { "f.title": " Finish the thesis ", "f.project": `aquamarine/project-${THESIS}`, "f.tag": "#thesis, uni", "f.hours": "4.5", "f.due_on": "" }, "new");
     const id = made.path as string;
     expect(s.records("goals").find((r: any) => r.id === id)!.data).toEqual({ title: "Finish the thesis", project: `aquamarine/project-${THESIS}`, tag: "thesis", hours: 4.5, position: 0 });
 
@@ -161,6 +161,57 @@ describe("goals extension", () => {
     const form = await s.page("goals", `${id}/edit`);
     expect(form.textContent).toContain("Write the goal.");
     expect(form.textContent).toContain("More than 0, or leave it empty");
+  });
+
+  // An app older than the picker's `kinds` still offers every record.
+  it("says so when another record is chosen as the project, saves nothing and keeps what was typed", async () => {
+    const s = await goals();
+    const typed = { "f.title": "Finish the thesis", "f.project": ["aquamarine/event-e1"], "f.tag": "uni", "f.hours": "4", "f.due_on": "2027-03-13", "f.why": "To graduate" };
+    expect((await s.act("save", typed, "new")).path).toBe("new");
+    expect(s.records("goals")).toEqual([]);
+    const form = await s.page("goals", "new");
+    const field = form.querySelector("[name='f.project']")!.closest(".ext-field")!;
+    expect(field.querySelector("[role=alert]")!.textContent).toBe("Only a project can be chosen here.");
+    expect(Object.fromEntries([...form.querySelectorAll<HTMLInputElement>("[name^='f.']")].map((el) => [el.name, el.value])))
+      .toEqual({ ...typed, "f.project": "aquamarine/event-e1" });
+    await s.page("goals", "");
+    expect((await s.page("goals", "new")).querySelector<HTMLInputElement>("[name='f.title']")!.value).toBe("");
+  });
+
+  it("offers only projects as the project, also when many other records match first", async () => {
+    const s = await goals([task("t1", "Drift tyres", {})]);
+    for (let i = 0; i < 9; i++) s.server.state.pages.push({ id: `n${i}`, title: `Drift ${i}`, kind: "page", tags: [], position: i });
+    s.server.state.projects.push({ id: THESIS, name: "Continental drift", position: 1 });
+    await s.store.refresh();
+    s.host.makeFrame = inlineFrame;
+    const screen = extensionViewScreen(s.store, { go: vi.fn() } as unknown as Nav, "ext/goals/goals/new");
+    document.body.append(screen.el);
+    onTestFinished(() => { screen.dispose?.(); screen.el.remove(); s.store.stop(); });
+    const box = await vi.waitFor(() => {
+      const found = screen.el.querySelector<HTMLInputElement>("input[placeholder*='project']");
+      expect(found?.getAttribute("role")).toBe("combobox");
+      return found!;
+    });
+    box.value = "drift";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect([...box.closest(".ext-combo")!.querySelectorAll("[role=option]")].map((o) => o.textContent)).toEqual(["Continental drift"]));
+  });
+
+  it.each([
+    ["nothing else", {}, ""],
+    ["a due date", { due_on: "2027-03-13" }, "Due in 3 days"],
+    ["hours a week", { hours: 3 }, ""],
+    ["why it matters", { why: "To feel better" }, "To feel better"]
+  ])("asks once for a project or tag on a goal with neither and %s", async (_, data, beside) => {
+    today("2027-03-10");
+    const s = await goals();
+    const id = s.add({ title: "Run more", ...data });
+    const div = await s.page("goals", id);
+    expect([...div.querySelectorAll(".goal-main .ext-empty p")].map((p) => p.textContent)).toEqual(["Link a project or a tag to count its tasks and time"]);
+    expect(div.querySelector(".ext-empty [data-go]")!.getAttribute("data-go")).toBe(`${id}/edit`);
+    expect(div.querySelector(".goal-side")?.textContent ?? "").toBe(beside);
+    s.records("goals")[0].data.tag = "running";
+    expect((await s.page("goals", id)).querySelector(".ext-empty")).toBeNull();
   });
 
   it("marks a goal done, and Undo makes it active again", async () => {
@@ -398,7 +449,7 @@ describe("a goal's next step and keeper", () => {
   it("leaves out what a goal doesn't have", async () => {
     const s = await open({ tasks: [], data: { project: null } });
     expect(s.screen.el.querySelector("h1")!.textContent).toBe("Finish the thesis");
-    expect(s.screen.el.querySelector(".goal-side, .goal-tasks, [data-app-part]")).toBeNull();
+    expect(s.screen.el.querySelector(".goal-side, .goal-tasks h2, [data-app-part]")).toBeNull();
     const done = await open({ data: { status: "done" }, actions: [step("a1", "Read two papers")] });
     expect(done.screen.el.querySelector("[data-app-part*=goal]")).toBeNull();
   });

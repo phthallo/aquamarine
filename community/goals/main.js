@@ -19,6 +19,9 @@ const { html } = aquamarine.ui;
 
 // Field errors of the last save of a form, by path; shown once.
 const problems = new Map();
+// What was typed in a form whose save was refused, by path. Leaving the
+// form drops it.
+const drafts = new Map();
 
 // Records ------------------------------------------------------------------
 
@@ -200,21 +203,23 @@ async function goalPage(g) {
       ...(status ? [] : [{ label: "Drop goal", action: "status", value: "dropped" }]),
       { label: "Delete goal", action: "delete", value: g.id, danger: true }
     ]
-  })}${keeper ? ui.part("goal-step", g.id) : ""}${open.length ? html`<section class="goal-tasks"><h2>Open tasks${open.length > OPEN_TASKS ? html` <span class="count">${open.length}</span>` : ""}</h2>${ui.part ? ui.part("tasks", open.slice(0, OPEN_TASKS).map((t) => t.id)) : html`<ul>${open.slice(0, OPEN_TASKS).map((t) => html`<li>${ui.recordLink(`aquamarine/task-${t.id}`)}</li>`)}</ul>`}</section>` : ""}</div>${side.length ? html`<aside class="goal-side">${side}</aside>` : ""}</div>`;
+  })}${keeper ? ui.part("goal-step", g.id) : ""}${open.length ? html`<section class="goal-tasks"><h2>Open tasks${open.length > OPEN_TASKS ? html` <span class="count">${open.length}</span>` : ""}</h2>${ui.part ? ui.part("tasks", open.slice(0, OPEN_TASKS).map((t) => t.id)) : html`<ul>${open.slice(0, OPEN_TASKS).map((t) => html`<li>${ui.recordLink(`aquamarine/task-${t.id}`)}</li>`)}</ul>`}</section>` : ""}${counted ? "" : html`<section class="section goal-tasks">${ui.empty("Link a project or a tag to count its tasks and time", { label: "Edit", go: `${g.id}/edit` })}</section>`}</div>${side.length ? html`<aside class="goal-side">${side}</aside>` : ""}</div>`;
 }
 
 function goalForm(g, path) {
-  const d = g?.data || {};
+  const draft = drafts.get(path);
+  const d = draft || g?.data || {};
   const problem = problems.get(path) || {};
   problems.delete(path);
   return aquamarine.ui.formPage({
-    back: g ? { label: d.title, go: g.id } : { label: "Goals", go: "" },
+    back: g ? { label: g.data.title, go: g.id } : { label: "Goals", go: "" },
     title: g ? "Edit goal" : "New goal",
     action: "save",
+    ready: !!draft,
     fields: [
       { html: aquamarine.ui.field("Goal", html`<input name="f.title" required maxlength="200" value="${d.title || ""}" autofocus placeholder="Finish the thesis draft">`, { error: problem.title }) },
-      { html: html`<div class="ext-field"><span>Project</span>${aquamarine.ui.recordPicker("f.project", d.project ? [d.project] : [], { placeholder: "Count a project's tasks and time" })}</div>` },
-      { html: aquamarine.ui.field("Tag", aquamarine.ui.tagPicker("f.tag", d.tag ? [d.tag] : [], { placeholder: "Or a tag's" }), { hint: "Used when there is no project" }) },
+      { html: html`<div class="ext-field${problem.project ? " invalid" : ""}"><span>Project</span>${aquamarine.ui.recordPicker("f.project", [d.project ?? []].flat(), { placeholder: "Count a project's tasks and time", kinds: ["project"] })}${problem.project ? html`<small class="ext-field-error" role="alert">${problem.project}</small>` : ""}</div>` },
+      { html: aquamarine.ui.field("Tag", aquamarine.ui.tagPicker("f.tag", [d.tag ?? []].flat(), { placeholder: "Or a tag's" }), { hint: "Used when there is no project" }) },
       { html: aquamarine.ui.fieldRow(
         aquamarine.ui.field("Hours a week", html`<input name="f.hours" type="number" min="0" max="168" step="0.25" value="${d.hours ?? ""}">`, { error: problem.hours }),
         aquamarine.ui.field("Due", html`<input name="f.due_on" type="date" value="${d.due_on || ""}">`)
@@ -227,6 +232,7 @@ function goalForm(g, path) {
 async function renderGoals({ path }) {
   await loadDateFormat();
   const [first, second] = (path || "").split("/");
+  if (first !== "new" && second !== "edit") drafts.clear();
   if (!first) return goalsPage();
   if (first === "new") return goalForm(null, path);
   const g = await getOrNull(GOALS, first);
@@ -281,13 +287,18 @@ async function actGoals(name, data, { path }) {
     const title = String(fields.title ?? "").trim();
     if (!title) errors.title = "Write the goal.";
     if (fields.hours != null && !(fields.hours > 0)) errors.hours = "More than 0, or leave it empty";
+    // The pickers post their values joined with commas; the first project and tag count.
+    const picked = (key) => String(data[key] ?? "").split(",").map((v) => v.trim()).filter(Boolean);
+    const [projects, tags] = [picked("f.project"), picked("f.tag")];
+    // An app older than the picker's `kinds` offers every record.
+    if (!projects.every((ref) => PROJECT_REF.test(ref))) errors.project = "Only a project can be chosen here.";
     if (Object.keys(errors).length) {
       problems.set(path, errors);
+      drafts.set(path, { title: data["f.title"], project: projects, tag: tags, hours: data["f.hours"], due_on: data["f.due_on"], why: data["f.why"] });
       return { go: path };
     }
-    // The pickers post their values joined with commas; the first project and tag count.
-    const project = String(data["f.project"] ?? "").split(",").map((v) => v.trim()).find((v) => PROJECT_REF.test(v)) ?? null;
-    const tag = String(data["f.tag"] ?? "").split(",")[0].trim().replace(/^#/, "").slice(0, 60) || null;
+    const project = projects[0] ?? null;
+    const tag = tags[0]?.replace(/^#/, "").slice(0, 60) || null;
     const goal = { title, project, tag, hours: fields.hours ?? null, due_on: fields.due_on || null, why: String(fields.why ?? "").trim() || null };
     if (first === "new") {
       const made = await aquamarine.records.create(GOALS, Object.fromEntries(Object.entries({ ...goal, position: (await listAll(GOALS)).length }).filter(([, v]) => v != null)));
@@ -399,6 +410,7 @@ aquamarine.ui.style(`
 .goal-page h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
 .goal-page h1 { font-size: var(--text-page-title); line-height: 1.25; }
 .goal-main { min-width: 0; }
+.goal-main:only-child { grid-column: 1 / -1; }
 .goal-main > .ext-record-head { position: static; display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .goal-page .goal-main > .ext-back + .ext-record-head > .actions { position: static; flex: none; margin-inline-start: auto; }
 .goal-tasks { margin-top: 28px; }
@@ -406,6 +418,7 @@ aquamarine.ui.style(`
 .goal-facts { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: var(--text-sm); color: var(--ink-2); }
 .goal-facts > strong { font-size: var(--text-base); font-weight: 600; color: var(--ink); }
 .goal-facts > span { margin-inline-start: auto; }
+.goal-facts > span:only-child { margin-inline-start: 0; }
 .goal-progress > progress { display: block; appearance: none; width: 100%; height: 6px; margin-top: 8px; border: 0; border-radius: var(--radius-sm); overflow: hidden; background: var(--line); }
 .goal-progress > progress::-webkit-progress-bar { background: var(--line); }
 .goal-progress > progress::-webkit-progress-value { border-radius: 0; background: var(--ink-2); }
