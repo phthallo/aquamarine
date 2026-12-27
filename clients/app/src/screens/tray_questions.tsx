@@ -17,11 +17,13 @@ export function questionAnswered(store: Store) {
   return (p && hostFor(store)?.trayRows(store.today?.date ?? "").find((r) => r.extensionId === p.extensionId && r.id === p.id)) || null;
 }
 
-// Whether Today's box answers a question, which keeps it beside Needs you.
-export const boxAnswers = (store: Store) => !!questionAnswered(store) || !!trayReplying(store);
+const replied = (store: Store) => trayAnswering()?.answer?.(store);
 
-// Today's tray. Needs you lists the questions extensions offer; Answer there
-// turns this box to the question.
+// Whether Today's box answers a question, which keeps it beside Needs you.
+export const boxAnswers = (store: Store) => !!replied(store) || !!questionAnswered(store) || !!trayReplying(store);
+
+// Today's tray. Needs you lists the questions that extensions and the AI ask;
+// Answer and Reply there turn this box to the question.
 export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page" | "ai"> & Partial<Pick<Nav, "open">>; date: string; hidden?: boolean; children?: JSX.Element }) {
   const store = useStore(props.store);
   const offer = createMemo(() => questionAnswered(store()));
@@ -29,7 +31,7 @@ export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | 
   let sending = false;
   const answer = createMemo((): TrayAnswer | null => {
     const o = offer();
-    if (!o) return null;
+    if (!o) return replied(store()) ?? null;
     return {
       question: o.text,
       label: `Answer: ${o.text}`,
