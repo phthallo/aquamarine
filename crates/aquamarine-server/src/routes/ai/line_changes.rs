@@ -1,8 +1,10 @@
 //! Changes to one line of a note that a nightly look proposes in Needs you:
-//! tidy-ups of the "Memory" note (`memory_tidy.rs`). A [`Pass`] says which look
-//! a change is from. Here is what the looks share: when one may run, which
-//! notes may be sent, how old a line is, the message and its limits, saving
-//! what was found, and whether a change still fits when it is decided on.
+//! tidy-ups of the "Memory" note (`memory_tidy.rs`), and lines of any other
+//! note that a newer note contradicts (`note_conflicts.rs`). A [`Pass`] says
+//! which look a change is from. Here is what the looks share: when one may
+//! run, which notes may be sent, how old a line is, the message and its
+//! limits, saving what was found, and whether a change still fits when it is
+//! decided on.
 //!
 //! Whoever changes more than one of these tables does it in this order:
 //! `accounts`, `ai_actions`, `ai_runs`, `memberships`. Accepting a change
@@ -25,7 +27,7 @@ use super::providers::{self, Stored};
 use super::rule_passes::{REPLACE_LINE, replace_line};
 use super::suggestions::structured_counted;
 use super::workspace::versions::version_of;
-use super::{agent, left_off, toolbox, usage};
+use super::{agent, left_off, note_conflicts, toolbox, usage};
 use crate::auth::hex;
 use crate::queue::{self, Failure, Job};
 use crate::routes::pages::text::without_frontmatter;
@@ -84,12 +86,15 @@ pub(super) struct Pass {
     pub(super) dismissed: &'static str,
 }
 
-const PASSES: [&Pass; 1] = [&super::memory_tidy::PASS];
+const PASSES: [&Pass; 2] = [&super::memory_tidy::PASS, &super::note_conflicts::PASS];
 
 impl Pass {
     /// The pass that a change with this `memory` is from.
-    fn of(_memory: &Value) -> &'static Self {
-        &super::memory_tidy::PASS
+    fn of(memory: &Value) -> &'static Self {
+        match memory["older"].is_string() {
+            true => &super::note_conflicts::PASS,
+            false => &super::memory_tidy::PASS,
+        }
     }
 }
 
@@ -401,34 +406,86 @@ impl Source {
     /// AI: this is what the questions about the member hold every note
     /// against, all of it and not only the lines that match.
     pub(super) fn sendable(&self) -> Option<String> {
+        self.open()
+            .then(|| Open::of(without_frontmatter(&self.body)).text())
+    }
+
+    /// Whether any of it may be sent.
+    pub(super) fn open(&self) -> bool {
         let whole = format!("{}\n{}", self.title, self.body);
-        let open = without_secrets(&self.title) == self.title;
-        (open && !marked_untrusted(&self.body) && !sensitive(&whole))
-            .then(|| without_secrets(without_frontmatter(&self.body)))
+        without_secrets(&self.title) == self.title
+            && !marked_untrusted(&self.body)
+            && !sensitive(&whole)
+    }
+}
+
+/// The lines of a note, and whether each may be sent.
+pub(super) struct Open<'a>(Vec<(&'a str, bool)>);
+
+impl<'a> Open<'a> {
+    /// Leaves out the lines that may hold a secret, those that stand under
+    /// one, and the rest of its paragraph, table or code.
+    pub(super) fn of(body: &'a str) -> Self {
+        let clear = without_secrets(body);
+        let clear: HashSet<&str> = clear.lines().collect();
+        let lines: Vec<&str> = body.lines().collect();
+        let levels = headings(&lines).into_iter();
+        let levels: HashMap<usize, usize> = levels.map(|(at, level, _)| (at, level)).collect();
+        let texts = memory::texts(body).into_iter();
+        let texts: HashMap<usize, memory::Line> = texts.map(|line| (line.at, line)).collect();
+        // The level of the heading that hides all below it.
+        let mut shut: Option<usize> = None;
+        // Whether the last line with text was left out, and whether a blank
+        // one came after it.
+        let (mut left_out, mut gap) = (false, false);
+        let open = lines.into_iter().enumerate().map(|(at, text)| {
+            if text.trim().is_empty() {
+                gap = true;
+                return (text, true);
+            }
+            let has = if let Some(level) = levels.get(&at) {
+                shut = shut.filter(|above| above < level);
+                if shut.is_none() && !clear.contains(text) {
+                    shut = Some(*level);
+                }
+                shut.is_none()
+            } else {
+                let line = texts.get(&at);
+                let under = line.is_none_or(|line| line.under.iter().all(|l| clear.contains(l)));
+                let apart = line.is_some_and(|line| gap || line.is_item());
+                shut.is_none() && clear.contains(text) && under && (apart || !left_out)
+            };
+            (left_out, gap) = (!has, false);
+            (text, has)
+        });
+        Self(open.collect())
+    }
+
+    /// Whether `line` may be sent.
+    pub(super) fn has(&self, line: &memory::Line) -> bool {
+        self.0.get(line.at).is_some_and(|(_, open)| *open)
+    }
+
+    fn text(&self) -> String {
+        let open = self.0.iter().filter(|(_, open)| *open);
+        open.map(|(text, _)| *text).collect::<Vec<_>>().join("\n")
     }
 }
 
 /// The lines of `body` that a pass may send and change, but for those that
 /// [`ruled`] finds.
 pub(super) fn open_lines(body: &str) -> Vec<memory::Line<'_>> {
-    let open = without_secrets(body);
-    let open: Vec<&str> = open.lines().collect();
-    let titles: HashSet<&str> = headings(&open)
-        .into_iter()
-        .map(|(.., title)| title)
-        .collect();
-    let open: HashSet<&str> = open.into_iter().collect();
-    let repeats = memory::repeats(body);
+    let open = Open::of(body);
+    let mut times: HashMap<&str, usize> = HashMap::new();
+    for line in body.lines() {
+        *times.entry(line).or_default() += 1;
+    }
     let mut lines = memory::lines(body);
     lines.retain(|line| {
-        let once = body.lines().filter(|l| *l == line.text).count() == 1;
-        let again = repeats.iter().any(|repeat| repeat.text == line.text);
-        once && !again
+        times.get(line.text) == Some(&1)
             && line.said.chars().count() <= LINE_CHARS
             && memory::words(&line.said).len() >= LINE_WORDS
-            && open.contains(line.text)
-            && line.under.iter().all(|text| open.contains(text))
-            && line.path.iter().all(|title| titles.contains(title))
+            && open.has(line)
             && line.text.contains(&line.said)
     });
     lines
@@ -443,6 +500,10 @@ pub(super) fn ruled(body: &str, line: &memory::Line) -> bool {
 
 /// A line of a note with the newer notes that share words with it.
 pub(super) struct Item {
+    /// The title of its note and the day it was there, where the note is not
+    /// the one that the whole message is about.
+    pub(super) title: Option<String>,
+    pub(super) date: Option<String>,
     pub(super) line: String,
     pub(super) said: String,
     pub(super) place: String,
@@ -452,6 +513,8 @@ pub(super) struct Item {
 }
 
 pub(super) struct Passage {
+    /// What it stands under, where the message says so.
+    pub(super) under: Option<String>,
     /// Its number in the message.
     pub(super) note: usize,
     pub(super) id: Uuid,
@@ -493,13 +556,24 @@ fn tokens(text: &str) -> usize {
 impl Item {
     fn json(&self, at: usize) -> Value {
         let notes: Vec<Value> = self.notes.iter().map(Passage::json).collect();
-        json!({ "item": at + 1, "line": self.said, "under": cut(&self.place, LINE_CHARS), "notes": notes })
+        let mut out = json!({ "item": at + 1, "line": self.said, "under": cut(&self.place, LINE_CHARS), "notes": notes });
+        if let Some(title) = &self.title {
+            out["title"] = json!(cut(title, TITLE_CHARS));
+        }
+        if let Some(date) = &self.date {
+            out["date"] = json!(date);
+        }
+        out
     }
 }
 
 impl Passage {
     fn json(&self) -> Value {
-        json!({ "note": self.note, "title": cut(&self.title, TITLE_CHARS), "date": self.date, "text": self.text })
+        let mut out = json!({ "note": self.note, "title": cut(&self.title, TITLE_CHARS), "date": self.date, "text": self.text });
+        if let Some(under) = &self.under {
+            out["under"] = json!(cut(under, LINE_CHARS));
+        }
+        out
     }
 }
 
@@ -606,13 +680,13 @@ pub(super) fn links(text: &str) -> bool {
 /// not newer.
 pub(super) async fn newer(
     conn: &mut PgConnection,
-    note: &Passage,
+    note: Uuid,
     quote: &str,
     since: NaiveDateTime,
 ) -> Result<bool, sqlx::Error> {
     let row: Option<(NaiveDateTime, Option<String>)> =
         sqlx::query_as("SELECT created_at, note_date FROM pages WHERE id = $1")
-            .bind(note.id)
+            .bind(note)
             .fetch_optional(&mut *conn)
             .await?;
     let Some((created_at, day)) = row else {
@@ -623,7 +697,7 @@ pub(super) async fn newer(
         return Ok(false);
     }
     Ok(created_at > since
-        || versions(conn, note.id)
+        || versions(conn, note)
             .await?
             .iter()
             .any(|v| v.created_at > since && !v.body.contains(quote)))
@@ -794,6 +868,20 @@ async fn propose(
         // changes only the reason.
         let place = place(&proposal.memory);
         let summary = summary + &place;
+        // A card with several changes doesn't name their notes otherwise.
+        let place = match proposal.memory["older"].as_str().map(toolbox::quoted) {
+            Some(note) => {
+                let place = match place.strip_prefix(" (") {
+                    Some(place) => format!(" (in {note}, {place}"),
+                    None => format!(" (in {note})"),
+                };
+                match proposal.memory["public"] == json!(true) {
+                    true => format!("{place} {note} is published."),
+                    false => place,
+                }
+            }
+            None => place,
+        };
         let reason = args["reason"].as_str().unwrap_or_default().to_string() + &place;
         args.insert("reason".into(), json!(reason));
         let by = (run, user, account);
@@ -854,33 +942,42 @@ fn fits(body: &str, args: &Value, memory: &Value) -> bool {
 }
 
 /// Whether a proposal no longer fits: its line or the note it came from
-/// changed, or the note is not the member's memory any more.
+/// changed, or its note is no longer one that the pass may change.
 async fn stale(
     conn: &mut PgConnection,
     account: Uuid,
     args: &Value,
     memory: &Value,
 ) -> Result<bool, sqlx::Error> {
-    let note = match agent::alone(conn, account).await? {
-        true => agent::memory_note(conn, account).await?,
-        false => None,
+    if !agent::alone(conn, account).await? {
+        return Ok(true);
+    }
+    let pair = memory["older"].is_string();
+    let note = match pair {
+        true => note_conflicts::older(conn, account, args, memory).await?,
+        false => agent::memory_note(conn, account)
+            .await?
+            .map(|(id, body, _)| (id, body)),
     };
-    let note = note.filter(|(id, body, _)| args["id"] == json!(id) && fits(body, args, memory));
+    let note = note.filter(|(id, body)| args["id"] == json!(id) && fits(body, args, memory));
     if note.is_none() {
         return Ok(true);
     }
     let Some(source) = memory["note"].as_str() else {
         return Ok(false);
     };
-    let now: Option<String> = sqlx::query_scalar(
-        "SELECT body FROM pages WHERE account_id = $1 AND id::text = $2 \
+    let now: Option<(String, String)> = sqlx::query_as(
+        "SELECT title, body FROM pages WHERE account_id = $1 AND id::text = $2 \
          AND archived_at IS NULL AND ciphertext IS NULL",
     )
     .bind(account)
     .bind(source)
     .fetch_optional(conn)
     .await?;
-    Ok(now.is_none_or(|body| memory["seen"] != json!(version_of(&body))))
+    // Under another title, a line can be about something else.
+    Ok(now.is_none_or(|(title, body)| {
+        memory["seen"] != json!(version_of(&body)) || pair && memory["title"] != json!(title)
+    }))
 }
 
 /// Why the change `action`, which the caller has locked, can't be accepted or,

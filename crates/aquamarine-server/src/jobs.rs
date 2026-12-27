@@ -63,6 +63,11 @@ pub(crate) const MEMBER_QUESTION: &str = "MemberQuestionJob";
 pub(crate) const MEMORY_TIDY_DUE: &str = "MemoryTidyDueJob";
 /// Not from Rails: looks for lines of one Memory note to tidy up.
 pub(crate) const MEMORY_TIDY: &str = "MemoryTidyJob";
+/// Not from Rails: queues a look for notes that contradict each other for each
+/// member who has that on.
+pub(crate) const NOTE_CONFLICTS_DUE: &str = "NoteConflictsDueJob";
+/// Not from Rails: looks for lines that a newer note of one member contradicts.
+pub(crate) const NOTE_CONFLICTS: &str = "NoteConflictsJob";
 /// `deliver_later` of each mailer method.
 pub(crate) const MAGIC_LINK_MAIL: &str = "MagicLinkMailer#sign_in";
 pub(crate) const INVITATION_MAIL: &str = "InvitationMailer#invite";
@@ -119,6 +124,8 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         MEMBER_QUESTION => boxed(|| ai::member_questions::ask(pool, args)),
         MEMORY_TIDY_DUE => boxed(|| ai::memory_tidy::queue_due(pool)),
         MEMORY_TIDY => boxed(|| ai::memory_tidy::tidy(pool, args)),
+        NOTE_CONFLICTS_DUE => boxed(|| ai::note_conflicts::queue_due(pool)),
+        NOTE_CONFLICTS => boxed(|| ai::note_conflicts::look(pool, args)),
         MAGIC_LINK_MAIL | INVITATION_MAIL | DAILY_REPORT_MAIL | WEEKLY_REPORT_MAIL => {
             boxed(|| mailer::deliver(pool, kind, args))
         }

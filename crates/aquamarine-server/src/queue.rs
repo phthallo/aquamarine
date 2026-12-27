@@ -343,7 +343,14 @@ async fn claim(pool: &PgPool, me: Uuid) -> Result<Option<Claimed>, sqlx::Error> 
     )
     .bind(me)
     .bind(now)
-    .bind([jobs::MEMBER_QUESTION, jobs::MEMORY_TIDY].as_slice())
+    .bind(
+        [
+            jobs::MEMBER_QUESTION,
+            jobs::MEMORY_TIDY,
+            jobs::NOTE_CONFLICTS,
+        ]
+        .as_slice(),
+    )
     .bind(LOOKS)
     .fetch_optional(pool)
     .await?;
@@ -641,6 +648,12 @@ pub(crate) fn recurring(environment: &str) -> Vec<Recurring> {
             "Tidy-ups of Memory notes",
             jobs::MEMORY_TIDY_DUE,
             Every::HourAt(40),
+        ),
+        (
+            "note_conflicts",
+            "Search for notes that contradict each other",
+            jobs::NOTE_CONFLICTS_DUE,
+            Every::HourAt(50),
         ),
     ];
     let count = match environment {

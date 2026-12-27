@@ -103,6 +103,7 @@
         "ask_task_actuals": true,
         "questions_about_me": true,
         "memory_tidy": false,
+        "note_conflicts": false,
         "ai_off_start": "",
         "ai_off_end": ""
       }

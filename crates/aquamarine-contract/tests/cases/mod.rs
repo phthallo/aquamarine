@@ -43,6 +43,7 @@ mod memory;
 mod memory_tidy;
 mod moved_dates;
 mod near_tasks;
+mod note_conflicts;
 mod notes_agents;
 mod notifications;
 mod pages;
@@ -113,6 +114,7 @@ pub fn all() -> Vec<Case> {
         member_questions::CASES,
         memory::CASES,
         memory_tidy::CASES,
+        note_conflicts::CASES,
         goal_keeper::CASES,
         ink::CASES,
         attachments::CASES,

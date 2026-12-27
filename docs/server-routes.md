@@ -1651,6 +1651,10 @@ Cases: `auth/session-code-mails-the-code`,
   proposes has `memory: {note}` in `GET /needs` and `/ai/actions`: the newer
   note's `{id, title}`, or null for a repeated line. Accepting one whose line
   or note changed answers 409, and the change is `replaced`
+- [x] `NoteConflictsDueJob`, each hour (new in Rust), which queues a
+  `NoteConflictsJob` for each member with "Contradicting notes" on, in the same
+  hours and counting toward the same two at once. Its changes have the same
+  `memory: {note}`, always with a note, and are refused the same way
 
 Files: `queue.rs` (worker and scheduler), `jobs.rs` (job names and
 dispatch, `SessionCleanupJob`), `mailer.rs`, `reports.rs` (the report data

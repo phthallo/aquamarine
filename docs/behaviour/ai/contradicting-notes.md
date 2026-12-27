@@ -1,0 +1,117 @@
+# Contradicting notes
+
+## Summary
+
+The AI compares what the member wrote lately with older lines of their other notes at night, and suggests a change when two of them contradict each other. The suggestion changes one line of the older note. Each is a [proposed change](proposed-actions.md) in [Needs you](../today/needs-you.md), with a reason and Undo. No note ever changes by itself. It is off by default; the switch "Contradicting notes" is in Settings, Behaviour, under "Memory tidy-ups". Its hint reads "Once a night at most.", or "Once a night at most, about 0.02 each time." with the most a night can cost once the member set a price per million tokens. Its tooltip says what is sent: "Sends lines of your notes that may contradict each other to your model, and suggests what to change."
+
+The note "Memory" is not part of this, as [memory tidy-ups](memory-tidy-ups.md) cover it.
+
+## The simple case
+
+The note "Car" has the line "- The insurance renews in March". On Monday the member writes "Moved the car insurance to June, renews then every year" in the note "Admin". The next morning Needs you has a card from "AI", "Edit “Car”: “- The insurance renews in June”". It shows the line with "March" struck through and "June" added, "The car insurance moved to June." and a link to "Admin". They press "Apply", and only that line changes.
+
+## The interaction, event by event
+
+### Starting
+
+**When.** Once a night at most, between 02:00 and 08:00 on the workspace's clock. Nothing starts, and no model is asked, when no note that may be read changed since the last look, while three suggestions wait, while "Pause all" is on, or once an AI limit is used up.
+
+**Pairs.** The server picks them without a model. It takes up to 500 lines that the member wrote since the last look, or in the last 30 days for the first one, from the 200 newest notes that changed. It holds them against the lines of their 1,000 newest notes. Two lines of different notes are a pair when they share at least two telling words, one of them in the lines themselves and the others also in the titles, headings and text they stand under. A word is telling when few notes have it. Without a pair no model is asked.
+
+**The call** goes to the member's model, once. The switch, "Use AI", encryption and the number of members are looked at again right before. Each older line goes with its note's title, what it stands under and a day it was there, and with at most two newer passages of up to 300 characters, each with its note's title, date and what it stands under.
+
+**Which text is newer** is settled for each line by [note history](../notes/note-history.md), not by the date of the note. The older line must have been there at a time when the newer words were not in their note yet. Nothing is suggested when history doesn't show that, when the words were in the newer note before and came back, when another note had the same words earlier, or when the newer note is a daily note of an earlier day than the line.
+
+**What is no contradiction.** The model is told to leave out a plan that changed state, two different people or things, two dates of something that repeats, an opinion, a quote, a draft beside a final text, a value that was true at another time where the note says so, and anything it is not sure about.
+
+**Checks.** The server drops an answer unless the quoted words are in one line of the note that was sent for that older line and are newer than it. The new line can't have a word that is in neither text, apart from common ones such as "the". It can't have a number, date or name put together from both either: "3 June" doesn't come from "3 March" and "June". It keeps the links and tags of the old line and gets no others, and it keeps at least half of what the old line is about.
+
+**Never sent.** For both notes of a pair, all that memory tidy-ups [never send](memory-tidy-ups.md#starting): a note that touches a sensitive subject anywhere, text from outside, a note that another app, an extension or a service wrote in, one that the change log doesn't show the member to have made, which is every note older than 90 days, one with a word such as "password" in its title, an archived note, a template, a draft and an agent's memory note. Lines with such a word are left out too, and so are the lines that stand under one and the rest of its paragraph or table. What the member's own assistant wrote counts as written by the member. There is no mark that keeps a single note from AI.
+
+**Left alone.**
+
+- Every line of a daily note, as it says what was true on its day. A daily note can be the newer text.
+- What memory tidy-ups [leave alone](memory-tidy-ups.md#starting): a line that was edited in the last seven days; headings, code, quotes, tables, checkboxes, lines of a longer paragraph and a line with others nested under it; and a line that states a rule or a safety fact, or stands under one.
+- A line that is in its note twice, or is over 300 characters.
+- A pair whose suggestion was dismissed or undone, until one of its two texts changes, also when the run was deleted in [AI history](ai-history.md).
+
+At most three suggestions wait at once.
+
+### The card
+
+It is the card of [memory tidy-ups](memory-tidy-ups.md#the-card). A single one is titled "Edit “Car”: “<the new line>”", with a line over 80 characters cut. More are one card, "Edit 2 lines", each with a checkbox. The title of a single one and each reason end with the nearest heading and the nearest text above the line, where it has them, and the reason also names the note: "(in “Car”, under “Costs”)". Under it is the whole line, with what goes struck through and what comes in marked, then what changed in one short sentence, with a link to the newer note. For a published note the reason then says "“Car” is published.". "Why?" says which setting it comes from. The margin of the open note doesn't show it.
+
+### Finishing
+
+- **Accept** changes that line. Every other character of the note stays, and the newer note is not changed.
+- **Undo** puts the note back, as for any change to a note.
+- **Dismiss** leaves the pair alone until one of its two texts changes: the older line, or what the newer note says. Only words written in the newer note after the suggestion can bring it back. Undo of a dismiss puts the suggestion back, unless three others wait: "Three changes to contradicting notes already wait."
+- **Changed since.** The suggestion goes when Needs you is opened after the line changed, stands under another heading or text, has something nested under it or became part of a rule, after anything in the newer note changed, or after either note was renamed. It also goes when the older note was published since. One accepted from a window that still showed it is refused: "This note changed after the update read it." When the older line still says the same, the next look compares it with the newer note again. When a note was edited while the model was asked, or the switch was turned off meanwhile, nothing is suggested, and the two texts are compared again only once the newer one changes.
+
+## Modifiers
+
+| Variant | Effect |
+|---|---|
+| "Contradicting notes" or "Use AI" off | Nothing is looked at. Suggestions that wait go, which is no dismissal. |
+| Workspace with more members | Off: "Off because this workspace has other members." |
+| End-to-end encrypted notes | Off, as the server can't read them: "Off because your notes are encrypted." |
+| A local model | Nothing is looked at, as only the member's devices reach it. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | No effect. | No effect. |
+| Click outside | No effect. | No effect. |
+| Navigate away | The suggestions wait. | The change is saved. |
+| Switch workspace | They wait in their workspace. | The change is saved. |
+| Window hidden or closed | No effect. | The change is saved. |
+| Server unreachable | The card stays. | The change fails with a notice and still waits. |
+| Signed out | Returns to sign-in. | Same. |
+| Key unavailable | Cannot happen: there are no suggestions where notes are encrypted. | Same. |
+| Changed elsewhere | The suggestion goes. | It is refused, as above. |
+| Deleted elsewhere | With either note archived or deleted, the suggestion goes. | It is refused, as above. |
+| Input changes | No effect. | No effect. |
+
+## Interactions with other systems
+
+**Permissions.** Each member's own choice, with their own model and key. Tokens and MCP clients don't see the suggestions.
+
+**Encryption.** When notes become encrypted, waiting suggestions go, and the server clears what they were made from ([privacy model](../../privacy-model.md)).
+
+**Offline and sync.** The server does the looking. Deciding needs the server.
+
+**Other devices and members.** The card goes on every device once it is decided.
+
+**History and undo.** A night that asked the model is a row "Contradicting notes" in [AI history](ai-history.md). It is not in [Working now](../today/working-now.md).
+
+**Containers.** A note counts wherever it is filed.
+
+**Archived and locked state.** An archived note is not looked at.
+
+**Workspace folder.** An edit there counts as any other.
+
+**Publishing.** Published notes are read and can get a suggestion, which says that the note is published. The public page is a copy, so it shows the change once the member publishes the note again ([publishing](../../publishing.md)).
+
+**Extensions.** No interaction. The contradiction check of the [notes agents](notes-agents.md) is another feature, which uses no model.
+
+**AI and MCP.** This is a job of its own, no workflow.
+
+**Notifications and webhooks.** No notification is sent.
+
+**Preferences.** A night that asks the model counts toward "Monthly token limit" and "Runs a day", apart from memory tidy-ups. It sends at most about 6,000 tokens and gets at most 2,000 back.
+
+## Edge cases
+
+- When the model fails, it is asked again on the third night after, or on the next one when the member changes the provider, and reads the same notes again. A first look that failed reads the last 30 days before the new one.
+- Pairs that don't fit in one message are not read on a later night unless one of their texts changes again.
+- A line that turns a week old is compared with what was written since, at the next look.
+- A contradiction in words that the older line doesn't share is not found.
+- Note history keeps at most one version in ten minutes. A line added within ten minutes after another edit may not count as new.
+- When an old statement is only corrected, such as a typing mistake, history shows it as new.
+- Rules, safety facts and the names of months and days are known by English words only.
+
+## Open questions and verification
+
+- How often a real model is right was not checked.
+- Contract cases: `crates/aquamarine-contract/tests/cases/note_conflicts.rs`.
