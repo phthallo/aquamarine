@@ -13,6 +13,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use aquamarine_core::note_search::unspaced;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::post;
@@ -955,29 +956,41 @@ fn secret(line: &str) -> bool {
     number
         || line.match_indices([':', '：', '=']).any(|(at, _)| {
             let before = line[..at].trim_end_matches(|c: char| !c.is_alphanumeric());
-            let word = before.rsplit(|c: char| !c.is_alphanumeric()).next();
+            let word = before.rsplit(parts_words).next();
             word.is_some_and(|word| SECRETS.contains(&word))
         })
 }
 
-/// `text` without the lines that look like a secret or have a word for one,
-/// and without the line after such a word at the end of its line.
-pub(super) fn without_secrets(text: &str) -> String {
+/// Whether `c` stands between two words. "code" in "玄関のcodeは" is one.
+fn parts_words(c: char) -> bool {
+    !c.is_alphanumeric() || unspaced(c)
+}
+
+/// Whether each line of `text` looks like a secret, has a word for one, or
+/// comes after such a word at the end of its line.
+pub(super) fn secret_lines(text: &str) -> Vec<bool> {
     let mut follows = false;
-    let kept = text.lines().filter(|line| {
+    let found = text.lines().map(|line| {
         // A blank line or a fence can stand between the word and the secret.
         if !line.contains(char::is_alphanumeric) {
-            return !follows || line.trim().is_empty();
+            return follows && !line.trim().is_empty();
         }
         let low = line.to_lowercase();
         let low = low.trim_end_matches(|c: char| !c.is_alphanumeric());
         let is_word = |word: &str| SECRETS.contains(&word);
-        let mut words = low.split(|c: char| !c.is_alphanumeric());
+        let mut words = low.split(parts_words);
         let ends = words.next_back().is_some_and(is_word)
             || SECRET_PARTS.iter().any(|part| low.ends_with(part));
         let has = ends || words.any(is_word) || SECRET_PARTS.iter().any(|part| low.contains(part));
-        !(std::mem::replace(&mut follows, ends) || has || secret(line))
+        std::mem::replace(&mut follows, ends) || has || secret(line)
     });
+    found.collect()
+}
+
+/// `text` without its [`secret_lines`].
+pub(super) fn without_secrets(text: &str) -> String {
+    let lines = text.lines().zip(secret_lines(text));
+    let kept = lines.filter_map(|(line, secret)| (!secret).then_some(line));
     kept.collect::<Vec<_>>().join("\n")
 }
 

@@ -1023,8 +1023,8 @@ export interface AiAction {
   read_updated_at?: string;
   // The goal the Goal keeper suggests it for, and why (routes/goal_keeper.rs).
   goal?: { id: string; reason?: string | null };
-  // Set on a tidy-up of the Memory note, with the newer note that it comes
-  // from; null for a repeated line (routes/ai/memory_tidy.rs).
+  // Set on a change of a line that a nightly look suggests, with the newer
+  // note that it comes from; null for a repeated line (routes/ai/line_changes.rs).
   memory?: { note: { id: string; title: string } | null };
   // The agent whose workflow's run made it.
   agent?: { id: string; name: string };

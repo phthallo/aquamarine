@@ -102,7 +102,10 @@ export function AiSettingsPanel(props: { store: Store }) {
             <Button size="sm" variant="link" class="memory-link" onClick={openMemory}>{live().pageByTitle("Memory") ? "Open the Memory note" : "Make the Memory note"}</Button>
           </Row>
           <QuestionsAboutYou store={props.store} enabled={s().ai_enabled} />
-          <MemoryTidyUps store={props.store} enabled={s().ai_enabled} />
+          <NightlyLook store={props.store} enabled={s().ai_enabled} name="memory_tidy"
+            title="Sends lines of your Memory note and of your newer notes to your model, and suggests what to change." />
+          <NightlyLook store={props.store} enabled={s().ai_enabled} name="note_conflicts"
+            title="Sends lines of your notes that may contradict each other to your model, and suggests what to change." />
         </div>
         <div class="group">
           <h2>While writing</h2>
@@ -244,25 +247,27 @@ function QuestionsAboutYou(props: { store: Store; enabled: boolean }) {
   );
 }
 
-// The most that one pass uses (SENT_TOKENS and ANSWER_TOKENS in
-// routes/ai/memory_tidy.rs).
-const MEMORY_TIDY = { counted: 8000, output: 2000 };
+// The most that one look uses (SENT_TOKENS and ANSWER_TOKENS in
+// routes/ai/line_changes.rs).
+const NIGHTLY = { counted: 8000, output: 2000 };
 
-function MemoryTidyUps(props: { store: Store; enabled: boolean }) {
+// A look at the member's notes at night, off by default. `title` says what it
+// sends.
+function NightlyLook(props: { store: Store; enabled: boolean; name: string; title: string }) {
   const store = useStore(props.store);
   const [sealed] = createResource(() => notesSealed(props.store));
   const [alone] = createResource(() => props.store.api.members().then((m) => m.members.length === 1, () => undefined));
-  const { key, label } = prefField("memory_tidy");
+  const { key, label } = prefField(props.name);
   const usable = () => props.enabled && sealed() === false && alone() === true;
   const hint = () => {
     if (sealed()) return "Off because your notes are encrypted.";
     if (alone() === false) return "Off because this workspace has other members.";
-    const cost = aboutCost(MEMORY_TIDY.counted, MEMORY_TIDY.output, store().preferences);
+    const cost = aboutCost(NIGHTLY.counted, NIGHTLY.output, store().preferences);
     return `Once a night at most${cost && `${cost} each time`}.`;
   };
   return (
     <SwitchRow id={`pref-${key}`} label={label} disabled={!usable()} checked={usable() && store().preferences[key] === true}
-      title={props.enabled ? "Sends lines of your Memory note and of your newer notes to your model, and suggests what to change." : NEEDS_AI} hint={hint()}
+      title={props.enabled ? props.title : NEEDS_AI} hint={hint()}
       onChange={(on) => attempt(() => props.store.updatePreferences({ [key]: on }))} />
   );
 }
