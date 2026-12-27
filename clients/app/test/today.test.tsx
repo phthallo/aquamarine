@@ -858,7 +858,7 @@ describe("today timeline", () => {
     const fold = () => screen.el.querySelector<HTMLButtonElement>(".tray-ai-toggle");
     const time = () => screen.el.querySelector(".tray-entry time")!.textContent;
     await vi.waitFor(() => expect(screen.el.querySelector(".tray-reply .ai-item")).not.toBeNull());
-    expect([fold()!.getAttribute("aria-expanded"), fold()!.textContent]).toEqual(["true", `Hide reply to ${time()}`]);
+    expect([fold()!.getAttribute("aria-expanded"), fold()!.textContent]).toEqual(["true", `Reply to ${time()}: 1 to review`]);
     fold()!.click();
     expect([fold()!.getAttribute("aria-expanded"), fold()!.textContent, screen.el.querySelector(".tray-reply")]).toEqual(["false", `Reply to ${time()}: 1 to review`, null]);
     screen.dispose!();
@@ -892,8 +892,8 @@ describe("today timeline", () => {
     box.value = "Help pack";
     box.dispatchEvent(new InputEvent("input", { bubbles: true }));
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    await vi.waitFor(() => expect(button(screen.el, "Undo change")).toBeDefined());
-    button(screen.el, "Undo change").click();
+    await vi.waitFor(() => expect(button(screen.el, "Undo")).toBeDefined());
+    button(screen.el, "Undo").click();
     await vi.waitFor(() => expect(refuse).toBeDefined());
     await store.switchWorkspace("a2");
     refuse!();
@@ -930,14 +930,11 @@ describe("today timeline", () => {
 
     const fold = () => screen.el.querySelector<HTMLButtonElement>(".tray-ai-toggle")!;
     const time = () => screen.el.querySelector(".tray-entry time")!.textContent;
-    await vi.waitFor(() => expect(fold()?.textContent).toBe(`Reply to ${time()}: 2 changes`));
+    await vi.waitFor(() => expect(fold()?.textContent).toBe(`Reply to ${time()}: Task added, interaction logged, linked to Noodle House`));
     expect([screen.el.querySelector(".tray-said")!.textContent, fold().getAttribute("aria-expanded"), screen.el.querySelector(".tray-reply")]).toEqual([words, "false", null]);
-    // The linked words read as typed, and the line that names their note takes the links back.
-    const line = () => screen.el.querySelector(".tray-filed");
-    expect(line()!.textContent).toBe("Linked to Noodle HouseUndo");
-    button(line()!, "Undo").click();
-    await vi.waitFor(() => expect(line()).toBeNull());
-    expect(screen.el.querySelector(".tray-said")!.textContent).toBe(words);
+    // One Undo, and nothing says it a second time.
+    const undos = () => [...screen.el.querySelectorAll(".tray-entry button")].filter((b) => b.textContent!.startsWith("Undo")).length;
+    expect([undos(), screen.el.querySelector(".tray-meta")!.textContent]).toEqual([1, ""]);
 
     fold().click();
     const reply = () => screen.el.querySelector(".tray-reply")!;
@@ -956,13 +953,65 @@ describe("today timeline", () => {
     expect(rows[2][1]).toBe("Sent");
     expect(reply().querySelector(".uc-label")!.textContent).toBe("2 changes");
 
-    // Folded again, Undo takes back what can be undone without opening it.
+    // Folded again, Undo takes back the task and the link without opening it.
     fold().click();
-    button(screen.el, "Undo change").click();
-    await vi.waitFor(() => expect(fold().textContent).toBe(`Reply to ${time()}: 1 change`));
-    expect([server.state.tasks.some((t: { title: string }) => t.title === "Help Shurui pack"), screen.el.querySelector(".tray-reply"), button(screen.el, "Undo change")]).toEqual([false, null, undefined]);
+    button(screen.el, "Undo").click();
+    await vi.waitFor(() => expect(fold().textContent).toBe(`Reply to ${time()}: Interaction logged`));
+    expect([server.state.tasks.some((t: { title: string }) => t.title === "Help Shurui pack"), screen.el.querySelector(".tray-reply"), undos()]).toEqual([false, null, 0]);
+    await store.flush();
+    expect(screen.el.querySelector(".tray-said")!.textContent).toBe(words);
+    expect(server.state.pages.some((p: any) => p.body?.includes("[["))).toBe(false);
     screen.dispose!();
     store.stop();
+  });
+
+  const task = (id: string, more = {}) => ({ id, tool: "tasks_create", summary: `Create task “${id}”`, arguments: { title: id }, auto_apply: true, ...more });
+  const journal = { type: "journal", links: [{ words: "Priya", record: "aquamarine/note-priya" }] };
+  const covered = { type: "covered", tasks: [{ id: "t1", title: "Print flyers" }] };
+  const waits = { auto_apply: false };
+  it.each([
+    { came: "only a link", actions: [], blocks: [journal], line: "Linked to PriyaUndo", then: "" },
+    { came: "only a task", actions: [task("a")], blocks: [], line: "Task addedUndo", then: "Undone" },
+    { came: "two tasks and a link", actions: [task("a"), task("b")], blocks: [journal], line: "2 tasks added, linked to PriyaUndo", then: "Undone" },
+    { came: "a change of another kind", actions: [{ id: "e", tool: "events_create", summary: "Create event “Lunch”", arguments: { title: "Lunch", starts_at: "2026-11-04T12:00:00Z", ends_at: "2026-11-04T13:00:00Z" }, auto_apply: true }], blocks: [], line: "Event addedUndo", then: "Undone" },
+    { came: "a change that failed", actions: [task("a"), task("fails")], blocks: [], line: "Task added, 1 failedUndo", then: "Failed" },
+    { came: "a change undone before", actions: [task("a"), task("b"), task("undone")], blocks: [], line: "2 tasks addedUndo", then: "Undone" },
+    { came: "a change that waits, beside a link", actions: [task("a", waits)], blocks: [journal], line: "1 to review, linked to PriyaUndo", then: "1 to review" },
+    { came: "a task that is open already", actions: [], blocks: [covered], line: "Already a task: Print flyers for the fair", then: null },
+    { came: "a task that is open already and got a day", actions: [{ id: "u", tool: "tasks_update", summary: "Change task “Print flyers for the fair”: due on", arguments: { id: "t1", due_on: "2026-11-04" }, auto_apply: true }], blocks: [covered], line: "Already a task: Print flyers for the fairTask changedUndo", then: "Already a task: Print flyers for the fairUndone" }
+  ])("says what became of an entry with $came once, with one Undo for all of it", async ({ actions, blocks, line, then }) => {
+    const server = fakeServer({ preferences: { timezone: "UTC" }, tasks: [{ id: "t1", title: "Print flyers for the fair", status: "inbox", position: 1, tags: [] }] });
+    server.state.pages.push({ id: "priya", kind: "page", title: "Priya", body: "", updated_at: "2026-11-01T10:00:00Z" });
+    const ai = fakeAi(server, actions, { blocks, reply: "", beforeApply: (a, stored) => { if (a.id === "fails") stored.set(a.id, { ...a, status: "failed", error: "not found" }); } });
+    for (const a of actions) if (a.auto_apply) await ai.fetch(`https://s/api/v1/ai/actions/${a.id}/apply`, { method: "POST" });
+    if (actions.some((a) => a.id === "undone")) await ai.fetch("https://s/api/v1/ai/actions/undone/undo", { method: "POST" });
+    server.me.user.ai_enabled = true;
+    const store = new Store(signedIn(), { fetch: ai.fetch });
+    await store.refresh();
+    const nav = { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), page: vi.fn(), task: vi.fn() };
+    const screen = todayScreen(store, nav as unknown as Nav);
+    document.body.append(screen.el);
+    onTestFinished(() => { screen.dispose!(); screen.el.remove(); store.stop(); });
+    await store.captureChat.send("print stuff and see Priya");
+    const said = () => [...screen.el.querySelectorAll(".tray-entry > :is(.tray-meta, .tray-ai)")].map((e) => e.textContent!.replace(/^(.*)Reply to [\d:apm ]+: /i, "$1")).join("");
+    await vi.waitFor(() => expect(said()).toBe(line));
+    if (then === null) return;
+    button(screen.el.querySelector(".tray-entry")!, "Undo").click();
+    await vi.waitFor(() => expect(said()).toBe(then));
+    await store.flush();
+    expect(server.state.pages.some((p: any) => p.body?.includes("[["))).toBe(false);
+  });
+
+  it("opens the open task that covered an entry", async () => {
+    const server = fakeServer({ preferences: { timezone: "UTC" } });
+    const ai = fakeAi(server, [], { blocks: [{ ...covered, tasks: [{ id: "t9", title: "Print flyers" }] }], reply: "" });
+    server.me.user.ai_enabled = true;
+    const { screen, store, nav } = await mount({}, signedIn(), { ...server, fetch: ai.fetch });
+    await store.captureChat.send("print stuff");
+    // Not on this device, so its title is the server's.
+    await vi.waitFor(() => expect(button(screen.el, "Print flyers")).toBeDefined());
+    button(screen.el, "Print flyers").click();
+    expect(nav.task).toHaveBeenCalledWith("t9");
   });
 
   const told = { id: "x1", tool: "notify_me", summary: "Notify you: “Badges are printed”", arguments: { title: "Badges are printed" }, auto_apply: true, undoable: false };

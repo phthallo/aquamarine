@@ -1489,6 +1489,18 @@ export function doneLabel(label: string) {
   return past && /^\d/.test(rest[0] ?? "") ? `${rest.join(" ")} ${past}` : null;
 }
 
+// What changes that are done did, one kind after another: "2 tasks added,
+// event moved". More than two kinds, or one with no words, are counted.
+export function doneText(actions: AiAction[]) {
+  const kinds = new Map<string, AiAction[]>();
+  for (const a of actions) {
+    const kind = `${verbOf(a) ?? ""}`;
+    kinds.set(kind, [...(kinds.get(kind) ?? []), a]);
+  }
+  if (kinds.size > 2 || kinds.has("")) return actions.length === 1 ? "1 change" : `${actions.length} changes`;
+  return [...kinds].map(([kind, { length: n, 0: a }]) => `${n > 1 ? `${n} ` : ""}${kind.split(",")[n > 1 ? 2 : 1]} ${pastOf(a!)}`).join(", ");
+}
+
 export function pastOfAll(actions: AiAction[]) {
   const verbs = new Set(actions.map(pastOf));
   return verbs.size === 1 ? [...verbs][0] : "saved";

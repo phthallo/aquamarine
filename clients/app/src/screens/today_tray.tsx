@@ -1,13 +1,13 @@
 import { createEffect, createMemo, createRenderEffect, createResource, createSignal, createUniqueId, For, Index, type JSX, lazy, on, onCleanup, onMount, Show, Suspense, type Signal } from "solid-js";
 import { ArrowRight, Camera, Check, ChevronDown, ImagePlus, MessageSquare, Paperclip, Plus, X } from "lucide-solid";
 import { withKeys } from "../shortcuts";
-import { busyLine, groupActions, isSentNotification, sentText, statusNow } from "../ai_session";
+import { busyLine, doneText, groupActions, isSentNotification, sentText, statusNow } from "../ai_session";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiBlock, AiRun, Page, Task, Workflow } from "../types";
 import { Superseded } from "../api";
-import { changeTaskNotes, isAnswered, UNREAD, waitsForServer, type AskedWorkflow, type CaptureMessage, type SentAddress } from "../capture";
+import { changeTaskNotes, isAnswered, UNREAD, waitsForServer, type CaptureMessage, type SentAddress } from "../capture";
 import type { Filed } from "../filing";
 import { replaceLink, splitFiles, type NoteEdit, type Upload } from "../attachments";
 import { kindOf, newPiece, overLimit } from "../capture_kinds";
@@ -49,8 +49,12 @@ const Answer = lazy(() => import("./ai_bar").then((m) => ({ default: m.Answer })
 // Imported with the first record the box makes.
 const TrayLength = lazy(() => import("./tray_length"));
 const LandedLine = lazy(() => import("./landed").then((m) => ({ default: m.LandedLine })));
+// Imported with the first workflow that an entry asks for.
+const WorkflowLine = lazy(() => import("./workflow_line"));
 // Imported with the first question the box asks.
 const AnswerCard = lazy(() => import("./ai_answer").then((m) => ({ default: m.AnswerCard })));
+
+type CoveredBlock = Extract<AiBlock, { type: "covered" }>;
 
 const readingId = (r: ExtensionReading) => `ext:${r.extensionId}:${r.keyword}` as const;
 
@@ -154,7 +158,7 @@ export function DayTray(props: {
   const replyOf = (m: CaptureMessage | undefined) => {
     const run = m?.run;
     if (!run) return null;
-    const visible = (b: AiBlock) => b.type !== "not_journal" && b.type !== "filing" && b.type !== "workflow" && b.type !== "journal" && !(b.type === "text" && !b.text.trim());
+    const visible = (b: AiBlock) => b.type !== "not_journal" && b.type !== "filing" && b.type !== "workflow" && b.type !== "journal" && b.type !== "covered" && !(b.type === "text" && !b.text.trim());
     const shown = run.status !== "done" || !!run.reply?.trim() || !!run.blocks?.some(visible) || run.actions.length > 0 || !!run.question;
     return shown ? run : null;
   };
@@ -208,41 +212,41 @@ export function DayTray(props: {
     open: () => isOpen(m()),
     lead: () => { const now = latestOf(m())?.run; return now ? leadOf(now) : undefined; },
     toggle: () => setOpen(m(), !isOpen(m())),
-    summary: () => summaryOf(latestOf(m())?.run ?? run()),
+    made: () => runsOf(m(), run()).flatMap((r) => r.actions).flatMap((a) => (a.tool === "tasks_create" ? props.store.serverId(store().ai.latest(a).result?.id ?? "") : [])),
+    summary: () => summaryOf(latestOf(m())?.run ?? run(), runsOf(m(), run())),
     undo: () => {
-      const runs = [run(), ...repliesTo(m()).flatMap((o) => o.run ?? [])];
-      const groups = runs.flatMap(groupActions).map((g) => ({ key: g.key, list: g.actions.map((a) => store().ai.latest(a)).filter((a) => a.status === "applied" && a.undoable) }))
+      const groups = runsOf(m(), run()).flatMap(groupActions).map((g) => ({ key: g.key, list: g.actions.map((a) => store().ai.latest(a)).filter((a) => a.status === "applied" && a.undoable) }))
         .filter((g) => g.list.length);
-      if (!groups.length) return null;
-      const n = groups.reduce((sum, g) => sum + g.list.length, 0);
-      return {
-        label: n === 1 ? "Undo change" : "Undo changes",
-        run: async () => {
-          const here = props.store.ai.fromHere();
-          const [failed] = (await Promise.all(groups.map((g) => props.store.ai.bulk(g.key, g.list, "undo")))).flat();
-          if (!failed) return;
-          // A failure shows with Try again in the opened reply.
-          if (here()) setOpen(m(), true);
-          else notice({ kind: "failed", text: failed.error });
-        }
-      };
+      return groups.length ? async () => {
+        const here = props.store.ai.fromHere();
+        const [failed] = (await Promise.all(groups.map((g) => props.store.ai.bulk(g.key, g.list, "undo")))).flat();
+        if (!failed) return;
+        // A failure shows with Try again in the opened reply.
+        if (here()) setOpen(m(), true);
+        else notice({ kind: "failed", text: failed.error });
+      } : null;
     }
   });
+  // The runs of an entry and of the replies to it, whose changes its line counts.
+  const runsOf = (m: CaptureMessage, run: AiRun) => [run, ...repliesTo(m).flatMap((o) => o.run ?? [])];
   // The folded reply as one line: what became of its changes, else what it is.
-  const summaryOf = (run: AiRun): Summary => {
+  // `text` is empty for a reply that only says something.
+  const summaryOf = (run: AiRun, runs: AiRun[]): Summary => {
     if (run.status === "running") return { text: "Working…", step: busyLine(run) };
-    if (run.status === "failed") return { text: "Not finished", error: true };
-    const latest = run.actions.map((a) => store().ai.latest(a));
+    const latest = runs.flatMap((r) => r.actions).map((a) => store().ai.latest(a));
     const actions = latest.filter((a) => !isSentNotification(a));
-    const count = (status: string) => actions.filter((a) => statusNow(store(), a) === status).length;
-    const proposed = count("proposed"), applied = count("applied");
-    if (proposed) return { text: `${proposed} to review` };
-    if (applied) return { text: applied === 1 ? "1 change" : `${applied} changes` };
-    if (actions.length && count("undone") === actions.length) return { text: "Undone" };
-    if (actions.length && count("rejected") === actions.length) return { text: "Dismissed" };
-    if (count("failed")) return { text: "Failed", error: true };
+    const of = (status: string) => actions.filter((a) => statusNow(store(), a) === status);
+    const proposed = of("proposed").length, applied = of("applied"), failed = of("failed").length;
+    const unfinished = run.status === "failed";
+    const text = [
+      leadOf(run) && "Question in Needs you", unfinished && "Not finished", proposed && `${proposed} to review`,
+      applied.length && doneText(applied), failed && (applied.length + proposed ? `${failed} failed` : "Failed")
+    ].filter(Boolean).join(", ");
+    if (text) return { text, error: unfinished || !!failed };
+    if (actions.length && of("undone").length === actions.length) return { text: "Undone" };
+    if (actions.length && of("rejected").length === actions.length) return { text: "Dismissed" };
     if (run.question) return { text: "Question" };
-    return { text: latest.length && !actions.length ? sentText(latest.length) : "Reply" };
+    return { text: latest.length && !actions.length ? sentText(latest.length) : "" };
   };
   const heading = () => props.offset === 0 ? "Today's note" : props.offset === -1 ? "Yesterday's note" : props.offset === 1 ? "Tomorrow's note" : `${fmtDate(localDay(props.date))} note`;
   const placeholder = () => props.offset === 0 ? "Add to today's note"
@@ -732,7 +736,7 @@ export function DayTray(props: {
         )}</Index>
         {/* A reply to a button press has no entry of its own. */}
         <Show when={last()?.chip && !entryOf(last()) && reply()}>{(run) => <div class="tray-entry"><div class="tray-reply">{replyFor(() => last()!, run)}</div></div>}</Show>
-        <Index each={requested()}>{(m) => <Show when={m().workflow}>{(asked) => <WorkflowLine store={props.store} nav={props.nav} id={m().id} asked={asked()} />}</Show>}</Index>
+        <Index each={requested()}>{(m) => <Show when={m().workflow}>{(asked) => <Suspense><WorkflowLine store={props.store} nav={props.nav} id={m().id} asked={asked()} /></Suspense>}</Show>}</Index>
       </div>
       <Show when={!phone() && linesOutsideJournal(page()?.body || "")}>{(n) => (
         <Button variant="link" size="sm" class="tray-more h-auto p-0" onClick={() => void openNote()}>{n()} more {n() === 1 ? "line" : "lines"} in the note</Button>
@@ -812,63 +816,38 @@ function folderTrail(store: Store, page: Page) {
   return names;
 }
 
-// Where the AI filed an entry, with Undo, and for a guess, Move to another
-// folder.
-function FiledLine(props: { store: Store; nav: Pick<Nav, "page">; id: string; filed: Filed }) {
-  const store = useStore(props.store);
-  const chat = () => props.store.captureChat;
-  const lookup = <T,>(map: Map<string, T>, id: string) => map.get(props.store.serverId(id)) ?? map.get(id);
-  const page = () => (store(), props.filed.pageId ? lookup(props.store.pages, props.filed.pageId) : undefined);
+const lookup = <T,>(store: Store, map: Map<string, T>, id: string | null) => (id ? map.get(store.serverId(id)) ?? map.get(id) : undefined);
+
+// Where the AI filed an entry.
+function filedWords(store: Store, f: Filed) {
   const where = () => {
-    const f = props.filed;
     if (f.task) {
-      const task = (store(), lookup(props.store.tasks, f.task.id));
-      const project = task?.project_id ? props.store.projects.get(task.project_id) : undefined;
-      return `Task in ${project?.name ?? "a project"}${task?.due_on ? `, due ${fmtDay(task.due_on, store().today?.date)}` : ""}`;
+      const task = lookup(store, store.tasks, f.task.id);
+      const project = task?.project_id ? store.projects.get(task.project_id) : undefined;
+      return `Task in ${project?.name ?? "a project"}${task?.due_on ? `, due ${fmtDay(task.due_on, store.today?.date)}` : ""}`;
     }
     if (f.recipe) return "Filed to Recipes";
-    const p = page();
+    const p = lookup(store, store.pages, f.pageId);
     if (!p) return "Filed";
-    const trail = folderTrail(props.store, p);
+    const trail = folderTrail(store, p);
     // A new note is named by its folder, a note added to by its own title.
     return `Filed to ${(f.appended != null || !trail.length ? [...trail, noteTitle(p)] : trail).join(" / ")}`;
   };
-  const open = (id: string) => props.nav.page(id);
-  const movable = () => props.filed.guess && !props.filed.task && !props.filed.recipe;
-  const places = () => { const p = page(); return moveDestinations(props.store, p && props.filed.appended == null ? p : null); };
-  return (
-    <span class="tray-filed">
-      <span class="tray-filed-where">{where()}{props.filed.guess ? ", a guess" : ""}</span>
-      <Show when={movable()}>
-        <DropdownMenu>
-          <DropdownMenuTrigger as={Button} variant="link" tone="quiet" size="sm" class="h-auto p-0">Move</DropdownMenuTrigger>
-          <DropdownMenuContent>
-            <For each={places()}>{(d) => (
-              <DropdownMenuItem onSelect={() => attempt(() => chat().moveFiled(props.id, d.id, (id, parent) => movePage(props.store, id, parent), open))}>{d.label}</DropdownMenuItem>
-            )}</For>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </Show>
-      <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => attempt(() => chat().unfileMessage(props.id, open))}>Undo</Button>
-    </span>
-  );
+  return `${where()}${f.guess ? ", a guess" : ""}`;
 }
 
-// The workflow a message asked to run: started, waiting to start by itself, or
-// waiting for Run, with the reason when it was refused.
-function WorkflowLine(props: { store: Store; nav: Pick<Nav, "go">; id: string; asked: AskedWorkflow }) {
-  const said = () => ({ ask: "Not started", queued: "Waiting to start", starting: "Starting", started: "Started" })[props.asked.state];
+// Moves what was filed on a guess to another folder.
+function MoveFiled(props: { store: Store; nav: Pick<Nav, "page">; id: string; filed: Filed }) {
+  const places = () => moveDestinations(props.store, props.filed.appended == null ? lookup(props.store, props.store.pages, props.filed.pageId) ?? null : null);
   return (
-    <p class="tray-asked">
-      <span class="tray-asked-name" title={props.asked.name}>{said()}: {props.asked.name}</span>
-      <Show when={props.asked.state === "started"}>
-        <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => props.nav.go(`workflows?workflow=${props.asked.id}`)}>Open workflow</Button>
-      </Show>
-      <Show when={props.asked.state === "ask"}>
-        <Button variant="link" size="sm" class="h-auto p-0" aria-label={`Run ${props.asked.name}`} onClick={() => void props.store.captureChat.runWorkflow(props.id)}>Run</Button>
-      </Show>
-      <Show when={props.asked.error}>{(error) => <span class="error">{error()}</span>}</Show>
-    </p>
+    <DropdownMenu>
+      <DropdownMenuTrigger as={Button} variant="link" tone="quiet" size="sm" class="h-auto p-0">Move</DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <For each={places()}>{(d) => (
+          <DropdownMenuItem onSelect={() => attempt(() => props.store.captureChat.moveFiled(props.id, d.id, (id, parent) => movePage(props.store, id, parent), (id) => props.nav.page(id)))}>{d.label}</DropdownMenuItem>
+        )}</For>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -921,20 +900,20 @@ function Said(props: { words: string; line: number | undefined; tick: Tick | nul
 // region, so a screen reader gets the text, which stays the same.
 type Summary = { text: string; step?: string; error?: boolean };
 
-// Whether an entry's reply shows under it, and the line that stands for it
-// while folded.
+// Whether an entry's reply shows under it, and what the entry's line says of it.
 interface Fold {
   open: () => boolean;
   // To the card in Needs you that shows its question in its place.
   lead: () => (() => void) | undefined;
   toggle: () => void;
   summary: () => Summary;
-  undo: () => { label: string; run: () => Promise<void> } | null;
+  // The ids of the tasks its changes made.
+  made: () => (string | undefined)[];
+  undo: () => (() => Promise<void>) | null;
 }
 
-// One journal entry, its words in full. A message sent this session also
-// shows what became of it, with Undo, and a line under the words that
-// opens its reply.
+// One journal entry, its words in full. One line says what became of it, opens
+// its reply, and has one Undo for all that it names.
 function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; anchor: string; written?: string | undefined; line: number | undefined; tick: Tick | null; text: string; message?: CaptureMessage | undefined; tasks?: Task[] | undefined; focusBox: () => void; fold?: Fold; children?: JSX.Element }) {
   const store = useStore(props.store);
   const tip = createHoverPopover();
@@ -942,15 +921,35 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
   const tipFocused = () => !!document.activeElement?.closest(".tray-tip");
   const noHover = useMedia("(hover: none)");
   const m = () => props.message;
+  // What Undo takes back, each in words and with its own way back.
+  const done = createMemo(() => {
+    const now = m(), chat = store().captureChat, openNote = (id: string) => props.nav.page(id);
+    const parts: { text: string; undo: () => Promise<void> }[] = [];
+    if (now?.linked) parts.push({ text: `Linked to ${now.linked.names.join(", ")}`, undo: () => chat.unlink(now.id, openNote) });
+    if (now?.saved) parts.push({ text: `Filed to ${now.saved.names.join(", ")}`, undo: () => chat.unsave(now.id) });
+    if (now?.filed) parts.push({ text: filedWords(store(), now.filed), undo: () => chat.unfileMessage(now.id, openNote) });
+    return parts;
+  });
+  const says = () => {
+    const texts = [props.fold?.summary().text, ...done().map((p) => p.text)].filter(Boolean) as string[];
+    return texts.map((t, i) => (i ? t[0]!.toLowerCase() : t[0]!.toUpperCase()) + t.slice(1)).join(", ") || "Reply";
+  };
+  const undoes = () => [...done().map((p) => p.undo), props.fold?.undo()].filter((u) => !!u);
   // The button goes with its line, so the focus goes to the box, except on
   // touch, where that opens the keyboard.
-  const undo = (line: "saved" | "linked", run: (id: string) => Promise<void>) => attempt(async () => {
-    await run(m()!.id);
-    if (!m()?.[line] && !noHover()) props.focusBox();
-  });
+  const undo = async () => {
+    for (const back of undoes()) await attempt(back);
+    if (!undoes().length && !noHover()) props.focusBox();
+  };
+  const covered = () => m()?.run?.blocks?.find((b): b is CoveredBlock => b.type === "covered")?.tasks;
+  // The tasks that the line's own changes made are counted there.
+  const others = () => {
+    const mine = new Set(props.fold?.made());
+    return props.tasks?.filter((t) => !mine.has(t.id)) ?? [];
+  };
   // A task made without the entry's stamp, such as Make it a task, counts
   // only on the message.
-  const made = () => Math.max(m()?.tasks ?? 0, props.tasks?.length ?? 0);
+  const made = () => Math.max(m()?.tasks ?? 0, others().length);
   const madeLabel = () => (made() === 1 ? "Task added" : `${made()} tasks added`);
   // A message kept from an earlier day goes to that day's note.
   const earlier = () => { const day = m()?.day; return day && day !== store().today?.date ? day : null; };
@@ -979,17 +978,30 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
   // with files can't become one (CaptureChat.toTask).
   const [sealed] = createResource(() => m()?.plain && !!m()?.links && `workspace ${store().accountId}`, () => notesSealed(props.store));
   const canBeTask = () => !!m()?.plain && !!parts().words && !m()!.chip && !m()!.tasks && !m()!.failed && (!m()!.links || (m()!.prompt !== "" && sealed.state === "ready" && !sealed()));
+  const quiet = (label: string, run: () => unknown) => <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => void run()}>{label}</Button>;
+  // `opens`: the button that opens the reply, which says it all, in place of plain words.
+  const line = (opens?: JSX.Element) => <>
+    <Show when={made()}>
+      <Show when={others().length === 1 && made() === 1} fallback={<span>{madeLabel()}</span>}>{quiet(madeLabel(), () => props.nav.task(others()[0].id))}</Show>
+    </Show>
+    <Show when={covered()}>{(tasks) => (
+      <span class="tray-covered">Already a task: <For each={tasks()}>{(t) => quiet(lookup(store(), store().tasks, t.id)?.title ?? t.title, () => props.nav.task(t.id))}</For></span>
+    )}</Show>
+    <Show when={opens} fallback={<Show when={done().length}>
+      <span class="tray-filed"><span class="tray-filed-where" title={says()}>{says()}</span>{back()}</span>
+    </Show>}>{opens}{back()}</Show>
+  </>;
+  const back = () => <>
+    <Show when={m()?.filed}>{(f) => <Show when={f().guess && !f().task && !f().recipe}><MoveFiled store={props.store} nav={props.nav} id={m()!.id} filed={f()} /></Show>}</Show>
+    <Show when={undoes().length}>{quiet("Undo", undo)}</Show>
+  </>;
   const files = () => <Show when={parts().files.length}><EntryFiles store={props.store} nav={props.nav} names={parts().files} /></Show>;
   return (
     <div class="tray-entry" classList={{ failed: !!m()?.failed, waiting: m()?.workflow?.state === "ask", earlier: !!dated() }}>
       <time>{dated() ? `${fmtDate(localDay(dated()!))}, ` : ""}{fmtTimeOfDay(props.anchor, store().timeFormat)}</time>
       <Show when={parts().words} fallback={files()}>{(words) => <p class="tray-said"><Said words={words()} line={props.line == null ? undefined : props.line + parts().files.length} tick={props.tick} /></p>}</Show>
       <span class="tray-meta">
-        <Show when={made()}>
-          <Show when={props.tasks?.length === 1 && made() === 1} fallback={<span>{madeLabel()}</span>}>
-            <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => props.nav.task(props.tasks![0].id)}>{madeLabel()}</Button>
-          </Show>
-        </Show>
+        <Show when={!props.fold}>{line()}</Show>
         <Show when={canBeTask()}>
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.toTask(m()!.id)}>Make it a task</Button>
         </Show>
@@ -1004,23 +1016,10 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
           <span>{notIn()}</span>
           <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.keep(m()!.id)}>Keep it there</Button>
         </Show>
-        <Show when={m()?.filed}>{(filed) => <FiledLine store={props.store} nav={props.nav} id={m()!.id} filed={filed()} />}</Show>
-        <Show when={m()?.saved}>{(saved) => (
-          <span class="tray-filed">
-            <span class="tray-filed-where">Filed to {saved().names.join(", ")}</span>
-            <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => undo("saved", (id) => props.store.captureChat.unsave(id))}>Undo</Button>
-          </span>
-        )}</Show>
-        <Show when={m()?.linked}>{(linked) => (
-          <span class="tray-filed">
-            <span class="tray-filed-where" title={linked().names.join(", ")}>Linked to {linked().names.join(", ")}</span>
-            <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => undo("linked", (id) => props.store.captureChat.unlink(id, (note) => props.nav.page(note)))}>Undo</Button>
-          </span>
-        )}</Show>
         <Show when={m()?.written && !m()?.filed}>
           {/* Without hover it is a line of its own, except under an entry with
-              an AI line or saved links, so two Undos don't stack. */}
-          <Show when={noHover() && !props.fold && !m()?.saved} fallback={
+              an AI line or with an Undo of its own, so two Undos don't stack. */}
+          <Show when={noHover() && !props.fold && !done().length} fallback={
             <Popover {...tip.root} placement="top-end">
               <PopoverTrigger as="button" ref={check} class="tray-check" aria-label={writtenTo()} {...tip.trigger}><Check size={16} aria-hidden="true" /></PopoverTrigger>
               {/* A press keeps the focus in the write box, whose rows would
@@ -1036,9 +1035,9 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
         </Show>
       </span>
       <Show when={parts().words}>{files()}</Show>
-      <Show when={m()?.workflow}>{(asked) => <WorkflowLine store={props.store} nav={props.nav} id={m()!.id} asked={asked()} />}</Show>
+      <Show when={m()?.workflow}>{(asked) => <Suspense><WorkflowLine store={props.store} nav={props.nav} id={m()!.id} asked={asked()} /></Suspense>}</Show>
       <Show when={props.fold}>{(f) => (
-        <p class="tray-ai">
+        <p class="tray-ai">{line(<>
           <button type="button" class="tray-ai-toggle" classList={{ error: !!f().summary().error }} aria-expanded={f().lead() ? undefined : f().open()} onClick={(e) => {
             const lead = f().lead();
             if (lead) return lead();
@@ -1047,19 +1046,13 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
             const entry = e.currentTarget.closest(".tray-entry");
             if (f().open()) requestAnimationFrame(() => entry?.scrollIntoView?.({ block: "nearest" }));
           }}>
-            <Show when={f().open()} fallback={<><span class="sr-only">Reply to {fmtTimeOfDay(props.anchor, store().timeFormat)}: </span>
-              <Show when={f().summary().step} fallback={f().lead() ? "Question in Needs you" : f().summary().text}>{(step) => (
-                <><span class="sr-only">{f().summary().text}</span><span class="tray-ai-step" aria-hidden="true" title={step()}>{step()}</span></>
-              )}</Show>
-            </>}>
-              Hide<span class="sr-only"> reply to {fmtTimeOfDay(props.anchor, store().timeFormat)}</span>
-            </Show>
+            <span class="sr-only">Reply to {fmtTimeOfDay(props.anchor, store().timeFormat)}: </span>
+            <Show when={f().summary().step} fallback={<span class="tray-ai-step" title={says()}>{says()}</span>}>{(step) => (
+              <><span class="sr-only">{f().summary().text}</span><span class="tray-ai-step" aria-hidden="true" title={step()}>{step()}</span></>
+            )}</Show>
             <Show when={!f().lead()} fallback={<ArrowRight size={14} aria-hidden="true" />}><ChevronDown size={14} aria-hidden="true" /></Show>
           </button>
-          <Show when={!f().open() && f().undo()}>{(undo) => (
-            <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => void undo().run()}>{undo().label}</Button>
-          )}</Show>
-        </p>
+        </>)}</p>
       )}</Show>
       {props.children}
     </div>
