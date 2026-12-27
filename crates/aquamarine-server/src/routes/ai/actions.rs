@@ -29,7 +29,7 @@ use crate::params::{self, Params};
 use crate::routes::goal_keeper;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
-use crate::routes::tasks::{self, Ws};
+use crate::routes::tasks::{self, DIFFERS_FROM, Ws};
 use crate::{ApiError, AppState, time};
 
 pub(super) mod reply;
@@ -2124,6 +2124,12 @@ async fn edit(
         return Err(unprocessable("This change cannot be edited.".into()));
     };
     let mut schema = tool.input_schema.clone();
+    let differs = action.arguments.get(DIFFERS_FROM);
+    let differs = differs.filter(|_| action.tool == "tasks_create");
+    if differs.is_some() {
+        // Not the member's to edit, and accepting reads it.
+        arguments.remove(DIFFERS_FROM);
+    }
     if tool.extension.is_none() {
         versions::leave_to_tool(&mut schema);
         // The member edits the change's words, not the versions it was made from.
@@ -2165,6 +2171,9 @@ async fn edit(
         if let Some(own) = action.arguments.get("timezone") {
             args.insert("timezone".into(), own.clone());
         }
+    }
+    if let Some(differs) = differs {
+        args.insert(DIFFERS_FROM.into(), differs.clone());
     }
     let mut depends_on = Vec::new();
     for earlier in references(&Value::Object(args.clone())) {

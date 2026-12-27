@@ -68,7 +68,7 @@ const SENT_ID: &str = "sent_id";
 const RATE: u32 = 30;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 const PROMPT_LIMIT: usize = 8_000;
-const STALE_AFTER_MINUTES: i64 = 15;
+pub(super) const STALE_AFTER_MINUTES: i64 = 15;
 /// How long past its time limit a run's job may stay taken in the queue
 /// before the run counts as stopped: the queue ends a job at the limit and
 /// then saves how it ended.
@@ -497,8 +497,9 @@ pub(crate) enum Stale {
 /// the run was made, and the queue ends that job's run itself
 /// (`agent::discarded`). Nothing else ends a run whose job is gone, or whose
 /// job stays taken because the queue could not save how it ended. A run a
-/// device drives has no job; its time counts from its last request. A
-/// browser task has its own limits (`browser::sweep`).
+/// device drives has no job; its time counts from its last request, and one
+/// with a task that waits gets 5 minutes more, in which `agent::settle_stale`
+/// makes it. A browser task has its own limits (`browser::sweep`).
 pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<bool, sqlx::Error> {
     let (scope, id) = match which {
         Stale::Run(id) => ("id = $5", Some(id)),
@@ -516,10 +517,12 @@ pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<
          ELSE 'The run stopped before it finished.' END \
          WHERE {scope} AND status = 'running' AND NOT context ? 'browser' AND CASE \
          WHEN context @> '{{\"device_loop\": true}}' THEN updated_at ELSE created_at END < $2 \
+         AND NOT ({} AND updated_at > $2 - interval '5 minutes') \
          AND (workflow_id IS NULL OR NOT EXISTS (SELECT 1 FROM queue_jobs q \
          WHERE q.kind = '{}' AND q.args ->> 'run_id' = ai_runs.id::text AND q.failed_at IS NULL \
          AND (q.claimed_at IS NULL OR q.claimed_at > $3))) \
          RETURNING id",
+        super::near_tasks::WAITS,
         crate::jobs::AI_RUN
     );
     let mut query = sqlx::query_scalar(&sql)

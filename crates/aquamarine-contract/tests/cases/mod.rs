@@ -41,6 +41,7 @@ mod meetings;
 mod member_questions;
 mod memory;
 mod moved_dates;
+mod near_tasks;
 mod notes_agents;
 mod notifications;
 mod pages;
@@ -132,6 +133,7 @@ pub fn all() -> Vec<Case> {
         ai_records::CASES,
         asked_twice::CASES,
         moved_dates::CASES,
+        near_tasks::CASES,
         capture_requests::CASES,
         capture_token::CASES,
         journal::CASES,
