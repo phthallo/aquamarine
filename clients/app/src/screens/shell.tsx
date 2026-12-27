@@ -13,7 +13,8 @@ import { OfflineLine, changesWaiting, offlineLine, riskWarning } from "./offline
 import { MAX_PICKED, NOTE_TEXT, createPicks, markWords, pointedRef, pointTargets, recordAt, trackPointer, type Pointed, type TextPoint, type Words } from "../point_context";
 import type { TextLookups } from "../point_text";
 import { selectedRefs } from "../views/selection";
-import { mergeContext } from "../ai_session";
+import { hasContent, mergeContext } from "../ai_session";
+import { hasDraft } from "../ai_drafts";
 import { askMode, setAnchoredAsk, setAskMode, setChatFocus } from "../ask_mode";
 import type { Register } from "./ai_anchored";
 import { holdScreenContext, keepScreenContext, screenContext, trackScreenContext } from "../screen_context";
@@ -60,6 +61,7 @@ import { workspace } from "./workspace";
 import { COLLECTIONS, NAV, viewIcon } from "./nav";
 import { collectionPlace } from "../view_routes";
 import { todayDraft } from "../tray_draft";
+import { placesMoved } from "../one_place";
 import { draggable } from "../dnd";
 import { activePane, inAi, inFrameField, isTyping, listKey, screenKey } from "../keys";
 import { screenUrl, takeAppLinks } from "../app_links";
@@ -321,8 +323,35 @@ export function Shell(props: { store: Store }) {
     holdScreenContext();
     void ws.openWidget("ai-chat", conversation ? { conversation } : {});
   };
-  const openAi = () => {
+  createEffect(on(() => ws.full(), placesMoved, { defer: true }));
+  // `fresh`: about nothing on the screen, so it starts a conversation instead
+  // of going on with the one that shows, unless that has the focus.
+  const openAi = (fresh = false) => {
     const chat = chatBox();
+    const shown = s.ai.find(chat ? s.ai.chatId : anchored() ? s.ai.boxId : s.ai.active);
+    if (fresh && shown && hasContent(shown) && !document.activeElement?.closest(".ai-chat, .today-tray, .ai-answer")) {
+      if (chat) {
+        if (!inAi(document.activeElement)) keepScreenContext(route());
+        if (!chat.closest(".leaf.full")) ws.leaveFull();
+        // No card could show its words on a narrow window.
+        if (anchored() || !hasDraft(shown.id)) s.ai.openInChat();
+        return void setChatFocus(true);
+      }
+      const [answerIn, setAnswerIn] = draft().answerIn;
+      const typed = draft().text[0]().trim();
+      const words = answerIn() && [null, "ask"].includes(draft().picked[0]()) && !draft().pieces[0]().length && !draft().links[0]().length ? typed : "";
+      if (!anchored()) {
+        // One card shows there, so the conversation stays while it waits.
+        if (s.ai.onPhone && (words || s.ai.waits(shown))) return askIn();
+        setAnswerIn(null);
+        s.ai.branch();
+      } else if (answerIn() || !typed) {
+        setAnswerIn(null);
+        if (words) draft().text[1]("");
+        s.ai.leaveBox(words);
+      }
+      // Else Today's box, on another screen, keeps its conversation and words.
+    }
     if (!chat) return askNew();
     if (!inAi(document.activeElement)) keepScreenContext(route());
     // Another pane in full screen covers the box.
@@ -828,7 +857,7 @@ export function Shell(props: { store: Store }) {
           askAbout(targets, true);
           markAsked(targets.length === 1 ? targets[0]!.words : undefined);
         } else if (askMode() && !drafting && active?.matches(".today-tray .composer textarea")) setAskMode(false);
-        else openAi();
+        else openAi(true);
       };
       // Dropped once the person pressed the key again or left the screen.
       const press = ++askPress, from = route();

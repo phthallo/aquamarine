@@ -534,7 +534,7 @@ function overviewTab(record, everyone, interactions) {
   const socials = socialsOf(p).map((s) => [escape(s.label || NETWORKS[s.network] || "Other"), linked(s.handle, socialUrl(s.network, s.handle))]);
   const reach = [...contacts, ...socials];
   const rels = relationsOf(record, everyone).map(({ person, kind }) =>
-    `<li><button type="button" class="ext-item people-row" data-go="${escape(person.id)}">${avatar(person.data, "small")}<span class="ext-item-text"><strong>${escape(person.data.name)}</strong><span class="muted">${escape(kind)}</span></span></button></li>`).join("");
+    `<li data-record="people/${escape(person.id)}"><button type="button" class="ext-item people-row" data-go="${escape(person.id)}">${avatar(person.data, "small")}<span class="ext-item-text"><strong>${escape(person.data.name)}</strong><span class="muted">${escape(kind)}</span></span></button></li>`).join("");
   const tags = record.tags || [];
   const summary = p.close?.kind && p.close.summary ? prose(p.close.summary) : "";
   const empty = !about.length && !details.length && !reach.length && !rels && !dates.length && !tags.length;

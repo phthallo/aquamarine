@@ -21,6 +21,8 @@ import { openRecord } from "../screens/open_reference";
 import { ExtensionProposals } from "../screens/ai_inline";
 import { extensionOf, kindSummary } from "../ai_session";
 import { signalPer } from "../signal_per";
+import { createPlace, FRAME } from "../one_place";
+import { FRAME_POINTED } from "../point_context";
 import { setPlaced } from "./placed";
 import { slotsOf, suggestedRows, type FrameSlot, type Row } from "./suggest";
 import { tagRoute, viewRoute } from "../screens/routes";
@@ -302,11 +304,21 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   }
 
   let frame: Frame | null = null;
+  // The changes that the page itself has buttons for: its rows, and a goal's
+  // next step.
+  const [frameEl, setFrameEl] = createSignal<HTMLElement>();
+  const [rows, setRows] = createSignal<readonly string[]>([]);
+  const [step, setStep] = createSignal<string>();
+  createPlace(FRAME, frameEl, () => [...rows(), ...(step() ? [step()!] : [])], (id) => {
+    frame?.el.scrollIntoView?.({ block: "nearest" });
+    showRow(id);
+  });
   let link: ReturnType<typeof connectFrame> | null = null;
   function ensureFrame(h: NonNullable<ReturnType<typeof host>>) {
     if (!frame) {
       frame = h.makeFrame("view", () => h.styleOf(props.extensionId));
       frame.el.setAttribute("title", entry()?.name || "Extension");
+      setFrameEl(frame.el);
       link = connectFrame(frame, {
         go: (path, ask, replace) => {
           const yes = ask ? confirm(ask.title, { action: ask.label ?? undefined, danger: ask.danger }) : Promise.resolve(true);
@@ -343,6 +355,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
           el.dataset.ref = `record:${props.extensionId}/${ref}`;
           el.dataset.refLabel = label;
           el.dataset.refKind = entry()?.name || "Record";
+          el.dispatchEvent(new Event(FRAME_POINTED, { bubbles: true }));
         },
         ask: (ref, label) => props.store.ai.askAbout(`record:${props.extensionId}/${ref}`, label, entry()?.name),
         // The app's right-click menu, opened on the frame as the record it now stands for.
@@ -440,6 +453,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   function rowsPlaced(n: number, rows: string[], tabs: string[]) {
     if (n !== sent || !frame) return;
     setPlacedIds(new Set([...rows, ...tabs]));
+    setRows(rows);
     setChecked(asked);
     setPlaced(props.store, frame.el, slots()?.list.length ? { rows: new Set([...rows, ...decidedHere]), tabs: new Set(tabs), show: showRow } : null);
     if (showing && rows.includes(showing)) showRow(showing);
@@ -512,7 +526,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     if (!parts && !markup.includes("data-app-part")) return;
     const m = await import("./app_parts");
     if (left) return;
-    parts ??= m.appParts(props.store, props.nav, props.extensionId, (message) => frame?.post(message), () => load(formWaits));
+    parts ??= m.appParts(props.store, props.nav, props.extensionId, (message) => frame?.post(message), () => load(formWaits), setStep);
     parts.show(html() ?? "", slots()?.path ?? props.path);
   }));
   onCleanup(() => { left = true; parts?.end(); });

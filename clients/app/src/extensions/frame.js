@@ -1674,16 +1674,22 @@ export function runFrame(root, port, keys, own) {
   // The buttons behind the app's menu last opened on a record.
   var menuItems = [];
   var record = (el) => (el && el.closest && root.contains(el) ? el.closest("[data-record]") : null);
-  var recordLabel = (el) => (el.querySelector("strong, h1, h2, h3")?.textContent || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200);
+  var recordLabel = (el) => (el.querySelector("strong, h1, h2, h3, td")?.textContent || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200);
   var point = (el) => {
     var ref = el?.dataset.record || "";
     if (ref === pointed) return;
     pointed = ref;
     port.post({ t: "point", ref, label: el ? recordLabel(el) : "" });
   };
-  root.addEventListener("pointerover", (e) => point(record(e.target)));
-  root.addEventListener("focusin", (e) => point(record(e.target)));
-  doc.documentElement.addEventListener("pointerleave", () => { if (!root.contains(doc.activeElement) || !record(doc.activeElement)) point(null); });
+  // Elsewhere on one record's page it is that record.
+  var about = (el) => record(el) || root.querySelector(".ext-record-head[data-record]");
+  root.addEventListener("pointerover", (e) => point(about(e.target)));
+  root.addEventListener("focusin", (e) => point(about(e.target)));
+  doc.documentElement.addEventListener("pointerleave", () => {
+    if (!root.contains(doc.activeElement) || !about(doc.activeElement)) point(null);
+    // Said again as the pointer comes back, also for the same record.
+    pointed = null;
+  });
 
   var leaveFor = (el, replace) => {
     var asks = !!changedForm();

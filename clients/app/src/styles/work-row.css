@@ -91,6 +91,7 @@
 .working-now-more { align-self: flex-start; margin-left: calc(-1 * var(--btn-pad-sm)); }
 .working-widget, .working-widget-running { display: flex; flex-direction: column; gap: 8px; }
 .working-widget-running[hidden] { display: none; }
+.uc-work-ended-list:empty { display: none; }
 .working-ended-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--uc-work-column-gap); min-height: var(--btn-h-sm); }
 .working-ended-head > .widget-heading { margin: 0; }
 .working-ended-head > button { margin-right: calc(-1 * var(--btn-pad-sm)); }
