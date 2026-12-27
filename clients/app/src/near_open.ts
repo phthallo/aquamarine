@@ -1,5 +1,5 @@
-// What becomes of an entry that this device reads as a task when an open task
-// may cover it: the AI reads it, and is told of the open tasks first
+// What becomes of an entry that this device reads as a task or an event when an
+// open task may cover it: the AI reads it, and is told of the open tasks first
 // (crates/aquamarine-server/src/routes/ai/near_tasks.rs). Loaded when the
 // write box takes focus, as today_tray.tsx and capture.ts load at startup.
 import type { CaptureChat, CaptureMessage } from "./capture";
@@ -13,7 +13,7 @@ import { near_open } from "./wasm/aquamarine_wasm.js";
 const fold = (title: string) => title.normalize("NFD").replace(/\p{M}/gu, "").replaceAll("\n", " ").toLowerCase();
 
 // Answers what gives the readings of a line in Today's box their pick: the
-// journal, with the task it stands for in `instead`, when the AI can read the
+// journal, with what it stands for in `instead`, when the AI can read the
 // entry and an open task shares a word with it.
 export async function nearOpen(store: Store) {
   const { generation } = store;
@@ -21,15 +21,16 @@ export async function nearOpen(store: Store) {
   const endpoint = providerEndpoint(settings);
   const canRead = () => !store.stale(generation) && store.aiEnabled && settings.ready && !store.offline && (!sealed || (!!endpoint && captureAiAgreed(store, endpoint)));
   return (read: Readings): Readings => {
+    const event = read.fallback === "event" && read.event;
     // A checkbox line asks for its task outright.
-    if (read.fallback !== "task" || read.under?.length || !canRead()) return read;
-    const tasks = read.task!.tasks;
+    if (!(event || read.fallback === "task") || read.under?.length || !canRead()) return read;
+    const made = event ? [event] : read.task!.tasks;
     const mine = (id: string | null | undefined) => !id || id === store.me?.user.id;
-    // The AI can't make a task repeat, and an open task of the member's is not
-    // one for somebody else.
-    if (tasks.some((t) => t.recurrence) || !read.assignees.every(mine)) return read;
+    // The AI can't make a task repeat, an open task can't take an event's
+    // repeat, and one of the member's is not one for somebody else.
+    if (made.some((m) => ("repeat" in m ? m.repeat : m.recurrence)) || !read.assignees.every(mine)) return read;
     const open = [...store.tasks.values(), ...[...store.subtasks.values()].flat()].filter((t) => !isClosed(t) && mine(t.assignee_id)).map((t) => fold(t.title)).join("\n");
-    return tasks.some((t) => near_open(fold(t.title), open)) ? { ...read, fallback: "journal", instead: read.fallback } : read;
+    return made.some((m) => near_open(fold(m.title), open)) ? { ...read, fallback: "journal", instead: read.fallback } : read;
   };
 }
 

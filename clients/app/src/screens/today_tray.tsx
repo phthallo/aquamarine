@@ -594,8 +594,8 @@ export function DayTray(props: {
     }
     const chat = props.store.captureChat;
     const at = sentFrom();
-    const instead = !kept?.picked && r?.instead && tasksFor(r, r.instead);
-    const sent = files.length || addresses.length ? chat.sendFiles(files, text, addresses) : chat.send(text, { make: instead ? () => makeTasks(instead, null, [], [], at) : undefined });
+    const instead = !kept?.picked && r?.instead ? r : null;
+    const sent = files.length || addresses.length ? chat.sendFiles(files, text, addresses) : chat.send(text, { make: instead ? () => (instead.instead === "event" ? makeEvent(instead, at) : makeTasks(instead, null, [], [], at)) : undefined });
     props.onSent?.(sent);
     return true;
   }
@@ -637,8 +637,7 @@ export function DayTray(props: {
     land(to, { kind: "task", ids, undo });
     return true;
   }
-  async function makeEvent(r: Readings) {
-    const to = box();
+  async function makeEvent(r: Readings, { to } = sentFrom()) {
     const attrs = eventAttrs(props.store, r.event!);
     let id = "";
     if (!(await attempt(() => { id = props.store.createEvent(attrs); }))) return false;

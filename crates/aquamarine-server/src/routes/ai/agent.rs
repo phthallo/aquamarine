@@ -1985,7 +1985,7 @@ impl Calls<'_> {
             self.seen.fetched |= left.fetched;
             let mut call = Call {
                 id: left.call,
-                name: "tasks_create".into(),
+                name: left.tool,
                 input: left.input,
             };
             let mut results = self.answer(vec![&call]).await?;
@@ -1996,7 +1996,7 @@ impl Calls<'_> {
                 }
                 results = self.answer(vec![&call]).await?;
                 if results.iter().any(|result| result["error"] == json!(true)) {
-                    return Err(Stop::Broken("a task that waited could not be made"));
+                    return Err(Stop::Broken("a call that waited could not be made"));
                 }
             }
             settled.extend(results);
@@ -4750,19 +4750,22 @@ async fn handle(
     };
     if seen.settling {
         // Two of one title can be for two days, and no model is there to say.
-        let (changes, records) = near_tasks::made(conn, run.id, &args).await?;
+        let (changes, records) = near_tasks::made(conn, run.id, &tool.action_tool(), &args).await?;
         apart.changes.extend(changes);
         apart.records.extend(records);
     }
     let mut covers = None;
     // The title of a workflow's own step is the member's choice.
-    if tool.action_tool() == "tasks_create" && tool.server.is_none() && !seen.step {
+    let making = tool.action_tool();
+    let checked = near_tasks::CHECKED.contains(&making.as_str());
+    if checked && tool.server.is_none() && !seen.step {
         let mut others: Vec<Uuid> = quick_ids(run).into_iter().flatten().collect();
         others.extend(&apart.records);
         let shown = capture(&run.context);
         let title = title_words(&args.get("title").map(params::to_s).unwrap_or_default());
         let typed = |line: &Line| title_words(line.text) == title;
         let making = near_tasks::Making {
+            tool: &making,
             run: run.id,
             user: run.user_id,
             ws,
@@ -4776,7 +4779,9 @@ async fn handle(
         let from = (&call.id, &input);
         match near_tasks::check(conn, &making, &mut seen.near, from, &mut args).await? {
             // The executor refuses a title that is open unless the change names it.
-            Near::Make if seen.settling => near_tasks::differ(&mut args, &apart.records),
+            Near::Make if seen.settling && making.tool == "tasks_create" => {
+                near_tasks::differ(&mut args, &apart.records)
+            }
             Near::Make => {}
             Near::Answer(told, Some(id)) => return Ok(names_record(&call.id, id, &told)),
             Near::Answer(told, None) => return Ok(result(&call.id, told, false)),
