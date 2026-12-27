@@ -74,6 +74,7 @@ function open(store: Store, id: string | null) {
 export async function sendAnswer(store: Store, to: Omit<ReplyTo, "text">, text: string, started?: (run: AiRun) => void, sentId?: string) {
   const message = await store.captureChat.reply(text, to, (run) => {
     dropRemoteQuestion(to.id);
+    turnAway(store, to.id);
     started?.(run);
   }, sentId);
   // The question waits again.
@@ -135,7 +136,6 @@ export async function sendReply(store: Store, draft: ReplyDraft, text: string) {
     if (text.trim()) {
       const run = await sendAnswer(store, draft.to, text, ({ id }) => {
         sent.run = id;
-        turnAway(store, draft);
         keep(store);
         store.changed();
         void chat.keeping.then(out);
@@ -144,7 +144,7 @@ export async function sendReply(store: Store, draft: ReplyDraft, text: string) {
       // One whose end couldn't be asked for is looked at again after a reload.
       if (run.status === "running") return;
       if (run.status === "failed") return giveBack(draft, sent, run.error || UNREAD);
-    } else turnAway(store, draft);
+    } else turnAway(store, draft.to.id);
     draft.sent = draft.sent.filter((s) => s !== sent);
     keep(store);
     store.changed();
@@ -160,8 +160,19 @@ export async function sendReply(store: Store, draft: ReplyDraft, text: string) {
 }
 
 // The box is the note's again, unless more was typed, which is another reply.
-function turnAway(store: Store, draft: ReplyDraft) {
-  if (store.captureChat.replyOpen === draft.to.id && !untrack(draft.words[0]).trim()) store.captureChat.replyOpen = null;
+export function turnAway(store: Store, id: string) {
+  const draft = trayReplying(store);
+  if (draft?.to.id === id && !untrack(draft.words[0]).trim()) stopReplying(store);
+}
+
+// The question was dismissed: its words go and the box is the note's.
+export function dropReply(store: Store, id: string) {
+  const draft = store.captureChat.replies.find((d) => d.to.id === id);
+  if (!draft) return;
+  draft.back = [];
+  draft.error[1](null);
+  draft.words[1]("");
+  turnAway(store, id);
 }
 
 // `run` read the words of `one`, which this tab didn't hear when it sent them.
@@ -192,7 +203,7 @@ export async function askAgain(store: Store) {
           if (run.status !== "failed") {
             draft.words[1](rest);
             found(store, draft, one, run, generation);
-            turnAway(store, draft);
+            turnAway(store, draft.to.id);
           }
         }
         keep(store);

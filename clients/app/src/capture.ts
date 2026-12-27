@@ -2414,8 +2414,8 @@ export class CaptureChat {
   private unread = new Map<string, string>();
 
   // An answer picked outside the chat to a question it asked earlier.
-  async answer(text: string, to: NonNullable<CaptureMessage["to"]>) {
-    const message = await this.reply(text, to);
+  async answer(text: string, to: NonNullable<CaptureMessage["to"]>, started?: () => void) {
+    const message = await this.reply(text, to, started);
     if (message.run!.status === "failed") throw new Error(message.run!.error ?? UNREAD);
     this.offerRun(message);
   }
