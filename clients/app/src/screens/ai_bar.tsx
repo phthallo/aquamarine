@@ -27,6 +27,7 @@ import { saysDay, type RefKey } from "../ai_refs";
 import { placedViews } from "../extensions/placed";
 import { ActionArgs, hasDetails, isTask, taskText } from "./ai_args";
 import { changeDetail } from "../change_detail";
+import { type CoveredBlock, CoveredLine } from "./covered_line";
 import { Records, repeatedNames, Reply, savedWhen } from "./ai_records";
 import { RunFailure } from "./run_failure";
 import { Chip } from "~/ui/chip";
@@ -135,6 +136,7 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
         <Show when={props.when} fallback={<p class="ai-prompt">{props.run.prompt}</p>}><p class="ai-run-when">{props.when}</p></Show>
       </Show>
       <Show when={props.run.reply}>{(reply) => <div class="ai-reply prose" innerHTML={render(reply(), { remoteImages: "drop", dates: true })} />}</Show>
+      <Show when={props.run.blocks?.find((b): b is CoveredBlock => b.type === "covered")?.text}>{(text) => <p class="muted">{text()}</p>}</Show>
       {props.detail}
       <Show when={props.run.status === "failed"}><RunFailure run={props.run} store={props.store} retry={props.retry} workflow={props.workflow} /></Show>
       <Show when={props.run.status === "cancelled" && !props.bare}><p class="muted">Stopped</p></Show>
@@ -488,8 +490,9 @@ export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
 // the person opened. `again` asks its question again after a sign-in; a
 // capture has none. `open`: the latest answer of a conversation with its write
 // box under it. A question that another place decides (one_place.ts) is one line
-// here.
-export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other?: (() => void) | undefined; leave?: (() => void) | undefined; brief?: boolean; narrow?: boolean; whole?: boolean; again?: AsksAgain; open?: boolean }) {
+// here. `entry`: under a journal entry, whose own line says which open tasks
+// covered it.
+export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other?: (() => void) | undefined; leave?: (() => void) | undefined; brief?: boolean; narrow?: boolean; whole?: boolean; again?: AsksAgain; open?: boolean; entry?: boolean }) {
   const store = useStore(props.store);
   const drafted = () => store().ai.draftIds(props.run).length > 0;
   const blocks = (): AiBlock[] => {
@@ -501,7 +504,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
     }
     // Proposed changes are not an answer to label as not from the notes.
     if (list.some((b) => b.type === "proposals")) list = list.filter((b) => b.type !== "sources" || b.notes.length || b.web);
-    return list.filter((b) => b.type !== "journal");
+    return list.filter((b) => b.type !== "journal" && !(props.entry && b.type === "covered"));
   };
   const phone = useMedia(NARROW);
   const tight = () => props.latest && (!!props.narrow || phone()) && blocks().some((b) => b.type === "actions");
@@ -520,6 +523,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
         <Match when={block().type === "records" && (block() as RecordsBlock)}>{(b) => (
           <Show when={b().items.length || b().empty || blocks().length === 1}><Records store={props.store} nav={props.nav} block={b()} /></Show>
         )}</Match>
+        <Match when={block().type === "covered" && (block() as CoveredBlock)}>{(b) => <p class="muted"><CoveredLine store={props.store} nav={props.nav} tasks={b().tasks} /></p>}</Match>
         <Match when={block().type === "link" && (block() as Extract<AiBlock, { type: "link" }>)}>{(link) => (
           <a class="ai-link-card" href={link().url} target="_blank" rel="noopener noreferrer" title={link().url}>
             <span class="title">{link().title}</span>
