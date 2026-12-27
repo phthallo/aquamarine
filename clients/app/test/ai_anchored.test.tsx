@@ -183,7 +183,8 @@ describe("the AI beside what it is about, on a wide window", () => {
     const prompts = () => [...document.querySelectorAll(".ai-chat .ai-prompt")].map((p) => p.textContent);
     type(pill, "split it up");
     await vi.waitFor(() => expect(cards()[0]?.querySelector(".ai-stop")).toBeNull());
-    fireEvent.click(await vi.waitFor(() => button(cards()[0]!, "Open in AI") ?? Promise.reject(new Error("no Open in AI"))));
+    await vi.waitFor(() => expect([...cards()[0]!.querySelectorAll(".ai-card-head button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Open in AI", "New conversation", "Close"]));
+    fireEvent.click(button(cards()[0]!, "Open in AI"));
     await vi.waitFor(() => expect(prompts()).toEqual(["split it up"]));
     expect(cards()).toEqual([]);
     await vi.waitFor(() => expect(document.activeElement).toBe(chats()[0]!.querySelector("textarea")));
@@ -207,6 +208,28 @@ describe("the AI beside what it is about, on a wide window", () => {
     await vi.waitFor(() => expect(prompts()).toEqual(["pack a bag"]));
     expect(cards().map((c) => [c.querySelector(".ai-prompt")!.textContent, c.querySelector("textarea")!.value])).toEqual([["book the flight", "half-typed"]]);
     expect(chats()[0]!.querySelector("textarea")!.value).toBe("");
+    store.stop();
+  });
+
+  it("starts a new conversation from a card, about the same thing or from the pill", async () => {
+    const { store, runs } = await open();
+    const pill = document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!;
+    const card = () => document.querySelector<HTMLElement>(".ai-card")!;
+    const renew = async () => fireEvent.click(await vi.waitFor(() => (button(card(), "New conversation")?.disabled === false ? button(card(), "New conversation") : Promise.reject(new Error("busy")))));
+    type(pill, "split it up");
+    await vi.waitFor(() => expect(card()).not.toBeNull());
+    await renew();
+    expect(card()).toBeNull();
+    expect(document.activeElement).toBe(pill);
+
+    store.ai.branch({ label: "Buy milk", kind: "Task" });
+    await vi.waitFor(() => expect(card()).not.toBeNull());
+    type(card().querySelector("textarea")!, "which shop");
+    await vi.waitFor(() => expect(runs()).toHaveLength(2));
+    await renew();
+    expect(card().textContent).toContain("Buy milk");
+    expect(card().querySelector(".ai-prompt")).toBeNull();
+    await vi.waitFor(() => expect(document.activeElement).toBe(card().querySelector("textarea")));
     store.stop();
   });
 

@@ -25,6 +25,7 @@ import { boxAnswers, TodayTray } from "./tray_questions";
 import { keptDraft } from "../tray_draft";
 import { countLabel, needsCount, questionToShow, refreshNeeds, setTodayTab, todayTab } from "../needs";
 import { needsWords } from "../needs_words";
+import { talkCards } from "../one_place";
 import { tip } from "../ui/tip";
 import { Button } from "../ui/button";
 import { EmptyState } from "../ui/empty-state";
@@ -189,12 +190,12 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
   // and the timeline, which keeps the asked task out of the free time.
   const [dismissed, setDismissed] = createSignal<ReadonlySet<string>>(new Set());
   const later = laterToday(props.store, today);
-  const needs = () => (store(), needsWords(props.store));
+  const needs = () => needsWords(store(), count());
   onMount(() => void refreshNeeds(props.store));
   // Needs you shows on today only, so choosing it on another day goes there.
   const tab = () => (isToday() && props.at == null ? todayTab() : "timeline");
   const full = () => tab() === "needs";
-  const count = createMemo(() => needsCount(store()));
+  const count = createMemo(() => needsCount(store()) - talkCards()(store()).length);
   const [columns, setColumns] = createSignal<HTMLElement>();
   const height = useColumns(columns);
   const wide = createMemo(() => height() > 0);

@@ -9,6 +9,8 @@ import type { Nav } from "../src/screens/shell";
 import { AiChatWidget } from "../src/screens/ai_chat_widget";
 import { AiHistory } from "../src/screens/settings/ai_history";
 import NeedsYou from "../src/screens/needs_you";
+import { needsCount, setQuestionToShow } from "../src/needs";
+import { talkCards } from "../src/one_place";
 import { TaskChanges } from "../src/screens/ai_inline";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { preload } from "./preload";
@@ -168,33 +170,40 @@ describe("the AI chat widget", () => {
     .map((b) => (b.closest(".needs-card") ? "card" : b.closest(".ai-chat") ? "widget" : "row")))].sort();
   const links = (of: string) => [...document.querySelectorAll(`${of} .ai-to-rows`)].map((b) => b.textContent);
 
-  it("leaves a question and changes to the row and to Needs you while these show them, and has the buttons again without them", async () => {
+  it("has the buttons of its question and changes, but for a change with its own row, and Needs you has them once it closes", async () => {
     const { store, nav, mount } = await setup({ conversation: async () => [waiting()] });
-    mount({ kind: "ai-chat", conversation: "c1" });
+    const chat = mount({ kind: "ai-chat", conversation: "c1" });
     await vi.waitFor(() => expect([...document.querySelectorAll(".ai-question button")].map((b) => b.textContent)).toEqual(["Fair", "Shop"]));
     expect(deciding()).toEqual(["widget"]);
     for (const action of waiting().actions) store.ai.set(action);
 
     const needs = render(() => <NeedsYou store={store} nav={nav} />);
-    await vi.waitFor(() => expect(links(".ai-chat")).toEqual(["2 changes in Needs you", "Question in Needs you"]));
-    expect(deciding()).toEqual(["card"]);
+    await vi.waitFor(() => expect(needs.container.textContent).toContain("Nothing needs you"));
+    expect(links(".ai-chat")).toEqual([]);
+    expect(deciding()).toEqual(["widget"]);
+    // Everywhere else they still count.
+    expect([needsCount(store), talkCards()(store).length]).toEqual([2, 2]);
 
     const row = render(() => <TaskChanges store={store} task={store.tasks.get("t1")!} />);
-    await vi.waitFor(() => expect(links(".ai-chat")).toEqual(["1 task below", "1 event in Needs you", "Question in Needs you"]));
-    expect(links(".needs-card")).toEqual(["1 task below"]);
+    await vi.waitFor(() => expect(links(".ai-chat")).toEqual(["1 task below"]));
+    expect(document.querySelector(".needs-card")).toBeNull();
+    expect(deciding()).toEqual(["row", "widget"]);
+    expect(row.container.querySelectorAll(".ai-decide button")).toHaveLength(2);
+
+    // A link to the question goes to the conversation.
+    setQuestionToShow("r2");
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Fair"));
+
+    chat.unmount();
+    await vi.waitFor(() => expect(links(".needs-card")).toEqual(["1 task below"]));
     // One change is left to decide in the card, so nothing is ticked there.
     expect(document.querySelector(".needs-card .uc-tick")).toBeNull();
     expect(deciding()).toEqual(["card", "row"]);
-    expect(row.container.querySelectorAll(".ai-decide button")).toHaveLength(2);
-
-    fireEvent.click([...document.querySelectorAll(".ai-chat .ai-to-rows")].at(-1)!);
-    await vi.waitFor(() => expect((document.activeElement as HTMLElement).dataset.question).toBe("r2"));
+    expect(document.querySelector("[data-question=r2]")).not.toBeNull();
+    expect(talkCards()(store).length).toBe(0);
 
     needs.unmount();
     row.unmount();
-    await vi.waitFor(() => expect(links(".ai-chat")).toEqual([]));
-    expect(deciding()).toEqual(["widget"]);
-    expect(document.querySelectorAll(".ai-question button")).toHaveLength(2);
     store.stop();
   });
 

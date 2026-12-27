@@ -1,5 +1,5 @@
 import { createEffect, createSignal, createUniqueId, For, on, onCleanup, Show, type JSX, type Signal } from "solid-js";
-import { ChevronDown, ChevronUp, Crosshair, Maximize2, MessageSquare, X } from "lucide-solid";
+import { ChevronDown, ChevronUp, Crosshair, Maximize2, MessageSquare, Plus, X } from "lucide-solid";
 import { addText, Composer } from "~/ui/composer";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
@@ -666,6 +666,13 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     const [box] = uncovered(document.querySelectorAll(".today-tray[data-today]:not([hidden]) .composer textarea")) as HTMLElement[];
     (box ?? fullPane()?.querySelector<HTMLElement>(".full-toggle") ?? pill)?.focus();
   }
+  // Starts the card's conversation anew, about the same thing. A card about
+  // nothing goes, and the pill starts the next one.
+  function restart(t: Thread) {
+    props.store.ai.restart(t.id);
+    const card = cards.get(t.id);
+    (card?.isConnected ? card.querySelector("textarea") : pill)?.focus();
+  }
   // Opens a folded card where it is.
   function unfold(t: Thread) {
     setOpened(t.id);
@@ -708,7 +715,8 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
         branch={(e) => startBranch(e, t.id)}
         branchHere={() => branchHere(t.id)}
         close={() => close(t)}
-        expand={() => props.onExpand(t.id)} />}</For>
+        expand={() => props.onExpand(t.id)}
+        restart={() => restart(t)} />}</For>
       <div class="ai-pill-ask ai-convo" data-ai-ui role="region" aria-label="Ask AI" ref={box} onClick={(e) => { if (!(e.target as Element).closest(".ai-knob")) pill?.focus(); }}
         onFocusIn={() => { setPillUsed(true); knobHintOnce(); lift(); }} onFocusOut={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) { setPillUsed(false); setKnobHint(false); requestAnimationFrame(lift); } }}>
         <TextSent id={pillSentId} shown={!!pillSealed()} class="ai-knob-hint" hint={knobHint() ? "Drag ⌖ onto anything to ask about it" : ""} />
@@ -724,7 +732,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   );
 }
 
-function Card(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; ref: (el: HTMLElement) => void; forget: () => void; view: () => View; away: () => boolean; unfold: () => void; fold: () => void; drag: (x: number, y: number) => void; unpin: () => void; branch: (e: PointerEvent) => void; branchHere: () => void; close: () => void; expand: () => void }) {
+function Card(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; ref: (el: HTMLElement) => void; forget: () => void; view: () => View; away: () => boolean; unfold: () => void; fold: () => void; drag: (x: number, y: number) => void; unpin: () => void; branch: (e: PointerEvent) => void; branchHere: () => void; close: () => void; expand: () => void; restart: () => void }) {
   const store = useStore(props.store);
   const t = props.thread;
   let input!: HTMLTextAreaElement;
@@ -793,6 +801,7 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
         </Show>
         <Show when={(store(), t.runs.length)}>
           <IconButton class="x ai-expand" label="Open in AI" onClick={props.expand}><Maximize2 size={14} /></IconButton>
+          <Show when={!folded()}><IconButton class="x" label="New conversation" disabled={(store(), t.busy)} onClick={props.restart}><Plus size={14} /></IconButton></Show>
         </Show>
         <IconButton class="x" label="Close" title="Close (Esc)" onClick={props.close}><X size={14} /></IconButton>
       </header>

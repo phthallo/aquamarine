@@ -14,8 +14,9 @@ import { proseDates } from "../note_links";
 import { fmtDay, noteTitle } from "../format";
 import { blocksOf, doneLabel, groupActions, groupLabel, isDraftAction, isSentNotification, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, showChange } from "./ai_inline";
-import { createPlace, PlaceProvider, questionKey, TALK } from "../one_place";
+import { createPlace, PAST, PlaceProvider, questionKey, TALK } from "../one_place";
 import { Leads, QuestionLead } from "../one_place_links";
+import { keepQuestion } from "../needs_talk";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { bulkWithUndo, Decide, heldReason, ProposalRow, TimePassed } from "~/ui/proposal-row";
@@ -126,7 +127,7 @@ function argsHeading(action: AiAction) {
 export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => void; store?: Store; when?: string; detail?: JSX.Element; bare?: boolean; retry?: (() => void) | undefined; workflow?: string }) {
   const session = props.store && !props.onUndo ? useStore(props.store) : undefined;
   const [el, setEl] = createSignal<HTMLElement>();
-  const place = createPlace(TALK, el, () => (session ? props.run.actions.map((a) => session().ai.latest(a)).filter((a) => a.status === "proposed").map((a) => a.id) : []));
+  const place = createPlace(PAST, el, () => (session ? props.run.actions.map((a) => session().ai.latest(a)).filter((a) => a.status === "proposed").map((a) => a.id) : []));
   return (
     <div class="ai-run" ref={setEl}>
       <PlaceProvider value={place}>
@@ -291,7 +292,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
 
 const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-type GroupProps = { store: Store; nav: Navigate; group: Group; route: () => string; narrow?: boolean };
+type GroupProps = { store: Store; nav: Navigate; group: Group; route: () => string; narrow?: boolean; open?: boolean | undefined };
 
 // A run's changes, unless an extension's page already shows all of them among
 // its entries. When it shows only some, the card still lists every one, so
@@ -332,7 +333,8 @@ function GroupRow(props: GroupProps) {
   const running = () => !!store().ai.bulks.get(props.group.key)?.running;
   const done = () => (!proposed().length && applied().length === actions().length ? doneLabel(props.group.label) : null);
   const [groupEl, setGroupEl] = createSignal<HTMLDivElement>();
-  const place = createPlace(TALK, groupEl, () => proposed().map((a) => a.id));
+  // A message to another person is sent from its card only.
+  const place = createPlace(props.open ? TALK : PAST, groupEl, () => proposed().filter((a) => !a.reply).map((a) => a.id));
   // The changes that a row or a card on this screen decides are links to it,
   // in place of a second copy of them and their buttons.
   const there = createMemo(() => proposed().filter((a) => place.elsewhere(a.id)));
@@ -484,9 +486,10 @@ export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
 // shows its text, if it has any, but a journal block never does: in an older
 // run its text is not the reply. `whole` shows the reply uncut, for an answer
 // the person opened. `again` asks its question again after a sign-in; a
-// capture has none. A question that its card in Needs you decides is one line
+// capture has none. `open`: the latest answer of a conversation with its write
+// box under it. A question that another place decides (one_place.ts) is one line
 // here.
-export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other?: (() => void) | undefined; leave?: (() => void) | undefined; brief?: boolean; narrow?: boolean; whole?: boolean; again?: AsksAgain }) {
+export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other?: (() => void) | undefined; leave?: (() => void) | undefined; brief?: boolean; narrow?: boolean; whole?: boolean; again?: AsksAgain; open?: boolean }) {
   const store = useStore(props.store);
   const drafted = () => store().ai.draftIds(props.run).length > 0;
   const blocks = (): AiBlock[] => {
@@ -530,11 +533,11 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
           <SignIn store={props.store} run={props.run} block={b()} again={props.again} />
         )}</Match>
         <Match when={block().type === "proposals"}>
-          <Index each={groupActions(props.run)}>{(group) => <RunGroup store={props.store} nav={props.nav} group={group()} route={props.route} narrow={!!props.narrow} leave={props.leave} />}</Index>
+          <Index each={groupActions(props.run)}>{(group) => <RunGroup store={props.store} nav={props.nav} group={group()} route={props.route} narrow={!!props.narrow} leave={props.leave} open={props.open} />}</Index>
           <Show when={drafted()}><RunDrafts store={props.store} nav={props.nav} run={props.run} /></Show>
         </Match>
         <Match when={block().type === "question" && (block() as QuestionBlock)}>{(q) => (
-          <Question run={props.run} question={q()} latest={props.latest} send={props.send} other={props.other} />
+          <Question store={props.store} run={props.run} question={q()} latest={props.latest} send={props.send} other={props.other} open={props.open} />
         )}</Match>
         <Match when={block().type === "actions"}>
           <Show when={props.latest}>
@@ -552,10 +555,19 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
 
 // `other`: turns a box elsewhere on the screen to the question. Without it the
 // box the answer is typed in is right there.
-function Question(props: { run: AiRun; question: QuestionBlock; latest: boolean; send: (text: string) => void; other?: (() => void) | undefined }) {
+function Question(props: { store: Store; run: AiRun; question: QuestionBlock; latest: boolean; send: (text: string) => void; other?: (() => void) | undefined; open?: boolean | undefined }) {
   const [el, setEl] = createSignal<HTMLElement>();
   const asks = () => props.latest && !props.run.question?.dismissed;
-  const place = createPlace(TALK, el, () => (asks() ? [questionKey(props.run.id)] : []));
+  // The conversation can go while its question shows here.
+  if (props.open) {
+    const { store } = props, { generation } = store;
+    let run: AiRun | null = null;
+    createEffect(() => { run = asks() ? props.run : null; });
+    // Into view under a long reply. The chat widget follows its own end.
+    createEffect(on(asks, (now) => { const box = now && el()?.closest(".ai-answer, .ai-card-body"); if (box) box.scrollTop = box.scrollHeight; }));
+    onCleanup(() => queueMicrotask(() => { if (run && !store.stale(generation)) keepQuestion(store, run); }));
+  }
+  const place = createPlace(props.open ? TALK : PAST, el, () => (asks() ? [questionKey(props.run.id)] : []));
   return (
     <div class="ai-question" ref={setEl}>
       <Show when={asks() && place.elsewhere(questionKey(props.run.id))} fallback={<>
