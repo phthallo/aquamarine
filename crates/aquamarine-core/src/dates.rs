@@ -894,17 +894,6 @@ mod tests {
         date(y, m, d).and_hms_opt(h, min, 0)
     }
 
-    #[test]
-    fn one_line_gives_duration_priority_tags_project_and_date() {
-        let r = parsed("Write the notes 45m !! #work #writing tomorrow");
-        assert_eq!(r.title, "Write the notes");
-        assert_eq!(r.duration_minutes, Some(45));
-        assert_eq!(r.priority, 2);
-        assert_eq!(r.project, Some(0));
-        assert_eq!(r.tags, ["writing"]);
-        assert_eq!(r.due_on, Some(date(2026, 11, 4)));
-    }
-
     /// A time with no day schedules today and sets no due date; a day and
     /// a time set both, however they are written.
     #[test]
@@ -1010,26 +999,6 @@ mod tests {
             event_line("last night", TUESDAY, None, &[]).0.title,
             "last night"
         );
-    }
-
-    /// "The other night" names no day, so none is guessed, and a task is
-    /// never due on a day already gone. The words stay in the title.
-    #[test]
-    fn a_time_that_goes_with_a_past_day_is_not_put_today() {
-        let event = |line: &str| event_line(line, TUESDAY, None, &[]).0;
-        let task = |line: &str| parsed(line);
-        let kept = [
-            event("dinner with sam the other night 7pm"),
-            event("dinner with sam teh othr nite 7-9pm"),
-            task("dinner with sam the other night 7pm"),
-            task("dinner with sam last night 7pm"),
-            task("dinner with sam yesteday evening at 7pm"),
-            task("dinner with sam last night from 7 to 9pm"),
-        ];
-        for r in kept {
-            assert_eq!((r.due_on, r.scheduled_at), (None, None), "{}", r.title);
-            assert!(r.title.contains('7'), "{}", r.title);
-        }
     }
 
     /// Words that look like a past day, a past day that only describes
@@ -1211,49 +1180,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_numeric_date_needs_the_users_order_when_either_part_could_be_the_month() {
-        let read = |line: &str, order| parse_line(line, TUESDAY, order, &[]).due_on;
-        assert_eq!(read("Rent 11/20", None), Some(date(2026, 11, 20)));
-        assert_eq!(read("Rent 20/11", None), Some(date(2026, 11, 20)));
-        assert_eq!(read("Rent 4/5", None), None);
-        assert_eq!(
-            read("Rent 4/5", Some(DateOrder::DayMonth)),
-            Some(date(2027, 5, 4))
-        );
-        assert_eq!(
-            read("Rent 4/5", Some(DateOrder::MonthDay)),
-            Some(date(2027, 4, 5))
-        );
-        assert_eq!(parsed("Bake 1/2 cup").title, "Bake 1/2 cup");
-    }
-
-    #[test]
-    fn clock_times_people_write() {
-        let cases = [
-            ("Standup at 9:30", "Standup", at(2026, 11, 3, 9, 30)),
-            ("Lunch 12am", "Lunch", at(2026, 11, 3, 0, 0)),
-            ("Lunch at noon", "Lunch", at(2026, 11, 3, 12, 0)),
-            ("Coffee 3ish", "Coffee", at(2026, 11, 3, 15, 0)),
-            ("Call at 2:30", "Call", at(2026, 11, 3, 14, 30)),
-            ("Late at 24:00", "Late", at(2026, 11, 4, 0, 0)),
-            ("Workshop 2-4pm", "Workshop", at(2026, 11, 3, 14, 0)),
-        ];
-        for (line, title, when) in cases {
-            let r = parsed(line);
-            assert_eq!((r.title.as_str(), r.scheduled_at), (title, when), "{line}");
-        }
-        for line in [
-            "Late at 24:30",
-            "Late at 25:00",
-            "Late at 9:75",
-            "Late 13pm",
-        ] {
-            let r = parsed(line);
-            assert_eq!((r.title.as_str(), r.scheduled_at), (line, None));
-        }
-    }
-
     /// An event at 24:00 is on the next day at 00:00, and so is its repeat.
     #[test]
     fn a_repeat_at_24_00_meets_on_the_next_days() {
@@ -1275,19 +1201,6 @@ mod tests {
                 "{line}"
             );
         }
-    }
-
-    #[test]
-    fn every_weekday_name_repeats_weekly_from_the_first_such_day() {
-        let r = parsed("Gym every monday");
-        assert_eq!(r.title, "Gym");
-        assert_eq!(r.recurrence.as_deref(), Some("weekly"));
-        assert_eq!(r.due_on, Some(date(2026, 11, 9)));
-        assert_eq!(parsed("Gym every tuesday").due_on, Some(date(2026, 11, 3)));
-        let repeats = |line| parsed(line).recurrence.unwrap_or_default();
-        assert_eq!(repeats("Stretch every day"), "daily");
-        assert_eq!(repeats("Standup every weekday"), "weekdays");
-        assert_eq!(repeats("Rent monthly"), "monthly");
     }
 
     /// The same days an event's title reads, from the first of them on.

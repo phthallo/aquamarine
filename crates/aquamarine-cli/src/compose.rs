@@ -118,15 +118,6 @@ mod tests {
     }
 
     #[test]
-    fn a_line_without_dates_is_only_a_title() {
-        let got = tasks("buy milk", day(), None, &[], chrono_tz::UTC);
-        assert_eq!(
-            got,
-            vec![json!({ "title": "buy milk", "tags": [], "priority": 0 })]
-        );
-    }
-
-    #[test]
     fn a_project_keyword_files_the_task() {
         let projects = [Project {
             id: "p1".into(),

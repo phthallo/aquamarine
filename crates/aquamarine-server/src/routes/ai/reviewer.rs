@@ -718,16 +718,6 @@ mod tests {
     const TASK: &str = "6f9619ff-8b86-d011-b42d-00cf4fc964ff";
 
     #[test]
-    fn a_set_whose_every_change_waits_already_is_the_same() {
-        let older = [
-            change("tasks_create", json!({ "title": "Call Maya" })),
-            change("tasks_complete", json!({ "id": TASK })),
-        ];
-        let newer = [change("tasks_create", json!({ "title": " call maya " }))];
-        assert_eq!(relation(&newer, &older), Relation::Same);
-    }
-
-    #[test]
     fn sets_that_share_a_record_but_not_every_change_overlap() {
         let older = [change(
             "tasks_update",

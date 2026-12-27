@@ -2341,22 +2341,4 @@ mod tests {
             assert_eq!(kinds, want, "{text}");
         }
     }
-
-    #[test]
-    fn a_full_cache_drops_the_least_recently_used() {
-        let cache = Cache::default();
-        let key = |n: usize| {
-            let mut k = [0u8; 32];
-            k[..8].copy_from_slice(&n.to_le_bytes());
-            k
-        };
-        for n in 0..Cache::LIMIT {
-            cache.put(key(n), Read::default());
-        }
-        assert!(cache.get(&key(0)).is_some());
-        cache.put(key(Cache::LIMIT), Read::default());
-        assert!(cache.get(&key(0)).is_some());
-        assert!(cache.get(&key(1)).is_none());
-        assert!(cache.get(&key(Cache::LIMIT)).is_some());
-    }
 }

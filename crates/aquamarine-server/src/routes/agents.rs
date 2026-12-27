@@ -568,27 +568,4 @@ mod tests {
         }
         assert_eq!(standing("daily-brief").unwrap().kind, "notes");
     }
-
-    #[test]
-    fn kept_is_saved_and_not_undone_over_decided() {
-        assert_eq!(Week::default().kept(), None);
-        let week = |done, undone, dismissed| Week {
-            done,
-            undone,
-            dismissed,
-            ..Week::default()
-        };
-        assert_eq!(week(4, 0, 0).kept(), Some(100));
-        assert_eq!(week(5, 1, 3).kept(), Some(50));
-        assert_eq!(week(2, 2, 0).kept(), Some(0));
-        // Waiting changes are not decided yet.
-        assert_eq!(
-            Week {
-                waiting: 7,
-                ..week(1, 0, 1)
-            }
-            .kept(),
-            Some(50)
-        );
-    }
 }

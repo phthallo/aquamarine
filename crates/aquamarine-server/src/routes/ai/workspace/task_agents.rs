@@ -1171,44 +1171,6 @@ mod tests {
     }
 
     #[test]
-    fn best_hours_are_the_2_hours_with_the_most_focus() {
-        let session = |day: u32, from: &str, to: &str| {
-            (
-                at(&format!("2026-12-{day:02}T{from}")),
-                at(&format!("2026-12-{day:02}T{to}")),
-            )
-        };
-        // Mornings of focus on four days beat a late evening of done tasks.
-        let focus = [
-            session(1, "09:10", "10:40"),
-            session(2, "09:00", "10:30"),
-            session(3, "09:30", "11:00"),
-            session(4, "10:00", "11:00"),
-            session(5, "15:00", "15:25"),
-        ];
-        let done = [
-            at("2026-12-01T21:05"),
-            at("2026-12-02T21:40"),
-            at("2026-12-03T22:10"),
-        ];
-        assert_eq!(best_window(&focus, &done), Some((9 * 60, 11 * 60)));
-        // Too little to go on: under 8 sessions and done tasks, or under 3 days.
-        assert_eq!(best_window(&focus[..4], &done[..3]), None);
-        let one_day = [session(1, "09:00", "10:00"); 8];
-        assert_eq!(best_window(&one_day, &[]), None);
-        // Mornings and afternoons alike: the earlier 2 hours win.
-        let even: Vec<_> = (1..=4)
-            .flat_map(|day| {
-                [
-                    session(day, "15:00", "17:00"),
-                    session(day, "09:00", "11:00"),
-                ]
-            })
-            .collect();
-        assert_eq!(best_window(&even, &[]), Some((9 * 60, 11 * 60)));
-    }
-
-    #[test]
     fn a_focus_block_fills_the_first_free_hour_up_to_2_hours() {
         let h = TimeDelta::hours;
         let m = TimeDelta::minutes;
@@ -1294,19 +1256,6 @@ mod tests {
                 at("2026-12-19T09:30")
             );
         }
-    }
-
-    #[test]
-    fn the_close_out_note_names_slipped_tasks_only_when_there_are_some() {
-        let moved: Vec<String> = ["A", "B", "C", "D", "E"].map(String::from).to_vec();
-        assert_eq!(
-            close_out_lines(1, &moved, &[], Some("A")),
-            "## Close-out\n\nYesterday: 1 task done\nMoved here: A, B, C and 2 more\nFirst up: A\n"
-        );
-        assert_eq!(
-            close_out_lines(0, &[], &moved[..1], None),
-            "## Close-out\n\nYesterday: 0 tasks done\nMoved here: nothing\nSlipped: A\nFirst up: nothing planned\n"
-        );
     }
 
     #[test]

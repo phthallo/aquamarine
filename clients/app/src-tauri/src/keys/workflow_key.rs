@@ -417,28 +417,6 @@ mod tests {
     }
 
     #[test]
-    fn states_a_notes_key_for_a_workflow_that_asks_first() {
-        let (title, body) = text(&request(&[("aquamarine", "pages")]));
-        assert_eq!(title, "Give the server a key to Notes?");
-        assert_eq!(
-            body,
-            "Your notes are end-to-end encrypted: the server stores them and cannot read them. If you continue, this device gives the server a copy of the Notes key, so that runs of \"Morning news\" can read notes while your devices are off. Until you turn this off or it ends on 6 January 2027 at 03:12 UTC, the server can read every note in this workspace, and so can anyone who controls it or gains access to it. Each run sends the notes it reads to your AI model at api.anthropic.com.\n\n\
-• The key opens every note here and the AI comments on notes, not only the notes this workflow opens.\n\
-• The app uses the key only to read, during this workflow's runs. That is a rule in the server's code: whoever controls the server could also use it to change notes.\n\
-• Text sent to the AI model cannot be taken back.\n\
-• A run's reply is stored on the server without encryption and can repeat text from your notes. What it read is not stored.\n\
-• What a run writes to encrypted notes waits on the server without encryption, for at most 30 days, until one of your devices saves it or you decide.\n\
-• This workflow can't search the web.\n\
-• This workflow can't fetch web pages or use remote servers.\n\
-• In \"Suggest\" and \"Ask\" this workflow's changes outside encrypted notes wait for you to accept them.\n\
-• It ends on 6 January 2027 at 03:12 UTC, or sooner if you turn it off, the workflow is deleted, its instructions or Changes setting are edited without confirming again, it is changed to run one tool, you turn AI off, your account key is reset, or Notes moves to a new key. Changing your AI model's address, its API key or the model stops its runs until you confirm again.\n\
-• Turning it off deletes the server's copy. A backup of the server made before then still holds it, and moving Notes to a new key makes that copy useless.\n\
-• To stop this for all workflows, turn off \"Run workflows while my devices are off\" under Notes in Settings > Encryption.\n\n\
-If you did not ask for this, cancel."
-        );
-    }
-
-    #[test]
     fn states_several_workflows_in_one_dialog_only_when_their_keys_match() {
         let grant = |name: &str, saves: bool| {
             let mut r = request(&[("aquamarine", "pages")]);

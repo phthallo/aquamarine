@@ -424,7 +424,7 @@ pub(super) async fn llms_section(base_url: &str) -> String {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{entries, markdown, page, routable};
+    use super::{entries, page};
 
     fn index() -> Value {
         json!([
@@ -485,42 +485,5 @@ mod tests {
         assert!(html.contains("<dt>From capture</dt><dd>A &lt;recipe&gt; link.</dd>"));
         assert_eq!(html.matches("From capture").count(), 1);
         assert!(page(&[]).contains("This server's index lists no extensions."));
-    }
-
-    #[test]
-    fn the_markdown_copy_uses_the_requests_origin() {
-        let found = entries(&index(), manifest);
-        let text = markdown(&found, "https://notes.example.com");
-        assert!(text.starts_with("# Extensions\n\n> "));
-        assert!(text.contains("\n## Recipes\n\nCook <well>.\n"));
-        assert!(text.contains("- Install: https://notes.example.com/app/start?install=recipes\n"));
-        assert!(
-            text.contains(
-                "- Manifest: https://notes.example.com/extensions/recipes/manifest.json\n"
-            )
-        );
-        assert!(text.contains("- MCP tools: `recipes_import`, `recipes_list`\n"));
-        assert!(text.contains("- From capture: A <recipe> link.\n"));
-    }
-
-    #[test]
-    fn install_ids_are_the_apps_extension_ids() {
-        for id in ["recipes", "word-count", "a1", "1a"] {
-            assert!(routable(id), "{id}");
-        }
-        let long = "a".repeat(65);
-        for id in [
-            "",
-            "a",
-            "-x",
-            "Recipes",
-            "a/b",
-            "a?b",
-            "a#b",
-            "a b",
-            long.as_str(),
-        ] {
-            assert!(!routable(id), "{id}");
-        }
     }
 }

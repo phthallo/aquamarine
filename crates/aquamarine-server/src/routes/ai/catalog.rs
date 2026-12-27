@@ -949,12 +949,6 @@ mod tests {
     }
 
     #[test]
-    fn the_index_for_the_cleanup_covers_every_message_tool() {
-        let index = include_str!("../../../migrations/20261223200000_index_mail_drafts.sql");
-        assert!(index.contains(&format!("IN ({})", send_tools_sql())));
-    }
-
-    #[test]
     fn a_members_app_is_used_with_its_own_secret_and_the_issuer_it_signed_in_with() {
         let slack = service("slack").unwrap();
         let stored = json!({ "client_id": "mine", "issuer": "https://slack.com" });

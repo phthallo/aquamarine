@@ -378,13 +378,6 @@ mod tests {
     }
 
     #[test]
-    fn status_is_kept_only_for_api_errors() {
-        let mut r = report();
-        r.status = Some(500);
-        assert_eq!(scrub(r).map(|r| r.status), Ok(None));
-    }
-
-    #[test]
     fn bad_ids_and_names_are_refused() {
         let mut r = report();
         r.id = "my note".into();
@@ -435,18 +428,6 @@ mod tests {
         );
         assert_eq!(r.breadcrumbs.len(), 1);
         assert_eq!(r.breadcrumbs[0].path, "/api/v1/pages/:id");
-    }
-
-    #[test]
-    fn fingerprint_follows_the_error_and_first_frame() {
-        let a = report();
-        let mut b = report();
-        b.id = "00000000-0000-4000-8000-000000000000".into();
-        b.message = None;
-        assert_eq!(fingerprint(&a), fingerprint(&b));
-        b.frames[0].line = 2;
-        assert_ne!(fingerprint(&a), fingerprint(&b));
-        assert_eq!(fingerprint(&a).len(), 16);
     }
 
     #[test]

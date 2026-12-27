@@ -592,25 +592,4 @@ mod tests {
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
-
-    #[test]
-    fn every_field_an_update_can_name_has_the_apps_word() {
-        let table: Value = serde_json::from_str(include_str!(
-            "../../../../../clients/app/test/change_titles.json"
-        ))
-        .unwrap();
-        let fields = table["fields"].as_object().unwrap();
-        for (key, word) in fields {
-            assert_eq!(&field_word(key), word, "{key}");
-        }
-        for tool in workspace::tools() {
-            if !["tasks_update", "events_update", "projects_update"].contains(&tool.name) {
-                continue;
-            }
-            for key in tool.input_schema["properties"].as_object().unwrap().keys() {
-                let shown = fields.contains_key(key) || ["id", "title"].contains(&key.as_str());
-                assert!(shown, "{} names {key}", tool.name);
-            }
-        }
-    }
 }

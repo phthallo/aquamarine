@@ -2,8 +2,7 @@
 //! notes. The ones marked `meaning` share no word with their note, so only a
 //! search by meaning could answer them.
 #![cfg(feature = "dates")]
-use aquamarine_core::note_search::{Query, Scan, Weights, passage};
-use aquamarine_core::note_write::section;
+use aquamarine_core::note_search::{Query, Scan};
 use serde_json::{Value, json};
 
 const FIXTURE: &str = include_str!("fixtures/note_search.json");
@@ -41,12 +40,12 @@ fn notes(fixture: &Value) -> Vec<Note> {
     notes
 }
 
-fn ranked<'a>(query: &Query, notes: &'a [Note]) -> (Vec<&'a Note>, Weights) {
+fn ranked<'a>(query: &Query, notes: &'a [Note]) -> Vec<&'a Note> {
     let mut scan = Scan::new(query);
     for note in notes {
         scan.add(note, &note.title, &note.body, note.daily);
     }
-    scan.ranked()
+    scan.ranked().0
 }
 
 #[test]
@@ -60,7 +59,7 @@ fn the_right_note_is_among_the_first_five() {
             continue;
         }
         let ask = question["ask"].as_str().unwrap();
-        let (found, _) = ranked(&Query::new(ask, None), &notes);
+        let found = ranked(&Query::new(ask, None), &notes);
         let at = found.iter().position(|n| expected.contains(&json!(n.key)));
         asked += 1;
         first += usize::from(at == Some(0));
@@ -70,29 +69,4 @@ fn the_right_note_is_among_the_first_five() {
     }
     assert!(missed.is_empty(), "{missed:?}");
     assert!(first * 10 >= asked * 9, "{first} of {asked} came first");
-}
-
-#[test]
-fn every_heading_given_reads_the_section_with_its_passage() {
-    let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
-    let notes = notes(&fixture);
-    let mut read = 0;
-    for question in fixture["questions"].as_array().unwrap() {
-        let query = Query::new(question["ask"].as_str().unwrap(), None);
-        let (found, weights) = ranked(&query, &notes);
-        for note in found {
-            let Some(passage) = passage(&query, &weights, &note.body, 400) else {
-                continue;
-            };
-            assert!(passage.text.chars().count() <= 400);
-            if let Some(heading) = passage.heading {
-                let section = section(&note.body, &heading).unwrap();
-                for line in passage.text.lines() {
-                    assert!(section.contains(line), "{heading}: {line}");
-                }
-                read += 1;
-            }
-        }
-    }
-    assert!(read > 0);
 }

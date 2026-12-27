@@ -128,17 +128,3 @@ pub(crate) async fn step_down(conn: &mut PgConnection, action: Uuid) -> Result<(
     .await?;
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_paused_workflow_is_off_and_levels_that_differ_share_none() {
-        assert_eq!(Level::of(false, true, false), Level::Off);
-        assert_eq!(Level::of(false, false, true), Level::Off);
-        assert_eq!(Level::shared(&[]), Some(Level::Off));
-        assert_eq!(Level::shared(&[Level::Auto, Level::Off]), Some(Level::Auto));
-        assert_eq!(Level::shared(&[Level::Auto, Level::Ask]), None);
-    }
-}

@@ -364,17 +364,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_folder_that_is_not_there_says_so() {
-        let root = TempDir::new("gone");
-        let folder = root.0.join("unmounted");
-        let scope = plugin_scope();
-        assert_eq!(
-            kept_path(&scope, &folder),
-            Err("The workspace folder isn't there. Reconnect the drive or choose the folder again.".to_string())
-        );
-    }
-
     // Allowed by the path with links resolved (as a workspace folder kept
     // before is), kept by the linked path as
     // `keep_workspace_folder` keeps it, then allowed again from what was

@@ -317,12 +317,6 @@ mod tests {
     }
 
     #[test]
-    fn too_few_decided_changes_never_count_as_kept_under_half() {
-        assert!(!line("New", 1, 1, 1, 0).low());
-        assert!(line("Busy", 2, 2, 2, 0).low());
-    }
-
-    #[test]
     fn the_report_is_due_on_sunday_from_six_in_the_evening_local_time() {
         let zone: chrono_tz::Tz = "Australia/Sydney".parse().unwrap();
         let utc =

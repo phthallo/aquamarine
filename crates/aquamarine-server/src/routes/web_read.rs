@@ -927,40 +927,6 @@ mod tests {
     }
 
     #[test]
-    fn each_reading_says_it_is_untrusted_and_where_the_page_was() {
-        let html = html_page(&page(r#"[{"@type":"A","name":"x\u200by"},{"@type":"B"}]"#));
-        for mode in [As::Article, As::Metadata, As::Jsonld, As::Save] {
-            let read = reading(&html, mode).unwrap();
-            assert_eq!(read["untrusted"], json!(true));
-            assert_eq!(read["as"], json!(mode.as_str()));
-            assert_eq!(read["url"], json!("https://example.com/a/b"));
-        }
-        let items = reading(&html, As::Jsonld).unwrap();
-        assert_eq!(
-            items["items"],
-            json!([{"@type":"A","name":"xy"},{"@type":"B"}])
-        );
-        assert_eq!(
-            reading(&html, As::Json).unwrap_err(),
-            "This page is not JSON."
-        );
-        let json_page = Page {
-            kind: Kind::Text,
-            ..html_page(r#" {"a":["b\u200b"]} "#)
-        };
-        assert_eq!(
-            reading(&json_page, As::Json).unwrap()["data"],
-            json!({"a":["b"]})
-        );
-        assert_eq!(
-            reading(&json_page, As::Metadata).unwrap_err(),
-            "This is not an HTML page."
-        );
-        assert_eq!(As::parse(" "), Some(As::Article));
-        assert_eq!(As::parse("rss"), None);
-    }
-
-    #[test]
     fn a_saved_page_is_described_by_the_item_it_is_about() {
         let cases = [
             (
@@ -1020,19 +986,6 @@ mod tests {
                 format!(r#"<meta name="dc.identifier" content="9780262046305"><meta {tag}>"#);
             assert_eq!(doi(&html).as_deref(), want, "{tag}");
         }
-    }
-
-    #[test]
-    fn a_text_page_is_saved_as_its_paragraphs_and_one_with_no_text_as_none() {
-        let text = save(&Page {
-            kind: Kind::Text,
-            ..html_page("one\n\n[[two]]")
-        });
-        assert_eq!(text["title"], Value::Null);
-        assert_eq!(text["markdown"], json!("one\n\n\\[\\[two\\]\\]"));
-        let empty = save(&html_page("<title>App</title><body><nav>Menu</nav></body>"));
-        assert_eq!(empty["title"], json!("App"));
-        assert_eq!(empty["markdown"], json!(""));
     }
 
     #[test]

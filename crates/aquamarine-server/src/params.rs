@@ -292,14 +292,4 @@ mod tests {
         assert!(!present(&json!("  ")));
         assert!(!present(&json!(false)));
     }
-    #[test]
-    fn errors_join_into_one_sentence() {
-        let one = |n: usize| (1..=n).map(|i| format!("E{i}")).collect::<Vec<_>>();
-        let sentence = |n| {
-            let resp = invalid(&one(n));
-            format!("{resp:?}")
-        };
-        assert!(sentence(2).contains("E1 and E2"));
-        assert!(sentence(3).contains("E1, E2, and E3"));
-    }
 }

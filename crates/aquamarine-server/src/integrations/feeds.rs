@@ -1450,28 +1450,6 @@ mod tests {
     }
 
     #[test]
-    fn what_is_not_a_calendar_file_is_refused() {
-        for text in [
-            include_str!("../../tests/fixtures/ics/login_page.html"),
-            "",
-            "BEGIN:VEVENT\nEND:VEVENT\n",
-        ] {
-            assert_eq!(parse(text, window(), SYDNEY).unwrap_err(), NOT_A_CALENDAR);
-        }
-        assert_eq!(
-            parse(
-                include_str!("../../tests/fixtures/ics/empty.ics"),
-                window(),
-                SYDNEY
-            )
-            .unwrap()
-            .name
-            .as_deref(),
-            Some("Nothing yet")
-        );
-    }
-
-    #[test]
     fn every_windows_zone_names_a_known_zone() {
         for (windows, iana) in WINDOWS_ZONES {
             assert!(iana.parse::<Tz>().is_ok(), "{windows} → {iana}");

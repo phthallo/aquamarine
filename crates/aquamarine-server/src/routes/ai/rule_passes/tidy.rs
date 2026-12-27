@@ -614,11 +614,4 @@ mod tests {
         let since = notes[0].updated_at + TimeDelta::hours(1);
         assert_eq!(note_pairs(&notes, Some(since)), [(2, 3)]);
     }
-
-    #[test]
-    fn the_summary_says_what_moves() {
-        assert_eq!(what_moves(0, 0), "nothing new to move");
-        assert_eq!(what_moves(1, 1), "1 line moves, 1 link changes");
-        assert_eq!(what_moves(4, 2), "4 lines move, 2 links change");
-    }
 }

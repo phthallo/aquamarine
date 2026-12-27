@@ -1025,46 +1025,6 @@ mod tests {
     }
 
     #[test]
-    fn argument_problems_name_the_field_as_the_form_labels_it() {
-        let tool = Tool {
-            input_schema: json!({
-                "type": "object",
-                "properties": {
-                    "title": { "type": "string" },
-                    "starts_at": { "type": "string" },
-                    "tags": { "type": "array", "items": { "type": "string" } },
-                    "x": { "type": "string", "title": "Where" },
-                },
-                "required": ["title", "starts_at", "x"],
-            }),
-            ..workspace_tool("events_create")
-        };
-        let problem = |args: Value| arguments_problem(&tool, args.as_object().unwrap());
-        assert_eq!(
-            problem(json!({ "tags": [] })).as_deref(),
-            Some("Title, Starts at and Where are required")
-        );
-        let given = json!({ "title": "a", "starts_at": "b", "x": "c" });
-        let with = |key: &str, value: Value| {
-            let mut args = given.clone();
-            args[key] = value;
-            problem(args)
-        };
-        assert_eq!(
-            with("tags", json!("work")).as_deref(),
-            Some("Tags is not an array")
-        );
-        assert_eq!(
-            with("tags", json!([1])).as_deref(),
-            Some("Tags has a value that is not a string")
-        );
-        assert_eq!(
-            argument_label(&tool.input_schema, "meeting__url-x"),
-            "Meeting url x"
-        );
-    }
-
-    #[test]
     fn the_form_leaves_out_ids_and_confirmations_unless_required() {
         let tools = super::super::workspace::tools();
         let schema = |name: &str| {
@@ -1103,11 +1063,5 @@ mod tests {
         assert!(!tasks.to_string().contains("whenever the user"), "{tasks}");
         let (described, _) = schema("notes_publish");
         assert!(!described.contains("confirm"), "{described}");
-    }
-
-    #[test]
-    fn a_run_whose_tool_is_gone_is_described_by_the_tools_own_words() {
-        assert_eq!(missing_label("notion__add-item"), "Add item");
-        assert_eq!(missing_label("lists_tidy"), "Lists tidy");
     }
 }

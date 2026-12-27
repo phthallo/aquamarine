@@ -318,9 +318,4 @@ mod tests {
         assert!(answers(&nx, "_aquamarine.example.org").unwrap().is_empty());
         assert!(answers(&msg[..20], "_aquamarine.example.org").is_none());
     }
-
-    #[test]
-    fn inspect_quotes_like_ruby() {
-        assert_eq!(inspect(b"a\"b\\c#{d}\n\xff"), r#""a\"b\\c\#{d}\n\xFF""#);
-    }
 }

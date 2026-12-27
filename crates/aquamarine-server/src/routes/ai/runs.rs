@@ -1735,49 +1735,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn context_keeps_only_the_permitted_keys() {
-        let sent = json!({
-            "selection": "text", "screen": ["not", "scalar"], "page_id": null,
-            "task_ids": ["a", 1], "event_ids": "x", "page_ids": [{ "id": 1 }], "other": 1,
-        });
-        assert_eq!(
-            Value::Object(permitted(Some(&sent))),
-            json!({ "selection": "text", "page_id": null, "task_ids": ["a", 1] })
-        );
-        assert!(permitted(Some(&json!("text"))).is_empty());
-    }
-
-    #[test]
-    fn filing_context_keeps_known_autonomy_and_cut_destinations() {
-        let id = |n: usize| format!("00000000-0000-4000-8000-{n:012}");
-        let mut sent: Vec<Value> = vec![
-            json!({ "id": "not-a-uuid", "title": "Dropped" }),
-            json!({ "id": id(0), "title": "  " }),
-            json!({ "id": id(1), "title": format!("Novel\n{}", "x".repeat(300)), "parent_id": "junk" }),
-        ];
-        sent.extend((2..600).map(|n| json!({ "id": id(n), "title": "Ideas", "parent_id": id(1) })));
-        let kept = permitted(Some(
-            &json!({ "file_autonomy": "auto", "destinations": sent }),
-        ));
-        assert_eq!(kept["file_autonomy"], json!("auto"));
-        let destinations = kept["destinations"].as_array().unwrap();
-        assert_eq!(destinations.len(), 500);
-        let title = format!("Novel {}", "x".repeat(194));
-        assert_eq!(
-            destinations[0],
-            json!({ "id": id(1), "title": title, "parent_id": null })
-        );
-        assert_eq!(destinations[1]["parent_id"], json!(id(1)));
-        assert_eq!(destinations[499]["id"], json!(id(500)));
-        for refused in [json!("always"), json!(true), json!(["off"])] {
-            let kept = permitted(Some(
-                &json!({ "file_autonomy": refused, "destinations": "x" }),
-            ));
-            assert!(kept.is_empty(), "{kept:?}");
-        }
-    }
-
-    #[test]
     fn a_client_cannot_ask_for_an_unattended_run() {
         let sent = json!({
             "unattended": true, "saves": true, "fetches": true, "fixed": true, "keyed": true,

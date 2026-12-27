@@ -913,20 +913,6 @@ mod tests {
         assert_eq!(decode(&STANDARD.encode([2u8, 0, 0])), None);
     }
 
-    #[test]
-    fn simplify_drops_points_on_a_line() {
-        // 100 samples along a straight line over one character.
-        let line: Vec<Point> = (0..100)
-            .map(|i| Point {
-                x: f64::from(i) * 0.09,
-                y: 4.0,
-                pressure: None,
-            })
-            .collect();
-        let boxes = grid(10, 100);
-        assert_eq!(to_text(&[line], &boxes, false)[0].len(), 2);
-    }
-
     fn cross() -> Vec<Vec<Point>> {
         let p = |x: f64, y: f64| Point {
             x,

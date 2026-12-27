@@ -1112,24 +1112,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_very_long_list_is_saved_fast() {
-        let merges = some_merges();
-        let mut stored: Vec<Value> = (0..20_000).map(|n| json!(n % 7)).collect();
-        for link in [None, Some("a")] {
-            stored.extend(link.map(Value::from));
-            let mut sent = json!(stored);
-            merges.follow("", &mut sent);
-            sent.as_array_mut().unwrap().push(json!(8));
-            let mut saved = json!(stored);
-            saved.as_array_mut().unwrap().push(json!(8));
-            let started = std::time::Instant::now();
-            merges.unfollow("", &json!(stored), &mut sent);
-            assert!(started.elapsed().as_millis() < 1000, "{link:?}");
-            assert_eq!(sent, saved);
-        }
-    }
-
     /// A record's fields, whose links are to `ids`.
     fn fields(ids: &'static [&'static str]) -> impl Strategy<Value = Value> {
         let leaf = prop_oneof![

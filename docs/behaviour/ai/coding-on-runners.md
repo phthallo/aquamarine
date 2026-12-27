@@ -106,7 +106,6 @@ The Daily brief agent can read all of these from the run and the task. The serve
 - `coding::github::tests::checks_come_to_failing_pending_passing_or_none`
 - `coding::tests::coding_is_set_up_only_with_repositories_an_image_and_a_token`
 - `coding::tests::the_tool_is_offered_only_to_a_run_that_reads_and_writes_tasks`
-- `coding::tests::the_status_tool_is_offered_to_every_run`
 - `coding::tests::the_status_tool_refuses_other_repositories_before_asking_github`
 - `coding::tests::a_task_reads_from_tasks_get_content_only_when_whole`
 

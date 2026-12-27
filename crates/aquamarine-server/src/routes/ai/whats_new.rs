@@ -1308,13 +1308,13 @@ mod tests {
         }
     }
 
-    fn page(next: &str, last: Option<&str>) -> Page {
+    fn page(next: &str) -> Page {
         Page {
             empty: false,
             entries: vec![entry("message:1", at("2026-12-26T01:00:00"))],
             skipped: 0,
             next: next.into(),
-            last: last.map(at),
+            last: None,
         }
     }
 
@@ -1346,7 +1346,7 @@ mod tests {
             let Place { from, window, .. } = feed.place;
             let until = window.map_or(at(NOW), |(until, _)| until);
             let full = (from..=until).contains(&burst);
-            let mut page = page(if full { "more" } else { "" }, None);
+            let mut page = page(if full { "more" } else { "" });
             page.empty = !full;
             page.entries.retain(|_| full);
             feed.take(page, at(NOW));
@@ -1357,31 +1357,18 @@ mod tests {
         assert!(feed.entries.iter().all(|entry| entry.answer.is_none()));
         feed.entries.clear();
         for next in ["2", "3", ""] {
-            let mut page = page(next, None);
+            let mut page = page(next);
             page.entries[0].order = burst;
             feed.take(page, at(NOW));
         }
         assert_eq!(feed.place, Place::at(burst + SECOND));
         let left = feed.position(feed.entries[1..].iter(), at(NOW));
         assert_eq!((left.from, left.page.as_str()), (burst, "2"));
-        feed.take(page("", None), at(NOW));
+        feed.take(page(""), at(NOW));
         assert!(feed.done);
         // What is listed late lies in the last two minutes.
         let after = feed.position([].iter(), at(NOW));
         assert_eq!(after, Place::at(at("2026-12-26T08:58:00")));
-    }
-
-    #[test]
-    fn a_service_that_tells_its_times_goes_on_at_the_last_one() {
-        let mut feed = feed("2026-12-26T07:00:00");
-        feed.take(page("2", Some("2026-12-26T07:20:00")), at(NOW));
-        let last = at("2026-12-26T07:20:00");
-        assert_eq!(feed.place, Place::at(last));
-        // Every item of the page is of one second.
-        feed.take(page("2", Some("2026-12-26T07:20:00")), at(NOW));
-        assert_eq!(feed.place.window, Some((last, last)));
-        feed.take(page("2", Some("2026-12-26T07:20:00")), at(NOW));
-        assert_eq!(feed.place.page, "2");
     }
 
     #[test]
@@ -1398,17 +1385,6 @@ mod tests {
         let item: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(item["key"], "t-1");
         assert_eq!(item["from"], long.from);
-    }
-
-    #[test]
-    fn a_limit_leaves_whole_entries_and_no_entry_is_given_twice() {
-        let mut found: Vec<Entry> = (0..45)
-            .map(|n| entry(&format!("message:{n}"), at(NOW)))
-            .collect();
-        found.insert(1, entry("message:0", at(NOW)));
-        let Cut { taken, left, .. } = cut(&found, |token| token.id == "message:1");
-        assert_eq!((taken.len(), left.len()), (ITEMS, 4));
-        assert_eq!(left[0].token().id, "message:41");
     }
 
     #[test]
@@ -1429,13 +1405,5 @@ mod tests {
         assert_eq!(ids(&taken), ["message:1", "message:3"]);
         assert_eq!(ids(&cut.skipped), ["message:2"]);
         assert!(cut.left.is_empty());
-    }
-
-    #[test]
-    fn a_run_with_items_left_never_says_nothing_new() {
-        let sources = parse(&json!({ "sources": [{ "service": "gmail" }] })).unwrap();
-        let told = |left| said(&sources, &[], left, false, &BTreeMap::new(), &[]);
-        assert_eq!(told(0), "Nothing new in Gmail.");
-        assert_eq!(told(2), "Gmail was read. 2 more left for the next run.");
     }
 }

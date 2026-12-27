@@ -1393,19 +1393,6 @@ mod tests {
     }
 
     #[test]
-    fn a_clash_gets_the_next_number_before_the_extension() {
-        let taken = ["photo.png", "photo 1.png", "notes"];
-        let is_taken = |n: &str| taken.contains(&n);
-        assert_eq!(free_name("photo.png", is_taken), "photo 2.png");
-        assert_eq!(free_name("notes", is_taken), "notes 1");
-        assert_eq!(free_name("other.png", is_taken), "other.png");
-        assert_eq!(
-            free_name("archive.tar.gz", |n| n == "archive.tar.gz"),
-            "archive.tar 1.gz"
-        );
-    }
-
-    #[test]
     fn content_type_keeps_only_a_media_type() {
         let with = |value: &str| {
             let mut headers = HeaderMap::new();

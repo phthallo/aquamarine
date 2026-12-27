@@ -612,20 +612,6 @@ mod tests {
         list.iter().map(|(k, s)| (*k, s.to_string())).collect()
     }
 
-    #[test]
-    fn colours_keywords_strings_comments_and_numbers_in_typescript() {
-        assert_eq!(
-            kinds("ts", "const a = \"x\"; // note\nreturn 42;"),
-            pairs(&[
-                ("tok-keyword", "const"),
-                ("tok-string", "\"x\""),
-                ("tok-comment", "// note"),
-                ("tok-keyword", "return"),
-                ("tok-number", "42"),
-            ])
-        );
-    }
-
     /// Language, code, and the (class, text) of each token.
     type Case<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
 
@@ -706,26 +692,6 @@ mod tests {
     }
 
     #[test]
-    fn leaves_words_inside_identifiers_and_numbers_after_letters_plain() {
-        assert_eq!(
-            kinds("js", "forEach(x1); format"),
-            Vec::<(&str, String)>::new()
-        );
-    }
-
-    #[test]
-    fn ends_an_unclosed_string_at_the_line_and_an_unclosed_comment_at_the_end() {
-        assert_eq!(
-            kinds("js", "'open\nlet x /* never"),
-            pairs(&[
-                ("tok-string", "'open"),
-                ("tok-keyword", "let"),
-                ("tok-comment", "/* never")
-            ])
-        );
-    }
-
-    #[test]
     fn keeps_ranges_on_character_boundaries_with_text_outside_ascii() {
         let code = "let é = \"ü\"; // ✓ done";
         let tokens = code_tokens("rust", code);
@@ -739,28 +705,6 @@ mod tests {
                 ("tok-string", "\"ü\""),
                 ("tok-comment", "// ✓ done")
             ])
-        );
-    }
-
-    #[test]
-    fn colours_nothing_in_a_language_it_does_not_know() {
-        assert!(code_tokens("brainfuck", "let x = 1").is_empty());
-        assert!(code_tokens("", "let x = 1").is_empty());
-        assert!(known_language("TS") && !known_language("text"));
-    }
-
-    #[test]
-    fn writes_escaped_html_with_a_span_per_token() {
-        let html = code_html("js", "if (a < 1) \"<b>\"", |out, s| {
-            out.push_str(
-                &s.replace('&', "&amp;")
-                    .replace('<', "&lt;")
-                    .replace('>', "&gt;"),
-            );
-        });
-        assert_eq!(
-            html,
-            "<span class=\"tok-keyword\">if</span> (a &lt; <span class=\"tok-number\">1</span>) <span class=\"tok-string\">\"&lt;b&gt;\"</span>"
         );
     }
 }

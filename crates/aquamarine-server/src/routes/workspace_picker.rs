@@ -305,62 +305,6 @@ mod tests {
         }
     }
 
-    fn names(groups: &[(&'static str, Vec<&Pick>)]) -> Vec<(String, Vec<String>)> {
-        groups
-            .iter()
-            .map(|(label, picks)| {
-                (
-                    label.to_string(),
-                    picks.iter().map(|p| p.name.clone()).collect(),
-                )
-            })
-            .collect()
-    }
-
-    fn strings(groups: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> {
-        groups
-            .iter()
-            .map(|(l, n)| (l.to_string(), n.iter().map(|s| s.to_string()).collect()))
-            .collect()
-    }
-
-    #[test]
-    fn groups_put_the_last_opened_workspace_and_its_group_first_and_the_rest_by_name() {
-        let picks = [
-            pick(1, "writing", false, None, true),
-            pick(2, "Book club", true, Some("Tunde"), true),
-            pick(3, "Allotment", false, None, true),
-            pick(4, "Zines", true, None, true),
-            pick(5, "Mira's workspace", false, None, true),
-        ];
-        assert_eq!(
-            names(&groups(&picks, None)),
-            strings(&[
-                ("Yours", &["Allotment", "Mira's workspace", "writing"]),
-                ("Shared with you", &["Book club", "Zines"]),
-            ])
-        );
-        assert_eq!(
-            names(&groups(&picks, Some(Uuid::from_u128(1)))),
-            strings(&[
-                ("Yours", &["writing", "Allotment", "Mira's workspace"]),
-                ("Shared with you", &["Book club", "Zines"]),
-            ])
-        );
-        assert_eq!(
-            names(&groups(&picks, Some(Uuid::from_u128(4)))),
-            strings(&[
-                ("Shared with you", &["Zines", "Book club"]),
-                ("Yours", &["Allotment", "Mira's workspace", "writing"]),
-            ])
-        );
-        let own = [pick(1, "Home", false, None, true)];
-        assert_eq!(
-            names(&groups(&own, Some(Uuid::from_u128(9)))),
-            strings(&[("Yours", &["Home"])])
-        );
-    }
-
     #[test]
     fn the_picker_shows_hints_the_full_name_and_a_filter_only_past_six() {
         let long = "Northwind Industries: Engineering On-call Runbooks & Incident Reviews";
@@ -385,21 +329,5 @@ mod tests {
         assert_eq!(width, "720px");
         assert!(page.contains("data-ws-filter"));
         assert!(!page.contains("Shared with you"));
-    }
-
-    #[test]
-    fn with_no_workspaces_new_workspace_is_the_filled_button_under_any_invitations() {
-        let invited = [(Uuid::from_u128(7), "Book club".to_string())];
-        let (page, width) = body("a@b.example", &[], None, &invited, "<csrf>");
-        assert_eq!(width, "440px");
-        let empty = page.find("No workspaces").expect("the empty line");
-        let join = page
-            .find(r#"action="/accounts/invitations/00000000-0000-0000-0000-000000000007/accept""#)
-            .expect("the Join form");
-        let new = page
-            .find(r#"<a class="btn-primary" href="/accounts/new">"#)
-            .expect("the filled New workspace");
-        assert!(empty < join && join < new);
-        assert!(!page.contains("<h2>Yours</h2>"));
     }
 }

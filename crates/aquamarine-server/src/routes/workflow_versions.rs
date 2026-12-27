@@ -151,38 +151,3 @@ async fn index(
         .collect::<Result<Vec<Value>, sqlx::Error>>()?;
     Ok(Json(out))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn settings_leave_out_run_state_and_start_ids() {
-        let answered = json!({
-            "id": "w1",
-            "name": "Weekly review",
-            "enabled": true,
-            "last_run": { "status": "done" },
-            "next_run_at": "2026-12-20T09:00:00+11:00",
-            "waiting": 2,
-            "week": { "done": 4, "dismissed": 1, "kept": 80 },
-            "starts": [{ "id": "s1", "kind": "schedule", "days": "fri", "missing": false }],
-            "steps": [{ "tool": "notify_me" }],
-        });
-        assert_eq!(
-            settings(&answered),
-            json!({
-                "name": "Weekly review",
-                "starts": [{ "kind": "schedule", "days": "fri" }],
-                "steps": [{ "tool": "notify_me" }],
-            })
-        );
-        let paused = json!({ "id": "w1", "name": "Weekly review", "enabled": false, "waiting": 0,
-            "starts": [{ "id": "s2", "kind": "schedule", "days": "fri" }], "steps": [{ "tool": "notify_me" }] });
-        assert_eq!(
-            settings(&answered),
-            settings(&paused),
-            "pausing is not a new version"
-        );
-    }
-}

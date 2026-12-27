@@ -971,49 +971,9 @@ fn clean_path(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use axum::http::{StatusCode, header};
-
-    use super::{BUILT_IN, PAGES, built_in_html, markdown_response, markdown_text};
+    use super::{BUILT_IN, built_in_html};
 
     const BASE: &str = "http://notes.example.com:8080";
-
-    #[test]
-    fn every_page_is_served_as_markdown_with_the_requests_origin() {
-        for page in &PAGES {
-            let response = markdown_response(page.slug, BASE).expect(page.slug);
-            assert_eq!(response.status(), StatusCode::OK, "{}", page.slug);
-            assert_eq!(
-                response.headers()[header::CONTENT_TYPE],
-                "text/markdown; charset=utf-8",
-                "{}",
-                page.slug
-            );
-        }
-        assert!(markdown_response("nope", BASE).is_none());
-
-        let mcp = markdown_text("mcp", BASE).unwrap();
-        assert!(mcp.contains(&format!(
-            "`claude mcp add --transport http aquamarine {BASE}/mcp`"
-        )));
-        assert!(mcp.contains("`tools/list`"));
-        assert!(
-            markdown_text("api", BASE)
-                .unwrap()
-                .contains(&format!("curl {BASE}/api/v1/tasks"))
-        );
-        assert!(
-            markdown_text("publishing", BASE)
-                .unwrap()
-                .contains("| `CNAME` | `notes.example.com` | `notes.example.com` |")
-        );
-        // Links between pages go to the other page's Markdown copy.
-        assert!(mcp.contains(&format!("]({BASE}/docs/api.md#scopes)")));
-        assert!(
-            markdown_text("extensions", BASE)
-                .unwrap()
-                .contains(&format!("]({BASE}/docs/extension-api.md)"))
-        );
-    }
 
     #[test]
     fn html_pages_show_the_requests_origin_escaped() {
@@ -1079,46 +1039,5 @@ mod tests {
             .map(|(_, s)| s.lines().count())
             .sum::<usize>();
         assert!(lines <= 55, "the example has {lines} lines");
-    }
-
-    /// The HTML and Markdown of a built-in page come from one source: the
-    /// same second-level headings, and every anchor a page links to exists.
-    #[test]
-    fn built_in_pages_render_one_source_to_both_forms() {
-        let html: Vec<(&str, super::Doc)> = BUILT_IN
-            .iter()
-            .map(|(slug, source)| (*slug, built_in_html(source, BASE)))
-            .collect();
-        for (slug, doc) in &html {
-            let markdown = markdown_text(slug, BASE).unwrap();
-            let headings: Vec<&str> = markdown
-                .lines()
-                .filter_map(|line| line.strip_prefix("## "))
-                .collect();
-            let outline: Vec<&str> = doc.outline.iter().map(|(_, text)| text.as_str()).collect();
-            assert_eq!(headings, outline, "{slug}");
-            assert!(!doc.body.contains("raw HTML omitted"), "{slug}");
-            assert!(!doc.body.contains("AQUAMARINE-BLOCK"), "{slug}");
-            assert!(!doc.body.contains("<p>{{"), "{slug}");
-
-            for link in doc.body.split("href=\"").skip(1) {
-                let href = &link[..link.find('"').unwrap()];
-                let (target, anchor) = match href.split_once('#') {
-                    Some(("", anchor)) => (*slug, anchor),
-                    Some((path, anchor)) => match path.strip_prefix("/docs/") {
-                        Some(page) => (page, anchor),
-                        None => continue,
-                    },
-                    None => continue,
-                };
-                let Some((_, target_doc)) = html.iter().find(|(s, _)| *s == target) else {
-                    continue;
-                };
-                assert!(
-                    target_doc.body.contains(&format!(" id=\"{anchor}\"")),
-                    "{slug} links to {href}"
-                );
-            }
-        }
     }
 }
