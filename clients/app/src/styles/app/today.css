@@ -181,7 +181,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tl-done-word { display: none; }
   .tl-main > .tl::before, .tl-main > .tl > .tl-row::after, .tl-main > .tl > .tl-band, .tl-main > .tl > .tl-hour { display: none; }
   .tl-main > .tl > :is(.ai-pending, .tl-earlier, .done, .missed) { display: none; }
-  .tl-main > .tl:has(> .now) > .tl-free, .tl-main > .tl > .tl-free:not(:has(> button)), .tl-main > .tl > .tl-free:has(> button) ~ .tl-free { display: none; }
+  .tl-main > .tl:has(> .now:not(.tl-running)) > .tl-free, .tl-main > .tl > .tl-free:not(:has(> button)), .tl-main > .tl > .tl-free:has(> button) ~ .tl-free { display: none; }
   .tl-main > .tl > .tl-free > .tl-gap { grid-column: 1 / -1; padding-left: 0; }
   .tl-main > .tl > .tl-free > time:empty { display: none; }
   .tl-main > .tl > .tl-free > time:empty ~ .tl-fold { grid-column: 1 / -1; margin-left: 0; }
@@ -258,6 +258,11 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-meta { color: var(--ink-2); font-size: var(--text-xs); }
 .tl-now .tl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: var(--text-sm); }
 .tl-now-when { display: none; color: var(--accent-text); font-size: var(--text-sm); }
+/* The event going on now: the Now card's size with an event's tint, and no accent. */
+.tl-running > .tl-now { background: var(--surface); box-shadow: none; }
+.tl-running small { font-size: inherit; }
+.tl-row.tl-running :is(time, .tl-now-when) { color: var(--ink-2); }
+.tl-row.tl-running > i { border-color: var(--c, var(--ink-3)); background: var(--c, var(--ink-3)); }
 /* On a phone the Now card takes the full width and carries its own time. */
 @container (width < 560px) {
   .tl-row.now { grid-template-columns: minmax(0, 1fr); }
