@@ -44,6 +44,7 @@ mod public_form;
 mod push;
 pub mod queue;
 mod recurrence;
+mod recurring_watch;
 mod reminders;
 mod reports;
 mod routes;

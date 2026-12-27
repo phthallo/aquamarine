@@ -93,6 +93,7 @@ A right click on a row offers what the row does: "Open", its own buttons, "Undo"
   - `settings/encryption`, `settings/workspace` and `settings/extensions` open that section of Settings. The notification a member gets when another member gives a workflow a key copy uses the first ([workflows](../workflows.md#key-copies)).
   - `settings/connections` (a failed sync) opens Settings > Integrations.
   - any other address beginning with `settings` opens Settings (the root, whatever follows).
+  - `server-stats` (a recurring job of the server) opens Server stats.
   - `today`, `tasks`, `agents` or `activity` (a workflow's "Notify me") open that screen. `inbox` opens the Tasks list view filtered to the status "Unscheduled".
   - any other address opens nothing: the row is plain text, and "Mark read" marks it.
   Following a row also closes the popover and the sidebar drawer.
@@ -131,6 +132,23 @@ Push needs `AQUAMARINE_VAPID_PRIVATE_KEY` (a key) and `AQUAMARINE_VAPID_SUBJECT`
 | Desktop app, or another browser with no notifications | No row. |
 
 Picking a reminder asks for leave too, but does not turn a switch that is off back on. While it is off, the device shows no system notifications, from push or from a sync.
+
+### Notices for operators
+
+The people who run the server (`AQUAMARINE_OPERATOR_EMAILS`) get a notification of the kind `recurring_job` when one of the server's recurring jobs stops working, and one when it works again. Each comes once, in the workspace the operator joined first, and quiet hours and digests don't hold it. It is in the list only and opens Server stats.
+
+| When | Title |
+|---|---|
+| A daily job stopped | "The daily clean-up hasn't worked since 24 December", with the year when it isn't this one |
+| A job that runs more often stopped | "The sending of reminders hasn't worked since 24 December at 14:05", in the workspace's time zone and format |
+| It has not worked since the server first saw it | "since at least" in place of "since" |
+| It works again | "The daily clean-up works again" |
+| Several jobs stopped in one check, which runs each minute | "5 recurring jobs have stopped" |
+| Several jobs work again in one check | "5 recurring jobs work again" |
+
+A job has stopped when the server has run for two of the job's intervals plus the time one run may take, and at least an hour, without a success. Time in which the server was down doesn't count. While the server or its database is down, no notice comes. A server older than this rule doesn't record that a job worked. If one runs beside a newer server for an hour or more, a notice can come although the jobs work; the few seconds of a normal update cause none.
+
+Server stats lists the jobs under "Recurring jobs", those that stopped first, each with "Last worked 5 min ago" or "No success recorded yet", and "Stopped" beside one that stopped. When the last try of a stopped job failed, its line goes on with "last try ended with an error", "last try took too long", "last try crashed" or "last try was cut off when the server stopped". A job that only starts other work is named so, such as "Start of the daily reports"; whether each mail or sync then worked isn't checked.
 
 ### Which events alert
 
@@ -278,6 +296,7 @@ Design: options compared were (A) a switch for each that shows its times only wh
 - **Not confirmed:** which browsers report an ended subscription to the app (`pushsubscriptionchange`). When one doesn't, the server has deleted the address and the browser still counts as subscribed, so neither push nor a sync shows a system notification until the app next starts or switches workspace.
 - **Not confirmed:** push in the Android app, which was compiled but not run on a real device: registering through Google Play services and through a UnifiedPush app, a push with the app closed and while the phone sleeps, a tap, and the release build. Google's documentation does not say that it treats a push the server marks urgent as high priority; a normal one can wait until the phone wakes.
 - **Not confirmed:** whether the palette entry works while the drawer is closed.
+- Kept tests of the notices for operators: contract cases `recurring/operators-are-told-once`, `recurring/downtime-and-clocks-raise-nothing`, `recurring/failures-keep-only-their-kind`, `recurring/without-operators-only-the-log-says-so` and `recurring/locks-of-another-server-hold-nothing`; `clients/app/test/server_stats.test.tsx` "lists those that stopped first, with the last success and how the last try failed" and "shows the numbers of an older server, which sends no jobs".
 - Kept tests: `clients/app/test/notifications.test.tsx` "maps the Rails paths notifications carry to client routes"; "opens news from Waiting on a click, which marks it read and moves it to Changes at its own time"; "keeps a review and a question under Waiting with their buttons after Mark all read, which moves only the news"; "shows a notification with nowhere to go as text with its own Mark read"; "keeps extension updates out of Waiting: one line under Changes, which opens to each extension's latest and marks them read"; "moves a workflow with two read reviews to Changes when a sync says that nothing is left, though the older one still says it waits"; "gives Changes one line for each run and one a day for a client's saves, folds its calls of one kind into a line that opens to each with its Undo, and leaves out the member's own and sent notifications"; "asks whether a workflow may save without asking as a question under Waiting, with Undo on either answer, and takes one answer at a time"; "undoes a run's changes from its line under Changes, which keeps the focus, says only what the server undid, and lists what a sync brings". A read notification waits until it is dealt with: "workflow-notices/read-ones-wait-until-dealt-with" (`workflow_notices.rs`). An offer of Auto is not counted as a change to review: "workflow-notices/auto-offer-is-not-a-change" (`workflow_notices.rs`). Contract cases (`crates/aquamarine-contract/tests/cases/focus.rs`): "focus/notifications", "focus/notifications-per-member"; (`notifications.rs`): "notifications/quiet-hours-hold-per-member", "notifications/digest-bundles-held-ones", "notifications/event-reminders-once-and-sealed-untitled", "notifications/event-reminder-follows-its-event", "notifications/task-reminder-follows-its-task", "notifications/held-task-reminder-alerts-after-reopening", "notifications/task-reopened-after-its-start-is-listed-quietly", "notifications/focus-and-meetings-hold-until-they-end", "notifications/limited-run-and-weekly-report-marked-read"; (`tasks.rs`): "tasks/reminder-once-for-each-time", "tasks/reminder-unsent-is-sent-later". Hold, release and digest times, with time zones and daylight saving changes, are unit tests in `crates/aquamarine-server/src/routes/notifications.rs`; the event reminder window and sealed titles in `src/reminders.rs`. `clients/app/test/reminder_alerts.test.ts` covers which kinds show as system notifications, `test/platform.test.ts` a click on one that the desktop app or a browser tab showed from a sync, `test/web_push.test.tsx` the browser's subscription and the "On this device" row, `test/android_push.test.ts` when the Android app registers, clears and unregisters, `NoticeTest.kt` (`clients/app/src-tauri/gen/android/app/src/test`, not run by CI) what the Android app accepts from a push, `test/sw_push.test.ts` what the service worker shows for a push, opens on a click and tells the app when a subscription ends, and `test/live.test.ts` which windows keep the live connection while hidden. The offline read test, "runs a focus session and marks notifications offline, sending the session with its own times once back" (`clients/app/test/store.test.js`), is listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification).
 
 Verified against Aquamarine commit `6c315384fef594289cca550de73c06ae8aa2e824`.

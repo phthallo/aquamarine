@@ -40,6 +40,9 @@ describe("follow", () => {
     // A workflow's "Notify me".
     expect(follow(nav, "/a1/activity")).toBe(true);
     expect(nav.go).toHaveBeenLastCalledWith("activity");
+    // A recurring_job notification, for the operators.
+    expect(follow(nav, "/a1/server-stats")).toBe(true);
+    expect(nav.go).toHaveBeenLastCalledWith("server-stats");
     expect(follow(nav, "/a1/pages/p1")).toBe(true);
     expect(nav.go).toHaveBeenLastCalledWith("page/p1");
     expect(follow(nav, "/a1/tasks/t1")).toBe(true);

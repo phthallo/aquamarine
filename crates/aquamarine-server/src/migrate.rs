@@ -672,6 +672,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "20261226210000",
         include_str!("../migrations/20261226210000_create_record_merges.sql"),
     ),
+    (
+        "20261226220000",
+        include_str!("../migrations/20261226220000_create_queue_recurring_tasks.sql"),
+    ),
 ];
 
 /// Any key for `pg_advisory_xact_lock`, so two processes starting together

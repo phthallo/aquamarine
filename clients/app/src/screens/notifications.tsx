@@ -41,7 +41,7 @@ function target(path: string | null | undefined): ((nav: Go) => void) | null {
   if (rest === "settings/encryption" || rest === "settings/workspace" || rest === "settings/extensions") return (nav) => nav.go(rest);
   if (rest === "settings/connections") return (nav) => nav.go("settings/integrations");
   if (rest.startsWith("settings")) return (nav) => nav.go("settings");
-  if (["today", "tasks", "inbox", "workflows?tab=agents", "activity"].includes(rest)) return (nav) => nav.go(rest);
+  if (["today", "tasks", "inbox", "workflows?tab=agents", "activity", "server-stats"].includes(rest)) return (nav) => nav.go(rest);
   return null;
 }
 

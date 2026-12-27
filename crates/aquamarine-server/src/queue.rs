@@ -26,7 +26,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use tokio::sync::{Notify, Semaphore, watch};
 use uuid::Uuid;
 
-use crate::{jobs, site, time};
+use crate::{jobs, recurring_watch, site, time};
 
 /// Solid Queue's worker `threads: 3` (config/queue.yml).
 const THREADS: usize = 3;
@@ -182,8 +182,8 @@ pub struct Worker {
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
-/// Starts the worker, its heartbeat, the stale-claim sweep and the
-/// recurring schedule for this environment.
+/// Starts the worker, its heartbeat, the stale-claim sweep, and the
+/// recurring schedule for this environment with the check that it works.
 pub fn start(pool: PgPool) -> Worker {
     let id = Uuid::new_v4();
     let (stop, stopped) = watch::channel(false);
@@ -193,6 +193,11 @@ pub fn start(pool: PgPool) -> Worker {
         tokio::spawn(heartbeat(pool.clone(), id, stopped.clone())),
         tokio::spawn(maintain(pool.clone(), stopped.clone())),
         tokio::spawn(schedule(
+            pool.clone(),
+            recurring(&site::environment()),
+            stopped.clone(),
+        )),
+        tokio::spawn(recurring_watch::watch(
             pool.clone(),
             recurring(&site::environment()),
             stopped,
@@ -328,34 +333,49 @@ async fn claim(pool: &PgPool, me: Uuid) -> Result<Option<Claimed>, sqlx::Error> 
     .transpose()
 }
 
+/// Runs `job` for at most `limit`. The second answer is what a failure is
+/// stored as for a recurring job (`recurring_watch::failed`).
+async fn attempt(
+    limit: Duration,
+    job: impl Future<Output = Result<(), Failure>> + Send + 'static,
+) -> (Result<(), Failure>, &'static str) {
+    let task = tokio::spawn(job);
+    let abort = task.abort_handle();
+    match tokio::time::timeout(limit, task).await {
+        Ok(Ok(outcome)) => (outcome, "error"),
+        Ok(Err(_)) => (Err(Failure::Fail("the job panicked".into())), "panic"),
+        Err(_) => {
+            // Dropping the handle would leave the job running.
+            abort.abort();
+            let error = format!("the job ran longer than {} seconds", limit.as_secs());
+            (Err(Failure::Retry(error)), "timeout")
+        }
+    }
+}
+
 async fn run(pool: &PgPool, me: Uuid, job: Claimed) {
-    let outcome = {
+    let (outcome, failure) = {
         let pool = pool.clone();
         let kind = job.kind.clone();
         let args = job.args.clone();
         let limit = jobs::timeout(&kind);
-        let task = tokio::spawn(async move { jobs::perform(&pool, &kind, args).await });
-        let abort = task.abort_handle();
-        match tokio::time::timeout(limit, task).await {
-            Ok(joined) => joined.unwrap_or_else(|_| Err(Failure::Fail("the job panicked".into()))),
-            Err(_) => {
-                // Dropping the handle would leave the job running.
-                abort.abort();
-                Err(Failure::Retry(format!(
-                    "the job ran longer than {} seconds",
-                    limit.as_secs()
-                )))
-            }
-        }
+        attempt(
+            limit,
+            async move { jobs::perform(&pool, &kind, args).await },
+        )
+        .await
     };
     let now = time::now();
     let saved = match &outcome {
-        Ok(()) => sqlx::query("DELETE FROM queue_jobs WHERE id = $1 AND claimed_by = $2")
-            .bind(job.id)
-            .bind(me)
-            .execute(pool)
-            .await
-            .map(|_| ()),
+        Ok(()) => {
+            recurring_watch::succeeded(pool, &job.kind).await;
+            sqlx::query("DELETE FROM queue_jobs WHERE id = $1 AND claimed_by = $2")
+                .bind(job.id)
+                .bind(me)
+                .execute(pool)
+                .await
+                .map(|_| ())
+        }
         Err(Failure::Retry(error)) if job.attempts < job.max_attempts => {
             let delay = retry_delay(u32::try_from(job.attempts).unwrap_or(1));
             let run_at = now + TimeDelta::from_std(delay).unwrap_or(TimeDelta::seconds(2));
@@ -384,6 +404,7 @@ async fn run(pool: &PgPool, me: Uuid, job: Claimed) {
             .bind(error)
             .execute(pool)
             .await;
+            recurring_watch::failed(pool, &job.kind, now, failure).await;
             if failed.as_ref().is_ok_and(|done| done.rows_affected() > 0) {
                 jobs::discarded(pool, &job.kind, &job.args).await;
             }
@@ -460,7 +481,7 @@ async fn sweep(pool: &PgPool) -> Result<(), sqlx::Error> {
 /// A recurring schedule from config/recurring.yml, in UTC (Rails'
 /// `config.time_zone`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Every {
+pub(crate) enum Every {
     /// "every N minutes": on the minutes divisible by N.
     Minutes(u32),
     /// "every hour at minute M".
@@ -489,36 +510,97 @@ impl Every {
             slot += TimeDelta::minutes(1);
         }
     }
+
+    pub(crate) fn interval(self) -> TimeDelta {
+        match self {
+            Every::Minutes(n) => TimeDelta::minutes(n.into()),
+            Every::HourAt(_) => TimeDelta::hours(1),
+            Every::DayAt(_) => TimeDelta::days(1),
+        }
+    }
 }
 
 /// How a recurring job's `slot` argument is written, in UTC.
 pub(crate) const SLOT_FORMAT: &str = "%Y-%m-%dT%H:%M:%SZ";
 
-struct Recurring {
+pub(crate) struct Recurring {
     task: &'static str,
-    kind: &'static str,
-    every: Every,
+    /// Its name for the operators, which also reads after "The".
+    pub(crate) name: &'static str,
+    pub(crate) kind: &'static str,
+    pub(crate) every: Every,
 }
 
 /// config/recurring.yml and, last, the start of due workflows: production
 /// runs every task, development the five-minute one, test none.
-fn recurring(environment: &str) -> Vec<Recurring> {
+pub(crate) fn recurring(environment: &str) -> Vec<Recurring> {
     let all = [
-        ("sync_connections", jobs::SYNC_ALL, Every::Minutes(5)),
+        (
+            "sync_connections",
+            "Start of syncs with connected services",
+            jobs::SYNC_ALL,
+            Every::Minutes(5),
+        ),
         (
             "daily_reports",
+            "Start of the daily reports",
             jobs::DAILY_REPORT,
             Every::Minutes(crate::reports::DAILY_EVERY_MINUTES),
         ),
-        ("weekly_reports", jobs::WEEKLY_REPORT, Every::HourAt(10)),
-        ("cleanup", jobs::SESSION_CLEANUP, Every::DayAt(3)),
-        ("instance_stats", jobs::INSTANCE_STATS, Every::DayAt(0)),
-        ("workflows", jobs::WORKFLOWS_DUE, Every::Minutes(1)),
-        ("reminders", jobs::REMINDERS_DUE, Every::Minutes(1)),
-        ("focus_extend", jobs::FOCUS_EXTEND_DUE, Every::Minutes(1)),
-        ("agent_pending", jobs::HELD_DUE, Every::Minutes(1)),
-        ("agents_weekly", jobs::AGENTS_WEEKLY, Every::Minutes(15)),
-        ("browser_tasks", jobs::BROWSER_DUE, Every::Minutes(1)),
+        (
+            "weekly_reports",
+            "Start of the weekly reports",
+            jobs::WEEKLY_REPORT,
+            Every::HourAt(10),
+        ),
+        (
+            "cleanup",
+            "Daily clean-up",
+            jobs::SESSION_CLEANUP,
+            Every::DayAt(3),
+        ),
+        (
+            "instance_stats",
+            "Daily count for server stats",
+            jobs::INSTANCE_STATS,
+            Every::DayAt(0),
+        ),
+        (
+            "workflows",
+            "Start of scheduled workflows",
+            jobs::WORKFLOWS_DUE,
+            Every::Minutes(1),
+        ),
+        (
+            "reminders",
+            "Sending of reminders",
+            jobs::REMINDERS_DUE,
+            Every::Minutes(1),
+        ),
+        (
+            "focus_extend",
+            "Extra time for focus sessions",
+            jobs::FOCUS_EXTEND_DUE,
+            Every::Minutes(1),
+        ),
+        (
+            "agent_pending",
+            "Saving of agents' waiting changes",
+            jobs::HELD_DUE,
+            Every::Minutes(1),
+        ),
+        (
+            "agents_weekly",
+            "Weekly report on agents",
+            jobs::AGENTS_WEEKLY,
+            Every::Minutes(15),
+        ),
+        (
+            "browser_tasks",
+            "Time limit for browser tasks",
+            jobs::BROWSER_DUE,
+            Every::Minutes(1),
+        ),
     ];
     let count = match environment {
         "production" => all.len(),
@@ -527,7 +609,12 @@ fn recurring(environment: &str) -> Vec<Recurring> {
     };
     all.into_iter()
         .take(count)
-        .map(|(task, kind, every)| Recurring { task, kind, every })
+        .map(|(task, name, kind, every)| Recurring {
+            task,
+            name,
+            kind,
+            every,
+        })
         .collect()
 }
 
@@ -592,6 +679,19 @@ async fn enqueue_slot(
 mod tests {
     use super::*;
     use chrono::NaiveDate;
+
+    #[tokio::test]
+    async fn a_failed_job_is_stored_with_how_it_failed() {
+        let long = Duration::from_secs(60);
+        let error = attempt(long, async { Err(Failure::Fail("no".into())) }).await;
+        assert_eq!(error.1, "error");
+        let panicked = attempt(long, async { panic!("a job that panics") }).await;
+        assert!(panicked.0.is_err());
+        assert_eq!(panicked.1, "panic");
+        let late = attempt(Duration::from_millis(1), std::future::pending()).await;
+        assert!(late.0.is_err());
+        assert_eq!(late.1, "timeout");
+    }
 
     fn at(h: u32, m: u32, s: u32) -> NaiveDateTime {
         NaiveDate::from_ymd_opt(2026, 11, 14)
