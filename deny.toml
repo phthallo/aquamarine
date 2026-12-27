@@ -11,6 +11,7 @@ ignore = [
   { id = "RUSTSEC-2023-0071", reason = "rsa via webauthn-rs-core: no release builds on rsa 0.10.0, and the server only verifies RSA signatures with public keys" },
   { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained with no known vulnerability, and has no maintained drop-in replacement" },
   { id = "RUSTSEC-2026-0555", reason = "chrono-tz is unmaintained with no known vulnerability, and has no maintained drop-in replacement" },
+  { id = "RUSTSEC-2026-0724", reason = "zbus 5 via the desktop shell's notification, opener and single-instance plugins, which have no release on 6.9: another program of the same user can end the session bus connection" },
 ]
 
 [licenses]

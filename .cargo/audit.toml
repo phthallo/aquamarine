@@ -10,4 +10,6 @@ ignore = [
   # chrono and chrono-tz: unmaintained with no known vulnerability, and no maintained drop-in replacement.
   "RUSTSEC-2026-0543",
   "RUSTSEC-2026-0555",
+  # zbus 5 via the desktop shell's notification, opener and single-instance plugins, which have no release on 6.9: another program of the same user can end the session bus connection.
+  "RUSTSEC-2026-0724",
 ]
