@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createRenderEffect, createResource, createSignal, createUniqueId, For, Index, type JSX, lazy, on, onCleanup, onMount, Show, Suspense, type Signal } from "solid-js";
 import { ArrowRight, Camera, Check, ChevronDown, ImagePlus, MessageSquare, Paperclip, Plus, X } from "lucide-solid";
 import { withKeys } from "../shortcuts";
-import { busyLine, groupActions, isSentNotification, sentText } from "../ai_session";
+import { addLine, draftOf, hasDraft } from "../ai_drafts";
+import { busyLine, groupActions, isSentNotification, sentText, statusNow } from "../ai_session";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -39,8 +40,9 @@ import { sealedNotes, TextSent } from "./text_sent";
 import { foundNotes } from "../found_notes";
 import { personKey } from "../suggest_setting";
 import { laterDismissed, laterKey, setQuestionToShow, trayAnswering } from "../needs";
+import { CARD, holderOf, questionKey } from "../one_place";
 import { replyInTray, restoreReplies, sendAnswer, sendReply, stopReplying, trayReplying } from "../unsent_replies";
-import { addLine, joinDraft, newTrayDraft, trayFor, type TrayDraft } from "../tray_draft";
+import { joinDraft, newTrayDraft, trayFor, type TrayDraft } from "../tray_draft";
 
 // Imported when an answer shows: the home page draws this tray, and must not
 // load the AI bar with it.
@@ -80,8 +82,6 @@ export function DayTray(props: {
   // Turns the box to answering a question: its words go to `send`, which
   // resolves false to keep them in the box.
   answer?: TrayAnswer | null | undefined;
-  // The questions whose cards Needs you shows beside this tray.
-  asked?: readonly string[] | undefined;
   // The day's draft, shared by the trays of the same person and workspace.
   // Without one the box keeps its words only while it is on screen.
   draft?: TrayDraft;
@@ -160,14 +160,14 @@ export function DayTray(props: {
   };
   const reply = () => replyOf(last());
   // A question whose card shows beside the note is answered there.
-  const leadOf = (run: AiRun): (() => void) | undefined => (run.question && props.asked?.includes(run.id) ? () => { setQuestionToShow(run.id); } : undefined);
+  const leadOf = (run: AiRun): (() => void) | undefined => (run.question && holderOf(questionKey(run.id))?.rank === CARD ? () => { setQuestionToShow(run.id); } : undefined);
   // `m`: the message that `run` answers.
   const replyFor = (m: () => CaptureMessage, run: () => AiRun) => (
     <>
       <Show when={run().status === "running" && !m().error}><span aria-label="Working">…</span></Show>
       <Show when={run().status === "failed"}><span class="error">{run().error || (m().chip ? UNREAD : "The AI couldn't finish. Your words are in today's note.")}</span></Show>
       <Answer store={props.store} nav={props.nav} route={props.route || (() => "today")} run={run()} latest={!passed(m()) && run().status !== "running"}
-        send={(value) => void attempt(() => sendAnswer(props.store, run(), value))} other={() => replyInTray(props.store, run(), run().question!.text)} brief whole lead={leadOf(run())} />
+        send={(value) => void attempt(() => sendAnswer(props.store, run(), value))} other={() => replyInTray(props.store, run(), run().question!.text)} brief whole />
     </>
   );
   // Each reply after an entry's first answer, and what the AI said to it.
@@ -234,7 +234,7 @@ export function DayTray(props: {
     if (run.status === "failed") return { text: "Not finished", error: true };
     const latest = run.actions.map((a) => store().ai.latest(a));
     const actions = latest.filter((a) => !isSentNotification(a));
-    const count = (status: string) => actions.filter((a) => a.status === status).length;
+    const count = (status: string) => actions.filter((a) => statusNow(store(), a) === status).length;
     const proposed = count("proposed"), applied = count("applied");
     if (proposed) return { text: `${proposed} to review` };
     if (applied) return { text: applied === 1 ? "1 change" : `${applied} changes` };
@@ -314,6 +314,14 @@ export function DayTray(props: {
   const hideAnswer = () => box().answerIn[1]((shown) => (shown === me ? null : shown));
   // Asking about a record shows what it is, and what is sent of it, before the first answer.
   const cardShown = createMemo(() => aiOn() && (answerShown() || (!anchoredAsk() && asking() && !!store().ai.thread.label)));
+  // Words typed in its floating card, before the window got narrow.
+  createEffect(() => {
+    const id = cardShown() && boxThread()?.id;
+    if (!id || !hasDraft(id)) return;
+    const [words, setWords] = draftOf(id);
+    box().text[1]((text) => addLine(text, words()));
+    setWords("");
+  });
   // Closes the conversation, so the next question starts another. A narrow
   // window's box always has a thread, so it gets a new one.
   const leaveAsk = () => {
@@ -741,7 +749,7 @@ export function DayTray(props: {
       <Show when={isToday()}><CaptureConsent store={props.store} focusBox={() => input?.focus()} /><LinksConsent store={props.store} focusBox={() => input?.focus()} /></Show>
       <Show when={!archived()} fallback={<p class="tray-archived muted">This note is archived.</p>}>
         <Show when={cardShown()}>
-          <AnswerCard store={props.store} nav={props.nav} route={props.route ?? (() => "today")} thread={boxThread() ?? props.store.ai.thread} lead={leadOf} onNew={() => { hideAnswer(); setAskMode(true); }} onClose={leaveAsk} onOpen={(id) => { hideAnswer(); setAskMode(false); props.nav.aiThread?.(id); }} focusBox={() => input?.focus()} line={!!sealedText() && !boxAsks()} said={!!sealedText()} typed={!!draft().trim()} />
+          <AnswerCard store={props.store} nav={props.nav} route={props.route ?? (() => "today")} thread={boxThread() ?? props.store.ai.thread} onNew={() => { hideAnswer(); setAskMode(true); }} onClose={leaveAsk} onOpen={(id) => { hideAnswer(); setAskMode(false); props.nav.aiThread?.(id); }} focusBox={() => input?.focus()} line={!!sealedText() && !boxAsks()} said={!!sealedText()} typed={!!draft().trim()} />
         </Show>
         <TextSent id={sentId} shown={boxLine()} />
         {/* Its own Suspense, or the screen and the box's focus go while the line's code loads. */}

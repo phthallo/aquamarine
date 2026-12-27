@@ -12,15 +12,17 @@ import { useStore } from "../solid";
 import { render } from "../markdown_render";
 import { proseDates } from "../note_links";
 import { fmtDay, noteTitle } from "../format";
-import { blocksOf, countLabel, doneLabel, groupActions, isDraftAction, isSentNotification, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
-import { BulkStatus, isDrawn, marks, revealOnScreen, showChange } from "./ai_inline";
+import { blocksOf, doneLabel, groupActions, groupLabel, isDraftAction, isSentNotification, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
+import { BulkStatus, marks, showChange } from "./ai_inline";
+import { createPlace, PlaceProvider, questionKey, TALK } from "../one_place";
+import { Leads, QuestionLead } from "../one_place_links";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { bulkWithUndo, Decide, heldReason, ProposalRow, TimePassed } from "~/ui/proposal-row";
 import { ChangeSet } from "~/ui/change-set";
-import { NARROW, useBox, useMedia } from "~/ui/responsive";
+import { NARROW, useMedia } from "~/ui/responsive";
 import { todayOf } from "../needs";
-import type { RefKey } from "../ai_refs";
+import { saysDay, type RefKey } from "../ai_refs";
 import { placedViews } from "../extensions/placed";
 import { ActionArgs, hasDetails, isTask, taskText } from "./ai_args";
 import { changeDetail } from "../change_detail";
@@ -65,7 +67,9 @@ function partLabel(part: ContextPart, context: AiContext, store: Store): string 
 // part off or back on.
 export function ContextChips(props: { store: Store; context: AiContext; off: ReadonlySet<ContextPart>; toggle: (part: ContextPart) => void }) {
   const store = useStore(props.store);
+  // One chip for each thing: a day's own words go with the day.
   const parts = () => PARTS.flatMap((part) => {
+    if (part === "selection" && saysDay(props.context)) return [];
     const label = partLabel(part, props.context, store());
     return label ? [{ part, label }] : [];
   });
@@ -121,8 +125,11 @@ function argsHeading(action: AiAction) {
 // `retry` and `workflow` as in `RunFailure`.
 export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => void; store?: Store; when?: string; detail?: JSX.Element; bare?: boolean; retry?: (() => void) | undefined; workflow?: string }) {
   const session = props.store && !props.onUndo ? useStore(props.store) : undefined;
+  const [el, setEl] = createSignal<HTMLElement>();
+  const place = createPlace(TALK, el, () => (session ? props.run.actions.map((a) => session().ai.latest(a)).filter((a) => a.status === "proposed").map((a) => a.id) : []));
   return (
-    <div class="ai-run">
+    <div class="ai-run" ref={setEl}>
+      <PlaceProvider value={place}>
       <Show when={!props.bare}>
         <Show when={props.when} fallback={<p class="ai-prompt">{props.run.prompt}</p>}><p class="ai-run-when">{props.when}</p></Show>
       </Show>
@@ -163,6 +170,7 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
           }}</For>
         </ul>
       </Show>
+      </PlaceProvider>
     </div>
   );
 }
@@ -323,51 +331,26 @@ function GroupRow(props: GroupProps) {
   const applied = () => actions().filter((a) => a.status === "applied");
   const running = () => !!store().ai.bulks.get(props.group.key)?.running;
   const done = () => (!proposed().length && applied().length === actions().length ? doneLabel(props.group.label) : null);
-  // Whether the screen shows every waiting change in place, and on which
-  // side of the group: the group is then one link to those rows instead of
-  // a second copy of them and their buttons.
-  const [inPlace, setInPlace] = createSignal<"above" | "below" | "beside" | null>(null);
   const [groupEl, setGroupEl] = createSignal<HTMLDivElement>();
-  const box = useBox(groupEl);
-  // Not in a folded card, whose side is worked out once it opens.
-  const drawn = createMemo(() => box().height > 0);
-  const measure = (waiting: AiAction[], sizes: ResizeObserver | null) => {
-    const content = document.querySelector(".content");
-    // The answer card sits inside the page under the composer, so its own
-    // copies of the rows are left out.
-    const rows = content && waiting.length ? waiting.map((a) => [...content.querySelectorAll<HTMLElement>(`[data-ai-action="${a.id}"]`)].find((r) => !r.closest("[data-ai-ui]"))) : [];
-    // A row is hidden or shown again as its tile changes size.
-    for (const r of rows) if (r) sizes?.observe(r);
-    if (!rows.length || rows.some((r) => !r || !isDrawn(r))) return setInPlace(null);
-    const row = rows[0]!.getBoundingClientRect(), own = groupEl()?.getBoundingClientRect();
-    if (!own?.height) return setInPlace((side) => side ?? "below");
-    if (row.right <= own.left || row.left >= own.right) return setInPlace("beside");
-    setInPlace(row.top + row.height / 2 < own.top + own.height / 2 ? "above" : "below");
-  };
-  createEffect(on([props.route, proposed, drawn], ([, waiting]) => {
-    let frame = requestAnimationFrame(() => measure(waiting, sizes));
-    const again = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => measure(waiting, sizes)); };
-    const sizes = typeof ResizeObserver === "function" ? new ResizeObserver(again) : null;
-    document.addEventListener("scroll", again, true);
-    onCleanup(() => { sizes?.disconnect(); cancelAnimationFrame(frame); document.removeEventListener("scroll", again, true); });
-  }));
+  const place = createPlace(TALK, groupEl, () => proposed().map((a) => a.id));
+  // The changes that a row or a card on this screen decides are links to it,
+  // in place of a second copy of them and their buttons.
+  const there = createMemo(() => proposed().filter((a) => place.elsewhere(a.id)));
+  const allThere = () => there().length > 0 && there().length === proposed().length;
+  const here = createMemo(() => (there().length ? actions().filter((a) => !there().includes(a)) : actions()));
+  const label = () => (there().length ? groupLabel(here()) : props.group.label);
   const saving: Saving = new Set();
   const bulk = (list: AiAction[], verb: Verb) => bulkWithUndo(props.store, props.group.key, list, verb, false, () => Promise.all(saving));
   const item = (a: AiAction, tick: JSX.Element | null = null) => (
-    <Item store={props.store} nav={props.nav} action={a} alone={props.group.actions.length === 1} saving={saving} detail={detail(a)} icons={!!props.narrow} headSaysDone={!!done()?.endsWith(pastOf(a))} tick={tick} />
+    <Item store={props.store} nav={props.nav} action={a} alone={here().length === 1} saving={saving} detail={detail(a)} icons={!!props.narrow} headSaysDone={!!done()?.endsWith(pastOf(a))} tick={tick} />
   );
   return (
     <div class="ai-group" ref={setGroupEl} data-settled={proposed().length ? undefined : ""} {...(props.group.actions.length === 1 ? marks(actions()[0]) : {})}>
-      <Show when={inPlace()}>{(where) => (
-        <div class="ai-group-head">
-          <Button variant="ghost" size="sm" class="ai-to-rows" onClick={() => revealOnScreen(proposed()[0])}>{where() === "beside" ? `Show ${countLabel(proposed())}` : `${countLabel(proposed())} ${where()}`}</Button>
-          <Show when={applied().length}><span class="ai-applied">{applied().length} {pastOfAll(applied())}</span></Show>
-        </div>
-      )}</Show>
-      <Show when={!inPlace() && props.group.actions.length > 1}>
+      <PlaceProvider value={place}>
+      <Show when={!allThere() && here().length > 1}>
         <ChangeSet
-          label={props.group.label}
-          actions={actions()}
+          label={label()}
+          actions={here()}
           busy={running()}
           status={<BulkStatus store={props.store} bulkKey={props.group.key} />}
           decide={bulk}
@@ -375,8 +358,15 @@ function GroupRow(props: GroupProps) {
           passed={(a, at) => timePassed(store(), a, at)}
         />
       </Show>
-      <Show when={!inPlace() && props.group.actions.length === 1}>
-        <ul class="ai-items">{item(actions()[0])}</ul>
+      <Show when={!allThere() && here().length === 1}>
+        <ul class="ai-items">{item(here()[0])}</ul>
+      </Show>
+      </PlaceProvider>
+      <Show when={there().length}>
+        <div class="ai-group-head">
+          <Leads place={place} actions={there()} />
+          <Show when={allThere() && applied().length}><span class="ai-applied">{applied().length} {pastOfAll(applied())}</span></Show>
+        </div>
       </Show>
     </div>
   );
@@ -494,9 +484,9 @@ export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
 // shows its text, if it has any, but a journal block never does: in an older
 // run its text is not the reply. `whole` shows the reply uncut, for an answer
 // the person opened. `again` asks its question again after a sign-in; a
-// capture has none. `lead` goes to the card in Needs you that shows its
-// question, which is then one line here.
-export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void; leave?: (() => void) | undefined; brief?: boolean; narrow?: boolean; whole?: boolean; again?: AsksAgain; lead?: (() => void) | undefined }) {
+// capture has none. A question that its card in Needs you decides is one line
+// here.
+export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other?: (() => void) | undefined; leave?: (() => void) | undefined; brief?: boolean; narrow?: boolean; whole?: boolean; again?: AsksAgain }) {
   const store = useStore(props.store);
   const drafted = () => store().ai.draftIds(props.run).length > 0;
   const blocks = (): AiBlock[] => {
@@ -544,17 +534,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
           <Show when={drafted()}><RunDrafts store={props.store} nav={props.nav} run={props.run} /></Show>
         </Match>
         <Match when={block().type === "question" && (block() as QuestionBlock)}>{(q) => (
-          <Show when={!props.lead} fallback={<button type="button" class="link ai-link ai-lead" data-tone="quiet" onClick={() => props.lead!()}>Question in Needs you</button>}>
-          <div class="ai-question">
-            <p>{proseDates(q().text)}</p>
-            <Show when={props.latest}>
-              <div class="ai-next" role="group" aria-label={proseDates(q().text)}>
-                <For each={q().options}>{(option) => <Chip size="md" class="ai-chip" onClick={() => props.send(option)}>{proseDates(option)}</Chip>}</For>
-                <Chip size="md" class="ai-chip other" onClick={props.other}>Other</Chip>
-              </div>
-            </Show>
-          </div>
-          </Show>
+          <Question run={props.run} question={q()} latest={props.latest} send={props.send} other={props.other} />
         )}</Match>
         <Match when={block().type === "actions"}>
           <Show when={props.latest}>
@@ -567,6 +547,27 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
         </Match>
       </Switch>
     )}</Index>
+  );
+}
+
+// `other`: turns a box elsewhere on the screen to the question. Without it the
+// box the answer is typed in is right there.
+function Question(props: { run: AiRun; question: QuestionBlock; latest: boolean; send: (text: string) => void; other?: (() => void) | undefined }) {
+  const [el, setEl] = createSignal<HTMLElement>();
+  const asks = () => props.latest && !props.run.question?.dismissed;
+  const place = createPlace(TALK, el, () => (asks() ? [questionKey(props.run.id)] : []));
+  return (
+    <div class="ai-question" ref={setEl}>
+      <Show when={asks() && place.elsewhere(questionKey(props.run.id))} fallback={<>
+        <p>{proseDates(props.question.text)}</p>
+        <Show when={props.latest && (props.question.options.length || props.other)}>
+          <div class="ai-next" role="group" aria-label={proseDates(props.question.text)}>
+            <For each={props.question.options}>{(option) => <Chip size="md" class="ai-chip" onClick={() => props.send(option)}>{proseDates(option)}</Chip>}</For>
+            <Show when={props.other}>{(other) => <Chip size="md" class="ai-chip other" onClick={() => other()()}>Other</Chip>}</Show>
+          </div>
+        </Show>
+      </>}>{(spot) => <QuestionLead spot={spot()} run={props.run.id} />}</Show>
+    </div>
   );
 }
 

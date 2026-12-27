@@ -297,7 +297,7 @@ describe("AI", () => {
     expect(ai.find((r) => r.path === "/ai/runs")!.body.context).toEqual({ screen: "ext", extension_id: "people", search_first: true });
 
     expect(bar.querySelector(".ai-question p")!.textContent).toBe("Does Ben start on 21 Nov 2031 or later?");
-    expect([...bar.querySelectorAll(".ai-question button")].map((b) => b.textContent)).toEqual(["21 Nov 2031", "Later", "Other"]);
+    expect([...bar.querySelectorAll(".ai-question button")].map((b) => b.textContent)).toEqual(["21 Nov 2031", "Later"]);
     fireEvent.click([...bar.querySelectorAll(".ai-question button")].find((b) => b.textContent === "21 Nov 2031")!);
     await wait();
     // The answer goes back as the model wrote it.

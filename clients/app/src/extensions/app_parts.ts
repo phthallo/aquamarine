@@ -38,7 +38,7 @@ export function partsOf(html: string): (Spec | null)[] {
 
 const idOf = (v: unknown) => (typeof v === "string" && /^[\w-]{1,64}$/.test(v) ? v : null);
 
-export function appParts(store: Store, nav: Nav, extensionId: string, post: (m: unknown) => void, redraw: () => void) {
+export function appParts(store: Store, nav: Nav, extensionId: string, post: (m: unknown) => void, redraw: () => void, drawn: (step: string | undefined) => void = () => {}) {
   let specs: (Spec | null)[] = [];
   let path = "";
   let sent = "";
@@ -163,6 +163,7 @@ export function appParts(store: Store, nav: Nav, extensionId: string, post: (m: 
       if (!goal || spec?.value !== goal) return null;
       return spec.kind === "goal-step" ? stepPart() : spec.kind === "goal-keeper" ? keeperPart() : null;
     });
+    drawn(goal && specs.some((s) => s?.kind === "goal-step" && s.value === goal) ? steps()[0]?.id : undefined);
     const message = JSON.stringify({ path, trees });
     // After a press the frame waits for an answer, changed or not.
     if (message === sent && !focus.length) return;
@@ -244,6 +245,7 @@ export function appParts(store: Store, nav: Nav, extensionId: string, post: (m: 
       const named = idOf(specs.find((s) => s?.kind.startsWith("goal-"))?.value);
       if (named !== goal) { goal = named; keeper = null; failed = false; askedFor = ""; }
       sent = "";
+      if (!specs.length) drawn(undefined);
       changed();
     },
     changed,

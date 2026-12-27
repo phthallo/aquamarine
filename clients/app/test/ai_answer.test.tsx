@@ -434,14 +434,19 @@ describe("the answer card", () => {
     expect(document.querySelector(".today-tray")).toBeNull();
     const input = chat.querySelector<HTMLTextAreaElement>(".composer textarea")!;
     await vi.waitFor(() => expect(document.activeElement).toBe(input));
-    input.blur();
+    // From its own box the key stays in the conversation.
     ctrlJ();
     await wait();
-    expect(document.activeElement).toBe(input);
+    expect(chat.textContent).toContain("plan my week");
+    input.blur();
+    ctrlJ();
+    const fresh = () => document.querySelector<HTMLElement>(".ai-chat")!;
+    await vi.waitFor(() => expect(document.activeElement).toBe(fresh().querySelector(".composer textarea")));
+    expect(fresh().textContent).not.toContain("plan my week");
     expect(document.querySelector(".today-tray")).toBeNull();
-    fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     await wait();
-    expect(chat.isConnected).toBe(true);
+    expect(fresh()).not.toBeNull();
     store.stop();
   });
 
