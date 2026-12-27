@@ -361,7 +361,8 @@ A column shows `item.data[id]` unless it has `value(item)`; `html(item)`
 draws the cell instead while `value` still sorts it. With an `id`, each
 header sorts the table, and pressing it again reverses the order; a
 column with `sort: false` does not. `row(item)` makes each row open that
-path. `align: "end"` lines numbers up on the right.
+path. `record(item)`, `"<collection>/<id>"`, marks the row's record, which
+Ctrl/Cmd+J then asks about; an app of version 0.1.11 or older ignores it. `align: "end"` lines numbers up on the right.
 
 ## ui.form
 

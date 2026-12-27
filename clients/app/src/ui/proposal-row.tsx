@@ -1,4 +1,4 @@
-import { createMemo, createSignal, Show, splitProps, useContext, type JSX } from "solid-js"
+import { createMemo, createSignal, lazy, Show, splitProps, Suspense, useContext, type JSX } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { Check, ChevronRight, Undo2, X } from "lucide-solid"
 import type { MenuEntry } from "~/actions/action"
@@ -13,6 +13,7 @@ import { UsesPassed } from "~/linked_changes"
 import { openNeeds } from "~/needs"
 import { pressAccept } from "~/keep_focus"
 import { NOTHING, Partly, Refused, silentUndo } from "~/notify"
+import { createPlace, drawsIn, PlaceProvider, ROW, usePlaced } from "~/one_place"
 import { useNow, useStore } from "~/solid"
 import { Button } from "~/ui/button"
 import { IconButton } from "~/ui/icon-button"
@@ -160,6 +161,8 @@ export async function bulkWithUndo(store: Store, key: string, actions: AiAction[
   }
 }
 
+const Leads = lazy(() => import("~/one_place_links").then((m) => ({ default: m.Leads })))
+
 type DecideProps = {
   store: Store
   action: AiAction
@@ -169,8 +172,20 @@ type DecideProps = {
 }
 
 // Accept and Dismiss for a proposal, or Undo once accepted. Clicks stay off
-// the row they sit in, which opens its record.
+// the row they sit in, which opens its record. Where another place on the
+// screen has them (one_place.ts), a link to it.
 export function Decide(props: DecideProps) {
+  const [el, setEl] = createSignal<HTMLElement>()
+  const place = usePlaced() ?? createPlace(ROW, el)
+  drawsIn(place, el, () => (props.action.status === "proposed" ? [props.action.id] : []))
+  return (
+    <Show when={props.action.status === "proposed" && place.elsewhere(props.action.id)} fallback={<DecideButtons {...props} ref={setEl} />}>
+      <span class="ai-decide" ref={setEl}><Suspense><Leads place={place} actions={[props.action]} /></Suspense></span>
+    </Show>
+  )
+}
+
+function DecideButtons(props: DecideProps & { ref: (el: HTMLElement) => void }) {
   const [busy, setBusy] = createSignal(false)
   const passed = usePassed(props.store, () => props.action)
   const run = async (e: MouseEvent, verb: Verb) => {
@@ -188,7 +203,7 @@ export function Decide(props: DecideProps) {
     else await decide()
   }
   return (
-    <span class="ai-decide" data-passed={passed() ? "" : undefined} onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
+    <span class="ai-decide" ref={props.ref} data-passed={passed() ? "" : undefined} onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
       <Show when={props.action.status === "proposed"} fallback={
         <Show when={props.action.status === "applied" && props.action.undoable}>
           <Button variant="ghost" size="sm" disabled={busy()} onClick={(e: MouseEvent) => run(e, "undo")}>Undo</Button>
@@ -219,18 +234,20 @@ type ProposalRowProps = Omit<JSX.HTMLAttributes<HTMLElement>, "children" | "ref"
 // One proposed change: its name, its state, then Decide.
 export function ProposalRow(props: ProposalRowProps) {
   const [local, others] = splitProps(props, ["as", "name", "state", "children", "store", "action", "icons", "before"])
+  const [el, setEl] = createSignal<HTMLElement>()
+  const place = usePlaced() ?? createPlace(ROW, el)
   // Right-clicking the row offers Decide's own buttons.
   const decide = (verb: Verb) => () => decideWithUndo(local.store, local.action, verb, local.before)
   const menu = (): MenuEntry[] => {
     const a = local.action
-    if (a.status === "proposed") return [a.reply ? { label: acceptLabel(a), glyph: ChevronRight, run: openNeeds } : { label: acceptLabel(a), glyph: Check, run: decide("apply") },{ label: "Dismiss", glyph: X, run: decide("reject") }]
+    if (a.status === "proposed") return place.elsewhere(a.id) ? [] : [a.reply ? { label: acceptLabel(a), glyph: ChevronRight, run: openNeeds } : { label: acceptLabel(a), glyph: Check, run: decide("apply") },{ label: "Dismiss", glyph: X, run: decide("reject") }]
     return a.status === "applied" && a.undoable ? [{ label: "Undo", glyph: Undo2, run: decide("undo") }] : []
   }
   return (
-    <Dynamic component={local.as ?? "div"} data-status={local.action.status} ref={(el: HTMLElement) => ownMenu(el, menu)} {...others}>
+    <Dynamic component={local.as ?? "div"} data-status={local.action.status} ref={(row: HTMLElement) => { ownMenu(row, menu); setEl(row) }} {...others}>
       {local.name}
       {local.state}
-      <Decide store={local.store} action={local.action} icons={local.icons} before={local.before} />
+      <PlaceProvider value={place}><Decide store={local.store} action={local.action} icons={local.icons} before={local.before} /></PlaceProvider>
       <TimePassed store={local.store} action={local.action} />
       <Show when={heldReason(local.action)}>{(reason) => <span class="wait-reason">{reason()}</span>}</Show>
       {local.children}

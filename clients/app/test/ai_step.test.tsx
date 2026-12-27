@@ -29,7 +29,7 @@ async function ask() {
   await vi.waitFor(() => expect(store.live.up).toBe(true));
   const thread = store.ai.branch();
   const nav = {} as Nav;
-  const { container, unmount } = render(() => <ThreadBody store={store} nav={nav} route={() => "today"} thread={thread} said={false} send={() => {}} other={() => {}} />);
+  const { container, unmount } = render(() => <ThreadBody store={store} nav={nav} route={() => "today"} thread={thread} said={false} send={() => {}} />);
   onTestFinished(() => {
     unmount();
     store.live.close();

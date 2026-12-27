@@ -3,11 +3,13 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { ApiError } from "../src/api";
-import type { AiRun } from "../src/types";
+import type { AiAction, AiContext, AiRun } from "../src/types";
 import type { Widget } from "../src/layout";
 import type { Nav } from "../src/screens/shell";
 import { AiChatWidget } from "../src/screens/ai_chat_widget";
 import { AiHistory } from "../src/screens/settings/ai_history";
+import NeedsYou from "../src/screens/needs_you";
+import { TaskChanges } from "../src/screens/ai_inline";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { preload } from "./preload";
 
@@ -26,9 +28,9 @@ async function setup({ aiEnabled = true, conversation }: { aiEnabled?: boolean; 
   const read = vi.spyOn(store.api, "aiConversation").mockImplementation(conversation ?? (async () => [run("r1"), run("r2")]));
   const save = vi.fn();
   const nav = { go: vi.fn(), task: vi.fn(), page: vi.fn() } as unknown as Nav;
-  const mount = (config: Widget) => {
+  const mount = (config: Widget, route = "today") => {
     const head = document.body.appendChild(document.createElement("header"));
-    return render(() => <AiChatWidget store={store} nav={nav} config={config} view={() => ({ route: "today", pageId: null })} tools={{ save }} size={() => "medium"} head={() => head} />);
+    return render(() => <AiChatWidget store={store} nav={nav} config={config} view={() => ({ route, pageId: null })} tools={{ save }} size={() => "medium"} head={() => head} />);
   };
   return { store, ai, read, save, nav, mount };
 }
@@ -151,6 +153,65 @@ describe("the AI chat widget", () => {
     await store.ai.ask("what is due", { screen: "tasks" });
     expect(ai.requests.find((r) => r.method === "POST")!.body.conversation_id).toBeUndefined();
     expect(store.ai.thread.id).not.toBe(store.ai.chatId);
+    store.stop();
+  });
+
+  const waiting = () => {
+    const change = (id: string, tool: string, args: object) => ({ id, tool, summary: `Change ${id}`, arguments: args, status: "proposed", remote: false, run_id: "r2", created_at: "2026-11-03T09:00:00Z" }) as unknown as AiAction;
+    return run("r2", {
+      question: { text: "Which project?", options: ["Fair", "Shop"] }, blocks: [{ type: "proposals" }, { type: "question", text: "Which project?", options: ["Fair", "Shop"] }],
+      actions: [change("a1", "tasks_update", { id: "t1", title: "Oat milk" }), change("a2", "events_create", { title: "Glaze test", starts_at: "2026-12-01T10:00:00Z", ends_at: "2026-12-01T11:00:00Z" })]
+    } as Partial<AiRun>);
+  };
+  // The places that have a button to answer, accept or dismiss with.
+  const deciding = () => [...new Set([...document.querySelectorAll<HTMLElement>(":is(.ai-decide, .uc-decide, .needs-actions, .ai-question) button:not(.ai-to-rows)")]
+    .map((b) => (b.closest(".needs-card") ? "card" : b.closest(".ai-chat") ? "widget" : "row")))].sort();
+  const links = (of: string) => [...document.querySelectorAll(`${of} .ai-to-rows`)].map((b) => b.textContent);
+
+  it("leaves a question and changes to the row and to Needs you while these show them, and has the buttons again without them", async () => {
+    const { store, nav, mount } = await setup({ conversation: async () => [waiting()] });
+    mount({ kind: "ai-chat", conversation: "c1" });
+    await vi.waitFor(() => expect([...document.querySelectorAll(".ai-question button")].map((b) => b.textContent)).toEqual(["Fair", "Shop"]));
+    expect(deciding()).toEqual(["widget"]);
+    for (const action of waiting().actions) store.ai.set(action);
+
+    const needs = render(() => <NeedsYou store={store} nav={nav} />);
+    await vi.waitFor(() => expect(links(".ai-chat")).toEqual(["2 changes in Needs you", "Question in Needs you"]));
+    expect(deciding()).toEqual(["card"]);
+
+    const row = render(() => <TaskChanges store={store} task={store.tasks.get("t1")!} />);
+    await vi.waitFor(() => expect(links(".ai-chat")).toEqual(["1 task below", "1 event in Needs you", "Question in Needs you"]));
+    expect(links(".needs-card")).toEqual(["1 task below"]);
+    // One change is left to decide in the card, so nothing is ticked there.
+    expect(document.querySelector(".needs-card .uc-tick")).toBeNull();
+    expect(deciding()).toEqual(["card", "row"]);
+    expect(row.container.querySelectorAll(".ai-decide button")).toHaveLength(2);
+
+    fireEvent.click([...document.querySelectorAll(".ai-chat .ai-to-rows")].at(-1)!);
+    await vi.waitFor(() => expect((document.activeElement as HTMLElement).dataset.question).toBe("r2"));
+
+    needs.unmount();
+    row.unmount();
+    await vi.waitFor(() => expect(links(".ai-chat")).toEqual([]));
+    expect(deciding()).toEqual(["widget"]);
+    expect(document.querySelectorAll(".ai-question button")).toHaveLength(2);
+    store.stop();
+  });
+
+  it("has one chip for the open note, also in a conversation about it, and one for a day", async () => {
+    const { store, ai, mount } = await setup();
+    store.pages.set("p1", { id: "p1", kind: "page", title: "Craft fair", body: "", tags: [], links: [] } as never);
+    const about = (context: AiContext) => store.ai.openInChat(store.ai.branch({ context, label: "About" }).id);
+    about({ page_ids: ["p1"] });
+    mount({ kind: "ai-chat" }, "page/p1");
+    const chips = () => [...document.querySelectorAll<HTMLElement>(".ai-chips button")].map((b) => b.textContent);
+    await vi.waitFor(() => expect(chips()).toEqual(["Note: Craft fair"]));
+    fireEvent.click(document.querySelector(".ai-chips button")!);
+    await store.ai.ask("sum up", { screen: "page", page_id: "p1" }, store.ai.chatId, new Set(["page_id"]));
+    expect(ai.requests.find((r) => r.method === "POST")!.body.context).toEqual({ screen: "page" });
+
+    about({ days: ["2026-11-03"], selection: "The day 2026-11-03 (Tuesday)" });
+    await vi.waitFor(() => expect(chips()).toEqual(["Note: Craft fair", "1 day"]));
     store.stop();
   });
 

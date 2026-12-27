@@ -3,6 +3,7 @@ import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { connectFrame, sandboxedFrame } from "../src/extensions/frame_host";
 import { runFrame } from "../src/extensions/frame.js";
 import { formPage, html, tabs } from "../src/extensions/ui.js";
+import { trackPointer } from "../src/point_context";
 import { sanitizeView } from "../src/extensions/view";
 
 const frameDoc = (kind: "view" | "widget") => {
@@ -44,6 +45,53 @@ describe("a frame in a scrolled page", () => {
       pane.dispatchEvent(new Event("scroll"));
     }
     expect(sent).toEqual([{ t: "scrolled", top: 200 }, { t: "scrolled", top: 0 }]);
+  });
+});
+
+describe("the record under the pointer in a frame", () => {
+  const drawn = (inner: string) => {
+    const root = document.body.appendChild(document.createElement("div"));
+    onTestFinished(() => root.remove());
+    const sent: Record<string, unknown>[] = [];
+    let toFrame: (m: unknown) => void = () => {};
+    runFrame(root, { post: (m: Record<string, unknown>) => sent.push(m), onMessage: (fn: (m: unknown) => void) => { toFrame = fn; } }, document.createElement("div"), false);
+    toFrame({ t: "render", path: "", html: inner });
+    const over = (selector: string) => {
+      sent.length = 0;
+      root.querySelector(selector)!.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+      return sent.filter((m) => m.t === "point").map((m) => [m.ref, m.label]);
+    };
+    return { over };
+  };
+
+  it("is said again as the pointer comes back to it, and on one record's page is that record", () => {
+    const { over } = drawn(`<ul><li data-record="people/1"><strong>Ana</strong></li></ul><p>End</p>`);
+    expect(over("li")).toEqual([["people/1", "Ana"]]);
+    expect(over("li")).toEqual([]);
+    document.documentElement.dispatchEvent(new MouseEvent("pointerleave"));
+    expect(over("li")).toEqual([["people/1", "Ana"]]);
+    expect(over("p")).toEqual([["", ""]]);
+
+    const page = drawn(`<header class="ext-record-head" data-record="people/2"><h1>Bo Reed</h1></header><p>Gift ideas</p><ul><li data-record="people/1"><strong>Ana</strong></li></ul>`);
+    expect(page.over("p")).toEqual([["people/2", "Bo Reed"]]);
+    expect(page.over("li")).toEqual([["people/1", "Ana"]]);
+  });
+
+  // Chromium sends the document no event of a pointer that goes into a frame.
+  it("stands for the pointer until it moves over the app again", () => {
+    const pointer = trackPointer();
+    onTestFinished(pointer.stop);
+    const frame = document.body.appendChild(document.createElement("iframe"));
+    onTestFinished(() => frame.remove());
+    const original = document.elementsFromPoint;
+    document.elementsFromPoint = () => [document.body];
+    onTestFinished(() => { document.elementsFromPoint = original; });
+    document.dispatchEvent(new MouseEvent("pointermove", { clientX: 5, clientY: 5 }));
+    expect(pointer.element()).toBe(document.body);
+    frame.dispatchEvent(new Event("frame-pointed", { bubbles: true }));
+    expect(pointer.element()).toBe(frame);
+    document.dispatchEvent(new MouseEvent("pointermove", { clientX: 6, clientY: 5 }));
+    expect(pointer.element()).toBe(document.body);
   });
 });
 

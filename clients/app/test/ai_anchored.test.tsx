@@ -239,7 +239,7 @@ describe("the AI beside what it is about, on a wide window", () => {
     }
   });
 
-  it("the keys for panes and the app work from the AI chat widget's box, and Ctrl+J leaves the full screen of another pane for it", async () => {
+  it("the keys for panes and the app work from the AI chat widget's box, and Ctrl+J leaves the full screen of another pane for a new conversation in it", async () => {
     const { store } = await open();
     type(document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!, "split it up");
     const card = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-card") ?? Promise.reject(new Error("no card")));
@@ -256,8 +256,9 @@ describe("the AI beside what it is about, on a wide window", () => {
     fireEvent.click(button(document.querySelector(".main-leaf")!, "Full screen"));
     expect(document.querySelector(".main-leaf.full")).not.toBeNull();
     fireEvent.keyDown(document.activeElement!, { key: "j", ctrlKey: true });
-    await vi.waitFor(() => expect(document.activeElement).toBe(box));
+    await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(".ai-chat textarea")));
     expect(document.querySelector(".leaf.full")).toBeNull();
+    expect(document.querySelector(".ai-chat")!.textContent).not.toContain("split it up");
     store.stop();
   });
 

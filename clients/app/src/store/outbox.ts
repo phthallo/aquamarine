@@ -806,6 +806,8 @@ export abstract class StoreOutbox extends StoreSync {
         const page = await (entry.kind === "page.archive" ? api.archivePage(entry.id, entry.confirm_takedown) : entry.kind === "page.restore" ? api.restorePage(entry.id, entry.publish) : api.favoritePage(entry.id));
         this.rebase(page.id, page.updated_at, page.body);
         this.accept(this.pages, page);
+        // A draft that is discarded or brought back changes its run's row.
+        if (page.draft) this.workWatch?.changed();
         break;
       }
       case "project.create": {
