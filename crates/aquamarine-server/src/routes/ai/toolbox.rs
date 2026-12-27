@@ -1311,7 +1311,10 @@ impl Toolbox {
                 existing_records::offer_separate(declared, &mut schema);
             }
             let own = t.server.is_none() && t.extension.is_none();
-            if own && t.name == "tasks_create" && self.find("tasks_list").is_some() {
+            if own
+                && near_tasks::CHECKED.contains(&t.name.as_str())
+                && self.find("tasks_list").is_some()
+            {
                 near_tasks::offer(&mut schema);
             }
             let own = own && !self.bare && REPLACING.contains(&t.name.as_str());
