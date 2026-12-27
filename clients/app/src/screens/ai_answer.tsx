@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, lazy, on, onCleanup, Show, untrack, type Accessor } from "solid-js";
-import { X } from "lucide-solid";
+import { Maximize2, Plus, X } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { keepEnd } from "~/lib/keep_end";
@@ -110,7 +110,7 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
         <div class="ai-run">
           <p class="ai-prompt" title={run().prompt}>{run().prompt}</p>
           <Show when={run().status === "running" && props.store.ai.signedInFor(run())}>{(name) => <SignedIn name={name()} />}</Show>
-          <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} leave={props.leave} brief={!!props.narrow} narrow={!!props.narrow} whole={!!props.whole} again={again()} />
+          <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} leave={props.leave} brief={!!props.narrow} narrow={!!props.narrow} whole={!!props.whole} again={again()} open />
           <RunError run={run()} store={props.store} retry={busy() || !props.store.ai.canRetry(run(), props.thread) ? undefined : () => void props.store.ai.retry(run(), screenContext(props.route()), props.thread.id, props.off, props.said)} />
           <Show when={props.whole}><Stopped run={run()} /></Show>
         </div>
@@ -176,19 +176,15 @@ export function AnswerCard(props: { store: Store; thread: Thread; onNew: () => v
       onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); close(); } }}>
       <div class="ai-answer-head">
         <p>{about() ? `Ask AI · ${about()}` : "Ask AI"}</p>
+        <Show when={thread().runs.length}>
+          <Show when={props.onOpen}>{(open) => <IconButton label="Open in AI" size="sm" onClick={() => open()(thread().id)}><Maximize2 size={16} aria-hidden="true" /></IconButton>}</Show>
+          <IconButton label="New conversation" size="sm" disabled={thread().busy || thread().queued.length > 0} onClick={() => { props.store.ai.restart(thread().id); props.onNew(); props.focusBox(); }}><Plus size={16} aria-hidden="true" /></IconButton>
+        </Show>
         <IconButton label="Close" size="sm" onClick={close}><X size={16} aria-hidden="true" /></IconButton>
       </div>
       <Sealed store={props.store} thread={thread()} />
       <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={thread()} said={!!props.said} typed={!!props.typed} send={send} leave={props.onClose} />
       <TextSent shown={!!props.line} />
-      <p class="ai-answer-foot" hidden={!thread().runs.length}>
-        <Show when={props.onOpen}>{(open) => (
-          <button type="button" class="link ai-link" data-tone="quiet" onClick={() => open()(thread().id)}>Open in AI</button>
-        )}</Show>
-        <Show when={thread().runs.length && !thread().busy}>
-          <button type="button" class="link ai-link" data-tone="quiet" onClick={() => { props.store.ai.restart(thread().id); props.onNew(); props.focusBox(); }}>New conversation</button>
-        </Show>
-      </p>
     </section>
   );
 }

@@ -1,13 +1,16 @@
 // A waiting change or question can show in several places on one screen, and
-// only one of them has its buttons: the record's own row or slot, else its
-// card in Needs you, else the conversation. The others link to that one. A
-// place counts only while its buttons are drawn.
+// only one of them has its buttons: the record's own row or slot, else the
+// open conversation it belongs to, else its card in Needs you, else an entry of
+// the day's note or the history. The others link to that one. A place counts
+// only while its buttons are drawn.
 import { createContext, createEffect, createMemo, createSignal, on, onCleanup, useContext, type Accessor } from "solid-js";
+import type { Store } from "./store";
 
 // An extension's frame draws its rows' buttons itself, so it comes before the
 // app's own rows, which can draw a link instead.
-export const FRAME = 0, ROW = 1, CARD = 2, TALK = 3, LAST = 4;
-type Rank = typeof FRAME | typeof ROW | typeof CARD | typeof TALK | typeof LAST;
+// TALK: the latest answer of a conversation that has its write box under it.
+export const FRAME = 0, ROW = 1, TALK = 2, CARD = 3, PAST = 4, LAST = 5;
+type Rank = typeof FRAME | typeof ROW | typeof TALK | typeof CARD | typeof PAST | typeof LAST;
 // `at`: the box with the buttons of a change, where a row or a bar drew them.
 export interface Spot { el: Element; rank: Rank; ids: () => readonly string[]; at: (id: string) => Element | undefined; go?: ((id: string) => void) | undefined }
 
@@ -57,6 +60,10 @@ function add(spot: Spot) {
 
 // The place that has the buttons of `id`, for one that isn't a spot itself.
 export const holderOf = (id: string) => holders().get(id);
+
+// The cards that Needs you on this screen leaves out, once a conversation has
+// been drawn (needs_talk.ts).
+export const [talkCards, setTalkCards] = createSignal((_: Store): string[] => []);
 
 export interface Place {
   elsewhere(id: string): Spot | undefined;

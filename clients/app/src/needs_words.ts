@@ -8,8 +8,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 // "6 waiting from 3 agents", or "6 waiting" when something waits that no
 // agent sent (a question, an offer, a workflow's change); "" for none.
-export function needsWords(store: Store): string {
-  const total = needsCount(store);
+export function needsWords(store: Store, total = needsCount(store)): string {
   if (!total) return "";
   const groups = agentGroups({ sets: proposalSets(store), stuck: stuckTasks(store), followUps: followUps(store), paused: pausedWorkflows(store), capped: cappedWorkflows(store) });
   const agents = groups.filter((g) => g.agent && !g.agent.workflow);

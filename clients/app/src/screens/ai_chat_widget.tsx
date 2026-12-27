@@ -55,7 +55,7 @@ export function AiChatWidget(props: WidgetProps) {
       <WidgetBody><WidgetEmpty text="AI is off" action={<Button variant="link" size="sm" onClick={() => props.nav.go("settings/behaviour")}>Settings</Button>} /></WidgetBody>
     }>
       <WidgetMenu head={props.head} label="Conversation" onCloseAutoFocus={(e) => { if (restarted) { e.preventDefault(); setChatFocus(true); } restarted = false; }}>
-        <DropdownMenuItem disabled={!thread()?.runs.length || !!thread()?.busy} onSelect={() => { props.store.ai.restart(thread()!.id); restarted = true; }}>New conversation</DropdownMenuItem>
+        <DropdownMenuItem disabled={!thread()?.runs.length || !!thread()?.busy || !!thread()?.queued.length} onSelect={() => { props.store.ai.restart(thread()!.id); restarted = true; }}>New conversation</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => props.nav.go("settings/history")}>History</DropdownMenuItem>
       </WidgetMenu>
       <Show when={thread()?.id} keyed fallback={
