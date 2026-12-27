@@ -848,7 +848,8 @@ export class Api {
   // the question is not answered again.
   discardAgentQuestion(pageId: string, hash: string) { return this.post<null>("/agent_questions/discard", { page_id: pageId, hash }); }
   aiConversations() { return this.get<AiConversation[]>("/ai/runs"); }
-  aiConversation(id: string) { return this.get<AiRun[]>(`/ai/runs/${id}/conversation`); }
+  // The latest messages of a conversation, or with `before`, those before that run.
+  aiConversation(id: string, before?: string) { return this.get<AiRun[]>(`/ai/runs/${id}/conversation`, before ? { before } : undefined); }
   deleteAiConversation(id: string) { return this.delete(`/ai/runs/${id}`); }
   // What this device can do for workflows. The server waits for such a
   // device, seen recently, before it runs a workflow with a key copy.

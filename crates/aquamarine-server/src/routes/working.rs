@@ -74,6 +74,10 @@ fn writer_of(agent: Option<&str>, workflow: Option<&str>) -> Value {
     }
 }
 
+/// The first message of run `r`'s conversation.
+const FIRST_PROMPT: &str =
+    "COALESCE((SELECT f.prompt FROM ai_runs f WHERE f.id = r.conversation_id), r.prompt)";
+
 /// The first line of a run's prompt, reply or error, cut to a row's width.
 fn title_of(prompt: &str) -> String {
     let line = prompt.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
@@ -181,7 +185,7 @@ async fn index(
         "SELECT * FROM ( \
            SELECT CASE WHEN r.session_id IS NOT NULL THEN 'session' \
                WHEN r.workflow_id IS NOT NULL THEN 'workflow' ELSE 'run' END AS kind, \
-             r.id, r.created_at AS at, r.prompt, r.context, w.name AS workflow, ag.name AS agent, \
+             r.id, r.created_at AS at, r.prompt, {FIRST_PROMPT} AS first_prompt, r.context, w.name AS workflow, ag.name AS agent, \
              (SELECT count(*) FROM ai_runs s WHERE s.session_id = r.session_id) AS number, \
              NULL::timestamp AS next_at, r.step \
            FROM ai_runs r \
@@ -189,7 +193,7 @@ async fn index(
            LEFT JOIN users ag ON ag.id = w.agent_id AND ag.is_agent \
            WHERE {running} \
            UNION ALL \
-           SELECT 'waiting', w.id, w.session_next_at, '', '{{}}'::jsonb, w.name, ag.name, \
+           SELECT 'waiting', w.id, w.session_next_at, '', '', '{{}}'::jsonb, w.name, ag.name, \
              (SELECT count(*) FROM ai_runs s WHERE s.session_id = w.session_id) + 1, \
              w.session_next_at, NULL \
            FROM workflows w \
@@ -238,11 +242,12 @@ async fn index(
         let workflow: Option<String> = row.try_get("workflow")?;
         let agent: Option<String> = row.try_get("agent")?;
         let prompt: String = row.try_get("prompt")?;
+        let first: String = row.try_get("first_prompt")?;
         let context: Value = row.try_get("context")?;
         let writer = writer_of(agent.as_deref(), workflow.as_deref());
         let title = match &workflow {
             Some(name) => name.clone(),
-            None => title_of(&prompt),
+            None => title_of(&first),
         };
         let mut item = json!({
             "kind": kind,
@@ -303,8 +308,9 @@ async fn index(
 
 /// The member's last conversations and sessions with a run that ended, the
 /// latest first, each as its newest such run. A workflow's session has the
-/// changes of all its runs. A conversation is titled with its last question,
-/// so it has only the changes of that run and earlier ones still to review. A
+/// changes of all its runs. A conversation is titled with its first message
+/// and has the state and the changes of its last run, with earlier changes
+/// still to review. A
 /// workflow's that left nothing are one row, those whose changes were all
 /// dismissed or undone two more, and those that failed with the same error
 /// and left nothing another. Left out are tries, booking requests, failed
@@ -373,7 +379,7 @@ async fn finished(
                ELSE id::text END AS fold FROM latest) l), \
          kept AS (SELECT * FROM folded WHERE nth = 1 ORDER BY at DESC, id DESC LIMIT {FINISHED}) \
          SELECT g.id, g.chain, g.workflow_id, g.status, g.error, g.at, g.asks, g.retrying, g.runs, c.*, \
-           r.prompt, r.context, w.name AS workflow, ag.name AS agent \
+           r.prompt, {FIRST_PROMPT} AS first_prompt, r.context, w.name AS workflow, ag.name AS agent \
          FROM kept g JOIN ai_runs r ON r.id = g.id \
          CROSS JOIN LATERAL (SELECT \
              count(*) FILTER (WHERE k.made) AS made, \
@@ -414,6 +420,7 @@ async fn finished(
         let agent: Option<String> = row.try_get("agent")?;
         let status: String = row.try_get("status")?;
         let prompt: String = row.try_get("prompt")?;
+        let first: String = row.try_get("first_prompt")?;
         let error: Option<String> = row.try_get("error")?;
         let mut change: Option<Value> = row.try_get("change")?;
         if let Some(change) = &mut change {
@@ -430,7 +437,7 @@ async fn finished(
             "writer": writer_of(agent.as_deref(), workflow.as_deref()),
             "title": match &workflow {
                 Some(name) => name.clone(),
-                None => title_of(&prompt),
+                None => title_of(&first),
             },
             "status": if status == "cancelled" { "stopped" } else { status.as_str() },
             "at": time::json(row.try_get("at")?, ctx.zone),

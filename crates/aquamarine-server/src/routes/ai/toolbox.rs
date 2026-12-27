@@ -336,12 +336,12 @@ pub(super) fn argument_problem(schema: &Value, args: &Map<String, Value>) -> Opt
 fn ask_definition() -> Value {
     json!({
         "name": ASK,
-        "description": "Ask the user a question and stop until they answer. Use it when the request could mean more than one thing, such as which kind of record it concerns, instead of guessing. It is the only place to ask the user anything: never ask in your reply or in a page you write. Give 2 to 4 short options they can pick with one click, such as \"7022 Computer Science\"; they can also type their own answer.",
+        "description": "Ask the user a question and stop until they answer. Use it when the request could mean more than one thing, such as which kind of record it concerns, instead of guessing. It is the only place to ask the user anything: never ask in your reply or in a page you write. When the likely answers are few, give 2 to 4 short options to pick with one click, such as \"Tuesday\" and \"Thursday\" for \"Which day suits you?\". Each option is a full, direct answer that makes sense when it is read alone after the question. Leave options out for an open question, such as \"Do you have a favourite tea?\", which \"Yes\" does not answer. Never offer an option such as \"Other\", \"Something else\" or \"I'll type it\": the app always adds one for a typed answer.",
         "input_schema": {
             "type": "object",
             "properties": {
                 "question": { "type": "string", "description": "One short question" },
-                "options": { "type": "array", "maxItems": 4, "items": { "type": "string", "maxLength": 60 }, "description": "Answers the user can pick" },
+                "options": { "type": "array", "maxItems": 4, "items": { "type": "string", "maxLength": 60 }, "description": "Full answers to the question that the user can pick; leave out for an open question" },
             },
             "required": ["question"],
         },

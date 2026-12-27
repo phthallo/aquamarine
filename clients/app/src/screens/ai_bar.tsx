@@ -490,8 +490,9 @@ export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
 // shows its text, if it has any, but a journal block never does: in an older
 // run its text is not the reply. `whole` shows the reply uncut, for an answer
 // the person opened. `again` asks its question again after a sign-in; a
-// capture has none.
-export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void; leave?: (() => void) | undefined; brief?: boolean; narrow?: boolean; whole?: boolean; again?: AsksAgain }) {
+// capture has none. `lead` goes to the card in Needs you that shows its
+// question, which is then one line here.
+export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void; leave?: (() => void) | undefined; brief?: boolean; narrow?: boolean; whole?: boolean; again?: AsksAgain; lead?: (() => void) | undefined }) {
   const store = useStore(props.store);
   const drafted = () => store().ai.draftIds(props.run).length > 0;
   const blocks = (): AiBlock[] => {
@@ -539,6 +540,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
           <Show when={drafted()}><RunDrafts store={props.store} nav={props.nav} run={props.run} /></Show>
         </Match>
         <Match when={block().type === "question" && (block() as QuestionBlock)}>{(q) => (
+          <Show when={!props.lead} fallback={<button type="button" class="link ai-link ai-lead" data-tone="quiet" onClick={() => props.lead!()}>Question in Needs you</button>}>
           <div class="ai-question">
             <p>{proseDates(q().text)}</p>
             <Show when={props.latest}>
@@ -548,6 +550,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
               </div>
             </Show>
           </div>
+          </Show>
         )}</Match>
         <Match when={block().type === "actions"}>
           <Show when={props.latest}>

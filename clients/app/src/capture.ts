@@ -117,6 +117,8 @@ export interface CaptureMessage {
   workflow?: AskedWorkflow;
   // The run in which the server read it, when this app writes it.
   readBy?: string;
+  // The run it replies to, whose conversation it goes on with.
+  to?: Pick<AiRun, "id" | "conversation_id">;
 }
 
 // Text from the phone's capture box (android_capture.ts). `again`: the page
@@ -264,9 +266,10 @@ export async function undoAll(filings: (Filing | null)[]) {
 
 const failed = (e: unknown) => { if (!(e instanceof Superseded)) notice({ kind: "failed", text: errorText(e) }); };
 
-// A conversation holds at most this many messages before the next starts a
-// new one; the server refuses the 31st.
-const RUNS_PER_CONVERSATION = 25;
+// The runs that read today's entries, so that each entry goes on with its
+// conversation after a reload. Ids only, as the entries can be encrypted.
+interface EntryRun { page: string; anchor: string; run: string; conversation: string; day: string }
+const ENTRY_RUNS = "capture_entry_runs";
 
 // The capture chat: the user writes about their day. Each message goes into
 // today's daily note word for word, on this device, so it works with
@@ -276,13 +279,15 @@ export class CaptureChat {
   // Copies for showing; `live` holds the ones the work changes.
   messages: CaptureMessage[] = [];
   private live = new Map<string, CaptureMessage>();
+  // Today's entries that were read before this page loaded, each with the
+  // replies after it. An entry has its note and stamp and no words.
+  restored: (CaptureMessage & { anchor?: string })[] = [];
   // Replies the person opened (true) or closed (false) under their
   // entries, by message id, for this session.
   readonly folds = new Map<string, boolean>();
   private conversation: string | undefined;
-  // The day the conversation started and the messages sent in it.
+  // The day the conversation started.
   private conversationDay: string | null = null;
-  private conversationRuns = 0;
 
   // The tasks the end-of-day sweep found and the day it looked through.
   found: SweepFound[] = [];
@@ -349,6 +354,8 @@ export class CaptureChat {
   clear() {
     this.messages = [];
     this.live.clear();
+    this.restored = [];
+    this.restoredEntries = null;
     this.conversation = undefined;
     this.conversationDay = null;
     this.found = [];
@@ -885,8 +892,9 @@ export class CaptureChat {
   // Messages are handled one at a time, in order: each run continues the
   // conversation the one before started, and each journal write reads the
   // note the one before wrote. `chip`: an answer picked from the AI's
-  // buttons, which are its words, so it stays out of the journal.
-  send(text: string, { chip = false, prompt, links }: { chip?: boolean; prompt?: string; links?: number } = {}) {
+  // buttons, which are its words, or a reply, so it stays out of the journal.
+  // `to`: the run it replies to; without one it goes on with the latest.
+  send(text: string, { chip = false, prompt, links, to }: { chip?: boolean; prompt?: string; links?: number; to?: CaptureMessage["to"] } = {}) {
     text = trimEntry(text);
     if (!text) return this.queue;
     this.countKeptFilings();
@@ -894,7 +902,7 @@ export class CaptureChat {
     const message: CaptureMessage = {
       id: `c-${crypto.randomUUID()}`, text, chip, pageId: null, written: null, leftOut: false, sent: new Date(), run: null,
       plain: false, tasks: 0, quick: [], error: null, day: this.store.today?.date ?? null, failed: null, meeting: meetingNote(this.store, new Date()),
-      ...(prompt != null && { prompt }), ...(links && { links })
+      ...(prompt != null && { prompt }), ...(links && { links }), ...(to && { to: { id: to.id, conversation_id: to.conversation_id } })
     };
     this.live.set(message.id, message);
     this.messages = [...this.messages, { ...message }];
@@ -1520,10 +1528,9 @@ export class CaptureChat {
     };
     if (!(await this.startRun(message)) || store.stale(generation)) return;
     const day = isoDate(message.sent);
-    if (day !== this.conversationDay || this.conversationRuns >= RUNS_PER_CONVERSATION) {
-      this.conversation = undefined;
+    if (message.to || day !== this.conversationDay) {
+      this.conversation = message.to?.conversation_id;
       this.conversationDay = day;
-      this.conversationRuns = 0;
     }
     // Where the phone's entry is listed as being.
     const place = message.phone && page && from?.anchor ? { pageId: page, anchor: from.anchor } : null;
@@ -1531,7 +1538,6 @@ export class CaptureChat {
     try {
       run = await store.aiRun(text, { capture: true, screen: "capture", written_at: message.sent.toISOString(), timezone: store.pref("timezone") || Intl.DateTimeFormat().resolvedOptions().timeZone, file_autonomy: fileAutonomy, ...agreed, ...places, ...journal }, this.conversation);
       this.conversation = run.conversation_id;
-      this.conversationRuns++;
     } catch (e) {
       if (store.stale(generation)) return;
       const refused = e instanceof ApiError && e.status >= 400 && e.status < 500;
@@ -1559,7 +1565,70 @@ export class CaptureChat {
       await this.changeToRun((list) => { list.running.push(item); });
     }
     if (!store.stale(generation)) await this.changeToStart(message.id, () => ({ id: message.id, run: run.id, runId: uuidOf(message), day: this.today }));
+    if (page && !isLocal(page) && from?.anchor) await this.keepEntryRun({ page, anchor: from.anchor, run: run.id, conversation: run.conversation_id, day });
     await this.follow(message, run, generation);
+  }
+
+  private async readEntryRuns(key: string): Promise<EntryRun[]> {
+    const text = await this.store.readKept(key);
+    return text ? JSON.parse(text) as EntryRun[] : [];
+  }
+
+  private async keepEntryRun(item: EntryRun) {
+    const key = this.store.keptKey(ENTRY_RUNS);
+    if (key == null) return;
+    try {
+      await underLock(key, async () => {
+        const list = (await this.readEntryRuns(key)).filter((k) => k.day === item.day && k.run !== item.run);
+        await this.store.writeKept(key, JSON.stringify([...list, item]));
+      });
+    } catch (e) {
+      console.warn("The conversation of an entry could not be kept", e);
+    }
+  }
+
+  // Once after the app opens: today's entries take up their conversations.
+  async restoreEntries() {
+    const store = this.store;
+    const generation = store.generation;
+    const key = store.keptKey(ENTRY_RUNS);
+    if (key == null || !store.aiEnabled || this.restoredEntries === generation) return;
+    this.restoredEntries = generation;
+    try {
+      const day = isoDate(new Date());
+      const list = (await this.readEntryRuns(key)).filter((k) => k.day === day);
+      for (const conversation of new Set(list.map((k) => k.conversation))) {
+        const runs = await store.api.aiConversation(conversation).catch((e: unknown) => {
+          if (e instanceof ApiError && e.status === 404) return [];
+          throw e;
+        });
+        if (store.stale(generation)) return;
+        let before: AiRun | undefined;
+        for (const run of runs) {
+          const item = list.find((k) => k.run === run.id);
+          const known = [...this.live.values()].some((m) => m.run?.id === run.id);
+          if (!known && (item || before)) {
+            const { phone: _, ...message } = this.fromPhone(`r-${run.id}`, item ? "" : run.prompt, new Date(run.created_at));
+            store.ai.track(run);
+            this.restored = [...this.restored, { ...message, run, ...(item ? { pageId: item.page, anchor: item.anchor } : { chip: true, to: before! }) }];
+            if (run.status === "running") void this.followRestored(run, generation);
+          }
+          before = item || before ? run : undefined;
+        }
+      }
+      store.changed();
+    } catch {
+      if (!store.stale(generation)) this.restoredEntries = null;
+    }
+  }
+  private restoredEntries: number | null = null;
+
+  private async followRestored(run: AiRun, generation: number) {
+    const ended = await this.endedRun(run.id, generation).catch(() => null);
+    if (!ended || this.store.stale(generation)) return;
+    this.restored = this.restored.map((m) => (m.run?.id === ended.id ? { ...m, run: ended } : m));
+    this.store.ai.track(ended);
+    this.store.changed();
   }
 
   private get today() { return dayOf(new Date(), this.store.timezone); }
@@ -2172,18 +2241,11 @@ export class CaptureChat {
     }
   }
 
-  // An answer picked outside the chat to a question it asked earlier, in
-  // that question's conversation. The next message starts a new one.
-  async answer(text: string, conversation: string) {
+  // An answer picked outside the chat to a question it asked earlier.
+  async answer(text: string, to: CaptureMessage["to"]) {
     // Today asks for permission again, also after "Not now".
     this.declinedAt = null;
-    const resume = () => {
-      this.conversation = conversation;
-      this.conversationDay = isoDate(new Date());
-      this.conversationRuns = RUNS_PER_CONVERSATION - 1;
-    };
-    this.queue = this.queue.then(resume, resume);
-    const sent = this.send(text, { chip: true });
+    const sent = this.send(text, { chip: true, to });
     const id = this.messages.at(-1)?.id;
     await sent;
     const message = id ? this.live.get(id) : undefined;

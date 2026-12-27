@@ -1200,6 +1200,8 @@ export interface RunFailure extends DeviceFailure {
 export interface AiRun {
   id: string;
   conversation_id: string;
+  // On the first run of `aiConversation`: how many come before it.
+  earlier?: number;
   prompt: string;
   reply: string | null;
   status: "running" | "done" | "failed" | "cancelled";

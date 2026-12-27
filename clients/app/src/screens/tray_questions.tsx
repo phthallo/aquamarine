@@ -4,7 +4,7 @@ import type { Store } from "../store";
 import { hostFor } from "../extensions/hosts";
 import type { ExtensionHost } from "../extensions/host";
 import { attempt } from "../notify";
-import { setTrayAnswering, trayAnswering } from "../needs";
+import { setTrayAnswering, trayAnswering, trayReplying } from "../needs";
 import { todayDraft } from "../tray_draft";
 import { DayTray, type TrayAnswer } from "./today_tray";
 import type { Nav } from "./shell";
@@ -16,9 +16,12 @@ export function questionAnswered(store: Store) {
   return (p && hostFor(store)?.trayRows(store.today?.date ?? "").find((r) => r.extensionId === p.extensionId && r.id === p.id)) || null;
 }
 
+// Whether Today's box answers a question, which keeps it beside Needs you.
+export const boxAnswers = (store: Store) => !!questionAnswered(store) || !!trayReplying(store);
+
 // Today's tray. Needs you lists the questions extensions offer; Answer there
 // turns this box to the question.
-export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page" | "ai"> & Partial<Pick<Nav, "open">>; date: string; hidden?: boolean; children?: JSX.Element }) {
+export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page" | "ai"> & Partial<Pick<Nav, "open">>; date: string; hidden?: boolean; asked?: readonly string[]; children?: JSX.Element }) {
   const store = useStore(props.store);
   const offer = createMemo(() => questionAnswered(store()));
   const draft = todayDraft(props.store);
@@ -45,7 +48,7 @@ export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | 
     };
   });
   return (
-    <DayTray store={props.store} nav={props.nav} date={props.date} offset={0} draft={draft()} answer={answer()} hidden={props.hidden}>
+    <DayTray store={props.store} nav={props.nav} date={props.date} offset={0} draft={draft()} answer={answer()} hidden={props.hidden} asked={props.asked}>
       {props.children}
     </DayTray>
   );

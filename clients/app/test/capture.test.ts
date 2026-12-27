@@ -42,7 +42,7 @@ describe("capture chat in a workspace whose notes are encrypted", () => {
     expect(store.captureChat.messages[0]).toMatchObject({ plain: true, run: null });
     expect(store.captureChat.consent).toEqual({ name: "Claude", host: "api.anthropic.com" });
     store.captureChat.declineAi();
-    await expect(store.captureChat.answer("Home", "c9")).rejects.toThrow("Choose Allow in Today");
+    await expect(store.captureChat.answer("Home", { id: "r8", conversation_id: "c9" })).rejects.toThrow("Choose Allow in Today");
     expect(runs()).toHaveLength(0);
 
     store.captureChat.allowAi();
@@ -50,12 +50,12 @@ describe("capture chat in a workspace whose notes are encrypted", () => {
     expect(runs()).toHaveLength(1);
 
     provider.endpoint = "https://api.example.com";
-    await expect(store.captureChat.answer("Home", "c9")).rejects.toThrow("Choose Allow in Today");
+    await expect(store.captureChat.answer("Home", { id: "r8", conversation_id: "c9" })).rejects.toThrow("Choose Allow in Today");
     store.captureChat.allowAi();
-    await store.captureChat.answer("Home", "c9");
+    await store.captureChat.answer("Home", { id: "r8", conversation_id: "c9" });
     expect(runs()[1].body).toMatchObject({ conversation_id: "c9", context: { agreed_host: "api.example.com" } });
     vi.spyOn(store.api, "aiRunStatus").mockResolvedValue({ id: "r9", conversation_id: "c9", prompt: "Home", reply: null, status: "failed", error: "Could not reach Claude.", question: null, blocks: [], actions: [] } as never);
-    await expect(store.captureChat.answer("Home", "c9")).rejects.toThrow("Could not reach Claude.");
+    await expect(store.captureChat.answer("Home", { id: "r8", conversation_id: "c9" })).rejects.toThrow("Could not reach Claude.");
     store.stop();
   });
 
@@ -147,11 +147,11 @@ describe("capture chat during a meeting", () => {
 });
 
 describe("capture chat conversations", () => {
-  it("starts a new conversation after 25 messages", async () => {
+  it("keeps one conversation through a day of many messages", async () => {
     const { store, ai } = await chat([]);
-    for (let n = 1; n <= 26; n++) await store.captureChat.send(`note ${n}`);
+    for (let n = 1; n <= 31; n++) await store.captureChat.send(`note ${n}`);
     const runs = ai.requests.filter((r: { method: string; path: string }) => r.method === "POST" && r.path === "/ai/runs");
-    expect(runs.map((r: { body: { conversation_id?: string } }) => r.body.conversation_id)).toEqual([undefined, ...Array(24).fill("r1"), undefined]);
+    expect(runs.map((r: { body: { conversation_id?: string } }) => r.body.conversation_id)).toEqual([undefined, ...Array(30).fill("r1")]);
     store.stop();
   }, 20_000);
 });
@@ -348,7 +348,7 @@ describe("capture chat messages that ask for a workflow", () => {
 
   it("says why an answer given outside Today started nothing, with Run", async () => {
     const { store, message } = await asking([asks], [() => said({ error: "This workflow is already running." }, 422), made]);
-    await store.captureChat.answer("Weekly review", "c9");
+    await store.captureChat.answer("Weekly review", { id: "r8", conversation_id: "c9" });
     const note = () => document.getElementById("note")!;
     expect(note().textContent).toContain("Not started: Weekly review. This workflow is already running.");
 

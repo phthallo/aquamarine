@@ -47,6 +47,8 @@ const PARKED_RETRY_MS = 5 * 60 * 1000;
 export interface Thread {
   id: string;
   runs: AiRun[];
+  // How many messages come before `runs`, not loaded yet.
+  earlier?: number;
   busy: boolean;
   // Messages sent while a run was going, oldest first, each with the
   // context it was typed with.
@@ -101,6 +103,8 @@ interface KeptCard extends Pick<Thread, "anchor" | "also" | "route" | "place" | 
   active: boolean;
   // It showed above the composer of a narrow window.
   phone: boolean;
+  // Today's write box had it on a wide window.
+  box?: boolean;
 }
 // `driven`: the running runs whose model this page calls.
 interface KeptCards { owner: string; cards: KeptCard[]; driven: string[] }
@@ -166,6 +170,9 @@ export class AiSession {
   active = this.threads[0].id;
   // The thread in the AI chat widget, which no floating card shows.
   chatId: string | undefined;
+  // The thread that Today's write box goes on with on a wide window, which no
+  // floating card shows. A narrow window's box has the active one.
+  boxId: string | undefined;
   // Every action seen in this session, newest state, oldest first.
   actions = new Map<string, AiAction>();
   // The context each run of this session was sent with, by run id.
@@ -217,7 +224,7 @@ export class AiSession {
   // A new thread about what the user dropped onto, made the active one.
   branch(from: Branch = {}): Thread {
     const thread = newThread(from);
-    this.threads = [...this.threads.filter((t) => hasContent(t) || t.id === this.chatId), thread];
+    this.threads = [...this.threads.filter((t) => hasContent(t) || t.id === this.chatId || t.id === this.boxId), thread];
     // A narrow window shows one card, so this one closes the one before.
     const before = this.find(this.active);
     if (before && this.phoneTrays.size) before.closed = true;
@@ -238,6 +245,7 @@ export class AiSession {
     this.threads = this.threads.filter((t) => t !== left || t === thread || t.busy || t.queued.length || t.kept);
     if (!this.threads.includes(thread)) this.threads.push(thread);
     this.chatId = thread.id;
+    if (this.boxId === thread.id) this.boxId = undefined;
     if (this.active === thread.id || !this.find(this.active)) this.writeElsewhere();
     this.keep();
     this.store.changed();
@@ -268,11 +276,25 @@ export class AiSession {
     if (held) return held;
     try {
       const runs = await this.store.api.aiConversation(conversation);
-      return runs.length ? newThread({ runs, ...from }) : null;
+      return runs.length ? newThread({ runs, earlier: runs[0].earlier ?? 0, ...from }) : null;
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) return null;
       throw e;
     }
+  }
+
+  // Puts the messages before those a thread holds in front of them.
+  async loadEarlier(id: string) {
+    const thread = this.find(id);
+    const [first] = thread?.runs ?? [];
+    if (!thread?.earlier || !first) return;
+    const generation = this.store.generation;
+    const runs = await this.store.api.aiConversation(first.conversation_id, first.id);
+    if (this.store.stale(generation) || thread.runs[0]?.id !== first.id) return;
+    for (const action of runs.flatMap((r) => r.actions)) if (!this.actions.has(action.id)) this.keepAction(action);
+    thread.runs = [...runs, ...thread.runs];
+    thread.earlier = runs[0]?.earlier ?? 0;
+    this.store.changed();
   }
 
   // Adds a loaded thread and follows its running reply. Answers the thread
@@ -326,7 +348,7 @@ export class AiSession {
     const { anchor, also, place, spot, noteText, hung } = t;
     const route = t.route && routeHasText(t.route) ? undefined : t.route;
     const active = t.id === this.active;
-    return { conversation, context, asked: this.askedOf(t), named: !!(t.label || t.unnamed), anchor, also, route, place, spot, noteText, hung, parent: conversationOf(this.find(t.parent)), active, phone: active && (this.phoneTrays.size > 0 || this.cardWaiting) };
+    return { conversation, context, ...(t.id === this.boxId && { box: true }), asked: this.askedOf(t), named: !!(t.label || t.unnamed), anchor, also, route, place, spot, noteText, hung, parent: conversationOf(this.find(t.parent)), active, phone: active && (this.phoneTrays.size > 0 || this.cardWaiting) };
   }
 
   private askedOf(t: Thread): AiContext | null | undefined {
@@ -383,6 +405,7 @@ export class AiSession {
       for (const { card, thread } of opened) {
         if (thread.id === this.chatId) continue;
         thread.parent ??= this.holding(card.parent)?.id;
+        if (card.box) this.boxId = thread.id;
         if (!card.active || !blank) continue;
         this.active = thread.id;
         this.cardWaiting = card.phone;
@@ -448,6 +471,7 @@ export class AiSession {
     dropDraft(id);
     this.cardWaiting = false;
     this.threads = this.threads.filter((t) => t.id !== id);
+    if (this.boxId === id) this.boxId = undefined;
     if (!this.find(this.active)) {
       const last = this.threads.filter((t) => t.id !== this.chatId).at(-1);
       if (last) this.active = last.id;
@@ -1173,6 +1197,7 @@ export class AiSession {
     this.threads = [newThread()];
     this.active = this.threads[0].id;
     this.chatId = undefined;
+    this.boxId = undefined;
     this.loaded = false;
     this.actions.clear();
     this.bulks.clear();
