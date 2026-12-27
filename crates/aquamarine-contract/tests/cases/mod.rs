@@ -27,6 +27,7 @@ mod focus;
 mod identity;
 mod ink;
 mod integrations;
+mod interrupted_runs;
 mod journal;
 mod keys;
 mod left_off;
@@ -162,6 +163,7 @@ pub fn all() -> Vec<Case> {
         sync_retries::CASES,
         thinking::CASES,
         whats_new::CASES,
+        interrupted_runs::CASES,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().copied())

@@ -101,6 +101,20 @@ pub(crate) enum Failure {
     Fail(String),
 }
 
+/// Why the queue gave a job up for good.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum GaveUp {
+    /// The server running it stopped.
+    ServerStopped,
+    /// It failed, panicked or ran over its time limit.
+    Failed,
+}
+
+/// The key in a failed job's arguments that says `GaveUp::ServerStopped`. It
+/// is saved with the failure, so that it is known when this server stops
+/// before `jobs::discarded` is done.
+pub(crate) const SERVER_STOPPED: &str = "server_stopped";
+
 impl From<sqlx::Error> for Failure {
     fn from(error: sqlx::Error) -> Self {
         tracing::error!(%error, "database error in a job");
@@ -216,7 +230,8 @@ impl Worker {
     /// Stops claiming, waits a little for running jobs, then releases the
     /// claims of those still running so another process (or the next
     /// start) runs them again. An AI run is failed instead: running it
-    /// again would apply its actions twice.
+    /// again would apply its actions twice. One that can't be failed keeps
+    /// its claim, so that a sweep fails it.
     pub async fn stop(self) {
         let _ = self.stop.send(true);
         for task in self.tasks {
@@ -229,9 +244,10 @@ impl Worker {
         }
         let released = sqlx::query(
             "UPDATE queue_jobs SET claimed_by = NULL, claimed_at = NULL, heartbeat_at = NULL, \
-             attempts = GREATEST(attempts - 1, 0) WHERE claimed_by = $1",
+             attempts = GREATEST(attempts - 1, 0) WHERE claimed_by = $1 AND kind <> $2",
         )
         .bind(self.id)
+        .bind(jobs::AI_RUN)
         .execute(&self.pool)
         .await;
         match released {
@@ -246,11 +262,12 @@ impl Worker {
 
 /// Fails this worker's claimed AI runs at shutdown.
 async fn fail_runs_in_flight(pool: &PgPool, me: Uuid) -> Result<(), sqlx::Error> {
-    let rows = sqlx::query(
+    let rows = sqlx::query(&format!(
         "UPDATE queue_jobs SET claimed_by = NULL, claimed_at = NULL, heartbeat_at = NULL, \
-         failed_at = $3, last_error = 'the server stopped while it ran' \
+         failed_at = $3, last_error = 'the server stopped while it ran', \
+         args = args || '{{\"{SERVER_STOPPED}\": true}}' \
          WHERE claimed_by = $1 AND kind = $2 RETURNING id, args",
-    )
+    ))
     .bind(me)
     .bind(jobs::AI_RUN)
     .bind(time::now())
@@ -259,7 +276,8 @@ async fn fail_runs_in_flight(pool: &PgPool, me: Uuid) -> Result<(), sqlx::Error>
     for row in rows {
         let id: i64 = row.try_get("id")?;
         tracing::warn!(job = id, "AI run failed: the server stopped while it ran");
-        jobs::discarded(pool, jobs::AI_RUN, &row.try_get("args")?).await;
+        let args = row.try_get("args")?;
+        jobs::discarded(pool, jobs::AI_RUN, &args, GaveUp::ServerStopped).await;
     }
     Ok(())
 }
@@ -406,7 +424,7 @@ async fn run(pool: &PgPool, me: Uuid, job: Claimed) {
             .await;
             recurring_watch::failed(pool, &job.kind, now, failure).await;
             if failed.as_ref().is_ok_and(|done| done.rows_affected() > 0) {
-                jobs::discarded(pool, &job.kind, &job.args).await;
+                jobs::discarded(pool, &job.kind, &job.args, GaveUp::Failed).await;
             }
             failed.map(|_| ())
         }
@@ -449,14 +467,16 @@ async fn maintain(pool: PgPool, mut stopped: watch::Receiver<bool>) {
 
 async fn sweep(pool: &PgPool) -> Result<(), sqlx::Error> {
     let now = time::now();
-    let rows = sqlx::query(
+    let rows = sqlx::query(&format!(
         "UPDATE queue_jobs SET claimed_by = NULL, claimed_at = NULL, heartbeat_at = NULL, \
          failed_at = CASE WHEN attempts >= max_attempts THEN $2 END, \
          last_error = CASE WHEN attempts >= max_attempts THEN 'the process running it stopped' \
-         ELSE last_error END \
+         ELSE last_error END, \
+         args = CASE WHEN attempts >= max_attempts \
+         THEN args || '{{\"{SERVER_STOPPED}\": true}}' ELSE args END \
          WHERE claimed_at IS NOT NULL AND heartbeat_at < $1 \
          RETURNING id, kind, args, failed_at IS NOT NULL AS failed",
-    )
+    ))
     .bind(now - STALE)
     .bind(now)
     .fetch_all(pool)
@@ -466,7 +486,8 @@ async fn sweep(pool: &PgPool) -> Result<(), sqlx::Error> {
         let kind: String = row.try_get("kind")?;
         if row.try_get("failed")? {
             tracing::warn!(job = id, kind, "job failed: the process running it stopped");
-            jobs::discarded(pool, &kind, &row.try_get("args")?).await;
+            let args = row.try_get("args")?;
+            jobs::discarded(pool, &kind, &args, GaveUp::ServerStopped).await;
         } else {
             tracing::info!(job = id, kind, "released a job whose process stopped");
         }

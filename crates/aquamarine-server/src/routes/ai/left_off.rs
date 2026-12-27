@@ -222,7 +222,10 @@ fn read(
 
 /// Holds the workspaces' rows, which turning encryption on and removing a
 /// member lock before they lock runs and items. So it comes first here too.
-async fn lock_accounts(conn: &mut PgConnection, accounts: &[Uuid]) -> Result<(), sqlx::Error> {
+pub(super) async fn lock_accounts(
+    conn: &mut PgConnection,
+    accounts: &[Uuid],
+) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT 1 FROM accounts WHERE id = ANY($1) ORDER BY id FOR KEY SHARE")
         .bind(accounts)
         .execute(conn)

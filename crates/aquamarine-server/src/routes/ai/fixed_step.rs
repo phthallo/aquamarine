@@ -5,7 +5,7 @@
 //! run all resolve a tool here, so they agree on what may be chosen.
 use aquamarine_core::labels::Rule;
 use serde_json::{Map, Value, json};
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::{Connection, PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::executor::{self, Failure};
@@ -733,7 +733,8 @@ pub(super) async fn run(
     } else {
         Vec::new()
     };
-    let done = boxed(|| record_held(pool, conn, by, &tool, args, saves, &ws, None, held)).await?;
+    let done =
+        boxed(|| record_held(pool, conn, by, &tool, args, saves, &ws, None, held, true)).await?;
     // Only now, so that the older change still waits when this one fails.
     if done.is_ok() && !older.is_empty() {
         replace(pool, account, name, &older).await?;
@@ -790,10 +791,25 @@ pub(super) async fn record_as(
     ws: &Ws,
     summary: Option<String>,
 ) -> Result<Result<String, String>, ApiError> {
-    record_held(pool, conn, by, tool, args, saves, ws, summary, None).await
+    record_held(pool, conn, by, tool, args, saves, ws, summary, None, true).await
+}
+
+/// [`record`], for a run that is made as done, with its changes to follow:
+/// each waits for the member.
+pub(super) async fn record_of_done(
+    pool: &PgPool,
+    conn: sqlx::pool::PoolConnection<sqlx::Postgres>,
+    by: (Uuid, Uuid, Uuid),
+    tool: &Tool,
+    args: Map<String, Value>,
+    ws: &Ws,
+) -> Result<Result<String, String>, ApiError> {
+    record_held(pool, conn, by, tool, args, false, ws, None, None, false).await
 }
 
 /// [`record_as`], for a change that waits because of `held`, if anything.
+/// `running`: a server performs the run, and nothing is written once the run
+/// has ended.
 #[allow(clippy::too_many_arguments)]
 async fn record_held(
     pool: &PgPool,
@@ -805,8 +821,9 @@ async fn record_held(
     ws: &Ws,
     summary: Option<String>,
     held: Option<String>,
+    running: bool,
 ) -> Result<Result<String, String>, ApiError> {
-    let (_, user, account) = by;
+    let account = by.2;
     let tool = tool.clone();
     toolbox::whole_days(&tool, &mut args, ws.zone);
     if tool.server.is_none()
@@ -838,15 +855,21 @@ async fn record_held(
     let sealed_note =
         tool.server.is_none() && toolbox::seals_note(&mut conn, account, &tool.name).await?;
     let args = Value::Object(args);
-    let action = agent::propose(&mut conn, by, &tool, args, &summary, time::now(), None).await?;
+    let mut tx = conn.begin().await?;
+    if running && !agent::hold_running(&mut tx, by.0).await? {
+        return Err(agent::run_ended());
+    }
+    let action = agent::propose(&mut tx, by, &tool, args, &summary, time::now(), None).await?;
     if let Some(why) = held {
         sqlx::query("UPDATE ai_actions SET wait_reason = $2 WHERE id = $1")
             .bind(action)
             .bind(&why)
-            .execute(&mut *conn)
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
         return Ok(Ok(format!("Waiting: {summary}. {why}")));
     }
+    tx.commit().await?;
     if !saves || waits(&tool) {
         return Ok(Ok(format!("Waiting for you: {summary}.")));
     }
@@ -855,7 +878,7 @@ async fn record_held(
         return Ok(Ok(format!("Waiting for one of your devices: {summary}.")));
     }
     drop(conn);
-    Ok(match save_now(pool, (user, account), action, ws).await? {
+    Ok(match save_now(pool, by, action, ws).await? {
         Saved::Done => Ok(format!("Done: {summary}.")),
         Saved::Held(why) => Ok(format!("Waiting: {summary}. {why}")),
         Saved::Failed(error) => Err(error),
@@ -879,24 +902,25 @@ pub(super) enum Saved {
     Rejected(String),
 }
 
-/// Saves the proposed change `action` of `by` (user, workspace) now,
-/// unless edit etiquette holds it (etiquette.rs). As for an AI run that
-/// saves at once, a change the executor or the workspace refuses stays for
-/// the member, who sees why when accepting it.
+/// Saves the proposed change `action` of the run `by` (its id, user and
+/// workspace) now, while the run goes on, unless edit etiquette holds it
+/// (etiquette.rs). As for an AI run that saves at once, a change the executor
+/// or the workspace refuses stays for the member, who sees why when accepting
+/// it.
 pub(super) async fn save_now(
     pool: &PgPool,
-    by: (Uuid, Uuid),
+    by: (Uuid, Uuid, Uuid),
     action: Uuid,
     ws: &Ws,
 ) -> Result<Saved, ApiError> {
-    let (user, account) = by;
-    let mut conn = pool.acquire().await?;
-    if let Some(why) = super::etiquette::hold(&mut conn, action).await? {
+    let mut tx = pool.begin().await?;
+    let Some(row) = actions::locked_for_run(&mut tx, by, action).await? else {
+        return Err(agent::run_ended());
+    };
+    if let Some(why) = super::etiquette::hold(&mut tx, action).await? {
+        tx.commit().await?;
         return Ok(Saved::Held(why.to_string()));
     }
-    drop(conn);
-    let mut tx = pool.begin().await?;
-    let row = actions::locked(&mut tx, user, account, &action.to_string()).await?;
     // The member chose the tool and its arguments, so another service's tool
     // is called too.
     let mut claimed = None;
@@ -905,7 +929,7 @@ pub(super) async fn save_now(
             .await
             .map(|claim| {
                 claimed = Some(claim);
-                Events::new(account)
+                Events::new(by.2)
             })
     } else {
         boxed(|| executor::apply_fixed(&mut tx, &row, ws)).await

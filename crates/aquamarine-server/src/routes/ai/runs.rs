@@ -515,6 +515,18 @@ pub(crate) async fn fail_stale(conn: &mut PgConnection, which: Stale) -> Result<
     let stopped: Vec<Uuid> = query.fetch_all(&mut *conn).await?;
     for run in &stopped {
         agent::forget_sealed_text(conn, *run).await?;
+        let interrupted: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM queue_jobs WHERE kind = $1 \
+             AND args ->> 'run_id' = $2::text AND args ? $3)",
+        )
+        .bind(crate::jobs::AI_RUN)
+        .bind(run)
+        .bind(crate::queue::SERVER_STOPPED)
+        .fetch_one(&mut *conn)
+        .await?;
+        if interrupted {
+            workflows::retry_later(conn, *run).await?;
+        }
         workflows::ended(conn, *run).await?;
     }
     Ok(!stopped.is_empty())

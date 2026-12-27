@@ -1153,7 +1153,7 @@ pub(crate) async fn split(
         args.insert("duration_minutes".into(), json!(minutes));
         let by = (run, user, account);
         if let Err(message) =
-            fixed_step::record(pool, pool.acquire().await?, by, &create, args, false, &ws).await?
+            fixed_step::record_of_done(pool, pool.acquire().await?, by, &create, args, &ws).await?
         {
             return Ok(Err(message));
         }

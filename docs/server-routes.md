@@ -1664,10 +1664,13 @@ The queue:
 - A failed attempt with attempts left is retried after Active Job's
   `polynomially_longer` delay. Otherwise the row keeps `failed_at` and
   `last_error`; `SessionCleanupJob` deletes failed rows after 30 days.
-  Attempts follow Rails' `retry_on`: webhooks 4, pushes 5, the rest 1.
+  Attempts: webhooks 4; provider pushes, push notifications and the retry of
+  a workflow run 5; sign-in codes, invitation mails, the count of a workflow's
+  notifications and the turns of a browser task 3; the rest 1.
 - On SIGTERM or ctrl-c the server stops claiming, waits up to 10 seconds for
   running jobs, and releases the rest without spending an attempt, except
-  `Ai::RunJob`, which it fails along with its run.
+  `Ai::RunJob`, which it fails along with its run. When the database refuses
+  that, the job keeps its claim and is failed like that of a dead server.
 - Recurring slots are checked every 10 seconds. Each slot runs once across
   processes (`queue_recurring_runs`), and a slot missed while the server was
   down is not run later. Production runs all four tasks; development runs

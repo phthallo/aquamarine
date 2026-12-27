@@ -5583,7 +5583,7 @@ pub(super) fn free_port() -> Result<u16, String> {
 
 /// One HTTP request read from an accepted connection, or None when the
 /// client closed or stalled before sending all of it.
-fn read_request(stream: &mut std::net::TcpStream) -> Option<super::settings::Delivery> {
+pub(super) fn read_request(stream: &mut std::net::TcpStream) -> Option<super::settings::Delivery> {
     use std::io::Read;
 
     let _ = stream.set_nonblocking(false);
@@ -11577,7 +11577,7 @@ fn workflow_device_read_encrypted(env: &Env) -> Outcome {
 }
 
 /// The notifications of `kind` that the member with `token` sees.
-fn notified(ws: &Workspace, token: &str, kind: &str) -> Result<Vec<Value>, String> {
+pub(super) fn notified(ws: &Workspace, token: &str, kind: &str) -> Result<Vec<Value>, String> {
     let list = ws.env.call(
         "GET",
         "/notifications",
@@ -12926,7 +12926,8 @@ fn workflow_daily_note(env: &Env) -> Outcome {
 /// its retry is. Each counted failure tells the owner, and the third in a
 /// row pauses the workflow and puts it in Needs you. Starting a paused
 /// workflow by hand is still allowed, and its retry gives way to the pause.
-/// Resuming it starts the count again.
+/// Resuming it starts the count again. "Pause all" stops the retry of a run
+/// that the member did not start.
 fn workflow_pause_after_failures(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     let lee = other_member(&ws)?;
@@ -13087,7 +13088,42 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
     if resumed.at("/next_run_at").is_null() {
         return Err("a resumed workflow has no next start".into());
     }
-    ws.get("/needs")?.same("/items", json!([]))
+    ws.get("/needs")?.same("/items", json!([]))?;
+
+    // "Pause all" holds back the retry of a run that its schedule started,
+    // which counts, and not that of the member's own run.
+    env.exec(
+        sqlx::query(
+            "UPDATE workflow_starts SET next_run_at = now() AT TIME ZONE 'UTC' - interval '1 minute' \
+             WHERE workflow_id = $1",
+        )
+        .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?),
+    )?;
+    workflows_job(env)?;
+    let runs = ws.get(&format!("{path}/runs"))?;
+    let run = runs.at("/0/id").as_str().ok_or("no runs")?.to_string();
+    finished(&ws, &run)?.same("/status", json!("failed"))?;
+    ws.get(&format!("{path}/runs"))?
+        .same("/0/retrying", json!(true))?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "background_paused": true } }),
+    )?
+    .status(200)?;
+    run_job(env, "WorkflowRetryJob", json!({ "run_id": run }))?;
+    let runs = ws.get(&format!("{path}/runs"))?;
+    runs.same("/0/id", json!(run))?;
+    runs.same("/0/retrying", json!(false))?;
+    ws.get("/workflows")?.same("/0/failures", json!(1))?;
+    let told = notified(&ws, &ws.token, "workflow_failed")?;
+    if told.len() != 4 || told[0]["title"] != json!("News failed") {
+        return Err(format!("after the retry held back: {told:?}"));
+    }
+    let (retry, own) = fail(2)?;
+    if retry.at("/id") == &json!(own) {
+        return Err("Pause all held back the retry of the member's own run".into());
+    }
+    Ok(())
 }
 
 /// Two requests at once to try `run` again: one starts a run, whose id this

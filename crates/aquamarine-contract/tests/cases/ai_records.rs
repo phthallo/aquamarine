@@ -404,7 +404,7 @@ fn device_run_lists(env: &Env) -> Outcome {
 }
 
 /// However a device's run ends, the ids that it read leave its row, and a
-/// request that is still answered then does not write them back.
+/// request that is still going then is refused and does not write them back.
 fn device_run_forgets(env: &Env) -> Outcome {
     let ws = super::ai::enabled(env)?;
     ws.create(
@@ -489,7 +489,7 @@ fn device_run_forgets(env: &Env) -> Outcome {
         let late = late.join().unwrap_or_else(|_| Err("panicked".into()));
         finished.and(freed).and(late)
     })?;
-    late.same("/results/0/is_error", json!(false))?;
+    late.status(409)?;
     if !kept(&run)?.is_null() {
         left.push("a late request");
     }

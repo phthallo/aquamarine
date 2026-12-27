@@ -16,7 +16,7 @@ use aquamarine_core::note_agents::{
 };
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::{Connection, PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::agent;
@@ -298,8 +298,12 @@ pub(super) async fn run(
         let Some(tool) = own.iter().find(|t| t.name == proposal.tool) else {
             continue;
         };
+        let mut tx = conn.begin().await?;
+        if !agent::hold_running(&mut tx, run_id).await? {
+            return Err(agent::run_ended());
+        }
         let action = agent::propose(
-            &mut conn,
+            &mut tx,
             by,
             tool,
             proposal.args,
@@ -311,14 +315,15 @@ pub(super) async fn run(
         if proposal.margin_only {
             sqlx::query("UPDATE ai_actions SET margin_only = true WHERE id = $1")
                 .bind(action)
-                .execute(&mut *conn)
+                .execute(&mut *tx)
                 .await?;
         }
+        tx.commit().await?;
         if !(saves && proposal.may_save) {
             waiting += 1;
             continue;
         }
-        match fixed_step::save_now(pool, (user, account), action, &ws).await? {
+        match fixed_step::save_now(pool, by, action, &ws).await? {
             Saved::Done => done += 1,
             Saved::Failed(error) => problems.push(format!("{}: {error}", proposal.summary)),
             Saved::Held(_) | Saved::Refused(_) | Saved::Rejected(_) => waiting += 1,

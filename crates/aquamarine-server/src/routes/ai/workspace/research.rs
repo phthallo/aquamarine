@@ -386,6 +386,12 @@ pub(super) async fn notes_check_watches(
             .map_err(|_| ApiError::internal())?;
         reads.push((watch, read));
     }
+    if writes.by_run
+        && let Some(run) = writes.run
+        && !crate::routes::ai::agent::hold_running(conn, run).await?
+    {
+        return Err(ApiError::internal());
+    }
     let notes: Vec<Uuid> = reads
         .iter()
         .filter_map(|(watch, _)| watch.page_id)

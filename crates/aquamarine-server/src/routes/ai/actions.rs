@@ -22,7 +22,7 @@ use super::moved_dates::{self, SHOWN};
 use super::workspace::{
     self, SEALED_EVENT_FIELDS, SealedEvent, SealedFolder, SealedPage, versions,
 };
-use super::{agent, fixed_step, merges, require_ai_enabled, toolbox};
+use super::{agent, fixed_step, merges, require_ai_enabled, toolbox, whats_new};
 use crate::auth::{self, Controller, Ctx, Rule};
 use crate::changes::{Maker, Writer};
 use crate::params::{self, Params};
@@ -162,6 +162,10 @@ pub(super) struct Action {
     /// both, which has `moves` (`moved_dates.rs`).
     pub(super) moved_with: Option<Uuid>,
     moves: Option<Value>,
+    /// The run that made it saves it now ([`locked_for_run`]), not the member
+    /// or a job.
+    #[sqlx(skip)]
+    pub(super) saved_by_run: bool,
 }
 
 impl Action {
@@ -418,6 +422,20 @@ pub(super) async fn locked(
     .fetch_optional(&mut *conn)
     .await?
     .ok_or_else(ApiError::not_found)
+}
+
+/// The change `id` of the run `by` (its id, user and workspace), locked with
+/// the run for the run to save it at once; none when the run has ended.
+/// "Check watched pages" locks the run itself, once it has read the pages.
+pub(super) async fn locked_for_run(
+    conn: &mut PgConnection,
+    (run, user, account): (Uuid, Uuid, Uuid),
+    id: Uuid,
+) -> Result<Option<Action>, ApiError> {
+    let mut action = locked(conn, user, account, &id.to_string()).await?;
+    action.saved_by_run = true;
+    let runs = action.tool == whats_new::CHECK_WATCHES || agent::hold_running(conn, run).await?;
+    Ok(runs.then_some(action))
 }
 
 /// Locks every change that goes with the workflows, agents, members or

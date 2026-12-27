@@ -54,7 +54,7 @@ use super::{
 use crate::auth::Account;
 use crate::params;
 use crate::preferences;
-use crate::queue::{self, Failure, Job, boxed};
+use crate::queue::{self, Failure, GaveUp, Job, boxed};
 use crate::routes::identity::PROJECT_SHOWN;
 use crate::routes::tasks::Ws;
 use crate::routes::web_read::marked_untrusted;
@@ -248,6 +248,16 @@ fn projects_listing(projects: &[(Uuid, String, Vec<String>)]) -> String {
         lines.join("\n")
     )
 }
+
+/// The context key of a run that called a tool of another service at once
+/// that is not known to only read.
+pub(crate) const CALLED_SERVICE: &str = "called_service";
+
+/// The context key of a run performed by a server that writes
+/// [`CALLED_SERVICE`]. Without it, a missing `CALLED_SERVICE` says nothing:
+/// an older server may have performed the run. A keyed run, which is never
+/// retried, gets none: it may hold only what `workflow_keys` lists.
+pub(crate) const MARKS_CALLS: &str = "marks_calls";
 
 /// Whether a run answers from the notes first (G34): a question the app
 /// asked with `search_first`, not one a workflow, a key or a client limited
@@ -649,7 +659,7 @@ pub(crate) async fn perform_job(pool: &PgPool, args: &Value) -> Result<(), Failu
 
 /// A run whose job failed for good, or whose process died while it ran,
 /// fails instead of staying `running`.
-pub(crate) async fn discarded(pool: &PgPool, args: &Value) {
+pub(crate) async fn discarded(pool: &PgPool, args: &Value, why: GaveUp) {
     let Some(run) = args["run_id"]
         .as_str()
         .and_then(|s| Uuid::parse_str(s).ok())
@@ -671,6 +681,9 @@ pub(crate) async fn discarded(pool: &PgPool, args: &Value) {
         .await?;
         forget_sealed_text(&mut tx, run).await?;
         if stopped.rows_affected() > 0 {
+            if why == GaveUp::ServerStopped {
+                workflows::retry_later(&mut tx, run).await?;
+            }
             workflows::ended(&mut tx, run).await?;
         }
         tx.commit().await
@@ -695,19 +708,16 @@ const HELD_AFTER_READ: &str = "\n\nWaits for you: this run read encrypted data."
 /// `run!`.
 async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     let mut conn = pool.acquire().await?;
-    let row = sqlx::query(
-        "SELECT id, user_id, account_id, workflow_id, ai_provider_id, prompt, context, \
-         transcript, status, conversation_id, created_at FROM ai_runs WHERE id = $1",
-    )
+    let row = sqlx::query(&format!(
+        "UPDATE ai_runs SET context = CASE WHEN context ? 'keyed' THEN context \
+         ELSE context || '{{\"{MARKS_CALLS}\": true}}' END \
+         WHERE id = $1 AND status = 'running' AND transcript = '[]'::jsonb \
+         RETURNING {RUN_COLUMNS}"
+    ))
     .bind(id)
     .fetch_optional(&mut *conn)
     .await?;
     let Some(row) = row else { return Ok(()) };
-    let status: RunStatus = row.try_get("status")?;
-    let stored: Value = row.try_get("transcript")?;
-    if status != RunStatus::Running || stored.as_array().is_some_and(|t| !t.is_empty()) {
-        return Ok(());
-    }
     let step = fixed_step::of_run(&mut conn, id).await?;
     drop(conn);
     let run = Run::from(&row)?;
@@ -2543,6 +2553,25 @@ pub(super) async fn still_running(pool: &PgPool, id: Uuid) -> Result<(), Stop> {
     }
 }
 
+/// Locks the run `id` until the transaction ends and answers whether it still
+/// runs. What the transaction writes for the run then comes before the run's
+/// end, or not at all. Changes (`ai_actions`) are locked before the run, as
+/// `actions::lock_all_of` does, and records after it. Nothing may wait for a
+/// model or another service while the lock is held.
+pub(super) async fn hold_running(conn: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
+    let held =
+        sqlx::query("SELECT 1 FROM ai_runs WHERE id = $1 AND status = 'running' FOR NO KEY UPDATE")
+            .bind(id)
+            .execute(conn)
+            .await?;
+    Ok(held.rows_affected() > 0)
+}
+
+/// Stops the work of a run that [`hold_running`] found ended.
+pub(super) fn run_ended() -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, RUN_ENDED)
+}
+
 /// Stores the reply so far and the blocks after a turn that called tools, so
 /// a client polling the run shows them before the run ends. The final update
 /// in `perform` replaces both, except that a failed run keeps this reply.
@@ -3854,8 +3883,15 @@ async fn handle(
         return Ok(result(&call.id, refused, true));
     }
     if tool.server.is_none() && tool.name == crate::routes::workflow_sessions::TOOL {
-        return match crate::routes::workflow_sessions::keep_plan(conn, run.id, &input).await {
+        let mut tx = conn.begin().await?;
+        // Turning encryption on locks the workspace before its runs and notes.
+        left_off::lock_accounts(&mut tx, &[run.account_id]).await?;
+        if !hold_running(&mut tx, run.id).await? {
+            return Err(Stop::Cancelled);
+        }
+        return match crate::routes::workflow_sessions::keep_plan(&mut tx, run.id, &input).await {
             Ok((text, error, events)) => {
+                tx.commit().await?;
                 if let (Some(events), Some(pool)) = (events, save) {
                     events.send(pool);
                 }
@@ -3941,6 +3977,21 @@ async fn handle(
         if tools.searches_after_read(tool) && !seen.searched_after_read {
             seen.searched_after_read = true;
             workflow_keys::searched_after_read(conn, run.id).await?;
+        }
+        // The call may change something there, and no change of the run says
+        // so. A run that ended meanwhile, such as one that waits for its
+        // retry, no longer calls it.
+        if tool.kind() == Kind::Remote {
+            let marked = sqlx::query(&format!(
+                "UPDATE ai_runs SET context = context || '{{\"{CALLED_SERVICE}\": true}}' \
+                 WHERE id = $1 AND status = 'running'"
+            ))
+            .bind(run.id)
+            .execute(&mut *conn)
+            .await?;
+            if marked.rows_affected() == 0 {
+                return Err(Stop::Cancelled);
+            }
         }
         // Nothing is held while another service answers.
         drop(acquired);
@@ -4450,6 +4501,9 @@ async fn handle(
             replaced.join("; ")
         )
     };
+    if !hold_running(&mut tx, run.id).await? {
+        return Err(Stop::Cancelled);
+    }
     let action = propose(
         &mut tx,
         by,
@@ -4620,21 +4674,22 @@ async fn handle(
             false,
         ));
     }
-    // Edit etiquette: a record in use waits (etiquette.rs).
-    if save.is_some()
-        && saves_at_once(tool)
-        && mode(&run.context).unattended
-        && let Some(why) = super::etiquette::hold(conn, action).await?
-    {
-        return Ok(result(
-            &call.id,
-            waiting_text(action, &summary, why, &use_it),
-            false,
-        ));
-    }
     if let Some(pool) = save.filter(|_| saves_at_once(tool)) {
         let mut tx = pool.begin().await?;
-        let row = actions::reload(&mut tx, action).await?;
+        let Some(row) = actions::locked_for_run(&mut tx, by, action).await? else {
+            return Err(Stop::Cancelled);
+        };
+        // Edit etiquette: a record in use waits (etiquette.rs).
+        if mode(&run.context).unattended
+            && let Some(why) = super::etiquette::hold(&mut tx, action).await?
+        {
+            tx.commit().await?;
+            return Ok(result(
+                &call.id,
+                waiting_text(action, &summary, why, &use_it),
+                false,
+            ));
+        }
         let overwrite = Overwrite::Checked {
             shows,
             fitted: true,

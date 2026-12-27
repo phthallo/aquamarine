@@ -173,6 +173,9 @@ pub(super) async fn apply_now(
     ws: &Ws,
     overwrite: Overwrite,
 ) -> Result<(Events, Option<workspace::Reply>), Failure> {
+    if let Some(refusal) = action.decided() {
+        return Err(Failure::Refused(refusal));
+    }
     refuse_twin(conn, action, ws).await?;
     // An edit of another change can have paired it since it was proposed.
     moved_dates::part(conn, &[action.id]).await?;
@@ -730,6 +733,7 @@ async fn apply_logged(
         action.workflow_name.as_deref(),
     );
     writes.run = action.ai_run_id;
+    writes.by_run = action.saved_by_run;
     writes.changes.made_by_run(action.ai_run_id);
     writes.overwrite = overwrite;
     let ran = run_workspace(conn, ws, session, &mut writes, tool, args, sealed).await;
