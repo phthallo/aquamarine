@@ -2,7 +2,7 @@
 
 ## Summary
 
-A saved view shows one source as a table, board, gallery, timeline, calendar or chart. The source is the member's tasks, notes, calendar events or one extension collection. Each view keeps its own settings: the kind, the field a board or chart groups by, the date fields, the table's columns, the card's second line, the gallery picture, the sort, and for tasks a [task filter](task-filters.md) or for events a tag. Views belong to the member who made them and follow that member to other devices. Other members of the workspace do not see them.
+A saved view shows one source as a table, board, gallery, timeline, calendar, chart or custom view. The source is the member's tasks, notes, calendar events or one extension collection. Each view keeps its own settings: the kind, the field a board or chart groups by, the date fields, the table's columns, a board card's second line, the parts of a gallery or custom view, the sort, and for tasks a [task filter](task-filters.md) or for events a tag. Views belong to the member who made them and follow that member to other devices. Other members of the workspace do not see them.
 
 Saved views are tabs in the row under the heading of the screen they belong to, after that screen's own tabs:
 
@@ -39,7 +39,10 @@ A view that isn't on this device says "This view was deleted" once the server ha
 
 ### Becoming extended
 
-- **Display** (at the end of the row of tabs, or in the header of the view's own page): the six kinds in a grid, then only the settings the chosen kind reads: columns for a table; "Group by" for a board; "Bars by" and "Value" (count or the sum of a number field) for a chart; "Card shows" for a board or gallery; "Picture" for a gallery whose collection has an image field; "Date" for a calendar; "Starts" and "Ends" for a timeline; and "Sort". Each change applies at once with no notice, and Ctrl+Z undoes it.
+- **Display** (at the end of the row of tabs, or in the header of the view's own page): the seven kinds in a grid, then only the settings the chosen kind reads: columns for a table; "Group by" for a board; "Bars by" and "Value" (count or the sum of a number field) for a chart; "Card shows" for a board; "Size" and the parts for a gallery; "Arrange", "Size" and the parts for a custom view, with "Group by" for its shelf and "Date" for its days; "Date" for a calendar; "Starts" and "Ends" for a timeline; and "Sort". Each change applies at once with no notice, and Ctrl+Z undoes it.
+- **Custom:** three arrangements that no other kind has. *List* has a full-width row per item, with its picture at the side. *Shelf* has tall pictures that wrap, under a heading for each value of "Group by" (no headings with "None", or when no item has a value). *Days* has a heading per day with the items under it in time order, or in the order of "Sort", and last those with no date; a date-time under its own day shows only the time. Days of events move 31 days at a time with the arrows and "Today". A view whose layout was never edited starts from its fields: with an image field a shelf, else with a date field days, else a list. It shows the picture, the title and the field the view has as its second line.
+- **Parts:** a gallery or custom view draws each item from up to 8 parts in order: its title, a picture from an image field, and fields. In Display each part has "Move up", "Move down" and "Remove", and "Add" lists the fields not shown yet. The last part can't be removed. Pressing a part's name opens its settings: "Shape" (wide, square, tall) for a picture; "Show as" (text, or a bar against the largest value in the view) for a number; "Field name"; and "Same line", which puts it beside the part before. Tags and lists show as chips and a ticked checkbox as a check with the field's name; an empty value, or a box that isn't ticked, shows nothing. An item without a picture shows its title on a plain surface of the same shape, or in a row only the surface. A part whose field the extension removed isn't drawn, and keeps its row in Display until it is removed there. Gallery and Custom share one set of parts, so a change of kind keeps them. An app of version 0.1.11 or older shows a custom view as a table.
+- **An item** of a gallery or custom view opens with a press anywhere on it. It is one stop for the Tab key, named by its title.
 - **Timeline titles:** a title sits inside its bar when it fits there on one line. Otherwise it shows after the bar, or before the bar when there is no room after it. A title too long for any of the three wraps in the widest one. Titles are measured again when the tile is resized. A finished item's bar is an outline with no fill, and its title is struck through. The bar of an item that starts before the first day shown or ends after the last one has no border and square corners at that end. A screen reader hears the title, the item's dates, and "done" when it is finished. In a widget the dates shown come first and the arrows are at the right. The heading names the first and last day shown with their months, such as "21 to 27 Dec" or "21 Dec to 3 Jan 2027", in the member's date format. Pressing the bar or its title opens the item.
 - **Filter** (beside Display): for tasks, the [task filter](task-filters.md) bar, with the same rules as on Lists: a snoozed task shows only under the status "All" until it wakes, and "This week" moves on by itself. For notes, events and records, one tag, and for notes and records one choice of each field that has choices or is a checkbox. It is kept with the view. On a tag's page the tag is fixed and isn't shown.
 - **Board drag:** a card dragged, or moved with M and the arrow keys, to another column changes the grouped field. For tasks that is status, priority, board column or project, with the same rules as Lists' board. For an extension collection it is a field with choices or a checkbox. Notes and events cannot be moved. Undo puts the value back.
@@ -73,7 +76,7 @@ The settings live in one "Display" menu (option C). Two other options were drawn
 
 - the controls stay one row at every size, so a one-third tile keeps its height for the items;
 - the menu shows only the settings the current kind reads, where B shows controls that do nothing for some kinds;
-- the six kinds show as a grid of icons with their names, which needs no explanation beside it.
+- the kinds show as a grid of icons with their names, which needs no explanation beside it.
 
 ## Limits
 
@@ -85,7 +88,7 @@ The settings live in one "Display" menu (option C). Two other options were drawn
 
 ## Where it lives
 
-- `clients/app/src/views/generic/` (the row of tabs in `view_tabs.tsx`, screen, widget and palette commands, record view, sources, saved, model, view items)
+- `clients/app/src/views/generic/` (the row of tabs in `view_tabs.tsx`, screen, widget and palette commands, record view, sources, saved, model, view items; `parts/` has what the kinds draw an item with, `layout.ts` and `layout_parts.tsx` the parts of a gallery or custom view and their rows in Display)
 - `crates/aquamarine-core/src/views.rs` (the task filter the feed applies), `ics.rs`
 - `crates/aquamarine-server/src/routes/view_feeds.rs`, migration `20261219041000`
 - Proof: `saved_views.test.tsx`, `collections.test.tsx`, `view_model.test.ts`, `extension_crud_views.test.ts`, `task_filters.test.tsx` (cases shared with `views_cases.json`); `cargo test -p aquamarine-core views ics`; `cargo test -p aquamarine-server view_feed`; contract cases `view_feeds/*`.

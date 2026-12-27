@@ -36,7 +36,7 @@ export interface Source {
 }
 
 // The days an events view reads: the calendar's limit for one request.
-const EVENT_DAYS = 31;
+export const EVENT_DAYS = 31;
 
 export function sourceName(store: Store, source: ViewSource) {
   if (source.kind === "tasks") return "Tasks";

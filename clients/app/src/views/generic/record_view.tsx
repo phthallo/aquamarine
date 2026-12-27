@@ -1,4 +1,4 @@
-import { For, Index, Show, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
+import { For, Index, Match, Show, Switch, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { ArrowDown, ArrowUp } from "lucide-solid";
 import type { ViewOption } from "~/ui/view-picker";
 import { Button } from "~/ui/button";
@@ -10,16 +10,18 @@ import { addDays } from "../../calendar";
 import { dayLabel, fmtDayLabel, fmtSpan, isoDate, localDay } from "../../format";
 import { MoreRows } from "../task_views";
 import { LoadState } from "../../screens/load_state";
-import { groupItems } from "./model.js";
+import { OWN_FIELDS } from "./fields";
+import { dayField, layoutOf } from "./layout";
+import { VIEW_NONE, groupItems } from "./model.js";
 import { chartRows, dayOfValue, itemsByDay, sortItems } from "./view_items";
 import { KIND_ICONS } from "./kinds";
-import type { Source } from "./sources";
+import { EVENT_DAYS, type Source } from "./sources";
 import { Bar } from "./parts/bar";
 import { FieldValue } from "./parts/field_value";
 import { Groups } from "./parts/groups";
-import { ItemCard } from "./parts/item_card";
+import { BoardCard, ItemCard, type CardLook } from "./parts/item_card";
 import type { LoadPicture } from "./parts/picture";
-import { valueOf, type SavedView, type ViewField, type ViewItem, type ViewKind } from "./types";
+import { valueOf, type Layout, type SavedView, type ViewField, type ViewItem, type ViewKind } from "./types";
 
 // One saved view drawn as its kind over its source's items. The board and
 // calendar use the task views' classes (`.vboard`, `.vcol`, `.vcard`,
@@ -28,7 +30,8 @@ import { valueOf, type SavedView, type ViewField, type ViewItem, type ViewKind }
 export const KIND_OPTIONS: ViewOption<ViewKind>[] = [
   { id: "table", name: "Table", icon: KIND_ICONS.table }, { id: "board", name: "Board", icon: KIND_ICONS.board },
   { id: "gallery", name: "Gallery", icon: KIND_ICONS.gallery }, { id: "timeline", name: "Timeline", icon: KIND_ICONS.timeline },
-  { id: "calendar", name: "Calendar", icon: KIND_ICONS.calendar }, { id: "chart", name: "Chart", icon: KIND_ICONS.chart }
+  { id: "calendar", name: "Calendar", icon: KIND_ICONS.calendar }, { id: "chart", name: "Chart", icon: KIND_ICONS.chart },
+  { id: "custom", name: "Custom", icon: KIND_ICONS.custom }
 ];
 
 const PAGE = 50;
@@ -52,13 +55,16 @@ export interface RecordViewProps {
   tagColors: Record<string, string>;
   onAnchor(day: string): void;
   onSort?(field: string): void;
-  // An image field's picture, for the gallery.
+  // An image field's picture, for a card.
   image?: LoadPicture;
 }
 
 export function fieldOf(source: Source, id: string | undefined): ViewField | undefined {
   return id ? source.fields.find((f) => f.id === id) : undefined;
 }
+
+// Whether a view moves through the calendar 31 days at a time.
+export const daysOfEvents = (view: SavedView) => view.kind === "custom" && view.source.kind === "events" && layoutOf(view, OWN_FIELDS.events).arrange === "days";
 
 export function RecordView(props: RecordViewProps) {
   const items = createMemo(() => {
@@ -72,6 +78,7 @@ export function RecordView(props: RecordViewProps) {
       case "gallery": return <Gallery {...props} items={items()} />;
       case "timeline": return <Timeline {...props} items={items()} />;
       case "calendar": return <MonthGrid {...props} items={items()} />;
+      case "custom": return <Custom {...props} items={items()} />;
       case "chart": return <Chart {...props} items={items()} />;
       default: return <Table {...props} items={items()} />;
     }
@@ -79,7 +86,7 @@ export function RecordView(props: RecordViewProps) {
   return (
     <Show when={!props.source.missing()} fallback={<EmptyState size="line" title={`Turn on the extension that keeps ${props.source.missing()} to see this view.`} />}>
       <Show when={props.source.failed?.error()}>{(error) => <LoadState error={error()} retry={props.source.failed!.retry} />}</Show>
-      <Show when={items().length || props.source.loading() || props.source.failed?.error() || ["calendar", "timeline"].includes(props.view.kind)} fallback={<EmptyState size="line" title={props.filtered ? "Nothing matches these filters" : `No ${props.source.name.toLowerCase()}`} />}>
+      <Show when={items().length || props.source.loading() || props.source.failed?.error() || ["calendar", "timeline"].includes(props.view.kind) || daysOfEvents(props.view)} fallback={<EmptyState size="line" title={props.filtered ? "Nothing matches these filters" : `No ${props.source.name.toLowerCase()}`} />}>
         <div class="view gview" data-kind={props.view.kind} data-size={props.size}>{body()}</div>
       </Show>
     </Show>
@@ -174,8 +181,8 @@ function Board(props: Drawn) {
         }}>{(g) => (
           <div class="vcards">
             <Paged items={g.items}>{(item) => (
-              <ItemCard item={item} subtitle={subtitle()} tagColors={props.tagColors} onOpen={() => props.source.open(item)}
-                board={movable() ? { "data-lift": "", ...draggable(payloadOf(props, item), item.title) } as JSX.HTMLAttributes<HTMLDivElement> : {}} />
+              <BoardCard item={item} subtitle={subtitle()} tagColors={props.tagColors} today={props.today} onOpen={() => props.source.open(item)}
+                drag={movable() ? { "data-lift": "", ...draggable(payloadOf(props, item), item.title) } as JSX.HTMLAttributes<HTMLDivElement> : {}} />
             )}</Paged>
             <Show when={!g.items.length}><div class="vnone" /></Show>
           </div>
@@ -187,15 +194,83 @@ function Board(props: Drawn) {
 
 // Gallery ---------------------------------------------------------------
 
+// What the cards of a gallery or a Custom view are drawn with.
+function lookOf(props: Drawn): CardLook {
+  const largest = createMemo(() => new Map(props.source.fields.filter((f) => f.type === "number")
+    .map((f) => [f.id, props.items.reduce((max, item) => Math.max(max, Number(valueOf(item, f.id)) || 0), 0) || 1])));
+  return {
+    get fields() { return props.source.fields; },
+    get tagColors() { return props.tagColors; },
+    get today() { return props.today; },
+    get image() { return props.image; },
+    max: (field) => largest().get(field) ?? 1
+  };
+}
+
 function Gallery(props: Drawn) {
-  const subtitle = () => fieldOf(props.source, props.view.subtitle);
+  const look = lookOf(props);
+  const layout = createMemo(() => layoutOf(props.view, props.source.fields));
   return (
-    <div class="gview-gallery">
-      <Paged items={props.items}>{(item) => (
-        <ItemCard item={item} subtitle={subtitle()} tagColors={props.tagColors} onOpen={() => props.source.open(item)}
-          picture={props.view.image && props.image ? { field: props.view.image, load: props.image } : undefined} />
-      )}</Paged>
+    <div class="gview-gallery" data-item={layout().size}>
+      <Paged items={props.items}>{(item) => <ItemCard item={item} parts={layout().parts} look={look} onOpen={() => props.source.open(item)} />}</Paged>
     </div>
+  );
+}
+
+// Custom ----------------------------------------------------------------
+
+function Custom(props: Drawn) {
+  const look = lookOf(props);
+  const layout = createMemo(() => layoutOf(props.view, props.source.fields));
+  const arrange = createMemo(() => layout().arrange);
+  const card = (item: ViewItem, day?: string) => <ItemCard item={item} parts={layout().parts} look={look} side={arrange() !== "shelf"} day={day} onOpen={() => props.source.open(item)} />;
+  const group = () => fieldOf(props.source, props.view.group);
+  const shelves = createMemo(() => (group() ? groupItems(props.items, group()!, valueOf, { keepEmpty: false }) : []));
+  const shelf = (items: ViewItem[]) => <div class="gview-gallery gview-shelf" data-item={layout().size}><Paged items={items}>{(item) => card(item)}</Paged></div>;
+  return (
+    <Switch fallback={<div class="gview-rows" data-item={layout().size}><Paged items={props.items}>{(item) => card(item)}</Paged></div>}>
+      <Match when={arrange() === "shelf"}>
+        {/* Items that all have no value need no heading. */}
+        <Show when={shelves().some((g) => g.key !== VIEW_NONE)} fallback={shelf(props.items)}>
+          <div class="vlist"><Groups groups={shelves()} class="vgroup">{(g) => shelf(g.items)}</Groups></div>
+        </Show>
+      </Match>
+      <Match when={arrange() === "days"}><Days {...props} card={card} size={layout().size} /></Match>
+    </Switch>
+  );
+}
+
+// A heading per day with its items in time order, and last those with no date.
+function Days(props: Omit<Drawn, "size"> & { size: Layout["size"]; card: (item: ViewItem, day?: string) => JSX.Element }) {
+  const field = () => dayField(props.view, props.source.fields);
+  // A task's day has its time in another field.
+  const clock = () => (props.view.source.kind === "tasks" ? fieldOf(props.source, "scheduled_at") : field());
+  const days = createMemo(() => {
+    const f = field();
+    if (!f) return [];
+    const at = (item: ViewItem) => { const v = clock() && valueOf(item, clock()!.id); const ms = typeof v === "string" && v.includes("T") ? Date.parse(v) : NaN; return Number.isNaN(ms) ? Infinity : ms; };
+    const allDay = (item: ViewItem) => (item.values.all_day ? 0 : 1);
+    const inOrder = (items: ViewItem[]) => (props.view.sort ? items : [...items].sort((a, b) => allDay(a) - allDay(b) || (at(a) === at(b) ? 0 : at(a) - at(b))));
+    const dated = [...itemsByDay(props.items, f, valueOf)].map(([day, items]) => ({ day: day as string | undefined, label: dayLabel(day, props.today), items: inOrder(items) }));
+    const none = props.items.filter((item) => !dayOfValue(valueOf(item, f.id)));
+    return none.length ? [...dated, { day: undefined, label: "No date", items: none }] : dated;
+  });
+  const last = () => addDays(props.anchor, EVENT_DAYS - 1);
+  return (
+    <>
+      <Show when={props.view.source.kind === "events"}>
+        <Nav unit={`${EVENT_DAYS} days`} label={fmtSpan(localDay(props.anchor), localDay(last()), props.today)} back={addDays(props.anchor, -EVENT_DAYS)} forward={addDays(props.anchor, EVENT_DAYS)} today={props.today} widget={props.widget} onAnchor={props.onAnchor} />
+      </Show>
+      <Show when={field()} fallback={<EmptyState title="Pick a date field" />}>
+        <Show when={days().length || props.source.loading()} fallback={<p class="gview-none">Nothing in these days</p>}>
+          <div class="vlist">
+            <Paged items={days()}>{(d) => (
+              <Groups groups={[d]} class="vgroup">{() => <div class="gview-rows" data-item={props.size}><Paged items={d.items}>{(item) => props.card(item, d.day)}</Paged></div>}</Groups>
+            )}</Paged>
+          </div>
+        </Show>
+      </Show>
+    </>
   );
 }
 
