@@ -1,0 +1,1415 @@
+{
+ "about": "A made-up workspace and questions to Ask. `after` puts that many `filler` lines before a note's body; a later note is newer. An event is `days` from today at `hour`, a task is `due` that many days from today. A question's `says` are the records that answer it, each with what the model must read of it. Of `one_of`, copies of one text, the model gets one. A question of one part `gives` exactly these records, in order. Each of `whole` is a question of one part in a workspace of its own, with the `notes` it matches, title and text, and by place the ones it `gives`, whole and in order. `gives` is what Ask gave before it looked at parts.",
+ "filler": [
+  "Swept the hallway and put the boxes back on the shelf, then sat down for a while.",
+  "The radio was on most of the morning, nothing worth writing down from that.",
+  "Moved the ladder to the back room so that the door can open fully again.",
+  "Rang the office twice and got the machine both times, so that waits."
+ ],
+ "notes": [
+  {
+   "key": "dentist0",
+   "title": "Dentist appointment, Ilse, visit 1",
+   "body": "Check-up for Ilse at the dentist. Dr Vance said a small filling on the left.\nThe appointment took 20 minutes.",
+   "after": 2
+  },
+  {
+   "key": "dentist1",
+   "title": "Dentist appointment, Ilse, visit 2",
+   "body": "Check-up for Ilse at the dentist. Dr Vance said no cavities this time.\nThe appointment took 21 minutes.",
+   "after": 30
+  },
+  {
+   "key": "dentist2",
+   "title": "Dentist appointment, Ilse, visit 3",
+   "body": "Check-up for Ilse at the dentist. Dr Vance said to floss more.\nThe appointment took 22 minutes.",
+   "after": 2
+  },
+  {
+   "key": "dentist3",
+   "title": "Dentist appointment, Ilse, visit 4",
+   "body": "Check-up for Ilse at the dentist. Dr Vance said the gum is healing well.\nThe appointment took 23 minutes.",
+   "after": 30
+  },
+  {
+   "key": "dentist4",
+   "title": "Dentist appointment, Ilse, visit 5",
+   "body": "Check-up for Ilse at the dentist. Dr Vance said a night guard would help.\nThe appointment took 24 minutes.",
+   "after": 2
+  },
+  {
+   "key": "dentist5",
+   "title": "Dentist appointment, Ilse, visit 6",
+   "body": "Check-up for Ilse at the dentist. Dr Vance said the crown can wait.\nThe appointment took 25 minutes.",
+   "after": 30
+  },
+  {
+   "key": "dentist6",
+   "title": "Dentist appointment, Ilse, visit 7",
+   "body": "Check-up for Ilse at the dentist. Dr Vance said to come back in spring.\nThe appointment took 26 minutes.",
+   "after": 2
+  },
+  {
+   "key": "dentist7",
+   "title": "Dentist appointment, Ilse, visit 8",
+   "body": "Check-up for Ilse at the dentist. Dr Vance said the X-ray was clear.\nThe appointment took 27 minutes.",
+   "after": 30
+  },
+  {
+   "key": "dentist8",
+   "title": "Dentist appointment, Ilse, visit 9",
+   "body": "Check-up for Ilse at the dentist. Dr Vance said to change the toothbrush.\nThe appointment took 28 minutes.",
+   "after": 2
+  },
+  {
+   "key": "dentist9",
+   "title": "Dentist appointment, Ilse, visit 10",
+   "body": "Check-up for Ilse at the dentist. Dr Vance said the wisdom tooth can stay.\nThe appointment took 29 minutes.",
+   "after": 30
+  },
+  {
+   "key": "trip0",
+   "title": "Portugal trip: Porto",
+   "body": "Train tickets for the Portugal trip, the day in Porto.\nThe hotel there is number 3 on the list.",
+   "after": 1
+  },
+  {
+   "key": "trip1",
+   "title": "Portugal trip: Lagos",
+   "body": "Train tickets for the Portugal trip, the day in Lagos.\nThe hotel there is number 4 on the list.",
+   "after": 20
+  },
+  {
+   "key": "trip2",
+   "title": "Portugal trip: Sintra",
+   "body": "Train tickets for the Portugal trip, the day in Sintra.\nThe hotel there is number 5 on the list.",
+   "after": 20
+  },
+  {
+   "key": "trip3",
+   "title": "Portugal trip: Evora",
+   "body": "Train tickets for the Portugal trip, the day in Evora.\nThe hotel there is number 6 on the list.",
+   "after": 1
+  },
+  {
+   "key": "trip4",
+   "title": "Portugal trip: Braga",
+   "body": "Train tickets for the Portugal trip, the day in Braga.\nThe hotel there is number 7 on the list.",
+   "after": 20
+  },
+  {
+   "key": "trip5",
+   "title": "Portugal trip: Faro",
+   "body": "Train tickets for the Portugal trip, the day in Faro.\nThe hotel there is number 8 on the list.",
+   "after": 20
+  },
+  {
+   "key": "trip6",
+   "title": "Portugal trip: Tomar",
+   "body": "Train tickets for the Portugal trip, the day in Tomar.\nThe hotel there is number 9 on the list.",
+   "after": 1
+  },
+  {
+   "key": "trip7",
+   "title": "Portugal trip: Coimbra",
+   "body": "Train tickets for the Portugal trip, the day in Coimbra.\nThe hotel there is number 10 on the list.",
+   "after": 20
+  },
+  {
+   "key": "trip8",
+   "title": "Portugal trip: Aveiro",
+   "body": "Train tickets for the Portugal trip, the day in Aveiro.\nThe hotel there is number 11 on the list.",
+   "after": 20
+  },
+  {
+   "key": "zug0",
+   "title": "Zugfahrt nach Hamburg",
+   "body": "Die Zugfahrt nach Hamburg: Abfahrt mit dem Zug um 7 Uhr, Sitzplatz im Ruhewagen."
+  },
+  {
+   "key": "zug1",
+   "title": "Zugfahrt nach Bremen",
+   "body": "Die Zugfahrt nach Bremen: Abfahrt mit dem Zug um 8 Uhr, Sitzplatz im Ruhewagen."
+  },
+  {
+   "key": "zug2",
+   "title": "Zugfahrt nach Kiel",
+   "body": "Die Zugfahrt nach Kiel: Abfahrt mit dem Zug um 9 Uhr, Sitzplatz im Ruhewagen."
+  },
+  {
+   "key": "zug3",
+   "title": "Zugfahrt nach Erfurt",
+   "body": "Die Zugfahrt nach Erfurt: Abfahrt mit dem Zug um 10 Uhr, Sitzplatz im Ruhewagen."
+  },
+  {
+   "key": "zug4",
+   "title": "Zugfahrt nach Leipzig",
+   "body": "Die Zugfahrt nach Leipzig: Abfahrt mit dem Zug um 11 Uhr, Sitzplatz im Ruhewagen."
+  },
+  {
+   "key": "zug5",
+   "title": "Zugfahrt nach Dresden",
+   "body": "Die Zugfahrt nach Dresden: Abfahrt mit dem Zug um 12 Uhr, Sitzplatz im Ruhewagen."
+  },
+  {
+   "key": "zug6",
+   "title": "Zugfahrt nach Kassel",
+   "body": "Die Zugfahrt nach Kassel: Abfahrt mit dem Zug um 13 Uhr, Sitzplatz im Ruhewagen."
+  },
+  {
+   "key": "zug7",
+   "title": "Zugfahrt nach Mainz",
+   "body": "Die Zugfahrt nach Mainz: Abfahrt mit dem Zug um 14 Uhr, Sitzplatz im Ruhewagen."
+  },
+  {
+   "key": "zug8",
+   "title": "Zugfahrt nach Trier",
+   "body": "Die Zugfahrt nach Trier: Abfahrt mit dem Zug um 15 Uhr, Sitzplatz im Ruhewagen."
+  },
+  {
+   "key": "poezd0",
+   "title": "Поезд: Казань",
+   "body": "Билет на поезд в город Казань, вагон 2, место у окна."
+  },
+  {
+   "key": "poezd1",
+   "title": "Поезд: Тверь",
+   "body": "Билет на поезд в город Тверь, вагон 3, место у окна."
+  },
+  {
+   "key": "poezd2",
+   "title": "Поезд: Псков",
+   "body": "Билет на поезд в город Псков, вагон 4, место у окна."
+  },
+  {
+   "key": "poezd3",
+   "title": "Поезд: Тула",
+   "body": "Билет на поезд в город Тула, вагон 5, место у окна."
+  },
+  {
+   "key": "poezd4",
+   "title": "Поезд: Самара",
+   "body": "Билет на поезд в город Самара, вагон 6, место у окна."
+  },
+  {
+   "key": "poezd5",
+   "title": "Поезд: Омск",
+   "body": "Билет на поезд в город Омск, вагон 7, место у окна."
+  },
+  {
+   "key": "poezd6",
+   "title": "Поезд: Пермь",
+   "body": "Билет на поезд в город Пермь, вагон 8, место у окна."
+  },
+  {
+   "key": "poezd7",
+   "title": "Поезд: Уфа",
+   "body": "Билет на поезд в город Уфа, вагон 9, место у окна."
+  },
+  {
+   "key": "poezd8",
+   "title": "Поезд: Рязань",
+   "body": "Билет на поезд в город Рязань, вагон 10, место у окна."
+  },
+  {
+   "key": "boiler",
+   "title": "Hall cupboard",
+   "body": "The spare boiler key hangs behind the meter."
+  },
+  {
+   "key": "fence",
+   "title": "Back garden",
+   "body": "We went for cedar on the fence, six panels, no gate."
+  },
+  {
+   "key": "cat",
+   "title": "Mr Biscuit",
+   "body": "The cat takes half a tablet with food.\nHis vet is on Mill Lane."
+  },
+  {
+   "key": "wifi",
+   "title": "House facts",
+   "body": "Router is in the attic.\nWifi password: heron-attic-42."
+  },
+  {
+   "key": "zaun",
+   "title": "Gartenzaun",
+   "body": "Wir haben Lärche für den Zaun beschlossen."
+  },
+  {
+   "key": "zabor",
+   "title": "Дача",
+   "body": "Забор красим в зелёный цвет."
+  },
+  {
+   "key": "salt",
+   "title": "Salt and pepper squid",
+   "body": "Fry the squid for two minutes, then toss it in salt and pepper."
+  },
+  {
+   "key": "pepper",
+   "title": "Pepper plants",
+   "body": "Pepper seedlings go out in May."
+  },
+  {
+   "key": "salts",
+   "title": "Road salt",
+   "body": "Two bags of salt in the shed."
+  },
+  {
+   "key": "band",
+   "title": "Florence and the Machine",
+   "body": "Seen them live, row 14."
+  },
+  {
+   "key": "passport",
+   "title": "Papers",
+   "body": "Passport renewal costs 82 and takes three weeks."
+  },
+  {
+   "key": "kanji",
+   "title": "庭",
+   "body": "庭のフェンス は杉に決めた。"
+  },
+  {
+   "key": "haisha",
+   "title": "予定",
+   "body": "歯医者 は火曜日。"
+  },
+  {
+   "key": "roofold",
+   "title": "Roof quote",
+   "body": "Oswin will repair the roof for 1,400, slates included."
+  },
+  {
+   "key": "roof1",
+   "title": "Roof quote",
+   "body": "Oswin will repair the roof for 1,400, slates included.\nHe starts when the scaffold is up."
+  },
+  {
+   "key": "roof2",
+   "title": "Roof quote (conflict copy)",
+   "body": "Oswin will repair the roof for 1,400, slates included.\nHe starts when the scaffold is up."
+  },
+  {
+   "key": "roof3",
+   "title": "Roof quote",
+   "body": "Oswin will repair the roof for 1,900, slates included.\nHe starts when the scaffold is up."
+  },
+  {
+   "key": "roofno",
+   "title": "Roof quote",
+   "body": "Oswin will not repair the roof for 1,400, slates included.\nHe starts when the scaffold is up."
+  },
+  {
+   "key": "roofw0",
+   "title": "Roof diary, Ada",
+   "body": "Ada looked at the roof with a ladder.\nOne slate was loose near the chimney."
+  },
+  {
+   "key": "roofw1",
+   "title": "Roof diary, Bo",
+   "body": "Bo looked at the roof with a ladder.\nOne slate was loose near the chimney."
+  },
+  {
+   "key": "roofw2",
+   "title": "Roof diary, Cy",
+   "body": "Cy looked at the roof with a ladder.\nOne slate was loose near the chimney."
+  },
+  {
+   "key": "roofw3",
+   "title": "Roof diary, Di",
+   "body": "Di looked at the roof with a ladder.\nOne slate was loose near the chimney."
+  },
+  {
+   "key": "roofw4",
+   "title": "Roof diary, Ed",
+   "body": "Ed looked at the roof with a ladder.\nOne slate was loose near the chimney."
+  },
+  {
+   "key": "allot0",
+   "title": "Allotment rules",
+   "body": "The allotment gate closes at dusk.\nBonfires only in November.",
+   "after": 25
+  },
+  {
+   "key": "allot1",
+   "title": "Allotment soil",
+   "body": "Tested the allotment soil.\nIt is heavy clay, pH 6.1.",
+   "after": 25
+  },
+  {
+   "key": "allot2",
+   "title": "Allotment neighbours",
+   "body": "Farida has the allotment next door.\nShe lends out her rotavator.",
+   "after": 25
+  },
+  {
+   "key": "allot3",
+   "title": "Allotment harvest",
+   "body": "First allotment harvest.\nNine kilos of beans.",
+   "after": 25
+  },
+  {
+   "key": "allot4",
+   "title": "Allotment rent",
+   "body": "The allotment rent is 38 a year.\nPaid by cheque to the parish.",
+   "after": 25
+  },
+  {
+   "key": "allot5",
+   "title": "Allotment shed",
+   "body": "The allotment shed leaks.\nFelt is on order from Tilden.",
+   "after": 25
+  },
+  {
+   "key": "allot6",
+   "title": "Allotment water",
+   "body": "Water at the allotment is off in winter.\nThe tap is by plot 9.",
+   "after": 25
+  },
+  {
+   "key": "kiln0",
+   "title": "Kiln firing 1",
+   "body": "Kiln firing number 1.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nResult: cone 6 slumped."
+  },
+  {
+   "key": "kiln1",
+   "title": "Kiln firing 2",
+   "body": "Kiln firing number 2.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nResult: the shelf cracked."
+  },
+  {
+   "key": "kiln2",
+   "title": "Kiln firing 3",
+   "body": "Kiln firing number 3.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nResult: glaze ran on the mugs."
+  },
+  {
+   "key": "kiln3",
+   "title": "Kiln firing 4",
+   "body": "Kiln firing number 4.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nResult: the cobalt was too strong."
+  },
+  {
+   "key": "kiln4",
+   "title": "Kiln firing 5",
+   "body": "Kiln firing number 5.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nResult: ten bowls survived."
+  },
+  {
+   "key": "kiln5",
+   "title": "Kiln firing 6",
+   "body": "Kiln firing number 6.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nResult: the lid warped."
+  },
+  {
+   "key": "kiln6",
+   "title": "Kiln firing 7",
+   "body": "Kiln firing number 7.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nResult: a vase exploded."
+  },
+  {
+   "key": "kiln7",
+   "title": "Kiln firing 8",
+   "body": "Kiln firing number 8.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nResult: the celadon crazed."
+  },
+  {
+   "key": "piano0",
+   "title": "Practice, week 1",
+   "body": "Piano for 20 minutes, scales in G.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nNext: bar 40."
+  },
+  {
+   "key": "piano1",
+   "title": "Practice, week 2",
+   "body": "Piano for 21 minutes, scales in G.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nNext: bar 41."
+  },
+  {
+   "key": "piano2",
+   "title": "Practice, week 3",
+   "body": "Piano for 22 minutes, scales in G.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nNext: bar 42."
+  },
+  {
+   "key": "piano3",
+   "title": "Practice, week 4",
+   "body": "Piano for 23 minutes, scales in G.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nNext: bar 43."
+  },
+  {
+   "key": "piano4",
+   "title": "Practice, week 5",
+   "body": "Piano for 24 minutes, scales in G.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nNext: bar 44."
+  },
+  {
+   "key": "piano5",
+   "title": "Practice, week 6",
+   "body": "Piano for 25 minutes, scales in G.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nNext: bar 45."
+  },
+  {
+   "key": "piano6",
+   "title": "Practice, week 7",
+   "body": "Piano for 26 minutes, scales in G.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nNext: bar 46."
+  },
+  {
+   "key": "piano7",
+   "title": "Practice, week 8",
+   "body": "Piano for 27 minutes, scales in G.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nNext: bar 47."
+  },
+  {
+   "key": "piano8",
+   "title": "Practice, week 9",
+   "body": "Piano for 28 minutes, scales in G.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nNext: bar 48."
+  },
+  {
+   "key": "tuner",
+   "title": "Useful people",
+   "body": "The piano tuner is Greta.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nLoaded the shelves in the afternoon and swept up afterwards, which took a good while longer than it should have done.\nHer number is 5550."
+  }
+ ],
+ "events": [
+  {
+   "key": "dentistday",
+   "title": "Dentist appointment for Ilse",
+   "days": 40,
+   "hour": 9,
+   "location": "Vance practice"
+  },
+  {
+   "key": "choir",
+   "title": "Choir concert",
+   "days": 44,
+   "hour": 19,
+   "location": "St Mark's"
+  },
+  {
+   "key": "swim0",
+   "title": "Swimming lesson 1",
+   "days": 50,
+   "hour": 16,
+   "location": "Lido"
+  },
+  {
+   "key": "swim1",
+   "title": "Swimming lesson 2",
+   "days": 51,
+   "hour": 16,
+   "location": "Lido"
+  },
+  {
+   "key": "swim2",
+   "title": "Swimming lesson 3",
+   "days": 52,
+   "hour": 16,
+   "location": "Lido"
+  },
+  {
+   "key": "swim3",
+   "title": "Swimming lesson 4",
+   "days": 53,
+   "hour": 16,
+   "location": "Lido"
+  },
+  {
+   "key": "quiz",
+   "title": "Pub quiz",
+   "days": 1,
+   "hour": 20
+  }
+ ],
+ "tasks": [
+  {
+   "key": "gutter",
+   "title": "Clear the gutter",
+   "due": -2
+  },
+  {
+   "key": "parcel",
+   "title": "Return the parcel",
+   "due": -1,
+   "notes": "Drop it at the post office."
+  },
+  {
+   "key": "visa",
+   "title": "Send the visa form",
+   "notes": "Needs two photos."
+  },
+  {
+   "key": "ticket0",
+   "title": "Print Portugal train tickets, leg 1",
+   "notes": "Two copies."
+  },
+  {
+   "key": "ticket1",
+   "title": "Print Portugal train tickets, leg 2",
+   "notes": "Two copies."
+  },
+  {
+   "key": "ticket2",
+   "title": "Print Portugal train tickets, leg 3",
+   "notes": "Two copies."
+  },
+  {
+   "key": "ticket3",
+   "title": "Print Portugal train tickets, leg 4",
+   "notes": "Two copies."
+  }
+ ],
+ "questions": [
+  {
+   "ask": "When is the dentist appointment for Ilse, and where is the boiler key?",
+   "kind": "two parts",
+   "says": [
+    [
+     "dentistday",
+     "When: "
+    ],
+    [
+     "boiler",
+     "behind the meter"
+    ]
+   ]
+  },
+  {
+   "ask": "What did Dr Vance say at the dentist appointment for Ilse? What did we decide about the garden fence?",
+   "kind": "two parts",
+   "says": [
+    [
+     "dentist9",
+     "wisdom"
+    ],
+    [
+     "fence",
+     "cedar"
+    ]
+   ]
+  },
+  {
+   "ask": "- train tickets for the Portugal trip\n- wifi password",
+   "kind": "list",
+   "says": [
+    [
+     "wifi",
+     "heron-attic-42"
+    ]
+   ],
+   "gives": [
+    "trip8",
+    "trip7",
+    "trip6",
+    "trip5",
+    "trip4",
+    "trip3",
+    "trip2",
+    "ticket3"
+   ]
+  },
+  {
+   "ask": "Which hotel is it on the Portugal trip in Porto, the wifi password and the passport renewal?",
+   "kind": "list",
+   "says": [
+    [
+     "trip0",
+     "number 3"
+    ],
+    [
+     "wifi",
+     "heron-attic-42"
+    ],
+    [
+     "passport",
+     "82"
+    ]
+   ],
+   "gives": [
+    "trip0",
+    "trip8",
+    "trip7",
+    "trip6",
+    "trip5",
+    "trip4",
+    "trip3",
+    "ticket3"
+   ]
+  },
+  {
+   "ask": "What time is the swimming lesson at the Lido and when is the choir concert?",
+   "kind": "two parts",
+   "says": [
+    [
+     "swim0",
+     "16:00"
+    ],
+    [
+     "choir",
+     "19:00"
+    ]
+   ]
+  },
+  {
+   "ask": "When is the dentist appointment for Ilse, and what did we say about the submarine?",
+   "kind": "nothing for one part",
+   "says": [
+    [
+     "dentistday",
+     "When: "
+    ]
+   ]
+  },
+  {
+   "ask": "What is overdue, and where is the boiler key?",
+   "kind": "state and part",
+   "says": [
+    [
+     "gutter",
+     "Due: "
+    ],
+    [
+     "parcel",
+     "Due: "
+    ],
+    [
+     "boiler",
+     "behind the meter"
+    ]
+   ]
+  },
+  {
+   "ask": "What is on tomorrow and how many tablets does the cat take?",
+   "kind": "day and part",
+   "says": [
+    [
+     "quiz",
+     "20:00"
+    ],
+    [
+     "cat",
+     "half a tablet"
+    ]
+   ]
+  },
+  {
+   "ask": "Wann ist die Zugfahrt mit dem Zug nach Kiel, und was haben wir für den Zaun beschlossen?",
+   "kind": "German",
+   "says": [
+    [
+     "zug2",
+     "9 Uhr"
+    ],
+    [
+     "zaun",
+     "Lärche"
+    ]
+   ],
+   "gives": [
+    "zaun",
+    "zug2",
+    "zug8",
+    "zug7",
+    "zug6",
+    "zug5",
+    "zug4",
+    "zug3"
+   ]
+  },
+  {
+   "ask": "Какой вагон и место в поезд на Омск? Что с забор?",
+   "kind": "Russian",
+   "says": [
+    [
+     "poezd5",
+     "вагон 7"
+    ],
+    [
+     "zabor",
+     "зелёный"
+    ]
+   ]
+  },
+  {
+   "ask": "歯医者 はいつ？ 庭のフェンス は？",
+   "kind": "Japanese",
+   "says": [
+    [
+     "haisha",
+     "火曜日"
+    ],
+    [
+     "kanji",
+     "杉"
+    ]
+   ],
+   "gives": [
+    "haisha",
+    "kanji"
+   ]
+  },
+  {
+   "ask": "Roof quote from Oswin",
+   "kind": "copies",
+   "says": [
+    [
+     "roof2",
+     "1,400"
+    ],
+    [
+     "roof3",
+     "1,900"
+    ],
+    [
+     "roofno",
+     "will not"
+    ]
+   ],
+   "one_of": [
+    "roof1",
+    "roof2",
+    "roofold"
+   ],
+   "gives": [
+    "roofno",
+    "roof3",
+    "roof2",
+    "roof1",
+    "roofold",
+    "roofw4",
+    "roofw3",
+    "roofw2"
+   ]
+  },
+  {
+   "ask": "Who looked at the roof slate near the chimney, and what is the roof quote from Oswin?",
+   "kind": "copies and parts",
+   "says": [
+    [
+     "roof3",
+     "1,900"
+    ],
+    [
+     "roofno",
+     "will not"
+    ],
+    [
+     "roofw0",
+     "Ada"
+    ]
+   ],
+   "one_of": [
+    "roof1",
+    "roof2",
+    "roofold"
+   ]
+  },
+  {
+   "ask": "I have been going through everything for the move and I keep losing track of things, so bear with me. The dentist appointment for Ilse is somewhere in the calendar and Dr Vance had said something about her check-up as well. I have been going through everything for the move and I keep losing track of things, so bear with me. The dentist appointment for Ilse is somewhere in the calendar and Dr Vance had said something about her check-up as well. I have been going through everything for the move and I keep losing track of things, so bear with me. The dentist appointment for Ilse is somewhere in the calendar and Dr Vance had said something about her check-up as well. Anyway, what I need to know now is where the boiler key hangs. Also, what is the wifi password?",
+   "kind": "long",
+   "says": [
+    [
+     "boiler",
+     "behind the meter"
+    ],
+    [
+     "wifi",
+     "heron-attic-42"
+    ]
+   ],
+   "gives": [
+    "dentist3",
+    "dentist9",
+    "dentist7",
+    "dentist6",
+    "dentist5",
+    "dentist2",
+    "dentistday",
+    "visa"
+   ]
+  },
+  {
+   "ask": "What do I know about the allotment?",
+   "kind": "one subject",
+   "says": [
+    [
+     "allot0",
+     "Bonfires"
+    ],
+    [
+     "allot1",
+     "clay"
+    ],
+    [
+     "allot2",
+     "rotavator"
+    ],
+    [
+     "allot3",
+     "Nine kilos"
+    ],
+    [
+     "allot4",
+     "parish"
+    ],
+    [
+     "allot5",
+     "Tilden"
+    ],
+    [
+     "allot6",
+     "plot 9"
+    ]
+   ],
+   "gives": [
+    "allot6",
+    "allot5",
+    "allot4",
+    "allot3",
+    "allot2",
+    "allot1",
+    "allot0"
+   ]
+  },
+  {
+   "ask": "What came out of each kiln firing?",
+   "kind": "one subject, far",
+   "says": [
+    [
+     "kiln0",
+     "slumped"
+    ],
+    [
+     "kiln1",
+     "shelf cracked"
+    ],
+    [
+     "kiln2",
+     "mugs"
+    ],
+    [
+     "kiln3",
+     "cobalt"
+    ],
+    [
+     "kiln4",
+     "ten bowls"
+    ],
+    [
+     "kiln5",
+     "lid warped"
+    ],
+    [
+     "kiln6",
+     "exploded"
+    ],
+    [
+     "kiln7",
+     "crazed"
+    ]
+   ],
+   "gives": [
+    "kiln7",
+    "kiln6",
+    "kiln5",
+    "kiln4",
+    "kiln3",
+    "kiln2",
+    "kiln1",
+    "kiln0"
+   ]
+  },
+  {
+   "ask": "What is the number of the piano tuner?",
+   "kind": "one part, far",
+   "says": [
+    [
+     "tuner",
+     "5550"
+    ]
+   ],
+   "gives": [
+    "tuner",
+    "piano8",
+    "piano7",
+    "piano6",
+    "piano5",
+    "piano4",
+    "piano3",
+    "piano2"
+   ]
+  },
+  {
+   "ask": "How is the allotment soil?",
+   "kind": "one part",
+   "says": [
+    [
+     "allot1",
+     "heavy clay"
+    ]
+   ],
+   "gives": [
+    "allot1",
+    "allot6",
+    "allot5",
+    "allot4",
+    "allot3",
+    "allot2",
+    "allot0"
+   ]
+  },
+  {
+   "ask": "Salt and pepper squid",
+   "kind": "one part",
+   "says": [
+    [
+     "salt",
+     "two minutes"
+    ]
+   ],
+   "gives": [
+    "salt",
+    "salts",
+    "pepper"
+   ]
+  },
+  {
+   "ask": "Florence and the Machine",
+   "kind": "one part",
+   "says": [
+    [
+     "band",
+     "row 14"
+    ]
+   ],
+   "gives": [
+    "band",
+    "allot6",
+    "allot5",
+    "allot4",
+    "allot3",
+    "allot2",
+    "allot1",
+    "allot0"
+   ]
+  },
+  {
+   "ask": "wifi",
+   "kind": "one word",
+   "says": [
+    [
+     "wifi",
+     "heron-attic-42"
+    ]
+   ],
+   "gives": [
+    "wifi"
+   ]
+  },
+  {
+   "ask": "dentist",
+   "kind": "one word",
+   "says": [],
+   "gives": [
+    "dentist9",
+    "dentist8",
+    "dentist7",
+    "dentist6",
+    "dentist5",
+    "dentist4",
+    "dentist3",
+    "dentistday"
+   ]
+  },
+  {
+   "ask": "What is the cat's vet called \"Mill Lane? And the roof\"?",
+   "kind": "one part",
+   "says": [
+    [
+     "cat",
+     "Mill Lane"
+    ]
+   ],
+   "gives": [
+    "cat",
+    "roofw4",
+    "roofw3",
+    "roofw2",
+    "roofw1",
+    "roofw0",
+    "roofno",
+    "roof3"
+   ]
+  },
+  {
+   "ask": "Which tasks are overdue?",
+   "kind": "state",
+   "says": [
+    [
+     "gutter",
+     "Due: "
+    ],
+    [
+     "parcel",
+     "Due: "
+    ]
+   ],
+   "gives": [
+    "gutter",
+    "parcel"
+   ]
+  },
+  {
+   "ask": "What about the submarine?",
+   "kind": "nothing",
+   "says": [],
+   "gives": []
+  }
+ ],
+ "whole": [
+  {
+   "ask": "When did I swim with Ilse?",
+   "notes": [
+    [
+     "2026-03-04",
+     "Swam with Ilse at the lido."
+    ],
+    [
+     "2026-04-03",
+     "Swam with Ilse at the lido."
+    ]
+   ],
+   "gives": [
+    1,
+    0
+   ]
+  },
+  {
+   "ask": "What about the loan paid in cash?",
+   "notes": [
+    [
+     "Loan from Ada to Ben",
+     "50 euros, paid in cash."
+    ],
+    [
+     "Loan from Ben to Ada",
+     "50 euros, paid in cash."
+    ]
+   ],
+   "gives": [
+    1,
+    0
+   ]
+  },
+  {
+   "ask": "What was the final score of the match?",
+   "notes": [
+    [
+     "Final score 2:1",
+     "The match with Ghent."
+    ],
+    [
+     "Final score 1:2",
+     "The match with Ghent."
+    ]
+   ],
+   "gives": [
+    1,
+    0
+   ]
+  },
+  {
+   "ask": "Which release fixed the login?",
+   "notes": [
+    [
+     "Release 1.2",
+     "Fixed the login."
+    ],
+    [
+     "Release 2.1",
+     "Fixed the login."
+    ]
+   ],
+   "gives": [
+    1,
+    0
+   ]
+  },
+  {
+   "ask": "How cold is the freezer?",
+   "notes": [
+    [
+     "Freezer -5",
+     "Checked the dial."
+    ],
+    [
+     "Freezer 5",
+     "Checked the dial."
+    ]
+   ],
+   "gives": [
+    1,
+    0
+   ]
+  },
+  {
+   "ask": "Which rent is there to pay?",
+   "notes": [
+    [
+     "Pay rent 04/03",
+     "By bank transfer."
+    ],
+    [
+     "Pay rent 03/04",
+     "By bank transfer."
+    ]
+   ],
+   "gives": [
+    1,
+    0
+   ]
+  },
+  {
+   "ask": "What did Prof. Lee recommend for the thesis?",
+   "notes": [
+    [
+     "Lee",
+     "Lee: for the thesis, use the kiln data."
+    ],
+    [
+     "Prof",
+     "Prof: short for professor."
+    ],
+    [
+     "Thesis talk Ada",
+     "Prof. Lee and Ada on the thesis: what they recommend."
+    ],
+    [
+     "Thesis talk Ben",
+     "Prof. Lee and Ben on the thesis: what they recommend."
+    ],
+    [
+     "Thesis talk Cy",
+     "Prof. Lee and Cy on the thesis: what they recommend."
+    ],
+    [
+     "Thesis talk Di",
+     "Prof. Lee and Di on the thesis: what they recommend."
+    ],
+    [
+     "Thesis talk Ed",
+     "Prof. Lee and Ed on the thesis: what they recommend."
+    ],
+    [
+     "Thesis talk Flo",
+     "Prof. Lee and Flo on the thesis: what they recommend."
+    ],
+    [
+     "Thesis talk Gus",
+     "Prof. Lee and Gus on the thesis: what they recommend."
+    ]
+   ],
+   "gives": [
+    8,
+    7,
+    6,
+    5,
+    4,
+    3,
+    2,
+    0
+   ]
+  },
+  {
+   "ask": "How long is the walk between the river and the mill?",
+   "notes": [
+    [
+     "River path",
+     "The river walk takes 50 minutes."
+    ],
+    [
+     "Mill",
+     "Grind the coffee in the mill."
+    ],
+    [
+     "Outing with Ada",
+     "A long walk by the river to the mill with Ada."
+    ],
+    [
+     "Outing with Ben",
+     "A long walk by the river to the mill with Ben."
+    ],
+    [
+     "Outing with Cy",
+     "A long walk by the river to the mill with Cy."
+    ],
+    [
+     "Outing with Di",
+     "A long walk by the river to the mill with Di."
+    ],
+    [
+     "Outing with Ed",
+     "A long walk by the river to the mill with Ed."
+    ],
+    [
+     "Outing with Flo",
+     "A long walk by the river to the mill with Flo."
+    ],
+    [
+     "Outing with Gus",
+     "A long walk by the river to the mill with Gus."
+    ]
+   ],
+   "gives": [
+    8,
+    7,
+    6,
+    5,
+    4,
+    3,
+    2,
+    0
+   ]
+  },
+  {
+   "ask": "What did Ada say and do about the roof?",
+   "notes": [
+    [
+     "Roof",
+     "Ada will do the roof, she did say."
+    ],
+    [
+     "Ada",
+     "Ada likes tea."
+    ],
+    [
+     "Roof tiles",
+     "Forty, in the shed."
+    ]
+   ],
+   "gives": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "ask": "When did Ada, my sister, move to Ghent?",
+   "notes": [
+    [
+     "Ghent",
+     "Ada did move in May."
+    ],
+    [
+     "Sister",
+     "My sister paints."
+    ],
+    [
+     "Move",
+     "Boxes are in the hall."
+    ]
+   ],
+   "gives": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "ask": "Where can I watch harry potter and the goblet of fire?",
+   "notes": [
+    [
+     "Films",
+     "Harry Potter and the goblet of fire is on at the Lido."
+    ],
+    [
+     "Goblet",
+     "A glass goblet from Ada."
+    ],
+    [
+     "Fire",
+     "The fire alarm needs a battery."
+    ]
+   ],
+   "gives": [
+    0,
+    2,
+    1
+   ]
+  },
+  {
+   "ask": "Did the plumber and the electrician agree on the date?",
+   "notes": [
+    [
+     "Trades",
+     "The plumber and the electrician agree on 5 March."
+    ],
+    [
+     "Electrician",
+     "The electrician is Bo."
+    ],
+    [
+     "Plumber",
+     "The plumber is Cy."
+    ]
+   ],
+   "gives": [
+    0,
+    2,
+    1
+   ]
+  },
+  {
+   "ask": "What are the pros and the cons of the heat pump?",
+   "notes": [
+    [
+     "Heat pump",
+     "Pros: cheap to run. Cons: loud."
+    ],
+    [
+     "Heat",
+     "The heat was bad in July."
+    ],
+    [
+     "Pump",
+     "The bike pump is in the shed."
+    ]
+   ],
+   "gives": [
+    0,
+    2,
+    1
+   ]
+  },
+  {
+   "ask": "Who pays part of the installation quote for the pump on the north wall behind the garage of the cottage?",
+   "notes": [
+    [
+     "Quote Ada",
+     "The installation quote for the pump on the north wall behind the garage of the cottage, from Ada."
+    ],
+    [
+     "Quote Ben",
+     "The installation quote for the pump on the north wall behind the garage of the cottage, from Ben."
+    ],
+    [
+     "Quote Cy",
+     "The installation quote for the pump on the north wall behind the garage of the cottage, from Cy."
+    ],
+    [
+     "Quote Di",
+     "The installation quote for the pump on the north wall behind the garage of the cottage, from Di."
+    ],
+    [
+     "Quote Ed",
+     "The installation quote for the pump on the north wall behind the garage of the cottage, from Ed."
+    ],
+    [
+     "Quote Flo",
+     "The installation quote for the pump on the north wall behind the garage of the cottage, from Flo."
+    ],
+    [
+     "Town",
+     "About the pump.\nSwept the hall and put the boxes back on the shelf, then sat down for a while. Swept the hall and put the boxes back on the shelf, then sat down for a while. Swept the hall and put the boxes back on the shelf, then sat down for a while. Swept the hall and put the boxes back on the shelf, then sat down for a while. Swept the hall and put the boxes back on the shelf, then sat down for a while.\nThe town gives 4,000 for it."
+    ]
+   ],
+   "gives": [
+    5,
+    4,
+    3,
+    2,
+    1,
+    0,
+    6
+   ]
+  }
+ ]
+}

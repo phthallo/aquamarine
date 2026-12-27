@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use aquamarine_core::dates::asked;
-use aquamarine_core::note_search::Query;
+use aquamarine_core::note_search::{self, Query};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -31,8 +31,10 @@ use crate::params::{self, Params};
 use crate::recurrence::{self, Span};
 use crate::routes::pages::canvas;
 use crate::routes::tasks::{Ws, date_order};
+use crate::routes::web_read::marked_untrusted;
 use crate::{ApiError, AppState, preferences, time};
 
+mod copies;
 mod dated;
 
 pub struct AsksController;
@@ -51,6 +53,17 @@ const SOURCE_LIMIT: usize = 8;
 /// How much of a question is read for days and states.
 const QUESTION_CHARS: usize = 2_000;
 const SOURCE_CHARS: usize = 6_000;
+/// How many sources of a question of several parts give their text at least.
+/// The others give one line, whose passage has at most `LINE_CHARS`, when they
+/// are longer than `SHORT_CHARS`, unless they match nearly as well as the best
+/// or the question names their day or state.
+const FULL_SOURCES: usize = 5;
+const SHORT_CHARS: usize = 1_000;
+const LINE_CHARS: usize = 240;
+/// How many parts of a question may each bring in a record of their own.
+const PARTS_FOUND: usize = 3;
+/// How many of the best matches are compared to leave out copies.
+const COPIES_READ: usize = 50;
 /// The most events, and the most tasks, while other matches wait for a place.
 const FAMILY_SHARE: usize = 3;
 /// The most dates of one repeating event that are listed for the days asked.
@@ -84,14 +97,21 @@ Keep answers short and plain.
 ";
 
 /// A note, event or task the model reads.
-#[derive(FromRow)]
+#[derive(Default, FromRow)]
 pub(super) struct Source {
     pub(super) id: Uuid,
     /// "note", "event" or "task".
     kind: String,
     title: Option<String>,
     icon: Option<String>,
+    /// What the model reads of it, or, before `cut`, all its text.
     body: Option<String>,
+    updated_at: NaiveDateTime,
+    /// What an event or a task says besides its text.
+    #[sqlx(skip)]
+    facts: Vec<String>,
+    #[sqlx(skip)]
+    outside: bool,
 }
 
 impl Source {
@@ -102,6 +122,43 @@ impl Source {
             "title": self.title,
             "icon": self.icon,
         })
+    }
+
+    /// What the model reads of it.
+    #[cfg(test)]
+    pub(super) fn text(&self) -> &str {
+        self.body.as_deref().unwrap_or("")
+    }
+
+    #[cfg(test)]
+    pub(super) fn sent(&self) -> (&str, &str) {
+        (self.display_title(), self.text())
+    }
+
+    /// Leaves of its text what the model reads: all that fits, or, when it is
+    /// long and not `full`, one line. Text from outside is marked as a clip's
+    /// is.
+    fn cut(&mut self, found: &found::Notes, full: bool, home: Tz) {
+        let Some(text) = self.body.take() else { return };
+        let whole = if self.kind == "note" {
+            found.excerpt(&text, SOURCE_CHARS)
+        } else {
+            record_body(found, self.outside, &self.facts, &text)
+        };
+        if full || whole.chars().count() <= SHORT_CHARS {
+            self.body = Some(whole);
+            return;
+        }
+        let outside = self.outside || marked_untrusted(&text);
+        let mark = if outside { found::UNTRUSTED } else { "" };
+        let mut said = self.facts.clone();
+        if said.is_empty() {
+            let changed = day(time::date_in(self.updated_at, home));
+            said.push(format!("Changed: {changed}"));
+        }
+        let passage = found.line(&text, LINE_CHARS);
+        said.extend(Some(passage).filter(|passage| !passage.is_empty()));
+        self.body = Some(format!("{mark}{}", said.join("; ")));
     }
 
     fn display_title(&self) -> &str {
@@ -221,7 +278,24 @@ pub(super) async fn pick(
     reads: impl Fn(&str) -> bool,
 ) -> Result<Picked, sqlx::Error> {
     let now = time::now();
-    let query = Query::question(question, ws.date_order);
+    let preferences = preferences::of_account(conn, ws.account_id).await?;
+    let first = if preferences::get(&preferences, "week_start") == "sunday" {
+        Weekday::Sun
+    } else {
+        Weekday::Mon
+    };
+    let today = time::date_in(now, ws.home);
+    let dates = |text: &str| asked(text, today, ws.date_order, first);
+    let start: String = question.chars().take(QUESTION_CHARS).collect();
+    let mut parts: Vec<String> = Vec::new();
+    let split = note_search::parts(question);
+    if split.len() > 1 {
+        // `dated` finds the records of a day or a state; the rest is words.
+        let words = |part: &&str| dates(part).map_or((*part).into(), |asked| asked.about);
+        parts = split.iter().map(words).collect();
+    }
+    let query =
+        Query::question(question, ws.date_order).with_parts(parts.iter().map(String::as_str));
     let clause = "archived_at IS NULL AND kind IN ('page', 'canvas')";
     let families = (reads("read:calendar"), reads("read:tasks"));
     let mut found = found::with_records(conn, ws.account_id, query, clause, families).await?;
@@ -235,14 +309,7 @@ pub(super) async fn pick(
     .await?
     .into_iter()
     .collect();
-    let preferences = preferences::of_account(conn, ws.account_id).await?;
-    let first = if preferences::get(&preferences, "week_start") == "sunday" {
-        Weekday::Sun
-    } else {
-        Weekday::Mon
-    };
-    let start: String = question.chars().take(QUESTION_CHARS).collect();
-    let asked = asked(&start, time::date_in(now, ws.home), ws.date_order, first);
+    let asked = dates(&start);
     let (mut spans, mut dated) = (Vec::new(), dated::Dated::default());
     if let Some(asked) = asked {
         spans = dated::spans(&asked, ws.home);
@@ -251,14 +318,108 @@ pub(super) async fn pick(
     for (id, kind) in &dated.records {
         kinds.insert(*id, (*kind).into());
     }
-    found.ids = shared_out(&dated, &found.ids, |id| kinds.get(id).map(String::as_str));
+    let projects = reads("read:projects");
+    let several = !found.parts.is_empty();
+    if several {
+        let mut read: Vec<Uuid> = dated.records.iter().map(|(id, _)| *id).collect();
+        read.extend(found.ids.iter().take(COPIES_READ));
+        read.extend(found.parts.iter().filter_map(|part| part.first()));
+        let sources = records(conn, ws, &read, now, &spans, projects).await?;
+        let mut copies = copies::among(&sources);
+        copies.retain(|id| !dated.records.iter().any(|(dated, _)| dated == id));
+        found.ids.retain(|id| !copies.contains(id));
+        for part in &mut found.parts {
+            part.retain(|id| !copies.contains(id));
+        }
+    }
+    let kind = |id: &Uuid| kinds.get(id).map(String::as_str);
+    let mut places = shared_out(&dated, &found.ids, kind);
+    let named = give_parts_places(&mut places, &found.parts, &found.ids, kind);
+    found.ids = places.iter().map(|place| place.id).collect();
+    places.sort_by_key(|place| (!named.contains(&place.id), place.turn));
+    let mut full: HashSet<Uuid> = places.iter().take(FULL_SOURCES).map(|p| p.id).collect();
+    full.extend(&found.strong);
+    full.extend(dated.records.iter().map(|(id, _)| *id));
+    let mut sources = records(conn, ws, &found.ids, now, &spans, projects).await?;
+    for source in &mut sources {
+        source.cut(&found, !several || full.contains(&source.id), ws.home);
+    }
     let given = |(id, _): &&(Uuid, _)| found.ids.contains(id);
     let left_out = dated.records.len() - dated.records.iter().filter(given).count();
-    let mut sources = notes(conn, ws.account_id, &found, SOURCE_CHARS).await?;
-    sources.extend(events(conn, ws, &found, now, &spans).await?);
-    sources.extend(tasks(conn, ws, &found, now, reads("read:projects")).await?);
-    sources.sort_by_key(|source| found.ids.iter().position(|id| *id == source.id));
     Ok(Picked { sources, left_out })
+}
+
+/// The notes, events and tasks among `ids` with all their text, in that order.
+async fn records(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    ids: &[Uuid],
+    now: NaiveDateTime,
+    spans: &[Span],
+    projects: bool,
+) -> Result<Vec<Source>, sqlx::Error> {
+    let mut sources = notes(conn, ws.account_id, ids).await?;
+    sources.extend(events(conn, ws, ids, now, spans).await?);
+    sources.extend(tasks(conn, ws, ids, now, projects).await?);
+    sources.sort_by_key(|source| ids.iter().position(|id| *id == source.id));
+    Ok(sources)
+}
+
+/// A record that the model reads.
+struct Place {
+    /// When it got the place; the lower, the surer it keeps it.
+    turn: u8,
+    id: Uuid,
+}
+
+/// Turns past this one only fill places, so a part of the question can have
+/// such a place.
+const SURE_TURN: u8 = 3;
+
+/// Gives each of `parts`, the records that match a part of the question best,
+/// a place when none of its records has one: the last of those that only fill
+/// places and that no part needs. A fourth event or task takes only another
+/// one's place, as in [`shared_out`]. Answers the best record of each part.
+fn give_parts_places<'k>(
+    places: &mut [Place],
+    parts: &[Vec<Uuid>],
+    ranked: &[Uuid],
+    kind: impl Fn(&Uuid) -> Option<&'k str>,
+) -> HashSet<Uuid> {
+    let mut named = HashSet::new();
+    let mut missing = Vec::new();
+    for part in parts.iter().filter(|part| !part.is_empty()) {
+        match places.iter().find(|place| part.contains(&place.id)) {
+            Some(place) => drop(named.insert(place.id)),
+            None => missing.push(part),
+        }
+    }
+    for part in missing.into_iter().take(PARTS_FOUND) {
+        if let Some(place) = places.iter().find(|place| part.contains(&place.id)) {
+            named.insert(place.id);
+            continue;
+        }
+        let id = part[0];
+        let family = kind(&id);
+        let alike = places.iter().filter(|place| kind(&place.id) == family);
+        let crowded = family.is_some() && alike.count() >= FAMILY_SHARE;
+        let weakest = (0..places.len())
+            .filter(|at| {
+                let place = &places[*at];
+                place.turn > SURE_TURN
+                    && !named.contains(&place.id)
+                    && (!crowded || kind(&place.id) == family)
+            })
+            .max_by_key(|at| {
+                let Place { turn, id } = &places[*at];
+                (*turn, ranked.iter().position(|ranked| ranked == id))
+            });
+        if let Some(at) = weakest {
+            places[at].id = id;
+            named.insert(id);
+        }
+    }
+    named
 }
 
 /// The [`SOURCE_LIMIT`] records that the model reads: those `dated`, which the
@@ -271,7 +432,7 @@ fn shared_out<'k>(
     dated: &dated::Dated,
     ranked: &[Uuid],
     kind: impl Fn(&Uuid) -> Option<&'k str>,
-) -> Vec<Uuid> {
+) -> Vec<Place> {
     let ids: HashSet<&Uuid> = dated.records.iter().map(|(id, _)| id).collect();
     let mut seen = HashSet::new();
     let best: HashSet<&Uuid> = ranked.iter().filter(|id| seen.insert(kind(id))).collect();
@@ -308,7 +469,8 @@ fn shared_out<'k>(
     places.sort_unstable();
     places.truncate(SOURCE_LIMIT);
     places.sort_unstable_by_key(|(_, place, _)| *place);
-    places.into_iter().map(|(_, _, id)| id).collect()
+    let place = |(turn, _, id)| Place { turn, id };
+    places.into_iter().map(place).collect()
 }
 
 /// The first `limit` notes that `clause` allows and that share a word with
@@ -324,29 +486,29 @@ async fn answering_notes(
     let order = date_order(&preferences::of_account(conn, account).await?);
     let query = Query::question(question, order);
     let found = found::notes(conn, account, query, clause, limit).await?;
-    notes(conn, account, &found, chars).await
+    let mut notes = notes(conn, account, &found.ids).await?;
+    for note in &mut notes {
+        note.body = note.body.take().map(|body| found.excerpt(&body, chars));
+    }
+    Ok(notes)
 }
 
-/// The notes among `found`, best first, each cut to `chars` characters.
+/// The notes among `ids`, in that order.
 async fn notes(
     conn: &mut PgConnection,
     account: Uuid,
-    found: &found::Notes,
-    chars: usize,
+    ids: &[Uuid],
 ) -> Result<Vec<Source>, sqlx::Error> {
     let mut notes: Vec<Source> = sqlx::query_as(&format!(
-        "SELECT id, 'note' AS kind, title, icon, {} AS body FROM pages \
+        "SELECT id, 'note' AS kind, title, icon, {} AS body, updated_at FROM pages \
          WHERE account_id = $1 AND id = ANY($2)",
         canvas::SEARCHED_BODY
     ))
     .bind(account)
-    .bind(&found.ids)
+    .bind(ids)
     .fetch_all(&mut *conn)
     .await?;
-    notes.sort_by_key(|note| found.ids.iter().position(|id| *id == note.id));
-    for note in &mut notes {
-        note.body = note.body.take().map(|body| found.excerpt(&body, chars));
-    }
+    notes.sort_by_key(|note| ids.iter().position(|id| *id == note.id));
     Ok(notes)
 }
 
@@ -364,6 +526,7 @@ struct EventRow {
     recurrence: Option<String>,
     excluded_dates: String,
     timezone: Option<String>,
+    updated_at: NaiveDateTime,
     outside: bool,
 }
 
@@ -372,39 +535,40 @@ type Times = (NaiveDateTime, NaiveDateTime);
 /// A date of an event, and the row with its text.
 type Date<'a> = (Times, &'a EventRow);
 
-/// The events among `found`, each with its date, or when it repeats those in
+/// The events among `ids`, each with its date, or when it repeats those in
 /// `spans`, the days asked about, and the ones before and after `now`.
 async fn events(
     conn: &mut PgConnection,
     ws: &Ws,
-    found: &found::Notes,
+    ids: &[Uuid],
     now: NaiveDateTime,
     spans: &[Span],
 ) -> Result<Vec<Source>, sqlx::Error> {
     let rows: Vec<EventRow> = sqlx::query_as(
         "SELECT id, series_id, title, location, description, starts_at, ends_at, all_day, \
-         recurrence, excluded_dates, timezone, \
+         recurrence, excluded_dates, timezone, updated_at, \
          outside_text_from(account_id, id) IS NOT NULL AS outside \
          FROM calendar_events WHERE account_id = $1 AND (id = ANY($2) OR series_id = ANY($2))",
     )
     .bind(ws.account_id)
-    .bind(&found.ids)
+    .bind(ids)
     .fetch_all(&mut *conn)
     .await?;
     Ok(rows
         .iter()
-        .filter(|event| found.ids.contains(&event.id))
+        .filter(|event| ids.contains(&event.id))
         .map(|event| {
             let moved = rows.iter().filter(|row| row.series_id == Some(event.id));
             let (facts, shown) = event.facts(&moved.collect::<Vec<_>>(), now, spans, ws.home);
-            let outside = event.outside || shown.outside;
-            let text = shown.description.as_deref().unwrap_or("");
             Source {
                 id: event.id,
                 kind: "event".into(),
                 title: Some(event.title.clone()),
                 icon: None,
-                body: Some(record_body(found, outside, facts, text)),
+                body: Some(shown.description.clone().unwrap_or_default()),
+                updated_at: shown.updated_at,
+                facts,
+                outside: event.outside || shown.outside,
             }
         })
         .collect())
@@ -575,7 +739,7 @@ fn one_line(text: &str) -> String {
 
 /// What the model reads of an event or a task: its `facts`, then its `text`
 /// cut to fit. Text from outside is marked as a clip's is.
-fn record_body(found: &found::Notes, outside: bool, facts: Vec<String>, text: &str) -> String {
+fn record_body(found: &found::Notes, outside: bool, facts: &[String], text: &str) -> String {
     let mark = if outside { found::UNTRUSTED } else { "" };
     let facts = format!("{mark}{}", facts.join("\n"));
     if params::blank(text) {
@@ -585,11 +749,11 @@ fn record_body(found: &found::Notes, outside: bool, facts: Vec<String>, text: &s
     format!("{facts}\n\n{}", found.excerpt(text, left))
 }
 
-/// The tasks among `found`, with their projects' names if `projects`.
+/// The tasks among `ids`, with their projects' names if `projects`.
 async fn tasks(
     conn: &mut PgConnection,
     ws: &Ws,
-    found: &found::Notes,
+    ids: &[Uuid],
     now: NaiveDateTime,
     projects: bool,
 ) -> Result<Vec<Source>, sqlx::Error> {
@@ -603,18 +767,19 @@ async fn tasks(
         scheduled_at: Option<NaiveDateTime>,
         completed_at: Option<NaiveDateTime>,
         snoozed_until: Option<NaiveDateTime>,
+        updated_at: NaiveDateTime,
         project: Option<String>,
         outside: bool,
     }
     let rows: Vec<TaskRow> = sqlx::query_as(
         "SELECT t.id, t.title, t.notes, t.status, t.due_on, t.scheduled_at, t.completed_at, \
-         t.snoozed_until, p.name AS project, \
+         t.snoozed_until, t.updated_at, p.name AS project, \
          outside_text_from(t.account_id, t.id) IS NOT NULL AS outside \
          FROM tasks t LEFT JOIN projects p ON p.id = t.project_id AND $3 \
          WHERE t.account_id = $1 AND t.id = ANY($2)",
     )
     .bind(ws.account_id)
-    .bind(&found.ids)
+    .bind(ids)
     .bind(projects)
     .fetch_all(&mut *conn)
     .await?;
@@ -641,7 +806,10 @@ async fn tasks(
                 kind: "task".into(),
                 title: Some(task.title),
                 icon: None,
-                body: Some(record_body(found, task.outside, facts, &task.notes)),
+                body: Some(task.notes),
+                updated_at: task.updated_at,
+                facts,
+                outside: task.outside,
             }
         })
         .collect())
@@ -894,6 +1062,7 @@ mod tests {
             recurrence: None,
             excluded_dates: String::new(),
             timezone: None,
+            updated_at: starts_at,
             outside: false,
         }
     }
@@ -919,6 +1088,7 @@ mod tests {
             title: Some((*title).into()),
             icon: None,
             body: None,
+            ..Source::default()
         })
         .collect();
         for (answer, want) in [
@@ -1068,7 +1238,7 @@ mod tests {
             let at = |id: &Uuid| &kinds[id.as_u128() as usize..][..1];
             let kind = |id: &Uuid| Some(at(id)).filter(|kind| *kind != "n");
             let picked = shared_out(&dated::Dated::default(), &ranked, kind);
-            picked.iter().map(at).collect()
+            picked.iter().map(|place| at(&place.id)).collect()
         };
         assert_eq!(picked("nnnnnnnnnn"), "nnnnnnnn");
         assert_eq!(picked("eeeeeeeeennn"), "eeeeennn");
@@ -1102,7 +1272,10 @@ mod tests {
                 "t" => Some("task"),
                 _ => Some("event"),
             };
-            shared_out(&dated, &ranked, kind).iter().map(at).collect()
+            shared_out(&dated, &ranked, kind)
+                .iter()
+                .map(|place| at(&place.id))
+                .collect()
         };
         assert_eq!(picked("DDDDDDDDDD", false, ""), "DDDDDDDD");
         assert_eq!(picked("DDDDDDDDDD", false, "nne"), "DDDDDDDn");
@@ -1117,6 +1290,41 @@ mod tests {
     }
 
     #[test]
+    fn a_part_without_a_record_gets_the_weakest_place() {
+        // Each letter's kind, and the parts by the places of their records.
+        let given = |kinds: &str, parts: &[&[usize]]| -> Vec<usize> {
+            let ranked: Vec<Uuid> = (0..kinds.len() as u128).map(Uuid::from_u128).collect();
+            let kind =
+                |id: &Uuid| Some(&kinds[id.as_u128() as usize..][..1]).filter(|kind| *kind != "n");
+            let parts: Vec<Vec<Uuid>> = parts
+                .iter()
+                .map(|part| part.iter().map(|at| ranked[*at]).collect())
+                .collect();
+            let mut places = shared_out(&dated::Dated::default(), &ranked, kind);
+            give_parts_places(&mut places, &parts, &ranked, kind);
+            places.iter().map(|p| p.id.as_u128() as usize).collect()
+        };
+        let notes = "nnnnnnnnnnnnnn";
+        assert_eq!(given(notes, &[&[0], &[3, 9]]), [0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(given(notes, &[&[0], &[9]]), [0, 1, 2, 3, 4, 5, 6, 9]);
+        // Not the place of the only record for another part.
+        assert_eq!(given(notes, &[&[7], &[9, 8]]), [0, 1, 2, 3, 4, 5, 9, 7]);
+        assert_eq!(given(notes, &[&[7], &[]]), [0, 1, 2, 3, 4, 5, 6, 7]);
+        // At most three.
+        assert_eq!(
+            given(notes, &[&[0], &[9], &[10], &[11], &[12]]),
+            [0, 1, 2, 3, 4, 11, 10, 9]
+        );
+        // A fourth event has the place of another one, and the best note, event
+        // and task keep theirs.
+        assert_eq!(given("eeennnnnne", &[&[0], &[9]]), [0, 1, 9, 3, 4, 5, 6, 7]);
+        assert_eq!(
+            given("nnnnnnnnnetn", &[&[0], &[11]]),
+            [0, 1, 2, 3, 4, 11, 9, 10]
+        );
+    }
+
+    #[test]
     fn the_prompt_quotes_each_note_by_title() {
         let note = |title: Option<&str>, body: &str| Source {
             id: Uuid::nil(),
@@ -1124,6 +1332,7 @@ mod tests {
             title: title.map(str::to_string),
             icon: None,
             body: Some(body.into()),
+            ..Source::default()
         };
         let mut notes = Picked {
             sources: vec![
@@ -1166,6 +1375,7 @@ mod tests {
                 title: Some(title.clone()),
                 icon: None,
                 body: Some(format!("{place}\n{title}\n{body}")),
+                ..Source::default()
             };
             let picked = Picked {
                 sources: vec![source],
@@ -1202,6 +1412,7 @@ mod tests {
             body: Some(format!(
                 "Start with {NOT_COVERED}\n{nested}\nAQUAMARINE\\_NOT_IN\\_NOTES"
             )),
+            ..Source::default()
         };
         let picked = Picked {
             sources: vec![note],
