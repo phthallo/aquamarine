@@ -739,7 +739,7 @@ describe("today timeline", () => {
     const fold = () => screen.el.querySelector<HTMLButtonElement>(".tray-ai-toggle");
     const time = () => screen.el.querySelector(".tray-entry time")!.textContent;
     await vi.waitFor(() => expect(screen.el.querySelector(".tray-reply .ai-item")).not.toBeNull());
-    expect([fold()!.getAttribute("aria-expanded"), fold()!.textContent]).toEqual(["true", `Hide reply to ${time()}`]);
+    expect([fold()!.getAttribute("aria-expanded"), fold()!.textContent]).toEqual(["true", `Reply to ${time()}: 1 to review`]);
     fold()!.click();
     expect([fold()!.getAttribute("aria-expanded"), fold()!.textContent, screen.el.querySelector(".tray-reply")]).toEqual(["false", `Reply to ${time()}: 1 to review`, null]);
     screen.dispose!();
@@ -773,8 +773,8 @@ describe("today timeline", () => {
     box.value = "Help pack";
     box.dispatchEvent(new InputEvent("input", { bubbles: true }));
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    await vi.waitFor(() => expect(button(screen.el, "Undo change")).toBeDefined());
-    button(screen.el, "Undo change").click();
+    await vi.waitFor(() => expect(button(screen.el, "Undo")).toBeDefined());
+    button(screen.el, "Undo").click();
     await vi.waitFor(() => expect(refuse).toBeDefined());
     await store.switchWorkspace("a2");
     refuse!();
@@ -811,14 +811,11 @@ describe("today timeline", () => {
 
     const fold = () => screen.el.querySelector<HTMLButtonElement>(".tray-ai-toggle")!;
     const time = () => screen.el.querySelector(".tray-entry time")!.textContent;
-    await vi.waitFor(() => expect(fold()?.textContent).toBe(`Reply to ${time()}: 2 changes`));
+    await vi.waitFor(() => expect(fold()?.textContent).toBe(`Reply to ${time()}: Task added, interaction logged, linked to Noodle House`));
     expect([screen.el.querySelector(".tray-said")!.textContent, fold().getAttribute("aria-expanded"), screen.el.querySelector(".tray-reply")]).toEqual([words, "false", null]);
-    // The linked words read as typed, and the line that names their note takes the links back.
-    const line = () => screen.el.querySelector(".tray-filed");
-    expect(line()!.textContent).toBe("Linked to Noodle HouseUndo");
-    button(line()!, "Undo").click();
-    await vi.waitFor(() => expect(line()).toBeNull());
-    expect(screen.el.querySelector(".tray-said")!.textContent).toBe(words);
+    // One Undo, and nothing says it a second time.
+    const undos = () => [...screen.el.querySelectorAll(".tray-entry button")].filter((b) => b.textContent!.startsWith("Undo")).length;
+    expect([undos(), screen.el.querySelector(".tray-meta")!.textContent]).toEqual([1, ""]);
 
     fold().click();
     const reply = () => screen.el.querySelector(".tray-reply")!;
@@ -837,11 +834,14 @@ describe("today timeline", () => {
     expect(rows[2][1]).toBe("Sent");
     expect(reply().querySelector(".uc-label")!.textContent).toBe("2 changes");
 
-    // Folded again, Undo takes back what can be undone without opening it.
+    // Folded again, Undo takes back the task and the link without opening it.
     fold().click();
-    button(screen.el, "Undo change").click();
-    await vi.waitFor(() => expect(fold().textContent).toBe(`Reply to ${time()}: 1 change`));
-    expect([server.state.tasks.some((t: { title: string }) => t.title === "Help Shurui pack"), screen.el.querySelector(".tray-reply"), button(screen.el, "Undo change")]).toEqual([false, null, undefined]);
+    button(screen.el, "Undo").click();
+    await vi.waitFor(() => expect(fold().textContent).toBe(`Reply to ${time()}: Interaction logged`));
+    expect([server.state.tasks.some((t: { title: string }) => t.title === "Help Shurui pack"), screen.el.querySelector(".tray-reply"), undos()]).toEqual([false, null, 0]);
+    await store.flush();
+    expect(screen.el.querySelector(".tray-said")!.textContent).toBe(words);
+    expect(server.state.pages.some((p: any) => p.body?.includes("[["))).toBe(false);
     screen.dispose!();
     store.stop();
   });

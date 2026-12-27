@@ -1326,6 +1326,10 @@ export type AiBlock =
   | { type: "actions"; items: { label: string; prompt: string; open?: "workflows" }[] }
   // The links a capture run puts on words of the user's entry.
   | { type: "journal"; links?: { words: string; record: string }[] }
+  // The open tasks that already covered what a capture message asked for.
+  // `text` says so in an app that doesn't know this block. `left_out`: what
+  // the message gave that the task has another value of, as "day and time".
+  | { type: "covered"; text?: string; tasks: { id: string; title: string; left_out?: string }[] }
   // A capture run's ask to take the user's message back out of the note.
   | { type: "not_journal" }
   // The workflow a capture message asks to run, which the app starts.
