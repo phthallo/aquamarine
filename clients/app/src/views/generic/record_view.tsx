@@ -1,4 +1,4 @@
-import { For, Index, Show, createMemo, createResource, createSignal, onCleanup, type JSX } from "solid-js";
+import { For, Index, Show, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { ArrowDown, ArrowUp } from "lucide-solid";
 import type { ViewOption } from "~/ui/view-picker";
 import { Button } from "~/ui/button";
@@ -8,14 +8,18 @@ import { atMost, useBox, type TileSize } from "~/ui/responsive";
 import { draggable, dropTarget, type Payload } from "../../dnd";
 import { addDays } from "../../calendar";
 import { dayLabel, fmtDayLabel, fmtSpan, isoDate, localDay } from "../../format";
-import { tagChipClass } from "../task_day";
 import { MoreRows } from "../task_views";
 import { LoadState } from "../../screens/load_state";
-import { groupItems, valueText } from "./model.js";
+import { groupItems } from "./model.js";
 import { chartRows, dayOfValue, itemsByDay, sortItems } from "./view_items";
 import { KIND_ICONS } from "./kinds";
 import type { Source } from "./sources";
-import type { SavedView, ViewField, ViewItem, ViewKind } from "./types";
+import { Bar } from "./parts/bar";
+import { FieldValue } from "./parts/field_value";
+import { Groups } from "./parts/groups";
+import { ItemCard } from "./parts/item_card";
+import type { LoadPicture } from "./parts/picture";
+import { valueOf, type SavedView, type ViewField, type ViewItem, type ViewKind } from "./types";
 
 // One saved view drawn as its kind over its source's items. The board and
 // calendar use the task views' classes (`.vboard`, `.vcol`, `.vcard`,
@@ -49,10 +53,8 @@ export interface RecordViewProps {
   onAnchor(day: string): void;
   onSort?(field: string): void;
   // An image field's picture, for the gallery.
-  image?(item: ViewItem, field: string): Promise<string | null>;
+  image?: LoadPicture;
 }
-
-const get = (item: ViewItem, id: string) => (id === "title" ? item.title : item.values[id]);
 
 export function fieldOf(source: Source, id: string | undefined): ViewField | undefined {
   return id ? source.fields.find((f) => f.id === id) : undefined;
@@ -62,7 +64,7 @@ export function RecordView(props: RecordViewProps) {
   const items = createMemo(() => {
     const sort = props.view.sort;
     const field = fieldOf(props.source, sort?.field);
-    return field ? sortItems(props.source.items(), field, get, !!sort?.desc) : props.source.items();
+    return field ? sortItems(props.source.items(), field, valueOf, !!sort?.desc) : props.source.items();
   });
   const body = (): JSX.Element => {
     switch (props.view.kind) {
@@ -85,33 +87,6 @@ export function RecordView(props: RecordViewProps) {
 }
 
 type Drawn = RecordViewProps & { items: ViewItem[] };
-
-// Field values under a card's title: the view's subtitle field, else
-// nothing.
-function Meta(props: { field: ViewField | undefined; item: ViewItem; tagColors: Record<string, string> }) {
-  const value = () => (props.field ? get(props.item, props.field.id) : null);
-  return (
-    <Show when={props.field && valueText(props.field, value())}>
-      <div class="vmeta">
-        <Show when={props.field!.type === "tags" || props.field!.type === "list" || props.field!.type === "choices"} fallback={<span>{display(props.field!, value())}</span>}>
-          <For each={(value() as string[]) || []}>{(t) => <span class={props.field!.type === "tags" ? tagChipClass(props.tagColors[t]) : "chip"}>{valueText(props.field!, [t])}</span>}</For>
-        </Show>
-      </div>
-    </Show>
-  );
-}
-
-// A value as a cell shows it: days as "Mon 21 Dec", others as text.
-function display(field: ViewField, value: unknown, today = isoDate(new Date())) {
-  if ((field.type === "date" || field.type === "datetime") && typeof value === "string") {
-    const day = dayOfValue(value);
-    if (!day) return "";
-    if (field.type === "date") return dayLabel(day, today);
-    const at = new Date(value);
-    return `${dayLabel(day, today)} ${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
-  }
-  return valueText(field, value);
-}
 
 function Paged<T>(props: { items: T[]; children: (item: T) => JSX.Element }) {
   const [shown, setShown] = createSignal(PAGE);
@@ -155,9 +130,7 @@ function Table(props: Drawn) {
               <th scope="row"><button type="button" class="gview-open" onClick={(e) => { e.stopPropagation(); props.source.open(item); }}>{item.title}</button></th>
               <For each={columns()}>{(f) => (
                 <td class={f.type === "number" ? "num" : ""}>
-                  <Show when={f.type === "tags"} fallback={display(f, get(item, f.id), props.today)}>
-                    <For each={(get(item, f.id) as string[]) || []}>{(t) => <span class={tagChipClass(props.tagColors[t])}>{t}</span>}</For>
-                  </Show>
+                  <FieldValue cell field={f} value={valueOf(item, f.id)} tagColors={props.tagColors} today={props.today} />
                 </td>
               )}</For>
             </tr>
@@ -180,42 +153,33 @@ function idOf(p: Payload) {
 
 function Board(props: Drawn) {
   const field = () => fieldOf(props.source, props.view.group) ?? props.source.fields.find((f) => f.type === "choice");
-  const groups = createMemo(() => (field() ? groupItems(props.items, field()!, get) : []));
+  const groups = createMemo(() => (field() ? groupItems(props.items, field()!, valueOf) : []));
   const movable = () => !!field() && props.source.movable.has(field()!.id);
   const subtitle = () => fieldOf(props.source, props.view.subtitle);
   return (
     <Show when={field()} fallback={<EmptyState title="Pick a field to group by" />}>
       <div class="vboard" style={{ "--cols": String(groups().length) }}>
-        <For each={groups()}>{(g) => (
-          <section class="vcol" aria-label={`${g.label}, ${g.items.length}`} ref={(el) => {
-            if (!movable() || g.other) return;
-            onCleanup(dropTarget(el, {
-              accepts: (p) => { const id = idOf(p); return !!id && props.items.some((i) => i.id === id); },
-              over: () => el.classList.add("drop-into"),
-              leave: () => el.classList.remove("drop-into"),
-              drop: (p) => {
-                el.classList.remove("drop-into");
-                const item = props.items.find((i) => i.id === idOf(p));
-                if (item && !groupItems([item], field()!, get).some((x) => x.key === g.key)) props.source.move(item, field()!, g.key);
-              }
-            }));
-          }}>
-            <h2><span>{g.label}</span><span class="count">{g.items.length}</span></h2>
-            <div class="vcards">
-              <Paged items={g.items}>{(item) => (
-                <div class={item.done ? "vcard done" : "vcard"} tabIndex={0} data-id={item.id} onClick={() => props.source.open(item)}
-                  onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) props.source.open(item); }}
-                  {...(movable() ? { "data-lift": "", ...draggable(payloadOf(props, item), item.title) } : {})}>
-                  <div class="vbody">
-                    <div class="vtitle"><span class="vtext">{item.title}</span></div>
-                    <Meta field={subtitle()} item={item} tagColors={props.tagColors} />
-                  </div>
-                </div>
-              )}</Paged>
-              <Show when={!g.items.length}><div class="vnone" /></Show>
-            </div>
-          </section>
-        )}</For>
+        <Groups groups={groups()} class="vcol" attach={(el, g) => {
+          if (!movable() || g.other) return;
+          onCleanup(dropTarget(el, {
+            accepts: (p) => { const id = idOf(p); return !!id && props.items.some((i) => i.id === id); },
+            over: () => el.classList.add("drop-into"),
+            leave: () => el.classList.remove("drop-into"),
+            drop: (p) => {
+              el.classList.remove("drop-into");
+              const item = props.items.find((i) => i.id === idOf(p));
+              if (item && !groupItems([item], field()!, valueOf).some((x) => x.key === g.key)) props.source.move(item, field()!, g.key);
+            }
+          }));
+        }}>{(g) => (
+          <div class="vcards">
+            <Paged items={g.items}>{(item) => (
+              <ItemCard item={item} subtitle={subtitle()} tagColors={props.tagColors} onOpen={() => props.source.open(item)}
+                board={movable() ? { "data-lift": "", ...draggable(payloadOf(props, item), item.title) } as JSX.HTMLAttributes<HTMLDivElement> : {}} />
+            )}</Paged>
+            <Show when={!g.items.length}><div class="vnone" /></Show>
+          </div>
+        )}</Groups>
       </div>
     </Show>
   );
@@ -228,19 +192,11 @@ function Gallery(props: Drawn) {
   return (
     <div class="gview-gallery">
       <Paged items={props.items}>{(item) => (
-        <button type="button" class={item.done ? "gview-card done" : "gview-card"} onClick={() => props.source.open(item)}>
-          <Show when={props.view.image && props.image}><Picture item={item} field={props.view.image!} load={props.image!} /></Show>
-          <span class="gview-card-title">{item.title}</span>
-          <Meta field={subtitle()} item={item} tagColors={props.tagColors} />
-        </button>
+        <ItemCard item={item} subtitle={subtitle()} tagColors={props.tagColors} onOpen={() => props.source.open(item)}
+          picture={props.view.image && props.image ? { field: props.view.image, load: props.image } : undefined} />
       )}</Paged>
     </div>
   );
-}
-
-function Picture(props: { item: ViewItem; field: string; load: (item: ViewItem, field: string) => Promise<string | null> }) {
-  const [src] = createResource(() => props.item.values[props.field], () => props.load(props.item, props.field).catch(() => null));
-  return <Show when={src()} fallback={<span class="gview-picture" aria-hidden="true" />}><img class="gview-picture" src={src()!} alt="" loading="lazy" /></Show>;
 }
 
 // Timeline --------------------------------------------------------------
@@ -301,9 +257,9 @@ function Timeline(props: Drawn) {
     if (!s) return [];
     const last = days()[days().length - 1];
     return props.items.flatMap((item) => {
-      const a = dayOfValue(get(item, s.id));
+      const a = dayOfValue(valueOf(item, s.id));
       if (!a) return [];
-      const endRaw = end() ? get(item, end()!.id) : null;
+      const endRaw = end() ? valueOf(item, end()!.id) : null;
       // An event's end is the moment after its last minute.
       let b = dayOfValue(endRaw) ?? a;
       if (typeof endRaw === "string" && endRaw.includes("T") && b > a && endRaw.slice(11, 16) === "00:00") b = addDays(b, -1);
@@ -366,7 +322,7 @@ function MonthGrid(props: Drawn) {
     return Array.from({ length: 42 }, (_, i) => addDays(start, i));
   });
   const field = () => fieldOf(props.source, props.view.date);
-  const byDay = createMemo(() => (field() ? itemsByDay(props.items, field()!, get) : new Map<string, ViewItem[]>()));
+  const byDay = createMemo(() => (field() ? itemsByDay(props.items, field()!, valueOf) : new Map<string, ViewItem[]>()));
   const shift = (n: number) => isoDate(new Date(month().getFullYear(), month().getMonth() + n, 1));
   const label = () => `${MONTHS[month().getMonth()]} ${month().getFullYear()}`;
   const compact = () => atMost(props.size, "compact");
@@ -419,7 +375,7 @@ function Chart(props: Drawn) {
     const m = fieldOf(props.source, props.view.measure);
     return m?.type === "number" ? m : undefined;
   };
-  const rows = createMemo(() => (field() ? chartRows(groupItems(props.items, field()!, get, { keepEmpty: false }), measure(), get) : []));
+  const rows = createMemo(() => (field() ? chartRows(groupItems(props.items, field()!, valueOf, { keepEmpty: false }), measure(), valueOf) : []));
   const max = () => Math.max(1, ...rows().map((r) => r.value));
   const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
   return (
@@ -430,7 +386,7 @@ function Chart(props: Drawn) {
           <For each={rows()}>{(r) => (
             <li>
               <span class="gview-chart-label" title={r.label}>{r.label}</span>
-              <span class="gview-chart-track" aria-hidden="true"><span class="gview-chart-bar" style={{ width: `${(Math.max(0, r.value) / max()) * 100}%` }} /></span>
+              <Bar value={r.value} max={max()} />
               <span class="gview-chart-value">{fmt(r.value)}</span>
             </li>
           )}</For>
