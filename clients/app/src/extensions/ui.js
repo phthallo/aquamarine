@@ -758,7 +758,7 @@ function createTable(id) {
       if (state.sort === column) state.desc = !state.desc;
       else { state.sort = column; state.desc = false; }
     },
-    render(items, { columns, row, empty = "Nothing here yet" }) {
+    render(items, { columns, row, record, empty = "Nothing here yet" }) {
       if (!Array.isArray(columns) || !columns.length) throw new Error("a table needs columns");
       const value = (column, item) => (typeof column.value === "function" ? column.value(item) : item && item.data ? item.data[column.id] : undefined);
       let rows = Array.isArray(items) ? items.slice() : [];
@@ -788,7 +788,7 @@ function createTable(id) {
           const inner = i === 0 && go != null ? html`<button type="button" class="link" data-go="${go}">${content}</button>` : content;
           return html`<td${raw(attr("class", c.align === "end" ? "end" : null))}>${inner}</td>`;
         });
-        return html`<tr${raw(attr("data-go", go))}>${cells}</tr>`;
+        return html`<tr${raw(attr("data-go", go) + attr("data-record", typeof record === "function" ? record(item) : null))}>${cells}</tr>`;
       });
       return html`<div class="ext-table"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
     }
@@ -938,7 +938,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     ];
 
     function body(kind, items) {
-      if (kind === "table") return table(items, { id, columns: columns(), row: (r) => at(r.id) });
+      if (kind === "table") return table(items, { id, columns: columns(), row: (r) => at(r.id), record: (r) => `${collection}/${r.id}` });
       if (kind === "board") {
         const groups = groupItems(items, groupField, get);
         return html`<div class="ext-board">${groups.map((g) => html`<section class="ext-board-col" aria-label="${g.label}, ${g.items.length}"><h2>${g.label} <span class="count">${g.items.length}</span></h2><ul class="ext-rows">${g.items.map(row)}</ul></section>`)}</div>`;

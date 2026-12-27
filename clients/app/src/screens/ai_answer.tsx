@@ -64,7 +64,7 @@ function StepAnnouncer(props: { line: () => string }) {
 // With `whole`, nothing folds. `off`: the parts of the screen's context that
 // Try again leaves out. `said`: the line about highlighted text shows.
 // `typed`: a box that keeps its own draft holds text for this thread.
-export function ThreadBody(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; off?: ReadonlySet<ContextPart>; said: boolean; typed?: boolean; send: (text: string) => void; other: () => void; leave?: () => void; history?: [Accessor<boolean>, (open: boolean) => void]; narrow?: boolean; whole?: boolean; lead?: ((run: AiRun) => (() => void) | undefined) | undefined }) {
+export function ThreadBody(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; off?: ReadonlySet<ContextPart>; said: boolean; typed?: boolean; send: (text: string) => void; leave?: () => void; history?: [Accessor<boolean>, (open: boolean) => void]; narrow?: boolean; whole?: boolean }) {
   const store = useStore(props.store);
   const runs = () => (store(), props.thread.runs);
   const busy = () => (store(), props.thread.busy);
@@ -90,7 +90,7 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
     <For each={earlier()}>{(run) => (
       <div class="ai-run">
         <p class="ai-prompt" title={run.prompt}>{run.prompt}</p>
-        <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={false} send={props.send} other={props.other} leave={props.leave} brief={!props.whole} narrow={!!props.narrow} whole={!!props.whole} again={again()} />
+        <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={false} send={props.send} leave={props.leave} brief={!props.whole} narrow={!!props.narrow} whole={!!props.whole} again={again()} />
         <Show when={props.whole}><RunError run={run} store={props.store} /><Stopped run={run} /></Show>
       </div>
     )}</For>
@@ -110,7 +110,7 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
         <div class="ai-run">
           <p class="ai-prompt" title={run().prompt}>{run().prompt}</p>
           <Show when={run().status === "running" && props.store.ai.signedInFor(run())}>{(name) => <SignedIn name={name()} />}</Show>
-          <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} other={props.other} leave={props.leave} brief={!!props.narrow} narrow={!!props.narrow} whole={!!props.whole} again={again()} lead={props.lead?.(run())} />
+          <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} leave={props.leave} brief={!!props.narrow} narrow={!!props.narrow} whole={!!props.whole} again={again()} />
           <RunError run={run()} store={props.store} retry={busy() || !props.store.ai.canRetry(run(), props.thread) ? undefined : () => void props.store.ai.retry(run(), screenContext(props.route()), props.thread.id, props.off, props.said)} />
           <Show when={props.whole}><Stopped run={run()} /></Show>
         </div>
@@ -161,7 +161,7 @@ export function Sealed(props: { store: Store; thread: Thread }) {
 // shows the whole conversation, where there is one to open. `line` says under
 // the answer that its buttons send highlighted text too; `said` is whether
 // that shows there or at the box (text_sent.tsx). `typed` as in ThreadBody.
-export function AnswerCard(props: { store: Store; thread: Thread; onNew: () => void; lead?: ((run: AiRun) => (() => void) | undefined) | undefined; nav: Navigate; route: () => string; onClose: () => void; onOpen?: ((thread: string) => void) | undefined; focusBox: () => void; line?: boolean; said?: boolean; typed?: boolean }) {
+export function AnswerCard(props: { store: Store; thread: Thread; onNew: () => void; nav: Navigate; route: () => string; onClose: () => void; onOpen?: ((thread: string) => void) | undefined; focusBox: () => void; line?: boolean; said?: boolean; typed?: boolean }) {
   const store = useStore(props.store);
   const thread = () => (store(), props.thread);
   const send = (text: string) => void props.store.ai.ask(text, screenContext(props.route()), thread().id, undefined, !!props.said);
@@ -179,7 +179,7 @@ export function AnswerCard(props: { store: Store; thread: Thread; onNew: () => v
         <IconButton label="Close" size="sm" onClick={close}><X size={16} aria-hidden="true" /></IconButton>
       </div>
       <Sealed store={props.store} thread={thread()} />
-      <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={thread()} said={!!props.said} typed={!!props.typed} send={send} other={props.focusBox} leave={props.onClose} lead={props.lead} />
+      <ThreadBody store={props.store} nav={props.nav} route={props.route} thread={thread()} said={!!props.said} typed={!!props.typed} send={send} leave={props.onClose} />
       <TextSent shown={!!props.line} />
       <p class="ai-answer-foot" hidden={!thread().runs.length}>
         <Show when={props.onOpen}>{(open) => (

@@ -194,6 +194,10 @@ export function contextAt(target: Element | null, fallbackRoute: string): Pointe
   return { context, label: heading || "This screen", el: pane || el, route };
 }
 
+// Sent on an extension's frame as the pointer reaches a record in it: Chromium
+// tells this document nothing of a pointer that goes into a sandboxed frame.
+export const FRAME_POINTED = "frame-pointed";
+
 // Where the pointer last was in the window, or null once it left. An
 // iframe it went into stands in for it, since the frame's own pointer
 // events never reach this document.
@@ -206,6 +210,8 @@ export function trackPointer(doc: Document = document) {
     if (!next) at = null;
     frame = next?.tagName === "IFRAME" ? next : null;
   };
+  const into = (e: Event) => { frame = e.target as Element; };
+  doc.addEventListener(FRAME_POINTED, into);
   doc.addEventListener("pointermove", move, { passive: true });
   doc.addEventListener("mouseout", out, { passive: true });
   return {
@@ -218,6 +224,7 @@ export function trackPointer(doc: Document = document) {
     // Where the pointer is in the window, or null once it left.
     point() { return frame ? null : at; },
     stop() {
+      doc.removeEventListener(FRAME_POINTED, into);
       doc.removeEventListener("pointermove", move);
       doc.removeEventListener("mouseout", out);
     }

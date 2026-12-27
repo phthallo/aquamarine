@@ -573,7 +573,7 @@ describe("The AI's changes to a person's log", () => {
     await vi.waitFor(() => expect(rows().map((r) => r === (r.getRootNode() as ShadowRoot).activeElement)).toEqual([true]));
   });
 
-  it("lists every change in the answer card when the page shows only some of them, and accepts them all from there", async () => {
+  it("lists the changes that the page has no row for in the answer card, with a link to the others", async () => {
     const { store, server, rows, press, above } = await open("timeline", (ana) => [
       log("Dinner", "2026-12-18", "meal", [ana]), log("Call", "2026-12-15", "call", [ana]),
       { id: "k1", tool: "tasks_create", summary: "Add task “Book the wall”", arguments: { title: "Book the wall" } }
@@ -582,16 +582,15 @@ describe("The AI's changes to a person's log", () => {
     const run = await store.api.aiRunStatus("r1");
     const card = document.createElement("div");
     document.body.append(card);
-    const close = render(() => Answer({ store, nav: { go() {}, task() {}, page() {} }, route: () => "", run, latest: true, send() {}, other() {} }), card);
+    const close = render(() => Answer({ store, nav: { go() {}, task() {}, page() {} }, route: () => "", run, latest: true, send() {} }), card);
     onTestFinished(() => { close(); card.remove(); });
 
-    expect(card.querySelector(".uc-label")!.textContent).toBe("3 changes");
-    expect(card.querySelectorAll(".uc-items > li")).toHaveLength(3);
-    press(card, "Accept 3");
-    await vi.waitFor(() => expect(rows().map((r) => r.dataset.mode)).toEqual(["done", "done"]));
-    const saved = server.state.records.filter((r: any) => r.collection === "interactions").map((r: any) => r.data.summary).sort();
-    expect(saved).toEqual(["Call", "Dinner"]);
-    expect(server.state.tasks.map((t: any) => t.title)).toContain("Book the wall");
+    await vi.waitFor(() => expect([...card.querySelectorAll(".ai-to-rows")].map((b) => b.textContent)).toEqual(["2 interactions below"]));
+    expect([...card.querySelectorAll<HTMLElement>("li[data-ai-action]")].map((li) => li.dataset.aiAction)).toEqual(["k1"]);
+    press(card, "Add task");
+    await vi.waitFor(() => expect(server.state.tasks.map((t: any) => t.title)).toContain("Book the wall"));
+    expect(rows()).toHaveLength(2);
+    expect(server.state.records.filter((r: any) => r.collection === "interactions")).toEqual([]);
   });
 });
 

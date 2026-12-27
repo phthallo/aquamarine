@@ -13,7 +13,7 @@ import { OfflineLine, changesWaiting, offlineLine, riskWarning } from "./offline
 import { MAX_PICKED, NOTE_TEXT, createPicks, markWords, pointedRef, pointTargets, recordAt, trackPointer, type Pointed, type TextPoint, type Words } from "../point_context";
 import type { TextLookups } from "../point_text";
 import { selectedRefs } from "../views/selection";
-import { mergeContext } from "../ai_session";
+import { hasContent, mergeContext } from "../ai_session";
 import { askMode, setAnchoredAsk, setAskMode, setChatFocus } from "../ask_mode";
 import type { Register } from "./ai_anchored";
 import { holdScreenContext, keepScreenContext, screenContext, trackScreenContext } from "../screen_context";
@@ -60,6 +60,7 @@ import { workspace } from "./workspace";
 import { COLLECTIONS, NAV, viewIcon } from "./nav";
 import { collectionPlace } from "../view_routes";
 import { todayDraft } from "../tray_draft";
+import { placesMoved } from "../one_place";
 import { draggable } from "../dnd";
 import { activePane, inAi, inFrameField, isTyping, listKey, screenKey } from "../keys";
 import { screenUrl, takeAppLinks } from "../app_links";
@@ -321,8 +322,23 @@ export function Shell(props: { store: Store }) {
     holdScreenContext();
     void ws.openWidget("ai-chat", conversation ? { conversation } : {});
   };
-  const openAi = () => {
+  createEffect(on(() => ws.full(), placesMoved, { defer: true }));
+  // `fresh`: about nothing on the screen, so it starts a conversation instead
+  // of going on with the one that shows, unless that has the focus.
+  const openAi = (fresh = false) => {
     const chat = chatBox();
+    const shown = s.ai.find(chat ? s.ai.chatId : anchored() ? s.ai.boxId : s.ai.active);
+    if (fresh && shown && hasContent(shown) && !document.activeElement?.closest(".ai-chat, .today-tray, .ai-answer")) {
+      if (chat) {
+        if (!inAi(document.activeElement)) keepScreenContext(route());
+        if (!chat.closest(".leaf.full")) ws.leaveFull();
+        s.ai.openInChat();
+        return void setChatFocus(true);
+      }
+      todayDraft(s)().answerIn[1](null);
+      if (anchored()) s.ai.close(shown.id);
+      else s.ai.branch();
+    }
     if (!chat) return askNew();
     if (!inAi(document.activeElement)) keepScreenContext(route());
     // Another pane in full screen covers the box.
@@ -828,7 +844,7 @@ export function Shell(props: { store: Store }) {
           askAbout(targets, true);
           markAsked(targets.length === 1 ? targets[0]!.words : undefined);
         } else if (askMode() && !drafting && active?.matches(".today-tray .composer textarea")) setAskMode(false);
-        else openAi();
+        else openAi(true);
       };
       // Dropped once the person pressed the key again or left the screen.
       const press = ++askPress, from = route();

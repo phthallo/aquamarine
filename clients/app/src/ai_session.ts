@@ -8,6 +8,7 @@ import type { Store } from "./store";
 import { LOCAL_IDS } from "./store/shared";
 import type { AiAction, AiBlock, AiContext, AiRun, CalendarEvent, Moves, RunAgain, Task } from "./types";
 import type { CanvasSpot } from "./point_context";
+import { saysDay } from "./ai_refs";
 import { notice } from "./notify";
 import { allowedLabels, noteTextAllowed } from "./suggest_setting";
 import type { RunPiece } from "./live";
@@ -513,6 +514,7 @@ export class AiSession {
   async ask(prompt: string, screen: AiContext, threadId?: string, off: ReadonlySet<keyof AiContext> = new Set(), said = false, repeat: Repeat = {}): Promise<boolean> {
     const thread = this.find(threadId) || this.thread;
     const context = { ...mergeContext(thread.context, screen) };
+    if (off.has("days") && saysDay(context)) delete context.selection;
     for (const part of off) delete context[part];
     const labels = labelsFor(context.labels, context.records);
     if (labels) context.labels = labels;
@@ -1262,9 +1264,10 @@ export function mergeContext(base: AiContext | undefined, now: AiContext): AiCon
   if (!base) return now;
   const out: AiContext = { ...now, ...base };
   for (const key of ["task_ids", "event_ids", "page_ids", "project_ids", "days", "records"] as const) {
-    // The server reads at most 20 of each.
-    const ids = [...new Set([...(base[key] || []), ...(now[key] || [])])].slice(0, 20);
+    // The server reads at most 20 of each. The open note goes as `page_id`.
+    const ids = [...new Set([...(base[key] || []), ...(now[key] || [])])].filter((id) => key !== "page_ids" || id !== out.page_id).slice(0, 20);
     if (ids.length) out[key] = ids;
+    else delete out[key];
   }
   const labels = labelsFor({ ...now.labels, ...base.labels }, out.records);
   if (labels) out.labels = labels;
@@ -1361,6 +1364,14 @@ export interface Group { key: string; label: string; actions: AiAction[] }
 // A new note the assistant saved as a draft: its own card keeps or
 // discards it, so it is left out of the run's changes.
 export const isDraftAction = (action: AiAction) => action.tool === "notes_create" && action.arguments.draft === true;
+
+// A change's status, which is dismissed for a draft note the member discarded
+// until they undo that.
+export function statusNow(store: Store, action: AiAction): AiAction["status"] {
+  if (!isDraftAction(action) || action.status !== "applied") return action.status;
+  const page = store.pages.get(store.serverId(store.ai.noteOf(action) ?? ""));
+  return page?.draft && page.archived_at ? "rejected" : action.status;
+}
 
 // What stands beside Stop while a run goes on.
 export const busyLine = (run: AiRun | undefined) => `${(run?.status === "running" && run.step) || "Working"}…`;

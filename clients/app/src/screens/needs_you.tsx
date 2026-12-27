@@ -44,6 +44,7 @@ import { IconButton } from "~/ui/icon-button";
 import { InstructionsDiff } from "~/ui/instructions-diff";
 import { timePassed } from "../event_times";
 import { heldReason, TimePassed } from "~/ui/proposal-row";
+import { CARD, createPlace, flash, Leads, placesMoved, questionKey } from "../one_place";
 import { ActionArgs, hasDetails } from "./ai_args";
 import { MoreMenu } from "./settings/row";
 
@@ -150,8 +151,6 @@ interface NeedsProps {
   back?: (() => void) | undefined;
   // Told whether an Undo line shows beside the timeline.
   undoing?: (on: boolean) => void;
-  // Hears of the questions whose cards show.
-  asking?: (ids: string[]) => void;
 }
 
 function Waiting(props: NeedsProps) {
@@ -467,7 +466,7 @@ function Waiting(props: NeedsProps) {
   const watchSize = (el: Element) => { if (!watched.has(el)) { watched.add(el); sizes?.observe(el); } };
   const fit = () => {
     place();
-    props.asking?.(props.hidden ? [] : [...list.querySelectorAll<HTMLElement>("[data-question]:not([inert])")].map((c) => c.dataset.question!));
+    placesMoved();
   };
   const place = () => {
     const columns = list.closest<HTMLElement>(".today-timeline");
@@ -612,7 +611,6 @@ function Waiting(props: NeedsProps) {
       props.store.removeEventListener("save-drafts", sendBeforeLeaving);
       watch.disconnect();
       sizes?.disconnect();
-      props.asking?.([]);
       list.closest(".today-timeline")?.removeAttribute("data-note");
       if (!props.store.stale(generation)) sendAll();
     });
@@ -958,17 +956,25 @@ function FollowUp(props: { store: Store; nav: Nav; item: Parameters<typeof Follo
   return <FollowUpCard store={props.store} item={props.item} today={todayOf(props.store)} open={(id) => props.nav.task(id)} ref={ref} primary={primary()} done={needs.decided()} />;
 }
 
+const focusCard = (card: HTMLElement) => {
+  card.focus({ preventScroll: true });
+  card.scrollIntoView?.({ block: "nearest" });
+  flash(card);
+};
+
 // A message to another person, sent from this card only.
 function Reply(props: { store: Store; nav: Nav; id: string; agent: AgentRef | null }) {
   const needs = useNeeds();
   const action = props.store.ai.actions.get(props.id)!;
   const [ref, primary] = usePrimary(cardKey.changes([action]));
   const { service, draft } = action.reply!;
+  const [card, setCard] = createSignal<HTMLElement>();
+  createPlace(CARD, card, () => [action.id], () => focusCard(card()!));
   const agent = props.agent;
   const of = needs.card();
   return (
     <Suspense>
-      <ReplyCard store={props.store} action={action} away={needs.hidden()} primary={primary()} ref={ref} go={(route) => props.nav.go(route)}
+      <ReplyCard store={props.store} action={action} away={needs.hidden()} primary={primary()} ref={(el) => { ref(el); setCard(el); }} go={(route) => props.nav.go(route)}
         dismiss={(title) => void needs.dismissSet([action], agent, title)}
         sent={(text, url) => needs.addLine({ key: `sent:${props.id}`, agent, text, ...(url && { out: { label: `${draft ? "Open" : "Edit or delete"} in ${service}`, url } }) }, of)} />
     </Suspense>
@@ -1048,6 +1054,11 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
   const burst = () => !!first().burst_id;
   const from = () => first().booking ?? props.agent?.name ?? first().workflow_name ?? first().client ?? "AI";
   // An offer of Auto says why in its title.
+  const [card, setCard] = createSignal<HTMLElement>();
+  const place = createPlace(CARD, card, () => actions().filter((a) => a.status === "proposed").map((a) => a.id), () => focusCard(card()!));
+  // Those that their record's own row on this screen decides are links to it.
+  const there = createMemo(() => actions().filter((a) => a.status === "proposed" && place.elsewhere(a.id)));
+  const here = createMemo(() => (there().length ? actions().filter((a) => !there().includes(a)) : actions()));
   const explains = () => !first().booking && first().tool !== "workflows_set_level";
   // Loaded only on "Why?".
   const [run, { refetch }] = createResource(() => (explains() && why() ? first().run_id : null), (id) => props.store.api.aiRunStatus(id).catch(() => undefined));
@@ -1069,7 +1080,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
     card?.focus({ preventScroll: true });
     setBusy(true);
     try {
-      if (verb === "reject") await needs.dismissSet(list, props.agent, title());
+      if (verb === "reject") await needs.dismissSet(list, props.agent, there().length ? setTitle(props.store, list) : title());
       else await needs.accept(bulkKey, list);
     } finally {
       setBusy(false);
@@ -1084,7 +1095,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
   const refused = (a: AiAction) => (store(), props.store.ai.bulks.get(bulkKey)?.failed.find((f) => f.action.id === a.id)?.error);
   // One plain change is its own title; a booking's message or a tuning's
   // instructions still show under it.
-  const rows = () => props.actions.length > 1 || burst() || !!refused(first()) || !!first().booking || first().tool === "workflows_tune" || first().tool === "notes_add_results" || told(actions()[0]) || timePassed(props.store, actions()[0], now());
+  const rows = () => here().length > 1 || (there().length > 0 && here().length > 0) || burst() || !!refused(first()) || !!first().booking || first().tool === "workflows_tune" || first().tool === "notes_add_results" || told(actions()[0]) || timePassed(props.store, actions()[0], now());
   const whyLink = () => (
     <Show when={explains()}>
       <Show when={first().run_id}>
@@ -1094,9 +1105,9 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
     </Show>
   );
   return (
-    <section class="needs-card needs-set" data-need tabindex="-1" aria-busy={busy()} ref={ref}>
+    <section class="needs-card needs-set" data-need tabindex="-1" aria-busy={busy()} ref={(el) => { ref(el); setCard(el); }}>
       <Show when={!burst() && (props.alone || !props.agent)}><p class="needs-from">{from()}</p></Show>
-      <ChangeSet label={burst() ? burstTitle(actions()) : title()} arrivals={burst() ? "unticked" : undefined} refused={refused} actions={actions()} busy={busy()} decide={decide} layout="foot" ticks="quiet" kept={needs.ticks(key)} primary={primary()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
+      <ChangeSet label={burst() ? burstTitle(actions()) : title()} arrivals={burst() ? "unticked" : undefined} refused={refused} actions={here()} leads={there().length ? <Leads place={place} actions={there()} /> : undefined} busy={busy()} decide={decide} layout="foot" ticks="quiet" kept={needs.ticks(key)} primary={primary()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
         verbs={isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : props.actions.length === 1 && !burst() && title().startsWith("Move ") ? { accept: "Move", dismiss: "Dismiss" } : undefined} buttonsFirst={isResults(props.actions)}
         status={<Show when={why()}>
           <p class="needs-why" classList={{ clamp: wrote() }}>{reason()}</p>
@@ -1159,11 +1170,15 @@ function TalkRows(props: { store: Store; actions: AiAction[]; agent: AgentRef | 
 function TalkRow(props: { store: Store; action: AiAction; agent: AgentRef | null; card: string }) {
   const needs = useNeeds();
   const [ref, primary] = usePrimary(props.card);
+  const [card, setCard] = createSignal<HTMLElement>();
+  const place = createPlace(CARD, card, () => [props.action.id], () => focusCard(card()!));
   return (
-    <div class="needs-card needs-small" data-need tabindex="-1" ref={ref}>
+    <div class="needs-card needs-small" data-need tabindex="-1" ref={(el) => { ref(el); setCard(el); }}>
       <span class="needs-text">{summaryText(props.action)}</span>
+      <Show when={!place.elsewhere(props.action.id)} fallback={<Leads place={place} actions={[props.action]} />}>
       <Button variant={primary() ? "default" : "outline"} size="sm" data-key="a" onClick={() => void needs.accept(`needs:${props.action.id}`, [props.action])}>Add</Button>
       <Dismiss label={summaryText(props.action)} onClick={() => void needs.dismissSet([props.action], props.agent, summaryText(props.action))} />
+      </Show>
     </div>
   );
 }
@@ -1219,10 +1234,11 @@ function Asked(props: { store: Store; id: string; title: string; from: string; o
     const { store, id, title } = props;
     needs.dismissLater(laterKey.question(id), `Dismissed ${quoteTitle(title)}`, () => dismissQuestion(store, id));
   };
-  let card!: HTMLElement;
-  const untype = () => { setTyping(false); card.querySelector<HTMLElement>("[data-key='e']")?.focus(); };
+  const [card, setCard] = createSignal<HTMLElement>();
+  createPlace(CARD, card, () => [questionKey(props.id)], () => setQuestionToShow(props.id));
+  const untype = () => { setTyping(false); card()!.querySelector<HTMLElement>("[data-key='e']")?.focus(); };
   return (
-    <section class="needs-card" data-need data-question={props.id} tabindex="-1" aria-busy={busy()} aria-labelledby={questionId} ref={(el) => { card = el; ref(el); }}>
+    <section class="needs-card" data-need data-question={props.id} tabindex="-1" aria-busy={busy()} aria-labelledby={questionId} ref={(el) => { setCard(el); ref(el); }}>
       <p class="needs-from">{props.from} asks</p>
       <p class="needs-question" id={questionId}>{props.title}</p>
       <Show when={!typing()} fallback={

@@ -67,7 +67,8 @@
    "shown in" part wraps out of view before the label is ellipsized. */
 .ai-group-head .toggle { display: inline-flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 0 4px; height: 1.5em; line-height: 1.5em; overflow: hidden; flex: 0 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 500; cursor: pointer; text-align: left; }
 .ai-group-head .toggle .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ai-group-head .ai-to-rows { margin-left: calc(-1 * var(--btn-pad-sm)); }
+.ai-to-rows { max-width: 100%; }
+:is(.ai-group-head, .ai-question, .uc-foot) > .ai-to-rows { margin-left: calc(-1 * var(--btn-pad-sm)); }
 .ai-group-head .chev { flex: none; color: var(--ink-3); transition: transform var(--t-state) var(--ease-out); }
 .ai-group-head .toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .ai-applied { display: inline-flex; align-items: center; gap: 8px; flex: none; color: var(--ink-3); white-space: nowrap; }

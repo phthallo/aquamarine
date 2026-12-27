@@ -74,6 +74,9 @@ export type ChangeSetProps = {
   verbs?: { accept: string; dismiss: string } | undefined
   // False: no rows, as when the one change is the title itself.
   list?: boolean
+  // Links to changes of the set that another place on the screen decides
+  // (one_place.tsx), which are not among `actions`.
+  leads?: JSX.Element
   trailing?: JSX.Element
   // The ticks, for a set that is taken off the page and drawn again.
   kept?: Ticks | undefined
@@ -122,7 +125,7 @@ export function ChangeSet(props: ChangeSetProps) {
   const ticked = () => proposed().filter((a) => !unticked().has(a.id))
   const long = () => !props.inDialog && !foot() && props.actions.length > LONG_SET && !props.actions.some((a) => a.remote)
   const foot = () => props.layout === "foot"
-  const settled = () => !proposed().length && applied().length === props.actions.length
+  const settled = () => !proposed().length && !props.leads && applied().length === props.actions.length
   const title = createMemo(() => {
     if (long()) return kindSummary(settled() ? applied() : proposed().length ? proposed() : props.actions, settled())
     return (settled() && doneLabel(props.label)) || props.label
@@ -138,15 +141,16 @@ export function ChangeSet(props: ChangeSetProps) {
   }
   const tick = (action: AiAction) => {
     if (action.status !== "proposed" || proposed().length < 2) return null
+    // Goes too once this is the last change left here.
     return (
-      <input
+      <Show when={proposed().length > 1}><input
         type="checkbox"
         class="uc-tick"
         checked={!unticked().has(action.id)}
         aria-label={`Include ${summaryText(action)}`}
         onClick={(e) => e.stopPropagation()}
         onChange={(e) => toggle(action, e.currentTarget.checked)}
-      />
+      /></Show>
     )
   }
   const acceptLabel = () => props.verbs?.accept ?? setVerb(ticked(), proposed())
@@ -236,7 +240,7 @@ export function ChangeSet(props: ChangeSetProps) {
     return out
   }
   return (
-    <section class={cn("uc-set", props.class)} ref={(el) => { ownMenu(el, menu); props.ref?.(el) }} aria-label={title()} data-settled={proposed().length ? undefined : ""} data-undo-all={!props.inDialog && undoable().length > 1 ? "" : undefined} data-layout={foot() ? "foot" : undefined} data-ticks={props.ticks === "quiet" ? "quiet" : undefined}>
+    <section class={cn("uc-set", props.class)} ref={(el) => { ownMenu(el, menu); props.ref?.(el) }} aria-label={title()} data-settled={proposed().length || props.leads ? undefined : ""} data-undo-all={!props.inDialog && undoable().length > 1 ? "" : undefined} data-layout={foot() ? "foot" : undefined} data-ticks={props.ticks === "quiet" ? "quiet" : undefined}>
       <Show when={foot()} fallback={<>
         <div class="uc-head">
           <span class="uc-label" title={title()}>{title()}</span>
@@ -252,6 +256,7 @@ export function ChangeSet(props: ChangeSetProps) {
         <Show when={props.list !== false && !props.buttonsFirst}>{rows()}</Show>
         <div class="uc-foot">
           {buttons()}
+          {props.leads}
           {review()}
           <Show when={props.trailing}><span class="uc-trailing">{props.trailing}</span></Show>
         </div>

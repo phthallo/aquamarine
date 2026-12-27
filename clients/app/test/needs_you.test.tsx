@@ -2525,7 +2525,7 @@ describe("Needs you after a switch of workspace", () => {
     const slot = document.body.appendChild(document.createElement("div"));
     const dispose = render(() => <NoteProposal store={store} pageId="p1" body="Text" title="Plan" />, slot);
     onTestFinished(() => { dispose(); slot.remove(); });
-    buttonIn(slot, "Accept all").click();
+    (await vi.waitFor(() => buttonIn(slot, "Accept all") ?? Promise.reject(new Error("no Accept all")))).click();
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     await switched();
     await answered();

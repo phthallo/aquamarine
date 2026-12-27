@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, Show, splitProps, type JSX } from "solid-js";
 import { Check, ChevronDown, ChevronRight, X } from "lucide-solid";
 import { useNow, useStore } from "../solid";
 import { signalPer } from "../signal_per";
@@ -16,11 +16,9 @@ import { leftOutText, passedText, UsesPassed, usesTexts, withUsers } from "../li
 import { todayOf } from "../needs";
 import { compose, diffText, hunks, type Part } from "../text_diff";
 import { marks } from "./ai_marks";
+import { createPlace, flash, isDrawn, Leads, PlaceProvider, ROW, usePlaced } from "../one_place";
 
 export { hovered, marks, setHovered } from "./ai_marks";
-
-// Whether `el` is drawn: a box in a tile that is too small hides its cards.
-export const isDrawn = (el: HTMLElement) => el.checkVisibility?.() !== false;
 
 // Scrolls to the action's marker, or its record's row, and flashes it.
 // Answers false when neither is on screen.
@@ -31,10 +29,7 @@ export function revealOnScreen(action: AiAction, root: ParentNode = document) {
   const el = onPage(`[data-ai-action="${action.id}"]`) || (target ? onPage(`[data-ref="${target.kind}:${target.id}"]`) : null);
   if (!el) return false;
   el.scrollIntoView?.({ block: "nearest" });
-  el.classList.remove("ai-flash");
-  void el.offsetWidth;
-  el.classList.add("ai-flash");
-  setTimeout(() => el.classList.remove("ai-flash"), 1200);
+  flash(el);
   return true;
 }
 
@@ -130,7 +125,18 @@ export function BulkStatus(props: { store: Store; bulkKey: string }) {
 // under their own heading. The buttons never decide them. `when` is a
 // change's day and time, shown after its name in the list. `among`: every
 // change waiting, when `actions` leaves out some that link the others.
-export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiAction[]; earlier?: AiAction[]; among?: AiAction[]; when?: (action: AiAction) => string; label?: string; list?: boolean; nav?: Pick<Nav, "go" | "task" | "page"> }) {
+// Changes that another place decides (one_place.tsx) are left out for a link.
+export function ProposalBar(given: Parameters<typeof HereBar>[0]) {
+  const place = usePlaced();
+  const there = () => (place ? given.actions.filter((a) => place.elsewhere(a.id)) : []);
+  const [, rest] = splitProps(given, ["actions"]);
+  return (
+    <HereBar {...rest} actions={there().length ? given.actions.filter((a) => !there().includes(a)) : given.actions}
+      leads={there().length ? <Leads place={place!} actions={there()} /> : undefined} />
+  );
+}
+
+function HereBar(props: { leads?: JSX.Element; store: Store; bulkKey: string; actions: AiAction[]; earlier?: AiAction[]; among?: AiAction[]; when?: (action: AiAction) => string; label?: string; list?: boolean; nav?: Pick<Nav, "go" | "task" | "page"> }) {
   const store = useStore(props.store);
   const now = useNow();
   const split = createMemo(() => splitPassed(store(), props.actions, now(), props.among));
@@ -183,7 +189,7 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
     if (!props.nav || !showChange(props.store, props.nav, list[next++ % list.length])) setListed(true);
   };
   return (
-    <Show when={props.actions.length || running() || failed()}>
+    <Show when={props.actions.length || running() || failed() || props.leads}>
       <div class="ai-proposal-bar" role="group" aria-label="Proposed changes">
         {/* Above the label: the calendar's bar grows upwards, so its buttons
             stay where they are when the time passes. */}
@@ -212,6 +218,7 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
             <Button variant={passed() ? "outline" : "ghost"} size="sm" onClick={() => props.store.ai.bulk(props.bulkKey, props.actions, "reject")}>{dismissLabel()}</Button>
           </span>
         </Show>
+        {props.leads}
       </div>
     </Show>
   );
@@ -249,13 +256,17 @@ export function PendingTasks(props: { store: Store; bulkKey: string; where: (tas
     const b = store().ai.bulks.get(props.bulkKey);
     return !!b && (b.running || b.failed.length > 0);
   };
+  const [group, setGroup] = createSignal<HTMLElement>();
+  const place = createPlace(ROW, group, () => actions().map((a) => a.id));
   return (
     <Show when={actions().length || bulk()}>
-      <div class="ai-pending-group" role="group" aria-label="Proposed tasks">
+      <div class="ai-pending-group" role="group" aria-label="Proposed tasks" ref={setGroup}>
+        <PlaceProvider value={place}>
         <Show when={actions().length > 1 || bulk()}>
           <ProposalBar store={props.store} bulkKey={props.bulkKey} actions={actions()} />
         </Show>
         <For each={actions()}>{(a) => <PendingTaskRow store={props.store} action={a} showTime={props.showTime} />}</For>
+        </PlaceProvider>
       </div>
     </Show>
   );
@@ -307,6 +318,10 @@ export function NoteProposal(props: { store: Store; pageId: string; body: string
   const count = () => Math.max(1, total() + (nextTitle() ? 1 : 0));
   // Per change: true kept, false skipped; reset when a newer edit arrives.
   const [choices, setChoices] = signalPer<Map<number, boolean>>(() => latest()?.id, new Map());
+  const [bar, setBar] = createSignal<HTMLElement>();
+  // The older ones go with the newest, whose text is the one drawn.
+  const place = createPlace(ROW, bar, () => mine().map((a) => a.id));
+  const there = () => { const action = latest(); return !!action && !!place.elsewhere(action.id); };
   const [busy, setBusy] = createSignal(false);
   const finish = async (accept: boolean) => {
     const action = latest();
@@ -349,19 +364,19 @@ export function NoteProposal(props: { store: Store; pageId: string; body: string
     <>
       <Show when={latest()}>{(action) => (
         <>
-          <div class="ai-proposal-bar" role="group" aria-label="Proposed changes" {...marks(action())}>
+          <div class="ai-proposal-bar" role="group" aria-label="Proposed changes" ref={setBar} {...marks(action())}>
             <span class="label">{groupLabel([action()])}</span>
-            <span class="ai-decide">
+            <span class="ai-decide"><Show when={!there()} fallback={<Leads place={place} actions={[action()]} />}>
               <Button variant="outline" size="sm" class="accept" disabled={busy()} onClick={() => finish(true)}>{choices().size ? "Accept rest" : "Accept all"}</Button>
               <Button variant="ghost" size="sm" disabled={busy()} onClick={() => finish(false)}>Dismiss all</Button>
-            </span>
+            </Show></span>
           </div>
           <Show when={nextTitle()}>{(t) => <p class="ai-field">Title <del>{props.title}</del> → <ins>{t()}</ins></p>}</Show>
           <div class="ai-diff" aria-label="Proposed text">
             <For each={segments()}>{(s) => s.hunk === undefined ? s.parts[0].text : (
               <span class="ai-hunk" data-choice={choices().has(s.hunk) ? (choices().get(s.hunk) ? "kept" : "skipped") : undefined}>
                 <For each={split(s.parts).parts}>{(p) => p.op === "eq" ? p.text : p.op === "del" ? <del>{p.text}</del> : <ins>{p.text}</ins>}</For>
-                <Show when={total() > 1 && !choices().has(s.hunk)}>
+                <Show when={total() > 1 && !there() && !choices().has(s.hunk)}>
                   <span class="ai-decide">
                     <IconButton class="accept" label="Keep this change" disabled={busy()} onClick={() => choose(s.hunk!, true)}><Check size={14} /></IconButton>
                     <IconButton label="Dismiss this change" disabled={busy()} onClick={() => choose(s.hunk!, false)}><X size={14} /></IconButton>
@@ -392,10 +407,13 @@ export function ExtensionProposals(props: { store: Store; extensionId: string; i
   const key = () => `ext:${props.extensionId}`;
   const rowsKey = () => `timeline:${props.extensionId}`;
   const rowsFailed = () => { const b = store().ai.bulks.get(rowsKey()); return !!b && !b.running && b.failed.length > 0; };
+  const [box, setBox] = createSignal<HTMLElement>();
+  const place = createPlace(ROW, box, () => actions().map((a) => a.id));
   return (<>
     <Show when={rowsFailed()}><ProposalBar store={props.store} bulkKey={rowsKey()} actions={[]} /></Show>
     <Show when={actions().length || store().ai.bulks.get(key())}>
-      <div class="ai-ext-proposals">
+      <div class="ai-ext-proposals" ref={setBox}>
+        <PlaceProvider value={place}>
         <ProposalBar store={props.store} bulkKey={key()} actions={actions()} />
         <For each={actions()}>{(a) => (
           <ProposalRow class="ai-item ai-pending" store={props.store} action={a} icons {...marks(a)} name={
@@ -405,6 +423,7 @@ export function ExtensionProposals(props: { store: Store; extensionId: string; i
             </>
           } />
         )}</For>
+        </PlaceProvider>
       </div>
     </Show>
   </>);
