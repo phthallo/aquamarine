@@ -20,8 +20,8 @@ use uuid::Uuid;
 use super::agent::{self, AGREED_HOST, ANSWERS, SELECTION_LIMIT};
 use super::toolbox::Outside;
 use super::{
-    actions, blocks, browser, fixed_step, left_off, providers, require_ai_enabled, sign_in_offer,
-    whats_new,
+    actions, blocks, browser, fixed_step, left_off, member_questions, providers,
+    require_ai_enabled, sign_in_offer, whats_new,
 };
 use crate::auth::{Controller, Ctx, Rule, User};
 use crate::params::{self, Params};
@@ -172,7 +172,10 @@ impl AiRun {
     /// `as_json` without its actions; `proposed` when it has some, which the
     /// answer's blocks place.
     fn json(&self, zone: Tz, proposed: bool) -> Map<String, Value> {
-        let question = self.question.as_ref().filter(|q| !q.is_null()).map(|q| {
+        // One about the member is answered in Needs you, not with a message.
+        let asked = self.question.as_ref();
+        let asked = asked.filter(|q| !q.is_null() && q.get("about").is_none());
+        let question = asked.map(|q| {
             let mut kept = Map::new();
             for key in ["text", "options", "dismissed"] {
                 if let Some(value) = q.get(key) {
@@ -881,6 +884,7 @@ async fn dismiss_question(
     if dismissed.rows_affected() == 0 {
         return Err(params::invalid(&["This run asked no question".to_string()]));
     }
+    member_questions::dismissed(&mut conn, run.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

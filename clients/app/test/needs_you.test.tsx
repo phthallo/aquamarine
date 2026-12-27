@@ -218,6 +218,34 @@ describe("Needs you", () => {
     expect(server.state.keepers.g1.earlier[0].text).toBe("Scales first");
   });
 
+  // A question about the member, as `GET /needs` answers it.
+  const aboutMe = (id: string, text: string, options: string[], about: object, unsaved: object | null = null) => ({
+    kind: "question", id, at: "2026-11-03T07:00:00Z", workflow_name: null, capture: false, conversation_id: id,
+    question: { text, options, goal_id: null, about: { ref: "aquamarine/project-p1", title: "Kitchen redo", shared: false, ...about }, unsaved }
+  });
+
+  it("keeps an answer there was no room for in the card", async () => {
+    const { server, cards } = await open([], { needs: [aboutMe("q3", "What do you like about it?", [], { ref: "aquamarine/task-t1", title: "Evening run" })], memoryFull: true });
+    const asked = () => cards().find((c) => c.dataset.question === "q3");
+    await vi.waitFor(() => expect(asked()).toBeTruthy());
+    buttonIn(asked()!, "Reply").click();
+    fireEvent.input(asked()!.querySelector("input")!, { target: { value: "The quiet" } });
+    fireEvent.submit(asked()!.querySelector("form")!);
+    await vi.waitFor(() => expect(asked()!.querySelector("[role='alert']")).toBeTruthy());
+    expect(asked()!.querySelector("input")!.value).toBe("The quiet");
+    server.state.memoryFull = false;
+    fireEvent.submit(asked()!.querySelector("form")!);
+    await vi.waitFor(() => expect(asked()).toBeUndefined());
+    expect(server.state.memberAnswers).toEqual({ q3: "The quiet" });
+  });
+
+  it("shows an answer that another visit could not save", async () => {
+    const kept = { text: "The quiet", why: "“About me” is full.", page: null };
+    const { cards } = await open([], { needs: [aboutMe("q4", "What do you like about it?", ["The quiet"], { ref: "aquamarine/task-t1", title: "Evening run" }, kept)] });
+    const asked = () => cards().find((c) => c.dataset.question === "q4");
+    await vi.waitFor(() => expect(asked()?.querySelector("input")?.value).toBe("The quiet"));
+  });
+
   it("moves between cards with J and K from the tab just clicked, and accepts the card in focus with A", async () => {
     const { server, store, tab, cards } = await open();
     await vi.waitFor(() => expect(cards()).toHaveLength(3));

@@ -38,6 +38,7 @@ mod mail;
 mod marks;
 mod mcp;
 mod meetings;
+mod member_questions;
 mod moved_dates;
 mod notes_agents;
 mod notifications;
@@ -106,6 +107,7 @@ pub fn all() -> Vec<Case> {
         notes_agents::CASES,
         reports::CASES,
         meetings::CASES,
+        member_questions::CASES,
         goal_keeper::CASES,
         ink::CASES,
         attachments::CASES,

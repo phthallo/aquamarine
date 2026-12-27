@@ -67,6 +67,7 @@ const MEMBER_KEYS: &[&str] = &[
     "trust_after",
     "focus_floor_hours",
     "ask_task_actuals",
+    "questions_about_me",
 ];
 
 pub(crate) fn member_key(key: &str) -> bool {
@@ -114,6 +115,7 @@ const BOOLEANS: &[&str] = &[
     "digest",
     "background_paused",
     "ask_task_actuals",
+    "questions_about_me",
 ];
 const INTEGERS: &[&str] = &[
     "focus_minutes",
@@ -180,7 +182,7 @@ const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:
 pub(crate) const EVENT_REMINDER: &[&str] = &["off", "0", "5", "10", "15", "30", "60"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 60] {
+fn defaults() -> [(&'static str, Value); 61] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -295,6 +297,8 @@ fn defaults() -> [(&'static str, Value); 60] {
         // Today asks how long a finished task took when focus time does not
         // say.
         ("ask_task_actuals", json!(true)),
+        // Whether the AI asks about the member, at most once a day.
+        ("questions_about_me", json!(true)),
     ]
 }
 
@@ -639,7 +643,7 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 60);
+        assert_eq!(prefs.len(), 61);
         assert_eq!(prefs["saved_views"], json!({}));
         assert_eq!(prefs["ai_after_sealed_send"], "block");
         assert_eq!(prefs["link_style"], "wikilink");

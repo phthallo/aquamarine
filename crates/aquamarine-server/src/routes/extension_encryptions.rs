@@ -622,6 +622,7 @@ async fn update_once(
         .bind(crate::changes::EXTENSION_RECORD)
         .execute(&mut *tx)
         .await?;
+        ai::member_questions::forget_text(&mut tx, account).await?;
         super::goal_keeper::collection_encrypted(&mut tx, account, (extension_id, collection))
             .await?;
     }
