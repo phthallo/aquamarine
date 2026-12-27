@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::existing_records::{SEPARATE, says_separate};
 use super::toolbox::{Outside, REPLACES, Toolbox, whole_days};
 use crate::routes::tasks::{self, DIFFERS_FROM, Ws};
-use crate::{ApiError, params, time};
+use crate::{ApiError, params, preferences, reminders, time};
 
 pub mod made;
 
@@ -40,6 +40,8 @@ pub(super) const BARE: [&str; 7] = [
     SEPARATE,
 ];
 const EVENT: &str = "events_create";
+/// The [`as_task`] argument with how long before it an event reminds.
+const EVENT_REMINDER: &str = "event_reminder";
 /// The tools whose calls are checked.
 pub(super) const CHECKED: [&str; 2] = ["tasks_create", EVENT];
 /// Words that two titles of one task can differ in.
@@ -428,7 +430,11 @@ pub(super) async fn check(
         if let Some(tool) = by.tools.find(EVENT) {
             whole_days(tool, &mut planned, by.ws.zone);
         }
-        planned = as_task(&planned, by.ws.zone);
+        let Some(task) = as_task(conn, by.ws, by.user, &planned).await? else {
+            seen.answered(by.tool, input, None, by.ws.zone);
+            return Ok(Near::Make);
+        };
+        planned = task;
         &mut planned
     } else {
         args
@@ -693,6 +699,10 @@ impl Given {
             };
             given.sort(key, word, value, same);
         }
+        // An event's. A reminder that the task has stands in for it.
+        if let Some(minutes) = sent(EVENT_REMINDER).filter(|_| f.reminder_minutes.is_none()) {
+            given.sort("reminder_minutes", "reminder", minutes, None);
+        }
         // An event's, which a task has no field for here.
         if sent("location").is_some() {
             given.left_out.push("place".into());
@@ -742,6 +752,8 @@ struct Open {
     repeats: bool,
     project: Option<String>,
     parent: Option<String>,
+    /// Snoozed or in an archived project, which the app's own list leaves out.
+    hidden: bool,
     #[sqlx(skip)]
     day: Option<NaiveDate>,
 }
@@ -784,7 +796,8 @@ async fn open(
 ) -> Result<Vec<Open>, sqlx::Error> {
     let mut open: Vec<Open> = sqlx::query_as(&format!(
         "SELECT t.id, t.title, t.due_on, t.scheduled_at, \
-         COALESCE(t.recurrence, '') <> '' AS repeats, p.name AS project, up.title AS parent \
+         COALESCE(t.recurrence, '') <> '' AS repeats, p.name AS project, up.title AS parent, \
+         t.snoozed_until IS NOT NULL OR p.archived_at IS NOT NULL AS hidden \
          FROM tasks t LEFT JOIN projects p ON p.id = t.project_id \
          LEFT JOIN tasks up ON up.id = t.parent_id \
          WHERE t.account_id = $1 AND t.status NOT IN ('done', 'wont_do') \
@@ -836,8 +849,15 @@ fn parent_of(args: &Map<String, Value>) -> Option<Option<Uuid>> {
     }
 }
 
-/// The arguments of an `events_create` as those of the task it would plan.
-fn as_task(event: &Map<String, Value>, zone: Tz) -> Map<String, Value> {
+/// The arguments of an `events_create` of `user` as those of the task it would
+/// plan. `None` for a timed event that others would be reminded of too.
+async fn as_task(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    user: Uuid,
+    event: &Map<String, Value>,
+) -> Result<Option<Map<String, Value>>, sqlx::Error> {
+    let zone = ws.zone;
     let whole = event.get("all_day").and_then(params::boolean) == Some(true);
     let at = |key: &str| {
         let at = event.get(key).map(params::to_s)?;
@@ -861,7 +881,21 @@ fn as_task(event: &Map<String, Value>, zone: Tz) -> Map<String, Value> {
     if let Some(minutes) = length.filter(|minutes| !whole && *minutes > 0) {
         task.insert("duration_minutes".into(), json!(minutes));
     }
-    task
+    if !whole {
+        let members: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM memberships WHERE account_id = $1")
+                .bind(ws.account_id)
+                .fetch_one(&mut *conn)
+                .await?;
+        if members != 1 {
+            return Ok(None);
+        }
+        let own = preferences::of_member(conn, ws.account_id, user).await?;
+        if let Some(minutes) = reminders::event_lead(&own) {
+            task.insert(EVENT_REMINDER.into(), json!(minutes));
+        }
+    }
+    Ok(Some(task))
 }
 
 /// Whether an `events_create` lasts more than a day, which a clock change can

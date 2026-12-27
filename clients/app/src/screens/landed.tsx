@@ -38,7 +38,7 @@ export function LandedLine(props: { store: Store; nav: Pick<Nav, "go" | "task">;
   // The open task that took the record's place.
   const check = createMemo(() => coveredBy(props.store, props.landed));
   const covered = () => { const c = check()(); return typeof c === "object" ? c : null; };
-  createEffect(() => { if (check()() === "undone" || (!check()() && !event() && !tasks().length)) props.onClose(props.landed); });
+  createEffect(() => { if (check()() === "closed" || (!check()() && !event() && !tasks().length)) props.onClose(props.landed); });
   // A key pressed on a button here goes on in the box, as the button goes.
   const toBox = () => { if (line.contains(document.activeElement)) props.focusBox(); };
   const close = () => { toBox(); props.onClose(props.landed); };
@@ -90,7 +90,7 @@ export function LandedLine(props: { store: Store; nav: Pick<Nav, "go" | "task">;
         </Show>
         <span class="landed-actions">
           <Button variant="link" tone="quiet" size="sm" disabled={undoing()} onClick={() => void undo()}>{many() ? "Undo all" : "Undo"}</Button>
-          <Show when={!many() && !covered()}><Button variant="link" tone="quiet" size="sm" aria-label={event() ? "Open calendar" : "Open task"} onClick={open}>Open</Button></Show>
+          <Show when={!many() && !covered()}><Button variant="link" tone="quiet" size="sm" disabled={check()() === "taking"} aria-label={event() ? "Open calendar" : "Open task"} onClick={open}>Open</Button></Show>
           <IconButton label="Close" size="sm" onClick={close}><X size={14} aria-hidden="true" /></IconButton>
         </span>
       </div>

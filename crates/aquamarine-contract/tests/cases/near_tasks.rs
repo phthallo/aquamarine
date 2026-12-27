@@ -322,7 +322,7 @@ fn cover(
     Ok((asked, !taken.at("/task").is_null()))
 }
 
-/// Edited, finished or deleted meanwhile, or with more than the open task can
+/// Edited, finished, deleted or linked meanwhile, or with more than the open task can
 /// take, the new record stays and the open task keeps what it has.
 fn taken_whole(env: &Env) -> Outcome {
     let (ws, services) = start(env)?;
@@ -441,6 +441,7 @@ fn taken_whole(env: &Env) -> Outcome {
         } else if kind == "event_id" {
             now.same("/scheduled_at", json!(at))?;
             now.same("/duration_minutes", json!(30))?;
+            now.same("/reminder_minutes", json!(10))?;
         } else {
             now.same("/due_on", json!(DAY))?;
             now.same("/tags", json!(["fair"]))?;
@@ -452,11 +453,16 @@ fn taken_whole(env: &Env) -> Outcome {
         "finished",
         "deleted",
         "closed open task",
+        "linked by a task",
+        "linked in a note",
+        "linked by an event",
+        "drawn on",
         "another id",
     ] {
         let open = ws.create("/tasks", json!({ "title": FLYERS }))?;
         let id = ws.create("/tasks", task(json!({ "due_on": DAY })))?;
         let other = Uuid::new_v4().to_string();
+        let link = format!("aquamarine/task-{id}");
         let answer = if change == "another id" {
             &other
         } else {
@@ -470,6 +476,32 @@ fn taken_whole(env: &Env) -> Outcome {
                 "finished" => ws.post(&format!("/tasks/{id}/complete"), json!({}))?.ok(),
                 "deleted" => ws.delete(&format!("/tasks/{id}"))?.ok(),
                 "closed open task" => ws.post(&format!("/tasks/{open}/complete"), json!({}))?.ok(),
+                "linked by a task" => ws
+                    .post("/tasks", json!({ "title": "Fold", "record_refs": [link] }))?
+                    .ok(),
+                "linked in a note" => {
+                    let body = format!("Do [this](aquamarine:{link}) first");
+                    ws.post("/pages", json!({ "title": "Fair", "body": body }))?
+                        .ok()
+                }
+                "linked by an event" => ws
+                    .post(
+                        "/calendar_events",
+                        json!({ "title": "Fair", "starts_at": at, "ends_at": ends, "record_refs": [link] }),
+                    )?
+                    .ok(),
+                "drawn on" => {
+                    return env
+                        .exec(
+                        sqlx::query(
+                            "INSERT INTO ink (account_id, target_kind, target_id, field, data, \
+                             created_at, updated_at) \
+                             VALUES ($1, 'task', $2::uuid, 'notes', '{}', now(), now())",
+                        )
+                        .bind(ws.account_id)
+                        .bind(id.clone()),
+                    ).map(|_| ());
+                }
                 _ => return Ok(()),
             }
             .map(|_| ())

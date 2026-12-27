@@ -1499,14 +1499,36 @@ pub(crate) async fn notes_holding(
     account: Uuid,
     reference: &str,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
-    let Some(key) = Key::parse(reference) else {
-        return Ok(Vec::new());
-    };
+    match Key::parse(reference) {
+        Some(key) => holding(conn, account, &[Kind::Note], &key).await,
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Whether a note, a task or an event links the app's own record `id`, or
+/// has it as its parent or blocker.
+pub(crate) async fn linked(
+    conn: &mut PgConnection,
+    account: Uuid,
+    kind: Kind,
+    id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let from = [Kind::Note, Kind::Task, Kind::Event];
+    let found = holding(conn, account, &from, &Key::Core(kind, id)).await?;
+    Ok(!found.is_empty())
+}
+
+async fn holding(
+    conn: &mut PgConnection,
+    account: Uuid,
+    from: &[Kind],
+    key: &Key,
+) -> Result<Vec<Uuid>, sqlx::Error> {
     let links = identity::standing(conn, account)
         .await?
         .links(&key.reference());
     let mut found = Vec::new();
-    for (sql, _) in inward(Kind::Note, &key) {
+    for (sql, _) in from.iter().flat_map(|kind| inward(*kind, key)) {
         let ids: Vec<Uuid> = sqlx::query_scalar(sql)
             .bind(account)
             .bind(&links)

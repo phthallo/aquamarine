@@ -29,7 +29,7 @@ export function noteOpened(store: Store, kind: Opened["kind"], id: string) {
 }
 
 // Kept beyond what is shown, since an archived or deleted record drops out.
-function openedRecently(store: Store): Opened[] {
+export function openedRecently(store: Store): Opened[] {
   version();
   try {
     const list: unknown = JSON.parse(localStorage.getItem(key(store)) || "[]");

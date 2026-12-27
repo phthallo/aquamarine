@@ -18,12 +18,13 @@ use uuid::Uuid;
 use super::super::suggestions::structured;
 use super::super::{internal, providers, require_ai_enabled};
 use super::{
-    ANOTHER, DATA, EVENT_QUESTION, Given, Open, SAME_AS, TASK_QUESTION, as_task, day_in, nearest,
-    open, several_days, text,
+    ANOTHER, DATA, EVENT_QUESTION, EVENT_REMINDER, Given, Open, SAME_AS, TASK_QUESTION, as_task,
+    day_in, nearest, open, several_days, text,
 };
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
+use crate::routes::about::{self, Kind};
 use crate::routes::tasks::{self, Fields, Locks, Ws};
 use crate::routes::{calendar, sealed};
 use crate::{ApiError, AppState, tags, time};
@@ -100,7 +101,7 @@ async fn create(
         events.send(&state.pool);
         return Ok(Json(taken));
     }
-    let args = new.args(&mut tx).await?;
+    let mut args = new.args(&mut tx).await?;
     let near = new.fits(&mut tx, &args, &sent.near).await?;
     if near.is_empty() {
         return Ok(Json(json!({ "same_as": null })));
@@ -120,6 +121,7 @@ async fn create(
         ));
     }
     let ids: Vec<Uuid> = near.iter().map(|(task, _)| task.id).collect();
+    args.remove(EVENT_REMINDER);
     let listed: Vec<Value> = near.iter().map(|(task, _)| task.json(true)).collect();
     let asked = json!({ "new": args, "open_tasks": listed }).to_string();
     let (kind, question) = if new.event {
@@ -153,23 +155,27 @@ impl New<'_> {
     /// something was linked to it, and when it has what they can't hold.
     async fn args(&self, conn: &mut PgConnection) -> Result<Map<String, Value>, ApiError> {
         let (account, zone) = (self.ws.account_id, self.ws.zone);
-        let table = if self.event {
-            "SELECT updated_at = created_at FROM calendar_events t"
+        let (kind, table) = if self.event {
+            (Kind::Event, "FROM calendar_events t")
         } else {
-            "SELECT updated_at = created_at \
-             AND NOT EXISTS (SELECT 1 FROM tasks o WHERE o.account_id = t.account_id \
-             AND (o.parent_id = t.id OR t.id = ANY(o.blocked_by))) \
-             AND NOT EXISTS (SELECT 1 FROM focus_sessions WHERE task_id = t.id) \
-             AND NOT EXISTS (SELECT 1 FROM calendar_events WHERE task_id = t.id) FROM tasks t"
+            (
+                Kind::Task,
+                "AND NOT EXISTS (SELECT 1 FROM focus_sessions WHERE task_id = t.id) \
+                 AND NOT EXISTS (SELECT 1 FROM calendar_events WHERE task_id = t.id) FROM tasks t",
+            )
         };
         let untouched = sqlx::query_scalar(&format!(
-            "{table} WHERE account_id = $1 AND id = $2 FOR UPDATE OF t"
+            "SELECT updated_at = created_at \
+             AND NOT EXISTS (SELECT 1 FROM ink WHERE account_id = t.account_id \
+             AND target_kind = $3 AND target_id = t.id) \
+             {table} WHERE account_id = $1 AND id = $2 FOR UPDATE OF t"
         ))
         .bind(account)
         .bind(self.id)
+        .bind(kind.name())
         .fetch_optional(&mut *conn)
         .await?;
-        if untouched != Some(true) {
+        if untouched != Some(true) || about::linked(conn, account, kind, self.id).await? {
             return Ok(Map::new());
         }
         if self.event {
@@ -182,11 +188,12 @@ impl New<'_> {
                 // "dinner with sam"
                 && !title.split_whitespace().any(|word| word == "with" || word == "w/")
                 && !several_days(&event, zone);
-            return Ok(if fits {
-                as_task(&event, zone)
+            let task = if fits {
+                as_task(conn, self.ws, self.user, &event).await?
             } else {
-                Map::new()
-            });
+                None
+            };
+            return Ok(task.unwrap_or_default());
         }
         let f = tasks::find(conn, self.ws, &self.id.to_string()).await?.f;
         let plain = Fields {
@@ -227,7 +234,7 @@ impl New<'_> {
         near: &[Uuid],
     ) -> Result<Vec<(Open, Map<String, Value>)>, ApiError> {
         let mut open = open(conn, self.ws, self.user, &[self.id], Uuid::nil(), None).await?;
-        open.retain(|task| near.contains(&task.id));
+        open.retain(|task| near.contains(&task.id) && !task.hidden);
         let title = args.get("title").map(params::to_s).unwrap_or_default();
         let (day, today) = (day_in(args, self.ws.zone), time::today(self.ws.zone));
         let mut fits = Vec::new();
