@@ -19,6 +19,8 @@ pub mod labels;
 pub mod markdown;
 #[cfg(feature = "dates")]
 pub mod meetings;
+#[cfg(feature = "dates")]
+pub mod memory;
 pub mod messages;
 #[cfg(feature = "dates")]
 pub mod note_agents;

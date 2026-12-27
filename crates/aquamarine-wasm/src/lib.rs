@@ -4,7 +4,8 @@
 //! scrub for clients/app/src/crash_report.ts, the section writes for
 //! clients/app/src/note_log.ts and the free time for
 //! clients/app/src/today_timeline.ts, and the intent readings for
-//! clients/app/src/quick_parse.ts. Notes are parsed on the
+//! clients/app/src/quick_parse.ts, and the parts of the memory note that go
+//! with a request for clients/app/src/store/search.ts. Notes are parsed on the
 //! device, so their text never goes to the server for this. Offsets in and
 //! out are UTF-16 code units, as JavaScript strings count.
 mod export;
@@ -16,6 +17,7 @@ use aquamarine_core::dates::{
 use aquamarine_core::estimate;
 use aquamarine_core::ink;
 use aquamarine_core::markdown::highlight;
+use aquamarine_core::memory;
 use aquamarine_core::note_agents;
 use aquamarine_core::note_search;
 use aquamarine_core::note_write::log;
@@ -337,6 +339,15 @@ pub fn daily_notes_on(query: &str, order: &str, titles: &str) -> Vec<u32> {
         .filter(|(title, _)| daily_title_matches(title, &patterns))
         .map(|(_, i)| i)
         .collect()
+}
+
+/// What goes of the memory note `note` with a request of `words`
+/// (store/search.ts), as `{ always, picked }`; `picked` is null for a note
+/// that goes whole.
+#[wasm_bindgen]
+pub fn memory_pick(note: &str, words: &str) -> String {
+    json!({ "always": memory::always(note), "picked": memory::picked(note, words, |_| false) })
+        .to_string()
 }
 
 /// `note_search::other_forms` for word_forms.ts, as a JSON object.

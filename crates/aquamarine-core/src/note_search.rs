@@ -146,7 +146,7 @@ fn worth(quality: u8) -> f64 {
 }
 
 /// `text` in lower case without accents.
-fn folded(text: &str) -> String {
+pub(crate) fn folded(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if c.is_ascii() {

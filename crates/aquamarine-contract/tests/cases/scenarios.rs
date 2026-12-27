@@ -386,6 +386,7 @@ fn limit_and_comparison(_: &Env) -> Outcome {
                 let failed = if one == 'f' { vec![failed] } else { Vec::new() };
                 let done = Try {
                     failed,
+                    rules: BTreeMap::new(),
                     steps: 2,
                     tokens: 100,
                 };
