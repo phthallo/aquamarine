@@ -110,6 +110,9 @@ pub enum Unplaced {
     Blocks,
     /// A task it waits for was not placed, or the tasks wait for each other.
     Blocked,
+    /// The member's hours without AI cover the work hours of every day in the
+    /// range, which only the caller knows.
+    AiHours,
 }
 
 impl Unplaced {
@@ -123,6 +126,7 @@ impl Unplaced {
             Unplaced::DueDate => "due_date",
             Unplaced::Blocks => "blocks",
             Unplaced::Blocked => "blocked",
+            Unplaced::AiHours => "ai_hours",
         }
     }
 }

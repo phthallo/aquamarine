@@ -53,6 +53,7 @@ pub const CASES: &[Case] = &[
     ),
     case("mcp/a-tasks-link-keeps-a-save-made-meanwhile", link_waits),
     case("mcp/writes-are-recorded", writes_are_recorded),
+    case("mcp/hours-without-ai", hours_without_ai),
     case(
         "mcp/saved-tasks-and-events-name-their-day",
         saved_name_their_day,
@@ -2251,6 +2252,40 @@ fn link_waits(env: &Env) -> Outcome {
     if undone != "- book the venue\n- call the caterer\n- send invites\n" {
         return Err(format!("undo left {undone:?}"));
     }
+    Ok(())
+}
+
+/// A client's call can't put a task or an event in the hours without AI, and
+/// none of the person's words come with it. An item there already can change.
+fn hours_without_ai(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let task = ws.create(
+        "/tasks",
+        json!({ "title": "Stretch", "scheduled_at": "2027-01-12T22:00:00Z", "duration_minutes": 30 }),
+    )?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "ai_off_start": "21:00", "ai_off_end": "09:00" } }),
+    )?
+    .ok()?;
+    let at = |clock: &str| json!(format!("2027-01-12T{clock}:00Z"));
+    let refused = call_tool(
+        &ws,
+        "tasks_create",
+        json!({ "title": "Gym", "scheduled_at": at("20:45") }),
+    )?;
+    refused.same("/result/isError", json!(true))?;
+    let text = refused.at("/result/content/0/text").to_string();
+    if !text.contains("between 21:00 and 09:00 (Etc/UTC)")
+        || !text.contains("the person can add this in Aquamarine themselves")
+    {
+        return Err(text);
+    }
+    structured(&call_tool(
+        &ws,
+        "tasks_update",
+        json!({ "id": task, "duration_minutes": 15 }),
+    )?)?;
     Ok(())
 }
 

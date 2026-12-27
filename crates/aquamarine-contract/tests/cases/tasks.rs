@@ -36,6 +36,7 @@ pub const CASES: &[Case] = &[
     case("tasks/autoplan-replan", autoplan_replan),
     case("tasks/autoplan-apply-times", autoplan_apply_times),
     case("tasks/autoplan-limits", autoplan_limits),
+    case("tasks/autoplan-hours-without-ai", autoplan_hours_without_ai),
     case("tasks/autoplan-next-work-day", autoplan_next_work_day),
     case("tasks/snooze-and-blocked-by", snooze_blocked),
     case("tasks/complete-blocked", complete_blocked),
@@ -1125,6 +1126,53 @@ fn autoplan(env: &Env) -> Outcome {
                     "{zone} {rule}, day {n}: {}",
                     aquamarine_contract::excerpt(&resp.body)
                 ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Autoplan leaves the hours without AI out of the work day, 9:00 to 17:00,
+/// at its start, at its end and inside it.
+fn autoplan_hours_without_ai(env: &Env) -> Outcome {
+    let day = (today() + chrono::Days::new(1)).to_string();
+    for (start, end, slots) in [
+        ("", "", vec!["09:00", "12:05"]),
+        ("21:00", "11:00", vec!["11:00"]),
+        ("12:00", "13:00", vec!["09:00", "13:05"]),
+        ("13:00", "06:00", vec!["09:00"]),
+        ("08:00", "18:00", vec![]),
+    ] {
+        let ws = env.workspace()?;
+        work_days(&ws, None)?;
+        ws.patch(
+            "/me",
+            json!({ "preferences": { "ai_off_start": start, "ai_off_end": end } }),
+        )?
+        .ok()?;
+        for title in ["Paint", "Sand"] {
+            ws.create("/tasks", json!({ "title": title, "duration_minutes": 180 }))?;
+        }
+        let plan = json!({ "from": day, "to": day, "preview": true });
+        let plan = ws.post("/tasks/autoplan", plan)?;
+        plan.ok()?;
+        let placed: Vec<String> = plan
+            .at("/placements")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| {
+                let at = p["scheduled_at"].as_str().unwrap_or_default();
+                at.chars().skip(11).take(5).collect()
+            })
+            .collect();
+        if placed != slots {
+            return Err(format!("{start} to {end}: placed at {placed:?}"));
+        }
+        for left in plan.at("/unplaced").as_array().into_iter().flatten() {
+            let covered = (start, end) == ("08:00", "18:00");
+            if left["reason"] != json!(if covered { "ai_hours" } else { "no_room" }) {
+                return Err(format!("{start} to {end}: {left}"));
             }
         }
     }

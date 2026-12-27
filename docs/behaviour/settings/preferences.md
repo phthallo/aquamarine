@@ -149,6 +149,7 @@ Under the heading "Theme" are the theme presets ([theme](theme.md)). There is no
 |---|---|---|---|---|
 | Hours: Start | Time | any time | 09:00 | The start of the working day: where the calendar's day view scrolls to, and where the planner starts placing tasks. |
 | Hours: End | Time | any time | 17:00 | The end of the day for the planner, and the time the daily summary email is sent after (see below). |
+| AI doesn't schedule between | Two times, with "and" between | any two different times, or empty | empty | Each member's own choice, so not greyed out for a plain member. While both times are set, AI puts a task time or a timed event between them only when the member named that time or accepts it, every day, in the workspace's time zone ([proposed actions](../ai/proposed-actions.md#hours-without-ai)). A second time earlier than the first is on the next day. Off while either is empty. While both are the same, "Choose two different times" is under the label and nothing is saved until one of them changes. |
 | Days | Seven one-letter toggles in a row, M to S, each named "Monday" to "Sunday" | any set | Monday to Friday | The days that count as work days in the week report. |
 | Focus length | Number, "min" | 5 to 240 | 25 | The length of a focus session started without a length, when the task has none. |
 | Default task length | Number, "min" | 5 to 240 | 30 | The length counted for a task that has none, in the planner and in Today's planned time. |

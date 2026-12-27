@@ -39,6 +39,17 @@ export function fromStamp(value: string, dayStart = "09:00") {
   return new Date(y, m - 1, d, hh || 0, mm || 0);
 }
 
+// When an event with a day and no time starts: with the workday, or when its
+// hour would be in the hours without AI, at their end.
+export function eventStart(store: Store) {
+  const work = store.pref("work_start"), from = store.pref("ai_off_start"), until = store.pref("ai_off_end");
+  if (!from || !until || from === until) return work;
+  const [start, off, on] = [work, from, until].map((at) => { const [h, m] = at.split(":").map(Number); return h * 60 + m; });
+  const length = (on - off + 1440) % 1440;
+  const inside = (start - off + 1440) % 1440 < length || (off - start + 1440) % 1440 < 60;
+  return inside ? until : work;
+}
+
 // What `made` holds now, or null when this device does not have it.
 export function currentFields(store: Store, made: Made): Fields | null {
   const id = store.serverId(made.id);
@@ -78,7 +89,7 @@ export async function updateMade(store: Store, made: Made, patch: Fields) {
     if (!e) return;
     const attrs: { title?: string; starts_at?: string; ends_at?: string } = patch.title ? { title: patch.title } : {};
     if (patch.starts_at) {
-      const start = fromStamp(patch.starts_at, store.pref("work_start"));
+      const start = fromStamp(patch.starts_at, eventStart(store));
       const length = new Date(e.ends_at).getTime() - new Date(e.starts_at).getTime();
       attrs.starts_at = start.toISOString();
       attrs.ends_at = new Date(start.getTime() + Math.max(length, 0)).toISOString();
@@ -123,8 +134,8 @@ export async function makeRecord(store: Store, kind: AiSuggestion["kind"], f: Fi
     return { type: "task", id: task.id };
   }
   if (kind === "event" && f.title && f.starts_at) {
-    const start = fromStamp(f.starts_at, store.pref("work_start"));
-    const end = f.ends_at ? fromStamp(f.ends_at, store.pref("work_start")) : new Date(start.getTime() + 3600000);
+    const start = fromStamp(f.starts_at, eventStart(store));
+    const end = f.ends_at ? fromStamp(f.ends_at, eventStart(store)) : new Date(start.getTime() + 3600000);
     const id = store.createEvent({ title: f.title, starts_at: start.toISOString(), ends_at: (end > start ? end : new Date(start.getTime() + 3600000)).toISOString(), record_refs: [...(pageId ? [coreRef("note", pageId)] : []), ...refs] });
     return { type: "event", id };
   }

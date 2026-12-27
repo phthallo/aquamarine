@@ -64,6 +64,9 @@ pub struct DatePhrase {
     pub time: Option<NaiveTime>,
     /// The end of a time range ("2-4pm").
     pub end: Option<NaiveTime>,
+    /// The time is written with its half of the day: am or pm, "21:30",
+    /// "09:30" or noon.
+    pub exact: bool,
     pub day: Option<DayKind>,
     /// The day was written with a typo ("fridy").
     pub typo: bool,
@@ -78,6 +81,7 @@ struct Read {
     date: Option<NaiveDate>,
     time: Option<NaiveTime>,
     end: Option<NaiveTime>,
+    exact: bool,
     day: Option<DayKind>,
     typo: bool,
 }
@@ -90,9 +94,10 @@ fn on(date: NaiveDate, day: DayKind) -> Option<Read> {
     })
 }
 
-fn at(hour: u32, minute: u32) -> Option<Read> {
+fn at(hour: u32, minute: u32, exact: bool) -> Option<Read> {
     Some(Read {
         time: Some(NaiveTime::from_hms_opt(hour, minute, 0)?),
+        exact,
         ..Read::default()
     })
 }
@@ -252,6 +257,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 Some(Read {
                     time: NaiveTime::from_hms_opt(start_hour, sm, 0),
                     end: NaiveTime::from_hms_opt(end_hour, em, 0),
+                    exact: end_ap.is_some() || (on_24(m.group(1)?) && on_24(m.group(4)?)),
                     ..Read::default()
                 })
             },
@@ -273,7 +279,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 if hour > 23 || minute > 59 {
                     return None;
                 }
-                at(hour, minute)
+                at(hour, minute, true)
             },
         },
         // "2:30" without am or pm: 1 to 6 is afternoon, as people mean it in
@@ -287,7 +293,8 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 if hour > 23 || minute > 59 {
                     return None;
                 }
-                at(if afternoon { hour + 12 } else { hour }, minute)
+                let exact = on_24(m.group(1)?);
+                at(if afternoon { hour + 12 } else { hour }, minute, exact)
             },
         },
         // "@ 5": 1 to 7 is afternoon or evening, 8 to 11 morning, as people
@@ -300,7 +307,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 if !(1..=23).contains(&hour) {
                     return None;
                 }
-                at(plan_hour(hour), 0)
+                at(plan_hour(hour), 0, on_24(m.group(1)?))
             },
         },
         // "3ish", "at 3ish": as "@ 5", 1 to 7 is afternoon or evening.
@@ -312,7 +319,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 if !(1..=12).contains(&hour) {
                     return None;
                 }
-                at(plan_hour(hour), 0)
+                at(plan_hour(hour), 0, false)
             },
         },
         // "at 3" ending its clause or followed by a day: "drinks friday at
@@ -337,7 +344,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 if !(1..=12).contains(&hour) || !(ends || day_word_ahead(rest)) {
                     return None;
                 }
-                at(plan_hour(hour), 0)
+                at(plan_hour(hour), 0, false)
             },
         },
         Rule {
@@ -345,9 +352,9 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             after: None,
             read: |m| {
                 if m.group(1)?.eq_ignore_ascii_case("midnight") {
-                    at(0, 0)
+                    at(0, 0, true)
                 } else {
-                    at(12, 0)
+                    at(12, 0, true)
                 }
             },
         },
@@ -510,6 +517,11 @@ pub(super) fn plan_hour(hour: u32) -> u32 {
     if hour <= 7 { hour + 12 } else { hour }
 }
 
+/// Whether an hour can only be on the 24-hour clock: "09" or "21".
+fn on_24(hour: &str) -> bool {
+    hour.starts_with('0') || hour.parse().is_ok_and(|hour: u32| hour > 12)
+}
+
 /// An hour on the 24-hour clock; with "am"/"pm" (or "a"/"p") it must be on
 /// the dial.
 fn hour_of(hour: u32, meridiem: Option<&str>) -> Option<u32> {
@@ -642,6 +654,7 @@ pub(super) fn adjacent(text: &str, today: NaiveDate, order: Option<DateOrder>) -
                     date: read.date,
                     time: read.time,
                     end: read.end,
+                    exact: read.exact,
                     day: read.day,
                     typo: read.typo,
                     weekday_differs: false,
@@ -669,6 +682,7 @@ pub(super) fn adjacent(text: &str, today: NaiveDate, order: Option<DateOrder>) -
                 last.date = last.date.or(phrase.date);
                 last.time = last.time.or(phrase.time);
                 last.end = last.end.or(phrase.end);
+                last.exact |= phrase.exact;
                 last.day = last.day.or(phrase.day);
                 last.typo = last.typo || phrase.typo;
             }
@@ -718,6 +732,7 @@ pub fn phrases(text: &str, today: NaiveDate, order: Option<DateOrder>) -> Vec<Da
             let merged = DatePhrase {
                 time: time.time,
                 end: time.end,
+                exact: time.exact,
                 ..day.clone()
             };
             joined.splice(i..=i + 1, [merged]);

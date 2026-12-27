@@ -162,14 +162,16 @@ fn stuck(env: &Env) -> Outcome {
 /// Close-out waits while the member is here; once they are away after the
 /// workday, on Ask it proposes moving today's and overdue timed tasks to
 /// the same time tomorrow, never their due dates, names untimed ones as
-/// slipped in tomorrow's daily note, and saves nothing. A second run that
+/// slipped in tomorrow's daily note, and saves nothing. One whose time is in
+/// the hours without AI stays where it is. A second run that
 /// day does nothing.
 fn close_out(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     ws.patch(
         "/me",
         json!({ "preferences": { "timezone": "UTC", "work_start": "00:00", "work_end": "00:00",
-            "work_days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] } }),
+            "work_days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"],
+            "ai_off_start": "21:00", "ai_off_end": "23:30" } }),
     )?
     .ok()?;
     let today = ws.create(
@@ -183,6 +185,10 @@ fn close_out(env: &Env) -> Outcome {
     let timed = ws.create(
         "/tasks",
         json!({ "title": "Call Sam", "due_on": day(0).to_string(), "scheduled_at": format!("{}T00:00:00Z", day(0)) }),
+    )?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Stretch", "due_on": day(-1).to_string(), "scheduled_at": format!("{}T21:30:00Z", day(-1)) }),
     )?;
     let later = ws.create(
         "/tasks",
