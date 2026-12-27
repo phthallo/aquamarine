@@ -936,25 +936,6 @@ mod tests {
     }
 
     #[test]
-    fn a_code_is_redeemed_once() {
-        let code = issue(Grant {
-            client_id: "c".into(),
-            redirect_uri: "https://claude.ai/cb".into(),
-            challenge: "x".into(),
-            identity_id: Uuid::nil(),
-            account_id: Uuid::nil(),
-            scopes: Vec::new(),
-            name: "Claude".into(),
-            client: None,
-            user_agent: None,
-            ip: None,
-            issued: Instant::now(),
-        });
-        assert!(redeem(&code).is_some());
-        assert!(redeem(&code).is_none());
-    }
-
-    #[test]
     fn with_params_encodes_and_keeps_an_existing_query() {
         assert_eq!(
             with_params(

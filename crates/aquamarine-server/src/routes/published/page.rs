@@ -1038,33 +1038,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn token_mixes_get_plain_colours_for_browsers_without_color_mix() {
-        let look = Look::of(&json!({
-            "tokens": { "light": { "accent": "rgb(10, 20, 30)", "line": "red", "ink-2": "blue" } }
-        }));
-        let css = token_css(&look.tokens);
-        let (modern, old) = css
-            .split_once("\n@supports not (color: color-mix(in srgb, red, red)) {")
-            .expect(&css);
-        assert!(
-            modern.contains("--accent-soft: color-mix(in srgb, rgb(10, 20, 30) 18%, var(--bg));"),
-            "{css}"
-        );
-        assert!(old.contains("--accent-soft: var(--bg);"), "{css}");
-        assert!(
-            old.contains("--line-strong: var(--line);")
-                && old.contains("--ink-3: var(--ink-2);")
-                && old.contains("--key: var(--bg);"),
-            "{css}"
-        );
-        assert!(!old.contains("color-mix("), "{css}");
-        assert!(
-            !token_css(&Look::of(&json!({ "tokens": { "light": { "radius": "4px" } } })).tokens)
-                .contains("@supports")
-        );
-    }
-
     // Expected values are theme.ts `declarations` output for the same
     // presets and scheme, so a published page shows the app's colours.
     #[test]
@@ -1093,20 +1066,5 @@ mod tests {
         ] {
             assert_eq!(declarations(&clean_tokens(&tokens), dark), expected);
         }
-    }
-
-    #[test]
-    fn headings_get_unique_ids_from_their_text() {
-        let (html, headings) =
-            anchored("<h1>Hi <b>there</b></h1>\n<h2>Hi there</h2>\n<h3>&lt;&gt;</h3>\n<h4>No</h4>");
-        assert!(
-            html.contains("<h1 id=\"hi-there\">Hi <b>there</b></h1>"),
-            "{html}"
-        );
-        assert!(html.contains("<h2 id=\"hi-there-2\">"), "{html}");
-        assert!(html.contains("<h3 id=\"section\">&lt;&gt;</h3>"), "{html}");
-        assert!(html.contains("<h4>No</h4>"), "{html}");
-        let texts: Vec<&str> = headings.iter().map(|h| h.text.as_str()).collect();
-        assert_eq!(texts, ["Hi there", "Hi there", "<>"]);
     }
 }

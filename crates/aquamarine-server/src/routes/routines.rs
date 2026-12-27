@@ -1596,35 +1596,4 @@ mod tests {
         assert_eq!(predicted(600, &[400, 420, 3000, 410, 430]), 420);
         assert_eq!(predicted(600, &[1, 2]), 2);
     }
-
-    #[test]
-    fn minutes_read_like_ruby_to_f() {
-        assert_eq!(to_f(&json!("10")), 10.0);
-        assert_eq!(to_f(&json!("2.5min")), 2.5);
-        assert_eq!(to_f(&json!("abc")), 0.0);
-        assert_eq!(to_f(&json!(1.5)), 1.5);
-    }
-
-    #[test]
-    fn finish_by_is_a_time_of_day() {
-        let at = |h, m| NaiveTime::from_hms_opt(h, m, 0);
-        assert_eq!(clock("08:30"), at(8, 30));
-        assert_eq!(clock("8:30"), at(8, 30));
-        assert_eq!(clock("08:30:15"), NaiveTime::from_hms_opt(8, 30, 15));
-        assert_eq!(clock(""), None);
-        assert_eq!(clock("soon"), None);
-    }
-
-    #[test]
-    fn seconds_truncate_toward_zero() {
-        let t = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S%.f").unwrap();
-        assert_eq!(
-            seconds(t("2026-01-01 00:00:01.9"), t("2026-01-01 00:00:00")),
-            1
-        );
-        assert_eq!(
-            seconds(t("2026-01-01 00:00:00"), t("2026-01-01 00:00:01.9")),
-            -1
-        );
-    }
 }

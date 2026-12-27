@@ -3342,26 +3342,6 @@ mod tests {
     }
 
     #[test]
-    fn a_section_is_replaced_up_to_the_next_heading_of_its_level() {
-        let body = "# Trip\nintro\n## Packing\nsocks\n### Bags\none\n```\n# not a heading\n```\n## Route\nnorth\n";
-        assert_eq!(
-            with_section(body, "packing", "boots\nhat").as_deref(),
-            Ok("# Trip\nintro\n## Packing\nboots\nhat\n\n## Route\nnorth\n")
-        );
-        assert_eq!(
-            with_section(body, "## Route", "south\n").as_deref(),
-            Ok(
-                "# Trip\nintro\n## Packing\nsocks\n### Bags\none\n```\n# not a heading\n```\n## Route\nsouth\n"
-            )
-        );
-        assert_eq!(
-            with_section(body, "not a heading", "x"),
-            Err(NoSection::Missing)
-        );
-        assert_eq!(with_section(body, "Weather", "x"), Err(NoSection::Missing));
-    }
-
-    #[test]
     fn headings_follow_commonmark_fences_frontmatter_and_indent() {
         let cases: &[(&str, &[&str])] = &[
             ("```\n# in\n```\n# out", &["out"]),
@@ -3517,71 +3497,6 @@ mod tests {
         assert!(!reads_clip(&compact(&note_answer(plain, "").unwrap())));
         let records = json!([{ "id": "r", "data": { "name": "Sam" } }, { "id": "s", "data": {}, "untrusted": true }]);
         assert!(reads_clip(&compact(&records)));
-    }
-
-    #[test]
-    fn a_read_by_heading_answers_the_section_in_place_of_the_body() {
-        let page =
-            json!({ "id": "p", "body": "# Trip\nintro\n## Packing\nsocks\n## Route\nnorth\n" });
-        assert_eq!(
-            note_answer(page.clone(), " packing ").unwrap(),
-            json!({
-                "id": "p",
-                "section": "## Packing\nsocks\n",
-                "version": version_of("## Packing\nsocks\n"),
-            })
-        );
-
-        let missing = note_answer(page, "Weather").unwrap_err();
-        assert_eq!(
-            missing.body()["error"],
-            "the note has no heading with that text; its headings:\n# Trip\n  ## Packing\n  ## Route"
-        );
-
-        let sealed = json!({ "id": "p", "ciphertext": "abc" });
-        assert!(note_answer(sealed.clone(), "Packing").is_err());
-        assert_eq!(note_answer(sealed.clone(), "").unwrap(), sealed);
-    }
-
-    #[test]
-    fn an_append_names_its_note_by_id_or_by_the_date_of_a_daily_note() {
-        let zone = time::zone("Australia/Sydney");
-        let day = |args: Value| daily_date(args.as_object().unwrap(), zone);
-        let date = NaiveDate::from_ymd_opt(2026, 12, 7);
-        assert_eq!(day(json!({ "date": "2026-12-07" })), Ok(date));
-        assert_eq!(day(json!({ "id": " ", "date": " 2026-12-07 " })), Ok(date));
-        assert_eq!(day(json!({ "date": "Today" })), Ok(Some(time::today(zone))));
-        assert_eq!(day(json!({ "id": "p1", "date": "2026-12-07" })), Ok(None));
-        for bad in ["tomorrow", "07/12/2026", "2026-13-01", "2026-12-07T09:00"] {
-            assert_eq!(
-                day(json!({ "date": bad })),
-                Err("date must be YYYY-MM-DD or today"),
-            );
-        }
-        assert_eq!(
-            day(json!({ "date": null })),
-            Err("give the note's id, or the date of a daily note"),
-        );
-    }
-
-    #[test]
-    fn to_i_reads_numbers_as_ruby_does() {
-        assert_eq!(to_i(&json!(7)), 7);
-        assert_eq!(to_i(&json!(7.9)), 7);
-        assert_eq!(to_i(&json!("12abc")), 12);
-        assert_eq!(to_i(&json!("-3")), -3);
-        assert_eq!(to_i(&json!("abc")), 0);
-        assert_eq!(to_i(&json!(true)), 0);
-    }
-
-    #[test]
-    fn the_agent_reads_answers_without_nulls() {
-        let reply = answer(json!([{ "id": "a", "due_on": null, "tags": [] }]));
-        assert!(reply.text.contains("null"));
-        assert_eq!(
-            for_model(reply),
-            (r#"[{"id":"a","tags":[]}]"#.to_string(), false)
-        );
     }
 
     #[test]

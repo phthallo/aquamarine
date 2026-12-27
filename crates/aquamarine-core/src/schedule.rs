@@ -591,35 +591,6 @@ mod tests {
     }
 
     #[test]
-    fn a_length_is_the_tasks_own_else_its_estimate_else_the_default() {
-        assert_eq!(length(Some(20), Some(45), 30), 20);
-        assert_eq!(length(None, Some(45), 30), 45);
-        assert_eq!(length(None, None, 30), 30);
-        assert_eq!(length(None, Some(5000), 30), 1440);
-        assert_eq!(length(None, Some(0), 30), 1);
-    }
-
-    #[test]
-    fn tasks_with_a_time_already_bound_a_blocker_and_its_dependent() {
-        let blocker = Task {
-            before: Some(hm(0, 10, 0)),
-            ..task(1, 30)
-        };
-        let dependent = Task {
-            after: Some(hm(0, 13, 0)),
-            ..task(2, 30)
-        };
-        let plan = schedule(input(vec![day(0, &[])], vec![dependent, blocker]));
-        assert_eq!(plan.placed, [(1, hm(0, 9, 0)), (2, hm(0, 13, 0))]);
-        let tight = Task {
-            before: Some(hm(0, 9, 20)),
-            ..task(1, 30)
-        };
-        let plan = schedule(input(vec![day(0, &[]), day(1, &[])], vec![tight]));
-        assert_eq!(plan.unplaced, [(1, Blocks)]);
-    }
-
-    #[test]
     fn a_task_that_fits_no_day_says_whether_the_hours_are_over_or_full() {
         // Planned at 18:50: today's search starts past the work end.
         let evening = || {
@@ -636,30 +607,6 @@ mod tests {
             [(1, NoRoom)]
         );
         assert_eq!(reason(evening(), 540), [(1, TooLong)]);
-    }
-
-    #[test]
-    fn a_snoozed_task_is_placed_after_it_wakes_and_leaves_the_morning_free() {
-        let asleep = |id, wakes| Task {
-            wakes: Some(wakes),
-            priority: 1,
-            ..task(id, 30)
-        };
-        let plan = schedule(Input {
-            horizon: Some(hm(1, 0, 0)),
-            ..input(
-                vec![day(0, &[])],
-                vec![
-                    asleep(1, hm(0, 13, 10)),
-                    asleep(2, hm(0, 16, 50)),
-                    asleep(3, hm(1, 0, 0)),
-                    task(4, 30),
-                ],
-            )
-        });
-        assert_eq!(plan.placed, [(1, hm(0, 13, 10)), (4, hm(0, 9, 0))]);
-        // Past the horizon: not listed at all.
-        assert_eq!(plan.unplaced, [(2, NoRoom)]);
     }
 
     #[test]

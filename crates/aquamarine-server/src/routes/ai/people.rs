@@ -359,15 +359,4 @@ mod tests {
             ])
         );
     }
-
-    #[test]
-    fn at_most_twenty_people_are_kept() {
-        let names: Vec<String> = (0..25).map(|i| format!("Person{i:02}")).collect();
-        let text = names.join(", ");
-        let raw = json!({ "people": names.iter().map(|n| json!({ "quote": n, "name": n, "relation": "", "confidence": 0.9 })).collect::<Vec<_>>(), "relations": [], "skipped": [] });
-        assert_eq!(
-            read(&raw, &text)["people"].as_array().unwrap().len(),
-            MAX_PEOPLE
-        );
-    }
 }

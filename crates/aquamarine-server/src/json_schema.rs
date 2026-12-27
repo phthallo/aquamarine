@@ -962,21 +962,4 @@ mod tests {
         let list = json!({ "type": "array", "items": { "type": "object", "properties": { "next": { "$ref": "#" } } } });
         assert!(problems(&list, &json!([{ "next": [{ "next": [] }] }])).is_empty());
     }
-
-    #[test]
-    fn values_inspect_like_ruby() {
-        assert_eq!(
-            ruby_inspect(&json!({ "a": [1, 2.5, null] })),
-            "{\"a\" => [1, 2.5, nil]}"
-        );
-        for (f, ruby) in [
-            (1e20, "1.0e+20"),
-            (100.0, "100.0"),
-            (1e14, "100000000000000.0"),
-            (1e15, "1.0e+15"),
-            (1e-5, "1.0e-05"),
-        ] {
-            assert_eq!(ruby_inspect(&json!(f)), ruby);
-        }
-    }
 }

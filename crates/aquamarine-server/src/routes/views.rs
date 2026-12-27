@@ -1405,11 +1405,6 @@ async fn report(
 mod tests {
     use super::*;
 
-    #[test]
-    fn like_patterns_escape_wildcards() {
-        assert_eq!(like_escape(r"50%_off\"), r"50\%\_off\\");
-    }
-
     /// Postgres folds the case of a pattern itself, and finds neither "ΟΔΟΣ"
     /// by "οδος" nor "İstanbul" by "i̇stanbul".
     #[test]

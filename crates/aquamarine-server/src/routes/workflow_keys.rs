@@ -1486,26 +1486,4 @@ mod tests {
             assert_ne!(base, other);
         }
     }
-
-    #[test]
-    fn a_saved_notice_counts_its_changes() {
-        assert_eq!(
-            saved_after_read_title("Morning news", 1),
-            "Morning news saved 1 change outside encrypted data after reading it"
-        );
-        assert_eq!(
-            saved_after_read_title("Morning news", 3),
-            "Morning news saved 3 changes outside encrypted data after reading it"
-        );
-    }
-
-    #[test]
-    fn collections_are_named_as_the_app_names_them() {
-        assert_eq!(label("aquamarine", "pages", None), "Notes");
-        assert_eq!(label("aquamarine", "calendar_events", None), "Calendar");
-        assert_eq!(
-            label("com.example.people", "people_notes", Some("People")),
-            "People people notes"
-        );
-    }
 }

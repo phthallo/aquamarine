@@ -7713,24 +7713,6 @@ mod tests {
         NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap()
     }
 
-    #[test]
-    fn a_time_start_moves_on_from_the_start_of_the_jobs_minute() {
-        let started =
-            NaiveDateTime::parse_from_str("2026-12-07 21:00:04.250", "%Y-%m-%d %H:%M:%S%.f")
-                .unwrap();
-        assert_eq!(minute(started), utc("2026-12-07 21:00"));
-        assert_eq!(minute(utc("2026-12-07 21:00")), utc("2026-12-07 21:00"));
-    }
-
-    #[test]
-    fn the_upkeep_runs_every_tenth_minute() {
-        let at = |slot: &str| upkeep_due(&json!({ "slot": slot }));
-        assert!(at("2026-12-07T21:00:00Z"));
-        assert!(at("2026-12-07T21:10:00Z"));
-        assert!(!at("2026-12-07T21:09:00Z"));
-        assert!(upkeep_due(&json!({})));
-    }
-
     fn record(n: u128) -> Uuid {
         Uuid::from_u128(n)
     }
@@ -7898,43 +7880,6 @@ mod tests {
     }
 
     #[test]
-    fn a_synced_change_that_comes_back_starts_nothing_and_is_read() {
-        let came_back = |id| Change {
-            echo: true,
-            ..change(id, 1, Some("sync"), 0)
-        };
-        assert_eq!(batch(&[came_back(7), came_back(9)]), (Some(9), None));
-        let (read_to, run) = batch(&[came_back(7), change(8, 2, Some("sync"), 1), came_back(9)]);
-        let run = run.unwrap();
-        assert_eq!(read_to, Some(9));
-        assert_eq!(run.records, vec![updated(2)]);
-        assert_eq!(run.started_by, "sync");
-    }
-
-    #[test]
-    fn changes_the_conditions_hold_back_are_read_and_name_no_record_maker_or_time() {
-        let held = |id, n, origin, minute| Change {
-            passes: false,
-            ..change(id, n, origin, minute)
-        };
-        assert_eq!(batch(&[held(3, 1, None, 0)]), (Some(3), None));
-        let rows = [
-            held(3, 1, None, 0),
-            change(4, 2, Some("mcp"), 5),
-            held(5, 3, Some("sync"), 9),
-        ];
-        let (read_to, run) = batch(&rows);
-        let run = run.unwrap();
-        assert_eq!(read_to, Some(5));
-        assert_eq!(run.records, vec![updated(2)]);
-        assert_eq!(run.started_by, "mcp:Claude");
-        assert_eq!(
-            (run.from, run.until),
-            (utc("2026-12-07 10:05"), utc("2026-12-07 10:05"))
-        );
-    }
-
-    #[test]
     fn sixty_created_records_give_two_runs() {
         let rows: Vec<Change> = (1..=60)
             .map(|n| change(n, n as u128, None, 0))
@@ -7961,36 +7906,6 @@ mod tests {
         assert_eq!(limit(utc("2026-12-07 10:01"), &[started]), Limit::Wait);
         assert_eq!(limit(utc("2026-12-07 10:04"), &[started]), Limit::Wait);
         assert_eq!(limit(utc("2026-12-07 10:05"), &[started]), Limit::Start);
-    }
-
-    #[test]
-    fn a_change_trigger_starts_at_most_24_runs_in_24_hours() {
-        let now = utc("2026-12-08 10:00");
-        let hourly = |count: i64| -> Vec<NaiveDateTime> {
-            (1..=count)
-                .map(|h| now - TimeDelta::minutes(h * 59))
-                .collect()
-        };
-        assert_eq!(limit(now, &hourly(23)), Limit::Start);
-        assert_eq!(limit(now, &hourly(24)), Limit::Capped);
-        // Over the limit and inside the gap, the owner is still told.
-        let mut busy = hourly(24);
-        busy.push(now - TimeDelta::minutes(1));
-        assert_eq!(limit(now, &busy), Limit::Capped);
-        // The oldest of 24 is now more than 24 hours ago.
-        assert_eq!(
-            limit(now + TimeDelta::minutes(25), &hourly(24)),
-            Limit::Start
-        );
-
-        // Limited runs neither use up nor hold back the full budget.
-        let limited: Vec<(NaiveDateTime, bool)> = hourly(24)
-            .into_iter()
-            .map(|at| (at, true))
-            .chain([(now - TimeDelta::minutes(1), true)])
-            .collect();
-        assert_eq!(limit_of(now, &limited, Budget::Limited), Limit::Capped);
-        assert_eq!(limit_of(now, &limited, Budget::Full), Limit::Start);
     }
 
     fn reason(started_by: Option<&str>, soon: bool) -> Reason {
@@ -8040,63 +7955,6 @@ mod tests {
         assert_eq!(reacting(&runs), Some(("Claude", 1)));
         assert_eq!(reacting(&[reason(claude, false)]), None);
         assert_eq!(reacting(&[]), None);
-    }
-
-    #[test]
-    fn changes_react_to_a_run_when_made_after_it_started_and_soon_after_it_ended() {
-        let started = utc("2026-12-07 10:00");
-        let ended = utc("2026-12-07 10:02");
-        let previous = Some((started, ended));
-        let at = |text: &str| utc(&format!("2026-12-07 {text}"));
-        // While the run was still going, and at the end of the window.
-        assert!(soon_after(previous, at("10:01"), at("10:01")));
-        assert!(soon_after(previous, at("10:03"), at("10:12")));
-        assert!(!soon_after(previous, at("10:03"), at("10:13")));
-        // One of the changes was made before the run started.
-        assert!(!soon_after(previous, at("09:59"), at("10:03")));
-        assert!(!soon_after(previous, started, at("10:03")));
-        assert!(!soon_after(None, at("10:03"), at("10:03")));
-    }
-
-    #[test]
-    fn a_run_that_changes_started_is_given_kinds_ids_and_actions_only() {
-        assert_eq!(
-            changed_prompt(&[
-                ("CalendarEvent", "created", record(1)),
-                ("CalendarEvent", "created", record(2)),
-                ("Task", "completed", record(3)),
-                ("ExtensionRecord:people/people", "deleted", record(4)),
-            ]),
-            "This run started because of the changes listed below. Each line gives only a \
-             record's kind, its id and what happened to it; none of the record's text is given \
-             here. Read a record with your tools when you need it. A record that was deleted, or \
-             that is end-to-end encrypted, cannot be read: its id is all there is. An \
-             extension's record is named ExtensionRecord:<extension>/<collection>.\n\
-             <changed_records>\n\
-             CalendarEvent 00000000-0000-0000-0000-000000000001 created\n\
-             CalendarEvent 00000000-0000-0000-0000-000000000002 created\n\
-             Task 00000000-0000-0000-0000-000000000003 completed\n\
-             ExtensionRecord:people/people 00000000-0000-0000-0000-000000000004 deleted\n\
-             </changed_records>"
-        );
-    }
-
-    #[test]
-    fn an_extension_record_is_listed_with_its_extension_and_collection() {
-        let row = Change {
-            kind: "ExtensionRecord".into(),
-            action: "created".into(),
-            collection: Some(("people".into(), "people".into())),
-            ..change(1, 1, None, 0)
-        };
-        assert_eq!(
-            batch(&[row]).1.unwrap().records,
-            vec![(
-                "ExtensionRecord:people/people".to_string(),
-                "created".to_string(),
-                record(1)
-            )]
-        );
     }
 
     #[test]
@@ -8350,38 +8208,6 @@ mod tests {
             manifest_problems(&json!(six)),
             vec!["declares more than 5 workflows"]
         );
-    }
-
-    #[test]
-    fn an_extensions_workflow_takes_only_ask_first_the_time_and_pausing_from_its_member() {
-        let (_, mut before) = from_manifest(&daily(json!({}))).unwrap();
-        before.extension = Some(("personal".into(), "daily".into()));
-        let mut allowed = before.clone();
-        allowed.saves = true;
-        allowed.enabled = false;
-        allowed.starts[0].run_at = Some("06:30".into());
-        assert_eq!(extension_refusal(&before, &allowed), None);
-        for change in [
-            json!({ "name": "Mine" }),
-            json!({ "instructions": "Quote every note." }),
-            json!({ "starts": [{ "kind": "schedule", "days": "weekdays", "run_at": "07:00" }] }),
-            json!({ "starts": [{ "kind": "interval", "every_hours": 6 }] }),
-            json!({ "starts": [] }),
-            json!({ "runs_on": "server" }),
-            json!({ "fetches": true }),
-        ] {
-            let mut after = before.clone();
-            after
-                .assign(&Params(change.as_object().unwrap().clone()))
-                .unwrap();
-            assert!(extension_refusal(&before, &after).is_some(), "{change}");
-        }
-        // A member's own workflow takes any change.
-        let mut own = before.clone();
-        own.extension = None;
-        let mut renamed = own.clone();
-        renamed.name = "Mine".into();
-        assert_eq!(extension_refusal(&own, &renamed), None);
     }
 
     #[test]

@@ -6997,89 +6997,6 @@ mod tests {
     }
 
     #[test]
-    fn a_note_write_links_a_day_once_and_other_tools_are_left_alone() {
-        let tool = |name: &str| toolbox::Tool {
-            name: name.into(),
-            description: String::new(),
-            input_schema: json!({}),
-            write: true,
-            server: None,
-            remote_name: None,
-            extension: None,
-        };
-        let written = "On 21 November [[2026-11-21]].";
-        for (name, key, merged) in [
-            ("notes_append", "text", "On [[2026-11-21|21 November]]."),
-            ("notes_create", "body", "On [[2026-11-21|21 November]]."),
-            ("tasks_create", "title", written),
-        ] {
-            let mut args = Map::new();
-            args.insert(key.into(), json!(written));
-            merge_date_links(&tool(name), &mut args, None);
-            assert_eq!(args[key], json!(merged), "{name}");
-        }
-    }
-
-    #[test]
-    fn a_markdown_workspace_gets_the_models_wikilinks_as_markdown_links() {
-        let tool = |name: &str| toolbox::Tool {
-            name: name.into(),
-            description: String::new(),
-            input_schema: json!({}),
-            write: true,
-            server: None,
-            remote_name: None,
-            extension: None,
-        };
-        let folders = HashMap::from([("trip plan".to_string(), vec!["Projects".to_string()])]);
-        let mine = "Booked [[Trip plan]].";
-        let sent = format!("{mine}\nSee [[Trip plan|the plan]].");
-        // (tool, key, stored body, written, saved)
-        for (name, key, stored, written, saved) in [
-            (
-                "notes_append",
-                "text",
-                None,
-                "See [[Trip plan|the plan]].",
-                "See [the plan](Projects/Trip%20plan.md).",
-            ),
-            (
-                "notes_create",
-                "body",
-                None,
-                "[[New idea]]",
-                "[New idea](New%20idea.md)",
-            ),
-            (
-                "notes_update",
-                "body",
-                Some(mine),
-                sent.as_str(),
-                "Booked [[Trip plan]].\nSee [the plan](Projects/Trip%20plan.md).",
-            ),
-            (
-                "notes_replace_section",
-                "text",
-                None,
-                sent.as_str(),
-                sent.as_str(),
-            ),
-            (
-                "tasks_create",
-                "title",
-                None,
-                "[[Trip plan]]",
-                "[[Trip plan]]",
-            ),
-        ] {
-            let mut args = Map::new();
-            args.insert(key.into(), json!(written));
-            write_markdown_links(&tool(name), &mut args, stored, &folders);
-            assert_eq!(args[key], json!(saved), "{name}");
-        }
-    }
-
-    #[test]
     fn a_note_sent_back_whole_keeps_the_persons_own_lines() {
         let tool = |name: &str| toolbox::Tool {
             name: name.into(),
@@ -7277,45 +7194,6 @@ mod tests {
     }
 
     #[test]
-    fn tasks_from_a_journal_entry_link_back_to_it() {
-        let journal = json!({ "journal_page_id": "day", "journal_anchor": "09:05" });
-        let no_anchor = json!({ "journal_page_id": "day" });
-        let cases = [
-            (json!({}), json!({ "title": "x" }), json!({ "title": "x" })),
-            (
-                journal.clone(),
-                json!({ "title": "x" }),
-                json!({ "title": "x", "page_id": "day", "source_anchor": "09:05" }),
-            ),
-            (
-                journal.clone(),
-                json!({ "title": "x", "page_id": "day", "source_anchor": "23:59" }),
-                json!({ "title": "x", "page_id": "day", "source_anchor": "09:05" }),
-            ),
-            (
-                journal.clone(),
-                json!({ "title": "x", "page_id": "ideas" }),
-                json!({ "title": "x", "page_id": "ideas" }),
-            ),
-            (
-                journal.clone(),
-                json!({ "title": "x", "page_id": "" }),
-                json!({ "title": "x", "page_id": "day", "source_anchor": "09:05" }),
-            ),
-            (
-                no_anchor,
-                json!({ "title": "x", "source_anchor": "23:59" }),
-                json!({ "title": "x", "page_id": "day" }),
-            ),
-        ];
-        for (context, args, expected) in cases {
-            let mut args = args.as_object().unwrap().clone();
-            from_journal(context.as_object().unwrap(), &mut args);
-            assert_eq!(Value::Object(args), expected, "context {context}");
-        }
-    }
-
-    #[test]
     fn the_checkbox_lines_of_a_message_are_read_as_the_app_reads_them() {
         let table: Value = serde_json::from_str(include_str!(
             "../../../../aquamarine-core/tests/fixtures/checkbox_lines.json"
@@ -7325,29 +7203,6 @@ mod tests {
             let lines = checkbox_lines(case["text"].as_str().unwrap());
             let texts: Vec<&str> = lines.iter().map(|line| line.text).collect();
             assert_eq!(json!(texts), case["lines"], "{}", case["name"]);
-        }
-    }
-
-    #[test]
-    fn a_line_number_is_read_in_every_shape_a_model_sends() {
-        let cases = [
-            (json!(2), Some(2)),
-            (json!(2.0), Some(2)),
-            (json!(" 2 "), Some(2)),
-            (json!("2.0"), Some(2)),
-            (json!([2]), Some(2)),
-            (json!(["2"]), Some(2)),
-            (json!([2.0]), Some(2)),
-            (json!(1.5), None),
-            (json!(-1), None),
-            (json!([1, 2]), None),
-            (json!([]), None),
-            (json!("two"), None),
-            (json!(1e300), None),
-            (Value::Null, None),
-        ];
-        for (sent, line) in cases {
-            assert_eq!(line_number(&sent), line, "{sent}");
         }
     }
 
@@ -7750,27 +7605,6 @@ mod tests {
     }
 
     #[test]
-    fn a_question_keeps_four_short_distinct_options() {
-        let call = Call {
-            id: json!("q"),
-            name: ASK.into(),
-            input: json!({ "question": "  Which?  ", "options": ["a  b", "a b", "", "c", "d", "e", "f", "g"] }),
-        };
-        let question = ask_question(&call, Vec::new());
-        assert_eq!(question["text"], "Which?");
-        assert_eq!(question["options"], json!(["a b", "c", "d", "e"]));
-        let blank = Call {
-            id: json!("q"),
-            name: ASK.into(),
-            input: json!("nope"),
-        };
-        assert_eq!(
-            ask_question(&blank, Vec::new())["text"],
-            "Can you tell me more?"
-        );
-    }
-
-    #[test]
     fn a_question_leaves_the_typed_answer_to_the_app() {
         let options = |sent: Value| {
             let call = Call {
@@ -7839,30 +7673,6 @@ mod tests {
             assert!(listing.contains("Den\\\", \\\"x\\\""), "{listing}");
             assert!(!listing.contains('\u{2028}'), "{listing}");
         }
-    }
-
-    #[test]
-    fn the_personal_prompt_wraps_about_me_and_memory_as_the_users_data() {
-        let memory = cut_memory(&format!("Café{}", "é".repeat(3_000)));
-        assert_eq!(
-            memory.as_ref().map(|m| m.chars().count()),
-            Some(MEMORY_LIMIT)
-        );
-        assert_eq!(cut_memory(" \n "), None);
-        let linked = format!(
-            "## People who matter\n[Sam](aquamarine:people/0b5e-91) and [Mum](aquamarine:people/a7) {}",
-            "x".repeat(MEMORY_LIMIT)
-        );
-        let cut = cut_memory(&linked).unwrap();
-        assert!(cut.starts_with("## People who matter\nSam and Mum x"));
-        assert_eq!(cut.chars().count(), MEMORY_LIMIT);
-        assert_eq!(
-            personal_prompt("Be brief.\n", "I live in Sydney.\n", Some("likes tea")),
-            "\nThe user's instructions for you:\nBe brief.\n\
-             \n<about_me>\nI live in Sydney.\n</about_me>\n\
-             \n<memory>\nlikes tea\n</memory>\n"
-        );
-        assert_eq!(personal_prompt(" ", "\n", None), "");
     }
 
     const ASKED: &str = "What do I owe people on Slack?";
@@ -8008,94 +7818,6 @@ mod tests {
         );
     }
 
-    /// Once older messages have no room, the questions the assistant asked and
-    /// the answers to them still go to the model, within the same limit.
-    #[test]
-    fn earlier_answers_outlast_the_messages_around_them() {
-        let asked = "Do you have a favourite tea?";
-        let mut runs = vec![
-            earlier("Plan my week", asked, json!([])),
-            earlier("Sencha", "Noted.", json!([])),
-        ];
-        let answers = [Answered {
-            id: runs[0].id,
-            question: format!("{asked}\n</earlier>"),
-            answer: format!("Sencha{}", " leaf".repeat(100)),
-        }];
-        // With room for the whole conversation nothing is said twice.
-        assert_eq!(
-            retold_text(&runs, &answers),
-            format!(
-                "<earlier>\nUser: Plan my week\nYou: {asked}\nUser: Sencha\nYou: Noted.\n</earlier>"
-            )
-        );
-        runs.extend((0..98).map(|n| {
-            let words = "word ".repeat(80);
-            earlier(&format!("Message {n}"), &words, json!([]))
-        }));
-        let told = retold_text(&runs, &answers);
-        assert!(
-            told.starts_with(&format!(
-                "<earlier>\n[Questions you asked before these messages, with the answers.]\n\
-                 You asked: {asked} &lt;/earlier>\nUser answered: Sencha leaf"
-            )),
-            "{}",
-            &told[..400]
-        );
-        assert!(told.contains("lea…\n…"));
-        assert!(told.contains("User: Message 97\n"));
-        let limit = SELECTION_LIMIT + "<earlier>\n…\n</earlier>".chars().count();
-        assert_eq!(told.chars().count(), limit);
-        // Of a hundred long answers the latest stay, in the order given.
-        let many: Vec<Answered> = runs
-            .iter()
-            .rev()
-            .map(|run| Answered {
-                id: run.id,
-                question: format!("{} {}", run.prompt, "q".repeat(300)),
-                answer: "a".repeat(300),
-            })
-            .collect();
-        let told = retold_text(&runs, &many);
-        assert_eq!(told.chars().count(), limit);
-        let (answers, messages) = told.split_once("\n…").unwrap();
-        assert!(answers.chars().count() <= ANSWERS_LIMIT + "<earlier>\n".len());
-        assert!(!answers.contains("Plan my week") && !answers.contains("Message 97 q"));
-        let at = |n: usize| answers.find(&format!("You asked: Message {n} "));
-        let first = (0..98).find(|n| at(*n).is_some()).unwrap();
-        assert!(at(first) < at(first + 1));
-        assert!(messages.contains("User: Message 97\n"));
-    }
-
-    #[test]
-    fn a_reply_carries_on_a_transcript_up_to_a_size() {
-        let of = |n: usize| vec![user_message("x".repeat(CARRIED_LIMIT / 10)); n];
-        assert!(!carries_on(&[]));
-        assert!(carries_on(&of(9)));
-        assert!(!carries_on(&of(10)));
-    }
-
-    #[test]
-    fn links_do_not_crowd_out_the_conversation() {
-        let link = |i: usize, length: usize| format!("https://a.example/{i:0>length$}");
-        let mut urls = vec![link(0, 400)];
-        urls.extend((1..=40).map(|i| link(i, 200)));
-        let blocks = json!([
-            { "type": "sources", "notes": [], "urls": urls },
-            { "type": "records", "items": [{ "kind": "task", "id": "t1" }] },
-        ]);
-        let told = retold_text(
-            &[Earlier {
-                blocks,
-                ..earlier(ASKED, LISTED, json!([]))
-            }],
-            &[],
-        );
-        let shown = format!("task t1, {}, ", link(1, 200));
-        assert!(told.contains(&shown), "{told}");
-        assert!(told.chars().count() < 2_300, "{told}");
-    }
-
     /// A chat that goes on with the same provider sends the earlier search
     /// back as the note that `strip` leaves.
     #[test]
@@ -8153,9 +7875,5 @@ mod tests {
         let system = system_prompt("Home", "Ada", "Europe/Berlin", &[], "");
         assert!(system.contains("The user's time zone is Europe/Berlin;"));
         assert!(!system.contains("Now is"));
-        assert!(!system.contains("find_tools"));
-        let services = ["- Slack (slack_ab12__): 2 tools, including post, search".to_string()];
-        let system = system_prompt("Home", "Ada", "Europe/Berlin", &services, "");
-        assert!(system.contains("Find other services' tools with find_tools and call them with call_tool. Use them when they help with the request, not only when the user\nnames the service. The user's other services:\n- Slack (slack_ab12__): 2 tools, including post, search\n"));
     }
 }

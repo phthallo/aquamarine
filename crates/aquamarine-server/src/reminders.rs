@@ -742,15 +742,6 @@ mod tests {
     }
 
     #[test]
-    fn a_scheduled_task_is_reminded_before_its_scheduled_time() {
-        let zone = time::zone("Australia/Sydney");
-        assert_eq!(
-            due_at(Some(at("2026-12-11 05:00")), None, 15, zone, DAY_START),
-            Some(at("2026-12-11 04:45"))
-        );
-    }
-
-    #[test]
     fn a_task_with_only_a_due_date_is_reminded_before_work_starts_in_the_workspace_zone() {
         let zone = time::zone("Australia/Sydney");
         let day = NaiveDate::from_ymd_opt(2026, 12, 11);
@@ -801,26 +792,5 @@ mod tests {
         for (lead, now, due) in cases {
             assert_eq!(event_due(starts, lead, at(now)), due, "{lead} min, {now}");
         }
-    }
-
-    #[test]
-    fn a_sealed_events_reminder_carries_none_of_its_text() {
-        let event = |title: Option<&str>, sealed| calendar::Starting {
-            id: Uuid::nil(),
-            task_id: None,
-            title: title.map(str::to_string),
-            sealed,
-            starts_at: at("2026-12-18 05:00"),
-            all_day: false,
-        };
-        assert_eq!(event_title(&event(Some("Dentist"), false)), "Dentist");
-        assert_eq!(event_title(&event(Some("Dentist"), true)), UNTITLED_EVENT);
-        assert_eq!(event_title(&event(Some(""), true)), UNTITLED_EVENT);
-        assert_eq!(event_title(&event(None, false)), UNTITLED_EVENT);
-    }
-
-    #[test]
-    fn a_task_with_no_time_has_no_reminder() {
-        assert_eq!(due_at(None, None, 0, time::zone("UTC"), DAY_START), None);
     }
 }

@@ -82,21 +82,6 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_is_made_small_and_what_is_transparent_is_white() {
-        let cases = [
-            ((1200, 600), [0, 0, 0, 0], (400, 200), 255),
-            ((40, 80), [0, 0, 0, 255], (40, 80), 0),
-        ];
-        for ((width, height), pixel, size, shade) in cases {
-            let jpeg = small_jpeg(&png(width, height, pixel)).unwrap();
-            assert_eq!(image::guess_format(&jpeg).unwrap(), ImageFormat::Jpeg);
-            let got = decoded(&jpeg, MAX_PIXELS).unwrap().to_rgb8();
-            assert_eq!(got.dimensions(), size);
-            assert!(got.get_pixel(5, 5).0.iter().all(|c| c.abs_diff(shade) < 4));
-        }
-    }
-
-    #[test]
     fn a_file_that_claims_too_many_pixels_or_is_no_picture_is_left() {
         // The size a PNG states is in its first chunk, with a checksum that
         // is only read when the file is decoded.

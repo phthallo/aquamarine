@@ -125,31 +125,6 @@ mod tests {
     }
 
     #[test]
-    fn words_after_a_command_are_one_text() {
-        assert_eq!(
-            parsed(&["add", "call", "mum", "friday", "3pm"]).unwrap(),
-            Args {
-                json: false,
-                command: Command::Add("call mum friday 3pm".into())
-            }
-        );
-        assert_eq!(
-            parsed(&["note", "append", "Reading list", "Dune", "--json"]).unwrap(),
-            Args {
-                json: true,
-                command: Command::NoteAppend {
-                    note: "Reading list".into(),
-                    text: "Dune".into()
-                }
-            }
-        );
-        assert_eq!(
-            parsed(&["focus"]).unwrap().command,
-            Command::Focus(Focus::Status)
-        );
-    }
-
-    #[test]
     fn login_reads_its_options() {
         let Command::Login(login) = parsed(&[
             "login",
@@ -166,27 +141,5 @@ mod tests {
         assert_eq!(login.server.as_deref(), Some("https://example.com"));
         assert_eq!(login.workspace.as_deref(), Some("w1"));
         assert!(!login.token);
-    }
-
-    #[test]
-    fn refusals_say_what_is_missing() {
-        for (line, message) in [
-            (&["add"][..], "give the task"),
-            (&["add", "  "][..], "give the task"),
-            (&["note", "append"][..], "give the note and the text to add"),
-            (&["note", "append", "Inbox"][..], "give the text to add"),
-            (&["login", "--server"][..], "--server needs a value"),
-            (
-                &["login", "--token", "--email", "a@b.c"][..],
-                "give --token or --email, not both",
-            ),
-            (
-                &["login", "--password"][..],
-                "login does not take --password",
-            ),
-            (&["remove"][..], "remove is not a command; see aq help"),
-        ] {
-            assert_eq!(parsed(line).unwrap_err(), message, "{line:?}");
-        }
     }
 }

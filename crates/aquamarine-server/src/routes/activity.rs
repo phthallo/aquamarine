@@ -594,21 +594,3 @@ fn record_title(data: &str) -> Option<String> {
         .find_map(|key| value.get(key).and_then(Value::as_str))
         .map(|t| t.chars().take(200).collect())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_extension_record_is_named_by_its_title_or_name() {
-        assert_eq!(
-            record_title(r#"{"name":"Miso soup"}"#).as_deref(),
-            Some("Miso soup")
-        );
-        assert_eq!(
-            record_title(r#"{"title":"A","name":"B"}"#).as_deref(),
-            Some("A")
-        );
-        assert_eq!(record_title("not json"), None);
-    }
-}

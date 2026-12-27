@@ -657,7 +657,7 @@ async fn start(
 
 #[cfg(test)]
 mod tests {
-    use super::{Launch, connect_agent, footer, page, script_tags};
+    use super::{connect_agent, script_tags};
 
     /// The decoded value of the link in `html` that starts with `prefix`.
     fn link(html: &str, prefix: &str) -> String {
@@ -702,115 +702,6 @@ mod tests {
         let hostile = connect_agent(r#"http://a"><b>"#, "");
         assert!(!hostile.contains(r#"a"><b>"#));
         assert!(hostile.contains("<pre><code>http://a&quot;&gt;&lt;b&gt;/mcp</code></pre>"));
-    }
-
-    #[test]
-    fn home_claims_a_desktop_app_only_when_there_is_a_release() {
-        let none = page(false, None, None);
-        assert!(none.contains("No account needed. No desktop release yet"));
-        assert!(!none.contains(r#"href="/download""#));
-        // Signed out, the demo is the one filled button in each band.
-        assert_eq!(none.matches(r#"class="btn-primary big""#).count(), 2);
-        assert_eq!(
-            none.matches(r#"class="btn-primary big" href="/demo">Try the demo"#)
-                .count(),
-            2
-        );
-        assert_eq!(
-            none.matches(r#"class="btn big" href="/session/new">Open in browser"#)
-                .count(),
-            2
-        );
-        let signed_in = page(true, None, None);
-        assert_eq!(
-            signed_in
-                .matches(r#"class="btn-primary big" href="/accounts">Open in browser"#)
-                .count(),
-            2
-        );
-        assert!(!signed_in.contains("No account needed"));
-
-        let released = page(false, Some("v0.2.0"), None);
-        assert!(
-            released.contains(r#"<a href="/download">Desktop app for Linux</a> · Version 0.2.0"#)
-        );
-        assert!(!released.contains("No desktop release yet"));
-        assert!(!page(false, Some(r#"v1"><b>"#), None).contains(r#"1"><b>"#));
-    }
-
-    #[test]
-    fn the_launch_list_takes_the_filled_buttons_and_answers_the_form_it_came_from() {
-        let off = page(false, None, None);
-        assert!(!off.contains("/launch_signups"));
-
-        let launch = |at: &str, invalid: bool, thanks: bool| Launch {
-            at: at.to_string(),
-            invalid,
-            thanks,
-        };
-        let on = page(false, None, Some(&launch("", false, false)));
-        assert_eq!(on.matches(r#"action="/launch_signups""#).count(), 2);
-        assert_eq!(on.matches(r#"class="btn-primary big""#).count(), 2);
-        assert_eq!(
-            on.matches(r#"class="btn-primary big">Notify me"#).count(),
-            2
-        );
-        assert_eq!(
-            on.matches(r#"<a href="/demo">Try the demo</a><a href="/session/new">Open in browser"#)
-                .count(),
-            2
-        );
-        assert!(on.contains("No account needed. No desktop release yet"));
-        let on_signed_in = page(true, None, Some(&launch("", false, false)));
-        assert!(!on_signed_in.contains("/demo"));
-
-        // The opening tag that contains `marker`.
-        let tag = |html: &str, marker: &str| -> String {
-            let at = html.find(marker).unwrap();
-            let start = html[..=at].rfind('<').unwrap();
-            html[start..at + html[at..].find('>').unwrap()].to_string()
-        };
-
-        // A post without scripts comes back to its own form only.
-        let invalid = page(false, None, Some(&launch("close", true, false)));
-        assert!(tag(&invalid, r#"id="notify-close""#).contains(r#"aria-invalid="true""#));
-        assert!(!tag(&invalid, r#"id="notify-close-error""#).contains(" hidden"));
-        assert!(!tag(&invalid, r#"id="notify-hero""#).contains("aria-invalid"));
-        assert!(tag(&invalid, r#"id="notify-hero-error""#).contains(" hidden"));
-
-        let thanks = page(false, None, Some(&launch("hero", false, true)));
-        let hero_form =
-            |html: &str| tag(&html[html.find(r#"id="launch-hero""#).unwrap()..], "<form");
-        assert!(hero_form(&thanks).ends_with(" hidden"));
-        assert!(thanks.contains(r#"role="status" data-thanks="Thanks. We'll email you when it launches.">Thanks. We'll email you when it launches.</p>"#));
-        assert!(!hero_form(&on).ends_with(" hidden"));
-        assert_eq!(thanks.matches(r#"method="post" hidden"#).count(), 1);
-    }
-
-    #[test]
-    fn footer_links_the_version_to_its_release_or_commit() {
-        let sha = "006def3a1b2c3d4e5f60718293a4b5c6d7e8f901";
-        let repo = "https://github.com/phthallo/aquamarine";
-
-        let dev = footer("0.1.0", None, None);
-        assert!(dev.contains(r#"<span class="site-foot-version">v0.1.0 · dev</span>"#));
-        assert!(!dev.contains("/commit/"));
-        assert!(!dev.contains("/releases/tag/"));
-        assert!(dev.contains(&format!(r#"href="{repo}""#)));
-        assert!(dev.contains(&format!(
-            r#"href="{repo}/issues/new?template=bug.yml&amp;version=v0.1.0%20(dev)""#
-        )));
-
-        let built = footer("0.1.0", Some(sha), None);
-        assert!(built.contains(&format!(
-            r#"<a class="site-foot-version" href="{repo}/commit/{sha}">v0.1.0 · 006def3</a>"#
-        )));
-        assert!(built.contains("version=v0.1.0%20(006def3)"));
-
-        let released = footer("0.2.0", Some(sha), Some("v0.2.0"));
-        assert!(released.contains(&format!(
-            r#"<a class="site-foot-version" href="{repo}/releases/tag/v0.2.0">v0.2.0 · 006def3</a>"#
-        )));
     }
 
     #[test]

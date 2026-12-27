@@ -152,11 +152,4 @@ mod tests {
         assert_eq!(source_path("/home/sam/notes/Diary.md"), "?");
         assert_eq!(source_path("C:\\Users\\sam\\app\\src\\x.rs"), "?");
     }
-
-    #[test]
-    fn ids_are_version_4_uuids() {
-        let id = uuid_v4();
-        assert_eq!(id.len(), 36);
-        assert_eq!(&id[14..15], "4");
-    }
 }

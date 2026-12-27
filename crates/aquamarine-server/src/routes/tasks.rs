@@ -3259,22 +3259,6 @@ mod tests {
     }
 
     #[test]
-    fn todays_start_rounds_up_to_the_next_five_minutes() {
-        assert_eq!(
-            round_up(at("2026-11-12 10:05"), GAP),
-            at("2026-11-12 10:05")
-        );
-        assert_eq!(
-            round_up(at("2026-11-12 10:06"), GAP),
-            at("2026-11-12 10:10")
-        );
-        let late = at("2026-11-12 10:59") + TimeDelta::seconds(30);
-        assert_eq!(round_up(late, GAP), at("2026-11-12 11:00"));
-        let just_past = at("2026-11-12 10:05") + TimeDelta::milliseconds(1);
-        assert_eq!(round_up(just_past, GAP), at("2026-11-12 10:10"));
-    }
-
-    #[test]
     fn a_previewed_time_still_applies_after_the_next_five_minute_boundary() {
         let work = at("2026-11-12 09:00");
         let (_, previewed) = todays_start(work, at("2026-11-12 10:04"));

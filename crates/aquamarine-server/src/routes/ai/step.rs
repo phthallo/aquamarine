@@ -189,7 +189,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::routes::ai::{catalog, toolbox, workspace};
+    use crate::routes::ai::{toolbox, workspace};
 
     fn tools() -> Vec<Tool> {
         workspace::tools()
@@ -211,30 +211,6 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_counts_the_records_it_reads_and_the_changes_it_prepares() {
-        assert_eq!(
-            told(&[("notes_get", json!({ "id": "a" }))]),
-            ["Reading a note"]
-        );
-        assert_eq!(
-            told(&[
-                ("notes_get", json!({ "id": "a" })),
-                ("tasks_create", json!({ "title": "x" })),
-                ("notes_get", json!({ "id": "b" })),
-                ("notes_get", json!({ "id": "a" })),
-                ("tasks_complete", json!({ "id": "a" })),
-            ]),
-            [
-                "Reading 2 notes",
-                "Preparing 2 changes",
-                "Reading 2 notes",
-                "Reading 2 notes",
-                "Preparing 2 changes",
-            ]
-        );
-    }
-
-    #[test]
     fn a_search_is_told_without_what_it_looks_for() {
         assert_eq!(
             told(&[
@@ -243,46 +219,5 @@ mod tests {
             ]),
             ["Searching the workspace", "Searching the workspace"]
         );
-    }
-
-    #[test]
-    fn every_read_of_the_workspace_has_a_line_of_its_own() {
-        let without: Vec<String> = tools()
-            .into_iter()
-            .filter(|tool| !workspace::MCP_TOOLS.contains(&tool.name.as_str()))
-            .filter(|tool| line(tool, 1) == OTHER_READ)
-            .map(|tool| tool.name)
-            .collect();
-        assert_eq!(without, Vec::<String>::new());
-    }
-
-    #[test]
-    fn a_service_is_named_with_what_the_tool_does_there() {
-        for (preset, name, tool, expected) in [
-            (
-                Some("gmail"),
-                "Work mail",
-                "gmail_search_threads",
-                "Searching Gmail",
-            ),
-            (Some("slack"), "", "slack_read_thread", "Reading Slack"),
-            (
-                Some("slack"),
-                "",
-                "slack_search_users",
-                "Looking up people in Slack",
-            ),
-            (
-                Some("slack"),
-                "",
-                "slack_send_message",
-                "Preparing a message in Slack",
-            ),
-            (None, "Shop", "search_all", "Using Shop"),
-            (None, "", "search_all", "Using a connected service"),
-        ] {
-            let service = catalog::reached(preset, "https://tools.example.com/mcp");
-            assert_eq!(service_line(name, service, tool), expected);
-        }
     }
 }

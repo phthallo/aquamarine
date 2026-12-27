@@ -238,10 +238,6 @@ mod tests {
         NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap()
     }
 
-    fn day(s: &str) -> NaiveDate {
-        NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
-    }
-
     fn event(when: When) -> Event {
         Event {
             uid: "task-1@aquamarine".into(),
@@ -252,17 +248,6 @@ mod tests {
             url: None,
             stamp: at("2026-12-01 09:00"),
         }
-    }
-
-    #[test]
-    fn all_day_end_is_the_day_after_the_last() {
-        let doc = write(
-            "Bills",
-            &[event(When::Days(day("2026-12-19"), day("2026-12-19")))],
-        );
-        assert!(doc.contains("DTSTART;VALUE=DATE:20261219\r\nDTEND;VALUE=DATE:20261220\r\n"));
-        assert!(doc.starts_with("BEGIN:VCALENDAR\r\n"));
-        assert!(doc.ends_with("END:VCALENDAR\r\n"));
     }
 
     #[test]

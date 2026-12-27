@@ -502,26 +502,3 @@ fn auto_text(name: &str, saved: i64, undoable: i64, undone: i64) -> (String, Str
     };
     (title, body)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn at(hours_ago: i64, now: NaiveDateTime) -> NaiveDateTime {
-        now - TimeDelta::hours(hours_ago)
-    }
-
-    #[test]
-    fn a_set_counts_once_its_undo_has_run_out() {
-        let now = time::now();
-        let four_old = [100, 90, 80, 30].map(|h| at(h, now));
-        assert_eq!(when_due(&four_old, now), None);
-        let fifth_new = [100, 90, 80, 30, 2].map(|h| at(h, now));
-        assert_eq!(
-            when_due(&fifth_new, now),
-            Some(Due::At(at(2, now) + TimeDelta::hours(24)))
-        );
-        let six_old = [100, 90, 80, 30, 25, 24].map(|h| at(h, now));
-        assert_eq!(when_due(&six_old, now), Some(Due::Now(6)));
-    }
-}

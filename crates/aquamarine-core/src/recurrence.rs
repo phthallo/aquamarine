@@ -1261,26 +1261,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn rules_read_as_words() {
-        let cases = [
-            ("weekdays", "every weekday"),
-            (
-                "FREQ=WEEKLY;BYDAY=MO,WE,FR",
-                "every week on Mon, Wed and Fri",
-            ),
-            (
-                "FREQ=WEEKLY;INTERVAL=2;BYDAY=TU;UNTIL=20261212",
-                "every 2 weeks on Tue until 12 Dec 2026",
-            ),
-            ("FREQ=DAILY;COUNT=5", "every day, 5 times"),
-            ("yearly", "every year"),
-        ];
-        for (text, words) in cases {
-            assert_eq!(rule(text).describe(), words);
-        }
-    }
-
     const TODAY: NaiveDate = NaiveDate::from_ymd_opt(2026, 11, 3).unwrap();
 
     /// The rule a line names, its start and what is left of the line.

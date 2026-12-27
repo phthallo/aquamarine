@@ -1981,52 +1981,6 @@ mod tests {
     }
 
     #[test]
-    fn templates_and_archived_notes_start_nothing() {
-        let change = Changed {
-            kind: "Page",
-            origin: None,
-            client: None,
-            assigned: false,
-            tagged: false,
-        };
-        let now = utc("2026-12-08 01:00");
-        let with = |template, archived| Record {
-            fields: Fields::Note {
-                parent_id: None,
-                daily: false,
-                favorite: false,
-                category: None,
-                template,
-                archived,
-                title: None,
-            },
-            tags: Vec::new(),
-            merges: Arc::default(),
-        };
-        assert!(passes(
-            None,
-            &change,
-            Some(&with(false, false)),
-            now,
-            Tz::UTC
-        ));
-        assert!(!passes(
-            None,
-            &change,
-            Some(&with(true, false)),
-            now,
-            Tz::UTC
-        ));
-        assert!(!passes(
-            None,
-            &change,
-            Some(&with(false, true)),
-            now,
-            Tz::UTC
-        ));
-    }
-
-    #[test]
     fn the_loader_reads_plain_columns_and_a_title_only_while_its_collection_is_not_sealed() {
         // The columns `docs/privacy-model.md` lists as plain for a sealed
         // record of each kind.

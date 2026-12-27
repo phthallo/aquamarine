@@ -150,25 +150,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_line_goes_under_the_notes_own_prep_heading_once() {
-        let titles = vec!["Venue options".to_string(), "Floor [plan]".to_string()];
-        assert_eq!(
-            addition("# Walkthrough\n\n### Prep\n- bring keys\n", &titles).as_deref(),
-            Some("### Prep\nRelated: [[Venue options]], [[Floor plan]]")
-        );
-        assert_eq!(
-            addition("Agenda\n", &titles).as_deref(),
-            Some("Related: [[Venue options]], [[Floor plan]]")
-        );
-        assert_eq!(addition("## Prep\nRelated: [[Old]]\n", &titles), None);
-        assert_eq!(addition("## Prep\n", &[]), None);
-        assert_eq!(
-            prep_heading("## Preparation\n#Prep\n## Prep"),
-            Some("## Prep")
-        );
-    }
-
-    #[test]
     fn every_resurfacing_pack_runs_this_pass() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),

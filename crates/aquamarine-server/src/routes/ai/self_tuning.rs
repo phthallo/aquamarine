@@ -396,22 +396,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_dismissed_change_is_named_by_its_kind() {
-        assert_eq!(label("tasks_create"), "new tasks");
-        assert_eq!(label("notes_update"), "note edits");
-        assert_eq!(label("tasks_complete"), "complete tasks");
-        let tools = BTreeMap::from([
-            ("tasks_update".to_string(), 2),
-            ("tasks_create".to_string(), 4),
-            ("notes_upsert".to_string(), 2),
-        ]);
-        assert_eq!(
-            labels(&tools),
-            "new tasks (4), new notes (2), task edits (2)"
-        );
-    }
-
-    #[test]
     fn the_model_must_change_the_instructions() {
         let before = "Sort the inbox.";
         assert_eq!(

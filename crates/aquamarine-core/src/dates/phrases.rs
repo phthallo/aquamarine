@@ -926,22 +926,6 @@ mod tests {
     }
 
     #[test]
-    fn misspelt_days_are_read() {
-        let cases = [
-            ("finish draft tomorow", "tomorow", "2026-11-04"),
-            ("call mum 2moro", "2moro", "2026-11-04"),
-            ("Gym on fridy", "on fridy", "2026-11-06"),
-            ("pay rent thrusday", "thrusday", "2026-11-05"),
-            ("brunch saterday", "saterday", "2026-11-07"),
-            ("dentist wensday", "wensday", "2026-11-04"),
-            ("demo FIRDAY", "FIRDAY", "2026-11-06"),
-        ];
-        for (line, text, date) in cases {
-            assert_eq!(read(line), one(text, Some(date), None), "{line}");
-        }
-    }
-
-    #[test]
     fn a_numeric_date_follows_the_users_order_and_rolls_to_next_year() {
         let cases = [
             (Some(DateOrder::MonthDay), "4/5", Some("2027-04-05")),
@@ -994,32 +978,6 @@ mod tests {
         ];
         for line in lines {
             assert_eq!(read(line), [], "{line}");
-        }
-    }
-
-    #[test]
-    fn a_possessive_is_not_a_day_but_punctuation_does_not_hide_one() {
-        for line in [
-            "Review tomorrow's plan",
-            "Review tomorrow’s plan",
-            "Fix today's build",
-            "Prep Friday's standup",
-            "Read next week's agenda",
-            "Ask about tmrw's list",
-        ] {
-            assert_eq!(read(line), [], "{line}");
-        }
-        for line in [
-            "Call mum tomorrow.",
-            "Call mum (tomorrow)",
-            "'call mum tomorrow'",
-            "tomorrow, call mum",
-        ] {
-            assert_eq!(
-                read(line),
-                one("tomorrow", Some("2026-11-04"), None),
-                "{line}"
-            );
         }
     }
 

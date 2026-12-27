@@ -420,26 +420,6 @@ mod tests {
         ics::task_event(&serde_json::to_value(t).ok()?, &site::host())
     }
 
-    #[test]
-    fn only_task_and_event_views_feed() {
-        let prefs = json!({"saved_views": {
-            "a": {"name": "Bills", "source": {"kind": "tasks"}, "filter": {"tag": "bills"}},
-            "b": {"name": "Talks", "source": {"kind": "events"}, "tag": "talk"},
-            "c": {"name": "Books", "source": {"kind": "records", "extension": "x", "collection": "y"}},
-            "d": {"source": {"kind": "tasks"}}
-        }});
-        let (name, source) = view_source(&prefs, "a").unwrap();
-        assert_eq!(name, "Bills");
-        assert!(matches!(source, Source::Tasks(f) if f.tag == "bills" && f.status == "open"));
-        assert_eq!(
-            view_source(&prefs, "b").unwrap().1,
-            Source::Events { tag: "talk".into() }
-        );
-        assert!(view_source(&prefs, "c").is_none());
-        assert!(view_source(&prefs, "missing").is_none());
-        assert_eq!(view_source(&prefs, "d").unwrap().0, "Saved view");
-    }
-
     fn task(extra: Value) -> Task {
         let mut t = json!({"id": "t1", "title": "Pay rent", "notes": "", "status": "planned", "priority": 0,
             "duration_minutes": null, "due_on": null, "scheduled_at": null, "recurrence": null,

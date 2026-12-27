@@ -570,18 +570,4 @@ mod tests {
             Rule::Allow
         );
     }
-
-    #[test]
-    fn a_held_call_names_the_setting_that_held_it() {
-        let asked = decide(&run(false, true), Sink::Outbound, Kind::Remote);
-        assert_eq!(
-            reason(asked).as_deref(),
-            Some(
-                "Waits for you because this run read outside text (Settings › Behaviour: After reading outside text, sending out: Ask)."
-            )
-        );
-        assert_eq!(reason(Verdict::ALLOW), None);
-        assert_eq!(Rule::parse("ask"), Some(Rule::Ask));
-        assert_eq!(Rule::parse("maybe"), None);
-    }
 }

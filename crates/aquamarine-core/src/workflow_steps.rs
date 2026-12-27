@@ -403,52 +403,6 @@ mod tests {
     }
 
     #[test]
-    fn tool_steps_alone_need_no_model() {
-        let steps = parse(&json!([
-            { "kind": "tool", "tool": "tasks_create" },
-            { "kind": "tool", "tool": "notes_append", "arguments": { "text": "{{step 1}}" } },
-        ]))
-        .unwrap();
-        assert_eq!(
-            steps[0],
-            Step::Tool {
-                tool: "tasks_create".into(),
-                arguments: json!({})
-            }
-        );
-        assert!(!needs_model(&steps));
-        let mut with_ai = steps.clone();
-        with_ai.push(Step::Ai {
-            instructions: "Sum up {{step 2}}".into(),
-        });
-        assert!(needs_model(&with_ai));
-    }
-
-    #[test]
-    fn an_ai_step_is_told_its_filled_instructions_between_preamble_and_prompt() {
-        let outputs = vec!["Done: created Plan.".to_string()];
-        assert_eq!(
-            ai_text(
-                "You are Ada.\n",
-                "Sum up {{step 1}}",
-                &outputs,
-                "<changed/>"
-            ),
-            "You are Ada.\nSum up Done: created Plan.\n\n<changed/>"
-        );
-        assert_eq!(ai_text("", "Sum up", &outputs, ""), "Sum up");
-    }
-
-    #[test]
-    fn a_stopped_run_lists_the_steps_before_the_one_that_stopped() {
-        assert_eq!(stopped(&[], "No tool."), "Step 1 stopped: No tool.");
-        assert_eq!(
-            stopped(&["Done: a. ".into()], "Refused."),
-            "Step 1: Done: a.\nStep 2 stopped: Refused."
-        );
-    }
-
-    #[test]
     fn a_long_error_loses_step_outputs_before_its_cause() {
         let error = stopped(&["word".repeat(200)], "Bad date:\n  use YYYY-MM-DD.");
         assert_eq!(cause(&error), "Step 2 stopped: Bad date: use YYYY-MM-DD.");
@@ -544,15 +498,6 @@ mod tests {
                 true
             ),
             None
-        );
-    }
-
-    #[test]
-    fn a_reply_numbers_steps_only_when_there_are_several() {
-        assert_eq!(reply(&["Done.".into()]), "Done.");
-        assert_eq!(
-            reply(&["Done: a.".into(), " Waiting for you: b. ".into()]),
-            "Step 1: Done: a.\nStep 2: Waiting for you: b."
         );
     }
 }

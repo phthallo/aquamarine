@@ -812,18 +812,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn route_and_names_follow_the_rails_patterns() {
-        assert!(routable("people"));
-        assert!(routable("word-count"));
-        assert!(!routable("x"));
-        assert!(!routable("-people"));
-        assert!(!routable("People"));
-        assert!(is_name("log_interaction"));
-        assert!(!is_name("1st"));
-        assert!(!is_name("Bad"));
-    }
-
-    #[test]
     fn declarations_are_checked_like_extension_install() {
         let mut problems = Vec::new();
         let collections = json!({

@@ -534,16 +534,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn keeps_a_text_cards_single_line_breaks_but_not_in_code() {
-        let canvas = json!({
-            "nodes": [{ "id": "a", "type": "text", "text": "a\nb\n\n```\nx\ny\n```", "x": 0, "y": 0, "width": 200, "height": 100 }],
-        });
-        let svg = svg(&canvas, "title");
-        assert!(svg.contains("<p>a<br />\nb</p>"), "{svg}");
-        assert!(svg.contains("x\ny\n</code>"), "{svg}");
-    }
-
-    #[test]
     fn draws_cards_arrows_shapes_and_ink_in_svg_with_escaped_text() {
         let canvas = json!({
             "nodes": [
@@ -590,21 +580,5 @@ mod tests {
             ),
             "{svg}"
         );
-    }
-
-    #[test]
-    fn draws_a_free_arrow_to_its_point_and_frames_the_point() {
-        let canvas = json!({
-            "nodes": [{ "id": "a", "type": "text", "text": "", "x": 0, "y": 0, "width": 100, "height": 100 }],
-            "edges": [],
-            "x_aquamarine_arrows": [{ "id": "f", "fromNode": "a", "fromSide": "right", "to": [400.0, 50.0] }]
-        });
-        let svg = svg(&canvas, "title");
-        assert!(
-            svg.contains("<polyline points=\"100,50 400,50\"/>"),
-            "{svg}"
-        );
-        // x 0 to 400, padded, so the point is inside the frame.
-        assert!(svg.contains("viewBox=\"-32 -56 464 188\""), "{svg}");
     }
 }

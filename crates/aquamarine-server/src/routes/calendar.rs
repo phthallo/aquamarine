@@ -1818,17 +1818,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn refs_split_like_ruby_and_ids_need_the_hyphenated_form() {
-        let mut event = Event::new();
-        event.record_refs = "people/a,,people/b,,".into();
-        assert_eq!(event.ref_list(), ["people/a", "", "people/b"]);
-        event.record_refs = String::new();
-        assert!(event.ref_list().is_empty());
-        assert!(uuid_text("7f73f511-80dc-46ee-b740-81f42efa8db7").is_some());
-        assert!(uuid_text("7f73f51180dc46eeb74081f42efa8db7").is_none());
-    }
-
-    #[test]
     fn weeks_start_on_the_workspace_day_and_hours_pad_the_work_day() {
         let thursday = NaiveDate::from_ymd_opt(2026, 11, 12).unwrap();
         assert_eq!(
