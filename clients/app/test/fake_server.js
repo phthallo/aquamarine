@@ -9,7 +9,7 @@ const CONDITION_KINDS = /** @type {const} */ ([
   ["record_field", "record", ["ExtensionRecord"]]
 ]);
 export const WORKFLOW_BLOCKS = {
-  records: WORKFLOW_RECORDS.map(([record, label]) => ({ record, label, actions: ["created", "updated", "deleted", ...(record === "Task" ? ["completed"] : [])], sealed: false })),
+  records: WORKFLOW_RECORDS.map(([record, label]) => ({ record, label, actions: ["created", "updated", "deleted", ...(record === "Task" ? ["completed"] : [])], tagged: true, sealed: false })),
   conditions: CONDITION_KINDS.map(([kind, group, records]) => ({ kind, group, records, reads_text: kind.endsWith("_title_contains"), fields: [] }))
 };
 
@@ -60,7 +60,7 @@ function workflowBlocks(/** @type {any} */ body, /** @type {{ tags: string[]; se
         else add("Every hours must be a whole number from 1 to 168");
       } else if (s.kind === "change") {
         if (!WORKFLOW_RECORDS.some(([r]) => r === s.on_record) && s.on_record !== "ExtensionRecord") add("On record must be Task, CalendarEvent, Page or ExtensionRecord");
-        else if (!["created", "updated", "deleted", ...(s.on_record === "Task" ? ["completed"] : [])].includes(s.on_action)) add("On action must be created, updated or deleted, or completed for a task");
+        else if (!["created", "updated", "deleted", ...(s.on_record === "Task" ? ["completed"] : [])].includes(s.on_action) && !/^tagged:./.test(s.on_action ?? "")) add("On action must be created, updated, deleted or tagged:<tag>, or completed for a task");
         else if (s.on_record === "ExtensionRecord" && !collectionOf(s) && !unchanged) add("A start on ExtensionRecord needs the extension_id and collection of an installed extension");
         Object.assign(start, { on_record: s.on_record, on_action: s.on_action });
         if (s.on_record === "ExtensionRecord") Object.assign(start, { extension_id: s.extension_id ?? null, collection: s.collection ?? null });

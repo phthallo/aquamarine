@@ -1253,7 +1253,13 @@ async fn call(
         }
         "workflows_list" => {
             let mut conn = pool.acquire().await?;
-            let listed = workflows::watching(&mut conn, ws.account_id, caller.user.id).await?;
+            let listed = workflows::watching(
+                &mut conn,
+                ws.account_id,
+                caller.user.id,
+                caller.session.allows("read:tags"),
+            )
+            .await?;
             return workspace::reply(Ok(Value::Array(listed))).map(alone);
         }
         "workflows_run" => {

@@ -8,7 +8,7 @@ This document covers how a member's agents work together: Handoffs, Self-tuning 
 
 A handoff lets one agent give a task to another of the same member's agents, with a written plan. The receiving agent starts working on the task at once. Only a run of an agent's workflow can hand a task on. The member's own assistant and MCP clients do not get the tool.
 
-The handoff is a change with a receipt in [Activity](../shell/activity.md) and follows the level of the workflow that hands the task on. A change an agent makes never starts a workflow, so the handoff is the only way one agent's work starts another's.
+The handoff is a change with a receipt in [Activity](../shell/activity.md) and follows the level of the workflow that hands the task on. A change an agent makes starts a workflow only by a tag it adds (see [a record gets a tag](../workflows.md)), so the handoff is the only other way one agent's work starts another's.
 
 ### The simple case
 

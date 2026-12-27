@@ -538,7 +538,18 @@ async fn write(
     data.extend(changed);
     data.retain(|_, value| !value.is_null());
     if let Some(tags) = tags {
-        tags::replace(conn, records.account_id, EXTENSION_RECORD, side.id, &tags).await?;
+        // Not in `changes`: a merge and its Undo move tags that a record
+        // already had, which start no workflow.
+        let mut moved = Changes::new(records.account_id);
+        tags::replace(
+            conn,
+            &mut moved,
+            records.account_id,
+            EXTENSION_RECORD,
+            side.id,
+            &tags,
+        )
+        .await?;
     }
     records::replace(conn, records, changes, side.id, &Value::Object(data)).await?;
     Ok(())

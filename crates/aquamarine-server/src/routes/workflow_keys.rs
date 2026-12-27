@@ -474,6 +474,8 @@ const RUN_CONTEXT: &[&str] = &[
     "presence",
     "reached",
     "asked",
+    super::workflows::HELD_SCOPES,
+    "wait_reason",
 ];
 
 /// The row of a keyed run, as `drive` read it.
@@ -520,7 +522,8 @@ pub(crate) async fn for_run(
             .context
             .keys()
             .all(|key| RUN_CONTEXT.contains(&key.as_str()))
-        && run.context.get("saves") == Some(&Value::Bool(saves));
+        // A tag's start may hold a run to less than its workflow.
+        && (saves || run.context.get("saves") == Some(&Value::Bool(false)));
     if !made_by_begin {
         return Ok(Err(REDEFINED.into()));
     }
