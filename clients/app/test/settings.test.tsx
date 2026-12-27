@@ -199,6 +199,15 @@ describe("settings", () => {
     expect(member.el.querySelector("#pref-double_click_ms")!.closest("fieldset")).toBeNull();
     member.show("Workday");
     expect(member.el.querySelector<HTMLInputElement>("#pref-focus_minutes")!.closest("fieldset")!.disabled).toBe(true);
+    // The hours without AI are the member's own.
+    const hours = member.rowOf("AI doesn't schedule between");
+    const [from, until] = [...hours.querySelectorAll<HTMLInputElement>("input[type=time]")];
+    expect([from, until].map((input) => [input.value, input.closest("fieldset")])).toEqual([["", null], ["", null]]);
+    change(from, { value: "21:00" });
+    change(until, { value: "09:00" });
+    expect(member.store.preferences).toMatchObject({ ai_off_start: "21:00", ai_off_end: "09:00" });
+    change(from, { value: "" });
+    expect(member.store.preferences.ai_off_start).toBe("");
     member.show("Behaviour");
     await tick();
     expect(member.el.querySelector<HTMLInputElement>("#pref-journal_sweep")!.closest("fieldset")!.disabled).toBe(true);

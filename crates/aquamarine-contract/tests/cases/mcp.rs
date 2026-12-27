@@ -53,6 +53,7 @@ pub const CASES: &[Case] = &[
     ),
     case("mcp/a-tasks-link-keeps-a-save-made-meanwhile", link_waits),
     case("mcp/writes-are-recorded", writes_are_recorded),
+    case("mcp/hours-without-ai", hours_without_ai),
     case(
         "mcp/saved-tasks-and-events-name-their-day",
         saved_name_their_day,
@@ -2250,6 +2251,56 @@ fn link_waits(env: &Env) -> Outcome {
     let undone = during("undo", "- send invites\n")?;
     if undone != "- book the venue\n- call the caterer\n- send invites\n" {
         return Err(format!("undo left {undone:?}"));
+    }
+    Ok(())
+}
+
+/// A client's call can't put a task or an event in the hours without AI, and
+/// none of the person's words come with it. An item there already can change.
+fn hours_without_ai(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let task = ws.create(
+        "/tasks",
+        json!({ "title": "Stretch", "scheduled_at": "2027-01-12T22:00:00Z", "duration_minutes": 30 }),
+    )?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "ai_off_start": "21:00", "ai_off_end": "09:00" } }),
+    )?
+    .ok()?;
+    let at = |clock: &str| json!(format!("2027-01-12T{clock}:00Z"));
+    for (tool, args) in [
+        (
+            "tasks_create",
+            json!({ "title": "Gym", "scheduled_at": at("20:45") }),
+        ),
+        (
+            "tasks_update",
+            json!({ "id": task, "scheduled_at": at("23:00") }),
+        ),
+        (
+            "tasks_update",
+            json!({ "id": task, "duration_minutes": 60 }),
+        ),
+        (
+            "events_create",
+            json!({ "title": "Gym", "starts_at": at("20:30"), "ends_at": at("21:30") }),
+        ),
+    ] {
+        let refused = call_tool(&ws, tool, args.clone())?;
+        let text = refused.at("/result/content/0/text").to_string();
+        if refused.at("/result/isError") != &json!(true)
+            || !text.contains("between 21:00 and 09:00 (Etc/UTC)")
+        {
+            return Err(format!("{tool} {args}: {}", excerpt(&refused.body)));
+        }
+    }
+    for args in [
+        json!({ "id": task, "title": "Stretch well" }),
+        json!({ "id": task, "duration_minutes": 15 }),
+        json!({ "id": task, "scheduled_at": at("10:00") }),
+    ] {
+        structured(&call_tool(&ws, "tasks_update", args)?)?;
     }
     Ok(())
 }

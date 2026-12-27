@@ -25,6 +25,7 @@ use uuid::Uuid;
 use super::identity;
 use super::pages::{base_updated_at, changed_since};
 use super::projects::{id_list, page_of};
+use crate::ai_hours::Hours;
 use crate::auth::{Account, Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params, Patch};
@@ -3117,19 +3118,35 @@ pub(crate) fn open_day(
             .unwrap_or(chrono::NaiveTime::MIN);
         time::local(ws.zone, date.and_time(clock))
     };
-    let (start, end) = (at("work_start"), at("work_end"));
+    let (mut start, mut end) = (at("work_start"), at("work_end"));
+    let window = span(end - start);
+    // The hours without AI shorten the work day at its ends, and are busy
+    // inside it.
+    let mut off = Hours::of(preferences).map_or(vec![], |hours| hours.within((start, end)));
+    off.retain(|&(from, to)| {
+        if from <= start && to < end {
+            start = start.max(to);
+        } else if from > start && to >= end {
+            end = end.min(from);
+        } else {
+            return true;
+        }
+        false
+    });
     let (open, cursor) = if date == today {
         todays_start(start, time::now())
     } else {
         (start, start)
     };
     let (day_start, day_end) = day_range(date, ws.zone);
-    let mut busy: Vec<_> = loaded
-        .tasks
-        .iter()
-        .filter(|(at, _)| (day_start..=day_end).contains(at))
-        .map(|&(at, length)| (at, at + length))
-        .collect();
+    let mut busy = off;
+    busy.extend(
+        loaded
+            .tasks
+            .iter()
+            .filter(|(at, _)| (day_start..=day_end).contains(at))
+            .map(|&(at, length)| (at, at + length)),
+    );
     // `CalendarEvent.occurring`, less the events that are task blocks.
     let shown = Span {
         from: day_start,
@@ -3166,7 +3183,7 @@ pub(crate) fn open_day(
         open: micros(open),
         cursor: micros(cursor),
         end: micros(end),
-        window: span(end - start),
+        window,
         busy: busy
             .into_iter()
             .map(|(s, e)| (micros(s), micros(e)))

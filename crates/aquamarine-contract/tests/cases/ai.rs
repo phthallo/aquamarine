@@ -30,6 +30,12 @@ pub const CASES: &[Case] = &[
     ),
     case("ai/runs", runs),
     case("ai/runs-forget-reply", runs_forget_reply),
+    case("ai/hours-without-ai", hours_without_ai),
+    case("ai/hours-without-ai-words", hours_without_ai_words),
+    case(
+        "ai/hours-without-ai-appointment",
+        hours_without_ai_appointment,
+    ),
     case("ai/actions", actions),
     case("ai/events-applied-in-a-row", events_in_a_row),
     case("ai/repeating-event-delete-and-undo", repeating_event_delete),
@@ -191,6 +197,10 @@ pub const CASES: &[Case] = &[
     case("ai/decision-model-test", decision_model_test),
     case("ai/suggestion-references", suggestion_references),
     case("ai/suggestions-in-prose", suggestions_in_prose),
+    case(
+        "ai/suggestions-hours-without-ai",
+        suggestions_hours_without_ai,
+    ),
     case(
         "ai/suggestions-of-collection-entries",
         suggestions_of_collection_entries,
@@ -7470,6 +7480,338 @@ pub(super) fn proposed_by(
     result
 }
 
+/// Turns on the hours without AI, 21:00 to 09:00 in Sydney.
+fn night_off(ws: &Workspace) -> Outcome {
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "timezone": "Australia/Sydney", "ai_off_start": "21:00", "ai_off_end": "09:00" } }),
+    )?
+    .ok()
+}
+
+/// How many changes a run has.
+fn changes_of(run: &Resp) -> usize {
+    run.at("/actions").as_array().map_or(0, Vec::len)
+}
+
+/// A call that puts a task or an event in the hours without AI is refused, in
+/// a chat and on a device. What doesn't take up more of them goes on, and a
+/// change proposed before the setting was turned on can be accepted.
+fn hours_without_ai(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let at = |clock: &str| json!(format!("2027-01-12T{clock}"));
+    let late = ws.create(
+        "/tasks",
+        json!({ "title": "Stretch", "scheduled_at": "2027-01-12T22:00+11:00", "duration_minutes": 30 }),
+    )?;
+    let class = ws.create(
+        "/calendar_events",
+        json!({ "title": "Choir", "starts_at": "2027-01-10T22:00+11:00", "ends_at": "2027-01-10T23:00+11:00",
+                "timezone": "Australia/Sydney", "recurrence": "FREQ=DAILY" }),
+    )?;
+    let london = ws.create(
+        "/calendar_events",
+        json!({ "title": "Call London", "starts_at": "2027-01-13T14:00+11:00", "ends_at": "2027-01-13T14:30+11:00",
+                "timezone": "Europe/London", "recurrence": "FREQ=WEEKLY" }),
+    )?;
+    let ask = json!({ "prompt": "Find time for the gym" });
+    let gym = |clock: &str| json!({ "title": "Gym", "scheduled_at": at(clock) });
+    let early = proposed_by(&ws, &[("tasks_create", gym("22:00+11:00"))], ask.clone())?;
+    let early = aquamarine_contract::id_of(early.at("/actions/0"))?;
+    night_off(&ws)?;
+    ws.post(&format!("/ai/actions/{early}/apply"), json!({}))?
+        .same("/status", json!("applied"))?;
+
+    let swim =
+        |from: &str, to: &str| json!({ "title": "Swim", "starts_at": at(from), "ends_at": at(to) });
+    for (tool, args, goes) in [
+        (
+            "tasks_create",
+            json!({ "title": "Run", "scheduled_at": at("22:00") }),
+            false,
+        ),
+        (
+            "tasks_create",
+            json!({ "title": "Run", "scheduled_at": at("20:45") }),
+            false,
+        ),
+        (
+            "tasks_create",
+            json!({ "title": "Run", "scheduled_at": at("20:30") }),
+            true,
+        ),
+        (
+            "tasks_create",
+            json!({ "title": "Row", "due_on": "2027-01-12" }),
+            true,
+        ),
+        (
+            "tasks_update",
+            json!({ "id": late, "scheduled_at": at("23:00") }),
+            false,
+        ),
+        (
+            "tasks_update",
+            json!({ "id": late, "title": "Stretch well" }),
+            true,
+        ),
+        ("events_create", swim("20:30", "21:30"), false),
+        ("events_create", swim("08:30", "09:30"), false),
+        ("events_create", swim("09:00", "21:00"), true),
+        (
+            "events_create",
+            json!({ "title": "Fair", "all_day": true, "starts_at": "2027-01-12", "ends_at": "2027-01-13" }),
+            true,
+        ),
+        // Mornings in Sydney now, and from 7:45 there in London's summer.
+        (
+            "events_update",
+            json!({ "id": london, "starts_at": "2027-01-13T09:45+11:00" }),
+            false,
+        ),
+        (
+            "events_update",
+            json!({ "id": london, "starts_at": "2027-01-13T09:45+11:00", "recurrence": "" }),
+            true,
+        ),
+        (
+            "events_update",
+            json!({ "id": class, "location": "Hall" }),
+            true,
+        ),
+        (
+            "events_update",
+            json!({ "id": class, "starts_at": "2027-01-10T21:30" }),
+            false,
+        ),
+        // One date of a series, renamed and moved.
+        (
+            "events_create",
+            json!({ "title": "Choir, last one", "series_id": class, "original_date": "2027-01-12",
+            "starts_at": at("22:00"), "ends_at": at("23:00") }),
+            true,
+        ),
+        (
+            "events_create",
+            json!({ "title": "Choir", "series_id": class, "original_date": "2027-01-13",
+            "starts_at": at("22:30"), "ends_at": at("23:30") }),
+            false,
+        ),
+    ] {
+        let run = proposed_by(&ws, &[(tool, args.clone())], ask.clone())?;
+        if (changes_of(&run) == 1) != goes {
+            return Err(format!("{tool} {args}: {}", run.at("/actions")));
+        }
+    }
+
+    // A workflow's run that a device drives, with the answer its model gets.
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
+    )?;
+    let workflow = super::workflow_notices::asking(&ws, "Planner")?;
+    let started = ws.post(
+        &format!("/workflows/{workflow}/run"),
+        json!({ "asked": true, "loop": "device" }),
+    )?;
+    started.status(201)?;
+    let run = started
+        .at("/run_id")
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let calls = json!({ "calls": [
+        { "id": "a", "name": "tasks_create", "arguments": { "title": "Plan", "scheduled_at": at("22:00") } },
+        { "id": "b", "name": "tasks_create", "arguments": { "title": "Plan", "scheduled_at": at("10:00") } },
+    ] });
+    let answered = ws.post(&format!("/ai/runs/{run}/tool_calls"), calls)?;
+    answered.same("/results/0/is_error", json!(true))?;
+    answered.same(
+        "/results/0/content",
+        json!(
+            "Nothing was changed. The person lets AI schedule nothing between 21:00 and 09:00 \
+               (Australia/Sydney), and this would be Tue 12 Jan 22:00 to 22:30. Choose a time \
+               outside that range and call again."
+        ),
+    )?;
+    answered.same("/results/1/is_error", json!(false))
+}
+
+/// A time that the member's own words give stays, in a chat, from capture and
+/// from a workflow's instructions. Other words in reach of the run don't
+/// count.
+fn hours_without_ai_words(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    night_off(&ws)?;
+    let dinner = [(
+        "events_create",
+        json!({ "title": "Dinner", "starts_at": "2027-01-12T21:00", "ends_at": "2027-01-12T22:00" }),
+    )];
+    let task = [(
+        "tasks_create",
+        json!({ "title": "Dinner", "scheduled_at": "2027-01-12T21:00" }),
+    )];
+    let capture = json!({ "capture": true });
+    for (prompt, context, calls, goes) in [
+        ("Dinner on Tuesday at 9 pm", json!({}), &dinner, true),
+        ("Dinner on Tuesday at 9", json!({}), &dinner, true),
+        ("Dinner on Tuesday at 7 pm", json!({}), &dinner, false),
+        ("Dinner on Tuesday evening", json!({}), &dinner, false),
+        ("Dinner on Tuesday at 9 pm", capture.clone(), &task, true),
+        ("Dinner on Tuesday evening", capture, &task, false),
+    ] {
+        let sent = json!({ "prompt": prompt, "context": context });
+        let run = proposed_by(&ws, calls, sent)?;
+        if (changes_of(&run) == 1) != goes {
+            return Err(format!("{prompt} {context}: {}", run.at("/actions")));
+        }
+        for made in run.at("/actions").as_array().into_iter().flatten() {
+            if made["status"] == json!("applied") {
+                let id = made["result"]["id"].as_str().unwrap_or_default();
+                ws.delete(&format!("/tasks/{id}"))?;
+            }
+        }
+    }
+
+    // The answer to a question goes with the message before it.
+    let first = proposed_by(&ws, &[], json!({ "prompt": "Dinner with Sam at 9 pm" }))?;
+    let reply = json!({ "prompt": "Tuesday", "conversation_id": first.at("/conversation_id") });
+    if changes_of(&proposed_by(&ws, &dinner, reply)?) != 1 {
+        return Err("a time from the message before was refused".into());
+    }
+
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
+    )?;
+    for (instructions, refused) in [("Plan tea at 9 pm.", false), ("Plan tea.", true)] {
+        let workflow = ws.create(
+            "/workflows",
+            json!({ "name": instructions, "instructions": instructions, "runs_on": "device", "level": "ask" }),
+        )?;
+        let started = ws.post(
+            &format!("/workflows/{workflow}/run"),
+            json!({ "asked": true, "loop": "device" }),
+        )?;
+        started.status(201)?;
+        let run = started
+            .at("/run_id")
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let calls = json!({ "calls": [{ "id": "a", "name": "tasks_create",
+            "arguments": { "title": instructions, "scheduled_at": "2027-01-12T21:00" } }] });
+        ws.post(&format!("/ai/runs/{run}/tool_calls"), calls)?
+            .same("/results/0/is_error", json!(refused))?;
+    }
+    Ok(())
+}
+
+/// An appointment in a note or on a web page that the run read keeps its true
+/// time as an event, on its day only. A task made from it doesn't, and the
+/// page's words are never the member's.
+fn hours_without_ai_appointment(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    const PAGE: &str = "<html><head><title>Night train</title></head>\
+        <body><p>Date: 12 January 2027</p><p>Departs 22:40</p></body></html>";
+    const NOTES: &str = r#"{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"{\"title\": \"Night train\", \"facts\": [\"Departs 22:40\"], \"links\": []}"}}]}"#;
+    const DONE: &str = r#"{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Done."}}]}"#;
+    let turn = |name: &str, args: Value| {
+        json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls",
+            "message": { "role": "assistant", "content": null, "tool_calls": [
+                { "id": name, "type": "function", "function": { "name": name, "arguments": args.to_string() } }] } }] })
+        .to_string()
+    };
+    let event = |from: &str, to: &str| {
+        let (starts_at, ends_at) = (format!("2027-01-{from}"), format!("2027-01-{to}"));
+        (
+            "events_create",
+            json!({ "title": "Train", "starts_at": starts_at, "ends_at": ends_at }),
+        )
+    };
+    let ws = enabled(env)?;
+    night_off(&ws)?;
+    let cases = [
+        (event("12T22:40", "12T23:40"), true),
+        (event("13T22:40", "13T23:40"), false),
+        (event("12T21:40", "12T22:40"), false),
+        (
+            (
+                "tasks_create",
+                json!({ "title": "Train", "scheduled_at": "2027-01-12T22:40" }),
+            ),
+            false,
+        ),
+    ];
+    let note = ws.create(
+        "/pages",
+        json!({ "title": "Trip", "body": "Train on 12 January 2027, departs 22:40" }),
+    )?;
+    for ((tool, args), goes) in cases.clone() {
+        let sent = json!({ "prompt": "Add this to my calendar", "context": { "page_id": note } });
+        let run = proposed_by(&ws, &[(tool, args.clone())], sent)?;
+        if (changes_of(&run) == 1) != goes {
+            return Err(format!(
+                "from a note, {tool} {args}: {}",
+                run.at("/actions")
+            ));
+        }
+    }
+
+    for ((tool, args), goes) in cases {
+        let port = free_port()?;
+        let page = format!("http://127.0.0.1:{port}/train");
+        let (fetch, make) = (
+            turn("web_fetch", json!({ "url": page })),
+            turn(tool, args.clone()),
+        );
+        let stop = Arc::new(AtomicBool::new(false));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let listener = listen_raw(port, requests, stop.clone(), move |request, _| {
+            let (kind, body) = if request.head.starts_with("GET ") {
+                ("text/html; charset=utf-8", PAGE)
+            } else if !request.body.contains("\"tools\"") {
+                ("application/json", NOTES)
+            } else if request.body.contains(r#""tool_call_id":"web_fetch""#) {
+                let made = request.body.contains(r#""tool_call_id":"events_create""#)
+                    || request.body.contains(r#""tool_call_id":"tasks_create""#);
+                ("application/json", if made { DONE } else { make.as_str() })
+            } else {
+                ("application/json", fetch.as_str())
+            };
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        })?;
+        let result = (|| {
+            let provider = ws.create(
+                "/ai/providers",
+                json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+            )?;
+            let sent =
+                json!({ "prompt": format!("{page} add this"), "context": { "capture": true } });
+            let started = ws.post("/ai/runs", sent)?;
+            let run = finished(&ws, &aquamarine_contract::id_of(&started.body)?)?;
+            ws.delete(&format!("/ai/providers/{provider}"))?;
+            run.same("/status", json!("done"))?;
+            if (changes_of(&run) == 1) != goes {
+                return Err(format!(
+                    "from a page, {tool} {args}: {}",
+                    run.at("/actions")
+                ));
+            }
+            Ok(())
+        })();
+        stop.store(true, Ordering::Relaxed);
+        let _ = listener.join();
+        result?;
+    }
+    Ok(())
+}
+
 /// The context of a question asked on a calendar shown in Sydney's zone.
 fn on_a_sydney_calendar() -> Value {
     json!({ "screen": "calendar", "timezone": "Australia/Sydney" })
@@ -9805,6 +10147,93 @@ const PROPOSALS: &str = r#"{"content":[{"type":"text","text":"{\"suggestions\":[
 /// `PROPOSALS` for a note the app described: the task's owner out of
 /// range, the person's left out, and a padded label over 60 characters.
 const NOTE_PROPOSALS: &str = r#"{"content":[{"type":"text","text":"{\"note_kind\":\"  Tabletop RPG session notes for the long-running Curse of Strahd campaign\",\"suggestions\":[{\"paragraph\":\"1\",\"quote\":\"Call Sam about the lease\",\"kind\":\"task\",\"title\":\"Call Sam about the lease\",\"due_on\":\"2026-12-01\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.8,\"owner\":1.7},{\"paragraph\":\"1\",\"quote\":\"Sam\",\"kind\":\"person\",\"title\":\"\",\"due_on\":\"\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"Sam\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.7}]}"}],"stop_reason":"end_turn"}"#;
+
+/// A time that the model gave a suggestion in the hours without AI goes when
+/// the note's words don't give it: a task keeps its day, and an event's start
+/// is left for the member to fill in.
+fn suggestions_hours_without_ai(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let ws = enabled(env)?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "ai_off_start": "21:00", "ai_off_end": "09:00" } }),
+    )?
+    .ok()?;
+    let day = "2027-01-12";
+    for (kind, text, times, kept, blanks) in [
+        (
+            "task",
+            "Call Sam on 12 January 2027",
+            json!({ "scheduled_at": format!("{day}T22:00") }),
+            json!({ "due_on": day }),
+            json!([]),
+        ),
+        (
+            "task",
+            "Call Sam on 12 January 2027 10pm",
+            json!({ "scheduled_at": format!("{day}T22:00") }),
+            json!({ "scheduled_at": format!("{day}T22:00") }),
+            json!(["due_on"]),
+        ),
+        (
+            "event",
+            "Dinner with Sam on 12 January 2027",
+            json!({ "starts_at": format!("{day}T20:30"), "ends_at": format!("{day}T22:00") }),
+            json!({}),
+            json!(["starts_at"]),
+        ),
+        (
+            "event",
+            "Dinner with Sam on 12 January 2027",
+            json!({ "starts_at": format!("{day}T19:00") }),
+            json!({ "starts_at": format!("{day}T19:00") }),
+            json!([]),
+        ),
+    ] {
+        let mut proposal = json!({ "paragraph": "1", "quote": text, "kind": kind, "title": "Sam", "due_on": "",
+            "scheduled_at": "", "starts_at": "", "ends_at": "", "name": "", "url": "",
+            "date_words": "12 January 2027", "blanks": [], "confidence": 0.8 });
+        for (key, at) in times.as_object().into_iter().flatten() {
+            proposal[key] = at.clone();
+        }
+        let answer = json!({ "suggestions": [proposal] }).to_string();
+        let answer =
+            json!({ "content": [{ "type": "text", "text": answer }], "stop_reason": "end_turn" });
+        let answer: &'static str = Box::leak(answer.to_string().into_boxed_str());
+        let port = free_port()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let listener = listen_with(port, requests, stop.clone(), move |request, _| {
+            let labels = request.body.contains(r#""model":"claude-haiku-5-5""#);
+            (200, if labels { LABELS } else { answer })
+        })?;
+        let read = (|| {
+            let provider = ws.create(
+                "/ai/providers",
+                json!({ "name": "Claude", "kind": "anthropic", "base_url": format!("http://127.0.0.1:{port}"), "model": "claude-contract", "api_key": "sk-contract-4444" }),
+            )?;
+            let read = ws.post(
+                "/ai/suggestions",
+                json!({ "page_id": null, "paragraphs": [{ "id": "p1", "text": text, "hash": "a" }], "known": [] }),
+            )?;
+            ws.delete(&format!("/ai/providers/{provider}"))?;
+            Ok::<Resp, String>(read)
+        })();
+        stop.store(true, Ordering::Relaxed);
+        let _ = listener.join();
+        let read = read?;
+        let mut fields = read.at("/suggestions/0/fields").clone();
+        if let Some(fields) = fields.as_object_mut() {
+            fields.remove("title");
+        }
+        if fields != kept || read.at("/suggestions/0/blanks") != &blanks {
+            return Err(format!("{text}, {times}: {}", read.body));
+        }
+    }
+    Ok(())
+}
 
 /// Paragraphs go to the cheap model first and only the flagged one reaches
 /// the user's model. A guessed date becomes a blank, a low-confidence

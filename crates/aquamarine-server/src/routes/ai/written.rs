@@ -61,6 +61,43 @@ impl Written {
         Ok(Self(texts))
     }
 
+    /// What the person asked for, newest first, to read the times they gave:
+    /// the messages of a conversation, those from capture and those a button
+    /// sent among them, or as one text the instructions of a workflow and
+    /// `ask`, the words it was asked in place. An extension wrote its
+    /// workflow's instructions, not the person.
+    pub(super) async fn asked_for(
+        conn: &mut PgConnection,
+        user: Uuid,
+        (conversation, workflow): (Uuid, Option<Uuid>),
+        until: NaiveDateTime,
+        ask: Option<&str>,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        let Some(workflow) = workflow else {
+            return sqlx::query_scalar(
+                "SELECT prompt FROM ai_runs WHERE conversation_id = $1 AND user_id = $2 \
+                 AND created_at <= $3 AND workflow_id IS NULL AND NOT context ? 'unattended' \
+                 ORDER BY created_at DESC, id DESC",
+            )
+            .bind(conversation)
+            .bind(user)
+            .bind(until)
+            .fetch_all(conn)
+            .await;
+        };
+        let theirs: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM workflows WHERE id = $1 AND extension_id IS NULL)",
+        )
+        .bind(workflow)
+        .fetch_one(&mut *conn)
+        .await?;
+        let mut texts: Vec<String> = ask.map(str::to_string).into_iter().collect();
+        if theirs {
+            texts.extend(Self::by_workflow(conn, workflow).await?.0);
+        }
+        Ok(vec![texts.join("\n")])
+    }
+
     /// The link in the text, in full or without its scheme, that leads where
     /// `url` does. Only this one may be requested: `url` can hold more than
     /// it, in a `..` part that parsing removes or after `#`.

@@ -74,6 +74,8 @@ The rules, per request:
 
 The work window is the "Work start" and "Work end" preferences in the workspace time zone (09:00 to 17:00 unless changed). Only the days in the preference "Work days" are planned: a Saturday is skipped unless it is a work day.
 
+The hours that the member set in "AI doesn't schedule between" ([preferences](../settings/preferences.md)) are left out of the window. At its start or end they make it shorter: with 21:00 to 11:00, planning starts at 11:00. Inside it they count as busy time, so the next task starts 5 minutes after them. When they cover the whole window, each task is left out with "no free gap that long". In a shared workspace they are those of the member who plans.
+
 Each placed task is a task change like any other. Connected calendars and task services are updated and any task webhooks fire ([integrations](../external/integrations.md)).
 
 ## Modifiers
@@ -168,7 +170,7 @@ Saving sends the kept times in one request; the server checks each again in one 
 
 - Replan kept tests: contract case `tasks/autoplan-replan` (seven days with two full, a time taken before saving); the scheduler's scenario "with overdue_later, an overdue task lands on day 3, a task due tomorrow never later"; `multi_select.test.tsx` "replans slipped tasks over seven days with the day in each row, skips snoozed and blocked ones, leaves what doesn't fit, keeps due dates, and undoes the times" and "puts a task left for later on Someday from the sheet".
 
-- Kept tests: contract cases `tasks/autoplan`, `tasks/autoplan-preview`, `tasks/autoplan-apply-times`, `tasks/autoplan-limits`, `tasks/autoplan-skips-snoozed-and-blocked`, `tasks/autoplan-estimates`, `tasks/autoplan-realistic`, `tasks/autoplan-after-blocker` and `tasks/autoplan-blocker-first`; the scheduler's scenario table in `cargo test -p aquamarine-core schedule` (a full day, a blocker chain, due dates, missing estimates, a weekend, a clock change, a task too long for any day); `autoplan.test.tsx` for the dialog and the Calendar. No kept test covers the offline state.
+- Kept tests: contract cases `tasks/autoplan`, `tasks/autoplan-hours-without-ai`, `tasks/autoplan-preview`, `tasks/autoplan-apply-times`, `tasks/autoplan-limits`, `tasks/autoplan-skips-snoozed-and-blocked`, `tasks/autoplan-estimates`, `tasks/autoplan-realistic`, `tasks/autoplan-after-blocker` and `tasks/autoplan-blocker-first`; the scheduler's scenario table in `cargo test -p aquamarine-core schedule` (a full day, a blocker chain, due dates, missing estimates, a weekend, a clock change, a task too long for any day); `autoplan.test.tsx` for the dialog and the Calendar. No kept test covers the offline state.
 - Why one set of changes in the dialog: Replan and the AI's proposals already decide changes this way, so Autoplan uses the same card and the same words instead of its own checkbox list and "Add N blocks" button. The Calendar keeps its dashed blocks, because there the blocks are seen in place on the grid.
 - The scheduler can also place a task after a blocker planned in the same run. The route does not use that yet: a task whose open blocker has no time is still left out, as `tasks/autoplan-skips-snoozed-and-blocked` requires.
 

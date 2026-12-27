@@ -51,6 +51,8 @@ First up: Call Sam
 
 "Slipped" names the tasks with no time that were left, and is there only when there are some. "First up" is the first task already timed for tomorrow, else the first task moved. Task titles are escaped so nothing in them links, tags or formats.
 
+A task whose time would be in the member's [hours without AI](../ai/proposed-actions.md#hours-without-ai) stays where it is, and the note doesn't name it. Week defender and Study's sessions look for time outside those hours.
+
 Close-out starts on Ask, so the moves and the note wait as one set in Needs you. On Auto they are saved, each with its receipt and Undo. A task edited in the last 5 minutes is held until it goes idle (edit etiquette). Where notes are end-to-end encrypted, the note waits for one of the member's devices.
 
 ## Commitment catcher

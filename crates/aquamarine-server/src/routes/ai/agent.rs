@@ -33,6 +33,7 @@ use super::blocks::{
     self, JOURNAL_NOTE, NOT_JOURNAL, SHOW_RECORDS, START_WORKFLOW, SUGGEST_ACTIONS, SUGGEST_FILING,
 };
 use super::browser::suggest;
+use super::clock_words::{self, ReadTimes};
 use super::existing_records::Waiting;
 use super::moved_dates;
 use super::providers::{
@@ -51,6 +52,7 @@ use super::{
     actions, ask, executor, existing_records, extension_tools, fixed_step, left_off, mail,
     meeting_notes, relied, same_section, servers, sign_in_offer, step, whats_new, workspace,
 };
+use crate::ai_hours::Hours;
 use crate::auth::Account;
 use crate::params;
 use crate::preferences;
@@ -4199,6 +4201,8 @@ async fn handle(
                 Err(message) => return Ok(result(&call.id, message, true)),
             };
             tools.read_outside(Outside::of(tool));
+            let text = format!("{}\n{}", read.header, read.text);
+            keep_read_times(&mut *pool.acquire().await?, ws, run, &text).await?;
             if read.text.is_empty() {
                 return Ok(result(&call.id, read.header, false));
             }
@@ -4238,6 +4242,7 @@ async fn handle(
             return Ok(result(&call.id, text, error));
         }
         tools.read_outside(Outside::of(tool));
+        keep_read_times(conn, ws, run, &text).await?;
         // Another service's answer keeps its ids and fields for the calls
         // that follow, so it is cleaned and quoted but not read into notes.
         if tool.server.is_some() {
@@ -4369,6 +4374,9 @@ async fn handle(
     let shown = run.context.contains_key("timezone");
     toolbox::whole_days(tool, &mut args, ws.zone);
     keep_zone(conn, ws, shown, tool, &mut args).await?;
+    if let Some(refused) = in_off_hours(conn, ws, run, &seen.notes, tool, &input, &args).await? {
+        return Ok(result(&call.id, refused, true));
+    }
     // Every model's tool call, on the server or sent by a device or runner,
     // passes here. A workflow's fixed step does not: its text is the
     // owner's own.
@@ -5140,6 +5148,101 @@ pub(super) async fn keep_zone(
         _ => {}
     }
     Ok(())
+}
+
+/// Keeps the times that a text from outside gives on the run's row, where the
+/// next message of the conversation and a device's next request find them.
+async fn keep_read_times(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    run: &Run,
+    text: &str,
+) -> Result<(), sqlx::Error> {
+    if Hours::of_member(conn, run.account_id, run.user_id)
+        .await?
+        .is_none()
+    {
+        return Ok(());
+    }
+    let times = ReadTimes::of(text, ws);
+    if !times.any() {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE ai_runs SET context = jsonb_set(context, ARRAY[$2], \
+         COALESCE(context->$2, '[]'::jsonb) || jsonb_build_array($3::jsonb)) WHERE id = $1",
+    )
+    .bind(run.id)
+    .bind(ReadTimes::KEY)
+    .bind(json!(times))
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Why the call puts a task or an event where the member's "AI doesn't
+/// schedule between" refuses it. A time that the member gave stays, and so
+/// does the time of an event that a text the run read gives.
+async fn in_off_hours(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    run: &Run,
+    notes: &NoteReads,
+    tool: &toolbox::Tool,
+    input: &Value,
+    args: &Map<String, Value>,
+) -> Result<Option<String>, sqlx::Error> {
+    let Some(hours) = Hours::of_member(conn, run.account_id, run.user_id).await? else {
+        return Ok(None);
+    };
+    let Some((times, placed)) = clock_words::inside(conn, ws, &hours, tool, args).await? else {
+        return Ok(None);
+    };
+    let ask = run.context.get("in_place").and_then(|p| p["ask"].as_str());
+    let from = (run.conversation_id, run.workflow_id);
+    let said = Written::asked_for(conn, run.user_id, from, run.created_at, ask).await?;
+    if placed.said_in(ws, hours.zone, input, &said) {
+        return Ok(None);
+    }
+    if tool.name.starts_with("events_") {
+        let mut read: Vec<ReadTimes> = sqlx::query_scalar::<_, Value>(
+            "SELECT context->$3 FROM ai_runs \
+             WHERE conversation_id = $1 AND user_id = $2 AND context ? $3",
+        )
+        .bind(run.conversation_id)
+        .bind(run.user_id)
+        .bind(ReadTimes::KEY)
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .filter_map(|kept| serde_json::from_value::<Vec<ReadTimes>>(kept).ok())
+        .flatten()
+        .collect();
+        // What started the run, the words selected, and the notes it has.
+        let selection = run.context.get("selection").and_then(Value::as_str);
+        read.extend(
+            [Some(run.prompt.as_str()), selection]
+                .into_iter()
+                .flatten()
+                .map(|text| ReadTimes::of(text, ws)),
+        );
+        let mut pages = context_ids(&run.context, "page_ids");
+        pages.extend(open_page_id(&run.context));
+        pages.extend(notes.0.keys().filter_map(|id| Uuid::parse_str(id).ok()));
+        let bodies: Vec<String> = sqlx::query_scalar(
+            "SELECT body FROM pages WHERE account_id = $1 AND id = ANY($2) \
+             AND body IS NOT NULL AND ciphertext IS NULL",
+        )
+        .bind(run.account_id)
+        .bind(&pages)
+        .fetch_all(&mut *conn)
+        .await?;
+        read.extend(bodies.iter().map(|body| ReadTimes::of(body, ws)));
+        if placed.read_in(ws, hours.zone, input, &read) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(hours.refusal(times)))
 }
 
 /// Writes the times of an `events_update` as days when the event is all day

@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::executor::{self, Failure};
 use super::toolbox::{self, Tool, Toolbox, Wrong};
 use super::workspace::versions;
-use super::{actions, agent, servers, whats_new};
+use super::{actions, agent, clock_words, servers, whats_new};
 use crate::queue::boxed;
 use crate::routes::tasks::Ws;
 use crate::webhooks::Events;
@@ -783,7 +783,7 @@ pub(super) async fn record(
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn record_as(
     pool: &PgPool,
-    conn: sqlx::pool::PoolConnection<sqlx::Postgres>,
+    mut conn: sqlx::pool::PoolConnection<sqlx::Postgres>,
     by: (Uuid, Uuid, Uuid),
     tool: &Tool,
     args: Map<String, Value>,
@@ -791,6 +791,10 @@ pub(super) async fn record_as(
     ws: &Ws,
     summary: Option<String>,
 ) -> Result<Result<String, String>, ApiError> {
+    // The pass chose the time, unlike a step whose owner wrote it in the form.
+    if let Some(refused) = clock_words::refused(&mut conn, ws, by.1, tool, &args).await? {
+        return Ok(Err(refused));
+    }
     record_held(pool, conn, by, tool, args, saves, ws, summary, None, true).await
 }
 

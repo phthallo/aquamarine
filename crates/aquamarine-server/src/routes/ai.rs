@@ -20,6 +20,7 @@ pub mod browser;
 mod catalog;
 pub(crate) mod change_titles;
 mod checks;
+mod clock_words;
 mod context;
 mod decision;
 pub mod endpoint;

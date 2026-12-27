@@ -15,7 +15,7 @@ import { desktopKeys, inTauri } from "../platform";
 import { askForAlerts } from "../push_state";
 import { DeviceNotifications } from "./settings/device_notifications";
 import { TOKENS } from "../theme";
-import { ManagersOnly, Pref, PrefRow } from "./settings/prefs";
+import { ManagersOnly, Pref, prefField, PrefRow } from "./settings/prefs";
 import { Members } from "./settings/members";
 import { Devices, McpAccess } from "./settings/devices";
 import { Runners } from "./settings/runners";
@@ -201,6 +201,13 @@ function Workday(props: { store: Store }) {
         <PrefRow store={props.store} name="default_task_minutes" />
       </ManagersOnly>
       {/* Each member's own: outside the managers' fieldset. */}
+      <Row label={prefField("ai_off_start").label} for="pref-ai_off_start">
+        <div class="row">
+          <Pref store={props.store} name="ai_off_start" label="From" />
+          <span class="muted">and</span>
+          <Pref store={props.store} name="ai_off_end" label="Until" />
+        </div>
+      </Row>
       <PrefRow store={props.store} name="focus_floor_hours" />
       <PrefRow store={props.store} name="ask_task_actuals" />
     </div>

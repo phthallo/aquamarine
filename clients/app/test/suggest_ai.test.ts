@@ -9,7 +9,7 @@ import { datePhrases } from "../src/date_phrases";
 import { fromMarkdown } from "../src/editor/markdown_doc";
 import { richBlocks } from "../src/editor/suggest_rich";
 import { maskText } from "../src/suggestions";
-import { updateProposal } from "../src/screens/suggest_records";
+import { eventStart, updateProposal } from "../src/screens/suggest_records";
 import { AiSuggester, CHECK_PAUSE_MS, PAUSE_MS, SENTENCE_PAUSE_MS } from "../src/ai_suggest";
 import { ApiError } from "../src/api";
 import { answerStore, type AnswerStore } from "../src/ai_answers";
@@ -272,6 +272,17 @@ describe("same as", () => {
     expect(localSameAs([review], "2026-11-10", "the review last week")).toBeNull();
     expect(localSameAs([review], null, "our weekly review")?.record.id).toBe("e1");
     expect(localSameAs([review], "2026-11-09", "the meeting")).toBeNull();
+  });
+});
+
+describe("an event with a day and no time", () => {
+  it.each([
+    ["09:00", "", "", "09:00"], ["09:00", "21:00", "", "09:00"], ["09:00", "09:00", "09:00", "09:00"],
+    ["09:00", "21:00", "09:00", "09:00"], ["09:00", "21:00", "11:30", "11:30"], ["09:00", "09:30", "10:00", "10:00"],
+    ["09:00", "10:00", "12:00", "09:00"], ["23:30", "00:00", "07:00", "07:00"]
+  ])("with work from %s and no AI from %s until %s starts at %s", (work, from, until, start) => {
+    const prefs: Record<string, string> = { work_start: work, ai_off_start: from, ai_off_end: until };
+    expect(eventStart({ pref: (name: string) => prefs[name] } as unknown as Store)).toBe(start);
   });
 });
 

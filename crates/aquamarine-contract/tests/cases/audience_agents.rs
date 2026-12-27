@@ -286,6 +286,11 @@ fn study_sessions(env: &Env) -> Outcome {
         json!({ "title": "Study for Final (2/2)", "due_on": day(6).to_string(),
             "scheduled_at": format!("{}T10:00", day(3)), "record_refs": [study_ref] }),
     )?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "ai_off_start": "21:00", "ai_off_end": "11:00" } }),
+    )?
+    .ok()?;
     let workflow = pass(&ws, "Study sessions", "book_study_sessions")?;
     run(&ws, &workflow)?;
     let offers = waiting(&ws, "tasks_update")?;
@@ -302,9 +307,12 @@ fn study_sessions(env: &Env) -> Outcome {
     if offers.iter().any(|o| {
         o["arguments"]["scheduled_at"]
             .as_str()
-            .is_none_or(str::is_empty)
+            .and_then(|at| at.get(11..16))
+            .is_none_or(|at| at < "11:00")
     }) {
-        return Err(format!("a session has no time: {offers:?}"));
+        return Err(format!(
+            "a session has no time or one before 11:00: {offers:?}"
+        ));
     }
     stays_dismissed(env, &ws, &workflow, &offers[0])
 }

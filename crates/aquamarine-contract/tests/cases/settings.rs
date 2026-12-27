@@ -723,6 +723,14 @@ fn preferences_per_member(env: &Env) -> Outcome {
     let ana_me = env.call("GET", "/me", Some(&ana_token), Some(&account), Body::None)?;
     ana_me.same("/account/preferences/work_start", json!("08:00"))?;
     ana_me.same("/account/preferences/font", json!("sans"))?;
+    // The hours without AI: each member's own, saved a field at a time.
+    let hours = |key: &str, at: &str| ws.patch("/me", json!({ "preferences": { key: at } }));
+    hours("ai_off_start", "21:00")?.status(200)?;
+    hours("ai_off_end", "21:00")?.refused(422, "Choose two different times")?;
+    hours("ai_off_end", "9 am")?.refused(422, "Ai off end is invalid")?;
+    hours("ai_off_end", "09:00")?.same("/account/preferences/ai_off_end", json!("09:00"))?;
+    let ana_me = env.call("GET", "/me", Some(&ana_token), Some(&account), Body::None)?;
+    ana_me.same("/account/preferences/ai_off_start", json!(""))?;
     ana_me.same("/account/preferences/theme", json!("dark"))
 }
 
