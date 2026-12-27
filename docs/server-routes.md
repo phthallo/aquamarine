@@ -1644,6 +1644,12 @@ Cases: `auth/session-code-mails-the-code`,
 - [x] `MemberQuestionsDueJob`, each hour (new in Rust), which queues a
   `MemberQuestionJob` for each member who may be asked a question about them;
   at most two of these run at once, so that other jobs keep a worker
+- [x] `MemoryTidyDueJob`, each hour (new in Rust), which queues a
+  `MemoryTidyJob` for each member with "Memory tidy-ups" on, from 02:00 to
+  08:00 at their place; these count toward the same two at once. A change it
+  proposes has `memory: {note}` in `GET /needs` and `/ai/actions`: the newer
+  note's `{id, title}`, or null for a repeated line. Accepting one whose line
+  or note changed answers 409, and the change is `replaced`
 
 Files: `queue.rs` (worker and scheduler), `jobs.rs` (job names and
 dispatch, `SessionCleanupJob`), `mailer.rs`, `reports.rs` (the report data

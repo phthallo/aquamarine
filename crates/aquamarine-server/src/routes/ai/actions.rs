@@ -22,7 +22,7 @@ use super::moved_dates::{self, SHOWN};
 use super::workspace::{
     self, SEALED_EVENT_FIELDS, SealedEvent, SealedFolder, SealedPage, versions,
 };
-use super::{agent, fixed_step, merges, require_ai_enabled, toolbox, whats_new};
+use super::{agent, fixed_step, memory_tidy, merges, require_ai_enabled, toolbox, whats_new};
 use crate::auth::{self, Controller, Ctx, Rule};
 use crate::changes::{Maker, Writer};
 use crate::params::{self, Params};
@@ -73,7 +73,7 @@ fn columns() -> String {
         "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
          a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
          a.page_updated_at, a.suggested, a.burst_id, a.read_on_device, a.wait_reason, a.depends_on, \
-         a.send_started_at, a.moved_with, a.goal, {} AS moves, s.name AS server_name, s.preset AS server_preset, \
+         a.send_started_at, a.moved_with, a.goal, a.memory, {} AS moves, s.name AS server_name, s.preset AS server_preset, \
          s.url AS server_url, (SELECT w.name FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
          (SELECT r.prompt FROM ai_runs r WHERE r.id = a.ai_run_id AND r.context ? '{}') AS booking, \
@@ -169,6 +169,8 @@ pub(super) struct Action {
     pub(super) saved_by_run: bool,
     /// The goal it is suggested for (`goal_keeper.rs`).
     pub(super) goal: Option<Value>,
+    /// What a change to the Memory note is suggested from (`memory_tidy.rs`).
+    pub(super) memory: Option<Value>,
 }
 
 impl Action {
@@ -280,6 +282,11 @@ impl Action {
         }
         if let Some(goal) = &self.goal {
             out["goal"] = json!({ "id": goal["id"], "reason": goal["reason"] });
+        }
+        if let Some(memory) = &self.memory {
+            let note = memory["note"].is_string();
+            let note = note.then(|| json!({ "id": memory["note"], "title": memory["title"] }));
+            out["memory"] = json!({ "note": note });
         }
         if let Some(at) = self.page_updated_at.filter(|_| self.read_on_device) {
             out["read_updated_at"] = json!(time::json(at, zone));
@@ -1140,6 +1147,14 @@ async fn decide_half<C: Controller>(
         && let Some((_, sends)) = action.sends()
     {
         return Ok(Outcome::Refused(reply::FROM_ITS_CARD.of(sends).into()));
+    }
+    if matches!(step, Step::Apply { .. })
+        && proposed
+        && memory_tidy::taken_back(conn, ctx.account.id, action).await?
+    {
+        set_status(conn, action.id, ActionStatus::Replaced).await?;
+        let body = reload(conn, action.id).await?.json(ctx.zone);
+        return Ok(Outcome::Kept(NOTE_READ_STALE.into(), body));
     }
     if matches!(step, Step::Apply { .. })
         && proposed
@@ -2375,6 +2390,9 @@ async fn reopen_action(
     let goal = (action.goal.as_ref(), &action.arguments);
     let whose = (account, action.user_id);
     if let Some(why) = goal_keeper::stays_dismissed(conn, whose, zone, goal).await? {
+        return Err(Failure::Refused(why.into()));
+    }
+    if let Some(why) = memory_tidy::stays_dismissed(conn, account, action).await? {
         return Err(Failure::Refused(why.into()));
     }
     set_status(conn, action.id, ActionStatus::Proposed).await?;

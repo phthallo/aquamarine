@@ -2468,6 +2468,9 @@ async fn result(
             };
             let body = if name == in_place::INSERT_AFTER {
                 in_place::insert_after(&old, &text(args, "after"), &text(args, "text"))
+            } else if args.contains_key(super::memory_tidy::REMOVE) {
+                aquamarine_core::memory::without_last(&old, &text(args, "line"))
+                    .ok_or("The line is no longer in the note.")
             } else {
                 super::rule_passes::replace_line(&old, &text(args, "line"), &text(args, "text"))
             }

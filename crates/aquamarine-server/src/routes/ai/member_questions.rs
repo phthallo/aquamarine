@@ -230,12 +230,12 @@ impl Pace<'_> {
 
 /// A member who has AI on and a model, in a workspace whose notes the server
 /// can read. Where it can't, it can't tell what the member wrote already.
-struct Member {
-    account: Uuid,
-    user: Uuid,
-    preferences: Value,
-    zone: Tz,
-    alone: bool,
+pub(super) struct Member {
+    pub(super) account: Uuid,
+    pub(super) user: Uuid,
+    pub(super) preferences: Value,
+    pub(super) zone: Tz,
+    pub(super) alone: bool,
     checked_on: Option<NaiveDate>,
     joined: NaiveDateTime,
 }
@@ -285,7 +285,7 @@ impl Member {
 }
 
 /// The members who can be asked, all of them or `user` in `account`.
-async fn members(
+pub(super) async fn members(
     conn: &mut PgConnection,
     one: Option<(Uuid, Uuid)>,
 ) -> Result<Vec<Member>, sqlx::Error> {
@@ -513,7 +513,7 @@ struct NoteRow {
 
 /// Whether member `$2` made the row `x.id` themselves, and neither another
 /// member, a service, another app nor a run that read outside text changed it.
-const OWN: &str = "EXISTS (SELECT 1 FROM changes c JOIN users me ON me.id = $2 \
+pub(super) const OWN: &str = "EXISTS (SELECT 1 FROM changes c JOIN users me ON me.id = $2 \
        WHERE c.account_id = $1 AND c.record_id = x.id AND c.origin IS NULL \
        AND c.writer_identity_id = me.identity_id) \
      AND NOT EXISTS (SELECT 1 FROM changes c JOIN users me ON me.id = $2 \
@@ -524,7 +524,7 @@ const OWN: &str = "EXISTS (SELECT 1 FROM changes c JOIN users me ON me.id = $2 \
 
 /// Whether the page `x` is no agent's memory note. These are read once, not
 /// once a page.
-const NO_AGENTS_MEMORY: &str =
+pub(super) const NO_AGENTS_MEMORY: &str =
     "x.id NOT IN (SELECT memory_page_id FROM users WHERE memory_page_id IS NOT NULL)";
 
 /// The member's own recent notes, newest first.
@@ -888,7 +888,7 @@ const SENSITIVE_WORDS: &str = "sex gay queer hiv died dead death dying money ren
 const SENSITIVE_PARTS: &str = "病院 病気 癌 がん検診 乳がん 肺がん 胃がん 治療 手術 診断 うつ病 妊娠 \
     流産 葬式 葬儀 お通夜 死亡 死去 亡くな 自殺 離婚 借金 給料 年収 ローン 宗教 教会 選挙 政治 パスワード 暗証番号 内緒 秘密";
 
-fn sensitive(text: &str) -> bool {
+pub(super) fn sensitive(text: &str) -> bool {
     let text = text.to_lowercase();
     SENSITIVE_PARTS
         .split_whitespace()
@@ -948,7 +948,7 @@ fn secret(line: &str) -> bool {
 
 /// `text` without the lines that look like a secret or have a word for one,
 /// and without the line after such a word at the end of its line.
-fn without_secrets(text: &str) -> String {
+pub(super) fn without_secrets(text: &str) -> String {
     let mut follows = false;
     let kept = text.lines().filter(|line| {
         // A blank line or a fence can stand between the word and the secret.
@@ -967,7 +967,7 @@ fn without_secrets(text: &str) -> String {
     kept.collect::<Vec<_>>().join("\n")
 }
 
-fn cut(text: &str, chars: usize) -> String {
+pub(super) fn cut(text: &str, chars: usize) -> String {
     if text.chars().count() <= chars {
         return text.to_string();
     }
@@ -975,7 +975,7 @@ fn cut(text: &str, chars: usize) -> String {
     format!("{}…", kept.trim_end())
 }
 
-fn one_line(text: &str) -> String {
+pub(super) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -1389,7 +1389,11 @@ pub(crate) async fn forget_text(conn: &mut PgConnection, account: Uuid) -> Resul
 }
 
 /// Has the member's devices ask for what waits again.
-async fn tell(conn: &mut PgConnection, account: Uuid, user: Uuid) -> Result<(), sqlx::Error> {
+pub(super) async fn tell(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_notify($1, $2)")
         .bind(live::CHANNEL)
         .bind(json!({ "kind": "needs", "account": account, "user": user }).to_string())

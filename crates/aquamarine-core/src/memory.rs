@@ -535,6 +535,176 @@ fn always_of(sections: &[Section]) -> Always {
     }
 }
 
+/// A line that can be taken out or reworded by itself: no heading, code,
+/// quote, table or checkbox, no part of a wrapped paragraph, and nothing under
+/// it that belongs to it.
+pub struct Line<'a> {
+    /// As the note has it, without its line ending.
+    pub text: &'a str,
+    /// Without its list mark.
+    pub said: String,
+    /// The headings above it.
+    pub path: Vec<&'a str>,
+    /// For a list item, the text its list stands under and the items it is
+    /// nested in.
+    pub under: Vec<&'a str>,
+    at: usize,
+}
+
+/// How long a line of a wrapped paragraph is at least.
+const WRAPPED: usize = 50;
+/// The words of a line that says the same under any heading.
+const FULL_WORDS: usize = 5;
+
+/// The lines of `note` that can be changed one by one, in its order.
+pub fn lines(note: &str) -> Vec<Line<'_>> {
+    let lines: Vec<&str> = note.lines().collect();
+    let code = code_lines(&lines);
+    let heads = headings(&lines);
+    let from = crate::markdown::scan::frontmatter_len(note).unwrap_or(0);
+    let from = note[..from].lines().count();
+    let indent = |at: usize| lines[at].len() - lines[at].trim_start().len();
+    let blank = |at: usize| lines[at].trim().is_empty();
+    let head = |at: usize| heads.iter().any(|(line, ..)| *line == at);
+    let plain_text =
+        |at: usize| !code[at] && !blank(at) && !head(at) && marker(lines[at]).is_none();
+    // Whether the text of line `at` goes on in the next one.
+    let goes_on = |at: usize| {
+        let text = lines[at].trim_end();
+        at + 1 < lines.len()
+            && !code[at]
+            && !blank(at)
+            && !head(at)
+            && plain_text(at + 1)
+            && (marker(lines[at]).is_some()
+                || length(text) >= WRAPPED && !text.ends_with(['.', '!', '?', ':', ';']))
+    };
+    let mut out = Vec::new();
+    let mut above: Vec<(usize, &str)> = Vec::new();
+    let mut lead = None;
+    let mut items: Vec<(usize, &str)> = Vec::new();
+    for at in from..lines.len() {
+        if let Some((_, level, title)) = heads.iter().find(|(line, ..)| *line == at) {
+            above.retain(|(other, _)| other < level);
+            above.push((*level, title));
+            (lead, items) = (None, Vec::new());
+            continue;
+        }
+        if code[at] || blank(at) {
+            lead = lead.filter(|text: &&str| text.trim_end().ends_with(':'));
+            continue;
+        }
+        let text = lines[at];
+        let item = marker(text).is_some();
+        let mut under = Vec::new();
+        if item {
+            items.retain(|(other, _)| *other < indent(at));
+            under.extend(lead);
+            under.extend(items.iter().map(|(_, text)| *text));
+            items.push((indent(at), text));
+        } else {
+            lead = Some(text);
+            items.clear();
+        }
+        let said = plain(&[text]);
+        let start = text.trim_start();
+        let boxes = ["[ ]", "[x]", "[X]"];
+        let boxed = marker(text).is_some_and(|(_, end)| {
+            boxes
+                .iter()
+                .any(|b| text[end..].trim_start().starts_with(b))
+        });
+        let below = (at + 1..lines.len()).find(|n| code[*n] || !blank(*n));
+        let owns = below.is_some_and(|n| !head(n) && indent(n) > indent(at));
+        if start.starts_with(['>', '|', '<', '#'])
+            || boxed
+            || !said.contains(char::is_alphanumeric)
+            || said.ends_with(':')
+            || owns
+            || goes_on(at)
+            || at > from && goes_on(at - 1)
+        {
+            continue;
+        }
+        out.push(Line {
+            text,
+            said,
+            path: above.iter().map(|(_, title)| *title).collect(),
+            under,
+            at,
+        });
+    }
+    out
+}
+
+/// A line that says again what an earlier one says.
+pub struct Repeat<'a> {
+    pub line: Line<'a>,
+    /// The heading that the earlier one is under.
+    pub heading: Option<&'a str>,
+}
+
+/// The last copy of each line that says the same as an earlier one, apart from
+/// case and list marks. A short line, or an item under a text or another item,
+/// can mean something else in another place, so it is compared only within its
+/// own. A copy that states a rule the rest of the note doesn't is none.
+pub fn repeats(note: &str) -> Vec<Repeat<'_>> {
+    let mut all = lines(note);
+    let key = |line: &Line| {
+        let words: Vec<&str> = line.said.split_whitespace().collect();
+        words.join(" ").to_lowercase()
+    };
+    let same = |a: &Line, b: &Line| {
+        a.path == b.path && a.under == b.under
+            || a.under.is_empty() && b.under.is_empty() && words(&a.said).len() >= FULL_WORDS
+    };
+    let mut found = Vec::new();
+    let mut seen = HashSet::new();
+    while let Some(line) = all.pop() {
+        if seen.contains(&key(&line)) {
+            continue;
+        }
+        let first = all
+            .iter()
+            .find(|other| key(other) == key(&line) && same(other, &line));
+        let last = note.lines().enumerate().filter(|(_, l)| *l == line.text);
+        if let Some(first) = first
+            && last.last().is_some_and(|(at, _)| at == line.at)
+            && without_last(note, line.text).is_some_and(|rest| same_rules(note, &rest))
+        {
+            let heading = first.path.last().copied();
+            seen.insert(key(&line));
+            found.push(Repeat { line, heading });
+        }
+    }
+    found.reverse();
+    found
+}
+
+/// `note` without the last line that reads `line`, and nothing else changed.
+pub fn without_last(note: &str, line: &str) -> Option<String> {
+    let mut start = 0;
+    let mut last = None;
+    for piece in note.split_inclusive('\n') {
+        let end = start + piece.len();
+        if piece.lines().next() == Some(line) {
+            last = Some(start..end);
+        }
+        start = end;
+    }
+    let gone = last?;
+    Some([&note[..gone.start], &note[gone.end..]].concat())
+}
+
+/// Whether two versions of a note state the same rules and safety facts.
+pub fn same_rules(before: &str, after: &str) -> bool {
+    let all = |note| -> HashSet<String> {
+        let rules = rules(note).into_iter();
+        rules.map(|rule| words(&rule).join(" ")).collect()
+    };
+    all(before) == all(after)
+}
+
 /// Whether the note is too long to go whole.
 pub fn is_long(note: &str) -> bool {
     length(&without_links(note)) > ALWAYS_LIMIT
