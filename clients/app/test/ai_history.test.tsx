@@ -43,6 +43,34 @@ describe("AI history", () => {
     store.stop();
   });
 
+  it("opens on a run far back in a long conversation, whose earlier messages are a click away", async () => {
+    const server = fakeServer({ ai: {} });
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    const all = Array.from({ length: 100 }, (_, i) => ({ id: `r${i}`, conversation_id: "r0", prompt: `Message ${i}`, reply: "Done.", status: "done", error: null, question: null, actions: [], created_at: "2026-11-03T10:00:00Z" }));
+    const fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const url = new URL(String(input));
+      const path = url.pathname.replace(/^\/api\/v1/, "");
+      if (path === "/ai/runs") return json([]);
+      if (path === "/ai/runs/r0") return json(all[0]);
+      if (!path.endsWith("/conversation")) return server.fetch(String(input), init);
+      const until = Number((url.searchParams.get("before") ?? "r100").slice(1)), from = Math.max(0, until - 30);
+      return json(all.slice(from, until).map((r, i) => (i || !from ? r : { ...r, earlier: from })));
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fetch as typeof globalThis.fetch });
+    const { container } = render(() => <AiHistory store={store} run="r45" />);
+    const prompts = () => [...container.querySelectorAll(".ai-history-thread .ai-prompt")].map((p) => p.textContent);
+    await vi.waitFor(() => expect(prompts()).toHaveLength(60));
+    expect(prompts()).toContain("Message 45");
+    expect(container.querySelector(".history-prompt")!.textContent).toBe("Message 0");
+    expect(container.querySelector(".history-open .hint")!.textContent).toContain("100 messages");
+    button(container, "40 earlier")!.click();
+    await vi.waitFor(() => expect(prompts()).toHaveLength(90));
+    button(container, "10 earlier")!.click();
+    await vi.waitFor(() => expect(prompts()).toEqual(all.map((r) => r.prompt)));
+    expect(button(container, "10 earlier")).toBeUndefined();
+    store.stop();
+  });
+
   it.each([["on the second page", true], ["too old for the list", false]])("opens on the failed run it is given, in a conversation %s", async (_, listed) => {
     const server = fakeServer({ ai: {} });
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });

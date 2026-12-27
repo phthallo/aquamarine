@@ -187,9 +187,9 @@ const surfaces = {
     const tray = await found<HTMLElement>(".today-tray");
     send(tray.querySelector("textarea")!, "what is on today?");
     await vi.waitFor(() => expect(button(tray, option)).toBeTruthy());
-    setAskMode(false);
     await highlight();
-    return { at: tray.querySelector<HTMLElement>(".ai-answer")!, ask: () => fireEvent.click(button(tray, option)) };
+    // The box replies to the answer, so it says the line for both.
+    return { at: tray, ask: () => fireEvent.click(button(tray, option)) };
   },
   "search field": async () => {
     const field = await found<HTMLInputElement>(".app-head .head-search input");
@@ -273,14 +273,16 @@ it("shows the line while the AI host is checked again, whatever it was before", 
 
 it("shows the line of an answer's buttons in the answer, not on a box whose words go to the note", async () => {
   await openFor("options of an answer on a narrow window", true);
-  const { at } = await surfaces["options of an answer on a narrow window"]();
-  const tray = at.closest<HTMLElement>(".today-tray")!;
+  const { at: tray } = await surfaces["options of an answer on a narrow window"]();
+  const at = tray.querySelector<HTMLElement>(".ai-answer")!;
   const field = tray.querySelector("textarea")!;
+  const pick = async (id: string) => fireEvent.click(await vi.waitFor(() => tray.querySelector<HTMLElement>(`[data-reading="${id}"]`) ?? Promise.reject(new Error(`no ${id}`))));
   const described = () => document.getElementById(field.getAttribute("aria-describedby") ?? "")?.textContent;
   type(field, "buy milk");
+  await pick("journal");
   await vi.waitFor(() => expect(lines(at)).toHaveLength(1));
   expect(described()).toBe("");
-  type(field, "is this doable?");
+  await pick("ask");
   await vi.waitFor(() => expect(described()).toBe(LINE));
   expect(lines(tray)).toHaveLength(1);
 });
@@ -288,12 +290,11 @@ it("shows the line of an answer's buttons in the answer, not on a box whose word
 it("leaves the line out for an answer whose only button opens a screen", async () => {
   narrowWindow();
   await open(true, { blocks: [{ type: "text", text: "Yes." }, { type: "actions", items: [{ label: "Open Workflows", prompt: "Open Workflows", open: "workflows" }] }] });
-  const { at } = await surfaces["options of an answer on a narrow window"]("Open Workflows");
-  const tray = at.closest<HTMLElement>(".today-tray")!;
+  const { at: tray } = await surfaces["options of an answer on a narrow window"]("Open Workflows");
   const field = tray.querySelector("textarea")!;
   type(field, "is this doable?");
   await vi.waitFor(() => expect(lines(tray)).toHaveLength(1));
-  type(field, "buy milk");
+  fireEvent.click(await vi.waitFor(() => tray.querySelector<HTMLElement>('[data-reading="journal"]') ?? Promise.reject(new Error("no journal"))));
   await vi.waitFor(() => expect(lines(tray)).toHaveLength(0));
 });
 

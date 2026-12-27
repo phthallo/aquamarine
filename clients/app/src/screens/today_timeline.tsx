@@ -21,7 +21,7 @@ import { attempt, deleteNote, finishTask, type Step, undoable, undoNote, updateW
 import { LoadState } from "./load_state";
 import { ZoneNotice } from "./zone_notice";
 import { DayTray } from "./today_tray";
-import { questionAnswered, TodayTray } from "./tray_questions";
+import { boxAnswers, TodayTray } from "./tray_questions";
 import { keptDraft } from "../tray_draft";
 import { countLabel, needsCount, questionToShow, refreshNeeds, setTodayTab, todayTab } from "../needs";
 import { needsWords } from "../needs_words";
@@ -200,13 +200,15 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
   const wide = createMemo(() => height() > 0);
   const room = createMemo(() => (height() < TWO_CARDS ? 1 : 2));
   const [undoing, setUndoing] = createSignal(false);
+  // The questions whose cards Needs you shows on this page.
+  const [asked, setAsked] = createSignal<readonly string[]>([], { equals: (a, b) => a.join() === b.join() });
   const beside = () => wide() && !full();
   const loaded = createMemo((was: boolean) => was || full() || (beside() && isToday() && count() > 0), false);
   const load = () => { if (loaded() && !needsYou()) void loadNeedsYou(); };
   createEffect(on([loaded, full], load));
   window.addEventListener("online", load);
   onCleanup(() => window.removeEventListener("online", load));
-  const answering = createMemo(() => !!questionAnswered(store()));
+  const answering = createMemo(() => boxAnswers(store()));
   const openList = () => { setTodayTab("needs"); setOffset(0); };
   let title1!: HTMLHeadingElement;
   let arrow: HTMLButtonElement | undefined;
@@ -266,13 +268,13 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
             </Show>
             <Show when={loaded() && needsYou()}>{(NeedsYou) => (
               <div class="tl-needs-list" hidden={!full() && !(wide() && isToday())}>
-                <Suspense><Dynamic component={NeedsYou()} store={props.store} nav={props.nav} compact={beside() ? room() : undefined} hidden={!full() && !(wide() && isToday())} back={wide() ? back : undefined} undoing={setUndoing} /></Suspense>
+                <Suspense><Dynamic component={NeedsYou()} store={props.store} nav={props.nav} compact={beside() ? room() : undefined} hidden={!full() && !(wide() && isToday())} back={wide() ? back : undefined} undoing={setUndoing} asking={setAsked} /></Suspense>
               </div>
             )}</Show>
           </section>
           <Show when={date()} keyed>{(d) => (
             <Show when={isToday()} fallback={<DayTray store={props.store} nav={props.nav} date={d} offset={offset()} draft={draft()} />}>
-              <TodayTray store={props.store} nav={props.nav} date={d} hidden={full() && !answering()}><LaterLine store={props.store} later={later} /></TodayTray>
+              <TodayTray store={props.store} nav={props.nav} date={d} hidden={full() && !answering()} asked={asked()}><LaterLine store={props.store} later={later} /></TodayTray>
             </Show>
           )}</Show>
         </div>

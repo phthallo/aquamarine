@@ -1216,6 +1216,12 @@ export interface RunFailure extends DeviceFailure {
 export interface AiRun {
   id: string;
   conversation_id: string;
+  // The run that its message replies to (AiContext.answers).
+  answers?: string;
+  // The id its message was sent with (AiContext.sent_id).
+  sent_id?: string;
+  // On the first run of `aiConversation`: how many come before it.
+  earlier?: number;
   prompt: string;
   reply: string | null;
   status: "running" | "done" | "failed" | "cancelled";
@@ -1700,6 +1706,11 @@ export interface AiContext {
   timezone?: string;
   // The capture chat: changes save as the AI makes them.
   capture?: boolean;
+  // The run of the conversation that the message replies to.
+  answers?: string;
+  // The id this device made for a reply. One sent again with it is answered
+  // with the run that the first one made.
+  sent_id?: string;
   // When a capture message was written, as an ISO 8601 time.
   written_at?: string;
   // The daily note and HH:MM stamp of the journal entry this message was

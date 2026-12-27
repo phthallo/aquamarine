@@ -25,15 +25,25 @@ export function AiHistory(props: { store: Store; run?: string | undefined }) {
   const [open, setOpen] = createSignal<string | null>(null);
   const [runs, setRuns] = createSignal<AiRun[]>([]);
 
+  // The messages with those just before them, which a long conversation leaves out at first.
+  const withEarlier = async ([first, ...rest]: AiRun[]) => {
+    const { earlier: _, ...run } = first!;
+    return [...await api().aiConversation(run.conversation_id, run.id), run, ...rest];
+  };
+
   let root!: HTMLDivElement;
   const landOn = (run: string) => attempt(async () => {
-    const thread = await api().aiConversation(run);
-    const { actions: _, ...first } = thread[0]!;
+    let thread = await api().aiConversation(run);
+    const id = thread[0]!.conversation_id;
     // The list holds the latest conversations only.
-    if (!list().some((c) => c.id === first.id)) setList([...list(), { ...first, runs: thread.length }]);
+    if (!list().some((c) => c.id === id)) {
+      const { actions: _, ...first } = thread.find((r) => r.id === id) ?? await api().aiRunStatus(id);
+      setList([...list(), { ...first, runs: thread.length + (thread[0]!.earlier ?? 0) }]);
+    }
+    while (thread[0]!.earlier && !thread.some((r) => r.id === run)) thread = await withEarlier(thread);
     setRuns(thread);
-    paging.setPage(Math.floor(list().findIndex((c) => c.id === first.id) / PAGE_SIZE));
-    setOpen(first.id);
+    paging.setPage(Math.floor(list().findIndex((c) => c.id === id) / PAGE_SIZE));
+    setOpen(id);
     requestAnimationFrame(() => {
       const shown = root.querySelectorAll<HTMLElement>(".ai-history-thread > .ai-run")[thread.findIndex((r) => r.id === run)];
       shown?.scrollIntoView?.({ block: "center" });
@@ -115,7 +125,7 @@ export function AiHistory(props: { store: Store; run?: string | undefined }) {
               <MoreMenu label="Conversation actions" actions={[{ label: "Delete", run: () => remove(c) }]} />
             </div>
             <Show when={open() === c.id}>
-              <div class="ai-history-thread"><For each={runs()}>{(run) => <AiRunView run={run} store={props.store} onUndo={undo} />}</For></div>
+              <div class="ai-history-thread"><Show when={runs()[0]?.earlier}>{(n) => <button type="button" class="ai-earlier" onClick={() => void attempt(async () => setRuns(await withEarlier(runs())))}>{n()} earlier</button>}</Show><For each={runs()}>{(run) => <AiRunView run={run} store={props.store} onUndo={undo} />}</For></div>
             </Show>
           </>
         )}</For>
