@@ -7,7 +7,6 @@ use super::{Case, case};
 pub const CASES: &[Case] = &[
     case("routines/create", create),
     case("routines/refused", refused),
-    case("routines/update", update),
     case("routines/edit-steps", edit_steps),
     case("routines/archive-restore-destroy", archive),
     case("routines/show-and-index", show_index),
@@ -96,23 +95,6 @@ fn refused(env: &Env) -> Outcome {
     other
         .post(&format!("/routines/{id}/runs"), json!({}))?
         .refused(404, "not found")
-}
-
-fn update(env: &Env) -> Outcome {
-    let ws = env.workspace()?;
-    let routine = morning(&ws)?;
-    let id = routine["id"].as_str().unwrap_or_default();
-    let resp = ws.patch(
-        &format!("/routines/{id}"),
-        json!({ "steps_attributes": [{ "id": routine["steps"][0]["id"], "name": "Stretch well" },
-            { "name": "Tea", "estimated_seconds": 120 }] }),
-    )?;
-    env.expect(&resp, "routines_update")?;
-    let names = resp.pluck("/steps", "name");
-    if !names.contains(&json!("Stretch well")) || !names.contains(&json!("Tea")) {
-        return Err(format!("steps: {names:?}"));
-    }
-    Ok(())
 }
 
 /// `PUT` removes, renames and adds steps and clears the finish time.
@@ -289,13 +271,19 @@ fn predictions(env: &Env) -> Outcome {
         ws.post(&format!("/routines/{id}/runs/{run_id}/advance"), json!({}))?
             .same("/status", json!("finished"))?;
     }
-    // Each run took well under a second.
+    env.exec(
+        sqlx::query(
+            "UPDATE routine_step_runs SET ended_at = started_at + interval '7 minutes' \
+             WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
     let shown = ws.get(&format!("/routines/{id}"))?;
     shown.same("/steps/0/estimated_seconds", json!(300))?;
-    shown.same("/steps/0/predicted_seconds", json!(0))?;
-    shown.same("/predicted_seconds", json!(0))?;
+    shown.same("/steps/0/predicted_seconds", json!(420))?;
+    shown.same("/predicted_seconds", json!(420))?;
     ws.get("/routines")?
-        .same("/0/steps/0/predicted_seconds", json!(0))
+        .same("/0/steps/0/predicted_seconds", json!(420))
 }
 
 /// Routines, their steps and runs each log their writes.

@@ -143,7 +143,7 @@ A password page is not indexed; neither is a page with an expiry. Search and sha
 - **Not confirmed:** layout on a narrow window, and behaviour with scripts blocked beyond the plain text.
 - **Not confirmed:** whether the rate limit counts a right password.
 - **Product question:** should password pages show the title? Today they show none.
-- Kept tests: the publishing tests are owned by [publishing](../notes/publishing.md), not here. The contract cases in `crates/aquamarine-contract/tests/cases/published.rs` that cover what a visitor sees are "published/page", "published/password", "published/password-tries-are-limited", "published/body-is-escaped", "published/wikilink", "published/addresses", "published/custom-domain" and "published/tls-allowed".
+- Kept tests: the publishing tests are owned by [publishing](../notes/publishing.md), not here. The contract cases in `crates/aquamarine-contract/tests/cases/published.rs` that cover what a visitor sees are "published/page", "published/password", "published/password-tries-are-limited", "published/body-is-escaped", "published/addresses", "published/custom-domain" and "published/tls-allowed".
 - No kept test covers hiding the badge (`crates/aquamarine-server/assets/published.css`). The published renderer lives in `crates/aquamarine-server/src/routes/published/page.rs`; how it handles Markdown differs from the app's read mode in places listed in the [markdown parity plan](../../rewrite/audit-fixes-2026-12-04.md), Phase 3.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

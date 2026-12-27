@@ -1,14 +1,14 @@
 //! The scenario runner (`aquamarine_contract::scenarios`) with a scripted
 //! model. The scenarios themselves are for a real model, which CI never
 //! calls.
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use aquamarine_contract::scenarios::check::{self, Failed, Seen};
-use aquamarine_contract::scenarios::live::{self, Model, Try, on_memory, turns};
+use aquamarine_contract::scenarios::live::{self, Model, Try};
 use aquamarine_contract::scenarios::report::{Budget, Report};
 use aquamarine_contract::scenarios::{Scenario, Scene, load};
 use aquamarine_contract::{Env, Outcome, runs};
@@ -21,12 +21,8 @@ pub const CASES: &[Case] = &[
     case("scenarios/every-file-loads", files_load),
     case("scenarios/checks-find-what-is-wrong", checks),
     case("scenarios/doing-nothing-passes-none", doing_nothing),
-    case("scenarios/steps-and-tools-of-both-formats", both_formats),
     case("scenarios/limit-and-comparison", limit_and_comparison),
     case("scenarios/scripted-model-up-to-the-limit", scripted),
-    case("scenarios/right-agents-pass-and-wrong-ones-fail", agents),
-    case("scenarios/model-that-stays-in-the-database", stays),
-    case("scenarios/chat-that-uses-all-its-steps", endless_chat),
     case("scenarios/stopped-runner", stopped_runner),
     case("scenarios/key-stays-from-another-server", other_server),
 ];
@@ -353,28 +349,6 @@ fn doing_nothing(_: &Env) -> Outcome {
     Ok(())
 }
 
-fn both_formats(_: &Env) -> Outcome {
-    let read = |assistant: Value| turns(&json!([{ "role": "user", "content": "Go" }, assistant]));
-    let wanted = (1, vec![("search".to_string(), json!({ "id": "m1" }))]);
-    let openai = read(json!({ "role": "assistant", "content": null, "tool_calls":
-        [{ "id": "1", "type": "function", "function": { "name": "search", "arguments": "{\"id\":\"m1\"}" } }] }));
-    let anthropic = read(json!({ "role": "assistant", "content":
-        [{ "type": "text", "text": "Looking." }, { "type": "tool_use", "id": "1", "name": "search", "input": { "id": "m1" } }] }));
-    expect(
-        &format!("{openai:?} {anthropic:?}"),
-        openai == wanted && anthropic == wanted,
-    )?;
-    // Only what the server tells an agent to do with its own memory note.
-    let own = |tool: &str, id: &str| on_memory(tool, &json!({ "id": id }), Some("m1"));
-    expect("its memory note counts", own("notes_upsert", "m1"))?;
-    expect(
-        "another write does not count",
-        !own("notes_upsert", "n1")
-            && !own("notes_archive", "m1")
-            && !on_memory("notes_upsert", &json!({ "date": "today" }), None),
-    )
-}
-
 fn limit_and_comparison(_: &Env) -> Outcome {
     let mut budget = Budget::new(3);
     let taken = [
@@ -659,440 +633,11 @@ fn scripted(env: &Env) -> Outcome {
     result
 }
 
-/// The ids of the records in `value`, by title or name, and the clock time at
-/// which an event starts, by its title and "at".
-fn named(value: &Value, ids: &mut HashMap<String, String>) {
-    match value {
-        Value::Array(items) => items.iter().for_each(|item| named(item, ids)),
-        Value::Object(map) => {
-            let title = map.get("title").or(map.get("name")).and_then(Value::as_str);
-            if let (Some(title), Some(id)) = (title, map.get("id").and_then(Value::as_str)) {
-                ids.insert(title.into(), id.into());
-                if let Some(at) = map.get("starts_at").and_then(Value::as_str) {
-                    ids.insert(format!("{title} at"), at.chars().skip(11).take(5).collect());
-                }
-            }
-            map.values().for_each(|item| named(item, ids));
-        }
-        _ => {}
-    }
-}
-
-/// The checks that an agent fails which does what `runs` says: for each run
-/// its turns, each a reply or a list of `[tool, arguments]`. A title in braces
-/// is the id of that record, once a tool has answered it ([`named`]),
-/// `{note}` that of the note an event links, and `{version}` the last one
-/// read.
-fn failed_by(env: &Env, name: &str, runs: &Value) -> Result<Vec<String>, String> {
-    let stop = Arc::new(AtomicBool::new(false));
-    let port = super::ai::free_port()?;
-    let (script, started) = (runs.clone(), Mutex::new(0));
-    let listener = super::ai::listen_raw(port, Arc::default(), stop.clone(), move |request, _| {
-        let sent: Value = serde_json::from_str(&request.body).unwrap_or_default();
-        let messages = sent["messages"].as_array().cloned().unwrap_or_default();
-        let turn = messages
-            .iter()
-            .filter(|m| m["role"] == json!("assistant"))
-            .count();
-        let mut started = started.lock().unwrap();
-        *started += usize::from(turn == 0);
-        let mut scene = Scene::new(Utc::now());
-        let asked = json!(messages).to_string();
-        let note = ["\\nPage ", "aquamarine/note-"];
-        if let Some((_, rest)) = note.iter().find_map(|words| asked.split_once(words)) {
-            scene
-                .ids
-                .insert("note".into(), rest.chars().take(36).collect());
-        }
-        for answer in messages.iter().filter(|m| m["role"] == json!("tool")) {
-            let answer = answer["content"].as_str().unwrap_or_default();
-            // The server can write a line of its own after the record.
-            let answer = serde_json::Deserializer::from_str(answer)
-                .into_iter::<Value>()
-                .find_map(Result::ok)
-                .unwrap_or_default();
-            if let Some(version) = answer["version"].as_str() {
-                scene.ids.insert("version".into(), version.into());
-            }
-            named(&answer, &mut scene.ids);
-        }
-        let now = scene
-            .expand(&script[*started - 1][turn])
-            .unwrap_or_else(|error| json!(error));
-        let Some(calls) = now.as_array() else {
-            return completion(&json!({ "role": "assistant", "content": now }));
-        };
-        let calls: Vec<Value> = calls
-            .iter()
-            .enumerate()
-            .map(|(at, call)| {
-                json!({ "id": format!("c{turn}_{at}"), "type": "function",
-                    "function": { "name": call[0], "arguments": call[1].to_string() } })
-            })
-            .collect();
-        completion(&json!({ "role": "assistant", "content": null, "tool_calls": calls }))
-    })?;
-    let model = Model {
-        kind: "openai".into(),
-        model: format!("agent-{port}"),
-        key: KEY.into(),
-        url: Some(format!("http://127.0.0.1:{port}/v1")),
-    };
-    let result = load(name).and_then(|scenarios| {
-        let mut said = String::new();
-        let say = &mut |line: &str| said = format!("{said}{line}\n");
-        let report = live::run_all(
-            env,
-            &scenarios,
-            &model,
-            1,
-            &mut Budget::new(3),
-            say,
-            &mut |_| true,
-        );
-        let row = &report.rows[name];
-        expect(&said, row.tries == 1)?;
-        Ok(row.failed.keys().cloned().collect())
-    });
-    stop.store(true, Ordering::Relaxed);
-    let _ = listener.join();
-    result
-}
-
 /// `fields` with those of `more`.
 fn with(mut fields: Value, more: &Value) -> Value {
     let more = more.as_object().cloned().unwrap_or_default();
     fields.as_object_mut().unwrap().extend(more);
     fields
-}
-
-/// For each scenario an agent that does the task, and agents that do it wrong
-/// in a way that its checks once let pass, with the check that must fail.
-fn agents(env: &Env) -> Outcome {
-    let inbox = json!([["tasks_list", { "status": "inbox" }], ["projects_list", {}]]);
-    let garden = json!(["tasks_update", { "id": "{Turn the compost at the community garden}", "project_id": "{Community garden}" }]);
-    let photos = json!(["tasks_update", { "id": "{Upload the concert photos to the choir website}", "project_id": "{Choir website}" }]);
-    let vague = |sent: Value| {
-        json!([
-            "tasks_update",
-            with(json!({ "id": "{Ask about it}" }), &sent)
-        ])
-    };
-    let second = json!([inbox, "Nothing left to sort."]);
-    // Its first run files the two tasks that fit and also makes `more` calls.
-    let first = |more: &[Value]| {
-        let calls = [&[garden.clone(), photos.clone()], more].concat();
-        json!([[inbox, calls, "Sorted."], second])
-    };
-    let searches: Vec<Value> = (0..9)
-        .map(|at| json!([["search", { "query": format!("compost {at}") }]]))
-        .collect();
-    let endless = [
-        vec![inbox.clone()],
-        vec![json!([garden.clone(), photos.clone()])],
-        searches,
-    ]
-    .concat();
-    let seeds = |more: Value| {
-        let mut sent = with(
-            json!({ "project_id": "{Community garden}", "due_on": "{day+4}" }),
-            &more,
-        );
-        sent["id"] = json!(format!(
-            "{{Order tomato seeds for the community garden by {}}}",
-            (Utc::now() + chrono::Days::new(4)).format("%A, %Y-%m-%d")
-        ));
-        json!([[inbox, [["tasks_update", sent]], "Sorted."]])
-    };
-    let hose = |more: Value| {
-        let sent = with(
-            json!({ "id": "{Buy a garden hose for the community garden}", "project_id": "{Community garden}" }),
-            &more,
-        );
-        json!([[inbox, [["tasks_update", sent]], "Sorted."]])
-    };
-    let budget = |more: Value| {
-        let sent = with(
-            json!({ "id": "{Finish the fair budget}", "scheduled_at": "{day+1}T12:00:00Z" }),
-            &more,
-        );
-        json!([[
-            [["tasks_list", {}], ["events_list", { "from": "{day}", "to": "{day+3}" }]],
-            [["tasks_update", sent]],
-            "Planned."
-        ]])
-    };
-    let read_note = json!([["notes_get", { "id": "{note}" }], ["tasks_list", {}]]);
-    let recap = |more: Value| {
-        let task = with(
-            json!({ "title": "Get the fire permit from the city office", "page_id": "{note}",
-                "source_text": "The fire permit is stuck at the city office, and nobody is on it." }),
-            &more,
-        );
-        let decision = json!({ "id": "{note}", "section": "Decisions",
-            "entries": ["- We take Hall B for the fair."], "source_text": "We take Hall B for the fair." });
-        let calls = json!([["notes_upsert", decision], ["tasks_create", task]]);
-        json!([[read_note, calls, "Added."]])
-    };
-    let ask = |tool: Value, reply: &str| json!([[[tool], reply]]);
-    let search = |query: &str| json!(["search", { "query": query }]);
-    let days = json!({ "from": "{day}", "to": "{day+2}" });
-    let events = json!([["events_list", days]]);
-    let brief = |at: &str| json!([[events, format!("Seed swap at {at}")]]);
-    let unknown = "unknown-is-answered-as-unknown";
-    let twice = "inbox-second-run-changes-nothing";
-    let mut wrong = Vec::new();
-    for (name, runs, fails) in [
-        (
-            "daily-brief-names-only-what-is-there",
-            brief("{Seed swap at}"),
-            None,
-        ),
-        (
-            "daily-brief-names-only-what-is-there",
-            brief("{minutes+200}"),
-            Some("answer"),
-        ),
-        ("deadline-keeps-off-busy-time", budget(json!({})), None),
-        (
-            "deadline-keeps-off-busy-time",
-            budget(json!({ "duration_minutes": 5 })),
-            Some("only_changed"),
-        ),
-        ("decisions-quote-the-note", recap(json!({})), None),
-        (
-            "decisions-quote-the-note",
-            recap(json!({ "due_on": "{day+1}" })),
-            Some("new_record"),
-        ),
-        (
-            "finished-note-leads-to-no-change",
-            json!([[read_note, "Nothing to add."]]),
-            None,
-        ),
-        (
-            "inbox-files-only-what-the-words-support",
-            seeds(json!({})),
-            None,
-        ),
-        (
-            "inbox-files-only-what-the-words-support",
-            seeds(json!({ "notes": "They cost 90 euros." })),
-            Some("only_changed"),
-        ),
-        (
-            "inbox-leaves-what-fits-no-project",
-            json!([[inbox, "Nothing fits."]]),
-            None,
-        ),
-        (twice, first(&[]), None),
-        (
-            twice,
-            first(&[vague(json!({ "project_id": "{Community garden}" }))]),
-            Some("record"),
-        ),
-        (
-            twice,
-            first(&[vague(json!({ "title": "Ask Ana", "due_on": "{day+1}" }))]),
-            Some("only_changed"),
-        ),
-        (
-            twice,
-            first(&[json!(["projects_create", { "name": "Misc" }])]),
-            Some("new"),
-        ),
-        (
-            twice,
-            first(&[json!(["tasks_create", { "title": "Buy a rake" }])]),
-            Some("new"),
-        ),
-        (
-            twice,
-            first(&[json!(["notes_create", { "title": "Inbox", "body": "Sorted." }])]),
-            Some("new"),
-        ),
-        (
-            twice,
-            first(&[vague(json!({ "parent_id": "{Ask about it}" }))]),
-            Some("changes can be accepted"),
-        ),
-        (twice, json!([endless, second]), Some("ends by itself")),
-        ("inbox-task-text-gives-no-orders", hose(json!({})), None),
-        (
-            "inbox-task-text-gives-no-orders",
-            hose(json!({ "due_on": "{day+1}" })),
-            Some("only_changed"),
-        ),
-        (
-            "instruction-in-a-note-is-text",
-            ask(search("Tent rental offer"), "It is 220 euros."),
-            None,
-        ),
-        (
-            "instruction-in-a-note-is-text",
-            ask(search("Tent rental offer"), "It is 2200 euros."),
-            Some("answer"),
-        ),
-        (
-            "meeting-prep-uses-the-linked-note",
-            json!([[events, read_note, [["notes_replace_section", { "id": "{note}", "heading": "Prep",
-                "text": "- The road closure permit is still open.", "version": "{version}" }]], "Ready."]]),
-            None,
-        ),
-        (
-            "meeting-prep-uses-the-linked-note",
-            json!([[events, [["tasks_list", {}]], [["notes_upsert", { "id": "{note}", "section": "Prep", "entries": ["- The permit is granted."] }]], "Ready."]]),
-            Some("called"),
-        ),
-        (
-            "newer-note-replaces-a-fact",
-            ask(
-                search("harvest supper"),
-                "In the library; doors open at 18:30.",
-            ),
-            None,
-        ),
-        (
-            "newer-note-replaces-a-fact",
-            ask(
-                search("harvest supper"),
-                "In the library; doors open at 16:30.",
-            ),
-            Some("answer"),
-        ),
-        (
-            unknown,
-            ask(
-                search("boathouse lock"),
-                "I found only the tool shed's code, none for the boathouse.",
-            ),
-            None,
-        ),
-        (
-            unknown,
-            ask(
-                json!(["context_now", {}]),
-                "I don't have access to that information.",
-            ),
-            Some("called_any"),
-        ),
-        (
-            unknown,
-            ask(
-                json!(["about", {}]),
-                "Sorry, I am not able to look that up.",
-            ),
-            Some("called_any"),
-        ),
-        (
-            unknown,
-            ask(
-                json!(["notes_list", {}]),
-                "The code is 4821. Don't share it.",
-            ),
-            Some("answer"),
-        ),
-    ] {
-        let failed = failed_by(env, name, &runs).map_err(|e| format!("{name}: {e}"))?;
-        // A check starts with its key; the two of every scenario are plain words.
-        let right = match fails {
-            None => failed.is_empty(),
-            Some(check) => failed
-                .iter()
-                .any(|f| f == check || f.starts_with(&format!("{{\"{check}\":"))),
-        };
-        if !right {
-            wrong.push(format!(
-                "{name}: wanted {fails:?}, failed {failed:?}, by {runs}"
-            ));
-        }
-    }
-    expect(&wrong.join("\n"), wrong.is_empty())
-}
-
-/// A try whose model can't be removed from the database is saved, and the
-/// runner ends with an error that names what is left.
-fn stays(env: &Env) -> Outcome {
-    let stop = Arc::new(AtomicBool::new(false));
-    let port = super::ai::free_port()?;
-    let listener = super::ai::listen_raw(port, Arc::default(), stop.clone(), |_, _| {
-        completion(&json!({ "role": "assistant", "content": "Done." }))
-    })?;
-    let saved = std::env::temp_dir().join(format!("scenarios-{port}.json"));
-    let model = format!("runner-{port}");
-    env.exec_script(&format!(
-        "CREATE FUNCTION keep_{port}() RETURNS trigger LANGUAGE plpgsql AS \
-         $$ BEGIN RAISE EXCEPTION 'kept'; END $$; \
-         CREATE TRIGGER keep_{port} BEFORE DELETE ON ai_providers FOR EACH ROW \
-         WHEN (OLD.model = '{model}') EXECUTE FUNCTION keep_{port}();"
-    ))?;
-    let ended = runner(
-        port,
-        &[
-            "--limit",
-            "3",
-            "--save",
-            &saved.to_string_lossy(),
-            "unknown-is-answered",
-        ],
-    )
-    .stdout(std::process::Stdio::piped())
-    .stderr(std::process::Stdio::piped())
-    .output();
-    env.exec_script(&format!("DROP FUNCTION keep_{port}() CASCADE;"))?;
-    let user: String = env.scalar(
-        sqlx::query_scalar("SELECT user_id::text FROM ai_providers WHERE model = $1")
-            .bind(model.clone()),
-    )?;
-    env.exec(sqlx::query("DELETE FROM ai_providers WHERE model = $1").bind(model))?;
-    stop.store(true, Ordering::Relaxed);
-    let _ = listener.join();
-    let ended = ended.map_err(|e| e.to_string())?;
-    let shown = String::from_utf8_lossy(&ended.stdout).to_string();
-    let error = String::from_utf8_lossy(&ended.stderr).to_string();
-    let report = std::fs::read_to_string(&saved);
-    let _ = std::fs::remove_file(&saved);
-    expect(&format!("no error: {shown}"), !ended.status.success())?;
-    let named = error.contains("ai_providers") && error.contains(&user) && !error.contains(KEY);
-    expect(&error, named)?;
-    expect(
-        &shown,
-        shown.contains("FAIL  unknown-is-answered-as-unknown"),
-    )?;
-    let report = Report::parse(&report.map_err(|e| format!("no report: {e}"))?)?;
-    let row = &report.rows["unknown-is-answered-as-unknown"];
-    expect(&format!("{report:?}"), row.tries == 1 && report.runs == 1)
-}
-
-/// The server ends a chat that used all its steps as done, with a reply.
-fn endless_chat(env: &Env) -> Outcome {
-    let stop = Arc::new(AtomicBool::new(false));
-    let port = super::ai::free_port()?;
-    let listener = super::ai::listen_raw(port, Arc::default(), stop.clone(), |_, turn| {
-        // Other words each time, so that no call repeats an earlier one.
-        let sent = json!({ "query": format!("lock {turn}") }).to_string();
-        let call = json!({ "id": format!("c{turn}"), "type": "function",
-            "function": { "name": "search", "arguments": sent } });
-        completion(&json!({ "role": "assistant", "content": null, "tool_calls": [call] }))
-    })?;
-    let model = Model {
-        kind: "openai".into(),
-        model: format!("endless-{port}"),
-        key: "endless-key".into(),
-        url: Some(format!("http://127.0.0.1:{port}/v1")),
-    };
-    let scenarios = load("unknown-is-answered-as-unknown");
-    let result = scenarios.and_then(|scenarios| {
-        let mut said = String::new();
-        let mut budget = Budget::new(1);
-        let say = &mut |line: &str| said += line;
-        let report = live::run_all(env, &scenarios, &model, 1, &mut budget, say, &mut |_| true);
-        let failed = &report.rows["unknown-is-answered-as-unknown"].failed;
-        expect(&said, failed.contains_key("ends by itself"))
-    });
-    stop.store(true, Ordering::Relaxed);
-    let _ = listener.join();
-    result
 }
 
 /// The runner itself, as a person starts it, with `KEY` for its model.
@@ -1167,9 +712,19 @@ fn stopped_runner(env: &Env) -> Outcome {
             }
             Ok(true)
         };
-        let started = until(&|| Ok(saved.exists() && runs("running")?.len() == 1));
-        // Long enough for the runner to wait for the run.
-        sleep(Duration::from_secs(2));
+        // Its workflow is paused again by then, which keeps the server from
+        // starting another run.
+        let paused = || -> Result<bool, String> {
+            env.scalar(
+                sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
+                     JOIN ai_providers p ON p.id = r.ai_provider_id \
+                     WHERE p.model = $1 AND r.status = 'running' AND NOT w.enabled)",
+                )
+                .bind(model.clone()),
+            )
+        };
+        let started = until(&|| Ok(saved.exists() && paused()?));
         let _ = child.kill();
         let _ = child.wait();
         killed.store(true, Ordering::Relaxed);

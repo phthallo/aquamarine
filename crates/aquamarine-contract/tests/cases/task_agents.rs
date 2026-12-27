@@ -37,6 +37,7 @@ fn run(ws: &Workspace, workflow: &str) -> Result<Value, String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
         let runs = ws.get(&format!("/workflows/{workflow}/runs"))?;
+        runs.ok()?;
         let first = runs.body.get(0).cloned().unwrap_or(Value::Null);
         if first["status"] != json!("running") && !first.is_null() {
             return Ok(first);

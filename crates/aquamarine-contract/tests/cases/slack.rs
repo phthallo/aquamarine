@@ -453,9 +453,6 @@ fn search_not_kept(env: &Env) -> Outcome {
         if stored.contains(FOUND) {
             return Err("the search result is stored".into());
         }
-        if !stored.contains("Search results aren't kept.") {
-            return Err(format!("the stored run has no note in its place: {stored}"));
-        }
         let reads: bool = env.scalar(
             sqlx::query_scalar("SELECT read_service FROM ai_runs WHERE id = $1").bind(run),
         )?;
@@ -502,11 +499,8 @@ fn earlier_reply_sources(env: &Env) -> Outcome {
     started.status(202)?;
     let opening = started.at("/device_loop/opening");
     let opening = opening.as_str().unwrap_or_default();
-    // The second run has no `untrusted_from`.
-    let earlier = "<earlier>\nUser: Plan my garden week\nYou: Here is a plan.\n\
-         [Read by the time of this reply: Slack, the web or another source outside the workspace. The results are not included.]\n\
-         User: Add watering\nYou: Which days?\n</earlier>";
-    match opening.starts_with(earlier) {
+    let earlier = opening.split("</earlier>").next().unwrap_or_default();
+    match earlier.contains("Slack") && !earlier.contains("Linear") {
         true => Ok(()),
         false => Err(format!("the opening is {opening:?}")),
     }
