@@ -66,7 +66,7 @@ A new record opens its page with "Added <name>". An edit shows "Saved".
 
 ### Deleting
 
-"Delete organisation" or "Delete place" deletes the record at once, without asking, and shows "Deleted <name>" with Undo. Undo brings the record back with its id and tags. Deleting does not change records that referred to it.
+"Delete organisation" or "Delete place" deletes the record at once, without asking, and shows "Deleted <name>" with Undo. Undo brings the record back with its id and tags. Deleting does not change records that referred to it. Records that were [merged](../records/merge.md) into it are deleted too, and Undo doesn't bring those back.
 
 ## Interactions with other systems
 

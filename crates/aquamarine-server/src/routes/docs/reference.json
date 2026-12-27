@@ -301,7 +301,7 @@
           ],
           "path": "/changes",
           "scope": "any_read",
-          "description": "Records changed since the `since` cursor, up to 500 at a time. Of several updates of one record on a page, only the last comes. Deleted records come back with `record` null. `more` is true when another page waits. When `since` names a change that has since been pruned (changes are kept 90 days), the answer is `reset: true` with no changes: reload everything, then read on from `cursor`. With `active=1` from the app's own session, it also records that the member used a device (see `/presence`)."
+          "description": "Records changed since the `since` cursor, up to 500 at a time. Of several updates of one record on a page, only the last comes. Deleted records come back with `record` null, and so does one that was merged into another, with that one's id in `merged_into`. `more` is true when another page waits. When `since` names a change that has since been pruned (changes are kept 90 days), the answer is `reset: true` with no changes: reload everything, then read on from `cursor`. With `active=1` from the app's own session, it also records that the member used a device (see `/presence`)."
         },
         {
           "verbs": [
@@ -1511,7 +1511,7 @@
           "scope": [
             "read:extensions"
           ],
-          "description": "Records in one of the extension's collections. Search with `query`, match fields with `filter` (a JSON object) and cap with `limit`. With `stamps=1`, it answers the `id` and `updated_at` of every encrypted record instead. With `ids` (comma-separated, up to 100), those records. Needs `read:extensions` or `read:extensions:<extension_id>`, unless the token is the extension's own."
+          "description": "Records in one of the extension's collections. Search with `query`, match fields with `filter` (a JSON object) and cap with `limit`. With `stamps=1`, it answers the `id` and `updated_at` of every encrypted record instead. With `ids` (comma-separated, up to 100), those records. Records that were merged into another are left out unless `merged=1` or named in `ids`. Needs `read:extensions` or `read:extensions:<extension_id>`, unless the token is the extension's own."
         },
         {
           "verbs": [

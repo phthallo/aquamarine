@@ -28,6 +28,7 @@ use tokio::sync::{Semaphore, mpsc};
 use uuid::Uuid;
 
 use super::extensions::{self, Install};
+use super::identity::{self as merges, RECORD_SHOWN};
 use crate::auth::{Controller, Ctx, Rule, Storage, read_verb, reads_decrypted_notes};
 use crate::changes::Changes;
 use crate::json_schema::{self, ruby_eq, ruby_to_s};
@@ -314,7 +315,7 @@ pub(crate) struct Record {
     created_at: NaiveDateTime,
     pub(crate) updated_at: NaiveDateTime,
     /// Filled in by a visitor on a public form: outside text.
-    untrusted: bool,
+    pub(crate) untrusted: bool,
     pub(crate) tags: Vec<String>,
 }
 
@@ -427,6 +428,17 @@ pub(crate) struct Narrow {
     pub(crate) needle: Option<String>,
     pub(crate) filter: Option<Value>,
     pub(crate) tag: Option<String>,
+    /// With the records that a merge hides, as a move to a new key needs.
+    pub(crate) merged: bool,
+}
+
+/// Leaves out what a merge hides, unless `merged`.
+fn shown(merged: bool) -> String {
+    if merged {
+        String::new()
+    } else {
+        format!("AND {RECORD_SHOWN}")
+    }
 }
 
 /// `ExtensionRecord.search`: the newest first, narrowed by `narrow`.
@@ -441,14 +453,16 @@ pub(crate) async fn search(
         needle,
         filter,
         tag,
+        merged,
     } = narrow;
+    let shown = shown(merged);
     let offset = offset.clamp(0, MAX_PER_COLLECTION);
     let limit = limit.clamp(1, LIST_LIMIT);
     let order = "ORDER BY updated_at DESC, id DESC";
     if needle.is_none() && filter.is_none() {
         let rows = records
             .scoped(&format!(
-                "SELECT {COLUMNS} {SCOPE} {TAGGED} {order} OFFSET $5 LIMIT $6"
+                "SELECT {COLUMNS} {SCOPE} {TAGGED} {shown} {order} OFFSET $5 LIMIT $6"
             ))
             .bind(tag)
             .bind(offset)
@@ -460,7 +474,7 @@ pub(crate) async fn search(
 
     let rows = records
         .scoped(&format!(
-            "SELECT {COLUMNS} {SCOPE} {TAGGED} {order} LIMIT {MAX_PER_COLLECTION}"
+            "SELECT {COLUMNS} {SCOPE} {TAGGED} {shown} {order} LIMIT {MAX_PER_COLLECTION}"
         ))
         .bind(tag)
         .fetch_all(&mut *conn)
@@ -513,6 +527,7 @@ pub(crate) async fn titled(
     let rows = records
         .scoped(&format!(
             "SELECT {COLUMNS} {SCOPE} AND (ciphertext IS NULL OR ciphertext = ''){changed} \
+             AND {RECORD_SHOWN} \
              ORDER BY updated_at DESC, id DESC LIMIT {scanned}"
         ))
         .fetch_all(&mut *conn)
@@ -546,8 +561,8 @@ static SCANS: Semaphore = Semaphore::const_new(2);
 /// Rows read ahead of a scan.
 const ROWS_AHEAD: usize = 64;
 
-/// What `pick` makes of each record in a collection that isn't sealed, or
-/// only of those in `ids`. With `holding`, a record whose data lacks that
+/// What `pick` makes of each record in a collection that isn't sealed and
+/// that no merge hides, or of those in `ids`. With `holding`, a record whose data lacks that
 /// text is passed over before it is parsed. The decrypting runs on a
 /// blocking thread.
 pub(crate) async fn scan<T: Send + 'static>(
@@ -582,7 +597,7 @@ pub(crate) async fn scan<T: Send + 'static>(
     let sql = format!(
         "SELECT id, data, updated_at, untrusted {SCOPE} \
          AND (ciphertext IS NULL OR ciphertext = '') AND data <> '' \
-         AND ($4::uuid[] IS NULL OR id = ANY($4))"
+         AND (id = ANY($4) OR $4::uuid[] IS NULL AND {RECORD_SHOWN})"
     );
     let mut rows = records.scoped(&sql).bind(ids).fetch(conn);
     while let Some(row) = rows.try_next().await? {
@@ -596,18 +611,21 @@ pub(crate) async fn scan<T: Send + 'static>(
 
 /// `GET .../records/:collection`: `stamps` lists every encrypted record's
 /// id and updated_at, `ids` reads only those records, and otherwise the
-/// newest first, narrowed by `query` and `filter`.
+/// newest first, narrowed by `query` and `filter`. Records that a merge
+/// hides are listed only with `merged` or by their `ids`.
 async fn index(
     access: Access,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
     let records = &access.records;
+    let merged = params.present("merged");
     if params.present("stamps") {
         let rows = records
             .scoped(&format!(
                 "SELECT id, updated_at {SCOPE} AND ciphertext IS NOT NULL AND ciphertext <> '' \
-                 ORDER BY id LIMIT {MAX_STAMPS}"
+                 {} ORDER BY id LIMIT {MAX_STAMPS}",
+                shown(merged)
             ))
             .fetch_all(&state.pool)
             .await?;
@@ -660,6 +678,7 @@ async fn index(
         needle,
         filter,
         tag,
+        merged,
     };
     let found = search(&mut conn, records, narrow, limit, offset).await?;
     Ok(Json(Value::Array(found)))
@@ -961,6 +980,7 @@ pub(crate) async fn save_sealed(
     key_version: i64,
     base: Option<chrono::NaiveDateTime>,
 ) -> Result<Record, ApiError> {
+    merges::refuse_hidden(conn, records.account_id, RECORD, record.id).await?;
     if let Some(error) = ciphertext_problems(records, ciphertext, key_version) {
         return Err(params::invalid(&[error]));
     }
@@ -1005,51 +1025,58 @@ pub(crate) async fn save(
     before: &Value,
     payload: Map<String, Value>,
 ) -> Result<Record, ApiError> {
+    merges::refuse_hidden(conn, records.account_id, RECORD, record.id).await?;
     let sealing = sealing(records)?;
     let errors = data_problems(records, &payload);
     if !errors.is_empty() {
         return Err(params::invalid(&errors));
     }
     let payload = Value::Object(payload);
-    let now = time::now();
-    let saved = if let Some(version) = sealing {
-        // Sealed data is saved again under a fresh IV, changed or not.
-        let ciphertext = seal(records, record.id, version, &payload.to_string())?;
-        match_current_key(conn, records, Some(i64::from(version))).await?;
-        Some(
-            sqlx::query_as(&format!(
-                "UPDATE extension_records SET data = NULL, ciphertext = $2, key_version = $3, \
-                 updated_at = $4 WHERE id = $1 RETURNING {COLUMNS}"
-            ))
-            .bind(record.id)
-            .bind(ciphertext)
-            .bind(version)
-            .bind(now)
-            .fetch_one(&mut *conn)
-            .await?,
-        )
-    } else if payload == *before {
-        None
-    } else {
-        match_current_key(conn, records, None).await?;
-        Some(
-            sqlx::query_as(&format!(
-                "UPDATE extension_records SET data = $2, updated_at = $3 WHERE id = $1 \
-                 RETURNING {COLUMNS}"
-            ))
-            .bind(record.id)
-            .bind(records.at_rest.encrypt(&payload.to_string()))
-            .bind(now)
-            .fetch_one(&mut *conn)
-            .await?,
-        )
+    let Some(version) = sealing else {
+        if payload == *before {
+            changes.resaved(RECORD, record.id);
+            return Ok(record);
+        }
+        return replace(conn, records, changes, record.id, &payload).await;
     };
-    if saved.is_some() {
-        changes.updated(RECORD, record.id);
-    } else {
-        changes.resaved(RECORD, record.id);
-    }
-    Ok(saved.unwrap_or(record))
+    // Sealed data is saved again under a fresh IV, changed or not.
+    let ciphertext = seal(records, record.id, version, &payload.to_string())?;
+    match_current_key(conn, records, Some(i64::from(version))).await?;
+    let saved = sqlx::query_as(&format!(
+        "UPDATE extension_records SET data = NULL, ciphertext = $2, key_version = $3, \
+         updated_at = $4 WHERE id = $1 RETURNING {COLUMNS}"
+    ))
+    .bind(record.id)
+    .bind(ciphertext)
+    .bind(version)
+    .bind(time::now())
+    .fetch_one(&mut *conn)
+    .await?;
+    changes.updated(RECORD, record.id);
+    Ok(saved)
+}
+
+/// Replaces the data of a record in a plain collection, without the checks
+/// of [`save`].
+pub(crate) async fn replace(
+    conn: &mut PgConnection,
+    records: &Records,
+    changes: &mut Changes,
+    id: Uuid,
+    payload: &Value,
+) -> Result<Record, ApiError> {
+    match_current_key(conn, records, None).await?;
+    let saved = sqlx::query_as(&format!(
+        "UPDATE extension_records SET data = $2, updated_at = $3 WHERE id = $1 \
+         RETURNING {COLUMNS}"
+    ))
+    .bind(id)
+    .bind(records.at_rest.encrypt(&payload.to_string()))
+    .bind(time::now())
+    .fetch_one(&mut *conn)
+    .await?;
+    changes.updated(RECORD, id);
+    Ok(saved)
 }
 
 /// Sets `record`'s tags to `names` when given. A change moves `updated_at`,
@@ -1072,6 +1099,7 @@ pub(crate) async fn retag(
     if wanted == current {
         return Ok(record);
     }
+    merges::refuse_hidden(conn, records.account_id, RECORD, record.id).await?;
     record.tags =
         tags::set_names(conn, changes, records.account_id, RECORD, record.id, &names).await?;
     record.updated_at = sqlx::query_scalar(
@@ -1085,24 +1113,28 @@ pub(crate) async fn retag(
     Ok(record)
 }
 
-/// `record.destroy!`.
+/// `record.destroy!`, with the records merged into it.
 pub(crate) async fn destroy(
     conn: &mut PgConnection,
     changes: &mut Changes,
     id: Uuid,
 ) -> Result<(), ApiError> {
-    tags::remove_all(conn, RECORD, id).await?;
-    let gone: Option<(String, String)> = sqlx::query_as(
-        "DELETE FROM extension_records WHERE id = $1 RETURNING extension_id, collection",
-    )
-    .bind(id)
-    .fetch_optional(&mut *conn)
-    .await?;
-    match gone {
-        Some((extension_id, collection)) => {
-            changes.deleted_extension_record(id, &extension_id, &collection);
+    let group = merges::group(conn, changes.account(), RECORD, id).await?;
+    merges::forget(conn, changes.account(), RECORD, id, &group).await?;
+    for id in group {
+        tags::remove_all(conn, RECORD, id).await?;
+        let gone: Option<(String, String)> = sqlx::query_as(
+            "DELETE FROM extension_records WHERE id = $1 RETURNING extension_id, collection",
+        )
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        match gone {
+            Some((extension_id, collection)) => {
+                changes.deleted_extension_record(id, &extension_id, &collection);
+            }
+            None => changes.deleted(RECORD, id),
         }
-        None => changes.deleted(RECORD, id),
     }
     Ok(())
 }

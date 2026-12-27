@@ -3402,6 +3402,9 @@ describe("end-to-end encrypted collections", () => {
       await keysFor(store).ready(true, true);
       await vi.waitFor(() => expect(server.state.encrypted.probe.notes).toBe(2));
       expect(server.state.collectionsToRekey).toEqual([]);
+      // The server wants every record, also those merged into another one.
+      const read = server.state.requests.filter((r: any) => r.method === "GET" && r.path.startsWith("/extensions/probe/records/notes"));
+      expect(read.map((r: any) => JSON.stringify(r)).join()).toContain("merged");
     });
 
     // A note and its versions are sealed for the same id, so only their

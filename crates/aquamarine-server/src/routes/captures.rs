@@ -19,6 +19,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::client_ids;
+use super::identity::PROJECT_SHOWN;
 use super::tasks::{self, Fields, Stored, Ws};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
@@ -63,10 +64,10 @@ async fn active_projects(
     conn: &mut PgConnection,
     account_id: Uuid,
 ) -> Result<Vec<Project>, sqlx::Error> {
-    let rows = sqlx::query(
+    let rows = sqlx::query(&format!(
         "SELECT id, name, keyword, other_names FROM projects WHERE account_id = $1 AND archived_at IS NULL \
-         ORDER BY position, created_at",
-    )
+         AND {PROJECT_SHOWN} ORDER BY position, created_at"
+    ))
     .bind(account_id)
     .fetch_all(&mut *conn)
     .await?;

@@ -104,7 +104,7 @@ pub fn set_made_for(extension_id: String) {
     let _ = MADE_FOR.try_with(|slot| *slot.borrow_mut() = Some(extension_id));
 }
 
-fn current_made_for() -> Option<String> {
+pub(crate) fn current_made_for() -> Option<String> {
     MADE_FOR
         .try_with(|slot| slot.borrow().clone())
         .ok()

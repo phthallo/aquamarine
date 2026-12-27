@@ -68,6 +68,7 @@ describe("the fields a receipt changed", () => {
     ["Page", ["template", "draft"], "started or stopped using as template, kept or returned to draft"],
     ["CalendarEvent", ["starts_at", "all_day"], "changed start, all day turned on or off"],
     ["Task", ["paused_at", "assignee_id"], "changed assignee, paused or resumed"],
+    ["Project", ["merged_into"], "merged into another or separated"],
     // A field this version doesn't know.
     ["ExtensionRecord", ["renews_on"], "changed renews on"]
   ])("of a %s, %j, read %s", (record_type, fields, want) => {

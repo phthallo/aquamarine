@@ -138,6 +138,7 @@ If the server refuses a write, the project returns to the server's version and a
 - **A saved tab or link to a deleted project** (`project/<id>`) opens Lists filtered to that id and shows nothing; there is no "This project was deleted." page.
 - **Deleting the selected project from its dialog** clears the project from the filter, so "All" is selected and every open task shows. A project deleted on another device leaves a filter that names it, and the views show nothing until "All" is chosen. Not confirmed.
 - **Order after restore.** A restored project returns to its old place, which may now sit between others in a different order.
+- **Merged projects.** The server can merge two projects ([merge](../records/merge.md)); no screen does yet. A merged one is in no list, can't be changed, and is deleted with the project that was kept, unless that one was deleted in Todoist.
 - **Empty name.** Blocked by "Save" being disabled; the server also refuses a blank name.
 
 ## Open questions and verification

@@ -55,6 +55,7 @@ use crate::auth::Account;
 use crate::params;
 use crate::preferences;
 use crate::queue::{self, Failure, Job, boxed};
+use crate::routes::identity::PROJECT_SHOWN;
 use crate::routes::tasks::Ws;
 use crate::routes::web_read::marked_untrusted;
 use crate::routes::{about, journal_runs, workflow_keys, workflows};
@@ -216,9 +217,10 @@ async fn projects_prompt(
     if !capture {
         return Ok(String::new());
     }
-    let projects: Vec<(Uuid, String, Vec<String>)> = sqlx::query_as(
-        "SELECT id, name, other_names FROM projects WHERE account_id = $1 AND archived_at IS NULL ORDER BY name LIMIT 200",
-    )
+    let projects: Vec<(Uuid, String, Vec<String>)> = sqlx::query_as(&format!(
+        "SELECT id, name, other_names FROM projects WHERE account_id = $1 AND archived_at IS NULL \
+         AND {PROJECT_SHOWN} ORDER BY name LIMIT 200"
+    ))
     .bind(account)
     .fetch_all(&mut *conn)
     .await?;

@@ -22,6 +22,7 @@ use crate::changes::Changes;
 use crate::key_ring;
 use crate::queue::{self, Job};
 use crate::routes::connections::credentials;
+use crate::routes::identity::{self, PROJECT};
 use crate::routes::tasks::{self, Stored, Ws};
 use crate::{auth, jobs, params, time};
 
@@ -417,6 +418,7 @@ fn remote_fields(remote: &Value) -> Map<String, Value> {
             "checked",
             "name",
             "is_archived",
+            "parent_id",
         ]
         .map(|field| (field, remote[field].clone())),
     );
@@ -934,15 +936,24 @@ async fn apply_project(
     if deleted {
         if let Some(id) = existing {
             project_gone(&mut tx, connection, &external_id, id).await?;
-            sqlx::query("UPDATE tasks SET project_id = NULL WHERE project_id = $1")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-            sqlx::query("DELETE FROM projects WHERE id = $1")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-            changes.deleted("Project", id);
+            let hidden = identity::merged_into(&mut tx, ws.account_id, PROJECT, &[id]).await?;
+            // One that was merged stays for Undo, which adds it there again.
+            if hidden.is_empty() {
+                identity::separate(&mut tx, &mut changes, id).await?;
+                let group = identity::group(&mut tx, ws.account_id, PROJECT, id).await?;
+                sqlx::query("UPDATE tasks SET project_id = NULL WHERE project_id = $1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                identity::forget(&mut tx, ws.account_id, PROJECT, id, &group).await?;
+                sqlx::query("DELETE FROM projects WHERE id = ANY($1)")
+                    .bind(&group)
+                    .execute(&mut *tx)
+                    .await?;
+                for id in group {
+                    changes.deleted("Project", id);
+                }
+            }
             Link::destroy_for(&mut tx, "Project", id).await?;
         }
         let events = changes.save(&mut tx).await?;
@@ -1089,6 +1100,10 @@ pub(super) async fn apply_item(
             .await?
             .filter(|(kind, _)| *kind == "Project")
             .map(|(_, id)| id),
+        None => None,
+    };
+    let project = match project {
+        Some(id) => identity::project_for_task(&mut tx, ws.account_id, id).await?,
         None => None,
     };
     let project_deleted = project_link.is_some() && project.is_none();
@@ -1974,6 +1989,34 @@ async fn deleted_from(
     Ok(false)
 }
 
+/// The task's project, when a merge of two projects or its Undo put the task
+/// there. Todoist isn't told of any other move.
+async fn merged_project(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    task: &Stored,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT $3 FROM record_merges WHERE account_id = $1 AND record_type = $4 \
+         AND $2 = ANY(task_ids) AND $3 = CASE WHEN undone_at IS NULL THEN into_id ELSE from_id END \
+         LIMIT 1",
+    )
+    .bind(ws.account_id)
+    .bind(task.id)
+    .bind(task.f.project_id)
+    .bind(PROJECT)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Whether Todoist has the task under another one. It moves with that one,
+/// and a move of its own would take it out from under it.
+fn sub_item(link: &Link) -> Result<bool, Error> {
+    let known = known(link.external_version.as_deref());
+    let none = json!(digest("parent_id", &Value::Null)?);
+    Ok(known.get("parent_id").is_some_and(|parent| *parent != none))
+}
+
 async fn push_task(
     pool: &PgPool,
     ws: &Ws,
@@ -2030,6 +2073,38 @@ async fn push_task(
         // For `project_gone`, once Todoist has deleted the project.
         edits.remove("project");
     }
+    let project = merged_project(&mut conn, ws, &task).await?;
+    let target = match project {
+        Some(_) if sub_item(&link)? => None,
+        Some(id) => {
+            let pushed = Pushed {
+                record_type: PROJECT.into(),
+                record_id: id,
+                action: "updated".into(),
+                status_changed: false,
+                change_id: pushed.change_id,
+            };
+            // One that this adds has a link only now.
+            linked(pool, ws, &connection, &pushed, true).await?;
+            Link::for_record(&mut conn, connection.id, PROJECT, id).await?
+        }
+        None => None,
+    };
+    let target = match target {
+        Some(project) => {
+            let there = project
+                .external_id
+                .trim_start_matches("project:")
+                .to_string();
+            let known = known(link.external_version.as_deref());
+            (known.get("project_id") != Some(&json!(digest("project_id", &json!(there))?)))
+                .then_some(there)
+        }
+        None => None,
+    };
+    if target.is_some() {
+        edits.insert("project".into(), json!(project));
+    }
     let mut update = edits.clone();
     update.retain(|field, _| !UNSENT.contains(&field.as_str()));
     let checked = update.remove("checked");
@@ -2042,7 +2117,11 @@ async fn push_task(
             Some(edit) => command_id(link.id, &format!("{kind} {edit}")),
             None => command_id(pushed.change_id, kind),
         };
-        list.push(command(kind, status, args(&[("id", id)])));
+        list.push(command(kind, status, args(&[("id", id.clone())])));
+    }
+    if let Some(there) = target {
+        let place = args(&[("id", id), ("project_id", json!(there))]);
+        list.push(send("item_move", place));
     }
     let sent = (list, unanswered);
     send_edits(pool, &connection, &link, base, &edits, sent).await

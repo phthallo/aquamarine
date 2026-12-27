@@ -110,6 +110,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key, files: Arc<files::Files>) -> Rou
     let api = Router::new()
         .route("/me", get(routes::me).patch(routes::update_me))
         .merge(routes::projects::router())
+        .merge(routes::identity::router())
         .merge(routes::tasks::router())
         .merge(routes::pages::router())
         .merge(routes::attachments::router())

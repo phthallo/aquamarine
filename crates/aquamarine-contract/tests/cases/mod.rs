@@ -24,6 +24,7 @@ mod diagnostics;
 mod existing_records;
 mod extensions;
 mod focus;
+mod identity;
 mod ink;
 mod integrations;
 mod journal;
@@ -148,6 +149,7 @@ pub fn all() -> Vec<Case> {
         people_pages::CASES,
         existing_records::CASES,
         repeated_creates::CASES,
+        identity::CASES,
         audience_agents::CASES,
         search_first::CASES,
         slack::CASES,

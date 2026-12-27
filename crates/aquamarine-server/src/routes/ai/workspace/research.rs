@@ -16,6 +16,7 @@ use super::{
 };
 use crate::key_ring::Keys;
 use crate::params;
+use crate::routes::identity::PROJECT_SHOWN;
 use crate::routes::tasks::Ws;
 use crate::routes::{sealed, web_read};
 use crate::{ApiError, time};
@@ -656,10 +657,10 @@ pub(super) async fn notes_reading_digest(
     if clips.is_empty() {
         return Ok(json!({ "clips": 0 }));
     }
-    let projects: Vec<(String, Option<String>)> = sqlx::query_as(
+    let projects: Vec<(String, Option<String>)> = sqlx::query_as(&format!(
         "SELECT name, keyword FROM projects WHERE account_id = $1 AND archived_at IS NULL \
-         ORDER BY lower(name)",
-    )
+         AND {PROJECT_SHOWN} ORDER BY lower(name)"
+    ))
     .bind(account)
     .fetch_all(&mut *conn)
     .await?;

@@ -26,6 +26,7 @@ use uuid::Uuid;
 use super::extension_encryptions::{REMOVED, UNTOLD, removed};
 use super::extension_records::{self, Opened, Records};
 use super::extensions::{self, Install};
+use super::identity::PROJECT_SHOWN;
 use super::pages::{canvas, like_escape};
 use super::tasks::Ws;
 use super::web_read::marked_untrusted;
@@ -177,14 +178,15 @@ impl Kind {
     }
 
     /// The rows a list may name.
-    fn shown(self) -> &'static str {
+    fn shown(self) -> String {
         match self {
             Self::Note => {
-                "archived_at IS NULL AND ciphertext IS NULL AND kind IN ('page', 'canvas')"
+                "archived_at IS NULL AND ciphertext IS NULL AND kind IN ('page', 'canvas')".into()
             }
-            Self::Task => "true",
-            Self::Event => "ciphertext IS NULL",
-            Self::Project | Self::Routine => "archived_at IS NULL",
+            Self::Task => "true".into(),
+            Self::Event => "ciphertext IS NULL".into(),
+            Self::Project => format!("archived_at IS NULL AND {PROJECT_SHOWN}"),
+            Self::Routine => "archived_at IS NULL".into(),
         }
     }
 
@@ -216,18 +218,19 @@ impl Kind {
         }
     }
 
-    fn exactly(self) -> &'static str {
+    fn exactly(self) -> String {
         match self {
             Self::Note => {
-                "(lower(title) = lower($2) OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE lower(a) = lower($2)))"
+                "(lower(title) = lower($2) OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE lower(a) = lower($2)))".into()
             }
-            Self::Task | Self::Event => "lower(title) = lower($2)",
-            Self::Project => {
+            Self::Task | Self::Event => "lower(title) = lower($2)".into(),
+            Self::Project => format!(
                 "(lower(name) = lower($2) OR (EXISTS (SELECT 1 FROM unnest(other_names) n WHERE lower(n) = lower($2)) \
                  AND NOT EXISTS (SELECT 1 FROM projects own WHERE own.account_id = $1 \
-                 AND own.archived_at IS NULL AND lower(own.name) = lower($2))))"
-            }
-            Self::Routine => "lower(name) = lower($2)",
+                 AND own.archived_at IS NULL AND lower(own.name) = lower($2) AND {})))",
+                PROJECT_SHOWN.replace("projects.", "own.")
+            ),
+            Self::Routine => "lower(name) = lower($2)".into(),
         }
     }
 }

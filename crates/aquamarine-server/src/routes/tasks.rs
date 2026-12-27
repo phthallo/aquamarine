@@ -21,6 +21,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::identity;
 use super::pages::{base_updated_at, changed_since};
 use super::projects::{id_list, page_of};
 use crate::auth::{Account, Controller, Ctx, Rule};
@@ -741,12 +742,18 @@ pub(crate) fn valid_anchor(text: &str) -> bool {
 
 async fn project_of(conn: &mut PgConnection, ws: &Ws, id: &str) -> Result<Uuid, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
-    sqlx::query_scalar("SELECT id FROM projects WHERE account_id = $1 AND id = $2")
-        .bind(ws.account_id)
-        .bind(id)
-        .fetch_optional(&mut *conn)
+    identity::project_for_task(conn, ws.account_id, id)
         .await?
         .ok_or_else(ApiError::not_found)
+}
+
+/// Puts a task of a project that was merged into another in the kept one. One
+/// that is gone leaves the task without a project.
+async fn kept_project(conn: &mut PgConnection, ws: &Ws, f: &mut Fields) -> Result<(), sqlx::Error> {
+    if let Some(id) = f.project_id {
+        f.project_id = identity::project_for_task(conn, ws.account_id, id).await?;
+    }
+    Ok(())
 }
 
 const NOT_A_MEMBER: &str = "Assignee must be a member or an agent of this workspace";
@@ -1175,6 +1182,7 @@ pub(crate) async fn insert(
         return Err(params::invalid(&["Taggings is invalid".to_string()]));
     }
     task.before_save(None);
+    kept_project(conn, ws, &mut task.f).await?;
     let now = time::now();
     let f = &task.f;
     let row = sqlx::query(&format!(
@@ -1435,6 +1443,9 @@ pub(crate) async fn save(
         ]));
     }
     task.before_save(Some(&before.f));
+    if task.f.project_id != before.f.project_id {
+        kept_project(conn, ws, &mut task.f).await?;
+    }
     if task.done() && task.f.status != before.f.status {
         changes.finished("Task", task.id);
     } else if task.f == before.f {

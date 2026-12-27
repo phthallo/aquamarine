@@ -13,11 +13,12 @@ use super::executor::Failure;
 use super::record_changes::{self, Effect};
 use super::toolbox::{Tool, quoted};
 use super::workspace::{self, Reply, SealedEvent};
-use crate::changes::Changes;
+use crate::changes::{Changes, EXTENSION_RECORD};
 use crate::json_schema::ruby_to_s;
 use crate::key_ring::{KeySource, Keys};
 use crate::routes::extension_records::{self, LIST_LIMIT, Narrow, Records};
 use crate::routes::extensions::{self, Install};
+use crate::routes::identity;
 use crate::{ApiError, encryption, params, tags};
 
 /// `ExtensionInstall::READ_ACTIONS`.
@@ -324,6 +325,7 @@ async fn execute(
                 needle,
                 filter,
                 tag,
+                merged: false,
             };
             Value::Array(extension_records::search(conn, &records, narrow, limit, offset).await?)
         }
@@ -337,6 +339,9 @@ async fn execute(
                 .json(&records)?
         }
         "update" => {
+            let record = extension_records::find(conn, &records, id.as_deref()).await?;
+            // Read again once it is locked: the data is written back whole.
+            identity::refuse_hidden(conn, account, EXTENSION_RECORD, record.id).await?;
             let record = extension_records::find(conn, &records, id.as_deref()).await?;
             let before = record.payload(&records)?;
             let mut payload = before.as_object().cloned().unwrap_or_default();

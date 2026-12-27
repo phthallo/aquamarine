@@ -596,6 +596,18 @@ async fn update(
     }
     if version == 1 {
         redact_ai_history(&mut tx, account, &install, &collection).await?;
+        // What Undo of a merge would put back is plain. The merge stands.
+        sqlx::query(
+            "UPDATE record_merges SET data = NULL WHERE account_id = $1 AND record_type = $4 \
+             AND from_id IN (SELECT id FROM extension_records WHERE account_id = $1 \
+             AND extension_id = $2 AND collection = $3)",
+        )
+        .bind(account)
+        .bind(&extension_id)
+        .bind(&collection)
+        .bind(crate::changes::EXTENSION_RECORD)
+        .execute(&mut *tx)
+        .await?;
     }
     rewrite_attached(
         &mut tx,

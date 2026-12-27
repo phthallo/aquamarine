@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::{RESULT_LIMIT, compact, listed, searched, serialized};
 use crate::ApiError;
 use crate::key_ring::Keys;
+use crate::routes::identity::PROJECT_SHOWN;
 use crate::routes::pages::canvas;
 use crate::routes::tasks::Ws;
 use crate::routes::views;
@@ -340,6 +341,12 @@ pub(in crate::routes::ai) async fn search(
         Vec::new()
     };
     let mut found = vec![("pages", pages)];
+    let projects = format!(
+        "SELECT id, name AS title, array_to_string(other_names, E'\\n') AS text, \
+         false AS daily FROM projects \
+         WHERE account_id = $1 AND archived_at IS NULL AND {PROJECT_SHOWN} \
+         ORDER BY position, created_at"
+    );
     for (family, scope, record_type, sql) in [
         (
             "tasks",
@@ -348,14 +355,7 @@ pub(in crate::routes::ai) async fn search(
             "SELECT id, title, notes AS text, false AS daily FROM tasks \
              WHERE account_id = $1 ORDER BY status = 'done', updated_at DESC",
         ),
-        (
-            "projects",
-            "read:projects",
-            "Project",
-            "SELECT id, name AS title, array_to_string(other_names, E'\\n') AS text, \
-             false AS daily FROM projects \
-             WHERE account_id = $1 AND archived_at IS NULL ORDER BY position, created_at",
-        ),
+        ("projects", "read:projects", "Project", projects.as_str()),
         (
             "routines",
             "read:routines",

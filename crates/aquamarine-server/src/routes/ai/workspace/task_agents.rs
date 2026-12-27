@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::super::fixed_step;
 use super::super::toolbox::{self, Tool};
+use crate::routes::identity::RECORD_SHOWN;
 use crate::routes::sealed;
 use crate::routes::tasks::{self, Ws};
 use crate::{ApiError, encryption, preferences, presence, recurrence, time};
@@ -479,10 +480,10 @@ pub(crate) async fn people(
     conn: &mut PgConnection,
     account: Uuid,
 ) -> Result<Vec<Person>, ApiError> {
-    let rows: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+    let rows: Vec<(Uuid, Option<String>)> = sqlx::query_as(&format!(
         "SELECT id, data FROM extension_records WHERE account_id = $1 AND extension_id = 'people' \
-         AND collection = 'people' AND (ciphertext IS NULL OR ciphertext = '')",
-    )
+         AND collection = 'people' AND (ciphertext IS NULL OR ciphertext = '') AND {RECORD_SHOWN}"
+    ))
     .bind(account)
     .fetch_all(&mut *conn)
     .await?;

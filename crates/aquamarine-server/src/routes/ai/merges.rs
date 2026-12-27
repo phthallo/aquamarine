@@ -21,6 +21,7 @@ use crate::key_ring::Keys;
 use crate::params::{self, Params};
 use crate::recurrence::Rule;
 use crate::reminders::Sent;
+use crate::routes::identity;
 use crate::routes::pages::{archive_page, save_page};
 use crate::routes::settings_tags::retag_logged;
 use crate::routes::tasks::{self, Ws};
@@ -910,6 +911,9 @@ async fn recreate_task(
     if let Ok(parent) = uuid(&row["parent_id"]) {
         row["parent_id"] = json!(tasks::parent_after_undo(conn, account, id, parent).await?);
     }
+    if let Ok(project) = uuid(&row["project_id"]) {
+        row["project_id"] = json!(identity::project_for_task(conn, account, project).await?);
+    }
     let mut links = ids(&row["blocked_by"]);
     links.extend(uuid(&row["spawned_from_id"]).ok());
     let left: Vec<Uuid> =
@@ -924,8 +928,8 @@ async fn recreate_task(
     let mut blocked_by = ids(&row["blocked_by"]);
     blocked_by.retain(|id| left.contains(id));
     row["blocked_by"] = json!(blocked_by);
-    // The project it had may be gone since. A row stored before
-    // `tasks` had `reminded_for` lacks it, and the column takes no NULL.
+    // A row stored before `tasks` had `reminded_for` lacks it, and the column
+    // takes no NULL.
     sqlx::query(
         "INSERT INTO tasks SELECT * FROM \
            jsonb_populate_record(NULL::tasks, '{\"reminded_for\": []}'::jsonb || $1) \

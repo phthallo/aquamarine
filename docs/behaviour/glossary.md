@@ -174,6 +174,8 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Extension record.** A record an extension stores in one of its collections. Not queued: extensions call the server directly. See [extension records](extensions/extension-records.md).
 
+**Merge, hidden record, kept record.** A merge joins two records of one person, organisation, place or project: the hidden record leaves every list and stays whole, and the kept record gets what it lacked. See [merge](records/merge.md).
+
 ## Devices and security
 
 **Encrypted workspace.** A workspace where page titles and bodies (and chosen extension collections) are end-to-end encrypted: the server stores only ciphertext. See the [privacy model](../privacy-model.md).

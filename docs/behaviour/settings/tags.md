@@ -106,7 +106,7 @@ After any of these the user is left on the Tags tab, with the list as the last a
 
 **Containers.** Tags belong to the workspace, not to a page or folder.
 
-**Archived and locked state.** Items count toward "uses" whether or not they are archived. Not confirmed for locked notes.
+**Archived and locked state.** Items count toward "uses" whether or not they are archived. A record that was [merged](../records/merge.md) into another does not count. Not confirmed for locked notes.
 
 **Workspace folder.** Tags live in note frontmatter in the folder. Renaming a tag here does not rewrite the files.
 

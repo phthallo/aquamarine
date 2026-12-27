@@ -142,7 +142,8 @@ export function writerHue(kind: WriterKind) {
 // A receipt has no values, so it can't say which of the two happened.
 const SWITCHED: Record<string, string> = {
   archived_at: "archived or restored", paused_at: "paused or resumed", favorite: "starred or unstarred",
-  all_day: "all day turned on or off", template: "started or stopped using as template", draft: "kept or returned to draft"
+  all_day: "all day turned on or off", template: "started or stopped using as template", draft: "kept or returned to draft",
+  merged_into: "merged into another or separated"
 };
 
 // The fields an item changed, in the app's words: "changed title, due date

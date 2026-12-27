@@ -252,6 +252,11 @@ pub const CASES: &[Case] = &[
         "service-sync/todoist-project-deleted-during-a-sync",
         project_deleted_during_a_sync,
     ),
+    case("service-sync/todoist-projects-merged", projects_merged),
+    case(
+        "service-sync/todoist-merged-project-deleted-there",
+        merged_project_deleted_there,
+    ),
 ];
 
 /// The port in `AQUAMARINE_TODOIST_SYNC_URL`, or 28787. The server's
@@ -281,6 +286,8 @@ struct Item {
     deleted: bool,
     /// The project of a task that isn't in the Inbox.
     within: Option<String>,
+    /// The task that this one is under.
+    parent: Option<String>,
     added_at: String,
     /// Empty until the member changes it there.
     updated_at: String,
@@ -412,6 +419,12 @@ impl Held {
         self.items.len() - 1
     }
 
+    /// The place of the newest item with this name. A push that an earlier case
+    /// left can add one of its own between a case's items.
+    fn named(&self, name: &str) -> Option<usize> {
+        self.items.iter().rposition(|item| item.content == name)
+    }
+
     /// Changes a task as the member does in Todoist, a minute after its add.
     fn edit(&mut self, at: usize, change: impl FnOnce(&mut Item)) {
         self.items[at].updated_at =
@@ -471,6 +484,16 @@ impl Held {
                     (Some("item_update" | "project_update"), Some(at)) => {
                         self.items[at].write(&command["args"]);
                     }
+                    (Some("item_move"), Some(at)) => {
+                        self.items[at].write(&command["args"]);
+                        self.items[at].parent = None;
+                        for under in 0..self.items.len() {
+                            if self.items[under].parent == Some(at.to_string()) {
+                                self.items[under].within = self.items[at].within.clone();
+                                self.items[under].changed = self.changes + 1;
+                            }
+                        }
+                    }
                     (Some("item_complete"), Some(at)) => {
                         self.items[at].complete();
                         self.completions += 1;
@@ -523,7 +546,8 @@ impl Held {
                     "description": item.description, "due": item.due,
                     "checked": item.checked, "is_deleted": item.deleted,
                     "priority": item.priority.max(1), "added_at": item.added_at,
-                    "updated_at": item.updated_at(), "project_id": item.within.as_deref().unwrap_or("inbox") })
+                    "updated_at": item.updated_at(), "parent_id": item.parent,
+                    "project_id": item.within.as_deref().unwrap_or("inbox") })
             })
             .collect();
         // The Inbox never changes, so only a full sync has it.
@@ -3656,4 +3680,151 @@ fn deleted_there_while_reordered(env: &Env) -> Outcome {
     services.set(|held| held.edit(1, |item| item.deleted = true));
     reordered(&low, [&task, &middle])?;
     ws.get(&format!("/tasks/{task}"))?.status(404)
+}
+
+/// A merge of two projects moves their tasks in Todoist too, and Undo moves
+/// them back. One under another task there goes with it and stays under it.
+/// What is added there to the old project goes to the kept one, and the old
+/// project deleted there comes back with Undo.
+fn projects_merged(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = env.workspace()?;
+    let connection = connect(env, &ws, "todoist", json!({}))?;
+    pull(env, connection)?;
+    let old = make(env, &ws, "/projects", json!({ "name": "Yard" }))?;
+    let kept = make(env, &ws, "/projects", json!({ "name": "Garden" }))?;
+    let dig = make(
+        env,
+        &ws,
+        "/tasks",
+        json!({ "title": "Dig", "project_id": old }),
+    )?;
+    services.set(|held| {
+        let under = held.add("Sharpen the spade".into());
+        held.edit(under, |item| {
+            item.within = Some("0".into());
+            item.parent = Some("2".into());
+        });
+    });
+    pull(env, connection)?;
+    let under: Uuid = env.scalar(
+        sqlx::query_scalar("SELECT id FROM tasks WHERE account_id = $1 AND title LIKE 'Sharpen%'")
+            .bind(ws.account_id),
+    )?;
+    let under = under.to_string();
+    let there = |project: &str| {
+        services.until("the move in Todoist", |held| {
+            let both = [&held.items[2], &held.items[3]];
+            both.iter()
+                .all(|item| item.within.as_deref() == Some(project))
+        })?;
+        if services.held.lock().unwrap().items[3].parent.as_deref() != Some("2") {
+            return Err("the task under another one was taken out".to_string());
+        }
+        Ok(())
+    };
+    let made = ws.post(
+        "/merges",
+        json!({ "record_type": "Project", "from": old, "into": kept }),
+    )?;
+    made.status(201)?;
+    there("1")?;
+    for task in [&dig, &under] {
+        retry(env, task)?;
+    }
+    there("1")?;
+    pull(env, connection)?;
+    placed(env, &dig, ("Dig", None, Some("Garden")))?;
+
+    services.set(|held| {
+        let late = held.add("Rake".into());
+        held.edit(late, |item| item.within = Some("0".into()));
+    });
+    pull(env, connection)?;
+    let late: Uuid = env.scalar(
+        sqlx::query_scalar("SELECT id FROM tasks WHERE account_id = $1 AND title = 'Rake'")
+            .bind(ws.account_id),
+    )?;
+    placed(env, &late.to_string(), ("Rake", None, Some("Garden")))?;
+    services.set(|held| held.edit(0, |project| project.deleted = true));
+    pull(env, connection)?;
+    let undone = ws.post(
+        &format!("/merges/{}/undo", aquamarine_contract::id_of(&made.body)?),
+        json!({}),
+    )?;
+    undone.same("/left", json!([]))?;
+    placed(env, &dig, ("Dig", None, Some("Yard")))?;
+    // Todoist has the old project again, as a new one with the tasks.
+    services.until("the old project in Todoist", |held| {
+        held.named("Yard").is_some_and(|at| at > 0)
+    })?;
+    let again = services.held.lock().unwrap().named("Yard");
+    there(&again.unwrap_or_default().to_string())?;
+    ws.get(&format!("/projects/{old}"))?
+        .same("/name", json!("Yard"))
+}
+
+/// The kept project is deleted in Todoist, where the one merged into it still
+/// is. That one is shown again with its own tasks, and what was merged into it
+/// stays so.
+fn merged_project_deleted_there(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = env.workspace()?;
+    let connection = connect(env, &ws, "todoist", json!({}))?;
+    pull(env, connection)?;
+    let project = |name: &str| make(env, &ws, "/projects", json!({ "name": name }));
+    let (old, kept, plot) = (project("Yard")?, project("Garden")?, project("Plot")?);
+    let task = |title: &str, project: &str| {
+        let task = json!({ "title": title, "project_id": project });
+        make(env, &ws, "/tasks", task)
+    };
+    let dig = task("Dig", &old)?;
+    task("Sow", &kept)?;
+    let merge = |from: &str, into: &str| -> Outcome {
+        let merge = json!({ "record_type": "Project", "from": from, "into": into });
+        ws.post("/merges", merge)?.status(201)
+    };
+    merge(&plot, &old)?;
+    merge(&old, &kept)?;
+    let at = |name: &str| {
+        services
+            .held
+            .lock()
+            .unwrap()
+            .named(name)
+            .unwrap_or_default()
+    };
+    let (yard, garden) = (at("Yard"), at("Garden"));
+    let tasks = [at("Dig"), at("Sow")];
+    services.until("the move in Todoist", |held| {
+        held.items[tasks[0]].within == Some(garden.to_string())
+    })?;
+    retry(env, &dig)?;
+    pull(env, connection)?;
+    services.set(|held| {
+        held.edit(garden, |project| project.deleted = true);
+        for task in tasks {
+            held.items[task].deleted = true;
+        }
+    });
+    for _ in 0..2 {
+        pull(env, connection)?;
+        let names = ws.get("/projects")?.pluck("", "name");
+        if names != [json!("Inbox"), json!("Yard")] {
+            return Err(format!("the projects are {names:?}"));
+        }
+        projects_of(env, &ws, &["Dig in Yard", "Sow"])?;
+    }
+    ws.get(&format!("/projects/{kept}"))?.status(404)?;
+    let merges = ws.get("/merges")?;
+    if merges.pluck("/merges", "from_id") != [json!(plot)] {
+        return Err(format!("the merges are {}", merges.body));
+    }
+    services.set(|held| {
+        held.edit(yard, |project| project.content = "Back yard".into());
+        let late = held.add("Rake".into());
+        held.edit(late, |item| item.within = Some(yard.to_string()));
+    });
+    pull(env, connection)?;
+    projects_of(env, &ws, &["Dig in Back yard", "Rake in Back yard", "Sow"])
 }

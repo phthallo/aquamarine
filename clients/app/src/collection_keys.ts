@@ -563,16 +563,17 @@ export class CollectionKeys {
     };
   }
 
-  // Every record of a collection as `api` sees it, newest first.
-  async readAll(api: Api, extensionId: string, collection: string): Promise<StoredRecord[]> {
+  // Every record of a collection as `api` sees it, newest first. Those that
+  // were merged into another one are left out unless `merged`.
+  async readAll(api: Api, extensionId: string, collection: string, merged = false): Promise<StoredRecord[]> {
     const path = extensionId === CORE ? `/extensions/${CORE}/encryption/${collection}/records` : `/extensions/${extensionId}/records/${collection}`;
-    return (await this.readPages<StoredRecord>(api, path)).map((r) => ({ ...r, extension_id: extensionId, collection }));
+    return (await this.readPages<StoredRecord>(api, path, merged ? { merged: "1" } : {})).map((r) => ({ ...r, extension_id: extensionId, collection }));
   }
 
-  private async readPages<T>(api: Api, path: string): Promise<T[]> {
+  private async readPages<T>(api: Api, path: string, query: Record<string, string> = {}): Promise<T[]> {
     const rows: T[] = [];
     for (let offset = 0; ; offset += PAGE) {
-      const page = await api.get<T[]>(path, { limit: String(PAGE), offset: String(offset) });
+      const page = await api.get<T[]>(path, { ...query, limit: String(PAGE), offset: String(offset) });
       rows.push(...page);
       if (page.length < PAGE) return rows;
     }
@@ -622,7 +623,7 @@ export class CollectionKeys {
         .map((t) => ({ id: null, public_key: t.public_key, certificate: t.certificate, signer_id: t.signer_id }))
     ];
     const row = (r: StoredRecord) => ({ id: r.id, updated_at: r.updated_at, data: r.data, ciphertext: r.ciphertext, key_version: r.key_version });
-    const records = (await this.readAll(this.api, extensionId, collection)).map(row);
+    const records = (await this.readAll(this.api, extensionId, collection, true)).map(row);
     // Rows sealed under the collection's key beside its records move with
     // it: suggestion decisions and note answers with the pages, and ink
     // with whatever it is on.
