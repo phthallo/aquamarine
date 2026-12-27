@@ -6,6 +6,7 @@
 // A board's columns and a chart's bars; the rest join "Other".
 export const VIEW_GROUP_LIMIT = 30;
 export const VIEW_NONE = "";
+const VIEW_PARTS = 8;
 
 function viewHumanize(key) {
   const text = String(key).replace(/[_-]+/g, " ").trim();
@@ -88,4 +89,28 @@ export function valueText(field, value) {
   if (field.type === "boolean") return value ? "Yes" : "No";
   if (Array.isArray(value)) return value.map((v) => viewLabel(field, String(v), "")).filter(Boolean).join(", ");
   return field.type === "choice" ? viewLabel(field, String(value), "") : String(value);
+}
+
+// A layout with only the parts and choices a view can draw, or null when it
+// is none. With `fields`, parts of a field that is gone or of the wrong type
+// are left out too. Rows are one level deep.
+export function cleanLayout(raw, fields) {
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.parts)) return null;
+  const pick = (value, choices) => (choices.includes(value) ? value : choices[0]);
+  let left = VIEW_PARTS;
+  const clean = (list, inRow) => list.flatMap((p) => {
+    if (!p || typeof p !== "object") return [];
+    if (p.part === "row") {
+      const parts = !inRow && Array.isArray(p.parts) ? clean(p.parts, true) : [];
+      return parts.length ? [{ part: "row", parts }] : [];
+    }
+    const field = typeof p.field === "string" && (fields ? fields.find((f) => f.id === p.field) : {});
+    const out = p.part === "title" ? { part: "title" }
+      : p.part === "picture" && field && (!fields || field.type === "image") ? { part: "picture", field: p.field, shape: pick(p.shape, ["wide", "square", "tall"]) }
+      : p.part === "field" && field && field.type !== "image" ? { part: "field", field: p.field, as: p.as === "bar" && (!fields || field.type === "number") ? "bar" : "text", label: p.label === true }
+      : null;
+    return out && left-- > 0 ? [out] : [];
+  });
+  const arrange = ["list", "shelf", "days"].includes(raw.arrange) && { arrange: raw.arrange };
+  return { ...arrange, size: pick(raw.size, ["medium", "small", "large"]), parts: clean(raw.parts, false) };
 }

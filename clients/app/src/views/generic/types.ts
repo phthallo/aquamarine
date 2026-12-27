@@ -21,9 +21,27 @@ export interface ViewItem {
 
 export const valueOf = (item: ViewItem, id: string) => (id === "title" ? item.title : item.values[id]);
 
-export type ViewKind = "table" | "board" | "gallery" | "timeline" | "calendar" | "chart";
+export type ViewKind = "table" | "board" | "gallery" | "timeline" | "calendar" | "chart" | "custom";
 
-export const VIEW_KINDS: readonly ViewKind[] = ["table", "board", "gallery", "timeline", "calendar", "chart"];
+export const VIEW_KINDS: readonly ViewKind[] = ["table", "board", "gallery", "timeline", "calendar", "chart", "custom"];
+
+// How a Custom view or a gallery draws an item: which parts, in which order,
+// with which field. Read through `cleanLayout` (model.js). It holds only part
+// names, field ids and fixed choices, never typed words.
+export type Part =
+  | { part: "picture"; field: string; shape: "wide" | "square" | "tall" }
+  | { part: "title" }
+  | { part: "field"; field: string; as: "text" | "bar"; label: boolean }
+  // Side by side, one level deep.
+  | { part: "row"; parts: Part[] };
+
+export interface Layout {
+  // Custom only: rows, pictures under a heading per group, or rows under a
+  // heading per day.
+  arrange?: "list" | "shelf" | "days";
+  size: "small" | "medium" | "large";
+  parts: Part[];
+}
 
 export type ViewSource =
   | { kind: "tasks" }
@@ -44,17 +62,19 @@ export interface SavedView {
   name: string;
   source: ViewSource;
   kind: ViewKind;
-  // The board's columns and the chart's bars.
+  // The board's columns, the chart's bars and the shelf's headings.
   group?: string;
-  // The day the calendar and timeline place an item on, and where the
+  // The day the calendar, timeline and days place an item on, and where the
   // timeline's bar ends.
   date?: string;
   end?: string;
   // The table's columns, in order.
   columns?: string[];
-  // The gallery card's picture and the line under each card's title.
+  // The line under a board card's title. With `image`, also what a gallery
+  // or Custom view without a `layout` shows.
   image?: string;
   subtitle?: string;
+  layout?: Layout;
   // A number field the chart sums; none counts items.
   measure?: string;
   sort?: { field: string; desc?: boolean };

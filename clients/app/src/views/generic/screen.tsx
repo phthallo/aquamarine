@@ -27,13 +27,16 @@ import { FilterBar, filterCount, normalizeFilter } from "../task_filters";
 import { FilterButton } from "~/ui/filter-button";
 import type { Panel } from "~/ui/view-picker";
 import { fieldsOf } from "./model.js";
+import { SHAPE, dayField, layoutOf } from "./layout";
+import { LayoutParts } from "./layout_parts";
+import { Setting } from "./setting";
 import { dated, groupable } from "./view_items";
-import { KIND_OPTIONS, RecordView, fieldOf } from "./record_view";
+import { KIND_OPTIONS, RecordView, daysOfEvents } from "./record_view";
 import { NoView, type RowSlot } from "./view_tabs";
 import { sourceChoices, sourceName, useSource, type Source } from "./sources";
 import { NAME_MAX, createView, deleteView, duplicateView, feedable, type ViewPatch, resumeFeed, roomForView, savedView, savedViews, startFeed, stopFeed, tagPatch, updateView, viewFeeds, viewTag, type ViewFeed } from "./saved";
 import { defaultPick } from "../../collections";
-import { sameSource, type SavedView, type ViewKind, type ViewSource } from "./types";
+import { sameSource, type Layout, type SavedView, type ViewKind, type ViewSource } from "./types";
 
 // A saved view's tab (`view/<id>`) and the list of them (`view`). The
 // heading holds one Display menu with the kind and its settings (option C
@@ -97,7 +100,7 @@ export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compa
   const [anchor, setAnchor] = createSignal<string | null>(null);
   const day = () => anchor() || today();
   // An events view reads the month or weeks the calendar or timeline shows.
-  const from = () => (view().source.kind !== "events" ? null : view().kind === "calendar" ? `${day().slice(0, 7)}-01` : view().kind === "timeline" ? day() : null);
+  const from = () => (view().source.kind !== "events" ? null : view().kind === "calendar" ? `${day().slice(0, 7)}-01` : view().kind === "timeline" || daysOfEvents(view()) ? day() : null);
   const source = useSource(props.store, props.nav, view, from);
   let head: HTMLElement | undefined;
   const measured = useTileSize(() => props.controls?.()?.el ?? head);
@@ -199,6 +202,9 @@ function PickBar(props: { picks: Record<string, string>; source: Source; lockedT
   );
 }
 
+const ARRANGE = [{ id: "list", label: "List" }, { id: "shelf", label: "Shelf" }, { id: "days", label: "Days" }];
+const SIZES = [{ id: "small", label: "Small" }, { id: "medium", label: "Medium" }, { id: "large", label: "Large" }];
+
 // The Display menu: the kind, then the settings that kind reads. With
 // `filters`, in a pane, it opens from the pane's ⋯ View settings button and
 // holds the Filters toggle too.
@@ -206,18 +212,9 @@ function Display(props: { view: SavedView; source: Source; compact: boolean; set
   const set = (patch: ViewPatch) => props.set(patch);
   const current = () => KIND_OPTIONS.find((k) => k.id === props.view.kind)!;
   const fields = () => props.source.fields;
-  const select = (label: string, value: string | undefined, options: { id: string; label: string }[], onChange: (v: string | undefined) => void, none?: string) => {
-    const id = `gview-${props.view.id}-${label.toLowerCase().replace(/\W+/g, "-")}`;
-    return (
-      <div class="gview-setting">
-        <label for={id}>{label}</label>
-        <select id={id} value={value ?? ""} onChange={(e) => onChange(e.currentTarget.value || undefined)}>
-          <Show when={none}><option value="">{none}</option></Show>
-          <For each={options}>{(o) => <option value={o.id}>{o.label}</option>}</For>
-        </select>
-      </div>
-    );
-  };
+  const layout = createMemo(() => layoutOf(props.view, fields(), false, !!props.source.missing() || props.source.loading()));
+  const setLayout = (patch: Partial<Layout>) => set({ layout: { ...layout(), ...patch } });
+  const shelf = () => props.view.kind === "custom" && layout().arrange === "shelf";
   const asOptions = (list: { id: string; label: string }[]) => list.map((f) => ({ id: f.id, label: f.label }));
   const columns = () => props.view.columns?.length ? props.view.columns : fields().slice(0, 4).map((f) => f.id);
   const toggleColumn = (id: string, on: boolean) => {
@@ -235,7 +232,7 @@ function Display(props: { view: SavedView; source: Source; compact: boolean; set
       }>
         <PopoverTrigger as={IconButton} class="widget-settings" label="View settings"><Ellipsis size={14} aria-hidden="true" /></PopoverTrigger>
       </Show>
-      <PopoverContent class="gview-display" trapFocus onCloseAutoFocus={() => props.panel.closed()}>
+      <PopoverContent class="gview-display" data-view={props.pane ? undefined : props.view.id} trapFocus onCloseAutoFocus={() => props.panel.closed()}>
         <div class="gview-kinds" role="radiogroup" aria-label="Show as">
           <Index each={KIND_OPTIONS}>{(k) => (
             <button type="button" role="radio" aria-checked={props.view.kind === k().id} class={props.view.kind === k().id ? "on" : ""} onClick={() => set({ kind: k().id as ViewKind })}>
@@ -252,26 +249,36 @@ function Display(props: { view: SavedView; source: Source; compact: boolean; set
             )}</For>
           </fieldset>
         </Show>
+        <Show when={props.view.kind === "custom"}>
+          <Setting label="Arrange" value={layout().arrange} options={ARRANGE} onChange={(v) => setLayout({ arrange: v as "list" | "shelf" | "days" })} />
+        </Show>
+        <Show when={shelf()}>
+          <Setting label="Group by" value={props.view.group} options={asOptions(groupable(fields()).filter((f) => f.id !== "title"))} onChange={(v) => set({ group: v })} none="None" />
+        </Show>
+        <Show when={props.view.kind === "custom" && layout().arrange === "days"}>
+          <Setting label="Date" value={dayField(props.view, fields())?.id} options={asOptions(dated(fields()))} onChange={(v) => set({ date: v })} />
+        </Show>
         <Show when={props.view.kind === "board" || props.view.kind === "chart"}>
-          {select(props.view.kind === "board" ? "Group by" : "Bars by", props.view.group, asOptions(groupable(fields()).filter((f) => f.id !== "title")), (v) => set({ group: v }))}
+          <Setting label={props.view.kind === "board" ? "Group by" : "Bars by"} value={props.view.group} options={asOptions(groupable(fields()).filter((f) => f.id !== "title"))} onChange={(v) => set({ group: v })} />
         </Show>
         <Show when={props.view.kind === "chart"}>
-          {select("Value", props.view.measure, asOptions(fields().filter((f) => f.type === "number")), (v) => set({ measure: v }), "Count")}
+          <Setting label="Value" value={props.view.measure} options={asOptions(fields().filter((f) => f.type === "number"))} onChange={(v) => set({ measure: v })} none="Count" />
         </Show>
-        <Show when={props.view.kind === "board" || props.view.kind === "gallery"}>
-          {select("Card shows", props.view.subtitle, asOptions(fields().filter((f) => f.id !== "title" && f.type !== "image")), (v) => set({ subtitle: v }), "Title only")}
+        <Show when={props.view.kind === "board"}>
+          <Setting label="Card shows" value={props.view.subtitle} options={asOptions(fields().filter((f) => f.id !== "title" && f.type !== "image"))} onChange={(v) => set({ subtitle: v })} none="Title only" />
         </Show>
-        <Show when={props.view.kind === "gallery" && fields().some((f) => f.type === "image")}>
-          {select("Picture", props.view.image, asOptions(fields().filter((f) => f.type === "image")), (v) => set({ image: v }), "None")}
+        <Show when={props.view.kind === "gallery" || props.view.kind === "custom"}>
+          <Setting label="Size" value={layout().size} options={SIZES} onChange={(v) => setLayout({ size: v as Layout["size"] })} />
+          <LayoutParts parts={layout().parts} fields={fields()} shape={SHAPE[layout().arrange && props.view.kind === "custom" ? layout().arrange! : "gallery"]} onChange={(parts) => setLayout({ parts })} />
         </Show>
         <Show when={props.view.kind === "calendar" || props.view.kind === "timeline"}>
-          {select(props.view.kind === "timeline" ? "Starts" : "Date", props.view.date, asOptions(dated(fields())), (v) => set({ date: v }))}
+          <Setting label={props.view.kind === "timeline" ? "Starts" : "Date"} value={props.view.date} options={asOptions(dated(fields()))} onChange={(v) => set({ date: v })} />
         </Show>
         <Show when={props.view.kind === "timeline"}>
-          {select("Ends", props.view.end, asOptions(dated(fields())), (v) => set({ end: v }), "Same day")}
+          <Setting label="Ends" value={props.view.end} options={asOptions(dated(fields()))} onChange={(v) => set({ end: v })} none="Same day" />
         </Show>
         <Show when={props.view.kind !== "chart"}>
-          {select("Sort", props.view.sort?.field, asOptions([{ id: "title", label: "Title" }, ...fields().filter((f) => f.id !== "title" && f.type !== "image")]), (v) => set({ sort: v ? (props.view.sort?.desc ? { field: v, desc: true } : { field: v }) : undefined }), "As they come")}
+          <Setting label="Sort" value={props.view.sort?.field} options={asOptions([{ id: "title", label: "Title" }, ...fields().filter((f) => f.id !== "title" && f.type !== "image")])} onChange={(v) => set({ sort: v ? (props.view.sort?.desc ? { field: v, desc: true } : { field: v }) : undefined })} none="As they come" />
         </Show>
         <Show when={props.filters}>{(f) => (
           <FilterButton count={f().count} expanded={f().open} label onClick={f().toggle} />
@@ -372,7 +379,7 @@ export function savedViewCommands(store: Store, nav: Nav): PaletteItem[] {
   return [
     ...savedViews(store).map((v) => ({ label: v.name, kind: "View", glyph: LayoutGrid, run: () => nav.open(`view/${v.id}`) })),
     { label: "Saved views", kind: "Go", glyph: LayoutGrid, aliases: ["views", "board", "gallery", "table"], run: () => nav.open("view") },
-    { label: "New view", kind: "Do", glyph: Plus, aliases: ["new saved view", "new board", "new table", "new gallery"], run: () => void newViewDialog(store).then((v) => { if (v) nav.go(`view/${v.id}`); }) }
+    { label: "New view", kind: "Do", glyph: Plus, aliases: ["new saved view", "new board", "new table", "new gallery", "new custom view"], run: () => void newViewDialog(store).then((v) => { if (v) nav.go(`view/${v.id}`); }) }
   ];
 }
 
@@ -451,7 +458,9 @@ export function SavedViewWidget(props: WidgetProps) {
   // The widget's own display, sort and filter, over the saved view's.
   const [patch, setPatch] = createSignal<ViewPatch>({ ...(props.config.view_patch as ViewPatch | undefined) });
   const change = (next: ViewPatch) => {
-    const merged: ViewPatch = { ...patch(), ...next };
+    // A cleared key is null, as JSON drops undefined and the saved view's own
+    // value would be back after a reload.
+    const merged = Object.fromEntries(Object.entries({ ...patch(), ...next }).map(([k, v]) => [k, v ?? null])) as ViewPatch;
     setPatch(merged);
     props.config.view_patch = merged;
     props.tools.save();

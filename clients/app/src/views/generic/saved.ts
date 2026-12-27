@@ -110,15 +110,20 @@ export async function removeViews(store: Store, ids: string[]) {
 export type ViewPatch = { [K in Exclude<keyof SavedView, "id" | "created_at">]?: SavedView[K] | undefined };
 
 // Changes a view's settings. Display changes (kind, grouping, columns)
-// pass no `text`: they show no notice, and Ctrl+Z still undoes them.
+// pass no `text`: they show no notice, and Ctrl+Z still undoes them, also
+// while this view's Display menu is open. Undo writes back only what the
+// patch changed, so a later rename stays.
 export function updateView(store: Store, id: string, patch: ViewPatch, text?: string) {
   const before = savedView(store, id);
   if (!before) return;
-  const after = defined({ ...before, ...patch, name: patch.name ?? before.name, source: patch.source ?? before.source, kind: patch.kind ?? before.kind });
-  const set = (v: SavedView) => () => write(store, (map) => { if (Object.hasOwn(map, id)) map[id] = stored(v); });
-  void attempt(set(after));
-  if (text) undoNote(text, set(before), set(after));
-  else silentUndo(`Changed ${before.name}`, set(before), set(after));
+  const old = Object.fromEntries(Object.keys(patch).map((k) => [k, before[k as keyof ViewPatch]])) as ViewPatch;
+  const set = (p: ViewPatch) => async () => {
+    const now = savedView(store, id);
+    if (now) await write(store, (map) => { map[id] = stored(defined({ ...now, ...p, name: p.name ?? now.name, source: p.source ?? now.source, kind: p.kind ?? now.kind })); });
+  };
+  void attempt(set(patch));
+  if (text) undoNote(text, set(old), set(patch));
+  else silentUndo(`Changed ${before.name}`, set(old), set(patch), { within: () => document.querySelector(`.gview-display[data-view="${CSS.escape(id)}"]`) ?? document.body });
 }
 
 // A view without the keys a patch cleared.
