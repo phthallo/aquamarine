@@ -59,6 +59,28 @@ pub struct Failed {
     pub found: String,
 }
 
+/// The rule of the member's that a check is about, and the check without it.
+fn of_rule(check: &Value) -> Result<(Option<String>, Value), String> {
+    let mut check = check.clone();
+    let rule = check.as_object_mut().and_then(|map| map.remove("rule"));
+    let rule = rule.map(|rule| text(Some(&rule), "rule")).transpose()?;
+    Ok((rule, check))
+}
+
+/// Whether each rule named in the checks was followed: whether every check
+/// about it passed.
+pub fn rules(scenario: &Scenario, failed: &[Failed]) -> Result<BTreeMap<String, bool>, String> {
+    let mut rules = BTreeMap::new();
+    for check in &scenario.checks {
+        if let (Some(rule), _) = of_rule(check)? {
+            let check = check.to_string();
+            let passed = !failed.iter().any(|failed| failed.check == check);
+            *rules.entry(rule).or_insert(true) &= passed;
+        }
+    }
+    Ok(rules)
+}
+
 /// Conditions on one value. Text is compared without case.
 #[derive(Default)]
 pub(super) struct Test {
@@ -259,11 +281,12 @@ fn shown(value: &Value) -> String {
 
 impl Check {
     pub(super) fn parse(check: &Value) -> Result<Self, String> {
+        let (_, check) = of_rule(check)?;
         let (key, of) = check
             .as_object()
             .filter(|map| map.len() == 1)
             .and_then(|map| map.iter().next())
-            .ok_or("a check is an object with one key")?;
+            .ok_or("a check is an object with one key, and the rule it is about, if any")?;
         Ok(match key.as_str() {
             "unchanged" => Self::Unchanged(texts(of, key)?),
             "only_changed" => Self::OnlyChanged(
