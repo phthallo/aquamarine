@@ -5082,9 +5082,10 @@ async fn begin(
 
 /// The `WORKFLOWS_DUE` job, once a minute: fails the workflow runs left
 /// running too long, which nothing else would end because nobody polls them,
-/// then starts each enabled workflow one of whose time starts has come, and
-/// each one with a change start that has new changes to read. A workflow that
-/// missed several starts while no server ran starts once.
+/// and counts those whose retry was lost. Then it starts each enabled
+/// workflow one of whose time starts has come, and each one with a change
+/// start that has new changes to read. A workflow that missed several starts
+/// while no server ran starts once.
 pub(crate) async fn run_due(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     let mut tx = pool.begin().await?;
     runs::fail_stale(&mut tx, runs::Stale::Workflows).await?;
@@ -5104,6 +5105,7 @@ pub(crate) async fn run_due(pool: &PgPool, args: &Value) -> Result<(), Failure> 
         upkeep(&mut tx).await?;
     }
     tx.commit().await?;
+    count_lost_retries(pool).await?;
     let now = time::now();
     // Only those the server would run: one waiting on a device would be
     // looked at every minute until it is claimed.
@@ -7204,28 +7206,37 @@ pub(crate) async fn ended(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
     Ok(())
 }
 
-/// How long a workflow run that failed on a provider error that may pass
-/// waits for its one retry.
+/// How long a workflow run that failed on a provider error that may pass, or
+/// because the server stopped, waits for its one retry.
 const RETRY_AFTER: TimeDelta = TimeDelta::minutes(5);
 
-/// Marks a workflow run that just failed on a provider error that may pass
-/// to run again once, `RETRY_AFTER` from now, and queues that retry. Not a
-/// try, a retry, a keyed run, a run a device read for or drove, nor one that
-/// made any change: a retry must not make a change twice. A marked run is not
-/// counted as a failure ([`count_and_notify`]); its retry is.
+/// Marks a workflow run that just failed on a provider error that may pass,
+/// or because the server stopped, to run again once, `RETRY_AFTER` from now,
+/// and queues that retry. Not a try, a retry, a keyed run, a run a device
+/// read for or drove, nor one that made any change: a retry must not make a
+/// change twice. Nor one that may have changed something with no change to
+/// show for it: it called another service's tool, wrote its session's plan,
+/// or was performed by a server that does not mark such a call. A marked run
+/// is not counted as a failure ([`count_and_notify`]); its retry is.
 pub(crate) async fn retry_later(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
     let marked: Option<Uuid> = sqlx::query_scalar(
         "UPDATE ai_runs r SET context = r.context || '{\"retrying\": true}'::jsonb \
          WHERE r.id = $1 AND r.workflow_id IS NOT NULL AND r.status = 'failed' \
-         AND NOT r.context ?| array['replay', 'retry_of', 'device_read', 'device_loop', 'keyed'] \
+         AND NOT r.context ?| array['replay', 'retry_of', 'device_read', 'device_loop', 'keyed', \
+         'session_next', $2] AND r.context ? $3 \
          AND NOT EXISTS (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = r.id) RETURNING r.id",
     )
     .bind(run)
+    .bind(agent::CALLED_SERVICE)
+    .bind(agent::MARKS_CALLS)
     .fetch_optional(&mut *conn)
     .await?;
     if marked.is_some() {
         let job = crate::queue::Job::new(crate::jobs::WORKFLOW_RETRY, json!({ "run_id": run }))
-            .at(time::now() + RETRY_AFTER);
+            .at(time::now() + RETRY_AFTER)
+            // Again after a database error or when its server dies: the mark
+            // makes it start one run.
+            .attempts(5);
         crate::queue::enqueue(conn, job).await?;
     }
     Ok(())
@@ -7233,8 +7244,10 @@ pub(crate) async fn retry_later(conn: &mut PgConnection, run: Uuid) -> Result<()
 
 /// The `WORKFLOW_RETRY` job: runs a failed workflow run again as a new run
 /// with its prompt and settings, marked `retry_of`. A workflow that was
-/// paused, deleted or is running again since gives up the retry, and the
-/// failed run then counts as its failure.
+/// paused, deleted or is running again since gives up the retry, as does
+/// "Pause all" for a run that the member did not start, and a change or a
+/// session's plan that an older server still saved for the failed run, which
+/// then counts as the workflow's failure.
 pub(crate) async fn retry(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     let Some(failed) = args
         .get("run_id")
@@ -7243,6 +7256,38 @@ pub(crate) async fn retry(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     else {
         return Ok(());
     };
+    retry_or_count(pool, failed, false).await.map_err(|error| {
+        tracing::error!(run = %failed, %error, "a workflow run could not be retried");
+        Failure::Retry("database error".into())
+    })
+}
+
+/// Counts the failed runs whose retry job was given up for good, or stays
+/// taken because the queue could not save how it ended.
+async fn count_lost_retries(pool: &PgPool) -> Result<(), sqlx::Error> {
+    // The queue releases the job of a server that died sooner than this.
+    let limit = 2 * crate::jobs::timeout(crate::jobs::WORKFLOW_RETRY);
+    let lost: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT r.id FROM queue_jobs q JOIN ai_runs r ON r.id = (q.args ->> 'run_id')::uuid \
+         WHERE q.kind = $1 AND (q.failed_at IS NOT NULL OR q.claimed_at < $2) \
+         AND r.context ? 'retrying'",
+    )
+    .bind(crate::jobs::WORKFLOW_RETRY)
+    .bind(time::now() - TimeDelta::from_std(limit).unwrap_or(TimeDelta::minutes(10)))
+    .fetch_all(pool)
+    .await?;
+    for run in lost {
+        if let Err(error) = retry_or_count(pool, run, true).await {
+            tracing::error!(%run, %error, "a run whose retry was lost could not be counted");
+        }
+    }
+    Ok(())
+}
+
+/// Starts the retry of `failed`, or counts it as a failure when it can't
+/// have one or its retry is `lost`. Either takes the run's mark away under
+/// its lock, so that only one of them happens, once.
+async fn retry_or_count(pool: &PgPool, failed: Uuid, lost: bool) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     // The run first and then its workflow, in the order that a run's end and
     // `runs::may_repeat` lock them.
@@ -7253,22 +7298,29 @@ pub(crate) async fn retry(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     .bind(failed)
     .fetch_optional(&mut *tx)
     .await?;
-    let found: Option<(Uuid, bool)> =
-        sqlx::query_as("SELECT id, enabled FROM workflows WHERE id = $1 FOR UPDATE")
-            .bind(workflow)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let Some((workflow, enabled)) = found else {
+    let found: Option<(Uuid, bool)> = sqlx::query_as(&format!(
+        "SELECT w.id, w.enabled AND NOT ({PAUSED_ALL} AND NOT EXISTS (SELECT 1 FROM ai_runs r \
+         WHERE r.id = $2 AND r.context ?| array['asked', 'in_place'])) \
+         FROM workflows w WHERE w.id = $1 FOR UPDATE"
+    ))
+    .bind(workflow)
+    .bind(failed)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((workflow, may_start)) = found else {
         return Ok(());
     };
-    let running: bool = sqlx::query_scalar(
+    let (running, changed): (bool, bool) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM ai_runs WHERE workflow_id = $1 AND status = 'running' \
-         AND NOT context ? 'replay')",
+         AND NOT context ? 'replay'), \
+         EXISTS (SELECT 1 FROM ai_actions WHERE ai_run_id = $2) \
+         OR EXISTS (SELECT 1 FROM ai_runs WHERE id = $2 AND context ? 'session_next')",
     )
     .bind(workflow)
+    .bind(failed)
     .fetch_one(&mut *tx)
     .await?;
-    if !enabled || running {
+    if lost || !may_start || running || changed {
         sqlx::query("UPDATE ai_runs SET context = context - 'retrying' WHERE id = $1")
             .bind(failed)
             .execute(&mut *tx)

@@ -41,7 +41,7 @@ use crate::time;
 pub(crate) const TOOL: &str = "whats_new";
 const LABEL: &str = "What's new";
 /// The workspace's tool that reads the watched web pages.
-const CHECK_WATCHES: &str = "notes_check_watches";
+pub(super) const CHECK_WATCHES: &str = "notes_check_watches";
 
 const SOURCES: usize = 3;
 /// Tool calls to one service in a run.

@@ -64,7 +64,8 @@ jobs:
   # The cases in two jobs. To change the number, change only the list: it must
   # count up from 1. Most cases wait on the server's timers, so each job runs
   # SERVERS parts at once, each on its own server and database. Postgres allows
-  # 100 connections; a server and its cases take up to 8.
+  # 100 connections; a server and its cases take up to 8, or up to 12 in a case
+  # that starts another server (interrupted_runs.rs).
   contract:
     name: Contract ${{ matrix.shard }}
     runs-on: ubuntu-24.04

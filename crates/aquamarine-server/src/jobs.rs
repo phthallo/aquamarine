@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde_json::Value;
 use sqlx::PgPool;
 
-use crate::queue::{Failure, boxed};
+use crate::queue::{Failure, GaveUp, boxed};
 use crate::routes::{self, ai};
 use crate::{integrations, mailer, reports, webhooks};
 
@@ -24,7 +24,7 @@ pub(crate) const CHECK_PUBLISHING_DOMAIN: &str = "CheckPublishingDomainJob";
 /// Not from Rails: starts the workflows whose time has come.
 pub(crate) const WORKFLOWS_DUE: &str = "WorkflowsDueJob";
 /// Not from Rails: runs a workflow run that failed on a provider error that
-/// may pass once more, 5 minutes later.
+/// may pass, or because the server stopped, once more, 5 minutes later.
 pub(crate) const WORKFLOW_RETRY: &str = "WorkflowRetryJob";
 /// Not from Rails: sends the task reminders whose time has come.
 pub(crate) const REMINDERS_DUE: &str = "RemindersDueJob";
@@ -116,9 +116,9 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
 
 /// What a job that failed for good leaves behind (Solid Queue's failed
 /// execution, plus the job's own clean-up).
-pub(crate) async fn discarded(pool: &PgPool, kind: &str, args: &Value) {
+pub(crate) async fn discarded(pool: &PgPool, kind: &str, args: &Value, why: GaveUp) {
     match kind {
-        AI_RUN => ai::agent::discarded(pool, args).await,
+        AI_RUN => ai::agent::discarded(pool, args, why).await,
         BROWSER_TURN => ai::browser::discarded(pool, args).await,
         _ => {}
     }

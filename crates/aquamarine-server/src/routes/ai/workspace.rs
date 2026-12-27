@@ -83,6 +83,8 @@ pub(super) struct Writes {
     pub(super) undo: Option<Value>,
     /// The run whose change these writes save, when a run made it.
     pub(super) run: Option<Uuid>,
+    /// Whether that run saves them itself (`Action::saved_by_run`).
+    pub(super) by_run: bool,
     /// Whether a tool that replaces a note's text needs the version its
     /// caller read.
     pub(super) overwrite: Overwrite,
@@ -101,6 +103,7 @@ impl Writes {
             user: None,
             undo: None,
             run: None,
+            by_run: false,
             overwrite: Overwrite::Checked {
                 shows: false,
                 fitted: false,
