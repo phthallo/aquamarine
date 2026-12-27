@@ -191,10 +191,11 @@ export function tag(name, { link = true } = {}) {
 const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;
 
 // The app fills in the titles of the records these name; the extension
-// only ever holds "<extension>/<record id>".
-export function recordPicker(name, refs, { placeholder = "Link a person, recipe or other record" } = {}) {
+// only ever holds "<extension>/<record id>". `kinds` limits what it offers
+// to those kinds of record, named as `x-ref` names them.
+export function recordPicker(name, refs, { placeholder = "Link a person, recipe or other record", kinds } = {}) {
   const list = (Array.isArray(refs) ? refs : []).filter((r) => typeof r === "string" && RECORD_REF.test(r));
-  return html`<input type="text" class="ext-picker" data-picker="records" name="${name}" value="${list.join(",")}" placeholder="${placeholder}">`;
+  return html`<input type="text" class="ext-picker" data-picker="records" name="${name}" value="${list.join(",")}" placeholder="${placeholder}"${raw(attr("data-kinds", kinds?.join(",")))}>`;
 }
 
 export function recordLink(ref) {

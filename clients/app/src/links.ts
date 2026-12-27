@@ -135,8 +135,8 @@ export interface Pill { text: string; icon: string | null }
 
 // Notes, tasks, events, projects and routines on this device whose title
 // matches `text`, to link. Events are only those of the days last shown.
-export function coreSuggestions(store: Store, text: string, exclude: string[]) {
-  return (["note", "task", "event", "project", "routine"] as const)
+export function coreSuggestions(store: Store, text: string, exclude: string[], kinds?: string[]) {
+  return (["note", "task", "event", "project", "routine"] as const).filter((kind) => !kinds || kinds.includes(kind))
     .flatMap((kind) => coreOfKind(store, kind, text).map((s) => ({ value: coreRef(kind, s.id), label: s.label, icon: CORE_ICONS[kind] })))
     .filter((s) => !exclude.includes(s.value)).slice(0, SUGGESTIONS);
 }

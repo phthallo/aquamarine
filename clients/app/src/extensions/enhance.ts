@@ -39,14 +39,14 @@ function knownTags(store: Store): Promise<string[]> {
 
 // Records to link, as "<extension>/<id>" with the label a note's link would
 // show: those of every extension that lets notes refer to them, then notes,
-// tasks and events.
-export async function recordSuggestions(store: Store, text: string, exclude: string[]): Promise<Suggestion[]> {
+// tasks and events. `kinds` limits them to those, named as `x-ref` names them.
+export async function recordSuggestions(store: Store, text: string, exclude: string[], kinds?: string[]): Promise<Suggestion[]> {
   const host = hostFor(store);
-  const found = await Promise.all((host?.references() ?? []).map(async (claim) => {
+  const found = await Promise.all((host?.references() ?? []).filter((claim) => !kinds || kinds.includes(`${claim.extensionId}/${claim.collection}`)).map(async (claim) => {
     const rows = await host!.findReferences(claim, text).catch(() => []);
     return rows.map((r) => ({ value: `${claim.extensionId}/${r.id}`, label: claim.icon ? r.title : `${claim.prefix}${r.title}`, icon: claim.icon }));
   }));
-  return [...found.flat(), ...coreSuggestions(store, text, exclude)].filter((s) => !exclude.includes(s.value)).slice(0, SUGGESTIONS);
+  return [...found.flat(), ...coreSuggestions(store, text, exclude, kinds)].filter((s) => !exclude.includes(s.value)).slice(0, SUGGESTIONS);
 }
 
 // A suggestion as a frame takes it: the frame cannot draw the app's icons.
@@ -56,8 +56,8 @@ function forFrame(s: Suggestion): Suggestion {
 }
 
 // What a ui.notePicker, ui.tagPicker or ui.recordPicker box offers for the typed text.
-export function suggestions(store: Store, kind: string, text: string, exclude: string[]): Suggestion[] | Promise<Suggestion[]> {
-  if (kind === "record") return recordSuggestions(store, text, exclude).then((found) => found.map(forFrame));
+export function suggestions(store: Store, kind: string, text: string, exclude: string[], kinds?: string[]): Suggestion[] | Promise<Suggestion[]> {
+  if (kind === "record") return recordSuggestions(store, text, exclude, kinds).then((found) => found.map(forFrame));
   const needle = text.trim().replace(/^#/, "").toLowerCase();
   if (kind === "note") {
     return store.pageList

@@ -54,7 +54,7 @@ const LIST_SEARCH = /^list:[^:]+:search$/;
 // unknown scheme, which took "list:books:more" and a question with a colon.
 const DATA_ATTR = [
   "data-command", "data-export", "data-action", "data-value", "data-go", "data-note", "data-key",
-  "data-confirm", "data-confirm-body", "data-confirm-label", "data-confirm-danger", "data-picker", "data-reorder", "data-chart", "data-points", "data-axis",
+  "data-confirm", "data-confirm-body", "data-confirm-label", "data-confirm-danger", "data-picker", "data-kinds", "data-reorder", "data-chart", "data-points", "data-axis",
   "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-history", "data-marks", "data-marks-kind", "data-empty", "data-note-action", "data-note-action-label", "data-image", "data-image-size", "data-alt", "data-image-input", "data-image-original", "data-ref", "data-tag",
   "data-record", "data-ask", "data-guard", "data-save", "data-autosave", "data-refresh", "data-date", "data-relative", "data-ink-key",
   "data-suggestions", "data-app-part", "data-entry", "data-entry-date", "data-group", "data-results"
@@ -327,7 +327,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
             if (undrawn && !error() && !formWaits()) load(formWaits);
           });
         },
-        suggest: (kind, text, exclude) => suggestions(props.store, kind, text, exclude),
+        suggest: (kind, text, exclude, kinds) => suggestions(props.store, kind, text, exclude, kinds),
         ref: (extensionId, recordId) => {
           // A frame can send any ref, so History opens only for the view's own records.
           const history = `${extensionId}/${recordId}`.startsWith(HISTORY_REF) ? recordId.slice(HISTORY_REF.length - "aquamarine/".length) : null;

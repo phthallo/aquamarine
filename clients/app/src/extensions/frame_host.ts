@@ -258,7 +258,8 @@ export interface FrameHandlers {
   // Save one of the extension's collections as a CSV file.
   export?(collection: string): void;
   act?(action: string, data: Record<string, unknown>, confirm: FrameConfirm | null, sent: FrameAct): void;
-  suggest(kind: string, text: string, exclude: string[]): unknown[] | Promise<unknown[]>;
+  // `kinds`: the only kinds of record to offer, when the picker names some.
+  suggest(kind: string, text: string, exclude: string[], kinds?: string[]): unknown[] | Promise<unknown[]>;
   ref?(extensionId: string, recordId: string): void;
   tag?(name: string): void;
   height?(px: number): void;
@@ -475,7 +476,7 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
         asked = asked.filter((t) => now - t < SUGGEST_WINDOW_MS);
         const allowed = activated() && asked.length < SUGGEST_LIMIT;
         if (allowed) asked.push(now);
-        const options = allowed ? handlers.suggest(kind, str(m.text, 200) ?? "", strings(m.exclude, 500, 200)) : [];
+        const options = allowed ? handlers.suggest(kind, str(m.text, 200) ?? "", strings(m.exclude, 500, 200), Array.isArray(m.kinds) ? strings(m.kinds, 20, 100) : undefined) : [];
         Promise.resolve(options).catch(() => []).then((found) => frame.post({ t: "suggested", id: m.id, options: found }));
         break;
       }

@@ -57,7 +57,7 @@ On save:
 
 - Text is trimmed. The Website field is a text field with a URL keyboard hint and the placeholder "example.com". An address without `http://` or `https://` gets `https://` in front of it.
 - Other names that are empty, equal to the name or a repeat are dropped. Case and spacing don't count. Names that were not changed in the form are not sent, so those another device added stay.
-- "Part of" takes one `entities/` reference, and People takes up to 50 `people/` references. Anything else the pickers send is dropped.
+- "Part of" takes one `entities/` reference, and People takes up to 50 `people/` references. "Part of" lists only organisations and places, and People only people. Any other record, which an app of version 0.1.11 or older still lists, keeps the form with "Only an organisation or a place can be chosen here." or "Only people can be chosen here."
 - An emptied field is removed from the record.
 - A record's own reference in "Part of" is dropped, so it can't be part of itself.
 - An empty name shows "Give it a name." An email without an `@` and a domain part shows "Write an email address such as name@example.com." Either keeps the form and what was typed.
@@ -84,5 +84,5 @@ A new record opens its page with "Added <name>". An edit shows "Saved".
 
 ## Open questions and verification
 
-- Kept tests: `clients/app/test/extensions/entities.test.ts`. It covers the `&` and `entity:` reference, other names, saving with people and "part of", the kind the form opens on, dropping a self reference, the error messages, what a row shows on the right, the page's facts and links, and deleting with Undo. The contract case `extensions/trackers-entities-goals` checks that the manifests register, what the schemas refuse, and the MCP tools.
+- Kept tests: `clients/app/test/extensions/entities.test.ts`. It covers the `&` and `entity:` reference, other names, saving with people and "part of", what those two fields list, the kind the form opens on, dropping a self reference, the error messages, what a row shows on the right, the page's facts and links, and deleting with Undo. The contract case `extensions/trackers-entities-goals` checks that the manifests register, what the schemas refuse, and the MCP tools.
 - Not verified: the "Linked from" list. No kept test renders it, so what it shows for tasks and events comes from the manifest's description only.
