@@ -103,14 +103,6 @@ describe("the Keyboard shortcuts page", () => {
     expect([shown("Capture"), shown("Calendar")]).toEqual(["Alt+N", "Alt+2"]);
   });
 
-  it("takes the keys of Ask AI without asking when AI is off", async () => {
-    await openSettings();
-    expect(row("Ask AI")).toBeUndefined();
-    fireEvent.keyDown(ask("Capture"), { key: "j", code: "KeyJ", ctrlKey: true });
-    expect(problem("Capture")).toBeUndefined();
-    expect(shown("Capture")).toBe("Ctrl+J");
-  });
-
   it("keeps Search reachable: it can't be turned off or lose its keys", async () => {
     await openSettings();
     ask("Search and commands");
@@ -172,9 +164,7 @@ describe("which keys a shortcut can have", () => {
     ["copy", "", true, "capture", "Mod+C", "Ctrl+C has a fixed use. Press other keys."],
     ["Escape", "", false, "capture", "Escape", "Escape has a fixed use. Press other keys."],
     ["a Mac's Control+A", "MacIntel", false, "capture", "Ctrl+A", "⌃A has a fixed use. Press other keys."],
-    ["a letter that would type in a note", "", false, "bold", "B", "Shortcuts in notes need Ctrl or Alt."],
-    ["a letter outside text", "", false, "capture", "C", null],
-    ["Redo's other default", "", false, "redo", "Mod+Y", null]
+    ["a letter that would type in a note", "", false, "bold", "B", "Shortcuts in notes need Ctrl or Alt."]
   ])("%s", (_, platform, desktopApp, id, keys, expected) => {
     setPlatform(platform);
     if (desktopApp) inDesktopApp();

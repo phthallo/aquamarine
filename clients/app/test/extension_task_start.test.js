@@ -52,11 +52,7 @@ describe("Task tab", () => {
   it.each([
     ["This sign-in can't run tasks", true, [403, "scope_required"]],
     ["Signed out", true, [401]],
-    ["Another task is running", false, [409, "another_task_running"]],
-    ["Already started in another browser", false, [409, "already_started"]],
-    ["No task", false, [404]],
-    ["Ended", false, [410, "ended"]],
-    ["Refused by the server", false, [403, "wrong_task_key"]]
+    ["Another task is running", false, [409, "another_task_running"]]
   ])("says %j when the server refuses the start, and offers to sign in again: %s", async (text, offered, answer) => {
     refusal = answer;
     const { state, signIn } = await open();

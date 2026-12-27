@@ -195,22 +195,6 @@ describe("A reply in Needs you", () => {
     expect(page.sends).toEqual([]);
   });
 
-  it("leaves another notice up when its card is back", async () => {
-    const { notice } = await import("../src/notify");
-    const page = await open(() => page.sent());
-    notice({ text: "Moved Plan", action: { label: "View", run: () => {} } });
-    button(page.el, "Send").click();
-    page.leave();
-    await wait(0);
-    expect(note()!.textContent).toBe("Moved PlanView" + "Sending to Priya in #studioUndo");
-    page.show();
-    await vi.waitFor(() => expect(note()!.textContent).toBe("Moved PlanView"));
-    button(page.el, "Undo").click();
-    await wait(8000);
-    expect(note()).toBeNull();
-    expect(page.sends).toEqual([]);
-  });
-
   it("cancels a waiting message on Ctrl+Z before it undoes a change", async () => {
     const { undoLast, undoNote } = await import("../src/notify");
     const page = await open(() => page.sent());

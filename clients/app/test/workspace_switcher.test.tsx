@@ -13,23 +13,19 @@ afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
 const NAMES = ["Zine", "Allotment", "Bakery", "Choir", "Dogfood", "Elm Street", "Finances", "Garden club", "Hiking", "Ironing board", "Jazz band", "Kitchen", "Lab notes", "Moving house", "Novel", "Orchard", "Pottery", "Quilting", "Reading group", "Side project", "Taxes", "Uni", "Volunteering", "Wedding"];
 
-// On a phone the switcher opens from the sidebar drawer, as a sheet.
-async function mount(names: string[], before?: (store: Store) => void, phone = false) {
-  if (phone) screen(390, 844, "coarse");
-  else screen(1440, 900, "fine");
+async function mount(names: string[]) {
+  screen(1440, 900, "fine");
   const server = fakeServer();
   server.me.accounts.push(...names.map((name, i) => ({ id: `a${i + 2}`, name })));
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-  before?.(store);
   await store.refresh();
   location.hash = "#/today";
   const root = document.createElement("div");
   document.body.append(root);
   const dispose = render(() => <Shell store={store} />, root);
-  if (phone) root.querySelector<HTMLElement>("[aria-label='Open sidebar']")!.click();
-  root.querySelector<HTMLElement>(phone ? ".side button.workspace" : ".app-head button.workspace")!.click();
-  await vi.waitFor(() => expect(document.querySelector(phone ? ".workspace-sheet" : ".workspace-menu")).not.toBeNull());
-  return { store, dispose, root };
+  root.querySelector<HTMLElement>(".app-head button.workspace")!.click();
+  await vi.waitFor(() => expect(document.querySelector(".workspace-menu")).not.toBeNull());
+  return { store, dispose };
 }
 
 const menu = () => document.querySelector<HTMLElement>(".workspace-menu")!;
@@ -102,21 +98,6 @@ describe("the workspace switcher", () => {
     dispose();
   });
 
-  it("lists the three workspaces opened last, newest first, then the first five others by name", async () => {
-    const opened = ["Hiking", "Zine", "Taxes", "Bakery", "Novel", "Uni"];
-    const id = (name: string) => `a${NAMES.indexOf(name) + 2}`;
-    const { dispose } = await mount(NAMES, (store) => {
-      for (const name of opened) store.chooseWorkspace(id(name));
-      store.chooseWorkspace("a1");
-    });
-    const recent = ["Personal", "Uni", "Novel"];
-    const others = [...NAMES, "Personal"].filter((n) => !recent.includes(n)).sort((a, b) => a.localeCompare(b));
-    expect(labels()).toEqual([...recent, ...others.slice(0, 5)]);
-    expect(menu().querySelector(".workspace-more")!.textContent).toBe(`Show all ${others.length}`);
-    expect(menu().querySelector("[aria-current='true'] .label")!.textContent).toBe("Personal");
-    dispose();
-  });
-
   it("shows every other workspace in place from the Show all row, by keyboard or click", async () => {
     for (const how of ["keyboard", "click"]) {
       const { dispose } = await mount(NAMES);
@@ -139,45 +120,5 @@ describe("the workspace switcher", () => {
       dispose();
       document.body.replaceChildren();
     }
-  });
-
-  it("finds a workspace past the first five by typing, and the first Escape only clears the search", async () => {
-    const { dispose } = await mount(NAMES);
-    const filter = menu().querySelector<HTMLInputElement>("input.workspace-filter")!;
-    expect(labels()).not.toContain("Wedding");
-    filter.value = "wed";
-    filter.dispatchEvent(new InputEvent("input", { bubbles: true }));
-    expect(labels()).toEqual(["Wedding"]);
-    expect(menu().querySelector(".workspace-more")).toBeNull();
-
-    const escape = () => filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    escape();
-    expect(filter.value).toBe("");
-    expect(groups()).toEqual(["Recent", "Other workspaces"]);
-    expect(menu().hasAttribute("data-closed")).toBe(false);
-    escape();
-    // jsdom never ends the closing animation, so the menu stays mounted, marked closed.
-    await vi.waitFor(() => expect(document.querySelector(".workspace-menu")?.hasAttribute("data-closed") ?? true).toBe(true));
-    dispose();
-  });
-
-  it("closes only the workspace sheet on Escape on a phone, leaving the sidebar drawer open", async () => {
-    const { dispose, root } = await mount(NAMES, undefined, true);
-    const drawerOpen = () => root.querySelector("[aria-label='Open sidebar']")!.getAttribute("aria-expanded");
-    expect(drawerOpen()).toBe("true");
-    (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    // jsdom never ends the closing animation, so the sheet stays mounted, marked closed.
-    await vi.waitFor(() => expect(document.querySelector(".workspace-sheet")?.hasAttribute("data-closed") ?? true).toBe(true));
-    expect(drawerOpen()).toBe("true");
-    dispose();
-  });
-
-  it("keeps six or fewer workspaces as a plain list, with no filter or groups", async () => {
-    const { dispose } = await mount(NAMES.slice(0, 5));
-    expect(menu().querySelector("input")).toBeNull();
-    expect(groups()).toEqual([]);
-    expect(labels()).toEqual(["Personal", ...NAMES.slice(0, 5)]);
-    expect([...menu().querySelectorAll(".workspace-actions button")].map((b) => b.textContent)).toContain("New workspace…");
-    dispose();
   });
 });

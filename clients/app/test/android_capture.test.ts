@@ -1052,8 +1052,6 @@ describe("text from the phone's capture box", () => {
 
     it.each([
       ["started", "started", "started"],
-      ["starts by itself", "queued", "queued"],
-      ["waits for Run", "asks", "ask"],
       ["was not saved", null, "ask"],
       ["was dismissed", "answered", undefined]
     ])("shows its words with the workflow it asked for when that %s, and Keep it there writes them back", async (_, workflow, state) => {

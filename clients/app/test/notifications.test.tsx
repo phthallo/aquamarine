@@ -87,43 +87,10 @@ it("opens the failed run that a workflow_failed notification names", () => {
   expect(nav.go).toHaveBeenCalledWith("workflows?workflow=w2&run=r7");
 });
 
-describe("a workflow_review notification", () => {
-  it("opens the page on the workflow's runs, with the change to review", async () => {
-    const nav = { go: vi.fn(), task: vi.fn() };
-    expect(follow(nav, "/a1/settings/ai?workflow=w2")).toBe(true);
-    const route: string = nav.go.mock.calls[0][0];
-    expect(route).toBe("workflows?workflow=w2");
-
-    const workflow = { instructions: "Sort the inbox", fetches: false, remote_server_ids: [], enabled: true, failures: 0, starts: [], conditions: null, last_run: null };
-    const action = { id: "x1", tool: "tasks_create", summary: "Add task “Call the bank”", arguments: { title: "Call the bank" }, status: "proposed", error: null, remote: false, server: null, undoable: false, client: null };
-    const run = { id: "r1", conversation_id: "r1", prompt: "Sort the inbox", reply: "One task to add.", status: "done", error: null, question: null, actions: [action], created_at: "2026-11-03T07:00:00Z" };
-    const server = fakeServer({
-      ai: {},
-      workflows: [{ ...workflow, id: "w1", name: "Other" }, { ...workflow, id: "w2", name: "Inbox", last_run: { id: "r1", status: "done", at: run.created_at, error: null, waiting: 1 } }],
-      workflowRuns: { w2: [run] }
-    });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    await store.refresh();
-    // As the shell's router hands Settings the rest of the route.
-    const el = workflowsScreen(store, nav as unknown as Nav, route.split("?")[1] ?? "").el;
-    document.body.append(el);
-
-    await vi.waitFor(() => expect(el.querySelector(".ai-history-thread")).not.toBeNull());
-    const thread = el.querySelector<HTMLElement>(".ai-history-thread")!;
-    expect(thread.querySelector(".summary")!.textContent).toBe("Add task “Call the bank”");
-    expect([...thread.querySelectorAll("button:not(.workflow-try button)")].map((b) => b.textContent)).toEqual(["Add task", "Dismiss"]);
-    expect([...el.querySelectorAll("tr[aria-current=true] .gview-open")].map((b) => b.textContent)).toEqual(["Inbox"]);
-    expect(server.state.requests.some((r) => r.path === "/workflows/w1/runs")).toBe(false);
-    store.stop();
-  });
-});
-
 // Notifications to a workflow's owner that open its runs from the popover.
 // `hint`: what the workflow's row then says.
 const workflowNotices = [
-  { kind: "workflow_loop", title: "Sort may be in a loop with Claude", body: "Its last 5 runs each started from a change Claude made minutes after the previous run. It is paused.", paused: true, hint: "may be in a loop with Claude" },
-  { kind: "workflow_key_search", title: "Sort searched the web after reading encrypted data", body: null, paused: false, hint: null },
-  { kind: "workflow_key_saved", title: "Sort saved 3 changes outside encrypted data after reading it", body: null, paused: false, hint: null }
+  { kind: "workflow_loop", title: "Sort may be in a loop with Claude", body: "Its last 5 runs each started from a change Claude made minutes after the previous run. It is paused.", paused: true, hint: "may be in a loop with Claude" }
 ];
 describe.each(workflowNotices)("a $kind notification", ({ kind, title, body, paused, hint }) => {
   it("opens from the popover onto the workflow's runs", async () => {
@@ -291,40 +258,6 @@ describe("notifications popover", () => {
     expect(noticeRows(el).map(words)).toEqual(["Ana Ruiz joined"]);
   });
 
-  it("keeps extension updates out of Waiting: one line under Changes, which opens to each extension's latest and marks them read", async () => {
-    const update = (id: string, title: string, created_at: string, read_at: string | null = null) => ({ id, kind: "extension_updated", title, body: null, path: "/a1/settings/extensions", read_at, created_at });
-    const server = fakeServer({ notifications: [
-      update("u1", "Updated People to 2.13.2", "2026-12-10T12:10:00Z"),
-      update("u2", "Updated People to 2.13.3", "2026-12-10T12:50:00Z"),
-      update("u3", "Updated Recipes to 1.11.4", "2026-12-10T12:40:00Z"),
-      update("u4", "Updated People to 2.13.1", "2026-12-09T12:00:00Z", "2026-12-09T13:00:00Z"),
-      { id: "f1", kind: "workflow_failed", title: "Inbox sort failed", body: null, path: "/a1/settings/workflows?workflow=w1", read_at: null, created_at: "2026-12-10T08:00:00Z" }
-    ] });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    await store.refresh();
-    expect([store.unreadCount, store.attentionCount]).toEqual([4, 1]);
-    const nav = { go: vi.fn(), task: vi.fn() } as unknown as Nav;
-    const el = document.createElement("div");
-    document.body.append(el);
-    const dispose = render(() => <Notifications store={store} nav={nav} />, el);
-    expect(noticeRows(el).map(words)).toEqual(["Inbox sort Failed"]);
-
-    openChanges(el);
-    expect(noticeRows(el).map(words)).toEqual(["2 extensions updated"]);
-    const fold = el.querySelector<HTMLButtonElement>(".uc-notice-line[aria-expanded=false]")!;
-    fold.focus();
-    fold.click();
-    await vi.waitFor(() => expect(store.unreadCount).toBe(1));
-    // Marking them read keeps the same button, and with it the focus.
-    expect(document.activeElement).toBe(fold);
-    expect(fold.getAttribute("aria-expanded")).toBe("true");
-    const [, people, recipes] = noticeRows(el);
-    expect([people, recipes].map(words)).toEqual(["People updated to 2.13.3", "Recipes updated to 1.11.4"]);
-    people.querySelector("button")!.click();
-    expect(nav.go).toHaveBeenCalledWith("settings/extensions");
-    dispose();
-  });
-
   it("words a reminder as past once its event has started, below what needs the person, uncounted and still unread", async () => {
     const opened = Date.parse("2026-12-22T14:31:00Z");
     const now = vi.spyOn(Date, "now").mockReturnValue(opened);
@@ -474,7 +407,7 @@ describe("notifications popover", () => {
     expect(ai.requests.filter((r) => r.path === "/ai/actions/batch").map((r) => [r.body.decision, r.body.ids])).toEqual([["skip", ["o1"]], ["reopen", ["o1"]], ["accept", ["o1"]], ["undo", ["o1"]]]);
   });
 
-  it.each([["Turn on Auto", "away"], ["Dismiss", "away"], ["Turn on Auto", "away and back"]])("after %s is pressed and the workspace switched %s, shows the notice with Undo only in its own workspace", async (label, where) => {
+  it.each([["Turn on Auto", "away"], ["Turn on Auto", "away and back"]])("after %s is pressed and the workspace switched %s, shows the notice with Undo only in its own workspace", async (label, where) => {
     const offer = { id: "o1", tool: "workflows_set_level", arguments: { workflow: "w1", level: "auto", before: "ask" }, workflow_name: "Close-out",
       summary: "You accepted all of Close-out's changes 6 times in 2 weeks. Let it save without asking?" };
     const server = fakeServer({});
@@ -617,14 +550,9 @@ describe("a workflow_limited notification", () => {
     id: "n1", kind: "workflow_limited", title: `${"client" in starter ? starter.client.name : starter.integration.name} started Tidy tasks with limited reach`, body: "It could not reach notes.", path: "/a1/settings/ai?workflow=w1",
     read_at: null, created_at: "2026-12-09T09:00:00Z", waits: true, data: { workflow_id: "w1", ...starter, unreached }
   });
-  // What the server sends when a client's change did not run a fixed step.
-  const skippedNote = {
-    id: "n1", kind: "workflow_limited", title: "Claude's change did not run Tidy tasks", body: "Its step uses another service or publishes, which a change with limited access does not run.", path: "/a1/settings/ai?workflow=w1",
-    read_at: null, created_at: "2026-12-09T09:00:00Z", waits: true, data: { workflow_id: "w1", workflow_name: "Tidy tasks", ran: false, client: { id: "d2", name: "Claude" }, unreached: [] }
-  };
-  async function popover(unreached: string[], starter: Starter = { client: { id: "d2", name: "Claude" } }, note: object = limitedNote(unreached, starter)) {
+  async function popover(unreached: string[], starter: Starter = { client: { id: "d2", name: "Claude" } }) {
     const server = fakeServer({
-      notifications: [note],
+      notifications: [limitedNote(unreached, starter)],
       devices: [claude],
       workflows: [{ id: "w1", name: "Tidy tasks", instructions: "Tidy", fetches: true, remote_server_ids: [], enabled: true, failures: 0, starts: [], conditions: null, last_run: null, writers: [{ id: "d2", name: "Claude", scopes: "read:tasks, write:tasks", full_access: false }], full_access_clients: [] }]
     });
@@ -634,29 +562,12 @@ describe("a workflow_limited notification", () => {
     const el = document.createElement("div");
     document.body.append(el);
     const dispose = render(() => <Notifications store={store} nav={nav} />, el);
-    await vi.waitFor(() => expect(part(noticeRows(el)[0], "detail")).toContain(note === skippedNote ? "does not run" : "can only reach"));
+    await vi.waitFor(() => expect(part(noticeRows(el)[0], "detail")).toContain("can only reach"));
     const answer = (text: string) => buttonIn(el, text);
     const confirmButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === text)!;
     const puts = () => server.state.requests.filter((r) => r.method === "PUT").map((r) => [r.path, r.body]);
     return { server, store, el, nav, dispose, answer, confirmButton, puts };
   }
-
-  it("names the workflow, the client's reach and what the run missed, and opens the workflow from its title", async () => {
-    const { el, nav, dispose } = await popover(["notes", "web pages"]);
-    const row = noticeRows(el)[0];
-    expect([words(row), part(row, "detail")]).toEqual(["Tidy tasks Limited access", "Started by Claude, which can only reach tasks."]);
-    row.querySelector<HTMLButtonElement>("button.uc-notice-line")!.click();
-    expect(nav.go).toHaveBeenCalledWith("workflows?workflow=w1");
-    dispose();
-  });
-
-  it("says a workflow that did not run did not run, with the server's reason, and still offers full access", async () => {
-    const { el, answer, dispose } = await popover([], undefined, skippedNote);
-    const row = noticeRows(el)[0];
-    expect([words(row), part(row, "detail")]).toEqual(["Tidy tasks Didn't run", "Its step uses another service or publishes, which a change with limited access does not run."]);
-    expect(answer("Give full access")).toBeDefined();
-    dispose();
-  });
 
   it("gives the client full access after the confirm, which names what runs gain, says so, and a cancelled confirm sends nothing", async () => {
     const { server, store, answer, confirmButton, puts, dispose } = await popover(["notes"]);

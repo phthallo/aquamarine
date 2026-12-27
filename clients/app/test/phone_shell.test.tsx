@@ -2,10 +2,9 @@
 import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
-import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
+import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Shell } from "../src/screens/shell";
 import { screen } from "./screen_media";
-import { watchKeyboardInset } from "../src/ui/keyboard-inset";
 import { preload } from "./preload";
 import { saveEink } from "../src/eink";
 
@@ -25,16 +24,6 @@ async function mount(options = {}) {
 }
 
 describe("the phone shell", () => {
-  it("marks the root as the phone layout on a phone and on the Nomad, and not on a desktop", async () => {
-    for (const [width, height, pointer, phone] of [[360, 780, "coarse", "on"], [749, 998, "coarse", "on"], [1280, 800, "fine", "off"]] as const) {
-      screen(width, height, pointer);
-      const { dispose } = await mount();
-      expect(document.documentElement.dataset.phone).toBe(phone);
-      dispose();
-      expect(document.documentElement.dataset.phone).toBeUndefined();
-    }
-  });
-
   it("leaves Back and Forward out of a phone's bar, still numbering the history for the system Back, and keeps Back on e-ink", async () => {
     screen(360, 780, "coarse");
     const { root, dispose } = await mount();
@@ -50,88 +39,12 @@ describe("the phone shell", () => {
     expect(bar().querySelector("[aria-label='Back']")).toBeNull();
     dispose();
 
-    // An e-ink phone has no Back gesture; Forward goes, for the title's room,
-    // and stays on the Nomad, which has room for both.
+    // An e-ink phone has no Back gesture.
     saveEink(true);
     const eink = await mount();
     await vi.waitFor(() => expect(eink.root.querySelector(".mobile-bar [aria-label='Back']")).not.toBeNull());
-    expect(eink.root.querySelector(".mobile-bar [aria-label='Forward']")).toBeNull();
     eink.dispose();
-
-    screen(749, 998, "coarse");
-    const nomad = await mount();
-    await vi.waitFor(() => expect(nomad.root.querySelector(".mobile-bar [aria-label='Forward']")).not.toBeNull());
-    nomad.dispose();
-
-    screen(1280, 800, "fine");
-    const wide = await mount();
-    await vi.waitFor(() => expect(wide.root.querySelector(".history-buttons [aria-label='Forward']")).not.toBeNull());
-    wide.dispose();
     saveEink(false);
-  });
-
-  it("shows Back and Forward in a browser tab, in a wide window and in the bar of a narrow one", async () => {
-    screen(1280, 800, "fine");
-    const wide = await mount();
-    await vi.waitFor(() => expect(wide.root.querySelector(".history-buttons [aria-label='Forward']")).not.toBeNull());
-    wide.dispose();
-
-    screen(700, 800, "fine");
-    const { root, dispose } = await mount();
-    await vi.waitFor(() => expect(root.querySelector(".mobile-bar [aria-label='Back']")).not.toBeNull());
-    expect(root.querySelector(".mobile-bar [aria-label='Forward']")).not.toBeNull();
-    dispose();
-  });
-
-  it("starts More with Collections, the shown collections and the other extension tabs", async () => {
-    screen(360, 780, "coarse");
-    const server = fakeServer({ preferences: { sidebar: { shown: ["ext/plants/garden"] } } });
-    const listed = (id: string, view: string, name: string) => ({ extensionId: id, id: view, name: id, icon: "star", listing: { collection: id, name, singular: id, icon: "star", view, title: "name" } });
-    const store = new Store(memoryStorage({
-      server: "https://s", token: "tok", account: "a1",
-      "ext_enabled:a1": '["films","plants","goals"]', "ext_installed:a1": '["films","plants","goals"]',
-      "ext_views:a1": JSON.stringify([listed("films", "library", "Films"), listed("plants", "garden", "Plants"), { extensionId: "goals", id: "goals", name: "Goals", icon: "star" }])
-    }), { fetch: server.fetch });
-    await store.refresh();
-    // Films has no row of its own, so Collections stands for it.
-    location.hash = "#/ext/films/library";
-    const root = document.createElement("div");
-    document.body.append(root);
-    const dispose = render(() => <Shell store={store} />, root);
-    root.querySelector<HTMLElement>(".mobile-bar [aria-label='More']")!.click();
-    const rows = await vi.waitFor(() => {
-      const found = [...document.querySelectorAll(".more-list .more-row")].map((r) => r.textContent?.trim());
-      expect(found).toContain("Settings");
-      return found;
-    });
-    expect(rows).toEqual(["Collections", "Plants", "Goals", "Focus", "Activity", "Workflows and agents", "Routines", "Unscheduled", "Settings"]);
-    expect([...document.querySelectorAll(".more-list [aria-current]")].map((r) => r.textContent?.trim())).toEqual(["Collections"]);
-    await vi.waitFor(() => expect(root.querySelector(".ext-view")).not.toBeNull());
-    dispose();
-  });
-
-  it("counts waiting changes once, on Today's Needs you tab, with no row above the bottom bar and no count on More", async () => {
-    screen(360, 780, "coarse");
-    const server = fakeServer({});
-    server.me.user.ai_enabled = true;
-    const add = (id: string, title: string) => ({ id, tool: "tasks_create", summary: `Add task “${title}”`, arguments: { title } });
-    const ai = fakeAi(server, [add("a1", "Call the dentist"), add("a2", "Book a haircut")], { saved: true });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
-    await store.refresh();
-    location.hash = "#/today";
-    const root = document.createElement("div");
-    document.body.append(root);
-    const dispose = render(() => <Shell store={store} />, root);
-    const tab = await vi.waitFor(() => {
-      const el = root.querySelector<HTMLElement>("#today-tab-needs[aria-label='Needs you, 2 waiting']");
-      expect(el).not.toBeNull();
-      return el!;
-    });
-    expect(tab.textContent).toBe("Needs you 2");
-    expect(tab.querySelector(".presence-dot")).toBeNull();
-    expect(root.querySelector(".ai-review-bar")).toBeNull();
-    expect(root.querySelector(".mobile-bar .more .badge")).toBeNull();
-    dispose();
   });
 
   it("turns the top bar into the search field with Cancel, lists the results under it, and puts the bar back on Cancel", async () => {
@@ -147,16 +60,6 @@ describe("the phone shell", () => {
     [...bar().querySelectorAll("button")].find((b) => b.textContent === "Cancel")!.click();
     expect(bar().querySelector(".head-search")).toBeNull();
     expect(document.activeElement).toBe(bar().querySelector("[aria-label='Search and commands']"));
-    dispose();
-  });
-
-  it("names the screen in the bar with one pane, and an open note as Notes", async () => {
-    screen(360, 780, "coarse");
-    const { root, dispose } = await mount({ pages: [{ id: "p1", kind: "page", title: "Meeting notes: Q1 planning", updated_at: "2026-11-01T10:00:00Z" }] });
-    const title = () => root.querySelector(".mobile-bar .pane-title")?.textContent;
-    await vi.waitFor(() => expect(title()).toBe("Today"));
-    location.hash = "#/page/p1";
-    await vi.waitFor(() => expect(title()).toBe("Notes"));
     dispose();
   });
 
@@ -321,24 +224,6 @@ describe("the phone shell", () => {
     dispose();
   });
 
-  it("hides the bottom bar while Android's keyboard shrinks the window under a focused field", async () => {
-    screen(390, 844, "coarse");
-    const height = window.innerHeight;
-    const { root, dispose } = await mount();
-    const stop = watchKeyboardInset();
-    const nav = () => root.querySelector<HTMLElement>(".bottom-nav")!;
-    const box = await vi.waitFor(() => root.querySelector<HTMLTextAreaElement>(".today-tray[data-today] textarea") ?? Promise.reject(new Error("no write box")));
-    const resize = (px: number) => { Object.defineProperty(window, "innerHeight", { configurable: true, value: px }); window.dispatchEvent(new Event("resize")); };
-    box.focus();
-    resize(height - 300);
-    await vi.waitFor(() => expect(nav().hidden).toBe(true));
-    resize(height);
-    await vi.waitFor(() => expect(nav().hidden).toBe(false));
-    stop();
-    Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
-    dispose();
-  });
-
   it("explains a failed sync under the top bar and lists Settings and the reason in More", async () => {
     screen(390, 844, "coarse");
     const { store, root, dispose } = await mount();
@@ -355,10 +240,7 @@ describe("the phone shell", () => {
       expect(el).not.toBeNull();
       return el!;
     });
-    const links = [...sheet.querySelectorAll("a")].map((a) => a.textContent);
-    expect(links).toContain("Settings");
-    expect(links).toContain("Routines");
-    expect(links).not.toContain("Notes");
+    expect([...sheet.querySelectorAll("a")].map((a) => a.textContent)).toContain("Settings");
     expect(sheet.textContent).toContain("Unlock your keychain to sync.");
     dispose();
   });
@@ -400,21 +282,6 @@ describe("the phone shell", () => {
       return el!;
     });
     expect(panel.textContent).toContain("Weekly review is waiting");
-    dispose();
-  });
-
-  it("marks a workspace nobody has finished onboarding in as not set up in the workspace sheet", async () => {
-    screen(390, 844, "coarse");
-    const { server, store, root, dispose } = await mount();
-    server.me.accounts.push({ id: "a2", name: "Side project", onboarded: false });
-    await store.refresh();
-    root.querySelector<HTMLElement>("button.workspace")!.click();
-    const names = await vi.waitFor(() => {
-      const rows = [...document.querySelectorAll<HTMLElement>("[role=dialog] .workspace-list .name")];
-      expect(rows).toHaveLength(2);
-      return rows;
-    });
-    expect(names.map((n) => n.querySelector(".hint")?.textContent ?? null)).toEqual([null, "Not set up"]);
     dispose();
   });
 

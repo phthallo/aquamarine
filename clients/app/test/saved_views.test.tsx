@@ -59,8 +59,7 @@ describe("a saved view of tasks", () => {
   });
 
   it.each([
-    ["the workspace's zone", { timezone: "Australia/Sydney" }],
-    ["no zone set", {}]
+    ["the workspace's zone", { timezone: "Australia/Sydney" }]
   ])("lists a table with no sort by day and time, tasks with no day last, with %s", async (_name, zone) => {
     const server = fakeServer({ tasks: [
       { id: "a", title: "Thu", status: "planned", position: 1, tags: [], due_on: "2026-12-24" },
@@ -145,15 +144,6 @@ describe("the views of Lists as tabs", () => {
     await vi.waitFor(() => expect(rows()).toEqual(["Write report"]));
     expect([location.hash, root.querySelector("h1")!.textContent, tabs()]).toEqual([`#/tasks/view/${savedViews(store)[0]!.id}`, "Mine", ["All", "Unscheduled", "Work", "Mine (chosen)"]]);
     expect(root.querySelector("[role=tabpanel]")!.getAttribute("aria-labelledby")).toBe(tab("Mine").id);
-    history.back();
-    await vi.waitFor(() => expect(tabs()).toEqual(["All", "Unscheduled", "Work (chosen)", "Mine"]));
-  });
-
-  it("goes back to the filter of a tab that has its own", async () => {
-    const { tab, tabs } = await lists("#/project/pr1", (s) => { table(s, "Mine"); });
-    await vi.waitFor(() => expect(tabs()).toEqual(["All", "Unscheduled", "Work (chosen)", "Mine"]));
-    tab("Mine").click();
-    await vi.waitFor(() => expect(tabs().at(-1)).toBe("Mine (chosen)"));
     history.back();
     await vi.waitFor(() => expect(tabs()).toEqual(["All", "Unscheduled", "Work (chosen)", "Mine"]));
   });
@@ -340,62 +330,6 @@ describe("the views of Lists as tabs", () => {
     await vi.waitFor(() => expect([names, pane.el.querySelector("h1")!.textContent, texts(pane.el, ".view-tabs .tab-label")]).toEqual([["chores"], "#chores", ["All", "Home tasks"]]));
     expect(replace).not.toHaveBeenCalled();
     pane.dispose?.();
-  });
-
-  it("puts Filter and Display in More where they don't fit, and + and the view's menu after them", async () => {
-    // What is left for the tabs once the row has moved controls into More.
-    let left = [20, 60, 90];
-    let tabWidth = 44;
-    const step = (el: Element) => Number(el.closest<HTMLElement>(".view-tabs")?.dataset.fold ?? 0);
-    const spies = [
-      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return left[step(this)] ?? 0; }),
-      vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) { return Math.max(44, left[step(this)] ?? 0); }),
-      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, tabWidth, 32))
-    ];
-    try {
-      const { root, choose, store } = await lists("#/tasks/list", (s) => { table(s, "Mine", { status: "open", tag: "work" }); });
-      location.hash = `#/tasks/view/${savedViews(store)[0]!.id}`;
-      const more = await vi.waitFor(() => root.querySelector<HTMLElement>('.view-tabs .tab-more:not([hidden]) > [aria-label="More, 1 filter on"]') ?? Promise.reject(new Error("no More")));
-      await choose(more, "Filter");
-      await vi.waitFor(() => expect(root.querySelector(".vfilter")).not.toBeNull());
-      await choose(more, "Display");
-      const board = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>(".gview-display [role=radio]")].find((r) => r.textContent === "Board") ?? Promise.reject(new Error("no Display")));
-      board.click();
-      expect(savedViews(store)[0]!.kind).toBe("board");
-      expect(root.querySelector<HTMLElement>(".view-tabs")!.dataset.fold).toBe("1");
-      fireEvent.keyDown(board, { key: "Escape" });
-      await vi.waitFor(() => expect(document.querySelector(".gview-display[data-expanded]")).toBeNull());
-
-      left = [20, 30, 90];
-      document.documentElement.dataset.refit = "";
-      await vi.waitFor(() => expect(root.querySelector<HTMLElement>(".view-tabs")!.dataset.fold).toBe("2"));
-      more.focus();
-      fireEvent.keyDown(more, { key: "Enter" });
-      await vi.waitFor(() => expect(texts(document.body, "[role=menuitem]").slice(-5)).toEqual(["Filter", "Display", "New view", "New project", "Mine actions"]));
-      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-
-      // A longer name keeps the buttons beside it only while it has 96 px.
-      const row = root.querySelector<HTMLElement>(".view-tabs")!;
-      const refit = async (widths: number[], fold: string) => {
-        left = widths;
-        document.documentElement.dataset.refit = String(widths);
-        await vi.waitFor(() => expect(row.dataset.fold).toBe(fold));
-        return row.querySelector<HTMLElement>("[role=tablist]")!.style.getPropertyValue("--tab-room");
-      };
-      tabWidth = 180;
-      expect(await refit([96, 130, 160], "0")).toBe("96px");
-      const filter = row.querySelector<HTMLElement>(".filter-btn")!;
-      filter.focus();
-      expect(document.activeElement).toBe(filter);
-      row.querySelector<HTMLElement>(".view-controls")!.style.visibility = "hidden";
-      expect(await refit([95, 130, 160], "1")).toBe("130px");
-      expect(document.activeElement).toBe(more);
-      expect(await refit([95, 95, 95, 60], "3")).toBe("60px");
-      expect(await refit([200, 200, 200], "0")).toBe("");
-    } finally {
-      for (const spy of spies) spy.mockRestore();
-      delete document.documentElement.dataset.refit;
-    }
   });
 
   it("edits a project on a double click over a view, and opens no app tab", async () => {

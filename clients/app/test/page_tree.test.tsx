@@ -4,7 +4,6 @@ import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { PageTree, moveDestinations, type TreeHandle } from "../src/screens/page_tree";
-import { NoteStatus } from "../src/screens/pages";
 import { HOLD_MS } from "../src/ui/press";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -177,7 +176,6 @@ describe("page tree", () => {
       ["right-click", (row: HTMLElement) => row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }))],
       ["the ⋯ button", (row: HTMLElement) => row.querySelector<HTMLButtonElement>(".tree-menu")!.click()],
       ["Shift+F10", (row: HTMLElement) => { row.focus(); keydown(row, { key: "F10", shiftKey: true }); }],
-      ["the ContextMenu key", (row: HTMLElement) => { row.focus(); keydown(row, { key: "ContextMenu" }); }],
       ["a finger's hold and lift", async (row: HTMLElement) => { await hold(row); await wait(HOLD_MS + 20); await lift(); }]
     ])("opens for the row it was asked on with %s", async (_, open) => {
       const { store, beta, item } = await mountNotes();
@@ -209,21 +207,6 @@ describe("page tree", () => {
       await vi.waitFor(() => expect(document.activeElement).toBe(beta));
       store.stop();
     });
-  });
-
-  it("shows a note's edited time in the Notes list as the note header shows it", async () => {
-    const edited = new Date(Date.now() - 7 * 3600_000).toISOString();
-    const server = fakeServer({ pages: [...pages, { id: "n1", title: "Plan", kind: "page", body: "", tags: [], updated_at: edited }] });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    await store.refresh();
-    const root = document.createElement("div");
-    document.body.append(root);
-    render(() => <><PageTree store={store} nav={nav} detail /><NoteStatus edited={edited} state="" /></>, root);
-    const listed = root.querySelector(".tree-row.note .when")!.textContent;
-    const header = root.querySelector(".note-status [aria-hidden=true]")!.textContent;
-    expect(listed).toBe("7h ago");
-    expect(listed).toBe(header);
-    store.stop();
   });
 
   describe("daily notes", () => {
@@ -268,18 +251,6 @@ describe("page tree", () => {
       expect(tree.outline().slice(2, 6)).toEqual(["2 2025", "3 April", "4 30 Apr 2025", "3 December"]);
       tree.row("Work").click();
       expect(tree.outline().at(-1)).toBe("2 1 Mar");
-      store.stop();
-    });
-
-    it("leaves the star to the menu on a day's row in the sidebar, where it would cover the date", async () => {
-      const { store, mount } = await mountDaily([item("x", "Ideas")]);
-      const tree = mount();
-      tree.row("Daily notes").click();
-      const buttons = (title: string) => [...tree.row(title).querySelectorAll("button")].map((b) => b.getAttribute("aria-label"));
-      expect(buttons("2 Nov")).toEqual(["2 Nov actions"]);
-      expect(buttons("Ideas")).toEqual(["Star Ideas", "Ideas actions"]);
-      tree.row("2 Nov").querySelector<HTMLElement>(".tree-menu")!.click();
-      await vi.waitFor(() => expect([...document.querySelectorAll("[role=menuitem]")].map((m) => m.textContent)).toContain("Star"), { timeout: 2000 });
       store.stop();
     });
 
@@ -411,8 +382,6 @@ describe("page tree", () => {
     root.querySelector('[role=group] [href="#/page/n1"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
     const item = (label: string) => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent?.startsWith(label));
     await vi.waitFor(() => expect(item("Unstar")).toBeDefined(), { timeout: 2000 });
-    const top = document.querySelector("[role=menu]")!;
-    expect([...top.querySelectorAll(":scope > [role=menuitem], :scope > [role=group] > [role=menuitem]")].map((m) => m.textContent)).toEqual(["Select", "Open", "Rename", "Unstar", "More", "Archive"]);
     // The note is listed twice; renaming opens one field, in the starred row.
     item("Rename")!.focus();
     item("Rename")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));

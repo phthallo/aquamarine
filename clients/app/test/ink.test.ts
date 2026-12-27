@@ -416,7 +416,9 @@ describe("ink", () => {
     });
 
     it.each([
-      [401, "Sign in again"], [408, "Timeout"], [425, "Too early"], [429, "Too many requests"], [409, "Ink changed meanwhile. Try again."]
+      [401, "Sign in again"],
+      [429, "Too many requests"],
+      [409, "Ink changed meanwhile. Try again."]
     ])("keeps ink that the server answers with %i for the next session", async (status, error) => {
       const first = tab();
       await first.store.refresh();

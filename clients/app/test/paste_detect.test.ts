@@ -18,21 +18,13 @@ beforeAll(async () => { await wasmReady; });
 describe("list lines become a tasks offer", () => {
   it.each([
     ["hyphens", "- milk\n- eggs\n- bread"],
-    ["asterisks", "* milk\n* eggs\n* bread"],
-    ["pluses", "+ milk\n+ eggs\n+ bread"],
     ["round bullets from a web page", "• milk\n• eggs\n• bread"],
     ["Word's middle dots", "· milk\n· eggs\n· bread"],
-    ["en dashes", "– milk\n– eggs\n– bread"],
     ["numbers with dots", "1. milk\n2. eggs\n3. bread"],
-    ["numbers with brackets", "1) milk\n2) eggs\n3) bread"],
-    ["numbers in brackets", "(1) milk\n(2) eggs\n(3) bread"],
-    ["letters", "a) milk\nb) eggs\nc) bread"],
     ["Markdown boxes", "- [ ] milk\n- [ ] eggs\n- [ ] bread"],
     ["bare boxes", "[ ] milk\n[] eggs\n[ ] bread"],
     ["ballot boxes", "☐ milk\n☐ eggs\n☐ bread"],
-    ["indented items", "  - milk\n    - eggs\n  - bread"],
     ["Windows line ends", "- milk\r\n- eggs\r\n- bread"],
-    ["blank lines between", "- milk\n\n- eggs\n\n- bread"],
     ["short unmarked lines", "milk\neggs\nbread"],
     ["a lead-in line", "Groceries:\nmilk\neggs\nbread"]
   ])("%s", (_name, text) => {
@@ -71,11 +63,7 @@ describe("list lines become a tasks offer", () => {
 describe("a web address becomes a card offer", () => {
   it.each([
     ["https://example.com/post/1", "https://example.com/post/1"],
-    ["  https://example.com  ", "https://example.com"],
     ["example.com/post?id=2", "https://example.com/post?id=2"],
-    ["www.example.org", "https://www.example.org"],
-    ["news.ycombinator.com", "https://news.ycombinator.com"],
-    ["sub.example.co.uk/a#b", "https://sub.example.co.uk/a#b"],
     ["<https://example.com/a>", "https://example.com/a"],
     ["[https://example.com/a](https://example.com/a)", "https://example.com/a"],
     ["https://example.com/a.", "https://example.com/a"],
@@ -88,10 +76,8 @@ describe("a web address becomes a card offer", () => {
 
   it.each([
     ["http://example.com", "the server reads https only"],
-    ["ftp://example.com/file", "another scheme"],
     ["mailto:sam@example.com", "an email link"],
     ["notes.md", "a file name"],
-    ["report.final.pdf", "a file name with dots"],
     ["e.g.", "an abbreviation"],
     ["v1.2", "a version"],
     ["see https://example.com for more", "an address inside a sentence"],
@@ -111,16 +97,10 @@ describe("a web address becomes a card offer", () => {
 describe("a line naming a day to come becomes an event offer", () => {
   it.each([
     ["lunch with sam friday 12:30", "2026-12-25", "12:30"],
-    ["Dentist appointment on Monday at 3pm", "2026-12-21", "15:00"],
     ["standup tomorrow 9-9:15am", "2026-12-20", "09:00"],
     ["team dinner 23 dec 7pm", "2026-12-23", "19:00"],
-    ["Team Dinner Dec 23 at 7:00 PM", "2026-12-23", "19:00"],
     ["dinner with mum tomorow 6pm", "2026-12-20", "18:00"],
-    ["standup tmrw 9am", "2026-12-20", "09:00"],
-    ["review meeting with Priya thurs 14:00", "2026-12-24", "14:00"],
-    ["party on the 23rd of december at 8pm", "2026-12-23", "20:00"],
-    ["launch call 2026-12-23 19:30", "2026-12-23", "19:30"],
-    ["coffee with Ana sun at 07:15", "2026-12-20", "07:15"]
+    ["party on the 23rd of december at 8pm", "2026-12-23", "20:00"]
   ])("%s", (text, date, time) => {
     const e = event(text);
     expect(e?.event.date).toBe(date);

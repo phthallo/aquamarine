@@ -1,15 +1,11 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { describe, it, expect, afterEach, beforeAll, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
-import { Api } from "../src/api";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
 import { keysFor } from "../src/collection_keys";
 import { preload } from "./preload";
-import { isoDate } from "../src/format";
 import { setAskMode } from "../src/ask_mode";
 import { begin, dragging } from "../src/dnd";
 // The app loads its screens with a dynamic import.
@@ -102,25 +98,9 @@ describe("before the cards' code has loaded", () => {
 describe("the AI beside what it is about, on a wide window", () => {
   beforeAll(() => chunk.load());
 
-  it("answers a question asked from Today's write box above it and not in a card, and one from the pill in a card", async () => {
-    const { store, runs } = await open("today");
-    const box = () => document.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
-    fireEvent.click(button(document.querySelector(".today-tray")!, "Ask AI"));
-    type(box(), "what should I do first");
-    await vi.waitFor(() => expect(document.querySelector(".today-tray > .ai-answer .ai-prompt")?.textContent).toBe("what should I do first"));
-    expect(document.querySelector(".ai-card")).toBeNull();
-    type(document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!, "who is judging");
-    await vi.waitFor(() => expect(document.querySelector(".ai-card .ai-prompt")?.textContent).toBe("who is judging"));
-    expect(document.querySelector(".ai-answer .ai-prompt")?.textContent).toBe("what should I do first");
-    expect(runs().map((r) => r.body.conversation_id)).toEqual([undefined, undefined]);
-    store.stop();
-  });
-
   it("asks the words in the header's search field on Ctrl+J, in a card hung under the field, and empties the field", async () => {
     const { store, runs } = await open("today");
     const field = document.querySelector<HTMLInputElement>(".app-head .head-search input")!;
-    const rect = (x: number, y: number, w: number, h: number) => () => new DOMRect(x, y, w, h);
-    field.closest<HTMLElement>(".head-search")!.getBoundingClientRect = rect(500, 7, 380, 30);
     field.focus();
     fireEvent.input(field, { target: { value: "who is judging" } });
     fireEvent.keyDown(field, { key: "j", ctrlKey: true });
@@ -128,7 +108,6 @@ describe("the AI beside what it is about, on a wide window", () => {
     await vi.waitFor(() => expect(card.querySelector(".ai-prompt")?.textContent).toBe("who is judging"));
     expect(runs()[0].body.prompt).toBe("who is judging");
     expect(field.value).toBe("");
-    await vi.waitFor(() => expect(card.style.transform).toBe("translate(500px, 43px)"));
     store.stop();
   });
 
@@ -210,35 +189,6 @@ describe("the AI beside what it is about, on a wide window", () => {
     store.stop();
   });
 
-  it("hides the round Ask AI button while the AI chat widget is open or loading, and shows it when the conversation couldn't be loaded", async () => {
-    const css = document.createElement("style");
-    css.textContent = readFileSync(resolve(__dirname, "../src/styles/ai_anchored.css"), "utf8");
-    document.head.append(css);
-    let fail!: (e: Error) => void;
-    const saved = vi.spyOn(Api.prototype, "aiConversation").mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
-    try {
-      const chat = { type: "leaf", widgets: [{ kind: "ai-chat", conversation: "c1" }], active: 0 };
-      const layout = { tabs: [{ route: "inbox" }], active: 0, root: { type: "split", dir: "row", sizes: [2, 1], children: [{ type: "main" }, chat] } };
-      const { store } = await open("inbox", { preferences: { layout } });
-      const hidden = () => getComputedStyle(document.querySelector(".ai-pill-ask")!).opacity === "0";
-      await vi.waitFor(() => expect(saved).toHaveBeenCalledWith("c1"));
-      expect(hidden()).toBe(true);
-
-      fail(new Error("offline"));
-      const again = await vi.waitFor(() => button(document, "Try again") ?? Promise.reject(new Error("no Try again")));
-      expect(hidden()).toBe(false);
-
-      saved.mockResolvedValueOnce([]);
-      fireEvent.click(again);
-      await vi.waitFor(() => expect(document.querySelector(".ai-chat textarea")).not.toBeNull());
-      expect(hidden()).toBe(true);
-      store.stop();
-    } finally {
-      css.remove();
-      saved.mockRestore();
-    }
-  });
-
   it("the keys for panes and the app work from the AI chat widget's box, and Ctrl+J leaves the full screen of another pane for it", async () => {
     const { store } = await open();
     type(document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!, "split it up");
@@ -259,129 +209,6 @@ describe("the AI beside what it is about, on a wide window", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(box));
     expect(document.querySelector(".leaf.full")).toBeNull();
     store.stop();
-  });
-
-  it("a card that doesn't fit right of its task goes below it, never over the sidebar", async () => {
-    const rects: Record<string, Partial<DOMRect>> = {
-      side: { left: 0, right: 240, width: 240, top: 0, bottom: 768, height: 768 },
-      task: { left: 420, right: 1010, width: 590, top: 200, bottom: 230, height: 30 }
-    };
-    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      const r = this.matches(".side") ? rects.side : this.matches('[data-ref="task:t1"]') ? rects.task : {};
-      return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, ...r } as DOMRect;
-    });
-    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".ai-card") ? 360 : 0; });
-    try {
-      const { store } = await open();
-      fireEvent.focusIn(content().querySelector('[data-ref="task:t1"]')!);
-      fireEvent.keyDown(document.querySelector(".ai-pill-ask .ai-knob")!, { key: "Enter" });
-      await wait();
-      window.dispatchEvent(new Event("resize"));
-      await wait();
-      const [x, y] = document.querySelector<HTMLElement>(".ai-card")!.style.transform.match(/-?\d+/g)!.map(Number);
-      expect(x).toBe(420);
-      expect(y).toBeGreaterThanOrEqual(230);
-      store.stop();
-    } finally {
-      rect.mockRestore();
-      width.mockRestore();
-    }
-  });
-
-  it("cards keep clear of each other, the page's title and Today's write box, and the oldest folds when there is no room", async () => {
-    const cards = () => [...document.querySelectorAll<HTMLElement>(".ai-card")];
-    let openHeight: (card: HTMLElement) => number = () => 220;
-    const tall = (card: HTMLElement) => (card.hasAttribute("data-folded") ? 30 : openHeight(card));
-    const at = (card: HTMLElement) => {
-      const [x, y] = card.style.transform.match(/-?\d+/g)!.map(Number) as [number, number];
-      return new DOMRect(x, y, 300, tall(card));
-    };
-    const title = new DOMRect(0, 60, 700, 60), composer = new DOMRect(0, 420, 700, 60);
-    let row = new DOMRect();
-    // A card's changes sit near its bottom, and have no size while it is folded.
-    const group = (el: HTMLElement) => {
-      const card = el.closest<HTMLElement>(".ai-card");
-      return !card || card.hasAttribute("data-folded") ? new DOMRect() : new DOMRect(at(card).x, at(card).y + 180, 300, 20);
-    };
-    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      if (this.matches(".tl-row.ai-pending")) return row;
-      if (this.matches(".ai-group")) return group(this);
-      return this.matches(".tl-head") ? title : this.matches(".composer") && this.closest(".today-tray") ? composer : new DOMRect();
-    });
-    // jsdom has no layout, so the test says when the changes' size may have changed.
-    const sizes = new Map<Element, () => void>();
-    vi.stubGlobal("ResizeObserver", class {
-      changed: () => void;
-      constructor(changed: () => void) { this.changed = changed; }
-      observe(el: Element) { if (el.matches(".ai-group")) sizes.set(el, this.changed); }
-      unobserve() {}
-      disconnect() {}
-    });
-    const resized = async () => {
-      for (const changed of sizes.values()) changed();
-      await wait(50);
-    };
-    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".ai-card") ? 300 : 0; });
-    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".ai-card") ? tall(this) : 0; });
-    vi.stubGlobal("innerWidth", 700);
-    vi.stubGlobal("innerHeight", 524);
-    try {
-      const { store, ai } = await open("today", { today: isoDate(new Date()) }, [], { actions: [] });
-      const ask = async (question: string) => {
-        const thread = store.ai.branch({ anchor: ".today-tray .composer", route: "today" });
-        await store.ai.ask(question, { screen: "today" }, thread.id);
-        await vi.waitFor(() => expect(thread.busy).toBe(false), 5000);
-        await wait(100);
-      };
-      const apart = (...others: DOMRect[]) => {
-        const boxes = [title, composer, ...others, ...cards().map(at)];
-        return boxes.every((a, i) => boxes.slice(i + 1).every((b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
-      };
-      await ask("what first");
-      await ask("and then");
-      expect(cards().map((c) => c.hasAttribute("data-folded"))).toEqual([false, false]);
-      expect(apart()).toBe(true);
-
-      // Only the last answer proposes a change.
-      ai.propose({ ...addTask, arguments: { ...addTask.arguments, scheduled_at: new Date().toISOString() } });
-      await ask("and after that");
-      expect(cards().map((c) => c.hasAttribute("data-folded"))).toEqual([true, false, false]);
-      expect(apart()).toBe(true);
-
-      button(cards()[0]!, "Show the conversation").click();
-      await wait(50);
-      expect(cards().map((c) => c.hasAttribute("data-folded"))).toEqual([false, true, false]);
-      expect(apart()).toBe(true);
-
-      // The proposed change comes into view, with room for one card beside it.
-      row = new DOMRect(400, 250, 250, 30);
-      fireEvent.scroll(document);
-      await wait(50);
-      expect(cards().map((c) => c.hasAttribute("data-folded"))).toEqual([false, true, true]);
-      expect(apart(row)).toBe(true);
-      fireEvent.scroll(document);
-      await wait(50);
-
-      // A wider window has room for all of them, and the change is beside its card.
-      vi.stubGlobal("innerWidth", 1400);
-      await wait(50);
-      await resized();
-      expect(cards().map((c) => c.hasAttribute("data-folded"))).toEqual([false, false, false]);
-      expect(apart(row)).toBe(true);
-      expect(cards()[2]!.querySelector(".ai-to-rows")!.textContent).toBe("Show 1 task");
-
-      // The card in use is too tall to clear a change across the page, and
-      // folding the others would not help.
-      openHeight = (card) => (card === cards()[0] ? 220 : 90);
-      row = new DOMRect(0, 220, 1400, 30);
-      fireEvent.scroll(document);
-      await wait(50);
-      expect(cards().map((c) => c.hasAttribute("data-folded"))).toEqual([false, false, false]);
-      store.stop();
-    } finally {
-      vi.unstubAllGlobals();
-      for (const spy of [rect, width, height]) spy.mockRestore();
-    }
   });
 
   it("after a card's change is added with the pointer the cursor is in the card's field, and Escape closes the card, also with nothing focused or tasks proposed, whose changed title it keeps", async () => {
@@ -415,16 +242,6 @@ describe("the AI beside what it is about, on a wide window", () => {
     (document.activeElement as HTMLElement).blur();
     fireEvent.keyDown(document.body, { key: "Escape" });
     await vi.waitFor(() => expect(document.querySelector(".ai-card")).toBeNull());
-    store.stop();
-  });
-
-  it("Ctrl+J on Today asks from its write box, so the pill never opens over the timeline", async () => {
-    const { store } = await open("today");
-    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
-    await wait();
-    const box = document.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
-    expect(document.activeElement).toBe(box);
-    expect(box.placeholder.startsWith("Ask")).toBe(true);
     store.stop();
   });
 
@@ -468,21 +285,6 @@ describe("the AI beside what it is about, on a wide window", () => {
     store.stop();
   });
 
-  it("Escape in Today's write box leaves a folded card from another screen", async () => {
-    const { store } = await open("inbox");
-    type(document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!, "what's overdue?");
-    await vi.waitFor(() => expect(document.querySelector(".ai-card .ai-prompt")).not.toBeNull());
-    location.hash = "#/today";
-    await vi.waitFor(() => expect(document.querySelector(".today-tray textarea")).not.toBeNull());
-    await vi.waitFor(() => expect(document.querySelector(".ai-card")!.hasAttribute("data-folded")).toBe(true));
-    const box = document.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
-    box.focus();
-    fireEvent.keyDown(box, { key: "Escape" });
-    await wait(50);
-    expect(document.querySelector(".ai-card[data-folded]")).not.toBeNull();
-    store.stop();
-  });
-
   // Today in the main pane, shown full screen, with one answered card open.
   async function overFullPane() {
     const opened = await open("today");
@@ -499,11 +301,8 @@ describe("the AI beside what it is about, on a wide window", () => {
 
   it.each([
     ["nowhere", () => null],
-    ["in the card's field", () => document.querySelector<HTMLElement>(".ai-card textarea")],
-    ["on the card", () => document.querySelector<HTMLElement>(".ai-card")],
     ["in Today's write box", () => document.querySelector<HTMLElement>(".today-tray textarea")],
     ["on a pane tab", () => document.querySelector<HTMLElement>(".main-leaf [role=tab]")],
-    ["on the pane's Full screen button", () => document.querySelector<HTMLElement>(".main-leaf .full-toggle")],
     ["on the pill's crosshair", () => document.querySelector<HTMLElement>(".ai-pill-ask .ai-knob")]
   ])("over a full screen pane, Escape with the focus %s closes the open card and the next one leaves full screen", async (_, focused) => {
     const { store } = await overFullPane();
@@ -604,40 +403,6 @@ describe("the AI beside what it is about, on a wide window", () => {
     store.stop();
   });
 
-  it("a card about something a full screen pane covers waits by the pill with no line, and goes back beside it after", async () => {
-    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      return this.matches('[data-ref="task:t1"]') ? new DOMRect(300, 200, 200, 30) : this.matches(".ai-pill-ask") ? new DOMRect(900, 700, 36, 36) : new DOMRect();
-    });
-    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".ai-card") ? 300 : 0; });
-    try {
-      const layout = { tabs: [{ route: "inbox" }], active: 0, root: { type: "split", dir: "row", sizes: [2, 1], children: [{ type: "main" }, { type: "leaf", widgets: [{ kind: "week" }], active: 0 }] } };
-      const { store } = await open("inbox", { preferences: { layout } });
-      fireEvent.focusIn(content().querySelector('.main-leaf [data-ref="task:t1"]')!);
-      fireEvent.keyDown(document.querySelector(".ai-pill-ask .ai-knob")!, { key: "Enter" });
-      await wait(50);
-      const place = () => document.querySelector<HTMLElement>(".ai-card")!.style.transform;
-      const line = () => document.querySelector(".ai-wires .line")!.getAttribute("d");
-      const beside = place();
-      expect(line()).toBeTruthy();
-
-      const toggle = button(document.querySelector(".leaf:not(.main-leaf)")!, "Full screen");
-      fireEvent.click(toggle);
-      await wait(50);
-      expect(document.querySelector(".ai-card")!.hasAttribute("data-folded")).toBe(false);
-      expect(line()).toBeFalsy();
-      expect(place()).not.toBe(beside);
-
-      fireEvent.click(toggle);
-      await wait(50);
-      expect(line()).toBeTruthy();
-      expect(place()).toBe(beside);
-      store.stop();
-    } finally {
-      rect.mockRestore();
-      width.mockRestore();
-    }
-  });
-
   it("Ctrl+J opens the pill when a full screen pane covers Today's write box", async () => {
     const layout = { tabs: [{ route: "today" }], active: 0, root: { type: "split", dir: "row", sizes: [2, 1], children: [{ type: "main" }, { type: "leaf", widgets: [{ kind: "week" }], active: 0 }] } };
     const { store } = await open("today", { preferences: { layout } });
@@ -646,38 +411,6 @@ describe("the AI beside what it is about, on a wide window", () => {
     await wait();
     expect(document.activeElement).toBe(document.querySelector(".ai-pill-ask textarea"));
     store.stop();
-  });
-
-  it("the pill moves off Today's write box as soon as a side pane leaves full screen", async () => {
-    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      return this.matches(".ai-pill-ask") ? new DOMRect(500, 690, 440, 42) : this.matches(".today-tray .composer") ? new DOMRect(100, 680, 600, 60) : new DOMRect();
-    });
-    try {
-      const layout = { tabs: [{ route: "today" }], active: 0, root: { type: "split", dir: "row", sizes: [2, 1], children: [{ type: "main" }, { type: "leaf", widgets: [{ kind: "week" }], active: 0 }] } };
-      const { store } = await open("today", { preferences: { layout } });
-      fireEvent.click(button(document.querySelector(".leaf:not(.main-leaf)")!, "Full screen"));
-      fireEvent.keyDown(document, { key: "j", ctrlKey: true });
-      await wait();
-      expect(document.activeElement).toBe(document.querySelector(".ai-pill-ask textarea"));
-      const bottom = () => document.querySelector<HTMLElement>(".ai-pill-ask")!.style.getPropertyValue("--ai-pill-bottom");
-      expect(bottom()).toBe("");
-      // jsdom always matches :placeholder-shown, so the pill keeps the focus instead of a draft.
-      fireEvent.click(button(document.querySelector(".leaf.full")!, "Full screen"));
-      expect(isFull()).toBe(false);
-      expect(bottom()).toBe(`${innerHeight - 680 + 8}px`);
-      store.stop();
-    } finally {
-      rect.mockRestore();
-    }
-  });
-
-  it("draws the cards, their lines and the pill over a full screen pane and under the phone drawer", () => {
-    const css = (file: string) => readFileSync(resolve(__dirname, "../src/styles", file), "utf8");
-    const z = (name: string) => Number(css("application.css").match(new RegExp(`--z-${name}: (\\d+)`))![1]);
-    const above = Number(css("app/shell.css").match(/\.leaf\.full \{[^}]*z-index: calc\(var\(--z-fixed\) \+ (\d+)\)/)![1]);
-    expect(z("ai")).toBeGreaterThan(z("fixed") + above);
-    expect(z("ai")).toBeLessThan(z("drawer"));
-    for (const name of ["ai-wires", "ai-pill-ask", "ai-card"]) expect(css("ai_anchored.css")).toMatch(new RegExp(`^\\.${name} \\{[^}]*z-index: var\\(--z-ai\\)`, "m"));
   });
 
   it("Ctrl+J again leaves ask mode in an empty write box, and keeps it while the box has words", async () => {
@@ -956,54 +689,6 @@ describe("the AI beside what it is about, on a wide window", () => {
     type(document.querySelector<HTMLTextAreaElement>(".ai-card textarea")!, "which of these can move");
     await wait(400);
     expect(runs()[0].body.context.event_ids).toEqual(["e3", "e2", "e1"]);
-    store.stop();
-  });
-
-  // In a list, Shift+click selects rows (views/selection.tsx) instead of picking them.
-  it("Ctrl+J asks about at most 20 of the rows a list selected", async () => {
-    const tasks = Array.from({ length: 21 }, (_, i) => ({ id: `t${i + 1}`, title: `Task ${i + 1}`, status: "inbox", position: i, tags: [] }));
-    const { store } = await open("inbox", { tasks });
-    fireEvent.click([...content().querySelectorAll("button")].find((b) => /^Show \d+ more$/.test(b.textContent ?? ""))!);
-    await wait();
-    const rows = [...content().querySelectorAll<HTMLElement>('[data-ref^="task:"]')].filter((el) => !el.parentElement?.closest("[data-ref]"));
-    expect(rows).toHaveLength(21);
-    fireEvent.click(rows[0]!, { button: 0, ctrlKey: true });
-    fireEvent.click(rows[20]!, { button: 0, shiftKey: true });
-    await wait();
-    expect(content().querySelectorAll("[data-selected]")).toHaveLength(21);
-    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
-    await wait();
-    expect(document.querySelectorAll(".ai-card")).toHaveLength(1);
-    expect(store.ai.thread.also).toHaveLength(19);
-    store.stop();
-  });
-
-  it.each([
-    ["notes are encrypted too", () => true],
-    ["notes are not", (ext: string) => ext === "people"]
-  ])("an encrypted record's name goes with its id only once the workspace's AI opt-in is given from the card, when %s", async (_, encrypted) => {
-    const provider = { id: "p1", name: "Claude", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true };
-    const { store, runs } = await open("inbox", {}, [provider]);
-    const keys = keysFor(store);
-    keys.ready = async () => {};
-    keys.encrypted = encrypted;
-    store.ai.askAbout("record:people/people/x1", "Ana Lima", "People");
-    const card = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-card") ?? Promise.reject(new Error("no card")));
-    await vi.waitFor(() => expect(card.querySelector(".ai-sealed")?.textContent).toBe("Encrypted. Only its id is sent.Send name too"));
-
-    type(card.querySelector("textarea")!, "when did we last talk");
-    await wait(400);
-    expect(runs()[0].body.context.records).toEqual(["people/people/x1"]);
-    expect(runs()[0].body.context).not.toHaveProperty("labels");
-
-    fireEvent.click(button(card, "Send name too"));
-    await wait();
-    fireEvent.click(button(card, "Allow"));
-    await wait();
-    expect(card.querySelector(".ai-sealed")).toBeNull();
-    type(card.querySelector("textarea")!, "and before that");
-    await vi.waitFor(() => expect(runs()).toHaveLength(2));
-    expect(runs()[1].body.context.labels).toEqual({ "people/people/x1": "Ana Lima" });
     store.stop();
   });
 

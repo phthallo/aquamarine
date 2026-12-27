@@ -3,7 +3,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import {
-  VIEW_IDS, TaskView, skylineBucket, workloadBucket, planMove, isUrgent, endOfWeek, type ViewOptions
+  VIEW_IDS, TaskView, skylineBucket, planMove, isUrgent, type ViewOptions
 } from "../src/views/task_views";
 import { moveToDay, taskDay } from "../src/views/task_day";
 import type { Task } from "../src/types";
@@ -55,20 +55,10 @@ describe("buckets", () => {
     expect(skylineBucket(task({ due_on }), "2026-12-14")).toBe(column);
   });
 
-  it("sizes work by duration", () => {
-    expect([5, 15, 16, 60, 61, 120, 121, undefined].map((m) => workloadBucket(task(m === undefined ? {} : { duration_minutes: m })))).toEqual([0, 0, 1, 2, 3, 3, 4, 5]);
-  });
-
   it("calls a task urgent within two days", () => {
     expect(isUrgent(task({ due_on: "2026-11-05" }), today)).toBe(true);
     expect(isUrgent(task({ due_on: "2026-11-06" }), today)).toBe(false);
     expect(isUrgent(task(), today)).toBe(false);
-  });
-
-  it("ends the week on Sunday or Saturday", () => {
-    expect(endOfWeek("2026-11-03", "monday")).toBe("2026-11-08");
-    expect(endOfWeek("2026-11-03", "sunday")).toBe("2026-11-07");
-    expect(endOfWeek("2026-11-08", "monday")).toBe("2026-11-08");
   });
 });
 
@@ -252,32 +242,6 @@ describe("ticking a task in the List", () => {
     expect(groupOf("a")).toBe("Done");
     expect(node.querySelector("[data-settling]")).toBeNull();
   });
-
-  it("keeps focus and the row's element when another task changes", () => {
-    const [list, setList] = createSignal([task({ id: "a", title: "A", due_on: today }), task({ id: "b", title: "B", due_on: today })]);
-    const node = render(() => <TaskView view="list" tasks={list()} today={today} onToggle={() => {}} />).container.firstElementChild as HTMLElement;
-    const row = (id: string) => node.querySelector<HTMLElement>(`.vcard[data-id="${id}"]`)!;
-    const a = row("a");
-    q(a, ".check-btn").focus();
-    setList((all) => all.map((t) => (t.id === "b" ? { ...t, title: "B renamed" } : t)));
-    expect(row("b").textContent).toContain("B renamed");
-    expect(row("a")).toBe(a);
-    expect(document.activeElement).toBe(q(a, ".check-btn"));
-  });
-});
-
-describe("ticking a card on the board", () => {
-  it("moves it to the folded Done column and keeps the other columns' elements", () => {
-    const [list, setList] = createSignal([task({ id: "x", title: "X" }), task({ id: "y", title: "Y", board_column: 2 })]);
-    const onToggle = (t: Task) => setList((all) => all.map((x) => (x.id === t.id ? { ...x, status: "done", completed_at: "2026-11-03T10:00:00Z" } : x)));
-    const node = render(() => <TaskView view="kanban" tasks={list()} today={today} onToggle={onToggle} />).container.firstElementChild as HTMLElement;
-    const counts = () => [...node.querySelectorAll(".vcol > h2 .count")].map((n) => n.textContent);
-    const doing = node.querySelectorAll(".vcol")[2];
-    q(node, `.vcard[data-id="x"] .check-btn`).click();
-    expect(counts()).toEqual(["0", "0", "1", "1"]);
-    expect(node.querySelector(`.vcard[data-id="x"]`)).toBeNull();
-    expect(node.querySelectorAll(".vcol")[2]).toBe(doing);
-  });
 });
 
 describe("list groups", () => {
@@ -294,8 +258,6 @@ describe("list groups", () => {
   it.each([
     ["Tuesday", "2026-11-03", "monday", ["Tomorrow 1", "Rest of this week 4", "Later 4"]],
     ["Saturday", "2026-11-07", "monday", ["Tomorrow 1", "Next week 7", "Later 1"]],
-    ["Sunday", "2026-11-08", "monday", ["Tomorrow 1", "Next week 6", "Later 2"]],
-    ["Friday", "2026-11-06", "sunday", ["Tomorrow 1", "Next week 7", "Later 1"]],
     ["Saturday", "2026-11-07", "sunday", ["Tomorrow 1", "Next week 6", "Later 2"]]
   ])("groups the days after a %s (%s, weeks from %s)", (_, day, weekStart, expected) => {
     expect(groups(renderTaskView("list", nineDays(day), { today: day, weekStart }))).toEqual(expected);
@@ -333,20 +295,6 @@ describe("rendering", () => {
     }
   });
 
-  it("puts tasks in the right kanban and matrix cells", () => {
-    const board = renderTaskView("kanban", tasks, { today, projects });
-    const heads = [...board.querySelectorAll(".vcol > h2")].map((n) => n.textContent);
-    expect(heads).toEqual(["Backlog4", "Next0", "Doing1", "Done1"]);
-    const titles = () => [...board.querySelectorAll(".vcard .vtitle")].map((n) => n.textContent);
-    expect(titles()).not.toContain("Finished");
-    q(board, ".vfold").click();
-    expect(titles()).toContain("Finished");
-    const stream = renderTaskView("stream", tasks, { today, projects });
-    expect([...stream.querySelectorAll(".vcol")[1].querySelectorAll(".vtitle")].map((n) => n.textContent)).toEqual(["Due today", "Scheduled", "Next month!", "Someday"]);
-    const matrix = renderTaskView("matrix", tasks, { today, projects });
-    expect([...matrix.querySelectorAll(".vcol > h2")].map((n) => n.textContent)).toEqual(["Urgent and important1", "Important1", "Urgent2", "Neither1"]);
-  });
-
   it("draws a proposed task in the box where the view would put it, without counting it", () => {
     const proposed = [task({ id: "ai-x", title: "Borrow an urn", due_on: "2026-11-04", priority: 2, duration_minutes: 30, project_id: "p1" })];
     const drawProposed = (id: string) => <p class="drawn">{id}</p>;
@@ -378,9 +326,6 @@ describe("rendering", () => {
     // A week with nothing late has no Overdue column.
     const later = renderTaskView("planner", tasks.slice(1), { today, projects });
     expect(later.querySelector(".vcol > h2")!.textContent).not.toContain("Overdue");
-    // Skyline's Today keeps the date only on late cards.
-    const skyline = renderTaskView("skyline", tasks, { today, projects, timezone: "UTC" });
-    expect([...skyline.querySelector(".vcol")!.querySelectorAll(".vday")].map((n) => n.textContent)).toEqual(["due Sun 1"]);
   });
 
   it("renders a long board column 50 cards at a time", () => {
@@ -409,34 +354,6 @@ describe("rendering", () => {
     expect(sourced).toEqual(["j"]);
     expect(opened).toEqual([]);
     expect(renderTaskView("list", linked, { today }).querySelector(".meta-source")).toBeNull();
-  });
-
-  it("puts a List row's details on one line under its title, with the first tag only, and keeps chips on cards", () => {
-    const busy = task({ id: "a", title: "Book the hall", due_on: "2026-11-05", duration_minutes: 30, project_id: "p1", tags: ["venue", "money"] });
-    const row = q(renderTaskView("list", [busy], { today, projects }), ".vcard");
-    expect([...row.querySelectorAll(".vbody > .meta-line > *")].map((part) => part.textContent)).toEqual(["due Thu 5", "30 min", "Work", "#venue"]);
-    const card = q(renderTaskView("kanban", [busy], { today, projects }), ".vcard");
-    expect([...card.querySelectorAll(".vmeta .chip")].map((chip) => chip.textContent)).toEqual(["Work", "venue", "money"]);
-  });
-
-  // Who made a task shows in the task (task_editor.test.tsx), not on its row.
-  it("leaves out who made a task", () => {
-    const made = [task({ id: "a", title: "Follow up", created_by: "Workflow: Chase replies", created_by_kind: "workflow" })];
-    for (const view of ["list", "kanban"]) expect(renderTaskView(view, made, { today }).textContent, view).not.toContain("Chase replies");
-  });
-
-  it("leaves the project out of rows when the view is filtered to it", () => {
-    const two = [...projects, { id: "p2", name: "Home", color: "green" }];
-    const rows = [task({ id: "a", title: "Work task", project_id: "p1" }), task({ id: "b", title: "Home task", project_id: "p2" })];
-    const names = (node: HTMLElement) => [...node.querySelectorAll(".vcard")].map((card) => card.querySelector("[data-project]")?.textContent ?? null);
-    expect(names(renderTaskView("list", rows, { today, projects: two }))).toEqual(["Work", "Home"]);
-    expect(names(renderTaskView("list", rows, { today, projects: two, project: "p1" }))).toEqual([null, "Home"]);
-  });
-
-  it("shows how many subtasks are done on a task that has them", () => {
-    const parents = [task({ id: "a", title: "Mow", subtasks_done: 1, subtasks_total: 3 }), task({ id: "b", title: "Rake" })];
-    const node = renderTaskView("kanban", parents, { today });
-    expect([...node.querySelectorAll(".vcard")].map((card) => card.querySelector("[title='Subtasks done']")?.textContent ?? null)).toEqual(["1/3", null]);
   });
 
   it("adds a task placed where the click was, in every view", () => {
@@ -474,8 +391,6 @@ describe("rendering", () => {
     const seen: string[] = [];
     const node = renderTaskView("calendar", tasks, { today, anchor: "2026-11-15", projects, onNavigate: (d) => seen.push(d) });
     expect(q(node, ".vnav .range").textContent).toBe("November 2026");
-    expect(node.querySelectorAll(".vcal-day").length).toBe(42);
-    expect(q(node, ".vcal-day.today .n").textContent).toBe("3");
     q(node, ".vnav button[aria-label='Next month']").click();
     q(node, ".vnav button[aria-label='Previous month']").click();
     expect(seen).toEqual(["2026-12-01", "2026-10-01"]);

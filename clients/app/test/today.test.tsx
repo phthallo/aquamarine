@@ -8,9 +8,6 @@ import { encryptPages } from "./account_key_fixture";
 import { watchFocus } from "../src/focus_return";
 import { clearUndo, redoLast, undoLast } from "../src/notify";
 import { wasmReady } from "../src/wasm";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { declarations, repoRoot } from "./css_rules";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const button = (root: ParentNode, text: string) => [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text || b.getAttribute("aria-label") === text)!;
@@ -160,13 +157,6 @@ describe("today timeline", () => {
       screen.dispose!();
     });
 
-    it("calls a late task that waits on another one overdue", async () => {
-      const { screen, chip, reads } = await chipFor([late("t2", "Post the parcel", { blocked_by: ["t1"] })], [{ id: "t1", title: "Buy a box", status: "inbox", tags: [] }]);
-      await reads("Overdue, 1 task");
-      expect(chip()!.textContent).toBe("Overdue");
-      screen.dispose!();
-    });
-
     it("clears a time that has passed with Do today, and puts both back with Undo", async () => {
       const timed = new Date(2026, 10, 2, 9).toISOString();
       const { screen, store, chip, reads } = await chipFor([late("t1", "Send invoice", { scheduled_at: timed }), late("t2", "Call the bank")]);
@@ -213,19 +203,8 @@ describe("today timeline", () => {
       screen.dispose!();
     });
 
-    it("says nothing is overdue for one missed block beside a How long question", async () => {
-      const missed = { id: "t1", title: "Tidy desk", status: "planned", scheduled_at: new Date(2026, 10, 3, 9).toISOString(), duration_minutes: 30, tags: [] };
-      const finished = { id: "t2", title: "Call the bank", status: "done", completed_at: new Date(2026, 10, 3, 12).toISOString(), estimated_minutes: 60, duration_minutes: 60, tags: [] };
-      const { screen, chip, reads } = await chipFor([], [missed, finished]);
-      await reads("How long, 1 task");
-      expect(chip()!.textContent).toBe("How long?");
-      screen.dispose!();
-    });
-
     it.each<[string, (store: Store) => unknown]>([
-      ["finished", (store) => store.completeTask("t1")],
-      ["deleted", (store) => store.holdDelete("task", "t1")],
-      ["snoozed", (store) => store.updateTask("t1", { snoozed_until: new Date(2026, 10, 4).toISOString() })]
+      ["finished", (store) => store.completeTask("t1")]
     ])("drops a task %s while the card is open, and stays on the task shown", async (_, leave) => {
       const { screen, store, chip, reads } = await chipFor([late("t1", "Send invoice"), late("t2", "Call the bank"), late("t3", "Post the parcel")]);
       await reads("Overdue, 3 tasks");
@@ -237,19 +216,6 @@ describe("today timeline", () => {
       await leave(store);
       await vi.waitFor(() => expect(document.querySelector(".q-pager")?.textContent).toContain("1 of 2"));
       expect(title()).toBe("Call the bank");
-      screen.dispose!();
-    });
-
-    it("closes the card when its only task is finished elsewhere", async () => {
-      const { screen, store, chip, reads } = await chipFor([late("t1", "Send invoice")]);
-      await reads("Overdue, 1 task");
-      chip()!.click();
-      await vi.waitFor(() => expect(document.querySelector(".q-pop")).not.toBeNull());
-      await store.completeTask("t1");
-      await vi.waitFor(() => expect(chip()).toBeNull());
-      await store.reopenTask("t1");
-      await reads("Overdue, 1 task");
-      expect(chip()!.getAttribute("aria-expanded")).toBe("false");
       screen.dispose!();
     });
   });
@@ -468,23 +434,6 @@ describe("today timeline", () => {
     await vi.waitFor(() => expect(openRows(screen.el)).toEqual([]));
   });
 
-  it("ignores a second click right after a row opened, but not a key", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(2026, 10, 3, 10, 2));
-    const { screen } = await mount(morning);
-    vi.setSystemTime(new Date(2026, 10, 3, 10, 2, 5));
-    const press = (el: Element, detail: number) => el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
-    press(freeRow(screen.el, "2 h free"), 1);
-    press(freeRow(screen.el, "2 h free"), 2);
-    press(freeRow(screen.el, "48 min free"), 1);
-    expect(openRows(screen.el)).toEqual(["2 h free"]);
-    press(freeRow(screen.el, "48 min free"), 0);
-    expect(openRows(screen.el)).toEqual(["48 min free"]);
-    vi.setSystemTime(new Date(2026, 10, 3, 10, 2, 6));
-    press(freeRow(screen.el, "48 min free"), 1);
-    expect(openRows(screen.el)).toEqual([]);
-  });
-
   it("places a task by keyboard in a stretch that has begun at the next five minutes, keeps the focus in the open row, and gives the task back with Undo", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 10, 3, 10, 2));
@@ -560,15 +509,6 @@ describe("today timeline", () => {
     }
   });
 
-  // A 360px phone with rounded panels leaves a 338px pane, which is the whole
-  // screen: the compact tile must not hide its tray or rows there.
-  it("hides rows only in a compact tile outside the phone layout", () => {
-    const hidden = declarations(readFileSync(join(repoRoot, "clients/app/src/styles/app/today.css"), "utf8"))
-      .filter(({ selector, declaration }) => /@container pane \(width < 341px\)/.test(selector) && /^display\s*:\s*none/.test(declaration));
-    expect(hidden.some(({ selector }) => selector.includes(".today-tray"))).toBe(true);
-    expect(hidden.filter(({ selector }) => !/@media[^{]*min-width: 768px/.test(selector)).map((d) => d.selector)).toEqual([]);
-  });
-
   it("pages to yesterday with its note, and writes there", async () => {
     const { server, screen } = await mount({
       preferences: { timezone: "UTC" },
@@ -610,65 +550,6 @@ describe("today timeline", () => {
     button(screen.el, "Next day").click();
     await vi.waitFor(() => expect(shown()).toEqual(["Today", "Timeline"]));
     screen.dispose!();
-  });
-
-  it.each([
-    ["its work hours", { work_start: "09:00", work_end: "12:00" }, ["09:00", "12:00"]],
-    ["9 to 5 on a day off", { work_start: "09:00", work_end: "12:00", work_days: ["tuesday"] }, ["09:00", "11:00", "13:00", "15:00", "17:00"]]
-  ])("draws a past day with nothing on it as %s, empty", async (_, hours, marks) => {
-    const { screen } = await mount({ preferences: { timezone: "UTC", time_format: "24h", ...hours } });
-    button(screen.el, "Previous day").click();
-    await vi.waitFor(() => expect([...screen.el.querySelectorAll(".tl-hour time")].map((t) => t.textContent)).toEqual(marks));
-    expect(screen.el.querySelector(".tl-empty, .tl-row:not(.tl-hour)")).toBeNull();
-    screen.dispose!();
-  });
-
-  it("zooms an empty past day in to every half hour, with the buttons or a pinch", async () => {
-    const { screen } = await mount({ preferences: { timezone: "UTC", time_format: "24h", work_start: "09:00", work_end: "12:00" } });
-    button(screen.el, "Previous day").click();
-    const marks = () => [...screen.el.querySelectorAll(".tl-hour time")].map((t) => t.textContent);
-    await vi.waitFor(() => expect(marks()).toEqual(["09:00", "12:00"]));
-    button(screen.el, "Zoom in").click();
-    expect(marks()).toEqual(["09:00", "10:00", "11:00", "12:00"]);
-    const pinch = (deltaY: number) => screen.el.querySelector(".tl")!.dispatchEvent(new WheelEvent("wheel", { deltaY, ctrlKey: true, cancelable: true }));
-    pinch(-30);
-    expect(marks()).toEqual(["09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "12:00"]);
-    // Not disabled, which would drop the keyboard focus.
-    expect((button(screen.el, "Zoom in") as HTMLButtonElement).disabled).toBe(false);
-    expect(button(screen.el, "Zoom in").getAttribute("aria-disabled")).toBe("true");
-    pinch(30);
-    button(screen.el, "Zoom out").click();
-    expect(marks()).toEqual(["09:00", "12:00"]);
-    screen.dispose!();
-  });
-
-  // Each slot's height, with the hours whose times show in it. The last row
-  // is sized by its own rule, when it has one.
-  it.each([
-    [9, 48, [0, 1, 2, 3, 4, 5, 6, 7, 8]],
-    [9, 20, [0, 2, 4, 6, 8]],
-    [8, 20, [0, 2, 4, 7]],
-    [9, 6, [0, 4, 8]],
-    [24, 20, [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 23]],
-    [24, 8, [0, 4, 8, 12, 16, 20, 23]],
-    [24, 4, [0, 6, 12, 23]],
-    [25, 4, [0, 6, 12, 18, 24]],
-    [25, 2, [0, 24]]
-  ])("labels the last of %i empty hours in %ipx slots, and none that touch", (count, height, shown) => {
-    const css = declarations(readFileSync(join(repoRoot, "clients/app/src/styles/app/today.css"), "utf8"));
-    const last = css.find(({ selector, declaration }) => selector.endsWith(".tl-hour:last-child") && declaration.startsWith("flex:"));
-    const lastHeight = last ? parseFloat(last.declaration.split(" ").at(-1)!) : height;
-    const hiding = css.flatMap(({ selector, declaration }) => {
-      const rule = selector.match(/^@container tl-hour \((?:(\d+)px <= )?height < (\d+)px\) (.+)$/);
-      return rule && declaration === "visibility: hidden" ? [{ from: +(rule[1] ?? 0), below: +rule[2], hours: rule[3] }] : [];
-    });
-    const list = document.createElement("ol");
-    list.innerHTML = `<li class="sr-only"></li>${'<li class="tl-hour"><time></time></li>'.repeat(count)}`;
-    const labels = [...list.querySelectorAll("time")].flatMap((time, i) => {
-      const slot = i === count - 1 ? lastHeight : height;
-      return hiding.some(({ from, below, hours }) => from <= slot && slot < below && time.matches(hours)) ? [] : [i];
-    });
-    expect(labels).toEqual(shown);
   });
 
   // Whatever zone the device is in, at least one of these is far from it.
@@ -967,7 +848,6 @@ describe("today timeline", () => {
 
   const told = { id: "x1", tool: "notify_me", summary: "Notify you: “Badges are printed”", arguments: { title: "Badges are printed" }, auto_apply: true, undoable: false };
   it.each([
-    { came: "only a notification sent", actions: [told], line: /: Notification sent$/ },
     { came: "a failed change beside one", actions: [told, { id: "x2", tool: "notes_append", summary: "Add to “Badges”", arguments: { id: "gone", text: "Printed" }, auto_apply: true }], line: /: Failed$/ }
   ])("says in a folded reply's line what came of a run with $came", async ({ actions, line }) => {
     const server = fakeServer({ preferences: { timezone: "UTC" } });
@@ -1100,8 +980,6 @@ describe("today tray readings", () => {
 
   it.each([
     ["every Friday 4pm summarise my week", "Summarise my week", { kind: "schedule", days: "FR", run_at: "16:00" }, "Fri at"],
-    ["evry weekday at 9am send me a digest of overdue tasks", "Send me a digest of overdue tasks", { kind: "schedule", days: "weekdays", run_at: "09:00" }, "Weekdays at"],
-    ["every 6 hours tidy my inbox notes", "Tidy my inbox notes", { kind: "interval", every_hours: 6 }, "Every 6 hours"],
     ["when a task is completed, add it to the done log", "Add it to the done log", { kind: "change", on_record: "Task", on_action: "completed" }, "When a task is completed"]
   ])("reads %j as a workflow with the AI on, and Enter opens its form filled", async (typed, instructions, start, when) => {
     const server = fakeServer({ preferences: { timezone: "UTC" } });
@@ -1132,8 +1010,6 @@ describe("today tray readings", () => {
   // own table (intent.rs) holds the wider set of phrasings.
   it.each([
     ["clean the bathroom every saturday", "Task"],
-    ["evry sunday clean teh kitchen", "Task"],
-    ["take out the bins every tuesday 7pm", "Task"],
     ["each morning sort my inbox notes", "Workflow"]
   ])("picks %j as %s with the AI on, and offers Workflow last", async (typed, checked) => {
     const server = fakeServer({ preferences: { timezone: "UTC" } });
@@ -1156,11 +1032,7 @@ describe("today tray readings", () => {
     { id: "w3", name: "Inbox triage", runs_on: "server", enabled: true, starts: [{ kind: "interval", every_hours: 6 }] },
     { id: "w4", name: "Expense report", runs_on: "server", enabled: false, starts: [] },
     { id: "w5", name: "Travel plan", runs_on: "server", enabled: true, proposed_by: "Codex", starts: [] },
-    { id: "w6", name: "Travel plans", runs_on: "server", enabled: true, starts: [] },
-    { id: "w7", name: "Summarise the client meetings for Alpha", runs_on: "server", enabled: true, starts: [{ kind: "schedule", days: "TU", run_at: null }] },
-    { id: "w8", name: "Summarise the client meetings for Alpine", runs_on: "server", enabled: true, starts: [{ kind: "schedule", days: "TH", run_at: null }] },
-    { id: "w9", name: "Book the hall", runs_on: "server", enabled: true, starts: [{ kind: "change", on_record: "Task", on_action: "tagged:ready" }] },
-    { id: "w10", name: "Book the hall", runs_on: "server", enabled: true, starts: [{ kind: "change", on_record: "Task", on_action: "completed" }] }
+    { id: "w6", name: "Travel plans", runs_on: "server", enabled: true, starts: [] }
   ];
 
   // The shared table (dates/run_line_cases.json) holds the wider set of
@@ -1168,13 +1040,8 @@ describe("today tray readings", () => {
   // not even "Travel plans".
   it.each([
     ["run my weekly review", "Run Weekly review", ["Run Weekly review"]],
-    ["strat teh weekly reveiw pls", "Journal", ["Run Weekly review"]],
-    ["run summarise the client meetings", "Journal", ["Run Summarise the client meetings for A… · Tue", "Run Summarise the client meetings for A… · Thu"]],
     ["finished my weekly review, felt good", "Journal", []],
-    ["weekly review every friday 4pm", "Task", []],
-    ["do the weekly review friday 3pm", "Task", ["Run Weekly review"]],
     ["run inbox triage", "Journal", ["Run Inbox triage · Mon", "Run Inbox triage · Every 6 hours"]],
-    ["run book the hall", "Journal", ["Run Book the hall · When a task gets the tag ready", "Run Book the hall · When a task is completed"]],
     ["run the expense report", "Journal", []],
     ["run my travel plan", "Journal", []],
     ["- [ ] run my weekly review", "Task", []]

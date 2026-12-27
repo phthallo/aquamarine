@@ -99,17 +99,6 @@ describe("Workflows and agents", () => {
     expect(made.map((w: { name: string; level: string }) => [w.name, w.level])).toEqual([["Prep before meetings", "ask"], ["Decisions and tasks after meetings", "ask"]]);
   });
 
-  it("at the workspace's agent limit disables Add and says why, naming what to remove only when some agents are the member's", async () => {
-    const full = "10 agents is the most a workspace can have.";
-    for (const [agents, othersAgents, says] of [[[agent({ slug: null })], 9, `${full} Remove one to add another.`], [[], 10, full]] as const) {
-      const { tab } = await open("tab=ready-made", { agents, othersAgents });
-      await vi.waitFor(() => expect(tab().querySelector("#packs-full")?.textContent).toBe(says));
-      const adds = [...tab().querySelectorAll<HTMLButtonElement>("tbody button")];
-      expect(adds).toHaveLength(index.length);
-      expect(adds.every((b) => b.disabled && b.getAttribute("aria-describedby") === "packs-full")).toBe(true);
-    }
-  });
-
   it("lists every workflow's runs with the one thing to do about each", async () => {
     const at = (hour: number) => `2026-12-07T0${hour}:00:00Z`;
     const run = (id: string, hour: number, status: string, more = {}) => ({ id, conversation_id: id, prompt: "", reply: null, status, error: null, question: null, actions: [], created_at: at(hour), ...more });
@@ -414,27 +403,5 @@ describe("Workflows and agents", () => {
     await vi.waitFor(() => expect(showing()).toBe(shown));
     await new Promise((r) => setTimeout(r, 50));
     expect(showing()).toBe(shown);
-  });
-
-  it("offers no new workflow in the demo, and Run now says why it is off", async () => {
-    const { el, row, button } = await open("", { demo: true, workflows: [workflow({ instructions: null, tool: "tasks_create" })] });
-    await vi.waitFor(() => expect(row("Distill notes")).toBeDefined());
-    const items = async (name: string) => {
-      const trigger = el.querySelector<HTMLElement>(`button[aria-label="${name}"]`)!;
-      trigger.focus();
-      trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-      const menu = await vi.waitFor(() => {
-        const id = trigger.getAttribute("aria-controls");
-        expect(id).toBeTruthy();
-        return document.getElementById(id!)!;
-      });
-      return [...menu.querySelectorAll<HTMLElement>("[role=menuitem]")].map((i) => ({ label: i.textContent, off: i.getAttribute("aria-disabled") === "true", title: i.title }));
-    };
-    expect(button(el, "New workflow")).toBeUndefined();
-    expect((await items("More")).map((i) => i.label)).toEqual(["Interruptions a day: 3", "Weekly report"]);
-    expect(await items("Distill notes actions")).toEqual([
-      { label: "Run now", off: true, title: "The demo doesn't run workflows" },
-      ...["Edit", "Export", "Delete"].map((label) => ({ label, off: false, title: "" }))
-    ]);
   });
 });

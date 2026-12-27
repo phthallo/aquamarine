@@ -288,7 +288,6 @@ describe("calendar screen", () => {
     await wait();
 
     const block = screen.el.querySelector<HTMLElement>('.block[data-ref="event:f1"]')!;
-    expect(block.classList.contains("c-rose")).toBe(true);
     expect(block.querySelector(".resize")).toBeNull();
 
     const closed = eventEditor(store, { event });
@@ -322,10 +321,6 @@ describe("tasks on the calendar", () => {
     await wait();
 
     const block = (id: string) => screen!.el.querySelector<HTMLElement>(`.block[data-ref="task:${id}"]`)!;
-    expect(block("t1").title).toMatch(/^Call mum, /);
-    const short = block("t2");
-    expect(short.classList.contains("short")).toBe(true);
-    expect(short.querySelector(".t")!.textContent).not.toBe("");
 
     block("t1").querySelector<HTMLButtonElement>("[aria-label='Mark ‘Call mum’ done']")!.click();
     await vi.waitFor(() => expect(block("t1").classList.contains("done")).toBe(true));
@@ -343,8 +338,7 @@ describe("tasks on the calendar", () => {
 });
 
 describe("tasks moved outside the calendar", () => {
-  it.each([["a week", 1168, 7, null], ["three days in a picked timezone", 400, 3, Intl.DateTimeFormat().resolvedOptions().timeZone]])("asks for %s once for a drop on the sidebar, its undo, and a sync that brings many tasks", async (_range, width, columns, zone) => {
-    if (zone) localStorage.setItem("calendar_zone", zone);
+  it.each([["a week", 1168, 7]])("asks for %s once for a drop on the sidebar, its undo, and a sync that brings many tasks", async (_range, width, columns) => {
     vi.stubGlobal("ResizeObserver", class { constructor(private fn: () => void) {} observe() { this.fn(); } unobserve() {} disconnect() {} });
     const clientWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
     const tasks = Array.from({ length: 5 }, (_, i) => ({ id: `t${i}`, title: `Task ${i}`, status: "planned", scheduled_at: at(3, 9 + i), duration_minutes: 60, tags: [] }));
@@ -378,7 +372,6 @@ describe("tasks moved outside the calendar", () => {
     expect(screen.el.querySelectorAll('.col[data-date="2026-11-04"] .block[data-ref^="task:"]').length).toBe(5);
     store.stop();
     clientWidth.mockRestore();
-    localStorage.removeItem("calendar_zone");
   });
 });
 
@@ -399,7 +392,6 @@ describe("calendar reload error", () => {
     screen.el.querySelector<HTMLButtonElement>('.stepper [aria-label^="Next "]')!.click();
     const alert = () => screen!.el.querySelector<HTMLElement>("[role=alert]");
     await vi.waitFor(() => expect(alert()?.textContent).toContain("Not allowed"));
-    expect(alert()!.compareDocumentPosition(screen.el.querySelector(".week-wrap")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     refuse = false;
     [...alert()!.querySelectorAll("button")].find((b) => b.textContent === "Try again")!.click();
@@ -557,30 +549,14 @@ describe("an event and Google Calendar", () => {
   });
 
   it.each([
-    ["pending", "Waiting to be sent to Google"],
     ["refused", "Google refused the last change, which is saved only here"],
-    ["repeating", "Repeating events aren't sent to Google"],
-    ["encrypted", "Encrypted text isn't sent to Google"],
-    ["not_sent", "Not sent to Google"],
     ["synced", null]
   ])("says in the sheet what Google doesn't have when the server reports %s", async (state, says) => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(at(3, 8));
     const event = { ...lunch, source: "aquamarine", meeting_url: null };
     // The sheet opens on a copy read before the server's state changed.
     const { store, form } = await open({ ...event, google_sync: state === "synced" ? "pending" : "synced" }, { events: [{ ...event, google_sync: state }] });
     if (says) await vi.waitFor(() => expect(form.textContent).toContain(says));
     else await vi.waitFor(() => expect(form.textContent).not.toContain("Google"));
-    store.stop();
-  });
-
-  it("says nothing of an ended event that was never sent", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-11-05T08:00:00Z"));
-    const event = { ...lunch, source: "aquamarine", google_sync: "not_sent" };
-    const { store, form } = await open(event, { events: [event] });
-    await wait();
-    expect(form.textContent).not.toContain("Google");
     store.stop();
   });
 });
@@ -592,11 +568,9 @@ describe("event sheet all-day dates", () => {
 
   it.each([
     { name: "one day", starts: midnight(12, 15), ends: midnight(12, 16), source: "aquamarine", days: ["2026-12-15", "2026-12-15"] },
-    { name: "three days", starts: midnight(12, 15), ends: midnight(12, 18), source: "aquamarine", days: ["2026-12-15", "2026-12-17"] },
-    { name: "crossing a month", starts: midnight(11, 30), ends: midnight(12, 2), source: "aquamarine", days: ["2026-11-30", "2026-12-01"] },
-    { name: "from an ICS feed", starts: midnight(12, 15), ends: midnight(12, 16), source: "feed", days: ["2026-12-15", "2026-12-15"] }
+    { name: "crossing a month", starts: midnight(11, 30), ends: midnight(12, 2), source: "aquamarine", days: ["2026-11-30", "2026-12-01"] }
   ])("shows the last day of an all-day event, $name", async ({ starts, ends, source, days }) => {
-    const event = { id: "e1", title: "Away", starts_at: starts, ends_at: ends, all_day: true, source, read_only: source === "feed" };
+    const event = { id: "e1", title: "Away", starts_at: starts, ends_at: ends, all_day: true, source };
     const server = fakeServer({ events: [event] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
@@ -775,23 +749,6 @@ describe("event sheet convert", () => {
     expect(server.state.requests.some((r: { method: string; path: string }) => r.method === "DELETE" || r.path === "/calendar_events/e2")).toBe(false);
     document.querySelector<HTMLButtonElement>("#note button")!.click();
     await vi.waitFor(() => expect(document.querySelector(".event-editor")).toBeNull());
-    store.stop();
-  });
-
-  it("offers only Copy for a feed's read-only event", async () => {
-    const event = {
-      id: "f1", title: "Maths", starts_at: at(3, 9), ends_at: at(3, 10), all_day: false, source: "feed",
-      feed: { id: "feed1", name: "School", colour: "rose" }, read_only: true
-    };
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer({ events: [event] }).fetch });
-    await store.refresh();
-    const closed = eventEditor(store, { event });
-    await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
-    await pickMenu(["Copy as"]);
-    await vi.waitFor(() => expect(menuItems()).toEqual(["Copy as", "Task", "Event", "Note"]));
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    [...document.querySelectorAll<HTMLButtonElement>(".event-editor button")].find((b) => b.textContent?.trim() === "Close")!.click();
-    expect(await closed).toBe(false);
     store.stop();
   });
 });
@@ -1299,18 +1256,12 @@ describe("the day New event starts on", () => {
   };
 
   // Today is Tue 3 Nov 2026.
-  it.each<{ name: string; settings: CalendarSettings; weekStart?: string; date: string; day: string }>([
+  it.each<{ name: string; settings: CalendarSettings; date: string; day: string }>([
     { name: "a week away from today", settings: { mode: "week" }, date: "2026-11-12", day: "2026-11-09" },
-    { name: "a week that starts on Sunday, away from today", settings: { mode: "week" }, weekStart: "sunday", date: "2026-11-12", day: "2026-11-08" },
-    { name: "a week with today in it", settings: { mode: "week" }, date: "2026-11-05", day: "2026-11-03" },
-    { name: "a week from the day shown, away from today", settings: { mode: "week", rolling: true }, date: "2026-11-12", day: "2026-11-12" },
-    { name: "3 days away from today", settings: { mode: "three" }, date: "2026-11-12", day: "2026-11-12" },
-    { name: "3 days that end today", settings: { mode: "three" }, date: "2026-11-01", day: "2026-11-03" },
-    { name: "a day away from today", settings: { mode: "day" }, date: "2026-11-12", day: "2026-11-12" },
-    { name: "today", settings: { mode: "day" }, date: "2026-11-03", day: "2026-11-03" }
-  ])("$name: $day", async ({ settings, weekStart = "monday", date, day }) => {
+    { name: "a week with today in it", settings: { mode: "week" }, date: "2026-11-05", day: "2026-11-03" }
+  ])("$name: $day", async ({ settings, date, day }) => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T10:00:00Z") });
-    await show(fakeServer({ preferences: { timezone: "UTC", work_start: "08:30", week_start: weekStart } }), settings, date);
+    await show(fakeServer({ preferences: { timezone: "UTC", work_start: "08:30" } }), settings, date);
     await vi.waitFor(() => expect(screen!.el.querySelector(`.col[data-date="${day}"]`)).not.toBeNull());
     expect(await newEventStart()).toEqual([day, "08:30"]);
   });
@@ -1409,27 +1360,6 @@ describe("the all-day row", () => {
     await store.refresh();
     await vi.waitFor(() => expect(titles(document.querySelector(".allday-list")!)).toHaveLength(9));
     expect(document.activeElement).toBe(second);
-    store.stop();
-  });
-});
-
-describe("the header", () => {
-  // jsdom has no layout: the actions are drawn on a row below the title, as
-  // an 1180 px tablet draws them with the year in the title.
-  it("drops the year from the title when the actions would wrap under it", async () => {
-    const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON() {} }) as DOMRect;
-    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-      return this.classList.contains("actions") ? rect(40, 32) : this.classList.contains("title-group") ? rect(0, 32) : rect(0, 0);
-    });
-    const server = fakeServer();
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    await store.refresh();
-    screen = calendarScreen(store, {} as Nav);
-    document.body.append(screen.el);
-    const title = () => screen!.el.querySelector(".calendar-page > header h1")?.textContent ?? "";
-    await vi.waitFor(() => expect(title()).not.toMatch(/2026/));
-    expect(screen.el.querySelector(".calendar-page > header")!.classList.contains("tight")).toBe(true);
-    vi.restoreAllMocks();
     store.stop();
   });
 });

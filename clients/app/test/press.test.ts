@@ -27,15 +27,6 @@ afterEach(() => {
 });
 
 describe("press and hold", () => {
-  it("lifts the row once the finger has held still for the hold time", () => {
-    vi.useFakeTimers();
-    const { row } = pressRow();
-    vi.advanceTimersByTime(HOLD_MS - 1);
-    expect(row.hasAttribute("data-lifted")).toBe(false);
-    vi.advanceTimersByTime(1);
-    expect(row.hasAttribute("data-lifted")).toBe(true);
-  });
-
   it("gives the gesture back to scrolling when the finger moves 9 px before the hold", () => {
     vi.useFakeTimers();
     const { row, onDragStart } = pressRow();

@@ -300,7 +300,7 @@ export const MARGIN = 48;
 // From the text's right edge to the middle of a mark, whose button is 24px.
 export const MARK_X = 18;
 // The middle of a mark on a line that has a dot of the AI's proposals too.
-export const MARK_BESIDE = 42;
+const MARK_BESIDE = 42;
 
 // Where a mark at the height `y` goes past the text's right edge: to the
 // right of the nearest dot of the AI's proposals when that is on its line,

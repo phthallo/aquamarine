@@ -37,7 +37,7 @@ function firstSentences(line: string, limit: number) {
 
 // The start of a long reply: its first whole lines. When they are only an
 // introduction to a line that doesn't fit, the start of that line too.
-export function foldReply(text: string, tight = false) {
+function foldReply(text: string, tight = false) {
   const max = tight ? TIGHT : ROOMY;
   const lines = text.trim().split("\n");
   let kept = 0, count = 0, length = 0;

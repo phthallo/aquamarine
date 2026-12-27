@@ -30,7 +30,7 @@ export function pagePathOf(pages: ReadonlyMap<string, Page>, id: string): PagePa
 // `room`. `head` is the workspace segment, `more` the "…" segment, and
 // every width includes the separator before it. When all folders fold and
 // the path is still too wide, the file name gives way.
-export function foldCount(room: number, head: number, folders: number[], file: number, more: number): number {
+function foldCount(room: number, head: number, folders: number[], file: number, more: number): number {
   const total = (from: number) => folders.slice(from).reduce((a, w) => a + w, 0);
   if (head + total(0) + file <= room) return 0;
   for (let k = 1; k < folders.length; k++) if (head + more + total(k) + file <= room) return k;

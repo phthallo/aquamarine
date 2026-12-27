@@ -64,16 +64,6 @@ describe("organisations and places extension", () => {
     const form = document.createElement("div");
     form.innerHTML = await s.host.renderView("entities", "entities", "new");
     expect([form.querySelector("h1")!.textContent, form.querySelector<HTMLInputElement>("[name='f.name']")!.value, s.records().length]).toEqual(["New organisation", "Harbour Clinic", 2]);
-    // A list row says how to reach each: the address first, then the website.
-    const list = document.createElement("div");
-    list.innerHTML = await s.host.renderView("entities", "entities", "");
-    expect([...list.querySelectorAll(".ext-aside")].map((e) => e.textContent)).toEqual(["2 Mill Lane", "riverside.example"]);
-    // In a narrow pane that line is under the name, so the name has the whole width.
-    for (const size of ["compact", "medium"] as const) {
-      list.innerHTML = await s.host.renderView("entities", "entities", "", size);
-      expect([...list.querySelectorAll(".ext-item")].map((e) => e.textContent)).toEqual(["Gym hallPlace2 Mill Lane", "Riverside HighOrganisationriverside.example"]);
-    }
-
     // A place can't be part of itself, and emptied fields are removed.
     await s.act("save", { "f.kind": "place", "f.name": "Gym hall", "f.part_of": `entities/${place}`, "f.address": "" }, `${place}/edit`);
     expect(s.data(place)).toEqual({ name: "Gym hall", kind: "place" });

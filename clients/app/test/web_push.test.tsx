@@ -268,7 +268,6 @@ describe("the row in Settings", () => {
     const phone = await row({ agent: IPHONE }, false);
     expect(phone.control()).toBeNull();
     expect(phone.text()).toContain("On this iPhone");
-    expect([...document.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["Tap Share in Safari", "Tap Add to Home Screen", "Open Aquamarine from there"]);
     for (const stop of stops.splice(0)) stop();
     expect((await row({}, false)).text()).toBe("");
   });

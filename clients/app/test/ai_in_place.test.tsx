@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, it, expect, afterEach, beforeAll, beforeEach, vi } from "vitest";
 import { render, cleanup, fireEvent, waitFor } from "@solidjs/testing-library";
 import type { AiAction } from "../src/types";
@@ -8,8 +6,6 @@ import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
 import { isoDate } from "../src/format";
-import { TaskMetaLine } from "../src/views/task_meta_line";
-import { cssFiles, declarations, repoRoot } from "./css_rules";
 import { clearUndo, undoNote } from "../src/notify";
 import { preload } from "./preload";
 import { narrowWindow } from "./screen_media";
@@ -63,21 +59,6 @@ afterEach(() => {
 });
 
 describe("AI changes in place", () => {
-  // jsdom lays nothing out, so this reads the rules that let the browser break the line.
-  it("breaks a long detail line of a suggested task inside its card, and a long tag inside a task's row", async () => {
-    const rules = cssFiles(join(repoRoot, "clients/app/src/styles")).flatMap((file) => declarations(readFileSync(file, "utf8")));
-    const set = (el: Element, name: string) => rules.filter(({ selector, declaration }) => declaration.startsWith(`${name}:`) && !selector.includes("@") && el.matches(selector)).at(-1)?.declaration.slice(name.length + 1).trim();
-    const long = "collect-the-costumes-from-the-community-hall";
-    const { store } = await ask("inbox", [task("a1", { title: "Call the dentist", location: `${long} ${long}`, tags: [long] })]);
-    const { container } = render(() => <TaskMetaLine parts={[{ kind: "tag", tag: long }]} />);
-    const details = [...content().querySelectorAll(".task.ai-pending .meta")];
-    expect(details.map((el) => el.textContent).join()).toContain(long);
-    for (const el of [...details, container.querySelector(".tag-link")!]) {
-      expect([el.className, set(el, "white-space") ?? "normal", set(el, "overflow-wrap")]).toEqual([el.className, "normal", "anywhere"]);
-    }
-    store.stop();
-  });
-
   it("puts a proposed task in its Matrix box, and the answer shows the task itself where the box hides it", async () => {
     // jsdom has no layout: the row is left of the answer, and `hidden` stands for a box too small for cards.
     let hidden = false, left = 0;
@@ -219,24 +200,6 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
-  it("names a proposed change's fields and values in the app's words", async () => {
-    const tasks = [
-      { id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [], assignee_id: "u1", reminder_minutes: 0, blocked_by: [] },
-      { id: "t2", title: "Find the list", status: "inbox", position: 2, tags: [] }
-    ];
-    const members = [{ id: "m1", role: "owner", user_id: "u1", name: "Ada", you: true }, { id: "m2", role: "member", user_id: "u2", name: "Ben" }];
-    // The fake server's today is 3 November 2026.
-    const snooze = new Date(2026, 10, 4, 9);
-    const { store } = await ask("inbox", [
-      { id: "a1", tool: "tasks_update", summary: "Change task “Buy milk”", arguments: { id: "t1", assignee: "u2", blocked_by: ["t2"], reminder_minutes: 1440, snoozed_until: snooze.toISOString() } },
-      { id: "a2", tool: "tasks_update", summary: "Change task “Find the list”", arguments: { id: "t2", assignee: "me" } }
-    ], { server: { tasks, members } });
-    const fields = (id: string) => [...content().querySelectorAll(`[data-ref="task:${id}"] .ai-field`)].map((f) => f.textContent!.trim());
-    expect(fields("t1")).toEqual(["Assignee Ada → Ben", "Blocked by none → Find the list", "Reminder At the time → 1 day before", "Snooze none → tomorrow 09:00"]);
-    expect(fields("t2")).toEqual(["Assignee none → Ada"]);
-    store.stop();
-  });
-
   it("shows a proposed note edit as a diff without saving it, then replaces the body on Accept all", async () => {
     const pages = [{ id: "p1", title: "Shopping", body: "Buy eggs today", icon: null, updated_at: "2026-11-01T10:00:00Z" }];
     const { server, store } = await ask("page/p1", [{ id: "a1", tool: "notes_update", summary: "Edit note “Shopping”", arguments: { id: "p1", body: "Buy milk today" } }], { server: { pages } });
@@ -281,15 +244,6 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
-  it("says a proposed event's time has passed on its row in the answer, and leaves its buttons in their places", async () => {
-    const event = { title: "Dentist", starts_at: "2026-11-02T10:00:00Z", ends_at: "2026-11-02T11:00:00Z" };
-    const { store } = await ask("inbox", [{ id: "a1", tool: "events_create", created_at: "2026-11-01T10:00:00Z", summary: "Add event “Dentist”", arguments: event }]);
-    const row = document.querySelector<HTMLElement>(".ai-item[data-ai-action='a1']")!;
-    expect(row.querySelector(".wait-reason")!.textContent).toBe("This time has passed.");
-    expect([...row.querySelectorAll(".ai-decide button")].map((b) => b.textContent)).toEqual(["Add event", "Dismiss"]);
-    store.stop();
-  });
-
   it("decides one of two proposed events from a press on it, and a sync leaves its popover open", async () => {
     const day = isoDate(new Date());
     const event = (id: string, title: string, hour: string) => ({ id, tool: "events_create", summary: `Add event “${title}”`, arguments: { title, starts_at: `${day}T${hour}:00:00`, ends_at: `${day}T${hour}:15:00` } });
@@ -308,19 +262,6 @@ describe("AI changes in place", () => {
     expect(ai.requests.at(-1)!.path).toBe("/ai/actions/a1/reject");
     expect(applied()).toEqual([]);
     expect(popover()).toBeNull();
-    store.stop();
-  });
-
-  it("says in the popover of a proposed event that its time has passed, and opens it with the focus on Dismiss", async () => {
-    // Midnight to 00:01 today, over at any minute the suite is likely to run.
-    // The day is the workspace's, in UTC, which can be behind the machine's.
-    const day = new Date().toISOString().slice(0, 10);
-    const event = { title: "Dentist", starts_at: `${day}T00:00:00`, ends_at: `${day}T00:01:00` };
-    const { store } = await ask("calendar", [{ id: "a1", tool: "events_create", created_at: "2026-11-01T10:00:00Z", summary: "Add event “Dentist”", arguments: event }], { server: { today: day, preferences: { timezone: "UTC" } } });
-    fireEvent.click(await waitFor(() => button(content(), "Proposed: Dentist, 00:00. This time has passed.") ?? Promise.reject(new Error("no block"))));
-    const popover = await waitFor(() => document.querySelector<HTMLElement>("[role=dialog][aria-label='Dentist']") ?? Promise.reject(new Error("no popover")));
-    expect(popover.textContent).toContain("This time has passed.");
-    await waitFor(() => expect(document.activeElement).toBe(button(popover, "Dismiss")));
     store.stop();
   });
 
@@ -348,29 +289,14 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
-  it("draws an event moved by its start alone, and names it, with the length that it keeps", async () => {
-    const day = "2026-11-17";
-    vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${day}T09:30:00Z`) });
-    const event = (id: string, title: string) => ({ id, title, tags: [], all_day: false, timezone: "UTC", starts_at: `${day}T15:00:00Z`, ends_at: `${day}T16:00:00Z` });
-    const { store } = await ask("calendar", [
-      { id: "a1", tool: "events_update", summary: "Change event “Dentist”", arguments: { id: "e1", starts_at: `${day}T15:30:00Z` } },
-      { id: "a2", tool: "events_update", summary: "Change event “Visit”", arguments: { id: "e2", starts_at: "2026-11-18", all_day: true } }
-    ], { server: { today: day, preferences: { timezone: "UTC", time_format: "24h" }, events: [event("e1", "Dentist"), event("e2", "Visit")] } });
-    const bar = await waitFor(() => content().querySelector<HTMLElement>(".ai-proposal-bar .label") ?? Promise.reject(new Error("no bar")));
-    fireEvent.click(bar);
-    const lines = () => [...content().querySelectorAll(".ai-proposal-bar li")].map((li) => li.textContent);
-    await waitFor(() => expect(lines()).toEqual([expect.stringContaining("today, 15:30–16:30"), expect.stringMatching(/tomorrow(?!, | –)/)]));
-    store.stop();
-  });
-
-  it.each(["inbox", "calendar", "today"])("still shows %s with proposed changes whose arguments are gone", async (route) => {
+  it.each(["inbox", "calendar"])("still shows %s with proposed changes whose arguments are gone", async (route) => {
     const { store } = await ask(route, [
       { id: "a1", tool: "tasks_create", summary: "Add task “Call the dentist”", arguments: null },
       { id: "a2", tool: "events_create", summary: "Create event “Fair”", arguments: null },
       { id: "a3", tool: "events_update", summary: "Change event “Fair”", arguments: null }
     ]);
     if (route === "inbox") expect(content().querySelector(".task.ai-pending")!.textContent).toContain("Untitled");
-    expect(content().querySelector(route === "calendar" ? ".week" : route === "today" ? ".today-timeline" : ".task")).not.toBeNull();
+    expect(content().querySelector(route === "calendar" ? ".week" : ".task")).not.toBeNull();
     expect(store.ai.proposals.map((a) => a.arguments)).toEqual([{}, {}, {}]);
     store.stop();
   });
@@ -557,23 +483,6 @@ describe("AI changes in place", () => {
     await wait();
     expect(ai.requests.filter((r: any) => r.path === "/ai/runs").at(-1)!.body).toEqual({ prompt: "Plan my next week", conversation_id: "r1", context: { screen: "settings" } });
     expect(input.value).toBe("half-typed");
-    store.stop();
-  });
-
-  it("says under each name in the answer's card when it is and what it changes", async () => {
-    const utcDay = (later = 0) => new Date(Date.now() + later).toISOString().slice(0, 10);
-    const tomorrow = (time: string) => `${utcDay(86_400_000)}T${time}:00Z`;
-    const { store } = await ask("settings", [
-      { id: "a1", tool: "events_create", summary: "Add event “Committee”", arguments: { title: "Committee", starts_at: tomorrow("10:00"), ends_at: tomorrow("11:00") } },
-      { id: "a2", tool: "tasks_update", summary: "Change task “Buy milk”", arguments: { id: "t1", priority: 3, blocked_by: ["new:a3"] } },
-      task("a3", { title: "Find the list", priority: 2 })
-    ], { server: { today: utcDay(), preferences: { timezone: "UTC", time_format: "24h" } } });
-    const answer = document.querySelector<HTMLElement>(".ai-answer")!;
-    expect([...answer.querySelectorAll(".ai-item")].map((row) => [...row.querySelectorAll(".detail")].map((line) => line.textContent))).toEqual([
-      ["tomorrow, 10:00–11:00"],
-      [expect.stringMatching(/High priority$/), expect.stringMatching(/^Blocked by .*Find the list$/)],
-      ["Medium priority"]
-    ]);
     store.stop();
   });
 

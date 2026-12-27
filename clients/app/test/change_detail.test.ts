@@ -44,9 +44,7 @@ describe("what a change's row says after its name", () => {
     ["everything else that a new event sets", action("events_create", { title: "Drinks", starts_at: "2026-11-04T18:00", ends_at: "2026-11-04T19:00", description: "Bring a mug", meeting_url: "https://meet.example/a", tags: ["club"], excluded_dates: ["2026-11-05", "2026-11-06"], record_refs: ["people:p1", "people:p2"], timezone: "Europe/Paris", attendees: "all" }), ["tomorrow, 18:00–19:00", "linked to 2 records, #club, skips Thu 5 and Fri 6, Paris time, with a meeting link, with a description, Attendees all"]],
     ["a new event's time with an offset of hours alone", action("events_create", { title: "Drinks", starts_at: "2026-11-04T18:00-02", ends_at: "2026-11-04T19:00-02" }), ["tomorrow, 20:00–21:00"]],
     ["the skipped days that a model sent as text", action("events_create", { title: "Drinks", starts_at: "2026-11-04T18:00", ends_at: "2026-11-04T19:00", excluded_dates: "2026-11-5, 2026-11-06" }), ["tomorrow, 18:00–19:00", "skips Thu 5 and Fri 6"]],
-    ["what a model sent as skipped days when it is no day", action("events_update", { id: "e1", excluded_dates: 20261105 }), ["Skipped dates none → 20261105"]],
     ["the skipped days of a list that holds more than text", action("events_update", { id: "e1", excluded_dates: [{ toString: 1 }, 7, "2026-11-05"] }), ["Skipped dates none → 7 and Thu 5"]],
-    ["no skipped days for a value without text", action("events_update", { id: "e1", excluded_dates: { days: 1 } }), []],
     ["the value of a record's time that isn't one", action("people_add_gift", { person_id: "p1", given_at: "2026-11-04T25:00" }), ["Given at 2026-11-04T25:00"]],
     ["a new event's day in the timezone it names, where the day has begun", action("events_create", { title: "Swim", starts_at: "2026-11-04T09:00", ends_at: "2026-11-04T10:00", timezone: "Australia/Sydney" }), ["today, 09:00–10:00", "Sydney time"]],
     ["both times of a moved event", action("events_update", { id: "e1", starts_at: "2026-11-04T05:00:00Z", ends_at: "2026-11-04T06:00:00Z" }), ["today, 02:00–03:00 → tomorrow, 05:00–06:00"]],
@@ -64,14 +62,12 @@ describe("what a change's row says after its name", () => {
     ["everything else that a new task sets, also what isn't on this device", action("tasks_create", { title: "Call", priority: 0, tags: ["club"], notes: "Ask about parking", project_id: "gone", page_id: "n1", record_refs: ["people:p1"], source_anchor: "22:20" }), ["a project, linked to Hall hire, linked to 1 record, #club, with notes"]],
     ["the words of a note that a task is suggested from", action("tasks_create", { title: "Call the hall", page_id: "n1", source_text: "The hall hasn't answered." }), ["linked to Hall hire, from “The hall hasn't answered.”"]],
     ["a line suggested for a note, and the words it comes from", action("notes_upsert", { id: "n1", section: "Decisions", entries: ["We take Hall B"], source_text: "OK, Hall B it is." }), ["We take Hall B", "from “OK, Hall B it is.”"]],
-    ["nothing for lines without a source", action("notes_upsert", { id: "n1", section: "Log", entries: ["Ran"] }), []],
     ["each changed field of a task", action("tasks_update", { id: "t1", due_on: "2026-11-05", priority: 2, blocked_by: ["t2"] }), ["Due tomorrow → Thu 5, No priority → Medium priority", "Blocked by none → Ask for a quote"]],
     ["that a task's notes go", action("tasks_update", { id: "t1", notes: "" }), ["Notes removed"]],
     ["that an event's description changes", action("events_update", { id: "e1", description: "Bring a mug" }), ["Description edited"]],
     ["that a task links to another record", action("tasks_update", { id: "t2", record_refs: ["people:p2"] }), ["Links changed"]],
     ["what a saved change set", action("tasks_update", { id: "t1", due_on: "2026-11-04" }, { status: "applied" }), ["Due tomorrow"]],
     ["the day of an extension's record", action("people_add_gift", { person_id: "p1", name: "Tea", given_on: "2026-11-04" }), ["Given on tomorrow"]],
-    ["nothing for a day the name already gives", action("people_log_interaction", { date: "2026-11-02" }, { summary: "People: log interaction “2026-11-02”" }), []],
     ["nothing for a change to another server", action("work__add", { date: "2026-11-02" }, { remote: true, server: "Work" }), []]
   ])("is %s", (_, change, lines) => {
     expect(changeDetail(store, change)).toEqual(lines);

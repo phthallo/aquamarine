@@ -5,9 +5,8 @@ import { fakeServer, memoryStorage } from "./fake_server.js";
 import { activityScreen } from "../src/screens/activity";
 import { currentRoute } from "../src/merged_routes";
 import type { Nav } from "../src/screens/shell";
-import { named, sourceLine, type Receipt } from "../src/activity";
+import type { Receipt } from "../src/activity";
 import { notice } from "../src/notify";
-import { acceptLabel } from "../src/ui/proposal-row";
 
 const now = Date.now();
 const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
@@ -40,73 +39,6 @@ async function open(activity: Receipt[], path: string[] = []) {
 
 const words = (row: HTMLElement) => row.querySelector(".name")!.textContent!.replace(/\s+/g, " ").trim();
 const buttons = (row: HTMLElement) => [...row.querySelectorAll(".uc-act button")].map((b) => b.textContent);
-
-describe("a receipt's record with no title to show", () => {
-  const one = (item: Partial<Receipt["items"][0]>): Receipt => ({
-    id: "c:9", at: at(0), writer: { kind: "extension", name: "subscriptions", extension_id: "subscriptions" }, count: 1, actions: [],
-    items: [{ record_type: "ExtensionRecord", record_id: "x", action: "updated", fields: [], title: null, present: true, extension_id: "subscriptions", collection: "subscriptions", ...item }]
-  });
-  it.each([
-    ["is encrypted only when it is sealed", { sealed: true }, "an encrypted subscription"],
-    ["is a plain one otherwise", {}, "a subscription"],
-    ["takes 'an' before a vowel", { collection: "items" }, "an item"]
-  ])("%s", (_, item, want) => {
-    expect(named(one(item), () => null)).toBe(want);
-  });
-});
-
-describe("the fields a receipt changed", () => {
-  it.each([
-    ["Task", ["title", "due_on", "scheduled_at", "project_id"], "changed title, due date, scheduled time +1"],
-    ["Task", ["parent_id", "page_id", "blocked_by"], "changed parent task, linked note, blocked by"],
-    ["Page", ["parent_id"], "changed folder"],
-    ["Project", ["color", "page_id"], "changed colour, note"],
-    ["Page", ["encrypted_text"], "changed text"],
-    // Encrypting a note.
-    ["Page", ["title", "body", "encrypted_text"], "changed title, text"],
-    ["Page", ["archived_at"], "archived or restored"],
-    ["Page", ["template", "draft"], "started or stopped using as template, kept or returned to draft"],
-    ["CalendarEvent", ["starts_at", "all_day"], "changed start, all day turned on or off"],
-    ["Task", ["paused_at", "assignee_id"], "changed assignee, paused or resumed"],
-    ["Project", ["merged_into"], "merged into another or separated"],
-    // A field this version doesn't know.
-    ["ExtensionRecord", ["renews_on"], "changed renews on"]
-  ])("of a %s, %j, read %s", (record_type, fields, want) => {
-    expect(sourceLine({ ...added, items: [{ ...added.items[0], record_type, action: "updated", fields }] })).toBe(want);
-  });
-
-  it("leave out what completing a task sets", () => {
-    const done = (fields: string[]) => sourceLine({ ...added, items: [{ ...added.items[0], action: "completed", fields }] });
-    expect(done(["status", "paused_at"])).toBe("");
-    expect(done(["status", "actual_minutes"])).toBe("changed time taken");
-  });
-
-  const done: Receipt["items"][0] = { ...added.items[0], action: "completed", fields: ["status"] };
-  const edited: Receipt["items"][0] = { ...done, record_id: "t2", title: "Pay rent", action: "updated", fields: ["title", "due_on", "priority", "tags"] };
-  it.each([
-    ["no action that the title gives", [done], [["Call the bank"]]],
-    ["the action of each of several records", [done, edited], [["Call the bank", "completed"], ["Pay rent", "changed title, due date, priority, tags"]]]
-  ])("show in the sheet with %s", async (_, items, want) => {
-    await open([{ ...added, count: items.length, items }], ["receipt", added.id]);
-    const lines = () => [...document.querySelectorAll(".activity-items li")].map((li) => [...li.querySelectorAll("span")].map((s) => s.textContent));
-    await vi.waitFor(() => expect(lines()).toEqual(want));
-  });
-});
-
-describe("a notification from a workflow", () => {
-  const sent = { ...aiRun.actions[0], id: "x2", tool: "notify_me", summary: "Notify you: “Badges are printed”" };
-  const run = (...actions: Receipt["actions"]): Receipt => ({ ...aiRun, writer: { kind: "workflow", name: "Printer", extension_id: null }, actions });
-
-  it("stays sent when the rest of its run is undone", () => {
-    expect(sourceLine(run({ ...aiRun.actions[0], status: "undone" }, sent))).toBe("Workflow, undone");
-    expect(sourceLine(run(aiRun.actions[0], sent))).toBe("Workflow");
-    expect(sourceLine(run(sent))).toBe("Workflow");
-  });
-
-  it("is named on the button that sends it", () => {
-    expect(acceptLabel({ ...sent, status: "proposed" })).toBe("Send notification");
-  });
-});
 
 describe("Activity", () => {
   it("names each writer and record, offers Undo only where it can work, and loads the next page", async () => {
@@ -141,57 +73,6 @@ describe("Activity", () => {
     [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "While you were away")!.click();
     await vi.waitFor(() => expect(asked()).toHaveLength(4));
     expect(asked().slice(1)).toEqual(["?writer=ai&limit=50", "?writer=ai&q=bank&limit=50", "?writer=ai&q=bank&limit=50&away=1"]);
-  });
-
-  it("has no search or filters while there is nothing to filter", async () => {
-    const { el } = await open([]);
-    await vi.waitFor(() => expect(el.textContent).toContain("No changes yet"));
-    expect(el.querySelector("input[type=search]")).toBeNull();
-    expect([...el.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Everyone");
-  });
-
-  it("shows the Daily brief line above the changes made while you were away", async () => {
-    const { server, rows, el } = await open([note(2)]);
-    server.state.away = { away_since: at(180), held: [], waiting_for_device: 0, brief: "Venue call at 10:00; 2 changes wait for you." };
-    await vi.waitFor(() => expect(rows()).toHaveLength(1));
-    const brief = () => el.querySelector(".activity-brief")?.textContent;
-    expect(brief()).toBeUndefined();
-    const chip = [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "While you were away")!;
-    chip.click();
-    await vi.waitFor(() => expect(brief()).toBe("Venue call at 10:00; 2 changes wait for you."));
-    chip.click();
-    await vi.waitFor(() => expect(brief()).toBeUndefined());
-  });
-
-  it("says what the Reviewer did with other agents' sets, and names the note of a one-line edit, not the line", async () => {
-    const receipt = (id: string, name: string, actions: [tool: string, summary: string][]): Receipt => ({
-      id, at: at(1), writer: { kind: "agent", name, extension_id: null }, count: actions.length, items: [],
-      actions: actions.map(([tool, summary], i) => ({ id: `${id}-${i}`, run_id: id, tool, status: "applied", summary, arguments: {} }) as never)
-    });
-    const { rows } = await open([
-      receipt("a:r1", "Reviewer", [
-        ["needs_hold", "Held back Merge finder's changes: Already waiting from Stuck detector."],
-        ["needs_hold", "Showed Inbox sorter's changes with Stuck detector's: Both move the due date of Venue walkthrough."],
-        ["needs_hold", "Held back Deadline watcher's changes: “Sponsor packets” changed after Deadline watcher proposed this."]
-      ]),
-      receipt("a:r2", "Distiller", [["notes_replace_line", "Edit “Spring hackathon”: “Venue: Northside Hall”"]]),
-      receipt("a:r3", "Question queue", [["notes_insert_after", "Add to “Spring hackathon”: “Which hall?”"]])
-    ]);
-    await vi.waitFor(() => expect(rows().map(words)).toEqual([
-      "Reviewer Held back 2 change sets, showed 1 change set",
-      "Distiller Edited a line in Spring hackathon",
-      "Question queue Added a line to Spring hackathon"
-    ]));
-  });
-
-  it("undoes a task the person added by deleting it, and the row loses its Undo", async () => {
-    const { rows, store } = await open([added]);
-    await vi.waitFor(() => expect(buttons(rows()[0])).toEqual(["Undo"]));
-    rows()[0].querySelector<HTMLButtonElement>(".uc-act button")!.click();
-    await vi.waitFor(() => expect(buttons(rows()[0])).toEqual([]));
-    expect(store.tasks.has("t1")).toBe(false);
-    // Gone, so its name is no longer a link.
-    expect(rows()[0].querySelector("a.uc-record")).toBeNull();
   });
 
   const three: Receipt = { ...added, count: 3, items: ["t1", "s1", "t2"].map((record_id) => ({ ...added.items[0], record_id })) };

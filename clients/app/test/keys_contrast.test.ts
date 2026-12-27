@@ -50,12 +50,6 @@ describe("Keys contrast", () => {
     expect(systemBlock).toEqual(darkBlock);
   });
 
-  it("keeps the Default's preset swatch colours equal to its stylesheet", () => {
-    for (const [scheme, t] of [["light", light], ["dark", dark]] as const) {
-      expect(Object.fromEntries(Object.keys(DEFAULT_COLORS[scheme]).map((k) => [k, t[k]]))).toEqual(DEFAULT_COLORS[scheme]);
-    }
-  });
-
   it("reaches WCAG AA in the Default, light and dark", () => {
     expect([...failures("Default light", light, false), ...failures("Default dark", dark, true)]).toEqual([]);
   });

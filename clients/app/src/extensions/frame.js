@@ -198,7 +198,7 @@ function drawChart(fig) {
   fig.dataset.drawn = "";
 }
 
-export function drawCharts(root) {
+function drawCharts(root) {
   root.querySelectorAll("[data-chart]").forEach(drawChart);
 }
 

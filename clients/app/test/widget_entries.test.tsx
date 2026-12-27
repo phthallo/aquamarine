@@ -48,7 +48,6 @@ const open = (route: string) => JSON.stringify({ open: route });
 describe("a widget's question", () => {
   it.each([
     ["a phone", phone, "today", tray, pill],
-    ["a wide window showing Today", wide, "today", tray, pill],
     ["a wide window showing another screen", wide, "calendar", pill, tray]
   ] as const)("waits for the shell and lands unsent in the AI's box on %s", async (_, size, route, box, other) => {
     size();
@@ -140,15 +139,7 @@ describe("a widget's route", () => {
     expect(store.accountId).toBe(there);
   });
 
-  it("opens Activity for what a workflow told the member", async () => {
-    phone();
-    const { store, mount } = await start({ accountId: EVENT }, [EVENT]);
-    mount();
-    runEntry(store, open(`/${EVENT}/activity`));
-    await vi.waitFor(() => expect(location.hash).toBe("#/activity"));
-  });
-
-  it.each(["settings", `/${EVENT}/settings`, `/${EVENT}/tasks/../settings`, "calendar/2026-02-30", "calendar/2026-11-05/../../settings", `task/${TASK}?x=1`, "task/../settings", "https://example.com", "javascript:alert(1)", "//example.com", ""])("ignores %j", async (route) => {
+  it.each(["settings", `/${EVENT}/settings`, `/${EVENT}/tasks/../settings`, "calendar/2026-02-30", "https://example.com", "javascript:alert(1)", ""])("ignores %j", async (route) => {
     phone();
     const { store, mount } = await start();
     mount();

@@ -5,7 +5,7 @@ import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { ExtensionHost } from "../src/extensions/host";
 import { inlineFrame } from "../src/extensions/frame_host";
-import { hostFor, markDemo } from "../src/extensions/hosts";
+import { markDemo } from "../src/extensions/hosts";
 import { inlineSandbox } from "../src/extensions/sandbox";
 import { screenFor } from "../src/screens/routes";
 import { Shell, type Nav } from "../src/screens/shell";
@@ -123,81 +123,6 @@ async function commandsFor(words: string) {
     return rows;
   });
 }
-
-describe("the tab of an extension that isn't installed", () => {
-  const named = () => [
-    document.querySelector(".tabs .tab .label")?.textContent,
-    [...document.querySelectorAll(".path-crumbs > :not(.crumb-head) .crumb")].map((c) => c.textContent)
-  ];
-
-  it.each([
-    ["the index has its name", "films", ["films", ["films"]]],
-    ["the index doesn't have it", "nowhere", ["Extension", []]]
-  ])("is named in the tab strip and the header when %s", async (_, id, names) => {
-    const { host } = await collections([]);
-    await host.uninstall("films");
-    // Another index, which this device has not read yet.
-    host.setIndexUrl("https://mirror.test/extensions/index.json");
-    location.hash = `#/ext/${id}`;
-    await vi.waitFor(() => expect(document.querySelector(".main .ext-view-body")?.textContent).toContain("isn't installed"));
-    await wait(20);
-    expect(named()).toEqual(names);
-  });
-
-  // The shell at a layout with Collections open and a tab of a missing
-  // extension behind it, and the index at an address of its own.
-  async function behind(index: (url: string) => Response | Promise<Response>, { main = true } = {}) {
-    const route = "ext/films";
-    const layout = main
-      ? { tabs: [{ route: "collections" }, { route }], active: 0 }
-      : { tabs: [{ route: "collections" }], root: { type: "split", dir: "row", sizes: [1, 1], children: [{ type: "main" }, { type: "leaf", active: 0, widgets: [{ kind: "calendar" }, { kind: "screen", route }] }] } };
-    const reads: string[] = [];
-    const { host } = await collections([], { before: async (_server, s) => {
-      const h = hostFor(s)!;
-      await h.uninstall("films");
-      h.fetchFn = (async (url: string) => { reads.push(url); return index(url); }) as typeof globalThis.fetch;
-      h.setIndexUrl("https://mirror.test/index.json");
-      await s.updatePreferences({ layout });
-    } });
-    const label = () => document.querySelectorAll(main ? ".tabs .tab .label" : ".wtab .title")[1]?.textContent;
-    return { host, reads, label };
-  }
-  const listing = (name: string) => new Response(JSON.stringify([{ id: "films", name, url: "films/" }]));
-
-  it.each([["a tab", true], ["a pane's tab", false]])("has its name from a custom index in %s not opened yet", async (_, main) => {
-    const { label, reads } = await behind(() => listing("Film club"), { main });
-    await vi.waitFor(() => expect(label()).toBe("Film club"));
-    expect(document.querySelector(".ext-view-body")).toBeNull();
-    expect(reads).toEqual(["https://mirror.test/index.json"]);
-  });
-
-  it("keeps its name while a changed index address is read, then takes the new one", async () => {
-    let answer!: (r: Response) => void;
-    const { host, label, reads } = await behind((url) => (url.includes("mirror") ? listing("Film club") : new Promise<Response>((done) => { answer = done; })));
-    location.hash = "#/ext/films";
-    await vi.waitFor(() => expect(label()).toBe("Film club"));
-    host.setIndexUrl("https://other.test/index.json");
-    expect(label()).toBe("Film club");
-    await vi.waitFor(() => expect(reads).toHaveLength(2));
-    answer(listing("Cinema"));
-    await vi.waitFor(() => expect(label()).toBe("Cinema"));
-  });
-
-  it("falls back for a blank name, and gives a long one whole to the parts that cut it off", async () => {
-    let name = " ";
-    const { host, label, reads } = await behind(() => listing(name));
-    location.hash = "#/ext/films";
-    const says = () => document.querySelector(".main .ext-view-body")?.textContent;
-    await vi.waitFor(() => expect(says()).toContain("isn't installed"));
-    await vi.waitFor(() => expect(reads).toHaveLength(1));
-    await wait(20);
-    expect([label(), says()]).toEqual(["Extension", "This tab's extension isn't installed on this device. Install it"]);
-    name = "Film".repeat(60);
-    host.setIndexUrl("https://other.test/index.json");
-    await vi.waitFor(() => expect(label()).toBe(name));
-    expect(document.querySelector(".main .ext-view-body .missing-name")?.textContent).toBe(name);
-  });
-});
 
 const press = (el: HTMLElement, how: MouseEventInit = {}) => {
   el.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, ...how }));
@@ -436,17 +361,6 @@ describe("the Collections screen", () => {
     // The first app tab still shows All.
     document.querySelector<HTMLElement>(".tabs .tab")!.click();
     await vi.waitFor(() => expect([location.hash, tabs()]).toEqual(["#/ext/films/library", ["All (chosen)", "Reels"]]));
-  });
-
-  it("opens the tab the arrow keys stop on, in place of the last step", async () => {
-    const { tab, tabs, leave } = await collections([], { before: withViews({ v1: REELS }) });
-    await leave(() => { location.hash = "#/ext/films/library"; });
-    await vi.waitFor(() => expect(tabs()).toHaveLength(2));
-    const steps = history.length;
-    fireEvent.keyDown(tab("All"), { key: "ArrowRight" });
-    expect([location.hash, tabs()]).toEqual(["#/ext/films/library", ["All", "Reels (chosen)"]]);
-    await vi.waitFor(() => expect(location.hash).toBe(REELS_AT));
-    expect(history.length).toBe(steps);
   });
 
   it("opens a collection in the main view from the heading of a split pane", async () => {

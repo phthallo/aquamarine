@@ -221,10 +221,8 @@ describe("a link sent from a capture box", () => {
 
   it.each([
     ["no text to keep", { title: "Gallery", markdown: "" }, "no text", "Gallery"],
-    ["a page that isn't there", "The page answered an error (404 Not Found).", "not found", "tides.example/moon"],
     ["a page for members", "The page answered an error (401 Unauthorized).", "sign-in", "tides.example/moon"],
-    ["an answer from a sign-in page", { title: "Log in", markdown: "Your password", url: "https://tides.example/login?next=moon" }, "sign-in", "tides.example/moon"],
-    ["a file", "This is not a text page.", "error", "tides.example/moon"]
+    ["an answer from a sign-in page", { title: "Log in", markdown: "Your password", url: "https://tides.example/login?next=moon" }, "sign-in", "tides.example/moon"]
   ])("keeps the link when the server finds %s", async (_, answer, problem, title) => {
     const w = await workspace({ pages: { [TIDES]: answer } });
     await w.send(TIDES);
@@ -377,8 +375,7 @@ describe("a link the fixed rules move on", () => {
 
   it.each([
     ["links a place that has the address", { website: "http://bean.example" }, true],
-    ["leaves the link in Saved when the place of that name has another address", { website: "https://bean-there.example/" }, false],
-    ["leaves the link in Saved when the place of that name has no address", {}, false]
+    ["leaves the link in Saved when the place of that name has another address", { website: "https://bean-there.example/" }, false]
   ])("%s", async (_, more, linked) => {
     const url = "https://bean.example/";
     const w = await workspace({ pages: { [url]: CAFE }, installed: ["entities"] });

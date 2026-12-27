@@ -15,7 +15,7 @@ const NONE: FindStatus = { count: 0, now: 0, fixed: false };
 
 const quoted = (text: string) => `“${text.length > 30 ? `${text.slice(0, 29).trimEnd()}…` : text}”`;
 
-export function replacedText(find: string, by: string, { replaced, links, others }: Pick<Replaced, "replaced" | "links" | "others">) {
+function replacedText(find: string, by: string, { replaced, links, others }: Pick<Replaced, "replaced" | "links" | "others">) {
   const left = links + others;
   const done = !replaced ? "Nothing was replaced" : by ? `Replaced ${replaced} ${quoted(find)} with ${quoted(by)}` : `Removed ${replaced} ${quoted(find)}`;
   if (!left) return done;

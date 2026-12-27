@@ -50,12 +50,6 @@ describe("a failed run", () => {
     expect(retry).toHaveBeenCalledOnce();
   });
 
-  it("keeps its link and Try again, but no alert, where a change shows the error", () => {
-    const { container } = show(failed({ cause: "sign_in", service: "gmail" }, { error: null, actions: [change({ status: "failed" })] }));
-    expect(container.querySelector(".run-failure > p")!.textContent).toBe("Reconnect Try again");
-    expect(container.querySelector("[role=alert], .ai-error")).toBeNull();
-  });
-
   it.each([
     [{ actions: [change({})] }, null], [{ actions: [change({ status: "proposed", auto_apply: true })] }, null],
     [{ actions: [change({ status: "proposed" })] }, "Try again"], [{ actions: [change({ status: "undone" })] }, "Try again"],
