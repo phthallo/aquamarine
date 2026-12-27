@@ -36,18 +36,24 @@
    over its box, which stays in view. */
 .widget-body.ai-chat { display: flex; flex-direction: column; overflow: hidden; }
 .ai-chat:focus { outline: none; }
-.ai-chat > .ai-thread { flex: 1 1 auto; min-height: 0; margin: 0 -12px; padding: 0 12px 8px; overflow: hidden auto; }
+.ai-chat > .ai-thread { flex: 1 1 auto; min-height: 0; margin: 0 -12px; padding: 0 12px 8px; overflow: hidden auto; display: flex; flex-direction: column; }
+/* A short conversation starts at the box. An auto margin, as justify-content
+   would put the start of a long one out of reach. */
+.ai-chat > .ai-thread::before { content: ""; margin-top: auto; }
+.ai-chat > .ai-thread > * { flex: none; min-width: 0; }
 .ai-chat .ai-reply.prose { max-width: none; }
-.ai-chat .ai-prompt { white-space: normal; overflow-wrap: anywhere; }
 .ai-chat > :is(.ai-ask, .ai-context) { flex: none; }
 .ai-context .ai-chips { flex: 1; display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .ai-chips .ai-part { display: inline-block; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-chips .ai-part[aria-pressed="false"] { color: var(--ink-3); text-decoration: line-through; }
-.ai-convo .ai-run + .ai-run { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
-.ai-convo .ai-prompt { margin: 4px 0 2px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ai-convo .ai-prompt::before { content: "› "; }
-.ai-convo .ai-queued { display: flex; align-items: baseline; gap: 8px; font-size: var(--text-sm); }
-.ai-convo .ai-queued .ai-prompt { flex: 1; min-width: 0; margin: 2px 0; }
+/* The member's messages stand on the right in a tint, the AI's on the left. */
+:is(.ai-convo, .ai-history-thread) .ai-prompt { width: fit-content; max-width: 85%; margin: 8px 0 8px auto; padding: 4px 10px; border-radius: var(--radius-lg); background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+:root[data-eink="on"] :is(.ai-convo, .ai-history-thread) .ai-prompt { border: 1px solid var(--ink); background: none; }
+.ai-convo:not(.ai-chat) .ai-prompt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+/* An answered question is quieter than the one that waits. */
+:is(.ai-run:has(~ .ai-run), .ai-history .ai-run) .ai-question > p { font-weight: 400; }
+.ai-convo .ai-queued { display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; font-size: var(--text-sm); }
+.ai-convo .ai-queued .ai-prompt { order: 1; min-width: 0; margin: 2px 0; }
 .ai-convo .ai-queued .muted { color: var(--ink-3); font-size: var(--text-xs); }
 .ai-convo .ai-reply { margin: 2px 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; color: var(--ink); }
 .ai-convo .ai-reply.prose { white-space: normal; }
@@ -272,8 +278,8 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-ext-proposals { margin: 0 0 8px; }
 .ai-ext-proposals .ai-item { padding: 0 8px; margin-bottom: 2px; border-radius: var(--radius); }
 
-.ai-run + .ai-run { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
-.ai-history-thread .ai-prompt { margin: 8px 0 0 auto; width: fit-content; max-width: 85%; padding: 6px 10px; border-radius: var(--radius-lg); background: var(--surface); font-size: var(--text-base); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-run + .ai-run { margin-top: 14px; }
+.ai-history-thread .ai-prompt { font-size: var(--text-base); }
 .ai-history-thread .ai-reply { font-size: var(--text-base); line-height: 1.5; margin: 8px 0; overflow-wrap: anywhere; }
 .ai-history-thread .ai-reply > :first-child { margin-top: 0; }
 .ai-history-thread .ai-reply > :last-child { margin-bottom: 0; }
