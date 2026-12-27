@@ -464,6 +464,12 @@ impl Stored {
         if f.duration_minutes.is_some_and(|m| !(1..=1440).contains(&m)) {
             errors.push("Duration minutes must be in 1..1440".to_string());
         }
+        if f.estimated_minutes != f.duration_minutes
+            && f.estimated_minutes
+                .is_some_and(|m| !(1..=1440).contains(&m))
+        {
+            errors.push("Estimated minutes must be in 1..1440".to_string());
+        }
         if f.actual_minutes.is_some_and(|m| !(1..=1440).contains(&m)) {
             errors.push("Actual minutes must be in 1..1440".to_string());
         }
@@ -636,6 +642,7 @@ impl Stored {
                 f.estimated_minutes = minutes;
             }
         }
+        p.estimated_minutes.set(&mut f.estimated_minutes);
         p.actual_minutes.set(&mut f.actual_minutes);
         // A blank value clears the date; one that does not parse is refused,
         // so a mistyped date cannot remove the stored one.
@@ -693,6 +700,8 @@ struct TaskPatch {
     source_anchor: Patch<String>,
     priority: Patch<i64>,
     duration_minutes: Patch<i64>,
+    /// Follows `duration_minutes`. Sent alone to take that back.
+    estimated_minutes: Patch<i64>,
     actual_minutes: Patch<i64>,
     due_on: Patch<String>,
     scheduled_at: Patch<String>,
