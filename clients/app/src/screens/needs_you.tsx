@@ -11,7 +11,7 @@ import { ChevronRight, X } from "lucide-solid";
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { AiAction, AiContext, AiRun, LeftOffItem } from "../types";
+import type { AiAction, AiRun, LeftOffItem } from "../types";
 import { startAsked, type FileFound } from "../capture";
 import type { ExtensionHost, TrayOffer } from "../extensions/host";
 import { hostFor } from "../extensions/hosts";
@@ -28,7 +28,8 @@ import { nextTask } from "../next_task";
 import { openTwin } from "../task_twin";
 import { listShortcut } from "../shortcuts";
 import { askText, resultCards, stateLine } from "../browser_task";
-import { addLeftOff, agentGroups, asksToAnswer, burstTitle, browserNeeds, cappedWorkflows, cardKey, changeLine, decides, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, inOrder, isTalk, laterDismissed, laterKey, leftOffItems, openQuestions, ownerOf, pausedWorkflows, proposalSets, putBack, putOff, putOffCount, questionToShow, refreshNeeds, PEOPLE, remoteQuestions, replyOwner, setQuestionToShow, setTitle, setTrayAnswering, takeBack, TITLE_OPEN, todayOf, tuning, typedReplies, undoLeftOff, unlessGone, waitingCards, workflowsToStart, type AgentGroup, type AgentRef, type AskedAbout, type BrowserNeed, type PausedWorkflow, type Saved, type ToStart, type Unsaved } from "../needs";
+import { addLeftOff, agentGroups, asksToAnswer, burstTitle, browserNeeds, cappedWorkflows, cardKey, changeLine, decides, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, inOrder, isTalk, laterDismissed, laterKey, leftOffItems, openQuestions, ownerOf, pausedWorkflows, proposalSets, putBack, putOff, putOffCount, questionToShow, refreshNeeds, PEOPLE, remoteQuestions, setQuestionToShow, setTitle, setTrayAnswering, takeBack, TITLE_OPEN, todayOf, trayAnswering, tuning, undoLeftOff, unlessGone, waitingCards, workflowsToStart, type AgentGroup, type AgentRef, type AskedAbout, type BrowserNeed, type PausedWorkflow, type RemoteQuestion, type Saved, type ToStart } from "../needs";
+import { answerQuestion, hasBox, lists, replyTo, type Answered } from "../question_reply";
 import { replyInTray } from "../unsent_replies";
 import { tip } from "~/ui/tip";
 import { failingWatches, refreshWatches } from "../web_watches";
@@ -89,6 +90,7 @@ interface Needs {
   // The run's card.
   card: () => string | null;
   decided: (placed?: boolean) => Decided;
+  answered: (q: RemoteQuestion) => (done: true | Saved) => void;
   accept: (key: string, actions: AiAction[]) => Promise<void>;
   dismissSet: (actions: AiAction[], agent: AgentRef | null, title: string) => Promise<void>;
   dismissLater: (key: string, text: string, send: () => Promise<unknown>) => void;
@@ -284,6 +286,13 @@ function Waiting(props: NeedsProps) {
       setLast({ of, placed, line: { key: of, agent: null, text, ...(undo && { undo }) } });
     };
   };
+  const answered = ({ id, question }: RemoteQuestion) => {
+    const said = decided(), of = decidedOn();
+    return (done: true | Saved) => {
+      if (done === true) said(`Answered ${quoteTitle(question.text)}`);
+      else addLine({ key: laterKey.question(id), agent: null, ...done }, of);
+    };
+  };
   const accept = async (key: string, actions: AiAction[]) => {
     const say = decided();
     await bulk(key, actions, "apply");
@@ -394,10 +403,11 @@ function Waiting(props: NeedsProps) {
 
   let list!: HTMLDivElement;
   const cards = () => [...list.querySelectorAll<HTMLElement>("[data-need]:not([inert])")];
-  // A card in use: it has the focus, its draft is open or its request runs.
+  // A card in use: it has the focus, its draft is open, Today's box answers it
+  // or its request runs.
   // The focus doesn't keep it from making way for one that Undo brings back.
   let undoing = 0;
-  const inUse = (card: HTMLElement) => (!undoing && card.contains(document.activeElement)) || !!card.querySelector(".reply-field, .reply-sending") || card.getAttribute("aria-busy") === "true";
+  const inUse = (card: HTMLElement) => (!undoing && card.contains(document.activeElement)) || (!!card.dataset.question && untrack(trayAnswering)?.id === card.dataset.question) || !!card.querySelector(".reply-field, .reply-sending") || card.getAttribute("aria-busy") === "true";
   const holds = (key: string) => cards().some((c) => c.dataset.card === key && inUse(c));
   const current = () => cards().find((c) => c.contains(document.activeElement)) ?? null;
   // The card in focus, else the first: its accept is the filled button.
@@ -574,6 +584,9 @@ function Waiting(props: NeedsProps) {
     void refreshFollowUps(props.store);
   }));
   onMount(() => {
+    const shown = { root: () => list, shown: () => !props.hidden && !props.store.stale(generation), answered };
+    lists.add(shown);
+    onCleanup(() => lists.delete(shown));
     document.addEventListener("keydown", onKey);
     const later = () => queueMicrotask(() => {
       follow();
@@ -657,7 +670,7 @@ function Waiting(props: NeedsProps) {
   createEffect(on([() => props.compact, () => props.hidden], () => fit()));
   const needs: Needs = {
     compact, shows, hidden: () => !!props.hidden, primary: () => (compact() ? null : primary()), card: run.card,
-    decided, accept, dismissSet, dismissLater, lines: () => (compact() ? [] : lines()), addLine, undo,
+    decided, answered, accept, dismissSet, dismissLater, lines: () => (compact() ? [] : lines()), addLine, undo,
     unplace: () => { if (last()?.placed) setLast(null); },
     ticks: (key) => ticks.get(key) ?? ticks.set(key, createTicks()).get(key)!
   };
@@ -667,49 +680,19 @@ function Waiting(props: NeedsProps) {
 
   const askedCard = (id: string) => {
     const run = untrack(asked).find((r) => r.id === id)!;
-    return <Asked store={props.store} id={id} title={run.question!.text} from="AI" options={run.question!.options}
-      answer={(text) => props.store.ai.ask(text, {} as AiContext, threadOf(run)?.id)}
+    const { text, options } = run.question!;
+    return <Asked store={props.store} question={{ id, at: run.created_at, workflow_name: null, question: { text, options }, conversation_id: run.conversation_id }} go={props.nav}
       open={() => {
-        const thread = threadOf(run);
         // The write box is the reply field of its own conversation.
-        const box = thread?.id === props.store.ai.boxId && list.closest(".today-timeline")?.querySelector<HTMLElement>(":scope > .today-tray:not([hidden]) .composer textarea");
+        const box = threadOf(run)?.id === props.store.ai.boxId && list.closest(".today-timeline")?.querySelector<HTMLElement>(":scope > .today-tray:not([hidden]) .composer textarea");
         if (box) box.focus();
-        else if (thread) props.nav.aiThread?.(thread.id);
+        return !!box;
       }} />;
   };
   const remoteCard = (id: string) => {
     const q = untrack(remote).find((r) => r.id === id)!;
-    const goal = q.question.goal_id;
-    return <Asked store={props.store} id={id} title={q.question.text} from={q.workflow_name ?? "AI"} options={q.question.options} types={!!goal || !!q.question.about}
-      about={q.question.about} unsaved={q.question.unsaved} go={props.nav} gone={remote().find((r) => r.id === id)?.gone}
-      typed={(text) => {
-        if (text.trim()) typedReplies.set(id, { owner: replyOwner(props.store), question: q, text });
-        else typedReplies.delete(id);
-      }}
-      answer={async (text) => {
-        // Saved on the record or in the member's memory: it starts no run.
-        if (q.question.about) return (await import("../about_you")).answerAbout(props.store, id, text);
-        // Kept with the goal for the next daily check: it starts no run.
-        if (goal) {
-          await props.store.api.answerGoal(goal, id, text);
-          dropRemoteQuestion(id);
-          return true;
-        }
-        // Only the capture box acts on what its run answers, such as
-        // a workflow to start.
-        if (q.capture) {
-          await props.store.captureChat.answer(text, q);
-          dropRemoteQuestion(id);
-          return true;
-        }
-        const run = await props.store.api.aiRun(text, {} as AiContext, q.conversation_id);
-        dropRemoteQuestion(id);
-        props.store.ai.track(run);
-        return true;
-      }}
-      open={q.capture ? () => replyInTray(props.store, q, q.question.text) : goal || q.workflow_name ? undefined : () => void attempt(async () => {
-        if (await props.store.ai.resumeChat(q.conversation_id)) props.nav.aiThread?.(props.store.ai.chatId!);
-      })} />;
+    return <Asked store={props.store} question={q} go={props.nav} gone={remote().find((r) => r.id === id)?.gone}
+      open={q.capture ? () => { replyInTray(props.store, q, q.question.text); return true; } : undefined} />;
   };
   const browserCard = (id: string) => (
     <Show when={browsing().find((b) => b.id === id)}>{(item) => <BrowserAsk store={props.store} nav={props.nav} item={item()} />}</Show>
@@ -1237,9 +1220,6 @@ function VisitorMessage(props: { text: string }) {
   );
 }
 
-// What an answer did: sent, saved with its Undo, or not saved for want of room.
-type Answered = boolean | Saved | Unsaved;
-
 const openAbout = (store: Store, nav: Pick<Nav, "go">, about: AskedAbout) => attempt(async () => (await import("../about_you")).openAbout(store, nav, about));
 
 // The text with the first `name` in it as a link.
@@ -1248,67 +1228,71 @@ function Named(props: { text: string; name: string; open: () => void }) {
   return <Show when={at() >= 0} fallback={props.text}>{props.text.slice(0, at())}<Button variant="link" onClick={props.open}>{props.name}</Button>{props.text.slice(at() + props.name.length)}</Show>;
 }
 
-// A question the AI asked, with its suggested answers as buttons. `id`: the
-// run's that asked it. `types`: Reply opens a field here. `gone`: why the
-// question no longer waits, while the words typed for it are kept.
-function Asked(props: { store: Store; id: string; title: string; from: string; options: string[]; answer: (text: string) => Promise<Answered>; open?: (() => void) | undefined; types?: boolean; about?: AskedAbout | undefined; unsaved?: Unsaved | null | undefined; go?: Pick<Nav, "go">; gone?: string | undefined; typed?: (text: string) => void }) {
+// A question the AI asked, with its suggested answers as buttons. Reply turns
+// Today's box to it, or opens a field here where there is no box. `open`: the
+// question's own box, when it answers true. `gone`: why the question no longer
+// waits, while the words typed for it are kept.
+function Asked(props: { store: Store; question: RemoteQuestion; go: Pick<Nav, "go">; gone?: string | undefined; open?: (() => boolean) | undefined }) {
   const needs = useNeeds();
-  const [ref, primary] = usePrimary(laterKey.question(props.id));
-  const [busy, setBusy] = createSignal(false);
-  const [unsaved, setUnsaved] = createSignal(untrack(() => props.unsaved) ?? null);
-  const words = () => typedReplies.get(props.id)?.text ?? unsaved()?.text ?? "";
-  const [typing, setTyping] = createSignal(!!untrack(words));
+  const { store, question: q } = untrack(() => ({ store: props.store, question: props.question }));
+  const { id, question: { text: title, options, about } } = q;
+  const [ref, primary] = usePrimary(laterKey.question(id));
+  const reply = replyTo(store, q);
+  const [busy, setBusy] = reply.busy;
+  const { unsaved } = reply;
+  const [words, setWords] = reply.words;
+  const [typing, setTyping] = createSignal(false);
   // A field that opens by itself doesn't take the focus.
   let pressed = false;
+  onMount(() => { if (untrack(words) && !hasBox(card()!)) setTyping(true); });
   // Not while an answer is sent: the list can be without its question before
   // the server's answer comes.
   const gone = () => (busy() ? undefined : props.gone);
+  // The words are in one place, which is the box while it answers.
+  const field = () => (typing() || !!gone()) && trayAnswering()?.id !== id;
   const questionId = createUniqueId();
   const send = async (text: string) => {
     setBusy(true);
-    const said = needs.decided();
-    const { title, id } = props;
-    const of = needs.card() ?? (needs.compact() ? "compact" : null);
+    const answered = needs.answered(q);
     try {
-      let done: Answered = false;
-      if (!await attempt(async () => { done = await props.answer(text); })) return;
-      const answered = done as Answered;
-      if (typeof answered === "boolean") return said(`Answered ${quoteTitle(title)}`);
-      if ("why" in answered) return batch(() => { setUnsaved(answered); setTyping(true); });
-      needs.addLine({ key: laterKey.question(id), agent: null, ...answered }, of);
+      let done!: Answered;
+      if (!await attempt(async () => { done = await answerQuestion(store, q, text); })) return;
+      if (done === true || !("why" in done)) { reply.done(text.trim()); return answered(done); }
+      reply.full(done);
+      if (!hasBox(card()!)) setTyping(true);
     } finally { setBusy(false); }
   };
-  const dismiss = () => {
-    const { store, id, title } = props;
-    needs.dismissLater(laterKey.question(id), `Dismissed ${quoteTitle(title)}`, () => dismissQuestion(store, id));
-  };
+  const dismiss = () => needs.dismissLater(laterKey.question(id), `Dismissed ${quoteTitle(title)}`, async () => { await dismissQuestion(store, id); reply.drop(); });
   const [card, setCard] = createSignal<HTMLElement>();
-  createPlace(CARD, card, () => [questionKey(props.id)], () => setQuestionToShow(props.id));
+  createPlace(CARD, card, () => [questionKey(id)], () => setQuestionToShow(id));
   const untype = () => { if (gone()) return; setTyping(false); card()!.querySelector<HTMLElement>("[data-key='e']")?.focus(); };
+  const discard = () => <Button variant="outline" size="sm" onClick={() => { reply.drop(); dropRemoteQuestion(id); }}>Discard</Button>;
   return (
-    <section class="needs-card" data-need data-question={props.id} tabindex="-1" aria-busy={busy()} aria-labelledby={questionId} ref={(el) => { setCard(el); ref(el); }}>
-      <p class="needs-from">{props.from} asks</p>
-      <p class="needs-question" id={questionId}><Show when={props.about} fallback={props.title}>{(about) => <Named text={props.title} name={about().title} open={() => openAbout(props.store, props.go!, about())} />}</Show></p>
-      <Show when={props.about && !props.title.includes(props.about.title)}><p class="needs-why"><Button variant="link" onClick={() => openAbout(props.store, props.go!, props.about!)}>About {props.about!.title}</Button></p></Show>
-      <Show when={props.about?.shared}><p class="needs-why">Everyone here can read your answer.</p></Show>
+    <section class="needs-card" data-need data-question={id} tabindex="-1" aria-busy={busy()} aria-labelledby={questionId} ref={(el) => { setCard(el); ref(el); }}>
+      <p class="needs-from">{q.workflow_name ?? "AI"} asks</p>
+      <p class="needs-question" id={questionId}><Show when={about} fallback={title}>{(about) => <Named text={title} name={about().title} open={() => openAbout(store, props.go, about())} />}</Show></p>
+      <Show when={about && !title.includes(about.title)}><p class="needs-why"><Button variant="link" onClick={() => openAbout(store, props.go, about!)}>About {about!.title}</Button></p></Show>
+      <Show when={about?.shared}><p class="needs-why">Everyone here can read your answer.</p></Show>
       <Show when={gone()}>{(why) => <p class="needs-why" role="alert">{why()}</p>}</Show>
-      <Show when={!gone() && unsaved()}>{(full) => <p class="needs-why" role="alert">Not saved. {full().why}<Show when={full().page}>{(page) => <>{" "}<Button variant="link" onClick={() => props.go!.go(`page/${page()}`)}>Open it</Button></>}</Show></p>}</Show>
-      <Show when={!typing() && !gone()} fallback={
-        <form class="needs-actions needs-reply" onSubmit={(e) => { e.preventDefault(); const text = String(new FormData(e.currentTarget).get("reply")).trim(); if (text && !busy() && !gone()) void send(text); }}
+      <Show when={!gone() && unsaved()}>{(full) => <p class="needs-why" role="alert">Not saved. {full().why}<Show when={full().page}>{(page) => <>{" "}<Button variant="link" onClick={() => props.go.go(`page/${page()}`)}>Open it</Button></>}</Show></p>}</Show>
+      <Show when={!field()} fallback={
+        <form class="needs-actions needs-reply" onSubmit={(e) => { e.preventDefault(); const text = words().trim(); if (text && !busy() && !gone()) void send(text); }}
           onKeyDown={(e) => { if (e.key !== "Escape") return; e.preventDefault(); e.stopPropagation(); untype(); }}>
-          <TextField class="needs-reply-field" readOnly={busy()}><TextFieldInput name="reply" maxlength="2000" autocomplete="off" aria-label="Reply" value={words()} onInput={(e: InputEvent & { currentTarget: HTMLInputElement }) => props.typed?.(e.currentTarget.value)} ref={(el: HTMLInputElement) => { if (pressed) queueMicrotask(() => el.focus()); }} /></TextField>
-          <Show when={!gone()} fallback={<Button variant="outline" size="sm" onClick={() => dropRemoteQuestion(props.id)}>Discard</Button>}>
+          <TextField class="needs-reply-field" readOnly={busy()}><TextFieldInput name="reply" maxlength="2000" autocomplete="off" aria-label="Reply" value={words()} onInput={(e: InputEvent & { currentTarget: HTMLInputElement }) => setWords(e.currentTarget.value)} ref={(el: HTMLInputElement) => { if (pressed) queueMicrotask(() => el.focus()); }} /></TextField>
+          <Show when={!gone()} fallback={discard()}>
             <Button type="submit" size="sm" variant="outline" disabled={busy()}>Send</Button>
             <Button variant="ghost" size="sm" onClick={untype}>Cancel</Button>
           </Show>
         </form>
       }>
         <div class="needs-actions">
-          <For each={props.options}>{(option, i) => (
-            <Button variant={i() > 0 && needs.compact() ? "ghost" : i() === 0 && primary() ? "default" : "outline"} size="sm" disabled={busy()} data-key={i() === 0 ? "a" : undefined} onClick={() => send(option)}>{option}</Button>
-          )}</For>
-          <Show when={props.open || props.types}><Button variant="ghost" size="sm" data-key="e" onClick={() => { if (!props.types) return props.open?.(); pressed = true; setTyping(true); }}>Reply</Button></Show>
-          <Button variant="ghost" size="sm" disabled={busy()} data-key="d" aria-describedby={questionId} onClick={dismiss}>Dismiss</Button>
+          <Show when={!gone()} fallback={discard()}>
+            <For each={options}>{(option, i) => (
+              <Button variant={i() > 0 && needs.compact() ? "ghost" : i() === 0 && primary() ? "default" : "outline"} size="sm" disabled={busy()} data-key={i() === 0 ? "a" : undefined} onClick={() => send(option)}>{option}</Button>
+            )}</For>
+            <Button variant="ghost" size="sm" data-key="e" onClick={() => { if (props.open?.() || reply.open(card()!)) return; pressed = true; setTyping(true); }}>Reply</Button>
+            <Button variant="ghost" size="sm" disabled={busy()} data-key="d" aria-describedby={questionId} onClick={dismiss}>Dismiss</Button>
+          </Show>
         </div>
       </Show>
     </section>

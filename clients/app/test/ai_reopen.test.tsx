@@ -969,17 +969,49 @@ describe("Today's write box", () => {
     await vi.waitFor(() => expect(held()).toEqual(["r1", "q1"]));
     expect(count()).toBe("2");
 
-    // Its Reply opens the conversation, which has the question again.
+    // Its Reply turns the box to it, and the answer goes to its conversation.
     vi.setSystemTime(Date.now() + 2000);
     fireEvent.click(labelled("Reply", document.querySelector<HTMLElement>("[data-question=r1]")!)!);
-    const chat = await found(".ai-chat");
-    await vi.waitFor(() => expect(labelled("Tea", chat)).toBeDefined());
-    await vi.waitFor(() => expect(held()).toEqual(["q1"]));
-    await vi.waitFor(() => expect(document.activeElement).toBe(chat.querySelector("textarea")));
-    // The reply goes to the question above the field, not to the other one.
-    type(chat.querySelector("textarea")!, "Neither");
+    expect([document.activeElement, box().placeholder]).toEqual([box(), "Reply"]);
+    type(box(), "Neither");
     await vi.waitFor(() => expect(said(w)[1]).toEqual(["Neither", "r1"]));
-    expect(held()).toEqual(["q1"]);
+    await vi.waitFor(() => expect(held()).toEqual(["q1"]));
+  });
+
+  it("keeps words typed for a question that went or was answered by a button out of the note, until they are discarded", async () => {
+    const style = document.createElement("style");
+    style.textContent = "[hidden] { display: none; } .today-timeline { display: grid; }";
+    document.head.append(style);
+    onTestFinished(() => style.remove());
+    const w = start();
+    const ask = (id: string) => w.server.state.needs.push({ kind: "question", id, at: new Date().toISOString(), workflow_name: "Garden", question: { text: `Which bed for ${id}?`, options: ["Front"] }, conversation_id: id });
+    const card = (id: string) => document.querySelector<HTMLElement>(`[data-question=${id}]`)!;
+    ask("bed1");
+    ask("bed2");
+    await w.load("today");
+    await found("[data-question=bed2]");
+    vi.setSystemTime(Date.now() + 2000);
+    fireEvent.click(labelled("Reply", card("bed1"))!);
+    w.server.state.needs.shift();
+    await refreshNeeds(w.store);
+    expect(card("bed1")).toBeNull();
+    type(box(), "the one by the shed");
+    await wait();
+    expect([box().placeholder, box().value]).toEqual(["Reply", "the one by the shed"]);
+    vi.setSystemTime(Date.now() + 2000);
+    fireEvent.click(await vi.waitFor(() => labelled("Discard", card("bed1")) ?? Promise.reject(new Error("no Discard"))));
+    await vi.waitFor(() => expect(box().placeholder).not.toBe("Reply"));
+    expect(box().value).toBe("");
+
+    vi.setSystemTime(Date.now() + 2000);
+    fireEvent.click(labelled("Reply", card("bed2"))!);
+    fireEvent.input(box(), { target: { value: "not the front" } });
+    fireEvent.click(labelled("Front", card("bed2"))!);
+    await vi.waitFor(() => expect(said(w)).toEqual([["Front", "bed2"]]));
+    await wait();
+    expect([box().placeholder, box().value]).toEqual(["Reply", "not the front"]);
+    await press("Stop answering");
+    expect(w.server.state.pages.map((p: { body: string }) => p.body).join()).not.toMatch(/shed|front/);
   });
 
   it("shows a long conversation by its latest messages, with the earlier ones a click away", async () => {

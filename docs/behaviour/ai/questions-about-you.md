@@ -36,14 +36,14 @@ With none, no model is asked. Otherwise the member's model is asked once: it cho
 
 ### The card
 
-It is the card of a question that a workflow asked, with "Reply", which opens a field in the card. The name of what it is about is a link in the question, or on a line "About <name>" when the question doesn't name it. In a workspace with more members, a question whose answer goes on a record has the line "Everyone here can read your answer.".
+It is the card of a question that a workflow asked. "Reply" turns Today's write box to the question ([Needs you](../today/needs-you.md#reply)). The name of what it is about is a link in the question, or on a line "About <name>" when the question doesn't name it. In a workspace with more members, a question whose answer goes on a record has the line "Everyone here can read your answer.", on the card and over the box.
 
 ### Finishing
 
 - **An answer** is added at the end, as the member wrote it: as a paragraph, or in the "Memory" note as "- Evening swim: The quiet". Nothing that is there is changed or cut. "Saved to <place>" with "Undo" shows until Today is left. No other question follows it.
 - **Undo** takes the line out again, and a note that was made for it, and the question waits as before. When the line was edited meanwhile: "The answer was edited since, so change it where it is."
-- **No room.** When the "Memory" note would pass 2,000 characters, the most that goes whole with every request, or "About me" its limit, the card says "Not saved. Your Memory note is full." with "Open it", and keeps the answer in its field, on every device, until the question goes.
-- **The question went meanwhile.** When what is typed in the field was not saved and the question goes, the card stays with the words and the reason, "This question no longer waits for an answer." or what the server said to "Send", and has "Discard" in place of "Send" and "Cancel". It counts in Needs you on this device only.
+- **No room.** When the "Memory" note would pass 2,000 characters, the most that goes whole with every request, or "About me" its limit, the card says "Not saved. Your Memory note is full." with "Open it", and so does the line over the box. "Reply" has the answer, on every device, until the question goes.
+- **The question went meanwhile.** When what is typed was not saved and the question goes, the box and the card keep the words and the reason, "This question no longer waits for an answer." or what the server said to "Send", and the card has "Discard" in place of its other buttons. It counts in Needs you on this device only.
 - **Dismiss** is as for any question. One left for seven days goes and counts as dismissed, also one whose answer had no room.
 
 ## Modifiers
@@ -60,12 +60,12 @@ It is the card of a question that a workflow asked, with "Reply", which opens a 
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | No effect. | Closes the reply field. "Reply" opens it with the words. |
+| Escape | No effect. | Gives the box back to the note. "Reply" turns it to the question again, with the words. |
 | Click outside | No effect. | No effect. |
-| Navigate away | The question waits. | The field is there with its words on the way back. |
+| Navigate away | The question waits. | The box has the question and the words on the way back. |
 | Switch workspace | The question waits in its workspace. | Same. |
 | Window hidden or closed | No effect. | What was typed is lost. |
-| Server unreachable | The card stays. | The answer fails with a notice, and the text stays in the field. |
+| Server unreachable | The card stays. | The answer stays in the box, with the reason over it. |
 | Signed out | Returns to sign-in. | Same. |
 | Key unavailable | Cannot happen: there are no questions where notes are encrypted. | Same. |
 | Changed elsewhere | Answered on another device, the card goes. | The card stays with the words. A second answer is refused: "This question was already answered or dismissed." |
