@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::{RESULT_LIMIT, compact, listed, searched, serialized};
 use crate::ApiError;
 use crate::key_ring::Keys;
+use crate::routes::calendar;
 use crate::routes::identity::PROJECT_SHOWN;
 use crate::routes::pages::canvas;
 use crate::routes::tasks::Ws;
@@ -219,7 +220,9 @@ pub(in crate::routes::ai) async fn with_records(
         canvas::SEARCHED_BODY
     );
     if events {
-        sql += " UNION ALL SELECT id, title, location, false, 1, \
+        let shown = calendar::shown(conn, account, "e.id").await?;
+        sql += &format!(
+            " UNION ALL SELECT id, title, location, false, 1, \
                 recurrence IS NULL AND ends_at < now() AT TIME ZONE 'UTC', \
                 CASE WHEN recurrence IS NULL \
                      THEN abs(extract(epoch FROM starts_at - now() AT TIME ZONE 'UTC')) ELSE 0 END \
@@ -227,7 +230,8 @@ pub(in crate::routes::ai) async fn with_records(
                 WHERE account_id = $1 AND (ciphertext IS NULL OR ciphertext = '') \
                 AND NOT EXISTS (SELECT 1 FROM calendar_events s WHERE s.id = e.series_id \
                                 AND s.title = e.title \
-                                AND coalesce(s.location, '') = coalesce(e.location, ''))";
+                                AND coalesce(s.location, '') = coalesce(e.location, '')) {shown}"
+        );
     }
     if tasks {
         sql += " UNION ALL SELECT id, title, notes, false, 2, status IN ('done', 'wont_do'), \
@@ -347,6 +351,12 @@ pub(in crate::routes::ai) async fn search(
          WHERE account_id = $1 AND archived_at IS NULL AND {PROJECT_SHOWN} \
          ORDER BY position, created_at"
     );
+    let shown = calendar::shown(conn, account, "id").await?;
+    let events = format!(
+        "SELECT id, title, location AS text, false AS daily FROM calendar_events \
+         WHERE account_id = $1 AND (ciphertext IS NULL OR ciphertext = '') {shown} \
+         ORDER BY starts_at DESC"
+    );
     for (family, scope, record_type, sql) in [
         (
             "tasks",
@@ -363,14 +373,7 @@ pub(in crate::routes::ai) async fn search(
             "SELECT id, name AS title, NULL AS text, false AS daily FROM routines \
              WHERE account_id = $1 AND archived_at IS NULL ORDER BY position, created_at",
         ),
-        (
-            "events",
-            "read:calendar",
-            "CalendarEvent",
-            "SELECT id, title, location AS text, false AS daily FROM calendar_events \
-             WHERE account_id = $1 AND (ciphertext IS NULL OR ciphertext = '') \
-             ORDER BY starts_at DESC",
-        ),
+        ("events", "read:calendar", "CalendarEvent", events.as_str()),
     ] {
         let matches = if reads(scope) {
             let ids = ranked(conn, account, query(), sql, FAMILY_LIMIT).await?.ids;

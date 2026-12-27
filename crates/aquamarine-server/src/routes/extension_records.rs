@@ -7,8 +7,9 @@
 //! the key reads and writes `data`, which is sealed under the collection's
 //! current key on save.
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use aquamarine_core::identity;
+use aquamarine_core::identity::{self, Merges};
 use axum::extract::{FromRequestParts, Path, State};
 use axum::http::request::Parts;
 use axum::http::{Method, StatusCode};
@@ -104,6 +105,9 @@ pub(crate) struct Records {
     /// The collection's keys an aqm_ token carries.
     pub(crate) keys: Option<Keys>,
     pub(crate) at_rest: at_rest::Key,
+    /// The workspace's merges, which what is read here follows. Empty where
+    /// only stored data or a title is read.
+    pub(crate) merges: Arc<Merges>,
 }
 
 impl Records {
@@ -182,6 +186,7 @@ impl FromRequestParts<AppState> for Access {
             collection,
             keys,
             at_rest: state.at_rest.clone(),
+            merges: Arc::new(merges::standing(&mut conn, ctx.account.id).await?),
         };
         // A runner opens records itself, so it gets only ciphertext.
         if runner && !records.install.encrypted(&records.collection) {
@@ -352,11 +357,37 @@ impl Record {
         json_of(self.id, &clear_text(self.id, stored, &records.at_rest)?)
     }
 
+    /// [`Record::payload`] as every reader gets it: its links name the kept
+    /// record where they were made to one that a merge hides.
+    pub(crate) fn followed(&self, records: &Records) -> Result<Value, ApiError> {
+        let mut data = self.payload(records)?;
+        records.merges.follow(&self.id.to_string(), &mut data);
+        Ok(data)
+    }
+
+    /// The record's data, `before`, with the fields of `sent`, of which a null
+    /// one goes. A link that `followed` changed is kept as it was stored.
+    pub(crate) fn changed(
+        &self,
+        records: &Records,
+        before: &Value,
+        sent: Map<String, Value>,
+    ) -> Map<String, Value> {
+        let mut data = before.as_object().cloned().unwrap_or_default();
+        data.extend(sent);
+        let mut data = Value::Object(data);
+        let own = self.id.to_string();
+        records.merges.unfollow(&own, before, &mut data);
+        let mut data = data.as_object().cloned().unwrap_or_default();
+        data.retain(|_, value| !value.is_null());
+        data
+    }
+
     /// `Api::V1::Serializer.serialize(record)`.
     pub(crate) fn json(&self, records: &Records) -> Result<Value, ApiError> {
         let mut json = self.base_json(records.zone);
         if self.readable(records) {
-            json["data"] = self.payload(records)?;
+            json["data"] = self.followed(records)?;
         } else {
             json["ciphertext"] = json!(self.ciphertext);
             json["key_version"] = json!(self.key_version);
@@ -479,11 +510,16 @@ pub(crate) async fn search(
         .bind(tag)
         .fetch_all(&mut *conn)
         .await?;
+    // A filter on one record's id finds what links any that it stands for.
+    let filter = filter.map(|mut wanted| {
+        records.merges.follow("", &mut wanted);
+        wanted
+    });
     let mut found = Vec::new();
     let mut skipped = 0;
     for row in &rows {
         let record = Record::from_row(row)?;
-        let payload = record.payload(records)?;
+        let payload = record.followed(records)?;
         if filter.as_ref().is_some_and(|w| !contains(&payload, w)) {
             continue;
         }
@@ -562,19 +598,20 @@ static SCANS: Semaphore = Semaphore::const_new(2);
 const ROWS_AHEAD: usize = 64;
 
 /// What `pick` makes of each record in a collection that isn't sealed and
-/// that no merge hides, or of those in `ids`. With `holding`, a record whose data lacks that
-/// text is passed over before it is parsed. The decrypting runs on a
-/// blocking thread.
+/// that no merge hides, or of those in `ids`, with its links followed. With
+/// `holding`, a record whose data has none of those texts is passed over
+/// before it is parsed. The decrypting runs on a blocking thread.
 pub(crate) async fn scan<T: Send + 'static>(
     conn: &mut PgConnection,
     records: &Records,
     ids: Option<&[Uuid]>,
-    holding: Option<String>,
+    holding: Option<Vec<String>>,
     mut pick: impl FnMut(Opened) -> Option<T> + Send + 'static,
 ) -> Result<Vec<T>, ApiError> {
     let place = SCANS.acquire().await.ok();
     let (sender, mut read) = mpsc::channel::<PgRow>(ROWS_AHEAD);
     let at_rest = records.at_rest.clone();
+    let merges = records.merges.clone();
     let scanning = tokio::task::spawn_blocking(move || {
         let _place = place;
         let mut found = Vec::new();
@@ -582,14 +619,17 @@ pub(crate) async fn scan<T: Send + 'static>(
             let id: Uuid = row.try_get("id")?;
             let stored: String = row.try_get("data")?;
             let clear = clear_text(id, &stored, &at_rest)?;
-            if holding.as_ref().is_some_and(|text| !clear.contains(text)) {
+            let holds = |texts: &Vec<String>| texts.iter().any(|text| clear.contains(text));
+            if holding.as_ref().is_some_and(|texts| !holds(texts)) {
                 continue;
             }
+            let mut data = json_of(id, &clear)?;
+            merges.follow(&id.to_string(), &mut data);
             found.extend(pick(Opened {
                 id,
                 updated_at: row.try_get("updated_at")?,
                 untrusted: row.try_get("untrusted")?,
-                data: json_of(id, &clear)?,
+                data,
             }));
         }
         Ok(found)
@@ -1227,12 +1267,7 @@ async fn update(
         .await?
     } else {
         let before = record.payload(records)?;
-        let mut payload = match &before {
-            Value::Object(map) => map.clone(),
-            _ => Map::new(),
-        };
-        payload.extend(data(&params)?);
-        payload.retain(|_, v| !v.is_null());
+        let payload = record.changed(records, &before, data(&params)?);
         save(&mut tx, records, &mut changes, record, &before, payload).await?
     };
     let record = retag(&mut tx, records, &mut changes, record, names).await?;

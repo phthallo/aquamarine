@@ -44,6 +44,7 @@ use super::{context, existing_records, runs, toolbox};
 use crate::auth::{self, ALL_SCOPES, Account, Grant, READ_SCOPES, Session, User};
 use crate::changes::{self, Maker};
 use crate::key_ring::KeySource;
+use crate::routes::identity::standing;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::Ws;
@@ -903,7 +904,8 @@ async fn find_record(
     record_type: &str,
     id: &str,
 ) -> Result<Value, ApiError> {
-    let id = workspace::find_id(conn, table, caller.account.id, id).await?;
+    let merges = standing(conn, caller.account.id).await?;
+    let id = workspace::find_id(conn, table, caller.account.id, merges.kept(id)).await?;
     let record = workspace::one(conn, &caller.ws(), record_type, id).await?;
     if record_type != "Page" {
         return Ok(record);

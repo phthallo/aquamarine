@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::{calendar, sealed, tasks};
+use super::{calendar, identity, sealed, tasks};
 use crate::auth::{Account, Controller, Ctx, Rule, token_digest};
 use crate::params::Params;
 use crate::{ApiError, AppState, preferences, recurrence, site, time, token};
@@ -332,6 +332,11 @@ async fn task_events(
         .iter()
         .map(tasks::Stored::from)
         .collect::<Result<Vec<_>, _>>()?;
+    let merges = identity::standing(conn, account.id).await?;
+    let filter = &TaskFilter {
+        project_id: merges.kept(&filter.project_id).to_string(),
+        ..filter.clone()
+    };
     let ws = tasks::Ws::new(account, zone);
     let shared: i64 = sqlx::query_scalar("SELECT count(*) FROM memberships WHERE account_id = $1")
         .bind(account.id)

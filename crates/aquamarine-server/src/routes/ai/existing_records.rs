@@ -13,7 +13,7 @@ use super::extension_tools::Declared;
 use super::toolbox::quoted;
 use super::workspace::people_pages;
 use crate::routes::extension_records::contains;
-use crate::routes::identity::RECORD_SHOWN;
+use crate::routes::identity::{RECORD_SHOWN, standing};
 use crate::routes::tasks::fold;
 use crate::{ApiError, encryption, params};
 
@@ -143,7 +143,7 @@ pub(super) async fn proposed(
     user: Uuid,
     tool: &str,
 ) -> Result<Vec<Proposed>, ApiError> {
-    Ok(sqlx::query_as(
+    let mut found: Vec<Proposed> = sqlx::query_as(
         "SELECT a.id, a.arguments, a.summary, a.ai_run_id AS run, \
          r.conversation_id AS conversation, r.workflow_id AS workflow FROM ai_actions a \
          LEFT JOIN ai_runs r ON r.id = a.ai_run_id WHERE a.account_id = $1 AND a.user_id = $2 \
@@ -154,7 +154,14 @@ pub(super) async fn proposed(
     .bind(user)
     .bind(tool)
     .fetch_all(&mut *conn)
-    .await?)
+    .await?;
+    if !found.is_empty() {
+        let merges = standing(conn, account).await?;
+        for change in &mut found {
+            merges.follow("", &mut change.arguments);
+        }
+    }
+    Ok(found)
 }
 
 /// What an add does when the same one waits for the member.
@@ -180,7 +187,7 @@ pub(super) async fn waiting(
     if !compared(declared) {
         return Ok(Waiting::Replace(earlier));
     }
-    let new = Value::Object(args.clone());
+    let new = followed(conn, account, args).await?;
     for change in proposed(conn, account, user, &declared.name).await? {
         if Some(change.id) == corrected
             || likeness(declared, &change.arguments, &new) != Some(Likeness::Same)
@@ -214,6 +221,7 @@ pub(super) async fn find(
     if !compared(declared) {
         return Ok(None);
     }
+    let args = &followed(conn, account, args).await?;
     let collection = declared.collection();
     let of = (declared.install.extension_id.as_str(), collection.as_str());
     let saved = readable(conn, account, of, None).await?;
@@ -250,17 +258,16 @@ fn suggested<'a>(
     kind: Kind,
     saved: &'a [(Uuid, Value)],
     entities: &[(Uuid, Value)],
-    args: &Map<String, Value>,
+    new: &Value,
 ) -> Option<(Shared, &'a (Uuid, Value))> {
-    let new = Value::Object(args.clone());
     let ignored = match kind {
         Kind::Person => {
-            let people = saved.iter().map(|(_, data)| data).chain([&new]);
+            let people = saved.iter().map(|(_, data)| data).chain([new]);
             identity::shared_addresses(people, entities.iter().map(|(_, data)| data))
         }
         Kind::Entity => HashSet::new(),
     };
-    let new = Record { id: "", data: &new };
+    let new = Record { id: "", data: new };
     let mut found = saved.iter().filter_map(|record| {
         let id = record.0.to_string();
         let data = &record.1;
@@ -292,6 +299,7 @@ pub(super) async fn added_since(
     if !compared(declared) {
         return Ok(None);
     }
+    let args = &followed(conn, account, args).await?;
     let collection = declared.collection();
     let of = (declared.install.extension_id.as_str(), collection.as_str());
     let mut saved = readable(conn, account, of, None).await?;
@@ -319,16 +327,15 @@ pub(super) async fn added_since(
 fn best(
     declared: &Declared,
     saved: &[(Uuid, Value)],
-    args: &Map<String, Value>,
+    new: &Value,
     wanted: Likeness,
 ) -> Option<Existing> {
-    let new = Value::Object(args.clone());
     let mut alike = saved
         .iter()
-        .filter(|(_, data)| likeness(declared, data, &new) == Some(wanted));
+        .filter(|(_, data)| likeness(declared, data, new) == Some(wanted));
     let own = |data: &Value| title(data).map(squashed);
     // One of that very name before one that only goes by it.
-    let named = alike.clone().find(|(_, data)| own(data) == own(&new));
+    let named = alike.clone().find(|(_, data)| own(data) == own(new));
     let (id, data) = named.or_else(|| alike.next())?;
     Some(existing(declared, *id, data))
 }
@@ -358,9 +365,20 @@ fn likeness(declared: &Declared, a: &Value, b: &Value) -> Option<Likeness> {
     }
 }
 
+/// What a call to an add tool sends, with its links followed as those of the
+/// saved records are.
+async fn followed(
+    conn: &mut PgConnection,
+    account: Uuid,
+    args: &Map<String, Value>,
+) -> Result<Value, sqlx::Error> {
+    let mut args = Value::Object(args.clone());
+    standing(conn, account).await?.follow("", &mut args);
+    Ok(args)
+}
+
 /// The records of a collection the server can read and no merge hides, oldest
-/// first; with
-/// `since`, those saved from then on.
+/// first, with their links followed; with `since`, those saved from then on.
 pub(super) async fn readable(
     conn: &mut PgConnection,
     account: Uuid,
@@ -378,12 +396,15 @@ pub(super) async fn readable(
     .bind(since)
     .fetch_all(&mut *conn)
     .await?;
+    let merges = standing(conn, account).await?;
     let key = encryption::key()?;
     Ok(rows
         .into_iter()
         .filter_map(|(id, data)| {
             let clear = key.decrypt(&data?).ok()?;
-            Some((id, serde_json::from_str(&clear).ok()?))
+            let mut data = serde_json::from_str(&clear).ok()?;
+            merges.follow(&id.to_string(), &mut data);
+            Some((id, data))
         })
         .collect())
 }

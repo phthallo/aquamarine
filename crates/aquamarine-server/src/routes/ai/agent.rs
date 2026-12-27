@@ -55,7 +55,7 @@ use crate::auth::Account;
 use crate::params;
 use crate::preferences;
 use crate::queue::{self, Failure, GaveUp, Job, boxed};
-use crate::routes::identity::PROJECT_SHOWN;
+use crate::routes::identity::{PROJECT_SHOWN, kept_id, standing};
 use crate::routes::tasks::Ws;
 use crate::routes::web_read::marked_untrusted;
 use crate::routes::{about, journal_runs, workflow_keys, workflows};
@@ -6521,18 +6521,22 @@ fn context_ids(context: &Map<String, Value>, key: &str) -> Vec<Uuid> {
 async fn context_projects(
     conn: &mut PgConnection,
     account: Uuid,
-    ids: &[Uuid],
+    mut ids: Vec<Uuid>,
 ) -> Result<Vec<Value>, sqlx::Error> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
+    let merges = standing(conn, account).await?;
+    let mut seen = HashSet::new();
+    ids = ids.into_iter().map(|id| kept_id(&merges, id)).collect();
+    ids.retain(|id| seen.insert(*id));
     let rows: Vec<(Uuid, String, i64)> = sqlx::query_as(
         "SELECT p.id, p.name, (SELECT count(*) FROM tasks t WHERE t.account_id = p.account_id \
          AND t.project_id = p.id AND t.status NOT IN ('done', 'wont_do')) \
          FROM projects p WHERE p.account_id = $1 AND p.id = ANY($2)",
     )
     .bind(account)
-    .bind(ids)
+    .bind(&ids)
     .fetch_all(&mut *conn)
     .await?;
     Ok(ids
@@ -6567,11 +6571,13 @@ async fn context_extension_records(
     context: &Map<String, Value>,
 ) -> Result<Vec<Value>, Stop> {
     let labels = context.get("labels").and_then(Value::as_object);
-    let mut out = Vec::new();
-    for reference in workspace::array(context.get("records"))
-        .iter()
-        .take(CONTEXT_RECORDS)
-    {
+    let sent = workspace::array(context.get("records"));
+    if sent.is_empty() {
+        return Ok(Vec::new());
+    }
+    let merges = standing(conn, ws.account_id).await?;
+    let mut out: Vec<Value> = Vec::new();
+    for reference in sent.iter().take(CONTEXT_RECORDS) {
         let Some(reference) = reference.as_str() else {
             continue;
         };
@@ -6591,8 +6597,13 @@ async fn context_extension_records(
         if !install.collection_names().iter().any(|c| *c == collection) {
             continue;
         }
+        let id = merges.kept(id);
+        let kept = format!("{extension}/{collection}/{id}");
+        if out.iter().any(|entry| entry["ref"] == kept) {
+            continue;
+        }
         let mut entry = json!({
-            "ref": reference,
+            "ref": kept,
             "extension": &install.name,
             "collection": collection,
             "id": id,
@@ -6681,7 +6692,8 @@ async fn context_records(
             records.insert(name.into(), Value::Array(values));
         }
     }
-    let projects = context_projects(conn, account, &context_ids(context, "project_ids")).await?;
+    let projects = context_ids(context, "project_ids");
+    let projects = context_projects(conn, account, projects).await?;
     if !projects.is_empty() {
         records.insert("selected_projects".into(), Value::Array(projects));
     }

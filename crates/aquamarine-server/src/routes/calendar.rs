@@ -7,6 +7,9 @@
 //! token that carries the calendar events key, which also seals what it
 //! writes; any other request sees blanks and the ciphertext, and may send a
 //! ciphertext a device sealed in place of the text fields.
+use std::collections::HashMap;
+
+use aquamarine_core::recurrence::Freq;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::get;
@@ -20,10 +23,10 @@ use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 use super::extensions::routable;
-use super::pages::{base_updated_at, changed_since, like_escape, locked};
-use super::records::EVENT_COLUMNS as COLUMNS;
+use super::pages::{base_updated_at, changed_since, locked};
+use super::records::{EVENT_COLUMNS as COLUMNS, follow_event};
 use super::tasks::{self, Ws};
-use super::{client_ids, sealed};
+use super::{client_ids, identity, sealed};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::Changes;
 use crate::integrations::google;
@@ -532,6 +535,31 @@ struct LinkParams {
     record_id: Patch<String>,
 }
 
+impl Event {
+    /// Puts the links that the writer left as they read them back as `before`
+    /// has them stored (`Merges::unfollow`).
+    async fn keep_links(
+        &mut self,
+        conn: &mut PgConnection,
+        account: Uuid,
+        before: &Event,
+    ) -> Result<(), sqlx::Error> {
+        if self.record_refs == before.record_refs && self.record_id == before.record_id {
+            return Ok(());
+        }
+        let merges = identity::standing(conn, account).await?;
+        let mut refs = self.ref_list();
+        identity::unfollow_refs(&merges, &before.ref_list(), &mut refs);
+        self.record_refs = refs.join(",");
+        if let (Some(now), Some(was)) = (&self.record_id, &before.record_id)
+            && now == merges.kept(was)
+        {
+            self.record_id.clone_from(&before.record_id);
+        }
+        Ok(())
+    }
+}
+
 /// Skipped dates as a list, or joined with commas.
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -807,6 +835,7 @@ async fn write(
 
 async fn serialize_all(
     conn: &mut PgConnection,
+    account: Uuid,
     events: &[Event],
     zone: Tz,
 ) -> Result<Vec<Value>, sqlx::Error> {
@@ -816,14 +845,17 @@ async fn serialize_all(
     feed_ids.sort_unstable();
     feed_ids.dedup();
     let feeds = crate::integrations::feeds::labels(conn, &feed_ids).await?;
+    let merges = identity::standing(conn, account).await?;
     Ok(events
         .iter()
         .map(|e| {
-            e.json(
+            let mut event = e.json(
                 zone,
                 names.get(&e.id).cloned().unwrap_or_default(),
                 e.feed_id.and_then(|id| feeds.get(&id)),
-            )
+            );
+            follow_event(&merges, &mut event);
+            event
         })
         .collect())
 }
@@ -832,12 +864,13 @@ async fn serialize_all(
 /// workspace sends its events to Google Calendar.
 async fn answer_all(
     conn: &mut PgConnection,
+    account: Uuid,
     events: &[Event],
     zone: Tz,
 ) -> Result<Vec<Value>, sqlx::Error> {
     let ids: Vec<Uuid> = events.iter().map(|e| e.id).collect();
     let states = google::events::states(conn, &ids).await?;
-    let mut out = serialize_all(conn, events, zone).await?;
+    let mut out = serialize_all(conn, account, events, zone).await?;
     for (value, id) in out.iter_mut().zip(&ids) {
         if let Some(state) = states.get(id) {
             value["google_sync"] = json!(state);
@@ -846,16 +879,28 @@ async fn answer_all(
     Ok(out)
 }
 
-async fn answer(conn: &mut PgConnection, event: &Event, zone: Tz) -> Result<Value, sqlx::Error> {
-    Ok(answer_all(conn, std::slice::from_ref(event), zone)
+async fn answer(
+    conn: &mut PgConnection,
+    account: Uuid,
+    event: &Event,
+    zone: Tz,
+) -> Result<Value, sqlx::Error> {
+    Ok(answer_all(conn, account, std::slice::from_ref(event), zone)
         .await?
         .remove(0))
 }
 
-async fn serialize(conn: &mut PgConnection, event: &Event, zone: Tz) -> Result<Value, sqlx::Error> {
-    Ok(serialize_all(conn, std::slice::from_ref(event), zone)
-        .await?
-        .remove(0))
+async fn serialize(
+    conn: &mut PgConnection,
+    account: Uuid,
+    event: &Event,
+    zone: Tz,
+) -> Result<Value, sqlx::Error> {
+    Ok(
+        serialize_all(conn, account, std::slice::from_ref(event), zone)
+            .await?
+            .remove(0),
+    )
 }
 
 fn events(rows: &[PgRow]) -> Result<Vec<Event>, sqlx::Error> {
@@ -878,7 +923,7 @@ pub(crate) async fn webhook_record(
     else {
         return Ok(None);
     };
-    let event = serialize(conn, &Event::from_row(&row)?, Tz::UTC).await?;
+    let event = serialize(conn, account, &Event::from_row(&row)?, Tz::UTC).await?;
     Ok(Some(event.to_string()))
 }
 
@@ -976,15 +1021,22 @@ async fn index(
     let p: IndexParams = params.parse()?;
     let mut conn = state.pool.acquire().await?;
     let extension = token_extension(&ctx).or_else(|| params::filled(p.extension_id));
+    let merges = identity::standing(&mut conn, account).await?;
+    let shown = shown(&mut conn, account, "id").await?;
     let found = if let Some(extension) = extension {
+        // Those of one record are all listed, so that its extension can change
+        // or delete each: the record's own first.
+        let of = params::filled(p.record_id).map(|id| merges.group(&id));
+        let shown = if of.is_some() { "" } else { &shown };
         sqlx::query(&format!(
             "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 AND extension_id = $2 \
-             AND ($3::text IS NULL OR record_id = $3) AND ($4::uuid IS NULL OR id = $4) \
-             ORDER BY starts_at DESC LIMIT {LIMIT}"
+             AND ($3::text[] IS NULL OR record_id = ANY($3)) AND ($4::uuid IS NULL OR id = $4) \
+             {shown} ORDER BY record_id IS DISTINCT FROM ($3::text[])[1], starts_at DESC \
+             LIMIT {LIMIT}"
         ))
         .bind(account)
         .bind(extension)
-        .bind(params::filled(p.record_id))
+        .bind(of)
         .bind(uuid_text(p.id.as_deref().unwrap_or_default()))
         .fetch_all(&mut *conn)
         .await?
@@ -998,15 +1050,14 @@ async fn index(
         .fetch_all(&mut *conn)
         .await?
     } else if let Some(reference) = params::filled(p.reference) {
-        let pattern = format!("%,{},%", like_escape(&reference));
         sqlx::query(&format!(
             "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 \
              AND (ciphertext IS NULL OR ciphertext = '') \
-             AND (',' || record_refs || ',') LIKE $2 \
+             AND string_to_array(record_refs, ',') && $2::text[] {shown} \
              ORDER BY starts_at DESC LIMIT {LIMIT}"
         ))
         .bind(account)
-        .bind(pattern)
+        .bind(merges.links(&reference))
         .fetch_all(&mut *conn)
         .await?
     } else {
@@ -1028,6 +1079,7 @@ async fn index(
         sqlx::query(&format!(
             "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 AND id IN \
              (SELECT taggable_id FROM taggings WHERE tag_id = $2 AND taggable_type = 'CalendarEvent') \
+             {shown} \
              ORDER BY starts_at DESC LIMIT {LIMIT}"
         ))
         .bind(account)
@@ -1038,7 +1090,9 @@ async fn index(
     let mut found = events(&found)?;
     let keys = ring(&mut conn, &ctx).await?;
     found.iter_mut().for_each(|e| e.open(keys.as_ref()));
-    Ok(Json(answer_all(&mut conn, &found, ctx.zone).await?))
+    Ok(Json(
+        answer_all(&mut conn, account, &found, ctx.zone).await?,
+    ))
 }
 
 async fn show(
@@ -1050,7 +1104,9 @@ async fn show(
     let keys = ring(&mut conn, &ctx).await?;
     let mut event = find(&mut conn, &ctx, &id).await?;
     event.open(keys.as_ref());
-    Ok(Json(answer(&mut conn, &event, ctx.zone).await?))
+    Ok(Json(
+        answer(&mut conn, ctx.account.id, &event, ctx.zone).await?,
+    ))
 }
 
 /// `POST /calendar_events`: an event from Aquamarine, made as the token's
@@ -1076,7 +1132,7 @@ async fn create(
         event.open(keys.as_ref());
         return Ok((
             StatusCode::OK,
-            Json(answer(&mut tx, &event, ctx.zone).await?),
+            Json(answer(&mut tx, ctx.account.id, &event, ctx.zone).await?),
         ));
     }
     let mut event = Event::new();
@@ -1102,7 +1158,7 @@ async fn create(
     .await?;
     client_ids::keep_outside_from(&mut tx, "calendar_events", account, event.id, &params).await?;
     let events = changes.save(&mut tx).await?;
-    let body = answer(&mut tx, &event, ctx.zone).await?;
+    let body = answer(&mut tx, ctx.account.id, &event, ctx.zone).await?;
     tx.commit().await?;
     events.send(&state.pool);
     Ok((StatusCode::CREATED, Json(body)))
@@ -1124,7 +1180,7 @@ async fn update(
     before.writable()?;
     before.open(keys.as_ref());
     if base.is_some_and(|base| changed_since(before.updated_at, base)) {
-        let current = answer(&mut tx, &before, ctx.zone).await?;
+        let current = answer(&mut tx, ctx.account.id, &before, ctx.zone).await?;
         return Err(ApiError::with(
             StatusCode::CONFLICT,
             json!({
@@ -1139,6 +1195,7 @@ async fn update(
     if let Some(record) = link.record_id.sent() {
         event.record_id = params::filled(record);
     }
+    event.keep_links(&mut tx, account, &before).await?;
     let client_sealed = assign_sealed(&mut event, &params)?;
     let mut changes = Changes::new(account);
     let event = save(
@@ -1153,7 +1210,7 @@ async fn update(
     )
     .await?;
     let events = changes.save(&mut tx).await?;
-    let body = answer(&mut tx, &event, ctx.zone).await?;
+    let body = answer(&mut tx, ctx.account.id, &event, ctx.zone).await?;
     tx.commit().await?;
     events.send(&state.pool);
     Ok(Json(body))
@@ -1195,7 +1252,7 @@ pub(crate) async fn create_event(
         event.task_id = task_id;
     }
     let event = save(conn, changes, account, keys, None, event, false, tag_names).await?;
-    Ok(serialize(conn, &event, zone).await?)
+    Ok(serialize(conn, account, &event, zone).await?)
 }
 
 /// Event `id` as [`create_event`] answered it.
@@ -1206,7 +1263,7 @@ pub(crate) async fn created_event(
     id: Uuid,
 ) -> Result<Value, ApiError> {
     let event = find_in(conn, account, &id.to_string(), None, "").await?;
-    Ok(serialize(conn, &event, zone).await?)
+    Ok(serialize(conn, account, &event, zone).await?)
 }
 
 /// `McpWorkspace#create_sealed_event`: an event whose text the app sealed
@@ -1228,7 +1285,7 @@ pub(crate) async fn create_sealed_event(
     ]));
     assign_sealed(&mut event, &sealed)?;
     let event = save(conn, changes, account, None, None, event, true, tag_names).await?;
-    Ok(serialize(conn, &event, zone).await?)
+    Ok(serialize(conn, account, &event, zone).await?)
 }
 
 /// `account.calendar_events.find(id).update!(event_params)`, opening a
@@ -1247,6 +1304,7 @@ pub(crate) async fn update_event(
     before.open(keys);
     let mut event = before.clone();
     let tag_names = event.assign(params, zone)?;
+    event.keep_links(conn, account, &before).await?;
     let event = save(
         conn,
         changes,
@@ -1258,7 +1316,7 @@ pub(crate) async fn update_event(
         tag_names,
     )
     .await?;
-    Ok(serialize(conn, &event, zone).await?)
+    Ok(serialize(conn, account, &event, zone).await?)
 }
 
 /// The end of an event that moves to `starts` and keeps its length. An
@@ -1313,7 +1371,7 @@ pub(crate) async fn destroy_event(
     let mut event = find_in(conn, account, id, None, "FOR UPDATE").await?;
     event.writable()?;
     event.open(keys);
-    let body = serialize(conn, &event, zone).await?;
+    let body = serialize(conn, account, &event, zone).await?;
     delete(conn, changes, account, event.id).await?;
     Ok(body)
 }
@@ -1396,6 +1454,52 @@ async fn delete(
     Ok(())
 }
 
+/// SQL for a list of events, whose id is `column`, that leaves out what would
+/// show twice: an all-day yearly event, such as a birthday, that an extension
+/// made for a record that a merge hides, when it made one with the same rule
+/// for the kept record. When it made none for that one, those of one hidden record
+/// show. Empty without merges.
+pub(crate) async fn shown(
+    conn: &mut PgConnection,
+    account: Uuid,
+    column: &str,
+) -> Result<String, sqlx::Error> {
+    let merges = identity::standing(conn, account).await?;
+    if merges.is_empty() {
+        return Ok(String::new());
+    }
+    let mut made: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT id, record_id, recurrence FROM calendar_events WHERE account_id = $1 AND all_day \
+         AND recurrence IS NOT NULL AND extension_id IS NOT NULL AND record_id = ANY($2)",
+    )
+    .bind(account)
+    .bind(merges.ids().into_iter().collect::<Vec<_>>())
+    .fetch_all(conn)
+    .await?;
+    made.retain(|(.., rule)| {
+        recurrence::Rule::parse(rule).is_some_and(|rule| rule.freq == Freq::Yearly)
+    });
+    let mut first: HashMap<(&str, &str), (bool, &str)> = HashMap::new();
+    for (_, record, rule) in &made {
+        let kept = merges.kept(record);
+        let place = (record != kept, record.as_str());
+        let first = first.entry((kept, rule)).or_insert(place);
+        *first = place.min(*first);
+    }
+    let twice: Vec<String> = made
+        .iter()
+        .filter(|(_, record, rule)| first[&(merges.kept(record), rule.as_str())].1 != record)
+        .map(|(id, ..)| id.to_string())
+        .collect();
+    if twice.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(format!(
+        "AND {column} <> ALL('{{{}}}'::uuid[])",
+        twice.join(",")
+    ))
+}
+
 /// [`occurring_in`] `from..to` as the API answers it, at most `limit` events,
 /// opened with `keys`. Its times and days are in `zone`; an event without a
 /// zone is in `home`.
@@ -1416,7 +1520,7 @@ pub(crate) async fn occurring_json(
     let mut found = occurring_in(conn, account, span, home).await?;
     found.truncate(limit);
     found.iter_mut().for_each(|e| e.open(keys));
-    serialize_all(conn, &found, zone).await
+    serialize_all(conn, account, &found, zone).await
 }
 
 /// The record refs of the one timed event on at `at` that isn't a task's
@@ -1532,9 +1636,10 @@ async fn occurring_in(
     .bind(to)
     .fetch_all(&mut *conn)
     .await?;
+    let shown = shown(conn, account, "id").await?;
     let repeating = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 AND recurrence IS NOT NULL \
-         AND starts_at < $2"
+         AND starts_at < $2 {shown}"
     ))
     .bind(account)
     .bind(to)
@@ -1638,7 +1743,7 @@ async fn calendar(
     };
     let range = span((range_start, range_end));
     let range_events = occurring_in(&mut conn, ws.account_id, range, zone).await?;
-    let event_json = answer_all(&mut conn, &range_events, zone).await?;
+    let event_json = answer_all(&mut conn, ws.account_id, &range_events, zone).await?;
     let scheduled = sqlx::query(&format!(
         "SELECT {} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
          AND scheduled_at BETWEEN $2 AND $3 ORDER BY scheduled_at",
