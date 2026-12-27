@@ -119,8 +119,14 @@ async fn find_row(conn: &mut PgConnection, ws: &Ws, id: Uuid) -> Result<PgRow, A
         .ok_or_else(ApiError::not_found)
 }
 
-async fn find(conn: &mut PgConnection, ws: &Ws, id: &str) -> Result<Focus, ApiError> {
+/// Locked, because `save` writes what was read here back.
+async fn find_locked(conn: &mut PgConnection, ws: &Ws, id: &str) -> Result<Focus, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    sqlx::query("SELECT 1 FROM focus_sessions WHERE account_id = $1 AND id = $2 FOR UPDATE")
+        .bind(ws.account_id)
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
     Ok(from_row(&find_row(conn, ws, id).await?)?.0)
 }
 
@@ -477,14 +483,7 @@ async fn update(
 ) -> Result<Json<FocusSession>, ApiError> {
     let ws = Ws::new(&ctx.account, ctx.zone);
     let mut tx = state.pool.begin().await?;
-    if let Ok(uuid) = Uuid::parse_str(&id) {
-        sqlx::query("SELECT 1 FROM focus_sessions WHERE account_id = $1 AND id = $2 FOR UPDATE")
-            .bind(ws.account_id)
-            .bind(uuid)
-            .execute(&mut *tx)
-            .await?;
-    }
-    let mut focus = find(&mut tx, &ws, &id).await?;
+    let mut focus = find_locked(&mut tx, &ws, &id).await?;
     let mut changes = Changes::new(ws.account_id);
     let p: UpdateParams = params.parse()?;
     let expected = p
@@ -524,7 +523,7 @@ async fn finish(
 ) -> Result<Json<FocusSession>, ApiError> {
     let ws = Ws::new(&ctx.account, ctx.zone);
     let mut tx = state.pool.begin().await?;
-    let mut focus = find(&mut tx, &ws, &id).await?;
+    let mut focus = find_locked(&mut tx, &ws, &id).await?;
     let mut changes = Changes::new(ws.account_id);
     let p: FinishParams = params.parse()?;
     if focus.running() {
