@@ -35,6 +35,9 @@ export const VIEW_IDS: string[] = VIEWS.map((v) => v.id);
 
 export const isViewId = (id: unknown): id is ViewId => typeof id === "string" && VIEW_IDS.includes(id);
 
+// The views made of boxes that each say what a task in it is.
+export const BOX_VIEWS: string[] = ["matrix", "kanban", "grid", "planner", "skyline", "workload"] satisfies ViewId[];
+
 export type Patch = Partial<Task>;
 
 export interface ViewOptions {
@@ -65,6 +68,10 @@ export interface ViewOptions {
   filtered?: boolean;
   // The project the view is filtered to, which its rows leave out.
   project?: string | undefined;
+  // Tasks the AI proposes, each drawn by `drawProposed` in the box where the
+  // view would put it. For the views in BOX_VIEWS only.
+  proposed?: Task[];
+  drawProposed?: (id: string) => JSX.Element;
   // The view's element, such as for a selection (views/selection.tsx).
   ref?: (el: HTMLElement) => void;
 }
@@ -105,6 +112,10 @@ interface Ctx {
   // The list groups after Today show GROUP_CAP rows until opened.
   groupOpen: (group: string) => boolean;
   openGroup: (group: string) => void;
+  // The ids of the tasks the AI proposes, which are no tasks yet: they are
+  // not counted, dragged or put in order.
+  proposed: ReadonlySet<string>;
+  drawProposed?: ((id: string) => JSX.Element) | undefined;
   // Tasks just ticked, drawn done where they were.
   settling?: Map<string, Task>;
   rows?: RowCache;
@@ -156,6 +167,8 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
       cardNotice: props.cardNotice,
       pageTitle: props.pageTitle,
       onSource: props.onSource,
+      proposed: new Set(proposed().map((t) => t.id)),
+      drawProposed: props.drawProposed,
       filtered: !!props.filtered,
       project: props.project || undefined,
       task: (task) => props.tasks.find((t) => t.id === task),
@@ -170,6 +183,7 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
     };
   };
   const id = () => (isViewId(props.view) ? props.view : "list");
+  const proposed = () => (BOX_VIEWS.includes(id()) ? props.proposed ?? [] : []);
   // A task just ticked with the pointer keeps its place, struck through,
   // until the pointer leaves the view or SETTLE_MS pass, so the row after it
   // does not slide under the pointer and take a quick second click. A
@@ -207,7 +221,7 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
   const draw = () => {
     const had = document.activeElement;
     rows.pass++;
-    const out = RENDER[id()](roots(), { ...ctx(), onToggle: props.onToggle && toggle, settling: settling(), rows });
+    const out = RENDER[id()]([...roots(), ...proposed()], { ...ctx(), onToggle: props.onToggle && toggle, settling: settling(), rows });
     for (const [key, part] of rows.parts) if (part.pass !== rows.pass) { part.dispose(); rows.parts.delete(key); }
     let kept = false;
     for (const [key, row] of rows.rows) {
@@ -341,7 +355,7 @@ function workload(tasks: Task[], ctx: Ctx) {
   const buckets = [...WORKLOAD.map(([size]) => size), "Unsized"];
   return board(ctx, buckets.map((size, i) => {
     const cards = open.filter((t) => workloadBucket(t) === i);
-    const total = cards.reduce((sum, t) => sum + (t.duration_minutes || 0), 0);
+    const total = cards.filter((t) => !ctx.proposed.has(t.id)).reduce((sum, t) => sum + (t.duration_minutes || 0), 0);
     const head = <span>{size}<Show when={total}><small>{minutes(total)}</small></Show></span>;
     const sized = WORKLOAD[i] && (WORKLOAD[i][1] === Infinity ? 240 : WORKLOAD[i][1]);
     return column(head, cards, ctx, null, {}, () => (sized ? { duration_minutes: sized } : {}), { key: size });
@@ -427,9 +441,12 @@ type Order = (tasks: Task[]) => Task[];
 // task made here starts with. A column that takes drops takes new tasks
 // the same way unless told otherwise.
 function column(head: JSX.Element, cards: Task[], ctx: Ctx, patch: PatchFor | null, cardOptions?: CardOptions, add: (() => Patch) | null = patch && (() => patch({} as Task)), { fold, order, key }: ColumnOptions = {}) {
+  const all = cards;
+  cards = all.filter((t) => !ctx.proposed.has(t.id));
   const page = `column:${key ?? (typeof head === "string" ? head : "")}`;
   const shown = ctx.rowsShown(page, COLUMN_PAGE);
-  const nodes = !fold || fold.open ? cards.slice(0, shown).map((t) => card(t, ctx, cardOptions)) : [];
+  const after = cards[shown];
+  const nodes = !fold || fold.open ? all.slice(0, after && all.indexOf(after)).map((t) => (ctx.proposed.has(t.id) ? proposal(t.id, ctx) : card(t, ctx, cardOptions))) : [];
   return keep(ctx, page, { head, cards, nodes, shown, ctx, patch, add, fold, order }, (c) => {
     const addable = () => Boolean(c().ctx.onAdd && c().add);
     const title = () => <Show when={typeof c().head === "string" && (c().head as string)} fallback={c().head}>{(text) => <span>{text()}</span>}</Show>;
@@ -454,6 +471,8 @@ function column(head: JSX.Element, cards: Task[], ctx: Ctx, patch: PatchFor | nu
     );
   });
 }
+
+const proposal = (id: string, ctx: Ctx) => keep(ctx, `proposed:${id}`, ctx.drawProposed!, (draw) => <div class="ai-pending-group">{untrack(draw)(id)}</div>);
 
 // The rows of a group, column or day, put in order before a marker on each
 // change. Parts update one after another in no set order, so a row another
