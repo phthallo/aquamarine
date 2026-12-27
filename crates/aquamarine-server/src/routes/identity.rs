@@ -67,7 +67,7 @@ const COLLECTIONS: [(&str, &str); 2] = [("people", "people"), ("entities", "enti
 
 /// How many transactions a request gets when each ends in a deadlock: a task
 /// can join the old project after its tasks were locked.
-const TRIES: usize = 3;
+pub(super) const TRIES: usize = 3;
 
 const COLUMNS: &str = "id, record_type, from_id, into_id, data, task_ids, left_fields, \
     created_at, undone_at";
@@ -267,9 +267,11 @@ pub(crate) async fn separate(
     let account = changes.account();
     let group = group(conn, account, PROJECT, id).await?;
     lock(conn, account, PROJECT, &group).await?;
+    // A task that two of them moved goes back to where the last one found it.
     let ended: Vec<(Uuid, Vec<Uuid>)> = sqlx::query_as(
-        "DELETE FROM record_merges WHERE account_id = $1 AND record_type = $2 AND into_id = $3 \
-         AND undone_at IS NULL RETURNING from_id, task_ids",
+        "WITH ended AS (DELETE FROM record_merges WHERE account_id = $1 AND record_type = $2 \
+         AND into_id = $3 AND undone_at IS NULL RETURNING from_id, task_ids, created_at) \
+         SELECT from_id, task_ids FROM ended ORDER BY created_at DESC",
     )
     .bind(account)
     .bind(PROJECT)
@@ -399,7 +401,8 @@ struct Side {
     id: Uuid,
     /// The fields that a merge reads and writes.
     data: Value,
-    tags: Vec<String>,
+    /// By id: a new name for a tag is no edit of the record.
+    tags: Vec<Uuid>,
     untrusted: bool,
     archived: bool,
     project: Option<projects::Stored>,
@@ -448,12 +451,20 @@ async fn read(
     };
     let record = records::find(conn, records, Some(&id.to_string())).await?;
     let data = record.payload(records)?;
+    let tags = sqlx::query_scalar(
+        "SELECT tag_id FROM taggings WHERE taggable_type = $1 AND taggable_id = $2 \
+         ORDER BY created_at, id",
+    )
+    .bind(EXTENSION_RECORD)
+    .bind(id)
+    .fetch_all(conn)
+    .await?;
     Ok(Side {
         id,
         archived: data["archived"] == true,
         data,
         untrusted: record.untrusted,
-        tags: record.tags,
+        tags,
         project: None,
     })
 }
@@ -467,7 +478,7 @@ async fn write(
     place: &Place,
     side: &Side,
     changed: Map<String, Value>,
-    tags: Option<Vec<String>>,
+    tags: Option<Vec<Uuid>>,
 ) -> Result<(), ApiError> {
     if let Some(before) = &side.project {
         let mut project = before.clone();
@@ -488,16 +499,8 @@ async fn write(
     let mut data = side.data.as_object().cloned().unwrap_or_default();
     data.extend(changed);
     data.retain(|_, value| !value.is_null());
-    if let Some(names) = tags {
-        tags::set_names(
-            conn,
-            changes,
-            records.account_id,
-            EXTENSION_RECORD,
-            side.id,
-            &names,
-        )
-        .await?;
+    if let Some(tags) = tags {
+        tags::replace(conn, records.account_id, EXTENSION_RECORD, side.id, &tags).await?;
     }
     records::replace(conn, records, changes, side.id, &Value::Object(data)).await?;
     Ok(())
@@ -553,18 +556,25 @@ fn kept(before: &Value, after: &Value) -> Value {
     json!({ "before": before, "after": hash(after) })
 }
 
-fn sorted(names: &[String]) -> Value {
-    let mut names = names.to_vec();
-    names.sort();
-    json!(names)
+fn sorted(tags: &[Uuid]) -> Value {
+    let mut tags = tags.to_vec();
+    tags.sort();
+    json!(tags)
 }
 
-/// The tags of both, sorted.
-fn joined(names: &[String], more: &[String]) -> Vec<String> {
-    let mut names = [names, more].concat();
-    names.sort();
-    names.dedup();
-    names
+/// `tags`, then those of `more` that it lacks.
+fn joined(tags: &[Uuid], more: &[Uuid]) -> Vec<Uuid> {
+    let mut all = tags.to_vec();
+    all.extend(more.iter().filter(|tag| !tags.contains(tag)));
+    all
+}
+
+/// The ids in a list that [`sorted`] made.
+fn ids(value: &Value) -> Vec<Uuid> {
+    let items = value.as_array().into_iter().flatten();
+    items
+        .filter_map(|item| Uuid::parse_str(item.as_str()?).ok())
+        .collect()
 }
 
 /// Moves the tasks of project `from`, or those of `named` that are in it, to
@@ -816,10 +826,10 @@ async fn merge_once(
     for (field, value) in &changed {
         undo["fields"][field] = kept(&into.data[field], value);
     }
-    let names = joined(&into.tags, &from.tags);
-    let retagged = names.len() > into.tags.len();
+    let tags = joined(&into.tags, &from.tags);
+    let retagged = tags.len() > into.tags.len();
     if retagged {
-        undo["tags"] = kept(&sorted(&into.tags), &json!(names));
+        undo["tags"] = kept(&sorted(&into.tags), &sorted(&tags));
     }
 
     let mut changes = Changes::new(account);
@@ -833,15 +843,18 @@ async fn merge_once(
         &place,
         &into,
         changed,
-        retagged.then_some(names),
+        retagged.then_some(tags),
     )
     .await?;
     if from.untrusted {
         records::mark_untrusted(&mut tx, into.id).await?;
     }
+    // Undo finds the later merges by their time, and a clock can be set back.
     let made: Merge = sqlx::query_as(&format!(
         "INSERT INTO record_merges (account_id, record_type, from_id, into_id, data, task_ids, \
-         created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING {COLUMNS}"
+         created_at) VALUES ($1, $2, $3, $4, $5, $6, GREATEST($7, (SELECT max(created_at) \
+           + interval '1 microsecond' FROM record_merges \
+           WHERE account_id = $1 AND record_type = $2 AND into_id = $4))) RETURNING {COLUMNS}"
     ))
     .bind(account)
     .bind(record_type)
@@ -930,6 +943,7 @@ async fn undo_once(
     .bind(merge.created_at)
     .fetch_all(&mut *tx)
     .await?;
+    let outside = place.is_some() && read(&mut tx, account, &place, from).await?.untrusted;
     let mut later = Vec::new();
     for merge in &standing {
         later.push(Later {
@@ -971,12 +985,12 @@ async fn undo_once(
     let mut tags = None;
     if !was.is_null() {
         let join = |value: &Value, from: &Side| {
-            let names = joined(&strings(value), &from.tags);
-            (json!(names) != *value).then(|| json!(names))
+            let tags = sorted(&joined(&ids(value), &from.tags));
+            (tags != *value).then_some(tags)
         };
         let now = sorted(&side.tags);
         match without(was, &now, &mut later, |undo| &mut undo["tags"], join) {
-            Some(names) => tags = Some(strings(&names)),
+            Some(value) => tags = Some(ids(&value)),
             None => left.push("tags".into()),
         }
     }
@@ -990,14 +1004,20 @@ async fn undo_once(
 
     let mut changes = Changes::new(account);
     if place.is_none() {
-        let named = Some(merge.task_ids.as_slice());
-        move_tasks(&mut tx, &mut changes, (into, from), named).await?;
+        // A task that a later merge brought was elsewhere before that one.
+        let named: Vec<Uuid> = merge
+            .task_ids
+            .iter()
+            .filter(|task| !standing.iter().any(|later| later.task_ids.contains(task)))
+            .copied()
+            .collect();
+        move_tasks(&mut tx, &mut changes, (into, from), Some(&named)).await?;
         let elsewhere: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM tasks WHERE account_id = $1 AND id = ANY($2) \
              AND project_id IS DISTINCT FROM $3)",
         )
         .bind(account)
-        .bind(named)
+        .bind(&merge.task_ids)
         .bind(from)
         .fetch_one(&mut *tx)
         .await?;
@@ -1015,9 +1035,10 @@ async fn undo_once(
     .bind(&left)
     .fetch_one(&mut *tx)
     .await?;
-    // Outside text can still be in a field that is left, or from another
-    // record that is merged into this one.
-    if side.untrusted && undo["untrusted"] == false && left.is_empty() {
+    // The outside text of a record that is still merged into this one keeps
+    // the mark. So does any edit since the merge, which can have moved the text
+    // to another field.
+    if outside && undo["untrusted"] == false && !edited_since(&mut tx, account, from, into).await? {
         sqlx::query(
             "UPDATE extension_records SET untrusted = false WHERE id = $1 AND NOT EXISTS \
              (SELECT 1 FROM record_merges m JOIN extension_records r ON r.id = m.from_id \
@@ -1034,6 +1055,39 @@ async fn undo_once(
     changes.updated(record_type, from);
     changes.changed_fields(record_type, from, &["merged_into"]);
     commit(tx, changes, StatusCode::OK, undone).await
+}
+
+/// Whether `into` was edited after `from` was merged into it, by the change
+/// log. Another merge or its Undo is no edit: it logs `merged_into` of the
+/// record that it hides or shows in the same save. The log is kept for 90 days,
+/// and without the merge's own row the answer is yes.
+async fn edited_since(
+    conn: &mut PgConnection,
+    account: Uuid,
+    from: Uuid,
+    into: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let merged: Option<i64> = sqlx::query_scalar(
+        "SELECT max(id) FROM changes WHERE account_id = $1 AND record_id = $2 \
+         AND 'merged_into' = ANY(fields)",
+    )
+    .bind(account)
+    .bind(from)
+    .fetch_one(&mut *conn)
+    .await?;
+    let Some(merged) = merged else {
+        return Ok(true);
+    };
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM changes c WHERE account_id = $1 AND record_id = $2 \
+         AND id > $3 AND NOT EXISTS (SELECT 1 FROM changes m WHERE m.account_id = $1 \
+         AND m.created_at = c.created_at AND 'merged_into' = ANY(m.fields)))",
+    )
+    .bind(account)
+    .bind(into)
+    .bind(merged)
+    .fetch_one(conn)
+    .await
 }
 
 /// Notes that two records are not the same, or takes that back.

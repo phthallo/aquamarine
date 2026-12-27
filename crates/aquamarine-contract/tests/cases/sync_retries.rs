@@ -3780,12 +3780,19 @@ fn merged_project_deleted_there(env: &Env) -> Outcome {
     };
     let dig = task("Dig", &old)?;
     task("Sow", &kept)?;
+    let shed = project("Shed")?;
+    let rope = task("Rope", &old)?;
     let merge = |from: &str, into: &str| -> Outcome {
         let merge = json!({ "record_type": "Project", "from": from, "into": into });
         ws.post("/merges", merge)?.status(201)
     };
     merge(&plot, &old)?;
     merge(&old, &kept)?;
+    // Both merges into the kept project moved this one: the last had it from
+    // the shed.
+    ws.patch(&format!("/tasks/{rope}"), json!({ "project_id": shed }))?
+        .ok()?;
+    merge(&shed, &kept)?;
     let at = |name: &str| {
         services
             .held
@@ -3795,11 +3802,14 @@ fn merged_project_deleted_there(env: &Env) -> Outcome {
             .unwrap_or_default()
     };
     let (yard, garden) = (at("Yard"), at("Garden"));
-    let tasks = [at("Dig"), at("Sow")];
-    services.until("the move in Todoist", |held| {
-        held.items[tasks[0]].within == Some(garden.to_string())
-    })?;
+    let tasks = [at("Dig"), at("Rope"), at("Sow")];
     retry(env, &dig)?;
+    retry(env, &rope)?;
+    services.until("the moves in Todoist", |held| {
+        tasks
+            .iter()
+            .all(|task| held.items[*task].within == Some(garden.to_string()))
+    })?;
     pull(env, connection)?;
     services.set(|held| {
         held.edit(garden, |project| project.deleted = true);
@@ -3810,10 +3820,10 @@ fn merged_project_deleted_there(env: &Env) -> Outcome {
     for _ in 0..2 {
         pull(env, connection)?;
         let names = ws.get("/projects")?.pluck("", "name");
-        if names != [json!("Inbox"), json!("Yard")] {
+        if names != [json!("Inbox"), json!("Yard"), json!("Shed")] {
             return Err(format!("the projects are {names:?}"));
         }
-        projects_of(env, &ws, &["Dig in Yard", "Sow"])?;
+        projects_of(env, &ws, &["Dig in Yard", "Rope in Shed", "Sow"])?;
     }
     ws.get(&format!("/projects/{kept}"))?.status(404)?;
     let merges = ws.get("/merges")?;
@@ -3826,5 +3836,11 @@ fn merged_project_deleted_there(env: &Env) -> Outcome {
         held.edit(late, |item| item.within = Some(yard.to_string()));
     });
     pull(env, connection)?;
-    projects_of(env, &ws, &["Dig in Back yard", "Rake in Back yard", "Sow"])
+    let tasks = [
+        "Dig in Back yard",
+        "Rake in Back yard",
+        "Rope in Shed",
+        "Sow",
+    ];
+    projects_of(env, &ws, &tasks)
 }

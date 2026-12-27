@@ -2929,7 +2929,7 @@ writes answer 422.
 Locks: the tasks, then the projects or the extension records, each by id, then
 the change log, as `ai/actions.rs` (`lock_records`) does; the extension's
 install, which a re-key locks first, comes before the records. A deadlock is
-tried again twice and then answers 409.
+tried again twice and then answers 409, also in `POST` and `PATCH /tasks`.
 
 - [x] GET /api/v1/merges (`merges` that stand and `pairs` that are not the same, of projects and of installed extensions)
 - [x] POST /api/v1/merges (`record_type`, `from`, `into`; 201, or 200 with the merge when the two are merged already, in either direction; 422 with `field` when a list would be over its limit)
