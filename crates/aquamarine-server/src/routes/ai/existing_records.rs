@@ -67,8 +67,12 @@ fn compared(declared: &Declared) -> bool {
 /// Adds `separate` to the schema of an add tool that takes it.
 pub(super) fn offer_separate(declared: &Declared, schema: &mut Value) {
     if compared(declared) && !talk(declared) {
-        schema["properties"][SEPARATE] = json!({ "type": "boolean", "description": "Only after an answer named a record like this one, and this is a different one: true." });
+        schema["properties"][SEPARATE] = separate_schema();
     }
+}
+
+pub(super) fn separate_schema() -> Value {
+    json!({ "type": "boolean", "description": "Only after an answer named a record like this one, and this is a different one: true." })
 }
 
 /// Whether the call says that its record is a separate one.
@@ -198,10 +202,18 @@ pub(super) async fn waiting(
             && (change.conversation == Some(conversation)
                 || (workflow.is_some() && change.workflow == workflow));
         if !ours {
+            let of = (run, conversation);
+            let withheld = !super::agent::withheld_words(conn, account, of, &[change.id])
+                .await?
+                .is_empty();
+            let named = if withheld {
+                change.id.to_string()
+            } else {
+                change.summary
+            };
             return Ok(Waiting::Keep(format!(
-                "The change {} already waits for the user to accept it. Nothing changed; don't \
+                "The change {named} already waits for the user to accept it. Nothing changed; don't \
                  make it again. {}",
-                change.summary,
                 how_separate(talk(declared))
             )));
         }
