@@ -63,7 +63,7 @@ pub(super) fn definitions() -> [Value; 2] {
                             "properties": {
                                 "kind": { "type": "string", "enum": ["task", "event", "note", "person"] },
                                 "id": { "type": "string", "description": "The id a tool gave you" },
-                                "reason": { "type": "string", "maxLength": REASON_LIMIT, "description": "A few words on why it is in the list, when its title and date don't say, such as \"check-in due today\"" },
+                                "reason": { "type": "string", "maxLength": REASON_LIMIT, "description": "A few words on why it is in the list, when its title and date don't say, such as \"waits on the printer\". Never its day or time: the app shows them" },
                             },
                             "required": ["kind", "id"],
                         },
