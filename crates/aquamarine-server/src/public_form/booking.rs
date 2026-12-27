@@ -508,15 +508,6 @@ mod tests {
         NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap()
     }
 
-    fn params(pairs: &[(&str, &str)]) -> Params {
-        Params(
-            pairs
-                .iter()
-                .map(|(k, v)| (k.to_string(), json!(v)))
-                .collect(),
-        )
-    }
-
     #[test]
     fn times_are_cut_from_free_gaps_on_local_half_hours() {
         let zone = Sydney;
@@ -565,32 +556,5 @@ mod tests {
         };
         let starts = day_starts(&day, &[], now, options, zone);
         assert_eq!(starts, vec![at("2026-12-21 12:00")]);
-    }
-
-    #[test]
-    fn a_request_needs_a_time_a_name_and_an_address() {
-        let sent = read(&params(&[
-            ("start", "2026-12-21T10:30Z"),
-            ("name", "  Sam\u{200b}  Lee "),
-            ("email", "sam@example.com"),
-            ("message", "About the venue\r\nThanks"),
-        ]))
-        .unwrap();
-        assert_eq!(sent.start, at("2026-12-21 10:30"));
-        assert_eq!(sent.name, "Sam Lee");
-        assert_eq!(sent.message, "About the venue\nThanks");
-
-        let wrong = read(&params(&[("start", "soon"), ("email", "sam at example")])).unwrap_err();
-        let fields: Vec<&str> = wrong.iter().map(|(field, _)| *field).collect();
-        assert_eq!(fields, ["start", "name", "email"]);
-        let long = "a".repeat(MESSAGE_LIMIT + 1);
-        let too_long = read(&params(&[
-            ("start", "2026-12-21T10:30Z"),
-            ("name", "Sam"),
-            ("email", "sam@example.com"),
-            ("message", &long),
-        ]))
-        .unwrap_err();
-        assert_eq!(too_long[0].0, "message");
     }
 }

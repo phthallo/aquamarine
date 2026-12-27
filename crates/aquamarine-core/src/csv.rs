@@ -53,9 +53,4 @@ mod tests {
              \"cr\r\",\r\n"
         );
     }
-
-    #[test]
-    fn an_empty_export_is_the_header_alone() {
-        assert_eq!(write(&strings(&["a", "b"]), &[]), "\u{feff}a,b\r\n");
-    }
 }

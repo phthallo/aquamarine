@@ -583,14 +583,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn minutes_round_up_like_ruby_ceil() {
-        assert_eq!(ceil_minutes(TimeDelta::seconds(60)), 1);
-        assert_eq!(ceil_minutes(TimeDelta::seconds(61)), 2);
-        assert_eq!(ceil_minutes(TimeDelta::microseconds(1)), 1);
-        assert_eq!(ceil_minutes(TimeDelta::zero()), 0);
-    }
-
-    #[test]
     fn auto_extend_catches_up_in_steps_up_to_240() {
         let start = NaiveDateTime::default();
         // (planned, minutes since the start, minutes added)

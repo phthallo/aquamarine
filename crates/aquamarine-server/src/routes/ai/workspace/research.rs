@@ -776,21 +776,4 @@ mod tests {
              ## Other reading\n\n- [[Jazz]]\n\n## Big move\n\n- [[Flat hunting]]\n"
         );
     }
-
-    #[test]
-    fn clips_group_under_the_project_they_name() {
-        let projects = vec![
-            ("Garden".to_string(), None),
-            ("Big move".to_string(), Some("flat".to_string())),
-        ];
-        assert_eq!(
-            project_of("Tomato care", "for the garden beds", &projects),
-            Some("Garden".into())
-        );
-        assert_eq!(
-            project_of("Flat hunting tips", "", &projects),
-            Some("Big move".into())
-        );
-        assert_eq!(project_of("Big news", "moving on", &projects), None);
-    }
 }

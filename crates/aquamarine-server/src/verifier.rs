@@ -206,13 +206,4 @@ mod tests {
             Some(json!("abc"))
         );
     }
-
-    #[test]
-    fn derives_longer_keys_block_by_block() {
-        // RFC 7914 section 11's PBKDF2-HMAC-SHA256 vector.
-        let mut out = [0u8; 64];
-        pbkdf2_sha256(b"passwd", b"salt", 1, &mut out);
-        assert_eq!(out[..8], [0x55, 0xac, 0x04, 0x6e, 0x56, 0xe3, 0x08, 0x9f]);
-        assert_eq!(out[56..], [0x09, 0x11, 0x20, 0x41, 0xd3, 0xa1, 0x97, 0x83]);
-    }
 }

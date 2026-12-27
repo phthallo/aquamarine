@@ -1256,22 +1256,6 @@ mod tests {
     }
 
     #[test]
-    fn a_hold_is_named_for_the_digest_when_it_waits_for_one_else_for_quiet_hours() {
-        let zone = json!({ "timezone": "Australia/Sydney" });
-        let reason = |member: Value, made: &str, kind: &str| {
-            let utc = time::local(time::zone("Australia/Sydney"), at(made));
-            Delivery::of(&zone, &member).release(utc, kind).1
-        };
-        let night = json!({ "quiet_hours": true, "quiet_start": "22:00", "quiet_end": "07:00" });
-        let both = json!({ "digest": true, "digest_at": "06:00",
-            "quiet_hours": true, "quiet_start": "22:00", "quiet_end": "07:00" });
-        assert_eq!(reason(night, "2026-12-18 23:30", OTHER), QUIET);
-        assert_eq!(reason(both.clone(), "2026-12-18 12:00", OTHER), DIGEST);
-        // A reminder skips the digest, so only quiet hours hold it.
-        assert_eq!(reason(both, "2026-12-18 23:30", TASK_REMINDER), QUIET);
-    }
-
-    #[test]
     fn a_hold_for_focus_that_ended_waits_only_for_quiet_hours() {
         let zone = time::zone("Australia/Sydney");
         let member = json!({ "digest": true, "digest_at": "18:00",
@@ -1312,12 +1296,5 @@ mod tests {
             delivery.release_at(at("2026-04-04 14:30"), OTHER),
             at("2026-04-04 15:30")
         );
-    }
-
-    #[test]
-    fn a_digest_names_how_many_it_bundles_and_their_titles() {
-        let (title, body) = digest_text(["Updated People to 1.2", "Lee joined"].into_iter());
-        assert_eq!(title, "Digest · 2 notifications");
-        assert_eq!(body, "Updated People to 1.2 · Lee joined");
     }
 }

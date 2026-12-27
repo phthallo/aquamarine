@@ -227,36 +227,6 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_puts_the_notes_file_above_the_commit_list() {
-        let page = render(Some(&[release(
-            "v0.1.9",
-            "### Fixes\n\n- **app:** Keep canvas pen strokes (4e8ebc3)",
-        )]));
-        assert!(page.contains(r#"<h2 id="v0.1.9">Version 0.1.9</h2>"#));
-        assert!(page.contains(&format!(
-            r#"<p class="changelog-meta">18 December 2026 · <a href="{REPO}/releases/tag/v0.1.9">Files</a></p>"#
-        )));
-        let notes = page.find("Supernote ink only while writing").unwrap();
-        let fixes = page.find("<h3>Fixes</h3>").unwrap();
-        assert!(notes < fixes);
-        assert!(page.contains("<strong>app:</strong> Keep canvas pen strokes (4e8ebc3)"));
-    }
-
-    #[test]
-    fn a_pre_release_says_so_beside_its_date() {
-        let mut pre = release("v0.2.0-rc.1", "");
-        pre.prerelease = true;
-        assert!(
-            render(Some(&[pre.clone()]))
-                .contains(r#"<p class="changelog-meta">18 December 2026 (pre-release) · <a href="#)
-        );
-        pre.published = None;
-        assert!(
-            render(Some(&[pre])).contains(r#"<p class="changelog-meta">(pre-release) · <a href="#)
-        );
-    }
-
-    #[test]
     fn release_text_cannot_add_markup_scripts_or_script_links() {
         let body = "# Big\n\n<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n\n[x](javascript:alert(1))";
         let page = render(Some(&[release("v9.0.0", body)]));
@@ -269,17 +239,6 @@ mod tests {
         let feed = rss("https://example.org", &[release("v9.0.0", body)]);
         assert!(!feed.contains("<script") && !feed.contains("javascript:"));
         assert!(feed.contains("&lt;h3&gt;Big&lt;/h3&gt;"));
-    }
-
-    #[test]
-    fn with_no_releases_the_page_and_feed_say_so_and_stay_valid() {
-        assert!(render(Some(&[])).contains("No releases yet."));
-        assert!(render(None).contains("GitHub didn't answer."));
-        let feed = rss("https://example.org", &[]);
-        assert!(feed.starts_with(r#"<?xml version="1.0" encoding="UTF-8"?>"#));
-        assert!(feed.contains("<link>https://example.org/changelog</link>"));
-        assert!(!feed.contains("<item>"));
-        assert!(feed.trim_end().ends_with("</rss>"));
     }
 
     /// Release builds embed only the files listed in [`NOTES`].

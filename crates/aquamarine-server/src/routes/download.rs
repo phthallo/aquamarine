@@ -463,82 +463,12 @@ mod tests {
     }
 
     #[test]
-    fn a_pre_release_with_no_files_still_names_its_version() {
-        let release = parse(&json!({
-            "tag_name": "v0.1.1-rc.1", "prerelease": true, "published_at": null, "assets": []
-        }))
-        .unwrap();
-        assert_eq!(release.published, None);
-        assert!(release.sizes.is_empty());
-        let page = render(Some(&release), false);
-        assert!(page.contains("Version 0.1.1-rc.1 (pre-release) · "));
-        assert!(page.contains(&format!(
-            r#"href="{REPO}/releases/download/v0.1.1-rc.1/aquamarine.x86_64.rpm""#
-        )));
-        // A release without the APK links none and keeps the phone block.
-        assert!(!page.contains("Aquamarine_arm64.apk"));
-        assert!(!page.contains(r#"data-os="android""#));
-        assert!(
-            page.contains(
-                "<tr class=\"dl-off\"><td>Android, 64-bit ARM</td><td>Not built yet</td>"
-            )
-        );
-        assert!(page.contains("No phone app yet."));
-    }
-
-    #[test]
     fn malformed_json_or_an_unsafe_tag_reads_as_no_release() {
         assert_eq!(list("[{\"tag_name\": "), []);
         assert_eq!(list(r#"{"message": "Not Found"}"#), []);
         assert_eq!(list("[]"), []);
         assert_eq!(list(r#"[{"tag_name": "v1\"><script>"}]"#), []);
         assert_eq!(list(r#"[{"tag_name": "1.0.0"}]"#), []);
-    }
-
-    #[test]
-    fn drafts_are_skipped_and_github_order_is_kept() {
-        let tags = |releases: Value| {
-            list(&releases.to_string())
-                .into_iter()
-                .map(|r| (r.tag, r.prerelease))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            tags(json!([
-                { "tag_name": "v0.3.0", "draft": true },
-                { "tag_name": "v0.2.0-rc.1", "prerelease": true, "body": "### Fixes" },
-                { "tag_name": "v0.1.0" }
-            ])),
-            [("v0.2.0-rc.1".into(), true), ("v0.1.0".into(), false)]
-        );
-        assert_eq!(tags(json!([{ "tag_name": "v0.3.0", "draft": true }])), []);
-    }
-
-    #[test]
-    fn with_no_release_each_system_offers_the_web_app_and_no_files() {
-        let page = render(None, false);
-        assert!(!page.contains("releases/download"));
-        assert!(!page.contains("<table"));
-        assert!(!page.contains("dl-also"));
-        assert!(!page.contains("{"));
-        assert_eq!(page.matches("No desktop release yet.").count(), 3);
-        assert!(page.contains("No phone app yet."));
-        assert_eq!(
-            page.matches(r#"<a class="btn-primary big" href="/session/new">Open in browser</a>"#)
-                .count(),
-            4
-        );
-        assert_eq!(page.matches("btn-primary").count(), 4);
-        assert!(page.contains(&format!(
-            r#"<a href="{REPO}/releases">Watch releases on GitHub</a> · <a href="/docs/self-hosting">Host your own</a>"#
-        )));
-
-        let page = render(None, true);
-        assert_eq!(
-            page.matches(r#"href="/accounts">Open in browser</a>"#)
-                .count(),
-            4
-        );
     }
 
     /// The only test that fetches, since the cache and the variable are

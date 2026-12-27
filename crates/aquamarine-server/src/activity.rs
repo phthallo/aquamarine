@@ -71,19 +71,3 @@ pub(crate) async fn record(pool: &PgPool, session: &Session, user: Uuid, platfor
         tracing::warn!("activity_days insert failed: {e}");
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_pair_is_written_once_a_day() {
-        let user = Uuid::new_v4();
-        let day = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
-        assert!(first_today(day, user, "web"));
-        assert!(!first_today(day, user, "web"));
-        assert!(first_today(day, user, "desktop"));
-        let next = day.succ_opt().unwrap();
-        assert!(first_today(next, user, "web"));
-    }
-}

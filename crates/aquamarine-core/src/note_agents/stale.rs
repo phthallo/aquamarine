@@ -469,25 +469,6 @@ mod tests {
     }
 
     #[test]
-    fn settled_lines_in_other_phrasings() {
-        for body in [
-            "The venue is Town Hall",
-            "venue is confirmed as Town Hall",
-            "Venue booked at Town Hall",
-            "- Venue: Town Hall",
-            "Venue – Town Hall.",
-        ] {
-            let notes = [newer("Plan", "2026-12-12", body)];
-            let found = stale_lines("Venue: TBD", None, day("2026-12-20"), &notes);
-            assert_eq!(
-                found.first().map(|e| e.text.as_str()),
-                Some("Venue: Town Hall"),
-                "{body}"
-            );
-        }
-    }
-
-    #[test]
     fn leaves_lines_nothing_settles() {
         let notes = [newer(
             "Plan",

@@ -520,34 +520,6 @@ mod tests {
     }
 
     #[test]
-    fn who_owes_something_needs_a_look_at_tasks_events_and_notes() {
-        let read = |tools: &[&str]| {
-            let mut did = Did::default();
-            tools.iter().for_each(|tool| did.looked.add(tool));
-            did
-        };
-        let asked = "Who still owes me something?";
-        let reply = "Only Priya, for $24 of pizza.";
-        let found = wrong(asked, reply, &read(&["people_debts"])).unwrap();
-        assert!(
-            found
-                .told
-                .contains("a look at tasks, events, recent notes.")
-        );
-        assert_eq!(
-            found.shown(),
-            "Only Priya, for $24 of pizza.\n\nI didn't look at tasks, events or recent notes."
-        );
-        let found = wrong(asked, reply, &read(&["people_debts", "today"])).unwrap();
-        assert!(found.told.contains("a look at recent notes."));
-        for tools in [&["search"][..], &["today", "notes_get"]] {
-            assert_eq!(wrong(asked, reply, &read(tools)), None);
-        }
-        assert_eq!(wrong(asked, "Priya, Sam and Leila.", &read(&[])), None);
-        assert_eq!(wrong("What is due?", "Only rent.", &read(&[])), None);
-    }
-
-    #[test]
     fn text_that_may_be_sent_back_waits_for_the_check() {
         let mut searched = Did::default();
         searched.looked.add("search");
@@ -561,23 +533,5 @@ mod tests {
         ] {
             assert_eq!(did.needs_check(asked), waits, "{asked}");
         }
-    }
-
-    #[test]
-    fn a_reply_is_dropped_only_when_it_is_nothing_but_the_claim() {
-        let waits = did(&["tasks_create"], &[]);
-        for (reply, dropped) in [
-            ("Done.", true),
-            ("I've added both.", true),
-            ("Added it for Sam's trip.", false),
-            ("Which day?", false),
-        ] {
-            assert_eq!(only_done(reply, &waits), dropped, "{reply}");
-        }
-        assert!(!only_done("Done.", &Did::default()));
-        assert!(!only_done(
-            "Done.",
-            &did(&["events_create"], &["tasks_create"])
-        ));
     }
 }

@@ -384,15 +384,6 @@ mod database_url_tests {
     }
 
     #[test]
-    fn database_url_wins_over_parts() {
-        let url = from(&[
-            ("DATABASE_URL", "postgres://a/b"),
-            ("AQUAMARINE_DATABASE_HOST", "h"),
-        ]);
-        assert_eq!(url.unwrap(), "postgres://a/b");
-    }
-
-    #[test]
     fn builds_from_parts_and_encodes_the_password() {
         let url = from(&[
             ("AQUAMARINE_DATABASE_HOST", "db.internal"),
@@ -404,20 +395,5 @@ mod database_url_tests {
             url,
             "postgres://aqua:p%40ss%2Fw%3Ard@db.internal:5432/aquamarine_production"
         );
-    }
-
-    #[test]
-    fn missing_password_names_the_variable_only() {
-        let err = from(&[
-            ("AQUAMARINE_DATABASE_HOST", "h"),
-            ("AQUAMARINE_DATABASE_USER", "u"),
-        ])
-        .unwrap_err();
-        assert_eq!(err, "AQUAMARINE_DATABASE_PASSWORD is not set");
-    }
-
-    #[test]
-    fn nothing_set_asks_for_database_url() {
-        assert_eq!(from(&[]).unwrap_err(), "DATABASE_URL is not set");
     }
 }

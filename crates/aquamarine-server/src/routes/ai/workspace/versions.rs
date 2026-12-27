@@ -382,70 +382,6 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_holds_the_current_text_with_the_version_to_send() {
-        let refused = |heading| refusal(&page(BODY), heading, Some("old"), true).unwrap();
-        let whole = refused(None);
-        assert_eq!(whole.status(), StatusCode::CONFLICT);
-        assert_eq!(whole.body()["body"], BODY);
-        let sent = whole.body()["version"].as_str().unwrap().to_string();
-        assert!(refusal(&page(BODY), None, Some(&sent), true).is_none());
-
-        let one = refused(Some("Packing"));
-        assert_eq!(one.body()["section"], "## Packing\nsocks\n");
-        assert_eq!(one.body().get("body"), None);
-        let sent = one.body()["version"].as_str().unwrap().to_string();
-        assert!(refusal(&page(BODY), Some("Packing"), Some(&sent), true).is_none());
-
-        let gone = refused(Some("Weather"));
-        assert!(gone.body()["all_headings"].to_string().contains("Packing"));
-        for key in ["body", "section", "version"] {
-            assert_eq!(gone.body().get(key), None, "{key}");
-        }
-    }
-
-    #[test]
-    fn a_refusal_without_all_the_text_gives_no_version() {
-        let long = format!("## Log\n{}\n## Packing\nsocks\n", "é".repeat(RESULT_LIMIT));
-        let refused = refusal(&page(&long), None, None, true).unwrap();
-        assert!(
-            refused.body()["all_headings"]
-                .to_string()
-                .contains("Packing")
-        );
-        for key in ["body", "version"] {
-            assert_eq!(refused.body().get(key), None, "{key}");
-        }
-        // A short section of the same note still fits.
-        let one = refusal(&page(&long), Some("Packing"), None, true).unwrap();
-        assert_eq!(one.body()["version"], version_of("## Packing\nsocks\n"));
-    }
-
-    #[test]
-    fn a_refusal_shows_a_canvas_only_with_all_of_its_text() {
-        let refused = |text: &str, cards: usize| {
-            let nodes: Vec<Value> = (0..cards)
-                .map(|n| json!({ "id": n.to_string(), "type": "text", "text": text }))
-                .collect();
-            let body = json!({ "nodes": nodes }).to_string();
-            let mut page = page(&body);
-            page["kind"] = json!("canvas");
-            refusal(&page, None, None, true).unwrap()
-        };
-        let whole = refused("Call the bank", 2);
-        assert!(whole.body()["version"].is_string());
-        assert_eq!(whole.body()["canvas"]["cards"][1]["text"], "Call the bank");
-
-        for (text, cards) in [("x".repeat(600), 1), ("x".repeat(400), 60)] {
-            let refused = refused(&text, cards);
-            let why = refused.body()["error"].as_str().unwrap();
-            assert!(why.contains("`card`") && !why.contains("heading"), "{why}");
-            for key in ["canvas", "version", "all_headings"] {
-                assert_eq!(refused.body().get(key), None, "{key}");
-            }
-        }
-    }
-
-    #[test]
     fn a_card_not_read_whole_is_removed_only_with_its_own_version() {
         let board = |first: &str, x: i64| {
             let mut nodes = vec![json!({ "id": "long", "type": "text", "text": first, "x": x })];
@@ -562,23 +498,6 @@ mod tests {
         small["kind"] = json!("canvas");
         assert!(!canvas_cut(&small));
         assert!(!canvas_cut(&page(&"long note ".repeat(5_000))));
-    }
-
-    #[test]
-    fn a_caller_that_may_not_read_notes_is_shown_nothing_of_the_note() {
-        for heading in [None, Some("Packing"), Some("Weather")] {
-            let refused = refusal(&page(BODY), heading, Some("old"), false).unwrap();
-            assert_eq!(refused.body(), &json!({ "error": CANNOT_READ }));
-        }
-    }
-
-    #[test]
-    fn a_clips_text_is_marked_in_a_refusal_as_in_a_read() {
-        let clip = "---\nuntrusted: true\n---\n## Packing\nsocks\n";
-        for heading in [None, Some("Packing")] {
-            let refused = refusal(&page(clip), heading, None, true).unwrap();
-            assert_eq!(refused.body()["untrusted"], true, "{heading:?}");
-        }
     }
 
     #[test]

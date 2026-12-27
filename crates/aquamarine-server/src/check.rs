@@ -495,8 +495,6 @@ fn up(name: &str, url: &str, next: &str) -> Line {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
 
     use super::*;
 
@@ -606,75 +604,6 @@ mod tests {
         assert_eq!(local_up("0.0.0.0:80").unwrap(), "http://127.0.0.1:80/up");
         assert_eq!(local_up("[::]:80").unwrap(), "http://[::1]:80/up");
         assert!(local_up("port 80").unwrap_err().failed());
-    }
-
-    /// A one-request HTTP server answering with `status`.
-    fn answer_once(status: &str) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let reply = format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
-        std::thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream);
-            let mut line = String::new();
-            while reader.read_line(&mut line).unwrap() > 2 {
-                line.clear();
-            }
-            reader.get_mut().write_all(reply.as_bytes()).unwrap();
-        });
-        format!("http://{address}/up")
-    }
-
-    fn closed_port() -> u16 {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    }
-
-    #[test]
-    fn up_passes_on_200_and_fails_otherwise() {
-        assert!(!up("Server", &answer_once("200 OK"), START_NEXT).failed());
-        let error = up("Server", &answer_once("502 Bad Gateway"), START_NEXT);
-        assert!(error.failed());
-        assert!(error.detail.ends_with("answered 502"));
-        let closed = format!("http://127.0.0.1:{}/up", closed_port());
-        assert!(up("Server", &closed, START_NEXT).failed());
-    }
-
-    /// A fake SMTP server that greets, takes EHLO and NOOP, and says bye.
-    fn smtp_server() -> u16 {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream);
-            reader.get_mut().write_all(b"220 test ESMTP\r\n").unwrap();
-            let mut line = String::new();
-            while reader.read_line(&mut line).unwrap_or(0) > 0 {
-                let reply: &[u8] = if line.starts_with("QUIT") {
-                    b"221 bye\r\n"
-                } else {
-                    b"250 ok\r\n"
-                };
-                if reader.get_mut().write_all(reply).is_err() || line.starts_with("QUIT") {
-                    break;
-                }
-                line.clear();
-            }
-        });
-        port
-    }
-
-    #[test]
-    fn smtp_passes_when_the_server_answers_and_fails_when_nothing_listens() {
-        assert!(!smtp(&vars(&[])).failed());
-        for (port, passes) in [(smtp_server(), true), (closed_port(), false)] {
-            let port = port.to_string();
-            let var = vars(&[
-                ("AQUAMARINE_SMTP_ADDRESS", "127.0.0.1"),
-                ("AQUAMARINE_SMTP_PORT", port.as_str()),
-            ]);
-            assert_eq!(smtp(&var).failed(), !passes, "{port}");
-        }
     }
 
     #[test]

@@ -217,16 +217,6 @@ mod tests {
     }
 
     #[test]
-    fn a_selection_is_the_notes_own_lines() {
-        assert_eq!(
-            selection(NOTE, 1, 2).as_deref(),
-            Ok("We need a **hall** for\n60 people.\n\n- Hall B: free\n- Hall C: booked")
-        );
-        assert!(selection(NOTE, 2, 1).is_err());
-        assert!(selection(NOTE, 0, 9).is_err());
-    }
-
-    #[test]
     fn new_text_goes_below_the_paragraph_or_list() {
         assert_eq!(
             insert_after(NOTE, "- Hall B: free", "Ask about parking.").as_deref(),

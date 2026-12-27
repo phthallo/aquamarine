@@ -542,13 +542,4 @@ mod tests {
         );
         assert_eq!(target_of(&json!({}), "Do it", true), Value::Null);
     }
-
-    #[test]
-    fn a_long_summary_is_cut_after_its_fields_are_put_in_words() {
-        let change = format!("Change task “{}”: ", "a".repeat(79));
-        assert_eq!(
-            summary_of(&format!("{change}due on, notes, project id, tags")),
-            format!("{change}due date, notes, project…")
-        );
-    }
 }

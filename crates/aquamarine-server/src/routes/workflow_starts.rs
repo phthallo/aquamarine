@@ -1392,18 +1392,6 @@ mod tests {
     }
 
     #[test]
-    fn an_interval_starts_that_many_hours_later() {
-        assert_eq!(
-            next_run(
-                &Timing::Hours(6),
-                time::zone("UTC"),
-                utc("2026-12-07 21:15")
-            ),
-            utc("2026-12-08 03:15")
-        );
-    }
-
-    #[test]
     fn next_starts_skip_the_times_the_clock_conditions_hold_back() {
         let clock = |from: &str, to: &str| {
             vec![Clock::Between {

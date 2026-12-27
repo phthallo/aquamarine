@@ -76,5 +76,5 @@ The scripted answer sits beside the app rather than in the AI bar because the AI
 
 ## Open questions and verification
 
-- Kept tests: `clients/app/test/demo.test.ts`; server unit tests in `routes/onboarding.rs` ("starter_names_a_set_or_says_yes_or_no", "each_sample_set_holds_together", "sample_weekdays_fall_in_the_named_week"); contract cases "site/demo" (`site.rs`) and "workspace/onboarding-starter-sets" (`workspace.rs`).
+- Kept tests: `clients/app/test/demo.test.ts`; contract cases "site/demo" (`site.rs`) and "workspace/onboarding-starter-sets" (`workspace.rs`).
 - In a browser: `node script/drive.mjs demo screenshot /tmp/x.png` needs no seed or drive-server.

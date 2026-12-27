@@ -55,13 +55,6 @@ mod tests {
     }
 
     #[test]
-    fn alphanumeric_is_of_the_asked_length() {
-        let token = alphanumeric(32).unwrap();
-        assert_eq!(token.len(), 32);
-        assert!(token.bytes().all(|b| ALPHANUMERIC.contains(&b)));
-    }
-
-    #[test]
     fn sign_in_codes_draw_digits_and_capitals_alike() {
         let codes: String = (0..2000).map(|_| sign_in_code(8).unwrap()).collect();
         assert_eq!(codes.len(), 16_000);

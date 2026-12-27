@@ -104,6 +104,5 @@ A model step (instructions) is not judged by the tools the model is handed, beca
 - `clients/app/test/workflows_and_agents.test.tsx`: "adds a ready-made workflow with its agent, at Ask, and marks it added".
 - `clients/app/test/activity.test.tsx`: "shows the Daily brief line above the changes made while you were away".
 - `crates/aquamarine-contract/tests/cases/agents.rs`: `agents/auto-offer` (the trigger, the 24 hours of Undo, the 60 quiet days, Undo of the offer, the one notice of the first run on Auto, and workflows that publish, fetch or send out). `ai/workflows-run-now` keeps a saving run's `events_delete` waiting.
-- `crates/aquamarine-server/src/routes/ai/auto_offer.rs`: `a_set_counts_once_its_undo_has_run_out`.
 - `clients/app/test/needs_you.test.tsx`: "shows the offer of Auto in its agent's group with Turn on Auto, and a dismissed one points to its workflow".
 - `clients/app/test/notifications.test.tsx`: "carries Back to Ask, which sets that workflow to Ask, and Undo puts Auto back".

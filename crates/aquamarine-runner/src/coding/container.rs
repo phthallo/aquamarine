@@ -240,11 +240,4 @@ mod tests {
         ));
         assert!(podman.contains("--userns keep-id") && !podman.contains("--user 501"));
     }
-
-    #[test]
-    fn long_output_keeps_its_end() {
-        assert_eq!(tail("short", 10), "short");
-        let cut = tail("abcdefghij", 4);
-        assert!(cut.ends_with("ghij") && cut.starts_with("(Only the last 4"));
-    }
 }

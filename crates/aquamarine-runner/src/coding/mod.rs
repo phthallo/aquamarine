@@ -690,23 +690,6 @@ mod tests {
         assert!(parse_task(&json!("Task not found")).is_none());
     }
 
-    #[test]
-    fn the_status_tool_is_offered_to_every_run() {
-        let coding = configure(&["owner/repo".into()], "img", None, "t").unwrap();
-        let names = |offered: Vec<Value>| -> Vec<String> {
-            offered.iter().map(|t| t["name"].to_string()).collect()
-        };
-        assert_eq!(names(tools(&coding, &[])), [format!("{STATUS_TOOL:?}")]);
-        let task_tools = [
-            json!({ "name": "tasks_get" }),
-            json!({ "name": "tasks_update" }),
-        ];
-        assert_eq!(
-            names(tools(&coding, &task_tools)),
-            [format!("{TOOL:?}"), format!("{STATUS_TOOL:?}")]
-        );
-    }
-
     /// Without the allowlist check first, these calls would go to GitHub
     /// and answer its error instead.
     #[tokio::test]

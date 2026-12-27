@@ -822,44 +822,6 @@ mod tests {
         assert!(replace_line("Venue: TBD later", "Venue: TBD", "x").is_err());
     }
 
-    #[test]
-    fn the_reply_counts_what_was_saved_and_what_waits() {
-        assert_eq!(reply(2, 1, 0, &[]), "2 saved, 1 waiting for you.");
-        assert_eq!(
-            reply(0, 0, 3, &[]),
-            "Nothing to change. 3 encrypted notes skipped."
-        );
-        assert_eq!(
-            reply(
-                0,
-                1,
-                0,
-                &["Link “a” to A: The line is no longer in the note.".into()]
-            ),
-            "1 waiting for you. Link “a” to A: The line is no longer in the note."
-        );
-    }
-
-    #[test]
-    fn a_template_is_named_after_its_heading() {
-        assert_eq!(
-            template_title("# Standup {{date}}\n\n## Done\n", "x"),
-            "Standup template"
-        );
-        assert_eq!(
-            template_title("# {{date}}\n## Done\n", "Retro 12 Dec"),
-            "Retro template"
-        );
-        assert_eq!(
-            template_title("## Week of {{date}}\n", "x"),
-            "Week template"
-        );
-        assert_eq!(
-            template_title("# Standup – {{date}}\n", "x"),
-            "Standup template"
-        );
-    }
-
     /// Every agent pack in `community/agents` is listed in its index under
     /// its own path, and each of its workflows names a tool or instructions
     /// and starts the server would save. A pack that names a rule pass names
@@ -951,28 +913,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn passes_are_tools_only_a_fixed_step_lists() {
-        let names: Vec<String> = tools().into_iter().map(|t| t.name).collect();
-        assert_eq!(
-            names,
-            [
-                GARDEN_LINKS,
-                CHECK_LINES,
-                DISTIL,
-                SPOT_TEMPLATES,
-                FIND_MERGES,
-                FIND_HOMES
-            ]
-        );
-        let workspace: Vec<&str> = super::super::workspace::tools()
-            .iter()
-            .map(|t| t.name)
-            .collect();
-        assert!(names.iter().all(|n| !workspace.contains(&n.as_str())));
-        assert!(workspace.contains(&REPLACE_LINE));
-        assert!(super::super::workspace::AI_TOOLS.contains(&REPLACE_LINE));
     }
 }

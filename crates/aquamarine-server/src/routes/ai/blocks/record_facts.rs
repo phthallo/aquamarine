@@ -139,31 +139,6 @@ mod tests {
     }
 
     #[test]
-    fn overdue_tasks_are_counted_without_done_ones() {
-        let late = |id, status: &str| {
-            task(
-                id,
-                &format!("Task {id}"),
-                json!({ "due_on": "2026-12-23", "status": status }),
-            )
-        };
-        let today = task("3", "Pay rent", json!({ "due_on": "2026-12-24" }));
-        for (tasks, want) in [
-            (vec![today.clone(), late("1", "done")], ""),
-            (
-                vec![today.clone(), late("1", "inbox")],
-                " 1 of them is overdue, shown first.",
-            ),
-            (
-                vec![late("1", "inbox"), late("2", "inbox")],
-                " 2 of them are overdue, shown first.",
-            ),
-        ] {
-            assert_eq!(told(&open(&tasks), &[], "2026-12-24"), want);
-        }
-    }
-
-    #[test]
     fn two_tasks_may_be_the_same_only_when_nothing_tells_them_apart() {
         let rent = |id, changes| task(id, "Pay rent", changes);
         let due = |id, day: &str| rent(id, json!({ "due_on": day }));

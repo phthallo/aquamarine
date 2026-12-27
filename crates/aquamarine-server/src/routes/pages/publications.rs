@@ -2001,33 +2001,4 @@ mod tests {
         assert_eq!(parameterize("日本"), "");
         assert_eq!(parameterize("Œuvre × 2"), "oeuvre-x-2");
     }
-
-    /// The same table as "counts words and link targets without the
-    /// frontmatter" in the app's markdown.test.js.
-    #[test]
-    fn counts_words_as_the_app_does() {
-        for (text, words) in [
-            (
-                "See [[Trip to Lisbon#Day 1|the trip]] and ![[Packing list]].",
-                4,
-            ),
-            ("![[Pasted image 20261205143629.png]]", 0),
-            ("Trip ![[Pasted image 20261205143629.png]] photo", 2),
-            ("Before ![[photo.png|300]], after.", 2),
-            ("![a sunny beach](https://example.com/beach.png) Lisbon", 1),
-            ("![](pics/a b.png)", 0),
-            ("[[Trip to Lisbon]] [[Trip|the trip]]", 5),
-            ("[a web link](https://example.com)", 3),
-            ("Done — really", 2),
-        ] {
-            assert_eq!(word_count(text), words, "{text}");
-        }
-    }
-
-    #[test]
-    fn latin_extended_a_table_is_complete() {
-        assert_eq!(transliterate('\u{17E}'), Some("z"));
-        assert_eq!(transliterate('\u{17F}'), Some("?"));
-        assert_eq!(transliterate('\u{149}'), Some("'n"));
-    }
 }

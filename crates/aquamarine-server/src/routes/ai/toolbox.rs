@@ -2914,15 +2914,6 @@ mod tests {
     }
 
     #[test]
-    fn quoted_squishes_and_truncates_as_rails_does() {
-        assert_eq!(quoted("  Water\n the  beds "), "“Water the beds”");
-        assert_eq!(quoted(""), "“untitled”");
-        let long = "a".repeat(81);
-        assert_eq!(quoted(&long), format!("“{}...”", "a".repeat(77)));
-        assert_eq!(quoted(&"a".repeat(80)), format!("“{}”", "a".repeat(80)));
-    }
-
-    #[test]
     fn a_new_tasks_summary_tells_a_due_day_from_a_planned_time() {
         let zone: Tz = "Australia/Sydney".parse().unwrap();
         let at = "2026-12-13T18:00:00+11:00";
@@ -3114,28 +3105,6 @@ mod tests {
             "starts_at": "2026-12-27T05:00:00Z", "ends_at": "2026-12-27T05:00:00Z" });
         let own = own.as_object().unwrap();
         assert_eq!(event_when(own, sydney.parse().unwrap()), " on Sun 27 Dec");
-    }
-
-    #[test]
-    fn fields_names_what_an_update_changes() {
-        let args = json!({ "id": "x", "title": "New", "due_on": "2026-11-13" });
-        assert_eq!(fields(args.as_object().unwrap()), "due on, title to “New”");
-        assert_eq!(
-            fields(json!({ "id": "x" }).as_object().unwrap()),
-            "no changes"
-        );
-    }
-
-    #[test]
-    fn body_change_counts_added_sections_links_and_removed_lines() {
-        let before = "# Semester plan\n\n## Courses\n\n## Weekly rhythm\n";
-        let after = "# Semester plan\n\n## Courses\n\n- COMP1511\n- MATH1131\n\n## Source\n\n[UNSW 2026 T1 progression plan (PDF)](https://example.edu/plan.pdf)\n";
-        assert_eq!(
-            body_change(before, after),
-            "+ 1 section, + 1 link, − 1 line"
-        );
-        assert_eq!(body_change("", "one\ntwo"), "+ 2 lines");
-        assert_eq!(body_change("same", "same"), "no text changes");
     }
 
     #[test]

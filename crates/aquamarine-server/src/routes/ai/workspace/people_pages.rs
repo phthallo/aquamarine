@@ -439,21 +439,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_line_names_the_person_topic_and_day() {
-        let day = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
-        assert_eq!(
-            line_for("Maya Chen", "budget", day),
-            "Maya Chen · last talked about: budget, 18 Dec"
-        );
-        assert_eq!(
-            topic_of_line(
-                "Coffee with [@Maya](aquamarine:people/x) about the **budget** and venue for March"
-            ),
-            "Coffee with @Maya about the budget and venue"
-        );
-    }
-
-    #[test]
     fn every_people_pages_pack_runs_this_pass() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),

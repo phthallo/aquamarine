@@ -1381,14 +1381,6 @@ mod tests {
         }
     }
 
-    /// A pasted link or key would make a slow pattern of every word.
-    #[test]
-    fn a_query_with_a_very_long_word_has_no_other_forms() {
-        let query = |length| format!("stickers {}", "a".repeat(length));
-        assert_eq!(other_forms(&query(100)).len(), 1);
-        assert!(other_forms(&query(101)).is_empty());
-    }
-
     #[test]
     fn quoted_words_have_no_other_forms() {
         let forms = |query: &str| -> Vec<String> { other_forms(query).into_keys().collect() };

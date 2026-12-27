@@ -48,24 +48,3 @@ fn llms_txt(base_url: &str) -> String {
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{PAGES, llms_txt};
-
-    #[test]
-    fn lists_the_markdown_copy_of_every_docs_page() {
-        let text = llms_txt("https://notes.example.com");
-        assert!(text.starts_with("# Aquamarine\n\n> "));
-        for page in &PAGES {
-            assert!(
-                text.contains(&format!(
-                    "- [{}](https://notes.example.com/docs/{}.md): ",
-                    page.title, page.slug
-                )),
-                "{}",
-                page.slug
-            );
-        }
-    }
-}

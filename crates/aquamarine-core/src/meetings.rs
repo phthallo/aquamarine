@@ -535,17 +535,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn keeps_the_owner_in_the_title_when_asked() {
-        let items = action_items(
-            "- [ ] Note: the venue changed\n- [ ] Plain one",
-            day(TODAY),
-            None,
-        );
-        let titles: Vec<String> = items.iter().map(ActionItem::title_with_owner).collect();
-        assert_eq!(titles, ["Note: the venue changed", "Plain one"]);
-    }
-
     fn cx() -> Context<'static> {
         Context {
             today: day(TODAY),

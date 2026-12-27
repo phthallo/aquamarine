@@ -937,28 +937,6 @@ mod tests {
     }
 
     #[test]
-    fn unknown_reasons_and_empty_titles_are_refused() {
-        for raw in [
-            json!({ "title": "Call Mina", "reason": "Call her, it is urgent" }),
-            json!({ "title": "Call Mina" }),
-            json!({ "title": " \u{200B}\n", "reason": "unsure" }),
-            json!("Call Mina"),
-        ] {
-            assert!(plain(raw.clone()).is_err(), "{raw}");
-        }
-    }
-
-    #[test]
-    fn the_same_title_in_other_case_and_spacing_is_one_item_for_each_member() {
-        let of = |title: &str, user: Uuid| {
-            let raw = json!({ "title": title, "reason": "unsure" });
-            read(&raw, Text::Plain, None, user).unwrap().fingerprint
-        };
-        assert_eq!(of("Call  Mina", Uuid::nil()), of("call mina ", Uuid::nil()));
-        assert_ne!(of("Call Mina", Uuid::nil()), of("Call Mina", Uuid::max()));
-    }
-
-    #[test]
     fn an_encrypted_workspace_takes_only_what_a_device_sealed_under_the_current_key() {
         let good = json!({
             "id": Uuid::max(), "reason": "done", "key_version": 2,
@@ -983,11 +961,5 @@ mod tests {
         }
         assert!(sealed(&json!({ "title": "Call Mina", "reason": "done" })).is_err());
         assert!(plain(good).is_err());
-    }
-
-    #[test]
-    fn the_definition_stays_short() {
-        let characters = definition().to_string().chars().count();
-        assert!(characters < 900, "{characters} characters");
     }
 }

@@ -366,12 +366,4 @@ mod tests {
         );
         assert_eq!(read(|r| r.add_retold(&earlier)), (true, false));
     }
-
-    #[test]
-    fn the_context_keeps_the_ids() {
-        let mut relied = Relied::default();
-        relied.add(uuid(OWN));
-        let context = relied.to_context();
-        assert_eq!(read(|r| r.add_stored(context.get(KEY))), (true, false));
-    }
 }

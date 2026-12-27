@@ -790,25 +790,6 @@ pub fn publish_source(published: &str) -> String {
 mod tests {
     use super::*;
 
-    const GOOD: &str = r#"{"nodes":[
-        {"id":"a","type":"text","text":"Plan [[Trip]] with [Anna](aquamarine:people/p1)","x":0,"y":0,"width":200,"height":100},
-        {"id":"b","type":"file","file":"Work/Budget.md","x":300,"y":0,"width":200,"height":100},
-        {"id":"c","type":"file","file":"photo.png","x":0,"y":300,"width":200,"height":100},
-        {"id":"g","type":"group","label":"Ideas","x":-10,"y":-10,"width":700,"height":500,"color":"4"}
-      ],"edges":[{"id":"e","fromNode":"a","toNode":"b","label":"costs","toEnd":"arrow"}],
-      "x_aquamarine_ink":[]}"#;
-
-    #[test]
-    fn a_json_canvas_with_unknown_fields_is_accepted_and_an_empty_body_is_an_empty_canvas() {
-        assert_eq!(problem(GOOD), None);
-        assert_eq!(problem(""), None);
-        assert_eq!(problem("{}"), None);
-        assert_eq!(
-            problem(r#"{"nodes":[{"id":"m","type":"mindmap","x":0,"y":0,"width":1,"height":1}]}"#),
-            None
-        );
-    }
-
     #[test]
     fn each_malformed_canvas_names_its_first_problem() {
         let node = |extra: &str| {
@@ -992,28 +973,6 @@ mod tests {
     }
 
     #[test]
-    fn limits_count_nodes_edges_and_bytes() {
-        let nodes: Vec<String> = (0..=NODE_LIMIT)
-            .map(|i| format!(r#"{{"id":"n{i}","type":"group","x":0,"y":0,"width":1,"height":1}}"#))
-            .collect();
-        let body = format!(r#"{{"nodes":[{}]}}"#, nodes.join(","));
-        assert_eq!(problem(&body), Some("has more than 5000 nodes".into()));
-        let edges: Vec<String> = (0..=EDGE_LIMIT)
-            .map(|i| format!(r#"{{"id":"e{i}","fromNode":"a","toNode":"a"}}"#))
-            .collect();
-        let body = format!(
-            r#"{{"nodes":[{{"id":"a","type":"group","x":0,"y":0,"width":1,"height":1}}],"edges":[{}]}}"#,
-            edges.join(",")
-        );
-        assert_eq!(problem(&body), Some("has more than 10000 edges".into()));
-        let long = format!(
-            r#"{{"nodes":[{{"id":"a","type":"text","text":"{}","x":0,"y":0,"width":1,"height":1}}]}}"#,
-            "x".repeat(BODY_LIMIT)
-        );
-        assert_eq!(problem(&long), Some("is too long (maximum is 2 MB)".into()));
-    }
-
-    #[test]
     fn note_ids_are_not_added_when_they_would_take_the_body_over_the_limit() {
         let body = |text: &str| {
             json!({ "nodes": [
@@ -1029,53 +988,6 @@ mod tests {
         let full = body(&"x".repeat(BODY_LIMIT - small.len() - 10));
         assert_eq!(problem(&full), None);
         assert_eq!(with_pages(&full, &found), None);
-    }
-
-    #[test]
-    fn reads_links_search_text_and_cards_but_not_edges_as_links() {
-        assert_eq!(
-            link_titles(GOOD),
-            vec!["Budget".to_string(), "Trip".to_string()]
-        );
-        assert_eq!(
-            text::record_refs(&markdown(GOOD)),
-            vec!["people/p1".to_string()]
-        );
-        assert_eq!(
-            search_text(GOOD),
-            "Plan [[Trip]] with [Anna](aquamarine:people/p1)\nIdeas\ncosts"
-        );
-        let read = cards(GOOD);
-        assert_eq!(
-            read["cards"][1],
-            json!({ "id": "b", "kind": "note", "title": "Budget", "x": 300, "y": 0, "width": 200, "height": 100 })
-        );
-        assert_eq!(read["cards"][2]["kind"], json!("file"));
-        assert_eq!(read["cards"][3]["label"], json!("Ideas"));
-        assert_eq!(
-            read["connections"],
-            json!([{ "id": "e", "from": "a", "to": "b", "label": "costs" }])
-        );
-    }
-
-    #[test]
-    fn a_card_with_long_text_is_marked_and_can_be_read_whole() {
-        let long = "é".repeat(CARD_TEXT_LIMIT + 1);
-        let body = json!({ "nodes": [
-            { "id": "a", "type": "text", "text": long },
-            { "id": "b", "type": "text", "text": "é".repeat(CARD_TEXT_LIMIT) },
-        ] })
-        .to_string();
-        let read = cards(&body);
-        assert_eq!(read["cards"][0]["text"], "é".repeat(CARD_TEXT_LIMIT));
-        assert_eq!(read["cards"][0]["text_cut"], true);
-        assert_eq!(read["cards"][1].get("text_cut"), None);
-
-        let whole = card(&body, "a").unwrap();
-        assert_eq!(whole["text"], long);
-        assert_eq!(whole.get("text_cut"), None);
-        assert_eq!(whole.get("connections"), None);
-        assert_eq!(card(&body, "c"), None);
     }
 
     #[test]

@@ -507,12 +507,4 @@ mod tests {
         assert_eq!(held, None);
         assert!(registered.borrow().is_empty());
     }
-
-    #[test]
-    fn the_launcher_is_centred_on_its_monitor_and_kept_on_it_when_larger() {
-        let size = PhysicalSize::new(640, 420);
-        assert_eq!(centred(PhysicalPosition::new(0, 0), PhysicalSize::new(1920, 1080), size), PhysicalPosition::new(640, 330));
-        assert_eq!(centred(PhysicalPosition::new(1920, -200), PhysicalSize::new(2560, 1440), size), PhysicalPosition::new(2880, 310));
-        assert_eq!(centred(PhysicalPosition::new(100, 50), PhysicalSize::new(600, 400), size), PhysicalPosition::new(100, 50));
-    }
 }

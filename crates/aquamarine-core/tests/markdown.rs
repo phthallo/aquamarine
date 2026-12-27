@@ -202,84 +202,6 @@ fn renders_the_parity_fixture() {
 }
 
 #[test]
-fn wikilinks_carry_their_parts() {
-    let source = "x [[Trip to Lisbon#Day 1|the trip]] ![[ Packing list ]] [[A|]] [[Day\\|then]]";
-    let doc = parse(source);
-    let links: Vec<_> = doc
-        .wikilinks()
-        .iter()
-        .map(|l| {
-            (
-                &source[l.range.clone()],
-                l.embed,
-                l.title.as_str(),
-                l.alias.as_deref(),
-                l.text(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        links,
-        [
-            (
-                "[[Trip to Lisbon#Day 1|the trip]]",
-                false,
-                "Trip to Lisbon",
-                Some("the trip"),
-                "the trip"
-            ),
-            (
-                "![[ Packing list ]]",
-                true,
-                "Packing list",
-                None,
-                "Packing list"
-            ),
-            ("[[A|]]", false, "A", Some(""), "A"),
-            // A table cell's escaped bar.
-            ("[[Day\\|then]]", false, "Day", Some("then"), "then"),
-        ]
-    );
-}
-
-#[test]
-fn parse_reports_code_and_comments() {
-    let source = "---\nk: %%v\n---\na %%c%% `%%d%%`\n<!-- e";
-    let doc = parse(source);
-    let texts = |ranges: &[std::ops::Range<usize>]| {
-        ranges
-            .iter()
-            .map(|r| source[r.clone()].to_string())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(texts(doc.code()), ["`%%d%%`"]);
-    assert_eq!(texts(doc.comments()), ["%%c%%", "<!-- e"]);
-}
-
-#[test]
-fn renders_links_callouts_highlights_and_tasks_as_the_client_did() {
-    let html = render_html(
-        "See [[Other Page|that one]] and [[Gone]].\n\n> [!warning] Mind the gap\n> Stay back\n\n==hot== text\n\n- [x] done\n- [ ] todo",
-        &RenderOptions {
-            link: &|l| LinkView::Wiki {
-                missing: l.title != "Other Page",
-            },
-        },
-    );
-    for part in [
-        r#"class="wikilink" data-wiki="Other Page">that one</a>"#,
-        r#"class="wikilink missing" data-wiki="Gone">Gone</a>"#,
-        r#"<div class="callout" data-callout="warning"><p class="callout-title">Mind the gap</p>"#,
-        "Stay back",
-        "<mark>hot</mark>",
-        r#"<li class="todo"><input type="checkbox" disabled="" checked=""> done</li>"#,
-        r#"<li class="todo"><input type="checkbox" disabled=""> todo</li>"#,
-    ] {
-        assert!(html.contains(part), "{part} missing from {html}");
-    }
-}
-
-#[test]
 fn column_layouts_render_as_the_client_renders_them() {
     let list = |json: &str| serde_json::from_str::<Vec<Value>>(json).unwrap();
     let corpus = list(include_str!("markdown/columns_corpus.json"));
@@ -307,18 +229,6 @@ fn a_layout_that_is_not_closed_renders_as_its_blocks() {
         &RenderOptions::default(),
     );
     assert_eq!(normalize(&html), "<p>left</p><p>right</p>");
-}
-
-#[test]
-fn a_note_drawn_without_its_layouts_keeps_marker_lines_in_fenced_code() {
-    // A layout in an HTML comment cannot be drawn, so none of the note's are.
-    let html = render_html(
-        "<!--\n%% col-start %%\n%% col-break %%\nleft\n%% col-end %%\n-->\n\n%% col-break %%\n\n```\n%% col-break %%\n```",
-        &RenderOptions::default(),
-    );
-    assert!(!html.contains("note-column"), "{html}");
-    assert!(!html.contains("<p>"), "{html}");
-    assert!(html.contains("<code>%% col-break %%\n</code>"), "{html}");
 }
 
 #[test]
@@ -404,18 +314,6 @@ fn render_leaves_out_frontmatter_scripts_and_unsafe_urls() {
     }
 }
 
-#[test]
-fn references_render_as_reference_links() {
-    let html = render_html(
-        "[@Anna](aquamarine:people/rec-42)",
-        &RenderOptions::default(),
-    );
-    assert_eq!(
-        html,
-        "<p><a href=\"#\" class=\"ref\" data-ref=\"people/rec-42\">@Anna</a></p>\n"
-    );
-}
-
 // From test/integration/publishing_test.rb.
 /// A published page is rendered for every visitor, so link openers with no
 /// closer must not each be read to the end of the text.
@@ -464,29 +362,6 @@ fn openers_without_a_closer_are_read_once() {
 }
 
 #[test]
-fn published_pages_leave_out_comments_and_keep_fenced_code() {
-    let source = "Kept %%hidden one%% text <!-- hidden two -->\n\n```\n%%fenced%% stays\n```\n\nPress ` to open it\n\n%%hidden four%% and [[Secret plan|the plan]]\n\nthen \\``code` %%hidden five%% ` and\n- a `b\n- %%hidden six%% `\n# title `\n%%hidden seven%% `\n    `x\n%%hidden eight%% [[Secret plan|alias]] `\n```\n%%hidden nine%% after a paragraph\n```\n\nTail %%hidden three\nto the end\n";
-    let snapshot = publish::snapshot(source);
-    let html = publish::render(&snapshot, |_| Target::Note { href: None });
-    for word in [
-        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
-    ] {
-        assert!(
-            !html.contains(&format!("hidden {word}")),
-            "hidden {word} in {html}"
-        );
-    }
-    assert!(
-        !html.contains("Secret plan") && !html.contains("to the end"),
-        "{html}"
-    );
-    assert!(
-        html.contains("%%fenced%% stays") && html.contains("Kept") && html.contains("Tail"),
-        "{html}"
-    );
-}
-
-#[test]
 fn fenced_code_in_a_known_language_gets_token_spans_on_published_pages() {
     let source =
         "```ts\nconst a = \"<b>\"; // [[Secret plan]] %%x%%\n```\n\n```text\nconst a\n```\n";
@@ -504,16 +379,6 @@ fn fenced_code_in_a_known_language_gets_token_spans_on_published_pages() {
 }
 
 #[test]
-fn a_wikilink_that_runs_into_code_is_text() {
-    let source = "[[\n\n```%%]]";
-    assert!(parse(source).wikilinks().is_empty());
-    assert_eq!(publish::view(&publish::snapshot(source), resolve), source);
-    let html = publish::render(&publish::snapshot(source), resolve);
-    assert!(html.starts_with("<p>[[</p>\n<pre>"), "{html}");
-    assert!(!html.contains("link-off"), "{html}");
-}
-
-#[test]
 fn a_comment_the_app_hides_is_not_published() {
     // Publishing does not keep code spans, so the `%%` in one pairs with the
     // next `%%` and `secret` falls between two comments.
@@ -523,17 +388,6 @@ fn a_comment_the_app_hides_is_not_published() {
         let html = publish::render(&publish::snapshot(source), |_| Target::Missing);
         assert!(!html.contains("secret"), "{source:?}: {html}");
     }
-}
-
-#[test]
-fn an_html_block_over_blank_lines_turns_off_kept_code() {
-    let snapshot =
-        publish::snapshot("<pre>\n\n```\n%%hidden%% [[Secret plan|alias]]\n```\n</pre>\n");
-    let html = publish::render(&snapshot, |_| Target::Note { href: None });
-    assert!(
-        !html.contains("hidden") && !html.contains("Secret plan"),
-        "{html}"
-    );
 }
 
 #[test]

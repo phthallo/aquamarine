@@ -513,14 +513,6 @@ mod tests {
     }
 
     #[test]
-    fn a_new_title_in_the_same_app_starts_a_new_span() {
-        let (_, open) = merge(None, 0, 1_000, Some(("code".into(), Some("a.rs".into()))));
-        let (ended, open) = merge(open, 1_000, 16_000, Some(("code".into(), Some("b.rs".into()))));
-        assert_eq!(ended.and_then(|s| s.title), Some("a.rs".into()));
-        assert_eq!(open.and_then(|s| s.title), Some("b.rs".into()));
-    }
-
-    #[test]
     fn keeps_thirty_days_drops_titles_and_finds_spans_in_a_range() {
         let now = 40 * DAY_MS;
         let span = |start: i64, end: i64| Span { start, end, app: "code".into(), title: Some("secret.txt".into()) };

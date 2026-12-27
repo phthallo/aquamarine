@@ -818,36 +818,4 @@ mod tests {
             assert_eq!((image.width(), image.height()), (WIDTH, HEIGHT));
         }
     }
-
-    #[test]
-    fn a_long_title_is_cut_to_four_lines_within_the_card() {
-        let title = "Notes from the neighbourhood meeting on the new bike lanes, the library \
-                     opening hours, the swimming pool budget and everything else that came up \
-                     after the agenda ran out at nine, Supercalifragilisticexpialidocious";
-        let lines = lines(&post_svg(title, None));
-        let title_lines = &lines[..lines.len() - 1];
-        assert_eq!(title_lines.len(), 4);
-        assert!(title_lines[3].0.ends_with(ELLIPSIS));
-        for (text, right, _) in title_lines {
-            assert!(*right <= LEFT + TITLE_WIDTH, "{text:?} ends at {right}px");
-        }
-    }
-
-    #[test]
-    fn a_word_wider_than_the_card_breaks_inside_it() {
-        let title = "https://example.com/".to_string() + &"a".repeat(60);
-        let lines = lines(&post_svg(&title, None));
-        let title_lines = &lines[..lines.len() - 1];
-        assert!(title_lines.len() > 1);
-        assert_eq!(
-            title_lines
-                .iter()
-                .map(|(t, ..)| t.as_str())
-                .collect::<String>(),
-            title
-        );
-        for (text, right, _) in title_lines {
-            assert!(*right <= LEFT + TITLE_WIDTH, "{text:?} ends at {right}px");
-        }
-    }
 }

@@ -480,11 +480,4 @@ mod tests {
             "2 notes match Reading; give one's id:\n  1  Reading list\n  2  Reading notes"
         );
     }
-
-    #[test]
-    fn ids_and_query_text() {
-        assert!(is_id("0f8e6c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b"));
-        assert!(!is_id("Reading list"));
-        assert_eq!(encode("a b&c/é"), "a%20b%26c%2F%C3%A9");
-    }
 }

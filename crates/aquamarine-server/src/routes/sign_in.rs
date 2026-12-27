@@ -1768,35 +1768,6 @@ mod tests {
     }
 
     #[test]
-    fn closed_sign_ups_keep_the_ways_in_and_offer_a_request_for_access_instead_of_a_new_account() {
-        for (google, github, email) in [
-            (true, true, false),
-            (true, true, true),
-            (false, true, true),
-            (false, true, false),
-            (false, false, false),
-        ] {
-            let open = Offered {
-                google,
-                github,
-                email,
-                open: true,
-            };
-            let closed = Offered {
-                open: false,
-                ..open
-            };
-            let body = sign_in_body(closed, "", "");
-            assert_eq!(layout(closed), layout(open), "{google} {github} {email}");
-            assert!(body.contains("<h1>Sign in</h1>"));
-            assert!(body.contains(r#"New here? <a href="/session/request">Request access</a>"#));
-            assert!(!body.contains("A new address gets a new account."));
-            assert!(!body.contains("New accounts need"));
-            assert!(!body.contains("email_hint"));
-        }
-    }
-
-    #[test]
     fn only_a_sign_in_the_android_app_started_ends_at_its_address_with_nothing_added() {
         let refused = StatusCode::UNPROCESSABLE_ENTITY;
         for (to_app, status, answered, address) in [

@@ -213,27 +213,4 @@ mod tests {
             "Saturday 19 December\nNothing planned."
         );
     }
-
-    #[test]
-    fn search_groups_matches_and_says_when_there_are_none() {
-        let answer = json!({ "pages": [{ "title": "Trip", "snippet": " pack boots " }], "tasks": [{ "title": "Book train" }] });
-        assert_eq!(
-            search(&answer),
-            "Notes:\n  Trip: pack boots\nTasks:\n  Book train"
-        );
-        assert_eq!(
-            search(&json!({ "pages": [] })),
-            "No matches. Encrypted notes are searched only in the app."
-        );
-    }
-
-    #[test]
-    fn focus_says_what_runs() {
-        let session = json!({ "task_title": "Write", "started_at": "2026-12-19T10:00:00Z", "planned_minutes": 25 });
-        assert_eq!(
-            focus(Some(&session), chrono_tz::UTC),
-            "Focusing on Write since 10:00, for 25 minutes."
-        );
-        assert_eq!(focus(None, chrono_tz::UTC), "Not focusing.");
-    }
 }

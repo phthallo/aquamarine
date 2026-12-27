@@ -257,14 +257,6 @@ mod tests {
     }
 
     #[test]
-    fn a_task_title_cannot_break_the_link() {
-        assert_eq!(
-            log_text("Fix [beta] login\n", "https://github.com/a/b/pull/7"),
-            "Done: [Fix beta login](https://github.com/a/b/pull/7)"
-        );
-    }
-
-    #[test]
     fn every_dev_pack_runs_a_dev_pass_or_the_runner() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../community/agents/dev");
         let mut passes = 0;

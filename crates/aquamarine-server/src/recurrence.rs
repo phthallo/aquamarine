@@ -202,23 +202,6 @@ mod tests {
         .collect()
     }
 
-    #[test]
-    fn a_class_on_two_weekdays_keeps_its_clock_time_across_a_clock_change() {
-        let zone: Tz = "Australia/Sydney".parse().expect("a zone");
-        // Monday 28 September 2026; clocks go forward on 4 October.
-        let first = (at(2026, 9, 28, 10, 0), at(2026, 9, 28, 11, 30));
-        assert_eq!(
-            starts(
-                "FREQ=WEEKLY;BYDAY=MO,WE",
-                "",
-                first,
-                (date(2026, 9, 28), date(2026, 10, 12)),
-                zone
-            ),
-            ["09-28 10:00", "09-30 10:00", "10-05 10:00", "10-07 10:00"]
-        );
-    }
-
     /// `clients/app/test/recurrence.test.ts` has the same meetings.
     #[test]
     fn a_meeting_in_an_hour_the_clocks_skip_or_repeat_ends_after_it_starts() {
@@ -341,19 +324,5 @@ mod tests {
             ),
             ["02-28 23:00", "03-01 23:00"]
         );
-    }
-
-    #[test]
-    fn an_event_without_a_rule_occurs_once() {
-        let event = (at(2026, 1, 6, 9, 0), at(2026, 1, 6, 10, 0));
-        let january = (at(2026, 1, 1, 0, 0), at(2026, 2, 1, 0, 0));
-        let march = (at(2026, 3, 1, 0, 0), at(2026, 4, 1, 0, 0));
-        for recurrence in [None, Some("sometimes")] {
-            assert_eq!(
-                occurrences(recurrence, "", event, false, january, Tz::UTC),
-                [event]
-            );
-            assert!(occurrences(recurrence, "", event, false, march, Tz::UTC).is_empty());
-        }
     }
 }

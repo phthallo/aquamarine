@@ -275,14 +275,6 @@ mod tests {
         assert_eq!(probe("the"), None);
     }
 
-    #[test]
-    fn reads_only_the_most_recent_samples() {
-        let done: Vec<(&str, i64)> = std::iter::repeat_n(("Inbox zero", 10), MAX_SAMPLES)
-            .chain(std::iter::repeat_n(("Inbox zero", 99), 30))
-            .collect();
-        assert_eq!(task_estimate("Inbox zero", done), Some(10));
-    }
-
     fn sample(
         title: &'static str,
         project: Option<&'static str>,

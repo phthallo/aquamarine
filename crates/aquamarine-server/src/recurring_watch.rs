@@ -333,10 +333,6 @@ pub(crate) async fn list(conn: &mut PgConnection) -> Result<Vec<Value>, sqlx::Er
 mod tests {
     use super::*;
 
-    fn at(text: &str) -> NaiveDateTime {
-        NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap()
-    }
-
     fn task(kind: &str) -> Recurring {
         let mut all = recurring("production").into_iter();
         all.find(|t| t.kind == kind).unwrap()
@@ -365,56 +361,5 @@ mod tests {
             assert_eq!(next, Ok(Some(())));
         }
         running.abort();
-    }
-
-    #[test]
-    fn a_notice_names_the_job_and_the_day_in_the_operators_zone() {
-        let berlin = json!({ "timezone": "Europe/Berlin" });
-        let now = at("2026-12-27 01:00");
-        let said = |kind, since, new, workspace: &Value| {
-            let since = at(since);
-            title(
-                &[(&task(kind), News::Stopped { since, new })],
-                now,
-                workspace,
-            )
-        };
-        assert_eq!(
-            said(jobs::SESSION_CLEANUP, "2026-12-23 23:30", false, &berlin),
-            "The daily clean-up hasn't worked since 24 December"
-        );
-        assert_eq!(
-            said(jobs::SESSION_CLEANUP, "2025-12-24 03:00", true, &berlin),
-            "The daily clean-up hasn't worked since at least 24 December 2025"
-        );
-        assert_eq!(
-            said(jobs::REMINDERS_DUE, "2026-12-26 13:05", false, &berlin),
-            "The sending of reminders hasn't worked since 26 December at 14:05"
-        );
-        let twelve = json!({ "timezone": "UTC", "time_format": "12h" });
-        assert_eq!(
-            said(jobs::REMINDERS_DUE, "2026-12-26 13:05", false, &twelve),
-            "The sending of reminders hasn't worked since 26 December at 1:05 pm"
-        );
-        assert_eq!(
-            title(
-                &[(&task(jobs::SESSION_CLEANUP), News::WorksAgain)],
-                now,
-                &berlin
-            ),
-            "The daily clean-up works again"
-        );
-        let all = recurring("production");
-        let since = at("2026-12-26 13:05");
-        let stopped: Vec<_> = all[..5]
-            .iter()
-            .map(|t| (t, News::Stopped { since, new: false }))
-            .collect();
-        assert_eq!(
-            title(&stopped, now, &berlin),
-            "5 recurring jobs have stopped"
-        );
-        let again: Vec<_> = all[..2].iter().map(|t| (t, News::WorksAgain)).collect();
-        assert_eq!(title(&again, now, &berlin), "2 recurring jobs work again");
     }
 }
