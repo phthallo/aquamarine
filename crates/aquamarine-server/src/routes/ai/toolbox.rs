@@ -29,8 +29,8 @@ use super::relied::{self, Relied};
 use super::sign_in_offer::{self, OFFER_SIGN_IN, Offer};
 use super::workspace::{self, Writes};
 use super::{
-    existing_records, github, internal, mail, meeting_notes, servers, sources, web_fetch,
-    web_search,
+    existing_records, github, internal, mail, meeting_notes, near_tasks, servers, sources,
+    web_fetch, web_search,
 };
 use crate::auth::{self, Session};
 use crate::changes::Maker;
@@ -1311,6 +1311,9 @@ impl Toolbox {
                 existing_records::offer_separate(declared, &mut schema);
             }
             let own = t.server.is_none() && t.extension.is_none();
+            if own && t.name == "tasks_create" && self.find("tasks_list").is_some() {
+                near_tasks::offer(&mut schema);
+            }
             if declared.is_some() || (own && !self.bare && REPLACING.contains(&t.name.as_str())) {
                 schema["properties"][REPLACES] = json!({ "type": "string", "description": "Only when this corrects a change you proposed that still waits for the user, such as its day or its words: that change's id. This one takes its place." });
             }

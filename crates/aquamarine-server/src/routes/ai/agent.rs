@@ -35,6 +35,7 @@ use super::blocks::{
 use super::browser::suggest;
 use super::existing_records::Waiting;
 use super::moved_dates;
+use super::near_tasks::Near;
 use super::providers::{
     self, Stored as Provider, anthropic_messages_streamed, openai_chat_streamed,
 };
@@ -49,7 +50,8 @@ use super::workspace::versions::{self, Overwrite};
 use super::written::Written;
 use super::{
     actions, ask, executor, existing_records, extension_tools, fixed_step, left_off, mail,
-    meeting_notes, relied, same_section, servers, sign_in_offer, step, whats_new, workspace,
+    meeting_notes, near_tasks, relied, same_section, servers, sign_in_offer, step, whats_new,
+    workspace,
 };
 use crate::auth::Account;
 use crate::params;
@@ -1130,7 +1132,7 @@ async fn end(
     let finished = sqlx::query(
         "UPDATE ai_runs SET transcript = $2, status = $3, reply = COALESCE($4, reply), \
          question = COALESCE($5, question), error = $6, updated_at = $7, \
-         blocks = $8, context = context - 'device_note_reads', \
+         blocks = $8, context = context - 'device_note_reads' - 'device_near_tasks', \
          read_service = $9 OR context ? 'whats_new', \
          failure = $10 WHERE id = $1 AND status = 'running'",
     )
@@ -1329,6 +1331,10 @@ async fn turns(
         // A turn that ends after Stop makes none of the changes it asks for.
         still_running(pool, run.id).await?;
         if turn.calls.is_empty() {
+            // In a chat the person is there to ask again.
+            if capture || unattended {
+                calls.make_left().await?;
+            }
             // Anthropic refuses an empty assistant message when the next
             // reply sends the transcript back, so an empty last turn is
             // stored with the reply written earlier.
@@ -1878,6 +1884,22 @@ struct Calls<'a> {
 }
 
 impl Calls<'_> {
+    /// Makes the tasks that the model was asked about and never came back to.
+    async fn make_left(&mut self) -> Result<(), Stop> {
+        let left = self.seen.near.left().into_iter();
+        let left: Vec<Call> = left
+            .map(|input| Call {
+                id: json!(Uuid::new_v4()),
+                name: "tasks_create".into(),
+                input,
+            })
+            .collect();
+        if !left.is_empty() {
+            self.answer(left.iter().collect()).await?;
+        }
+        Ok(())
+    }
+
     /// Answers the calls of one turn, in the order they were made. An
     /// attended run's `ask_user` is left to the caller.
     async fn answer(&mut self, made: Vec<&Call>) -> Result<Vec<Value>, Stop> {
@@ -1890,6 +1912,7 @@ impl Calls<'_> {
         let (pool, ws, run, reads) = (self.pool, self.ws, self.run, self.reads);
         // From here on, a `call_tool` is the call of the tool it names.
         let made: Vec<Call> = made.into_iter().map(|c| self.tools.meant(c)).collect();
+        self.seen.near.next_turn();
         self.seen.turn = made
             .iter()
             .filter(|call| call.name == "tasks_create")
@@ -2027,6 +2050,10 @@ impl Calls<'_> {
                     self.tools
                         .relied()
                         .add_result(&call.name, &call.input, content);
+                }
+                if capture {
+                    self.shown.retain(|b| b["type"] != blocks::COVERED);
+                    self.shown.extend(self.seen.near.block());
                 }
                 if capture && call.name == toolbox::WEB_FETCH && answer["error"] == json!(false) {
                     let url = call.input.get("url").map(params::to_s).unwrap_or_default();
@@ -2368,6 +2395,11 @@ pub(crate) async fn device_calls(
             .get("device_quick_lines")
             .and_then(|lines| serde_json::from_value(lines.clone()).ok())
             .unwrap_or_default();
+        calls.seen.near.asked = run
+            .context
+            .get("device_near_tasks")
+            .and_then(|asked| serde_json::from_value(asked.clone()).ok())
+            .unwrap_or_default();
         // Each request answers its calls afresh, and the owner is told of
         // saves after reading once per run, so the notice carries over.
         let saved = run.context.get("device_saved_after_read");
@@ -2386,8 +2418,9 @@ pub(crate) async fn device_calls(
             "notice": calls.seen.saved_notice.map(|n| n.to_string()),
         });
         sqlx::query(
-            "UPDATE ai_runs SET context = jsonb_set(jsonb_set(jsonb_set(context, '{device_note_reads}', $2), \
-             '{device_saved_after_read}', $4), '{device_quick_lines}', $5), step = NULL, updated_at = $3 \
+            "UPDATE ai_runs SET context = jsonb_set(jsonb_set(jsonb_set(jsonb_set(context, '{device_note_reads}', $2), \
+             '{device_saved_after_read}', $4), '{device_quick_lines}', $5), \
+             '{device_near_tasks}', $6), step = NULL, updated_at = $3 \
              WHERE id = $1 AND status = 'running'",
         )
         .bind(id)
@@ -2395,6 +2428,7 @@ pub(crate) async fn device_calls(
         .bind(time::now())
         .bind(saved)
         .bind(json!(calls.seen.quick))
+        .bind(json!(calls.seen.near.asked))
         .execute(pool)
         .await?;
         store_relied(&mut *pool.acquire().await?, &run, &calls.tools).await?;
@@ -4452,11 +4486,45 @@ async fn handle(
         }
         None => (None, Vec::new(), sources::Apart::default()),
     };
+    if tool.action_tool() == "tasks_create" && tool.server.is_none() {
+        let mut others: Vec<Uuid> = quick_ids(run).into_iter().flatten().collect();
+        others.extend(&apart.records);
+        let shown = capture(&run.context);
+        let title = title_words(&args.get("title").map(params::to_s).unwrap_or_default());
+        let typed = |line: &Line| title_words(line.text) == title;
+        let making = near_tasks::Making {
+            run: run.id,
+            user: run.user_id,
+            ws,
+            tools,
+            apart: &others,
+            typed: shown && checkbox_lines(&run.prompt).iter().any(typed),
+            shown,
+        };
+        match near_tasks::check(conn, &making, &mut seen.near, &input, &mut args).await? {
+            Near::Make => {}
+            Near::Answer(told, Some(id)) => return Ok(names_record(&call.id, id, &told)),
+            Near::Answer(told, None) => return Ok(result(&call.id, told, false)),
+            Near::Update(update) => {
+                if let Some(update_tool) = tools.find("tasks_update") {
+                    tool = update_tool;
+                    args = tool.sent_args(&Value::Object(update));
+                }
+            }
+        }
+    } else if tool.action_tool() == "tasks_update"
+        && tool.server.is_none()
+        && let Some(id) = record_id(&args)
+    {
+        near_tasks::changed(conn, ws, &mut seen.near, id).await?;
+    }
     if tool.action_tool() == "tasks_create"
         && tool.server.is_none()
         && let Some(id) =
             crate::routes::tasks::open_twin(conn, run.account_id, &args, &apart.records).await?
     {
+        let title = args.get("title").map(params::to_s).unwrap_or_default();
+        seen.near.refused(id, title.trim());
         return Ok(names_record(
             &call.id,
             id,
@@ -6086,6 +6154,7 @@ struct Seen {
     made: sources::Made,
     /// Each with the title of that call's task.
     quick: Vec<(usize, String)>,
+    near: near_tasks::Seen,
     /// The input of each `tasks_create` of the turn being answered.
     turn: Vec<Value>,
     fetches: usize,
