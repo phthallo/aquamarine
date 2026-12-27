@@ -6,7 +6,7 @@ import type { PageVersion, PageVersionText, RunAgain } from "./types";
 import type { Access, AdminSignups, AdminStats, CrashGroup, LaunchList } from "./types";
 import type { DraftTask, Fact, FollowUp, MemberAnswers, Question, SetupState, SetupStep, SetupUpdate } from "./onboarding_plan";
 import type { WebSignInProvider, WebSignInStart, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AgentInstructionsPanel, AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiService, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, LeftOffItem, AiWebSearch, JournalSource, ReplyThread, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceFailure, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, RepeatedRun, Runner, WebWatch } from "./types";
+import type { AgentInstructionsPanel, AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiService, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, LeftOffItem, AiWebSearch, JournalSource, ReplyThread, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceFailure, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, GoalKeeper, ProviderKey, RepeatedRun, Runner, WebWatch } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { WorkflowVersion } from "./workflow_export";
 import type { Sealing } from "./sealing";
@@ -743,7 +743,7 @@ export class Api {
   updateWebhook(id: string, attrs: Partial<Pick<Webhook, "url" | "events" | "enabled">>) { return this.patch<Webhook>(`/settings/webhooks/${id}`, attrs); }
   deleteWebhook(id: string) { return this.delete(`/settings/webhooks/${id}`); }
   members() { return this.get<Members>("/settings/members"); }
-  createAgent(attrs: { name: string; instructions?: string | null; provider_id?: string | null; slug?: string }) { return this.post<Members>("/settings/agents", attrs); }
+  createAgent(attrs: { name: string; instructions?: string | null; provider_id?: string | null; slug?: string; free_name?: boolean }) { return this.post<Members>("/settings/agents", attrs); }
   updateAgent(id: string, attrs: { name?: string; instructions?: string | null; provider_id?: string | null }) { return this.patch<Members>(`/settings/agents/${id}`, attrs); }
   deleteAgent(id: string) { return this.delete(`/settings/agents/${id}`); }
   removeMember(id: string, confirmUnopened = false) {
@@ -839,6 +839,10 @@ export class Api {
   pauseBrowserTask(id: string) { return this.post<AiRun>(`/browser/tasks/${id}/pause`); }
   // Clears a finished run's plain reply once its answer is kept sealed.
   forgetAiReply(id: string) { return this.post<null>(`/ai/runs/${id}/forget_reply`); }
+  // Its answers to a goal's switch are of extensions/app_parts.ts.
+  goalKeeper(goal: string) { return this.get<GoalKeeper>(`/goals/${goal}/keeper`); }
+  switchGoalKeeper(goal: string, on: boolean) { return this.put<GoalKeeper>(`/goals/${goal}/keeper`, { on }); }
+  answerGoal(goal: string, run_id: string, text: string) { return this.post<null>(`/goals/${goal}/keeper/answers`, { run_id, text }); }
   dismissAiQuestion(id: string) { return this.send<null>("POST", `/ai/runs/${id}/dismiss_question`, { keepalive: true }); }
   // A watch for the same url answers the one already there.
   webWatches() { return this.get<WebWatch[]>("/web/watches"); }

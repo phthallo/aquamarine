@@ -2,7 +2,7 @@
 
 ## Summary
 
-Five standing agents in `community/agents/standing/` do routine work for the member: sort the inbox, sum up the time away, prepare meetings and suggest decisions and tasks after them, summarise clipped pages, and find time for tasks due soon. Each is an agent user with one or two workflows. The member adds one from the "Ready-made" tab of [Workflows and agents](../workflows.md#the-ready-made-tab), and its workflows start on Ask: every change they make waits in Needs you until the member moves them to Auto.
+Six standing agents in `community/agents/standing/` do routine work for the member: sort the inbox, sum up the time away, prepare meetings and suggest decisions and tasks after them, summarise clipped pages, find time for tasks due soon, and suggest the next step for goals. Each is an agent user with one or two workflows. The member adds one from the "Ready-made" tab of [Workflows and agents](../workflows.md#the-ready-made-tab), and its workflows start on Ask: every change they make waits in Needs you until the member moves them to Auto.
 
 | Agent | Kind | Starts | Changes |
 |---|---|---|---|
@@ -11,12 +11,13 @@ Five standing agents in `community/agents/standing/` do routine work for the mem
 | Meeting prep | people | 15 minutes before an event starts; 5 minutes after it ends | A "Prep" section in the event's note; lines for the note's "Decisions" section, and tasks ([below](#after-a-meeting)) |
 | Clip summariser | research | A note is made | A "Summary" section at the top of a note in Saved |
 | Deadline watcher | tasks | Daily at 08:00 | A scheduled time for each task due in the next 3 days that has none |
+| Goal keeper | tasks | Daily at 07:00 | A task, or a due date for one, for each goal it is switched on for ([below](#goal-keeper)) |
 
-All five need AI. With AI off they don't run, and the Daily brief line doesn't show.
+All six need AI. With AI off they don't run, and the Daily brief line doesn't show.
 
 ## Adding one
 
-The tab and what "Add" does there are in [workflows](../workflows.md#the-ready-made-tab). "Add" makes the agent user with the pack's slug and adds each of its workflows at the level the pack names. If any step fails, the agent and the workflows already added are removed and the server's sentence shows. The five standing agents start on Ask; the Reviewer and some research agents name another level in their files ([research agents](research.md), [Reviewer](../ai/reviewer.md)).
+The tab and what "Add" does there are in [workflows](../workflows.md#the-ready-made-tab). "Add" makes the agent user with the pack's slug and adds each of its workflows at the level the pack names. When someone in the workspace has the pack's name or its first word, the server gives the agent a free one: "Lee's goal keeper", or "Reviewer-Lee" when Lee has an agent whose name starts with "Lee's" already. If any step fails, the agent and the workflows already added are removed and the server's sentence shows. The six standing agents start on Ask; the Reviewer and some research agents name another level in their files ([research agents](research.md), [Reviewer](../ai/reviewer.md)).
 
 `GET /agents` answers `slug`, `kind` and `description` for it from `community/agents/index.json`; an agent added by hand has them null.
 
@@ -45,6 +46,22 @@ A moved event counts at its new end, a deleted one or a skipped day of a repeati
 An agent keeps the instructions it was added with. One whose workflow is still named "Recap after meetings" asks for a "Recap" section, which it can't write any more: remove it and add it again.
 
 Meeting prep still knows after that, note by note, which sentences led to a suggestion that was accepted, dismissed or undone, and which lines it wrote in "Prep", also one whose box was ticked or whose list mark was changed since. A suggestion that still waited goes with the agent and can come again. A note forgets this when it is deleted for good or when notes become end-to-end encrypted, and a member's decisions go when they leave the workspace.
+
+## Goal keeper
+
+The Goal keeper looks once a day at the goals of the [Goals extension](../extensions/goals.md#the-switch) that the member switched it on for, and suggests what moves each one on. The switch adds the agent when it isn't there. It can also be added from the "Ready-made" tab, and then does nothing until a goal's switch is on. Its workflow is "Goal keeper", on Ask. What a good step is, is in the workflow's instructions, which the member can edit. The server holds every run to the rules here, whatever the instructions or the text of a goal say (`routes/goal_keeper.rs`), except a run for a task assigned to the agent.
+
+- **Which goals.** Those whose switch is on, that are active, have a project or a tag, and that the server can read. No other goal is read: the run gets the goals, their open tasks, the last five done ones, the titles suggested before and the member's answers in its prompt, and has no tool that reads anything. At most 10 goals a run; the rest come first the next day. Goals are in no other run's context.
+- **No model when nothing changed.** Before a run starts, each goal is compared with what the last good check saw: its fields, its tasks, the answers, whether a task has now waited two weeks and whether the goal has now been quiet for a week. With no difference in any goal, no run is made and no model is asked, and "Checked" moves on. On Auto, a task that a run added or gave a due date is no difference until someone changes it or it has waited two weeks. "Run now" then answers "No goal with Goal keeper on has changed since the last check." A goal with two suggestions waiting isn't looked at either. After a failed check the goals are read again.
+- **What it suggests.** A next task, in the goal's project or with its tag; a smaller first step of a task that has waited two weeks, untouched and not paused, snoozed, blocked, planned for later or another member's; or a due date for a task that has none. Never a time in the calendar. At most two wait for a goal, and a run makes at most five.
+- **Nothing twice.** One that waits, was dismissed or was undone doesn't come back: not under a title that has the same words, not as another first step of that task, and not as another due date for it. That holds for the goal, also when it gets another project or tag, for every goal with the same project or tag, and after the agent was removed and added again.
+- **The question.** After 7 days without a done task, focus time or an answer, in the workspace's time zone, a goal with no step to suggest can get one question in Needs you: "Nothing has moved on “Learn the cello” for a week. What comes next?", with up to three answers, "Reply" and "Dismiss". While one waits, for any goal, no other is asked. The answer is kept with the goal for that member and given to later runs. It starts none. A dismissed question, or one left for 7 days, isn't asked again until something moves.
+- **Undo of a dismiss** follows the same rules: the goal is active, can be read and has its switch on, and at most two wait. Otherwise it answers why not.
+- **Withdrawn.** What waits for a goal goes when the goal is done, dropped or deleted, loses its project and tag, its task was finished or given a day by the next check, or the Goals extension is removed.
+- **One workflow.** The agent has one daily workflow. The server refuses a second, also when two windows add it at once.
+- **Notes.** The run gets the agent's own memory note, when it has text, and the member's "Memory" note, as other runs do. It has no tool to write to either.
+- **A failed check.** A run that failed because the server stopped or the model could not be reached runs again once, 5 minutes later ([workflows](../workflows.md)). The goal reads "Couldn't check" until then.
+- **Encrypted goals.** The server can't read an end-to-end encrypted goal, so there is no run for it, on the server or on a device, and its page says so. When goals become encrypted, the server clears what it kept of them: suggestions that weren't added, reasons, questions, answers and the runs' text. Encrypted notes and events change nothing, as a run reads neither.
 
 ## Encrypted notes
 
@@ -75,6 +92,8 @@ A model step (instructions) is not judged by the tools the model is handed, beca
 ## Kept tests
 
 - `crates/aquamarine-contract/tests/cases/meetings.rs`: `meetings/suggests-and-keeps-newer-text`, `meetings/suggests-nothing-twice`, `meetings/dismissed-stays-dismissed`, `meetings/remembers-when-added-again`, `meetings/removed-while-accepting`, `meetings/keeps-line-endings`, `meetings/no-note-no-model`, `meetings/moved-cancelled-and-repeating`, `meetings/two-members-at-one-meeting` and `meetings/two-notes-and-action-lines`.
+- `crates/aquamarine-contract/tests/cases/goal_keeper.rs`: `goal-keeper/off-by-default-and-within-limits`, `goal-keeper/no-model-when-nothing-changed`, `goal-keeper/nothing-twice`, `goal-keeper/one-question`, `goal-keeper/withdrawn-hidden-and-refused`, `goal-keeper/paused-removed-and-failed`, `goal-keeper/encrypted-goals-keep-no-text`, `goal-keeper/nothing-twice-in-another-project`, `goal-keeper/own-tasks-are-no-change`, `goal-keeper/two-members`, `goal-keeper/one-workflow`, `goal-keeper/finished-as-it-is-switched-off`, `goal-keeper/answered-as-it-is-switched-off`, `goal-keeper/answered-as-goals-are-encrypted`, `goal-keeper/extension-removed`, `goal-keeper/undo-of-a-dismiss` and `goal-keeper/memory-note`. `goal-keeper/server-stopped` is in `interrupted_runs.rs`.
+- `clients/app/test/extensions/goals.test.ts` under "a goal's next step and keeper", and `clients/app/test/needs_you.test.tsx` "keeps a typed reply to a goal's question with the goal, and starts no run".
 - `crates/aquamarine-core/src/meetings.rs`: `a_note_with_only_a_template_or_prep_has_nothing_written`, `finds_where_the_words_of_a_note_are`, `a_decision_is_listed_only_in_the_same_words`, `knows_a_meeting_note`, `two_quotes_of_one_note_are_the_same_where_they_overlap` and `finds_an_earlier_quote_in_an_edited_note`.
 - `crates/aquamarine-core/src/note_write/log.rs`: `a_note_keeps_how_its_lines_end` and `an_inserted_line_shows_as_written`.
 - `crates/aquamarine-server/src/routes/ai/existing_records.rs`: `titles_are_similar_when_one_has_the_words_of_the_other`.

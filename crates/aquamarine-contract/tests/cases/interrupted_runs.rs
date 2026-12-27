@@ -30,6 +30,7 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-late-plan", late_plan),
     case("ai/workflows-late-change", late_change),
     case("ai/workflows-stop-not-saved", stop_not_saved),
+    case("goal-keeper/server-stopped", goal_check_stopped),
 ];
 
 const SERVER_ERROR: &str = "The run stopped because of a server error.";
@@ -404,6 +405,46 @@ fn server_stopped(env: &Env) -> Outcome {
         .same("/2", Value::Null)?;
     // The stop gave the run 10 seconds to go on.
     service.holds("tools/call", 0)
+}
+
+/// A Goal keeper check that a stop cut off counts as a failed check, and its
+/// one retry as a good one: it makes the suggestion, once, and the goal isn't
+/// looked at again until it changes.
+fn goal_check_stopped(env: &Env) -> Outcome {
+    let model = Holding::new(|body| body.contains("call_step").then(|| DONE.to_string()))?;
+    let ws = enabled(env)?;
+    super::extensions::install(&ws, "goals")?;
+    let kim = super::goal_keeper::Member::of(ws, model.port)?;
+    let (goal, _) = kim.goal("Grow vegetables")?;
+    kim.switch(&goal, true)?;
+    let busy = Busy::new(env)?;
+    let server = another_server()?;
+    let run = start(&kim.ws, &kim.workflow)?;
+    model.holds("Grow vegetables", 1)?;
+    terminate(&server)?;
+    finished(&kim.ws, &run)?;
+    shows(&kim.ws, &kim.workflow, &run, SERVER_ERROR, false)?;
+    kim.state(&goal)?.same("/failed", json!(true))?;
+    drop(server);
+    drop(busy);
+
+    run_job(env, "WorkflowRetryJob", json!({ "run_id": run }))?;
+    let runs = kim.ws.get(&format!("/workflows/{}/runs", kim.workflow))?;
+    runs.same("/0/retry_of", json!(run))?;
+    let retry = runs.at("/0/id").as_str().ok_or("no retry")?.to_string();
+    model.holds("Grow vegetables", 2)?;
+    let step = json!({ "goal_id": goal, "title": "Buy soil", "why": "It comes first" });
+    model.release("Grow vegetables", &call("call_step", "tasks_create", step));
+    finished(&kim.ws, &retry)?.same("/status", json!("done"))?;
+    kim.state(&goal)?.same("/failed", json!(false))?;
+    // Neither again by the queue nor by the next daily check.
+    run_job(env, "WorkflowRetryJob", json!({ "run_id": run }))?;
+    kim.morning(2)?;
+    let waiting = kim.waiting()?;
+    if waiting.len() != 1 {
+        return Err(format!("these wait: {waiting:?}"));
+    }
+    Ok(())
 }
 
 /// A run whose server died is retried once another server finds its worker

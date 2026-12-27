@@ -366,6 +366,13 @@ export function suggestions(content, { collection, record, owner, kind, date, ti
   return html`<div data-suggestions="${JSON.stringify({ collection, record, owner, kind, date, time, text, refs, at })}">${content}</div>`;
 }
 
+// A part of a page that the app draws and whose buttons only the app
+// answers, so the extension needs no scope to change what it shows.
+/** @param {"tasks" | "goal-step" | "goal-keeper"} kind @param {string | string[]} value */
+export function part(kind, value) {
+  return html`<div class="ext-part" data-app-part="${JSON.stringify({ kind, value })}"></div>`;
+}
+
 // A button that opens the record's History in Activity: who changed it and
 // when. The app checks the record is the extension's own, so it needs no
 // scope and the extension never sees the changes.
@@ -1078,7 +1085,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     html, raw, escape: escapeHtml, list, table, crud, form, readForm: read, undo,
     back: backLink, empty: emptyState,
     confirm: confirmButton, date: formatDate, stats, progress, checklist,
-    note: noteLink, notePicker, tag, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, rowMenu, contextMenu, adaptiveButton, mentions, suggestions, history, marks, image, imageInput, tabs,
+    note: noteLink, notePicker, tag, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, rowMenu, contextMenu, adaptiveButton, mentions, suggestions, part, history, marks, image, imageInput, tabs,
     recordHeader, formPage, field: labelledField, fieldRow, repeatRow, section, inlineForm, autosave, writingField, avatar,
     // The extension's own CSS for its own classes; the host checks it.
     style(css) {

@@ -36,6 +36,7 @@ import { followUps, refreshFollowUps, refreshStuck, stuckTasks } from "../task_a
 import { acceptedText, canPutOff, createRun, quoteTitle, RunBar, RunCard, titleIn, titleText } from "./needs_run";
 import { FollowUpCard, StuckCard } from "./stuck_tasks";
 import { Button } from "~/ui/button";
+import { TextField, TextFieldInput } from "~/ui/text-field";
 import { ChangeSet, createTicks, type Ticks } from "~/ui/change-set";
 import { EmptyState } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
@@ -655,8 +656,15 @@ function Waiting(props: NeedsProps) {
   };
   const remoteCard = (id: string) => {
     const q = untrack(remote).find((r) => r.id === id)!;
-    return <Asked store={props.store} id={id} title={q.question.text} from={q.workflow_name ?? "AI"} options={q.question.options}
+    const goal = q.question.goal_id;
+    return <Asked store={props.store} id={id} title={q.question.text} from={q.workflow_name ?? "AI"} options={q.question.options} types={!!goal}
       answer={async (text) => {
+        // Kept with the goal for the next daily check: it starts no run.
+        if (goal) {
+          await props.store.api.answerGoal(goal, id, text);
+          dropRemoteQuestion(id);
+          return true;
+        }
         // Only the capture box acts on what its run answers, such as
         // a workflow to start.
         if (q.capture) {
@@ -1179,11 +1187,12 @@ function VisitorMessage(props: { text: string }) {
 }
 
 // A question the AI asked, with its suggested answers as buttons. `id`: the
-// run's that asked it.
-function Asked(props: { store: Store; id: string; title: string; from: string; options: string[]; answer: (text: string) => Promise<boolean>; open?: () => void }) {
+// run's that asked it. `types`: Reply opens a field here.
+function Asked(props: { store: Store; id: string; title: string; from: string; options: string[]; answer: (text: string) => Promise<boolean>; open?: () => void; types?: boolean }) {
   const needs = useNeeds();
   const [ref, primary] = usePrimary(laterKey.question(props.id));
   const [busy, setBusy] = createSignal(false);
+  const [typing, setTyping] = createSignal(false);
   const questionId = createUniqueId();
   const send = async (text: string) => {
     setBusy(true);
@@ -1195,17 +1204,28 @@ function Asked(props: { store: Store; id: string; title: string; from: string; o
     const { store, id, title } = props;
     needs.dismissLater(laterKey.question(id), `Dismissed ${quoteTitle(title)}`, () => dismissQuestion(store, id));
   };
+  let card!: HTMLElement;
+  const untype = () => { setTyping(false); card.querySelector<HTMLElement>("[data-key='e']")?.focus(); };
   return (
-    <section class="needs-card" data-need data-question={props.id} tabindex="-1" aria-busy={busy()} aria-labelledby={questionId} ref={ref}>
+    <section class="needs-card" data-need data-question={props.id} tabindex="-1" aria-busy={busy()} aria-labelledby={questionId} ref={(el) => { card = el; ref(el); }}>
       <p class="needs-from">{props.from} asks</p>
       <p class="needs-question" id={questionId}>{props.title}</p>
-      <div class="needs-actions">
-        <For each={props.options}>{(option, i) => (
-          <Button variant={i() > 0 && needs.compact() ? "ghost" : i() === 0 && primary() ? "default" : "outline"} size="sm" disabled={busy()} data-key={i() === 0 ? "a" : undefined} onClick={() => send(option)}>{option}</Button>
-        )}</For>
-        <Show when={props.open}><Button variant="ghost" size="sm" data-key="e" onClick={() => props.open?.()}>Reply</Button></Show>
-        <Button variant="ghost" size="sm" disabled={busy()} data-key="d" aria-describedby={questionId} onClick={dismiss}>Dismiss</Button>
-      </div>
+      <Show when={!typing()} fallback={
+        <form class="needs-actions needs-reply" onSubmit={(e) => { e.preventDefault(); const text = String(new FormData(e.currentTarget).get("reply")).trim(); if (text && !busy()) void send(text); }}
+          onKeyDown={(e) => { if (e.key !== "Escape") return; e.preventDefault(); e.stopPropagation(); untype(); }}>
+          <TextField class="needs-reply-field"><TextFieldInput name="reply" maxlength="2000" autocomplete="off" aria-label="Reply" ref={(el: HTMLInputElement) => queueMicrotask(() => el.focus())} /></TextField>
+          <Button type="submit" size="sm" variant="outline" disabled={busy()}>Send</Button>
+          <Button variant="ghost" size="sm" onClick={untype}>Cancel</Button>
+        </form>
+      }>
+        <div class="needs-actions">
+          <For each={props.options}>{(option, i) => (
+            <Button variant={i() > 0 && needs.compact() ? "ghost" : i() === 0 && primary() ? "default" : "outline"} size="sm" disabled={busy()} data-key={i() === 0 ? "a" : undefined} onClick={() => send(option)}>{option}</Button>
+          )}</For>
+          <Show when={props.open || props.types}><Button variant="ghost" size="sm" data-key="e" onClick={() => (props.types ? setTyping(true) : props.open?.())}>Reply</Button></Show>
+          <Button variant="ghost" size="sm" disabled={busy()} data-key="d" aria-describedby={questionId} onClick={dismiss}>Dismiss</Button>
+        </div>
+      </Show>
     </section>
   );
 }

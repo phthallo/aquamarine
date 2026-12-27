@@ -26,6 +26,7 @@ use super::{agent, fixed_step, merges, require_ai_enabled, toolbox, whats_new};
 use crate::auth::{self, Controller, Ctx, Rule};
 use crate::changes::{Maker, Writer};
 use crate::params::{self, Params};
+use crate::routes::goal_keeper;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::{self, Ws};
@@ -72,7 +73,7 @@ fn columns() -> String {
         "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
          a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
          a.page_updated_at, a.suggested, a.burst_id, a.read_on_device, a.wait_reason, a.depends_on, \
-         a.send_started_at, a.moved_with, {} AS moves, s.name AS server_name, s.preset AS server_preset, \
+         a.send_started_at, a.moved_with, a.goal, {} AS moves, s.name AS server_name, s.preset AS server_preset, \
          s.url AS server_url, (SELECT w.name FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
          (SELECT r.prompt FROM ai_runs r WHERE r.id = a.ai_run_id AND r.context ? '{}') AS booking, \
@@ -166,6 +167,8 @@ pub(super) struct Action {
     /// or a job.
     #[sqlx(skip)]
     pub(super) saved_by_run: bool,
+    /// The goal it is suggested for (`goal_keeper.rs`).
+    pub(super) goal: Option<Value>,
 }
 
 impl Action {
@@ -274,6 +277,9 @@ impl Action {
         }
         if let Some(moves) = &self.moves {
             out["moves"] = moves.clone();
+        }
+        if let Some(goal) = &self.goal {
+            out["goal"] = json!({ "id": goal["id"], "reason": goal["reason"] });
         }
         if let Some(at) = self.page_updated_at.filter(|_| self.read_on_device) {
             out["read_updated_at"] = json!(time::json(at, zone));
@@ -1235,7 +1241,7 @@ async fn decide_half<C: Controller>(
         Step::Reject => reject_action(conn, action, ctx.account.id)
             .await
             .map(|()| crate::webhooks::Events::new(ctx.account.id)),
-        Step::Reopen => reopen_action(conn, action, ctx.account.id)
+        Step::Reopen => reopen_action(conn, action, ctx.account.id, ctx.zone)
             .await
             .map(|()| crate::webhooks::Events::new(ctx.account.id)),
     };
@@ -2335,6 +2341,7 @@ async fn reopen_action(
     conn: &mut PgConnection,
     action: &Action,
     account: Uuid,
+    zone: Tz,
 ) -> Result<(), Failure> {
     if action.status != ActionStatus::Rejected {
         return Err(Failure::Refused(format!(
@@ -2352,6 +2359,11 @@ async fn reopen_action(
     .await?;
     if !kept || sealed_write(conn, action, account).await?.is_some() {
         return Err(Failure::Refused(NOT_REOPENED.into()));
+    }
+    let goal = (action.goal.as_ref(), &action.arguments);
+    let whose = (account, action.user_id);
+    if let Some(why) = goal_keeper::stays_dismissed(conn, whose, zone, goal).await? {
+        return Err(Failure::Refused(why.into()));
     }
     set_status(conn, action.id, ActionStatus::Proposed).await?;
     Ok(())

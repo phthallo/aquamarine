@@ -1138,6 +1138,28 @@ differs ("Log meetup"). Changes that no slot shows stay in the list above the
 view. `ui.suggestions` is missing in older versions of the app, so check for it
 before you call it.
 
+## ui.part
+
+```js
+aquamarine.ui.part("tasks", tasks.map((t) => t.id))
+```
+
+A part of a page that the app draws in place, in its own style, and whose
+buttons only the app answers. The extension never sees what the part holds or
+which button was pressed. Only the Goals extension gets parts. In any other
+nothing shows, because an extension could hide a part and lay it over a button
+of its own. `ui.part` is missing in older versions of the app, so check for it
+before you call it.
+
+- `"tasks"`, with a list of task ids: a row for each of them that is open, with
+  the app's own tick, the title, which opens the task, and the due date.
+  Ticking works offline and has the app's Undo, so the extension doesn't need
+  `write:tasks`. It needs `read:tasks`; without it nothing shows. The view is
+  drawn again when a task changes.
+- `"goal-step"` and `"goal-keeper"`, with a goal's id: what the
+  [Goal keeper](../behaviour/agents/standing.md#goal-keeper) suggests next, and
+  its switch.
+
 ## ui.history
 
 ```js

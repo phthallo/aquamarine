@@ -28,6 +28,7 @@ use tokio::sync::{Semaphore, mpsc};
 use uuid::Uuid;
 
 use super::extensions::{self, Install};
+use super::goal_keeper;
 use super::identity::{self as merges, RECORD_SHOWN};
 use crate::auth::{Controller, Ctx, Rule, Storage, read_verb, reads_decrypted_notes};
 use crate::changes::Changes;
@@ -1066,7 +1067,7 @@ pub(crate) async fn replace(
     payload: &Value,
 ) -> Result<Record, ApiError> {
     match_current_key(conn, records, None).await?;
-    let saved = sqlx::query_as(&format!(
+    let saved: Record = sqlx::query_as(&format!(
         "UPDATE extension_records SET data = $2, updated_at = $3 WHERE id = $1 \
          RETURNING {COLUMNS}"
     ))
@@ -1076,6 +1077,8 @@ pub(crate) async fn replace(
     .fetch_one(&mut *conn)
     .await?;
     changes.updated(RECORD, id);
+    let kind = (saved.extension_id.as_str(), saved.collection.as_str());
+    goal_keeper::saved(conn, kind, id, Some(payload)).await?;
     Ok(saved)
 }
 
@@ -1132,6 +1135,7 @@ pub(crate) async fn destroy(
         match gone {
             Some((extension_id, collection)) => {
                 changes.deleted_extension_record(id, &extension_id, &collection);
+                goal_keeper::saved(conn, (&extension_id, &collection), id, None).await?;
             }
             None => changes.deleted(RECORD, id),
         }
@@ -1183,10 +1187,25 @@ async fn create_record(
 /// data, a field sent as null being removed. Ciphertext replaces the whole
 /// record; with `base_updated_at`, the `updated_at` the device merged on,
 /// a record saved since then is refused with 409.
+/// Tries once more after a deadlock, as `destroy_record` does: a goal's end
+/// also takes back what the Goal keeper has waiting for it.
 async fn update(
     access: Access,
     State(state): State<AppState>,
     params: Params,
+) -> Result<Json<Value>, ApiError> {
+    match update_once(&access, &state, &params).await {
+        Err(error) if error.deadlock() => {
+            goal_keeper::again(update_once(&access, &state, &params).await)
+        }
+        done => done,
+    }
+}
+
+async fn update_once(
+    access: &Access,
+    state: &AppState,
+    params: &Params,
 ) -> Result<Json<Value>, ApiError> {
     let records = &access.records;
     let base = match params.get("base_updated_at").filter(|v| params::present(v)) {
@@ -1210,11 +1229,11 @@ async fn update(
     }
     let record = find(&mut tx, records, access.id.as_deref()).await?;
     let mut changes = Changes::new(records.account_id);
-    let names = tags::requested(&params);
+    let names = tags::requested(params);
     let record = if names.is_some() && !params.has("ciphertext") && !params.has("data") {
         record
     } else if params.has("ciphertext") {
-        let (ciphertext, key_version) = sealed(&params);
+        let (ciphertext, key_version) = sealed(params);
         save_sealed(
             &mut tx,
             records,
@@ -1231,7 +1250,7 @@ async fn update(
             Value::Object(map) => map.clone(),
             _ => Map::new(),
         };
-        payload.extend(data(&params)?);
+        payload.extend(data(params)?);
         payload.retain(|_, v| !v.is_null());
         save(&mut tx, records, &mut changes, record, &before, payload).await?
     };
@@ -1246,6 +1265,13 @@ async fn destroy_record(
     access: Access,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiError> {
+    match destroy_once(&access, &state).await {
+        Err(error) if error.deadlock() => goal_keeper::again(destroy_once(&access, &state).await),
+        done => done,
+    }
+}
+
+async fn destroy_once(access: &Access, state: &AppState) -> Result<StatusCode, ApiError> {
     let records = &access.records;
     let mut tx = state.pool.begin().await?;
     let record = find(&mut tx, records, access.id.as_deref()).await?;
