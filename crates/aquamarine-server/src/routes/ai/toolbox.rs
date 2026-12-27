@@ -29,8 +29,8 @@ use super::relied::{self, Relied};
 use super::sign_in_offer::{self, OFFER_SIGN_IN, Offer};
 use super::workspace::{self, Writes};
 use super::{
-    existing_records, github, internal, mail, meeting_notes, servers, sources, web_fetch,
-    web_search,
+    existing_records, github, internal, mail, meeting_notes, near_tasks, servers, sources,
+    web_fetch, web_search,
 };
 use crate::auth::{self, Session};
 use crate::changes::Maker;
@@ -1310,10 +1310,11 @@ impl Toolbox {
             if let Some(declared) = declared {
                 existing_records::offer_separate(declared, &mut schema);
             }
-            let own = t.server.is_none()
-                && t.extension.is_none()
-                && !self.bare
-                && REPLACING.contains(&t.name.as_str());
+            let own = t.server.is_none() && t.extension.is_none();
+            if own && t.name == "tasks_create" && self.find("tasks_list").is_some() {
+                near_tasks::offer(&mut schema);
+            }
+            let own = own && !self.bare && REPLACING.contains(&t.name.as_str());
             if own && t.name.ends_with("_create") {
                 schema["properties"][existing_records::SEPARATE] =
                     existing_records::separate_schema();

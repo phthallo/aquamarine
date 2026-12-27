@@ -5204,6 +5204,9 @@ async fn begin(
 /// start that has new changes to read. A workflow that missed several starts
 /// while no server ran starts once.
 pub(crate) async fn run_due(pool: &PgPool, args: &Value) -> Result<(), Failure> {
+    if let Err(error) = agent::settle_stale(pool).await {
+        tracing::error!(%error, "the tasks that lost devices left could not be made");
+    }
     let mut tx = pool.begin().await?;
     runs::fail_stale(&mut tx, runs::Stale::Workflows).await?;
     savepoint(&mut tx).await?;
@@ -7451,6 +7454,25 @@ pub(crate) async fn ended(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
 /// because the server stopped, waits for its one retry.
 const RETRY_AFTER: TimeDelta = TimeDelta::minutes(5);
 
+/// SQL: whether the run `r` can have the retry of [`retry_later`]. $2 is
+/// [`agent::CALLED_SERVICE`] and $3 [`agent::MARKS_CALLS`].
+const MAY_RETRY: &str = "r.workflow_id IS NOT NULL \
+     AND NOT r.context ?| array['replay', 'retry_of', 'device_read', 'device_loop', 'keyed', \
+     'session_next', $2] AND r.context ? $3 \
+     AND NOT EXISTS (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = r.id)";
+
+/// Whether [`retry_later`] would start the run `run` again if it failed now.
+pub(crate) async fn may_retry(conn: &mut PgConnection, run: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "SELECT EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = $1 AND {MAY_RETRY})"
+    ))
+    .bind(run)
+    .bind(agent::CALLED_SERVICE)
+    .bind(agent::MARKS_CALLS)
+    .fetch_one(conn)
+    .await
+}
+
 /// Marks a workflow run that just failed on a provider error that may pass,
 /// or because the server stopped, to run again once, `RETRY_AFTER` from now,
 /// and queues that retry. Not a try, a retry, a keyed run, a run a device
@@ -7460,13 +7482,10 @@ const RETRY_AFTER: TimeDelta = TimeDelta::minutes(5);
 /// or was performed by a server that does not mark such a call. A marked run
 /// is not counted as a failure ([`count_and_notify`]); its retry is.
 pub(crate) async fn retry_later(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
-    let marked: Option<Uuid> = sqlx::query_scalar(
-        "UPDATE ai_runs r SET context = r.context || '{\"retrying\": true}'::jsonb \
-         WHERE r.id = $1 AND r.workflow_id IS NOT NULL AND r.status = 'failed' \
-         AND NOT r.context ?| array['replay', 'retry_of', 'device_read', 'device_loop', 'keyed', \
-         'session_next', $2] AND r.context ? $3 \
-         AND NOT EXISTS (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = r.id) RETURNING r.id",
-    )
+    let marked: Option<Uuid> = sqlx::query_scalar(&format!(
+        "UPDATE ai_runs r SET context = r.context || '{{\"retrying\": true}}'::jsonb \
+         WHERE r.id = $1 AND r.status = 'failed' AND {MAY_RETRY} RETURNING r.id"
+    ))
     .bind(run)
     .bind(agent::CALLED_SERVICE)
     .bind(agent::MARKS_CALLS)
