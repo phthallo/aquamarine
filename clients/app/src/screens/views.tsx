@@ -1,4 +1,4 @@
-import { createMemo, createSignal, createUniqueId, lazy, onCleanup, onMount, For, Show } from "solid-js";
+import { createMemo, createSignal, createUniqueId, lazy, onCleanup, onMount, For, Show, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { einkOn, onDisplayChange } from "../eink";
 import { Button } from "~/ui/button";
@@ -6,17 +6,18 @@ import { mountScreen, useStore } from "../solid";
 import { searchKey } from "../keys";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { Task } from "../types";
+import type { AiAction, Task } from "../types";
 import { attempt, finishTask, saveWithUndo } from "../notify";
 import { openJournalEntry } from "../journal_link";
-import { PendingTasks, TaskChanges } from "./ai_inline";
+import { pendingTask } from "../ai_session";
+import { PendingTaskRow, PendingTasks, pendingTasks, TaskChanges } from "./ai_inline";
 import { autoplanSheet, resetMyDay } from "./autoplan";
 import { createListSelection, SelectionSlot } from "../views/selection";
 import { archivedProjects, projectTabs } from "./projects";
 import { savedView, savedViews } from "../views/generic/saved";
 import { OpenView, openFromTab, stayHere, viewPanel, ViewTabs, type Pick, type RowSlot } from "../views/generic/view_tabs";
 import { DraftNotice } from "./tasks";
-import { VIEWS, SHOWS_DONE, isViewId, applyMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
+import { BOX_VIEWS, VIEWS, SHOWS_DONE, isViewId, applyMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
 import { EMPTY_FILTER, normalizeFilter, filterActive, filterClock, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, typedText, keepTypedText, FilterBar, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { isClosed } from "../task_status";
 import { Segmented } from "~/ui/segmented";
@@ -234,6 +235,16 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
     return pane > 0 && pane <= COMPACT_SCREEN_WIDTH;
   });
   const shownView = () => (narrow() ? "list" : view());
+  const proposedHere = (t: Task) => !t.parent_id && filterTasks([t], filter(), clock()).length > 0;
+  // A view made of boxes draws each proposed task in its box.
+  const boxed = () => BOX_VIEWS.includes(shownView());
+  const proposals = createMemo(() => (boxed() ? pendingTasks(store(), proposedHere) : []));
+  const drawProposed = (id: string) => {
+    const action = createMemo((last: AiAction) => proposals().find((a) => pendingTask(a).id === id) ?? last, proposals().find((a) => pendingTask(a).id === id)!);
+    return <PendingTaskRow store={props.store} action={action()} />;
+  };
+  // In a tile the view is a child of the tile's own box, whose height it fills.
+  const Panel = (p: { children: JSX.Element }) => <Show when={!props.compact} fallback={p.children}><div {...viewPanel(tabsId, savedId() ?? projectRow.value())}>{p.children}</div></Show>;
   // In a compact tile Mine / Everyone moves into the More menu, so the
   // heading keeps its room.
   const headSize = useTileSize(() => head);
@@ -273,7 +284,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
           </ViewTabs>
         </div>
       </Show>
-      <div {...(props.compact ? {} : viewPanel(tabsId, savedId() ?? projectRow.value()))}>
+      <Panel>
       <Show when={!savedId()} fallback={<OpenView store={props.store} nav={props.nav} id={savedId()!} slot={slot()} />}>
       <Show when={props.compact && props.showFilter === undefined}>
         <button class={filterActive(filter()) ? "vfilter-toggle on" : "vfilter-toggle"} type="button" aria-expanded={showFilter() ? "true" : "false"} onClick={toggleFilter}>
@@ -285,14 +296,14 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
       <Show when={showFilter()}>
         <FilterBar filter={filter()} projects={projects()} tags={tagNames(tasks()).filter((name) => !store().heldTags.has(name))} onChange={setFilter} field={(el) => { searchField = el; }} />
       </Show>
-      <PendingTasks store={props.store} bulkKey="tasks" where={(t) => !t.parent_id && filterTasks([t], filter(), clock()).length > 0} />
+      <Show when={!boxed()}><PendingTasks store={props.store} bulkKey="tasks" where={proposedHere} /></Show>
       <Show when={filterActive(filter()) && tasks().length > 0 && drawn().length === 0}>
         <EmptyState size="line" title="Nothing matches these filters" action={<Button variant="link" size="sm" onClick={() => setFilter({ ...EMPTY_FILTER })}>Clear filters</Button>} />
       </Show>
       <Show when={owner() === "mine" && !filterActive(filter()) && tasks().length === 0 && allTasks().length > 0}>
         <EmptyState size="line" title="No tasks are yours or unassigned" action={<Button variant="link" size="sm" onClick={() => setOwner("everyone")}>Show everyone's</Button>} />
       </Show>
-      <Show when={allTasks().length > 0} fallback={
+      <Show when={allTasks().length > 0 || proposals().length > 0} fallback={
         <EmptyState title="No tasks yet" action={<Button size="sm" variant="outline" onClick={() => props.nav.newTask({})}>New task</Button>}>
           Tasks you add here, or write as <code>- [ ]</code> in a note, show up in this list.
         </EmptyState>
@@ -301,6 +312,8 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         ref={selection.attach}
         view={shownView()}
         tasks={drawn()}
+        proposed={proposals().map(pendingTask)}
+        drawProposed={drawProposed}
         filtered={filterActive(filter())}
         project={filter().project_id ? String(filter().project_id) : undefined}
         today={store().today?.date}
@@ -324,7 +337,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
       <SelectionSlot list={selection} store={props.store} />
       </Show>
       </Show>
-      </div>
+      </Panel>
     </>
   );
 }

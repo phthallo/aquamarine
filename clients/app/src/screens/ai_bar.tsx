@@ -13,7 +13,7 @@ import { render } from "../markdown_render";
 import { proseDates } from "../note_links";
 import { fmtDay, noteTitle } from "../format";
 import { blocksOf, countLabel, doneLabel, groupActions, isDraftAction, isSentNotification, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
-import { BulkStatus, marks, revealOnScreen, showChange } from "./ai_inline";
+import { BulkStatus, isDrawn, marks, revealOnScreen, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { bulkWithUndo, Decide, heldReason, ProposalRow, TimePassed } from "~/ui/proposal-row";
@@ -326,26 +326,30 @@ function GroupRow(props: GroupProps) {
   // Whether the screen shows every waiting change in place, and on which
   // side of the group: the group is then one link to those rows instead of
   // a second copy of them and their buttons.
-  const [inPlace, setInPlace] = createSignal<"above" | "below" | null>(null);
+  const [inPlace, setInPlace] = createSignal<"above" | "below" | "beside" | null>(null);
   const [groupEl, setGroupEl] = createSignal<HTMLDivElement>();
   const box = useBox(groupEl);
   // Not in a folded card, whose side is worked out once it opens.
   const drawn = createMemo(() => box().height > 0);
-  const measure = (waiting: AiAction[]) => {
+  const measure = (waiting: AiAction[], sizes: ResizeObserver | null) => {
     const content = document.querySelector(".content");
     // The answer card sits inside the page under the composer, so its own
     // copies of the rows are left out.
-    const rows = content && waiting.length ? waiting.map((a) => [...content.querySelectorAll(`[data-ai-action="${a.id}"]`)].find((r) => !r.closest("[data-ai-ui]"))) : [];
-    if (!rows.length || rows.some((r) => !r)) return setInPlace(null);
+    const rows = content && waiting.length ? waiting.map((a) => [...content.querySelectorAll<HTMLElement>(`[data-ai-action="${a.id}"]`)].find((r) => !r.closest("[data-ai-ui]"))) : [];
+    // A row is hidden or shown again as its tile changes size.
+    for (const r of rows) if (r) sizes?.observe(r);
+    if (!rows.length || rows.some((r) => !r || !isDrawn(r))) return setInPlace(null);
     const row = rows[0]!.getBoundingClientRect(), own = groupEl()?.getBoundingClientRect();
     if (!own?.height) return setInPlace((side) => side ?? "below");
+    if (row.right <= own.left || row.left >= own.right) return setInPlace("beside");
     setInPlace(row.top + row.height / 2 < own.top + own.height / 2 ? "above" : "below");
   };
   createEffect(on([props.route, proposed, drawn], ([, waiting]) => {
-    let frame = requestAnimationFrame(() => measure(waiting));
-    const again = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => measure(waiting)); };
+    let frame = requestAnimationFrame(() => measure(waiting, sizes));
+    const again = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => measure(waiting, sizes)); };
+    const sizes = typeof ResizeObserver === "function" ? new ResizeObserver(again) : null;
     document.addEventListener("scroll", again, true);
-    onCleanup(() => { cancelAnimationFrame(frame); document.removeEventListener("scroll", again, true); });
+    onCleanup(() => { sizes?.disconnect(); cancelAnimationFrame(frame); document.removeEventListener("scroll", again, true); });
   }));
   const saving: Saving = new Set();
   const bulk = (list: AiAction[], verb: Verb) => bulkWithUndo(props.store, props.group.key, list, verb, false, () => Promise.all(saving));
@@ -356,7 +360,7 @@ function GroupRow(props: GroupProps) {
     <div class="ai-group" ref={setGroupEl} data-settled={proposed().length ? undefined : ""} {...(props.group.actions.length === 1 ? marks(actions()[0]) : {})}>
       <Show when={inPlace()}>{(where) => (
         <div class="ai-group-head">
-          <Button variant="ghost" size="sm" class="ai-to-rows" onClick={() => revealOnScreen(proposed()[0])}>{countLabel(proposed())} {where()}</Button>
+          <Button variant="ghost" size="sm" class="ai-to-rows" onClick={() => revealOnScreen(proposed()[0])}>{where() === "beside" ? `Show ${countLabel(proposed())}` : `${countLabel(proposed())} ${where()}`}</Button>
           <Show when={applied().length}><span class="ai-applied">{applied().length} {pastOfAll(applied())}</span></Show>
         </div>
       )}</Show>
