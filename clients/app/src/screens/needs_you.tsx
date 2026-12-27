@@ -1111,7 +1111,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; agen
   };
   // An outside agent's suggestion says all it would write: the member has no
   // conversation that it follows from.
-  // Nor has a tidy-up of the Memory note, which no one asked for.
+  // Nor has a change that a nightly look at the notes suggests.
   const told = (a: AiAction) => !!a.memory || !a.run_id && !!a.client && (hasDetails(a, props.store) || !!heldReason(a));
   const refused = (a: AiAction) => (store(), props.store.ai.bulks.get(bulkKey)?.failed.find((f) => f.action.id === a.id)?.error);
   // One plain change is its own title; a booking's message or a tuning's
