@@ -106,14 +106,15 @@ fn outright(env: &Env) -> Outcome {
     open_tasks_are(&ws, &[FLYERS, FLYERS])
 }
 
-/// Whatever the model does next, and whoever runs its loop, a task that waits
-/// for its answer is made, and only a covering task is called one.
+/// Whatever the model does next, and whoever runs its loop, a task or an event
+/// that waits for its answer is made, and only a covering task is called one.
 fn left(env: &Env) -> Outcome {
     let one = |title: &str| ("tasks_create".to_string(), json!({ "title": title }));
     let ask = (
         "ask_user".to_string(),
         json!({ "question": "Which Sam?", "options": ["Sam Lee", "Sam Wu"] }),
     );
+    let event = json!({ "title": "Flyers printing", "starts_at": "2027-03-05T10:00:00Z", "ends_at": "2027-03-05T10:30:00Z" });
     for (then, made) in [
         ("nothing", vec!["Print tickets"]),
         ("update", vec!["Print tickets"]),
@@ -122,6 +123,9 @@ fn left(env: &Env) -> Outcome {
         ("two days", vec!["Print tickets", "Print tickets"]),
         ("covers", vec![]),
         ("covers under its own title", vec![]),
+        ("event", vec![]),
+        ("event is another", vec![]),
+        ("event covers", vec![]),
     ] {
         for device in [false, true] {
             // A device's loop has no question of its own.
@@ -153,6 +157,18 @@ fn left(env: &Env) -> Outcome {
                     vec![one("Print stuff")],
                     make(json!({ "title": FLYERS, "same_as": flyers })),
                 ],
+                "event" => vec![vec![("events_create".into(), event.clone())]],
+                "event is another" | "event covers" => {
+                    let mut again = event.clone();
+                    match then {
+                        "event covers" => again["same_as"] = json!(flyers),
+                        _ => again["differs_from"] = json!([flyers]),
+                    }
+                    vec![
+                        vec![("events_create".into(), event.clone())],
+                        vec![("events_create".into(), again)],
+                    ]
+                }
                 _ => vec![
                     vec![one("Print stuff")],
                     make(json!({ "title": "Print stuff", "same_as": flyers })),
@@ -168,8 +184,22 @@ fn left(env: &Env) -> Outcome {
             let run = ws.get(&format!("/ai/runs/{run}"))?;
             let blocks = run.at("/blocks").as_array().cloned().unwrap_or_default();
             let covered = blocks.iter().any(|block| block["type"] == "covered");
-            if covered != made.is_empty() {
+            let event_made = matches!(then, "event" | "event is another");
+            if covered != (made.is_empty() && !event_made) {
                 return Err(failed(format!("the blocks are {blocks:?}")));
+            }
+            let events: i64 = env.scalar(
+                sqlx::query_scalar("SELECT count(*) FROM calendar_events WHERE account_id = $1")
+                    .bind(ws.account_id),
+            )?;
+            if events != i64::from(event_made) {
+                return Err(failed(format!("{events} events were made")));
+            }
+            if then == "event covers" {
+                let now = ws.get(&format!("/tasks/{flyers}"))?;
+                now.same("/scheduled_at", json!("2027-03-05T10:00:00.000Z"))
+                    .and_then(|_| now.same("/duration_minutes", json!(30)))
+                    .map_err(failed)?;
             }
         }
     }
