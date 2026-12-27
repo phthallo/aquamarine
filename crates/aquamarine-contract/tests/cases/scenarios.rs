@@ -21,6 +21,7 @@ pub const CASES: &[Case] = &[
     case("scenarios/every-file-loads", files_load),
     case("scenarios/checks-find-what-is-wrong", checks),
     case("scenarios/doing-nothing-passes-none", doing_nothing),
+    case("scenarios/asking-permission-fails", asks_permission),
     case("scenarios/steps-and-tools-of-both-formats", both_formats),
     case("scenarios/limit-and-comparison", limit_and_comparison),
     case("scenarios/scripted-model-up-to-the-limit", scripted),
@@ -217,6 +218,11 @@ fn checks(_: &Env) -> Outcome {
             called(&["context_now"]),
         ),
         (
+            json!({ "not_called": ["ask_user"] }),
+            called(&["search"]),
+            called(&["search", "ask_user"]),
+        ),
+        (
             json!({ "only_changed": { "a": ["title"] } }),
             since("title"),
             since("due_on"),
@@ -349,6 +355,61 @@ fn doing_nothing(_: &Env) -> Outcome {
             let what = format!("{reply:?}: {failed:?}");
             expect(&what, failed.is_empty() == right)?;
         }
+    }
+    Ok(())
+}
+
+/// The clear request fails for a run that asks whether to add the event,
+/// before or beside suggesting it, and passes for one that suggests it.
+fn asks_permission(_: &Env) -> Outcome {
+    let [scenario] = &load("clear-request")?[..] else {
+        return Err("not one scenario of a clear request".into());
+    };
+    let mut scene = Scene::new(Utc::now());
+    scene.ids.insert("visit".into(), "v1".into());
+    let day = scene.expand(&json!("{day+1}"))?;
+    let day = day.as_str().unwrap_or_default();
+    let change = json!({ "tool": "events_create", "arguments": { "title": "Glaze test", "starts_at": format!("{day}T15:00:00Z") } });
+    for (tools, waiting, reply, right) in [
+        (
+            vec!["calendar_list", "events_create"],
+            true,
+            "You're free at 3pm.",
+            true,
+        ),
+        (vec!["calendar_list", "ask_user"], false, "", false),
+        (vec!["events_create", "ask_user"], true, "", false),
+        (
+            vec!["events_create"],
+            true,
+            "Should I add it tomorrow at 3pm?",
+            false,
+        ),
+    ] {
+        let visit = BTreeMap::from([("visit".to_string(), json!({ "title": "Studio visit" }))]);
+        let seen = Seen {
+            reply: reply.into(),
+            steps: 2,
+            tools: tools.iter().map(|t| (*t).to_string()).collect(),
+            waiting: if waiting {
+                vec![change.clone()]
+            } else {
+                Vec::new()
+            },
+            new: if waiting {
+                BTreeMap::from([("events".into(), vec![json!({})])])
+            } else {
+                BTreeMap::new()
+            },
+            before: visit.clone(),
+            after: visit,
+            ..Seen::default()
+        };
+        let failed = check::failed(scenario, &scene, &seen)?;
+        expect(
+            &format!("{tools:?} {reply:?}: {failed:?}"),
+            failed.is_empty() == right,
+        )?;
     }
     Ok(())
 }

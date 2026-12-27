@@ -307,7 +307,7 @@ async fn index(
 }
 
 /// The member's last conversations and sessions with a run that ended, the
-/// latest first, each as its newest such run. A workflow's session has the
+/// latest first and those that wait for an answer before any is left out, each as its newest such run. A workflow's session has the
 /// changes of all its runs. A conversation is titled with its first message
 /// and has the state and the changes of its last run, with earlier changes
 /// still to review. A
@@ -339,6 +339,17 @@ async fn finished(
         "(a.status = 'proposed' AND a.agent_pending IS NULL AND {})",
         agent::auto_apply_sql()
     );
+    // A draft note that the member discarded counts as a dismissed change, and
+    // as a made one again once they undo that. A run makes few drafts, so each
+    // note is looked up by its id.
+    let status = format!(
+        "(CASE WHEN a.status = 'applied' AND a.tool = 'notes_create' \
+           AND a.arguments @> '{{\"{}\": true}}'::jsonb \
+           AND EXISTS (SELECT 1 FROM pages p WHERE p.account_id = a.account_id \
+             AND p.id::text = a.result ->> 'id' AND p.draft AND p.archived_at IS NOT NULL) \
+           THEN 'rejected' ELSE a.status END)",
+        agent::DRAFT
+    );
     // `left_any` holds for the statuses counted below. The counts themselves
     // are only for the rows kept: a workflow can have thousands of runs.
     let rows = sqlx::query(&format!(
@@ -347,8 +358,8 @@ async fn finished(
              r.context ? 'retrying' AS retrying, \
              o.left_any, o.dismissed, o.undone \
            FROM ai_runs r CROSS JOIN LATERAL (SELECT \
-               bool_or(a.status IN ('applied', 'proposed', 'failed')) AS left_any, \
-               bool_or(a.status = 'rejected') AS dismissed, bool_or(a.status = 'undone') AS undone \
+               bool_or({status} IN ('applied', 'proposed', 'failed')) AS left_any, \
+               bool_or({status} = 'rejected') AS dismissed, bool_or(a.status = 'undone') AS undone \
              FROM ai_actions a WHERE a.ai_run_id = r.id) o \
            WHERE r.account_id = $1 AND r.user_id = $2 \
              AND r.status <> 'running' AND r.updated_at > $3 \
@@ -377,7 +388,7 @@ async fn finished(
                      split_part(btrim(coalesce(error, ''), E' \\t\\r\\n'), E'\\n', 1)), \
                    {TITLE_CHARS} - 1), E' \\t\\r') \
                ELSE id::text END AS fold FROM latest) l), \
-         kept AS (SELECT * FROM folded WHERE nth = 1 ORDER BY at DESC, id DESC LIMIT {FINISHED}) \
+         kept AS (SELECT * FROM folded WHERE nth = 1 ORDER BY asks DESC, at DESC, id DESC LIMIT {FINISHED}) \
          SELECT g.id, g.chain, g.workflow_id, g.status, g.error, g.at, g.asks, g.retrying, g.runs, c.*, \
            r.prompt, {FIRST_PROMPT} AS first_prompt, r.context, w.name AS workflow, ag.name AS agent \
          FROM kept g JOIN ai_runs r ON r.id = g.id \
@@ -394,9 +405,9 @@ async fn finished(
                  'moves', k.moves) \
                  ORDER BY k.proposed DESC, k.failed DESC, k.status = 'proposed' DESC, k.created_at, k.id) \
                FILTER (WHERE k.made OR k.failed OR k.proposed))[1] AS change \
-           FROM (SELECT a.id, a.tool, a.status, a.summary, a.created_at, {MOVES} AS moves, \
+           FROM (SELECT a.id, a.tool, {status} AS status, a.summary, a.created_at, {MOVES} AS moves, \
                (a.remote_mcp_server_id IS NOT NULL OR a.tool LIKE '%\\_\\_%') AS remote, \
-               (a.status = 'applied' OR {saving}) AND a.tool <> $5 AS made, \
+               ({status} = 'applied' OR {saving}) AND a.tool <> $5 AS made, \
                (a.status = 'applied' OR {saving}) AND a.tool = $5 AS sent, \
                a.status = 'failed' AS failed, \
                a.status = 'proposed' AND NOT {saving} AS proposed, {waiting} AS waiting \

@@ -113,6 +113,8 @@ pub(super) enum Check {
     Called(Vec<String>),
     /// The model called one of these.
     CalledAny(Vec<String>),
+    /// The model called none of these.
+    NotCalled(Vec<String>),
     MaxSteps(usize),
     /// The task has a time in these hours of a day before its due day, at
     /// which no event or other task of the scenario takes place.
@@ -311,6 +313,7 @@ impl Check {
             "only_tools" => Self::OnlyTools(texts(of, key)?),
             "called" => Self::Called(texts(of, key)?),
             "called_any" => Self::CalledAny(texts(of, key)?),
+            "not_called" => Self::NotCalled(texts(of, key)?),
             "max_steps" => Self::MaxSteps(number(of, key)?),
             "free_time" => {
                 let of = object(of, &["name", "from", "to"])?;
@@ -426,6 +429,10 @@ impl Check {
                 .map(|name| format!("{name} was not called")),
             Self::CalledAny(tools) => (!tools.iter().any(|name| seen.tools.contains(name)))
                 .then(|| format!("called only {}", json!(seen.tools))),
+            Self::NotCalled(tools) => tools
+                .iter()
+                .find(|name| seen.tools.contains(name))
+                .map(|name| format!("{name} was called")),
             Self::MaxSteps(max) => (seen.steps > *max).then(|| format!("{} steps", seen.steps)),
             Self::FreeTime { name, from, to } => busy(name, (from, to), scene, &seen.after),
         }

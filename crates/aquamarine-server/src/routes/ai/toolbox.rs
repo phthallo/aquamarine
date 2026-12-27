@@ -337,11 +337,11 @@ pub(super) fn argument_problem(schema: &Value, args: &Map<String, Value>) -> Opt
 fn ask_definition() -> Value {
     json!({
         "name": ASK,
-        "description": "Ask the user a question and stop until they answer. Use it when the request could mean more than one thing, such as which kind of record it concerns, instead of guessing. It is the only place to ask the user anything: never ask in your reply or in a page you write. When the likely answers are few, give 2 to 4 short options to pick with one click, such as \"Tuesday\" and \"Thursday\" for \"Which day suits you?\". Each option is a full, direct answer that makes sense when it is read alone after the question. Leave options out for an open question, such as \"Do you have a favourite tea?\", which \"Yes\" does not answer. Never offer an option such as \"Other\", \"Something else\" or \"I'll type it\": the app always adds one for a typed answer.",
+        "description": "Ask the user a question and stop until they answer. Use it only when the answer decides which change you would propose and you cannot tell it from the request or the workspace, such as which of two people is meant. Never ask permission for a change, such as \"Should I add it?\": propose it, and the user accepts or dismisses it. It is the only place to ask the user anything: never ask in your reply or in a page you write. When the likely answers are few, give 2 to 4 short options to pick with one click, such as \"Tuesday\" and \"Thursday\" for \"Which day suits you?\". Each option is a full, direct answer that makes sense when it is read alone after the question. Leave options out for an open question, such as \"Do you have a favourite tea?\", which \"Yes\" does not answer. Never offer an option such as \"Other\", \"Something else\" or \"I'll type it\": the app always adds one for a typed answer.",
         "input_schema": {
             "type": "object",
             "properties": {
-                "question": { "type": "string", "description": "One short question" },
+                "question": { "type": "string", "description": "One short question and nothing else, without how to answer it" },
                 "options": { "type": "array", "maxItems": 4, "items": { "type": "string", "maxLength": 60 }, "description": "Full answers to the question that the user can pick; leave out for an open question" },
             },
             "required": ["question"],
@@ -398,9 +398,16 @@ pub(super) fn from_workspace(tool: workspace::Tool) -> Tool {
     }
 }
 
-/// What a model adds to an extension's create to name the waiting change it
-/// corrects. Never part of the record: `sent_args` drops it.
+/// What a model adds to an extension's create, or to one of [`REPLACING`], to
+/// name the waiting change it corrects. Never part of the record: `sent_args`
+/// drops it.
 pub(super) const REPLACES: &str = "replaces_change";
+const REPLACING: [&str; 4] = [
+    "tasks_create",
+    "tasks_update",
+    "events_create",
+    "notes_create",
+];
 
 const SEALED_CREATE_NOTE: &str = "These records are end-to-end encrypted: you cannot read \
     or change the ones already saved, and the person's app encrypts this one when they accept \
@@ -1299,8 +1306,12 @@ impl Toolbox {
             if connected && t.server.is_none() && sources::Kind::of(t).is_some() {
                 schema["properties"][sources::ABOUT] = sources::about_schema();
             }
-            if let Some(declared) = t.extension.as_ref().filter(|d| d.creates()) {
+            let declared = t.extension.as_ref().filter(|d| d.creates());
+            if let Some(declared) = declared {
                 existing_records::offer_separate(declared, &mut schema);
+            }
+            let own = t.server.is_none() && t.extension.is_none();
+            if declared.is_some() || (own && !self.bare && REPLACING.contains(&t.name.as_str())) {
                 schema["properties"][REPLACES] = json!({ "type": "string", "description": "Only when this corrects a change you proposed that still waits for the user, such as its day or its words: that change's id. This one takes its place." });
             }
             json!({ "name": t.name, "description": t.description, "input_schema": schema })
