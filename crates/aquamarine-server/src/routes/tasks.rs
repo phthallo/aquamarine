@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use aquamarine_core::api::tasks::{Status, Task, TaskDetail};
 use aquamarine_core::dates::DateOrder;
+use aquamarine_core::identity::Merges;
 use aquamarine_core::recurrence::Freq;
 use aquamarine_core::schedule;
 use axum::extract::{Path, State};
@@ -666,7 +667,10 @@ impl Stored {
         p.location.set(&mut f.location);
         p.category.set(&mut f.category);
         if let Some(sent) = p.record_refs {
-            f.record_refs = clean_refs(&sent);
+            let mut refs = clean_refs(&sent);
+            let merges = identity::standing(conn, ws.account_id).await?;
+            identity::unfollow_refs(&merges, &f.record_refs, &mut refs);
+            f.record_refs = refs;
         }
         let tags = match p.tags {
             Some(names) => Some(names.join(",")),
@@ -1893,11 +1897,18 @@ pub(crate) async fn serialize(
     .into_iter()
     .map(|(id, done, total)| (id, (done, total)))
     .collect();
+    let merges = if tasks.iter().all(|t| t.f.record_refs.is_empty()) {
+        Merges::default()
+    } else {
+        identity::standing(conn, ws.account_id).await?
+    };
     Ok(tasks
         .iter()
         .map(|t| {
             let count = counts.get(&t.id).copied().unwrap_or((0, 0));
-            t.json(ws, names.remove(&t.id).unwrap_or_default(), count)
+            let mut task = t.json(ws, names.remove(&t.id).unwrap_or_default(), count);
+            identity::follow_refs(&merges, &mut task.record_refs);
+            task
         })
         .collect())
 }
@@ -1963,12 +1974,13 @@ async fn index(
     let ws = Ws::of(&ctx);
     let mut conn = state.pool.acquire().await?;
     if params.present("reference") {
+        let merges = identity::standing(&mut conn, ws.account_id).await?;
         let found = sqlx::query(&format!(
-            "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND $2 = ANY(record_refs) \
+            "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND record_refs && $2::varchar[] \
              ORDER BY updated_at DESC LIMIT 200"
         ))
         .bind(ws.account_id)
-        .bind(params.text("reference"))
+        .bind(merges.links(&params.text("reference")))
         .fetch_all(&mut *conn)
         .await?;
         return Ok(Json(serialize(&mut conn, &ws, &rows(&found)?).await?));

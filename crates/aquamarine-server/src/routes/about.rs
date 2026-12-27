@@ -8,8 +8,9 @@
 //! another workspace gets the same answer: not found.
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
+use aquamarine_core::identity::Merges;
 use aquamarine_core::record_links::{self, Link};
 use axum::extract::State;
 use axum::routing::get;
@@ -23,10 +24,11 @@ use sqlx::{PgConnection, Row};
 use tokio::sync::{Semaphore, SemaphorePermit};
 use uuid::Uuid;
 
+use super::calendar;
 use super::extension_encryptions::{REMOVED, UNTOLD, removed};
 use super::extension_records::{self, Opened, Records};
 use super::extensions::{self, Install};
-use super::identity::PROJECT_SHOWN;
+use super::identity::{self, PROJECT_SHOWN};
 use super::pages::{canvas, like_escape};
 use super::tasks::Ws;
 use super::web_read::marked_untrusted;
@@ -803,6 +805,7 @@ pub(crate) async fn at_start(
         inward: false,
     };
     let mut lookup = Lookup::new(conn, ws, reader).await?;
+    let key = lookup.kept(key);
     let Some(subject) = lookup.subject(&key).await? else {
         return Ok(None);
     };
@@ -820,7 +823,7 @@ async fn about(
     let subject = params::strip(subject);
     let mut lookup = Lookup::new(conn, ws, reader).await?;
     let key = match Key::parse(subject) {
-        Some(key) => key,
+        Some(key) => lookup.kept(key),
         None => {
             let Names { rows, whole, exact } = lookup.named(subject).await?;
             match &rows[..] {
@@ -871,6 +874,7 @@ struct Lookup<'a> {
     installs: Vec<Install>,
     /// The app's own encrypted collections.
     sealed: Vec<Kind>,
+    merges: Arc<Merges>,
 }
 
 impl<'a> Lookup<'a> {
@@ -888,6 +892,7 @@ impl<'a> Lookup<'a> {
             .map(|(kind, _)| kind)
             .collect();
         installs.retain(|install| reader.reads_install(install));
+        let merges = Arc::new(identity::standing(conn, ws.account_id).await?);
         Ok(Self {
             conn,
             ws,
@@ -895,7 +900,18 @@ impl<'a> Lookup<'a> {
             at_rest: encryption::key()?.clone(),
             installs,
             sealed,
+            merges,
         })
+    }
+
+    /// The key of the record that `key` stands for.
+    fn kept(&self, key: Key) -> Key {
+        match key {
+            Key::Core(kind, id) => Key::Core(kind, identity::kept_id(&self.merges, id)),
+            Key::Record(extension, id) => {
+                Key::Record(extension, identity::kept_id(&self.merges, id))
+            }
+        }
     }
 
     fn records(&self, install: &Install, collection: &str) -> Records {
@@ -906,6 +922,7 @@ impl<'a> Lookup<'a> {
             collection: collection.to_string(),
             keys: None,
             at_rest: self.at_rest.clone(),
+            merges: self.merges.clone(),
         }
     }
 
@@ -998,6 +1015,7 @@ impl<'a> Lookup<'a> {
         }
         let mut found: Vec<(bool, Named)> = Vec::new();
         let mut counts = [0_usize; 2];
+        let once = calendar::shown(self.conn, self.ws.account_id, "id").await?;
         for kind in Kind::ALL {
             if !self.reader.reads(kind) {
                 continue;
@@ -1006,12 +1024,13 @@ impl<'a> Lookup<'a> {
                 "SELECT *, count(*) FILTER (WHERE exact) OVER () AS exacts, \
                  count(*) FILTER (WHERE NOT exact) OVER () AS others \
                  FROM (SELECT {exactly} AS exact, {columns} \
-                       WHERE account_id = $1 AND {shown} AND {called}) named \
+                       WHERE account_id = $1 AND {shown} AND {called} {once}) named \
                  ORDER BY exact DESC, at DESC, id LIMIT {CANDIDATES}",
                 exactly = kind.exactly(),
                 columns = kind.columns(),
                 shown = kind.shown(),
                 called = kind.called(),
+                once = if kind == Kind::Event { &once } else { "" },
             ))
             .bind(self.ws.account_id)
             .bind(name)
@@ -1108,7 +1127,7 @@ impl<'a> Lookup<'a> {
             let linked = links.core.remove(&kind).unwrap_or_default();
             let passage_of = limits
                 .passages
-                .then(|| Mention::new(key, &subject))
+                .then(|| Mention::new(key, &subject, &self.merges))
                 .filter(|_| kind == Kind::Note);
             let group = self.group(kind, linked, key, limits, passage_of);
             groups.push(group.await?);
@@ -1179,7 +1198,7 @@ impl<'a> Lookup<'a> {
             kind.shown(),
         ))
         .bind(self.ws.account_id)
-        .bind(key.reference())
+        .bind(self.merges.links(&key.reference()))
         .bind(key.id())
         .bind(&ids)
         .bind(&hows)
@@ -1246,7 +1265,7 @@ impl<'a> Lookup<'a> {
             let shape = Shape::new(install, collection, self.ws.zone);
             let (to, within) = (to.clone(), within.map(str::to_string));
             let opened = self.records(install, collection);
-            let holding = Some(key.id().to_string());
+            let holding = Some(self.merges.group(&key.id().to_string()));
             let rows = extension_records::scan(self.conn, &opened, None, holding, move |record| {
                 let fields: Vec<String> = shape
                     .links(&record)
@@ -1418,17 +1437,19 @@ const SUBTASK: &str = "is a subtask of it";
 const BLOCKS: &str = "blocks it";
 
 /// Queries for the ids of the `kind` rows of workspace `$1` that link `to`,
-/// whose reference is `$2` and id `$3`, each with how. Sealed and archived
+/// whose references are `$2` and id `$3`, each with how. Sealed and archived
 /// ones may be among them.
 fn inward(kind: Kind, to: &Key) -> Vec<(&'static str, &'static str)> {
     let by_reference = match kind {
-        Kind::Note => Some(
-            "SELECT id FROM pages WHERE account_id = $1 AND record_refs @> ARRAY[$2]::varchar[]",
-        ),
-        Kind::Task => Some("SELECT id FROM tasks WHERE account_id = $1 AND $2 = ANY(record_refs)"),
+        Kind::Note => {
+            Some("SELECT id FROM pages WHERE account_id = $1 AND record_refs && $2::varchar[]")
+        }
+        Kind::Task => {
+            Some("SELECT id FROM tasks WHERE account_id = $1 AND record_refs && $2::varchar[]")
+        }
         Kind::Event => Some(
             "SELECT id FROM calendar_events WHERE account_id = $1 \
-             AND $2 = ANY(string_to_array(record_refs, ','))",
+             AND string_to_array(record_refs, ',') && $2::text[]",
         ),
         Kind::Project | Kind::Routine => None,
     };
@@ -1481,11 +1502,14 @@ pub(crate) async fn notes_holding(
     let Some(key) = Key::parse(reference) else {
         return Ok(Vec::new());
     };
+    let links = identity::standing(conn, account)
+        .await?
+        .links(&key.reference());
     let mut found = Vec::new();
     for (sql, _) in inward(Kind::Note, &key) {
         let ids: Vec<Uuid> = sqlx::query_scalar(sql)
             .bind(account)
-            .bind(key.reference())
+            .bind(&links)
             .bind(key.id())
             .fetch_all(&mut *conn)
             .await?;
@@ -1530,7 +1554,8 @@ pub(crate) struct Holder {
     pub(crate) held: Vec<Held>,
 }
 
-/// One of the app's own records and the references it holds.
+/// One of the app's own records and the references it holds, each to the kept
+/// record where it was made to one that a merge hides.
 pub(crate) async fn held(
     conn: &mut PgConnection,
     account: Uuid,
@@ -1567,12 +1592,16 @@ pub(crate) async fn held(
     let Some(row) = sqlx::query(sql)
         .bind(account)
         .bind(id)
-        .fetch_optional(conn)
+        .fetch_optional(&mut *conn)
         .await?
     else {
         return Ok(None);
     };
-    let refs: Vec<String> = row.try_get("refs")?;
+    let mut refs: Vec<String> = row.try_get("refs")?;
+    if !refs.is_empty() {
+        let merges = identity::standing(conn, account).await?;
+        identity::follow_refs(&merges, &mut refs);
+    }
     let notes: Vec<Uuid> = row.try_get("notes")?;
     let project: Option<Uuid> = row.try_get("project")?;
     let of_note = match kind {
@@ -1729,8 +1758,9 @@ static LINK: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 impl Mention {
-    fn new(key: &Key, subject: &Named) -> Self {
-        let mut needles = vec![format!("aquamarine:{}", key.reference())];
+    fn new(key: &Key, subject: &Named, merges: &Merges) -> Self {
+        let links = merges.links(&key.reference());
+        let mut needles: Vec<String> = links.iter().map(|to| format!("aquamarine:{to}")).collect();
         if matches!(key, Key::Core(Kind::Note, _)) && !subject.sealed {
             let title = subject.title.to_lowercase();
             match title.strip_suffix('…') {
@@ -1819,7 +1849,7 @@ mod tests {
         let id = Uuid::from_u128(7);
         let link = |title: &str, body: &str| {
             let subject = named(Kind::Note.name(), id, title);
-            Mention::new(&Key::Core(Kind::Note, id), &subject).passage(body)
+            Mention::new(&Key::Core(Kind::Note, id), &subject, &Merges::default()).passage(body)
         };
         for body in ["[[Trip]]", "[[Trip|Trip]]"] {
             assert_eq!(link("Trip", body).as_deref(), Some("Trip"), "{body}");

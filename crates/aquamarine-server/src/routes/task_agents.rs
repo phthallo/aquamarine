@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use crate::auth::{Controller, Ctx, Rule};
 use crate::routes::ai::{require_ai_enabled, task_agents};
-use crate::routes::needs;
+use crate::routes::{identity, needs};
 use crate::{ApiError, AppState, time};
 
 pub struct StuckTasksController;
@@ -189,15 +189,19 @@ async fn follow_ups(
     .bind(STUCK_LIMIT)
     .fetch_all(&mut *conn)
     .await?;
-    let people = if rows.is_empty() {
-        Vec::new()
+    let (people, merges) = if rows.is_empty() {
+        Default::default()
     } else {
-        task_agents::people(&mut conn, ctx.account.id).await?
+        (
+            task_agents::people(&mut conn, ctx.account.id).await?,
+            identity::standing(&mut conn, ctx.account.id).await?,
+        )
     };
     let items = rows
         .iter()
         .map(|row| {
             let person_ref: String = row.try_get("person_ref")?;
+            let person_ref = merges.link(&person_ref);
             let person = people
                 .iter()
                 .find(|p| person_ref.strip_prefix("people/") == Some(p.id.as_str()))

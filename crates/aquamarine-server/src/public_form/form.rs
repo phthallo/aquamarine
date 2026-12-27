@@ -4,7 +4,7 @@
 //! server holds only as ciphertext can take no answers, since the server
 //! cannot seal them.
 use std::collections::{HashMap, HashSet};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use chrono::NaiveDate;
 use regex::Regex;
@@ -841,6 +841,7 @@ pub(crate) async fn save(
         collection: options.collection.clone(),
         keys: None,
         at_rest: state.at_rest.clone(),
+        merges: Arc::default(),
     };
     let mut changes = Changes::new(account);
     let record = match extension_records::create(conn, &records, &mut changes, data, None).await {

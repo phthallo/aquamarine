@@ -10,7 +10,7 @@ Only the server has this so far. No screen, menu, shortcut, command or tool offe
 
 ## The simple case
 
-"Ana B" is merged into "Ana Bell". "Ana B" leaves every list. "Ana Bell" now also has Ana B's birthday, which was empty, and her phone number next to the email address that both had. Ana B's company differs, so it stays on the hidden record. Undo brings "Ana B" back as it was and takes the birthday and the phone number off "Ana Bell".
+"Ana B" is merged into "Ana Bell". "Ana B" leaves every list. "Ana Bell" now also has Ana B's birthday, which was empty, and her phone number next to the email address that both had. Ana B's company differs, so it stays on the hidden record. A task, a note and a talk that link "Ana B" now count as Ana Bell's. Undo brings "Ana B" back as it was and takes the birthday and the phone number off "Ana Bell", and the task, the note and the talk are Ana B's again.
 
 ## The interaction, event by event
 
@@ -69,6 +69,17 @@ The kept record changes like this:
 
 A merged project's tasks move to the kept project, done ones and subtasks included, and move in Todoist too ([integrations](../external/integrations.md)). A task that is later put in the hidden project goes to the kept one, also by Undo of an AI change from before the merge.
 
+**Links** to the hidden record count as links to the kept one: those of notes, canvases, tasks, events and the records of extensions, such as a talk, a gift or a goal, and those in a workflow's conditions and a saved view's calendar feed.
+
+- What the server gives out names the kept record in them. A list that would then name it twice names it once, and a link from the kept record to the hidden one is left out.
+- Asking what links either of the two, or filtering by its id, finds what links both. Through a chain, all of them stand for the last record.
+- The stored link keeps the old id, and so does the text of a note or a canvas. Saving a record that was read this way doesn't change a link that was left as it was, nor one that was left out. A list without a link to a hidden record is saved as it is sent. An edit of an item that stands for several, such as a friend who is linked as both records, is made in each of them. After Undo every link names the record it was made for.
+- When both have a birthday, the calendar, Today and search show the kept record's only. The same goes for other all-day events that repeat every year with one rule and that an extension made for the two. Any other repeating event of the hidden record still shows, next to the kept one's.
+
+A project's tasks are the exception: they are moved, as above, and Undo moves them back.
+
+> Technical note: `Merges` in `crates/aquamarine-core/src/identity.rs` (`follow`, `unfollow`), read once for an answer by `standing` in `crates/aquamarine-server/src/routes/identity.rs`.
+
 The hidden record stays whole. It is left out of lists, of search, of how many records use a tag, and of what the AI, MCP clients and captures are given. It can't be edited, archived or deleted. It is still read by its id, is in the workspace export and counts towards a collection's 5000 records. A hidden project's keyword stays taken.
 
 **Undo** goes field by field. A field that nobody edited since the merge gets the value it would have without that merge: its earlier value, with what the later merges that still stand give. One that was edited since stays, and the answer names it (`left`). Tags count as one field, and a new name for a tag is no edit. The tasks that moved and are still in the kept project go back, but one that a later merge brought too goes back with that merge; `left` has "tasks" when some are elsewhere. The mark for text from outside goes when no such text can be left: not while another marked record is merged here, nor when the kept record was edited at all since the merge, as an edit can move the text to another field. Another merge or its Undo is no edit. 90 days after the merge the mark always stays, because the log of changes goes back no further. The two then count as not the same. A repeated Undo answers as the first one did.
@@ -110,7 +121,7 @@ Either the whole merge or Undo is saved, or none of it. Two merges of the same t
 
 **Encryption.** Refused for now. See the [privacy model](../../privacy-model.md) for what the server keeps.
 
-**Offline and sync.** The change feed names both records. The hidden one comes without its data and with the id it was merged into, so a device drops it. An edit of the hidden record that a device sends later is refused with that id.
+**Offline and sync.** The change feed names both records. The hidden one comes without its data and with the id it was merged into, so a device drops it. Records that link it are not in the feed, so a device has their earlier links until it reads them again, after a merge and after an Undo. A device that saves such a link after the Undo stores it for the kept record. An edit of the hidden record that a device sends later is refused with that id.
 
 **Other devices and members.** They see the change with the next sync. "Not the same" is in no feed; it is read with the merges.
 
@@ -124,11 +135,11 @@ Either the whole merge or Undo is saved, or none of it. Two merges of the same t
 
 **Publishing.** No interaction.
 
-**Extensions.** People and Organisations and places have the records that can be merged. An extension that lists its records doesn't get hidden ones. Links in other records still hold the hidden record's id. Removing an extension keeps its records and merges, and adding it again brings both back.
+**Extensions.** People and Organisations and places have the records that can be merged. An extension that lists its records doesn't get hidden ones, and gets the links of the others to the kept record. Asked for the events of one record, it gets those made for the hidden ones too, the record's own first, so that it can change or delete each. Removing an extension keeps its records and merges, and adding it again brings both back.
 
-**AI and MCP.** No tool merges. A tool that changes a hidden record is refused with the id of the kept one.
+**AI and MCP.** No tool merges. A tool that reads one record by the hidden one's id answers the kept one, and `about` does too. A tool that changes a hidden record is refused with the id of the kept one.
 
-**Notifications and webhooks.** Each task that moves sends `task.updated`.
+**Notifications and webhooks.** Each task that moves sends `task.updated`. A task or an event that only links the hidden record sends nothing; its next webhook names the kept one.
 
 **Preferences.** No preference applies.
 
@@ -137,10 +148,16 @@ Either the whole merge or Undo is saved, or none of it. Two merges of the same t
 - If both projects are in Todoist, the old one stays there, empty. Deleting it there does not end the merge; Undo adds it there again.
 - If the kept project is deleted in Todoist, it is deleted here as any project is, but the ones merged into it are projects of their own there and are kept. Each merge into it ends: that project is shown again, as it was, with the tasks that moved with it and are still here. What was merged into that one stays merged.
 - A task that is under another one in Todoist moves with that one there.
-- A relationship, talk, gift, debt, mention or calendar event that names the hidden record keeps naming it, and is not shown with the kept one yet.
-- A workflow condition or saved view on the hidden project no longer finds the tasks that moved.
+- The app itself doesn't follow links yet: a link in a note's text opens the hidden record, a saved view on the hidden project finds nothing on the screen, and a workflow's settings show the hidden one as "Deleted project".
+- Links in end-to-end encrypted text are not followed.
+- A link that is taken off, saved and put back, also by Undo of that edit in the app, now names the kept record. After Undo of the merge it still does, and not the record it was first made for.
+- The same goes for a link in a list that is itself inside an item of a list, when that inner list is changed. No extension that comes with Aquamarine has such a link.
+- When the kept record is deleted and then put back by Undo of the delete, it comes back alone. The records merged into it and the merge stay deleted. Links that were made to one of those counted as links to the kept record until then. They now name a record that doesn't exist, so the kept record no longer has them.
+- If the kept person has no birthday event of its own, the hidden one's shows for it. Changing the kept person's birthday then changes that event, and Undo doesn't change it back.
+- Both birthday events stay in Google Calendar when events are sent there.
+- A workflow of one tool that changes the hidden record fails with the id of the kept one.
 
 ## Open questions and verification
 
-- Kept tests: contract cases `identity/merge-undo`, `identity/projects`, `identity/edited-then-undo`, `identity/one-of-two-undone`, `identity/ai-undo-after-merge`, `identity/outside-text`, `identity/two-at-once`, `identity/task-joins-during-merge`, `identity/edit-waits-for-merge`, `identity/chain`, `identity/deleted`, `identity/permissions`, `identity/refusals`, `identity/not-the-same`, `identity/lists-leave-out-hidden`, `identity/encrypted`, `service-sync/todoist-projects-merged` and `service-sync/todoist-merged-project-deleted-there`. Unit test in `crates/aquamarine-core/src/identity.rs`: `a_merge_fills_empty_fields_and_joins_lists_without_repeats`.
+- Kept tests: contract cases `identity/merge-undo`, `identity/projects`, `identity/edited-then-undo`, `identity/one-of-two-undone`, `identity/ai-undo-after-merge`, `identity/outside-text`, `identity/two-at-once`, `identity/task-joins-during-merge`, `identity/edit-waits-for-merge`, `identity/chain`, `identity/deleted`, `identity/permissions`, `identity/refusals`, `identity/not-the-same`, `identity/lists-leave-out-hidden`, `identity/encrypted`, `identity/links-follow`, `identity/own-links-follow`, `identity/lists-saved-as-sent`, `identity/edit-reaches-each-link`, `identity/birthdays-show-once`, `identity/views-and-checks-follow`, `service-sync/todoist-projects-merged` and `service-sync/todoist-merged-project-deleted-there`. Unit tests in `crates/aquamarine-core/src/identity.rs`: `a_merge_fills_empty_fields_and_joins_lists_without_repeats`, `a_link_to_a_hidden_record_reads_as_one_to_the_last_of_its_chain` `a_save_of_what_was_read_keeps_the_stored_links`, `a_saved_list_keeps_equal_items_and_gives_each_stored_link_its_edit`, `a_very_long_list_is_saved_fast`, `a_save_over_no_link_to_a_merged_record_is_saved_as_sent` and `a_save_of_all_that_was_read_changes_nothing`; in `crates/aquamarine-server/src/routes/workflow_conditions.rs`: `a_condition_on_a_hidden_record_holds_for_what_links_the_kept_one`.
 - Not confirmed: how the tasks of a large project arrive in the real Todoist, which limits requests.

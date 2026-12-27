@@ -5,17 +5,19 @@
 //! they are not checked then. They read only columns that stay plain when a
 //! collection is end-to-end encrypted, and a title only while it is not.
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use aquamarine_core::api::ai::{WorkflowCondition, WorkflowConditionField, WorkflowRecordField};
 use aquamarine_core::api::tasks::Status;
+use aquamarine_core::identity::Merges;
 use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone, Timelike};
 use chrono_tz::Tz;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::sealed;
 use super::workflow_starts::{self, RECORDS, Start, parse_clock};
+use super::{identity, sealed};
 use crate::changes::EXTENSION_RECORD;
 use crate::{ApiError, encryption, params, recurrence, tags, time};
 
@@ -808,7 +810,7 @@ impl Condition {
                 record.tags.iter().any(|name| name == tag) && (!added || change.tagged)
             }
             (Condition::TaskProject(id), Fields::Task { project_id, .. }) => {
-                *project_id == Some(*id)
+                *project_id == Some(identity::kept_id(&record.merges, *id))
             }
             (Condition::TaskAssignee { user, changed }, Fields::Task { assignee_id, .. }) => {
                 *assignee_id == Some(*user) && (!changed || change.assigned)
@@ -854,16 +856,17 @@ impl Condition {
                     return false;
                 };
                 match test {
-                    FieldTest::Is(Value::String(want)) => found
-                        .as_str()
-                        .is_some_and(|text| text.to_lowercase() == want.to_lowercase()),
+                    FieldTest::Is(Value::String(want)) => found.as_str().is_some_and(|text| {
+                        text.to_lowercase() == record.merges.link(want).to_lowercase()
+                    }),
                     FieldTest::Is(Value::Bool(want)) => found.as_bool() == Some(*want),
                     FieldTest::Is(want) => {
                         found.as_f64().is_some() && found.as_f64() == want.as_f64()
                     }
-                    FieldTest::Contains(want) => found
-                        .as_str()
-                        .is_some_and(|text| text.to_lowercase().contains(&want.to_lowercase())),
+                    FieldTest::Contains(want) => found.as_str().is_some_and(|text| {
+                        let want = record.merges.link(want).to_lowercase();
+                        text.to_lowercase().contains(&want)
+                    }),
                     FieldTest::Below(want) => found.as_f64().is_some_and(|number| number < *want),
                     FieldTest::Above(want) => found.as_f64().is_some_and(|number| number > *want),
                     FieldTest::WithinDays(days) => found
@@ -1297,6 +1300,9 @@ pub(crate) struct Record {
     /// Its tags' names, which are normalized.
     pub(crate) tags: Vec<String>,
     pub(crate) fields: Fields,
+    /// The workspace's merges: a condition on a hidden record holds for what
+    /// links the kept one.
+    pub(crate) merges: Arc<Merges>,
 }
 
 #[derive(Clone, Debug)]
@@ -1522,6 +1528,7 @@ pub(crate) async fn load(
     .bind(record)
     .fetch_all(&mut *conn)
     .await?;
+    let merges = Arc::new(identity::standing(conn, account).await?);
     let mut out = HashMap::new();
     for row in rows {
         let title: Option<String> = if columns.contains(&"title") {
@@ -1574,6 +1581,7 @@ pub(crate) async fn load(
             Record {
                 tags: row.try_get("tag_names")?,
                 fields,
+                merges: merges.clone(),
             },
         );
     }
@@ -1600,6 +1608,7 @@ async fn load_extension_records(
     .bind(EXTENSION_RECORD)
     .fetch_all(&mut *conn)
     .await?;
+    let merges = Arc::new(identity::standing(conn, account).await?);
     let mut out = HashMap::new();
     for (id, data, ciphertext, tags) in rows {
         let sealed = ciphertext.is_some_and(|c| !c.is_empty());
@@ -1607,15 +1616,19 @@ async fn load_extension_records(
             .filter(|stored| !sealed && !stored.is_empty())
             .and_then(|stored| encryption::decrypt(&stored).ok())
             .and_then(|clear| serde_json::from_str::<Value>(&clear).ok())
-            .and_then(|value| match value {
-                Value::Object(map) => Some(map),
-                _ => None,
+            .and_then(|mut value| {
+                merges.follow(&id.to_string(), &mut value);
+                match value {
+                    Value::Object(map) => Some(map),
+                    _ => None,
+                }
             });
         out.insert(
             id,
             Record {
                 tags,
                 fields: Fields::Extension { data },
+                merges: merges.clone(),
             },
         );
     }
@@ -1654,6 +1667,7 @@ mod tests {
     fn task() -> Record {
         Record {
             tags: vec![WORK.into()],
+            merges: Arc::default(),
             fields: Fields::Task {
                 project_id: Some(PROJECT),
                 assignee_id: Some(AGENT),
@@ -1669,6 +1683,7 @@ mod tests {
     fn event() -> Record {
         Record {
             tags: Vec::new(),
+            merges: Arc::default(),
             fields: Fields::Event {
                 starts_at: utc("2026-12-09 23:30"),
                 all_day: false,
@@ -1684,6 +1699,7 @@ mod tests {
     fn on_the_tenth(starts: &str, timezone: Option<&str>) -> Record {
         Record {
             tags: Vec::new(),
+            merges: Arc::default(),
             fields: Fields::Event {
                 starts_at: utc(starts),
                 all_day: true,
@@ -1698,6 +1714,7 @@ mod tests {
     fn note() -> Record {
         Record {
             tags: vec![WORK.into()],
+            merges: Arc::default(),
             fields: Fields::Note {
                 parent_id: Some(FOLDER),
                 daily: true,
@@ -2022,6 +2039,7 @@ mod tests {
                 title: None,
             },
             tags: Vec::new(),
+            merges: Arc::default(),
         };
         assert!(passes(
             None,
@@ -2179,5 +2197,48 @@ mod tests {
             refused(json!({"items": [{"kind": "made_by", "by": "person", "client": "x"}]})),
             ["made_by names a client only when by is client"]
         );
+    }
+
+    #[test]
+    fn a_condition_on_a_hidden_record_holds_for_what_links_the_kept_one() {
+        let hidden = "0b0f2a53-2f6e-4a0e-9a4e-1f2f3c4d5e6f";
+        let change = Changed {
+            kind: "Task",
+            origin: None,
+            client: None,
+            assigned: false,
+            tagged: false,
+        };
+        let now = utc("2026-12-08 01:00");
+        let on_project =
+            parsed(json!({ "items": [{ "kind": "task_project", "project_id": hidden }] }));
+        let on_field = parsed(json!({ "items": [
+            { "kind": "record_field", "field": "project", "op": "is",
+                "value": format!("aquamarine/project-{hidden}") },
+        ] }));
+        let goal = json!({ "project": format!("aquamarine/project-{PROJECT}") });
+        for merged in [false, true] {
+            let merges = merged.then(|| (hidden.to_string(), PROJECT.to_string()));
+            let merges = Arc::new(Merges::new(merges));
+            let task = Record {
+                merges: merges.clone(),
+                ..task()
+            };
+            let goal = Record {
+                tags: Vec::new(),
+                fields: Fields::Extension {
+                    data: goal.as_object().cloned(),
+                },
+                merges,
+            };
+            for (kind, conditions, record) in [
+                ("Task", &on_project, task),
+                (EXTENSION_RECORD, &on_field, goal),
+            ] {
+                let change = Changed { kind, ..change };
+                let holds = passes(Some(conditions), &change, Some(&record), now, Tz::UTC);
+                assert_eq!(holds, merged, "{kind}");
+            }
+        }
     }
 }

@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
+use aquamarine_core::identity::Merges;
 use chrono::NaiveDateTime;
 use chrono_tz::Tz;
 use regex::Regex;
@@ -12,7 +13,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::{focus, projects, routines, tasks};
+use super::{focus, identity, projects, routines, tasks};
 use crate::public_form::form;
 use crate::{ApiError, params, time};
 
@@ -224,8 +225,17 @@ impl Event {
     }
 }
 
+/// Follows the links of an event as the API answers it, the one to the record
+/// that an extension made it for included.
+pub(crate) fn follow_event(merges: &Merges, event: &mut Value) {
+    for field in ["record_refs", "record_id"] {
+        merges.follow("", &mut event[field]);
+    }
+}
+
 pub(crate) async fn events(
     conn: &mut PgConnection,
+    account: Uuid,
     zone: Tz,
     events: &[Event],
 ) -> Result<Vec<Value>, sqlx::Error> {
@@ -245,6 +255,7 @@ pub(crate) async fn events(
     feed_ids.dedup();
     let feeds = crate::integrations::feeds::labels(conn, &feed_ids).await?;
     let google = crate::integrations::google::events::states(conn, &ids).await?;
+    let merges = identity::standing(conn, account).await?;
     let mut out = Vec::with_capacity(events.len());
     for (event, id) in events.iter().zip(&ids) {
         let row = &event.row;
@@ -302,6 +313,7 @@ pub(crate) async fn events(
         if let Some(state) = google.get(id) {
             value["google_sync"] = json!(state);
         }
+        follow_event(&merges, &mut value);
         if sealed(&ciphertext) {
             for field in [
                 "title",
@@ -422,7 +434,7 @@ pub(crate) async fn by_ids(
                 .into_iter()
                 .map(Event::from)
                 .collect::<Result<Vec<_>, _>>()?;
-            (found, events(conn, zone, &list).await?)
+            (found, events(conn, ws.account_id, zone, &list).await?)
         }
         "FocusSession" => {
             let rows = fetch!(format!(

@@ -2940,6 +2940,17 @@ tried again twice and then answers 409, also in `POST` and `PATCH /tasks`.
 out what a merge hides; `merged=1` on the records lists it, for a re-key.
 `GET /changes` answers a hidden record with `record` null and `merged_into`.
 
+Every other read names the kept record in the links to a hidden one:
+`record_refs`, an event's `record_id` and an extension record's `data`. What
+filters by an id (`reference`, `record_id`, `filter`, `ref`) finds the links to
+each record that the id stands for. A write that sends such a link back as it
+was read keeps the stored id, and an edit of a list item that stands for several
+stored ones is made in each. `GET /export`, a note's text and a workflow's
+settings have the stored ids. Of the all-day yearly events with one rule that an
+extension made for merged records, such as two birthdays, lists of events have
+only the kept record's; `GET /calendar_events` with `record_id` has all of them,
+the kept record's first.
+
 ## Not yet covered by contract cases
 
 ### Crypto

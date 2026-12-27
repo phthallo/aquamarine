@@ -13,6 +13,7 @@ use super::browser::suggest;
 use super::workspace::{array, of_workspace, task_agents};
 use super::{reply_check, sign_in_offer};
 use crate::routes::extensions::CORE;
+use crate::routes::identity::{kept_id, standing};
 use crate::routes::tasks::{self, Ws};
 use crate::{ApiError, params, time};
 
@@ -174,6 +175,7 @@ pub(super) async fn records(
     let mut wanted: Vec<(&'static str, Uuid)> = Vec::new();
     let mut reasons: Vec<String> = Vec::new();
     let mut unread: HashSet<String> = HashSet::new();
+    let merges = standing(conn, ws.account_id).await?;
     for item in array(input.get("records")) {
         let kind = match item.get("kind").and_then(Value::as_str) {
             Some("task") => "task",
@@ -190,6 +192,7 @@ pub(super) async fn records(
             unread.insert(sent);
             continue;
         };
+        let id = kept_id(&merges, id);
         if !wanted.contains(&(kind, id)) {
             wanted.push((kind, id));
             reasons.push(cut_at_word(
@@ -516,6 +519,7 @@ async fn record_ref(
     else {
         return Ok(None);
     };
+    let id = kept_id(&standing(conn, ws.account_id).await?, id);
     Ok(sqlx::query_scalar(
         "SELECT 'aquamarine/note-' || id FROM pages \
          WHERE account_id = $1 AND id = $2 AND archived_at IS NULL AND kind = 'page' \
