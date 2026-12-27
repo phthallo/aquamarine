@@ -89,6 +89,7 @@ const MEMBER_KEYS: &[&str] = &[
     "ask_task_actuals",
     "questions_about_me",
     "memory_tidy",
+    "note_conflicts",
     ai_hours::START,
     ai_hours::END,
 ];
@@ -140,6 +141,7 @@ const BOOLEANS: &[&str] = &[
     "ask_task_actuals",
     "questions_about_me",
     "memory_tidy",
+    "note_conflicts",
 ];
 const INTEGERS: &[&str] = &[
     "focus_minutes",
@@ -206,7 +208,7 @@ const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:
 pub(crate) const EVENT_REMINDER: &[&str] = &["off", "0", "5", "10", "15", "30", "60"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 64] {
+fn defaults() -> [(&'static str, Value); 65] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -325,6 +327,9 @@ fn defaults() -> [(&'static str, Value); 64] {
         ("questions_about_me", json!(true)),
         // Whether the AI proposes tidy-ups of the member's "Memory" note.
         ("memory_tidy", json!(false)),
+        // Whether the AI proposes changes to lines that a newer note
+        // contradicts.
+        ("note_conflicts", json!(false)),
         // Between these AI schedules nothing (`ai_hours.rs`); off while one
         // is empty.
         (ai_hours::START, json!("")),
@@ -682,7 +687,7 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 64);
+        assert_eq!(prefs.len(), 65);
         assert_eq!(prefs["saved_views"], json!({}));
         assert_eq!(prefs["ai_after_sealed_send"], "block");
         assert_eq!(prefs["link_style"], "wikilink");

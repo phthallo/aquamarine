@@ -256,6 +256,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - ai/models-and-servers.md: choosing a provider and model, adding MCP servers for the AI.
 - ai/questions-about-you.md: the one question a day at most that the AI asks about the member, and where the answer is saved.
 - ai/memory-tidy-ups.md: the changes the AI suggests to the "Memory" note: repeated lines, and lines that a newer note contradicts.
+- ai/contradicting-notes.md: the change the AI suggests to a line of any other note that a newer note contradicts.
 - ai/ai-history.md: past conversations and their records.
 - ai/note-suggestions.md: records the AI proposes from note paragraphs, with blanks for what the text does not say.
 - ai/coding-on-runners.md: a runner making the code change a task asks for in an allowlisted GitHub repository, as a pull request.
@@ -420,6 +421,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | ai/models-and-servers | drafted |
 | ai/questions-about-you | drafted |
 | ai/memory-tidy-ups | drafted |
+| ai/contradicting-notes | drafted |
 | ai/ai-history | drafted |
 | ai/coding-on-runners | drafted |
 | workflows | drafted |

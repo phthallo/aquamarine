@@ -2,7 +2,7 @@
 //! the query, as written, in another form ("budgeting", "budget"), or, for a
 //! word nothing in the workspace has, spelt nearly the same. The best
 //! matches come first, each with the passage that matched.
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
 use crate::dates::{DateOrder, DayPattern, daily_title_matches, day_patterns, quoted};
@@ -182,7 +182,7 @@ pub(crate) fn folded(text: &str) -> String {
 /// Whether `c` belongs to a script written without spaces between words
 /// (Chinese, Japanese, Thai, Lao, Burmese, Khmer) or, as Korean is, with
 /// endings attached to them. A word of these matches anywhere in the text.
-fn unspaced(c: char) -> bool {
+pub fn unspaced(c: char) -> bool {
     matches!(c,
         '\u{e01}'..='\u{e3a}' | '\u{e40}'..='\u{e4e}'
         | '\u{e81}'..='\u{ece}'
@@ -247,6 +247,22 @@ fn words(text: &str, mut each: impl FnMut(usize, &str)) {
     if !word.is_empty() {
         each(start, &word);
     }
+}
+
+/// The words that say what `text` is about, each as the part its other forms
+/// share. A script without spaces between words gives each two characters in a
+/// row. Numbers are left out, as they are what is said, not about what.
+pub fn telling(text: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    words(&folded(text), |_, word| {
+        if word.starts_with(unspaced) {
+            let chars: Vec<char> = word.chars().collect();
+            found.extend(chars.windows(2).map(|pair| pair.iter().collect::<String>()));
+        } else if word.contains(char::is_alphabetic) && !COMMON.contains(&word) {
+            found.insert(stem(word));
+        }
+    });
+    found
 }
 
 /// The part of `word` its other forms share: "budget" for "budgeting",
