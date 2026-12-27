@@ -427,7 +427,12 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-ai-toggle.error { color: var(--danger); }
 @media (hover: hover) and (pointer: fine) { .tray-ai-toggle:hover { color: var(--ink); } }
 .tray-ai-toggle[aria-expanded="true"] > svg { transform: rotate(180deg); }
-.tray-entry > .tray-reply { grid-column: 2 / -1; margin: 2px 0 6px; color: var(--ink-2); }
+.tray-entry > .tray-reply { grid-column: 2 / -1; min-width: 0; margin: 2px 0 6px; color: var(--ink-2); line-height: 1.5; }
+/* In the entry's size, as its words are what is answered. */
+.tray-reply :is(.ai-reply, .ai-question > p) { margin: 0; color: inherit; font-size: inherit; font-weight: inherit; line-height: inherit; overflow-wrap: anywhere; }
+.tray-replied { margin: 4px 0 0; overflow-wrap: anywhere; }
+.tray-replied::before { content: "› "; }
+@media (pointer: coarse) { .tray-reply > button { min-height: 44px; } }
 @media (pointer: coarse) {
   /* A 44px tap area that runs into the rows above and below. */
   .tray-ai-toggle { position: relative; }

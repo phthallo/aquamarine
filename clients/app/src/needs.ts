@@ -499,7 +499,8 @@ export async function unlessGone(sent: Promise<unknown>) {
 // capture box's copies of the run are marked as the server marks its own.
 export async function dismissQuestion(store: Store, id: string) {
   await unlessGone(store.api.dismissAiQuestion(id));
-  const runs = [...store.ai.threads.flatMap((t) => t.runs), ...store.captureChat.messages.map((m) => m.run)];
+  const chat = store.captureChat;
+  const runs = [...store.ai.threads.flatMap((t) => t.runs), ...[...chat.restored, ...chat.messages].map((m) => m.run)];
   for (const run of runs) if (run?.id === id && run.question) run.question.dismissed = true;
   dropRemoteQuestion(id);
   store.changed();
@@ -555,6 +556,16 @@ export const [questionToShow, setQuestionToShow] = createSignal<string | null>(n
 
 // The extension question Today's box is answering, picked in Needs you.
 export const [trayAnswering, setTrayAnswering] = createSignal<{ extensionId: string; id: string } | null>(null);
+
+// The question or answer of a note's entry that Today's box is replying to.
+// `id`: the run's.
+const [replying, setReplying] = createSignal<{ id: string; conversation_id: string; text: string; generation: number } | null>(null);
+export const trayReplying = (store: Store) => { const r = replying(); return r && !store.stale(r.generation) ? r : null; };
+export function replyInTray(store: Store, run: { id: string; conversation_id: string }, text: string) {
+  setTrayAnswering(null);
+  setReplying({ id: run.id, conversation_id: run.conversation_id, text, generation: store.generation });
+}
+export const stopReplying = () => setReplying(null);
 
 // "99+" past 99; empty at 0, which shows nothing.
 export function countLabel(n: number) {

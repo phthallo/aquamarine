@@ -1814,7 +1814,7 @@
           ],
           "path": "/ai/runs/:id/conversation",
           "scope": "full",
-          "description": "Every run of the conversation this run belongs to, oldest first."
+          "description": "The 30 latest runs of the conversation this run belongs to, oldest first, or with the query `before`, a run's id, the 30 before that run. When there are earlier runs, the first run has `earlier`, how many."
         },
         {
           "verbs": [

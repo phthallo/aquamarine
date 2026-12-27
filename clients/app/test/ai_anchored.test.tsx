@@ -102,16 +102,17 @@ describe("before the cards' code has loaded", () => {
 describe("the AI beside what it is about, on a wide window", () => {
   beforeAll(() => chunk.load());
 
-  it("answers a question asked from the composer in a card beside it, not above it, and the composer goes back to writing", async () => {
+  it("answers a question asked from Today's write box above it and not in a card, and one from the pill in a card", async () => {
     const { store, runs } = await open("today");
     const box = () => document.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
     fireEvent.click(button(document.querySelector(".today-tray")!, "Ask AI"));
     type(box(), "what should I do first");
-    const card = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-card") ?? Promise.reject(new Error("no card")));
-    await vi.waitFor(() => expect(card.querySelector(".ai-prompt")?.textContent).toBe("what should I do first"));
-    expect(runs()[0].body.prompt).toBe("what should I do first");
-    expect(document.querySelector(".ai-answer")).toBeNull();
-    expect(box().placeholder.startsWith("Ask")).toBe(false);
+    await vi.waitFor(() => expect(document.querySelector(".today-tray > .ai-answer .ai-prompt")?.textContent).toBe("what should I do first"));
+    expect(document.querySelector(".ai-card")).toBeNull();
+    type(document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!, "who is judging");
+    await vi.waitFor(() => expect(document.querySelector(".ai-card .ai-prompt")?.textContent).toBe("who is judging"));
+    expect(document.querySelector(".ai-answer .ai-prompt")?.textContent).toBe("what should I do first");
+    expect(runs().map((r) => r.body.conversation_id)).toEqual([undefined, undefined]);
     store.stop();
   });
 

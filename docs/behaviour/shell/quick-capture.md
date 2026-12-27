@@ -48,7 +48,7 @@ The first message starts the work. It is added to today's daily note on this dev
 
 - Messages are handled one at a time, in order. While the AI works, the message shows "…" in place of the reply. Other messages can be typed and queue behind it.
 - Shift+Enter adds a new line; Enter sends, except while an input method is composing.
-- A conversation continues across messages on the same day, for up to 25 messages; the 26th starts a new conversation.
+- A conversation continues across messages on the same day, however many there are. A reply to an entry goes on with that entry's conversation.
 - "Open" in the tray's header opens the daily note.
 
 ### Finishing
