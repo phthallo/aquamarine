@@ -188,8 +188,6 @@ async fn create(
     let name = name(params.get("name"));
     validate(params::blank(&registered.external_id), &name)?;
     let now = time::now();
-    // A credential stored before (or a replay of this registration) breaks
-    // the unique index on external_id, which Rails answers with a 500.
     let row = sqlx::query(
         "INSERT INTO passkeys (identity_id, external_id, public_key, sign_count, name, created_at, updated_at) \
          VALUES ($1, $2, $3, $4, $5, $6, $6) RETURNING id, name, created_at",
@@ -201,7 +199,14 @@ async fn create(
     .bind(&name)
     .bind(now)
     .fetch_one(&state.pool)
-    .await?;
+    .await
+    .map_err(|e| match e {
+        sqlx::Error::Database(e) if e.is_unique_violation() => ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "This passkey is already registered.",
+        ),
+        e => e.into(),
+    })?;
     Ok((StatusCode::CREATED, Json(serialize(&row, ctx.zone)?)))
 }
 
