@@ -237,6 +237,7 @@ export abstract class StoreSession extends StoreSaved {
         chat.abandonWrites();
         if (chat.keepsPending) await within(chat.keeping, HOLD_WAIT);
       }
+      if (chat.keepingReplies) await within(chat.keeping, HOLD_WAIT);
       // Read in first, so the save covers what was kept before. Without `me`
       // that needs the server, and there is nothing to keep yet.
       if (keep && (this.me || this.outbox.length)) await within(this.loadOutbox(), HOLD_WAIT);

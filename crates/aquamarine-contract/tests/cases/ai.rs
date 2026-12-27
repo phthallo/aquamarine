@@ -36,6 +36,15 @@ pub const CASES: &[Case] = &[
     case("ai/refuses-scoped-tokens", scoped),
     case("ai/needs-ai-on", needs_ai_on),
     case("ai/run-refusals", run_refusals),
+    case("ai/long-conversation", long_conversation),
+    case(
+        "ai/a-reply-names-what-it-answers",
+        reply_names_what_it_answers,
+    ),
+    case(
+        "ai/a-reply-sent-twice-makes-one-run",
+        reply_sent_twice_makes_one_run,
+    ),
     case("ai/runs-are-rate-limited", runs_rate_limited),
     case("ai/action-refusals", action_refusals),
     case("ai/extension-record-undo", extension_record_undo),
@@ -2836,7 +2845,7 @@ fn scoped(env: &Env) -> Outcome {
 }
 
 /// A run needs a provider and a prompt, and a reply waits for the last
-/// answer and stops at 30 runs. None of these saves a run.
+/// answer. None of these saves a run.
 fn run_refusals(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     ws.post("/ai/runs", json!({ "prompt": "Plan my week" }))?
@@ -2864,26 +2873,405 @@ fn run_refusals(env: &Env) -> Outcome {
         json!({ "prompt": "And?", "conversation_id": first.to_string() }),
     )?
     .refused(409, "The last answer is still being written.")?;
-    env.exec(sqlx::query("UPDATE ai_runs SET status = 'done' WHERE id = $1").bind(second))?;
-    env.exec(
-        sqlx::query(
-            "INSERT INTO ai_runs (user_id, account_id, conversation_id, prompt, reply, status, created_at, updated_at) \
-             SELECT $1, $2, $3, 'More', 'OK', 'done', now(), now() FROM generate_series(1, 28)",
-        )
-        .bind(ws.user_id)
-        .bind(ws.account_id)
-        .bind(first),
-    )?;
-    ws.post(
-        "/ai/runs",
-        json!({ "prompt": "And?", "conversation_id": second.to_string() }),
-    )?
-    .refused(409, "This conversation is long enough; start a new one.")?;
     let thread = ws.get(&format!("/ai/runs/{first}/conversation"))?;
-    if thread.at("").as_array().map(Vec::len) != Some(30) {
+    if thread.at("").as_array().map(Vec::len) != Some(2) {
         return Err("a refused run was saved".into());
     }
-    ws.get("/ai/runs")?.same("/0/runs", json!(30))
+    ws.get("/ai/runs")?.same("/0/runs", json!(2))
+}
+
+/// A conversation goes on however long it is, while what the model gets and
+/// what each run stores stay bounded: the last messages, and before them the
+/// questions the assistant asked with the answers.
+fn long_conversation(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    const ASK: &str = r#"{"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"q1","type":"function","function":{"name":"ask_user","arguments":"{\"question\":\"Do you have a favourite tea?\"}"}}]}}]}"#;
+    const SAY: &str = r#"{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Noted."}}]}"#;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = free_port()?;
+    let model = listen_in_turn(port, requests.clone(), stop.clone(), &[ASK, SAY])?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+        )?;
+        let mut first = String::new();
+        let mut say = |prompt: &str| -> Result<(String, Value), String> {
+            let mut sent = json!({ "prompt": prompt });
+            if !first.is_empty() {
+                sent["conversation_id"] = json!(first);
+            }
+            let started = ws.post("/ai/runs", sent)?;
+            started.status(202)?;
+            let run = aquamarine_contract::id_of(&started.body)?;
+            if first.is_empty() {
+                first = run.clone();
+            }
+            finished(&ws, &run)?.same("/status", json!("done"))?;
+            let last = requests.lock().unwrap().last().map(|r| r.body.clone());
+            let body = serde_json::from_str(&last.ok_or("the model was not asked")?)
+                .map_err(|e| format!("the model got no JSON: {e}"))?;
+            Ok((run, body))
+        };
+        let (root, _) = say("Plan my week")?;
+        say("Sencha, always")?;
+        let id = Uuid::parse_str(&root).map_err(|e| e.to_string())?;
+        env.exec(
+            sqlx::query("UPDATE ai_runs SET created_at = created_at - interval '2 days' WHERE conversation_id = $1")
+                .bind(id),
+        )?;
+        // Messages 3 to 98. The last one's transcript holds all before it.
+        let talk = "word ".repeat(150);
+        env.exec(
+            sqlx::query(
+                "INSERT INTO ai_runs (user_id, account_id, ai_provider_id, conversation_id, prompt, reply, status, transcript, created_at, updated_at) \
+                 SELECT user_id, account_id, ai_provider_id, id, 'Message ' || n, $2, 'done', \
+                 CASE WHEN n = 98 THEN (SELECT jsonb_agg(jsonb_build_object('role', 'user', 'content', repeat($2, 3))) \
+                   FROM generate_series(1, 98)) ELSE '[]' END, \
+                 created_at + make_interval(mins => n), created_at + make_interval(mins => n) \
+                 FROM ai_runs, generate_series(3, 98) n WHERE id = $1",
+            )
+            .bind(id)
+            .bind(talk),
+        )?;
+        let size = |body: &Value| body["messages"].to_string().len();
+        let system = |body: &Value| body["messages"][0].to_string().len();
+        let (_, retold) = say("Message 99")?;
+        let told = retold["messages"].to_string();
+        for part in [
+            "You asked: Do you have a favourite tea?\\nUser answered: Sencha, always\\n",
+            "User: Message 98\\nYou: word",
+            "Message 99",
+        ] {
+            if !told.contains(part) {
+                return Err(format!("the model did not get {part:?}: {told}"));
+            }
+        }
+        let (last, carried) = say("Message 100")?;
+        for body in [&retold, &carried] {
+            let sent = size(body) - system(body);
+            if sent > 25_000 {
+                return Err(format!("{sent} bytes of conversation were sent"));
+            }
+        }
+        let stored: i32 = env.scalar(
+            sqlx::query_scalar("SELECT max(length(transcript::text)) FROM ai_runs WHERE conversation_id = $1 AND prompt IN ('Message 99', 'Message 100')")
+                .bind(id),
+        )?;
+        if stored > 25_000 {
+            return Err(format!("a run stored {stored} characters"));
+        }
+        ws.get("/ai/runs")?.same("/0/runs", json!(100))?;
+
+        let latest = ws.get(&format!("/ai/runs/{root}/conversation"))?;
+        let prompts = |page: &aquamarine_contract::Resp| page.pluck("", "prompt");
+        if prompts(&latest).len() != 30 {
+            return Err("the conversation is not cut to its latest messages".into());
+        }
+        latest.same("/0/prompt", json!("Message 71"))?;
+        latest.same("/0/earlier", json!(70))?;
+        latest.same("/29/id", json!(last))?;
+        let before = latest.at("/0/id").as_str().ok_or("a run has no id")?;
+        let earlier = ws.get(&format!("/ai/runs/{root}/conversation?before={before}"))?;
+        earlier.same("/0/prompt", json!("Message 41"))?;
+        earlier.same("/29/prompt", json!("Message 70"))?;
+        let before = earlier.at("/0/id").as_str().ok_or("a run has no id")?;
+        let start = ws.get(&format!("/ai/runs/{root}/conversation?before={before}"))?;
+        start.same("/0/earlier", json!(10))?;
+        let before = start.at("/0/id").as_str().ok_or("a run has no id")?;
+        let start = ws.get(&format!("/ai/runs/{root}/conversation?before={before}"))?;
+        start.same("/0/prompt", json!("Plan my week"))?;
+        start.same("/0/earlier", Value::Null)
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model.join();
+    result
+}
+
+/// A reply sent again with the `sent_id` it had is answered with the run that
+/// the first one made, whether that is running, done or failed, and also when
+/// both come at the same moment.
+fn reply_sent_twice_makes_one_run(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let hold = Arc::new(AtomicBool::new(false));
+    let held = hold.clone();
+    let port = free_port()?;
+    let model = listen_with(port, requests.clone(), stop.clone(), move |request, _| {
+        while held.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if request.body.contains("Refuse this") {
+            return (400, r#"{"error":{"message":"No."}}"#);
+        }
+        (200, REPLY[0])
+    })?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let provider = json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" });
+        ws.create("/ai/providers", provider.clone())?;
+        let ask = |prompt: &str, conversation: Option<&str>, context: Value| {
+            ws.post(
+                "/ai/runs",
+                json!({ "prompt": prompt, "conversation_id": conversation, "context": context }),
+            )
+        };
+        let id_of = |answer: &aquamarine_contract::Resp| aquamarine_contract::id_of(&answer.body);
+        let count = |conversation: &str| -> Result<i64, String> {
+            let id = Uuid::parse_str(conversation).map_err(|e| e.to_string())?;
+            env.scalar(
+                sqlx::query_scalar("SELECT count(*) FROM ai_runs WHERE conversation_id = $1")
+                    .bind(id),
+            )
+        };
+        let first = id_of(&ask("Had tea", None, json!({}))?)?;
+        finished(&ws, &first)?.same("/status", json!("done"))?;
+
+        // While its run is going, before the refusal that a reply without the
+        // id gets.
+        let id = Uuid::new_v4().to_string();
+        hold.store(true, Ordering::Relaxed);
+        let started = ask("Oolong", Some(&first), json!({ "sent_id": id }))?;
+        started.status(202)?;
+        started.same("/sent_id", json!(id))?;
+        let run = id_of(&started)?;
+        let again = ask(
+            "Oolong",
+            Some(&first),
+            json!({ "sent_id": id.to_uppercase() }),
+        )?;
+        again.status(200)?;
+        again.same("/id", json!(run))?;
+        again.same("/status", json!("running"))?;
+        ask("Oolong", Some(&first), json!({}))?
+            .refused(409, "The last answer is still being written.")?;
+        hold.store(false, Ordering::Relaxed);
+
+        // When it is done.
+        finished(&ws, &run)?.same("/status", json!("done"))?;
+        let again = ask("Oolong", Some(&first), json!({ "sent_id": id }))?;
+        again.same("/id", json!(run))?;
+        again.same("/status", json!("done"))?;
+        again.same("/reply", json!("OK"))?;
+        ws.get(&format!("/ai/runs/{first}/conversation"))?
+            .same("/1/sent_id", json!(id))?;
+        if count(&first)? != 2 {
+            return Err("the same reply made two runs".into());
+        }
+
+        // When it failed. A retry is a run of its own.
+        let refused = Uuid::new_v4().to_string();
+        let run = id_of(&ask(
+            "Refuse this",
+            Some(&first),
+            json!({ "sent_id": refused }),
+        )?)?;
+        finished(&ws, &run)?.same("/status", json!("failed"))?;
+        let again = ask("Refuse this", Some(&first), json!({ "sent_id": refused }))?;
+        again.same("/id", json!(run))?;
+        again.same("/status", json!("failed"))?;
+        let retry = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "Refuse this", "conversation_id": first, "retries": run, "context": { "sent_id": refused } }),
+        )?;
+        retry.status(202)?;
+        retry.same("/sent_id", Value::Null)?;
+        finished(&ws, &id_of(&retry)?)?;
+        if count(&first)? != 4 {
+            return Err("a retry did not make one run".into());
+        }
+
+        // One that is no uuid is dropped.
+        for _ in 0..2 {
+            let started = ask("Thanks", Some(&first), json!({ "sent_id": "tea" }))?;
+            started.status(202)?;
+            started.same("/sent_id", Value::Null)?;
+            finished(&ws, &id_of(&started)?)?;
+        }
+
+        // In another conversation the id is a new one, which the next message
+        // there doesn't get.
+        let other = ask("Hello", None, json!({ "sent_id": id }))?;
+        other.status(202)?;
+        let other = id_of(&other)?;
+        finished(&ws, &other)?.same("/sent_id", json!(id))?;
+        let follow_up = ask("And hello again", Some(&other), json!({}))?;
+        follow_up.status(202)?;
+        let run = id_of(&follow_up)?;
+        finished(&ws, &run)?.same("/sent_id", Value::Null)?;
+
+        // Another member's is theirs.
+        let (_, ana, _, token) = env.identity("ana", Some("Ana"))?;
+        let ana = ana.ok_or("no user")?;
+        env.member(ws.account_id, ana, 0)?;
+        env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ana))?;
+        let account = ws.account_id.to_string();
+        let theirs = |path: &str, body: Value| {
+            env.call(
+                "POST",
+                path,
+                Some(&token),
+                Some(&account),
+                Body::Json(&body),
+            )
+        };
+        theirs("/ai/providers", provider)?.status(201)?;
+        theirs(
+            "/ai/runs",
+            json!({ "prompt": "Oolong", "conversation_id": first, "context": { "sent_id": id } }),
+        )?
+        .status(404)?;
+        let own = theirs("/ai/runs", json!({ "prompt": "Hello" }))?;
+        own.status(202)?;
+        let own = id_of(&own)?;
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let reply = theirs(
+                "/ai/runs",
+                json!({ "prompt": "Oolong", "conversation_id": own, "context": { "sent_id": id } }),
+            )?;
+            if reply.status(202).is_ok() {
+                break reply.same("/conversation_id", json!(own))?;
+            }
+            if std::time::Instant::now() > until {
+                return Err("another member's id was not a new one".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+
+        // Both at the same moment.
+        let before = count(&first)?;
+        // A member can send 30 a minute.
+        for _ in 0..2 {
+            let id = Uuid::new_v4().to_string();
+            let answers: Vec<Result<String, String>> = std::thread::scope(|scope| {
+                let sends: Vec<_> = (0..4)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            let sent = ask("Both", Some(&first), json!({ "sent_id": id }))?;
+                            aquamarine_contract::id_of(&sent.body)
+                        })
+                    })
+                    .collect();
+                sends
+                    .into_iter()
+                    .map(|send| {
+                        send.join()
+                            .unwrap_or_else(|_| Err("a send panicked".into()))
+                    })
+                    .collect()
+            });
+            let ids = answers.into_iter().collect::<Result<Vec<_>, _>>()?;
+            if ids.iter().any(|run| *run != ids[0]) {
+                return Err(format!("one reply made the runs {ids:?}"));
+            }
+            finished(&ws, &ids[0])?;
+        }
+        if count(&first)? != before + 2 {
+            return Err("replies sent at the same moment made more runs".into());
+        }
+        Ok(())
+    })();
+    hold.store(false, Ordering::Relaxed);
+    stop.store(true, Ordering::Relaxed);
+    let _ = model.join();
+    result
+}
+
+/// A reply can name an earlier question than the last message's. The model is
+/// told, the last question still waits, and the conversation says what each
+/// reply answered.
+fn reply_names_what_it_answers(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    const TEA: &str = r#"{"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"q1","type":"function","function":{"name":"ask_user","arguments":"{\"question\":\"Which tea?\"}"}}]}}]}"#;
+    const SAM: &str = r#"{"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"q1","type":"function","function":{"name":"ask_user","arguments":"{\"question\":\"Which Sam?\"}"}}]}}]}"#;
+    const SAY: &str = r#"{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Noted."}}]}"#;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = free_port()?;
+    let model = listen_in_turn(port, requests.clone(), stop.clone(), &[TEA, SAM, SAY])?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+        )?;
+        let say = |prompt: &str,
+                   conversation: Option<&str>,
+                   answers: Option<&str>|
+         -> Result<(String, String), String> {
+            let started = ws.post(
+                "/ai/runs",
+                json!({ "prompt": prompt, "conversation_id": conversation, "context": { "answers": answers } }),
+            )?;
+            started.status(202)?;
+            let run = aquamarine_contract::id_of(&started.body)?;
+            finished(&ws, &run)?.same("/status", json!("done"))?;
+            let last = requests.lock().unwrap().last().map(|r| r.body.clone());
+            let body: Value = serde_json::from_str(&last.ok_or("the model was not asked")?)
+                .map_err(|e| format!("the model got no JSON: {e}"))?;
+            let messages = body["messages"].as_array().ok_or("no messages")?;
+            Ok((
+                run,
+                messages.last().map(Value::to_string).unwrap_or_default(),
+            ))
+        };
+        let waits = |questions: Value| {
+            let found: Vec<Value> = ws.get("/needs")?.body["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|item| item["question"]["text"].clone())
+                .collect();
+            if json!(found) == questions {
+                Ok(())
+            } else {
+                Err(format!("Needs you has {found:?}, not {questions}"))
+            }
+        };
+        let told = "replies to an earlier message of yours";
+        let (first, _) = say("Had tea", None, None)?;
+        let (second, _) = say("Met Sam", Some(&first), None)?;
+        waits(json!(["Which Sam?"]))?;
+
+        let (third, sent) = say("Green please", Some(&first), Some(&first))?;
+        for part in [
+            "Green please",
+            told,
+            "Which tea?",
+            "has not answered this yet",
+        ] {
+            if !sent.contains(part) {
+                return Err(format!("the model did not get {part:?}: {sent}"));
+            }
+        }
+        waits(json!(["Which Sam?"]))?;
+
+        // The latest message needs no name, and no other conversation has one.
+        let (_, sent) = say("Thanks", Some(&first), Some(&third))?;
+        let (other, alone) = say("Hello", None, Some(&second))?;
+        for sent in [&sent, &alone] {
+            if sent.contains(told) {
+                return Err(format!("the model was told of an earlier message: {sent}"));
+            }
+        }
+        ws.get(&format!("/ai/runs/{other}"))?
+            .same("/answers", Value::Null)?;
+        let conversation = ws.get(&format!("/ai/runs/{first}/conversation"))?;
+        conversation.same("/1/answers", Value::Null)?;
+        conversation.same("/2/answers", json!(first))?;
+        say("Sam from work", Some(&first), Some(&second))?;
+        waits(json!([]))
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model.join();
+    result
 }
 
 /// Each run can spend the user's model key, so a user gets 30 requests a
@@ -8195,14 +8583,16 @@ fn capture_sealed_prompt(env: &Env) -> Outcome {
             "/ai/providers",
             json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
         )?;
+        let sent_id = Uuid::new_v4().to_string();
         let started = ws.post(
             "/ai/runs",
-            json!({ "prompt": "Met Lee for lunch", "context": { "capture": true } }),
+            json!({ "prompt": "Met Lee for lunch", "context": { "capture": true, "sent_id": sent_id } }),
         )?;
         let run = aquamarine_contract::id_of(&started.body)?;
         let done = finished(&ws, &run)?;
         done.same("/status", json!("done"))?;
         done.same("/reply", json!("OK"))?;
+        done.same("/sent_id", json!(sent_id))?;
         done.same("/prompt", json!(""))?;
         let id = Uuid::parse_str(&run).map_err(|e| e.to_string())?;
         let transcript: String = env.scalar(

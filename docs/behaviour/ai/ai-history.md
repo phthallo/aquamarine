@@ -26,9 +26,9 @@ stateDiagram-v2
 
 ### Starting
 
-Under the heading, the line "Workflow runs are listed under each workflow, in Workflows." links to the Workflows screen; workflow runs are not in this list. The subpage loads the conversations, newest first, up to 50. An empty list shows "No conversations yet". A conversation holds up to 30 runs. A conversation whose latest run failed has "Failed" in red after its time and count. If the list cannot load, the group shows the error with a retry.
+Under the heading, the line "Workflow runs are listed under each workflow, in Workflows." links to the Workflows screen; workflow runs are not in this list. The subpage loads the conversations, newest first, up to 50. An empty list shows "No conversations yet". A row is named after the conversation's first message. A conversation whose latest run failed has "Failed" in red after its time and count. If the list cannot load, the group shows the error with a retry.
 
-A failed run under "Recently finished" in [Working now](../today/working-now.md) opens this subpage with its conversation expanded and that run in view, also when the conversation is not one of the latest 50 (`settings/history?run=<id>`).
+A run of the AI under "Recently finished" in [Working now](../today/working-now.md) opens this subpage with its conversation expanded and that run in view, also when the conversation is not one of the latest 50 (`settings/history?run=<id>`).
 
 ### Ending at once
 
@@ -36,7 +36,7 @@ Opening and leaving changes nothing.
 
 ### Becoming extended
 
-"Show" fetches the conversation and expands it to its runs: prompts, answers and proposed actions with their states ("Done", "Dismissed", "Failed", "Undone", "Replaced"), and for a failed run its [cause and "Details"](../workflows.md#why-a-run-failed). The button then reads "Hide". "Delete", in the "Conversation actions" menu, opens a confirmation, "Delete this conversation?", with the note "Changes you accepted stay."
+"Show" fetches the conversation and expands it to its latest 30 runs, with the ones before them behind "70 earlier": prompts, answers and proposed actions with their states ("Done", "Dismissed", "Failed", "Undone", "Replaced"), and for a failed run its [cause and "Details"](../workflows.md#why-a-run-failed). The button then reads "Hide". "Delete", in the "Conversation actions" menu, opens a confirmation, "Delete this conversation?", with the note "Changes you accepted stay."
 
 ### While extended
 

@@ -5,7 +5,8 @@ import { createSignal } from "solid-js";
 export const [askMode, setAskMode] = createSignal(false);
 
 // Set by the shell on a wide window with the AI on: answers show beside
-// what they are about (ai_anchored.tsx), not above the composer.
+// what they are about (ai_anchored.tsx). Only a question from Today's write box
+// is answered above that box, as on a narrow window.
 export const [anchoredAsk, setAnchoredAsk] = createSignal(false);
 
 // Set as a conversation opens in the AI chat widget, which then focuses its
