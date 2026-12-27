@@ -13,8 +13,8 @@ use uuid::Uuid;
 
 use super::extensions::{self, CORE};
 use super::workflow_conditions::{self, Clock};
-use crate::changes::EXTENSION_RECORD;
-use crate::{ApiError, presence, time};
+use crate::changes::{Changes, EXTENSION_RECORD};
+use crate::{ApiError, params, presence, tags, time};
 
 /// The kinds of trigger `GET /ai/settings` answers as `workflow_triggers`.
 /// `manual` is a workflow with no start.
@@ -84,6 +84,11 @@ const ACTIONS: [&str; 3] = ["created", "updated", "deleted"];
 /// A task's update that finished it: a `changes` row with `action` `updated`
 /// and `finished` set.
 pub(crate) const COMPLETED: &str = "completed";
+/// What a run's prompt names a change that gave a record a tag. A start's
+/// `on_action` for it is this, a colon and the tag's name ([`tag_of`]): an
+/// older app sends an `on_action` it does not know back as it is, and would
+/// drop a field.
+pub(crate) const TAGGED: &str = "tagged";
 pub(crate) const MAX_STARTS: usize = 5;
 /// The codes `days` may list, Monday first.
 const DAY_CODES: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
@@ -140,10 +145,22 @@ pub(crate) fn actions_of(record: &str) -> Vec<&'static str> {
     actions
 }
 
+/// The tag that a change start's `on_action` waits for.
+pub(crate) fn tag_of(action: &str) -> Option<&str> {
+    action.strip_prefix(TAGGED)?.strip_prefix(':')
+}
+
+fn tagged(tag: &str) -> String {
+    format!("{TAGGED}:{}", tags::normalize(tag))
+}
+
 /// Whether a change start may watch `record` for `action`.
 pub(crate) fn watchable(record: &str, action: &str) -> bool {
     (RECORDS.iter().any(|(kind, ..)| *kind == record) || record == EXTENSION_RECORD)
-        && actions_of(record).contains(&action)
+        && match tag_of(action) {
+            Some(tag) => (1..=40).contains(&tag.chars().count()) && !tag.contains(','),
+            None => actions_of(record).contains(&action),
+        }
 }
 
 /// What a change start watches: the record kind, the action, and for an
@@ -162,7 +179,7 @@ pub(crate) struct Start {
     pub(crate) every_hours: Option<i64>,
     /// `change`: one of [`RECORDS`].
     pub(crate) on_record: Option<String>,
-    /// `change`: one of [`actions_of`] the record.
+    /// `change`: one of [`actions_of`] the record, or [`TAGGED`] with a tag.
     pub(crate) on_action: Option<String>,
     /// `change` on `ExtensionRecord`: the extension and its collection.
     pub(crate) extension_id: Option<String>,
@@ -177,7 +194,8 @@ pub(crate) struct Start {
     /// paused, which the job leaves out, and worked out again on resume.
     pub(crate) next_run_at: Option<NaiveDateTime>,
     /// As read: the extension is no longer installed or no longer declares
-    /// the collection, so the start cannot fire.
+    /// the collection, or the tag was deleted, so the start cannot fire. A
+    /// proposal's tag is made at its review.
     pub(crate) missing: bool,
 }
 
@@ -339,10 +357,19 @@ pub(crate) fn parse(sent: &Value) -> Result<Vec<Start>, Vec<String>> {
             Kind::Change => {
                 let record = sent.on_record.unwrap_or_default();
                 let action = sent.on_action.unwrap_or_default();
+                // A record's tags lose a leading # too (`tags::split`).
+                let action = tag_of(&action)
+                    .map(params::strip)
+                    .map_or(action.clone(), |tag| {
+                        tagged(tag.strip_prefix('#').unwrap_or(tag))
+                    });
                 if !RECORDS.iter().any(|(kind, ..)| *kind == record) && record != EXTENSION_RECORD {
                     add(NOT_A_START_RECORD);
                 } else if !watchable(&record, &action) {
-                    add("On action must be created, updated or deleted, or completed for a task");
+                    add(
+                        "On action must be created, updated, deleted or tagged:<tag>, or completed \
+                         for a task",
+                    );
                 }
                 if record == EXTENSION_RECORD {
                     let extension_id = sent.extension_id.filter(|id| extensions::routable(id));
@@ -421,7 +448,9 @@ pub(crate) async fn of(
          s.on_presence, s.extension_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM extension_installs i \
          WHERE i.account_id = w.account_id AND i.extension_id = s.extension_id \
          AND i.extension_id <> '{CORE}' AND i.declaration -> 'collections' ? s.collection) \
-         AS missing \
+         OR COALESCE(s.on_action LIKE '{TAGGED}:%', false) AND w.proposed_by IS NULL \
+         AND NOT EXISTS (SELECT 1 FROM tags t \
+         WHERE t.account_id = w.account_id AND '{TAGGED}:' || t.name = s.on_action) AS missing \
          FROM workflow_starts s JOIN workflows w ON w.id = s.workflow_id \
          WHERE s.workflow_id = ANY($1) ORDER BY s.position, s.id"
     ))
@@ -468,13 +497,22 @@ fn timed_of(row: &PgRow) -> Result<Start, sqlx::Error> {
 }
 
 /// Why the starts can't be saved in the workspace: a start on an extension
-/// collection that no installed extension declares.
+/// collection that no installed extension declares, or on a deleted tag. A
+/// `new` workflow, or a proposal at its review, makes the tag it waits for. A
+/// save of an existing one does not: its form or version may be from before a
+/// rename or a merge.
 pub(crate) async fn problems(
     conn: &mut PgConnection,
     account: Uuid,
     starts: &[Start],
-) -> Result<Vec<String>, sqlx::Error> {
+    new: bool,
+) -> Result<Vec<String>, ApiError> {
     for start in starts {
+        if let Some(tag) = start.on_action.as_deref().and_then(tag_of)
+            && let Some(problem) = tag_problem(conn, account, tag, new).await?
+        {
+            return Ok(vec![problem]);
+        }
         let (Some(extension_id), Some(collection)) = (&start.extension_id, &start.collection)
         else {
             continue;
@@ -487,6 +525,81 @@ pub(crate) async fn problems(
         }
     }
     Ok(Vec::new())
+}
+
+/// Why a start or a condition can't name `tag`: it was deleted since a saved
+/// workflow named it, which a waiting proposal is not, or it is not there and
+/// `make` is off. Otherwise a tag no record has yet is made, so a workflow can
+/// wait for its first use. Made inside the caller's transaction, so a refused
+/// save leaves no tag.
+pub(crate) async fn tag_problem(
+    conn: &mut PgConnection,
+    account: Uuid,
+    tag: &str,
+    make: bool,
+) -> Result<Option<String>, ApiError> {
+    let (found, named): (bool, bool) = sqlx::query_as(&format!(
+        "SELECT EXISTS (SELECT 1 FROM tags WHERE account_id = $1 AND name = $2), \
+         EXISTS (SELECT 1 FROM workflows w WHERE w.account_id = $1 AND w.proposed_by IS NULL \
+         AND (jsonb_path_exists(w.conditions, '$.** ? (@.kind == \"tag\" && @.tag == $t)', \
+         jsonb_build_object('t', $2::text)) OR EXISTS (SELECT 1 FROM workflow_starts s \
+         WHERE s.workflow_id = w.id AND s.on_action = '{TAGGED}:' || $2)))"
+    ))
+    .bind(account)
+    .bind(tag)
+    .fetch_one(&mut *conn)
+    .await?;
+    if found {
+        return Ok(None);
+    }
+    if named || !make {
+        return Ok(Some(format!(
+            "There is no tag named {tag} in this workspace"
+        )));
+    }
+    let mut changes = Changes::new(account);
+    tags::find_or_create(conn, &mut changes, account, &[tag.to_string()]).await?;
+    // A tag's change starts no webhook or provider push.
+    let _ = changes.save(&mut *conn).await?;
+    Ok(None)
+}
+
+/// Moves the workspace's starts on the tag `from` to `into`, after a rename or
+/// a merge, and answers which; with `only`, no others. One whose workflow
+/// already waits for `into` stays, and so does a proposal's: its client reads
+/// it back and may not learn the workspace's tags.
+pub(crate) async fn retag(
+    conn: &mut PgConnection,
+    account: Uuid,
+    from: &str,
+    into: &str,
+    only: Option<&[Uuid]>,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    // The workflows first, in the order a workflow's save takes them.
+    let workflows: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT w.id FROM workflows w WHERE w.account_id = $1 AND w.proposed_by IS NULL \
+         AND EXISTS (SELECT 1 \
+         FROM workflow_starts s WHERE s.workflow_id = w.id AND s.on_action = $2) \
+         ORDER BY w.id FOR UPDATE",
+    )
+    .bind(account)
+    .bind(tagged(from))
+    .fetch_all(&mut *conn)
+    .await?;
+    sqlx::query_scalar(
+        "UPDATE workflow_starts s SET on_action = $3 WHERE s.workflow_id = ANY($1) \
+         AND s.on_action = $2 AND ($4::uuid[] IS NULL OR s.id = ANY($4)) \
+         AND NOT EXISTS (SELECT 1 FROM workflow_starts o \
+         WHERE o.workflow_id = s.workflow_id AND o.on_action = $3 AND o.on_record = s.on_record \
+         AND (o.extension_id, o.collection) IS NOT DISTINCT FROM (s.extension_id, s.collection)) \
+         RETURNING s.id",
+    )
+    .bind(workflows)
+    .bind(tagged(from))
+    .bind(tagged(into))
+    .bind(only)
+    .fetch_all(&mut *conn)
+    .await
 }
 
 /// An installed extension's declaration of one of its collections, and
@@ -737,6 +850,7 @@ pub(crate) async fn blocks(
             record: record.to_string(),
             label: label.to_string(),
             actions: actions_of(record).into_iter().map(String::from).collect(),
+            tagged: true,
             extension_id: None,
             collection: None,
             sealed: workflow_conditions::sealed_kind(conn, account, record).await?,
@@ -769,6 +883,7 @@ pub(crate) async fn blocks(
                     .into_iter()
                     .map(String::from)
                     .collect(),
+                tagged: true,
                 extension_id: Some(extension_id.clone()),
                 collection: Some(collection.clone()),
                 sealed,

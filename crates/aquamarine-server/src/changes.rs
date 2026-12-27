@@ -25,7 +25,7 @@ pub struct Changes {
     skip_sync: bool,
     /// Who made the changes, when not a person or an API client: `agent`
     /// for the app's own AI, `mcp` for an MCP client, `sync` for a provider.
-    /// A change-triggered workflow never starts from an `agent` change.
+    /// Of the `agent` changes only one that adds a tag may start a workflow.
     origin: Option<&'static str>,
     /// The MCP client's name, or the provider of a `sync` change.
     client: Option<String>,
@@ -34,6 +34,9 @@ pub struct Changes {
     run: Option<Uuid>,
     /// Texts of other records that go into the one being changed.
     moved: Vec<String>,
+    /// The tags put on records that did not have them: record type, record
+    /// and tag.
+    added_tags: Vec<(&'static str, Uuid, Uuid)>,
 }
 
 /// The session a request signed in with, as `changes.writer_id`,
@@ -183,6 +186,7 @@ impl Changes {
             client: None,
             run: None,
             moved: Vec::new(),
+            added_tags: Vec::new(),
         }
     }
 
@@ -331,6 +335,11 @@ impl Changes {
         }
     }
 
+    /// The record, whose change is noted apart, got a tag it did not have.
+    pub fn tag_added(&mut self, record_type: &'static str, id: Uuid, tag: Uuid) {
+        self.added_tags.push((record_type, id, tag));
+    }
+
     /// The fields the record's last update, already noted, changed, by
     /// name only.
     pub fn changed_fields(&mut self, record_type: &'static str, id: Uuid, names: &[&'static str]) {
@@ -362,7 +371,8 @@ impl Changes {
                 .execute(&mut *conn)
                 .await?;
         }
-        // A workflow run's changes start no runs, so its writer is not kept.
+        // An `agent` change starts a run only by a tag it adds, and what
+        // that run may reach follows from `run_id`, so its writer is not kept.
         let writer = (self.origin != Some("agent"))
             .then(current_writer)
             .flatten();
@@ -373,12 +383,25 @@ impl Changes {
         };
         for entry in self.entries {
             let (extension_id, collection) = entry.collection.unzip();
+            let added_tags: Vec<Uuid> = self
+                .added_tags
+                .iter()
+                .filter(|(kind, id, _)| *kind == entry.record_type && *id == entry.id)
+                .map(|(.., tag)| *tag)
+                .collect();
+            // An undo, which has no run, puts a tag back and adds none.
+            let agent = self.origin == Some("agent");
+            let tagged = !added_tags.is_empty()
+                && entry.action != "deleted"
+                && (!agent || self.run.is_some());
             sqlx::query(
                 "INSERT INTO changes (account_id, record_type, record_id, action, created_at, \
                  origin, client, finished, extension_id, collection, writer_id, \
-                 writer_identity_id, writer_scopes, fields, call_id, caller) \
+                 writer_identity_id, writer_scopes, fields, call_id, caller, \
+                 added_tags, run_id) \
                  SELECT $1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, r.extension_id), \
-                 COALESCE($10, r.collection), $12, $13, $14, $15, $16, $17 FROM (SELECT 1) one \
+                 COALESCE($10, r.collection), $12, $13, $14, $15, $16, $17, $18, $19 \
+                 FROM (SELECT 1) one \
                  LEFT JOIN extension_records r ON $2 = $11 AND r.id = $3 AND r.account_id = $1",
             )
             .bind(self.account_id)
@@ -398,6 +421,8 @@ impl Changes {
             .bind((entry.action == "updated" && !entry.fields.is_empty()).then_some(&entry.fields))
             .bind(call.filter(|_| !entry.unchanged).map(|c| c.id))
             .bind(call.filter(|_| !entry.unchanged).map(|c| &c.client))
+            .bind(tagged.then_some(&added_tags))
+            .bind(self.run.filter(|_| tagged && agent))
             .execute(&mut *conn)
             .await?;
             events.push_changed(entry.record_type, entry.action, entry.id);

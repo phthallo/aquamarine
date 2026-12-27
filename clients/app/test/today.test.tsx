@@ -1158,7 +1158,9 @@ describe("today tray readings", () => {
     { id: "w5", name: "Travel plan", runs_on: "server", enabled: true, proposed_by: "Codex", starts: [] },
     { id: "w6", name: "Travel plans", runs_on: "server", enabled: true, starts: [] },
     { id: "w7", name: "Summarise the client meetings for Alpha", runs_on: "server", enabled: true, starts: [{ kind: "schedule", days: "TU", run_at: null }] },
-    { id: "w8", name: "Summarise the client meetings for Alpine", runs_on: "server", enabled: true, starts: [{ kind: "schedule", days: "TH", run_at: null }] }
+    { id: "w8", name: "Summarise the client meetings for Alpine", runs_on: "server", enabled: true, starts: [{ kind: "schedule", days: "TH", run_at: null }] },
+    { id: "w9", name: "Book the hall", runs_on: "server", enabled: true, starts: [{ kind: "change", on_record: "Task", on_action: "tagged:ready" }] },
+    { id: "w10", name: "Book the hall", runs_on: "server", enabled: true, starts: [{ kind: "change", on_record: "Task", on_action: "completed" }] }
   ];
 
   // The shared table (dates/run_line_cases.json) holds the wider set of
@@ -1172,6 +1174,7 @@ describe("today tray readings", () => {
     ["weekly review every friday 4pm", "Task", []],
     ["do the weekly review friday 3pm", "Task", ["Run Weekly review"]],
     ["run inbox triage", "Journal", ["Run Inbox triage · Mon", "Run Inbox triage · Every 6 hours"]],
+    ["run book the hall", "Journal", ["Run Book the hall · When a task gets the tag ready", "Run Book the hall · When a task is completed"]],
     ["run the expense report", "Journal", []],
     ["run my travel plan", "Journal", []],
     ["- [ ] run my weekly review", "Task", []]

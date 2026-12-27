@@ -168,6 +168,20 @@ pub fn holds(scopes: &[String], wanted: &str) -> bool {
             || excepted.all(|id| holds(scopes, &extension_scope(wanted, id))))
 }
 
+/// Scopes that hold nothing which `a` and `b` do not both hold.
+pub(crate) fn common(a: &[String], b: &[String]) -> Vec<String> {
+    let mut both: Vec<String> = Vec::new();
+    for (own, other) in [(a, b), (b, a)] {
+        for scope in own {
+            let kept = scope.starts_with(EXCEPT_EXTENSION) || holds(other, scope);
+            if kept && !both.contains(scope) {
+                both.push(scope.clone());
+            }
+        }
+    }
+    both
+}
+
 /// Whether `granted` covers `wanted`: the same scope, or a broad extension
 /// scope covering a narrow one. A narrow scope never covers the broad one.
 /// A scope that changes also covers suggesting the same change.
@@ -1414,6 +1428,32 @@ mod tests {
             .unwrap()
             .into_parts();
         refuse_token_in_query(&parts).is_err()
+    }
+
+    #[test]
+    fn common_scopes_hold_only_what_both_hold() {
+        let list = |scopes: &[&str]| scopes.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        for (a, b, both) in [
+            (
+                &["read:tasks", "write:tasks"][..],
+                &["read:tasks", "read:notes"][..],
+                &["read:tasks"][..],
+            ),
+            (&["write:tasks"], &["suggest:tasks"], &["suggest:tasks"]),
+            (
+                &["read:extensions"],
+                &["read:extensions:crm"],
+                &["read:extensions:crm"],
+            ),
+            (
+                &["read:extensions"],
+                &["read:extensions", "except:extensions:crm"],
+                &["read:extensions", "except:extensions:crm"],
+            ),
+            (&["read:tasks"], &[], &[]),
+        ] {
+            assert_eq!(common(&list(a), &list(b)), list(both), "{a:?} and {b:?}");
+        }
     }
 
     #[test]
