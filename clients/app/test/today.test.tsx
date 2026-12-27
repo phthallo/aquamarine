@@ -519,7 +519,7 @@ describe("today timeline", () => {
     button(screen.el, "Previous day").click();
     await vi.waitFor(() => expect(screen.el.querySelector(".tray-entry")?.textContent).toContain("quiet evening"));
     expect(screen.el.querySelector(".page > header h1, header h1")?.textContent).toBe("Yesterday");
-    expect(screen.el.querySelector(".tl-row.done")?.textContent).toContain("Groceries");
+    await vi.waitFor(() => expect(screen.el.querySelector(".tl-row.done")?.textContent).toContain("Groceries"));
 
     const box = screen.el.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
     box.value = "forgot the charger";
