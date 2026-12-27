@@ -241,7 +241,7 @@ function Custom(props: Drawn) {
 }
 
 const noDate = (source: Drawn["source"]) =>
-  dated(source.fields).length ? "Pick a date field" : source.loading() ? "Loading" : `No dates in ${source.name}`;
+  dated(source.fields).length ? "Pick a date field" : source.loading() ? "Loading" : "No date field";
 
 // A heading per day with its items in time order, and last those with no date.
 function Days(props: Omit<Drawn, "size"> & { size: Layout["size"]; card: (item: ViewItem, day?: string) => JSX.Element }) {
