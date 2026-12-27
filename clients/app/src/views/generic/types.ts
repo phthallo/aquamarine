@@ -19,6 +19,8 @@ export interface ViewItem {
   done?: boolean;
 }
 
+export const valueOf = (item: ViewItem, id: string) => (id === "title" ? item.title : item.values[id]);
+
 export type ViewKind = "table" | "board" | "gallery" | "timeline" | "calendar" | "chart";
 
 export const VIEW_KINDS: readonly ViewKind[] = ["table", "board", "gallery", "timeline", "calendar", "chart"];

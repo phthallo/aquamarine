@@ -87,8 +87,8 @@
 .gview-chart ul, .gview-chart ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .gview-chart li { display: grid; grid-template-columns: minmax(5em, 30%) minmax(0, 1fr) auto; align-items: center; gap: var(--space); font-size: var(--text-sm); min-height: 28px; }
 .gview-chart-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
-.gview-chart-track { height: 10px; border-radius: var(--radius-sm); background: var(--surface); overflow: hidden; }
-.gview-chart-bar { display: block; height: 100%; background: var(--accent); border-radius: var(--radius-sm); }
+.gview-track { height: 10px; border-radius: var(--radius-sm); background: var(--surface); overflow: hidden; }
+.gview-track-bar { display: block; height: 100%; background: var(--accent); border-radius: var(--radius-sm); }
 .gview-chart-value { font-variant-numeric: tabular-nums; color: var(--ink); }
 
 /* The list of saved views, on its page and in an unset widget */
